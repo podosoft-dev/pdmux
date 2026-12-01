@@ -2587,7 +2587,7 @@
     },
     "apps/web/vite.extensions.ts": {
       "tier": "owned",
-      "outHash": "sha256:0c4de10f758d7d59aa3ce1eafab8feb5550f7f1bc6992aef8b4eb3461592a65b",
+      "outHash": "sha256:34dd4e10ab8fda3a964bf046a85239a775e993d00ff0aee0e3e4e2db24ddeae4",
       "templateHash": "sha256:88d912cdd83dd9090f22d7bbb1225e5e976fbd20ccba887f9ae6672bce5a82c2"
     },
     "bunfig.toml": {
