@@ -1,10 +1,14 @@
 import type {
   CreateHostInput,
   DestroyPlan,
+  EnrollmentStatusReport,
   ExecOutcome,
   FleetEnrollmentOffer,
   HostBrief,
+  HostMetricsReport,
+  HostSessionsReport,
   HostSummary,
+  HostUsageReport,
   PdmuxFleetGateway,
   PdmuxTier,
   VmCreateRequest,
@@ -18,6 +22,7 @@ import { GitService } from "../git/git.service";
 import { HostServicesService } from "../hosts/host-services.service";
 import { HostsService } from "../hosts/hosts.service";
 import { MetricsService } from "../metrics/metrics.service";
+import { enrollmentReport, metricsReport, sessionsReport, usageReport } from "./host-reports";
 import type { McpUserIdentity } from "./user-mcp-keys.service";
 
 /** Who asked, as the panes of the machine show it. A coding CLI's change reads as "MCP". */
@@ -149,27 +154,27 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     };
   }
 
-  async metrics(hostId: string, windowSec: number): Promise<unknown> {
+  async metrics(hostId: string, windowSec: number, includeSeries: boolean): Promise<HostMetricsReport> {
     // `series` is scope-free, so the scope check has to happen here — the same
     // shape the metrics controller uses.
     await this.assertReachable(hostId);
-    return this.deps.metrics.series(hostId, { windowSec, stepSec: 30 });
+    return metricsReport(await this.deps.metrics.series(hostId, { windowSec, stepSec: 30 }), includeSeries);
   }
 
-  async sessions(hostId: string): Promise<unknown> {
+  async sessions(hostId: string): Promise<HostSessionsReport> {
     await this.assertReachable(hostId);
     const row = (await this.deps.hosts.list(this.scope)).find((candidate) => candidate.id === hostId);
-    return row?.sessions ?? [];
+    return sessionsReport(row);
   }
 
   async services(hostId: string): Promise<unknown> {
     return this.deps.hostServices.list(this.scope, hostId);
   }
 
-  async usage(hostId: string): Promise<unknown> {
+  async usage(hostId: string): Promise<HostUsageReport> {
     await this.assertReachable(hostId);
     const row = (await this.deps.hosts.list(this.scope)).find((candidate) => candidate.id === hostId);
-    return row?.usage ?? [];
+    return usageReport(row, Date.now());
   }
 
   async repos(hostId: string): Promise<unknown> {
@@ -237,8 +242,11 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     };
   }
 
-  async enrollmentStatus(hostId: string): Promise<unknown> {
-    return this.deps.enrollments.current(this.scope, hostId);
+  async enrollmentStatus(hostId: string): Promise<EnrollmentStatusReport> {
+    // The NEWEST code in any state, not `current()`: that one skips redeemed and
+    // revoked codes, so the answer for "the installer did run" was `null`, which the
+    // tool printed as "done".
+    return enrollmentReport(await this.deps.enrollments.latest(this.scope, hostId));
   }
 
   async updateAgent(hostId: string, input: { version?: string; force: boolean }): Promise<unknown> {

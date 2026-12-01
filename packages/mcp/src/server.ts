@@ -62,6 +62,23 @@ function failure(error: unknown): ToolResult {
   return { content: [{ type: "text", text: `${code}: ${message}` }], isError: true };
 }
 
+/**
+ * ⚠ THE READ TOOLS SAY WHETHER THE ANSWER IS CURRENT. A host's sessions and budgets
+ * are its last heartbeat; a model handed them for a host that was off reported them
+ * as running. The gateway now answers `online: false` with nothing and a `note`, and
+ * the descriptions say so, so a model does not "fill in" the gap from memory.
+ */
+const SESSIONS_DESCRIPTION = (subject: string) =>
+  `Terminal multiplexer sessions on ${subject} right now, with attached-client and window counts. Read-only. When the host is not online (online: false) the list is empty and the sessions are unknown — not "none running".`;
+const USAGE_DESCRIPTION = (subject: string) =>
+  `Which coding CLIs run on ${subject} and how much of each budget is left (remainingPct, with each window's resetsAt). Read-only. Empty with online: false when the host is not online; a window that already reset is left out.`;
+const METRICS_DESCRIPTION = (subject: string) =>
+  `CPU, memory, swap and disk use on ${subject} over the window, in percent: latest, min, max and average for each, the time of the newest sample, and how many steps had a sample at all. Read-only. Fewer samples than steps means the host was off or not reporting for the rest.`;
+const INCLUDE_SERIES = z
+  .boolean()
+  .default(false)
+  .describe("Also return the history as at most 120 averaged points, oldest first — only when the shape over time matters");
+
 async function call(body: () => Promise<unknown>): Promise<ToolResult> {
   try {
     return text((await body()) ?? "done");
@@ -106,7 +123,7 @@ function registerHostTools(
   server.registerTool(
     "host_metrics",
     {
-      description: "CPU, memory, swap and disk history for this host, as aligned arrays oldest-first. Read-only.",
+      description: METRICS_DESCRIPTION("this host"),
       inputSchema: {
         windowSec: z
           .number()
@@ -115,14 +132,15 @@ function registerHostTools(
           .max(86_400)
           .default(3_600)
           .describe("How far back to read, in seconds"),
+        includeSeries: INCLUDE_SERIES,
       },
     },
-    ({ windowSec }) => call(() => gateway.metrics(windowSec)),
+    ({ windowSec, includeSeries }) => call(() => gateway.metrics(windowSec, includeSeries)),
   );
 
   server.registerTool(
     "host_sessions",
-    { description: "Terminal multiplexer sessions on this host, with attached counts. Read-only.", inputSchema: {} },
+    { description: SESSIONS_DESCRIPTION("this host"), inputSchema: {} },
     () => call(() => gateway.sessions()),
   );
 
@@ -135,8 +153,7 @@ function registerHostTools(
   server.registerTool(
     "host_usage",
     {
-      description:
-        "Which coding CLIs are running on this host and how much of each budget is left. Read-only. Use it to see whether the CLI you are is even installed there.",
+      description: `${USAGE_DESCRIPTION("this host")} Use it to see whether the CLI you are is even installed there.`,
       inputSchema: {},
     },
     () => call(() => gateway.usage()),
@@ -324,18 +341,19 @@ function registerFleetTools(
   server.registerTool(
     "host_metrics",
     {
-      description: "CPU, memory, swap and disk history for one host, as aligned arrays oldest-first. Read-only.",
+      description: METRICS_DESCRIPTION("one host"),
       inputSchema: {
         hostId: HOST_ID,
         windowSec: z.number().int().min(60).max(86_400).default(3_600).describe("How far back to read, in seconds"),
+        includeSeries: INCLUDE_SERIES,
       },
     },
-    ({ hostId, windowSec }) => call(() => gateway.metrics(hostId, windowSec)),
+    ({ hostId, windowSec, includeSeries }) => call(() => gateway.metrics(hostId, windowSec, includeSeries)),
   );
 
   server.registerTool(
     "host_sessions",
-    { description: "Terminal multiplexer sessions on one host, with attached counts. Read-only.", inputSchema: { hostId: HOST_ID } },
+    { description: SESSIONS_DESCRIPTION("one host"), inputSchema: { hostId: HOST_ID } },
     ({ hostId }) => call(() => gateway.sessions(hostId)),
   );
 
@@ -348,7 +366,7 @@ function registerFleetTools(
   server.registerTool(
     "host_usage",
     {
-      description: "Which coding CLIs run on one host and how much of each budget is left. Read-only.",
+      description: USAGE_DESCRIPTION("one host"),
       inputSchema: { hostId: HOST_ID },
     },
     ({ hostId }) => call(() => gateway.usage(hostId)),
@@ -367,7 +385,7 @@ function registerFleetTools(
     "host_enrollment_status",
     {
       description:
-        "Whether a live enrollment code exists for this host and what the last attempt did. Read-only, and NEVER the code itself. This is the only place the real reason an install was refused is visible — /agent/enroll answers every failure identically on purpose.",
+        "The state of this host's newest enrollment code — none, live, expired, consumed (the installer redeemed it) or revoked — with what that means for an install that did not come online. Read-only, and NEVER the code itself. This is the only place the real reason an install was refused is visible — /agent/enroll answers every failure identically on purpose.",
       inputSchema: { hostId: HOST_ID },
     },
     ({ hostId }) => call(() => gateway.enrollmentStatus(hostId)),

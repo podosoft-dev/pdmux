@@ -1,4 +1,13 @@
-import type { DestroyPlan, EnrollmentOffer, ExecOutcome, HostSummary, PdmuxHostGateway } from "@pdmux/mcp";
+import type {
+  DestroyPlan,
+  EnrollmentOffer,
+  ExecOutcome,
+  HostMetricsReport,
+  HostSessionsReport,
+  HostSummary,
+  HostUsageReport,
+  PdmuxHostGateway,
+} from "@pdmux/mcp";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
@@ -7,6 +16,7 @@ import { HostServicesService } from "../hosts/host-services.service";
 import { HostsService } from "../hosts/hosts.service";
 import { MetricsService } from "../metrics/metrics.service";
 import type { McpIdentity } from "./host-mcp-keys.service";
+import { metricsReport, sessionsReport, usageReport } from "./host-reports";
 
 /**
  * The bound host's own view of pdmux, assembled from the same services the
@@ -66,25 +76,25 @@ export class ApiHostGateway implements PdmuxHostGateway {
     };
   }
 
-  async metrics(windowSec: number): Promise<unknown> {
+  async metrics(windowSec: number, includeSeries: boolean): Promise<HostMetricsReport> {
     // `series` is scope-free, so the scope check has to happen here — the same
     // shape the metrics controller uses.
     await this.deps.hosts.get(this.scope, this.hostId);
-    return this.deps.metrics.series(this.hostId, { windowSec, stepSec: 30 });
+    return metricsReport(await this.deps.metrics.series(this.hostId, { windowSec, stepSec: 30 }), includeSeries);
   }
 
-  async sessions(): Promise<unknown> {
+  async sessions(): Promise<HostSessionsReport> {
     const row = (await this.deps.hosts.list(this.scope)).find((candidate) => candidate.id === this.hostId);
-    return row?.sessions ?? [];
+    return sessionsReport(row);
   }
 
   async services(): Promise<unknown> {
     return this.deps.hostServices.list(this.scope, this.hostId);
   }
 
-  async usage(): Promise<unknown> {
+  async usage(): Promise<HostUsageReport> {
     const row = (await this.deps.hosts.list(this.scope)).find((candidate) => candidate.id === this.hostId);
-    return row?.usage ?? [];
+    return usageReport(row, Date.now());
   }
 
   async repos(): Promise<unknown> {
