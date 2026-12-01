@@ -196,6 +196,17 @@ export class AgentEnrollmentsService {
     return row ? toView(row) : null;
   }
 
+  /**
+   * The host's newest code in ANY state — redeemed and revoked too, which `current()`
+   * skips. "The installer did redeem its code" is the answer an operator needs when a
+   * host never came online, and `current()` had nothing to say about it.
+   */
+  async latest(organizationId: string, hostId: string): Promise<AgentEnrollmentView | null> {
+    const host = await this.hosts.get(organizationId, hostId, true);
+    const row = await this.enrollments.findOne({ where: { hostId: host.id }, order: { createdAt: "DESC" } });
+    return row ? toView(row) : null;
+  }
+
   async revoke(organizationId: string, hostId: string, id: string): Promise<AgentEnrollmentView> {
     const host = await this.hosts.get(organizationId, hostId, true);
     const row = await this.enrollments.findOne({ where: { id, hostId: host.id } });

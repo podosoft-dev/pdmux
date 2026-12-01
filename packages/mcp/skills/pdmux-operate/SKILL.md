@@ -14,7 +14,11 @@ machine, you need another key.
 Call `host_detail`. It answers three questions at once: which machine this is,
 whether its agent is connected, and what that agent can do.
 
-- `online: false` → the machine has no agent yet. Go to **Installing the agent**.
+- `online: false` and `lastSeenAt: null` → the machine has no agent yet. Go to
+  **Installing the agent**.
+- `online: false` with a `lastSeenAt` → the agent is installed but not connected now
+  (the machine is off or asleep, or cannot reach pdmux). Installing again will not
+  help; say when it was last seen.
 - `online: true` but `capabilities` has no `exec` → the agent is too old to run
   commands. `run_command` will refuse with `HOST_EXEC_UNSUPPORTED`. Updating it is
   a dashboard action, or an `operate` account token — see `pdmux-fleet`.
@@ -68,6 +72,12 @@ somebody made when they minted it — do not work around it.
 sessions), `host_services` (registered ports and their probe status),
 `host_usage` (which coding CLIs run there and how much budget is left),
 `host_repos` (git checkouts, ahead/behind, dirty counts).
+
+`host_sessions` and `host_usage` answer `online: false` with empty lists and a
+`note` when the host is not connected: its sessions and budgets are unknown then,
+not zero. Say that rather than reporting the host idle. `host_metrics` gives
+latest, min, max and average in percent; pass `includeSeries` only when the shape
+over time matters.
 
 Prefer these over shelling out. They are already collected, they cost the host
 nothing, and they work on a read-only key.

@@ -76,6 +76,9 @@ If it does not come online, `host_enrollment_status { hostId }` is the **only**
 place the real reason lives. The redeem endpoint answers every failure —
 malformed, unknown, expired, already used, revoked — with one identical 401 so that
 an attacker learns nothing.
+It reports the newest code's `status` with a `note`: `consumed` means the
+installer did redeem it, so the problem is the agent's connection, not the code;
+`expired`, `revoked` and `none` mean make a new code.
 
 **For several machines, do one at a time.** Create, install, verify, then move on.
 A code minted for the twelfth host is dead before you reach it.

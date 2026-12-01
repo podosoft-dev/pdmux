@@ -169,6 +169,18 @@ export function agentRow(usage: unknown, now: number): AgentRow {
 }
 
 /**
+ * The usage a host reports NOW: nothing unless it is live.
+ *
+ * The stored snapshot is the last report, not the current state. An offline Desktop
+ * host kept showing it as if it were current (2026-10-26, Mac 9B5E at 79% and 98%),
+ * and the MCP tools handed the same snapshot to a model as today's budget. Every
+ * reader goes through this one rule.
+ */
+export function liveUsage(usage: unknown, live: boolean): AgentUsageInput[] {
+	return live && Array.isArray(usage) ? (usage as AgentUsageInput[]) : [];
+}
+
+/**
  * Rows for a fixed provider order, so two cards can be compared line by line.
  * A provider with no snapshot still gets a row (0 processes, no windows) — the card
  * says "nothing reported" rather than silently dropping the agent.

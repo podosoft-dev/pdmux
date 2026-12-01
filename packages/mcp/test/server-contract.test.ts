@@ -6,6 +6,10 @@ import {
   PDMUX_FLEET_TOOL_NAMES,
   PDMUX_TOOL_NAMES,
   createPdmuxMcpServer,
+  type EnrollmentStatusReport,
+  type HostMetricsReport,
+  type HostSessionsReport,
+  type HostUsageReport,
   type PdmuxFleetGateway,
   type PdmuxHostGateway,
   type PdmuxTier,
@@ -38,6 +42,45 @@ import {
  * and every tier.
  */
 
+/**
+ * ⚠ THE FAKES ANSWER IN THE REAL SHAPES (`HostMetricsReport` and the rest), and the
+ * host they describe is OFFLINE: the case a model got wrong when these tools passed
+ * the stored heartbeat through. The shapes themselves are built and tested in
+ * `apps/api/src/mcp/host-reports.spec.ts`.
+ */
+const OFFLINE_SESSIONS: HostSessionsReport = {
+  online: false,
+  lastSeenAt: "2026-11-30T06:00:00.000Z",
+  sessions: [],
+  note: "The host is not online (last seen 2026-11-30T06:00:00.000Z), so its sessions are not known now.",
+};
+const OFFLINE_USAGE: HostUsageReport = { online: false, lastSeenAt: OFFLINE_SESSIONS.lastSeenAt, agents: [], note: "not online" };
+const NO_ENROLLMENT: EnrollmentStatusReport = {
+  status: "none",
+  createdAt: null,
+  expiresAt: null,
+  consumedAt: null,
+  consumedIp: null,
+  revokedAt: null,
+  note: "No enrollment code was ever made for this host.",
+};
+const EMPTY_STATS = { latest: null, min: null, max: null, avg: null };
+function metricsReport(windowSec: number): HostMetricsReport {
+  return {
+    windowSec,
+    stepSec: 30,
+    samples: 0,
+    steps: Math.floor(windowSec / 30) + 1,
+    latestAt: null,
+    unit: "percent",
+    cpu: EMPTY_STATS,
+    memory: EMPTY_STATS,
+    swap: EMPTY_STATS,
+    disk: EMPTY_STATS,
+  };
+}
+const metricsCalls: Array<{ windowSec: number; includeSeries: boolean }> = [];
+
 /** Records what was called; every method answers so a tool can be driven. */
 function fakeGateway(): PdmuxHostGateway & { calls: string[] } {
   const calls: string[] = [];
@@ -63,10 +106,13 @@ function fakeGateway(): PdmuxHostGateway & { calls: string[] } {
         capabilities: ["exec"],
         lastSeenAt: null,
       }),
-    metrics: (windowSec) => note("metrics", { windowSec }),
-    sessions: () => note("sessions", []),
+    metrics: (windowSec, includeSeries) => {
+      metricsCalls.push({ windowSec, includeSeries });
+      return note("metrics", metricsReport(windowSec));
+    },
+    sessions: () => note("sessions", OFFLINE_SESSIONS),
     services: () => note("services", []),
-    usage: () => note("usage", []),
+    usage: () => note("usage", OFFLINE_USAGE),
     repos: () => note("repos", []),
     enrollmentPlan: () =>
       note("enrollmentPlan", {
@@ -124,16 +170,16 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     calls,
     listHosts: () => note("listHosts", []),
     detail: (hostId) => note(`detail:${hostId}`, { id: hostId, label: "build-01" }),
-    metrics: (hostId, windowSec) => note(`metrics:${hostId}`, { windowSec }),
-    sessions: (hostId) => note(`sessions:${hostId}`, []),
+    metrics: (hostId, windowSec) => note(`metrics:${hostId}`, metricsReport(windowSec)),
+    sessions: (hostId) => note(`sessions:${hostId}`, OFFLINE_SESSIONS),
     services: (hostId) => note(`services:${hostId}`, []),
-    usage: (hostId) => note(`usage:${hostId}`, []),
+    usage: (hostId) => note(`usage:${hostId}`, OFFLINE_USAGE),
     repos: (hostId) => note(`repos:${hostId}`, []),
     createHost: (input) => note("createHost", { hostId: "h-new", hostLabel: input.label ?? "" }),
     updateHost: (hostId) => note(`updateHost:${hostId}`, { id: hostId }),
     enrollment: (hostId) => note(`enrollment:${hostId}`, { hostId }),
     enrollmentPlan: (hostId) => note(`enrollmentPlan:${hostId}`, plan({ hostId })),
-    enrollmentStatus: (hostId) => note(`enrollmentStatus:${hostId}`, {}),
+    enrollmentStatus: (hostId) => note(`enrollmentStatus:${hostId}`, NO_ENROLLMENT),
     updateAgent: (hostId) => note(`updateAgent:${hostId}`, {}),
     updateAgentPlan: (hostId) => note(`updateAgentPlan:${hostId}`, plan({ hostId })),
     agentUpdateStatus: (hostId) => note(`agentUpdateStatus:${hostId}`, {}),
@@ -244,6 +290,30 @@ describe("[TC-PDMCP-070] the tool surface a client is offered", () => {
     // The tool hands back a line for a person to run: installing means a shell on
     // the target machine, and that belongs to whoever is sitting at it.
     expect(install?.description).toMatch(/does NOT run|not run anything/i);
+  });
+});
+
+describe("[TC-PDMCP-073] the read tools say when their answer is not current", () => {
+  it("[TC-PDMCP-073] tells the model an offline host's lists are unknown, not empty", async () => {
+    const { client } = await connect(true);
+    const tools = (await client.listTools()).tools;
+    for (const name of ["host_sessions", "host_usage"]) {
+      expect(tools.find((tool) => tool.name === name)?.description).toMatch(/online: false/);
+    }
+    const result = await client.callTool({ name: "host_sessions", arguments: {} });
+    // The gateway's own words reach the model, note included.
+    expect(JSON.parse((result.content as Array<{ text: string }>)[0]!.text)).toMatchObject({ online: false, sessions: [] });
+  });
+
+  it("[TC-PDMCP-073] summarises metrics unless the series is asked for", async () => {
+    const { client } = await connect(true);
+    metricsCalls.length = 0;
+    await client.callTool({ name: "host_metrics", arguments: {} });
+    await client.callTool({ name: "host_metrics", arguments: { windowSec: 600, includeSeries: true } });
+    expect(metricsCalls).toEqual([
+      { windowSec: 3_600, includeSeries: false },
+      { windowSec: 600, includeSeries: true },
+    ]);
   });
 });
 

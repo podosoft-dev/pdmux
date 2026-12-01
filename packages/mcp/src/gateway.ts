@@ -43,6 +43,94 @@ export interface HostSummary {
   lastSeenAt: string | null;
 }
 
+/**
+ * ⚠ THE READ TOOLS ANSWER WITH WHAT IS TRUE NOW, NOT WITH WHAT WAS LAST STORED.
+ *
+ * A host's sessions and agent budgets live in its last heartbeat, which stays in the
+ * database after the agent goes away. Handed over as-is, a model reported a host that
+ * had been off for days as running its sessions with "95% left" (the dashboard had
+ * already learned not to, 2026-10-26). So every report says whether the host is live,
+ * and a host that is not reports nothing, with a `note` saying why.
+ */
+export interface HostSessionsReport {
+  online: boolean;
+  lastSeenAt: string | null;
+  /** Empty when the host is not live: they are unknown until its agent reconnects. */
+  sessions: Array<{
+    name: string;
+    backend?: "native" | "tmux";
+    /** Clients attached right now. */
+    attached: number;
+    windows: number;
+    /** Names a tmux session had before it was renamed through pdmux. */
+    previousNames?: string[];
+  }>;
+  note?: string;
+}
+
+export interface AgentBudgetWindow {
+  key: string;
+  label: string | null;
+  usedPct: number;
+  remainingPct: number;
+  /** When this window resets, ISO 8601. A window whose reset passed is left out. */
+  resetsAt: string | null;
+}
+
+export interface AgentBudget {
+  provider: string;
+  /** Processes of that CLI running on the host at the last report. */
+  processes: number;
+  /** When the agent read these numbers, ISO 8601. */
+  reportedAt: string | null;
+  windows: AgentBudgetWindow[];
+}
+
+export interface HostUsageReport {
+  online: boolean;
+  lastSeenAt: string | null;
+  /** Empty when the host is not live. */
+  agents: AgentBudget[];
+  note?: string;
+}
+
+/** One metric over the window, in percent. `null` when nothing was measured. */
+export interface MetricStats {
+  latest: number | null;
+  min: number | null;
+  max: number | null;
+  avg: number | null;
+}
+
+export interface HostMetricsReport {
+  windowSec: number;
+  stepSec: number;
+  /** Steps in the window that have a sample; the rest are gaps (host off or not reporting). */
+  samples: number;
+  steps: number;
+  /** Time of the newest sample, ISO 8601, or `null` when the window has none. */
+  latestAt: string | null;
+  unit: "percent";
+  cpu: MetricStats;
+  memory: MetricStats;
+  swap: MetricStats;
+  disk: MetricStats;
+  /** Only with `includeSeries`: at most 120 averaged points, oldest first. */
+  series?: Array<{ at: string; cpu: number | null; memory: number | null; swap: number | null; disk: number | null }>;
+}
+
+export interface EnrollmentStatusReport {
+  /** `none` when no code was ever made for this host. */
+  status: "none" | "live" | "expired" | "consumed" | "revoked";
+  createdAt: string | null;
+  expiresAt: string | null;
+  consumedAt: string | null;
+  consumedIp: string | null;
+  revokedAt: string | null;
+  /** What the status means for an install that did not come online. */
+  note: string;
+}
+
 export interface ExecOutcome {
   exitCode: number;
   stdout: string;
@@ -71,10 +159,10 @@ export interface EnrollmentOffer {
  */
 export interface PdmuxHostGateway {
   detail(): Promise<HostSummary>;
-  metrics(windowSec: number): Promise<unknown>;
-  sessions(): Promise<unknown>;
+  metrics(windowSec: number, includeSeries: boolean): Promise<HostMetricsReport>;
+  sessions(): Promise<HostSessionsReport>;
   services(): Promise<unknown>;
-  usage(): Promise<unknown>;
+  usage(): Promise<HostUsageReport>;
   repos(): Promise<unknown>;
   /**
    * What minting would retire, or `null` when nothing is live.
@@ -223,10 +311,10 @@ export interface PdmuxFleetGateway {
   listHosts(filter: { onlineOnly?: boolean; tag?: string; query?: string }): Promise<HostBrief[]>;
 
   detail(hostId: string): Promise<HostSummary>;
-  metrics(hostId: string, windowSec: number): Promise<unknown>;
-  sessions(hostId: string): Promise<unknown>;
+  metrics(hostId: string, windowSec: number, includeSeries: boolean): Promise<HostMetricsReport>;
+  sessions(hostId: string): Promise<HostSessionsReport>;
   services(hostId: string): Promise<unknown>;
-  usage(hostId: string): Promise<unknown>;
+  usage(hostId: string): Promise<HostUsageReport>;
   repos(hostId: string): Promise<unknown>;
 
   createHost(input: CreateHostInput): Promise<FleetEnrollmentOffer>;
@@ -235,7 +323,7 @@ export interface PdmuxFleetGateway {
   enrollment(hostId: string): Promise<FleetEnrollmentOffer>;
   /** `null` when there is no live code to void — then minting needs no confirmation. */
   enrollmentPlan(hostId: string): Promise<DestroyPlan | null>;
-  enrollmentStatus(hostId: string): Promise<unknown>;
+  enrollmentStatus(hostId: string): Promise<EnrollmentStatusReport>;
 
   updateAgent(hostId: string, input: { version?: string; force: boolean }): Promise<unknown>;
   updateAgentPlan(hostId: string, input: { version?: string }): Promise<DestroyPlan>;

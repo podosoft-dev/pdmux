@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- MCP: `host_sessions` and `host_usage` say whether the host is online, and a host
+  that is not reports no sessions or budgets (with when it was last seen) instead of
+  its last heartbeat, which a model read as current. A budget window whose reset has
+  passed is left out, as on the dashboard; the rule now lives in one place in core.
+- MCP: `host_metrics` answers with latest, min, max and average in percent and how
+  many steps had a sample. The aligned arrays came back only from the chart's API:
+  a day was about 150 KB. `includeSeries` adds at most 120 averaged points.
+- MCP: `host_enrollment_status` reports the newest code in any state (`consumed`
+  means the installer did redeem it) and `none` when there is none. It used to skip
+  redeemed and revoked codes and answer "done".
+
 ## 0.17.32
 
 - The desktop app's web server bundles its runtime dependencies too. 0.17.31's

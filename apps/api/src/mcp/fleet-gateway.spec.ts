@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from "bun:test";
 import "reflect-metadata";
 
 import { AppException } from "../common/app-exception";
+import { buildSeries } from "../metrics/metric-series";
 import { ApiFleetGateway } from "./fleet-gateway";
 import type { McpUserIdentity } from "./user-mcp-keys.service";
 
@@ -90,7 +91,8 @@ function context(identity: McpUserIdentity = IDENTITY) {
   const gateway = new ApiFleetGateway(identity, {
     hosts: hosts as never,
     hostServices: { list: scoped("services", []) } as never,
-    metrics: { series: mock(async () => ({ points: [] })) } as never,
+    // The real series shape: an empty hour on the 30 s grid, as `MetricsService.series` builds it.
+    metrics: { series: mock(async () => buildSeries([], { now: new Date(), windowSec: 3_600, stepSec: 30 })) } as never,
     git: { listRepos: scoped("repos", []) } as never,
     // ⚠ THE FAKES REFUSE A FOREIGN SCOPE TOO, because the real services do. A fake
     // that answered for any scope would let the gateway reach past `hosts.get` and
@@ -98,6 +100,7 @@ function context(identity: McpUserIdentity = IDENTITY) {
     enrollments: {
       create: scoped("enrollment", { id: "e1", code: "pdmxe_AAAAA-BBBBB-CCCCC-DDDDD", expiresAt: new Date().toISOString(), expiresInSec: 900 }),
       current: scoped("enrollment", null),
+      latest: scoped("enrollment", null),
     } as never,
     exec: { run: scoped("exec", { exitCode: 0, stdout: "", stderr: "", truncated: false, timedOut: false, code: null, message: "" }) } as never,
     updates: {
@@ -117,7 +120,7 @@ function context(identity: McpUserIdentity = IDENTITY) {
 /** Every method that names a machine, and what it is called with. */
 const NAMED: [string, (g: ApiFleetGateway, hostId: string) => Promise<unknown>][] = [
   ["detail", (g, h) => g.detail(h)],
-  ["metrics", (g, h) => g.metrics(h, 3600)],
+  ["metrics", (g, h) => g.metrics(h, 3600, false)],
   ["sessions", (g, h) => g.sessions(h)],
   ["services", (g, h) => g.services(h)],
   ["usage", (g, h) => g.usage(h)],
@@ -266,4 +269,45 @@ describe("[TC-PDMCP-055] the effective tier is what gates, not the granted one",
     });
   });
 
+});
+
+/**
+ * The reads answer with what is true now (`host-reports.ts`). These go through the
+ * gateway so the wiring is covered too: a host that went offline still has its last
+ * heartbeat in the row, and that row is what used to come back.
+ */
+describe("[TC-PDMCP-073] the reads say whether they are current", () => {
+  const offlineRow = {
+    id: MINE,
+    label: "build-01",
+    online: false,
+    lastSeenAt: "2026-11-30T06:00:00.000Z",
+    sessions: [{ name: "w1", backend: "native", attached: 1, windows: 1 }],
+    usage: [{ provider: "claude", processes: 1, ts: 1_764_482_400, windows: [{ key: "weekly", usedPct: 5, remainingPct: 95, resetsAt: null }] }],
+  };
+
+  it("reports no sessions or budgets for a host that is offline", async () => {
+    const { gateway, hosts } = context();
+    hosts.list.mockImplementation(async () => [offlineRow] as never);
+
+    const sessions = await gateway.sessions(MINE);
+    const usage = await gateway.usage(MINE);
+
+    expect(sessions).toMatchObject({ online: false, lastSeenAt: offlineRow.lastSeenAt, sessions: [] });
+    expect(usage).toMatchObject({ online: false, agents: [] });
+    expect(sessions.note).toContain("not online");
+  });
+
+  it("answers a host with no enrollment code with none, not done", async () => {
+    const { gateway } = context();
+    expect(await gateway.enrollmentStatus(MINE)).toMatchObject({ status: "none" });
+  });
+
+  it("summarises metrics instead of returning the chart's arrays", async () => {
+    const { gateway } = context();
+    const report = await gateway.metrics(MINE, 3_600, false);
+    expect(report).toMatchObject({ unit: "percent", samples: 0, latestAt: null });
+    expect(report).not.toHaveProperty("t");
+    expect(report.series).toBeUndefined();
+  });
 });
