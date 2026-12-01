@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.17.33
+
+- The gateway no longer drops the web server for 10 seconds after one failed
+  request. PodoKit 1.9.5 renders its passive health check as 1s: a request with a
+  body whose first attempt failed was retried with an already closed body, which
+  marked the only web container down, and the always-open fleet event stream kept
+  that mark, so every request failed with "no upstreams available" for several
+  seconds (seen on 2026-10-26, 10-30 and during the 0.17.28 deploy). The web build's
+  dependency bundling now comes from the managed config (PodoKit 1.9.4).
 - MCP: `host_sessions` and `host_usage` say whether the host is online, and a host
   that is not reports no sessions or budgets (with when it was last seen) instead of
   its last heartbeat, which a model read as current. A budget window whose reset has
