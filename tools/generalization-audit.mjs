@@ -88,6 +88,7 @@ const FORBIDDEN = [
 	{ digest: '838e33f363bbbcea', mode: 'exact', what: 'an unrelated account identity' },
 	{ digest: '1c625f07b9da2759', mode: 'exact', what: 'the original secret store, not a dependency here' },
 	{ digest: '70d784102340baee', mode: 'exact', what: 'the terminal server pdmux replaced with its own PTY' },
+	{ digest: 'aa9ea3a8ad3f30ae', mode: 'exact', what: 'an internal inference server, shown as a provider in recorded AI CLI screens' },
 ];
 
 /**
