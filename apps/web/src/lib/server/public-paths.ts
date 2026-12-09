@@ -11,4 +11,5 @@ export const APP_PUBLIC_PATHS: readonly string[] = [
   // session; the enrollment code it carries is what authorizes the host.
   "/install.sh",
   "/desktop/connect",
+  "/mobile/connect",
 ];

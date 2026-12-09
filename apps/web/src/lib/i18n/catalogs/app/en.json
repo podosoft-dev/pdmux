@@ -1,4 +1,10 @@
 {
+  "mobileConnect": {
+    "title": "Connect PDMux for iOS",
+    "description": "Allow the PDMux app to use this account on your device.",
+    "approve": "Connect app",
+    "failed": "Could not connect. Try again from the app."
+  },
   "vm": {
     "settings": {
       "title": "VM providers",

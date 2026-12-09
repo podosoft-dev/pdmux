@@ -1,0 +1,479 @@
+import SwiftTerm
+import SwiftUI
+
+enum TerminalKind: Hashable {
+    case native, tmux, shell
+
+    var backend: String? {
+        switch self {
+        case .native: "native"
+        case .tmux: "tmux"
+        case .shell: nil
+        }
+    }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .native: "terminal.kind.native"
+        case .tmux: "terminal.kind.tmux"
+        case .shell: "terminal.kind.shell"
+        }
+    }
+
+    var description: LocalizedStringKey {
+        switch self {
+        case .native: "terminal.kind.nativeHint"
+        case .tmux: "terminal.kind.tmuxHint"
+        case .shell: "terminal.kind.shellHint"
+        }
+    }
+}
+
+struct TerminalTarget: Equatable {
+    let hostID: String
+    var name: String?
+    var kind: TerminalKind
+    var sessionId: String?
+    var tmuxId: String?
+    var intent: String
+}
+
+@MainActor
+@Observable
+final class TerminalSession: NSObject, TerminalViewDelegate {
+    enum Status {
+        case idle, connecting, reconnecting, ready, unavailable, ended, restored
+    }
+
+    private(set) var target: TerminalTarget?
+    private(set) var status: Status = .idle
+    private(set) var instance = UUID()
+    private(set) var keyboardFocused = false
+    private(set) var sshFailure: SSHFailure?
+    @ObservationIgnored private var runner: Task<Void, Never>?
+    @ObservationIgnored private var runID = UUID()
+    @ObservationIgnored private var socket: URLSessionWebSocketTask?
+    @ObservationIgnored private var output: AsyncStream<String>.Continuation?
+    @ObservationIgnored private var cols = 80
+    @ObservationIgnored private var rows = 24
+    @ObservationIgnored private var sequence: Int?
+    @ObservationIgnored private var isDemo = false
+    #if DEBUG
+    @ObservationIgnored private var demoLine = ""
+    #endif
+    @ObservationIgnored private var missedInput = false
+    @ObservationIgnored private var renderIsLocal = false
+    // The relay limits client pane IDs to 32 characters.
+    @ObservationIgnored private let termID = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+    @ObservationIgnored private var api: PDMuxAPI?
+    @ObservationIgnored private var ssh: SSHConnection?
+    @ObservationIgnored private let network: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        return URLSession(configuration: config, delegate: SameOriginSession(), delegateQueue: nil)
+    }()
+
+    @ObservationIgnored lazy var surface: PDMuxTerminalView = makeSurface()
+
+    private func makeSurface() -> PDMuxTerminalView {
+        let view = PDMuxTerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: 14, weight: .regular))
+        view.terminalDelegate = self
+        view.applyPalette()
+        view.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: PDMuxTerminalView, _) in
+            view.applyPalette()
+        }
+        view.inputAccessoryView = nil
+        view.focusChanged = { [weak self, weak view] focused in
+            Task { @MainActor in
+                guard let self, let view, self.surface === view else { return }
+                self.keyboardFocused = focused
+            }
+        }
+        view.accessibilityIdentifier = "terminal-surface"
+        return view
+    }
+
+    var acceptsInput: Bool { status == .ready || status == .restored }
+
+    func toggleKeyboard() {
+        if keyboardFocused { _ = surface.resignFirstResponder() }
+        else { _ = surface.becomeFirstResponder() }
+    }
+
+    func dismissKeyboard() {
+        if keyboardFocused { _ = surface.resignFirstResponder() }
+    }
+
+    func open(_ target: TerminalTarget, api: PDMuxAPI?) {
+        if let active = self.target, active == target, runner != nil || isDemo { return }
+        close()
+        self.target = target
+        self.api = api
+        surface = makeSurface()
+        instance = UUID()
+        #if DEBUG
+        if api == nil {
+            isDemo = true
+            demoLine = ""
+            status = .ready
+            render("\u{1b}[32mworkspace@build-mac\u{1b}[0m ~/work\r\n$ git status --short\r\n$ ")
+            return
+        }
+        #endif
+        resume()
+    }
+
+    func resume() {
+        guard runner == nil, let api, let target, status != .ended, status != .unavailable else { return }
+        let id = UUID()
+        runID = id
+        runner = Task { [weak self] in
+            await self?.connect(api: api, hostID: target.hostID, id: id)
+            guard self?.runID == id else { return }
+            self?.runner = nil
+        }
+    }
+
+    func openSSH(endpoint: SSHEndpoint, authentication: SSHAuthentication) {
+        close()
+        target = TerminalTarget(hostID: endpoint.host, name: nil, kind: .shell, intent: "create")
+        surface = makeSurface()
+        status = .connecting
+        let known = UserDefaults.standard.string(forKey: endpoint.trustKey)
+        let id = runID
+        let size = (cols: cols, rows: rows)
+        let (stream, events) = AsyncStream<SSHEvent>.makeStream(bufferingPolicy: .bufferingOldest(256))
+
+        runner = Task { [weak self] in
+            let connector = Task { [weak self] in
+                do {
+                    let connection = try await SSHConnection.connect(
+                        to: endpoint, authentication: authentication, knownKey: known,
+                        columns: size.cols, rows: size.rows, events: events
+                    )
+                    guard let self, self.runID == id, !Task.isCancelled else {
+                        connection.close()
+                        return
+                    }
+                    self.ssh = connection
+                    connection.resize(columns: self.cols, rows: self.rows)
+                } catch {
+                    events.finish()
+                }
+            }
+            let deadline = Task {
+                do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                guard let self, self.runID == id, self.status == .connecting else { return }
+                events.finish()
+            }
+            defer { deadline.cancel(); connector.cancel(); events.finish() }
+
+            for await event in stream {
+                guard let self, self.runID == id, !Task.isCancelled else { return }
+                switch event {
+                case .ready:
+                    self.status = .ready
+                    deadline.cancel()
+                case .output(let bytes):
+                    self.surface.feed(byteArray: [UInt8](bytes)[...])
+                case .failed(let error):
+                    self.sshFailure = error
+                    self.status = .unavailable
+                case .ended:
+                    if self.status == .ready { self.status = .ended }
+                }
+            }
+            guard let self, self.runID == id else { return }
+            self.ssh?.close()
+            self.ssh = nil
+            self.runner = nil
+            if self.status == .connecting { self.status = .unavailable }
+            if self.status == .ready { self.status = .ended }
+        }
+    }
+
+    func pause() {
+        guard runner != nil else { return }
+        interrupt()
+        status = target?.kind == .shell ? .ended : .reconnecting
+    }
+
+    func close() {
+        dismissKeyboard()
+        keyboardFocused = false
+        interrupt()
+        target = nil
+        api = nil
+        sshFailure = nil
+        isDemo = false
+        status = .idle
+        instance = UUID()
+    }
+
+    private func interrupt() {
+        runID = UUID()
+        runner?.cancel()
+        runner = nil
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        output?.finish()
+        output = nil
+        ssh?.close()
+        ssh = nil
+    }
+
+    private func connect(api: PDMuxAPI, hostID: String, id: UUID) async {
+        var attempts = 0
+        guard let request = try? api.terminalRequest(hostID: hostID) else { status = .unavailable; return }
+
+        while !Task.isCancelled, let target, runID == id {
+            status = attempts == 0 && status != .reconnecting ? .connecting : .reconnecting
+            missedInput = false
+            sequence = nil
+            let connection = network.webSocketTask(with: request)
+            connection.maximumMessageSize = 1_048_576
+            socket = connection
+            let (frames, sender) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingOldest(256))
+            output = sender
+            connection.resume()
+
+            let writer = Task {
+                do {
+                    for await frame in frames { try await connection.send(.string(frame)) }
+                } catch {
+                    connection.cancel(with: .goingAway, reason: nil)
+                }
+            }
+            let deadline = Task {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                connection.cancel(with: .goingAway, reason: nil)
+            }
+            let heartbeat = Task {
+                do {
+                    while !Task.isCancelled {
+                        try await Task.sleep(for: .seconds(10))
+                        connection.sendPing { error in
+                            if error != nil { connection.cancel(with: .goingAway, reason: nil) }
+                        }
+                    }
+                } catch {
+                    connection.cancel(with: .goingAway, reason: nil)
+                }
+            }
+
+            send(type: "open", fields: ["target": targetJSON(target)])
+            do {
+                while !Task.isCancelled, runID == id, socket === connection {
+                    let message = try await connection.receive()
+                    guard !Task.isCancelled, runID == id, socket === connection else { break }
+                    guard let frame = parse(message) else { continue }
+                    switch frame.type {
+                    case "ready":
+                        deadline.cancel()
+                        attempts = 0
+                        self.target?.intent = "attach"
+                        if let value = frame.sessionId { self.target?.sessionId = value }
+                        if let value = frame.tmuxId { self.target?.tmuxId = value }
+                        if frame.backend == "native" { self.target?.kind = .native }
+                        status = frame.restored?.reason == "reboot" ? .restored : .ready
+                    case "screen":
+                        if let incoming = frame.sequence, incoming > (sequence ?? -1), let data = frame.data {
+                            sequence = incoming
+                            render(data)
+                        }
+                    case "output":
+                        if let data = frame.data { render(data) }
+                    case "error":
+                        // The server pairs a failed open with exit. Allow the socket to report closure.
+                        status = .unavailable
+                    case "exit":
+                        if status != .unavailable { status = .ended }
+                    default:
+                        break
+                    }
+                    if status == .ended || status == .unavailable { break }
+                }
+            } catch {
+                if !Task.isCancelled, socket === connection,
+                   let response = connection.response as? HTTPURLResponse, [401, 403, 404].contains(response.statusCode) {
+                    status = .unavailable
+                }
+            }
+
+            deadline.cancel()
+            heartbeat.cancel()
+            sender.finish()
+            writer.cancel()
+            connection.cancel(with: .goingAway, reason: nil)
+            guard !Task.isCancelled, runID == id, socket === connection else { return }
+            output = nil
+            socket = nil
+            guard status != .ended, status != .unavailable else { return }
+            guard target.kind != .shell else { status = .ended; return }
+            attempts = min(attempts + 1, 6)
+            status = .reconnecting
+            let seconds = min(20, 1 << (attempts - 1))
+            do { try await Task.sleep(for: .seconds(Double(seconds) * Double.random(in: 0.8...1.2))) }
+            catch { return }
+        }
+    }
+
+    private func targetJSON(_ target: TerminalTarget) -> [String: Any] {
+        var value: [String: Any] = [
+            "kind": target.kind == .shell ? "shell" : "session", "cols": cols, "rows": rows,
+        ]
+        value["backend"] = target.kind.backend
+        value["session"] = target.name
+        value["intent"] = target.kind == .shell ? nil : target.intent
+        value["sessionId"] = target.sessionId
+        value["tmuxId"] = target.tmuxId
+        return value
+    }
+
+    private func parse(_ message: URLSessionWebSocketTask.Message) -> TerminalFrame? {
+        let content: Data
+        switch message {
+        case .string(let string): content = Data(string.utf8)
+        case .data(let data): content = data
+        @unknown default: return nil
+        }
+        guard let frame = try? JSONDecoder().decode(TerminalFrame.self, from: content),
+              frame.termId == termID else { return nil }
+        return frame
+    }
+
+    private func render(_ data: String) {
+        let wasRendering = renderIsLocal
+        renderIsLocal = target?.kind == .native
+        surface.feed(text: data)
+        renderIsLocal = wasRendering
+    }
+
+    private func send(type: String, fields: [String: Any]) {
+        guard !missedInput, let output,
+              let data = try? JSONSerialization.data(withJSONObject: fields.merging(["type": type, "termId": termID]) { current, _ in current }),
+              let text = String(data: data, encoding: .utf8) else { return }
+        if case .dropped = output.yield(text) {
+            missedInput = true
+            socket?.cancel(with: .goingAway, reason: nil)
+        }
+    }
+
+    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        guard source === surface, newCols > 0, newRows > 0 else { return }
+        let width = min(1000, newCols)
+        let height = min(500, newRows)
+        guard width != cols || height != rows else { return }
+        cols = width
+        rows = height
+        ssh?.resize(columns: cols, rows: rows)
+        send(type: "resize", fields: ["cols": cols, "rows": rows])
+    }
+
+    func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        guard !renderIsLocal, source === surface, acceptsInput else { return }
+        if let ssh {
+            ssh.send(data)
+            return
+        }
+        guard let text = String(bytes: data, encoding: .utf8) else { return }
+        #if DEBUG
+        if isDemo {
+            applyDemoInput(text)
+            return
+        }
+        #endif
+        send(type: "input", fields: ["data": text])
+    }
+
+    #if DEBUG
+    private func applyDemoInput(_ input: String) {
+        if input.hasPrefix("\u{1b}") { return }
+        for key in input {
+            switch key {
+            case "\u{7f}", "\u{8}":
+                if !demoLine.isEmpty {
+                    demoLine.removeLast()
+                    render("\r\u{1b}[K$ \(demoLine)")
+                }
+            case "\r", "\n", "\r\n":
+                demoLine = ""
+                render("\r\n$ ")
+            case "\u{3}":
+                demoLine = ""
+                render("^C\r\n$ ")
+            default:
+                guard key.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { continue }
+                demoLine.append(key)
+                render(String(key))
+            }
+        }
+    }
+    #endif
+
+    func setTerminalTitle(source: TerminalView, title: String) {}
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    func scrolled(source: TerminalView, position: Double) {}
+    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+
+    func scrollHistory(_ delta: Int) {
+        send(type: "viewport", fields: ["x": 0, "y": 0, "follow": false, "history": delta])
+    }
+
+    func followCursor() {
+        send(type: "viewport", fields: ["x": 0, "y": 0, "follow": true])
+    }
+}
+
+final class PDMuxTerminalView: TerminalView {
+    var focusChanged: ((Bool) -> Void)?
+
+    func applyPalette() {
+        nativeBackgroundColor = UIColor.terminalBackground.resolvedColor(with: traitCollection)
+        nativeForegroundColor = traitCollection.userInterfaceStyle == .dark
+            ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.12, alpha: 1)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        applyPalette()
+        focusChanged?(window != nil && isFirstResponder)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let focused = super.becomeFirstResponder()
+        if focused { focusChanged?(true) }
+        return focused
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { focusChanged?(false) }
+        return resigned
+    }
+}
+
+extension UIColor {
+    static let terminalBackground = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 0.09, alpha: 1) : .systemBackground
+    }
+}
+
+private struct TerminalFrame: Decodable {
+    struct Restore: Decodable { let reason: String }
+    let type: String
+    let termId: String
+    let backend: String?
+    let sessionId: String?
+    let tmuxId: String?
+    let restored: Restore?
+    let data: String?
+    let sequence: Int?
+}
+
+struct TerminalSurface: UIViewRepresentable {
+    let session: TerminalSession
+
+    func makeUIView(context: Context) -> TerminalView { session.surface }
+    func updateUIView(_ view: TerminalView, context: Context) {}
+}

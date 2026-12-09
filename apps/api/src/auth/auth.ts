@@ -20,6 +20,7 @@ import { authBaseUrl, authSecret } from "./auth-environment";
 import { isMaintenanceCommand } from "./maintenance";
 import { CLIENT_ADDRESS_HEADER } from "../core/client-address";
 import { revokeEveryOtherSession } from "./revoke-other-sessions";
+import { mobileAuth } from "./mobile-auth";
 import { adminEmailsFrom, becomesAdministrator } from "./admin-emails";
 // podokit:begin:auth-imports
 import { admin } from "better-auth/plugins";
@@ -113,6 +114,7 @@ export function buildAuth(config: AuthConfig) {
     revokeEveryOtherSession(),
     desktopLocalAuth(),
     electron({ clientID: "pdmux-desktop" }),
+    mobileAuth(),
     // The issuer is the account name authenticator apps show.
     twoFactor({ issuer: config.appName }),
     magicLink({

@@ -35,4 +35,5 @@ export const APP_RELAYED_RESPONSE_HEADERS: readonly string[] = [
   "mcp-protocol-version",
   "mcp-session-id",
   "www-authenticate",
+  "set-auth-token",
 ];

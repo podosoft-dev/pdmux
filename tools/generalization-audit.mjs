@@ -221,6 +221,9 @@ const PATTERN_ALLOW = [
 	{ file: 'apps/web/src/lib/i18n/catalogs/admin-dashboard/ko.json', ids: ['korean'] },
 	{ file: 'apps/web/test/i18n-placeholders.test.ts', ids: ['korean'] },
 	{ file: 'apps/web/test/layout-store.test.ts', ids: ['korean'] },
+	// iOS bundles these translations for system prompts and the app UI.
+	{ file: 'apps/ios/PDMux/ko.lproj/InfoPlist.strings', ids: ['korean'] },
+	{ file: 'apps/ios/PDMux/ko.lproj/Localizable.strings', ids: ['korean'] },
 	// PodoKit's message loader spec asserts a value from the Korean catalogue.
 	{ file: 'apps/web/src/lib/i18n/messages.test.ts', ids: ['korean'] },
 	// The public first-party sign-in default is a user-requested client feature.

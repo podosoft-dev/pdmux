@@ -6,4 +6,4 @@
  * landing page. PodoKit creates this file once and never overwrites it.
  */
 // The landing page is the signed-in terminal workspace, not a public page.
-export const APP_NON_INDEXABLE_PATHS: readonly string[] = ["/"];
+export const APP_NON_INDEXABLE_PATHS: readonly string[] = ["/", "/mobile/connect"];
