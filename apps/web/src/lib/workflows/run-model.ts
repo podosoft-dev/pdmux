@@ -12,6 +12,12 @@ import type { WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./typ
 /** Runs that have not finished: the status tab lists these. */
 export const ACTIVE_RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
 
+/**
+ * Runs read per active status, and cards drawn at most: more unfinished runs than this is a
+ * list, not a glance. The list page counts with the same cap, so its badge and the board agree.
+ */
+export const STATUS_BOARD_LIMIT = 24;
+
 const ACTIVE_STEP_STATUSES: ReadonlySet<string> = new Set(["queued", "running", "waiting", "needs-attention"]);
 
 /** The cap on the timeline: a long-lived run with retries keeps its newest steps on screen. */

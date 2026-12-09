@@ -7,7 +7,8 @@ import { ready } from "../helpers/hydration";
  * header's inbox answers a question, the status tab answers another, and a run's graph is
  * read-only and fitted — while the four bottom tabs stay on screen and nothing covers them.
  *
- * The answer's toast lands above the tabs, not over them.
+ * The answer's toast lands above the tabs, not over them, and the status tab's count is on
+ * the list tab from the first paint.
  *
  * A real phone's shape: iPhone 13's user agent and touch, at the narrowest width the shell
  * supports (320px) and in Korean, the longest of the catalogues. The engine stays the
@@ -116,6 +117,16 @@ test("[TC-PDFLOW-016] on a phone, approvals are answered from the inbox and the 
 
     // The status tab: the run, where it is, and its question — answered there.
     const second = await startWaiting(request, workflowId);
+
+    // The status tab's count is read with the page. With the board's own reads refused, it is
+    // still on the list tab — before, it came only once the board had read every run.
+    const boardReads = "**/api/workflows/runs?status=*";
+    await page.route(boardReads, (route) => route.abort());
+    await ready(page, "/workflows");
+    await expect(page.getByTestId("workflows-tab-list")).toHaveAttribute("data-state", "active");
+    await expect(page.getByTestId("workflows-active-count")).toHaveText(/^[1-9]\d*$/);
+    await page.unroute(boardReads);
+
     await ready(page, "/workflows?tab=status");
     await expect(page.getByTestId("workflows-tab-status")).toHaveAttribute("data-state", "active");
     await expect(page.getByTestId("workflows-tab-status")).toContainText("현황");

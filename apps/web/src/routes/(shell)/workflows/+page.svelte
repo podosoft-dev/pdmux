@@ -51,7 +51,9 @@
    * re-run the shell's loader for a tab switch (see `mobile-view.svelte.ts`).
    */
   let view = $state(untrack(() => (page.url.searchParams.get("tab") === "status" ? "status" : "list")));
-  let activeCount = $state<number | null>(null);
+  /** The page's count until the board under the status tab reports its own. */
+  let reportedCount = $state<number | null>(null);
+  const activeCount = $derived(reportedCount ?? data.activeCount);
 
   function chooseView(next: string): void {
     view = next;
@@ -163,7 +165,7 @@
         <Tabs.Trigger value="list" data-testid="workflows-tab-list">{copy.tabs.list}</Tabs.Trigger>
         <Tabs.Trigger value="status" data-testid="workflows-tab-status">
           {copy.tabs.status}
-          {#if activeCount}<span class="bg-primary text-primary-foreground rounded-full px-1.5 text-[0.6875rem] tabular-nums" aria-label={fmt(copy.board.activeCount, { count: activeCount })}>{activeCount}</span>{/if}
+          {#if activeCount}<span data-testid="workflows-active-count" class="bg-primary text-primary-foreground rounded-full px-1.5 text-[0.6875rem] tabular-nums" aria-label={fmt(copy.board.activeCount, { count: activeCount })}>{activeCount}</span>{/if}
         </Tabs.Trigger>
       </Tabs.List>
       <Tabs.Content value="list" class="flex flex-col gap-4">
@@ -237,7 +239,7 @@
         {/if}
       </Tabs.Content>
       <Tabs.Content value="status">
-        <WorkflowStatusBoard onCount={(count) => (activeCount = count)} />
+        <WorkflowStatusBoard onCount={(count) => (reportedCount = count)} />
       </Tabs.Content>
     </Tabs.Root>
   {/if}

@@ -4,8 +4,9 @@
    * in which state, for how long, and the questions it is waiting on — answerable here.
    *
    * Read from REST: the unfinished runs by status, newest first and capped at
-   * `BOARD_LIMIT`, then each run's steps. Re-read when the fleet stream says workflows
-   * moved; a clock only advances the elapsed times.
+   * `STATUS_BOARD_LIMIT`, then each run's steps. Re-read when the fleet stream says workflows
+   * moved; a clock only advances the elapsed times. The count is reported as soon as the
+   * lists are in — it does not depend on the steps, and the tab's badge waits on it.
    */
   import { onDestroy, onMount } from "svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
@@ -14,16 +15,13 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "../api";
   import { typeLabel } from "../node-form";
-  import { ACTIVE_RUN_STATUSES, approvalOfStep, currentSteps, formatElapsed, runElapsedMs, runSession, stepElapsedMs } from "../run-model";
+  import { ACTIVE_RUN_STATUSES, STATUS_BOARD_LIMIT, approvalOfStep, currentSteps, formatElapsed, runElapsedMs, runSession, stepElapsedMs } from "../run-model";
   import type { WorkflowRunDetail } from "../types";
   import ApprovalCard from "./approval-card.svelte";
   import RunStatus from "./run-status.svelte";
   import StepStatus from "./step-status.svelte";
 
   let { onCount }: { onCount?: (count: number) => void } = $props();
-
-  /** Cards drawn at most; more than this many unfinished runs is a list, not a glance. */
-  const BOARD_LIMIT = 24;
 
   const shell = useShellState();
   const i18n = getI18n();
@@ -46,14 +44,14 @@
       do {
         again = false;
         try {
-          const lists = await Promise.all(ACTIVE_RUN_STATUSES.map((status) => workflowsApi.runsWith(status, BOARD_LIMIT)));
+          const lists = await Promise.all(ACTIVE_RUN_STATUSES.map((status) => workflowsApi.runsWith(status, STATUS_BOARD_LIMIT)));
           const newest = lists.flat().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
           total = newest.length;
+          onCount?.(total);
           // A run that finished between the two reads is a 404 now, and simply drops out.
-          const details = await Promise.all(newest.slice(0, BOARD_LIMIT).map((run) => workflowsApi.getRun(run.id).catch(() => null)));
+          const details = await Promise.all(newest.slice(0, STATUS_BOARD_LIMIT).map((run) => workflowsApi.getRun(run.id).catch(() => null)));
           runs = details.filter((run): run is WorkflowRunDetail => run !== null);
           phase = "ok";
-          onCount?.(total);
         } catch {
           phase = "failed";
         }
@@ -84,8 +82,8 @@
   {#if phase === "ok" && runs.length === 0}
     <p class="text-muted-foreground rounded-md border border-dashed p-6 text-center text-sm" data-testid="workflow-board-empty">{copy.board.empty}</p>
   {/if}
-  {#if total > BOARD_LIMIT}
-    <p class="text-muted-foreground text-xs">{fmt(copy.board.limited, { count: BOARD_LIMIT })}</p>
+  {#if total > STATUS_BOARD_LIMIT}
+    <p class="text-muted-foreground text-xs">{fmt(copy.board.limited, { count: STATUS_BOARD_LIMIT })}</p>
   {/if}
   <ul class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
     {#each runs as run (run.id)}
