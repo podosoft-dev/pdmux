@@ -19,7 +19,7 @@
   import type { WorkflowDefinition } from "@pdmux/core";
   import { getI18n } from "#lib/i18n/index.js";
   import { provideCanvasActions } from "../canvas-context";
-  import { toFlowEdges, toFlowNodes, type WorkflowFlowEdge, type WorkflowFlowNode } from "../canvas-model";
+  import { toFlowEdges, toFlowNodes, type NodeRunMark, type WorkflowFlowEdge, type WorkflowFlowNode } from "../canvas-model";
   import type { IssueIndex, Point } from "../graph";
   import CanvasControls from "./canvas-controls.svelte";
   import WorkflowEdge from "./workflow-edge.svelte";
@@ -42,7 +42,7 @@
     definition: WorkflowDefinition;
     issues: IssueIndex;
     editable?: boolean;
-    statuses?: ReadonlyMap<string, string>;
+    statuses?: ReadonlyMap<string, NodeRunMark>;
     fitKey?: number;
     onNodeClick?: (id: string) => void;
     onPaneClick?: () => void;

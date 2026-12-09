@@ -9,6 +9,7 @@
    * refuse is not offered.
    */
   import { beforeNavigate, goto, invalidate } from "$app/navigation";
+  import { page } from "$app/state";
   import { untrack } from "svelte";
   import { toast } from "svelte-sonner";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
@@ -60,7 +61,9 @@
 
   const editable = $derived(detail.ownerId === data.user.id || data.canManage);
   const problemsLabel = $derived(editor.issues.length > 0 ? fmt(copy.editor.problemCount, { count: editor.issues.length }) : copy.editor.noProblems);
-  let tab = $state("editor");
+  // `?tab=runs` comes back from a run's screen to the list it was opened from.
+  const requestedTab = untrack(() => page.url.searchParams.get("tab"));
+  let tab = $state(requestedTab === "runs" || requestedTab === "settings" ? requestedTab : "editor");
   let sheetOpen = $state(false);
   let paletteOpen = $state(false);
   let problemsOpen = $state(false);
@@ -73,9 +76,6 @@
   let leaveTo = $state<URL | null>(null);
   let leaving = false;
 
-  function change(next: WorkflowDefinition): void {
-    if (editable) editor.apply(next);
-  }
   /**
    * Where this page's toasts go. The shell's toaster sits bottom-right, which is exactly
    * where the node sheet keeps its footer (delete, done) — a save from the keyboard while
@@ -85,6 +85,9 @@
    */
   const toastPlace = $derived(sheetOpen ? { position: "top-center" as const } : {});
 
+  function change(next: WorkflowDefinition): void {
+    if (editable) editor.apply(next);
+  }
 
   function select(id: string): void {
     editor.selected = id;

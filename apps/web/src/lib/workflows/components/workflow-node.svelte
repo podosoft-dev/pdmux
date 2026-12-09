@@ -11,19 +11,31 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { WorkflowFlowNode } from "../canvas-model";
   import { nodeIcon } from "../node-icons";
+  import { stepTone } from "../run-model";
+  import StepStatus from "./step-status.svelte";
 
   let { data, selected }: NodeProps<WorkflowFlowNode> = $props();
   const i18n = getI18n();
   const Icon = $derived(nodeIcon(data.type));
   // Under a named card, the type says what it is; an unnamed one already shows the type.
   const detail = $derived(data.summary || (data.title !== data.typeLabel ? data.typeLabel : ""));
+  /**
+   * On a run's graph the second line is the step: its status as a word and its time,
+   * because a colour alone says nothing to a reader who cannot tell the colours apart.
+   * A node the run has not reached has no status and is drawn faint.
+   */
+  const onRun = $derived(data.status !== undefined);
+  const tone = $derived(stepTone(data.status));
 </script>
+
 
 <div
   class={[
     "bg-card text-card-foreground flex h-full w-full flex-col justify-center gap-0.5 rounded-md border px-3 py-2 shadow-xs",
-    data.problems > 0 ? "border-destructive" : selected ? "border-primary ring-primary/30 ring-2" : "border-border",
+    data.problems > 0 || tone === "bad" ? "border-destructive" : selected ? "border-primary ring-primary/30 ring-2" : tone === "active" ? "border-primary" : "border-border",
+    tone === "active" && !selected && "ring-primary/20 ring-2",
     data.trigger && "border-t-primary border-t-4",
+    data.run && !onRun && "opacity-60",
   ]}
   data-testid="workflow-node"
   data-node-id={data.id}
@@ -39,6 +51,11 @@
       <Badge variant="destructive" class="shrink-0" aria-label={fmt(i18n.t.workflows.editor.nodeProblems, { count: data.problems })} data-testid="workflow-node-problems">{data.problems}</Badge>
     {/if}
   </div>
-  {#if detail}<p class="text-muted-foreground min-w-0 truncate text-xs" title={detail}>{detail}</p>{/if}
+  {#if onRun}
+    <div class="flex min-w-0 items-center gap-1.5" data-testid="workflow-node-run">
+      <StepStatus status={data.status ?? ""} />
+      {#if data.elapsed}<span class="text-muted-foreground truncate text-xs tabular-nums" data-testid="workflow-node-elapsed">{data.elapsed}</span>{/if}
+    </div>
+  {:else if detail}<p class="text-muted-foreground min-w-0 truncate text-xs" title={detail}>{detail}</p>{/if}
   <Handle type="source" position={Position.Bottom} class="!bg-muted-foreground !size-2.5" />
 </div>

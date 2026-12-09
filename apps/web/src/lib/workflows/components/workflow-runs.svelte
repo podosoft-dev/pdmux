@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
-   * This workflow's runs, newest first. A list for now: the run screen that draws a run
-   * on the graph comes with the run view (TC-PDFLOW-015).
+   * This workflow's runs, newest first. Each opens the run's own screen
+   * (`/workflows/runs/:runId`), which draws it on the graph (TC-PDFLOW-015). The list
+   * re-reads itself when the fleet stream says workflows moved.
    */
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import DataTable, { type DataTableColumn } from "#lib/components/data-table.svelte";
@@ -12,6 +13,8 @@
   import type { WorkflowRunView } from "../types";
   import { workflowError } from "../wording";
   import RunStatus from "./run-status.svelte";
+  import { onDestroy, onMount } from "svelte";
+  import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
 
   let { workflowId, reloadKey = 0 }: { workflowId: string; reloadKey?: number } = $props();
   const i18n = getI18n();
@@ -38,6 +41,11 @@
     void load();
   });
 
+  const shell = useShellState();
+  let stopListening: (() => void) | null = null;
+  onMount(() => (stopListening = shell.feed.onWorkflowsChanged(() => void load())));
+  onDestroy(() => stopListening?.());
+
   function triggerLabel(trigger: string): string {
     return (copy.runs.byTrigger as Record<string, string>)[trigger] ?? trigger;
   }
@@ -58,10 +66,10 @@
   {#if problem}<p class="text-destructive text-sm">{problem}</p>{/if}
   <DataTable {columns} rows={runs} getKey={(row) => row.id} empty={copy.runs.empty} ariaLabel={copy.editor.tabs.runs} perPage={25}>
     {#snippet row(run, context)}
-      <Table.Cell><RunStatus status={run.status} /></Table.Cell>
+      <Table.Cell><a href={`/workflows/runs/${run.id}`} class="rounded-md" data-testid="workflow-run-link" data-run-id={run.id}><RunStatus status={run.status} /></a></Table.Cell>
       <Table.Cell class={context.cellClass("trigger")}>{triggerLabel(run.trigger)}{run.startedByName ? ` · ${run.startedByName}` : ""}</Table.Cell>
       <Table.Cell class="tabular-nums {context.cellClass('version')}">{run.version}</Table.Cell>
-      <Table.Cell class="text-muted-foreground text-xs">{formatDateTime(run.createdAt)}</Table.Cell>
+      <Table.Cell class="text-muted-foreground text-xs"><a class="hover:underline" href={`/workflows/runs/${run.id}`}>{formatDateTime(run.createdAt)}</a></Table.Cell>
       <Table.Cell class="text-muted-foreground text-xs {context.cellClass('finishedAt')}">{run.finishedAt ? formatDateTime(run.finishedAt) : ""}</Table.Cell>
     {/snippet}
   </DataTable>

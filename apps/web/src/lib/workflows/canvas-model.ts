@@ -21,7 +21,17 @@ export type WorkflowNodeData = {
   problems: number;
   /** A run's step status, when the canvas shows a run; absent while editing. */
   status?: string;
+  /** The canvas shows a run; a node without a `status` is one the run has not reached. */
+  run?: boolean;
+  /** How long the step took or has been taking, in words. */
+  elapsed?: string;
 };
+
+/** What a run says about one node: its step's status and, once it started, its time. */
+export interface NodeRunMark {
+  status: string;
+  elapsed: string | null;
+}
 
 export type WorkflowEdgeData = {
   when: string;
@@ -41,12 +51,12 @@ export function toFlowNodes(
   issues: IssueIndex,
   copy: Copy,
   previous: readonly WorkflowFlowNode[] = [],
-  statuses?: ReadonlyMap<string, string>,
+  statuses?: ReadonlyMap<string, NodeRunMark>,
 ): WorkflowFlowNode[] {
   const before = new Map(previous.map((node) => [node.id, node] as const));
   return definition.nodes.map((node) => {
     const old = before.get(node.id);
-    const status = statuses?.get(node.id);
+    const mark = statuses?.get(node.id);
     return {
       id: node.id,
       type: "workflow",
@@ -65,7 +75,9 @@ export function toFlowNodes(
         summary: nodeSummary(node, copy),
         trigger: isTriggerType(node.type),
         problems: issues.byNode.get(node.id)?.length ?? 0,
-        ...(status ? { status } : {}),
+        ...(statuses ? { run: true } : {}),
+        ...(mark ? { status: mark.status } : {}),
+        ...(mark?.elapsed ? { elapsed: mark.elapsed } : {}),
       },
     };
   });

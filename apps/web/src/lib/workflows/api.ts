@@ -4,7 +4,7 @@
  */
 import type { WorkflowDefinition } from "@pdmux/core";
 import { api } from "#lib/api.js";
-import type { WebhookCredentials, WorkflowDetail, WorkflowRunView, WorkflowSummary } from "./types";
+import type { WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunStatus, WorkflowRunView, WorkflowSummary } from "./types";
 
 export const workflowsApi = {
   list: async (): Promise<WorkflowSummary[]> => (await api.get<{ workflows: WorkflowSummary[] }>("/workflows")).workflows,
@@ -22,4 +22,14 @@ export const workflowsApi = {
     (await api.post<{ run: WorkflowRunView }>(`/workflows/${id}/runs`, { inputs })).run,
   runs: async (workflowId: string, limit = 50): Promise<WorkflowRunView[]> =>
     (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?workflowId=${encodeURIComponent(workflowId)}&limit=${limit}`)).runs,
+  runsWith: async (status: WorkflowRunStatus, limit = 50): Promise<WorkflowRunView[]> =>
+    (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?status=${status}&limit=${limit}`)).runs,
+  getRun: async (runId: string): Promise<WorkflowRunDetail> => (await api.get<{ run: WorkflowRunDetail }>(`/workflows/runs/${encodeURIComponent(runId)}`)).run,
+  cancelRun: async (runId: string): Promise<WorkflowRunView> => (await api.post<{ run: WorkflowRunView }>(`/workflows/runs/${encodeURIComponent(runId)}/cancel`, {})).run,
+  /** The definition a run was started from: a run keeps its version while the workflow moves on. */
+  version: async (workflowId: string, version: number): Promise<WorkflowDefinition> =>
+    (await api.get<{ definition: WorkflowDefinition }>(`/workflows/${encodeURIComponent(workflowId)}/versions/${version}`)).definition,
+  approvals: async (): Promise<WorkflowApprovalView[]> => (await api.get<{ approvals: WorkflowApprovalView[] }>("/workflows/approvals")).approvals,
+  decide: (stepId: string, option: string): Promise<{ stepId: string; option: string; runId: string }> =>
+    api.post<{ stepId: string; option: string; runId: string }>(`/workflows/approvals/${encodeURIComponent(stepId)}`, { option }),
 };

@@ -1,0 +1,94 @@
+<script lang="ts">
+  /**
+   * One node's step in a run: where it stands, how long it took, what it said, and — for
+   * a node that works on a session — the ways to reach that session.
+   *
+   * The output is shown as the API recorded it, bounded: a command's stdout or a screen's
+   * lines can be long, and the panel scrolls them in a box of their own rather than
+   * pushing the session buttons off the screen.
+   */
+  import type { WorkflowNode } from "@pdmux/core";
+  import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { nodeTitle, typeLabel } from "../node-form";
+  import { formatElapsed, stepElapsedMs, type RunSession } from "../run-model";
+  import type { WorkflowStepView } from "../types";
+  import SessionActions from "./session-actions.svelte";
+  import StepStatus from "./step-status.svelte";
+
+  let { step, node, session, now }: { step: WorkflowStepView | null; node: WorkflowNode | null; session: RunSession | null; now: number } = $props();
+
+  const i18n = getI18n();
+  const copy = $derived(i18n.t.workflows);
+  const title = $derived(node ? nodeTitle(node, copy) : step ? typeLabel(step.nodeType, copy) : "");
+  const elapsed = $derived(step ? stepElapsedMs(step, now) : null);
+
+  /** Text longer than this is cut in the panel; the API's own bounds still apply. */
+  const TEXT_LIMIT = 4_000;
+
+  type OutputRow = { key: string; text: string; block: boolean };
+
+  function outputRows(output: Record<string, unknown> | null): OutputRow[] {
+    if (!output) return [];
+    return Object.entries(output).flatMap(([key, value]): OutputRow[] => {
+      if (value === null || value === undefined || value === "") return [];
+      let text: string;
+      if (typeof value === "string") text = value;
+      else if (typeof value === "number" || typeof value === "boolean") text = String(value);
+      else if (Array.isArray(value) && value.every((item) => typeof item === "string")) text = value.join("\n");
+      else text = JSON.stringify(value);
+      const cut = text.length > TEXT_LIMIT ? `${text.slice(0, TEXT_LIMIT)}…` : text;
+      return [{ key, text: cut, block: cut.includes("\n") || cut.length > 80 }];
+    });
+  }
+
+  const rows = $derived(outputRows(step?.output ?? null));
+  const waitingWords = $derived(copy.runView.waitingFor as Record<string, string>);
+</script>
+
+<section class="grid min-w-0 gap-2" data-testid="workflow-step-detail" data-node-id={node?.id ?? step?.nodeId ?? ""}>
+  {#if !step && !node}
+    <p class="text-muted-foreground text-sm">{copy.runView.stepHint}</p>
+  {:else}
+    <div class="flex min-w-0 flex-wrap items-center gap-2">
+      <h2 class="min-w-0 truncate text-sm font-medium" title={title}>{title}</h2>
+      {#if step}<StepStatus status={step.status} />{/if}
+      {#if elapsed !== null}<span class="text-muted-foreground text-xs tabular-nums" data-testid="workflow-step-elapsed">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
+    </div>
+    {#if !step}
+      <p class="text-muted-foreground text-sm" data-testid="workflow-step-unreached">{copy.runView.notReached}</p>
+    {:else}
+      <div class="text-muted-foreground grid gap-0.5 text-xs">
+        {#if step.attempt > 1}<p>{fmt(copy.runView.attempt, { attempt: step.attempt })}</p>{/if}
+        {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatDateTime(step.startedAt) })}</p>{/if}
+        {#if step.waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[step.waitingFor] ?? step.waitingFor}</p>{/if}
+        {#if step.decision}<p>{fmt(copy.runView.decision, { option: step.decision.option, name: step.decision.byName })}</p>{/if}
+      </div>
+      {#if step.message}
+        <p class={["text-[0.8125rem] break-words", step.status === "failed" || step.status === "needs-attention" ? "text-destructive" : ""]} data-testid="workflow-step-message">
+          {#if step.code}<span class="font-mono text-xs">{step.code}</span> · {/if}{step.message}
+        </p>
+      {/if}
+      {#if session}<SessionActions {session} />{/if}
+      {#if rows.length > 0}
+        <div class="grid min-w-0 gap-1">
+          <p class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.output}</p>
+          <dl class="grid min-w-0 gap-1 text-xs" data-testid="workflow-step-output">
+            {#each rows as row (row.key)}
+              {#if row.block}
+                <div class="grid min-w-0 gap-0.5">
+                  <dt class="text-muted-foreground font-mono">{row.key}</dt>
+                  <dd><pre class="bg-muted max-h-40 overflow-auto rounded-sm p-2 font-mono text-[0.6875rem] whitespace-pre-wrap break-all">{row.text}</pre></dd>
+                </div>
+              {:else}
+                <div class="flex min-w-0 gap-2">
+                  <dt class="text-muted-foreground shrink-0 font-mono">{row.key}</dt>
+                  <dd class="min-w-0 truncate font-mono" title={row.text}>{row.text}</dd>
+                </div>
+              {/if}
+            {/each}
+          </dl>
+        </div>
+      {/if}
+    {/if}
+  {/if}
+</section>

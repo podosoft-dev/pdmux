@@ -1,0 +1,116 @@
+<script lang="ts">
+  /**
+   * The three ways to reach the session a run works on.
+   *
+   * - View terminal: a dialog with the dashboard's own `TerminalGrid` in one cell, as the
+   *   detached `/terminal` window draws it — on the shell's relay, so no second socket.
+   * - Open in dashboard: the cell that already shows the session, through the same
+   *   `openPane` a host card's pane number uses. When no cell shows it, it has to be added,
+   *   and that changes the layout every screen of this account shows — so it asks first,
+   *   then writes it with the picker's own `pickerApply`.
+   * - New window: the same `/terminal` address a pane's detach opens.
+   */
+  import { MediaQuery } from "svelte/reactivity";
+  import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
+  import LayoutDashboardIcon from "@lucide/svelte/icons/layout-dashboard";
+  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
+  import "@pdmux/ui/styles.css";
+  import "@xterm/xterm/css/xterm.css";
+  import { TerminalGrid } from "@pdmux/ui";
+  import { defaultLayout, firstEmptyIndex, focusSlot, pickerApply, SHELL_STACK_MAX_WIDTH, type TerminalLayout } from "@pdmux/core";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
+  import { gridHosts } from "#lib/dashboard/map.js";
+  import { openPane } from "#lib/dashboard/mobile-view.svelte.js";
+  import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
+  import { readTerminalHistory } from "#lib/dashboard/terminal-history.js";
+  import { terminalWindowUrl } from "#lib/dashboard/terminal-window.js";
+  import { uiTranslate } from "#lib/dashboard/ui-i18n.js";
+  import { desktopTerminalSurface } from "#lib/desktop/terminal-preferences.svelte.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { findSessionPane, sessionSlotTarget, type RunSession } from "../run-model";
+
+  let { session }: { session: RunSession } = $props();
+
+  const shell = useShellState();
+  const i18n = getI18n();
+  const copy = $derived(i18n.t.workflows.session);
+  const t = $derived(uiTranslate(i18n.t));
+  const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`);
+  const target = $derived(sessionSlotTarget(session));
+  const label = $derived(fmt(copy.label, { session: session.sessionName, host: session.hostLabel }));
+
+  let viewOpen = $state(false);
+  let addOpen = $state(false);
+  // A cell id of its own, so it never collides with a dashboard cell the relay knows.
+  let layout = $state<TerminalLayout>(defaultLayout());
+  const hosts = $derived(gridHosts(shell.feed.hosts));
+
+  function view(): void {
+    layout = { ...defaultLayout(), mode: "tab", sidebarOpen: false, dockOpen: false, focusId: "workflow-session", slots: [{ id: "workflow-session", ...target }] };
+    viewOpen = true;
+  }
+
+  async function openInDashboard(): Promise<void> {
+    const index = findSessionPane(shell.layout.slots, session);
+    if (index >= 0) await openPane(shell, index, stacked.current);
+    else addOpen = true;
+  }
+
+  async function addToDashboard(): Promise<boolean> {
+    const index = firstEmptyIndex(shell.layout);
+    shell.apply(pickerApply(shell.layout, index, target));
+    await openPane(shell, index, stacked.current);
+    return true;
+  }
+</script>
+
+<div class="flex flex-wrap gap-2" data-testid="workflow-session-actions" data-host-id={session.hostId} data-session={session.sessionName}>
+  <Button size="sm" variant="outline" class="pointer-coarse:h-11" onclick={view} data-testid="workflow-session-view">
+    <SquareTerminalIcon class="size-4" aria-hidden="true" />{copy.view}
+  </Button>
+  <Button size="sm" variant="outline" class="pointer-coarse:h-11" onclick={openInDashboard} data-testid="workflow-session-dashboard">
+    <LayoutDashboardIcon class="size-4" aria-hidden="true" />{copy.dashboard}
+  </Button>
+  <Button size="sm" variant="outline" class="pointer-coarse:h-11" onclick={() => window.open(terminalWindowUrl(target), "_blank", "noopener")} data-testid="workflow-session-window">
+    <ExternalLinkIcon class="size-4" aria-hidden="true" />{copy.window}
+  </Button>
+</div>
+
+<Dialog.Root bind:open={viewOpen}>
+  <Dialog.Content class="flex h-[min(42rem,90dvh)] w-full max-w-[min(64rem,calc(100vw-1rem))] flex-col gap-3 p-3 sm:max-w-[min(64rem,calc(100vw-2rem))] sm:p-4" data-testid="workflow-session-dialog">
+    <Dialog.Header class="shrink-0 pe-8">
+      <Dialog.Title class="truncate text-sm">{label}</Dialog.Title>
+      <Dialog.Description class="text-xs">{copy.dialogHelp}</Dialog.Description>
+    </Dialog.Header>
+    {#if viewOpen}
+      <div class="pdmux pdmux-panel min-h-0 flex-1 overflow-hidden" data-testid="workflow-session-terminal">
+        <TerminalGrid
+          createSurface={desktopTerminalSurface}
+          {layout}
+          {hosts}
+          adapter={shell.relay}
+          {t}
+          onReadHistory={readTerminalHistory}
+          onClose={() => (viewOpen = false)}
+          onDetach={(slot) => window.open(terminalWindowUrl(slot), "_blank", "noopener")}
+          onFocus={(slotId: string) => (layout = focusSlot(layout, slotId))}
+          onZoom={(slotId: string) => (layout = focusSlot(layout, slotId))}
+          transport={shell.relayStatus}
+          transportFor={(hostId: string) => shell.hostTransports[hostId] ?? "idle"}
+          connectionLostFor={(hostId: string) => shell.paneCutOff(hostId)}
+        />
+      </div>
+    {/if}
+  </Dialog.Content>
+</Dialog.Root>
+
+<ConfirmDialog
+  bind:open={addOpen}
+  title={copy.addTitle}
+  warning={copy.addWarning}
+  confirmLabel={copy.addConfirm}
+  testId="workflow-session-add"
+  onConfirm={addToDashboard}
+/>

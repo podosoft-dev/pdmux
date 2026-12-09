@@ -1,0 +1,221 @@
+/**
+ * A run as the screens read it: which step each node is at, how long it has taken, which
+ * session it works on, and how to reach that session from the dashboard.
+ *
+ * Pure, so the rules are unit-tested without a browser; the run view, the status cards
+ * and the approval inbox all read a run through these and never decide it twice.
+ */
+import { sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
+import { fmt } from "#lib/i18n/index.js";
+import type { WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
+
+/** Runs that have not finished: the status tab lists these. */
+export const ACTIVE_RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "needs-attention"];
+
+const ACTIVE_STEP_STATUSES: ReadonlySet<string> = new Set(["queued", "running", "waiting", "needs-attention"]);
+
+/** The cap on the timeline: a long-lived run with retries keeps its newest steps on screen. */
+export const TIMELINE_LIMIT = 100;
+
+export function isRunActive(status: string): boolean {
+  return (ACTIVE_RUN_STATUSES as readonly string[]).includes(status);
+}
+
+export function isStepActive(status: string): boolean {
+  return ACTIVE_STEP_STATUSES.has(status);
+}
+
+/** How a step's status is drawn: one tone per meaning, always beside the status word. */
+export function stepTone(status: string | undefined): "active" | "bad" | "done" | "quiet" | null {
+  if (status === undefined) return null;
+  if (status === "failed" || status === "needs-attention") return "bad";
+  if (status === "running" || status === "waiting" || status === "queued") return "active";
+  if (status === "succeeded") return "done";
+  return "quiet";
+}
+
+/** The newest step of each node — a retry or a second pass makes more than one. Steps arrive oldest first. */
+export function latestSteps(steps: readonly WorkflowStepView[]): Map<string, WorkflowStepView> {
+  const latest = new Map<string, WorkflowStepView>();
+  for (const step of steps) latest.set(step.nodeId, step);
+  return latest;
+}
+
+function time(value: string): number {
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * How long a step has taken, or has been taking. A step that waited in line before it
+ * started counts from when it was created: the person reading "3 minutes" is asking how
+ * long this node has held the run up.
+ */
+export function stepElapsedMs(step: Pick<WorkflowStepView, "status" | "createdAt" | "startedAt" | "finishedAt">, now: number): number | null {
+  const start = step.startedAt ?? step.createdAt;
+  if (!start) return null;
+  const end = step.finishedAt ? time(step.finishedAt) : isStepActive(step.status) ? now : null;
+  if (end === null) return null;
+  return Math.max(0, end - time(start));
+}
+
+export function runElapsedMs(run: Pick<WorkflowRunView, "createdAt" | "startedAt" | "finishedAt">, now: number): number {
+  const start = time(run.startedAt ?? run.createdAt);
+  const end = run.finishedAt ? time(run.finishedAt) : now;
+  return Math.max(0, end - start);
+}
+
+export interface NodeRunState {
+  status: string;
+  /** Present once the step has started or waited; absent for a node the run has not reached. */
+  elapsedMs: number | null;
+  attempt: number;
+}
+
+/** What each node's card shows on a run's graph. Nodes the run never reached are absent. */
+export function nodeStates(steps: readonly WorkflowStepView[], now: number): Map<string, NodeRunState> {
+  const states = new Map<string, NodeRunState>();
+  for (const [nodeId, step] of latestSteps(steps)) states.set(nodeId, { status: step.status, elapsedMs: stepElapsedMs(step, now), attempt: step.attempt });
+  return states;
+}
+
+/** The steps a run is on right now, oldest first: what "which node is it at" answers. */
+export function currentSteps(steps: readonly WorkflowStepView[]): WorkflowStepView[] {
+  return [...latestSteps(steps).values()].filter((step) => isStepActive(step.status)).sort((a, b) => time(a.createdAt) - time(b.createdAt));
+}
+
+/** The timeline, oldest first, keeping the newest `limit` steps and saying how many were left out. */
+export function timeline(steps: readonly WorkflowStepView[], limit = TIMELINE_LIMIT): { entries: WorkflowStepView[]; dropped: number } {
+  const dropped = Math.max(0, steps.length - limit);
+  return { entries: steps.slice(dropped), dropped };
+}
+
+/** The session a `session.pick` took, as its output records it. */
+export interface RunSession {
+  hostId: string;
+  hostLabel: string;
+  backend: "native" | "tmux";
+  /** The native session's id or the tmux session's id, by `backend`. */
+  sessionKey: string;
+  sessionName: string;
+}
+
+export function sessionFromOutput(output: Record<string, unknown> | null): RunSession | null {
+  if (!output) return null;
+  const { hostId, hostLabel, backend, sessionKey, sessionName } = output;
+  if (typeof hostId !== "string" || typeof sessionKey !== "string" || sessionKey.length === 0) return null;
+  if (backend !== "native" && backend !== "tmux") return null;
+  return {
+    hostId,
+    hostLabel: typeof hostLabel === "string" ? hostLabel : hostId,
+    backend,
+    sessionKey,
+    sessionName: typeof sessionName === "string" && sessionName.length > 0 ? sessionName : sessionKey,
+  };
+}
+
+/**
+ * The session a node works on in this run: a pick's own, or — for a session node — the
+ * pick it works on (`sessionNodeOf`, the engine's rule). Null for a node that touches no
+ * session, and for one whose pick has not chosen yet.
+ */
+export function sessionOfNode(definition: Pick<WorkflowDefinition, "nodes" | "edges">, steps: readonly WorkflowStepView[], nodeId: string): RunSession | null {
+  const node = definition.nodes.find((candidate) => candidate.id === nodeId);
+  if (!node) return null;
+  const pickId = node.type === "session.pick" ? node.id : WORKFLOW_NODE_TYPES[node.type]?.session ? sessionNodeOf(definition, node) : null;
+  if (!pickId) return null;
+  return sessionFromOutput(latestSteps(steps).get(pickId)?.output ?? null);
+}
+
+/** The session a run holds most recently, for a status card: the newest pick that chose one. */
+export function runSession(steps: readonly WorkflowStepView[]): RunSession | null {
+  for (let at = steps.length - 1; at >= 0; at--) {
+    const step = steps[at];
+    if (step?.nodeType !== "session.pick") continue;
+    const session = sessionFromOutput(step.output);
+    if (session) return session;
+  }
+  return null;
+}
+
+/** The picker target that attaches to a run's session — what a dashboard cell or a window opens. */
+export function sessionSlotTarget(session: RunSession): { hostId: string; kind: "attach"; session: string; backend: "native" | "tmux"; sessionId?: string; tmuxId?: string } {
+  return {
+    hostId: session.hostId,
+    kind: "attach",
+    session: session.sessionName,
+    backend: session.backend,
+    ...(session.backend === "native" ? { sessionId: session.sessionKey } : { tmuxId: session.sessionKey }),
+  };
+}
+
+/**
+ * The dashboard cell already showing this session, or -1. Matched by the session's id
+ * first; a cell saved before its id was resolved is matched by host, backend and name.
+ */
+export function findSessionPane(slots: readonly GridCell[], session: RunSession): number {
+  const byKey = slots.findIndex((slot) => slot?.hostId === session.hostId && (session.backend === "native" ? slot.sessionId === session.sessionKey : slot.tmuxId === session.sessionKey));
+  if (byKey >= 0) return byKey;
+  return slots.findIndex((slot) =>
+    slot?.hostId === session.hostId && slot.kind !== "shell" && slot.session === session.sessionName && (slot.backend ?? "tmux") === session.backend && !slot.sessionId && !slot.tmuxId);
+}
+
+export interface ElapsedCopy {
+  seconds: string;
+  minutes: string;
+  hours: string;
+}
+
+/** "45s", "3m 05s", "2h 03m" — in the reader's words. */
+export function formatElapsed(ms: number, copy: ElapsedCopy): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  if (hours > 0) return fmt(copy.hours, { h: hours, m: String(minutes).padStart(2, "0") });
+  if (minutes > 0) return fmt(copy.minutes, { m: minutes, s: String(seconds).padStart(2, "0") });
+  return fmt(copy.seconds, { s: seconds });
+}
+
+/** A question a run waits on, in the shape the approval card draws — from the inbox or from a step. */
+export interface PendingApproval {
+  stepId: string;
+  runId: string;
+  workflowId?: string;
+  workflowName?: string | null;
+  kind: "start" | "step";
+  title: string;
+  message: string;
+  options: Array<{ id: string; label: string }>;
+  createdAt: string;
+  deadlineAt: string | null;
+}
+
+/**
+ * The approval a step is waiting on, read from the step itself: the engine records the
+ * rendered title, message and options as the waiting step's output. Null for any step
+ * that is not an unanswered approval.
+ */
+export function approvalOfStep(step: WorkflowStepView, run: Pick<WorkflowRunView, "id" | "workflowId" | "workflowName">): PendingApproval | null {
+  if (step.status !== "waiting" || step.waitingFor !== "approval" || step.decision !== null) return null;
+  const output = step.output ?? {};
+  const options = Array.isArray(output.options)
+    ? output.options.flatMap((option: unknown) => {
+        if (typeof option !== "object" || option === null) return [];
+        const { id, label } = option as { id?: unknown; label?: unknown };
+        return typeof id === "string" ? [{ id, label: typeof label === "string" && label.length > 0 ? label : id }] : [];
+      })
+    : [];
+  return {
+    stepId: step.id,
+    runId: run.id,
+    workflowId: run.workflowId,
+    workflowName: run.workflowName,
+    kind: output.start === true ? "start" : "step",
+    title: typeof output.title === "string" ? output.title : step.nodeId,
+    message: typeof output.message === "string" ? output.message : "",
+    options,
+    createdAt: step.createdAt,
+    deadlineAt: step.deadlineAt,
+  };
+}

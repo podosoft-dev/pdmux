@@ -1,0 +1,186 @@
+import { WORKFLOW_SCHEMA, type GridCell, type WorkflowDefinition } from "@pdmux/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import english from "../src/lib/i18n/catalogs/app/en.json";
+import korean from "../src/lib/i18n/catalogs/app/ko.json";
+import { FleetEvents } from "../src/lib/dashboard/fleet-events";
+import { terminalWindowUrl } from "../src/lib/dashboard/terminal-window";
+import { toFlowEdges, toFlowNodes } from "../src/lib/workflows/canvas-model";
+import { indexIssues } from "../src/lib/workflows/graph";
+import {
+  approvalOfStep,
+  currentSteps,
+  findSessionPane,
+  formatElapsed,
+  nodeStates,
+  runSession,
+  sessionOfNode,
+  sessionSlotTarget,
+  stepElapsedMs,
+  timeline,
+} from "../src/lib/workflows/run-model";
+import type { WorkflowStepView } from "../src/lib/workflows/types";
+
+const at = { x: 0, y: 0 };
+const T0 = Date.parse("2026-12-09T10:00:00.000Z");
+const iso = (seconds: number): string => new Date(T0 + seconds * 1000).toISOString();
+
+const definition: WorkflowDefinition = {
+  schema: WORKFLOW_SCHEMA,
+  name: "run",
+  inputs: [],
+  nodes: [
+    { id: "start", type: "trigger.manual", config: {}, position: at },
+    { id: "pick", type: "session.pick", config: { want: "shell" }, position: at },
+    { id: "screen", type: "session.screen", config: {}, position: at },
+    { id: "review", type: "approval", config: { title: "Ship it?", options: [{ id: "done", label: "Looks good" }, { id: "redo", label: "" }] }, position: at },
+    { id: "exec", type: "host.exec", config: { command: "true" }, position: at },
+  ],
+  edges: [
+    { id: "e1", from: "start", to: "pick", when: "success" },
+    { id: "e2", from: "pick", to: "screen", when: "success" },
+    { id: "e3", from: "screen", to: "review", when: "success" },
+    { id: "e4", from: "review", to: "exec", when: "done" },
+    { id: "e5", from: "review", to: "exec", when: "redo" },
+    { id: "e6", from: "review", to: "exec", when: "failure" },
+  ],
+};
+
+function step(partial: Partial<WorkflowStepView> & Pick<WorkflowStepView, "id" | "nodeId" | "nodeType" | "status">): WorkflowStepView {
+  return {
+    attempt: 1, branch: null, code: null, message: null, output: null, hostId: null, waitingFor: null, deadlineAt: null, decision: null,
+    createdAt: iso(0), startedAt: null, finishedAt: null,
+    ...partial,
+  };
+}
+
+const pickOutput = { hostId: "h1", hostLabel: "lab", backend: "native", sessionKey: "sid-1", sessionName: "work", leaseId: "l1" };
+const steps: WorkflowStepView[] = [
+  step({ id: "s1", nodeId: "start", nodeType: "trigger.manual", status: "succeeded", createdAt: iso(0), startedAt: iso(0), finishedAt: iso(0) }),
+  step({ id: "s2", nodeId: "pick", nodeType: "session.pick", status: "succeeded", createdAt: iso(1), startedAt: iso(1), finishedAt: iso(3), output: pickOutput }),
+  step({ id: "s3", nodeId: "screen", nodeType: "session.screen", status: "succeeded", createdAt: iso(3), startedAt: iso(3), finishedAt: iso(4) }),
+  step({
+    id: "s4", nodeId: "review", nodeType: "approval", status: "waiting", waitingFor: "approval", createdAt: iso(4), startedAt: iso(4),
+    output: { title: "Ship it?", message: "Read the screen first", options: [{ id: "done", label: "Looks good" }] },
+  }),
+];
+const run = { id: "r1", workflowId: "w1", workflowName: "Nightly" };
+
+describe("[TC-PDFLOW-015] a run read for its screen", () => {
+  it("marks each reached node with its newest step, and leaves the unreached ones out", () => {
+    const retried = [...steps, step({ id: "s5", nodeId: "screen", nodeType: "session.screen", status: "running", attempt: 2, createdAt: iso(5), startedAt: iso(5) })];
+    const states = nodeStates(retried, T0 + 65_000);
+    expect(states.get("screen")).toEqual({ status: "running", elapsedMs: 60_000, attempt: 2 });
+    expect(states.get("review")?.status).toBe("waiting");
+    expect(states.has("exec")).toBe(false);
+    expect(currentSteps(retried).map((entry) => entry.nodeId)).toEqual(["review", "screen"]);
+  });
+
+  it("times a finished step by its own clock and a waiting one by now", () => {
+    expect(stepElapsedMs(steps[1]!, T0 + 999_000)).toBe(2_000);
+    expect(stepElapsedMs(steps[3]!, T0 + 34_000)).toBe(30_000);
+    // A step not started yet counts from when it was queued: that is how long it held the run up.
+    expect(stepElapsedMs(step({ id: "q", nodeId: "exec", nodeType: "host.exec", status: "queued", createdAt: iso(10) }), T0 + 20_000)).toBe(10_000);
+    expect(stepElapsedMs(step({ id: "x", nodeId: "exec", nodeType: "host.exec", status: "skipped", createdAt: iso(10) }), T0 + 20_000)).toBeNull();
+    expect(formatElapsed(42_400, english.workflows.elapsed)).toBe("42s");
+    expect(formatElapsed(185_000, english.workflows.elapsed)).toBe("3m 05s");
+    expect(formatElapsed(7_380_000, korean.workflows.elapsed)).toBe("2시간 03분");
+  });
+
+  it("bounds the timeline to its newest steps and counts the rest", () => {
+    const many = Array.from({ length: 130 }, (_, index) => step({ id: `m${index}`, nodeId: "exec", nodeType: "host.exec", status: "succeeded" }));
+    const view = timeline(many);
+    expect(view.entries).toHaveLength(100);
+    expect(view.dropped).toBe(30);
+    expect(view.entries[0]?.id).toBe("m30");
+    expect(timeline(steps)).toEqual({ entries: steps, dropped: 0 });
+  });
+
+  it("reads a waiting approval off its step, and nothing off an answered one", () => {
+    const approval = approvalOfStep(steps[3]!, run);
+    expect(approval).toMatchObject({ stepId: "s4", runId: "r1", kind: "step", title: "Ship it?", message: "Read the screen first", options: [{ id: "done", label: "Looks good" }] });
+    expect(approvalOfStep({ ...steps[3]!, decision: { option: "done", byName: "a", at: iso(9) } }, run)).toBeNull();
+    expect(approvalOfStep(steps[2]!, run)).toBeNull();
+  });
+
+  it("finds the session a session node works on through its pick, and none for a host command", () => {
+    expect(sessionOfNode(definition, steps, "screen")).toEqual({ hostId: "h1", hostLabel: "lab", backend: "native", sessionKey: "sid-1", sessionName: "work" });
+    expect(sessionOfNode(definition, steps, "pick")?.sessionKey).toBe("sid-1");
+    expect(sessionOfNode(definition, steps, "exec")).toBeNull();
+    expect(sessionOfNode(definition, steps.slice(0, 1), "screen")).toBeNull();
+    expect(runSession(steps)?.sessionName).toBe("work");
+  });
+
+  it("reaches the session from the dashboard: the cell that shows it, or a new one with the picker's target", () => {
+    const session = sessionOfNode(definition, steps, "screen")!;
+    const target = sessionSlotTarget(session);
+    expect(target).toEqual({ hostId: "h1", kind: "attach", session: "work", backend: "native", sessionId: "sid-1" });
+    const slots: GridCell[] = [
+      { id: "a", hostId: "h1", kind: "shell", session: null },
+      null,
+      { id: "b", hostId: "h1", kind: "attach", session: "other", backend: "native", sessionId: "sid-1" },
+    ];
+    expect(findSessionPane(slots, session)).toBe(2);
+    expect(findSessionPane([{ id: "c", hostId: "h1", kind: "attach", session: "work", backend: "native" }], session)).toBe(0);
+    expect(findSessionPane([{ id: "d", hostId: "h2", kind: "attach", session: "work", backend: "native", sessionId: "sid-1" }], session)).toBe(-1);
+    expect(terminalWindowUrl(target)).toBe("/terminal?host=h1&kind=attach&session=work&backend=native&sessionId=sid-1");
+    const tmux = sessionSlotTarget({ ...session, backend: "tmux", sessionKey: "$3" });
+    expect(tmux).toMatchObject({ backend: "tmux", tmuxId: "$3" });
+    expect(tmux).not.toHaveProperty("sessionId");
+  });
+
+  it("draws a reached node with its status and time, and an approval's branch by its option's label", () => {
+    const nodes = toFlowNodes(definition, indexIssues([]), english.workflows, [], new Map([["review", { status: "waiting", elapsed: "30s" }]]));
+    expect(nodes.find((node) => node.id === "review")?.data).toMatchObject({ run: true, status: "waiting", elapsed: "30s" });
+    expect(nodes.find((node) => node.id === "exec")?.data).toMatchObject({ run: true });
+    expect(nodes.find((node) => node.id === "exec")?.data.status).toBeUndefined();
+    const edges = toFlowEdges(definition, indexIssues([]), korean.workflows);
+    expect(edges.find((edge) => edge.id === "e4")?.data?.label).toBe("Looks good");
+    // No label of its own: the id, rather than an empty chip.
+    expect(edges.find((edge) => edge.id === "e5")?.data?.label).toBe("redo");
+    expect(edges.find((edge) => edge.id === "e6")?.data?.label).toBe("실패하면");
+    expect(edges.find((edge) => edge.id === "e4")?.data?.conditions).toEqual([
+      { id: "success", label: "성공하면" }, { id: "failure", label: "실패하면" }, { id: "done", label: "Looks good" }, { id: "redo", label: "redo" },
+    ]);
+  });
+});
+
+class TestDocument extends EventTarget {
+  visibilityState = "visible";
+}
+class TestSource {
+  static instances: TestSource[] = [];
+  onmessage: ((event: MessageEvent<string>) => void) | null = null;
+  constructor(readonly url: string) { TestSource.instances.push(this); }
+  close(): void {}
+  send(data: string): void { this.onmessage?.({ data } as MessageEvent<string>); }
+}
+
+afterEach((): void => { vi.unstubAllGlobals(); TestSource.instances = []; });
+
+describe("[TC-PDFLOW-015] a run screen is told when workflows move", () => {
+  it("calls the workflows listener on the invalidation and on (re)connection, and refreshes no hosts for it", () => {
+    vi.stubGlobal("document", new TestDocument());
+    vi.stubGlobal("EventSource", TestSource);
+    const refresh = vi.fn(async (): Promise<void> => {});
+    const workflows = vi.fn();
+    const events = new FleetEvents(refresh, async (): Promise<void> => {}, { workflows });
+    events.start();
+    const source = TestSource.instances[0]!;
+    source.send('{"type":"workflows.changed"}');
+    expect(workflows).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
+    source.send('{"type":"ready"}');
+    source.send('{"type":"resync"}');
+    source.send('{"type":"heartbeat"}');
+    expect(workflows).toHaveBeenCalledTimes(3);
+    events.stop();
+  });
+});
+
+describe("[TC-PDFLOW-014] Korean edge and state words read as sentences", () => {
+  it("says what an idle or waiting CLI means instead of a bare verb", () => {
+    expect(korean.workflows.conditions.idle).toBe("유휴 상태가 되면");
+    expect(korean.workflows.conditions.waiting).toBe("입력을 기다리면");
+    expect(korean.workflows.values.want.idle).not.toContain("쉬");
+  });
+});

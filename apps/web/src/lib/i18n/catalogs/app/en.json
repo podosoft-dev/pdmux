@@ -1635,7 +1635,11 @@
       "WORKFLOW_SCHEDULE_INVALID": "The schedule was refused. Check the cron expression and time zone.",
       "RATE_LIMIT_EXCEEDED": "Too many requests. Wait a moment and try again.",
       "VALIDATION_ERROR": "The request was refused as invalid.",
-      "generic": "Something went wrong. Try again."
+      "generic": "Something went wrong. Try again.",
+      "RUN_FINISHED": "This run has already finished.",
+      "APPROVAL_NOT_FOUND": "This approval was already answered or no longer exists.",
+      "APPROVAL_CLOSED": "This approval was already answered or has ended.",
+      "APPROVAL_OPTION_INVALID": "That is not one of this approval’s answers."
     },
     "gallery": {
       "title": "New workflow",
@@ -1988,6 +1992,95 @@
       "apply": "Apply",
       "invalid": "This is not a JSON object.",
       "download": "Download"
+    },
+    "stepStatus": {
+      "queued": "Queued",
+      "running": "Running",
+      "waiting": "Waiting",
+      "succeeded": "Succeeded",
+      "failed": "Failed",
+      "skipped": "Skipped",
+      "cancelled": "Cancelled",
+      "needs-attention": "Needs attention"
+    },
+    "elapsed": {
+      "seconds": "{s}s",
+      "minutes": "{m}m {s}s",
+      "hours": "{h}h {m}m"
+    },
+    "tabs": {
+      "list": "Workflows",
+      "status": "Status"
+    },
+    "board": {
+      "help": "Runs that have not finished, newest first: which session each one is using, the step it is on, and what it is waiting for.",
+      "empty": "Nothing is running right now.",
+      "loadFailed": "Could not load the runs in progress.",
+      "limited": "Showing the {count} newest runs in progress.",
+      "step": "Step",
+      "session": "Session",
+      "host": "Host",
+      "noSession": "No session yet",
+      "elapsed": "Running for {time}",
+      "waitingApprovals": "{count} waiting for an answer",
+      "openRun": "Open run",
+      "activeCount": "{count} in progress"
+    },
+    "runView": {
+      "title": "Run",
+      "back": "Back to the workflow",
+      "canvas": "Run graph",
+      "version": "Version {version}",
+      "started": "Started {time}",
+      "took": "Took {time}",
+      "running": "Running for {time}",
+      "cancel": "Cancel run",
+      "cancelTitle": "Cancel this run?",
+      "cancelWarning": "Steps that have not started will not run, and a step in progress is stopped where it can be. A session the run holds is given back.",
+      "cancelled": "The run was cancelled.",
+      "loadFailed": "Could not reload the run. What is shown may be out of date.",
+      "approvals": "Waiting for an answer",
+      "timeline": "Timeline",
+      "timelineEmpty": "No steps yet.",
+      "timelineDropped": "{count} earlier steps are not shown.",
+      "step": "Step",
+      "stepHint": "Select a node on the graph or a line in the timeline to see its step.",
+      "notReached": "The run has not reached this node.",
+      "attempt": "Attempt {attempt}",
+      "output": "Output",
+      "decision": "Answered “{option}” by {name}",
+      "waitingFor": {
+        "session": "Waiting for the CLI",
+        "pick": "Waiting for a free session",
+        "slot": "Waiting for its turn",
+        "dispatch": "Waiting for the agent",
+        "exec": "Waiting for the command",
+        "approval": "Waiting for an answer",
+        "time": "Waiting until the time comes"
+      },
+      "inputs": "Inputs",
+      "code": "Code"
+    },
+    "session": {
+      "view": "View terminal",
+      "dashboard": "Open in dashboard",
+      "window": "New window",
+      "label": "{session} · {host}",
+      "dialogHelp": "The session this run works on. What you type here reaches it, as it does on the dashboard.",
+      "addTitle": "Add this session to the dashboard?",
+      "addWarning": "It is not in any cell of your dashboard. It will go into the first empty cell, and your other screens that show this dashboard will show it too.",
+      "addConfirm": "Add and open"
+    },
+    "approval": {
+      "inbox": "Approvals",
+      "inboxCount": "{count} approvals waiting",
+      "none": "No approvals are waiting for you.",
+      "failed": "Could not load the approvals. The list may be out of date.",
+      "openRun": "Open run",
+      "answered": "Answered “{option}”.",
+      "start": "Start of the run",
+      "expires": "Expires {time}",
+      "options": "Answers"
     }
   }
 }
