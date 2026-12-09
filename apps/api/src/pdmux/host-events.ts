@@ -19,6 +19,16 @@ export interface HostEvent {
   scopeId?: string;
 }
 
+/**
+ * An organization's workflows or runs changed. It rides the same topic and the same
+ * stream: `/fleet/events` sends `workflows.changed` to that scope only, and the screen
+ * re-reads the REST view, so no run detail travels on the bus.
+ */
+export interface WorkflowsChangedEvent {
+  type: "workflows.changed";
+  scopeId: string;
+}
+
 export type HostEventListener = (event: unknown) => void;
 
 /** Fans host change notices out to every API replica through the events provider. */
@@ -31,6 +41,14 @@ export class HostEvents {
   publish(event: HostEvent): void {
     void this.bus.publish(HOST_EVENTS_TOPIC, event).catch((error: unknown) => {
       this.logger.warn(`Publish host event failed type=${event.type}: ${String(error)}`);
+    });
+  }
+
+  /** Best-effort, like `publish`: a screen that misses it re-reads on its next open. */
+  publishWorkflowsChanged(scopeId: string): void {
+    const event: WorkflowsChangedEvent = { type: "workflows.changed", scopeId };
+    void this.bus.publish(HOST_EVENTS_TOPIC, event).catch((error: unknown) => {
+      this.logger.warn(`Publish workflow event failed scope=${scopeId}: ${String(error)}`);
     });
   }
 

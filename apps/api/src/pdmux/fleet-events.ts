@@ -33,6 +33,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
   const encoder = new TextEncoder();
   const pending = new Set<string>();
   const pendingScopes = new Set<string>();
+  const workflowScopes = new Set<string>();
   let overflowed = false;
   let closed = false;
   let busy = false;
@@ -42,7 +43,14 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
   let closeStream = (): void => {};
   let stopShutdown = (): void => {};
   const unsubscribe: Unsubscribe = await dependencies.events.subscribe((event: unknown): void => {
-    if (typeof event !== "object" || event === null || !("type" in event) || !("hostId" in event)) return;
+    if (typeof event !== "object" || event === null || !("type" in event)) return;
+    if (event.type === "workflows.changed") {
+      // Scoped like a removed host: only the organization whose workflows changed hears it.
+      const scopeId = "scopeId" in event && typeof event.scopeId === "string" ? event.scopeId : null;
+      if (scopeId !== null && (workflowScopes.size < PENDING_LIMIT || workflowScopes.has(scopeId))) workflowScopes.add(scopeId);
+      return;
+    }
+    if (!("hostId" in event)) return;
     if (typeof event.type !== "string" || !event.type.startsWith("host.") || typeof event.hostId !== "string") return;
     const scopeId = "scopeId" in event && typeof event.scopeId === "string" ? event.scopeId : null;
     if (scopeId !== null) {
@@ -61,6 +69,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
     void Promise.resolve(unsubscribe()).catch(() => undefined);
     pending.clear();
     pendingScopes.clear();
+    workflowScopes.clear();
     request.signal.removeEventListener("abort", closeStream);
   };
   const stream = new ReadableStream<Uint8Array>({
@@ -73,14 +82,16 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
         return true;
       };
       const flush = async (): Promise<void> => {
-        const quiet = pending.size === 0 && pendingScopes.size === 0 && !overflowed;
+        const quiet = pending.size === 0 && pendingScopes.size === 0 && workflowScopes.size === 0 && !overflowed;
         if (closed || busy || (!resync && quiet && Date.now() - lastHeartbeat < 5_000)) return;
         busy = true;
         const changed = new Set(pending);
         const changedScopes = new Set(pendingScopes);
         const overflow = overflowed;
+        const changedWorkflows = new Set(workflowScopes);
         pending.clear();
         pendingScopes.clear();
+        workflowScopes.clear();
         overflowed = false;
         try {
           // Membership and selected organization can change during a long connection.
@@ -99,6 +110,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
               if (closed) return;
               if (ids.some(id => changed.has(id))) send("hosts.changed");
             }
+            if (changedWorkflows.has(scope)) send("workflows.changed");
           }
           if (Date.now() - lastHeartbeat >= 5_000) {
             send("heartbeat");

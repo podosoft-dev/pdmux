@@ -205,3 +205,21 @@ describe("[TC-PDWEB-059] host list changes reach the scope that saw them", () =>
     } finally { abort.abort(); await reader.cancel(); }
   });
 });
+
+describe("workflow changes reach their organization only", () => {
+  it("sends workflows.changed to the scope that owns the workflow, and nothing of the run", async (): Promise<void> => {
+    const state = fixture();
+    const abort = new AbortController();
+    const response = await fleetEventResponse(new Request("http://localhost/fleet/events", { signal: abort.signal }), state.dependencies);
+    const reader = response.body!.getReader();
+    const decode = new TextDecoder();
+    try {
+      await reader.read();
+      state.publish({ type: "workflows.changed", scopeId: "personal:someone-else" });
+      const next = reader.read();
+      expect(await Promise.race([next.then(() => "leak"), Bun.sleep(350).then(() => "quiet")])).toBe("quiet");
+      state.publish({ type: "workflows.changed", scopeId: "personal:owner", runId: "must-not-leak" });
+      expect(decode.decode((await next).value)).toBe('data: {"type":"workflows.changed"}\n\n');
+    } finally { abort.abort(); await reader.cancel(); }
+  });
+});
