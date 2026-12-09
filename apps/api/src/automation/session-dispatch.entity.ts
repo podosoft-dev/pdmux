@@ -85,7 +85,7 @@ export class SessionDispatch {
   lines!: string[] | null;
 
   @Column({ type: "varchar", length: 8 })
-  via!: "web" | "mcp";
+  via!: "web" | "mcp" | "flow";
 
   @Column({ type: "varchar", length: 128 })
   requestedById!: string;

@@ -43,8 +43,11 @@ export interface DispatchTarget {
 export interface DispatchCaller {
   id: string;
   name: string;
-  via: "web" | "mcp";
+  /** `flow` is a workflow step acting as its owner. */
+  via: DispatchVia;
 }
+
+export type DispatchVia = "web" | "mcp" | "flow";
 
 export interface DispatchSubmit {
   organizationId: string;
@@ -54,6 +57,12 @@ export interface DispatchSubmit {
   request: DispatchRequest;
   caller: DispatchCaller;
   leaseId?: string | null;
+  /**
+   * The row's id, when the caller recorded it first. A workflow step writes the id
+   * into its own row before submitting, so a process that dies in between leaves an
+   * id with no dispatch behind it, which reads as "never sent" rather than "maybe".
+   */
+  id?: string;
 }
 
 /** What a caller is told about one dispatch. The text is never part of it. */
@@ -70,7 +79,7 @@ export interface DispatchView {
   attempts: number;
   activity: MuxActivity | null;
   lines: string[];
-  via: "web" | "mcp";
+  via: DispatchVia;
   requestedByName: string;
   createdAt: string;
   sentAt: string | null;
@@ -178,7 +187,7 @@ export class SessionDispatchService {
   private readonly timers = new Map<string, { hostId: string; timer: ReturnType<typeof setTimeout> }>();
   private readonly waiters = new Map<string, Set<(row: SessionDispatch) => void>>();
   private changed: (hostId: string) => void = () => undefined;
-  private outcome: (row: SessionDispatch) => void = () => undefined;
+  private readonly outcomes: Array<(row: SessionDispatch) => void> = [];
 
   constructor(
     private readonly repos: DispatchRepositories,
@@ -196,9 +205,9 @@ export class SessionDispatchService {
     this.changed = listener;
   }
 
-  /** Told when a dispatch reaches an outcome, for the audit trail. */
+  /** Told when a dispatch reaches an outcome: the audit trail, the workflow step that sent it. */
   onOutcome(listener: (row: SessionDispatch) => void): void {
-    this.outcome = listener;
+    this.outcomes.push(listener);
   }
 
   // ---------------------------------------------------------------- opt-in
@@ -287,7 +296,7 @@ export class SessionDispatchService {
     const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null);
     if (refusal) throw refusal;
     const row: Partial<SessionDispatch> = {
-      id: randomUUID(),
+      id: input.id ?? randomUUID(),
       organizationId: input.organizationId,
       hostId: input.hostId,
       backend: input.target.backend,
@@ -514,6 +523,8 @@ export class SessionDispatchService {
         this.changed(slot.hostId);
         continue;
       }
+      // A workflow step's slot: the workflow sweeper wakes its waiters.
+      if (slot.kind === "flow") continue;
       const row = await this.repos.dispatches.findOne({ where: { id: slot.holderId } });
       if (row?.status === "sent") {
         await this.settle(row.hostId, { commandId: row.id, code: "AGENT_SILENT", message: "No answer arrived before the slot expired", lines: [] });
@@ -640,7 +651,7 @@ export class SessionDispatchService {
     const closed = await this.repos.dispatches.findOne({ where: { id: row.id } });
     if (closed) {
       for (const resolve of this.waiters.get(row.id) ?? []) resolve(closed);
-      this.outcome(closed);
+      for (const listener of this.outcomes) listener(closed);
     }
     this.changed(row.hostId);
   }

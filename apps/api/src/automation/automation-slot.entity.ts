@@ -1,5 +1,8 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from "typeorm";
 
+/** Who holds a slot: a session dispatch, a lease, or a workflow step. */
+export type SlotKind = "dispatch" | "lease" | "flow";
+
 /**
  * One holder of one resource: a session's input, a host's AI start.
  *
@@ -20,7 +23,10 @@ export class AutomationSlot {
   @PrimaryGeneratedColumn("uuid")
   id!: string;
 
-  /** `session:<hostId>/<backend>/<key>` or `host:<hostId>:ai-start`. */
+  /**
+   * `session:<hostId>/<backend>/<key>`, `lease:…`, `host:<hostId>:ai-start`, or a
+   * workflow step's `host:<hostId>:exec#<n>` and `account:<provider>/<label>`.
+   */
   @Column({ type: "varchar", length: 160 })
   resource!: string;
 
@@ -31,9 +37,9 @@ export class AutomationSlot {
   hostId!: string;
 
   @Column({ type: "varchar", length: 8 })
-  kind!: "dispatch" | "lease";
+  kind!: SlotKind;
 
-  /** The dispatch id, or the lease's own id. */
+  /** The dispatch id, the lease's own id, or the workflow step's (an account slot: its lease's). */
   @Column({ type: "uuid" })
   holderId!: string;
 

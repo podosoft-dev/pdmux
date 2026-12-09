@@ -1,6 +1,6 @@
 import { In, IsNull, LessThan, type DataSource, type Repository } from "typeorm";
 
-import { AutomationSlot } from "./automation-slot.entity";
+import { AutomationSlot, type SlotKind } from "./automation-slot.entity";
 
 export function sessionResource(hostId: string, backend: string, sessionKey: string): string {
   return `session:${hostId}/${backend}/${sessionKey}`;
@@ -23,7 +23,7 @@ export interface SlotClaim {
   resource: string;
   organizationId: string;
   hostId: string;
-  kind: "dispatch" | "lease";
+  kind: SlotKind;
   holderId: string;
   ownerId?: string | null;
   expiresAt: Date;
@@ -73,6 +73,17 @@ export class AutomationSlots {
     }
   }
 
+  /**
+   * The first free one of `resources`: a resource with capacity n is n rows
+   * (`host:<id>:exec#0`, `#1`). Returns the one taken, or null when all are held.
+   */
+  async claimOne(resources: readonly string[], claim: Omit<SlotClaim, "resource">): Promise<string | null> {
+    for (const resource of resources) {
+      if (await this.claim([{ ...claim, resource }])) return resource;
+    }
+    return null;
+  }
+
   /** The slots a holder had, released; returns their resources so the next waiter can be woken. */
   async release(holderId: string): Promise<string[]> {
     const held = await this.slots.find({ where: { holderId } });
@@ -88,14 +99,14 @@ export class AutomationSlots {
   }
 
   /** A holder's live slot of one kind. */
-  async byHolder(holderId: string, kind: "dispatch" | "lease"): Promise<AutomationSlot | null> {
+  async byHolder(holderId: string, kind: SlotKind): Promise<AutomationSlot | null> {
     const slot = await this.slots.findOne({ where: { holderId, kind } });
     if (!slot || slot.expiresAt.getTime() <= this.now()) return null;
     return slot;
   }
 
   /** Live slots of one kind on these hosts. */
-  async forHosts(hostIds: string[], kind: "dispatch" | "lease"): Promise<AutomationSlot[]> {
+  async forHosts(hostIds: string[], kind: SlotKind): Promise<AutomationSlot[]> {
     if (hostIds.length === 0) return [];
     const rows = await this.slots.find({ where: { hostId: In(hostIds), kind } });
     return rows.filter((slot) => slot.expiresAt.getTime() > this.now());
