@@ -77,6 +77,7 @@
   import { terminalWindowUrl } from "#lib/dashboard/terminal-window.js";
   import { dismissOnOutside } from "#lib/dashboard/popover-dismiss.svelte.ts";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
+  import ApprovalInbox from "#lib/workflows/components/approval-inbox.svelte";
   import { uiTranslate } from "#lib/dashboard/ui-i18n.js";
   import { readTerminalHistory } from "#lib/dashboard/terminal-history.js";
   import type { PageData } from "./$types";
@@ -445,6 +446,7 @@
     compact={stacked.current}
   >
     {#snippet trailing()}
+      <ApprovalInbox />
       <LanguageSwitch />
       <ThemeToggle />
       <ShellUserMenu user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} />

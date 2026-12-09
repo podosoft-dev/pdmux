@@ -67,12 +67,13 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch, request }) =>
     if (mustEnrol) redirect(302, "/setup-2fa");
   }
 
-  const [hosts, prefs, fleet, scope, desktop] = await Promise.all([
+  const [hosts, prefs, fleet, scope, desktop, capabilities] = await Promise.all([
     readJson<HostView[]>(fetch, "/api/hosts", []),
     readJson<PrefsView>(fetch, "/api/prefs", EMPTY_PREFS),
     readJson<FleetSettingsView>(fetch, "/api/fleet/settings", FLEET_FALLBACK),
     readJson<FleetScopeView>(fetch, "/api/fleet/scope", SCOPE_FALLBACK),
     readJson<DesktopStatusView>(fetch, "/api/desktop/status", { local: process.env.PDMUX_DESKTOP_RUNTIME === "1" }),
+    readJson<{ appFlags?: Record<string, boolean> }>(fetch, "/api/account/capabilities", {}),
   ]);
 
   // Any member may look at the fleet — they work on these machines every day. Who may
@@ -126,5 +127,7 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch, request }) =>
      */
     fleetOk: fleet.ok,
     canManage: scope.value.canManage,
+    /** Whether runs can start on this server: the approval inbox is drawn only then. Unknown is off. */
+    workflowsEnabled: capabilities.value.appFlags?.workflowsEnabled === true,
   };
 };

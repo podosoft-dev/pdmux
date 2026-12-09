@@ -1,0 +1,62 @@
+<script lang="ts">
+  /**
+   * The header's approval inbox: a count, and the questions waiting on this person.
+   *
+   * Rendered only where the shell provides `WorkflowApprovals` — with `workflowsEnabled`
+   * off, or in the desktop shell (its local API has no workflow module), there is nothing
+   * to ask and the button is not drawn at all.
+   *
+   * ⚠ THE PANEL STOPS ABOVE THE PHONE'S TAB BAR. It hangs from the trigger at the top of
+   * the column and is capped at 70dvh, which leaves the bottom 49px bar uncovered on any
+   * phone taller than ~330px — an open inbox never hides the four tabs a phone navigates by
+   * (measured in TC-PDFLOW-016).
+   */
+  import InboxIcon from "@lucide/svelte/icons/inbox";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import * as Popover from "#lib/components/ui/popover/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { useWorkflowApprovals } from "../approvals.svelte";
+  import ApprovalCard from "./approval-card.svelte";
+
+  const approvals = useWorkflowApprovals();
+  const i18n = getI18n();
+  const copy = $derived(i18n.t.workflows.approval);
+  let open = $state(false);
+  const count = $derived(approvals?.items.length ?? 0);
+  const label = $derived(count > 0 ? fmt(copy.inboxCount, { count }) : copy.inbox);
+</script>
+
+{#if approvals}
+  <Popover.Root bind:open>
+    <Popover.Trigger>
+      {#snippet child({ props })}
+        <Button {...props} variant="ghost" size="icon" class="relative" title={label} aria-label={label} data-testid="workflow-inbox" data-count={count}>
+          <InboxIcon class="size-4" aria-hidden="true" />
+          {#if count > 0}
+            <span
+              class="bg-primary text-primary-foreground absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[0.625rem] leading-none font-medium tabular-nums"
+              aria-hidden="true"
+              data-testid="workflow-inbox-count"
+            >{count > 99 ? "99+" : count}</span>
+          {/if}
+        </Button>
+      {/snippet}
+    </Popover.Trigger>
+    <Popover.Content
+      align="end"
+      class="grid max-h-[min(70dvh,var(--bits-popover-content-available-height))] w-96 max-w-[calc(100vw-1rem)] gap-2 overflow-y-auto p-2"
+      data-testid="workflow-inbox-panel"
+    >
+      <p class="px-1 text-sm font-medium">{copy.inbox}</p>
+      {#if approvals.state === "failed"}
+        <p class="text-destructive px-1 text-xs" data-testid="workflow-inbox-failed">{copy.failed}</p>
+      {/if}
+      {#if count === 0 && approvals.state === "ok"}
+        <p class="text-muted-foreground px-1 pb-1 text-sm" data-testid="workflow-inbox-empty">{copy.none}</p>
+      {/if}
+      {#each approvals.items as approval (approval.stepId)}
+        <ApprovalCard {approval} showWorkflow runLink compact onAnswered={(stepId) => approvals.answered(stepId)} />
+      {/each}
+    </Popover.Content>
+  </Popover.Root>
+{/if}

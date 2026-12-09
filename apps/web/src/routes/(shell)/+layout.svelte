@@ -64,6 +64,8 @@
   import type { LayoutData } from "./$types";
   import SessionManagerDialog from "#lib/dashboard/components/session-manager-dialog.svelte";
   import SettingsDialog from "#lib/settings/settings-dialog.svelte";
+  import { WorkflowApprovals, provideWorkflowApprovals } from "#lib/workflows/approvals.svelte.js";
+  import ApprovalInbox from "#lib/workflows/components/approval-inbox.svelte";
   import { provideSettings, settingsLocation } from "#lib/settings/settings-state.svelte.js";
   import { desktopActions } from "#lib/desktop.js";
 
@@ -127,6 +129,14 @@
       relayMessages: () => relayMessages(i18n.t),
     }),
   );
+
+  /**
+   * The approval inbox, read once for the whole shell. None when runs cannot start here:
+   * the server's `workflowsEnabled` is off, or this is the desktop shell, whose local API
+   * does not load the workflow module (the same rule as the menu entry).
+   */
+  const approvals = untrack(() => (data.workflowsEnabled && !data.desktopStatus.local ? new WorkflowApprovals(shell.feed) : null));
+  provideWorkflowApprovals(approvals);
 
   // One power controller for every pane and card in the shell, and one confirmation.
   const vmPower = provideVmPower(new VmPowerController({
@@ -384,8 +394,14 @@
     shell.apply(next);
   }
 
-  onMount(() => shell.start());
-  onDestroy(() => shell.stop());
+  onMount(() => {
+    shell.start();
+    approvals?.start();
+  });
+  onDestroy(() => {
+    approvals?.dispose();
+    shell.stop();
+  });
 </script>
 
 <div
@@ -438,6 +454,7 @@
 {#snippet sidebarTools()}
   <div class="flex items-center gap-1" data-testid="shell-toolbar">
     <div class="ms-auto flex items-center gap-0.5">
+      <ApprovalInbox />
       <LanguageSwitch />
       <ThemeToggle />
       <ShellUserMenu user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} />
