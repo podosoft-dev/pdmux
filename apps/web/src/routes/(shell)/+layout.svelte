@@ -40,6 +40,7 @@
   import { dismissOnOutside } from "#lib/dashboard/popover-dismiss.svelte.ts";
   import { openPane as revealDashboardPane, selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
   import { trackVisualViewport } from "#lib/dashboard/visual-viewport.svelte.ts";
+  import { toastOffsets } from "#lib/dashboard/toast-offset.js";
   import { type ShellView, provideShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import {
     agentRowsFor,
@@ -282,6 +283,22 @@
    */
   const keyboard = trackVisualViewport();
 
+  /**
+   * The phone's tab bar, measured, so a toast lands above it instead of over the four tabs
+   * (`toastOffsets`). Observed rather than read once: the bar is hidden at desktop widths and
+   * while the keyboard is up, and its row is shorter in landscape — each of those is a resize.
+   */
+  let shellElement = $state<HTMLElement | null>(null);
+  let tabBarHeight = $state(0);
+  $effect(() => {
+    const bar = shellElement?.querySelector(":scope > [data-pdmux-region='tabs']");
+    if (!bar) return;
+    const observer = new ResizeObserver(([entry]) => (tabBarHeight = entry?.borderBoxSize[0]?.blockSize ?? 0));
+    observer.observe(bar);
+    return () => observer.disconnect();
+  });
+  const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight));
+
   /** A terminal number on a card: go to the dashboard, the terminals, and that cell. */
   function openPane(index: number): Promise<void> {
     return revealDashboardPane(shell, index, stacked.current);
@@ -415,6 +432,7 @@
        a screen reader (and the shared "back to home" check) find it.
        Collapsing the sidebar is a dashboard choice; other pages keep the fleet visible. -->
   <main
+  bind:this={shellElement}
   class="pdmux pdmux-shell min-h-0 flex-1"
   data-testid="dashboard-shell"
   data-sidebar={layout.sidebarOpen || !onDashboard ? "open" : "hidden"}
@@ -541,7 +559,4 @@
 <HostFormDialog bind:open={addOpen} />
 
 <VmPowerConfirm power={vmPower} panesOn={(hostId: string) => shell.layout.slots.filter((slot) => slot?.hostId === hostId).length} />
-<Toaster
-  offset={settingsDialog.open ? { bottom: "calc(max(1rem, (100dvh - 52rem) / 2) + 5rem)" } : undefined}
-  mobileOffset={settingsDialog.open ? { bottom: "6rem" } : undefined}
-/>
+<Toaster offset={toastPlacement.offset} mobileOffset={toastPlacement.mobileOffset} />

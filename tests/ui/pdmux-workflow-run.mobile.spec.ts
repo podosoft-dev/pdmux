@@ -7,6 +7,8 @@ import { ready } from "../helpers/hydration";
  * header's inbox answers a question, the status tab answers another, and a run's graph is
  * read-only and fitted — while the four bottom tabs stay on screen and nothing covers them.
  *
+ * The answer's toast lands above the tabs, not over them.
+ *
  * A real phone's shape: iPhone 13's user agent and touch, at the narrowest width the shell
  * supports (320px) and in Korean, the longest of the catalogues. The engine stays the
  * project's (Chromium); the device's own browser type is not taken.
@@ -101,6 +103,15 @@ test("[TC-PDFLOW-016] on a phone, approvals are answered from the inbox and the 
     const option = card.locator('[data-option="ship"]');
     expect((await option.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await option.tap();
+    // The toast that says so sits above the bar. Sonner keeps its offset from the screen edge,
+    // which on a phone is the bar: measured 570-624 over a bar at 591, and no tab answered a tap.
+    const toast = page.locator("[data-sonner-toast]").first();
+    await expect(toast).toBeVisible();
+    await expect.poll(async () => {
+      const [shown, bar] = await Promise.all([toast.boundingBox(), page.getByTestId("shell-tabs").boundingBox()]);
+      return shown && bar ? Math.round(bar.y - (shown.y + shown.height)) : null;
+    }).toBeGreaterThanOrEqual(0);
+    await expectTabsClear(page);
     await finished(request, first);
 
     // The status tab: the run, where it is, and its question — answered there.
