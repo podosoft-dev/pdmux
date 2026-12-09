@@ -2140,5 +2140,34 @@
       "expires": "Expires {time}",
       "options": "Answers"
     }
+  },
+  "notifyEvents": {
+    "tab": "pdmux events",
+    "title": "Events pdmux sends",
+    "intro": "Route these events to targets on the Rules tab of Notifications. A rule's event may be a glob, such as workflow.* for every workflow event. Notifications name the host, session or workflow and link here; they never carry terminal contents, command output or secrets.",
+    "event": "Event",
+    "severity": "Default severity",
+    "description": "When it is sent",
+    "empty": "No events.",
+    "levels": {
+      "info": "Info",
+      "warning": "Warning",
+      "critical": "Critical"
+    },
+    "events": {
+      "sessionWaiting": "A coding CLI in a session asked a question and is waiting for an answer. Once per wait.",
+      "sessionRestarted": "A session came back under a new engine id: the shell and what ran in it were restarted.",
+      "usageThreshold": "A coding CLI's usage window crossed the alert percentage (90% unless the server sets PDMUX_NOTIFY_USAGE_PCT). Once per window until it resets.",
+      "hostOffline": "A host has sent nothing for 5 minutes by default (PDMUX_NOTIFY_OFFLINE_AFTER_SEC). Once per outage.",
+      "workflowRunStarted": "A workflow run started.",
+      "workflowRunSucceeded": "A workflow run finished.",
+      "workflowRunFailed": "A workflow run failed.",
+      "workflowRunCancelled": "A workflow run was cancelled or rejected.",
+      "workflowRunNeedsAttention": "A workflow run paused because a step's outcome needs a person.",
+      "workflowStepFailed": "A workflow step failed.",
+      "workflowApprovalRequested": "A workflow waits for a decision. The notification's buttons open a page where a signed-in owner or administrator confirms one choice.",
+      "workflowApprovalDecided": "Somebody decided a workflow approval.",
+      "workflowNotify": "A workflow's Notify step, with the title, message and level its author wrote."
+    }
   }
 }

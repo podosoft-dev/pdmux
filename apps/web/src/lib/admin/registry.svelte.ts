@@ -1,6 +1,7 @@
 import type { Component } from "svelte";
 import AppFlagsSettings from "#lib/components/settings/app-flags-settings.svelte";
 import type { Messages } from "#lib/i18n/messages.js";
+import NotifyEvents from "#lib/notifications/notify-events.svelte";
 import { APP_FLAG_SETTINGS } from "./app-flags";
 // Modules import their nav-entry icons here.
 // podokit:begin:admin-nav-imports
@@ -47,6 +48,8 @@ export const moduleSettingsSections: AdminSettingsSection[] = [
   // podokit:begin:admin-settings
     { value: "notifications", label: (t) => t.settings.notifier.tab, component: NotifierSettings },
   // podokit:end:admin-settings
+  // pdmux's event list for the notifier's rules, beside the Notifications tab.
+  { value: "notify-events", label: (t: Messages) => t.notifyEvents.tab, component: NotifyEvents },
   // The application's flags, after every module tab, when app-flags.ts lists any.
   ...(APP_FLAG_SETTINGS.length > 0
     ? [{ value: "application", label: (t: Messages) => t.settings.appFlags.tab, component: AppFlagsSettings }]
