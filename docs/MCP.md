@@ -273,6 +273,9 @@ Reads are **not** audited. A model polling `host_detail` every two seconds durin
 install would bury the mutations the table exists for; `lastUsedAt` on the credential
 already answers "was this used".
 
+The `session_*` tools that put work into a terminal ([`AUTOMATION.md`](AUTOMATION.md) §6)
+record the dispatch id, target and the **length** of the text, never the text.
+
 `run_command`'s arguments are not recorded — only the binary and how many arguments there
 were. A command line is the likeliest place on this surface for a secret, and an audit
 table that records secrets is a second place they leak from.

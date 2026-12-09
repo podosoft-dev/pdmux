@@ -261,6 +261,11 @@ its existing tmux/shell paths. Native targets are refused explicitly when the ag
 does not support them; they never fall back to a same-name tmux session. An existing
 local engine with an incompatible IPC protocol is reported rather than killed.
 
+The engine's `tail` and `send` operations, which report a session's activity and let the agent
+put automated input into it ([`AUTOMATION.md`](AUTOMATION.md)), are additive. A session in an
+engine that predates them refuses automated input with `SESSION_ENGINE_UPDATE_REQUIRED` and is
+read through `history` instead; sessions started after an agent update run in the new engine.
+
 
 ## Rename and manage sessions
 

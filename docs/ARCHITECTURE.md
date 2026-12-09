@@ -525,6 +525,11 @@ the surface makes widening the permission a reviewable line, and the single gate
 Why command execution is **the only non-measuring action** in this product is covered in
 [`CONTRACTS.md`](CONTRACTS.md) C6-2.
 
+⚠ **Automated input is the one exception to "pdmux never types into a pane".** A workflow or an MCP
+client can paste a prompt into an AI CLI that is waiting for one, or start such a CLI in an empty
+shell. It is off by default, allowed per session, and the agent writes only while the session is
+still what it judged — see [`AUTOMATION.md`](AUTOMATION.md).
+
 ---
 
 ## 11. Machines are not shared — the owner is corrected

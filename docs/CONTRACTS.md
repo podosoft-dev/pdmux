@@ -521,6 +521,35 @@ Deploy the API before upgrading agents to advertise the new capability. Older ag
 use existing frames against the new API. See [`FILE-TRANSFERS.md`](FILE-TRANSFERS.md) for fingerprints,
 HTTP state transitions, resumable ZIP responses and ownership boundaries.
 
+## C6-6. Session dispatch frames (`dispatch` / `dispatchResult`)
+
+Put work into a session or read its screen: the one place pdmux types into a terminal itself.
+The rules around it (switches, leases, the queue) are in [`AUTOMATION.md`](AUTOMATION.md); this
+is the wire shape.
+
+```
+server -> agent   { type: 'dispatch', dispatch: { commandId, backend, sessionId?|tmuxId?, action,
+                                                  text, submit, program?, model?, effort?,
+                                                  permissionMode, cwd?, timeoutMs } }
+agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, activity?, lines[] } }
+```
+
+- `action` is `send` (paste `text`, Enter when `submit`), `start` (start `program` in an empty
+  shell) or `screen` (return the screen as plain text in `lines`).
+- ⚠ **A session is named by id, never by name**: `sessionId` for native, `tmuxId` (`$3`) for
+  tmux. A name can change under a running workflow; the id cannot.
+- `text` is at most 4084 UTF-8 bytes (`DISPATCH_TEXT_MAX`). `model` and `effort` become words of
+  a command line and match `LAUNCH_VALUE_PATTERN` (`[A-Za-z0-9._:/@-]+`).
+- ⚠ **`code` is an open string**: `ok`, or why nothing (or not everything) was done. A reason a
+  newer agent adds must reach an older server as a value it can show, not as a frame it rejects.
+- An agent that can run dispatches says so with `hello.terminal.dispatch: true`; `false` means
+  its config turned automated input off. A server sends nothing to an agent that does not
+  advertise it (`HOST_DISPATCH_UNSUPPORTED`).
+- A result can arrive after the agent reconnected: replies go out on whichever connection is
+  current, so a dropped socket settles nothing by itself.
+
+---
+
 ## C7. HTTP response conventions
 
 - Errors follow the **error envelope**:
