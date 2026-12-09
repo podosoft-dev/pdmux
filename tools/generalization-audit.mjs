@@ -284,6 +284,13 @@ const PATTERN_ALLOW = [
 	// translated buttons, mark and timeline sentence, the strings the catalogue owns.
 	{ file: 'tests/ui/pdmux-workflow-run-edit.mobile.spec.ts', ids: ['korean'] },
 	{ file: 'apps/web/test/workflow-run-changes.test.ts', ids: ['korean'] },
+	// PodoKit-managed specs (`podo update` / `podo add notifier`): the Korean is a
+	// multi-byte fixture or the translated string under assertion, and the private
+	// addresses are what the notifier's delivery guard must refuse.
+	{ file: 'apps/api/src/notify/notifier.spec.ts', ids: ['korean'] },
+	{ file: 'apps/api/src/notify/notify-channels.spec.ts', ids: ['home-subnet'] },
+	{ file: 'apps/web/src/lib/components/table-pagination.test.ts', ids: ['korean'] },
+	{ file: 'tests/ui/popup-icons.ui.spec.ts', ids: ['korean'] },
 	// These native input probes compare Korean clipboard and PTY bytes, not prose.
 	{ file: 'tools/smoke-native-input-ui.mjs', ids: ['korean'] },
 	{ file: 'tools/native-mobile-input.mjs', ids: ['korean'] },
