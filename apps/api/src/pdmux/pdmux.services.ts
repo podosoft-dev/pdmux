@@ -63,7 +63,7 @@ import {
   STALE_HOSTS_JOB,
   STALE_HOSTS_QUEUE,
 } from "../hosts/stale-hosts.queue";
-import { type JobProvider, LocalJobProvider, superviseBullMqJobs } from "../runtime/jobs";
+import { startMaintenance } from "./maintenance-jobs";
 import { HostMcpKey } from "../mcp/host-mcp-key.entity";
 import { HostMcpKeysService } from "../mcp/host-mcp-keys.service";
 import { AgentKitController } from "../mcp/agent-kit.controller";
@@ -132,20 +132,7 @@ export interface PdmuxServices {
 
 export const PDMUX = Symbol("pdmux") as ServiceKey<PdmuxServices>;
 const PDMUX_LIFECYCLE = Symbol("pdmux-lifecycle") as ServiceKey<TerminalRelayService>;
-const PDMUX_JOBS = Symbol("pdmux-jobs") as ServiceKey<JobProvider>;
-
-function scheduleMaintenance(jobs: JobProvider): void {
-  jobs.repeat(STALE_HOSTS_QUEUE, STALE_HOSTS_JOB, {}, {
-    id: STALE_HOSTS_JOB,
-    cron: STALE_HOSTS_CRON,
-    intervalMs: 24 * 60 * 60 * 1_000,
-  });
-  jobs.repeat(METRICS_QUEUE, METRICS_PRUNE_JOB, {}, {
-    id: METRICS_PRUNE_JOB,
-    cron: METRICS_PRUNE_CRON,
-    intervalMs: 60 * 60 * 1_000,
-  });
-}
+const PDMUX_BACKGROUND = Symbol("pdmux-background") as ServiceKey<{ stops: (() => void | Promise<void>)[] }>;
 
 export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): PdmuxServices {
   const dataSource = createAppDataSource(applicationDataSourceOptions(createDataSourceOptions(), env));
@@ -153,15 +140,12 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const events = new HostEvents(services.resolve(EVENTS));
   const auth = services.resolve(AUTH);
   const audit = services.resolve(AUDIT);
-  // pdmux schedules its maintenance through its own provider. It predates the
-  // cron schedules PodoKit's job queue gained in 1.6.0 (`JobQueue.schedule`), and
-  // moving onto that contract is a separate change: the worker wiring and the
-  // Redis recovery test both name these queues. BullMQ applies the schedules once
-  // its supervised connection reaches Redis, so startup never waits for Redis.
-  // The local provider has no schedule that outlives the process, so it runs each
-  // job soon after the start and then on the interval (`LocalJobProvider.repeat`).
-  const jobs: JobProvider = PROVIDERS.jobs === "local" ? new LocalJobProvider() : superviseBullMqJobs(services);
-  services.register(PDMUX_JOBS, jobs, () => jobs.close());
+  // What the API starts in the background (the maintenance schedules) and stops on
+  // shutdown.
+  const background = { stops: [] as (() => void | Promise<void>)[] };
+  services.register(PDMUX_BACKGROUND, background, async () => {
+    for (const stop of background.stops.splice(0)) await stop();
+  });
 
   const fleetSettings = new FleetSettingsService(dataSource.getRepository(FleetSetting));
   const releases = new AgentReleaseService(fileSystemAgentReleases);
@@ -312,9 +296,6 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     metrics,
   );
 
-  jobs.register(STALE_HOSTS_QUEUE, STALE_HOSTS_JOB, () => staleHosts.runOnce());
-  jobs.register(METRICS_QUEUE, METRICS_PRUNE_JOB, () => metricsRetention.runOnce());
-  scheduleMaintenance(jobs);
   // The transfer service resumes what the previous process left behind, which
   // needs the database, so it starts once the first connection is made.
   const database = new ApplicationDatabase(dataSource, {
@@ -334,6 +315,10 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     void queue.process(DISPATCH_JOB, (payload) => sessionDispatch.run(payload));
     void queue.process(DISPATCH_SWEEP_JOB, () => sessionDispatch.sweep());
     void queue.schedule(DISPATCH_SWEEP_JOB, DISPATCH_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
+    void startMaintenance(queue, [
+      { id: STALE_HOSTS_JOB, name: STALE_HOSTS_QUEUE, cron: STALE_HOSTS_CRON, intervalMs: 24 * 60 * 60_000, run: () => staleHosts.runOnce() },
+      { id: METRICS_PRUNE_JOB, name: METRICS_QUEUE, cron: METRICS_PRUNE_CRON, intervalMs: 60 * 60_000, run: () => metricsRetention.runOnce() },
+    ], { runsHere: PROVIDERS.jobs === "local" }).then((stops) => background.stops.push(...stops), () => undefined);
   });
   // Registered after the database, so it closes first.
   services.register(PDMUX_LIFECYCLE, terminalRelay, () => terminalRelay.detach());

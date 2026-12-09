@@ -1,3 +1,4 @@
+import { Queue } from "bullmq";
 import { DataSource } from "typeorm";
 import { auditEnabled } from "./audit/audit-enabled";
 import { AuditService } from "./audit/audit.service";
@@ -18,6 +19,8 @@ import { MetricsRetentionProcessor } from "./metrics/metrics-retention.processor
 import { MetricsRetentionService } from "./metrics/metrics-retention.service";
 import { METRICS_QUEUE } from "./metrics/metrics.queue";
 import { MetricsService } from "./metrics/metrics.service";
+import { removeLegacyMaintenanceRepeats } from "./pdmux/legacy-maintenance-repeats";
+import { redisConnection } from "./jobs/queue";
 
 // This owned file is never overwritten by `podo update`. The BullMQ worker
 // process (`main-worker.ts`) consumes pdmux's maintenance queues next to
@@ -41,6 +44,16 @@ export async function configureWorkers(setup: WorkerSetup): Promise<WorkerDefini
   const audit = new AuditService(database.sql, { dialect: database.provider, enabled: auditEnabled });
   audit.connect();
   setup.onClose(() => audit.close());
+
+  // The API schedules these on PodoKit's job queue now; drop what the old provider left.
+  void removeLegacyMaintenanceRepeats((name) => {
+    const queue = new Queue(name, { connection: redisConnection() });
+    queue.on("error", () => undefined);
+    return queue;
+  }).then(
+    (removed) => { if (removed > 0) process.stdout.write(`Removed legacy maintenance repeats count=${removed}\n`); },
+    (error: unknown) => { process.stderr.write(`Remove legacy maintenance repeats failed: ${error instanceof Error ? error.message : String(error)}\n`); },
+  );
 
   return [
     { queue: STALE_HOSTS_QUEUE, processor: () => stale.process() },

@@ -605,13 +605,16 @@ The worker still needs PostgreSQL to start.
 With the BullMQ job provider the API also starts and keeps running without Redis, and recovers on
 its own when Redis returns.
 
-- `/health/ready` answers 503 and names the Redis checks that are down: `jobs` (enqueueing),
-  `pdmux-maintenance` (the maintenance schedules below) and `events` with the Redis events provider.
-- pdmux schedules its maintenance jobs (stale-host removal and metric retention) over a connection
-  that it opens in the background and retries with the same backoff as the database. Each time it
-  connects it applies the schedules again, so a Redis that restarted without its data gets them back.
-  The log records the outage once, as `Dependency connection failed; retrying in the background`
-  with `"dependency":"pdmux-maintenance"`, and the recovery as `Dependency connection restored`.
+- `/health/ready` answers 503 and names the Redis checks that are down: `jobs` (enqueueing and
+  the schedules) and `events` with the Redis events provider.
+- pdmux schedules its maintenance jobs (stale-host removal and metric retention) and the
+  notification sweep on PodoKit's job queue, whose connection opens in the background and retries
+  with the same backoff as the database. Each time it connects it applies the schedules again, so a
+  Redis that restarted without its data gets them back. The log records the outage once, as
+  `Dependency connection failed; retrying in the background` with `"dependency":"jobs"`, and the
+  recovery as `Dependency connection restored`. The worker process runs the maintenance jobs; the
+  first time a worker of this version starts it removes the repeats that earlier versions added
+  for them, which would otherwise run each job twice.
 - Enqueueing fails at once with 503 `JOBS_UNAVAILABLE` while Redis is unreachable, and within
   `REDIS_COMMAND_TIMEOUT_MS` (1 s by default) when Redis stops answering.
 - The worker's BullMQ workers reconnect by themselves and process jobs again once Redis is back.

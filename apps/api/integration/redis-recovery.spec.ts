@@ -192,8 +192,10 @@ describe("[TC-PDHOST-036][TC-PDWEB-039] API and worker against a Redis that is d
       expect((await call("/health")).status).toBe(200);
       const notReady = await call("/health/ready");
       expect(notReady.status).toBe(503);
-      for (const check of ["jobs", "pdmux-maintenance", "events"]) expect(notReady.message).toContain(check);
-      expect(api.output()).toContain('"dependency":"pdmux-maintenance"');
+      // The maintenance schedules ride on PodoKit's job queue, so its `jobs` check covers them.
+      for (const check of ["jobs", "events"]) expect(notReady.message).toContain(check);
+      expect(notReady.message).not.toContain("pdmux-maintenance");
+      expect(api.output()).toContain('"dependency":"jobs"');
 
       const signedUp = await call("/api/auth/sign-up/email", {
         method: "POST",
