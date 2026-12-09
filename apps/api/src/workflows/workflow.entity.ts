@@ -92,7 +92,23 @@ export class WorkflowVersion {
   createdAt!: Date;
 }
 
-export type WorkflowRunStatus = "pending" | "queued" | "running" | "needs-attention" | "succeeded" | "failed" | "cancelled";
+export type WorkflowRunStatus = "pending" | "queued" | "running" | "paused" | "needs-attention" | "succeeded" | "failed" | "cancelled";
+
+/** What a person did to a run, as the run keeps it: ids and setting names, never a value. */
+export interface WorkflowRunChange {
+  at: string;
+  byId: string;
+  byName: string;
+  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue";
+  /** The run's revision the change made. */
+  revision: number;
+  nodeId?: string;
+  /** The step an insert put in, beside `nodeId`. */
+  newNodeId?: string;
+  position?: "before" | "after";
+  /** Which settings an update or an insert set (`config.text`), never what to. */
+  fields?: string[];
+}
 export type WorkflowTrigger = "manual" | "schedule" | "webhook";
 
 /**
@@ -153,6 +169,17 @@ export class WorkflowRun {
 
   @Column({ type: "jsonb" })
   inputs!: Record<string, string | number | boolean>;
+
+  /**
+   * The run's own definition once a person changed a step still ahead; null is its
+   * version's. Never a new version: the workflow and its other runs stay as saved.
+   */
+  @Column({ type: "text", nullable: true })
+  definition!: string | null;
+
+  /** Who changed the run and how, oldest first (`WorkflowRunChange`). */
+  @Column({ type: "jsonb", nullable: true })
+  changes!: WorkflowRunChange[] | null;
 
   /** What the trigger carried: a webhook's body (at most 64 KiB), a schedule's time. */
   @Column({ type: "jsonb", nullable: true })

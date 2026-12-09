@@ -1,4 +1,4 @@
-import { IsBoolean, IsObject, IsOptional, IsString, Matches, MaxLength } from "class-validator";
+import { IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, MaxLength, Min } from "class-validator";
 
 /**
  * A definition to save. Its shape is `pdmux.workflow/v1`, checked by `parseWorkflow`
@@ -27,4 +27,40 @@ export class WorkflowDecisionDto {
   @MaxLength(32)
   @Matches(/^[a-z][a-z0-9_-]{0,31}$/)
   option!: string;
+}
+
+/** The run's revision a person saw: their change applies only if the run is still there. */
+export class WorkflowRunRevisionDto {
+  @IsInt()
+  @Min(0)
+  revision!: number;
+}
+
+/** Cancelling names the revision when it comes from a screen; a script may leave it out. */
+export class WorkflowRunCancelDto {
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  revision?: number;
+}
+
+/**
+ * A change to a step still ahead in a run. `node` is the step's settings for an update
+ * or an insert; the run's definition with it applied is checked by `parseWorkflow`.
+ */
+export class WorkflowRunEditDto extends WorkflowRunRevisionDto {
+  @IsIn(["update", "delete", "insert"])
+  action!: "update" | "delete" | "insert";
+
+  @IsString()
+  @Matches(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/)
+  nodeId!: string;
+
+  @IsOptional()
+  @IsIn(["before", "after"])
+  position?: "before" | "after";
+
+  @IsOptional()
+  @IsObject()
+  node?: Record<string, unknown>;
 }

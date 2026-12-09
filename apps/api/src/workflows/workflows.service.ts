@@ -2,17 +2,18 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { In, MoreThan, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { parseWorkflow, resolveInputs, triggerOf, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { parseWorkflow, resolveInputs, stepHasStarted, triggerOf, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 
 import { AppException } from "../common/app-exception";
 import type { WorkflowEngine } from "./workflow-engine";
-import type { Workflow, WorkflowRun, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import type { Workflow, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 
 /** The largest webhook body a run keeps; the web proxy refuses more before it gets here. */
 export const WEBHOOK_BODY_MAX = 64 * 1024;
 /** Headers a sender may name its delivery by, first match wins. */
 const DELIVERY_HEADERS = ["x-pdmux-delivery", "x-github-delivery", "x-gitea-delivery", "x-gitlab-event-uuid", "idempotency-key"];
 const SIGNATURE_HEADERS = ["x-pdmux-signature", "x-hub-signature-256"];
+const OPEN_RUNS: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
 
 /** Who is asking, and whether they may change this fleet (a fleet administrator, or a personal fleet's owner). */
 export interface WorkflowActor {
@@ -60,6 +61,8 @@ export interface RunView {
   workflowId: string;
   workflowName: string | null;
   version: number;
+  /** Moves with every change; a person's edit, pause or retry names the one it saw. */
+  revision: number;
   status: WorkflowRunStatus;
   trigger: string;
   code: string | null;
@@ -87,6 +90,8 @@ export interface StepView {
   waitingFor: string | null;
   deadlineAt: string | null;
   decision: WorkflowStep["decision"];
+  /** Whether the engine has taken it: a step that has can no longer be changed. */
+  started: boolean;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -95,7 +100,14 @@ export interface StepView {
 export interface RunDetail extends RunView {
   inputs: Record<string, string | number | boolean>;
   steps: StepView[];
+  /** The run's own definition once a person changed it; null means its version's. */
+  definition: WorkflowDefinition | null;
+  /** What people changed in it, oldest first. */
+  changes: WorkflowRunChange[];
 }
+
+/** What a person may send as a step's settings in a run edit. */
+const EDIT_NODE_KEYS = new Set(["type", "name", "config", "timeoutMs", "retry", "onError"]);
 
 export interface ApprovalView {
   stepId: string;
@@ -135,6 +147,7 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>): RunView 
     workflowId: run.workflowId,
     workflowName: names.get(run.workflowId) ?? null,
     version: run.version,
+    revision: run.revision,
     status: run.status,
     trigger: run.trigger,
     code: run.code,
@@ -163,6 +176,7 @@ function stepView(step: WorkflowStep): StepView {
     waitingFor: step.status === "waiting" || step.status === "queued" ? step.wakeKind : null,
     deadlineAt: step.deadlineAt?.toISOString() ?? null,
     decision: step.decision,
+    started: stepHasStarted(step),
     createdAt: step.createdAt.toISOString(),
     startedAt: step.startedAt?.toISOString() ?? null,
     finishedAt: step.finishedAt?.toISOString() ?? null,
@@ -180,7 +194,7 @@ function stepView(step: WorkflowStep): StepView {
 export class WorkflowsService {
   constructor(
     private readonly repos: WorkflowRepositories,
-    private readonly engine: Pick<WorkflowEngine, "createRun" | "cancel" | "decide" | "applySchedule">,
+    private readonly engine: Pick<WorkflowEngine, "createRun" | "cancel" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep">,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -250,7 +264,7 @@ export class WorkflowsService {
   async remove(organizationId: string, id: string, actor: WorkflowActor): Promise<{ id: string; name: string }> {
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
-    const open = await this.repos.runs.findOne({ where: { workflowId: id, status: In(["pending", "queued", "running", "needs-attention"]) } });
+    const open = await this.repos.runs.findOne({ where: { workflowId: id, status: In([...OPEN_RUNS]) } });
     if (open) throw new AppException("WORKFLOW_RUNNING", "Cancel this workflow's open runs before deleting it", 409);
     await this.schedule({ ...workflow, enabled: false }, null);
     await this.repos.workflows.delete({ id });
@@ -314,14 +328,59 @@ export class WorkflowsService {
     const run = await this.findRun(organizationId, runId);
     const steps = await this.repos.steps.find({ where: { runId }, order: { createdAt: "ASC" } });
     const workflow = await this.repos.workflows.findOne({ where: { id: run.workflowId } });
-    return { ...runView(run, new Map(workflow ? [[workflow.id, workflow.name]] : [])), inputs: run.inputs, steps: steps.map(stepView) };
+    return {
+      ...runView(run, new Map(workflow ? [[workflow.id, workflow.name]] : [])),
+      inputs: run.inputs,
+      steps: steps.map(stepView),
+      definition: run.definition ? (JSON.parse(run.definition) as WorkflowDefinition) : null,
+      changes: run.changes ?? [],
+    };
   }
 
-  async cancelRun(organizationId: string, runId: string, actor: WorkflowActor): Promise<RunView> {
-    const run = await this.findRun(organizationId, runId);
-    if (run.ownerId !== actor.id && !actor.canManage) throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner or a fleet administrator can do this", 403);
-    if (!["pending", "queued", "running", "needs-attention"].includes(run.status)) throw new AppException("RUN_FINISHED", "This run has already finished", 409);
-    return runView(await this.engine.cancel(run, actor), new Map());
+  async cancelRun(organizationId: string, runId: string, actor: WorkflowActor, revision?: number): Promise<RunView> {
+    const run = await this.mayChange(organizationId, runId, actor);
+    if (!OPEN_RUNS.includes(run.status)) throw new AppException("RUN_FINISHED", "This run has already finished", 409, { revision: run.revision });
+    return runView(await this.engine.cancel(run, actor, revision), new Map());
+  }
+
+  /**
+   * A person's change to a step still ahead in a run. The run keeps its version; only
+   * this run changes, at the revision the person saw.
+   */
+  async editRun(
+    organizationId: string,
+    runId: string,
+    actor: WorkflowActor,
+    input: { revision: number; action: "update" | "delete" | "insert"; nodeId: string; position?: "before" | "after"; node?: Record<string, unknown> },
+  ): Promise<{ run: RunDetail; nodeId: string; fields: string[] }> {
+    const run = await this.mayChange(organizationId, runId, actor);
+    const edit = this.runEditOf(input);
+    const result = await this.engine.editRun(run, input.revision, edit, actor);
+    return { run: await this.getRun(organizationId, runId), nodeId: result.nodeId, fields: result.fields };
+  }
+
+  async pauseRun(organizationId: string, runId: string, actor: WorkflowActor, revision: number): Promise<RunDetail> {
+    await this.engine.pause(await this.mayChange(organizationId, runId, actor), revision, actor);
+    return this.getRun(organizationId, runId);
+  }
+
+  async resumeRun(organizationId: string, runId: string, actor: WorkflowActor, revision: number): Promise<RunDetail> {
+    await this.engine.resume(await this.mayChange(organizationId, runId, actor), revision, actor);
+    return this.getRun(organizationId, runId);
+  }
+
+  async retryStep(organizationId: string, runId: string, stepId: string, actor: WorkflowActor, revision: number): Promise<{ run: RunDetail; outcome: "retried" | "continued"; nodeId: string }> {
+    const run = await this.mayChange(organizationId, runId, actor);
+    const step = await this.findStep(run, stepId);
+    const { outcome } = await this.engine.retryStep(run, step, revision, actor);
+    return { run: await this.getRun(organizationId, runId), outcome, nodeId: step.nodeId };
+  }
+
+  async skipStep(organizationId: string, runId: string, stepId: string, actor: WorkflowActor, revision: number): Promise<{ run: RunDetail; nodeId: string }> {
+    const run = await this.mayChange(organizationId, runId, actor);
+    const step = await this.findStep(run, stepId);
+    await this.engine.skipStep(run, step, revision, actor);
+    return { run: await this.getRun(organizationId, runId), nodeId: step.nodeId };
   }
 
   /** Approvals waiting on this person: their own runs', or every run's for a fleet administrator. */
@@ -461,6 +520,33 @@ export class WorkflowsService {
     const workflow = await this.repos.workflows.findOne({ where: { id, organizationId } });
     if (!workflow) throw new AppException("WORKFLOW_NOT_FOUND", "Workflow not found", 404);
     return workflow;
+  }
+
+  /** A run its owner or a fleet administrator may change: it acts with the owner's authority. */
+  private async mayChange(organizationId: string, runId: string, actor: WorkflowActor): Promise<WorkflowRun> {
+    const run = await this.findRun(organizationId, runId);
+    if (run.ownerId !== actor.id && !actor.canManage) throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner or a fleet administrator can do this", 403);
+    return run;
+  }
+
+  private async findStep(run: WorkflowRun, stepId: string): Promise<WorkflowStep> {
+    const step = await this.repos.steps.findOne({ where: { id: stepId, runId: run.id } });
+    if (!step) throw new AppException("STEP_NOT_FOUND", "Step not found", 404);
+    return step;
+  }
+
+  /** The edit a request describes; the node's own fields are `parseWorkflow`'s to judge once applied. */
+  private runEditOf(input: { action: "update" | "delete" | "insert"; nodeId: string; position?: "before" | "after"; node?: Record<string, unknown> }): RunEdit {
+    if (input.action === "delete") return { action: "delete", nodeId: input.nodeId };
+    const raw = input.node;
+    const unknown = raw ? Object.keys(raw).filter((key) => !EDIT_NODE_KEYS.has(key)) : [];
+    if (!raw || typeof raw.config !== "object" || raw.config === null || Array.isArray(raw.config) || unknown.length > 0) {
+      throw new AppException("VALIDATION_ERROR", `A step is { type, name, config, timeoutMs, retry, onError }${unknown.length > 0 ? `; unknown: ${unknown.slice(0, 8).join(", ")}` : ""}`, 400);
+    }
+    const node = raw as unknown as RunEditNode;
+    if (input.action === "update") return { action: "update", nodeId: input.nodeId, node };
+    if (typeof raw.type !== "string" || !input.position) throw new AppException("VALIDATION_ERROR", "An insert names the new step's type and whether it goes before or after", 400);
+    return { action: "insert", nodeId: input.nodeId, position: input.position, node: { ...node, type: raw.type } };
   }
 
   private async findRun(organizationId: string, runId: string): Promise<WorkflowRun> {

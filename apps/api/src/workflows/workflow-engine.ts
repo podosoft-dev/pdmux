@@ -3,6 +3,7 @@ import { In, IsNull, LessThan, type QueryDeepPartialEntity, type Repository } fr
 
 import {
   aiStartBlocked,
+  applyRunEdit,
   compareCondition,
   hasBranchEdge,
   hostInWorkflowScope,
@@ -10,9 +11,11 @@ import {
   renderTemplate,
   resolveInputs,
   sessionNodeOf,
+  stepHasStarted,
   triggerOf,
   workflowFrontier,
   type ConditionOperator,
+  type RunEdit,
   type StepState,
   type TemplateContext,
   type WorkflowDefinition,
@@ -33,6 +36,7 @@ import type { McpTier } from "../mcp/mcp-tier";
 import type {
   Workflow,
   WorkflowRun,
+  WorkflowRunChange,
   WorkflowRunStatus,
   WorkflowStep,
   WorkflowStepStatus,
@@ -79,7 +83,11 @@ const DISPATCH_TEXT_MAX = 4084;
 const RETRYABLE = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "QUEUE_EXPIRED", "AUTOMATION_PAUSED", "DISPATCH_NOT_SENT"]);
 
 const ACTIVE_STEP: readonly WorkflowStepStatus[] = ["queued", "running", "waiting"];
-const OPEN_RUN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "needs-attention"];
+const OPEN_RUN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
+/** Runs that hold their sessions: renewed by the sweeper until the run ends. */
+const HOLDING_RUN: readonly WorkflowRunStatus[] = ["running", "paused", "needs-attention"];
+/** The newest changes a run keeps on its record; the audit log has every one. */
+const CHANGES_KEPT = 200;
 const FINAL_RUN: readonly WorkflowRunStatus[] = ["succeeded", "failed", "cancelled"];
 const TIER_RANK: Record<McpTier, number> = { read: 0, operate: 1, admin: 2 };
 
@@ -179,6 +187,20 @@ function stepPatch(patch: Partial<WorkflowStep>): QueryDeepPartialEntity<Workflo
   return patch as QueryDeepPartialEntity<WorkflowStep>;
 }
 
+/** A run's columns to write; `changes` is JSON, as for a step's output. */
+function runPatch(patch: Partial<WorkflowRun>): QueryDeepPartialEntity<WorkflowRun> {
+  return patch as QueryDeepPartialEntity<WorkflowRun>;
+}
+
+/** Who a person's change to a run is recorded as. */
+export interface RunActor {
+  id: string;
+  name: string;
+}
+
+/** Codes a run edit is refused with, and the status each answers. */
+const EDIT_REFUSALS: Record<string, number> = { NODE_NOT_FOUND: 404, NODE_STARTED: 409 };
+
 function done(status: "succeeded" | "failed" | "skipped", extra: Omit<Extract<StepResult, { kind: "done" }>, "kind" | "status"> = {}): StepResult {
   return { kind: "done", status, ...extra };
 }
@@ -275,6 +297,7 @@ export class WorkflowEngine {
   private ports: WorkflowPorts = { programsOf: () => null, accountOf: () => null, coresOf: () => null, notifier: null };
   private changed: (organizationId: string) => void = () => undefined;
   private readonly definitions = new Map<string, WorkflowDefinition>();
+  private readonly runDefinitions = new Map<string, { text: string; definition: WorkflowDefinition }>();
   private readonly hostOrgs = new Map<string, { organizationId: string; at: number }>();
   private watchedHosts = new Set<string>();
   private watchedOrgs = new Set<string>();
@@ -317,6 +340,25 @@ export class WorkflowEngine {
       this.definitions.set(versionId, definition);
     }
     return { definition, version };
+  }
+
+  /**
+   * What a run runs: its own definition once a person changed it, else its version's.
+   *
+   * ⚠ READ IT FROM THE RUN ROW THE CALLER ACTS ON. The definition only changes with the
+   * run's revision, so a loop that compares that revision when it acts knows it acted on
+   * the definition it read.
+   */
+  async runDefinition(run: Pick<WorkflowRun, "id" | "versionId" | "definition">): Promise<{ definition: WorkflowDefinition; version: WorkflowVersion }> {
+    const base = await this.definitionOf(run.versionId);
+    if (run.definition === null || run.definition === undefined) return base;
+    const cached = this.runDefinitions.get(run.id);
+    if (cached && cached.text === run.definition) return { definition: cached.definition, version: base.version };
+    const parsed = parseWorkflow(JSON.parse(run.definition) as unknown);
+    if (!parsed.ok) throw new AppException("WORKFLOW_INVALID", "The run's definition no longer parses", 500, parsed.issues);
+    if (this.runDefinitions.size > 256) this.runDefinitions.clear();
+    this.runDefinitions.set(run.id, { text: run.definition, definition: parsed.definition });
+    return { definition: parsed.definition, version: base.version };
   }
 
   // ---------------------------------------------------------------- runs
@@ -410,7 +452,7 @@ export class WorkflowEngine {
     // Off, or the owner is at their limit: the run stays queued. A finishing run or the
     // sweeper wakes it; start jobs run one at a time, so the counts below hold.
     if (!(await this.deps.flags.workflows())) return;
-    const { definition } = await this.definitionOf(run.versionId);
+    const { definition } = await this.runDefinition(run);
     const ownerRuns = await this.repos.runs.count({ where: { ownerId: run.ownerId, status: In(["running", "needs-attention"]) } });
     if (ownerRuns >= OWNER_RUN_CAP) return;
     if (definition.concurrency) {
@@ -463,7 +505,7 @@ export class WorkflowEngine {
     if (!runId) return;
     const run = await this.repos.runs.findOne({ where: { id: runId } });
     if (!run || run.status !== "running") return;
-    const { definition } = await this.definitionOf(run.versionId);
+    const { definition } = await this.runDefinition(run);
     const steps = await this.repos.steps.find({ where: { runId } });
     const states = new Map<string, StepState>();
     for (const step of steps) states.set(step.nodeId, { phase: phaseOf(step.status), branch: step.branch });
@@ -483,9 +525,17 @@ export class WorkflowEngine {
     if (frontier.complete) await this.finishRun(run, "succeeded", null, null);
   }
 
-  /** Cancels a run: its open steps stop, its slots and sessions go back. */
-  async cancel(run: WorkflowRun, by: { id: string; name: string }): Promise<WorkflowRun> {
-    await this.finishRun(run, "cancelled", "CANCELLED", `Cancelled by ${by.name}`.slice(0, 512));
+  /**
+   * Cancels a run: its open steps stop, its slots and sessions go back. With the
+   * revision a person saw, only that run is cancelled — not one that moved on since.
+   *
+   * ⚠ CANCELLING DOES NOT STOP A PROGRAM. A CLI the run started stays in its session at
+   * whatever it was doing; the session is given back to people, not reset.
+   */
+  async cancel(run: WorkflowRun, by: RunActor, expected?: number): Promise<WorkflowRun> {
+    if (expected !== undefined) this.expectRevision(run, expected);
+    const ended = await this.finishRun(run, "cancelled", "CANCELLED", `Cancelled by ${by.name}`.slice(0, 512), expected);
+    if (!ended && expected !== undefined) throw await this.conflict(run.id);
     return this.repos.runs.findOneOrFail({ where: { id: run.id } });
   }
 
@@ -536,6 +586,227 @@ export class WorkflowEngine {
     if (moved.affected) await this.enqueue(FLOW_START_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${run.revision + 1}` });
   }
 
+  // ---------------------------------------------------------------- a person changing a run
+
+  /**
+   * A person's edit of a step still ahead: its settings, taking it out, or a step put in
+   * before or after it. The run keeps its version; the edit is this run's own copy.
+   *
+   * ⚠ APPLIED ONLY AT THE REVISION THE PERSON SAW. The edit moves the run's revision with
+   * a conditional write, so the same request sent twice applies once, and an edit that
+   * races a step starting loses with the revision it missed (`markStarted`).
+   */
+  async editRun(run: WorkflowRun, expected: number, edit: RunEdit, by: RunActor): Promise<{ run: WorkflowRun; nodeId: string; fields: string[] }> {
+    this.expectOpen(run);
+    this.expectRevision(run, expected);
+    const { definition } = await this.runDefinition(run);
+    const steps = await this.repos.steps.find({ where: { runId: run.id } });
+    const started = new Set(steps.filter((step) => stepHasStarted(step)).map((step) => step.nodeId));
+    const result = applyRunEdit(definition, edit, started);
+    if (!result.ok) {
+      if (result.code === "WORKFLOW_INVALID") throw new AppException("WORKFLOW_INVALID", result.message, 400, { issues: result.issues ?? [] });
+      if (result.code === "NODE_STARTED") throw new AppException("STEP_STARTED", result.message, 409, { revision: run.revision });
+      throw new AppException(result.code, result.message, EDIT_REFUSALS[result.code] ?? 400);
+    }
+    const change: Omit<WorkflowRunChange, "at" | "byId" | "byName" | "revision"> = {
+      action: edit.action,
+      nodeId: edit.nodeId,
+      ...(edit.action === "insert" ? { newNodeId: result.nodeId, position: edit.position } : {}),
+      ...(result.fields.length > 0 ? { fields: result.fields.slice(0, 32) } : {}),
+    };
+    await this.moveRun(run, expected, by, change, { definition: JSON.stringify(result.definition) });
+    // Steps made against the old definition look again; one no longer next goes away.
+    for (const step of steps) if (!stepHasStarted(step)) await this.wake(step.id);
+    if (run.status === "running") await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${expected + 1}` });
+    return { run: await this.repos.runs.findOneOrFail({ where: { id: run.id } }), nodeId: result.nodeId, fields: result.fields };
+  }
+
+  /** Stops a running run from starting more steps; a step already under way still finishes. */
+  async pause(run: WorkflowRun, expected: number, by: RunActor): Promise<WorkflowRun> {
+    this.expectRevision(run, expected);
+    if (run.status !== "running") throw new AppException("RUN_NOT_RUNNING", "Only a running run can be paused", 409, { revision: run.revision });
+    await this.moveRun(run, expected, by, { action: "pause" }, { status: "paused" }, "running");
+    return this.repos.runs.findOneOrFail({ where: { id: run.id } });
+  }
+
+  async resume(run: WorkflowRun, expected: number, by: RunActor): Promise<WorkflowRun> {
+    this.expectRevision(run, expected);
+    if (run.status !== "paused") throw new AppException("RUN_NOT_PAUSED", "This run is not paused", 409, { revision: run.revision });
+    await this.moveRun(run, expected, by, { action: "resume" }, { status: "running" }, "paused");
+    // What waited while it was paused looks again; what settled meanwhile moves the run on.
+    for (const step of await this.repos.steps.find({ where: { runId: run.id, status: In(["queued", "waiting"]) } })) await this.wake(step.id);
+    await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${expected + 1}` });
+    return this.repos.runs.findOneOrFail({ where: { id: run.id } });
+  }
+
+  /**
+   * A person tries a step that stopped the run again: one that needs attention, or the
+   * failure that ended it. A failed run opens again, with its sessions held again.
+   *
+   * ⚠ A CLI START IS NOT TYPED TWICE. An `agent.start` that sent something reads the
+   * session first: the CLI ready there means a person finished what it asked, and the step
+   * is done (`continue`); still asking is refused; only a plain shell starts it again.
+   */
+  async retryStep(run: WorkflowRun, step: WorkflowStep, expected: number, by: RunActor): Promise<{ run: WorkflowRun; outcome: "retried" | "continued" }> {
+    const steps = await this.expectRecoverable(run, step, expected);
+    const resumed = step.nodeType === "agent.start" && step.dispatchId ? await this.startedCli(run, step) : null;
+    const action = resumed ? "continue" : "retry";
+    await this.reopen(run, steps, expected, by, { action, nodeId: step.nodeId });
+    if (resumed) {
+      await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
+        status: "succeeded", output: { ...resumed, continuedBy: by.name.slice(0, 255) }, code: null, message: null, finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date(),
+      }));
+      await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${expected + 1}` });
+    } else {
+      await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
+        status: "queued", attempt: step.attempt + 1, dispatchId: null, output: null, code: null, message: null, branch: null, decision: null,
+        wakeKind: null, wakeKey: null, deadlineAt: null, wakeAt: null, startedAt: null, finishedAt: null, updatedAt: this.date(),
+      }));
+      await this.wake(step.id);
+    }
+    return { run: await this.repos.runs.findOneOrFail({ where: { id: run.id } }), outcome: resumed ? "continued" : "retried" };
+  }
+
+  /** A person passes over a step that stopped the run: it counts as skipped and the run goes on past it. */
+  async skipStep(run: WorkflowRun, step: WorkflowStep, expected: number, by: RunActor): Promise<WorkflowRun> {
+    const steps = await this.expectRecoverable(run, step, expected);
+    await this.reopen(run, steps, expected, by, { action: "skip", nodeId: step.nodeId });
+    await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
+      status: "skipped", branch: null, code: "SKIPPED_BY_PERSON", message: `Skipped by ${by.name}`.slice(0, 512), finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date(),
+    }));
+    await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${expected + 1}` });
+    return this.repos.runs.findOneOrFail({ where: { id: run.id } });
+  }
+
+  private expectOpen(run: WorkflowRun): void {
+    if (!OPEN_RUN.includes(run.status)) throw new AppException("RUN_FINISHED", "This run has already finished", 409, { revision: run.revision });
+  }
+
+  private expectRevision(run: WorkflowRun, expected: number): void {
+    if (run.revision !== expected) {
+      throw new AppException("RUN_REVISION_CHANGED", "The run moved on since it was read; look at it again", 409, { revision: run.revision });
+    }
+  }
+
+  private async conflict(runId: string): Promise<AppException> {
+    const current = await this.repos.runs.findOne({ where: { id: runId } });
+    return new AppException("RUN_REVISION_CHANGED", "The run moved on since it was read; look at it again", 409, { revision: current?.revision ?? null });
+  }
+
+  /**
+   * Moves the run from the revision a person saw to the next, with their change on its
+   * record, or refuses with the revision it is at now.
+   */
+  private async moveRun(
+    run: WorkflowRun,
+    expected: number,
+    by: RunActor,
+    change: Omit<WorkflowRunChange, "at" | "byId" | "byName" | "revision">,
+    fields: Partial<WorkflowRun>,
+    from?: WorkflowRunStatus | WorkflowRunStatus[],
+  ): Promise<void> {
+    const entry: WorkflowRunChange = { at: this.date().toISOString(), byId: by.id, byName: by.name.slice(0, 255), revision: expected + 1, ...change };
+    const changes = [...(run.changes ?? []), entry].slice(-CHANGES_KEPT);
+    const status = from === undefined ? In(OPEN_RUN as WorkflowRunStatus[]) : Array.isArray(from) ? In(from) : from;
+    const moved = await this.repos.runs.update({ id: run.id, revision: expected, status }, runPatch({ ...fields, changes, revision: expected + 1, updatedAt: this.date() }));
+    if (!moved.affected) throw await this.conflict(run.id);
+    this.changed(run.organizationId);
+  }
+
+  /**
+   * The steps of a run whose `step` a person may try again or pass over: the one that
+   * needs attention, or the unhandled failure that ended the run.
+   */
+  private async expectRecoverable(run: WorkflowRun, step: WorkflowStep, expected: number): Promise<WorkflowStep[]> {
+    this.expectRevision(run, expected);
+    const steps = await this.repos.steps.find({ where: { runId: run.id } });
+    if (run.status === "needs-attention" && step.status === "needs-attention") return steps;
+    if (run.status === "failed" && step.status === "failed") {
+      const { definition } = await this.runDefinition(run);
+      const states = new Map(steps.map((candidate) => [candidate.nodeId, { phase: phaseOf(candidate.status), branch: candidate.branch }] as const));
+      if (workflowFrontier(definition, states).unhandled.includes(step.nodeId)) {
+        // A branch the failure cut off may have sent something; opening the run would leave it cancelled half-way.
+        if (steps.some((candidate) => candidate.code === "RUN_ENDED")) {
+          throw new AppException("RUN_NOT_RESUMABLE", "Other steps were stopped when this run failed; start a new run instead", 409, { revision: run.revision });
+        }
+        return steps;
+      }
+    }
+    throw new AppException("STEP_NOT_RETRYABLE", "Only a step that stopped the run can be tried again or skipped", 409, { revision: run.revision });
+  }
+
+  /** The run goes back to running at the next revision; a failed one takes its sessions again first. */
+  private async reopen(run: WorkflowRun, steps: WorkflowStep[], expected: number, by: RunActor, change: Omit<WorkflowRunChange, "at" | "byId" | "byName" | "revision">): Promise<void> {
+    const leases = run.status === "failed" ? await this.relock(run, steps) : [];
+    try {
+      await this.moveRun(run, expected, by, change, { status: "running", code: null, message: null, finishedAt: null }, run.status);
+    } catch (error: unknown) {
+      for (const lease of leases) await this.deps.dispatch.releaseLease(run.organizationId, lease.leaseId).catch(() => undefined);
+      throw error;
+    }
+    for (const lease of leases) {
+      await this.repos.steps.update({ id: lease.stepId }, stepPatch({ output: lease.output, updatedAt: this.date() }));
+    }
+    if (leases.length > 0) await this.refreshWatch();
+  }
+
+  /**
+   * Takes again the sessions a failed run held when it ended, so its next steps type into
+   * the same one. A session somebody else took since refuses the retry; none is half-taken.
+   */
+  private async relock(run: WorkflowRun, steps: WorkflowStep[]): Promise<Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }>> {
+    const released = new Set(steps.filter((step) => step.nodeType === "lease.release" && step.status === "succeeded").map((step) => step.output?.leaseId));
+    const taken: Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }> = [];
+    for (const pick of steps) {
+      const output = pick.output;
+      if (pick.nodeType !== "session.pick" || pick.status !== "succeeded" || !output) continue;
+      if (typeof output.leaseId !== "string" || typeof output.hostId !== "string" || typeof output.sessionKey !== "string" || released.has(output.leaseId)) continue;
+      try {
+        const { leaseId } = await this.deps.dispatch.lease(run.organizationId, output.hostId, { backend: output.backend === "native" ? "native" : "tmux", sessionKey: output.sessionKey }, this.caller(run), LEASE_TTL_MS);
+        taken.push({ stepId: pick.id, leaseId, output: { ...output, leaseId } });
+      } catch (error: unknown) {
+        for (const lease of taken) await this.deps.dispatch.releaseLease(run.organizationId, lease.leaseId).catch(() => undefined);
+        if (!(error instanceof AppException)) throw error;
+        throw new AppException("SESSION_TAKEN", `The session ${String(output.sessionName ?? output.sessionKey)} is no longer free for this run`, 409, { revision: run.revision, nodeId: pick.nodeId });
+      }
+    }
+    return taken;
+  }
+
+  /**
+   * Where a CLI start that may have typed something left its session: the CLI ready
+   * (the step's output, to finish it), a plain shell (null, to start it again), or
+   * anything else (refused, with the state it is in).
+   */
+  private async startedCli(run: WorkflowRun, step: WorkflowStep): Promise<Record<string, unknown> | null> {
+    const { definition } = await this.runDefinition(run);
+    const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
+    const session = node ? await this.held(run, definition, node) : null;
+    if (!session) throw new AppException("SESSION_NOT_PICKED", "The session this step works on is not held", 409, { revision: run.revision });
+    let row: SessionDispatch | null = null;
+    try {
+      row = await this.deps.dispatch.get(run.organizationId, step.dispatchId ?? "");
+    } catch (error: unknown) {
+      if (!(error instanceof AppException)) throw error;
+    }
+    const program = row?.request?.program ?? (typeof node?.config.program === "string" ? node.config.program : null);
+    const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
+    const found = view.online ? view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey) : undefined;
+    const state = found?.activity?.state ?? null;
+    if (state === "shell") return null;
+    if (state === "idle" && program !== null && found?.activity?.profile === program) {
+      return {
+        program,
+        model: row?.request?.model ?? null,
+        effort: row?.request?.effort ?? null,
+        state: "idle",
+        sentAt: (row?.sentAt ?? row?.createdAt ?? this.date()).toISOString(),
+      };
+    }
+    if (state === "waiting") throw new AppException("AGENT_STILL_WAITING", "The CLI is still asking something; answer it in the terminal first", 409, { revision: run.revision, state });
+    throw new AppException("SESSION_NOT_READY", "The session is neither the CLI ready for a prompt nor a plain shell", 409, { revision: run.revision, state });
+  }
+
   // ---------------------------------------------------------------- steps
 
   /** The step job: one look at one step. Idempotent — a duplicate or late job finds nothing to do. */
@@ -554,13 +825,21 @@ export class WorkflowEngine {
       if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) await this.decideStartExpired(run, step);
       return;
     }
-    if (run.status !== "running") return;
+    // A paused run starts nothing; a step already under way still hears its answer.
+    if (run.status !== "running" && !(run.status === "paused" && step.status === "waiting")) return;
     // Off, or the fleet's automation is paused: nothing new starts. The sweeper looks
     // again every minute, so turning either back on resumes the run.
     if (!(await this.deps.flags.workflows())) return;
     if (step.status === "queued" && (await this.deps.settings.resolve(run.organizationId)).automationPaused) return;
-    const { definition, version } = await this.definitionOf(run.versionId);
+    const { definition, version } = await this.runDefinition(run);
     const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
+    // A step about to start for the first time: a person may have changed what is ahead
+    // since the advance that made it. One that is no longer next goes away.
+    const first = !stepHasStarted(step);
+    if (first && !(node && this.stillAhead(definition, await this.repos.steps.find({ where: { runId: run.id } }), step.nodeId))) {
+      await this.retire(run, step);
+      return;
+    }
     if (!node) {
       await this.closeStep(step, "failed", "NODE_MISSING", "The node is not in the run's version");
       return;
@@ -575,6 +854,14 @@ export class WorkflowEngine {
     }
     const claimed = await this.claim(step);
     if (!claimed) return;
+    // ⚠ A FIRST START MOVES THE RUN'S REVISION, AFTER THE CLAIM. A person's edit compares
+    // that revision, so the two exclude each other: if the edit came first this loop read
+    // an old definition, puts the step back and looks again; if the start came first the
+    // edit finds the step started, or a revision it did not see, and is refused.
+    if (first && !(await this.markStarted(run))) {
+      await this.unclaim(claimed);
+      return;
+    }
     let result: StepResult;
     try {
       if (!tierAtLeast(tier, requiredTier(node))) {
@@ -588,6 +875,42 @@ export class WorkflowEngine {
       result = fail(code, error instanceof Error ? error.message : String(error), RETRYABLE.has(code) ? "auto" : "never");
     }
     await this.apply(run, node, claimed, result);
+  }
+
+  /** Whether `nodeId` would be ready now if its step had not been made yet. */
+  private stillAhead(definition: WorkflowDefinition, steps: readonly WorkflowStep[], nodeId: string): boolean {
+    const states = new Map<string, StepState>();
+    for (const step of steps) if (step.nodeId !== nodeId) states.set(step.nodeId, { phase: phaseOf(step.status), branch: step.branch });
+    return workflowFrontier(definition, states).ready.includes(nodeId);
+  }
+
+  private async markStarted(run: WorkflowRun): Promise<boolean> {
+    const moved = await this.repos.runs.update({ id: run.id, status: "running", revision: run.revision }, { revision: run.revision + 1, updatedAt: this.date() });
+    if (!moved.affected) return false;
+    this.changed(run.organizationId);
+    return true;
+  }
+
+  /** Puts a step this loop claimed back as it found it, and asks for another look. */
+  private async unclaim(step: WorkflowStep): Promise<void> {
+    await this.repos.steps.update({ id: step.id, status: "running", wakes: step.wakes }, { status: "queued", startedAt: null, updatedAt: this.date() });
+    await this.wake(step.id);
+  }
+
+  /**
+   * Drops a step made against a definition a person has since changed: the node was
+   * taken out, or something now comes before it. The run's revision moves, and its
+   * advance makes the step again when it is next.
+   */
+  private async retire(run: WorkflowRun, step: WorkflowStep): Promise<void> {
+    const moved = await this.repos.runs.update({ id: run.id, status: "running", revision: run.revision }, { revision: run.revision + 1, updatedAt: this.date() });
+    if (!moved.affected) {
+      await this.wake(step.id);
+      return;
+    }
+    await this.repos.steps.delete({ id: step.id, status: "queued", startedAt: IsNull(), attempt: 0 });
+    this.changed(run.organizationId);
+    await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${run.revision + 1}` });
   }
 
   private async claim(step: WorkflowStep): Promise<WorkflowStep | null> {
@@ -1125,7 +1448,7 @@ export class WorkflowEngine {
         if (!moved.affected) return;
         await this.wakeSlotWaiters(await this.deps.slots.release(step.id));
         const paused = await this.repos.runs.update(
-          { id: run.id, status: "running" },
+          { id: run.id, status: In(["running", "paused"]) },
           { status: "needs-attention", code: result.code, message: `${node.id}: ${result.message}`.slice(0, 512), revision: () => '"revision" + 1', updatedAt: this.date() },
         );
         if (paused.affected) {
@@ -1191,11 +1514,12 @@ export class WorkflowEngine {
   private async bump(run: WorkflowRun): Promise<void> {
     for (let attempt = 0; attempt < 10; attempt++) {
       const current = await this.repos.runs.findOne({ where: { id: run.id } });
-      if (!current || current.status !== "running") return;
-      const moved = await this.repos.runs.update({ id: run.id, status: "running", revision: current.revision }, { revision: current.revision + 1, updatedAt: this.date() });
+      // A paused run's revision moves too, so an edit sees the step settle; its resume advances it.
+      if (!current || (current.status !== "running" && current.status !== "paused")) return;
+      const moved = await this.repos.runs.update({ id: run.id, status: current.status, revision: current.revision }, { revision: current.revision + 1, updatedAt: this.date() });
       if (moved.affected) {
         this.changed(run.organizationId);
-        await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${current.revision + 1}` });
+        if (current.status === "running") await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${current.revision + 1}` });
         return;
       }
     }
@@ -1215,12 +1539,12 @@ export class WorkflowEngine {
   }
 
   /** Closes a run: open steps stop, held slots and sessions go back, the next queued run may start. */
-  private async finishRun(run: WorkflowRun, status: WorkflowRunStatus, code: string | null, message: string | null): Promise<void> {
+  private async finishRun(run: WorkflowRun, status: WorkflowRunStatus, code: string | null, message: string | null, revision?: number): Promise<boolean> {
     const moved = await this.repos.runs.update(
-      { id: run.id, status: In(OPEN_RUN as WorkflowRunStatus[]) },
-      { status, code, message: message ? message.slice(0, 512) : null, finishedAt: this.date(), updatedAt: this.date() },
+      { id: run.id, status: In(OPEN_RUN as WorkflowRunStatus[]), ...(revision !== undefined ? { revision } : {}) },
+      { status, code, message: message ? message.slice(0, 512) : null, finishedAt: this.date(), updatedAt: this.date(), ...(revision !== undefined ? { revision: revision + 1 } : {}) },
     );
-    if (!moved.affected) return;
+    if (!moved.affected) return false;
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
     for (const step of steps) {
       if (ACTIVE_STEP.includes(step.status)) await this.closeStep(step, "cancelled", "RUN_ENDED", "The run ended before this step finished");
@@ -1241,6 +1565,7 @@ export class WorkflowEngine {
     this.changed(run.organizationId);
     await this.refreshWatch();
     await this.wakeQueuedRuns(run);
+    return true;
   }
 
   /** The oldest run waiting for room behind its owner or its workflow. */
@@ -1441,8 +1766,8 @@ export class WorkflowEngine {
       await this.restoreSchedules();
       this.schedulesRestored = true;
     }
-    // Sessions a running run holds stay held while it runs.
-    const picks = await this.repos.steps.find({ where: { nodeType: "session.pick", status: "succeeded", run: { status: "running" } }, relations: { run: true }, take: 500 });
+    // Sessions an open run holds stay held until it ends: paused, or waiting on a person, too.
+    const picks = await this.repos.steps.find({ where: { nodeType: "session.pick", status: "succeeded", run: { status: In(HOLDING_RUN as WorkflowRunStatus[]) } }, relations: { run: true }, take: 500 });
     for (const pick of picks) {
       const leaseId = pick.output?.leaseId;
       if (typeof leaseId !== "string") continue;

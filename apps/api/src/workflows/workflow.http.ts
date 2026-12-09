@@ -8,12 +8,12 @@ import type { AppPlugin } from "../core/services";
 import { isAdmin, isPersonalScope, resolveScopeId } from "../fleet/session-scope";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
-import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunDto, WorkflowSaveDto } from "./dto/workflow.dto";
+import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunRevisionDto, WorkflowSaveDto } from "./dto/workflow.dto";
 import type { WorkflowRunStatus } from "./workflow.entity";
 import { WORKFLOWS } from "./workflow.module-key";
 import { WEBHOOK_BODY_MAX, type WorkflowActor } from "./workflows.service";
 
-const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "needs-attention", "succeeded", "failed", "cancelled"];
+const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled"];
 
 export function actorOf(session: AuthSession): WorkflowActor {
   const name = typeof session.user.name === "string" && session.user.name.length > 0 ? session.user.name : String(session.user.email ?? session.user.id);
@@ -107,11 +107,53 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(pdmux, request);
       return { run: await service.getRun(resolveScopeId(session), params.runId) };
     })
-    .post("/workflows/runs/:runId/cancel", async ({ request, params }) => {
+    .post("/workflows/runs/:runId/cancel", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
+      const input = dto(WorkflowRunCancelDto, body ?? {});
       return audit(pdmux, request, session, "workflow.run.cancel",
-        async () => ({ run: await service.cancelRun(resolveScopeId(session), params.runId, actorOf(session)) }),
+        async () => ({ run: await service.cancelRun(resolveScopeId(session), params.runId, actorOf(session), input.revision) }),
         (result) => ({ type: "workflow", id: result.run.workflowId, metadata: { runId: params.runId } }));
+    })
+    // A person changing a run as it runs. Each names the revision it saw and is audited
+    // with ids and setting names only: a step's settings can hold a prompt.
+    .post("/workflows/runs/:runId/edits", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(WorkflowRunEditDto, body);
+      return audit(pdmux, request, session, `workflow.run.${input.action}`,
+        () => service.editRun(resolveScopeId(session), params.runId, actorOf(session), input),
+        (result) => ({
+          type: "workflow-run",
+          id: params.runId,
+          metadata: { workflowId: result.run.workflowId, nodeId: input.nodeId, ...(input.action === "insert" ? { newNodeId: result.nodeId, position: input.position } : {}), fields: result.fields, revision: result.run.revision },
+        }));
+    })
+    .post("/workflows/runs/:runId/pause", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(WorkflowRunRevisionDto, body);
+      return audit(pdmux, request, session, "workflow.run.pause",
+        async () => ({ run: await service.pauseRun(resolveScopeId(session), params.runId, actorOf(session), input.revision) }),
+        (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, revision: result.run.revision } }));
+    })
+    .post("/workflows/runs/:runId/resume", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(WorkflowRunRevisionDto, body);
+      return audit(pdmux, request, session, "workflow.run.resume",
+        async () => ({ run: await service.resumeRun(resolveScopeId(session), params.runId, actorOf(session), input.revision) }),
+        (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, revision: result.run.revision } }));
+    })
+    .post("/workflows/runs/:runId/steps/:stepId/retry", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(WorkflowRunRevisionDto, body);
+      return audit(pdmux, request, session, "workflow.run.retry",
+        () => service.retryStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision),
+        (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, stepId: params.stepId, nodeId: result.nodeId, outcome: result.outcome, revision: result.run.revision } }));
+    })
+    .post("/workflows/runs/:runId/steps/:stepId/skip", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(WorkflowRunRevisionDto, body);
+      return audit(pdmux, request, session, "workflow.run.skip",
+        () => service.skipStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision),
+        (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, stepId: params.stepId, nodeId: result.nodeId, revision: result.run.revision } }));
     })
     .get("/workflows/approvals", async ({ request }) => {
       const session = await sessionFor(pdmux, request);

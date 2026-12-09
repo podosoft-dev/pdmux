@@ -736,3 +736,328 @@ describe("[TC-PDFLOW-024] an AI start waits while its host is busy", () => {
     expect(h.dispatch.submits.map((submit) => submit.action)).toEqual(["start"]);
   });
 });
+
+async function errorOf(promise: Promise<unknown>): Promise<AppException> {
+  try {
+    await promise;
+  } catch (error: unknown) {
+    if (error instanceof AppException) return error;
+    throw error;
+  }
+  throw new Error("Expected a refusal");
+}
+
+/** start → gate (an approval the run waits at) → cmd, plus what a test adds after the gate. */
+function gated(extra: Json[] = [], edges: Array<[string, string, string?]> = [["gate", "cmd"]]): Json {
+  return definition(
+    [
+      { id: "gate", type: "approval", config: { title: "Go?", options: [{ id: "go", label: "Go" }] } },
+      { id: "cmd", type: "host.exec", config: { hostId: HOST, command: "echo", args: ["one"] } },
+      ...extra,
+    ],
+    [["start", "gate"], ...edges],
+  );
+}
+
+async function decideGate(h: Harness, runId: string): Promise<void> {
+  const approval = (await h.service.pendingApprovals(ORG, OWNER)).find((candidate) => candidate.runId === runId);
+  await h.service.decide(ORG, approval?.stepId ?? "", OWNER, approval?.options[0]?.id ?? "");
+  await h.drain();
+}
+
+/** Gets `cmd` made and left in line unstarted: the fleet's automation is paused when the gate opens. */
+async function heldInLine(h: Harness): Promise<{ runId: string; workflowId: string }> {
+  const ids = await started(h, gated());
+  h.state.paused = true;
+  await decideGate(h, ids.runId);
+  expect((await h.steps(ids.runId)).get("cmd")).toMatchObject({ status: "queued", startedAt: null });
+  return ids;
+}
+
+async function unpause(h: Harness): Promise<void> {
+  h.state.paused = false;
+  h.clock.now += 61_000;
+  await h.engine.sweep();
+  await h.drain();
+}
+
+const echo = (args: string[]): Json => ({ config: { hostId: HOST, command: "echo", args } });
+
+describe("[TC-PDFLOW-017] a person changes the steps still ahead of a run", () => {
+  it("applies an edit once at the revision it names, records who changed what, and leaves the version alone", async () => {
+    const h = await harness();
+    const { runId, workflowId } = await started(h, gated());
+    const before = await h.run(runId);
+    const edited = await h.service.editRun(ORG, runId, OWNER, { revision: before.revision, action: "update", nodeId: "cmd", node: echo(["two"]) });
+    expect(edited.fields).toEqual(["config.args"]);
+    expect(edited.run.revision).toBe(before.revision + 1);
+    // The same request again names a revision that is gone: applied exactly once.
+    const twice = await errorOf(h.service.editRun(ORG, runId, OWNER, { revision: before.revision, action: "update", nodeId: "cmd", node: echo(["three"]) }));
+    expect(twice.code).toBe("RUN_REVISION_CHANGED");
+    expect(twice.details).toEqual({ revision: edited.run.revision });
+    expect(await codeOf(h.service.editRun(ORG, runId, MEMBER, { revision: edited.run.revision, action: "delete", nodeId: "cmd" }))).toBe("WORKFLOW_FORBIDDEN");
+    // The approval the run waits at has started: it cannot change.
+    expect(await codeOf(h.service.editRun(ORG, runId, OWNER, { revision: edited.run.revision, action: "update", nodeId: "gate", node: { config: { title: "Other", options: [{ id: "go", label: "Go" }] } } }))).toBe("STEP_STARTED");
+
+    expect(edited.run.changes).toEqual([expect.objectContaining({ action: "update", nodeId: "cmd", byId: "owner", byName: "Owner", fields: ["config.args"], revision: edited.run.revision })]);
+    // Who, when and which setting — never the value.
+    expect(JSON.stringify(edited.run.changes)).not.toContain("two");
+    expect(edited.run.definition?.nodes.find((node) => node.id === "cmd")?.config.args).toEqual(["two"]);
+    expect((await h.service.definition(ORG, workflowId)).nodes.find((node) => node.id === "cmd")?.config.args).toEqual(["one"]);
+    expect((await h.service.get(ORG, workflowId)).currentVersion).toBe(1);
+
+    await decideGate(h, runId);
+    expect(h.execs.map((exec) => exec.args)).toEqual([["two"]]);
+    await h.answer(0, { exitCode: 0 });
+    expect((await h.run(runId)).status).toBe("succeeded");
+  });
+
+  it("takes a waiting step out and puts manual steps in before and after another, each run once", async () => {
+    const h = await harness();
+    const { runId } = await started(h, gated([{ id: "hold", type: "delay", config: { ms: 60_000 } }], [["gate", "hold"], ["hold", "cmd"]]));
+    let revision = (await h.run(runId)).revision;
+    const removed = await h.service.editRun(ORG, runId, OWNER, { revision, action: "delete", nodeId: "hold" });
+    revision = removed.run.revision;
+    const manual = { type: "approval", config: { title: "Check the branch by hand", options: [{ id: "done", label: "Done" }] } };
+    const before = await h.service.editRun(ORG, runId, OWNER, { revision, action: "insert", nodeId: "cmd", position: "before", node: manual });
+    expect(before.nodeId).toBe("approval");
+    const after = await h.service.editRun(ORG, runId, OWNER, { revision: before.run.revision, action: "insert", nodeId: "cmd", position: "after", node: { type: "host.exec", ...echo(["after"]) } });
+    expect(after.nodeId).toBe("exec");
+    expect(after.run.changes.map((change) => [change.action, change.nodeId, change.newNodeId ?? null, change.position ?? null])).toEqual([
+      ["delete", "hold", null, null],
+      ["insert", "cmd", "approval", "before"],
+      ["insert", "cmd", "exec", "after"],
+    ]);
+
+    await decideGate(h, runId);
+    // No delay: the inserted step asks first, and the command waits for it.
+    expect(h.execs).toHaveLength(0);
+    const asked = (await h.service.pendingApprovals(ORG, OWNER)).find((candidate) => candidate.runId === runId);
+    expect(asked).toMatchObject({ nodeId: "approval", title: "Check the branch by hand" });
+    await decideGate(h, runId);
+    expect(h.execs.map((exec) => exec.args)).toEqual([["one"]]);
+    await h.answer(0, { exitCode: 0 });
+    expect(h.execs.map((exec) => exec.args)).toEqual([["one"], ["after"]]);
+    await h.answer(1, { exitCode: 0 });
+    const steps = await h.steps(runId);
+    expect(steps.has("hold")).toBe(false);
+    expect([...steps.keys()].sort()).toEqual(["approval", "cmd", "exec", "gate", "start"]);
+    expect((await h.run(runId)).status).toBe("succeeded");
+  });
+
+  it("refuses an edit made before a step started, with the revision it missed", async () => {
+    const h = await harness();
+    const { runId } = await heldInLine(h);
+    // The person reads the run while the command is still in line…
+    const seen = (await h.run(runId)).revision;
+    // …and the command starts before their edit arrives.
+    await unpause(h);
+    expect(h.execs.map((exec) => exec.args)).toEqual([["one"]]);
+    const current = (await h.run(runId)).revision;
+    expect(current).toBeGreaterThan(seen);
+    const late = await errorOf(h.service.editRun(ORG, runId, OWNER, { revision: seen, action: "update", nodeId: "cmd", node: echo(["two"]) }));
+    expect(late.code).toBe("RUN_REVISION_CHANGED");
+    expect(late.details).toEqual({ revision: current });
+    expect(await codeOf(h.service.editRun(ORG, runId, OWNER, { revision: current, action: "update", nodeId: "cmd", node: echo(["two"]) }))).toBe("STEP_STARTED");
+    expect((await h.run(runId)).changes).toBeNull();
+  });
+
+  it("makes a step that read the run before an edit look again, so it runs what the edit says", async () => {
+    const h = await harness();
+    const { runId } = await heldInLine(h);
+    // The loop that starts `cmd` reads the run, then a person's edit lands before it acts.
+    // The edit is made as an advance on the old definition would see it: it does not know
+    // the step is there, so nothing wakes it — only the run's revision can stop it.
+    const engine = h.engine as unknown as { wake: (stepId: string) => Promise<void>; deps: EngineDependencies };
+    const resolve = engine.deps.settings.resolve.bind(engine.deps.settings);
+    let armed = true;
+    engine.deps.settings = {
+      resolve: async (organizationId) => {
+        if (armed) {
+          armed = false;
+          const wake = engine.wake;
+          engine.wake = async () => undefined;
+          try {
+            await h.service.editRun(ORG, runId, OWNER, { revision: (await h.run(runId)).revision, action: "update", nodeId: "cmd", node: echo(["three"]) });
+          } finally {
+            engine.wake = wake;
+          }
+        }
+        return resolve(organizationId);
+      },
+    };
+    await unpause(h);
+    expect(armed).toBe(false);
+    expect(h.execs.map((exec) => exec.args)).toEqual([["three"]]);
+  });
+
+  it("drops a step already in line when a person puts another before it, and makes it again in turn", async () => {
+    const h = await harness();
+    const { runId } = await heldInLine(h);
+    const manual = { type: "approval", config: { title: "Look first", options: [{ id: "ok", label: "OK" }] } };
+    await h.service.editRun(ORG, runId, OWNER, { revision: (await h.run(runId)).revision, action: "insert", nodeId: "cmd", position: "before", node: manual });
+    await unpause(h);
+    let steps = await h.steps(runId);
+    expect(h.execs).toHaveLength(0);
+    expect(steps.has("cmd")).toBe(false);
+    expect(steps.get("approval")?.status).toBe("waiting");
+    await decideGate(h, runId);
+    steps = await h.steps(runId);
+    expect(steps.get("cmd")?.status).toBe("waiting");
+    expect(h.execs).toHaveLength(1);
+  });
+
+  it("pauses a run so nothing new starts, lets a step under way finish, and resumes it", async () => {
+    const h = await harness();
+    const { runId } = await started(h, gated());
+    const run = await h.run(runId);
+    const paused = await h.service.pauseRun(ORG, runId, OWNER, run.revision);
+    expect(paused.status).toBe("paused");
+    expect(await codeOf(h.service.pauseRun(ORG, runId, OWNER, run.revision))).toBe("RUN_REVISION_CHANGED");
+    expect(await codeOf(h.service.pauseRun(ORG, runId, OWNER, paused.revision))).toBe("RUN_NOT_RUNNING");
+    // The approval under way still takes its answer; the command after it does not start.
+    await decideGate(h, runId);
+    let steps = await h.steps(runId);
+    expect(steps.get("gate")?.status).toBe("succeeded");
+    expect(steps.has("cmd")).toBe(false);
+    await h.pass(5 * 60_000);
+    await h.engine.sweep();
+    await h.drain();
+    expect(h.execs).toHaveLength(0);
+    const current = await h.run(runId);
+    expect(current.status).toBe("paused");
+    const resumed = await h.service.resumeRun(ORG, runId, OWNER, current.revision);
+    expect(resumed.status).toBe("running");
+    await h.drain();
+    expect(h.execs).toHaveLength(1);
+    steps = await h.steps(runId);
+    expect(steps.get("cmd")?.status).toBe("waiting");
+    expect(resumed.changes.map((change) => change.action)).toEqual(["pause", "resume"]);
+  });
+
+  it("cancels only at the revision a person saw", async () => {
+    const h = await harness();
+    const { runId } = await started(h, gated());
+    const run = await h.run(runId);
+    expect(await codeOf(h.service.cancelRun(ORG, runId, OWNER, run.revision - 1))).toBe("RUN_REVISION_CHANGED");
+    expect((await h.service.cancelRun(ORG, runId, OWNER, run.revision)).status).toBe("cancelled");
+  });
+});
+
+describe("[TC-PDFLOW-017] a person tries again or passes over the step that stopped a run", () => {
+  function picked(): Json {
+    return definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "cmd", type: "host.exec", config: { hostId: HOST, command: "make" } },
+        { id: "say", type: "agent.prompt", config: { text: "hello" } },
+      ],
+      [["start", "pick"], ["pick", "cmd"], ["cmd", "say"]],
+    );
+  }
+
+  it("retries a step that needs attention, once, at the revision a person saw", async () => {
+    const h = await harness();
+    const { runId } = await started(h, definition([{ id: "cmd", type: "host.exec", config: { hostId: HOST, command: "make" } }], [["start", "cmd"]]));
+    await h.answer(0, { exitCode: -1, code: "AGENT_SILENT", message: "no answer" });
+    const run = await h.run(runId);
+    expect(run.status).toBe("needs-attention");
+    const step = (await h.steps(runId)).get("cmd") as WorkflowStep;
+    const retried = await h.service.retryStep(ORG, runId, step.id, OWNER, run.revision);
+    expect(retried.outcome).toBe("retried");
+    expect(await codeOf(h.service.retryStep(ORG, runId, step.id, OWNER, run.revision))).toBe("RUN_REVISION_CHANGED");
+    await h.drain();
+    expect(h.execs).toHaveLength(2);
+    await h.answer(1, { exitCode: 0 });
+    expect((await h.run(runId)).status).toBe("succeeded");
+    expect((await h.steps(runId)).get("cmd")).toMatchObject({ status: "succeeded", attempt: 1 });
+    expect(retried.run.changes).toEqual([expect.objectContaining({ action: "retry", nodeId: "cmd", byName: "Owner" })]);
+  });
+
+  it("opens a failed run again with its session held again, or refuses when somebody took it", async () => {
+    const h = await harness();
+    const { runId } = await started(h, picked());
+    const lease = String((await h.steps(runId)).get("pick")?.output?.leaseId);
+    await h.answer(0, { exitCode: 2 });
+    let run = await h.run(runId);
+    expect(run.status).toBe("failed");
+    expect(h.dispatch.held(HOST, "$1")).toBe(false);
+    const cmd = (await h.steps(runId)).get("cmd") as WorkflowStep;
+
+    // Somebody else holds the session now: the run stays failed and nothing is half-taken.
+    const other = await h.dispatch.lease(ORG, HOST, { sessionKey: "$1" }, null, 60_000);
+    expect(await codeOf(h.service.retryStep(ORG, runId, cmd.id, OWNER, run.revision))).toBe("SESSION_TAKEN");
+    expect((await h.run(runId)).status).toBe("failed");
+    await h.dispatch.releaseLease(ORG, other.leaseId);
+
+    const retried = await h.service.retryStep(ORG, runId, cmd.id, OWNER, run.revision);
+    expect(retried.run.status).toBe("running");
+    expect(h.dispatch.held(HOST, "$1")).toBe(true);
+    const again = String((await h.steps(runId)).get("pick")?.output?.leaseId);
+    expect(again).not.toBe(lease);
+    await h.drain();
+    await h.answer(1, { exitCode: 0 });
+    // The prompt goes in under the lease the run holds now.
+    expect(h.dispatch.submits.map((submit) => [submit.action, submit.leaseId])).toEqual([["send", again]]);
+    run = await h.run(runId);
+    expect(run.status).toBe("running");
+  });
+
+  it("skips a failed step and goes on past it", async () => {
+    const h = await harness();
+    const { runId } = await started(h, picked());
+    await h.answer(0, { exitCode: 2 });
+    const run = await h.run(runId);
+    const cmd = (await h.steps(runId)).get("cmd") as WorkflowStep;
+    const pick = (await h.steps(runId)).get("pick") as WorkflowStep;
+    expect(await codeOf(h.service.skipStep(ORG, runId, pick.id, OWNER, run.revision))).toBe("STEP_NOT_RETRYABLE");
+    const skipped = await h.service.skipStep(ORG, runId, cmd.id, OWNER, run.revision);
+    expect(skipped.run.changes).toEqual([expect.objectContaining({ action: "skip", nodeId: "cmd" })]);
+    await h.drain();
+    expect((await h.steps(runId)).get("cmd")).toMatchObject({ status: "skipped", code: "SKIPPED_BY_PERSON" });
+    expect(h.dispatch.submits.map((submit) => submit.action)).toEqual(["send"]);
+  });
+
+  it("does not type a CLI start twice: carries on once the CLI is ready, refuses while it still asks, restarts only at a shell", async () => {
+    const launchFlow = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+        { id: "launch", type: "agent.start", config: { program: "claude" } },
+        { id: "ask", type: "agent.prompt", config: { text: "hello" } },
+      ],
+      [["start", "pick"], ["pick", "launch"], ["launch", "ask"]],
+    );
+    const waiting = async (h: Harness): Promise<{ runId: string; step: WorkflowStep; session: FakeSession }> => {
+      const { runId } = await started(h, launchFlow);
+      // Claude's first launch in a folder asks whether to trust it before anything else.
+      await h.finish(h.dispatch.submits[0]?.id ?? "", "needs-attention", { code: "START_WAITING", message: "claude started and is asking something first" });
+      expect((await h.run(runId)).status).toBe("needs-attention");
+      return { runId, step: (await h.steps(runId)).get("launch") as WorkflowStep, session: h.hosts[0]?.sessions[0] as FakeSession };
+    };
+
+    const h = await harness();
+    const { runId, step, session } = await waiting(h);
+    Object.assign(session, { state: "waiting", profile: "claude" });
+    const revision = (await h.run(runId)).revision;
+    const still = await errorOf(h.service.retryStep(ORG, runId, step.id, OWNER, revision));
+    expect(still.code).toBe("AGENT_STILL_WAITING");
+    expect((await h.run(runId)).status).toBe("needs-attention");
+    // A person answered the dialog in the terminal: the CLI is ready for its prompt.
+    Object.assign(session, { state: "idle" });
+    const resumed = await h.service.retryStep(ORG, runId, step.id, OWNER, revision);
+    expect(resumed.outcome).toBe("continued");
+    await h.drain();
+    expect((await h.steps(runId)).get("launch")).toMatchObject({ status: "succeeded", output: expect.objectContaining({ program: "claude", state: "idle", continuedBy: "Owner" }) });
+    expect(resumed.run.changes).toEqual([expect.objectContaining({ action: "continue", nodeId: "launch" })]);
+    expect(h.dispatch.submits.map((submit) => submit.action)).toEqual(["start", "send"]);
+
+    // Back at a plain shell (the CLI quit): only then is it started again.
+    const shell = await harness();
+    const second = await waiting(shell);
+    Object.assign(second.session, { state: "shell" });
+    const restarted = await shell.service.retryStep(ORG, second.runId, second.step.id, OWNER, (await shell.run(second.runId)).revision);
+    expect(restarted.outcome).toBe("retried");
+    await shell.drain();
+    expect(shell.dispatch.submits.map((submit) => submit.action)).toEqual(["start", "start"]);
+  });
+});
