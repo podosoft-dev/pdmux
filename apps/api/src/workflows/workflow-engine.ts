@@ -109,6 +109,17 @@ export interface WorkflowNotifier {
 }
 
 /**
+ * Transitions people may want to hear about, as notifier events. Each call returns at
+ * once: a notice is sent beside the transition and never holds it up or fails it.
+ */
+export interface WorkflowEvents {
+  run(run: WorkflowRun, status: WorkflowRunStatus, code: string | null): void;
+  stepFailed(run: WorkflowRun, step: WorkflowStep, code: string | null): void;
+  approval(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null): void;
+  decided(run: WorkflowRun, step: WorkflowStep, option: string, by: { id: string; name: string }): void;
+}
+
+/**
  * What the engine asks about hosts that it does not know yet. Each answers "unknown"
  * (null) until something reports it: an unknown program list never excludes a host,
  * an unknown account claims no account slot, unknown cores fall back to CPU percent.
@@ -118,6 +129,7 @@ export interface WorkflowPorts {
   accountOf(hostId: string, program: string): string | null;
   coresOf(hostId: string): number | null;
   notifier: WorkflowNotifier | null;
+  events: WorkflowEvents | null;
 }
 
 export interface FlowQueue {
@@ -304,6 +316,7 @@ export class WorkflowEngine {
     accountOf: (hostId, program) => hostAiFacts.accountOf(hostId, program),
     coresOf: () => null,
     notifier: null,
+    events: null,
   };
   private changed: (organizationId: string) => void = () => undefined;
   private readonly definitions = new Map<string, WorkflowDefinition>();
@@ -321,6 +334,17 @@ export class WorkflowEngine {
   /** Wires what other parts of pdmux report later; a port left out keeps its null default. */
   setPorts(ports: Partial<WorkflowPorts>): void {
     this.ports = { ...this.ports, ...ports };
+  }
+
+  /** Tells the events port, if there is one; a notice never fails the transition. */
+  private event(send: (events: WorkflowEvents) => void): void {
+    const events = this.ports.events;
+    if (!events) return;
+    try {
+      send(events);
+    } catch {
+      // The port sends in the background and handles its own failures.
+    }
   }
 
   /** Told when an organization's workflows or runs change, so screens re-read them. */
@@ -441,7 +465,10 @@ export class WorkflowEngine {
         },
       });
       const step = await this.repos.steps.findOne({ where: { runId: id, nodeId: trigger.id } });
-      if (step) await this.wake(step.id, APPROVAL_TIMEOUT_MS);
+      if (step) {
+        await this.wake(step.id, APPROVAL_TIMEOUT_MS);
+        this.event((events) => events.approval(row as WorkflowRun, step, step.output));
+      }
     } else {
       await this.enqueue(FLOW_START_JOB, { runId: id }, { deduplicationKey: `start:${workflow.id}:${input.deliveryId ?? id}` });
     }
@@ -479,6 +506,7 @@ export class WorkflowEngine {
       { status: "running", revision: run.revision + 1, ownerTier: tier, startedAt: this.date(), updatedAt: this.date() },
     );
     if (!moved.affected) return;
+    this.event((events) => events.run(run, "running", null));
     const trigger = triggerOf(definition);
     if (trigger && !(await this.repos.steps.findOne({ where: { runId: run.id, nodeId: trigger.id } }))) {
       // The body stays on the run, where templates read it; a step's output is shown on screens.
@@ -565,6 +593,7 @@ export class WorkflowEngine {
     );
     if (!moved.affected) throw new AppException("APPROVAL_CLOSED", "This approval was already decided or has ended", 409);
     const run = await this.repos.runs.findOneOrFail({ where: { id: step.runId } });
+    this.event((events) => events.decided(run, step, option, by));
     if (step.output?.start === true) {
       await this.decideStart(run, step, option);
     } else {
@@ -1406,6 +1435,7 @@ export class WorkflowEngine {
           }),
         );
         if (!moved.affected) return;
+        if (result.status === "failed") this.event((events) => events.stepFailed(run, step, result.code ?? null));
         await this.wakeSlotWaiters(await this.deps.slots.release(step.id));
         await this.bump(run);
         break;
@@ -1431,7 +1461,10 @@ export class WorkflowEngine {
         // A deadline is queued once, when it is first set; a recheck when the last one came due.
         if (first && result.deadlineAt) await this.wake(step.id, Math.max(1_000, result.deadlineAt.getTime() - this.now()), false);
         if (due && result.wakeAt) await this.wake(step.id, Math.max(1_000, result.wakeAt.getTime() - this.now()), false);
-        if (result.wakeKind === "approval") this.changed(run.organizationId);
+        if (result.wakeKind === "approval") {
+          if (first) this.event((events) => events.approval(run, { ...step, deadlineAt: result.deadlineAt ?? step.deadlineAt }, result.output ?? null));
+          this.changed(run.organizationId);
+        }
         break;
       }
       case "blocked": {
@@ -1470,6 +1503,7 @@ export class WorkflowEngine {
             targetId: run.workflowId,
             metadata: { runId: run.id, nodeId: node.id, code: result.code },
           });
+          this.event((events) => events.run(run, "needs-attention", result.code));
         }
         this.changed(run.organizationId);
         break;
@@ -1572,6 +1606,7 @@ export class WorkflowEngine {
       targetId: run.workflowId,
       metadata: { runId: run.id, code },
     });
+    this.event((events) => events.run(run, status, code));
     this.changed(run.organizationId);
     await this.refreshWatch();
     await this.wakeQueuedRuns(run);

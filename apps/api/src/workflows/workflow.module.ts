@@ -9,6 +9,9 @@ import { ACCESS_POLICY, type PodokitModule } from "../core/services";
 import { isDesktopRuntime } from "../desktop/local-auth";
 import { ProductLogger } from "../logging/product-logger";
 import { McpAuthorityService } from "../mcp/mcp-authority.service";
+import { PdmuxNotices } from "../notifications/pdmux-notices";
+import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
+import { setNotifyActionHandler } from "../notify/notify-service";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, FLOW_SWEEP_JOB, WorkflowEngine } from "./workflow-engine";
 import { WORKFLOW_HOOK_BUDGET, WORKFLOW_HOOK_ROUTE, WORKFLOW_RUN_BUDGET } from "./workflow.contract";
@@ -58,6 +61,20 @@ export const workflowModule: PodokitModule = {
       audit: (entry) => void recordAudit(entry).catch(() => undefined),
     });
     engine.onChange((organizationId) => pdmux.hostEvents.publishWorkflowsChanged(organizationId));
+    // Notify nodes, transitions and approval buttons go through PodoKit's notifier; its
+    // rules decide who hears about what.
+    const notices = new WorkflowNotices(new PdmuxNotices(), {
+      workflows: repos.workflows,
+      steps: repos.steps,
+      authority,
+      decide: (step, option, by) => engine.decide(step, option, by),
+      userName: async (userId) => {
+        const rows = (await dataSource.query('SELECT "name", "email" FROM "user" WHERE "id" = $1 LIMIT 1', [userId])) as { name: string | null; email: string | null }[];
+        return rows[0]?.name || rows[0]?.email || null;
+      },
+    });
+    engine.setPorts({ notifier: notices, events: notices });
+    setNotifyActionHandler(WORKFLOW_DECIDE_ACTION, notices.actionHandler());
     const service = new WorkflowsService(repos, engine);
 
     services.resolve(ACCESS_POLICY).register("POST", WORKFLOW_HOOK_ROUTE, "public");

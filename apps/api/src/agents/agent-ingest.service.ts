@@ -1,5 +1,5 @@
 import { ProductLogger } from "../logging/product-logger";
-import { agentUpstreamSchema, safeParse, type AgentUpstream, type DispatchResult, type MuxSession } from "@pdmux/protocol";
+import { agentUpstreamSchema, safeParse, type AgentUpstream, type DispatchResult, type MuxSession, type AgentUsage } from "@pdmux/protocol";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { GitIngestService } from "../git/git-ingest.service";
 import { HostsService } from "../hosts/hosts.service";
@@ -27,6 +27,11 @@ export interface IngestDispatches {
   noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void>;
 }
 
+/** The session and usage detectors (`notifications/session-notices.ts`). */
+export interface IngestNotices {
+  noteHeartbeat(host: { id: string; label: string }, sessions: MuxSession[], usage: AgentUsage[]): Promise<void>;
+}
+
 export class AgentIngestService {
   private readonly logger = new ProductLogger(AgentIngestService.name);
 
@@ -50,6 +55,13 @@ export class AgentIngestService {
    */
   setDispatches(dispatches: IngestDispatches): void {
     this.dispatches = dispatches;
+  }
+
+  private notices: IngestNotices | null = null;
+
+  /** Where each beat's sessions and usage go to become notifications; none on the desktop. */
+  setNotices(notices: IngestNotices): void {
+    this.notices = notices;
   }
 
   /**
@@ -103,6 +115,10 @@ export class AgentIngestService {
         // Best effort: a failed lease check must not cost the host its heartbeat.
         await this.dispatches?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? []).catch((error: unknown) => {
           this.logger.warn(`Check leases failed host=${hostId}: ${String(error)}`);
+        });
+        // Best effort too: a notification is never worth a heartbeat.
+        await this.notices?.noteHeartbeat(host, frame.heartbeat.sessions ?? [], frame.heartbeat.usage ?? []).catch((error: unknown) => {
+          this.logger.warn(`Check session notices failed host=${hostId}: ${String(error)}`);
         });
         return { ok: true, type: "heartbeat", sampled: sample !== null };
       }

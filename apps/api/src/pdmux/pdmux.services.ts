@@ -63,6 +63,10 @@ import {
   STALE_HOSTS_JOB,
   STALE_HOSTS_QUEUE,
 } from "../hosts/stale-hosts.queue";
+import { isDesktopRuntime } from "../desktop/local-auth";
+import { HOST_OFFLINE_EVERY_MS, HOST_OFFLINE_JOB, HostOfflineNotices } from "../notifications/host-offline-notices";
+import { PdmuxNotices, envInteger } from "../notifications/pdmux-notices";
+import { SessionNotices } from "../notifications/session-notices";
 import { startMaintenance } from "./maintenance-jobs";
 import { HostMcpKey } from "../mcp/host-mcp-key.entity";
 import { HostMcpKeysService } from "../mcp/host-mcp-keys.service";
@@ -140,8 +144,8 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const events = new HostEvents(services.resolve(EVENTS));
   const auth = services.resolve(AUTH);
   const audit = services.resolve(AUDIT);
-  // What the API starts in the background (the maintenance schedules) and stops on
-  // shutdown.
+  // What the API starts in the background (maintenance schedules, notification sweeps)
+  // and stops on shutdown.
   const background = { stops: [] as (() => void | Promise<void>)[] };
   services.register(PDMUX_BACKGROUND, background, async () => {
     for (const stop of background.stops.splice(0)) await stop();
@@ -296,6 +300,19 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     metrics,
   );
 
+  // Server only: the desktop shell has no notification targets and nobody to page.
+  const notices = isDesktopRuntime() ? null : new PdmuxNotices();
+  const hostOffline = notices
+    ? new HostOfflineNotices(dataSource.getRepository(Host), notices, {
+      afterSec: envInteger(process.env.PDMUX_NOTIFY_OFFLINE_AFTER_SEC, 300, 60, 7 * 24 * 60 * 60),
+      isConnected: (hostId) => agentRegistry.isConnected(hostId),
+    })
+    : null;
+  if (notices) {
+    agentIngest.setNotices(new SessionNotices(notices, {
+      usagePct: envInteger(process.env.PDMUX_NOTIFY_USAGE_PCT, 90, 0, 100),
+    }));
+  }
   // The transfer service resumes what the previous process left behind, which
   // needs the database, so it starts once the first connection is made.
   const database = new ApplicationDatabase(dataSource, {
@@ -319,6 +336,13 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
       { id: STALE_HOSTS_JOB, name: STALE_HOSTS_QUEUE, cron: STALE_HOSTS_CRON, intervalMs: 24 * 60 * 60_000, run: () => staleHosts.runOnce() },
       { id: METRICS_PRUNE_JOB, name: METRICS_QUEUE, cron: METRICS_PRUNE_CRON, intervalMs: 60 * 60_000, run: () => metricsRetention.runOnce() },
     ], { runsHere: PROVIDERS.jobs === "local" }).then((stops) => background.stops.push(...stops), () => undefined);
+    if (hostOffline) {
+      // In this process with either provider: it asks the agent registry, which lives here.
+      void queue.process(HOST_OFFLINE_JOB, async () => {
+        await hostOffline.sweep();
+      }).then((stop) => background.stops.push(stop), () => undefined);
+      void queue.schedule(HOST_OFFLINE_JOB, HOST_OFFLINE_JOB, {}, { everyMs: HOST_OFFLINE_EVERY_MS }, { keepCompleted: 0, keepFailed: 20 }).catch(() => undefined);
+    }
   });
   // Registered after the database, so it closes first.
   services.register(PDMUX_LIFECYCLE, terminalRelay, () => terminalRelay.detach());

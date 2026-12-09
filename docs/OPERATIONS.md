@@ -531,6 +531,35 @@ recipe and the codes are in [VM-PROVIDERS.md](VM-PROVIDERS.md).
 
 ---
 
+### 2-9. Notifications
+
+pdmux sends events to PodoKit's notifier, and administrators route them under **Admin → Settings →
+Notifications**: targets (Telegram, Slack, Discord, Teams, ntfy, a signed webhook, Pushover, email)
+and rules (an event glob, a minimum severity, a throttle). The **pdmux events** tab beside it lists
+every event with its default severity; the names are a contract with saved rules and only grow.
+
+| Event | Sent |
+|---|---|
+| `session.waiting` | once per wait, when a coding CLI asks a question |
+| `session.restarted` | when a session name returns under a new engine id |
+| `usage.threshold` | once per usage window and reset, at `PDMUX_NOTIFY_USAGE_PCT` used (default 90, 0 = off) |
+| `host.offline` | once per outage, after `PDMUX_NOTIFY_OFFLINE_AFTER_SEC` of silence (default 300, at least 60) |
+| `workflow.run.*`, `workflow.step.failed` | run started, succeeded, failed, cancelled, needs attention; a failed step |
+| `workflow.approval.requested` / `.decided` | an approval waits; somebody decided it |
+| `workflow.notify` | a workflow's notify step, with the level its author chose |
+
+- A notification names the host, session or workflow and links to this server (`NOTIFY_LINK_ORIGIN`,
+  else the first `CORS_ORIGIN`). It never carries terminal contents, command output or secrets;
+  only a notify step sends text, and that text is what its author wrote.
+- An approval notification has one button per option (up to five). A button opens a confirmation
+  page: the link is single-use for the whole notification, expires with the approval, and decides
+  only for a signed-in person who could decide on the approvals page (the run's owner or the fleet's
+  administrator).
+- The session and usage detectors remember what they reported in the API process. After an API
+  restart a wait that began more than five minutes earlier is not reported again; a usage window
+  may be. A host that went quiet while no API process ran is not reported.
+- The desktop app sends no notifications.
+
 ## 3. Retention and capacity
 
 | Data | Default retention | Adjusting it |

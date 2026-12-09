@@ -20,6 +20,8 @@ import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import type { HostView } from "../hosts/host-view";
 import type { McpTier } from "../mcp/mcp-tier";
+import type { PdmuxNotice } from "../notifications/pdmux-notices";
+import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
 import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, OWNER_RUN_CAP, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
@@ -183,6 +185,82 @@ function viewOf(host: FakeHost, dispatch: FakeDispatch): HostView {
     })),
   } as unknown as HostView;
 }
+
+describe("[TC-PDNOTIFY-004] run, step and approval transitions become workflow events", () => {
+  function noticesFor(h: Harness): { sent: PdmuxNotice[]; notices: WorkflowNotices } {
+    const sent: PdmuxNotice[] = [];
+    const notices = new WorkflowNotices({ emit: async (notice) => { sent.push(notice); } }, {
+      workflows: h.db.getRepository(Workflow),
+      steps: h.db.getRepository(WorkflowStep),
+      authority: { ceilingFor: async (userId) => h.state.tiers.get(userId) ?? null },
+      decide: (step, option, by) => h.engine.decide(step, option, by),
+      userName: async (userId) => (userId === "owner" ? "Owner" : null),
+      now: () => h.clock.now,
+    });
+    h.engine.setPorts({ notifier: notices, events: notices });
+    return { sent, notices };
+  }
+  const settle = (): Promise<void> => Bun.sleep(20);
+
+  it("announces start, approval, decision, the notify node and the end, and an approval button decides as its owner", async () => {
+    const h = await harness();
+    const { sent, notices } = noticesFor(h);
+    const { runId } = await started(h, definition(
+      [
+        { id: "cmd", type: "host.exec", config: { hostId: HOST, command: "make" } },
+        { id: "ask", type: "approval", config: { title: "Ship it?", message: "{{ nodes.cmd.output.stdout }}", options: [{ id: "go", label: "Ship" }, { id: "stop", label: "Hold" }] } },
+        { id: "tell", type: "notify", config: { title: "Shipped", message: "Build is out", level: "warning" } },
+      ],
+      [["start", "cmd"], ["cmd", "ask"], ["ask", "tell", "go"]],
+    ));
+    await h.answer(0, { exitCode: 0, stdout: "token=sk-live-123 build ok" });
+    await settle();
+    const request = sent.find((notice) => notice.event === "workflow.approval.requested");
+    expect(request?.actions?.map((action) => [action.handler, action.label, action.payload])).toEqual([
+      [WORKFLOW_DECIDE_ACTION, "Ship", { stepId: expect.any(String), option: "go" }],
+      [WORKFLOW_DECIDE_ACTION, "Hold", { stepId: expect.any(String), option: "stop" }],
+    ]);
+    // The approval's own deadline (seven days by default) bounds the link's life.
+    expect(request?.actionTtlSeconds).toBe(7 * 24 * 60 * 60);
+    expect(request?.path).toBe(`/workflows/runs/${runId}`);
+
+    const handler = notices.actionHandler();
+    const ship = request?.actions?.[0];
+    const context = { userId: "member", payload: ship?.payload, label: "Ship" };
+    expect(await handler.authorize?.(context)).toBe(false);
+    expect(await handler.authorize?.({ ...context, userId: "stranger" })).toBe(false);
+    expect(await handler.authorize?.({ ...context, userId: "owner" })).toBe(true);
+    expect(await handler.run({ ...context, userId: "owner" })).toBe("Chose Ship");
+    await h.drain();
+    await settle();
+
+    expect((await h.run(runId)).status).toBe("succeeded");
+    expect((await h.steps(runId)).get("ask")?.decision).toMatchObject({ option: "go", byId: "owner", byName: "Owner" });
+    expect(sent.map((notice) => notice.event)).toEqual([
+      "workflow.run.started",
+      "workflow.approval.requested",
+      "workflow.approval.decided",
+      "workflow.notify",
+      "workflow.run.succeeded",
+    ]);
+    expect(sent.find((notice) => notice.event === "workflow.notify")).toMatchObject({ severity: "warning", title: "Shipped", message: "Build is out" });
+    // [TC-PDNOTIFY-005] What the command printed reached the approval page, not a notification.
+    expect(JSON.stringify(sent)).not.toContain("sk-live-123");
+    // A decided approval has no button left to press.
+    expect(await handler.authorize?.({ ...context, userId: "owner" })).toBe(false);
+  });
+
+  it("announces a failed step and the run it failed", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    await started(h, definition([{ id: "cmd", type: "host.exec", config: { hostId: HOST, command: "false" } }], [["start", "cmd"]]));
+    await h.answer(0, { exitCode: 1, stderr: "password=hunter2" });
+    await settle();
+    expect(sent.map((notice) => notice.event)).toEqual(["workflow.run.started", "workflow.step.failed", "workflow.run.failed"]);
+    expect(sent[1]?.message).toContain("EXIT_NONZERO");
+    expect(JSON.stringify(sent)).not.toContain("hunter2");
+  });
+});
 
 async function harness(): Promise<Harness> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-workflow-test-"));

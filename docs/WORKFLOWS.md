@@ -314,7 +314,7 @@ secret, and an audit trail that records secrets is a second place they leak from
 
 ## 10. What other parts of pdmux will report
 
-The engine asks four questions it cannot answer yet, each through a port that answers "unknown"
+The engine asks questions it cannot answer itself, each through a port that answers "unknown"
 until something reports it:
 
 | Port | Until reported |
@@ -322,7 +322,8 @@ until something reports it:
 | `programsOf(host)` — the CLIs installed | no host is excluded |
 | `accountOf(host, program)` — the account a CLI uses | no account slot is held |
 | `coresOf(host)` — the CPU count | the load gate uses CPU percent |
-| `notifier` — where a `notify` goes | `notify` is skipped |
+| `notifier` — where a `notify` goes | `notify` is skipped. With PodoKit's notifier it is the `workflow.notify` event |
+| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons |
 
 **One API replica.** Like session dispatch, the engine relies on the agent sockets and command
 answers held in the API process.
