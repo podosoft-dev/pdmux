@@ -134,6 +134,37 @@ func (x *AgentDiagnostic) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewAgentDispatch returns a new AgentDispatch, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewAgentDispatch() AgentDispatch {
+	var value AgentDispatch
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero AgentDispatch.
+func (x *AgentDispatch) applyDefaults() {
+	x.PermissionMode = "default"
+	x.Submit = true
+	x.Text = ""
+	x.TimeoutMs = 60000
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so AgentDispatch inside a list is defaulted exactly like one at the root.
+func (x *AgentDispatch) UnmarshalJSON(data []byte) error {
+	*x = AgentDispatch{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain AgentDispatch
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewAgentExec returns a new AgentExec, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero
@@ -441,6 +472,35 @@ func (x *DiffFile) UnmarshalJSON(data []byte) error {
 	// A local type with the same fields and none of the methods — without it this
 	// call would recurse into itself.
 	type plain DiffFile
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewDispatchResult returns a new DispatchResult, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewDispatchResult() DispatchResult {
+	var value DispatchResult
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero DispatchResult.
+func (x *DispatchResult) applyDefaults() {
+	x.Lines = []string{}
+	x.Message = ""
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so DispatchResult inside a list is defaulted exactly like one at the root.
+func (x *DispatchResult) UnmarshalJSON(data []byte) error {
+	*x = DispatchResult{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain DispatchResult
 	return json.Unmarshal(data, (*plain)(x))
 }
 

@@ -19,6 +19,7 @@ const (
 	DiffCapsMaxBytes       = 200000
 	DiffCapsMaxFileLines   = 800
 	DiffCapsMaxLineChars   = 500
+	DispatchTextMax        = 4084
 	ExecOutputMax          = 64000
 	MinSupportedAgent      = "0.1.0-0"
 	ProtocolVersion        = 1

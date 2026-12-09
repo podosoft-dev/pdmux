@@ -807,6 +807,9 @@ type AgentHello struct {
 
 type AgentTerminalAbility struct {
 	RenameSessions *bool `json:"renameSessions,omitempty"`
+	// Dispatch says this agent takes dispatch frames; false when the host's owner
+	// turned them off in the local config.
+	Dispatch       *bool `json:"dispatch,omitempty"`
 	NativeSessions bool  `json:"nativeSessions"`
 	ScreenProtocol int   `json:"screenProtocol"`
 }
@@ -959,6 +962,41 @@ type AgentExec struct {
 	// TimeoutMs is bounded by the contract on both ends: unbounded is how one call
 	// holds a slot forever.
 	TimeoutMs int `json:"timeoutMs"`
+}
+
+// AgentDispatch asks the agent to put work into a session or read its screen.
+//
+// ⚠ THE ONE PLACE THE AGENT TYPES INTO A TERMINAL ITSELF. It writes only while the
+// session is still what it judged; otherwise it answers with a code and writes
+// nothing (see the agent package's dispatch).
+type AgentDispatch struct {
+	CommandID string `json:"commandId"`
+	// Backend is native or tmux; a native session is named by SessionID, a tmux
+	// one by its id (`$3`), which a rename does not change.
+	Backend   string  `json:"backend"`
+	SessionID *string `json:"sessionId,omitempty"`
+	TmuxID    *string `json:"tmuxId,omitempty"`
+	// Action is send, start or screen.
+	Action string `json:"action"`
+	Text   string `json:"text"`
+	Submit bool   `json:"submit"`
+	// Program is an AI profile id; Model and Effort are single shell words.
+	Program        *string `json:"program,omitempty"`
+	Model          *string `json:"model,omitempty"`
+	Effort         *string `json:"effort,omitempty"`
+	PermissionMode string  `json:"permissionMode"`
+	Cwd            *string `json:"cwd,omitempty"`
+	TimeoutMs      int     `json:"timeoutMs"`
+}
+
+// DispatchResult is the outcome of one AgentDispatch: Code is "ok" or why
+// nothing, or not everything, was done.
+type DispatchResult struct {
+	CommandID string       `json:"commandId"`
+	Code      string       `json:"code"`
+	Message   string       `json:"message"`
+	Activity  *MuxActivity `json:"activity,omitempty"`
+	Lines     []string     `json:"lines"`
 }
 
 // ExecResult is the outcome of one AgentExec.

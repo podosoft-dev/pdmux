@@ -43,6 +43,7 @@ const (
 	UpstreamPong             UpstreamType = "pong"
 	UpstreamUpdateStatus     UpstreamType = "updateStatus"
 	UpstreamExecResult       UpstreamType = "execResult"
+	UpstreamDispatchResult   UpstreamType = "dispatchResult"
 	UpstreamFsDir            UpstreamType = "fsDir"
 	UpstreamFsFile           UpstreamType = "fsFile"
 	UpstreamFsChunk          UpstreamType = "fsChunk"
@@ -66,6 +67,7 @@ const (
 	DownstreamFileTree     DownstreamType = "fileTree"
 	DownstreamFileContent  DownstreamType = "fileContent"
 	DownstreamExec         DownstreamType = "exec"
+	DownstreamDispatch     DownstreamType = "dispatch"
 	DownstreamFsList       DownstreamType = "fsList"
 	DownstreamFsRead       DownstreamType = "fsRead"
 	DownstreamFsGet        DownstreamType = "fsGet"
@@ -191,6 +193,12 @@ type ExecResultFrame struct {
 	Result ExecResult   `json:"result"`
 }
 
+// DispatchResultFrame carries the outcome of one dispatch back to the server.
+type DispatchResultFrame struct {
+	Type   UpstreamType   `json:"type"`
+	Result DispatchResult `json:"result"`
+}
+
 // FsDirFrame carries one directory listing back to the server.
 //
 // ⚠ A FRAME OF ITS OWN, NOT A FIELD ON ReposFrame. A repository snapshot is
@@ -278,6 +286,11 @@ func (f *ExecResultFrame) stampUpstream() UpstreamType {
 	return UpstreamExecResult
 }
 
+func (f *DispatchResultFrame) stampUpstream() UpstreamType {
+	f.Type = UpstreamDispatchResult
+	return UpstreamDispatchResult
+}
+
 func (f *UpdateStatusFrame) stampUpstream() UpstreamType {
 	f.Type = UpstreamUpdateStatus
 	return UpstreamUpdateStatus
@@ -323,6 +336,12 @@ type UpdateFrame struct {
 type ExecFrame struct {
 	Type DownstreamType `json:"type"`
 	Exec AgentExec      `json:"exec"`
+}
+
+// DispatchFrame asks the agent to put work into a session or read its screen.
+type DispatchFrame struct {
+	Type     DownstreamType `json:"type"`
+	Dispatch AgentDispatch  `json:"dispatch"`
 }
 
 // TerminalDownstream wraps one browser terminal frame on its way to the PTY.
@@ -459,6 +478,11 @@ func (f *UpdateFrame) stampDownstream() DownstreamType {
 func (f *ExecFrame) stampDownstream() DownstreamType {
 	f.Type = DownstreamExec
 	return DownstreamExec
+}
+
+func (f *DispatchFrame) stampDownstream() DownstreamType {
+	f.Type = DownstreamDispatch
+	return DownstreamDispatch
 }
 
 func (f *TerminalDownstream) stampDownstream() DownstreamType {
@@ -795,6 +819,8 @@ func decodeUpstream(raw []byte) (UpstreamFrame, error) {
 		frame = new(UpdateStatusFrame)
 	case UpstreamExecResult:
 		frame = new(ExecResultFrame)
+	case UpstreamDispatchResult:
+		frame = new(DispatchResultFrame)
 	default:
 		return nil, fmt.Errorf("unknown upstream frame type %q", kind)
 	}
@@ -822,6 +848,8 @@ func decodeDownstream(raw []byte) (DownstreamFrame, error) {
 		frame = new(UpdateFrame)
 	case DownstreamExec:
 		frame = new(ExecFrame)
+	case DownstreamDispatch:
+		frame = new(DispatchFrame)
 	case DownstreamTerminal:
 		frame = new(TerminalDownstream)
 	case DownstreamPing:

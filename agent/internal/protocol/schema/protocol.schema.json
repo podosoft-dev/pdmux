@@ -168,6 +168,87 @@
       ],
       "type": "object"
     },
+    "agentDispatch": {
+      "additionalProperties": true,
+      "properties": {
+        "action": {
+          "enum": [
+            "send",
+            "start",
+            "screen"
+          ],
+          "type": "string"
+        },
+        "backend": {
+          "enum": [
+            "native",
+            "tmux"
+          ],
+          "type": "string"
+        },
+        "commandId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "cwd": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "effort": {
+          "maxLength": 32,
+          "pattern": "^[A-Za-z0-9._:/@-]+$",
+          "type": "string"
+        },
+        "model": {
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:/@-]+$",
+          "type": "string"
+        },
+        "permissionMode": {
+          "default": "default",
+          "enum": [
+            "default",
+            "acceptEdits",
+            "bypass"
+          ],
+          "type": "string"
+        },
+        "program": {
+          "pattern": "^[a-z][a-z0-9-]{0,31}$",
+          "type": "string"
+        },
+        "sessionId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "submit": {
+          "default": true,
+          "type": "boolean"
+        },
+        "text": {
+          "default": "",
+          "maxLength": 4084,
+          "type": "string"
+        },
+        "timeoutMs": {
+          "default": 60000,
+          "maximum": 300000,
+          "minimum": 1000,
+          "type": "integer"
+        },
+        "tmuxId": {
+          "pattern": "^\\$[0-9]{1,16}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "commandId",
+        "backend",
+        "action"
+      ],
+      "type": "object"
+    },
     "agentDownstream": {
       "anyOf": [
         {
@@ -271,6 +352,23 @@
           "required": [
             "type",
             "exec"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "dispatch": {
+              "$ref": "#/$defs/agentDispatch"
+            },
+            "type": {
+              "const": "dispatch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "dispatch"
           ],
           "type": "object"
         },
@@ -730,6 +828,9 @@
     "agentTerminalAbility": {
       "additionalProperties": true,
       "properties": {
+        "dispatch": {
+          "type": "boolean"
+        },
         "nativeSessions": {
           "default": false,
           "type": "boolean"
@@ -958,6 +1059,23 @@
             },
             "type": {
               "const": "execResult",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "result": {
+              "$ref": "#/$defs/dispatchResult"
+            },
+            "type": {
+              "const": "dispatchResult",
               "type": "string"
             }
           },
@@ -1263,6 +1381,42 @@
       },
       "required": [
         "path"
+      ],
+      "type": "object"
+    },
+    "dispatchResult": {
+      "additionalProperties": true,
+      "properties": {
+        "activity": {
+          "$ref": "#/$defs/muxActivity"
+        },
+        "code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "commandId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "lines": {
+          "default": [],
+          "items": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "message": {
+          "default": "",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "required": [
+        "commandId",
+        "code"
       ],
       "type": "object"
     },

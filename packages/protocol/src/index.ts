@@ -837,7 +837,17 @@ export const agentConnectorAbilitySchema = z.object({
 export type AgentConnectorAbility = z.infer<typeof agentConnectorAbilitySchema>;
 
 /** Growable object: older servers strip it without rejecting the agent hello. */
-export const agentTerminalAbilitySchema = z.object({ nativeSessions: z.boolean().default(false), screenProtocol: z.number().int().nonnegative().default(0), renameSessions: z.boolean().optional() });
+export const agentTerminalAbilitySchema = z.object({
+	nativeSessions: z.boolean().default(false),
+	screenProtocol: z.number().int().nonnegative().default(0),
+	renameSessions: z.boolean().optional(),
+	/**
+	 * Takes `dispatch` frames: automated input into a session that is still what the
+	 * caller judged. Absent on every agent built before it, and `false` on a host whose
+	 * owner turned it off locally, which the server must not override.
+	 */
+	dispatch: z.boolean().optional(),
+});
 export type AgentTerminalAbility = z.infer<typeof agentTerminalAbilitySchema>;
 
 export const agentHelloSchema = z.object({
@@ -986,6 +996,72 @@ export const execResultSchema = z.object({
 });
 export type ExecResult = z.infer<typeof execResultSchema>;
 
+/**
+ * The most text one `dispatch` sends, in UTF-8 bytes: a terminal holds 4096 bytes of
+ * unread input, less the two paste markers. The schema bounds characters; the agent
+ * counts the bytes.
+ */
+export const DISPATCH_TEXT_MAX = 4084;
+
+/**
+ * A model or effort a CLI is started with. It becomes one word of a command line, so
+ * it may hold nothing a shell would read as anything else.
+ */
+export const LAUNCH_VALUE_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
+
+/**
+ * Put work into a session, or read its screen.
+ *
+ * ⚠ THE ONE PLACE PDMUX TYPES INTO A TERMINAL ITSELF. Everything else forwards a
+ * person's keys. So the agent writes only while the session is still what it judged:
+ * the same foreground process, no new typing by a person, an AI CLI waiting for a
+ * prompt (`send`) or an empty shell (`start`). Otherwise it answers with a `code`
+ * and writes nothing.
+ *
+ * - `send` pastes `text` into an AI CLI and, with `submit`, presses Enter.
+ * - `start` starts `program` in an empty shell with the model, effort and permission
+ *   mode given, and waits until it is ready for a prompt.
+ * - `screen` returns the session's screen as plain text.
+ *
+ * A native session is named by `sessionId`, a tmux session by `tmuxId` (`$3`): a
+ * name can change under a running workflow, the id cannot.
+ */
+export const agentDispatchSchema = z.object({
+	/** The server's id for this request; `dispatchResult` echoes it. */
+	commandId: z.guid(),
+	backend: z.enum(['native', 'tmux']),
+	sessionId: z.guid().optional(),
+	tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional(),
+	action: z.enum(['send', 'start', 'screen']),
+	text: z.string().max(DISPATCH_TEXT_MAX).default(''),
+	submit: z.boolean().default(true),
+	/** An AI profile id, such as `claude`. */
+	program: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
+	model: z.string().max(128).regex(LAUNCH_VALUE_PATTERN).optional(),
+	effort: z.string().max(32).regex(LAUNCH_VALUE_PATTERN).optional(),
+	permissionMode: z.enum(['default', 'acceptEdits', 'bypass']).default('default'),
+	/** Where `start` runs the program; absent keeps the shell's directory. */
+	cwd: z.string().min(1).max(1024).optional(),
+	timeoutMs: z.number().int().min(1_000).max(300_000).default(60_000),
+});
+export type AgentDispatch = z.infer<typeof agentDispatchSchema>;
+
+/**
+ * The outcome of one `dispatch`. `code` is `ok` or why nothing (or not everything)
+ * was done, such as `SEND_INPUT_CHANGED` or `NOT_READY`. ⚠ AN OPEN STRING: a reason a
+ * newer agent adds must reach an older server as a value it can show, not as a frame
+ * it rejects. `activity` is the session as the agent saw it last.
+ */
+export const dispatchResultSchema = z.object({
+	commandId: z.guid(),
+	code: z.string().min(1).max(64),
+	message: z.string().max(512).default(''),
+	activity: muxActivitySchema.optional(),
+	/** `screen`: the rows, as plain text. */
+	lines: z.array(z.string().max(2048)).max(500).default([]),
+});
+export type DispatchResult = z.infer<typeof dispatchResultSchema>;
+
 /** Agent -> server. */
 export const agentUpstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('fsTransferResult'), result: fsTransferResultSchema }),
@@ -996,6 +1072,7 @@ export const agentUpstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('pong'), ts: epochSeconds }),
 	z.object({ type: z.literal('updateStatus'), update: updateStatusSchema }),
 	z.object({ type: z.literal('execResult'), result: execResultSchema }),
+	z.object({ type: z.literal('dispatchResult'), result: dispatchResultSchema }),
 	/**
 	 * ⚠ FRAMES OF THEIR OWN, NOT A FIELD ON `repos`. A repository snapshot is
 	 * addressed by a checkout path and a sha; this is neither, and folding it in
@@ -1154,6 +1231,7 @@ export const agentDownstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('config'), config: agentConfigSchema }),
 	z.object({ type: z.literal('update'), update: agentUpdateSchema }),
 	z.object({ type: z.literal('exec'), exec: agentExecSchema }),
+	z.object({ type: z.literal('dispatch'), dispatch: agentDispatchSchema }),
 	z.object({ type: z.literal('terminal'), frame: terminalClientFrameSchema }),
 	z.object({ type: z.literal('ping'), ts: epochSeconds }),
 	/**

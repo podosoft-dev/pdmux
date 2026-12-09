@@ -31,6 +31,7 @@ import {
 	AGENT_KEY_HEADER,
 	AGENT_WS_PATH,
 	DIFF_CAPS,
+	DISPATCH_TEXT_MAX,
 	EXEC_OUTPUT_MAX,
 	MIN_SUPPORTED_AGENT,
 	PROTOCOL_VERSION,
@@ -60,6 +61,7 @@ const EXPECTED_DEFS = [
 	'agentConfig',
 	'agentConnectorAbility',
 	'agentDiagnostic',
+	'agentDispatch',
 	'agentDownstream',
 	'agentExec',
 	'agentHello',
@@ -72,6 +74,7 @@ const EXPECTED_DEFS = [
 	'cloudflaredStatus',
 	'commitDetail',
 	'diffFile',
+	'dispatchResult',
 	'epochSeconds',
 	'execResult',
 	'fsChunk',
@@ -214,6 +217,7 @@ describe('[TC-PDPROTO-013] the generated constants artefact', () => {
 			AGENT_KEY_HEADER,
 			AGENT_WS_PATH,
 			DIFF_CAPS,
+			DISPATCH_TEXT_MAX,
 			EXEC_OUTPUT_MAX,
 			MIN_SUPPORTED_AGENT,
 			PROTOCOL_VERSION,
@@ -224,6 +228,7 @@ describe('[TC-PDPROTO-013] the generated constants artefact', () => {
 		expect(values.AGENT_WS_PATH).toBe('/agent/ws');
 		expect(values.TERMINAL_WS_PATH).toBe('/terminal/ws');
 		expect(values.AGENT_KEY_HEADER).toBe('x-api-key');
+		expect(values.DISPATCH_TEXT_MAX).toBe(4084);
 		expect(values.PROTOCOL_VERSION).toBe(1);
 		// ⚠ The `-0` is deliberate: a prerelease sorts below its release, so a floor of
 	// plain `0.1.0` would mark every agent compiled from a working tree
@@ -333,6 +338,7 @@ describe('[TC-PDPROTO-013] what the Go side reads out of the artefact', () => {
 			'pong',
 			'updateStatus',
 			'execResult',
+			'dispatchResult',
 			'fsDir',
 			'fsFile',
 			'fsChunk',

@@ -11,6 +11,7 @@
     "maxFileLines": 800,
     "maxLineChars": 500
   },
+  "DISPATCH_TEXT_MAX": 4084,
   "EXEC_OUTPUT_MAX": 64000,
   "MIN_SUPPORTED_AGENT": "0.1.0-0",
   "PROTOCOL_VERSION": 1,
