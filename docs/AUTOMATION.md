@@ -2,7 +2,7 @@
 
 pdmux can put work into a terminal session on a person's behalf: paste a prompt into an AI
 coding CLI that is waiting for one, start such a CLI in an empty shell, or read a session's
-screen. Workflows and MCP clients use this; a person never needs it to type.
+screen. [Workflows](WORKFLOWS.md) and MCP clients use this; a person never needs it to type.
 
 ⚠ **This is the one place pdmux types into a terminal itself.** Everything else forwards a
 person's keys, and the rest of the product is built on never sending a key to the program in a
@@ -92,6 +92,10 @@ settles the row.
   whose holder disappeared and closes old rows. Rows are kept for 30 days.
 - **The text is kept only until an outcome.** A finished row keeps the length of what was sent,
   not the text.
+
+A workflow's requests are dispatches like these, with `via: "flow"`; the workflow engine is
+woken by their outcome instead of waiting for it. Its own command slots (`host:<id>:exec`) and
+account slots are rows of kind `flow` in the same table. See [`WORKFLOWS.md`](WORKFLOWS.md).
 
 ⚠ **One API replica.** Agent sockets and the timers that notice a silent agent live in the API
 process. With more than one replica, a request would have to be handed to the process that holds

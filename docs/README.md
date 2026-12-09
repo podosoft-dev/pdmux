@@ -11,6 +11,8 @@ to the rules they produced — so a future reader can weigh a rule instead of gu
 | [`CONTRACTS.md`](CONTRACTS.md) | the agent↔server protocol (additions only), enrollment and remote-update frames |
 | [`MCP.md`](MCP.md) | the two credentials an AI CLI can hold, what each reaches, and which guarantees changed shape when fleet-wide access arrived |
 | [`OPERATIONS.md`](OPERATIONS.md) | deployment shape, agent onboarding, retention, backups, states you see often |
+| [`AUTOMATION.md`](AUTOMATION.md) | automated input into sessions: the switches, the agent's compare-then-write, leases, the dispatch queue and its slots |
+| [`WORKFLOWS.md`](WORKFLOWS.md) | workflows: the `pdmux.workflow/v1` definition, node types, how a run executes and resumes, why an unconfirmed step pauses, webhooks |
 | [`VM-PROVIDERS.md`](VM-PROVIDERS.md) | a VM provider (Proxmox VE): token privileges, linking, power changes every pane agrees on, creating from a template that enrolls itself, deleting |
 | [`AGENT_GO.md`](AGENT_GO.md) | the Go agent's layout, generated versus hand-written, the `go generate` procedure |
 | [`USAGE-COLLECTION.md`](USAGE-COLLECTION.md) | ⚠ coding-CLI usage — **the one collector that leans on somebody else's format**. Why the CLI is not executed, and how to find the format again when it moves |
