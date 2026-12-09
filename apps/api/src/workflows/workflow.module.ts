@@ -1,0 +1,90 @@
+import { JOBS, RATE_LIMIT_ROUTES, type Unsubscribe } from "@podosoft/podokit-runtime";
+import { Elysia } from "elysia";
+
+import { recordAudit } from "../audit/audit-events";
+import { automationEnabled } from "../automation/automation-enabled";
+import { AutomationSlot } from "../automation/automation-slot.entity";
+import { AutomationSlots } from "../automation/automation-slots";
+import { ACCESS_POLICY, type PodokitModule } from "../core/services";
+import { isDesktopRuntime } from "../desktop/local-auth";
+import { ProductLogger } from "../logging/product-logger";
+import { McpAuthorityService } from "../mcp/mcp-authority.service";
+import { PDMUX } from "../pdmux/pdmux.services";
+import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, FLOW_SWEEP_JOB, WorkflowEngine } from "./workflow-engine";
+import { WORKFLOW_HOOK_BUDGET, WORKFLOW_HOOK_ROUTE, WORKFLOW_RUN_BUDGET } from "./workflow.contract";
+import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { workflowHttpPlugin } from "./workflow.http";
+import { WORKFLOWS } from "./workflow.module-key";
+import { WorkflowsService } from "./workflows.service";
+import { workflowsEnabled } from "./workflows-enabled";
+
+const logger = new ProductLogger("WorkflowModule");
+
+/**
+ * Workflows: saved graphs of steps that run on the fleet as their owner, from a button,
+ * a schedule or a webhook. `docs/WORKFLOWS.md` is the design.
+ *
+ * ⚠ SERVER ONLY, like VMs. A workflow acts on hosts with nobody watching, on a schedule
+ * or from a stranger's request; the desktop app is one person's laptop, and whether it
+ * should do that is a decision of its own. The module stays out of a desktop runtime.
+ *
+ * The engine runs in the API process because the agent sockets, the command promises
+ * and the session dispatch it drives live there.
+ */
+export const workflowModule: PodokitModule = {
+  name: "pdmux.workflows",
+  configure: (_env, services): void => {
+    if (isDesktopRuntime()) return;
+    const pdmux = services.resolve(PDMUX);
+    const dataSource = pdmux.dataSource;
+    const repos = {
+      workflows: dataSource.getRepository(Workflow),
+      versions: dataSource.getRepository(WorkflowVersion),
+      runs: dataSource.getRepository(WorkflowRun),
+      steps: dataSource.getRepository(WorkflowStep),
+    };
+    const queue = services.resolve(JOBS);
+    const authority = new McpAuthorityService(dataSource);
+    const engine = new WorkflowEngine({
+      repos,
+      slots: new AutomationSlots(dataSource, dataSource.getRepository(AutomationSlot)),
+      dispatch: pdmux.sessionDispatch,
+      hosts: pdmux.hosts,
+      exec: pdmux.agentExec,
+      settings: pdmux.fleetSettings,
+      authority,
+      queue,
+      flags: { workflows: workflowsEnabled, automation: automationEnabled },
+      audit: (entry) => void recordAudit(entry).catch(() => undefined),
+    });
+    engine.onChange((organizationId) => pdmux.hostEvents.publishWorkflowsChanged(organizationId));
+    const service = new WorkflowsService(repos, engine);
+
+    services.resolve(ACCESS_POLICY).register("POST", WORKFLOW_HOOK_ROUTE, "public");
+    const budgets = services.tryResolve(RATE_LIMIT_ROUTES);
+    budgets?.register(WORKFLOW_HOOK_BUDGET);
+    budgets?.register(WORKFLOW_RUN_BUDGET);
+
+    // A step that sent something wakes when it settles, not on a timer.
+    pdmux.sessionDispatch.onOutcome((row) => void engine.noteDispatch(row).catch((error: unknown) => {
+      logger.warn(`Wake workflow step failed dispatch=${row.id}: ${String(error)}`);
+    }));
+
+    let unsubscribe: Unsubscribe | null = null;
+    services.register(WORKFLOWS, { engine, service, enabled: workflowsEnabled }, () => { void unsubscribe?.(); });
+    services.onStart(() => {
+      // A job that fails here (the database away, say) leaves its step or run as it
+      // was; the sweeper finds it within a minute.
+      void queue.process(FLOW_START_JOB, (payload) => engine.start(payload));
+      void queue.process(FLOW_ADVANCE_JOB, (payload) => engine.advance(payload));
+      void queue.process(FLOW_STEP_JOB, (payload) => engine.step(payload));
+      void queue.process(FLOW_SWEEP_JOB, () => engine.sweep());
+      void queue.schedule(FLOW_SWEEP_JOB, FLOW_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
+      // Heartbeats wake steps waiting on a session's state; no step polls a host.
+      void pdmux.hostEvents.subscribe((event) => void engine.noteHostEvent(event).catch((error: unknown) => {
+        logger.warn(`Wake workflow steps failed: ${String(error)}`);
+      })).then((stop) => { unsubscribe = stop; });
+    });
+  },
+  plugin: (context) => (context.services.tryResolve(WORKFLOWS) ? workflowHttpPlugin(context) : new Elysia({ name: "pdmux.workflows.http" })),
+};

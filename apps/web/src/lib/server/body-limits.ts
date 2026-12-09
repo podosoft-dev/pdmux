@@ -24,4 +24,7 @@ export const APP_BODY_LIMITS: ReadonlyArray<{ pathPrefix: string; maxBytes: numb
     pathPrefix: "/api/hosts/:hostId/file-transfers/:transferId/entries/:entryId/chunk",
     maxBytes: FILE_TRANSFER_CHUNK_BYTES,
   },
+  // A workflow webhook's body is kept on its run and read by templates; the API
+  // checks the same 64 KiB (WEBHOOK_BODY_MAX), this stops a larger one first.
+  { pathPrefix: "/api/workflows/hooks/", maxBytes: 64 * 1024 },
 ];

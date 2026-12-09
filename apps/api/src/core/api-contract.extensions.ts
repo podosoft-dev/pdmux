@@ -2,6 +2,7 @@ import { AUTOMATION_DOCUMENTED_HTTP_ROUTES } from "../automation/automation.cont
 import { DESKTOP_HTTP_ROUTES } from "../desktop/desktop.module";
 import { PDMUX_DOCUMENTED_HTTP_ROUTES } from "../pdmux/pdmux.contract";
 import { VM_DOCUMENTED_HTTP_ROUTES } from "../vm/vm.contract";
+import { WORKFLOW_DOCUMENTED_HTTP_ROUTES } from "../workflows/workflow.contract";
 
 // This owned file is never overwritten by `podo update`. List the operations
 // the application's own API must serve, as "METHOD /path". `bun run contract`
@@ -13,4 +14,5 @@ export const APP_DOCUMENTED_ROUTES: readonly string[] = [
   ...AUTOMATION_DOCUMENTED_HTTP_ROUTES,
   ...DESKTOP_HTTP_ROUTES,
   ...VM_DOCUMENTED_HTTP_ROUTES,
+  ...WORKFLOW_DOCUMENTED_HTTP_ROUTES,
 ];

@@ -13,4 +13,8 @@
 // dispatch endpoints and their MCP tools. It ships OFF — pdmux's rule is that it
 // never types into a terminal, and an upgrade must not change that on its own.
 // automation/automation-enabled.ts reads it across replicas and fails closed.
-export const APP_FLAG_DEFAULTS = { mcpEnabled: true, automationEnabled: false } satisfies Record<string, boolean>;
+//
+// workflowsEnabled lets workflows run: their triggers, steps and webhook. It ships
+// OFF for the same reason, and a workflow's session steps need automationEnabled as
+// well. workflows/workflows-enabled.ts reads it across replicas and fails closed.
+export const APP_FLAG_DEFAULTS = { mcpEnabled: true, automationEnabled: false, workflowsEnabled: false } satisfies Record<string, boolean>;

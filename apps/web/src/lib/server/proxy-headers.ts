@@ -26,6 +26,15 @@ export const APP_FORWARDED_REQUEST_HEADERS: readonly string[] = [
   "x-transfer-sha256",
   // The origin the caller reached; the routes set it, see caller-origin.ts.
   CALLER_ORIGIN_HEADER,
+  // ⚠ A WORKFLOW WEBHOOK IS CHECKED AND DEDUPLICATED BY THESE. Dropped here, a signed
+  // delivery is refused as unsigned and a retried one starts a second run.
+  "x-pdmux-signature",
+  "x-hub-signature-256",
+  "x-pdmux-delivery",
+  "x-github-delivery",
+  "x-gitea-delivery",
+  "x-gitlab-event-uuid",
+  "idempotency-key",
 ];
 export const APP_RELAYED_RESPONSE_HEADERS: readonly string[] = [
   "x-accel-buffering",

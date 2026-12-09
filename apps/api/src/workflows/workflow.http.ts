@@ -1,0 +1,202 @@
+import { Elysia } from "elysia";
+
+import type { AuthSession } from "../auth/auth.service";
+import { AppException } from "../common/app-exception";
+import { dto } from "../common/dto";
+import { clientAddressOf } from "../core/client-address";
+import type { AppPlugin } from "../core/services";
+import { isAdmin, isPersonalScope, resolveScopeId } from "../fleet/session-scope";
+import { audit, sessionFor } from "../pdmux/pdmux.http";
+import { PDMUX } from "../pdmux/pdmux.services";
+import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunDto, WorkflowSaveDto } from "./dto/workflow.dto";
+import type { WorkflowRunStatus } from "./workflow.entity";
+import { WORKFLOWS } from "./workflow.module-key";
+import { WEBHOOK_BODY_MAX, type WorkflowActor } from "./workflows.service";
+
+const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "needs-attention", "succeeded", "failed", "cancelled"];
+
+export function actorOf(session: AuthSession): WorkflowActor {
+  const name = typeof session.user.name === "string" && session.user.name.length > 0 ? session.user.name : String(session.user.email ?? session.user.id);
+  return { id: session.user.id, name: name.slice(0, 255), canManage: isAdmin(session) || isPersonalScope(session) };
+}
+
+async function assertEnabled(enabled: () => Promise<boolean>): Promise<void> {
+  if (!(await enabled())) throw new AppException("WORKFLOWS_DISABLED", "Workflows are turned off on this server", 403);
+}
+
+function stringOf(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/**
+ * A webhook body, read no further than the cap. The web proxy refuses more first;
+ * this holds for a caller that reaches the API without it.
+ */
+async function boundedText(request: Request): Promise<string> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > WEBHOOK_BODY_MAX) {
+    throw new AppException("PAYLOAD_TOO_LARGE", `A webhook body is at most ${WEBHOOK_BODY_MAX} bytes`, 413);
+  }
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > WEBHOOK_BODY_MAX) {
+      await reader.cancel().catch(() => undefined);
+      throw new AppException("PAYLOAD_TOO_LARGE", `A webhook body is at most ${WEBHOOK_BODY_MAX} bytes`, 413);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+/**
+ * Workflows: definitions and their versions, runs and their steps, approvals, and the
+ * webhook a sender starts a run with.
+ *
+ * Every change and every start is audited (ids, counts, codes — never a prompt, an
+ * input value or a webhook body). Starting anything needs `workflowsEnabled`; reading,
+ * editing and cancelling do not, so turning workflows off never strands a run.
+ */
+export const workflowHttpPlugin: AppPlugin = (context) => {
+  const pdmux = context.services.resolve(PDMUX);
+  const { service, enabled } = context.services.resolve(WORKFLOWS);
+
+  return new Elysia({ name: "pdmux.workflows.http" })
+    .onBeforeHandle(() => pdmux.database.assertReady())
+    .get("/workflows", async ({ request }) => {
+      const session = await sessionFor(pdmux, request);
+      return { workflows: await service.list(resolveScopeId(session)) };
+    })
+    .post("/workflows", async ({ request, body, set }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(WorkflowSaveDto, body);
+      set.status = 201;
+      return audit(pdmux, request, session, "workflow.create",
+        () => service.create(resolveScopeId(session), actorOf(session), input.definition),
+        (created) => ({ type: "workflow", id: created.id, label: created.name, metadata: { version: created.currentVersion, nodes: created.definition.nodes.length } }));
+    })
+    .post("/workflows/import", async ({ request, body, set }) => {
+      const session = await sessionFor(pdmux, request);
+      set.status = 201;
+      // The body is an exported document as it is; `parseWorkflow` checks all of it.
+      return audit(pdmux, request, session, "workflow.import",
+        () => service.create(resolveScopeId(session), actorOf(session), body),
+        (created) => ({ type: "workflow", id: created.id, label: created.name, metadata: { version: created.currentVersion, nodes: created.definition.nodes.length } }));
+    })
+    .get("/workflows/runs", async ({ request, query }) => {
+      const session = await sessionFor(pdmux, request);
+      const status = stringOf(query.status);
+      if (status !== undefined && !RUN_STATUSES.includes(status as WorkflowRunStatus)) {
+        throw new AppException("VALIDATION_ERROR", "Unknown run status", 400);
+      }
+      const limit = Number(stringOf(query.limit) ?? "50");
+      return {
+        runs: await service.listRuns(resolveScopeId(session), {
+          ...(stringOf(query.workflowId) ? { workflowId: stringOf(query.workflowId) } : {}),
+          ...(status ? { status: status as WorkflowRunStatus } : {}),
+          limit: Number.isFinite(limit) ? limit : 50,
+        }),
+      };
+    })
+    .get("/workflows/runs/:runId", async ({ request, params }) => {
+      const session = await sessionFor(pdmux, request);
+      return { run: await service.getRun(resolveScopeId(session), params.runId) };
+    })
+    .post("/workflows/runs/:runId/cancel", async ({ request, params }) => {
+      const session = await sessionFor(pdmux, request);
+      return audit(pdmux, request, session, "workflow.run.cancel",
+        async () => ({ run: await service.cancelRun(resolveScopeId(session), params.runId, actorOf(session)) }),
+        (result) => ({ type: "workflow", id: result.run.workflowId, metadata: { runId: params.runId } }));
+    })
+    .get("/workflows/approvals", async ({ request }) => {
+      const session = await sessionFor(pdmux, request);
+      return { approvals: await service.pendingApprovals(resolveScopeId(session), actorOf(session)) };
+    })
+    .post("/workflows/approvals/:stepId", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(WorkflowDecisionDto, body);
+      return audit(pdmux, request, session, "workflow.approval.decide",
+        () => service.decide(resolveScopeId(session), params.stepId, actorOf(session), input.option),
+        (result) => ({ type: "workflow-run", id: result.runId, metadata: { stepId: result.stepId, option: result.option } }));
+    })
+    .post("/workflows/hooks/:token", async ({ request, params, set }) => {
+      const text = await boundedText(request);
+      const { workflow, run, duplicate } = await service.receiveWebhook(params.token, request.headers, text, enabled);
+      if (!duplicate) {
+        await pdmux.audit.record({
+          action: "workflow.webhook.receive",
+          targetType: "workflow",
+          targetId: workflow.id,
+          targetLabel: workflow.name,
+          ip: clientAddressOf(request.headers) ?? null,
+          metadata: { runId: run.id, status: run.status, bodyBytes: Buffer.byteLength(text, "utf8"), delivery: run.deliveryId !== null },
+        });
+      }
+      // Accepted, not done: the run starts from the queue, after its approval if it needs one.
+      set.status = 202;
+      return { runId: run.id, status: run.status, duplicate };
+    }, { parse: "none" })
+    .get("/workflows/:workflowId", async ({ request, params }) => {
+      const session = await sessionFor(pdmux, request);
+      return { workflow: await service.get(resolveScopeId(session), params.workflowId) };
+    })
+    .put("/workflows/:workflowId", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(WorkflowSaveDto, body);
+      return audit(pdmux, request, session, "workflow.update",
+        () => service.update(resolveScopeId(session), params.workflowId, actorOf(session), input.definition),
+        (updated) => ({ type: "workflow", id: updated.id, label: updated.name, metadata: { version: updated.currentVersion, nodes: updated.definition.nodes.length } }));
+    })
+    .patch("/workflows/:workflowId", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(WorkflowPatchDto, body);
+      return audit(pdmux, request, session, input.enabled ? "workflow.enable" : "workflow.disable",
+        () => service.setEnabled(resolveScopeId(session), params.workflowId, actorOf(session), input.enabled),
+        (updated) => ({ type: "workflow", id: updated.id, label: updated.name }));
+    })
+    .delete("/workflows/:workflowId", async ({ request, params }) => {
+      const session = await sessionFor(pdmux, request);
+      return audit(pdmux, request, session, "workflow.delete",
+        () => service.remove(resolveScopeId(session), params.workflowId, actorOf(session)),
+        (removed) => ({ type: "workflow", id: removed.id, label: removed.name }));
+    })
+    .get("/workflows/:workflowId/versions", async ({ request, params }) => {
+      const session = await sessionFor(pdmux, request);
+      return { versions: await service.versions(resolveScopeId(session), params.workflowId) };
+    })
+    .get("/workflows/:workflowId/versions/:version", async ({ request, params }) => {
+      const session = await sessionFor(pdmux, request);
+      const version = Number(params.version);
+      if (!Number.isInteger(version) || version < 1) throw new AppException("VALIDATION_ERROR", "A version is a positive whole number", 400);
+      return { definition: await service.definition(resolveScopeId(session), params.workflowId, version) };
+    })
+    .get("/workflows/:workflowId/export", async ({ request, params, set }) => {
+      const session = await sessionFor(pdmux, request);
+      const definition = await service.definition(resolveScopeId(session), params.workflowId);
+      set.headers["content-disposition"] = `attachment; filename="workflow-${params.workflowId}.json"`;
+      // The document as saved: importing it gives the same workflow.
+      return definition;
+    })
+    .post("/workflows/:workflowId/webhook", async ({ request, params }) => {
+      const session = await sessionFor(pdmux, request);
+      // ⚠ THE TOKEN AND THE SECRET ARE NOT AUDITED: they are shown once, here, and nowhere else.
+      return audit(pdmux, request, session, "workflow.webhook.rotate",
+        () => service.rotateWebhook(resolveScopeId(session), params.workflowId, actorOf(session)),
+        (credentials) => ({ type: "workflow", id: params.workflowId, metadata: { signed: credentials.secret !== null } }));
+    })
+    .post("/workflows/:workflowId/runs", async ({ request, params, body, set }) => {
+      const session = await sessionFor(pdmux, request);
+      await assertEnabled(enabled);
+      const input = dto(WorkflowRunDto, body ?? {});
+      set.status = 202;
+      // Input keys are recorded, their values are not: an input can be a prompt.
+      return audit(pdmux, request, session, "workflow.run.request",
+        async () => ({ run: await service.runManual(resolveScopeId(session), params.workflowId, actorOf(session), input.inputs ?? {}) }),
+        (result) => ({ type: "workflow", id: params.workflowId, metadata: { runId: result.run.id, inputKeys: Object.keys(input.inputs ?? {}).slice(0, 32) } }));
+    });
+};

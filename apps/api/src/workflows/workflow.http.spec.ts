@@ -1,0 +1,152 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { createHmac } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Elysia } from "elysia";
+import type { DataSource } from "typeorm";
+
+import { WORKFLOW_SCHEMA } from "@pdmux/core";
+
+import { AppException } from "../common/app-exception";
+import type { AppContext } from "../core/services";
+import { ServiceRegistry } from "../core/services";
+import { createAppDataSource } from "../database/app-data-source";
+import { APP_ENTITIES } from "../database/entities";
+import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
+import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
+import { WORKFLOW_DOCUMENTED_HTTP_ROUTES, WORKFLOW_HTTP_ROUTES } from "./workflow.contract";
+import type { WorkflowEngine } from "./workflow-engine";
+import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { workflowHttpPlugin } from "./workflow.http";
+import { WORKFLOWS, type WorkflowServices } from "./workflow.module-key";
+import { WEBHOOK_BODY_MAX, WorkflowsService } from "./workflows.service";
+
+const ORG = "personal:owner";
+const at = { x: 0, y: 0 };
+
+describe("workflow routes", () => {
+  it("serves exactly the routes its contract lists, in the documented form", () => {
+    const services = new ServiceRegistry();
+    services.register(PDMUX, {} as PdmuxServices);
+    services.register(WORKFLOWS, {} as WorkflowServices);
+    const routes = ((workflowHttpPlugin({ services } as AppContext) as Elysia).routes as { method: string; path: string }[])
+      .map((route) => `${route.method} ${route.path}`)
+      .sort();
+    expect(routes).toEqual([...WORKFLOW_HTTP_ROUTES].sort());
+    expect(WORKFLOW_DOCUMENTED_HTTP_ROUTES).toContain("POST /workflows/hooks/{token}");
+  });
+});
+
+interface Fixture {
+  db: DataSource;
+  root: string;
+  service: WorkflowsService;
+  state: { enabled: boolean };
+  queued: string[];
+  handle(path: string, body: string, headers?: Record<string, string>): Promise<Response>;
+}
+
+const fixtures: Fixture[] = [];
+
+afterEach(async () => {
+  for (const fixture of fixtures.splice(0)) {
+    await fixture.db.destroy();
+    await rm(fixture.root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * The webhook route over a real service and a stand-in engine that records runs as
+ * the real one does (one per delivery id) and queues nothing.
+ */
+async function fixture(): Promise<Fixture> {
+  const root = await mkdtemp(join(tmpdir(), "pdmux-workflow-http-"));
+  const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
+  await db.initialize();
+  const repos = { workflows: db.getRepository(Workflow), versions: db.getRepository(WorkflowVersion), runs: db.getRepository(WorkflowRun), steps: db.getRepository(WorkflowStep) };
+  const queued: string[] = [];
+  const engine = {
+    applySchedule: async () => undefined,
+    createRun: async (input: Parameters<WorkflowEngine["createRun"]>[0]) => {
+      const version = await repos.versions.findOneOrFail({ where: { workflowId: input.workflow.id, version: input.workflow.currentVersion } });
+      const id = crypto.randomUUID();
+      try {
+        await repos.runs.insert({
+          id, organizationId: ORG, workflowId: input.workflow.id, versionId: version.id, version: version.version, ownerId: "owner", ownerName: "Owner",
+          ownerTier: null, trigger: input.trigger, deliveryId: input.deliveryId, status: "pending", revision: 0, inputs: input.inputs, triggerData: null,
+          code: null, message: null, startedById: null, startedByName: null, startedAt: null, finishedAt: null,
+        });
+      } catch {
+        const existing = await repos.runs.findOneOrFail({ where: { workflowId: input.workflow.id, deliveryId: input.deliveryId ?? "" } });
+        return { run: existing, duplicate: true };
+      }
+      queued.push(id);
+      return { run: await repos.runs.findOneOrFail({ where: { id } }), duplicate: false };
+    },
+  } as unknown as WorkflowEngine;
+  const service = new WorkflowsService(repos, engine);
+  const state = { enabled: true };
+  const services = new ServiceRegistry();
+  services.register(PDMUX, { database: { assertReady: () => undefined }, audit: { record: async () => undefined } } as unknown as PdmuxServices);
+  services.register(WORKFLOWS, { service, engine, enabled: async () => state.enabled } as WorkflowServices);
+  const app = new Elysia()
+    .onError(({ error, set }) => {
+      if (error instanceof AppException) {
+        set.status = error.statusCode;
+        return { error: { code: error.code } };
+      }
+      return undefined;
+    })
+    .use(workflowHttpPlugin({ services } as AppContext));
+  const made: Fixture = {
+    db, root, service, state, queued,
+    handle: (path, body, headers = {}) => app.handle(new Request(`http://localhost${path}`, { method: "POST", body, headers: { "content-type": "application/json", ...headers } })),
+  };
+  fixtures.push(made);
+  return made;
+}
+
+async function hook(f: Fixture, signature: boolean): Promise<{ path: string; secret: string | null }> {
+  const workflow = await f.service.create(ORG, { id: "owner", name: "Owner", canManage: true }, {
+    schema: WORKFLOW_SCHEMA,
+    name: "On push",
+    inputs: [],
+    nodes: [{ id: "start", type: "trigger.webhook", config: { signature }, position: at }, { id: "later", type: "delay", config: { ms: 1_000 }, position: at }],
+    edges: [{ id: "e1", from: "start", to: "later", when: "success" }],
+  });
+  const { url, secret } = await f.service.rotateWebhook(ORG, workflow.id, { id: "owner", name: "Owner", canManage: true });
+  return { path: url.replace(/^\/api/, ""), secret };
+}
+
+describe("[TC-PDFLOW-021] a webhook is answered at once and a redelivery makes no second run", () => {
+  it("answers 202 with the run id, and the same delivery id returns that run", async () => {
+    const f = await fixture();
+    const { path } = await hook(f, false);
+    const first = await f.handle(path, JSON.stringify({ ref: "main" }), { "x-github-delivery": "d-1" });
+    expect(first.status).toBe(202);
+    const body = (await first.json()) as { runId: string; status: string; duplicate: boolean };
+    expect(body).toMatchObject({ status: "pending", duplicate: false });
+    const again = await f.handle(path, JSON.stringify({ ref: "main" }), { "x-github-delivery": "d-1" });
+    expect(again.status).toBe(202);
+    expect(await again.json()).toEqual({ runId: body.runId, status: "pending", duplicate: true });
+    expect(await f.db.getRepository(WorkflowRun).count()).toBe(1);
+    expect(f.queued).toEqual([body.runId]);
+  });
+
+  it("refuses a bad signature, an oversized body, an unknown token, and everything while workflows are off", async () => {
+    const f = await fixture();
+    const { path, secret } = await hook(f, true);
+    const payload = JSON.stringify({ ref: "main" });
+    const sign = (text: string): string => `sha256=${createHmac("sha256", secret ?? "").update(text).digest("hex")}`;
+    expect((await f.handle(path, payload)).status).toBe(401);
+    expect((await f.handle(path, payload, { "x-hub-signature-256": sign("other") })).status).toBe(401);
+    expect((await f.handle(path, payload, { "x-hub-signature-256": sign(payload) })).status).toBe(202);
+    const big = JSON.stringify({ pad: "x".repeat(WEBHOOK_BODY_MAX) });
+    expect((await f.handle(path, big, { "x-hub-signature-256": sign(big) })).status).toBe(413);
+    expect((await f.handle("/workflows/hooks/nottherealtokennottherealtoken", payload)).status).toBe(404);
+    f.state.enabled = false;
+    expect((await f.handle(path, payload, { "x-hub-signature-256": sign(payload) })).status).toBe(403);
+    expect(await f.db.getRepository(WorkflowRun).count()).toBe(1);
+  });
+});

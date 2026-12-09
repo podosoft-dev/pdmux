@@ -45,6 +45,7 @@ export const authModule: PodokitModule = {
       appFlags: {
         mcpEnabled: await services.resolve(SETTINGS).getBool("mcpEnabled"),
         automationEnabled: await services.resolve(SETTINGS).getBool("automationEnabled"),
+        workflowsEnabled: await services.resolve(SETTINGS).getBool("workflowsEnabled"),
       },
     })),
 };

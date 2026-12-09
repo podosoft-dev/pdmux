@@ -1,0 +1,519 @@
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { In, MoreThan, type Repository } from "typeorm";
+
+import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
+import { parseWorkflow, resolveInputs, triggerOf, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+
+import { AppException } from "../common/app-exception";
+import type { WorkflowEngine } from "./workflow-engine";
+import type { Workflow, WorkflowRun, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+
+/** The largest webhook body a run keeps; the web proxy refuses more before it gets here. */
+export const WEBHOOK_BODY_MAX = 64 * 1024;
+/** Headers a sender may name its delivery by, first match wins. */
+const DELIVERY_HEADERS = ["x-pdmux-delivery", "x-github-delivery", "x-gitea-delivery", "x-gitlab-event-uuid", "idempotency-key"];
+const SIGNATURE_HEADERS = ["x-pdmux-signature", "x-hub-signature-256"];
+
+/** Who is asking, and whether they may change this fleet (a fleet administrator, or a personal fleet's owner). */
+export interface WorkflowActor {
+  id: string;
+  name: string;
+  canManage: boolean;
+}
+
+export interface WorkflowRepositories {
+  workflows: Repository<Workflow>;
+  versions: Repository<WorkflowVersion>;
+  runs: Repository<WorkflowRun>;
+  steps: Repository<WorkflowStep>;
+}
+
+export interface WorkflowSummary {
+  id: string;
+  name: string;
+  description: string | null;
+  enabled: boolean;
+  triggerType: string;
+  currentVersion: number;
+  ownerId: string;
+  ownerName: string;
+  lastRun: { id: string; status: WorkflowRunStatus; createdAt: string } | null;
+  last24h: { succeeded: number; failed: number };
+  updatedAt: string;
+}
+
+export interface WorkflowDetail extends WorkflowSummary {
+  definition: WorkflowDefinition;
+  webhook: { configured: boolean; signature: boolean } | null;
+}
+
+export interface WebhookCredentials {
+  /** The path under the web origin; the token is shown here once. */
+  url: string;
+  token: string;
+  /** The HMAC-SHA256 key, when the trigger asks for signatures; shown once. */
+  secret: string | null;
+}
+
+export interface RunView {
+  id: string;
+  workflowId: string;
+  workflowName: string | null;
+  version: number;
+  status: WorkflowRunStatus;
+  trigger: string;
+  code: string | null;
+  message: string | null;
+  ownerName: string;
+  startedByName: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface StepView {
+  id: string;
+  nodeId: string;
+  nodeType: string;
+  status: string;
+  attempt: number;
+  branch: string | null;
+  code: string | null;
+  message: string | null;
+  output: Record<string, unknown> | null;
+  hostId: string | null;
+  waitingFor: string | null;
+  deadlineAt: string | null;
+  decision: WorkflowStep["decision"];
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface RunDetail extends RunView {
+  inputs: Record<string, string | number | boolean>;
+  steps: StepView[];
+}
+
+export interface ApprovalView {
+  stepId: string;
+  runId: string;
+  workflowId: string;
+  workflowName: string | null;
+  nodeId: string;
+  /** `start` asks whether a run may begin at all; `step` is an approval node. */
+  kind: "start" | "step";
+  title: string;
+  message: string;
+  options: Array<{ id: string; label: string }>;
+  ownerName: string;
+  createdAt: string;
+  deadlineAt: string | null;
+}
+
+function invalid(issues: WorkflowIssue[]): AppException {
+  return new AppException("WORKFLOW_INVALID", "The workflow has problems; see details", 400, { issues });
+}
+
+function tokenHash(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+function header(headers: Headers, names: readonly string[]): string | null {
+  for (const name of names) {
+    const value = headers.get(name);
+    if (value && value.trim().length > 0) return value.trim();
+  }
+  return null;
+}
+
+function runView(run: WorkflowRun, names: ReadonlyMap<string, string>): RunView {
+  return {
+    id: run.id,
+    workflowId: run.workflowId,
+    workflowName: names.get(run.workflowId) ?? null,
+    version: run.version,
+    status: run.status,
+    trigger: run.trigger,
+    code: run.code,
+    message: run.message,
+    ownerName: run.ownerName,
+    startedByName: run.startedByName,
+    createdAt: run.createdAt.toISOString(),
+    startedAt: run.startedAt?.toISOString() ?? null,
+    finishedAt: run.finishedAt?.toISOString() ?? null,
+  };
+}
+
+function stepView(step: WorkflowStep): StepView {
+  return {
+    id: step.id,
+    nodeId: step.nodeId,
+    nodeType: step.nodeType,
+    status: step.status,
+    attempt: step.attempt,
+    branch: step.branch,
+    code: step.code,
+    message: step.message,
+    output: step.output,
+    hostId: step.hostId,
+    waitingFor: step.status === "waiting" || step.status === "queued" ? step.wakeKind : null,
+    deadlineAt: step.deadlineAt?.toISOString() ?? null,
+    decision: step.decision,
+    createdAt: step.createdAt.toISOString(),
+    startedAt: step.startedAt?.toISOString() ?? null,
+    finishedAt: step.finishedAt?.toISOString() ?? null,
+  };
+}
+
+/**
+ * Workflows as the API serves them: saving versions, starting runs, reading them back,
+ * answering approvals, receiving webhooks. The engine runs what this records.
+ *
+ * ⚠ CHANGING OR STARTING A WORKFLOW IS ITS OWNER'S OR A FLEET ADMINISTRATOR'S. It runs
+ * with its owner's authority, so a colleague who could start it would borrow that
+ * authority; reading it stays open to the organization, like the fleet itself.
+ */
+export class WorkflowsService {
+  constructor(
+    private readonly repos: WorkflowRepositories,
+    private readonly engine: Pick<WorkflowEngine, "createRun" | "cancel" | "decide" | "applySchedule">,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  // ---------------------------------------------------------------- workflows
+
+  async list(organizationId: string): Promise<WorkflowSummary[]> {
+    const rows = await this.repos.workflows.find({ where: { organizationId }, order: { name: "ASC" } });
+    return this.summaries(rows);
+  }
+
+  async get(organizationId: string, id: string): Promise<WorkflowDetail> {
+    const workflow = await this.find(organizationId, id);
+    return this.detail(workflow);
+  }
+
+  /** Saves a new workflow from a definition; `import` is the same, audited apart. */
+  async create(organizationId: string, actor: WorkflowActor, raw: unknown): Promise<WorkflowDetail> {
+    const definition = this.check(raw, actor);
+    const trigger = triggerOf(definition);
+    const workflow: Workflow = this.repos.workflows.create({
+      id: randomUUID(),
+      organizationId,
+      ownerId: actor.id,
+      ownerName: actor.name.slice(0, 255),
+      name: definition.name,
+      description: definition.description ?? null,
+      enabled: true,
+      triggerType: trigger?.type ?? "trigger.manual",
+      currentVersion: 1,
+      webhookTokenHash: null,
+      webhookSecret: null,
+    });
+    // The schedule is checked by the queue before anything is stored: a cron it refuses is a 400.
+    await this.schedule(workflow, definition);
+    await this.repos.workflows.insert(workflow);
+    await this.repos.versions.insert(this.version(workflow.id, 1, definition, actor));
+    return this.get(organizationId, workflow.id);
+  }
+
+  /** Saves a definition as the next version; an unchanged one saves nothing. */
+  async update(organizationId: string, id: string, actor: WorkflowActor, raw: unknown): Promise<WorkflowDetail> {
+    const workflow = await this.find(organizationId, id);
+    this.assertMay(workflow, actor);
+    const definition = this.check(raw, actor);
+    const current = await this.repos.versions.findOneOrFail({ where: { workflowId: id, version: workflow.currentVersion } });
+    if (current.definition === JSON.stringify(definition)) return this.detail(workflow);
+    const trigger = triggerOf(definition);
+    const next = { ...workflow, triggerType: trigger?.type ?? workflow.triggerType };
+    await this.schedule(next, definition);
+    await this.repos.versions.insert(this.version(id, workflow.currentVersion + 1, definition, actor));
+    await this.repos.workflows.update(
+      { id, currentVersion: workflow.currentVersion },
+      { currentVersion: workflow.currentVersion + 1, name: definition.name, description: definition.description ?? null, triggerType: next.triggerType, updatedAt: new Date(this.now()) },
+    );
+    return this.get(organizationId, id);
+  }
+
+  async setEnabled(organizationId: string, id: string, actor: WorkflowActor, enabled: boolean): Promise<WorkflowDetail> {
+    const workflow = await this.find(organizationId, id);
+    this.assertMay(workflow, actor);
+    const { definition } = await this.current(workflow);
+    await this.schedule({ ...workflow, enabled }, definition);
+    await this.repos.workflows.update({ id }, { enabled, updatedAt: new Date(this.now()) });
+    return this.get(organizationId, id);
+  }
+
+  async remove(organizationId: string, id: string, actor: WorkflowActor): Promise<{ id: string; name: string }> {
+    const workflow = await this.find(organizationId, id);
+    this.assertMay(workflow, actor);
+    const open = await this.repos.runs.findOne({ where: { workflowId: id, status: In(["pending", "queued", "running", "needs-attention"]) } });
+    if (open) throw new AppException("WORKFLOW_RUNNING", "Cancel this workflow's open runs before deleting it", 409);
+    await this.schedule({ ...workflow, enabled: false }, null);
+    await this.repos.workflows.delete({ id });
+    return { id, name: workflow.name };
+  }
+
+  async versions(organizationId: string, id: string): Promise<Array<{ version: number; createdByName: string; createdAt: string; allowBypass: boolean }>> {
+    await this.find(organizationId, id);
+    const rows = await this.repos.versions.find({ where: { workflowId: id }, order: { version: "DESC" }, take: 200 });
+    return rows.map((row) => ({ version: row.version, createdByName: row.createdByName, createdAt: row.createdAt.toISOString(), allowBypass: row.allowBypassSetById !== null }));
+  }
+
+  /** One version's definition, exactly as it was saved: export, then import, gives the same workflow. */
+  async definition(organizationId: string, id: string, version?: number): Promise<WorkflowDefinition> {
+    const workflow = await this.find(organizationId, id);
+    const row = await this.repos.versions.findOne({ where: { workflowId: id, version: version ?? workflow.currentVersion } });
+    if (!row) throw new AppException("WORKFLOW_VERSION_NOT_FOUND", "No such version", 404);
+    return JSON.parse(row.definition) as WorkflowDefinition;
+  }
+
+  /**
+   * A new webhook URL, and a new signing secret when the trigger asks for one. The old
+   * ones stop working. Both are shown here once; only the token's hash is kept.
+   */
+  async rotateWebhook(organizationId: string, id: string, actor: WorkflowActor): Promise<WebhookCredentials> {
+    const workflow = await this.find(organizationId, id);
+    this.assertMay(workflow, actor);
+    const { definition } = await this.current(workflow);
+    const trigger = triggerOf(definition);
+    if (trigger?.type !== "trigger.webhook") throw new AppException("WORKFLOW_NOT_WEBHOOK", "This workflow does not start from a webhook", 409);
+    const token = randomBytes(32).toString("base64url");
+    const secret = trigger.config.signature === true ? randomBytes(32).toString("base64url") : null;
+    await this.repos.workflows.update({ id }, { webhookTokenHash: tokenHash(token), webhookSecret: secret ? encryptSecret(secret) : null, updatedAt: new Date(this.now()) });
+    return { url: `/api/workflows/hooks/${token}`, token, secret };
+  }
+
+  // ---------------------------------------------------------------- runs
+
+  async runManual(organizationId: string, id: string, actor: WorkflowActor, given: Record<string, unknown>): Promise<RunView> {
+    const workflow = await this.find(organizationId, id);
+    this.assertMay(workflow, actor);
+    if (!workflow.enabled) throw new AppException("WORKFLOW_DISABLED", "This workflow is turned off", 409);
+    const { definition } = await this.current(workflow);
+    const inputs = resolveInputs(definition.inputs, given);
+    if (!inputs.ok) throw invalid(inputs.issues);
+    const { run } = await this.engine.createRun({ workflow, trigger: "manual", inputs: inputs.values, triggerData: null, deliveryId: null, startedBy: { id: actor.id, name: actor.name } });
+    return runView(run, new Map([[workflow.id, workflow.name]]));
+  }
+
+  async listRuns(organizationId: string, filter: { workflowId?: string; status?: WorkflowRunStatus; limit?: number }): Promise<RunView[]> {
+    const rows = await this.repos.runs.find({
+      where: { organizationId, ...(filter.workflowId ? { workflowId: filter.workflowId } : {}), ...(filter.status ? { status: filter.status } : {}) },
+      order: { createdAt: "DESC" },
+      take: Math.min(200, Math.max(1, filter.limit ?? 50)),
+    });
+    const names = await this.names(rows.map((row) => row.workflowId));
+    return rows.map((row) => runView(row, names));
+  }
+
+  async getRun(organizationId: string, runId: string): Promise<RunDetail> {
+    const run = await this.findRun(organizationId, runId);
+    const steps = await this.repos.steps.find({ where: { runId }, order: { createdAt: "ASC" } });
+    const workflow = await this.repos.workflows.findOne({ where: { id: run.workflowId } });
+    return { ...runView(run, new Map(workflow ? [[workflow.id, workflow.name]] : [])), inputs: run.inputs, steps: steps.map(stepView) };
+  }
+
+  async cancelRun(organizationId: string, runId: string, actor: WorkflowActor): Promise<RunView> {
+    const run = await this.findRun(organizationId, runId);
+    if (run.ownerId !== actor.id && !actor.canManage) throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner or a fleet administrator can do this", 403);
+    if (!["pending", "queued", "running", "needs-attention"].includes(run.status)) throw new AppException("RUN_FINISHED", "This run has already finished", 409);
+    return runView(await this.engine.cancel(run, actor), new Map());
+  }
+
+  /** Approvals waiting on this person: their own runs', or every run's for a fleet administrator. */
+  async pendingApprovals(organizationId: string, actor: WorkflowActor): Promise<ApprovalView[]> {
+    const steps = await this.repos.steps.find({ where: { organizationId, status: "waiting", wakeKind: "approval" }, relations: { run: true }, order: { createdAt: "ASC" }, take: 200 });
+    const mine = steps.filter((step) => step.run && step.decision === null && (step.run.ownerId === actor.id || actor.canManage));
+    const names = await this.names(mine.flatMap((step) => (step.run ? [step.run.workflowId] : [])));
+    return mine.map((step) => {
+      const run = step.run as WorkflowRun;
+      const options = Array.isArray(step.output?.options) ? (step.output.options as Array<{ id: string; label: string }>) : [];
+      return {
+        stepId: step.id,
+        runId: run.id,
+        workflowId: run.workflowId,
+        workflowName: names.get(run.workflowId) ?? null,
+        nodeId: step.nodeId,
+        kind: step.output?.start === true ? "start" : "step",
+        title: typeof step.output?.title === "string" ? step.output.title : step.nodeId,
+        message: typeof step.output?.message === "string" ? step.output.message : "",
+        options,
+        ownerName: run.ownerName,
+        createdAt: step.createdAt.toISOString(),
+        deadlineAt: step.deadlineAt?.toISOString() ?? null,
+      };
+    });
+  }
+
+  async decide(organizationId: string, stepId: string, actor: WorkflowActor, option: string): Promise<{ stepId: string; option: string; runId: string }> {
+    const step = await this.repos.steps.findOne({ where: { id: stepId, organizationId }, relations: { run: true } });
+    if (!step?.run || step.wakeKind !== "approval") throw new AppException("APPROVAL_NOT_FOUND", "Approval not found", 404);
+    if (step.run.ownerId !== actor.id && !actor.canManage) throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner or a fleet administrator can do this", 403);
+    await this.engine.decide(step, option, actor);
+    return { stepId, option, runId: step.run.id };
+  }
+
+  // ---------------------------------------------------------------- webhook
+
+  /**
+   * A webhook delivery: checked, recorded and answered at once. The run starts from the
+   * queue; a delivery id seen before answers with the first run instead of a second one.
+   */
+  async receiveWebhook(token: string, headers: Headers, body: string, enabled: () => Promise<boolean>): Promise<{ workflow: Workflow; run: WorkflowRun; duplicate: boolean }> {
+    if (!/^[A-Za-z0-9_-]{20,128}$/.test(token)) throw new AppException("WEBHOOK_NOT_FOUND", "Webhook not found", 404);
+    const workflow = await this.repos.workflows.findOne({ where: { webhookTokenHash: tokenHash(token) } });
+    if (!workflow) throw new AppException("WEBHOOK_NOT_FOUND", "Webhook not found", 404);
+    if (!(await enabled())) throw new AppException("WORKFLOWS_DISABLED", "Workflows are turned off on this server", 403);
+    if (!workflow.enabled) throw new AppException("WORKFLOW_DISABLED", "This workflow is turned off", 409);
+    if (Buffer.byteLength(body, "utf8") > WEBHOOK_BODY_MAX) throw new AppException("PAYLOAD_TOO_LARGE", `A webhook body is at most ${WEBHOOK_BODY_MAX} bytes`, 413);
+    const { definition } = await this.current(workflow);
+    const trigger = triggerOf(definition);
+    if (trigger?.type !== "trigger.webhook") throw new AppException("WEBHOOK_NOT_FOUND", "Webhook not found", 404);
+    if (trigger.config.signature === true) this.verifySignature(workflow, headers, body);
+    let parsed: unknown;
+    try {
+      parsed = body.length > 0 ? JSON.parse(body) : {};
+    } catch {
+      parsed = { text: body };
+    }
+    const inputs = resolveInputs(definition.inputs, {});
+    if (!inputs.ok) throw invalid(inputs.issues);
+    const delivery = header(headers, DELIVERY_HEADERS);
+    const { run, duplicate } = await this.engine.createRun({
+      workflow,
+      trigger: "webhook",
+      inputs: inputs.values,
+      triggerData: { body: parsed, receivedAt: new Date(this.now()).toISOString() },
+      deliveryId: delivery ? `delivery:${delivery.slice(0, 140)}` : null,
+      startedBy: null,
+    });
+    return { workflow, run, duplicate };
+  }
+
+  private verifySignature(workflow: Workflow, headers: Headers, body: string): void {
+    const given = header(headers, SIGNATURE_HEADERS);
+    if (!workflow.webhookSecret || !given) throw new AppException("WEBHOOK_SIGNATURE_INVALID", "The request is not signed with this webhook's secret", 401);
+    const expected = `sha256=${createHmac("sha256", decryptSecret(workflow.webhookSecret)).update(body, "utf8").digest("hex")}`;
+    const a = Buffer.from(given.toLowerCase(), "utf8");
+    const b = Buffer.from(expected, "utf8");
+    if (a.length !== b.length || !timingSafeEqual(a, b)) throw new AppException("WEBHOOK_SIGNATURE_INVALID", "The request is not signed with this webhook's secret", 401);
+  }
+
+  // ---------------------------------------------------------------- internals
+
+  /**
+   * The definition parsed, plus the rules that depend on who saves it.
+   *
+   * ⚠ BYPASS AND UNATTENDED WEBHOOKS ARE A FLEET ADMINISTRATOR'S. A version that lets a
+   * CLI ask before nothing, or lets a stranger's request start a run without anyone
+   * approving it, is saved only by somebody who may change the fleet — and every later
+   * version that keeps it on is too, or editing the prompt would inherit the permission.
+   */
+  private check(raw: unknown, actor: WorkflowActor): WorkflowDefinition {
+    const parsed = parseWorkflow(raw);
+    if (!parsed.ok) throw invalid(parsed.issues);
+    const definition = parsed.definition;
+    const trigger = triggerOf(definition);
+    if (definition.allowBypass === true && !actor.canManage) {
+      throw new AppException("FLEET_ADMIN_REQUIRED", "Only a fleet administrator can allow a CLI that asks before nothing", 403);
+    }
+    if (trigger?.type === "trigger.webhook" && definition.requireStartApproval === false && !actor.canManage) {
+      throw new AppException("FLEET_ADMIN_REQUIRED", "Only a fleet administrator can let a webhook start runs without approval", 403);
+    }
+    if (trigger && trigger.type !== "trigger.manual") {
+      const issues = definition.inputs
+        .filter((input) => input.required && input.default === undefined)
+        .map((input) => ({ path: `inputs`, code: "INPUT_DEFAULT_REQUIRED", message: `${input.key} needs a default: nobody fills in a form for a ${trigger.type}` }));
+      if (issues.length > 0) throw invalid(issues);
+    }
+    return definition;
+  }
+
+  private version(workflowId: string, version: number, definition: WorkflowDefinition, actor: WorkflowActor): Partial<WorkflowVersion> {
+    return {
+      id: randomUUID(),
+      workflowId,
+      version,
+      definition: JSON.stringify(definition),
+      allowBypassSetById: definition.allowBypass === true ? actor.id : null,
+      createdById: actor.id,
+      createdByName: actor.name.slice(0, 255),
+    };
+  }
+
+  private async schedule(workflow: Pick<Workflow, "id" | "enabled" | "triggerType">, definition: WorkflowDefinition | null): Promise<void> {
+    try {
+      await this.engine.applySchedule(workflow, definition);
+    } catch (error: unknown) {
+      throw new AppException("WORKFLOW_SCHEDULE_INVALID", `The schedule was refused: ${error instanceof Error ? error.message : String(error)}`, 400);
+    }
+  }
+
+  private assertMay(workflow: Workflow, actor: WorkflowActor): void {
+    if (workflow.ownerId !== actor.id && !actor.canManage) throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner or a fleet administrator can do this", 403);
+  }
+
+  private async find(organizationId: string, id: string): Promise<Workflow> {
+    const workflow = await this.repos.workflows.findOne({ where: { id, organizationId } });
+    if (!workflow) throw new AppException("WORKFLOW_NOT_FOUND", "Workflow not found", 404);
+    return workflow;
+  }
+
+  private async findRun(organizationId: string, runId: string): Promise<WorkflowRun> {
+    const run = await this.repos.runs.findOne({ where: { id: runId, organizationId } });
+    if (!run) throw new AppException("RUN_NOT_FOUND", "Run not found", 404);
+    return run;
+  }
+
+  private async current(workflow: Workflow): Promise<{ definition: WorkflowDefinition; version: WorkflowVersion }> {
+    const version = await this.repos.versions.findOneOrFail({ where: { workflowId: workflow.id, version: workflow.currentVersion } });
+    return { definition: JSON.parse(version.definition) as WorkflowDefinition, version };
+  }
+
+  private async names(ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const rows = await this.repos.workflows.find({ where: { id: In([...new Set(ids)]) }, select: { id: true, name: true } });
+    return new Map(rows.map((row) => [row.id, row.name]));
+  }
+
+  private async summaries(rows: Workflow[]): Promise<WorkflowSummary[]> {
+    if (rows.length === 0) return [];
+    const since = new Date(this.now() - 24 * 60 * 60_000);
+    const recent = await this.repos.runs.find({ where: { workflowId: In(rows.map((row) => row.id)), createdAt: MoreThan(since) }, order: { createdAt: "DESC" }, take: 5_000 });
+    const latest = new Map<string, WorkflowRun>();
+    for (const row of rows) {
+      const run = recent.find((candidate) => candidate.workflowId === row.id)
+        ?? await this.repos.runs.findOne({ where: { workflowId: row.id }, order: { createdAt: "DESC" } });
+      if (run) latest.set(row.id, run);
+    }
+    return rows.map((row) => {
+      const mine = recent.filter((run) => run.workflowId === row.id);
+      const last = latest.get(row.id);
+      return {
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        enabled: row.enabled,
+        triggerType: row.triggerType,
+        currentVersion: row.currentVersion,
+        ownerId: row.ownerId,
+        ownerName: row.ownerName,
+        lastRun: last ? { id: last.id, status: last.status, createdAt: last.createdAt.toISOString() } : null,
+        last24h: { succeeded: mine.filter((run) => run.status === "succeeded").length, failed: mine.filter((run) => run.status === "failed").length },
+        updatedAt: row.updatedAt.toISOString(),
+      };
+    });
+  }
+
+  private async detail(workflow: Workflow): Promise<WorkflowDetail> {
+    const [summary] = await this.summaries([workflow]);
+    const { definition } = await this.current(workflow);
+    const trigger = triggerOf(definition);
+    return {
+      ...(summary as WorkflowSummary),
+      definition,
+      webhook: trigger?.type === "trigger.webhook" ? { configured: workflow.webhookTokenHash !== null, signature: trigger.config.signature === true } : null,
+    };
+  }
+}

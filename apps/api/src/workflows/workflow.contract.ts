@@ -1,0 +1,43 @@
+/** Every route the workflow module serves. `workflow.http.spec.ts` keeps this list and the plugin equal. */
+export const WORKFLOW_HTTP_ROUTES = [
+  "GET /workflows",
+  "POST /workflows",
+  "POST /workflows/import",
+  "GET /workflows/runs",
+  "GET /workflows/runs/:runId",
+  "POST /workflows/runs/:runId/cancel",
+  "GET /workflows/approvals",
+  "POST /workflows/approvals/:stepId",
+  "POST /workflows/hooks/:token",
+  "GET /workflows/:workflowId",
+  "PUT /workflows/:workflowId",
+  "PATCH /workflows/:workflowId",
+  "DELETE /workflows/:workflowId",
+  "GET /workflows/:workflowId/versions",
+  "GET /workflows/:workflowId/versions/:version",
+  "GET /workflows/:workflowId/export",
+  "POST /workflows/:workflowId/webhook",
+  "POST /workflows/:workflowId/runs",
+] as const;
+
+/** The public route a sender calls; it carries its own token and has no session. */
+export const WORKFLOW_HOOK_ROUTE = "/workflows/hooks/:token";
+
+/**
+ * A webhook is public, so it gets a budget of its own: a sender retrying in a loop
+ * spends this, not the general budget of whoever shares its address.
+ */
+export const WORKFLOW_HOOK_BUDGET = {
+  method: "POST",
+  pathPrefix: "/workflows/hooks",
+  profile: { name: "workflow-hooks", limit: 60, ttlSeconds: 60 },
+} as const;
+
+/** Each manual start makes a run; a burst of them is a stuck button or a runaway script. */
+export const WORKFLOW_RUN_BUDGET = {
+  method: "POST",
+  pathPrefix: "/workflows/:workflowId/runs",
+  profile: { name: "workflow-runs", limit: 30, ttlSeconds: 60 },
+} as const;
+
+export const WORKFLOW_DOCUMENTED_HTTP_ROUTES = WORKFLOW_HTTP_ROUTES.map((route) => route.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, "{$1}"));

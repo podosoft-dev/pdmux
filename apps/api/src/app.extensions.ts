@@ -6,6 +6,7 @@ import type { PodokitModule, ServiceRegistry } from "./core/services";
 import { FILE_TRANSFER_BUDGET } from "./file-transfers/file-transfer-budget";
 import { pdmuxModule } from "./pdmux/pdmux.module";
 import { vmModule } from "./vm/vm.module";
+import { workflowModule } from "./workflows/workflow.module";
 
 // This owned extension slot is never overwritten by `podo update`. Register
 // application services during startup and add Elysia plugins without editing
@@ -19,4 +20,4 @@ export function configureServices(services: ServiceRegistry): void {
   services.tryResolve(RATE_LIMIT_ROUTES)?.register(FILE_TRANSFER_BUDGET);
 }
 
-export const extensionModules: PodokitModule[] = [pdmuxModule, desktopModule, vmModule];
+export const extensionModules: PodokitModule[] = [pdmuxModule, desktopModule, vmModule, workflowModule];
