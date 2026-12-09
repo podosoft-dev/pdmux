@@ -145,3 +145,45 @@ func TestSnapshotFileProvider(t *testing.T) {
 		}
 	})
 }
+
+func TestSnapshotAccount(t *testing.T) {
+	read := func(document map[string]any) func(string) (string, bool) {
+		text := snapshotJSON(t, document)
+		return func(string) (string, bool) { return text, true }
+	}
+	window := map[string]any{"used_pct": 3, "remaining_pct": 97, "resets_at": testNow + 1_800}
+
+	t.Run("[TC-PDAUTO-019] a usage row carries the label the wrapper wrote", func(t *testing.T) {
+		provider := NewSnapshotFileProvider(SnapshotFileOptions{
+			ID:       "claude",
+			Path:     "/snap.json",
+			ReadFile: read(map[string]any{"five_hour": window, "account": "  work  "}),
+			Now:      func() int64 { return testNow },
+			ProcDir:  t.TempDir(),
+		})
+		rows := Collect(t.Context(), []Provider{provider}, func() int64 { return testNow })
+		if len(rows) != 1 || rows[0].Account == nil || *rows[0].Account != "work" {
+			t.Fatalf("rows = %+v, want one row for the account \"work\"", rows)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-019] a row without one leaves the key out, for the host's label to stand in", func(t *testing.T) {
+		provider := NewSnapshotFileProvider(SnapshotFileOptions{
+			ID:       "claude",
+			Path:     "/snap.json",
+			ReadFile: read(map[string]any{"five_hour": window}),
+			Now:      func() int64 { return testNow },
+			ProcDir:  t.TempDir(),
+		})
+		rows := Collect(t.Context(), []Provider{provider}, func() int64 { return testNow })
+		if len(rows) != 1 || rows[0].Account != nil {
+			t.Fatalf("rows = %+v, want one row with no account", rows)
+		}
+	})
+
+	for _, bad := range []any{"", "   ", 42, "a\x00b", string(make([]byte, 65))} {
+		if got := SnapshotAccount(map[string]any{"account": bad}); got != "" {
+			t.Errorf("[TC-PDAUTO-019] account %q was kept as %q", bad, got)
+		}
+	}
+}

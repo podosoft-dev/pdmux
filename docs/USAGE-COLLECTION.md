@@ -74,6 +74,21 @@ And **name a window by its length, not by its slot.** `primary`/`secondary` is n
 window's identity — accounts exist where the weekly window arrives in `primary` and
 `secondary` is empty. Decide by length in minutes.
 
+### Which account the numbers belong to
+
+Two hosts signed in to one subscription draw from one budget, so the server groups usage
+by **provider + account label**. The label comes from one of two places, in this order:
+
+1. **The snapshot's `account`** — an optional string a wrapper may write beside the windows
+   (`{"five_hour":{…},"account":"work"}`). The agent passes it on as `usage[].account`.
+2. **The host's own label for the provider**, set by a person in the host settings.
+
+⚠ **Never from a credential file.** Every CLI keeps an account id or an e-mail somewhere
+beside its token, and reading it would be the easy answer. It is the same exposure §1 rules
+out for the budget itself: the agent would open the file that holds the token to learn one
+word a person can type once. A host with neither label simply has no account, and its usage
+is not grouped with anyone's.
+
 ---
 
 ## 3. ⚠ What happens when it changes, and how you find out

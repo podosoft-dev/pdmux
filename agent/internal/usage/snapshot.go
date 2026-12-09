@@ -13,7 +13,12 @@ package usage
 //
 //	{"ts":1784982799,
 //	 "five_hour":{"used_pct":3,"remaining_pct":97,"resets_at":1784983800},
-//	 "seven_day":null}
+//	 "seven_day":null,
+//	 "account":"work"}
+//
+// `account` is optional: a label the wrapper's owner chose for the account the
+// numbers belong to, so two hosts on one subscription read as one account. It
+// is the wrapper's to write; this agent never derives it from a credential.
 //
 // Ported from apps/agent/src/usage/snapshot-file.ts.
 
@@ -21,6 +26,10 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
@@ -101,6 +110,34 @@ type SnapshotFileProvider struct {
 	read        ReadFileFunc
 	now         func() int64
 	procDir     string
+
+	mu      sync.Mutex
+	account string
+}
+
+// maxAccount is the contract's cap on a usage row's account.
+const maxAccount = 64
+
+// SnapshotAccount is the snapshot's `account` label, or "" when it has none or
+// one the contract would refuse (empty, too long, a control character).
+func SnapshotAccount(document any) string {
+	record, ok := document.(map[string]any)
+	if !ok {
+		return ""
+	}
+	account, _ := record["account"].(string)
+	account = strings.TrimSpace(account)
+	if account == "" || utf8.RuneCountInString(account) > maxAccount || strings.IndexFunc(account, unicode.IsControl) >= 0 {
+		return ""
+	}
+	return account
+}
+
+// Account is the label the last snapshot read gave its account, "" when none.
+func (p *SnapshotFileProvider) Account() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.account
 }
 
 // NewSnapshotFileProvider builds a provider, filling in the host defaults for
@@ -160,15 +197,24 @@ func (p *SnapshotFileProvider) Windows(ctx context.Context) []protocol.UsageWind
 	// No file anywhere = the CLI is not installed, never ran, or has no wrapper. No
 	// rows, no zeros.
 	if !ok {
+		p.setAccount("")
 		return empty
 	}
 	var document any
 	if err := json.Unmarshal([]byte(text), &document); err != nil {
 		// A half-written file: the wrapper rewrites this snapshot while we read it,
 		// so a truncated document is an ordinary race and the next pass gets it.
+		p.setAccount("")
 		return empty
 	}
+	p.setAccount(SnapshotAccount(document))
 	return NormalizeWindows(ParseSnapshotWindows(document), p.now())
+}
+
+func (p *SnapshotFileProvider) setAccount(account string) {
+	p.mu.Lock()
+	p.account = account
+	p.mu.Unlock()
 }
 
 // ReadTextFile is the default ReadFileFunc.

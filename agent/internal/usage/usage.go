@@ -55,6 +55,12 @@ type Provider interface {
 	Windows(ctx context.Context) []protocol.UsageWindow
 }
 
+// Accounter is a Provider whose source can name the account its numbers belong
+// to; Account is read after Windows and is "" when the source did not say.
+type Accounter interface {
+	Account() string
+}
+
 // Collect asks every provider what it has. A provider contributes a row only
 // when it has something to say.
 func Collect(ctx context.Context, providers []Provider, now func() int64) []protocol.AgentUsage {
@@ -89,6 +95,11 @@ func collectRows(ctx context.Context, providers []Provider, now func() int64, lo
 		timestamp := now()
 		row.Ts = &timestamp
 		row.Windows = windows
+		if accounter, ok := provider.(Accounter); ok {
+			if account := accounter.Account(); account != "" {
+				row.Account = &account
+			}
+		}
 		rows = append(rows, row)
 	}
 	return rows
