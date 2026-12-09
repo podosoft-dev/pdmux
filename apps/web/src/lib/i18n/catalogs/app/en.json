@@ -1373,7 +1373,9 @@
     "mcpEnabled": "MCP (Model Context Protocol)",
     "mcpEnabledDesc": "Lets a coding CLI reach PDMux over /mcp with a token. Turning this off makes /mcp answer 404 for every caller. Existing tokens work again when it is re-enabled.",
     "automationEnabled": "Automated input into sessions",
-    "automationEnabledDesc": "Lets workflows and coding CLIs type into terminal sessions that a person allowed, one session at a time. Off: nothing is ever typed for them, whatever a session allows."
+    "automationEnabledDesc": "Lets workflows and coding CLIs type into terminal sessions that a person allowed, one session at a time. Off: nothing is ever typed for them, whatever a session allows.",
+    "workflowsEnabled": "Workflows",
+    "workflowsEnabledDesc": "Lets saved workflows start runs: from a button, a schedule or a webhook. Off: workflows can still be read, edited and cancelled, but no run starts and no step runs. Their session steps also need automated input into sessions."
   },
   "agentAuth": {
     "title": "Agent refusals",

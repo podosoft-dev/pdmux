@@ -1373,7 +1373,9 @@
     "mcpEnabled": "MCP (Model Context Protocol)",
     "mcpEnabledDesc": "코딩 CLI가 토큰으로 /mcp를 통해 PDMux에 연결하도록 허용합니다. 끄면 모든 호출에 404로 응답하며, 다시 켜면 기존 토큰이 다시 동작합니다.",
     "automationEnabled": "세션 자동 입력",
-    "automationEnabledDesc": "사람이 허용한 터미널 세션에 워크플로와 코딩 CLI 가 입력할 수 있게 합니다. 끄면 세션 허용 여부와 관계없이 어떤 입력도 하지 않습니다."
+    "automationEnabledDesc": "사람이 허용한 터미널 세션에 워크플로와 코딩 CLI 가 입력할 수 있게 합니다. 끄면 세션 허용 여부와 관계없이 어떤 입력도 하지 않습니다.",
+    "workflowsEnabled": "워크플로",
+    "workflowsEnabledDesc": "저장한 워크플로가 버튼·일정·웹훅으로 실행을 시작할 수 있게 합니다. 끄면 읽기·편집·취소는 되지만 실행이 시작되지 않고 어떤 단계도 진행되지 않습니다. 세션 단계에는 세션 자동 입력도 켜져 있어야 합니다."
   },
   "agentAuth": {
     "title": "에이전트 거절",
