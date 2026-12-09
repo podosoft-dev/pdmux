@@ -38,7 +38,7 @@
   import HostFormDialog from "#lib/dashboard/components/host-form-dialog.svelte";
   import ShellUserMenu from "#lib/dashboard/components/shell-user-menu.svelte";
   import { dismissOnOutside } from "#lib/dashboard/popover-dismiss.svelte.ts";
-  import { selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
+  import { openPane as revealDashboardPane, selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
   import { trackVisualViewport } from "#lib/dashboard/visual-viewport.svelte.ts";
   import { type ShellView, provideShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import {
@@ -273,11 +273,8 @@
   const keyboard = trackVisualViewport();
 
   /** A terminal number on a card: go to the dashboard, the terminals, and that cell. */
-  async function openPane(index: number): Promise<void> {
-    if (!onDashboard) await goto("/");
-    // Only a narrow screen has regions to switch; on a desktop the terminals are already there.
-    if (stacked.current) selectView(shell, "terminal");
-    shell.revealPane(index);
+  function openPane(index: number): Promise<void> {
+    return revealDashboardPane(shell, index, stacked.current);
   }
 
   async function chooseView(id: string): Promise<void> {

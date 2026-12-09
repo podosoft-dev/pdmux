@@ -74,6 +74,7 @@
   import VmPaneVeil from "#lib/vm/vm-pane-veil.svelte";
   import { gridHosts, pickerHosts } from "#lib/dashboard/map.js";
   import { bannerStatus } from "#lib/dashboard/terminal-relay.js";
+  import { terminalWindowUrl } from "#lib/dashboard/terminal-window.js";
   import { dismissOnOutside } from "#lib/dashboard/popover-dismiss.svelte.ts";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import { uiTranslate } from "#lib/dashboard/ui-i18n.js";
@@ -219,14 +220,7 @@
   }
 
   function detach(slot: TerminalSlot): void {
-    const params = new URLSearchParams({ host: slot.hostId, kind: slot.kind });
-    if (slot.session) params.set("session", slot.session);
-    if (slot.backend) params.set("backend", slot.backend);
-    if (slot.sessionId) params.set("sessionId", slot.sessionId);
-    if (slot.tmuxId) params.set("tmuxId", slot.tmuxId);
-    if (slot.label) params.set("label", slot.label);
-    if (slot.tags?.length) params.set("tags", JSON.stringify(slot.tags));
-    window.open(`/terminal?${params.toString()}`, "_blank", "noopener");
+    window.open(terminalWindowUrl(slot), "_blank", "noopener");
   }
 
   // --- reaching a pane's scrollback -----------------------------------------

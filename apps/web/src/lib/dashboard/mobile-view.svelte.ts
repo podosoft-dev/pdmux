@@ -17,7 +17,7 @@
  * restores an entry we did not write (a reload, a session restore) still lands on a
  * region that exists.
  */
-import { pushState } from "$app/navigation";
+import { goto, pushState } from "$app/navigation";
 import { page } from "$app/state";
 import type { ShellState, ShellView } from "./shell-state.svelte";
 
@@ -57,4 +57,16 @@ export function selectView(shell: ShellState, next: ShellView): void {
 export function syncViewFromHistory(shell: ShellState, state: unknown, fallback: ShellView = "terminal"): void {
   const next = asView((state as ViewState | null)?.pdmuxView) ?? fallback;
   if (shell.view !== next) shell.view = next;
+}
+
+/**
+ * Show dashboard cell `index`: come home first, turn a phone to the terminals, and ask the
+ * grid to reveal the cell (a desktop turns to its page and focuses it). A host card's pane
+ * number and a workflow run's "open in dashboard" go through here, so both land the same way.
+ */
+export async function openPane(shell: ShellState, index: number, stacked: boolean): Promise<void> {
+  if (page.url.pathname !== "/") await goto("/");
+  // Only a narrow screen has regions to switch; on a desktop the terminals are already there.
+  if (stacked) selectView(shell, "terminal");
+  shell.revealPane(index);
 }
