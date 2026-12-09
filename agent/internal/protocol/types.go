@@ -251,6 +251,10 @@ type UsageWindow struct {
 type AgentUsage struct {
 	// Provider is a provider id, e.g. the CLI's binary name. The core stays provider-neutral.
 	Provider string `json:"provider"`
+	// Account names the account these numbers belong to, as the source says —
+	// a label a usage wrapper writes, never anything read from a credential.
+	// Omitted when the source does not say.
+	Account *string `json:"account,omitempty"`
 	// Processes is the live process count for that provider (exact name match, not a cmdline grep).
 	Processes int `json:"processes"`
 	// Ts is when the numbers were taken — a stale snapshot is dimmed, not hidden.

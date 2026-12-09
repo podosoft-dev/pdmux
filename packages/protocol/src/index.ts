@@ -118,6 +118,12 @@ export type UsageWindow = z.infer<typeof usageWindowSchema>;
 export const agentUsageSchema = z.object({
 	/** Provider id, e.g. the CLI's binary name. The core stays provider-neutral. */
 	provider: z.string().min(1).max(32),
+	/**
+	 * Which account these numbers belong to, as the source names it — a label a usage
+	 * wrapper writes, never anything read from a credential. Absent when the source does
+	 * not say, and then the host's own label for the provider stands in for it.
+	 */
+	account: z.string().min(1).max(64).optional(),
 	/** Live process count for that provider (exact name match, not a cmdline grep). */
 	processes: z.number().int().nonnegative().default(0),
 	/** When the numbers were taken — a stale snapshot is dimmed, not hidden. */

@@ -1178,6 +1178,11 @@
     "agentUsage": {
       "additionalProperties": true,
       "properties": {
+        "account": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
         "processes": {
           "default": 0,
           "minimum": 0,
