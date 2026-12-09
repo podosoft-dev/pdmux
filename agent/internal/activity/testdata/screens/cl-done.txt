@@ -1,0 +1,41 @@
+# cursor 2 36 alternate 1 size 120x40
+
+ ▐▛███▛█   Claude Code v2.1.340
+▝▜██████▀  Opus 5.5 with xhigh effort · Claude Ultra
+ ▝▝   ▝▝   /home/user/tasklist
+
+
+❯ Read README.md and reply with its first heading only.
+
+  Searched for 1 pattern
+
+● The README's first heading is # tasklist.
+
+✻ Brewed for 2s · done 11:26 AM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  user@host:/home/user/tasklist
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

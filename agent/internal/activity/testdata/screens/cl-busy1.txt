@@ -1,0 +1,41 @@
+# cursor 2 36 alternate 1 size 120x40
+
+ ▐▛███▛█   Claude Code v2.1.340
+▝▜██████▀  Opus 5.5 with xhigh effort · Claude Ultra
+ ▝▝   ▝▝   /home/user/tasklist
+
+
+❯ Read README.md and reply with its first heading only.
+
+  Showing the first heading in README
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+· Architecting… (1s · ↓ 75 tokens)
+                  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  user@host:/home/user/tasklist
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt

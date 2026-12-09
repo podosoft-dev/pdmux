@@ -1,0 +1,40 @@
+# cursor 5 34 alternate 1 size 120x40
+
+  ┃
+  ┃  Reply with the single word: ready
+  ┃
+
+     + Thought: 479ms
+
+     ready
+
+     ▣  Build · qwen3-27b · 9.2s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃
+  ┃  Build · qwen3-27b Local (vLLM)
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /home/user/tasklist                                  11.7K (9%)  ctrl+p commands

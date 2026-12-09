@@ -1,0 +1,181 @@
+package activity
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// fakeTable is a process table a test writes by hand.
+type fakeTable struct {
+	procs []Proc
+	argv  map[int][]string
+}
+
+func (f fakeTable) snapshot() (Table, bool) {
+	return newSnapshot(f.procs, func(pid int) []string { return f.argv[pid] }), true
+}
+
+func observerAt(t *testing.T, table fakeTable, now *time.Time, hooks *HookStore) *Observer {
+	t.Helper()
+	return NewObserver(Options{Snapshot: table.snapshot, Hooks: hooks, Now: func() time.Time { return *now }})
+}
+
+func TestForegroundProcess(t *testing.T) {
+	now := time.Unix(1_784_000_000, 0)
+	shell := Proc{PID: 100, PPID: 1, PGID: 100, TPGID: 100, Comm: "bash"}
+
+	t.Run("[TC-PDAUTO-002] a shell that owns its terminal is a free prompt", func(t *testing.T) {
+		got := observerAt(t, fakeTable{procs: []Proc{shell}}, &now, nil).Begin().Observe(Target{Key: "n-a", ShellPID: 100})
+		if got == nil || got.State != StateShell || got.Source != SourceProcess || got.Program != nil {
+			t.Fatalf("got %+v", got)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-002] another program in the foreground is named, not called free", func(t *testing.T) {
+		vim := Proc{PID: 200, PPID: 100, PGID: 200, TPGID: 200, Comm: "vim"}
+		busyShell := shell
+		busyShell.TPGID = 200
+		got := observerAt(t, fakeTable{procs: []Proc{busyShell, vim}}, &now, nil).Begin().Observe(Target{Key: "n-a", ShellPID: 100})
+		if got == nil || got.State != StateProgram || got.Program == nil || *got.Program != "vim" {
+			t.Fatalf("got %+v", got)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-002] an npm CLI is found by its script name or its native child", func(t *testing.T) {
+		node := Proc{PID: 300, PPID: 100, PGID: 300, TPGID: 300, Comm: "node"}
+		busyShell := shell
+		busyShell.TPGID = 300
+		for _, table := range []fakeTable{
+			{procs: []Proc{busyShell, node}, argv: map[int][]string{300: {"node", "/usr/lib/node_modules/@openai/codex/bin/codex.js"}}},
+			{procs: []Proc{busyShell, node, {PID: 301, PPID: 300, PGID: 300, Comm: "codex"}}, argv: map[int][]string{300: {"node", "/opt/x/run.js"}}},
+		} {
+			got := observerAt(t, table, &now, nil).Begin().Observe(Target{Key: "n-a", ShellPID: 100})
+			if got == nil || got.Profile == nil || *got.Profile != "codex" || got.State != StateUnknown {
+				t.Fatalf("got %+v", got)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAUTO-002] a pane started straight into an AI CLI is that CLI, not a shell", func(t *testing.T) {
+		claude := Proc{PID: 400, PPID: 1, PGID: 400, TPGID: 400, Comm: "claude"}
+		screen := Screen{Lines: []string{"x", "  ⏵⏵ bypass permissions on · esc to interrupt"}}
+		got := observerAt(t, fakeTable{procs: []Proc{claude}}, &now, nil).Begin().Observe(Target{
+			Key: "t-a-1", ShellPID: 400, Screen: func() (Screen, bool) { return screen, true },
+		})
+		if got == nil || got.State != StateBusy || got.Source != SourceScreen || *got.Profile != "claude" {
+			t.Fatalf("got %+v", got)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-002] a terminal whose process is gone says nothing", func(t *testing.T) {
+		got := observerAt(t, fakeTable{procs: []Proc{shell}}, &now, nil).Begin().Observe(Target{Key: "n-a", ShellPID: 999})
+		if got != nil {
+			t.Fatalf("got %+v", got)
+		}
+		unreadable := NewObserver(Options{Snapshot: func() (Table, bool) { return nil, false }})
+		if got := unreadable.Begin().Observe(Target{Key: "n-a", ShellPID: 100}); got != nil {
+			t.Fatalf("an unreadable table judged %+v", got)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-002] the engine's foreground group is used before the table's", func(t *testing.T) {
+		sleep := Proc{PID: 500, PPID: 100, PGID: 500, Comm: "sleep"}
+		got := observerAt(t, fakeTable{procs: []Proc{shell, sleep}}, &now, nil).Begin().Observe(Target{Key: "n-a", ShellPID: 100, ForegroundPgid: 500})
+		if got == nil || got.State != StateProgram || *got.Program != "sleep" {
+			t.Fatalf("got %+v", got)
+		}
+	})
+}
+
+func TestHookAndScreen(t *testing.T) {
+	now := time.Unix(1_784_000_000, 0)
+	shell := Proc{PID: 100, PPID: 1, PGID: 100, TPGID: 600, Comm: "zsh"}
+	claude := Proc{PID: 600, PPID: 100, PGID: 600, TPGID: 600, Comm: "claude"}
+	table := fakeTable{procs: []Proc{shell, claude}}
+	store := &HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+	idle := Screen{Lines: []string{"  Opus 5.5 with high effort · Max", "❯ "}, CursorX: 2, CursorY: 1}
+	unknown := Screen{Lines: []string{"compacting the conversation"}}
+
+	t.Run("[TC-PDAUTO-009] the screen wins over a hook that missed an event, and the hook fills a screen it cannot read", func(t *testing.T) {
+		if err := store.Write("n-s", HookRecord{Adapter: "claude", State: StateBusy, PID: 600, Model: "opus", Effort: "max"}); err != nil {
+			t.Fatal(err)
+		}
+		observer := observerAt(t, table, &now, store)
+		got := observer.Begin().Observe(Target{Key: "n-s", ShellPID: 100, Screen: func() (Screen, bool) { return idle, true }})
+		if got.State != StateIdle || got.Source != SourceScreen || *got.Model != "Opus 5.5" || *got.Effort != "high" {
+			t.Fatalf("screen verdict: %+v", got)
+		}
+		got = observer.Begin().Observe(Target{Key: "n-s", ShellPID: 100, Screen: func() (Screen, bool) { return unknown, true }})
+		if got.State != StateBusy || got.Source != SourceHook {
+			t.Fatalf("hook verdict: %+v", got)
+		}
+		// A record from an earlier run of the CLI is not this run's.
+		if err := store.Write("n-s", HookRecord{Adapter: "claude", State: StateWaiting, PID: 599}); err != nil {
+			t.Fatal(err)
+		}
+		got = observer.Begin().Observe(Target{Key: "n-s", ShellPID: 100, Screen: func() (Screen, bool) { return unknown, true }})
+		if got.State != StateUnknown {
+			t.Fatalf("a stale record decided: %+v", got)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-001] since holds while the state holds, and a screen read stands while nothing moved", func(t *testing.T) {
+		clock := now
+		observer := observerAt(t, table, &clock, nil)
+		reads := 0
+		target := Target{Key: "n-r", ShellPID: 100, Revision: "1", Screen: func() (Screen, bool) { reads++; return idle, true }}
+		first := observer.Begin().Observe(target)
+		clock = clock.Add(10 * time.Second)
+		second := observer.Begin().Observe(target)
+		if reads != 1 || *first.Since != *second.Since || *second.Model != "Opus 5.5" {
+			t.Fatalf("reads %d, since %d -> %d, %+v", reads, *first.Since, *second.Since, second)
+		}
+		target.Revision = "2"
+		busy := Screen{Lines: []string{"esc to interrupt"}}
+		target.Screen = func() (Screen, bool) { reads++; return busy, true }
+		clock = clock.Add(5 * time.Second)
+		third := observer.Begin().Observe(target)
+		if reads != 2 || third.State != StateBusy || *third.Since != clock.Unix() || *third.Model != "Opus 5.5" {
+			t.Fatalf("after a change: reads %d %+v", reads, third)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-001] a screen read in the second of the last change is read again, and so is one older than the CLI's report", func(t *testing.T) {
+		clock := now
+		observer := observerAt(t, table, &clock, store)
+		_ = store.Remove("n-w")
+		reads := 0
+		current := Screen{Lines: []string{"esc to interrupt"}}
+		target := Target{Key: "n-w", ShellPID: 100, Revision: "1784000000", RevisionSecond: clock.Unix(),
+			Screen: func() (Screen, bool) { reads++; return current, true }}
+		if got := observer.Begin().Observe(target); got.State != StateBusy {
+			t.Fatalf("first read: %+v", got)
+		}
+		// The dialog paints within the same second: tmux's activity second is
+		// unchanged, so the revision is too.
+		current = Screen{Lines: []string{"Do you want to proceed?", "Esc to cancel"}}
+		clock = clock.Add(400 * time.Millisecond)
+		if got := observer.Begin().Observe(target); got.State != StateWaiting || reads != 2 {
+			t.Fatalf("same-second change: reads %d %+v", reads, got)
+		}
+		// That read was still inside the second, so the next one reads again; a
+		// read after the second ended stands.
+		clock = clock.Add(2 * time.Second)
+		observer.Begin().Observe(target)
+		clock = clock.Add(2 * time.Second)
+		observer.Begin().Observe(target)
+		if reads != 3 {
+			t.Fatalf("a settled screen was read %d times, want 3", reads)
+		}
+		// The CLI reports after that read: the screen is looked at again.
+		current = Screen{Lines: []string{"esc to interrupt"}}
+		if err := store.Write("n-w", HookRecord{Adapter: "claude", State: StateBusy, PID: 600, At: clock.Add(time.Second).UnixMilli()}); err != nil {
+			t.Fatal(err)
+		}
+		clock = clock.Add(2 * time.Second)
+		if got := observer.Begin().Observe(target); got.State != StateBusy || reads != 4 {
+			t.Fatalf("after a newer report: reads %d %+v", reads, got)
+		}
+	})
+}

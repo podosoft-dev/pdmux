@@ -1,0 +1,41 @@
+# cursor 2 36 alternate 1 size 120x40
+  40
+  41
+  42
+  43
+  44
+  45
+  46
+  47
+  48
+  49
+  50
+  51
+  52
+  53
+  54
+  55
+  56
+  57
+  58
+  59
+  60
+
+  done
+
+✻ Cogitated for 1s · done 11:32 AM
+
+❯ Run the shell command: sleep 8 ; then say done.
+
+● Waiting 8 seconds · 4s
+  ⎿  $ sleep 8 (5s)
+     (ctrl+b twice to run in background)
+
+* Propagating… (6s · ↓ 80 tokens)
+  ⎿  Tip: Share Claude Code and earn $50 in usage credits · /passes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  user@host:/home/user/tasklist
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt

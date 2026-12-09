@@ -244,6 +244,9 @@ const PATTERN_ALLOW = [
 	{ file: 'agent/internal/session/softwrap_test.go', ids: ['korean'] },
 	{ file: 'agent/internal/session/testdata/soft-wrap-frame.txt', ids: ['korean'] },
 	{ file: 'packages/ui/test/geometry/soft-wrap-copy.spec.ts', ids: ['korean'] },
+	// A drafted prompt in wide glyphs: the screen rule finds the cursor past the typed
+	// text by display columns, which only two-column characters can get wrong.
+	{ file: 'agent/internal/activity/screen_test.go', ids: ['korean'] },
 	// Quoted patch tests use Korean filenames to verify octal UTF-8 decoding and
 	// compatibility with stored paths. Translating these names removes the regression.
 	{ file: 'agent/internal/git/diff_paths_test.go', ids: ['korean'] },
