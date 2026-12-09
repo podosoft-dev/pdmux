@@ -6,7 +6,9 @@
    * the API's answer carries the summary numbers (last run, the day's counts) that only
    * it can compute.
    */
-  import { goto, invalidate } from "$app/navigation";
+  import { goto, invalidate, replaceState } from "$app/navigation";
+  import { page } from "$app/state";
+  import { untrack } from "svelte";
   import { toast } from "svelte-sonner";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -17,6 +19,7 @@
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
+  import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import PageHeading from "#lib/dashboard/components/page-heading.svelte";
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
@@ -25,6 +28,7 @@
   import RunDialog from "#lib/workflows/components/run-dialog.svelte";
   import RunStatus from "#lib/workflows/components/run-status.svelte";
   import TemplateGallery from "#lib/workflows/components/template-gallery.svelte";
+  import WorkflowStatusBoard from "#lib/workflows/components/workflow-status-board.svelte";
   import { typeLabel } from "#lib/workflows/node-form.js";
   import type { WorkflowDetail, WorkflowSummary } from "#lib/workflows/types.js";
   import { downloadJson, exportFileName, workflowError } from "#lib/workflows/wording.js";
@@ -41,6 +45,21 @@
   let running = $state<WorkflowDetail | null>(null);
   let runOpen = $state(false);
   let toggling = $state<string | null>(null);
+  /**
+   * The list or the runs in progress. Kept in `?tab=` so a link (the inbox, a bookmark) can
+   * open the status — written with a shallow `replaceState`, because a navigation would
+   * re-run the shell's loader for a tab switch (see `mobile-view.svelte.ts`).
+   */
+  let view = $state(untrack(() => (page.url.searchParams.get("tab") === "status" ? "status" : "list")));
+  let activeCount = $state<number | null>(null);
+
+  function chooseView(next: string): void {
+    view = next;
+    const url = new URL(page.url.href);
+    if (next === "status") url.searchParams.set("tab", "status");
+    else url.searchParams.delete("tab");
+    replaceState(url, page.state);
+  }
 
   const isAdmin = $derived(data.user.role === "admin");
   /** The API's rule (owner or fleet administrator), mirrored to hide controls that would 403. */
@@ -139,74 +158,88 @@
   {#if data.state === "unavailable"}
     <Alert.Root data-testid="workflows-unavailable"><Alert.Description>{copy.unavailable}</Alert.Description></Alert.Root>
   {:else}
-    {#if !data.runsEnabled}
-      <Alert.Root data-testid="workflows-disabled">
-        <Alert.Description class="flex flex-wrap items-center gap-2">
-          <span>{copy.disabledNotice}</span>
-          {#if isAdmin}<a class="underline underline-offset-4" href="/admin/settings">{copy.disabledLink}</a>{/if}
-        </Alert.Description>
-      </Alert.Root>
-    {/if}
-    {#if data.state === "failed"}
-      <Alert.Root variant="destructive" data-testid="workflows-failed"><Alert.Description>{copy.loadFailed}</Alert.Description></Alert.Root>
-    {:else}
-      <div class="w-full max-w-6xl" data-testid="workflows-table">
-        <DataTable {columns} rows={data.workflows} getKey={(row) => row.id} empty={copy.empty} ariaLabel={copy.title} perPage={25}>
-          {#snippet row(workflow, context)}
-            <Table.Cell class="max-w-0 min-w-32 font-medium">
-              <a class="block truncate hover:underline" href={`/workflows/${workflow.id}`} data-testid="workflow-row-name" data-workflow-id={workflow.id}>{workflow.name}</a>
-            </Table.Cell>
-            <Table.Cell class={context.cellClass("triggerType")}>{typeLabel(workflow.triggerType, copy)}</Table.Cell>
-            <Table.Cell>
-              <Switch
-                checked={workflow.enabled}
-                disabled={!mayChange(workflow) || toggling === workflow.id}
-                aria-label={fmt(copy.enabledLabel, { name: workflow.name })}
-                data-testid="workflow-row-enabled"
-                onCheckedChange={(checked) => toggle(workflow, checked)}
-              />
-            </Table.Cell>
-            <Table.Cell class={context.cellClass("lastRun")}>
-              {#if workflow.lastRun}
-                <span class="flex flex-wrap items-center gap-2">
-                  <RunStatus status={workflow.lastRun.status} />
-                  <span class="text-muted-foreground text-xs">{formatDateTime(workflow.lastRun.createdAt)}</span>
-                </span>
-              {:else}
-                <span class="text-muted-foreground">{copy.never}</span>
-              {/if}
-            </Table.Cell>
-            <Table.Cell class="text-muted-foreground tabular-nums {context.cellClass('last24h')}" data-testid="workflow-row-24h">
-              {fmt(copy.last24h, { ok: workflow.last24h.succeeded, failed: workflow.last24h.failed })}
-            </Table.Cell>
-            <Table.Cell class="text-muted-foreground {context.cellClass('ownerName')}">{workflow.ownerName}</Table.Cell>
-            <Table.Cell class="text-right">
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger>
-                  {#snippet child({ props })}
-                    <Button {...props} variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={fmt(copy.actions.menu, { name: workflow.name })} data-testid="workflow-row-actions">
-                      <EllipsisIcon class="size-4" aria-hidden="true" />
-                    </Button>
-                  {/snippet}
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Content align="end">
-                  {#if mayChange(workflow)}
-                    <DropdownMenu.Item onSelect={() => openRun(workflow)} data-testid="workflow-action-run">{copy.actions.run}</DropdownMenu.Item>
+    <Tabs.Root value={view} onValueChange={chooseView} class="flex min-h-0 flex-col gap-4">
+      <Tabs.List class="shrink-0">
+        <Tabs.Trigger value="list" data-testid="workflows-tab-list">{copy.tabs.list}</Tabs.Trigger>
+        <Tabs.Trigger value="status" data-testid="workflows-tab-status">
+          {copy.tabs.status}
+          {#if activeCount}<span class="bg-primary text-primary-foreground rounded-full px-1.5 text-[0.6875rem] tabular-nums" aria-label={fmt(copy.board.activeCount, { count: activeCount })}>{activeCount}</span>{/if}
+        </Tabs.Trigger>
+      </Tabs.List>
+      <Tabs.Content value="list" class="flex flex-col gap-4">
+        {#if !data.runsEnabled}
+          <Alert.Root data-testid="workflows-disabled">
+            <Alert.Description class="flex flex-wrap items-center gap-2">
+              <span>{copy.disabledNotice}</span>
+              {#if isAdmin}<a class="underline underline-offset-4" href="/admin/settings">{copy.disabledLink}</a>{/if}
+            </Alert.Description>
+          </Alert.Root>
+        {/if}
+        {#if data.state === "failed"}
+          <Alert.Root variant="destructive" data-testid="workflows-failed"><Alert.Description>{copy.loadFailed}</Alert.Description></Alert.Root>
+        {:else}
+          <div class="w-full max-w-6xl" data-testid="workflows-table">
+            <DataTable {columns} rows={data.workflows} getKey={(row) => row.id} empty={copy.empty} ariaLabel={copy.title} perPage={25}>
+              {#snippet row(workflow, context)}
+                <Table.Cell class="max-w-0 min-w-32 font-medium">
+                  <a class="block truncate hover:underline" href={`/workflows/${workflow.id}`} data-testid="workflow-row-name" data-workflow-id={workflow.id}>{workflow.name}</a>
+                </Table.Cell>
+                <Table.Cell class={context.cellClass("triggerType")}>{typeLabel(workflow.triggerType, copy)}</Table.Cell>
+                <Table.Cell>
+                  <Switch
+                    checked={workflow.enabled}
+                    disabled={!mayChange(workflow) || toggling === workflow.id}
+                    aria-label={fmt(copy.enabledLabel, { name: workflow.name })}
+                    data-testid="workflow-row-enabled"
+                    onCheckedChange={(checked) => toggle(workflow, checked)}
+                  />
+                </Table.Cell>
+                <Table.Cell class={context.cellClass("lastRun")}>
+                  {#if workflow.lastRun}
+                    <span class="flex flex-wrap items-center gap-2">
+                      <RunStatus status={workflow.lastRun.status} />
+                      <span class="text-muted-foreground text-xs">{formatDateTime(workflow.lastRun.createdAt)}</span>
+                    </span>
+                  {:else}
+                    <span class="text-muted-foreground">{copy.never}</span>
                   {/if}
-                  <DropdownMenu.Item onSelect={() => goto(`/workflows/${workflow.id}`)} data-testid="workflow-action-edit">{copy.actions.edit}</DropdownMenu.Item>
-                  <DropdownMenu.Item onSelect={() => duplicate(workflow)} data-testid="workflow-action-duplicate">{copy.actions.duplicate}</DropdownMenu.Item>
-                  <DropdownMenu.Item onSelect={() => exportOne(workflow)} data-testid="workflow-action-export">{copy.actions.export}</DropdownMenu.Item>
-                  {#if mayChange(workflow)}
-                    <DropdownMenu.Separator />
-                    <DropdownMenu.Item class="text-destructive" onSelect={() => { deleting = workflow; deleteOpen = true; }} data-testid="workflow-action-delete">{copy.actions.delete}</DropdownMenu.Item>
-                  {/if}
-                </DropdownMenu.Content>
-              </DropdownMenu.Root>
-            </Table.Cell>
-          {/snippet}
-        </DataTable>
-      </div>
-    {/if}
+                </Table.Cell>
+                <Table.Cell class="text-muted-foreground tabular-nums {context.cellClass('last24h')}" data-testid="workflow-row-24h">
+                  {fmt(copy.last24h, { ok: workflow.last24h.succeeded, failed: workflow.last24h.failed })}
+                </Table.Cell>
+                <Table.Cell class="text-muted-foreground {context.cellClass('ownerName')}">{workflow.ownerName}</Table.Cell>
+                <Table.Cell class="text-right">
+                  <DropdownMenu.Root>
+                    <DropdownMenu.Trigger>
+                      {#snippet child({ props })}
+                        <Button {...props} variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={fmt(copy.actions.menu, { name: workflow.name })} data-testid="workflow-row-actions">
+                          <EllipsisIcon class="size-4" aria-hidden="true" />
+                        </Button>
+                      {/snippet}
+                    </DropdownMenu.Trigger>
+                    <DropdownMenu.Content align="end">
+                      {#if mayChange(workflow)}
+                        <DropdownMenu.Item onSelect={() => openRun(workflow)} data-testid="workflow-action-run">{copy.actions.run}</DropdownMenu.Item>
+                      {/if}
+                      <DropdownMenu.Item onSelect={() => goto(`/workflows/${workflow.id}`)} data-testid="workflow-action-edit">{copy.actions.edit}</DropdownMenu.Item>
+                      <DropdownMenu.Item onSelect={() => duplicate(workflow)} data-testid="workflow-action-duplicate">{copy.actions.duplicate}</DropdownMenu.Item>
+                      <DropdownMenu.Item onSelect={() => exportOne(workflow)} data-testid="workflow-action-export">{copy.actions.export}</DropdownMenu.Item>
+                      {#if mayChange(workflow)}
+                        <DropdownMenu.Separator />
+                        <DropdownMenu.Item class="text-destructive" onSelect={() => { deleting = workflow; deleteOpen = true; }} data-testid="workflow-action-delete">{copy.actions.delete}</DropdownMenu.Item>
+                      {/if}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Root>
+                </Table.Cell>
+              {/snippet}
+            </DataTable>
+          </div>
+        {/if}
+      </Tabs.Content>
+      <Tabs.Content value="status">
+        <WorkflowStatusBoard onCount={(count) => (activeCount = count)} />
+      </Tabs.Content>
+    </Tabs.Root>
   {/if}
 </div>
 
