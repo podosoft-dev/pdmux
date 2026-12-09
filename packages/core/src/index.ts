@@ -35,3 +35,4 @@ export * from './terminal-preferences.js';
 export * from './workflow-template.js';
 export * from './workflow-definition.js';
 export * from './workflow-runtime.js';
+export * from './workflow-run-edit.js';
