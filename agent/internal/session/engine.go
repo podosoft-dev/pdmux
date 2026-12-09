@@ -2,6 +2,7 @@ package session
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/podosoft-dev/pdmux/agent/internal/vt"
@@ -59,6 +61,10 @@ type running struct {
 type queuedInput struct {
 	data                string
 	wheel, mouse, focus bool
+	// guard and result belong to a `send`: the writer checks the guard again
+	// right before writing and reports what it did.
+	guard  *SendGuard
+	result chan error
 }
 
 func (s *running) mouseTracking() bool {
@@ -323,9 +329,17 @@ func (e *Engine) Open(request Request) (*View, Info, error) {
 				case data := <-s.input:
 					e.mu.Lock()
 					allowed := s.acceptsInput(data)
+					var refused error
+					if allowed && data.guard != nil {
+						refused = s.guardHolds(*data.guard)
+					}
 					e.mu.Unlock()
-					if allowed {
-						_ = p.Write(data.data)
+					var written error
+					if allowed && refused == nil {
+						written = p.Write(data.data)
+					}
+					if data.result != nil {
+						data.result <- errors.Join(refused, written)
 					}
 				}
 			}
@@ -679,6 +693,121 @@ func unixMilli(t time.Time) int64 {
 		return 0
 	}
 	return t.UnixMilli()
+}
+
+// guardHolds is the send compare-and-set. Callers hold e.mu.
+func (s *running) guardHolds(guard SendGuard) error {
+	if s.closed || s.terminated {
+		return fmt.Errorf("SESSION_NOT_FOUND")
+	}
+	for v := range s.views {
+		if v.pasting {
+			return fmt.Errorf("SEND_PASTE_IN_PROGRESS")
+		}
+	}
+	if s.inputSeq != guard.InputSeq {
+		return fmt.Errorf("SEND_INPUT_CHANGED")
+	}
+	if guard.OutputSeq != nil && s.outputSeq != *guard.OutputSeq {
+		return fmt.Errorf("SEND_OUTPUT_CHANGED")
+	}
+	reader, ok := s.process.(ForegroundReader)
+	if !ok || guard.Pgid <= 0 {
+		return fmt.Errorf("SEND_FOREGROUND_UNKNOWN")
+	}
+	pgid, ok := reader.ForegroundPgid()
+	if !ok {
+		return fmt.Errorf("SEND_FOREGROUND_UNKNOWN")
+	}
+	if pgid != guard.Pgid {
+		return fmt.Errorf("SEND_FOREGROUND_CHANGED")
+	}
+	return nil
+}
+
+// CheckSendText checks what a `send` may write, and returns it as it is written. A paste is printable text and line
+// breaks, sent the way a terminal sends a paste: each line break as a carriage
+// return. A key is one the helper knows by its bytes.
+func CheckSendText(data string, paste bool) (string, error) {
+	if !paste {
+		if data != "\r" {
+			return "", fmt.Errorf("SEND_INVALID_KEY")
+		}
+		return data, nil
+	}
+	if data == "" {
+		return "", fmt.Errorf("SEND_EMPTY")
+	}
+	if len(data) > MaxSendBytes {
+		return "", fmt.Errorf("SEND_TOO_LONG")
+	}
+	if !utf8.ValidString(data) {
+		return "", fmt.Errorf("SEND_INVALID_TEXT")
+	}
+	for _, r := range data {
+		if (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return "", fmt.Errorf("SEND_INVALID_TEXT")
+		}
+	}
+	return strings.ReplaceAll(data, "\n", "\r"), nil
+}
+
+// Send writes automated input when the session still is what the caller judged
+// (SendGuard), and waits for the writer to say whether it did. It is not a
+// viewer's typing: InputSeq does not move, so a person's typing stays
+// distinguishable from it.
+func (e *Engine) Send(id, data string, guard *SendGuard) (Info, error) {
+	if guard == nil {
+		return Info{}, fmt.Errorf("SEND_INVALID")
+	}
+	text, err := CheckSendText(data, guard.Paste)
+	if err != nil {
+		return Info{}, err
+	}
+	e.mu.Lock()
+	s := e.sessions[id]
+	if s == nil {
+		e.mu.Unlock()
+		return Info{}, fmt.Errorf("SESSION_NOT_FOUND")
+	}
+	if err := s.guardHolds(*guard); err != nil {
+		e.mu.Unlock()
+		return Info{}, err
+	}
+	if guard.Paste {
+		if s.modes[ansi.DECMode(2004)] {
+			text = "\x1b[200~" + text + "\x1b[201~"
+		} else if strings.Contains(text, "\r") {
+			// Unmarked, every line break would submit a line of its own.
+			e.mu.Unlock()
+			return Info{}, fmt.Errorf("SEND_MULTILINE_UNMARKED")
+		}
+	}
+	result := make(chan error, 1)
+	select {
+	case s.input <- queuedInput{data: text, guard: guard, result: result}:
+	default:
+		e.mu.Unlock()
+		return Info{}, fmt.Errorf("SESSION_INPUT_BUSY")
+	}
+	e.mu.Unlock()
+	select {
+	case err := <-result:
+		if err != nil {
+			return Info{}, err
+		}
+	case <-time.After(5 * time.Second):
+		// The program stopped reading its input. The text may still be written
+		// later, which the caller must treat as an unknown outcome, not a refusal.
+		return Info{}, fmt.Errorf("SEND_TIMEOUT")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	info := s.info
+	info.Cols, info.Rows = s.cols, s.rows
+	info.Attached = len(s.views)
+	info.Activity = s.activity()
+	return info, nil
 }
 
 // Tail is the session's screen as plain text, one string per row with trailing

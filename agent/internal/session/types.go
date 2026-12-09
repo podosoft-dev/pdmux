@@ -136,7 +136,36 @@ type Request struct {
 	// Activity asks `list` to include each session's Activity. Older helpers
 	// ignore it and answer without.
 	Activity bool `json:"activity,omitempty"`
+	// Send is what a `send` must still find true when its text reaches the
+	// program. Older helpers answer `send` with INVALID_SESSION_ACTION.
+	Send *SendGuard `json:"send,omitempty"`
 }
+
+// SendGuard is a compare-and-set for automated input: the facts the caller judged
+// the session by, which must all still hold when the text is written.
+//
+// ⚠ AN AUTOMATION NEVER OVERWRITES A PERSON OR TYPES INTO A SHELL. The checks run
+// when the text is queued and again at the PTY writer, just before the write,
+// because a program that exits while the text waits in the queue hands the
+// terminal back to the shell, which would run it.
+type SendGuard struct {
+	// Paste sends Data as pasted text, marked as a paste when the program asked
+	// for that (mode 2004). Without it Data must be a key this helper knows.
+	Paste bool `json:"paste,omitempty"`
+	// Pgid is the foreground process group the caller judged. Required: a
+	// terminal that cannot say who reads its input is refused.
+	Pgid int `json:"pgid"`
+	// InputSeq is Activity.InputSeq when the caller judged; a person who typed
+	// since then wins.
+	InputSeq uint64 `json:"inputSeq"`
+	// OutputSeq, when set, is Activity.OutputSeq when the caller read the screen;
+	// a program that wrote since then may no longer show what was judged.
+	OutputSeq *uint64 `json:"outputSeq,omitempty"`
+}
+
+// MaxSendBytes is the most text one `send` takes: a terminal line discipline
+// holds 4096 bytes, less the two paste markers.
+const MaxSendBytes = 4096 - 2*len("\x1b[200~")
 
 type Reply struct {
 	Protocol   int      `json:"protocol"`

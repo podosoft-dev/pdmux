@@ -242,6 +242,12 @@ func serveConnection(connection net.Conn, metadata endpoint, engine *Engine, shu
 		if err == nil {
 			reply.Info = &info
 		}
+	case "send":
+		var info Info
+		info, err = engine.Send(r.ID, r.Data, r.Send)
+		if err == nil {
+			reply.Info = &info
+		}
 	case "history":
 		reply.Lines, reply.ScreenOnly, err = engine.History(r.ID)
 	case "terminate":

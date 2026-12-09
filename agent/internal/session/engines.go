@@ -139,11 +139,12 @@ func (c *Client) Request(ctx context.Context, r Request) (Reply, error) {
 		return c.shutdownAll(ctx)
 	case "rename":
 		return c.rename(ctx, r)
-	case "history", "terminate", "tail":
+	case "history", "terminate", "tail", "send":
 		// Asked of the engine running the session: a session in an older
 		// engine's slot is not in the current one, which would answer
 		// SESSION_NOT_FOUND. An engine older than `tail` answers
-		// INVALID_SESSION_ACTION, and the caller falls back to `history`.
+		// INVALID_SESSION_ACTION, and the caller falls back to `history`;
+		// one older than `send` cannot take automated input at all.
 		dir, err := c.owner(ctx, r.ID)
 		if err != nil {
 			return Reply{}, err
