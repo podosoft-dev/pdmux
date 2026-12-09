@@ -16,7 +16,6 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { WorkflowFlowEdge } from "../canvas-model";
   import { useCanvasActions } from "../canvas-context";
-  import { conditionLabel } from "../node-form";
   import NodePalette from "./node-palette.svelte";
 
   let { id, source, target, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, markerEnd, selected, data }: EdgeProps<WorkflowFlowEdge> = $props();
@@ -51,8 +50,8 @@
           <DropdownMenu.Content>
             <DropdownMenu.Label>{copy.editor.condition}</DropdownMenu.Label>
             <DropdownMenu.RadioGroup value={when} onValueChange={(value) => value && actions.setCondition(id, value)}>
-              {#each data?.conditions ?? [] as option (option)}
-                <DropdownMenu.RadioItem value={option} data-testid="workflow-edge-condition-option" data-when={option}>{conditionLabel(option, copy)}</DropdownMenu.RadioItem>
+              {#each data?.conditions ?? [] as option (option.id)}
+                <DropdownMenu.RadioItem value={option.id} data-testid="workflow-edge-condition-option" data-when={option.id}>{option.label}</DropdownMenu.RadioItem>
               {/each}
             </DropdownMenu.RadioGroup>
             <DropdownMenu.Separator />
@@ -60,7 +59,7 @@
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       {:else}
-        <span class="bg-background rounded-full border px-2 py-0.5 text-[0.6875rem]">{data?.label ?? when}</span>
+        <span class="bg-background rounded-full border px-2 py-0.5 text-[0.6875rem]" data-testid="workflow-edge-label">{data?.label ?? when}</span>
       {/if}
     {/if}
     {#if actions.editable}

@@ -9,7 +9,7 @@ import type { Edge, Node } from "@xyflow/svelte";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { IssueIndex } from "./graph";
 import { NODE_HEIGHT, NODE_WIDTH } from "./graph";
-import { conditionLabel, nodeSummary, nodeTitle, typeLabel } from "./node-form";
+import { edgeConditionLabel, nodeSummary, nodeTitle, typeLabel } from "./node-form";
 
 export type WorkflowNodeData = {
   id: string;
@@ -26,8 +26,8 @@ export type WorkflowNodeData = {
 export type WorkflowEdgeData = {
   when: string;
   label: string;
-  /** Every condition the source can produce, for the condition menu. */
-  conditions: string[];
+  /** Every condition the source can produce, in words, for the condition menu. */
+  conditions: Array<{ id: string; label: string }>;
   problems: number;
 };
 
@@ -84,8 +84,8 @@ export function toFlowEdges(definition: WorkflowDefinition, issues: IssueIndex, 
       ...(before.get(edge.id)?.selected ? { selected: true } : {}),
       data: {
         when: edge.when,
-        label: conditionLabel(edge.when, copy),
-        conditions: source ? edgeConditions(source) : [edge.when],
+        label: edgeConditionLabel(source, edge.when, copy),
+        conditions: (source ? edgeConditions(source) : [edge.when]).map((id) => ({ id, label: edgeConditionLabel(source, id, copy) })),
         problems: issues.byEdge.get(edge.id)?.length ?? 0,
       },
     };

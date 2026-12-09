@@ -182,6 +182,22 @@ export function conditionLabel(when: string, copy: Copy): string {
   return (copy.conditions as Record<string, string>)[when] ?? when;
 }
 
+/**
+ * An edge's condition as its source names it. An approval's branches are its options, so
+ * one reads as the option's own label (`done` was drawn as `done`); the conditions every
+ * node has (`success`, `failure`) and the built-in branches read from the catalogue.
+ */
+export function edgeConditionLabel(source: Pick<WorkflowNode, "type" | "config"> | undefined, when: string, copy: Copy): string {
+  if (source?.type === "approval" && Array.isArray(source.config.options) && when !== "success" && when !== "failure") {
+    for (const option of source.config.options as unknown[]) {
+      if (typeof option !== "object" || option === null) continue;
+      const { id, label } = option as { id?: unknown; label?: unknown };
+      if (id === when && typeof label === "string" && label.trim().length > 0) return label.trim();
+    }
+  }
+  return conditionLabel(when, copy);
+}
+
 /** A one-line summary of what a node will do, for its card. */
 export function nodeSummary(node: WorkflowNode, copy: Copy): string {
   const config = node.config;
