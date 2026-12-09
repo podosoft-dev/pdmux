@@ -334,8 +334,15 @@ const OPERATIONAL = [
 	/^tools\/apple-signing-secrets\.mjs$/,
 ];
 
+// root → paths marked skip-worktree. Git does not commit the local copy of such a file
+// (a machine-local dev URL in `.podokit/dev.json` is the case that made this matter), so
+// the audit reads what would be published — the index copy — and not the local edit.
+// Every other tracked file is read from the working tree, so a leak is still caught
+// before it is staged.
+const SKIP_WORKTREE = new Map();
+
 function trackedFiles(root, { required = true } = {}) {
-	const r = spawnSync('git', ['-C', root, 'ls-files'], { encoding: 'utf8' });
+	const r = spawnSync('git', ['-C', root, 'ls-files', '-v'], { encoding: 'utf8' });
 	if (r.status !== 0) {
 		if (!required) return [];
 		console.error(`generalization-audit: not a git checkout (or git failed): ${root}`);
@@ -343,7 +350,24 @@ function trackedFiles(root, { required = true } = {}) {
 	}
 	// Submodules appear as a single gitlink entry; the submodule scans itself when the
 	// workspace names it, so skipping directories here avoids reading a whole tree twice.
-	return r.stdout.split('\n').filter(Boolean);
+	const skipped = new Set();
+	const files = r.stdout
+		.split('\n')
+		.filter(Boolean)
+		.map((line) => {
+			const file = line.slice(2);
+			if (line[0] === 'S' || line[0] === 's') skipped.add(file);
+			return file;
+		});
+	SKIP_WORKTREE.set(root, skipped);
+	return files;
+}
+
+function readPublished(root, file) {
+	if (!SKIP_WORKTREE.get(root)?.has(file)) return readFileSync(resolve(root, file), 'utf8');
+	const r = spawnSync('git', ['-C', root, 'show', `:${file}`], { encoding: 'utf8' });
+	if (r.status !== 0) throw new Error(`git show :${file} failed`);
+	return r.stdout;
 }
 
 const EXACT = new Map(FORBIDDEN.filter((r) => r.mode === 'exact').map((r) => [r.digest, r.what]));
@@ -420,7 +444,7 @@ for (const { root, file } of targets) {
 	if (SKIP_EXT.has(extname(file))) continue;
 	let text;
 	try {
-		text = readFileSync(resolve(root, file), 'utf8');
+		text = readPublished(root, file);
 	} catch {
 		continue; // unreadable, a directory (gitlink), or binary — nothing to leak in text form
 	}

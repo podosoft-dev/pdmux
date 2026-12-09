@@ -40,6 +40,7 @@
     "desktop:prepare": "bun tools/prepare-desktop-runtime.mjs",
     "desktop:package": "bun run build:agent && bun run build && bun run desktop:prepare && bun run --cwd apps/desktop package",
     "audit:generic": "bun tools/generalization-audit.mjs",
+    "test:audit": "bun test tools/generalization-audit.test.mjs",
     "e2e:reset": "bun tools/reset-e2e-data.mjs"
   },
   "license": "Apache-2.0",

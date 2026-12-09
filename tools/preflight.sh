@@ -57,7 +57,7 @@ release_workflow() { bun run test:release-workflow; }
 migration_upgrade() { bun run test:migrations; }
 database_recovery() { bun run test:database-recovery; }
 redis_recovery() { bun run test:redis-recovery; }
-audit() { bun run audit:generic; }
+audit() { bun run audit:generic && bun run test:audit; }
 
 # ⚠ A GENERATED FILE THAT IS COMMITTED CAN GO STALE, AND ITS STALENESS IS SILENT.
 # Every generator below is deterministic for exactly this reason: the committed bytes
