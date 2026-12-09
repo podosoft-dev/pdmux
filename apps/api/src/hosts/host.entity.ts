@@ -7,7 +7,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from "typeorm";
-import type { AgentConnectorAbility, Heartbeat, UpdateStatus } from "@pdmux/protocol";
+import type { AgentConnectorAbility, AiPrograms, Heartbeat, UpdateStatus } from "@pdmux/protocol";
 import { HostService } from "./host-service.entity";
 
 /**
@@ -109,6 +109,15 @@ export class Host {
    *  readable by the UI before the server has a column for it. */
   @Column({ type: "jsonb", nullable: true })
   lastHeartbeat!: Heartbeat | null;
+
+  /**
+   * The AI CLIs the agent last reported installed, with their versions. NULL until an
+   * agent new enough to look has said — not the same as `programs: []`, which is a
+   * look that found none. Its own column because a heartbeat carries it only when it
+   * changed hands, so `lastHeartbeat` would lose it on the next beat.
+   */
+  @Column({ type: "jsonb", nullable: true })
+  aiPrograms!: AiPrograms | null;
 
   /**
    * Newest `updateStatus` frame, as received — progress and outcome share one

@@ -84,7 +84,7 @@ describe("[TC-PDHOST-030][TC-PDHOST-026] published migration upgrade path", () =
     // the comparison still proves every existing row survived unchanged.
     async function snapshot(seeded: string[] = []): Promise<unknown> {
       return source.query(`SELECT jsonb_build_object(
-        'hosts', (SELECT jsonb_agg(to_jsonb(h) - 'connectorCapabilities' ORDER BY h.id) FROM hosts h),
+        'hosts', (SELECT jsonb_agg(to_jsonb(h) - 'connectorCapabilities' - 'aiPrograms' ORDER BY h.id) FROM hosts h),
         'services', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM host_services s),
         'tokens', (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM agent_tokens t),
         'layouts', (SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM user_layouts l),
@@ -157,6 +157,8 @@ describe("[TC-PDHOST-030][TC-PDHOST-026] published migration upgrade path", () =
       const host = await runtime.getRepository(Host).findOneByOrFail({ id: "00000000-0000-4000-8000-000000000001" });
       expect(host.connectorCapabilities).toEqual({ cloudflared: false });
       expect(host.agentVersion).toBe("0.1.23");
+      // An existing host has not reported its AI programs: unknown, not "none".
+      expect(host.aiPrograms).toBeNull();
       // Transfer counters must retain values beyond PostgreSQL's 32-bit integer range.
       const transfer = await runtime.getRepository(FileTransfer).save({
         id: "00000000-0000-4000-8000-000000000002", userId: "podokit", organizationId: "podokit",

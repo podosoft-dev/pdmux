@@ -4,6 +4,7 @@ import {
   type AgentDiagnostic,
   type AgentUsage,
   type AgentVersionState,
+  type AiPrograms,
   type Heartbeat,
   type Listener,
   type MuxSession,
@@ -111,6 +112,12 @@ export interface HostView {
    * diagnostic, not by this field.
    */
   listeners: Listener[] | null;
+  /**
+   * The AI CLIs the agent last reported installed, with versions (and opencode's
+   * models). `null` is an agent that has not said — older, or its first look has not
+   * arrived — and must not read as "none installed"; `programs: []` is that answer.
+   */
+  aiPrograms: AiPrograms | null;
   /**
    * The machine behind this host, when a VM provider manages it — its power state, the one
    * change in flight and who asked for it. Absent for a host no provider knows about.
@@ -227,6 +234,7 @@ export function toHostView(
     gitRootCount: options.gitRootCount,
     // ⚠ `?? null`, NOT `?? []`: the absence is the answer for an older agent.
     listeners: heartbeat?.listeners ?? null,
+    aiPrograms: host.aiPrograms ?? null,
   };
 }
 

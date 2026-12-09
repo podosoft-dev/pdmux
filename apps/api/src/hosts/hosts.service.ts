@@ -12,6 +12,7 @@ import { HostService } from "./host-service.entity";
 import { resolveGitRoots } from "./git-roots";
 import { orderAssignments, toHostView, type HostView } from "./host-view";
 import { ServiceExposure } from "../integrations/service-exposure.entity";
+import { hostAiFacts, type HostAiFacts } from "./host-ai-facts";
 import type { HostSession, SessionRenames } from "../terminal/session-renames";
 
 /** Set by the gateway so the sidebar can distinguish "beat recently" from
@@ -131,7 +132,15 @@ export class HostsService {
     private readonly releases: AgentReleaseService,
     private readonly dataSource: DataSource,
     private readonly exposures?: Repository<ServiceExposure>,
+    /** What `programsOf` answers from; every host row this service sees updates it. */
+    readonly aiFacts: HostAiFacts = hostAiFacts,
   ) {}
+
+  /** Every read of a row refreshes what the AI facts know about that host. */
+  private noteFacts(host: Host): Host {
+    this.aiFacts.notePrograms(host.id, host.aiPrograms ?? null);
+    return host;
+  }
 
   setNativeConnectionGuard(guard: (scope: string, id: string) => Promise<void>): void { this.nativeConnectionGuard = guard; }
 
@@ -220,6 +229,7 @@ export class HostsService {
       order: { sortOrder: "ASC", label: "ASC" },
     });
     if (hosts.length === 0) return [];
+    for (const host of hosts) this.noteFacts(host);
     const services = await this.services.find({
       where: { hostId: In(hosts.map((h) => h.id)) },
       order: { sortOrder: "ASC" },
@@ -313,14 +323,14 @@ export class HostsService {
     const host = await this.hosts.findOne({ where: { id, organizationId } });
     if (!host) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
     if (native) await this.nativeConnectionGuard(organizationId, id);
-    return host;
+    return this.noteFacts(host);
   }
 
   /** Unscoped lookup for the agent gateway, which authenticates by token, not session. */
   async getById(id: string, native = false): Promise<Host | null> {
     const host = await this.hosts.findOne({ where: { id } });
     if (host && native) await this.nativeConnectionGuard(host.organizationId, id);
-    return host;
+    return host ? this.noteFacts(host) : null;
   }
 
   async create(organizationId: string, dto: CreateHostDto): Promise<Host> {
@@ -424,6 +434,7 @@ export class HostsService {
     for (const guard of this.removingGuards) await guard(host.id, organizationId);
     await this.removingListener(host.id, organizationId);
     await this.hosts.delete({ id: host.id });
+    this.aiFacts.forget(host.id);
     await this.notifyRemoved(host.id);
     this.announce("host.removed", host.id, organizationId);
     return { id: host.id, label: host.label };
@@ -502,9 +513,13 @@ export class HostsService {
         // answer from one that found no routable interface. Either way it is not an
         // address, so it is stored as the absence rather than as "".
         agentAddress: hello.address.trim() || null,
+        // Only a look replaces a look: an agent that has not looked yet (or never
+        // will) leaves the last one standing rather than erasing it.
+        ...(hello.aiPrograms ? { aiPrograms: hello.aiPrograms } : {}),
         lastSeenAt: new Date(),
       },
     );
+    if (hello.aiPrograms) this.aiFacts.notePrograms(hostId, hello.aiPrograms);
   }
 
   /**
@@ -518,12 +533,17 @@ export class HostsService {
   }
 
   async applyHeartbeat(hostId: string, heartbeat: Heartbeat): Promise<void> {
+    // A heartbeat carries a look at the AI CLIs only when it is news, so the look
+    // goes to its own column and stays out of `lastHeartbeat`, which the next beat
+    // replaces whole.
+    const { aiPrograms, ...beat } = heartbeat;
     await this.hosts.update(
       { id: hostId },
       // The agent's clock decides `ts`, but lastSeenAt is the server's: a host with
       // a skewed clock would otherwise look permanently offline (or never stale).
-      { lastHeartbeat: heartbeat, lastSeenAt: new Date() },
+      { lastHeartbeat: beat, lastSeenAt: new Date(), ...(aiPrograms ? { aiPrograms } : {}) },
     );
+    if (aiPrograms) this.aiFacts.notePrograms(hostId, aiPrograms);
   }
 
   async touch(hostId: string): Promise<void> {

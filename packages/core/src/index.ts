@@ -18,6 +18,7 @@ export * from './terminal-history.js';
 export * from './viewport.js';
 export * from './metrics.js';
 export * from './usage.js';
+export * from './ai-programs.js';
 export * from './services.js';
 export * from './commit-files.js';
 export * from './git-diff-paths.js';
