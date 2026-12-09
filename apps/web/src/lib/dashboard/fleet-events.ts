@@ -13,6 +13,12 @@ export interface FleetEventsOptions {
   maxBackoffMs?: number;
   random?: () => number;
   now?: () => number;
+  /**
+   * `workflows.changed`: something about this organization's workflows or runs moved.
+   * The stream carries no detail (docs/WORKFLOWS.md §8), so the listener re-reads REST.
+   * Also called on `ready` and `resync` — a notice sent while the stream was down was lost.
+   */
+  workflows?: () => void;
 }
 
 /**
@@ -96,6 +102,7 @@ export class FleetEvents {
       const recovered = this.options.connection?.alive() ?? false;
       if (data.type === "resync") void this.reload();
       else if ((data.type === "hosts.changed" || data.type === "ready") && !recovered) void this.refresh();
+      if (data.type === "workflows.changed" || data.type === "ready" || data.type === "resync") this.options.workflows?.();
     };
     source.onerror = (): void => {
       if (this.source === source) this.failed();

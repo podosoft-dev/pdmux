@@ -60,11 +60,17 @@ export class FleetFeed {
   private reading: Promise<void> | null = null;
   private rereading: Promise<void> | null = null;
   private readonly events: FleetEvents;
+  private readonly workflowListeners = new Set<() => void>();
   private stopRecover: (() => void) | null = null;
 
   constructor(options: FleetFeedOptions = {}) {
     this.connection = options.connection ?? new ServerConnection();
-    this.events = new FleetEvents(() => this.refresh(), () => this.reload(), { connection: this.connection });
+    this.events = new FleetEvents(() => this.refresh(), () => this.reload(), {
+      connection: this.connection,
+      workflows: () => {
+        for (const listener of this.workflowListeners) listener();
+      },
+    });
     this.includeHistory = options.includeHistory !== false;
     this.hosts = options.initialHosts ?? [];
     this.windowSec = options.windowSec ?? 3600;
@@ -74,6 +80,18 @@ export class FleetFeed {
   /** True while the hosts on screen may no longer be what the server would say. */
   get stale(): boolean {
     return !this.connection.online;
+  }
+
+  /**
+   * Hear `workflows.changed` on the stream this feed already holds, so a workflow screen
+   * re-reads its runs when they move instead of polling or opening a second stream.
+   * Returns the way to stop listening.
+   */
+  onWorkflowsChanged(listener: () => void): () => void {
+    this.workflowListeners.add(listener);
+    return () => {
+      this.workflowListeners.delete(listener);
+    };
   }
 
   start(): void {
