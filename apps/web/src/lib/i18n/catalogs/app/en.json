@@ -1576,5 +1576,418 @@
     "status": "Error {status}",
     "retry": "Try again",
     "home": "Go to the dashboard"
+  },
+  "workflows": {
+    "nav": "Workflows",
+    "title": "Workflows",
+    "help": "A workflow is a saved graph of steps that runs on the fleet as its owner: pick a free session, start a coding CLI, prompt it, wait, run a command, ask a person.",
+    "disabledNotice": "Workflows are turned off on this server. You can build and edit them, but no run starts until an administrator turns them on.",
+    "disabledLink": "Open Settings",
+    "unavailable": "Workflows run on a pdmux server; this app does not run them.",
+    "loadFailed": "Could not load the workflows. Try again in a moment.",
+    "empty": "No workflows yet. Start one from a template.",
+    "new": "New workflow",
+    "import": "Import",
+    "never": "Never",
+    "columns": {
+      "name": "Name",
+      "trigger": "Trigger",
+      "enabled": "On",
+      "lastRun": "Last run",
+      "last24h": "Last 24 hours",
+      "owner": "Owner",
+      "actions": "Actions"
+    },
+    "last24h": "{ok} succeeded · {failed} failed",
+    "enabledLabel": "Turn {name} on or off",
+    "actions": {
+      "menu": "Actions for {name}",
+      "run": "Run",
+      "edit": "Edit",
+      "duplicate": "Duplicate",
+      "export": "Export",
+      "delete": "Delete"
+    },
+    "copyName": "{name} (copy)",
+    "deleteTitle": "Delete this workflow?",
+    "deleteWarning": "The workflow, its versions and its run history are deleted. This cannot be undone.",
+    "deleted": "Deleted {name}",
+    "created": "Created {name}",
+    "turnedOn": "{name} is on",
+    "turnedOff": "{name} is off",
+    "status": {
+      "pending": "Waiting for approval",
+      "queued": "Queued",
+      "running": "Running",
+      "needs-attention": "Needs attention",
+      "succeeded": "Succeeded",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    },
+    "errors": {
+      "WORKFLOWS_DISABLED": "Workflows are turned off on this server.",
+      "WORKFLOW_DISABLED": "This workflow is turned off. Turn it on to run it.",
+      "WORKFLOW_INVALID": "The workflow has problems. Fix the ones marked in red.",
+      "WORKFLOW_RUNNING": "Cancel this workflow's open runs before deleting it.",
+      "WORKFLOW_FORBIDDEN": "Only the owner or a fleet administrator can do this.",
+      "FLEET_ADMIN_REQUIRED": "Only a fleet administrator can save this setting.",
+      "WORKFLOW_NOT_FOUND": "This workflow no longer exists.",
+      "WORKFLOW_SCHEDULE_INVALID": "The schedule was refused. Check the cron expression and time zone.",
+      "RATE_LIMIT_EXCEEDED": "Too many requests. Wait a moment and try again.",
+      "VALIDATION_ERROR": "The request was refused as invalid.",
+      "generic": "Something went wrong. Try again."
+    },
+    "gallery": {
+      "title": "New workflow",
+      "description": "Start from a template. Everything in it can be changed afterwards.",
+      "create": "Create"
+    },
+    "templates": {
+      "blank": {
+        "name": "Untitled workflow",
+        "title": "Blank",
+        "description": "A manual trigger and nothing else."
+      },
+      "issueToSession": {
+        "name": "Issue to an AI session",
+        "title": "Issue → AI session",
+        "description": "A webhook from an issue tracker opens a coding CLI in a free shell and hands it the issue. Waits for approval before it starts.",
+        "prompt": "Work on this issue and stop when it is done.\n\n{{ trigger.body.issue.title }}\n\n{{ trigger.body.issue.body }}",
+        "reviewTitle": "Review the AI session's work",
+        "done": "Done"
+      },
+      "alertInvestigation": {
+        "name": "Investigate an alert",
+        "title": "Alert → AI investigation",
+        "description": "A monitoring webhook asks a coding CLI to look into an alert without changing anything, then tells you.",
+        "prompt": "An alert fired. Investigate the cause without changing anything, and summarise what you found.\n\n{{ trigger.body.message }}",
+        "notifyTitle": "Alert investigated"
+      },
+      "scheduledCheck": {
+        "name": "Scheduled disk check",
+        "title": "Scheduled check",
+        "description": "On a schedule, runs a command on a host and tells you when it fails.",
+        "notifyTitle": "The scheduled check failed"
+      },
+      "approveThenCommand": {
+        "name": "Approve, then run a command",
+        "title": "Approve then command",
+        "description": "Asks a person first, and runs a command only when they approve.",
+        "approvalTitle": "Run the command?",
+        "approve": "Approve",
+        "reject": "Reject",
+        "rejectedTitle": "The command was not run",
+        "reasonLabel": "Reason"
+      }
+    },
+    "importDialog": {
+      "title": "Import a workflow",
+      "description": "Paste an exported workflow document, or choose the file.",
+      "label": "Workflow document (JSON)",
+      "file": "Choose a file",
+      "submit": "Import",
+      "invalidJson": "This is not a JSON document."
+    },
+    "run": {
+      "title": "Run this workflow",
+      "description": "The inputs this run starts with.",
+      "submit": "Run",
+      "started": "Started a run",
+      "yes": "Yes",
+      "no": "No",
+      "choose": "Choose"
+    },
+    "editor": {
+      "tabs": {
+        "editor": "Editor",
+        "runs": "Runs",
+        "settings": "Settings"
+      },
+      "save": "Save",
+      "saving": "Saving…",
+      "saved": "Saved version {version}",
+      "unchanged": "Nothing to save",
+      "testRun": "Test run",
+      "saveFirst": "Save your changes before running.",
+      "fitView": "Fit view",
+      "tidy": "Tidy up",
+      "json": "JSON",
+      "addNode": "Add node",
+      "palette": "Nodes",
+      "groups": {
+        "triggers": "Triggers",
+        "session": "Sessions",
+        "agent": "Coding CLI",
+        "host": "Host",
+        "flow": "Flow"
+      },
+      "insertHere": "Insert a node here",
+      "deleteEdge": "Delete connection",
+      "condition": "Follow when",
+      "edgeMenu": "Connection from {from} to {to}",
+      "deleteNode": "Delete node",
+      "problems": "Problems",
+      "problemCount": "{count} problems",
+      "noProblems": "No problems",
+      "unsaved": "Unsaved changes",
+      "leaveTitle": "Leave without saving?",
+      "leaveWarning": "Your changes to this workflow are not saved and will be lost.",
+      "leave": "Leave",
+      "readOnly": "Only the owner or a fleet administrator can change this workflow.",
+      "canvas": "Workflow graph",
+      "version": "Version {version}",
+      "back": "Workflows",
+      "nodeProblems": "{count} problems on this node",
+      "runsLink": "Open the run list",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out"
+    },
+    "sheet": {
+      "name": "Name",
+      "namePlaceholder": "Shown on the graph instead of the type",
+      "id": "Node ID",
+      "errorHandling": "Timeouts and errors",
+      "automatic": "Automatic: the only pick before this node",
+      "programUnknown": "No host in scope has reported its coding CLIs yet, so every known one is offered.",
+      "programNotReported": "{program} (not reported by the hosts in scope)",
+      "noPrograms": "No host in scope reports a coding CLI.",
+      "effortDefault": "CLI default",
+      "effortUnsupported": "This CLI has no effort setting.",
+      "onePerLine": "One per line",
+      "commaSeparated": "Separated by commas",
+      "addOption": "Add option",
+      "removeOption": "Remove option {label}",
+      "optionId": "ID",
+      "optionLabel": "Label",
+      "triggerType": "Trigger type",
+      "anyHost": "Any host in scope",
+      "unset": "Not set",
+      "done": "Done",
+      "constraintNumber": "A whole number from {min} to {max}",
+      "constraintText": "Up to {max} characters",
+      "constraintChoice": "One of the listed choices",
+      "templateHint": "May use {{ inputs.name }}, {{ trigger.body.field }} or {{ nodes.id.output.field }}."
+    },
+    "fields": {
+      "cron": "Schedule (cron)",
+      "timezone": "Time zone",
+      "signature": "Require a signature",
+      "want": "Session",
+      "program": "Program",
+      "hostIds": "Hosts",
+      "tags": "Host tags",
+      "keepFree": "Keep free per host",
+      "leaseTtlSec": "Hold for (seconds)",
+      "session": "Works on",
+      "model": "Model",
+      "effort": "Effort",
+      "permissionMode": "Permissions",
+      "cwd": "Working directory",
+      "text": "Prompt",
+      "submit": "Press Enter after pasting",
+      "command": "Command",
+      "args": "Arguments",
+      "execTimeoutMs": "Command time limit (ms)",
+      "title": "Title",
+      "message": "Message",
+      "options": "Options",
+      "level": "Level",
+      "left": "Value",
+      "op": "Comparison",
+      "right": "Compare with",
+      "ms": "Wait (ms)",
+      "hostId": "Host",
+      "name": "Name",
+      "timeoutMs": "Step time limit (ms)",
+      "retry": "Retries",
+      "retryAttempts": "Retry attempts",
+      "retryDelayMs": "Delay between retries (ms)",
+      "onError": "When it fails"
+    },
+    "values": {
+      "want": {
+        "shell": "A free shell",
+        "idle": "An idle coding CLI"
+      },
+      "permissionMode": {
+        "default": "Ask as usual",
+        "acceptEdits": "Accept edits",
+        "bypass": "Ask before nothing (bypass)"
+      },
+      "level": {
+        "info": "Information",
+        "warning": "Warning",
+        "error": "Error"
+      },
+      "op": {
+        "eq": "equals",
+        "ne": "does not equal",
+        "contains": "contains",
+        "matches": "matches the pattern",
+        "gt": "is greater than",
+        "lt": "is less than",
+        "exists": "exists"
+      },
+      "onError": {
+        "stop": "Stop the run",
+        "continue": "Continue"
+      }
+    },
+    "conditions": {
+      "success": "On success",
+      "failure": "On failure",
+      "idle": "When idle",
+      "waiting": "When it asks",
+      "true": "If true",
+      "false": "If false"
+    },
+    "nodeTypes": {
+      "trigger.manual": {
+        "label": "Manual start",
+        "description": "A person starts it, filling in the inputs."
+      },
+      "trigger.schedule": {
+        "label": "Schedule",
+        "description": "Starts on a cron schedule in a time zone."
+      },
+      "trigger.webhook": {
+        "label": "Webhook",
+        "description": "Another system starts it by calling a URL. Its run waits for approval first."
+      },
+      "session.pick": {
+        "label": "Pick a session",
+        "description": "Takes a free session that a person allowed automated input into, and holds it."
+      },
+      "agent.start": {
+        "label": "Start a coding CLI",
+        "description": "Starts a coding CLI in the picked shell and waits until it is ready."
+      },
+      "agent.prompt": {
+        "label": "Send a prompt",
+        "description": "Pastes text into the coding CLI and submits it."
+      },
+      "agent.wait": {
+        "label": "Wait for the CLI",
+        "description": "Waits until the coding CLI is idle, or asks something."
+      },
+      "session.screen": {
+        "label": "Read the screen",
+        "description": "Reads what the session shows."
+      },
+      "lease.release": {
+        "label": "Release the session",
+        "description": "Gives the session back to people."
+      },
+      "host.exec": {
+        "label": "Run a command",
+        "description": "Runs a fixed command on the session's host or a named host."
+      },
+      "approval": {
+        "label": "Ask for approval",
+        "description": "Asks a person; the option they choose is the branch taken."
+      },
+      "notify": {
+        "label": "Notify",
+        "description": "Tells the owner something."
+      },
+      "condition": {
+        "label": "Condition",
+        "description": "Compares two values and branches on the result."
+      },
+      "delay": {
+        "label": "Delay",
+        "description": "Waits for a while."
+      }
+    },
+    "issues": {
+      "FIELD_REQUIRED": "Required.",
+      "FIELD_INVALID": "Not a valid value here.",
+      "UNKNOWN_FIELD": "A field this version of pdmux does not know.",
+      "TEMPLATE_SYNTAX": "A {{ … }} placeholder is not written correctly.",
+      "TEMPLATE_UNKNOWN_INPUT": "Names an input the workflow does not declare.",
+      "TEMPLATE_UNKNOWN_NODE": "Names a node that does not run before this one.",
+      "SESSION_REF_INVALID": "Must name a session pick that runs before this node.",
+      "SESSION_REF_REQUIRED": "Choose which session pick this node works on.",
+      "BYPASS_NOT_ALLOWED": "Turn on “Allow bypass” in the workflow's settings to use this.",
+      "TRIGGER_MISSING": "A workflow starts from exactly one trigger.",
+      "TRIGGER_MULTIPLE": "A workflow has only one trigger.",
+      "TRIGGER_NOT_ROOT": "Nothing may lead into a trigger.",
+      "EDGE_BAD_CONDITION": "This node cannot produce this condition.",
+      "EDGE_DUPLICATE": "The same connection appears twice.",
+      "EDGE_UNKNOWN_NODE": "Connects a node that is not there.",
+      "CYCLE": "On a loop. A workflow only runs forward.",
+      "ORPHAN": "Nothing leads here from the trigger.",
+      "DUPLICATE_ID": "The same ID is used twice.",
+      "UNKNOWN_NODE_TYPE": "A node type this version of pdmux does not know.",
+      "SCHEMA_UNSUPPORTED": "Not a pdmux.workflow/v1 document.",
+      "other": "A problem in the definition."
+    },
+    "settings": {
+      "general": "General",
+      "name": "Name",
+      "description": "Description",
+      "enabled": "On",
+      "enabledHelp": "Off: nothing starts this workflow, not even its schedule or webhook.",
+      "draftHint": "These settings are part of the draft. Save to keep them.",
+      "inputs": "Inputs",
+      "inputsHelp": "What a person fills in when starting a run. Templates use them as {{ inputs.key }}.",
+      "addInput": "Add input",
+      "removeInput": "Remove input {key}",
+      "noInputs": "No inputs.",
+      "inputKey": "Key",
+      "inputLabel": "Label",
+      "inputType": "Type",
+      "inputRequired": "Required",
+      "inputDefault": "Default",
+      "inputOptions": "Options",
+      "inputTypes": {
+        "string": "Short text",
+        "text": "Long text",
+        "number": "Number",
+        "boolean": "Yes or no",
+        "select": "Choice"
+      },
+      "scope": "Hosts",
+      "scopeHelp": "Session picks look only at these hosts. Nothing chosen: every host.",
+      "scopeTags": "Host tags",
+      "maxRuns": "Runs at once",
+      "maxRunsHelp": "How many runs of this workflow may be open together. Empty: no limit of its own.",
+      "allowBypass": "Allow bypass",
+      "allowBypassHelp": "Lets a coding CLI start in a mode that asks before nothing. Only a fleet administrator can save this.",
+      "requireStartApproval": "Approve webhook runs first",
+      "requireStartApprovalHelp": "A run a webhook started waits for a person before it begins. Only a fleet administrator can turn this off.",
+      "webhook": "Webhook",
+      "webhookHelp": "The URL and signing secret are shown once when made. Making them again replaces the old ones.",
+      "webhookRotate": "Make a new URL",
+      "webhookConfigured": "A URL is set.",
+      "webhookMissing": "No URL yet.",
+      "webhookSaveFirst": "Save the workflow with its webhook trigger first.",
+      "webhookUrl": "URL",
+      "webhookSecret": "Signing secret",
+      "webhookShownOnce": "Copy these now. They are not shown again."
+    },
+    "runs": {
+      "empty": "No runs yet.",
+      "refresh": "Refresh",
+      "columns": {
+        "status": "Status",
+        "trigger": "Started by",
+        "version": "Version",
+        "created": "Created",
+        "finished": "Finished"
+      },
+      "byTrigger": {
+        "manual": "A person",
+        "schedule": "Schedule",
+        "webhook": "Webhook"
+      }
+    },
+    "json": {
+      "title": "Workflow document",
+      "description": "The draft as JSON. Edit it and apply to replace the draft; the graph checks it the same way the server does.",
+      "apply": "Apply",
+      "invalid": "This is not a JSON object.",
+      "download": "Download"
+    }
   }
 }

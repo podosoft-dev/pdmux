@@ -1576,5 +1576,418 @@
     "status": "오류 {status}",
     "retry": "다시 시도",
     "home": "대시보드로 이동"
+  },
+  "workflows": {
+    "nav": "워크플로",
+    "title": "워크플로",
+    "help": "워크플로는 저장해 둔 단계 그래프로, 소유자의 권한으로 호스트에서 실행됩니다. 빈 세션을 고르고, 코딩 CLI 를 띄우고, 프롬프트를 보내고, 기다리고, 명령을 실행하고, 사람에게 묻습니다.",
+    "disabledNotice": "이 서버에서 워크플로가 꺼져 있습니다. 만들고 고칠 수는 있지만, 관리자가 켜기 전에는 실행이 시작되지 않습니다.",
+    "disabledLink": "설정 열기",
+    "unavailable": "워크플로는 pdmux 서버에서 실행됩니다. 이 앱은 실행하지 않습니다.",
+    "loadFailed": "워크플로를 불러오지 못했습니다. 잠시 뒤 다시 시도하세요.",
+    "empty": "아직 워크플로가 없습니다. 템플릿에서 시작하세요.",
+    "new": "새 워크플로",
+    "import": "가져오기",
+    "never": "없음",
+    "columns": {
+      "name": "이름",
+      "trigger": "시작 방식",
+      "enabled": "켜짐",
+      "lastRun": "마지막 실행",
+      "last24h": "최근 24시간",
+      "owner": "소유자",
+      "actions": "작업"
+    },
+    "last24h": "성공 {ok} · 실패 {failed}",
+    "enabledLabel": "{name} 켜기·끄기",
+    "actions": {
+      "menu": "{name} 작업",
+      "run": "실행",
+      "edit": "편집",
+      "duplicate": "복제",
+      "export": "내보내기",
+      "delete": "삭제"
+    },
+    "copyName": "{name} (사본)",
+    "deleteTitle": "이 워크플로를 삭제할까요?",
+    "deleteWarning": "워크플로와 그 버전, 실행 기록이 모두 삭제됩니다. 되돌릴 수 없습니다.",
+    "deleted": "'{name}' 워크플로를 삭제했습니다",
+    "created": "'{name}' 워크플로를 만들었습니다",
+    "turnedOn": "'{name}' 워크플로를 켰습니다",
+    "turnedOff": "'{name}' 워크플로를 껐습니다",
+    "status": {
+      "pending": "승인 대기",
+      "queued": "대기열",
+      "running": "실행 중",
+      "needs-attention": "확인 필요",
+      "succeeded": "성공",
+      "failed": "실패",
+      "cancelled": "취소됨"
+    },
+    "errors": {
+      "WORKFLOWS_DISABLED": "이 서버에서 워크플로가 꺼져 있습니다.",
+      "WORKFLOW_DISABLED": "이 워크플로가 꺼져 있습니다. 실행하려면 켜세요.",
+      "WORKFLOW_INVALID": "워크플로에 문제가 있습니다. 빨갛게 표시된 곳을 고치세요.",
+      "WORKFLOW_RUNNING": "삭제하기 전에 이 워크플로의 진행 중인 실행을 취소하세요.",
+      "WORKFLOW_FORBIDDEN": "소유자나 관리자만 할 수 있습니다.",
+      "FLEET_ADMIN_REQUIRED": "관리자만 이 설정을 저장할 수 있습니다.",
+      "WORKFLOW_NOT_FOUND": "이 워크플로는 더 이상 없습니다.",
+      "WORKFLOW_SCHEDULE_INVALID": "일정이 거부되었습니다. cron 식과 시간대를 확인하세요.",
+      "RATE_LIMIT_EXCEEDED": "요청이 너무 많습니다. 잠시 뒤 다시 시도하세요.",
+      "VALIDATION_ERROR": "요청이 올바르지 않아 거부되었습니다.",
+      "generic": "문제가 생겼습니다. 다시 시도하세요."
+    },
+    "gallery": {
+      "title": "새 워크플로",
+      "description": "템플릿에서 시작하세요. 만든 뒤 무엇이든 바꿀 수 있습니다.",
+      "create": "만들기"
+    },
+    "templates": {
+      "blank": {
+        "name": "제목 없는 워크플로",
+        "title": "빈 워크플로",
+        "description": "수동 시작 하나만 있습니다."
+      },
+      "issueToSession": {
+        "name": "이슈를 AI 세션으로",
+        "title": "이슈 → AI 세션",
+        "description": "이슈 트래커의 웹훅이 빈 셸에 코딩 CLI 를 띄우고 이슈를 넘깁니다. 시작 전에 승인을 기다립니다.",
+        "prompt": "이 이슈를 처리하고 끝나면 멈추세요.\n\n{{ trigger.body.issue.title }}\n\n{{ trigger.body.issue.body }}",
+        "reviewTitle": "AI 세션의 작업을 검토하세요",
+        "done": "완료"
+      },
+      "alertInvestigation": {
+        "name": "경보 조사",
+        "title": "경보 → AI 조사",
+        "description": "모니터링 웹훅이 코딩 CLI 에게 아무것도 바꾸지 말고 경보를 조사하게 한 뒤 알려 줍니다.",
+        "prompt": "경보가 울렸습니다. 아무것도 바꾸지 말고 원인을 조사해서 찾은 것을 요약하세요.\n\n{{ trigger.body.message }}",
+        "notifyTitle": "경보를 조사했습니다"
+      },
+      "scheduledCheck": {
+        "name": "정기 디스크 점검",
+        "title": "정기 점검",
+        "description": "정해진 시간에 호스트에서 명령을 실행하고, 실패하면 알려 줍니다.",
+        "notifyTitle": "정기 점검이 실패했습니다"
+      },
+      "approveThenCommand": {
+        "name": "승인 후 명령 실행",
+        "title": "승인 후 명령",
+        "description": "먼저 사람에게 묻고, 승인하면 명령을 실행합니다.",
+        "approvalTitle": "명령을 실행할까요?",
+        "approve": "승인",
+        "reject": "거절",
+        "rejectedTitle": "명령을 실행하지 않았습니다",
+        "reasonLabel": "사유"
+      }
+    },
+    "importDialog": {
+      "title": "워크플로 가져오기",
+      "description": "내보낸 워크플로 문서를 붙여넣거나 파일을 고르세요.",
+      "label": "워크플로 문서(JSON)",
+      "file": "파일 고르기",
+      "submit": "가져오기",
+      "invalidJson": "JSON 문서가 아닙니다."
+    },
+    "run": {
+      "title": "워크플로 실행",
+      "description": "이번 실행에 넣을 입력입니다.",
+      "submit": "실행",
+      "started": "실행을 시작했습니다",
+      "yes": "예",
+      "no": "아니요",
+      "choose": "고르세요"
+    },
+    "editor": {
+      "tabs": {
+        "editor": "편집기",
+        "runs": "실행",
+        "settings": "설정"
+      },
+      "save": "저장",
+      "saving": "저장 중…",
+      "saved": "버전 {version} 을(를) 저장했습니다",
+      "unchanged": "저장할 변경이 없습니다",
+      "testRun": "시험 실행",
+      "saveFirst": "실행하기 전에 변경을 저장하세요.",
+      "fitView": "전체 보기",
+      "tidy": "자동 정렬",
+      "json": "JSON",
+      "addNode": "노드 추가",
+      "palette": "노드",
+      "groups": {
+        "triggers": "시작 방식",
+        "session": "세션",
+        "agent": "코딩 CLI",
+        "host": "호스트",
+        "flow": "흐름"
+      },
+      "insertHere": "여기에 노드 넣기",
+      "deleteEdge": "연결 삭제",
+      "condition": "따라갈 조건",
+      "edgeMenu": "{from} 에서 {to} 로 가는 연결",
+      "deleteNode": "노드 삭제",
+      "problems": "문제",
+      "problemCount": "문제 {count}개",
+      "noProblems": "문제 없음",
+      "unsaved": "저장 안 됨",
+      "leaveTitle": "저장하지 않고 나갈까요?",
+      "leaveWarning": "이 워크플로의 변경이 저장되지 않았고 사라집니다.",
+      "leave": "나가기",
+      "readOnly": "소유자나 관리자만 이 워크플로를 바꿀 수 있습니다.",
+      "canvas": "워크플로 그래프",
+      "version": "버전 {version}",
+      "back": "워크플로",
+      "nodeProblems": "이 노드의 문제 {count}개",
+      "runsLink": "실행 목록 열기",
+      "zoomIn": "확대",
+      "zoomOut": "축소"
+    },
+    "sheet": {
+      "name": "이름",
+      "namePlaceholder": "그래프에 종류 대신 보입니다",
+      "id": "노드 ID",
+      "errorHandling": "시간 제한과 오류",
+      "automatic": "자동: 이 노드 앞의 유일한 세션 고르기",
+      "programUnknown": "범위 안의 호스트가 아직 코딩 CLI 를 보고하지 않아 알려진 것을 모두 보여 줍니다.",
+      "programNotReported": "{program} (범위 안의 호스트가 보고하지 않음)",
+      "noPrograms": "범위 안의 어떤 호스트도 코딩 CLI 를 보고하지 않습니다.",
+      "effortDefault": "CLI 기본값",
+      "effortUnsupported": "이 CLI 에는 노력 수준 설정이 없습니다.",
+      "onePerLine": "한 줄에 하나씩",
+      "commaSeparated": "쉼표로 구분",
+      "addOption": "선택지 추가",
+      "removeOption": "{label} 선택지 삭제",
+      "optionId": "ID",
+      "optionLabel": "표시 이름",
+      "triggerType": "시작 방식",
+      "anyHost": "범위 안의 모든 호스트",
+      "unset": "지정 안 함",
+      "done": "완료",
+      "constraintNumber": "{min}~{max} 사이의 정수",
+      "constraintText": "최대 {max}자",
+      "constraintChoice": "목록에 있는 값 중 하나",
+      "templateHint": "{{ inputs.이름 }}, {{ trigger.body.필드 }}, {{ nodes.ID.output.필드 }} 를 쓸 수 있습니다."
+    },
+    "fields": {
+      "cron": "일정(cron)",
+      "timezone": "시간대",
+      "signature": "서명 요구",
+      "want": "세션",
+      "program": "프로그램",
+      "hostIds": "호스트",
+      "tags": "호스트 태그",
+      "keepFree": "호스트마다 비워 둘 수",
+      "leaseTtlSec": "점유 시간(초)",
+      "session": "대상 세션",
+      "model": "모델",
+      "effort": "노력 수준",
+      "permissionMode": "권한",
+      "cwd": "작업 디렉터리",
+      "text": "프롬프트",
+      "submit": "붙여넣은 뒤 Enter 누르기",
+      "command": "명령",
+      "args": "인자",
+      "execTimeoutMs": "명령 시간 제한(ms)",
+      "title": "제목",
+      "message": "메시지",
+      "options": "선택지",
+      "level": "수준",
+      "left": "값",
+      "op": "비교",
+      "right": "비교 대상",
+      "ms": "대기(ms)",
+      "hostId": "호스트",
+      "name": "이름",
+      "timeoutMs": "단계 시간 제한(ms)",
+      "retry": "재시도",
+      "retryAttempts": "재시도 횟수",
+      "retryDelayMs": "재시도 간격(ms)",
+      "onError": "실패하면"
+    },
+    "values": {
+      "want": {
+        "shell": "빈 셸",
+        "idle": "쉬고 있는 코딩 CLI"
+      },
+      "permissionMode": {
+        "default": "평소처럼 묻기",
+        "acceptEdits": "편집 허용",
+        "bypass": "아무것도 묻지 않기(우회)"
+      },
+      "level": {
+        "info": "정보",
+        "warning": "경고",
+        "error": "오류"
+      },
+      "op": {
+        "eq": "같음",
+        "ne": "같지 않음",
+        "contains": "포함",
+        "matches": "패턴과 일치",
+        "gt": "보다 큼",
+        "lt": "보다 작음",
+        "exists": "있음"
+      },
+      "onError": {
+        "stop": "실행 멈춤",
+        "continue": "계속"
+      }
+    },
+    "conditions": {
+      "success": "성공하면",
+      "failure": "실패하면",
+      "idle": "쉬면",
+      "waiting": "물어보면",
+      "true": "참이면",
+      "false": "거짓이면"
+    },
+    "nodeTypes": {
+      "trigger.manual": {
+        "label": "수동 시작",
+        "description": "사람이 입력을 채워 시작합니다."
+      },
+      "trigger.schedule": {
+        "label": "일정",
+        "description": "시간대에 맞춘 cron 일정으로 시작합니다."
+      },
+      "trigger.webhook": {
+        "label": "웹훅",
+        "description": "다른 시스템이 URL 을 호출해 시작합니다. 실행은 먼저 승인을 기다립니다."
+      },
+      "session.pick": {
+        "label": "세션 고르기",
+        "description": "사람이 자동 입력을 허용한 빈 세션을 골라 점유합니다."
+      },
+      "agent.start": {
+        "label": "코딩 CLI 시작",
+        "description": "고른 셸에서 코딩 CLI 를 띄우고 준비될 때까지 기다립니다."
+      },
+      "agent.prompt": {
+        "label": "프롬프트 보내기",
+        "description": "코딩 CLI 에 글을 붙여넣고 제출합니다."
+      },
+      "agent.wait": {
+        "label": "CLI 기다리기",
+        "description": "코딩 CLI 가 쉬거나 무언가 물을 때까지 기다립니다."
+      },
+      "session.screen": {
+        "label": "화면 읽기",
+        "description": "세션에 보이는 내용을 읽습니다."
+      },
+      "lease.release": {
+        "label": "세션 돌려주기",
+        "description": "세션을 사람에게 돌려줍니다."
+      },
+      "host.exec": {
+        "label": "명령 실행",
+        "description": "세션의 호스트나 지정한 호스트에서 정해진 명령을 실행합니다."
+      },
+      "approval": {
+        "label": "승인 요청",
+        "description": "사람에게 묻고, 고른 선택지로 갈래를 정합니다."
+      },
+      "notify": {
+        "label": "알림",
+        "description": "소유자에게 알립니다."
+      },
+      "condition": {
+        "label": "조건",
+        "description": "두 값을 비교해 결과에 따라 갈래를 나눕니다."
+      },
+      "delay": {
+        "label": "지연",
+        "description": "잠시 기다립니다."
+      }
+    },
+    "issues": {
+      "FIELD_REQUIRED": "필수입니다.",
+      "FIELD_INVALID": "여기에 쓸 수 없는 값입니다.",
+      "UNKNOWN_FIELD": "이 버전의 pdmux 가 모르는 필드입니다.",
+      "TEMPLATE_SYNTAX": "{{ … }} 자리 표시가 올바르게 쓰이지 않았습니다.",
+      "TEMPLATE_UNKNOWN_INPUT": "워크플로에 없는 입력을 가리킵니다.",
+      "TEMPLATE_UNKNOWN_NODE": "이 노드보다 먼저 실행되지 않는 노드를 가리킵니다.",
+      "SESSION_REF_INVALID": "이 노드보다 먼저 실행되는 세션 고르기를 가리켜야 합니다.",
+      "SESSION_REF_REQUIRED": "이 노드가 쓸 세션 고르기를 정하세요.",
+      "BYPASS_NOT_ALLOWED": "쓰려면 워크플로 설정에서 「우회 허용」을 켜세요.",
+      "TRIGGER_MISSING": "워크플로는 시작 방식 하나로 시작합니다.",
+      "TRIGGER_MULTIPLE": "워크플로의 시작 방식은 하나뿐입니다.",
+      "TRIGGER_NOT_ROOT": "시작 방식으로 들어오는 연결은 둘 수 없습니다.",
+      "EDGE_BAD_CONDITION": "이 노드는 이 조건을 낼 수 없습니다.",
+      "EDGE_DUPLICATE": "같은 연결이 두 번 있습니다.",
+      "EDGE_UNKNOWN_NODE": "없는 노드를 잇습니다.",
+      "CYCLE": "고리 위에 있습니다. 워크플로는 앞으로만 진행합니다.",
+      "ORPHAN": "시작 방식에서 이곳으로 이어지는 연결이 없습니다.",
+      "DUPLICATE_ID": "같은 ID 가 두 번 쓰였습니다.",
+      "UNKNOWN_NODE_TYPE": "이 버전의 pdmux 가 모르는 노드 종류입니다.",
+      "SCHEMA_UNSUPPORTED": "pdmux.workflow/v1 문서가 아닙니다.",
+      "other": "정의에 문제가 있습니다."
+    },
+    "settings": {
+      "general": "일반",
+      "name": "이름",
+      "description": "설명",
+      "enabled": "켜짐",
+      "enabledHelp": "끄면 일정이나 웹훅을 포함해 아무것도 이 워크플로를 시작하지 않습니다.",
+      "draftHint": "이 설정은 편집 중인 초안의 일부입니다. 남기려면 저장하세요.",
+      "inputs": "입력",
+      "inputsHelp": "실행을 시작할 때 사람이 채우는 값입니다. 템플릿에서 {{ inputs.키 }} 로 씁니다.",
+      "addInput": "입력 추가",
+      "removeInput": "{key} 입력 삭제",
+      "noInputs": "입력이 없습니다.",
+      "inputKey": "키",
+      "inputLabel": "표시 이름",
+      "inputType": "종류",
+      "inputRequired": "필수",
+      "inputDefault": "기본값",
+      "inputOptions": "선택지",
+      "inputTypes": {
+        "string": "짧은 글",
+        "text": "긴 글",
+        "number": "숫자",
+        "boolean": "예·아니요",
+        "select": "선택"
+      },
+      "scope": "호스트",
+      "scopeHelp": "세션 고르기는 이 호스트만 봅니다. 고르지 않으면 모든 호스트를 봅니다.",
+      "scopeTags": "호스트 태그",
+      "maxRuns": "동시 실행 수",
+      "maxRunsHelp": "이 워크플로의 실행이 동시에 몇 개까지 열려 있을 수 있는지입니다. 비우면 따로 제한하지 않습니다.",
+      "allowBypass": "우회 허용",
+      "allowBypassHelp": "코딩 CLI 를 아무것도 묻지 않는 모드로 시작할 수 있게 합니다. 관리자만 저장할 수 있습니다.",
+      "requireStartApproval": "웹훅 실행을 먼저 승인",
+      "requireStartApprovalHelp": "웹훅으로 시작한 실행은 사람이 승인해야 시작됩니다. 관리자만 끌 수 있습니다.",
+      "webhook": "웹훅",
+      "webhookHelp": "URL 과 서명 비밀값은 만들 때 한 번만 보입니다. 다시 만들면 이전 값은 무효가 됩니다.",
+      "webhookRotate": "새 URL 만들기",
+      "webhookConfigured": "URL 이 있습니다.",
+      "webhookMissing": "아직 URL 이 없습니다.",
+      "webhookSaveFirst": "먼저 웹훅 시작 방식으로 워크플로를 저장하세요.",
+      "webhookUrl": "URL",
+      "webhookSecret": "서명 비밀값",
+      "webhookShownOnce": "지금 복사하세요. 다시 보이지 않습니다."
+    },
+    "runs": {
+      "empty": "아직 실행이 없습니다.",
+      "refresh": "새로 고침",
+      "columns": {
+        "status": "상태",
+        "trigger": "시작한 쪽",
+        "version": "버전",
+        "created": "만든 시각",
+        "finished": "끝난 시각"
+      },
+      "byTrigger": {
+        "manual": "사람",
+        "schedule": "일정",
+        "webhook": "웹훅"
+      }
+    },
+    "json": {
+      "title": "워크플로 문서",
+      "description": "편집 중인 초안을 JSON 으로 보여 줍니다. 고친 뒤 적용하면 초안이 바뀌고, 그래프는 서버와 같은 방식으로 검사합니다.",
+      "apply": "적용",
+      "invalid": "JSON 객체가 아닙니다.",
+      "download": "내려받기"
+    }
   }
 }

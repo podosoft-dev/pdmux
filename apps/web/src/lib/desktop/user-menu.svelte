@@ -75,7 +75,7 @@
     {#if user}<DropdownMenu.Label class="flex items-center gap-2 py-1.5 font-normal" data-testid="shell-user-identity"><ProfileIdentity {user} /></DropdownMenu.Label>
     {:else}<DropdownMenu.Label class="text-muted-foreground font-normal">{i18n.t.desktop.profile.signedOut}</DropdownMenu.Label><DropdownMenu.Item disabled={busy} onSelect={signIn} data-testid="shell-user-signin"><LogInIcon class="mr-2 size-4" />{i18n.t.desktop.profile.signIn}</DropdownMenu.Item>{/if}
     <DropdownMenu.Separator />
-    <ShellNavigationMenu />
+    <ShellNavigationMenu workflows={false} />
     {#if user}
       <DropdownMenu.Item disabled={busy} onSelect={() => openAccount("account")} data-testid="shell-user-account"><UserIcon class="mr-2 size-4" />{i18n.t.nav.account}</DropdownMenu.Item>
       {#if admin}<DropdownMenu.Item disabled={busy} onSelect={() => openAccount("admin")} data-testid="shell-user-admin"><ShieldIcon class="mr-2 size-4" />{i18n.t.dash.adminConsole}</DropdownMenu.Item>{/if}

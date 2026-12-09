@@ -1,0 +1,80 @@
+<script lang="ts">
+  /**
+   * Importing an exported document. The text goes to `POST /workflows/import` as it is:
+   * the server checks every field with `parseWorkflow`, and an unknown field is refused
+   * rather than dropped, so this never "cleans up" what it was given.
+   */
+  import { goto } from "$app/navigation";
+  import { toast } from "svelte-sonner";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import { Label } from "#lib/components/ui/label/index.js";
+  import { Textarea } from "#lib/components/ui/textarea/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { workflowsApi } from "../api";
+  import { workflowError } from "../wording";
+
+  let { open = $bindable(false) }: { open?: boolean } = $props();
+
+  const i18n = getI18n();
+  const copy = $derived(i18n.t.workflows);
+  let text = $state("");
+  let problem = $state("");
+  let busy = $state(false);
+  let fileInput = $state<HTMLInputElement | null>(null);
+
+  $effect(() => {
+    if (!open) {
+      text = "";
+      problem = "";
+    }
+  });
+
+  async function readFile(event: Event & { currentTarget: HTMLInputElement }): Promise<void> {
+    const file = event.currentTarget.files?.[0];
+    if (file) text = await file.text();
+  }
+
+  async function submit(): Promise<void> {
+    if (busy) return;
+    let document: unknown;
+    try {
+      document = JSON.parse(text);
+    } catch {
+      problem = copy.importDialog.invalidJson;
+      return;
+    }
+    busy = true;
+    problem = "";
+    try {
+      const created = await workflowsApi.importDocument(document);
+      toast.success(fmt(copy.created, { name: created.name }));
+      open = false;
+      await goto(`/workflows/${created.id}`);
+    } catch (cause) {
+      problem = workflowError(cause, copy);
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<Dialog.Root bind:open>
+  <Dialog.Content class="max-h-[90dvh] overflow-y-auto" data-testid="workflow-import">
+    <Dialog.Header>
+      <Dialog.Title>{copy.importDialog.title}</Dialog.Title>
+      <Dialog.Description>{copy.importDialog.description}</Dialog.Description>
+    </Dialog.Header>
+    <div class="grid gap-2">
+      <Label for="workflow-import-text">{copy.importDialog.label}</Label>
+      <Textarea id="workflow-import-text" rows={10} class="font-mono text-xs" bind:value={text} data-testid="workflow-import-text" />
+      <input bind:this={fileInput} type="file" accept="application/json,.json" class="hidden" onchange={readFile} />
+      <Button variant="outline" size="sm" class="w-fit" onclick={() => fileInput?.click()}>{copy.importDialog.file}</Button>
+      {#if problem}<p class="text-destructive text-sm" data-testid="workflow-import-problem">{problem}</p>{/if}
+    </div>
+    <Dialog.Footer>
+      <Button variant="outline" onclick={() => (open = false)}>{i18n.t.dash.form.cancel}</Button>
+      <Button disabled={busy || text.trim() === ""} onclick={submit} data-testid="workflow-import-submit">{copy.importDialog.submit}</Button>
+    </Dialog.Footer>
+  </Dialog.Content>
+</Dialog.Root>

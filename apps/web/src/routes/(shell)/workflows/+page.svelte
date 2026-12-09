@@ -1,0 +1,226 @@
+<script lang="ts">
+  /**
+   * The workflow list, inside the product shell so the fleet stays on the left.
+   *
+   * Every change re-reads the list (`app:workflows`) instead of patching rows in place:
+   * the API's answer carries the summary numbers (last run, the day's counts) that only
+   * it can compute.
+   */
+  import { goto, invalidate } from "$app/navigation";
+  import { toast } from "svelte-sonner";
+  import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
+  import PlusIcon from "@lucide/svelte/icons/plus";
+  import UploadIcon from "@lucide/svelte/icons/upload";
+  import DataTable, { type DataTableColumn } from "#lib/components/data-table.svelte";
+  import * as Alert from "#lib/components/ui/alert/index.js";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
+  import { Switch } from "#lib/components/ui/switch/index.js";
+  import * as Table from "#lib/components/ui/table/index.js";
+  import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
+  import PageHeading from "#lib/dashboard/components/page-heading.svelte";
+  import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { workflowsApi } from "#lib/workflows/api.js";
+  import ImportDialog from "#lib/workflows/components/import-dialog.svelte";
+  import RunDialog from "#lib/workflows/components/run-dialog.svelte";
+  import RunStatus from "#lib/workflows/components/run-status.svelte";
+  import TemplateGallery from "#lib/workflows/components/template-gallery.svelte";
+  import { typeLabel } from "#lib/workflows/node-form.js";
+  import type { WorkflowDetail, WorkflowSummary } from "#lib/workflows/types.js";
+  import { downloadJson, exportFileName, workflowError } from "#lib/workflows/wording.js";
+  import type { PageData } from "./$types";
+
+  let { data }: { data: PageData } = $props();
+  const i18n = getI18n();
+  const copy = $derived(i18n.t.workflows);
+
+  let galleryOpen = $state(false);
+  let importOpen = $state(false);
+  let deleting = $state<WorkflowSummary | null>(null);
+  let deleteOpen = $state(false);
+  let running = $state<WorkflowDetail | null>(null);
+  let runOpen = $state(false);
+  let toggling = $state<string | null>(null);
+
+  const isAdmin = $derived(data.user.role === "admin");
+  /** The API's rule (owner or fleet administrator), mirrored to hide controls that would 403. */
+  function mayChange(row: WorkflowSummary): boolean {
+    return row.ownerId === data.user.id || data.canManage;
+  }
+
+  const columns = $derived<DataTableColumn<WorkflowSummary>[]>([
+    { key: "name", label: copy.columns.name, sortable: true },
+    { key: "triggerType", label: copy.columns.trigger, sortable: true, hideBelow: "sm", value: (row) => typeLabel(row.triggerType, copy) },
+    { key: "enabled", label: copy.columns.enabled, class: "w-16" },
+    { key: "lastRun", label: copy.columns.lastRun, sortable: true, hideBelow: "md", value: (row) => row.lastRun?.createdAt ?? "" },
+    { key: "last24h", label: copy.columns.last24h, hideBelow: "lg" },
+    { key: "ownerName", label: copy.columns.owner, sortable: true, hideBelow: "lg" },
+    { key: "actions", label: copy.columns.actions, class: "w-12 text-right" },
+  ]);
+
+  async function refresh(): Promise<void> {
+    await invalidate("app:workflows");
+  }
+
+  async function toggle(row: WorkflowSummary, enabled: boolean): Promise<void> {
+    toggling = row.id;
+    try {
+      await workflowsApi.setEnabled(row.id, enabled);
+      toast.success(fmt(enabled ? copy.turnedOn : copy.turnedOff, { name: row.name }));
+      await refresh();
+    } catch (cause) {
+      toast.error(workflowError(cause, copy));
+    } finally {
+      toggling = null;
+    }
+  }
+
+  async function duplicate(row: WorkflowSummary): Promise<void> {
+    try {
+      const source = await workflowsApi.get(row.id);
+      const name = fmt(copy.copyName, { name: source.definition.name }).slice(0, 120);
+      const created = await workflowsApi.create({ ...source.definition, name });
+      toast.success(fmt(copy.created, { name: created.name }));
+      await refresh();
+    } catch (cause) {
+      toast.error(workflowError(cause, copy));
+    }
+  }
+
+  async function exportOne(row: WorkflowSummary): Promise<void> {
+    try {
+      downloadJson(await workflowsApi.exportDefinition(row.id), exportFileName(row.name));
+    } catch (cause) {
+      toast.error(workflowError(cause, copy));
+    }
+  }
+
+  async function openRun(row: WorkflowSummary): Promise<void> {
+    try {
+      running = await workflowsApi.get(row.id);
+      runOpen = true;
+    } catch (cause) {
+      toast.error(workflowError(cause, copy));
+    }
+  }
+
+  async function confirmDelete(): Promise<boolean> {
+    const row = deleting;
+    if (!row) return true;
+    try {
+      await workflowsApi.remove(row.id);
+      toast.success(fmt(copy.deleted, { name: row.name }));
+      await refresh();
+      return true;
+    } catch (cause) {
+      toast.error(workflowError(cause, copy));
+      return false;
+    }
+  }
+</script>
+
+<svelte:head><title>{copy.title} · PDMux</title></svelte:head>
+
+<!-- The shell owns the viewport, so this column owns its own scrolling (ARCHITECTURE §7). -->
+<div class="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-6" data-testid="workflows-page" data-pdmux-region="page">
+  <PageHeading title={copy.title} help={copy.help} testId="workflows-title">
+    {#if data.state !== "unavailable"}
+      <div class="flex flex-wrap items-center gap-2">
+        <Button variant="outline" size="sm" onclick={() => (importOpen = true)} data-testid="workflow-import-open">
+          <UploadIcon class="size-4" aria-hidden="true" />{copy.import}
+        </Button>
+        <Button size="sm" onclick={() => (galleryOpen = true)} data-testid="workflow-new">
+          <PlusIcon class="size-4" aria-hidden="true" />{copy.new}
+        </Button>
+      </div>
+    {/if}
+  </PageHeading>
+
+  {#if data.state === "unavailable"}
+    <Alert.Root data-testid="workflows-unavailable"><Alert.Description>{copy.unavailable}</Alert.Description></Alert.Root>
+  {:else}
+    {#if !data.runsEnabled}
+      <Alert.Root data-testid="workflows-disabled">
+        <Alert.Description class="flex flex-wrap items-center gap-2">
+          <span>{copy.disabledNotice}</span>
+          {#if isAdmin}<a class="underline underline-offset-4" href="/admin/settings">{copy.disabledLink}</a>{/if}
+        </Alert.Description>
+      </Alert.Root>
+    {/if}
+    {#if data.state === "failed"}
+      <Alert.Root variant="destructive" data-testid="workflows-failed"><Alert.Description>{copy.loadFailed}</Alert.Description></Alert.Root>
+    {:else}
+      <div class="w-full max-w-6xl" data-testid="workflows-table">
+        <DataTable {columns} rows={data.workflows} getKey={(row) => row.id} empty={copy.empty} ariaLabel={copy.title} perPage={25}>
+          {#snippet row(workflow, context)}
+            <Table.Cell class="max-w-0 min-w-32 font-medium">
+              <a class="block truncate hover:underline" href={`/workflows/${workflow.id}`} data-testid="workflow-row-name" data-workflow-id={workflow.id}>{workflow.name}</a>
+            </Table.Cell>
+            <Table.Cell class={context.cellClass("triggerType")}>{typeLabel(workflow.triggerType, copy)}</Table.Cell>
+            <Table.Cell>
+              <Switch
+                checked={workflow.enabled}
+                disabled={!mayChange(workflow) || toggling === workflow.id}
+                aria-label={fmt(copy.enabledLabel, { name: workflow.name })}
+                data-testid="workflow-row-enabled"
+                onCheckedChange={(checked) => toggle(workflow, checked)}
+              />
+            </Table.Cell>
+            <Table.Cell class={context.cellClass("lastRun")}>
+              {#if workflow.lastRun}
+                <span class="flex flex-wrap items-center gap-2">
+                  <RunStatus status={workflow.lastRun.status} />
+                  <span class="text-muted-foreground text-xs">{formatDateTime(workflow.lastRun.createdAt)}</span>
+                </span>
+              {:else}
+                <span class="text-muted-foreground">{copy.never}</span>
+              {/if}
+            </Table.Cell>
+            <Table.Cell class="text-muted-foreground tabular-nums {context.cellClass('last24h')}" data-testid="workflow-row-24h">
+              {fmt(copy.last24h, { ok: workflow.last24h.succeeded, failed: workflow.last24h.failed })}
+            </Table.Cell>
+            <Table.Cell class="text-muted-foreground {context.cellClass('ownerName')}">{workflow.ownerName}</Table.Cell>
+            <Table.Cell class="text-right">
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger>
+                  {#snippet child({ props })}
+                    <Button {...props} variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={fmt(copy.actions.menu, { name: workflow.name })} data-testid="workflow-row-actions">
+                      <EllipsisIcon class="size-4" aria-hidden="true" />
+                    </Button>
+                  {/snippet}
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Content align="end">
+                  {#if mayChange(workflow)}
+                    <DropdownMenu.Item onSelect={() => openRun(workflow)} data-testid="workflow-action-run">{copy.actions.run}</DropdownMenu.Item>
+                  {/if}
+                  <DropdownMenu.Item onSelect={() => goto(`/workflows/${workflow.id}`)} data-testid="workflow-action-edit">{copy.actions.edit}</DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={() => duplicate(workflow)} data-testid="workflow-action-duplicate">{copy.actions.duplicate}</DropdownMenu.Item>
+                  <DropdownMenu.Item onSelect={() => exportOne(workflow)} data-testid="workflow-action-export">{copy.actions.export}</DropdownMenu.Item>
+                  {#if mayChange(workflow)}
+                    <DropdownMenu.Separator />
+                    <DropdownMenu.Item class="text-destructive" onSelect={() => { deleting = workflow; deleteOpen = true; }} data-testid="workflow-action-delete">{copy.actions.delete}</DropdownMenu.Item>
+                  {/if}
+                </DropdownMenu.Content>
+              </DropdownMenu.Root>
+            </Table.Cell>
+          {/snippet}
+        </DataTable>
+      </div>
+    {/if}
+  {/if}
+</div>
+
+<TemplateGallery bind:open={galleryOpen} />
+<ImportDialog bind:open={importOpen} />
+{#if running}
+  <RunDialog bind:open={runOpen} workflowId={running.id} name={running.name} inputs={running.definition.inputs} onStarted={() => void refresh()} />
+{/if}
+<ConfirmDialog
+  bind:open={deleteOpen}
+  title={copy.deleteTitle}
+  warning={copy.deleteWarning}
+  label={deleting?.name ?? ""}
+  confirmLabel={copy.actions.delete}
+  testId="workflow-delete"
+  onConfirm={confirmDelete}
+/>

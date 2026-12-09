@@ -1,0 +1,39 @@
+import type { Component } from "svelte";
+import BellIcon from "@lucide/svelte/icons/bell";
+import BotIcon from "@lucide/svelte/icons/bot";
+import ClockIcon from "@lucide/svelte/icons/clock";
+import GitBranchIcon from "@lucide/svelte/icons/git-branch";
+import HourglassIcon from "@lucide/svelte/icons/hourglass";
+import LogOutIcon from "@lucide/svelte/icons/log-out";
+import MessageSquareIcon from "@lucide/svelte/icons/message-square";
+import MonitorIcon from "@lucide/svelte/icons/monitor";
+import PlayIcon from "@lucide/svelte/icons/play";
+import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
+import TerminalIcon from "@lucide/svelte/icons/terminal";
+import TimerIcon from "@lucide/svelte/icons/timer";
+import UserCheckIcon from "@lucide/svelte/icons/user-check";
+import WebhookIcon from "@lucide/svelte/icons/webhook";
+
+/** One lucide icon per node type, for the graph, the palette and the sheet. */
+export type NodeIcon = Component<{ class?: string }>;
+
+export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
+  "trigger.manual": PlayIcon,
+  "trigger.schedule": ClockIcon,
+  "trigger.webhook": WebhookIcon,
+  "session.pick": SquareTerminalIcon,
+  "agent.start": BotIcon,
+  "agent.prompt": MessageSquareIcon,
+  "agent.wait": HourglassIcon,
+  "session.screen": MonitorIcon,
+  "lease.release": LogOutIcon,
+  "host.exec": TerminalIcon,
+  approval: UserCheckIcon,
+  notify: BellIcon,
+  condition: GitBranchIcon,
+  delay: TimerIcon,
+};
+
+export function nodeIcon(type: string): NodeIcon {
+  return NODE_ICONS[type] ?? PlayIcon;
+}

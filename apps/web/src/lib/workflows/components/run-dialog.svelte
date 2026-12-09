@@ -1,0 +1,120 @@
+<script lang="ts">
+  /**
+   * Starting a run: the workflow's declared inputs as a form, then `POST …/runs`.
+   *
+   * Each value is coerced by `resolveInputs` from `@pdmux/core` — the function the API
+   * checks a start with — so a value the form accepts is a value the server accepts.
+   * Always a dialog, even with no inputs: a run acts on hosts as the owner, and one
+   * press on a list row should not be all it takes.
+   */
+  import { resolveInputs, type WorkflowInput } from "@pdmux/core";
+  import { toast } from "svelte-sonner";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import { Input } from "#lib/components/ui/input/index.js";
+  import { Label } from "#lib/components/ui/label/index.js";
+  import * as Select from "#lib/components/ui/select/index.js";
+  import { Switch } from "#lib/components/ui/switch/index.js";
+  import { Textarea } from "#lib/components/ui/textarea/index.js";
+  import { getI18n } from "#lib/i18n/index.js";
+  import { workflowsApi } from "../api";
+  import type { WorkflowRunView } from "../types";
+  import { workflowError } from "../wording";
+
+  let {
+    open = $bindable(false),
+    workflowId,
+    name,
+    inputs,
+    onStarted,
+  }: {
+    open?: boolean;
+    workflowId: string;
+    name: string;
+    inputs: readonly WorkflowInput[];
+    onStarted?: (run: WorkflowRunView) => void;
+  } = $props();
+
+  const i18n = getI18n();
+  const copy = $derived(i18n.t.workflows);
+  let values = $state<Record<string, string | boolean>>({});
+  let busy = $state(false);
+  let problems = $state<Record<string, string>>({});
+
+  // A reopened dialog starts from the defaults again.
+  $effect(() => {
+    if (!open) return;
+    const fresh: Record<string, string | boolean> = {};
+    for (const input of inputs) {
+      if (input.type === "boolean") fresh[input.key] = input.default === true;
+      else fresh[input.key] = input.default === undefined ? "" : String(input.default);
+    }
+    values = fresh;
+    problems = {};
+  });
+
+  async function start(): Promise<void> {
+    if (busy) return;
+    const given: Record<string, unknown> = {};
+    for (const input of inputs) {
+      const value = values[input.key];
+      if (value !== "" && value !== undefined) given[input.key] = value;
+    }
+    const resolved = resolveInputs(inputs, given);
+    if (!resolved.ok) {
+      problems = Object.fromEntries(resolved.issues.map((issue) => [issue.path.replace(/^inputs\./, ""), issue.code]));
+      return;
+    }
+    busy = true;
+    try {
+      const run = await workflowsApi.run(workflowId, resolved.values);
+      toast.success(copy.run.started);
+      open = false;
+      onStarted?.(run);
+    } catch (cause) {
+      toast.error(workflowError(cause, copy));
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<Dialog.Root bind:open>
+  <Dialog.Content data-testid="workflow-run-dialog" class="max-h-[90dvh] overflow-y-auto">
+    <Dialog.Header>
+      <Dialog.Title>{copy.run.title}</Dialog.Title>
+      <Dialog.Description class="break-words">{name}</Dialog.Description>
+    </Dialog.Header>
+    {#if inputs.length > 0}
+      <form class="grid gap-4" onsubmit={(event) => { event.preventDefault(); void start(); }}>
+        <p class="text-muted-foreground text-sm">{copy.run.description}</p>
+        {#each inputs as input (input.key)}
+          <div class="grid gap-1.5" data-testid="workflow-run-input" data-input={input.key}>
+            <Label for={`run-${input.key}`}>{input.label}{input.required ? " *" : ""}</Label>
+            {#if input.type === "boolean"}
+              <Switch id={`run-${input.key}`} checked={values[input.key] === true} onCheckedChange={(checked) => (values[input.key] = checked)} />
+            {:else if input.type === "select"}
+              <Select.Root type="single" value={String(values[input.key] ?? "")} onValueChange={(value) => (values[input.key] = value)}>
+                <Select.Trigger id={`run-${input.key}`} class="w-full">{values[input.key] || copy.run.choose}</Select.Trigger>
+                <Select.Content>
+                  {#each input.options ?? [] as option (option)}<Select.Item value={option}>{option}</Select.Item>{/each}
+                </Select.Content>
+              </Select.Root>
+            {:else if input.type === "text"}
+              <Textarea id={`run-${input.key}`} rows={4} value={String(values[input.key] ?? "")} oninput={(event) => (values[input.key] = event.currentTarget.value)} />
+            {:else}
+              <Input id={`run-${input.key}`} type={input.type === "number" ? "number" : "text"} value={String(values[input.key] ?? "")} oninput={(event) => (values[input.key] = event.currentTarget.value)} />
+            {/if}
+            {#if problems[input.key]}
+              <p class="text-destructive text-xs" data-testid="workflow-run-problem">{(copy.issues as Record<string, string>)[problems[input.key] ?? ""] ?? copy.issues.other}</p>
+            {/if}
+          </div>
+        {/each}
+      </form>
+    {/if}
+    <Dialog.Footer>
+      <Button variant="outline" onclick={() => (open = false)}>{i18n.t.dash.form.cancel}</Button>
+      <Button disabled={busy} onclick={start} data-testid="workflow-run-submit">{copy.run.submit}</Button>
+    </Dialog.Footer>
+  </Dialog.Content>
+</Dialog.Root>

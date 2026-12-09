@@ -1,0 +1,223 @@
+/**
+ * The node settings form, read off `WORKFLOW_NODE_TYPES`.
+ *
+ * ⚠ THE FORM HAS NO RULES OF ITS OWN. Which fields a node has, which are required, their
+ * bounds and choices all come from the spec in `@pdmux/core` that the API validates
+ * with, and whether a value is acceptable is `parseWorkflow`'s answer, shown on the
+ * field it names. What lives here is only presentation: which control draws a field,
+ * and the choices that depend on the fleet (programs the hosts reported, the picks a
+ * node can work on).
+ */
+import {
+  AI_PROGRAM_IDS,
+  ancestorsOf,
+  hostInWorkflowScope,
+  installedPrograms,
+  sessionNodeOf,
+  WORKFLOW_NODE_TYPES,
+  type WorkflowDefinition,
+  type WorkflowField,
+  type WorkflowIssue,
+  type WorkflowNode,
+} from "@pdmux/core";
+import { fmt } from "#lib/i18n/index.js";
+import type { Messages } from "#lib/i18n/messages.js";
+
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "effort" | "hosts" | "host";
+
+export interface FieldSpec {
+  name: string;
+  field: WorkflowField;
+  widget: FieldWidget;
+}
+
+/** A template longer than this is a paragraph, and gets a text area. */
+const PARAGRAPH = 1_024;
+
+function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget {
+  if (name === "program") return "program";
+  if (name === "effort" && type === "agent.start") return "effort";
+  if (name === "hostIds") return "hosts";
+  if (name === "hostId") return "host";
+  if (name === "tags") return "tags";
+  switch (field.kind) {
+    case "sessionRef":
+      return "session";
+    case "enum":
+      return "select";
+    case "boolean":
+      return "switch";
+    case "number":
+      return "number";
+    case "strings":
+    case "templates":
+      return "lines";
+    case "options":
+      return "options";
+    case "template":
+      return (field.maxLength ?? 0) > PARAGRAPH ? "textarea" : "text";
+    case "string":
+      return "text";
+  }
+}
+
+/** The fields a node type's form shows, in the spec's order. */
+export function nodeFields(type: string): FieldSpec[] {
+  const spec = WORKFLOW_NODE_TYPES[type];
+  if (!spec) return [];
+  return Object.entries(spec.fields).map(([name, field]) => ({ name, field, widget: widgetOf(type, name, field) }));
+}
+
+/**
+ * Effort levels each CLI takes, as its own `--help` lists them (2026-12-09: Claude Code
+ * 2.1.340 `--effort`, Codex 0.175.0 `model_reasoning_effort`). A CLI absent here has
+ * no effort option and the agent refuses one (`LAUNCH_EFFORT_UNSUPPORTED`), so the
+ * form offers none rather than a value that fails the start.
+ */
+export const EFFORT_CHOICES: Readonly<Record<string, readonly string[]>> = {
+  claude: ["low", "medium", "high", "xhigh", "max"],
+  codex: ["minimal", "low", "medium", "high", "xhigh"],
+};
+
+export interface ScopedHost {
+  id: string;
+  label: string;
+  tags: readonly string[];
+  aiPrograms?: unknown;
+}
+
+export interface ProgramChoices {
+  programs: string[];
+  /** No host in scope has reported its CLIs, so `programs` is every known one. */
+  unknown: boolean;
+}
+
+/** The pick a node's session comes from: itself for a pick, else the one it works on. */
+function pickConfig(definition: WorkflowDefinition, node: WorkflowNode): Record<string, unknown> {
+  if (node.type === "session.pick") return node.config;
+  const pickId = sessionNodeOf(definition, node);
+  return definition.nodes.find((candidate) => candidate.id === pickId)?.config ?? {};
+}
+
+/**
+ * The AI CLIs a node may name: those the hosts it can land on reported installed.
+ *
+ * The hosts are the ones `session.pick` looks at (`hostInWorkflowScope`, the engine's
+ * rule). Hosts whose agent never said are not counted as "none installed" — but when NO
+ * host in scope has said, the form falls back to every profile the agent knows and says
+ * so, rather than offering nothing on a fleet whose agents predate the report.
+ */
+export function programChoices(hosts: readonly ScopedHost[], definition: WorkflowDefinition, node: WorkflowNode): ProgramChoices {
+  const config = pickConfig(definition, node);
+  const reported = hosts
+    .filter((host) => hostInWorkflowScope(host, definition.hostScope, config))
+    .map((host) => installedPrograms(host.aiPrograms))
+    .filter((programs): programs is string[] => programs !== null);
+  if (reported.length === 0) return { programs: [...AI_PROGRAM_IDS], unknown: true };
+  const union = new Set(reported.flat());
+  const known: readonly string[] = AI_PROGRAM_IDS;
+  const ordered = [...known.filter((id) => union.has(id)), ...[...union].filter((id) => !known.includes(id)).sort()];
+  return { programs: ordered, unknown: false };
+}
+
+/** The `session.pick` nodes that run before `node`, which its `session` may name. */
+export function sessionChoices(definition: WorkflowDefinition, node: WorkflowNode): string[] {
+  const before = ancestorsOf(definition, node.id);
+  return definition.nodes.filter((candidate) => candidate.type === "session.pick" && before.has(candidate.id)).map((candidate) => candidate.id);
+}
+
+/** A config with `name` set, or removed when the value is empty — absent is how "unset" is written. */
+export function withField(config: Record<string, unknown>, name: string, value: unknown): Record<string, unknown> {
+  const next = { ...config };
+  const empty = value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
+  if (empty) delete next[name];
+  else next[name] = value;
+  return next;
+}
+
+/** One item per line; blank lines dropped. */
+export function linesOf(text: string): string[] {
+  return text.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+}
+
+export function tagsOf(text: string): string[] {
+  return text.split(",").map((tag) => tag.trim()).filter((tag) => tag.length > 0);
+}
+
+type Copy = Messages["workflows"];
+
+/** The constraint a field's spec states, for the hint under it. */
+export function constraintText(field: WorkflowField, copy: Copy): string | null {
+  if (field.kind === "number") return fmt(copy.sheet.constraintNumber, { min: field.min ?? 0, max: field.max ?? Number.MAX_SAFE_INTEGER });
+  if (field.kind === "enum") return copy.sheet.constraintChoice;
+  if ((field.kind === "string" || field.kind === "template") && field.maxLength) return fmt(copy.sheet.constraintText, { max: field.maxLength });
+  return null;
+}
+
+/**
+ * An issue in the reader's language. The code decides the sentence; the field's own
+ * constraint is added to a bare "not valid", since the code alone cannot say which bound
+ * was crossed.
+ */
+export function issueText(issue: Pick<WorkflowIssue, "code">, copy: Copy, field?: WorkflowField): string {
+  const sentences = copy.issues as Record<string, string>;
+  const sentence = sentences[issue.code] ?? copy.issues.other;
+  if (issue.code !== "FIELD_INVALID" || !field) return sentence;
+  const constraint = constraintText(field, copy);
+  return constraint ? `${sentence} ${constraint}` : sentence;
+}
+
+/** A node's title on the graph and in the sheet: its own name, or its type's label. */
+export function nodeTitle(node: Pick<WorkflowNode, "type" | "name">, copy: Copy): string {
+  if (node.name) return node.name;
+  const label = (copy.nodeTypes as Record<string, { label: string } | undefined>)[node.type]?.label;
+  return label ?? node.type;
+}
+
+export function typeLabel(type: string, copy: Copy): string {
+  return (copy.nodeTypes as Record<string, { label: string } | undefined>)[type]?.label ?? type;
+}
+
+export function conditionLabel(when: string, copy: Copy): string {
+  return (copy.conditions as Record<string, string>)[when] ?? when;
+}
+
+/** A one-line summary of what a node will do, for its card. */
+export function nodeSummary(node: WorkflowNode, copy: Copy): string {
+  const config = node.config;
+  const text = (value: unknown): string => (typeof value === "string" ? value : "");
+  switch (node.type) {
+    case "trigger.schedule":
+      return [text(config.cron), text(config.timezone)].filter(Boolean).join(" · ");
+    case "session.pick": {
+      const want = (copy.values.want as Record<string, string>)[text(config.want)] ?? "";
+      return [want, text(config.program)].filter(Boolean).join(" · ");
+    }
+    case "agent.start":
+      return [text(config.program), text(config.model), text(config.effort)].filter(Boolean).join(" · ");
+    case "agent.prompt":
+      return text(config.text).replace(/\s+/g, " ");
+    case "host.exec":
+      return [text(config.command), ...(Array.isArray(config.args) ? config.args.map(String) : [])].join(" ");
+    case "approval":
+    case "notify":
+      return text(config.title);
+    case "condition": {
+      const op = (copy.values.op as Record<string, string>)[text(config.op)] ?? text(config.op);
+      return [text(config.left), op, text(config.right)].filter(Boolean).join(" ");
+    }
+    case "delay":
+      return typeof config.ms === "number" ? `${Math.round(config.ms / 1000)} s` : "";
+    default:
+      return "";
+  }
+}
+
+/** The palette's groups, by what a node acts on. */
+export function paletteGroup(type: string): "triggers" | "session" | "agent" | "host" | "flow" {
+  if (type.startsWith("trigger.")) return "triggers";
+  if (type.startsWith("agent.")) return "agent";
+  if (type === "session.pick" || type === "session.screen" || type === "lease.release") return "session";
+  if (type === "host.exec") return "host";
+  return "flow";
+}
