@@ -437,3 +437,54 @@ describe("[TC-PDHOST-016] moving a host to another account", () => {
     expect((await service.get(ORG_A, host.id)).organizationId).toBe(ORG_A);
   });
 });
+
+describe("[TC-PDWEB-059] host list change notices", () => {
+  it("names the scope of every change to its host list, both scopes on a move", async () => {
+    // Without these the other browsers learned of a new, renamed or deleted host only at
+    // their next poll, and a deleted one was dropped by the stream's id filter outright.
+    const { service } = build([], { "b@example.com": "user-b" });
+    const seen: string[] = [];
+    service.setListChangeListener((change) => { seen.push(`${change.type} ${change.scopeId}`); });
+
+    const host = await service.create(ORG_A, { label: "build-01" });
+    const other = await service.create(ORG_A, { label: "build-02" });
+    await service.update(ORG_A, host.id, { label: "build-01a" });
+    await service.setEnabled(ORG_A, host.id, false);
+    await service.reorder(ORG_A, [other.id, host.id]);
+    await service.move(ORG_A, other.id, "b@example.com");
+    await service.remove(ORG_A, host.id);
+
+    expect(seen).toEqual([
+      `host.created ${ORG_A}`,
+      `host.created ${ORG_A}`,
+      `host.edited ${ORG_A}`,
+      `host.edited ${ORG_A}`,
+      `host.reordered ${ORG_A}`,
+      `host.moved ${ORG_A}`,
+      "host.moved personal:user-b",
+      `host.removed ${ORG_A}`,
+    ]);
+  });
+
+  it("announces nothing for a change that was refused", async () => {
+    const { service } = build();
+    await service.create(ORG_A, { label: "build-01" });
+    const seen: string[] = [];
+    service.setListChangeListener((change) => { seen.push(change.type); });
+
+    await expectAppException(service.create(ORG_A, { label: "build-01" }), "HOST_LABEL_TAKEN");
+    await expectAppException(service.remove(ORG_B, "missing"), "HOST_NOT_FOUND");
+    expect(seen).toEqual([]);
+  });
+
+  it("keeps a saved change when announcing it throws", async () => {
+    const warn = spyOn(ProductLogger.prototype, "warn").mockImplementation(() => undefined);
+    const { service } = build();
+    service.setListChangeListener(() => { throw new Error("bus down"); });
+
+    const host = await service.create(ORG_A, { label: "build-01" });
+    expect(await service.get(ORG_A, host.id)).toMatchObject({ label: "build-01" });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Announce host change failed"));
+    warn.mockRestore();
+  });
+});

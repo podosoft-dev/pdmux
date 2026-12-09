@@ -166,6 +166,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     dataSource,
     dataSource.getRepository(ServiceExposure),
   );
+  hosts.setListChangeListener((change) => events.publish(change));
   const hostServices = new HostServicesService(dataSource.getRepository(HostService), hosts);
   const hostGitRoots = new HostGitRootsService(dataSource.getRepository(HostGitRoot), hosts);
   const cloudflare = new CloudflareService(

@@ -169,3 +169,39 @@ describe("[TC-PDAGENT-130] the fleet stream ends when the API stops", () => {
     } finally { await reader.cancel(); }
   });
 });
+
+describe("[TC-PDWEB-059] host list changes reach the scope that saw them", () => {
+  it("tells the scope about a host it no longer lists, and no other scope", async (): Promise<void> => {
+    // A deleted host is gone from `listIds` by the time the notice arrives, so matching
+    // by id alone dropped the one notice that should remove it from other browsers.
+    const state = fixture();
+    const abort = new AbortController();
+    const response = await fleetEventResponse(new Request("http://localhost/fleet/events", { signal: abort.signal }), state.dependencies);
+    const reader = response.body!.getReader();
+    const decode = new TextDecoder();
+    try {
+      await reader.read();
+      state.publish({ type: "host.removed", hostId: "deleted", scopeId: "personal:someone-else" });
+      const next = reader.read();
+      expect(await Promise.race([next.then(() => "leak"), Bun.sleep(350).then(() => "quiet")])).toBe("quiet");
+      state.publish({ type: "host.removed", hostId: "deleted", scopeId: "personal:owner" });
+      expect(decode.decode((await next).value)).toBe('data: {"type":"hosts.changed"}\n\n');
+    } finally { abort.abort(); await reader.cancel(); }
+  });
+
+  it("says hosts.changed when a burst overflows what one flush remembers", async (): Promise<void> => {
+    // Past the limit a notice is not remembered, so it cannot be checked against the
+    // scope; the owned host arriving last must still reach this browser.
+    const state = fixture();
+    const abort = new AbortController();
+    const response = await fleetEventResponse(new Request("http://localhost/fleet/events", { signal: abort.signal }), state.dependencies);
+    const reader = response.body!.getReader();
+    const decode = new TextDecoder();
+    try {
+      await reader.read();
+      for (let index = 0; index < 300; index += 1) state.publish({ type: "host.heartbeat", hostId: `foreign-${index}` });
+      state.publish({ type: "host.heartbeat", hostId: "owned" });
+      expect(decode.decode((await reader.read()).value)).toBe('data: {"type":"hosts.changed"}\n\n');
+    } finally { abort.abort(); await reader.cancel(); }
+  });
+});

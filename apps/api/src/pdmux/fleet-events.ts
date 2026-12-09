@@ -13,16 +13,27 @@ export interface FleetEventDependencies {
   shutdown: Pick<Shutdown, "onShutdown">;
 }
 
+/** Distinct ids and scopes one flush remembers; past it every listener is told to re-read. */
+const PENDING_LIMIT = 256;
+
 /**
  * Send bounded invalidations; host payloads still use the authorized REST view.
  * `resync` replaces `hosts.changed` after the event bus was interrupted: notices
  * published meanwhile never arrived, so the client reloads everything it shows.
+ *
+ * A notice that names its `scopeId` is matched by scope instead of by the hosts
+ * the scope lists now: a host that was deleted or moved away is no longer listed,
+ * and matching by id alone dropped exactly the notices that should remove it.
+ * When more notices arrive in one flush than it remembers, the stream says
+ * `hosts.changed` instead of guessing which ones were someone else's.
  */
 export async function fleetEventResponse(request: Request, dependencies: FleetEventDependencies): Promise<Response> {
   await dependencies.auth.guard(request);
   await dependencies.auth.requireSession(request);
   const encoder = new TextEncoder();
   const pending = new Set<string>();
+  const pendingScopes = new Set<string>();
+  let overflowed = false;
   let closed = false;
   let busy = false;
   let resync = false;
@@ -33,7 +44,12 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
   const unsubscribe: Unsubscribe = await dependencies.events.subscribe((event: unknown): void => {
     if (typeof event !== "object" || event === null || !("type" in event) || !("hostId" in event)) return;
     if (typeof event.type !== "string" || !event.type.startsWith("host.") || typeof event.hostId !== "string") return;
-    if (pending.size < 256) pending.add(event.hostId);
+    const scopeId = "scopeId" in event && typeof event.scopeId === "string" ? event.scopeId : null;
+    if (scopeId !== null) {
+      if (pendingScopes.size < PENDING_LIMIT || pendingScopes.has(scopeId)) pendingScopes.add(scopeId);
+      else overflowed = true;
+    } else if (pending.size < PENDING_LIMIT || pending.has(event.hostId)) pending.add(event.hostId);
+    else overflowed = true;
   });
   const stopResync = dependencies.events.onInterruption((): void => { resync = true; });
   const cleanup = (): void => {
@@ -44,6 +60,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
     stopShutdown();
     void Promise.resolve(unsubscribe()).catch(() => undefined);
     pending.clear();
+    pendingScopes.clear();
     request.signal.removeEventListener("abort", closeStream);
   };
   const stream = new ReadableStream<Uint8Array>({
@@ -56,10 +73,15 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
         return true;
       };
       const flush = async (): Promise<void> => {
-        if (closed || busy || (!resync && pending.size === 0 && Date.now() - lastHeartbeat < 5_000)) return;
+        const quiet = pending.size === 0 && pendingScopes.size === 0 && !overflowed;
+        if (closed || busy || (!resync && quiet && Date.now() - lastHeartbeat < 5_000)) return;
         busy = true;
         const changed = new Set(pending);
+        const changedScopes = new Set(pendingScopes);
+        const overflow = overflowed;
         pending.clear();
+        pendingScopes.clear();
+        overflowed = false;
         try {
           // Membership and selected organization can change during a long connection.
           const fresh = new Request(request.url, { headers: request.headers });
@@ -69,9 +91,14 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
             // Kept until a full queue has room: it covers every change since.
             if (send("resync")) resync = false;
           } else {
-            const ids = changed.size > 0 ? await dependencies.hosts.listIds(resolveScopeId(session)) : [];
-            if (closed) return;
-            if (ids.some(id => changed.has(id))) send("hosts.changed");
+            const scope = resolveScopeId(session);
+            if (overflow || changedScopes.has(scope)) {
+              send("hosts.changed");
+            } else {
+              const ids = changed.size > 0 ? await dependencies.hosts.listIds(scope) : [];
+              if (closed) return;
+              if (ids.some(id => changed.has(id))) send("hosts.changed");
+            }
           }
           if (Date.now() - lastHeartbeat >= 5_000) {
             send("heartbeat");

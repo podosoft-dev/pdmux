@@ -11,6 +11,12 @@ export const HOST_EVENTS_TOPIC = "pdmux.hosts";
 export interface HostEvent {
   type: `host.${string}`;
   hostId: string;
+  /**
+   * The scope whose host list changed. Set it when the host may no longer be
+   * listed in that scope (removed, moved away): `/fleet/events` then matches the
+   * scope instead of looking the id up in a list it has already left.
+   */
+  scopeId?: string;
 }
 
 export type HostEventListener = (event: unknown) => void;

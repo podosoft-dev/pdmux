@@ -44,6 +44,17 @@ export type HostEnabledChangeListener = (hostId: string, enabled: boolean) => Pr
  * Same registration seam and the same one-way dependency as the listener above.
  */
 export type HostRemovedListener = (hostId: string) => Promise<void> | void;
+/**
+ * A scope's host list changed through this service: a host was registered, edited,
+ * removed, re-ordered, toggled, or moved to another scope. Wired to the host event
+ * bus so other browsers re-read their list at once instead of at their next poll.
+ */
+export interface HostListChange {
+  type: `host.${string}`;
+  hostId: string;
+  scopeId: string;
+}
+export type HostListChangeListener = (change: HostListChange) => void;
 export type HostRemovingListener = (hostId: string, organizationId: string) => Promise<void> | void;
 export type HostViewExtension = (organizationId: string, views: HostView[]) => Promise<HostView[]>;
 export type HostMovingListener = (hostId: string, organizationId: string) => Promise<void> | void;
@@ -100,6 +111,7 @@ export class HostsService {
   private enrollmentIssuer: EnrollmentIssuer | null = null;
   private enabledChangeListener: HostEnabledChangeListener = () => {};
   private removedListener: HostRemovedListener = () => {};
+  private listChangeListener: HostListChangeListener = () => {};
   private removingListener: HostRemovingListener = () => {};
   private nativeConnectionGuard: (scope: string, id: string) => Promise<void> = async () => undefined;
   private movingListener: HostMovingListener = () => {};
@@ -141,6 +153,20 @@ export class HostsService {
   /** Called once by the agent disconnect service at startup (same reason). */
   setRemovedListener(listener: HostRemovedListener): void {
     this.removedListener = listener;
+  }
+
+  /** Called once at startup with the host event bus (same reason). */
+  setListChangeListener(listener: HostListChangeListener): void {
+    this.listChangeListener = listener;
+  }
+
+  /** Best-effort, after the write: a notice that fails must not undo a saved change. */
+  private announce(type: HostListChange["type"], hostId: string, scopeId: string): void {
+    try {
+      this.listChangeListener({ type, hostId, scopeId });
+    } catch (error) {
+      this.logger.warn(`Announce host change failed type=${type} host=${hostId}: ${String(error)}`);
+    }
   }
 
   /** External provider cleanup runs before the irreversible database cascade. */
@@ -301,7 +327,9 @@ export class HostsService {
       capabilities: [],
       connectorCapabilities: { cloudflared: false },
     });
-    return this.hosts.save(host);
+    const saved = await this.hosts.save(host);
+    this.announce("host.created", saved.id, organizationId);
+    return saved;
   }
 
   /**
@@ -363,6 +391,7 @@ export class HostsService {
     // `PATCH /hosts/:id {enabled:false}` is the toggle most operators actually use,
     // so it has to enforce the flag exactly like the dedicated endpoint below.
     if (dto.enabled !== undefined) await this.notifyEnabledChanged(saved.id, saved.enabled);
+    this.announce("host.edited", saved.id, organizationId);
     return saved;
   }
 
@@ -386,6 +415,7 @@ export class HostsService {
     await this.removingListener(host.id, organizationId);
     await this.hosts.delete({ id: host.id });
     await this.notifyRemoved(host.id);
+    this.announce("host.removed", host.id, organizationId);
     return { id: host.id, label: host.label };
   }
 
@@ -394,6 +424,7 @@ export class HostsService {
     host.enabled = enabled;
     const saved = await this.hosts.save(host);
     await this.notifyEnabledChanged(saved.id, saved.enabled);
+    this.announce("host.edited", saved.id, organizationId);
     return saved;
   }
 
@@ -436,6 +467,8 @@ export class HostsService {
     for (const assignment of assignments) {
       await this.hosts.update({ id: assignment.id, organizationId }, { sortOrder: assignment.sortOrder });
     }
+    const first = assignments[0];
+    if (first) this.announce("host.reordered", first.id, organizationId);
     return this.list(organizationId);
   }
 
@@ -522,6 +555,9 @@ export class HostsService {
       { id: host.id, organizationId },
       { organizationId: target, sortOrder: await this.nextSortOrder(target) },
     );
+    // Both scopes' lists changed: the host left one and joined the other.
+    this.announce("host.moved", host.id, organizationId);
+    this.announce("host.moved", host.id, target);
     return this.get(target, host.id);
   }
 
