@@ -64,6 +64,8 @@ export interface RunView {
   trigger: string;
   code: string | null;
   message: string | null;
+  /** Whose authority the run acts with: the one, with a fleet administrator, who may cancel it. */
+  ownerId: string;
   ownerName: string;
   startedByName: string | null;
   createdAt: string;
@@ -137,6 +139,7 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>): RunView 
     trigger: run.trigger,
     code: run.code,
     message: run.message,
+    ownerId: run.ownerId,
     ownerName: run.ownerName,
     startedByName: run.startedByName,
     createdAt: run.createdAt.toISOString(),
