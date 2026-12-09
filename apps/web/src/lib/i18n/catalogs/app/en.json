@@ -266,7 +266,12 @@
       "update": "update agent",
       "reorder": "move card ({name})",
       "moved": "Moved to position {n}",
-      "paneJump": "go to terminal #{n}"
+      "paneJump": "go to terminal #{n}",
+      "activity": {
+        "attention": "{n} need you",
+        "working": "{n} working",
+        "free": "{n} empty"
+      }
     },
     "cell": {
       "assign": "Assign a terminal to this cell",
@@ -383,7 +388,19 @@
       "agentUpdating": "Updating the pdmux agent to {version}…",
       "agentUpdatingAny": "Updating the pdmux agent…",
       "agentUpdatingSession": "The terminal reconnects by itself when the update finishes. Programs in this session keep running.",
-      "agentUpdatingShell": "This shell closes when the agent restarts. Open it again after the update."
+      "agentUpdatingShell": "This shell closes when the agent restarts. Open it again after the update.",
+      "activity": {
+        "working": "{program} working",
+        "attention": "{program} needs you",
+        "ready": "{program} ready",
+        "typing": "{program} · typing",
+        "ai": "{program}",
+        "program": "{program} running",
+        "free": "Empty shell",
+        "minutes": "{n}m",
+        "hours": "{n}h",
+        "fromScreen": "Read from the screen. Install the CLI hooks for an exact state."
+      }
     },
     "picker": {
       "addTitle": "Add a terminal",
@@ -400,7 +417,9 @@
       "shell": "Plain shell (no multiplexer)",
       "shellWarning": "ends with the connection",
       "title": "Choose a terminal target",
-      "windows": "windows"
+      "windows": "windows",
+      "freeOnly": "Empty shells only",
+      "noFree": "Every session here is busy. Create a new one below."
     },
     "refs": {
       "detached": "detached",
@@ -1500,7 +1519,15 @@
     "offline": "Host offline",
     "select": "Select a session to rename or end it.",
     "legacy": "Update the host agent to manage this tmux session by its stable ID.",
-    "close": "Close"
+    "close": "Close",
+    "status": "Status",
+    "filter": "Filter",
+    "statusFilter": {
+      "all": "All sessions",
+      "free": "Empty shells",
+      "attention": "Needs you",
+      "working": "AI working"
+    }
   },
   "errorPage": {
     "title": "Something went wrong",

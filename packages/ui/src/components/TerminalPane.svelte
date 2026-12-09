@@ -28,6 +28,8 @@
 		toProtocolTarget,
 		missingSessionTarget,
 		type HistoryLine,
+		type SessionActivity,
+		describeActivity,
 	} from '@pdmux/core';
 	import ReplaceIcon from '@lucide/svelte/icons/replace';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
@@ -39,6 +41,8 @@
 	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import FocusIcon from '@lucide/svelte/icons/focus';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
+	import ActivityIcon from './ActivityIcon.svelte';
+	import { activityMeta as metaOf, activityWord as wordOf } from '../activity.js';
 	import { type Translate, translator } from '../i18n.js';
 	import type { TerminalPaneActionContext } from '../types.js';
 	import { writeClipboard } from '../adapters/terminal-surface.js';
@@ -187,6 +191,13 @@
 		 * Losing the server outranks it: with the server away, nobody knows how the update went.
 		 */
 		agentUpdate?: { phase: string; targetVersion: string | null } | null;
+		/**
+		 * What the host's agent says this pane's session is doing (`slotActivity`). The title
+		 * shows it so a person can tell from across the grid which terminal an AI CLI is
+		 * working in and which one is waiting for them. `null` shows nothing: an agent that
+		 * did not say is not an agent that said "idle".
+		 */
+		activity?: SessionActivity | null;
 	}
 
 	let {
@@ -230,6 +241,7 @@
 		transport = 'open',
 		connectionLost = false,
 		agentUpdate = null,
+		activity = null,
 	}: Props = $props();
 
 	const tr = $derived(translator(t));
@@ -509,6 +521,28 @@
 	let refusals = $state(0);
 	$effect(() => { if (!connectionLost) refusals = 0; });
 	const updating = $derived(agentUpdate !== null && !connectionLost);
+
+	// The clock the activity's elapsed time is read against. It ticks only while there is an
+	// activity to time, and slowly: the title says minutes, never seconds.
+	let activityNow = $state(Date.now());
+	$effect(() => {
+		if (!activity) return;
+		activityNow = Date.now();
+		const timer = setInterval(() => (activityNow = Date.now()), 15_000);
+		return () => clearInterval(timer);
+	});
+	const activityView = $derived(describeActivity(activity, activityNow));
+	const activityWord = $derived(activityView ? wordOf(activityView, t) : '');
+	// Model and effort only while an AI CLI is there; the elapsed time for every state worth timing.
+	const activityMeta = $derived(activityView ? metaOf(activityView, t) : '');
+	const activityTitle = $derived.by(() => {
+		if (!activityView) return '';
+		const full = [activityWord, activityMeta].filter(Boolean).join(' · ');
+		// A verdict read off the screen is a guess about somebody else's UI; say so where it is read.
+		return activity?.source === 'screen' && activityView.ai
+			? `${full}\n${tr('pdmux.pane.activity.fromScreen', 'Read from the screen. Install the CLI hooks for an exact state.')}`
+			: full;
+	});
 	const updatingTitle = $derived(
 		agentUpdate?.targetVersion
 			? tr('pdmux.pane.agentUpdating', 'Updating the pdmux agent to {version}…').replace('{version}', agentUpdate.targetVersion)
@@ -857,6 +891,7 @@
 	data-pdmux-stack={stackAnchor ? 'anchor' : 'rest'}
 	data-pdmux-focused={active ? 'true' : 'false'}
 	data-pdmux-zoomed={zoomed ? 'true' : 'false'}
+	data-pdmux-attention={activityView?.tone === 'attention' ? 'true' : undefined}
 	hidden={!visible}
 	style="order:{order}"
 >
@@ -896,6 +931,22 @@
 				</span>
 			{/if}
 			</span>
+			{#if activityView}
+				<span
+					class="pdmux-pane-activity"
+					data-pdmux-activity={activityView.tone}
+					data-pdmux-activity-source={activity?.source}
+					role="img"
+					aria-label={[activityWord, activityMeta].filter(Boolean).join(' · ')}
+					title={activityTitle}
+				>
+					<ActivityIcon tone={activityView.tone} />
+					<span class="pdmux-pane-activity-text" aria-hidden="true">
+						<span class="pdmux-pane-activity-word">{activityWord}</span>
+						{#if activityMeta}<span class="pdmux-pane-activity-meta">{activityMeta}</span>{/if}
+					</span>
+				</span>
+			{/if}
 			{#if zoomed}
 				<span
 					class="pdmux-pane-state"

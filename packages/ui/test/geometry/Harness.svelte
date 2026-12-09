@@ -37,10 +37,19 @@
 	import HostSidebar from '../../src/components/HostSidebar.svelte';
 	import SplitHandle from '../../src/components/SplitHandle.svelte';
 	import TerminalGrid from '../../src/components/TerminalGrid.svelte';
+	import TerminalTargetPicker from '../../src/components/TerminalTargetPicker.svelte';
 
 	const NOW = Date.now();
+	/**
+	 * `?activity` gives the live sessions what an agent reports for an AI CLI at work: the
+	 * longest chip there is (a waiting CLI with model, effort and minutes) on one host and a
+	 * working one on the other. `?activity=ko` words them as the app's Korean catalogue does.
+	 */
+	const activityQuery = new URLSearchParams(globalThis.location?.search ?? '').get('activity');
+	const since = Math.floor(NOW / 1000) - 190;
+	const activityOf = (activity: NonNullable<GridHost['sessions']>[number]['activity']) => (activityQuery !== null ? { activity } : {});
 	const hosts: GridHost[] = [
-		{ id: 'h1', name: 'alpha', online: true, sessions: [{ name: 'main', attached: 1, windows: 2 }] },
+		{ id: 'h1', name: 'alpha', online: true, sessions: [{ name: 'main', attached: 1, windows: 2, ...activityOf({ state: 'waiting', source: 'hook', profile: 'claude', model: 'Opus 5.5', effort: 'xhigh', since }) }] },
 		// A real EC2 private-DNS name: long, and ONE unbreakable token. This is the shape that
 		// overflowed the card header when the title had no truncation rule — a wrapping
 		// multi-word label only grew the card, this one pushed the ⚙ off the edge.
@@ -48,7 +57,7 @@
 			id: 'h2',
 			name: 'ip-10-0-12-233.ap-northeast-2.compute.internal',
 			online: true,
-			sessions: [{ name: 'main', attached: 0, windows: 1 }],
+			sessions: [{ name: 'main', attached: 0, windows: 1, ...activityOf({ state: 'busy', source: 'screen', profile: 'codex', model: 'GPT-6.2-Sol', effort: 'xhigh', since }) }],
 		},
 	];
 
@@ -73,8 +82,18 @@
 		'pdmux.pane.missingSession': korean.pdmux.pane.missingSession,
 		'pdmux.pane.missingReopen': korean.pdmux.pane.missingReopen,
 	};
+	const activityWords: Record<string, Record<string, string>> = {
+		'pdmux.pane.activity.': korean.pdmux.pane.activity,
+		'pdmux.card.activity.': korean.pdmux.card.activity,
+		'pdmux.picker.': korean.pdmux.picker,
+	};
+	const activityT = (key: string, fallback: string): string => {
+		const prefix = Object.keys(activityWords).find((candidate) => key.startsWith(candidate));
+		return prefix ? activityWords[prefix]?.[key.slice(prefix.length)] ?? fallback : fallback;
+	};
 	const lostT = lost === 'ko' ? (key: string, fallback: string): string => lostWords[key] ?? fallback
-		: missing === 'ko' ? (key: string, fallback: string): string => missingWords[key] ?? fallback : undefined;
+		: missing === 'ko' ? (key: string, fallback: string): string => missingWords[key] ?? fallback
+		: activityQuery === 'ko' ? activityT : undefined;
 	const mode = split === 'split2' || split === 'split4' || split === 'split9' ? split : defaultLayout().mode;
 	const defaultSlots = buildDefaultSlots(hosts, { pad: 2 });
 	let layout = $state<TerminalLayout>({
@@ -199,6 +218,8 @@
 		collapsed: folded[host.id] === true,
 		// Terminal numbers on both cards; three on the long name so they compete with it for the header.
 		panes: host.id === 'h2' ? [1, 3, 4] : query.get('names') === 'fleet' ? [2, 3, 6] : [0],
+		// `?activity`: every part on the long-name card, so the row is measured at its widest.
+		activity: activityQuery === null ? null : host.id === 'h2' ? { attention: 12, working: 3, free: 27 } : { attention: 1, working: 0, free: 0 },
 		})),
 	);
 
@@ -532,4 +553,21 @@
 			<CommitDetail commit={selectedCommit} {detail} view="changes" selectedPath="src/a.ts" />
 		</div>
 	</div>
+{/if}
+
+<!--
+	`?picker&activity=ko`: the target picker over the grid, on a host whose sessions say the longest
+	things a row can carry (a waiting AI CLI with model, effort and minutes) beside short ones.
+-->
+{#if query.has('picker')}
+	<TerminalTargetPicker
+		hosts={[{ id: 'h1', name: 'alpha', online: true, sessions: [
+			{ name: 'work', backend: 'tmux', attached: 1, windows: 1, activity: { state: 'waiting', source: 'hook', profile: 'opencode', model: 'local/qwen3-27b', effort: 'high', since } },
+			{ name: 'build-and-test-runner', backend: 'tmux', attached: 0, windows: 3, activity: { state: 'busy', source: 'hook', profile: 'claude', model: 'Opus 5.5', effort: 'xhigh', since } },
+			{ name: 'spare', backend: 'tmux', attached: 0, windows: 1, activity: { state: 'shell' } },
+			{ name: 'quiet', backend: 'tmux', attached: 0, windows: 1 },
+		] }]}
+		anchor={{ x: 320, y: 60 }}
+		t={lostT}
+	/>
 {/if}

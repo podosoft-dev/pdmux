@@ -22,7 +22,9 @@
 	 * SHAPE reads at a glance and survives greyscale, so each state is now its own drawing
 	 * at the ⚙'s own 16px.
 	 */
+	import ActivityIcon from './ActivityIcon.svelte';
 	import {
+		type ActivityCounts,
 		type AgentRow,
 		type CardPrefs,
 		HOT_PCT,
@@ -64,6 +66,12 @@
 		/** Absent = the pane numbers are text, not buttons. */
 		onOpenPane?: (index: number) => void;
 		/**
+		 * How many of the host's sessions an AI CLI is working in, how many wait for a person
+		 * and how many are empty shells (`countActivity`). Absent, or all zero, draws nothing:
+		 * a host whose agent reports no activity is not a host with none.
+		 */
+		activity?: ActivityCounts | null;
+		/**
 		 * The reorder grip. Absent = no grip. The column owns the gesture (it knows where the
 		 * other cards are); the card only reports a press and arrow keys.
 		 */
@@ -93,6 +101,7 @@
 		onUpdateAgent,
 		panes = [],
 		onOpenPane,
+		activity = null,
 		onGripPointerDown,
 		onGripKey,
 		dragging = false,
@@ -149,6 +158,18 @@
 		},
 		{ key: 'disk' as const, label: 'DISK', pct: resources.diskPct, hint: resources.diskHint ?? '', hot: HOT_PCT },
 	]);
+
+	const activityParts = $derived(
+		activity
+			? ([
+					['attention', activity.attention, tr('pdmux.card.activity.attention', '{n} need you')],
+					['working', activity.working, tr('pdmux.card.activity.working', '{n} working')],
+					['free', activity.free, tr('pdmux.card.activity.free', '{n} empty')],
+				] as const)
+					.filter(([, count]) => count > 0)
+					.map(([tone, count, words]) => ({ tone, text: words.replaceAll('{n}', String(count)) }))
+			: [],
+	);
 </script>
 
 <article
@@ -319,6 +340,22 @@
 				{:else}
 					<span class="pdmux-card-pane" data-pdmux-pane-jump={index}>#{index + 1}</span>
 				{/if}
+			{/each}
+		</div>
+	{/if}
+
+	<!--
+		What the host's sessions are doing, in the order a person acts on it: who is waiting for
+		them, who is working, where a new task could go. Kept when folded — "does anything need
+		me" is what a folded column is for. Words with every icon, never colour alone.
+	-->
+	{#if activityParts.length}
+		<div class="pdmux-card-activity" data-pdmux-card-activity title={activityParts.map((part) => part.text).join(' · ')}>
+			{#each activityParts as part (part.tone)}
+				<span class="pdmux-card-activity-part" data-pdmux-activity={part.tone}>
+					<ActivityIcon tone={part.tone} />
+					{part.text}
+				</span>
 			{/each}
 		</div>
 	{/if}

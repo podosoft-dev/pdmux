@@ -1041,6 +1041,43 @@ button.pdmux-card-pane:focus-visible {
 	color: var(--pdmux-fg);
 }
 
+/* What the host's sessions are doing — the pane row's indent and type, so the two rows read
+   as one block under the name. Not a control: nothing here is pressed. The working icon does
+   not spin here; the pane title is where motion says "now". */
+.pdmux-card-activity {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px 10px;
+	margin: 2px 0 0 var(--pdmux-card-name-indent, 32px);
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1.5;
+	font-variant-numeric: tabular-nums;
+	color: var(--pdmux-muted);
+}
+
+.pdmux-card-activity-part {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	white-space: nowrap;
+}
+
+.pdmux-card-activity-part svg {
+	width: 12px;
+	height: 12px;
+	flex: none;
+}
+
+.pdmux-card-activity-part[data-pdmux-activity='attention'] {
+	color: var(--pdmux-warning, #a16207);
+	font-weight: 600;
+}
+
+.pdmux-card-activity-part[data-pdmux-activity='working'] {
+	color: var(--pdmux-accent);
+}
+
 /* A folded card is a header and nothing else, so the padding that framed four widgets
    is suddenly most of its height. */
 .pdmux-card[data-pdmux-collapsed='true'] {
@@ -1526,6 +1563,57 @@ button.pdmux-card-pane:focus-visible {
 	text-align: left;
 }
 
+/* What the session is doing — the pane title's words and icon — as a line of its own across
+   the whole row, under the name and the counts. Inside the name column it wrapped to three
+   lines in the 310px picker (measured with a model, effort and minutes). */
+.pdmux-pick-row:has(> .pdmux-pick-activity) {
+	flex-wrap: wrap;
+	row-gap: 1px;
+}
+
+.pdmux-pick-activity {
+	display: flex;
+	flex-basis: 100%;
+	align-items: center;
+	gap: 3px;
+	min-width: 0;
+	color: var(--pdmux-muted);
+	font-size: 11px;
+	white-space: nowrap;
+}
+
+.pdmux-pick-activity > span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.pdmux-pick-activity svg {
+	width: 12px;
+	height: 12px;
+	flex: none;
+}
+
+.pdmux-pick-activity[data-pdmux-activity='attention'] {
+	color: var(--pdmux-warning, #a16207);
+}
+
+.pdmux-pick-activity[data-pdmux-activity='working'] {
+	color: var(--pdmux-accent);
+}
+
+.pdmux-picker-sessions-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+}
+
+.pdmux-picker-sessions-head .pdmux-chip {
+	padding: 1px 7px;
+	font-size: 11px;
+}
+
 .pdmux-meta {
 	color: var(--pdmux-muted);
 	font-size: 11px;
@@ -1728,6 +1816,21 @@ button.pdmux-card-pane:focus-visible {
 	background: color-mix(in srgb, var(--pdmux-accent) 14%, var(--pdmux-bg));
 }
 
+/* A session waiting for a person tints its title, after the focus rule so a focused pane
+   that is also waiting still says so. The border stays the focus's: focus is about where
+   keys go, and those two must never be confused. */
+.pdmux-pane[data-pdmux-attention='true'] {
+	border-color: color-mix(in srgb, var(--pdmux-warning, #a16207) 70%, var(--pdmux-line));
+}
+
+.pdmux-pane[data-pdmux-attention='true'] > .pdmux-pane-head {
+	background: color-mix(in srgb, var(--pdmux-warning, #a16207) 12%, var(--pdmux-bg));
+}
+
+.pdmux-pane.pdmux-focused[data-pdmux-attention='true'] {
+	border-color: var(--pdmux-accent);
+}
+
 /* After focus, so a pane that is both keeps the louder, transient drop marker. */
 .pdmux-pane.pdmux-drop {
 	outline: 2px solid var(--pdmux-accent);
@@ -1751,12 +1854,15 @@ button.pdmux-card-pane:focus-visible {
 	white-space: nowrap;
 }
 
+/* `1 1 auto`, not `1`: the caption's basis is its own content, so a chip beside it has to
+   shrink before it does. With a zero basis the caption got only what the chip left — measured
+   at 522px with the activity chip, the session's name was cut to `m…`. */
 .pdmux-pane-caption {
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
 	min-width: 0;
-	flex: 1;
+	flex: 1 1 auto;
 }
 
 .pdmux-pane-presentation {
@@ -1797,7 +1903,11 @@ button.pdmux-card-pane:focus-visible {
 	font-variant-numeric: tabular-nums;
 }
 
+/* The host gives way first: the session's name is what tells two panes on one host apart, and
+   the full identity is in the label's title. Measured with the activity chip in a 258px pane:
+   shrinking both alike left `a… · m`. The factor only has to dwarf the target's. */
 .pdmux-pane-host {
+	flex: 0 1000 auto;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -1851,6 +1961,122 @@ button.pdmux-card-pane:focus-visible {
 @container (max-width: 360px) {
 	.pdmux-pane-state-label {
 		display: none;
+	}
+}
+
+/* What the session is doing (`describeActivity`): an icon, a word and, for an AI CLI, its
+   model, effort and time in the state. Never colour alone — every tone has its own icon and
+   word, so the chip reads the same to someone who cannot tell amber from blue. It shrinks
+   before the pane's own name does, and on a narrow pane only the icon stays (the state is
+   in its accessible name, and the whole of it in the title). */
+.pdmux-pane-activity {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	/* Gives way long before the name does (see .pdmux-pane-caption): its meta truncates first.
+	   Never below its icon — measured in a 258px pane, a zero floor cut the icon in half. */
+	flex: 0 1000 auto;
+	min-width: 26px;
+	box-sizing: border-box;
+	padding: 2px 6px;
+	border: 1px solid var(--pdmux-line);
+	border-radius: 999px;
+	color: var(--pdmux-muted);
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 1;
+	white-space: nowrap;
+}
+
+.pdmux-pane-activity svg {
+	width: 12px;
+	height: 12px;
+	flex: none;
+}
+
+.pdmux-pane-activity-text {
+	display: inline-flex;
+	gap: 4px;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.pdmux-pane-activity-word {
+	flex: none;
+}
+
+.pdmux-pane-activity-meta {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-weight: 500;
+	opacity: 0.8;
+}
+
+.pdmux-pane-activity[data-pdmux-activity='working'] {
+	border-color: color-mix(in srgb, var(--pdmux-accent) 45%, var(--pdmux-line));
+	color: var(--pdmux-accent);
+}
+
+.pdmux-pane-activity[data-pdmux-activity='working'] svg {
+	animation: pdmux-pane-updating-spin 1.6s linear infinite;
+}
+
+.pdmux-pane-activity[data-pdmux-activity='attention'] {
+	border-color: color-mix(in srgb, var(--pdmux-warning, #a16207) 60%, var(--pdmux-line));
+	background: color-mix(in srgb, var(--pdmux-warning, #a16207) 12%, transparent);
+	color: var(--pdmux-warning, #a16207);
+	animation: pdmux-pane-attention 1.8s ease-in-out infinite;
+}
+
+.pdmux-pane-activity[data-pdmux-activity='ready'] {
+	border-color: color-mix(in srgb, var(--pdmux-ok) 45%, var(--pdmux-line));
+	color: var(--pdmux-ok);
+}
+
+.pdmux-pane-activity[data-pdmux-activity='free'] {
+	border-style: dashed;
+	font-weight: 500;
+}
+
+@keyframes pdmux-pane-attention {
+	50% { background: color-mix(in srgb, var(--pdmux-warning, #a16207) 26%, transparent); }
+}
+
+@container (max-width: 360px) {
+	.pdmux-pane-activity {
+		flex: none;
+	}
+
+	.pdmux-pane-activity-text {
+		display: none;
+	}
+}
+
+/* The narrowest panes (split9 beside the sidebar and the git dock, ~170px) leave the title
+   about 22px once the buttons are drawn — no room for a pill. There the state's icon takes
+   the place of the decorative terminal icon, at the start of the title. Measured: the 26px
+   pill ran 357px into the buttons. */
+@container (max-width: 220px) {
+	.pdmux-pane-heading:has(.pdmux-pane-activity) .pdmux-pane-title-icon {
+		display: none;
+	}
+
+	.pdmux-pane-activity {
+		order: -1;
+		min-width: 14px;
+		padding: 0;
+		border-color: transparent;
+		background: transparent;
+	}
+}
+
+/* Same specificity as the tone rules above and after them, so it wins without !important. */
+@media (prefers-reduced-motion: reduce) {
+	.pdmux-pane-activity[data-pdmux-activity],
+	.pdmux-pane-activity[data-pdmux-activity] svg {
+		animation: none;
 	}
 }
 

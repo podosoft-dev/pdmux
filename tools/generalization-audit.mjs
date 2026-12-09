@@ -226,6 +226,9 @@ const PATTERN_ALLOW = [
 	{ file: 'apps/ios/PDMux/ko.lproj/Localizable.strings', ids: ['korean'] },
 	// PodoKit's message loader spec asserts a value from the Korean catalogue.
 	{ file: 'apps/web/src/lib/i18n/messages.test.ts', ids: ['korean'] },
+	// The activity chip's geometry runs on the Korean catalogue (`?activity=ko`) and
+	// asserts which translated words were left on screen at each width.
+	{ file: 'packages/ui/test/geometry/pane-activity.spec.ts', ids: ['korean'] },
 	// The public first-party sign-in default is a user-requested client feature.
 	// Other deployment hosts remain forbidden; self-hosted clients can override it.
 	{ file: 'apps/desktop/src/config.ts', ids: ['deployment-host'] },

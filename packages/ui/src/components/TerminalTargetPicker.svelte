@@ -7,8 +7,10 @@
 	 * (picking another host) detaches the clicked node, and an outside-click handler
 	 * would then read that as a click outside and close the popover mid-interaction.
 	 */
-	import { nextSessionName } from '@pdmux/core';
+	import { describeActivity, isFreeSession, nextSessionName } from '@pdmux/core';
+	import { activityLabel } from '../activity.js';
 	import { type Translate, translator } from '../i18n.js';
+	import ActivityIcon from './ActivityIcon.svelte';
 	import type { PickerHost, PickerTarget } from '../types.js';
 
 	interface Props {
@@ -34,7 +36,16 @@
 	const host = $derived(
 		hosts.find((h) => h.id === (selectedHost ?? hostId)) ?? hosts.find((h) => h.online) ?? hosts[0] ?? null,
 	);
-	const sessions = $derived(host?.sessions ?? []);
+	const allSessions = $derived(host?.sessions ?? []);
+	/**
+	 * "Where can a new task go": only the sessions sitting at an empty shell. Offered only when
+	 * the host's agent reports activity at all — on one that does not, every session would be
+	 * filtered out, which would read as "none is free" rather than "nobody said".
+	 */
+	let freeOnly = $state(false);
+	const openedAt = Date.now();
+	const reported = $derived(allSessions.some((session) => session.activity));
+	const sessions = $derived(freeOnly && reported ? allSessions.filter((session) => isFreeSession(session, openedAt)) : allSessions);
 	/**
 	 * Only `false` when the host positively reported no multiplexer — see PickerHost.
 	 *
@@ -120,8 +131,20 @@
 		{/each}
 	</div>
 
-	<div class="pdmux-meta">{tr('pdmux.picker.sessions', 'Existing sessions')} ({sessions.length})</div>
+	<div class="pdmux-meta pdmux-picker-sessions-head">
+		<span>{tr('pdmux.picker.sessions', 'Existing sessions')} ({sessions.length})</span>
+		{#if reported}
+			<button
+				class="pdmux-chip"
+				type="button"
+				aria-pressed={freeOnly}
+				data-pdmux-filter="free"
+				onclick={() => (freeOnly = !freeOnly)}>{tr('pdmux.picker.freeOnly', 'Empty shells only')}</button
+			>
+		{/if}
+	</div>
 	{#each sessions as session (`${session.backend ?? 'tmux'}:${session.sessionId ?? session.name}`)}
+		{@const view = describeActivity(session.activity, openedAt)}
 		<button
 			class="pdmux-pick-row"
 			type="button"
@@ -134,13 +157,20 @@
 				>{session.attached ?? 0} {tr('pdmux.picker.clients', 'clients')} · {session.windows ?? 0}
 				{tr('pdmux.picker.windows', 'windows')}</span
 			>
+			{#if view}<span class="pdmux-pick-activity" data-pdmux-activity={view.tone} title={activityLabel(view, t)}
+					><ActivityIcon tone={view.tone} /><span>{activityLabel(view, t)}</span></span
+				>{/if}
 		</button>
 	{/each}
 	{#if !sessions.length}
-		<div class="pdmux-meta" data-pdmux-empty="sessions">
-			{hasMux
-				? tr('pdmux.picker.noSessions', 'No sessions running')
-				: tr('pdmux.picker.noMux', 'This host has no terminal multiplexer installed')}
+		<div class="pdmux-meta" data-pdmux-empty={freeOnly && allSessions.length ? 'free' : 'sessions'}>
+			{#if freeOnly && allSessions.length}
+				{tr('pdmux.picker.noFree', 'Every session here is busy. Create a new one below.')}
+			{:else}
+				{hasMux
+					? tr('pdmux.picker.noSessions', 'No sessions running')
+					: tr('pdmux.picker.noMux', 'This host has no terminal multiplexer installed')}
+			{/if}
 		</div>
 	{/if}
 

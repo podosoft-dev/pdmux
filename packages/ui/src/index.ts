@@ -37,6 +37,8 @@ export { default as FileExplorer } from './components/FileExplorer.svelte';
 export { default as FileIcon } from './components/FileIcon.svelte';
 export { default as FileTree } from './components/FileTree.svelte';
 export { default as RepoTreeView } from './components/RepoTreeView.svelte';
+export { default as ActivityIcon } from './components/ActivityIcon.svelte';
+export { activityElapsed, activityLabel, activityMeta, activityWord } from './activity.js';
 
 export { EchoTerminalAdapter } from './adapters/terminal-adapter.js';
 export type { TerminalAdapter, TerminalConnection, TerminalOpenTarget } from './adapters/terminal-adapter.js';

@@ -7,7 +7,7 @@
 	 * and a page-level scrollbar would push them out of it.
 	 */
 	import { type Snippet, tick } from 'svelte';
-	import type { AgentRow, CardPrefs, HostSeries, ServiceOption } from '@pdmux/core';
+	import type { ActivityCounts, AgentRow, CardPrefs, HostSeries, ServiceOption } from '@pdmux/core';
 	import { type Translate, translator } from '../i18n.js';
 	import type { HostResources, HostSummary } from '../types.js';
 	import HostCard from './HostCard.svelte';
@@ -23,6 +23,8 @@
 		collapsed?: boolean;
 		/** Terminal cells open on this host (0-based, as the pane headers number them). */
 		panes?: readonly number[];
+		/** What its sessions are doing (`countActivity`). */
+		activity?: ActivityCounts | null;
 	}
 
 	interface Props {
@@ -255,6 +257,7 @@
 				{onToggleCollapse}
 				{onUpdateAgent}
 				panes={entry.panes}
+				activity={entry.activity}
 				{onOpenPane}
 				onGripPointerDown={onMove ? startCarry : undefined}
 				onGripKey={onMove ? keyMove : undefined}

@@ -22,6 +22,7 @@
     type CardWidget,
     cardCollapsed,
     cardPrefs,
+    countActivity,
     freshMetrics,
     SHELL_STACK_MAX_WIDTH,
     setSidebarWidth,
@@ -215,6 +216,8 @@
       prefs: cardPrefs(layout.cards, host.id),
       collapsed: cardCollapsed(layout.cards, host.id),
       panes: panesByHost.get(host.id) ?? [],
+      // The sessions' last report, like the rows above: none while the server or the host is gone.
+      activity: !serverLost && host.online ? countActivity(host.sessions, shell.feed.now) : null,
     })),
   );
 

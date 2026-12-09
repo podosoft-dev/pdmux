@@ -18,3 +18,30 @@ describe("[TC-PDUI-237] session management list", () => {
     expect(managedSessions(hosts, "missing")).toEqual([]);
   });
 });
+
+describe("[TC-PDAUTO-012] session status in the session manager", () => {
+  const NOW = 1_800_000_000_000;
+  const hosts = [
+    { id: "one", label: "Build host", enabled: true, online: true, connected: true, sessions: [
+      { name: "work", attached: 1, activity: { state: "waiting", profile: "claude", model: "Opus 5.5" } },
+      { name: "spare", attached: 0, activity: { state: "shell" } },
+      { name: "edit", attached: 0, activity: { state: "program", program: "vim" } },
+      { name: "old", attached: 0 },
+    ] },
+    { id: "two", label: "Offline host", enabled: true, online: false, connected: false, sessions: [{ name: "gone", attached: 0, activity: { state: "shell" } }] },
+  ] as HostView[];
+
+  it("describes each session, ranks who needs a person first, and does not vouch for an offline host", () => {
+    const rows = managedSessions(hosts, "", "", NOW);
+    expect(rows.map(row => [row.name, row.activity?.tone ?? null, row.statusRank])).toEqual([
+      ["work", "attention", 0], ["spare", "free", 6], ["edit", "program", 5], ["old", null, 7], ["gone", null, 7],
+    ]);
+    expect(rows[0]?.activity).toMatchObject({ program: "Claude", model: "Opus 5.5" });
+  });
+
+  it("finds the empty shells, and only on hosts that can take work", () => {
+    expect(managedSessions(hosts, "", "free", NOW).map(row => row.name)).toEqual(["spare"]);
+    expect(managedSessions(hosts, "", "attention", NOW).map(row => row.name)).toEqual(["work"]);
+    expect(managedSessions(hosts, "build", "working", NOW)).toEqual([]);
+  });
+});
