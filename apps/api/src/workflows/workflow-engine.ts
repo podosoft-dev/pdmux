@@ -5,6 +5,7 @@ import {
   aiStartBlocked,
   compareCondition,
   hasBranchEdge,
+  hostInWorkflowScope,
   parseWorkflow,
   renderTemplate,
   resolveInputs,
@@ -221,15 +222,10 @@ export function pickCandidates(
   const want = config.want === "idle" ? "idle" : "shell";
   const program = typeof config.program === "string" ? config.program : null;
   const keepFree = typeof config.keepFree === "number" ? config.keepFree : 0;
-  const within = (view: HostView, ids: unknown, tags: unknown): boolean => {
-    if (Array.isArray(ids) && ids.length > 0 && !ids.includes(view.id)) return false;
-    if (Array.isArray(tags) && tags.length > 0 && !tags.some((tag) => view.tags.includes(String(tag)))) return false;
-    return true;
-  };
   const out: PickCandidate[] = [];
   for (const view of views) {
     if (!view.online || !view.enabled) continue;
-    if (!within(view, scope?.hostIds, scope?.tags) || !within(view, config.hostIds, config.tags)) continue;
+    if (!hostInWorkflowScope(view, scope, config)) continue;
     // ⚠ UNKNOWN IS NOT "NOT INSTALLED". An agent that does not report its CLIs yet keeps
     // its hosts in play; only a list that leaves the program out excludes one.
     if (want === "shell" && program) {

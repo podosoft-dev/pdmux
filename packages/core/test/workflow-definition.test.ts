@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseWorkflow, resolveInputs, sessionNodeOf, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
+import { hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
 
 const at = { x: 0, y: 0 };
 
@@ -132,5 +132,16 @@ describe('workflow definition', () => {
 		expect(resolveInputs(declared, { mode: 'b' })).toEqual({ ok: true, values: { count: 2, mode: 'b' } });
 		const bad = resolveInputs(declared, { mode: 'c', extra: 1 });
 		expect(bad.ok ? [] : bad.issues.map((issue) => issue.code).sort()).toEqual(['FIELD_INVALID', 'UNKNOWN_FIELD']);
+	});
+
+	it('[TC-PDFLOW-014] a host is in scope when the workflow and the pick both allow it', () => {
+		const lab = { id: 'h1', tags: ['lab', 'gpu'] };
+		const office = { id: 'h2', tags: ['office'] };
+		expect(hostInWorkflowScope(lab, undefined)).toBe(true);
+		expect(hostInWorkflowScope(lab, { tags: [] }, { hostIds: [] })).toBe(true);
+		expect(hostInWorkflowScope(lab, { tags: ['lab'] })).toBe(true);
+		expect(hostInWorkflowScope(office, { tags: ['lab'] })).toBe(false);
+		expect(hostInWorkflowScope(lab, { tags: ['lab'] }, { hostIds: ['h2'] })).toBe(false);
+		expect(hostInWorkflowScope(office, { hostIds: ['h1', 'h2'] }, { tags: ['office'] })).toBe(true);
 	});
 });

@@ -277,6 +277,32 @@ export function sessionNodeOf(definition: Pick<WorkflowDefinition, 'nodes' | 'ed
 	return picks.length === 1 && picks[0] ? picks[0].id : null;
 }
 
+function narrows(list: unknown): list is unknown[] {
+	return Array.isArray(list) && list.length > 0;
+}
+
+/**
+ * Whether a `session.pick` may look at a host: inside the workflow's `hostScope` and the
+ * node's own `hostIds`/`tags`. An absent or empty list does not narrow; tags match when
+ * the host carries any of them.
+ *
+ * ⚠ ONE RULE FOR THE ENGINE AND THE EDITOR. The engine picks sessions on these hosts and
+ * the editor offers the AI CLIs these hosts reported; a second copy of the rule offers a
+ * program the run then never finds a host for.
+ */
+export function hostInWorkflowScope(
+	host: { id: string; tags: readonly string[] },
+	scope: WorkflowDefinition['hostScope'],
+	config: Record<string, unknown> = {},
+): boolean {
+	const within = (ids: unknown, tags: unknown): boolean => {
+		if (narrows(ids) && !ids.includes(host.id)) return false;
+		if (narrows(tags) && !tags.some((tag) => host.tags.includes(String(tag)))) return false;
+		return true;
+	};
+	return within(scope?.hostIds, scope?.tags) && within(config.hostIds, config.tags);
+}
+
 // ---------------------------------------------------------------- parsing
 
 class Issues {
