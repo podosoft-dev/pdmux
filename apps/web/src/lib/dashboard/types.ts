@@ -12,6 +12,7 @@ import type {
   AgentDiagnostic,
   AgentUsage,
   AgentVersionState,
+  AiPrograms,
   Listener,
   MuxSession,
   Resource,
@@ -147,6 +148,13 @@ export interface HostView {
    * its `listeners.unavailable` diagnostic separates that one.
    */
   listeners: Listener[] | null;
+  /**
+   * The AI CLIs the agent last reported installed. `null` — or absent, from a server
+   * older than the field — is "not reported", which is not "none installed".
+   */
+  aiPrograms?: AiPrograms | null;
+  /** A person's label for the account each AI CLI here bills to, by provider id. */
+  accountLabels?: Record<string, string>;
   /** The machine behind this host, when a VM provider manages it. Absent otherwise. */
   vm?: HostVmView;
 }

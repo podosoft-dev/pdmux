@@ -1017,6 +1017,20 @@
         "none": "none"
       }
     },
+    "aiPrograms": {
+      "title": "AI programs",
+      "hint": "The AI CLIs this host's agent found on the PATH a terminal there has, checked when it connects and every hour. The account label names the subscription a CLI bills to where its usage report does not say: the same label for the same program on two hosts is one account.",
+      "checked": "Checked {time}",
+      "notReported": "This host's agent has not reported its AI programs yet.",
+      "unknown": "Not reported",
+      "notFound": "Not found",
+      "noVersion": "Version unknown",
+      "models": "{count} models",
+      "accountFor": "Account label for {program}",
+      "accountPlaceholder": "Account label",
+      "save": "Save labels",
+      "saved": "Account labels saved."
+    },
     "gitRoots": {
       "title": "Git repositories",
       "subtitle": "Folders on this host to scan for Git repositories.",

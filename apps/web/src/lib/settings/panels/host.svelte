@@ -44,6 +44,7 @@
   import AgentVersionCell from "#lib/dashboard/components/agent-version-cell.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import HostFormDialog from "#lib/dashboard/components/host-form-dialog.svelte";
+  import HostAiProgramsCard from "#lib/dashboard/components/host-ai-programs-card.svelte";
   import HostGitRootsCard from "#lib/dashboard/components/host-git-roots-card.svelte";
   import HostInstallDialog from "#lib/dashboard/components/host-install-dialog.svelte";
   import { hostAddress, hostState, serviceUrl } from "#lib/dashboard/map.js";
@@ -864,6 +865,15 @@
     scanIntervalSec={data.gitIntervalSec}
     canManage={data.canManage}
     onChanged={() => void reloadRepos()}
+  />
+
+  <!-- What the agent found to run here, and whose account each one bills to. -->
+  <HostAiProgramsCard
+    hostId={host.id}
+    aiPrograms={host.aiPrograms ?? null}
+    accountLabels={host.accountLabels ?? {}}
+    canManage={data.canManage}
+    onSaved={() => shell.feed.refresh()}
   />
 
   <Card.Root class="shrink-0" data-testid="host-tokens">

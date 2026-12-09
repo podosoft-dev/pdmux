@@ -43,6 +43,8 @@ export interface HostInput {
   address?: string | null;
   description?: string | null;
   tags?: string[];
+  /** Replaces the host's account labels whole; an empty label removes one. */
+  accountLabels?: Record<string, string>;
 }
 
 export interface ServiceInputDto {

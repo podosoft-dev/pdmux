@@ -1017,6 +1017,20 @@
         "none": "확인 안 함"
       }
     },
+    "aiPrograms": {
+      "title": "AI 프로그램",
+      "hint": "이 호스트의 에이전트가 그곳 터미널의 PATH에서 찾은 AI CLI입니다. 연결할 때와 매시간 확인합니다. 계정 라벨은 사용량 보고에 계정이 없을 때 그 CLI가 쓰는 구독을 가리킵니다. 두 호스트에서 같은 프로그램에 같은 라벨을 쓰면 한 계정입니다.",
+      "checked": "{time} 확인",
+      "notReported": "이 호스트의 에이전트가 아직 AI 프로그램을 보고하지 않았습니다.",
+      "unknown": "보고 없음",
+      "notFound": "설치되지 않음",
+      "noVersion": "버전 모름",
+      "models": "모델 {count}개",
+      "accountFor": "{program} 계정 라벨",
+      "accountPlaceholder": "계정 라벨",
+      "save": "라벨 저장",
+      "saved": "계정 라벨을 저장했습니다."
+    },
     "gitRoots": {
       "title": "git 저장소",
       "subtitle": "이 호스트에서 Git 저장소를 찾을 폴더입니다.",
