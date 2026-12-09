@@ -117,12 +117,15 @@ and the agent judged it to be in the state asked for (`want: "shell"`, an empty 
 - **Nothing fits**: the step waits. Heartbeats and automation changes in its organization wake
   it; it does not poll. It fails with `NO_SESSION` at its timeout (30 minutes unless set).
 
-The lease is renewed while the run is running and released when it ends, whatever the outcome.
+The lease is renewed while the run holds it — running, paused by a person, or waiting for one
+after `needs-attention`, so the session is still the run's when it is tried again — and released
+when the run ends, whatever the outcome.
 
 ## 5. How a run executes
 
 **Tables.** `workflows`, `workflow_versions`, `workflow_runs` (status and a `revision` that every
-transition compares and moves) and `workflow_steps` (one row per node a run reached).
+transition compares and moves; the run's own `definition` once a person changed it, and the
+`changes` they made) and `workflow_steps` (one row per node a run reached).
 
 **Queues.**
 
@@ -159,7 +162,8 @@ fails.
 
 The last row is the important one. A paste or Enter that was not confirmed, an agent that went
 silent while a command ran, a command with no answer past its deadline: each may or may not have
-happened, and doing it again is worse than asking. A person reads the step and cancels the run.
+happened, and doing it again is worse than asking. A person reads the step and tries it again,
+skips it, or cancels the run (§5.1).
 
 **Resources.** Steps claim what they need in `automation_slots`, all or nothing: the session
 dispatch's own slots, a host's command slots (`host:<id>:exec`, two per host), an account. A step
@@ -173,6 +177,54 @@ figure never blocks.
 **Restarts.** All state is in the database. A job that was lost is found by the sweeper within a
 minute; a step a dead process held is put back after two minutes, and a step that had already
 sent something goes back to waiting for its answer, never to sending again.
+
+### 5.1 A person changes a run
+
+The run's owner or a fleet administrator may change what a run has not done yet. Every request
+names the `revision` the person read, and is refused with 409 `RUN_REVISION_CHANGED` and the
+current revision in `details.revision` when the run has moved on, so a screen reads it again
+instead of changing a run that is no longer the one the person saw.
+
+| Change | Takes | Refused |
+|---|---|---|
+| edit a step | its settings (`type` unchanged) | the step has started (409 `STEP_STARTED`) |
+| delete a step | — its predecessors lead straight to its successors | it branches on its outcome (`NODE_BRANCHES`) |
+| insert a step before or after one | a whole node; the screen puts a manual approval | after a step that branches |
+| pause · resume | — | not running (`RUN_NOT_RUNNING`) · not paused (`RUN_NOT_PAUSED`) |
+| try a step again · skip it | — | not the step that stopped the run (`STEP_NOT_RETRYABLE`) |
+
+- **Per run, never a new version.** The first change copies the version's definition into the run
+  and changes the copy; the workflow, its versions and its other runs are untouched. The result
+  is parsed like a saved definition, so a change that leaves the graph invalid is refused with
+  `WORKFLOW_INVALID` and its problems. The trigger cannot be changed (`NODE_IS_TRIGGER`).
+- **A step has started** once it was claimed or tried: anything but a `queued` row with no
+  `startedAt` and attempt 0. Changing it would change what already reached a host.
+- **An edit racing a step's start loses cleanly, either way.** Before a step does anything the
+  first time, it moves the run's revision with the same compare-and-set an edit uses. If the edit
+  moved it first, the step puts itself back and is woken against the changed definition; if the
+  step moved it first, the edit gets 409 with the revision, and the next try `STEP_STARTED`. A
+  step row made against a definition that no longer has it, or that no longer leads to it, is
+  retired. Every change moves the revision once, so `pdmux.flow.advance` for
+  `run:<id>:rev:<n>` still delivers each transition once.
+- **Paused** (`paused`): steps already under way finish — a step waiting for an answer still takes
+  it — and nothing new starts until it is resumed. The lease stays the run's (§4).
+- **Trying again** puts the step back to `queued` at attempt 0. On a run that `failed` it reopens
+  the run: the leases it held are taken again first (`SESSION_TAKEN` when the session went to
+  someone else), and it is refused with `RUN_NOT_RESUMABLE` when the failure cancelled other
+  branches. **An `agent.start` that ended `needs-attention` looks at the session first**, never
+  typing the CLI twice: the requested CLI in front and idle → the step succeeds as carried on by a
+  person (`continue`) and the run goes on; the CLI still asking something → `AGENT_STILL_WAITING`;
+  a plain shell → started again; anything else → `SESSION_NOT_READY`.
+- **Skipping** marks the step `skipped` (`SKIPPED_BY_PERSON`) and the run goes on along its success
+  edges, as after a step with nothing to say. A step that reads its output may fail.
+- **Recorded** on the run as `changes`: who, when, which action, which step, the new step's id and
+  the names of the settings changed — never their values. The newest 200 are kept.
+
+⚠ **CANCELLING STOPS THE RUN, NOT THE PROGRAMS IT STARTED.** A cancel ends the run, releases its
+leases and its slots, and sends nothing to a host. A CLI that `agent.start` opened stays in its
+session at whatever prompt it was on — a question, a half-finished answer — and a command already
+sent finishes on its own. Look at the session after cancelling; to stop the program, do it in the
+terminal.
 
 ## 6. Safety
 
@@ -236,20 +288,27 @@ All except the webhook need a session.
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
 | `POST /workflows/:workflowId/runs` `{ inputs }` | start a run (202) |
 | `GET /workflows/runs?workflowId=&status=&limit=` · `GET /workflows/runs/:runId` | runs; one run with its steps |
-| `POST /workflows/runs/:runId/cancel` | cancel |
+| `POST /workflows/runs/:runId/cancel` `{ revision? }` | cancel; with a revision, only that one |
+| `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1) |
+| `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |
+| `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it |
 | `GET /workflows/approvals` · `POST /workflows/approvals/:stepId { option }` | approvals waiting on me; decide one |
 | `POST /workflows/hooks/:token` | the webhook (§7) |
 
 `/fleet/events` sends `workflows.changed` to the organization whose workflows or runs changed;
 screens re-read the routes above. No run detail travels on the stream. A run's `ownerId` is in its
-view so a screen can hide a cancel the API would refuse.
+view so a screen can hide a cancel the API would refuse, and its `revision` so a change names the
+run the person saw.
 
 ## 9. What is recorded
 
 Audited: creating, importing, saving, enabling, deleting a workflow; rotating its webhook (not the
 token or secret); a run requested, started, paused for attention and ended
 (`workflow.run.<status>`); each decision; each webhook delivery (its length); each command
-(`workflow.exec`: the command name, the number of arguments, the exit code and output lengths).
+(`workflow.exec`: the command name, the number of arguments, the exit code and output lengths);
+each change a person made to a run (`workflow.run.update`·`delete`·`insert`·`pause`·`resume` and
+`workflow.run.step.retry`·`skip`: the step and node ids, the names of the settings changed, the
+revision).
 **Never** a prompt, an input value, a webhook body or a command's arguments — each can carry a
 secret, and an audit trail that records secrets is a second place they leak from.
 
@@ -275,7 +334,7 @@ answers held in the API process.
 | `/workflows` — list | every workflow, its trigger, switch, last run and the day's counts; the template gallery and import |
 | `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
 | `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings |
-| `/workflows/runs/:runId` | the run on the graph of the version it started from, read-only: every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps; cancel, asked first |
+| `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first |
 | header inbox | the approvals waiting on this person, answerable in place, on every shell screen |
 
 - **Live without polling.** The screens listen to `workflows.changed` on the shell's one stream and
@@ -286,6 +345,12 @@ answers held in the API process.
   *Open in dashboard* reveals the cell already showing the session, and otherwise asks before adding
   it to the first empty cell — the layout is shared by every screen of the account; *New window* is
   the same `/terminal` address a pane's detach opens.
+- **Changing a run happens on the run's screen**, for its owner or a fleet administrator. A step
+  the run has not started offers *Edit* (the editor's own settings sheet, applying to this run
+  only), *Insert before*, *Insert after* (a manual approval with one answer, *Done*) and *Delete*,
+  asked first. The step that stopped the run offers *Try again* and *Skip*, both asked first. What
+  a person changed is marked on its node and in the timeline, by name, with an icon and a word as
+  well as the colour. A refusal because the run moved on reads it again.
 - **The inbox is drawn only where runs can start**: `workflowsEnabled` on, and not in the desktop
   shell, whose local API does not load this module.
 - On a phone the inbox hangs from the servers tab's header and stops above the bottom tabs; the
