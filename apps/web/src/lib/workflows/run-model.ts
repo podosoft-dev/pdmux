@@ -10,7 +10,7 @@ import { fmt } from "#lib/i18n/index.js";
 import type { WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
 
 /** Runs that have not finished: the status tab lists these. */
-export const ACTIVE_RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "needs-attention"];
+export const ACTIVE_RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
 
 const ACTIVE_STEP_STATUSES: ReadonlySet<string> = new Set(["queued", "running", "waiting", "needs-attention"]);
 

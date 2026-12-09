@@ -4,7 +4,9 @@
  */
 import type { WorkflowDefinition } from "@pdmux/core";
 import { api } from "#lib/api.js";
-import type { WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunStatus, WorkflowRunView, WorkflowSummary } from "./types";
+import type { WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary } from "./types";
+
+const runPath = (runId: string): string => `/workflows/runs/${encodeURIComponent(runId)}`;
 
 export const workflowsApi = {
   list: async (): Promise<WorkflowSummary[]> => (await api.get<{ workflows: WorkflowSummary[] }>("/workflows")).workflows,
@@ -25,7 +27,18 @@ export const workflowsApi = {
   runsWith: async (status: WorkflowRunStatus, limit = 50): Promise<WorkflowRunView[]> =>
     (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?status=${status}&limit=${limit}`)).runs,
   getRun: async (runId: string): Promise<WorkflowRunDetail> => (await api.get<{ run: WorkflowRunDetail }>(`/workflows/runs/${encodeURIComponent(runId)}`)).run,
-  cancelRun: async (runId: string): Promise<WorkflowRunView> => (await api.post<{ run: WorkflowRunView }>(`/workflows/runs/${encodeURIComponent(runId)}/cancel`, {})).run,
+  /** Cancels the run at the revision the screen showed; one that moved on since is refused. */
+  cancelRun: async (runId: string, revision?: number): Promise<WorkflowRunView> =>
+    (await api.post<{ run: WorkflowRunView }>(`${runPath(runId)}/cancel`, revision === undefined ? {} : { revision })).run,
+  /** A change to a step still ahead; the answer is the run as it is after it. */
+  editRun: async (runId: string, revision: number, edit: WorkflowRunEdit): Promise<{ run: WorkflowRunDetail; nodeId: string }> =>
+    api.post<{ run: WorkflowRunDetail; nodeId: string }>(`${runPath(runId)}/edits`, { revision, ...edit }),
+  pauseRun: async (runId: string, revision: number): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/pause`, { revision })).run,
+  resumeRun: async (runId: string, revision: number): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/resume`, { revision })).run,
+  retryStep: async (runId: string, stepId: string, revision: number): Promise<{ run: WorkflowRunDetail; outcome: "retried" | "continued" }> =>
+    api.post<{ run: WorkflowRunDetail; outcome: "retried" | "continued" }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/retry`, { revision }),
+  skipStep: async (runId: string, stepId: string, revision: number): Promise<WorkflowRunDetail> =>
+    (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/skip`, { revision })).run,
   /** The definition a run was started from: a run keeps its version while the workflow moves on. */
   version: async (workflowId: string, version: number): Promise<WorkflowDefinition> =>
     (await api.get<{ definition: WorkflowDefinition }>(`/workflows/${encodeURIComponent(workflowId)}/versions/${version}`)).definition,

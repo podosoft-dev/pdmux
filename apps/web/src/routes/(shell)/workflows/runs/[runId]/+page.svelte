@@ -6,6 +6,12 @@
    * The graph is the editor's own canvas, read-only, coloured by `statuses` — and never
    * by colour alone: every reached node says its status in words and its time.
    *
+   * A PERSON CHANGES WHAT IS STILL AHEAD. Owner or fleet administrator, on a step the run
+   * has not taken: edit its settings (the editor's own sheet), take it out, or put a manual
+   * step before or after it; pause and resume; try again or skip the step that stopped the
+   * run. Every request names the revision this page read, and a refusal because the run
+   * moved on reads it again. The graph and the timeline mark what a person changed.
+   *
    * LIVE WITHOUT POLLING. The shell's fleet stream says `workflows.changed` whenever a run
    * of this organization moves; the page then re-reads this run over REST (the stream
    * carries no detail, docs/WORKFLOWS.md §8). A clock ticks only to advance the elapsed
@@ -15,13 +21,27 @@
   import { toast } from "svelte-sonner";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import CircleStopIcon from "@lucide/svelte/icons/circle-stop";
+  import PauseIcon from "@lucide/svelte/icons/pause";
+  import PencilIcon from "@lucide/svelte/icons/pencil";
+  import PlayIcon from "@lucide/svelte/icons/play";
+  import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
+  import SkipForwardIcon from "@lucide/svelte/icons/skip-forward";
+  import TrashIcon from "@lucide/svelte/icons/trash-2";
+  import ArrowUpToLineIcon from "@lucide/svelte/icons/arrow-up-to-line";
+  import ArrowDownToLineIcon from "@lucide/svelte/icons/arrow-down-to-line";
+  import type { WorkflowDefinition } from "@pdmux/core";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { errorCode } from "#lib/dashboard/api.js";
   import { workflowsApi } from "#lib/workflows/api.js";
+  import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
+  import NodeSettingsSheet from "#lib/workflows/components/node-settings-sheet.svelte";
+  import { nodeTitle } from "#lib/workflows/node-form.js";
+  import { changedNodes, editableNodes, recoverableStep } from "#lib/workflows/run-changes.js";
   import type { NodeRunMark } from "#lib/workflows/canvas-model.js";
   import ApprovalCard from "#lib/workflows/components/approval-card.svelte";
   import RunStatus from "#lib/workflows/components/run-status.svelte";
@@ -49,12 +69,19 @@
       }
     });
   });
-  const definition = $derived(data.definition);
+  // The run's own definition once a person changed it, else the version it started from.
+  const definition = $derived<WorkflowDefinition | null>(run.definition ?? data.definition);
   const noIssues = indexIssues([]);
   let now = $state(Date.now());
   let stale = $state(false);
   let selected = $state<string | null>(null);
   let cancelOpen = $state(false);
+  let deleteOpen = $state(false);
+  let skipOpen = $state(false);
+  let retryOpen = $state(false);
+  let sheetOpen = $state(false);
+  let editing = $state<{ editor: WorkflowEditor; nodeId: string } | null>(null);
+  let busy = $state(false);
 
   const active = $derived(isRunActive(run.status));
   const current = $derived(currentSteps(run.steps));
@@ -65,13 +92,28 @@
   const focusDef = $derived(focusNode ? (definition?.nodes.find((node) => node.id === focusNode) ?? null) : null);
   const focusSession = $derived(definition && focusNode ? sessionOfNode(definition, run.steps, focusNode) : null);
   const waiting = $derived(run.steps.flatMap((step) => approvalOfStep(step, run) ?? []));
-  const marks = $derived(
-    new Map<string, NodeRunMark>(
-      [...nodeStates(run.steps, now)].map(([nodeId, state]) => [nodeId, { status: state.status, elapsed: state.elapsedMs === null ? null : formatElapsed(state.elapsedMs, copy.elapsed) }]),
-    ),
-  );
-  /** The API's rule (owner or fleet administrator), mirrored to hide a cancel that would 403. */
+  const changed = $derived(changedNodes(run.changes ?? []));
+  const marks = $derived.by(() => {
+    const states = nodeStates(run.steps, now);
+    const out = new Map<string, NodeRunMark>();
+    for (const node of definition?.nodes ?? []) {
+      const state = states.get(node.id);
+      if (!state && !changed.has(node.id)) continue;
+      out.set(node.id, {
+        status: state?.status ?? null,
+        elapsed: state?.elapsedMs == null ? null : formatElapsed(state.elapsedMs, copy.elapsed),
+        changed: changed.has(node.id),
+      });
+    }
+    return out;
+  });
+  /** The API's rule (owner or fleet administrator), mirrored to hide changes that would 403. */
   const mayCancel = $derived(data.canManage || run.ownerId === data.user.id);
+  const editable = $derived(mayCancel ? editableNodes(run, definition, run.steps) : new Set<string>());
+  const recoverable = $derived(mayCancel ? recoverableStep(run, definition, run.steps) : null);
+  const focusEditable = $derived(focusNode !== null && editable.has(focusNode));
+  const focusRecoverable = $derived(recoverable !== null && recoverable.nodeId === focusNode ? recoverable : null);
+  const focusTitle = $derived(focusDef ? nodeTitle(focusDef, copy) : (focusNode ?? ""));
 
   let reading = false;
   let again = false;
@@ -96,9 +138,85 @@
     }
   }
 
+  /**
+   * One change a person asked for. A refusal because the run moved on says so and reads
+   * the run again, so the next try names the revision that is there now.
+   */
+  async function change(action: () => Promise<unknown>, done: string): Promise<boolean> {
+    if (busy) return false;
+    busy = true;
+    try {
+      await action();
+      toast.success(done);
+      await reload();
+      return true;
+    } catch (cause) {
+      toast.error(workflowError(cause, copy));
+      if (errorCode(cause) === "RUN_REVISION_CHANGED" || errorCode(cause) === "STEP_STARTED") await reload();
+      return false;
+    } finally {
+      busy = false;
+    }
+  }
+
+  /**
+   * ⚠ PIN THE NODE BEFORE ASKING. Until a person picks one, the panel follows the run, and
+   * a run that moves on while a dialog is open would move the question to another step.
+   */
+  function pin(): void {
+    selected = focusNode;
+  }
+
+  function openEditor(): void {
+    if (!definition || !focusNode) return;
+    pin();
+    editing = { editor: new WorkflowEditor(definition), nodeId: focusNode };
+    sheetOpen = true;
+  }
+
+  async function applyEdit(): Promise<void> {
+    const node = editing?.editor.node(editing.nodeId);
+    if (!editing || !node) return;
+    const { id: _id, position: _position, ...settings } = node;
+    if (await change(() => workflowsApi.editRun(run.id, run.revision, { action: "update", nodeId: node.id, node: settings }), copy.runView.edited)) sheetOpen = false;
+  }
+
+  async function insert(position: "before" | "after"): Promise<void> {
+    if (!focusNode) return;
+    const nodeId = focusNode;
+    let made: string | null = null;
+    const node = { type: "approval", name: copy.runView.manualTitle, config: { title: copy.runView.manualTitle, options: [{ id: "done", label: copy.runView.manualDone }] } };
+    const ok = await change(async () => {
+      made = (await workflowsApi.editRun(run.id, run.revision, { action: "insert", nodeId, position, node })).nodeId;
+    }, copy.runView.inserted);
+    if (ok && made) selected = made;
+  }
+
+  async function removeStep(): Promise<boolean> {
+    if (!focusNode) return false;
+    const nodeId = focusNode;
+    const ok = await change(() => workflowsApi.editRun(run.id, run.revision, { action: "delete", nodeId }), copy.runView.deleted);
+    if (ok) {
+      selected = null;
+      sheetOpen = false;
+    }
+    return ok;
+  }
+
+  async function retry(): Promise<boolean> {
+    const step = focusRecoverable;
+    if (!step) return false;
+    let outcome = "retried" as "retried" | "continued";
+    const ok = await change(async () => {
+      outcome = (await workflowsApi.retryStep(run.id, step.id, run.revision)).outcome;
+    }, copy.runView.retried);
+    if (ok && outcome === "continued") toast.success(copy.runView.continued);
+    return ok;
+  }
+
   async function cancel(): Promise<boolean> {
     try {
-      await workflowsApi.cancelRun(run.id);
+      await workflowsApi.cancelRun(run.id, run.revision);
       toast.success(copy.runView.cancelled);
       await reload();
       return true;
@@ -141,14 +259,28 @@
       <span class="text-muted-foreground hidden md:inline">{fmt(copy.runView.started, { time: formatDateTime(run.createdAt) })}</span>
     </div>
     {#if active && mayCancel}
-      <Button variant="outline" size="sm" class="text-destructive ms-auto pointer-coarse:h-11" onclick={() => (cancelOpen = true)} data-testid="workflow-run-cancel">
-        <CircleStopIcon class="size-4" aria-hidden="true" />{copy.runView.cancel}
-      </Button>
+      <div class="ms-auto flex flex-wrap items-center gap-2">
+        {#if run.status === "running"}
+          <Button variant="outline" size="sm" class="pointer-coarse:h-11" disabled={busy} onclick={() => void change(() => workflowsApi.pauseRun(run.id, run.revision), copy.runView.paused)} data-testid="workflow-run-pause">
+            <PauseIcon class="size-4" aria-hidden="true" />{copy.runView.pause}
+          </Button>
+        {:else if run.status === "paused"}
+          <Button variant="outline" size="sm" class="pointer-coarse:h-11" disabled={busy} onclick={() => void change(() => workflowsApi.resumeRun(run.id, run.revision), copy.runView.resumed)} data-testid="workflow-run-resume">
+            <PlayIcon class="size-4" aria-hidden="true" />{copy.runView.resume}
+          </Button>
+        {/if}
+        <Button variant="outline" size="sm" class="text-destructive pointer-coarse:h-11" onclick={() => (cancelOpen = true)} data-testid="workflow-run-cancel">
+          <CircleStopIcon class="size-4" aria-hidden="true" />{copy.runView.cancel}
+        </Button>
+      </div>
     {/if}
   </div>
 
   {#if stale}
     <Alert.Root variant="destructive" class="shrink-0" data-testid="workflow-run-stale"><Alert.Description>{copy.runView.loadFailed}</Alert.Description></Alert.Root>
+  {/if}
+  {#if run.status === "paused"}
+    <p class="text-muted-foreground shrink-0 text-sm" data-testid="workflow-run-paused">{copy.runView.pausedNotice}</p>
   {/if}
   {#if run.message && !active}
     <p class={["shrink-0 text-sm", run.status === "failed" ? "text-destructive" : "text-muted-foreground"]} data-testid="workflow-run-message">
@@ -177,12 +309,38 @@
       {/if}
     </div>
     <aside class="grid min-w-0 shrink-0 content-start gap-4 lg:w-96 lg:overflow-y-auto" data-testid="workflow-run-side">
-      <div class="bg-card rounded-md border p-3">
+      <div class="bg-card grid gap-3 rounded-md border p-3">
         <RunStepDetail step={focusStep} node={focusDef} session={focusSession} {now} />
+        {#if focusEditable || focusRecoverable}
+          <div class="flex min-w-0 flex-wrap gap-2 border-t pt-3" role="group" aria-label={copy.runView.changeActions} data-testid="workflow-step-actions">
+            {#if focusRecoverable}
+              <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); retryOpen = true; }} data-testid="workflow-step-retry">
+                <RotateCwIcon class="size-4" aria-hidden="true" />{copy.runView.retry}
+              </Button>
+              <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); skipOpen = true; }} data-testid="workflow-step-skip">
+                <SkipForwardIcon class="size-4" aria-hidden="true" />{copy.runView.skip}
+              </Button>
+            {/if}
+            {#if focusEditable}
+              <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={openEditor} data-testid="workflow-step-edit">
+                <PencilIcon class="size-4" aria-hidden="true" />{copy.runView.edit}
+              </Button>
+              <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void insert("before")} data-testid="workflow-step-insert-before">
+                <ArrowUpToLineIcon class="size-4" aria-hidden="true" />{copy.runView.insertBefore}
+              </Button>
+              <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void insert("after")} data-testid="workflow-step-insert-after">
+                <ArrowDownToLineIcon class="size-4" aria-hidden="true" />{copy.runView.insertAfter}
+              </Button>
+              <Button size="sm" variant="outline" class="text-destructive pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); deleteOpen = true; }} data-testid="workflow-step-delete">
+                <TrashIcon class="size-4" aria-hidden="true" />{copy.runView.deleteStep}
+              </Button>
+            {/if}
+          </div>
+        {/if}
       </div>
       <section class="grid min-w-0 gap-1">
         <h2 class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.timeline}</h2>
-        <RunTimeline steps={run.steps} {definition} selected={focusNode} {now} onSelect={(nodeId) => (selected = nodeId)} />
+        <RunTimeline steps={run.steps} changes={run.changes ?? []} {definition} original={data.definition} selected={focusNode} {now} onSelect={(nodeId) => (selected = nodeId)} />
       </section>
     </aside>
   </div>
@@ -196,3 +354,46 @@
   testId="workflow-run-cancel-confirm"
   onConfirm={cancel}
 />
+
+<ConfirmDialog
+  bind:open={deleteOpen}
+  title={copy.runView.deleteTitle}
+  warning={fmt(copy.runView.deleteWarning, { node: focusTitle })}
+  confirmLabel={copy.runView.deleteStep}
+  testId="workflow-step-delete-confirm"
+  onConfirm={removeStep}
+/>
+
+<ConfirmDialog
+  bind:open={skipOpen}
+  title={copy.runView.skipTitle}
+  warning={fmt(copy.runView.skipWarning, { node: focusTitle })}
+  confirmLabel={copy.runView.skip}
+  testId="workflow-step-skip-confirm"
+  onConfirm={() => {
+    const step = focusRecoverable;
+    return step ? change(() => workflowsApi.skipStep(run.id, step.id, run.revision), copy.runView.skipped) : false;
+  }}
+/>
+
+<ConfirmDialog
+  bind:open={retryOpen}
+  title={copy.runView.retryTitle}
+  warning={run.status === "failed" ? copy.runView.retryFailedWarning : copy.runView.retryWarning}
+  confirmLabel={copy.runView.retry}
+  testId="workflow-step-retry-confirm"
+  onConfirm={retry}
+/>
+
+{#if editing}
+  <NodeSettingsSheet
+    bind:open={sheetOpen}
+    editor={editing.editor}
+    nodeId={editing.nodeId}
+    hosts={data.hosts}
+    editable={true}
+    notice={copy.runView.editNotice}
+    onDeleteNode={() => (deleteOpen = true)}
+    apply={{ label: copy.runView.applyEdit, busy, onApply: () => void applyEdit() }}
+  />
+{/if}

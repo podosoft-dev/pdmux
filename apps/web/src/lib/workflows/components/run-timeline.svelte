@@ -6,21 +6,45 @@
    * A log, not a table: one line per event, read top to bottom, each a button that
    * selects its node. `DataTable` is for lists a person sorts and pages; sorting a
    * timeline or paging through it would break the one order that gives it meaning.
+   *
+   * A person's change to the run is a line of its own, marked as theirs, between the
+   * steps it came between: who, when, and which step — never what they typed.
    */
   import type { WorkflowDefinition } from "@pdmux/core";
+  import UserPenIcon from "@lucide/svelte/icons/user-pen";
   import { Button } from "#lib/components/ui/button/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { nodeTitle, typeLabel } from "../node-form";
-  import { formatElapsed, stepElapsedMs, timeline } from "../run-model";
-  import type { WorkflowStepView } from "../types";
+  import { changeText, timelineEvents } from "../run-changes";
+  import { formatElapsed, stepElapsedMs } from "../run-model";
+  import type { WorkflowRunChange, WorkflowStepView } from "../types";
   import StepStatus from "./step-status.svelte";
 
-  let { steps, definition, selected, now, onSelect }: { steps: readonly WorkflowStepView[]; definition: WorkflowDefinition | null; selected: string | null; now: number; onSelect: (nodeId: string) => void } = $props();
+  let {
+    steps,
+    changes = [],
+    definition,
+    original = null,
+    selected,
+    now,
+    onSelect,
+  }: {
+    steps: readonly WorkflowStepView[];
+    changes?: readonly WorkflowRunChange[];
+    definition: WorkflowDefinition | null;
+    /** The version the run started from: names a step a person has since taken out. */
+    original?: WorkflowDefinition | null;
+    selected: string | null; now: number; onSelect: (nodeId: string) => void } = $props();
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
-  const view = $derived(timeline(steps));
+  const view = $derived(timelineEvents(steps, changes));
   const nodes = $derived(new Map((definition?.nodes ?? []).map((node) => [node.id, node] as const)));
+
+  function titleOf(nodeId: string): string {
+    const node = nodes.get(nodeId) ?? original?.nodes.find((candidate) => candidate.id === nodeId);
+    return node ? nodeTitle(node, copy) : nodeId;
+  }
 
   function clock(value: string): string {
     return new Date(value).toLocaleTimeString(i18n.locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -35,7 +59,30 @@
     <p class="text-muted-foreground text-sm">{copy.runView.timelineEmpty}</p>
   {:else}
     <ol class="grid min-w-0 gap-0.5">
-      {#each view.entries as step (step.id)}
+      {#each view.entries as event (event.kind === "step" ? event.step.id : `change:${event.change.revision}:${event.change.at}`)}
+        {#if event.kind === "change"}
+          {@const change = event.change}
+          <li class="min-w-0">
+            <Button
+              variant="ghost"
+              size="sm"
+              class={["h-auto w-full min-w-0 items-start justify-start gap-2 px-2 py-1 text-left font-normal whitespace-normal", selected !== null && selected === (change.newNodeId ?? change.nodeId) && "bg-accent"]}
+              disabled={!(change.newNodeId ?? change.nodeId) || !nodes.has(change.newNodeId ?? change.nodeId ?? "")}
+              onclick={() => onSelect(change.newNodeId ?? change.nodeId ?? "")}
+              data-testid="workflow-timeline-change"
+              data-action={change.action}
+              data-node-id={change.newNodeId ?? change.nodeId ?? ""}
+            >
+              <span class="text-muted-foreground shrink-0 font-mono text-[0.6875rem] tabular-nums">{clock(change.at)}</span>
+              <!-- Wraps rather than truncates: who changed which step is the whole line. -->
+              <span class="min-w-0 flex-1 text-xs break-words" data-testid="workflow-timeline-change-text">{changeText(change, titleOf, copy)}</span>
+              <span class="text-muted-foreground inline-flex shrink-0 items-center gap-0.5 text-[0.6875rem]" title={copy.runView.changedMark}>
+                <UserPenIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{copy.runView.changed}</span><span class="sr-only">{copy.runView.changedMark}</span>
+              </span>
+            </Button>
+          </li>
+        {:else}
+        {@const step = event.step}
         {@const node = nodes.get(step.nodeId)}
         {@const elapsed = stepElapsedMs(step, now)}
         <li class="min-w-0">
@@ -54,6 +101,7 @@
             <StepStatus status={step.status} />
           </Button>
         </li>
+        {/if}
       {/each}
     </ol>
   {/if}

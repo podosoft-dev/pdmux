@@ -1,0 +1,79 @@
+import { WORKFLOW_SCHEMA, type WorkflowDefinition } from "@pdmux/core";
+import { describe, expect, it } from "vitest";
+import english from "../src/lib/i18n/catalogs/app/en.json";
+import korean from "../src/lib/i18n/catalogs/app/ko.json";
+import type { Messages } from "../src/lib/i18n/messages";
+import { toFlowNodes } from "../src/lib/workflows/canvas-model";
+import { indexIssues } from "../src/lib/workflows/graph";
+import { changedNodes, changeText, editableNodes, recoverableStep, timelineEvents } from "../src/lib/workflows/run-changes";
+import type { WorkflowRunChange, WorkflowStepView } from "../src/lib/workflows/types";
+
+const at = { x: 0, y: 0 };
+const T0 = Date.parse("2026-12-09T10:00:00.000Z");
+const iso = (seconds: number): string => new Date(T0 + seconds * 1000).toISOString();
+
+const definition: WorkflowDefinition = {
+  schema: WORKFLOW_SCHEMA,
+  name: "run",
+  inputs: [],
+  nodes: [
+    { id: "start", type: "trigger.manual", config: {}, position: at },
+    { id: "gate", type: "approval", config: { title: "Go?", options: [{ id: "go", label: "Go" }] }, position: at },
+    { id: "cmd", type: "host.exec", config: { command: "make" }, position: at },
+    { id: "after", type: "notify", config: { title: "done" }, position: at },
+  ],
+  edges: [
+    { id: "e1", from: "start", to: "gate", when: "success" },
+    { id: "e2", from: "gate", to: "cmd", when: "success" },
+    { id: "e3", from: "cmd", to: "after", when: "success" },
+  ],
+};
+
+function step(nodeId: string, status: WorkflowStepView["status"], extra: Partial<WorkflowStepView> = {}): WorkflowStepView {
+  return {
+    id: `s-${nodeId}`, nodeId, nodeType: "x", status, attempt: 0, branch: null, code: null, message: null, output: null, hostId: null,
+    waitingFor: null, deadlineAt: null, decision: null, started: status !== "queued", createdAt: iso(0), startedAt: null, finishedAt: null, ...extra,
+  };
+}
+
+const copy = english.workflows as unknown as Messages["workflows"];
+
+describe("run changes as the run view reads them", () => {
+  it("[TC-PDFLOW-017] offers changes only on steps the run has not taken, never the trigger, and none on a finished run", () => {
+    const steps = [step("start", "succeeded"), step("gate", "waiting"), step("cmd", "queued")];
+    expect([...editableNodes({ status: "running" }, definition, steps)].sort()).toEqual(["after", "cmd"]);
+    expect([...editableNodes({ status: "running" }, definition, [...steps.slice(0, 2), step("cmd", "queued", { started: true })])]).toEqual(["after"]);
+    expect(editableNodes({ status: "succeeded" }, definition, steps).size).toBe(0);
+  });
+
+  it("[TC-PDFLOW-017] offers a retry for the step that stopped the run, and none when another branch was cut off", () => {
+    const attention = [step("start", "succeeded"), step("gate", "succeeded"), step("cmd", "needs-attention")];
+    expect(recoverableStep({ status: "needs-attention" }, definition, attention)?.nodeId).toBe("cmd");
+    const failed = [step("start", "succeeded"), step("gate", "succeeded"), step("cmd", "failed")];
+    expect(recoverableStep({ status: "failed" }, definition, failed)?.nodeId).toBe("cmd");
+    expect(recoverableStep({ status: "failed" }, definition, [...failed, step("after", "cancelled", { code: "RUN_ENDED" })])).toBeNull();
+    expect(recoverableStep({ status: "running" }, definition, attention)).toBeNull();
+  });
+
+  it("[TC-PDFLOW-017] marks what a person changed on the graph and in the timeline, by name, in both languages", () => {
+    const changes: WorkflowRunChange[] = [
+      { at: iso(5), byId: "u", byName: "Ada", action: "update", nodeId: "cmd", fields: ["config.args"], revision: 3 },
+      { at: iso(6), byId: "u", byName: "Ada", action: "insert", nodeId: "cmd", newNodeId: "approval", position: "before", revision: 4 },
+      { at: iso(7), byId: "u", byName: "Ada", action: "delete", nodeId: "after", revision: 5 },
+    ];
+    expect([...changedNodes(changes)].sort()).toEqual(["approval", "cmd"]);
+    const nodes = toFlowNodes(definition, indexIssues([]), copy, [], new Map([["cmd", { status: null, elapsed: null, changed: true }]]));
+    expect(nodes.find((node) => node.id === "cmd")?.data).toMatchObject({ changed: true, run: true });
+    expect(nodes.find((node) => node.id === "cmd")?.data.status).toBeUndefined();
+
+    const events = timelineEvents([step("start", "succeeded", { createdAt: iso(0) }), step("gate", "succeeded", { createdAt: iso(10) })], changes);
+    expect(events.entries.map((event) => (event.kind === "step" ? event.step.nodeId : event.change.action))).toEqual(["start", "update", "insert", "delete", "gate"]);
+    const title = (id: string): string => id.toUpperCase();
+    expect(changes.map((change) => changeText(change, title, copy))).toEqual(["Ada changed CMD", "Ada put APPROVAL before CMD", "Ada took AFTER out"]);
+    const ko = korean.workflows as unknown as Messages["workflows"];
+    expect(changeText(changes[0] as WorkflowRunChange, title, ko)).toBe("Ada 님이 CMD 를 바꿨습니다");
+    for (const action of ["update", "delete", "insertBefore", "insertAfter", "pause", "resume", "retry", "skip", "continue"]) {
+      expect(Object.keys(korean.workflows.runView.changes)).toContain(action);
+    }
+  });
+});

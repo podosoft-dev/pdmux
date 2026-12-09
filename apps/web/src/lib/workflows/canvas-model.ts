@@ -25,12 +25,15 @@ export type WorkflowNodeData = {
   run?: boolean;
   /** How long the step took or has been taking, in words. */
   elapsed?: string;
+  /** A person changed this node in the run: edited, inserted, retried or skipped it. */
+  changed?: boolean;
 };
 
-/** What a run says about one node: its step's status and, once it started, its time. */
+/** What a run says about one node: its step's status and, once it started, its time; and whether a person changed it. */
 export interface NodeRunMark {
-  status: string;
+  status: string | null;
   elapsed: string | null;
+  changed?: boolean;
 }
 
 export type WorkflowEdgeData = {
@@ -76,8 +79,9 @@ export function toFlowNodes(
         trigger: isTriggerType(node.type),
         problems: issues.byNode.get(node.id)?.length ?? 0,
         ...(statuses ? { run: true } : {}),
-        ...(mark ? { status: mark.status } : {}),
+        ...(mark?.status ? { status: mark.status } : {}),
         ...(mark?.elapsed ? { elapsed: mark.elapsed } : {}),
+        ...(mark?.changed ? { changed: true } : {}),
       },
     };
   });

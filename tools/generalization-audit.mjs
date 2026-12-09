@@ -280,6 +280,10 @@ const PATTERN_ALLOW = [
 	// The workflow screens' Korean condition and state words were reworded after review;
 	// the spec pins the wording itself, so the translated strings are what it asserts.
 	{ file: 'apps/web/test/workflow-run.test.ts', ids: ['korean'] },
+	// A person's change to a run is read on a 320px Korean phone: the specs assert the
+	// translated buttons, mark and timeline sentence, the strings the catalogue owns.
+	{ file: 'tests/ui/pdmux-workflow-run-edit.mobile.spec.ts', ids: ['korean'] },
+	{ file: 'apps/web/test/workflow-run-changes.test.ts', ids: ['korean'] },
 	// These native input probes compare Korean clipboard and PTY bytes, not prose.
 	{ file: 'tools/smoke-native-input-ui.mjs', ids: ['korean'] },
 	{ file: 'tools/native-mobile-input.mjs', ids: ['korean'] },

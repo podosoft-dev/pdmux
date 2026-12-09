@@ -3,9 +3,9 @@
  * `workflows.service.ts` views; the definition itself is `@pdmux/core`'s type, so the
  * editor and the server agree on it by construction.
  */
-import type { WorkflowDefinition } from "@pdmux/core";
+import type { WorkflowDefinition, WorkflowNode } from "@pdmux/core";
 
-export type WorkflowRunStatus = "pending" | "queued" | "running" | "needs-attention" | "succeeded" | "failed" | "cancelled";
+export type WorkflowRunStatus = "pending" | "queued" | "running" | "paused" | "needs-attention" | "succeeded" | "failed" | "cancelled";
 
 export interface WorkflowSummary {
   id: string;
@@ -31,6 +31,8 @@ export interface WorkflowRunView {
   workflowId: string;
   workflowName: string | null;
   version: number;
+  /** Moves with every change of the run; a person's change names the one they saw. */
+  revision: number;
   status: WorkflowRunStatus;
   trigger: string;
   code: string | null;
@@ -58,6 +60,8 @@ export interface WorkflowStepView {
   waitingFor: string | null;
   deadlineAt: string | null;
   decision: { option: string; byName: string; at: string } | null;
+  /** The engine has taken it; a step that has can no longer be changed. */
+  started: boolean;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -65,10 +69,32 @@ export interface WorkflowStepView {
 
 export type WorkflowStepStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled" | "needs-attention";
 
+/** What a person did to a run: ids and setting names, never a value. */
+export interface WorkflowRunChange {
+  at: string;
+  byId: string;
+  byName: string;
+  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue";
+  revision: number;
+  nodeId?: string;
+  newNodeId?: string;
+  position?: "before" | "after";
+  fields?: string[];
+}
+
 export interface WorkflowRunDetail extends WorkflowRunView {
   inputs: Record<string, string | number | boolean>;
   steps: WorkflowStepView[];
+  /** The run's own definition once a person changed it; null means its version's. */
+  definition: WorkflowDefinition | null;
+  changes: WorkflowRunChange[];
 }
+
+/** A change to a step still ahead in a run, as `POST /workflows/runs/:runId/edits` takes it. */
+export type WorkflowRunEdit =
+  | { action: "update"; nodeId: string; node: Omit<WorkflowNode, "id" | "position"> }
+  | { action: "delete"; nodeId: string }
+  | { action: "insert"; nodeId: string; position: "before" | "after"; node: Omit<WorkflowNode, "id" | "position"> };
 
 /** A question a run is waiting on: `start` asks whether it may begin, `step` is an approval node. */
 export interface WorkflowApprovalView {

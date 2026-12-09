@@ -45,6 +45,8 @@
     hosts,
     editable,
     onDeleteNode,
+    apply,
+    notice,
   }: {
     open?: boolean;
     editor: WorkflowEditor;
@@ -52,6 +54,13 @@
     hosts: readonly ScopedHost[];
     editable: boolean;
     onDeleteNode: (id: string) => void;
+    /**
+     * Where the sheet edits something other than a draft that Save sends — a step of a
+     * running run — the footer's button applies it instead of closing the sheet.
+     */
+    apply?: { label: string; busy: boolean; onApply: () => void };
+    /** A line above the form saying what the change applies to. */
+    notice?: string;
   } = $props();
 
   const i18n = getI18n();
@@ -295,6 +304,7 @@
         <p class="text-muted-foreground font-mono text-xs" data-testid="workflow-node-sheet-id">{copy.sheet.id}: {node.id}</p>
       </Sheet.Header>
       <div class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4" data-testid="workflow-node-sheet-body">
+        {#if notice}<p class="text-muted-foreground text-xs" data-testid="workflow-node-sheet-notice">{notice}</p>{/if}
         {#if nodeProblems.length > 0}
           <ul class="border-destructive/40 bg-destructive/5 text-destructive grid gap-1 rounded-md border p-2 text-xs" data-testid="workflow-node-sheet-problems">
             {#each nodeProblems as issue, index (index)}<li>{issueText(issue, copy)}</li>{/each}
@@ -366,7 +376,11 @@
         {:else}
           <span></span>
         {/if}
-        <Button onclick={() => (open = false)} data-testid="workflow-node-sheet-done">{copy.sheet.done}</Button>
+        {#if apply}
+          <Button disabled={apply.busy || problems.length > 0} onclick={apply.onApply} data-testid="workflow-node-sheet-apply">{apply.label}</Button>
+        {:else}
+          <Button onclick={() => (open = false)} data-testid="workflow-node-sheet-done">{copy.sheet.done}</Button>
+        {/if}
       </Sheet.Footer>
     {/if}
   </Sheet.Content>
