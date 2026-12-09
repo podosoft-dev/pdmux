@@ -76,6 +76,15 @@
   function change(next: WorkflowDefinition): void {
     if (editable) editor.apply(next);
   }
+  /**
+   * Where this page's toasts go. The shell's toaster sits bottom-right, which is exactly
+   * where the node sheet keeps its footer (delete, done) — a save from the keyboard while
+   * the sheet was open covered those buttons. The shell already lifts its toasts over the
+   * settings dialog's footer; the sheet is this page's own surface, so this page moves its
+   * own toasts to the top while the sheet is open.
+   */
+  const toastPlace = $derived(sheetOpen ? { position: "top-center" as const } : {});
+
 
   function select(id: string): void {
     editor.selected = id;
@@ -122,10 +131,10 @@
       const saved = await workflowsApi.save(detail.id, editor.draft);
       detail = saved;
       editor.commit(saved.definition);
-      toast.success(fmt(copy.editor.saved, { version: saved.currentVersion }));
+      toast.success(fmt(copy.editor.saved, { version: saved.currentVersion }), toastPlace);
       await Promise.all([invalidate("app:workflow"), invalidate("app:workflows")]);
     } catch (cause) {
-      toast.error(workflowError(cause, copy));
+      toast.error(workflowError(cause, copy), toastPlace);
     } finally {
       saving = false;
     }
@@ -135,9 +144,9 @@
     try {
       const next = await workflowsApi.setEnabled(detail.id, enabled);
       detail = { ...detail, enabled: next.enabled };
-      toast.success(fmt(enabled ? copy.turnedOn : copy.turnedOff, { name: detail.name }));
+      toast.success(fmt(enabled ? copy.turnedOn : copy.turnedOff, { name: detail.name }), toastPlace);
     } catch (cause) {
-      toast.error(workflowError(cause, copy));
+      toast.error(workflowError(cause, copy), toastPlace);
     }
   }
 
