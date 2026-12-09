@@ -3,7 +3,7 @@
 A workflow is a saved graph of steps that runs on the fleet as the person who owns it: pick a free
 shell, start a coding CLI in it, give it a prompt, wait until it is done, run the tests, ask a
 person, give the session back. It starts from a button, a schedule or a webhook. This document is
-the engine (milestone M3a); the screens come later.
+the engine (milestone M3a) and, in §11, the screens that read it.
 
 Workflows sit on top of [automated input into sessions](AUTOMATION.md): every prompt, start and
 screen read a workflow makes is a session dispatch, through the same queue, slots, leases and
@@ -241,7 +241,8 @@ All except the webhook need a session.
 | `POST /workflows/hooks/:token` | the webhook (§7) |
 
 `/fleet/events` sends `workflows.changed` to the organization whose workflows or runs changed;
-screens re-read the routes above. No run detail travels on the stream.
+screens re-read the routes above. No run detail travels on the stream. A run's `ownerId` is in its
+view so a screen can hide a cancel the API would refuse.
 
 ## 9. What is recorded
 
@@ -266,3 +267,26 @@ until something reports it:
 
 **One API replica.** Like session dispatch, the engine relies on the agent sockets and command
 answers held in the API process.
+
+## 11. Screens
+
+| Screen | What it shows |
+|---|---|
+| `/workflows` — list | every workflow, its trigger, switch, last run and the day's counts; the template gallery and import |
+| `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
+| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings |
+| `/workflows/runs/:runId` | the run on the graph of the version it started from, read-only: every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps; cancel, asked first |
+| header inbox | the approvals waiting on this person, answerable in place, on every shell screen |
+
+- **Live without polling.** The screens listen to `workflows.changed` on the shell's one stream and
+  re-read REST; a reconnect (`ready`) or `resync` reads again, since a notice sent while the stream
+  was down is lost. A clock only advances elapsed times.
+- **A session node reaches its session three ways**, all through the dashboard's own code: *View
+  terminal* opens the dashboard's `TerminalGrid` in one cell inside a dialog, on the shell's relay;
+  *Open in dashboard* reveals the cell already showing the session, and otherwise asks before adding
+  it to the first empty cell — the layout is shared by every screen of the account; *New window* is
+  the same `/terminal` address a pane's detach opens.
+- **The inbox is drawn only where runs can start**: `workflowsEnabled` on, and not in the desktop
+  shell, whose local API does not load this module.
+- On a phone the inbox hangs from the servers tab's header and stops above the bottom tabs; the
+  status cards and the run's graph fit 320px.
