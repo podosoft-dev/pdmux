@@ -14,6 +14,11 @@
    * typing gate proves you are looking at what you think you are, and for a batch the
    * thing you can be wrong about is which hosts are in it — so the caller passes the
    * list and retypes the count. A warning sentence cannot carry eleven labels.
+   *
+   * `tone` is what the confirm button says about the action. Most callers guard something
+   * destructive, so that is the default; a confirmation that only asks first — adding a
+   * session to the dashboard changes a layout every screen of the account shows — is
+   * `"default"`, because a red button there reads as a warning the action does not carry.
    */
   import type { Snippet } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -27,6 +32,7 @@
     warning,
     label = "",
     confirmLabel,
+    tone = "destructive",
     testId = "confirm-dialog",
     details,
     onConfirm,
@@ -37,6 +43,8 @@
     /** Exact text the user has to type — the row's own label. Empty = no typing gate. */
     label?: string;
     confirmLabel?: string;
+    /** The confirm button's variant: destructive unless the action is not. */
+    tone?: "destructive" | "default";
     testId?: string;
     /** What is about to go, when it is more than the title can name. */
     details?: Snippet;
@@ -78,7 +86,7 @@
     {/if}
     <Dialog.Footer>
       <Button variant="outline" onclick={() => (open = false)}>{i18n.t.dash.form.cancel}</Button>
-      <Button variant="destructive" disabled={!armed || busy} data-testid={`${testId}-confirm`} onclick={confirm}>
+      <Button variant={tone} disabled={!armed || busy} data-testid={`${testId}-confirm`} onclick={confirm}>
         {confirmLabel ?? i18n.t.dash.form.confirm}
       </Button>
     </Dialog.Footer>

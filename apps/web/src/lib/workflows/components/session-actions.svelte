@@ -111,6 +111,7 @@
   title={copy.addTitle}
   warning={copy.addWarning}
   confirmLabel={copy.addConfirm}
+  tone="default"
   testId="workflow-session-add"
   onConfirm={addToDashboard}
 />
