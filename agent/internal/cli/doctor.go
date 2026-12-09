@@ -51,6 +51,8 @@ type DoctorInput struct {
 	Connect func(url, token string) ProbeResult
 	// NativeCheck is read-only: an idle engine is available on first attachment.
 	NativeCheck func() Check
+	// DispatchOff is the config file's `"dispatch": false`.
+	DispatchOff bool
 }
 
 // RunDoctor produces the report, in the order it is printed.
@@ -90,6 +92,10 @@ func RunDoctor(in DoctorInput) []Check {
 	if in.NativeCheck != nil {
 		checks = append(checks, in.NativeCheck())
 	}
+	// Informational either way: off is a choice, not a fault.
+	checks = append(checks, Check{Name: "automated input", OK: true, Detail: pick(in.DispatchOff,
+		`off — the config file's "dispatch" is false; the server cannot type into sessions here`,
+		`allowed into sessions a person opted in; "dispatch": false in the config file turns it off`)})
 	tmux := in.Which("tmux")
 	tmuxDetail := pick(tmux, "found", "missing — sessions will be empty and `session` terminals cannot open")
 	if !tmux && in.NativeCheck != nil {

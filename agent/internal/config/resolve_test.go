@@ -203,6 +203,37 @@ func TestConfigFileHandling(t *testing.T) {
 	})
 }
 
+func TestDispatchSwitch(t *testing.T) {
+	resolve := func(text string) Resolved {
+		return Resolve(Input{
+			Candidates: []string{"/c.json"},
+			Env:        map[string]string{},
+			ReadFile:   func(string) (string, bool) { return text, true },
+		})
+	}
+
+	t.Run("[TC-PDAUTO-017] the host's own config turns automated input off", func(t *testing.T) {
+		if got := resolve(`{"server":"https://s.example","dispatch":false}`); !got.DispatchOff || len(got.Warnings) != 0 {
+			t.Fatalf("dispatch false: %+v", got)
+		}
+		for _, text := range []string{`{"server":"https://s.example"}`, `{"server":"https://s.example","dispatch":true}`} {
+			if got := resolve(text); got.DispatchOff {
+				t.Fatalf("%s turned dispatch off", text)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAUTO-017] a mistyped switch reads as off and keeps the rest of the file", func(t *testing.T) {
+		got := resolve(`{"server":"https://s.example","token":"t","dispatch":"false"}`)
+		if !got.DispatchOff || got.Server != "https://s.example" || got.Token != "t" {
+			t.Fatalf("a mistyped switch: %+v", got)
+		}
+		if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], `"dispatch"`) {
+			t.Fatalf("warnings %v", got.Warnings)
+		}
+	})
+}
+
 func TestToWebSocketURL(t *testing.T) {
 	t.Run("[TC-PDAGENT-003] upgrades http(s) to ws(s) and appends the agent path", func(t *testing.T) {
 		assertURL(t, "https://pdmux.example.com", "wss://pdmux.example.com/agent/ws")

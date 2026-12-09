@@ -49,6 +49,22 @@ func TestRunDoctor(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAUTO-017] says whether the server may type into sessions here", func(t *testing.T) {
+		on := FormatChecks(RunDoctor(healthyDoctor()))
+		input := healthyDoctor()
+		input.DispatchOff = true
+		checks := RunDoctor(input)
+		off := FormatChecks(checks)
+		if !strings.Contains(on, "automated input") || !strings.Contains(on, "allowed") || !strings.Contains(off, `"dispatch" is false`) {
+			t.Fatalf("on:\n%s\noff:\n%s", on, off)
+		}
+		for _, check := range checks {
+			if !check.OK {
+				t.Fatalf("turning dispatch off failed %q", check.Name)
+			}
+		}
+	})
+
 	t.Run("[TC-PDAGENT-033] names what is missing", func(t *testing.T) {
 		in := healthyDoctor()
 		in.Token = ""

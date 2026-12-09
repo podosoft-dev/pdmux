@@ -57,6 +57,11 @@ type FileConfig struct {
 	// Hostname overrides the reported hostname (containers report their container id).
 	Hostname string `json:"hostname"`
 	LogLevel string `json:"logLevel"`
+	// Dispatch false refuses automated input into this host's sessions, whatever
+	// the server asks. Absent allows it.
+	Dispatch *bool `json:"dispatch,omitempty"`
+	// warning is a problem with one key that did not stop the file being read.
+	warning string
 }
 
 // Flags are the values a human typed on the command line.
@@ -99,6 +104,9 @@ type Resolved struct {
 	Token    string
 	Hostname string
 	LogLevel string
+	// DispatchOff is the config file's `"dispatch": false`: this host takes no
+	// automated input, which no server setting overrides.
+	DispatchOff bool
 	// ConfigPath is the file that supplied the file layer, empty when none did.
 	ConfigPath string
 	Sources    Sources
@@ -178,12 +186,23 @@ func parseFile(text string) (FileConfig, error) {
 		value, _ := record[key].(string)
 		return value
 	}
-	return FileConfig{
+	config := FileConfig{
 		Server:   pick("server"),
 		Token:    pick("token"),
 		Hostname: pick("hostname"),
 		LogLevel: pick("logLevel"),
-	}, nil
+	}
+	// Only a real boolean counts. Anything else ("false" as a string) turns
+	// dispatch off and says so: the operator who wrote the key most likely meant
+	// off, and refusing the whole file would take the server and token with it.
+	if value, ok := record["dispatch"].(bool); ok {
+		config.Dispatch = &value
+	} else if _, present := record["dispatch"]; present {
+		off := false
+		config.Dispatch = &off
+		config.warning = `"dispatch" must be true or false; automated input stays off`
+	}
+	return config, nil
 }
 
 func pickValue(flag, env, file string) (string, Source) {
@@ -233,6 +252,9 @@ func Resolve(in Input) Resolved {
 		}
 		file = parsed
 		configPath = path
+		if parsed.warning != "" {
+			warnings = append(warnings, fmt.Sprintf("%s: %s", path, parsed.warning))
+		}
 		break
 	}
 
@@ -247,6 +269,9 @@ func Resolve(in Input) Resolved {
 		Hostname:   hostname,
 		LogLevel:   logLevel,
 		ConfigPath: configPath,
+		// No flag or environment layer: turning automated input off is a decision
+		// recorded in the host's own file, where `doctor` shows it.
+		DispatchOff: file.Dispatch != nil && !*file.Dispatch,
 		Sources: Sources{
 			Server:   serverSource,
 			Token:    tokenSource,

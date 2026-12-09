@@ -61,6 +61,8 @@ type DaemonConfig struct {
 	// is the installed binary and cannot start — which is the failure the whole
 	// update path is ordered around.
 	ConfigPath string
+	// DispatchOff refuses automated input into this host's sessions.
+	DispatchOff bool
 }
 
 // DaemonFunc is the runtime `run` starts. It returns when ctx is cancelled.
@@ -233,7 +235,8 @@ func commandRun(ctx context.Context, args Args, deps Deps) int {
 		// The RESOLVED path, not the flag: a host configured entirely by
 		// /etc/pdmux/agent.json passes no --config, and that file is exactly the one
 		// a candidate binary has to prove it can still read.
-		ConfigPath: resolved.ConfigPath,
+		ConfigPath:  resolved.ConfigPath,
+		DispatchOff: resolved.DispatchOff,
 	})
 	if err != nil && ctx.Err() == nil {
 		logger.Error("Agent stopped", log.F("error", err))
@@ -391,13 +394,14 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 		}
 	}
 	checks := RunDoctor(DoctorInput{
-		Server:     resolved.Server,
-		Token:      resolved.Token,
-		ConfigPath: resolved.ConfigPath,
-		Sources:    resolved.Sources,
-		Warnings:   warnings,
-		WSURL:      wsURL,
-		Which:      deps.Which,
+		Server:      resolved.Server,
+		Token:       resolved.Token,
+		ConfigPath:  resolved.ConfigPath,
+		Sources:     resolved.Sources,
+		Warnings:    warnings,
+		WSURL:       wsURL,
+		DispatchOff: resolved.DispatchOff,
+		Which:       deps.Which,
 		Connect: func(url, token string) ProbeResult {
 			return deps.Probe(ctx, url, token)
 		},
