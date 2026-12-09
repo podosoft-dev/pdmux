@@ -24,7 +24,12 @@ function node(page: Page, type: string): Locator {
 
 async function addNode(page: Page, type: string): Promise<void> {
   await page.getByTestId("workflow-add-node").click();
-  await page.locator(`[data-testid="workflow-add-node-menu"] [data-testid="workflow-palette-item"][data-node-type="${type}"]`).click();
+  const menu = page.getByTestId("workflow-add-node-menu");
+  await expect(menu.getByTestId("workflow-palette-item").first()).toBeVisible();
+  // Each description truncates inside the menu; an `auto` grid track once widened it to 442px in a 288px menu.
+  const width = await menu.evaluate((element) => ({ scroll: element.scrollWidth, client: element.clientWidth }));
+  expect(width.scroll).toBeLessThanOrEqual(width.client + 1);
+  await menu.locator(`[data-testid="workflow-palette-item"][data-node-type="${type}"]`).click();
   await expect(page.getByTestId("workflow-node-sheet")).toBeVisible();
 }
 

@@ -22,15 +22,17 @@
   );
 </script>
 
-<div class="grid gap-2" data-testid="workflow-palette">
+<!-- `grid-cols-1` lets the column shrink to the popover: an `auto` track grows to the
+     longest description, which then ran past the edge instead of truncating. -->
+<div class="grid grid-cols-1 gap-2" data-testid="workflow-palette">
   {#each groups as { group, types } (group)}
-    <div class="grid gap-0.5">
+    <div class="grid grid-cols-1 gap-0.5">
       <p class="text-muted-foreground px-2 pt-1 text-xs font-medium">{copy.editor.groups[group]}</p>
       {#each types as type (type)}
         {@const Icon = nodeIcon(type)}
         <Button
           variant="ghost"
-          class="h-auto min-h-9 w-full justify-start gap-2 px-2 py-1.5 text-left font-normal whitespace-normal pointer-coarse:min-h-11"
+          class="h-auto min-h-9 w-full min-w-0 justify-start gap-2 px-2 py-1.5 text-left font-normal whitespace-normal pointer-coarse:min-h-11"
           data-testid="workflow-palette-item"
           data-node-type={type}
           onclick={() => onPick(type)}
