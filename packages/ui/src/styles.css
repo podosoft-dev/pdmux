@@ -1230,6 +1230,11 @@ button.pdmux-card-pane:focus-visible {
 /* --- popovers ------------------------------------------------------------- */
 
 .pdmux-popover {
+	/* The components size this box from the viewport (`TerminalTargetPicker`: screen − 16px),
+	   so the width must include the padding. The product app's preflight made every box
+	   border-box and hid that; with this stylesheet alone the picker was 324px on a 320px
+	   phone, 12px past the edge (measured 2026-12-09). */
+	box-sizing: border-box;
 	position: fixed;
 	z-index: 50;
 	/* `dvh`, not `vh`: with a mobile browser's URL bar showing, `vh` is the LARGER
