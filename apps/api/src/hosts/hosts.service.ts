@@ -1,5 +1,6 @@
 import { ProductLogger } from "../logging/product-logger";
 import { DataSource, In, Repository } from "typeorm";
+import { normalizeAccountLabels } from "@pdmux/core";
 import type { AgentHello, Heartbeat, MuxSession, UpdateStatus } from "@pdmux/protocol";
 import { AgentReleaseService } from "../agents/agent-release.service";
 import { AppException } from "../common/app-exception";
@@ -139,6 +140,8 @@ export class HostsService {
   /** Every read of a row refreshes what the AI facts know about that host. */
   private noteFacts(host: Host): Host {
     this.aiFacts.notePrograms(host.id, host.aiPrograms ?? null);
+    this.aiFacts.noteLabels(host.id, host.accountLabels ?? {});
+    this.aiFacts.noteUsage(host.id, host.lastHeartbeat?.usage ?? []);
     return host;
   }
 
@@ -407,7 +410,9 @@ export class HostsService {
     if (dto.tags !== undefined) host.tags = dto.tags;
     if (dto.sortOrder !== undefined) host.sortOrder = dto.sortOrder;
     if (dto.enabled !== undefined) host.enabled = dto.enabled;
+    if (dto.accountLabels !== undefined) host.accountLabels = normalizeAccountLabels(dto.accountLabels);
     const saved = await this.hosts.save(host);
+    this.noteFacts(saved);
     // `PATCH /hosts/:id {enabled:false}` is the toggle most operators actually use,
     // so it has to enforce the flag exactly like the dedicated endpoint below.
     if (dto.enabled !== undefined) await this.notifyEnabledChanged(saved.id, saved.enabled);
@@ -544,6 +549,7 @@ export class HostsService {
       { lastHeartbeat: beat, lastSeenAt: new Date(), ...(aiPrograms ? { aiPrograms } : {}) },
     );
     if (aiPrograms) this.aiFacts.notePrograms(hostId, aiPrograms);
+    this.aiFacts.noteUsage(hostId, beat.usage);
   }
 
   async touch(hostId: string): Promise<void> {

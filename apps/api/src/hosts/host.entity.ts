@@ -120,6 +120,15 @@ export class Host {
   aiPrograms!: AiPrograms | null;
 
   /**
+   * A person's label for the account each AI CLI here bills to, by provider id
+   * (`{"claude":"work"}`). Used where a usage report names no account; the same
+   * provider and label on two hosts is one account. Typed by a person, never read
+   * off the host — the account id a CLI keeps sits beside its token.
+   */
+  @Column({ type: "jsonb", default: () => "'{}'::jsonb" })
+  accountLabels!: Record<string, string>;
+
+  /**
    * Newest `updateStatus` frame, as received — progress and outcome share one
    * shape, so this is both "an update is running" and "how the last one ended".
    *

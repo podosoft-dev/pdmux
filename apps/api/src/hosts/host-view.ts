@@ -10,6 +10,7 @@ import {
   type MuxSession,
   type UpdateStatus,
 } from "@pdmux/protocol";
+import { normalizeAccountLabels, withAccounts } from "@pdmux/core";
 import type { Host } from "./host.entity";
 import type { HostService, ProbeKind } from "./host-service.entity";
 import type { ServiceExposure } from "../integrations/service-exposure.entity";
@@ -80,7 +81,13 @@ export interface HostView {
   resource: Heartbeat["resource"] | null;
   /** Live sessions; a tmux session renamed through pdmux lists the names it had (`SessionRenames`). */
   sessions: HostSession[];
+  /**
+   * The live usage rows. A row whose source named no account carries the host's own
+   * label for that provider as `account`, so every reader groups by one rule.
+   */
   usage: AgentUsage[];
+  /** A person's label for the account each AI CLI here bills to, by provider id. */
+  accountLabels: Record<string, string>;
   /** Degraded capabilities the agent reported (git missing, PTY fallback, …).
    *  Carried to the card on purpose: in `doctor` output on the host, nobody sees
    *  them until they already suspect a problem. */
@@ -228,7 +235,8 @@ export function toHostView(
 	terminal: options.terminal ?? { nativeSessions: false, screenProtocol: 0 },
     resource: heartbeat?.resource ?? null,
     sessions: options.annotateSessions ? options.annotateSessions(heartbeat?.sessions ?? []) : heartbeat?.sessions ?? [],
-    usage: heartbeat?.usage ?? [],
+    usage: withAccounts(heartbeat?.usage ?? [], host.accountLabels),
+    accountLabels: normalizeAccountLabels(host.accountLabels),
     diagnostics: heartbeat?.diagnostics ?? [],
     services: joinServiceProbes(services, heartbeat, options.exposures),
     gitRootCount: options.gitRootCount,

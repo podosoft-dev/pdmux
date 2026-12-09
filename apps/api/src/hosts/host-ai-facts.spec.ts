@@ -3,6 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentHello, AiPrograms, Heartbeat } from "@pdmux/protocol";
+import { accountKey, groupAccounts } from "@pdmux/core";
+import { plainToInstance } from "class-transformer";
+import { validateSync } from "class-validator";
 import { createAppDataSource } from "../database/app-data-source";
 import { APP_ENTITIES } from "../database/entities";
 import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
@@ -11,6 +14,7 @@ import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { fakeAgentReleases } from "../testing/fake-agent-releases";
 import { fakeDataSource } from "../testing/fake-data-source";
 import { FakeRepository } from "../testing/fake-repository";
+import { UpdateHostDto } from "./dto/update-host.dto";
 import { HostAiFacts } from "./host-ai-facts";
 import { HostGitRoot } from "./host-git-root.entity";
 import { HostService } from "./host-service.entity";
@@ -123,13 +127,13 @@ describe("[TC-PDAUTO-008] the server keeps each host's installed AI programs", (
   });
 });
 
-describe("[TC-PDAUTO-008] the desktop's SQLite schema has the column", () => {
+describe("[TC-PDAUTO-008] [TC-PDAUTO-019] the desktop's SQLite schema has the columns", () => {
   const roots: string[] = [];
   afterEach(async () => {
     for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
   });
 
-  it("[TC-PDAUTO-008] round-trips a look through entity synchronization", async () => {
+  it("[TC-PDAUTO-008] [TC-PDAUTO-019] round-trips a look and labels through entity synchronization", async () => {
     const root = await mkdtemp(join(tmpdir(), "pdmux-ai-programs-"));
     roots.push(root);
     const db = createAppDataSource({
@@ -143,8 +147,69 @@ describe("[TC-PDAUTO-008] the desktop's SQLite schema has the column", () => {
       await repo.update({ id: "00000000-0000-4000-8000-000000000001" }, { aiPrograms: look });
       const row = await repo.findOneByOrFail({ id: "00000000-0000-4000-8000-000000000001" });
       expect(row.aiPrograms).toEqual(look);
+      // [TC-PDAUTO-019] the labels column too: empty by default, a map once set.
+      expect(row.accountLabels).toEqual({});
+      await repo.update({ id: row.id }, { accountLabels: { claude: "work" } });
+      expect((await repo.findOneByOrFail({ id: row.id })).accountLabels).toEqual({ claude: "work" });
     } finally {
       await db.destroy();
     }
+  });
+});
+
+describe("[TC-PDAUTO-019] each host keeps a label per provider for the account it bills to", () => {
+  it("[TC-PDAUTO-019] stores labels from an update and answers accountOf from them", async () => {
+    const ctx = build();
+    const host = await ctx.service.create(ORG, { label: "lab" });
+    expect(ctx.facts.accountOf(host.id, "claude")).toBeNull();
+
+    await ctx.service.update(ORG, host.id, { accountLabels: { claude: " work ", codex: "" } });
+    const view = await ctx.service.getView(ORG, host.id);
+    expect(view.accountLabels).toEqual({ claude: "work" });
+    expect(ctx.facts.accountOf(host.id, "claude")).toBe("work");
+    expect(ctx.facts.accountOf(host.id, "codex")).toBeNull();
+
+    // Clearing the field removes it; a later update without the key keeps them.
+    await ctx.service.update(ORG, host.id, { description: "x" });
+    expect((await ctx.service.getView(ORG, host.id)).accountLabels).toEqual({ claude: "work" });
+    await ctx.service.update(ORG, host.id, { accountLabels: { claude: "" } });
+    expect(ctx.facts.accountOf(host.id, "claude")).toBeNull();
+  });
+
+  it("[TC-PDAUTO-019] lets the usage report's own label win, and fills the view's rows from the host otherwise", async () => {
+    const ctx = build();
+    const host = await ctx.service.create(ORG, { label: "lab" });
+    await ctx.service.update(ORG, host.id, { accountLabels: { claude: "work", codex: "home" } });
+    await ctx.service.applyHeartbeat(host.id, beat({
+      usage: [
+        { provider: "claude", processes: 1, ts: 1, windows: [] },
+        { provider: "codex", account: "team", processes: 1, ts: 1, windows: [] },
+      ],
+    }));
+    expect(ctx.facts.accountOf(host.id, "claude")).toBe("work");
+    expect(ctx.facts.accountOf(host.id, "codex")).toBe("team");
+    const usage = (await ctx.service.getView(ORG, host.id)).usage;
+    expect(usage.map((row) => [row.provider, row.account])).toEqual([["claude", "work"], ["codex", "team"]]);
+  });
+
+  it("[TC-PDAUTO-019] makes the same provider and label on two hosts one account", async () => {
+    const ctx = build();
+    const a = await ctx.service.create(ORG, { label: "a" });
+    const b = await ctx.service.create(ORG, { label: "b" });
+    await ctx.service.update(ORG, a.id, { accountLabels: { claude: "Work" } });
+    await ctx.service.update(ORG, b.id, { accountLabels: { claude: "work", codex: "work" } });
+    const groups = groupAccounts(await ctx.service.list(ORG));
+    expect(groups.map((group) => [group.provider, group.hostIds.length])).toEqual([["claude", 2], ["codex", 1]]);
+    expect(accountKey("claude", ctx.facts.accountOf(a.id, "claude")!)).toBe(accountKey("claude", ctx.facts.accountOf(b.id, "claude")!));
+  });
+
+  it("[TC-PDAUTO-019] refuses a label that is not one, and a key that is not a provider", () => {
+    const errors = (accountLabels: unknown) =>
+      validateSync(plainToInstance(UpdateHostDto, { accountLabels }), { whitelist: true, forbidNonWhitelisted: true }).map((e) => e.property);
+    expect(errors({ claude: "work", codex: "" })).toEqual([]);
+    expect(errors({ claude: "w".repeat(65) })).toEqual(["accountLabels"]);
+    expect(errors({ "Not A Provider": "x" })).toEqual(["accountLabels"]);
+    expect(errors({ claude: 7 })).toEqual(["accountLabels"]);
+    expect(errors(["claude"])).toEqual(["accountLabels"]);
   });
 });
