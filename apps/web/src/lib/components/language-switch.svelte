@@ -1,4 +1,6 @@
 <script lang="ts">
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import { Languages } from "@lucide/svelte";
   import { invalidateAll } from "$app/navigation";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -26,7 +28,7 @@
   <DropdownMenu.Content align="end">
     {#each LOCALES as locale (locale)}
       <DropdownMenu.Item onSelect={() => change(locale)} class={i18n.locale === locale ? "font-medium" : ""}>
-        {localeNames[locale]}
+        <PopupIcon icon={Languages} /> {localeNames[locale]}
       </DropdownMenu.Item>
     {/each}
   </DropdownMenu.Content>

@@ -256,11 +256,10 @@ test("closed public sign-up blocks new OAuth users but preserves existing sign-i
         },
       })).ok(),
     ).toBeTruthy();
+    // Reading the capabilities loads the auth settings snapshot, so the sign-up
+    // below runs inside its cache window: the write must reach it at once.
+    expect((await anon.get("/api/account/capabilities")).ok()).toBeTruthy();
     expect((await admin.put("/api/site/settings", { data: { allowSignup: "false" } })).ok()).toBeTruthy();
-
-    // The site policy uses a short cache shared by sign-up requests and user
-    // creation hooks, so wait for the setting to become live.
-    await new Promise((resolve) => setTimeout(resolve, 3_200));
 
     const signup = await anon.post("/api/auth/sign-up/email", {
       data: {

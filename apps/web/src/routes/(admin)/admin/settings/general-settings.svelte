@@ -1,4 +1,6 @@
 <script lang="ts">
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import { Languages } from "@lucide/svelte";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -165,7 +167,7 @@
             </Select.Trigger>
             <Select.Content>
               {#each LOCALES as locale (locale)}
-                <Select.Item value={locale}>{localeNames[locale] ?? locale}</Select.Item>
+                <Select.Item value={locale}><PopupIcon icon={Languages} /> {localeNames[locale] ?? locale}</Select.Item>
               {/each}
             </Select.Content>
           </Select.Root>

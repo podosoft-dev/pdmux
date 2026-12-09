@@ -156,3 +156,38 @@ describe("SiteSettingsService", () => {
     expect(await harness.service.getAll()).toEqual({ name: "Before" });
   });
 });
+
+describe("SiteSettingsService change hook", () => {
+  test("runs after a write, and after a failed one, so the auth snapshot reloads", async () => {
+    const db = new SQL(":memory:");
+    await db`CREATE TABLE "app_setting" ("key" TEXT PRIMARY KEY, "value" TEXT NOT NULL, "updatedAt" TEXT)`;
+    let fail = false;
+    const sql = Object.assign(
+      (strings: TemplateStringsArray, ...values: unknown[]) => db(strings, ...values),
+      {
+        begin: <T>(work: (tx: SQL) => Promise<T>): Promise<T> =>
+          db.begin(async (tx) => {
+            const result = await work(tx as unknown as SQL);
+            if (fail) throw new Error("write failed");
+            return result;
+          }),
+      },
+    );
+    const changes: string[] = [];
+    const service = new SiteSettingsService(sql as unknown as SQL, storage, Date.now, async () => {
+      changes.push((await db`SELECT "value" FROM "app_setting" WHERE "key" = 'site.allowSignup'`)[0]?.value ?? "none");
+    });
+    try {
+      await service.setMany({ allowSignup: "false" });
+      // The hook sees the committed row, so a snapshot it reloads is current.
+      expect(changes).toEqual(["false"]);
+      fail = true;
+      await expect(service.setMany({ allowSignup: "true" })).rejects.toThrow("write failed");
+      expect(changes).toEqual(["false", "false"]);
+      await service.setMany({});
+      expect(changes).toHaveLength(2);
+    } finally {
+      await db.close();
+    }
+  });
+});

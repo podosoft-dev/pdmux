@@ -1,4 +1,6 @@
 <script lang="ts">
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import { Fingerprint, KeyRound, Mail, Timer } from "@lucide/svelte";
   import { invalidateAll } from "$app/navigation";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
@@ -341,7 +343,7 @@
 <Dialog.Root open={openDialog === "social"} onOpenChange={(v) => { if (!v) openDialog = null; }}>
   <Dialog.Content>
     <Dialog.Header>
-      <Dialog.Title>{i18n.t.settings.socialTitle}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Fingerprint} /> {i18n.t.settings.socialTitle}</Dialog.Title>
       <Dialog.Description>{socialView === "list" ? i18n.t.settings.socialSubtitle : i18n.t.settings.socialDialogDesc}</Dialog.Description>
     </Dialog.Header>
 
@@ -378,7 +380,7 @@
               </Select.Trigger>
               <Select.Content>
                 {#each addable as p (p.id)}
-                  <Select.Item value={p.id} label={p.label}>{p.label}</Select.Item>
+                  <Select.Item value={p.id} label={p.label}><PopupIcon icon={KeyRound} /> {p.label}</Select.Item>
                 {/each}
               </Select.Content>
             </Select.Root>
@@ -403,7 +405,7 @@
 <Dialog.Root open={openDialog === "sessionIdle"} onOpenChange={(v) => { if (!v) openDialog = null; }}>
   <Dialog.Content>
     <Dialog.Header>
-      <Dialog.Title>{i18n.t.settings.autoLogout}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Timer} /> {i18n.t.settings.autoLogout}</Dialog.Title>
       <Dialog.Description>{i18n.t.settings.autoLogoutDialogDesc}</Dialog.Description>
     </Dialog.Header>
     <div class="flex flex-col gap-2">
@@ -429,7 +431,7 @@
 <Dialog.Root open={openDialog === "smtp"} onOpenChange={(v) => { if (!v) openDialog = null; }}>
   <Dialog.Content>
     <Dialog.Header>
-      <Dialog.Title>{i18n.t.settings.smtpTitle}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Mail} /> {i18n.t.settings.smtpTitle}</Dialog.Title>
       <Dialog.Description>{i18n.t.settings.smtpSubtitle}</Dialog.Description>
     </Dialog.Header>
     <div class="flex flex-col gap-3">

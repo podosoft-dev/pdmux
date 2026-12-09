@@ -22,7 +22,7 @@
         "@pdmux/protocol": "workspace:*",
         "@podosoft/podokit-auth": "^0.6.0",
         "@podosoft/podokit-contracts": "^0.7.0",
-        "@podosoft/podokit-runtime": "^0.5.1",
+        "@podosoft/podokit-runtime": "^0.6.0-rc.m2b.0",
         "better-auth": "^1.7.26",
         "bullmq": "^5.57.0",
         "class-transformer": "^0.5.1",
@@ -369,13 +369,13 @@
 
     "@playwright/test": ["@playwright/test@1.62.1", "", { "dependencies": { "playwright": "1.62.1" }, "bin": { "playwright": "cli.js" } }, "sha512-DTcUc8qii+cpHvtOwggMtBRMjKZHXYWdw8syRYu2vtzuq4Wxphqq4NfCs5Zt44L6mA8rfDfj+PHnxFc/FeK6mQ=="],
 
-    "@podosoft/podokit-api-client": ["@podosoft/podokit-api-client@0.10.5", "", { "dependencies": { "@better-auth/api-key": "^1.7.26", "@better-auth/passkey": "^1.7.26", "@podosoft/podokit-contracts": "^0.7.0", "better-auth": "^1.7.26" } }, "sha512-Tya1iPidz83KAilrRblm7TAYvg/mXttJpqh9vz23Fv9i8bfPS1hsYQabhcD/CaqoKILLX8arCB/38bMXYP0XlA=="],
+    "@podosoft/podokit-api-client": ["@podosoft/podokit-api-client@0.10.5", "http://127.0.0.1:14873/@podosoft/podokit-api-client/-/podokit-api-client-0.10.5.tgz", { "dependencies": { "@better-auth/api-key": "^1.7.26", "@better-auth/passkey": "^1.7.26", "@podosoft/podokit-contracts": "^0.7.0", "better-auth": "^1.7.26" } }, "sha512-Tya1iPidz83KAilrRblm7TAYvg/mXttJpqh9vz23Fv9i8bfPS1hsYQabhcD/CaqoKILLX8arCB/38bMXYP0XlA=="],
 
-    "@podosoft/podokit-auth": ["@podosoft/podokit-auth@0.6.0", "", {}, "sha512-xSEX3iXdUHkyZ2eosiA4svMk196w0eixPPuhOCK8weL+pjoFAZx8UgmfbSToNHMM02cmsKQBohXEgGKwLcFmgQ=="],
+    "@podosoft/podokit-auth": ["@podosoft/podokit-auth@0.6.0", "http://127.0.0.1:14873/@podosoft/podokit-auth/-/podokit-auth-0.6.0.tgz", {}, "sha512-xSEX3iXdUHkyZ2eosiA4svMk196w0eixPPuhOCK8weL+pjoFAZx8UgmfbSToNHMM02cmsKQBohXEgGKwLcFmgQ=="],
 
-    "@podosoft/podokit-contracts": ["@podosoft/podokit-contracts@0.7.0", "", {}, "sha512-EtbVFUPRoDPcln9qfZnTMdpvXHa0uAbhlgXq37IamwlvW93hTmAvUrh1vn+OCWNLyDlQwjW0St9hfaX9PPfOsA=="],
+    "@podosoft/podokit-contracts": ["@podosoft/podokit-contracts@0.7.0", "http://127.0.0.1:14873/@podosoft/podokit-contracts/-/podokit-contracts-0.7.0.tgz", {}, "sha512-EtbVFUPRoDPcln9qfZnTMdpvXHa0uAbhlgXq37IamwlvW93hTmAvUrh1vn+OCWNLyDlQwjW0St9hfaX9PPfOsA=="],
 
-    "@podosoft/podokit-runtime": ["@podosoft/podokit-runtime@0.5.1", "", {}, "sha512-fyuZpcEgI2cRWZPdleJvK89jtsfcMaPm/eL6NmUXf5MMfnysdBZAZpjzBVW14W74APiG+dEtZu97CxYrGFQGXw=="],
+    "@podosoft/podokit-runtime": ["@podosoft/podokit-runtime@0.6.0-rc.m2b.0", "http://127.0.0.1:14873/@podosoft/podokit-runtime/-/podokit-runtime-0.6.0-rc.m2b.0.tgz", {}, "sha512-AqxDktKVHMMLd/ZCJJfHsnadPPGEoZayOo/GeYSlzIFyXuU7rpl7iOOntgwT+ONx5KJ7aocuukYWol8UzRmiSQ=="],
 
     "@polka/url": ["@polka/url@1.0.0-next.29", "", {}, "sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww=="],
 

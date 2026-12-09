@@ -1,10 +1,25 @@
 import type { SQL } from "bun";
+import { AppException } from "@podosoft/podokit-contracts";
 import type { ConfigStore } from "@podosoft/podokit-auth";
 import { FEATURE_FLAGS, flagsFrom, type FeatureFlag } from "./flag-defaults";
 
 export { FEATURE_FLAGS, type FeatureFlag };
 
 export type SettingsSnapshot = Pick<ConfigStore, "selectSettings" | "invalidate">;
+
+/**
+ * The flags a `PUT /account/settings` body sets. A name that is not a flag is
+ * refused with 400 rather than dropped, so a misspelled switch is never
+ * reported as saved.
+ */
+export function flagUpdate(body: Readonly<Record<string, boolean>>): Partial<Record<FeatureFlag, boolean>> {
+  const known = new Set<string>(FEATURE_FLAGS);
+  const unknown = Object.keys(body).filter((name) => !known.has(name));
+  if (unknown.length > 0) {
+    throw new AppException("VALIDATION_ERROR", `Unknown setting: ${unknown.join(", ")}`, 400, { unknown });
+  }
+  return body as Partial<Record<FeatureFlag, boolean>>;
+}
 
 /** DB-backed feature flags with migration defaults as the source of truth. Reads
  *  come from the shared settings snapshot, so every replica follows a change

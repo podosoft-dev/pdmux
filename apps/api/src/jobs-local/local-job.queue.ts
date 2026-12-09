@@ -1,13 +1,19 @@
 import type { SQL } from "bun";
 import cronParser from "cron-parser";
 import {
+  assertProcessOptions,
   assertRepeatOptions,
+  type BackoffOptions,
   type EnqueueOptions,
+  enqueueRetention,
   type JobHandler,
   type JobQueue,
   type JobReference,
+  type JobRetention,
+  jobRetention,
   type JobSnapshot,
   type JobStatus,
+  type ProcessOptions,
   type RepeatOptions,
   type ScheduleOptions,
   type ScheduleRetention,
@@ -26,6 +32,25 @@ interface JobRow {
   createdAt: number;
   updatedAt: number;
   error: string | null;
+  /** `JobOptions` as JSON; null in rows an earlier version added. */
+  options: string | null;
+}
+
+/** What a job keeps from `EnqueueOptions` for its later attempts and its end. */
+interface JobOptions extends JobRetention {
+  backoff?: BackoffOptions;
+}
+
+interface Registration {
+  handler: JobHandler;
+  /** Set when the handler has slots of its own; otherwise it uses the shared slot. */
+  concurrency?: number;
+}
+
+/** A claimed job and the slot it holds until it finishes. */
+interface Claim {
+  row: JobRow;
+  release: () => void;
 }
 
 export interface ScheduleTimer {
@@ -76,6 +101,26 @@ const unrefTimer: ScheduleTimer = {
   },
 };
 
+type ClaimableNames = { only: string[] } | { except: string[] };
+
+function storedOptions(row: JobRow): JobOptions | undefined {
+  return row.options ? JSON.parse(row.options) as JobOptions : undefined;
+}
+
+function reportFailure(error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`Process local job failed: ${message}\n`);
+}
+
+/**
+ * The wait before the attempt that follows `attemptsMade` attempts, as BullMQ
+ * computes it: `delayMs`, or for `exponential` `delayMs * 2 ** (attemptsMade - 1)`.
+ */
+export function retryDelayMs(backoff: BackoffOptions, attemptsMade: number): number {
+  if (backoff.type === "fixed" || backoff.delayMs === 0) return backoff.delayMs;
+  return Math.min(Math.round(2 ** (attemptsMade - 1) * backoff.delayMs), Number.MAX_SAFE_INTEGER);
+}
+
 /** The first time after `after` (epoch milliseconds) that `repeat` adds a job. */
 export function nextScheduledTime(repeat: RepeatOptions, after: number): number {
   if (repeat.everyMs !== undefined) return (Math.floor(after / repeat.everyMs) + 1) * repeat.everyMs;
@@ -85,9 +130,19 @@ export function nextScheduledTime(repeat: RepeatOptions, after: number): number 
     .getTime();
 }
 
+/**
+ * Keeps jobs in the `podokit_job` table and runs them in this process. A handler
+ * registered with a `concurrency` runs up to that many of its jobs at once; the
+ * others share one slot, so they run one job at a time between them.
+ */
 export class LocalJobQueue implements JobQueue {
-  private readonly handlers = new Map<string, JobHandler>();
+  private readonly handlers = new Map<string, Registration>();
   private readonly schedules = new Map<string, Schedule>();
+  // Jobs running per handler with slots of its own, and in the shared slot.
+  private readonly running = new Map<string, number>();
+  private sharedRunning = 0;
+  // Claims one at a time, so each sees the slots the previous one took.
+  private claiming: Promise<unknown> = Promise.resolve();
   private readonly pollIntervalMs: number;
   private readonly now: () => number;
   private readonly scheduleTimer: ScheduleTimer;
@@ -159,13 +214,19 @@ export class LocalJobQueue implements JobQueue {
     if (!Number.isSafeInteger(delayMs) || delayMs < 0) {
       throw new Error("delayMs must be a non-negative integer");
     }
+    const stored: JobOptions = {
+      ...enqueueRetention(options),
+      ...(options.backoff === undefined
+        ? {}
+        : { backoff: { type: options.backoff.type, delayMs: options.backoff.delayMs } }),
+    };
     await this.sql`
       INSERT INTO "podokit_job" (
         "id", "name", "payload", "status", "attempts", "maxAttempts",
-        "availableAt", "createdAt", "updatedAt", "error"
+        "availableAt", "createdAt", "updatedAt", "error", "options"
       ) VALUES (
         ${id}, ${name}, ${encoded}, 'waiting', 0, ${attempts},
-        ${now + delayMs}, ${now}, ${now}, NULL
+        ${now + delayMs}, ${now}, ${now}, NULL, ${JSON.stringify(stored)}
       )
       ON CONFLICT ("id") DO NOTHING
     `;
@@ -176,16 +237,20 @@ export class LocalJobQueue implements JobQueue {
     await this.initialize();
     const rows = await this.sql<JobRow[]>`
       SELECT "id", "name", "payload", "status", "attempts", "maxAttempts",
-             "availableAt", "createdAt", "updatedAt", "error"
+             "availableAt", "createdAt", "updatedAt", "error", "options"
       FROM "podokit_job" WHERE "id" = ${id}
     `;
     const row = rows[0];
     return row ? this.snapshot(row) : null;
   }
 
-  process(name: string, handler: JobHandler): Promise<Unsubscribe> {
+  process(name: string, handler: JobHandler, options: ProcessOptions = {}): Promise<Unsubscribe> {
+    assertProcessOptions(options);
     if (this.handlers.has(name)) throw new Error(`A handler is already registered for job ${name}`);
-    this.handlers.set(name, handler);
+    this.handlers.set(name, {
+      handler,
+      ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
+    });
     return Promise.resolve(() => {
       this.handlers.delete(name);
     });
@@ -214,47 +279,126 @@ export class LocalJobQueue implements JobQueue {
     this.schedules.delete(id);
   }
 
+  /**
+   * Claims the oldest due job that has a free slot, runs it, and resolves
+   * whether there was one. The poll loop claims the same way, without waiting
+   * for the jobs, until every slot is taken.
+   */
   async runOnce(): Promise<boolean> {
+    await this.prepareClaims();
+    const claim = await this.claim();
+    if (!claim) return false;
+    await this.execute(claim);
+    return true;
+  }
+
+  private async prepareClaims(): Promise<void> {
     await this.initialize();
     const now = this.now();
     if (now - this.lastStalledCheck >= this.heartbeatMs) {
       this.lastStalledCheck = now;
       await this.recoverStalled(now);
     }
+  }
+
+  /** Starts due jobs while their handlers have free slots. */
+  private async dispatch(): Promise<void> {
+    await this.prepareClaims();
+    while (this.started) {
+      const claim = await this.claim();
+      if (!claim) return;
+      void this.execute(claim).catch(reportFailure);
+    }
+  }
+
+  private claim(): Promise<Claim | undefined> {
+    const next = this.claiming.then(() => this.claimNext());
+    this.claiming = next.catch(() => undefined);
+    return next;
+  }
+
+  private async claimNext(): Promise<Claim | undefined> {
+    const names = this.claimableNames();
+    if (!names) return undefined;
+    const now = this.now();
     const rows = await this.sql<JobRow[]>`
       UPDATE "podokit_job"
       SET "status" = 'active', "attempts" = "attempts" + 1, "updatedAt" = ${now}
       WHERE "id" = (
         SELECT "id" FROM "podokit_job"
-        WHERE "status" = 'waiting' AND "availableAt" <= ${now}
+        WHERE "status" = 'waiting' AND "availableAt" <= ${now} ${this.nameFilter(names)}
         ORDER BY "createdAt" ASC LIMIT 1
       ) AND "status" = 'waiting'
       RETURNING "id", "name", "payload", "status", "attempts", "maxAttempts",
-                "availableAt", "createdAt", "updatedAt", "error"
+                "availableAt", "createdAt", "updatedAt", "error", "options"
     `;
     const row = rows[0];
-    if (!row) return false;
-    const handler = this.handlers.get(row.name);
-    if (!handler) {
-      await this.fail(row, new Error(`No handler is registered for job ${row.name}`));
-      return true;
+    return row ? { row, release: this.takeSlot(row.name) } : undefined;
+  }
+
+  /**
+   * The job names with a free slot: those of handlers with slots of their own
+   * that are not all taken and, while the shared slot is free, every other
+   * name, jobs without a handler included. `null` when no slot is free.
+   */
+  private claimableNames(): ClaimableNames | null {
+    const free: string[] = [];
+    const full: string[] = [];
+    for (const [name, { concurrency }] of this.handlers) {
+      if (concurrency === undefined) continue;
+      if ((this.running.get(name) ?? 0) < concurrency) free.push(name);
+      else full.push(name);
     }
-    const stopHeartbeat = this.heartbeat(row.id);
+    if (this.sharedRunning === 0) return { except: full };
+    return free.length > 0 ? { only: free } : null;
+  }
+
+  private nameFilter(names: ClaimableNames): SQL.Query<unknown> {
+    if ("only" in names) return this.sql`AND "name" IN ${this.sql(names.only)}`;
+    if (names.except.length > 0) return this.sql`AND "name" NOT IN ${this.sql(names.except)}`;
+    return this.sql``;
+  }
+
+  /** Takes the slot a job named `name` runs in; the returned function frees it. */
+  private takeSlot(name: string): () => void {
+    if (this.handlers.get(name)?.concurrency === undefined) {
+      this.sharedRunning += 1;
+      return () => { this.sharedRunning -= 1; };
+    }
+    this.running.set(name, (this.running.get(name) ?? 0) + 1);
+    return () => {
+      const left = (this.running.get(name) ?? 1) - 1;
+      if (left > 0) this.running.set(name, left);
+      else this.running.delete(name);
+    };
+  }
+
+  /** Runs a claimed job, records how it ended, and frees its slot. */
+  private async execute({ row, release }: Claim): Promise<void> {
     try {
-      await handler(JSON.parse(row.payload) as unknown, { id: row.id, name: row.name });
-      stopHeartbeat();
-      const completedAt = this.now();
-      await this.sql`
-        UPDATE "podokit_job"
-        SET "status" = 'completed', "updatedAt" = ${completedAt}, "error" = NULL
-        WHERE "id" = ${row.id}
-      `;
-      await this.removeFinished(row, "completed");
-    } catch (error) {
-      stopHeartbeat();
-      await this.fail(row, error);
+      const registration = this.handlers.get(row.name);
+      if (!registration) {
+        await this.fail(row, new Error(`No handler is registered for job ${row.name}`));
+        return;
+      }
+      const stopHeartbeat = this.heartbeat(row.id);
+      try {
+        await registration.handler(JSON.parse(row.payload) as unknown, { id: row.id, name: row.name });
+        stopHeartbeat();
+        const completedAt = this.now();
+        await this.sql`
+          UPDATE "podokit_job"
+          SET "status" = 'completed', "updatedAt" = ${completedAt}, "error" = NULL
+          WHERE "id" = ${row.id}
+        `;
+        await this.removeFinished(row, "completed");
+      } catch (error) {
+        stopHeartbeat();
+        await this.fail(row, error);
+      }
+    } finally {
+      release();
     }
-    return true;
   }
 
   /**
@@ -270,7 +414,7 @@ export class LocalJobQueue implements JobQueue {
           "availableAt" = ${now}, "updatedAt" = ${now}, "error" = ${STALLED_JOB_ERROR}
       WHERE "status" = 'active' AND "updatedAt" < ${now - this.stalledAfterMs}
       RETURNING "id", "name", "payload", "status", "attempts", "maxAttempts",
-                "availableAt", "createdAt", "updatedAt", "error"
+                "availableAt", "createdAt", "updatedAt", "error", "options"
     `;
     for (const row of rows) {
       process.stderr.write(`Recovered stalled job ${row.id} (${row.name}): ${row.status}\n`);
@@ -318,7 +462,10 @@ export class LocalJobQueue implements JobQueue {
     const at = nextScheduledTime(schedule.repeat, after);
     schedule.cancel = this.waitUntil(at, () => {
       if (!this.started || this.schedules.get(schedule.id) !== schedule) return;
-      void this.enqueue(schedule.name, schedule.payload, { deduplicationKey: `${SCHEDULE_KEY}${schedule.id}:${at}` })
+      void this.enqueue(schedule.name, schedule.payload, {
+        deduplicationKey: `${SCHEDULE_KEY}${schedule.id}:${at}`,
+        ...schedule.retention,
+      })
         .catch((error: unknown) => {
           const message = error instanceof Error ? error.message : String(error);
           process.stderr.write(`Add scheduled job failed: ${schedule.id} ${message}\n`);
@@ -353,9 +500,11 @@ export class LocalJobQueue implements JobQueue {
         "availableAt" bigint NOT NULL,
         "createdAt" bigint NOT NULL,
         "updatedAt" bigint NOT NULL,
-        "error" text
+        "error" text,
+        "options" text
       )
     `;
+    await this.addOptionsColumn();
     await this.sql`
       CREATE INDEX IF NOT EXISTS "podokit_job_pending"
       ON "podokit_job" ("status", "availableAt", "createdAt")
@@ -364,6 +513,27 @@ export class LocalJobQueue implements JobQueue {
       CREATE INDEX IF NOT EXISTS "podokit_job_finished"
       ON "podokit_job" ("name", "status", "updatedAt")
     `;
+  }
+
+  /** Adds the `options` column to a table that an earlier version created. */
+  private async addOptionsColumn(): Promise<void> {
+    if (await this.hasOptionsColumn()) return;
+    try {
+      await this.sql`ALTER TABLE "podokit_job" ADD COLUMN "options" text`;
+    } catch (error) {
+      // Another process may have added it in the meantime.
+      if (!await this.hasOptionsColumn()) throw error;
+    }
+  }
+
+  private async hasOptionsColumn(): Promise<boolean> {
+    try {
+      // Qualified, because SQLite reads an unknown double-quoted name as a string.
+      await this.sql`SELECT "podokit_job"."options" FROM "podokit_job" WHERE 1 = 0`;
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** The schedule whose job id `row` has, while that schedule is kept. */
@@ -378,14 +548,23 @@ export class LocalJobQueue implements JobQueue {
   }
 
   /**
-   * After a scheduled run finishes, keeps the newest finished jobs of its name
-   * up to the schedule's limit, as BullMQ trims a queue, or removes only the
-   * run when the limit is 0.
+   * A job's finished-job limits. Rows an earlier version added have none and
+   * take their schedule's or the defaults.
+   */
+  private retentionOf(row: JobRow): JobRetention {
+    const stored = storedOptions(row);
+    if (stored) return { keepCompleted: stored.keepCompleted, keepFailed: stored.keepFailed };
+    return this.scheduleOf(row)?.retention ?? jobRetention();
+  }
+
+  /**
+   * After a job finishes, keeps the newest finished jobs of its name up to the
+   * job's limit, as BullMQ trims a queue, or removes only the job when the
+   * limit is 0.
    */
   private async removeFinished(row: JobRow, status: FinishedStatus): Promise<void> {
-    const schedule = this.scheduleOf(row);
-    if (!schedule) return;
-    const keep = status === "completed" ? schedule.retention.keepCompleted : schedule.retention.keepFailed;
+    const retention = this.retentionOf(row);
+    const keep = status === "completed" ? retention.keepCompleted : retention.keepFailed;
     if (keep === 0) {
       await this.sql`DELETE FROM "podokit_job" WHERE "id" = ${row.id}`;
       return;
@@ -404,11 +583,8 @@ export class LocalJobQueue implements JobQueue {
   private poll(delay: number): void {
     if (!this.started) return;
     this.timer = setTimeout(() => {
-      void this.runOnce()
-        .catch((error: unknown) => {
-          const message = error instanceof Error ? error.message : String(error);
-          process.stderr.write(`Process local job failed: ${message}\n`);
-        })
+      void this.dispatch()
+        .catch(reportFailure)
         .finally(() => this.poll(this.pollIntervalMs));
     }, delay);
     this.timer.unref?.();
@@ -421,12 +597,22 @@ export class LocalJobQueue implements JobQueue {
     await this.sql`
       UPDATE "podokit_job"
       SET "status" = ${retry ? "waiting" : "failed"},
-          "availableAt" = ${retry ? failedAt + this.pollIntervalMs : failedAt},
+          "availableAt" = ${retry ? this.retryAt(row, failedAt) : failedAt},
           "updatedAt" = ${failedAt},
           "error" = ${message.slice(0, 2_000)}
       WHERE "id" = ${row.id}
     `;
     if (!retry) await this.removeFinished(row, "failed");
+  }
+
+  /**
+   * When a failed job may run again: after its backoff, or without one at the
+   * next poll.
+   */
+  private retryAt(row: JobRow, failedAt: number): number {
+    const backoff = storedOptions(row)?.backoff;
+    const delay = backoff ? retryDelayMs(backoff, row.attempts) : this.pollIntervalMs;
+    return Math.min(failedAt + delay, Number.MAX_SAFE_INTEGER);
   }
 
   private snapshot(row: JobRow): JobSnapshot {

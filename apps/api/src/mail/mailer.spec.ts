@@ -68,3 +68,92 @@ describe("mailer transport", () => {
     expect(sent[1]).not.toHaveProperty("replyTo");
   });
 });
+
+describe("mailer cancellation", () => {
+  const MAIL = { to: "ops@example.com", subject: "Alert", text: "Hi" };
+
+  async function rejection(promise: Promise<unknown>): Promise<unknown> {
+    try {
+      await promise;
+    } catch (error) {
+      return error;
+    }
+    throw new Error("Expected the send to reject");
+  }
+
+  test("never hands a message to the transport after the signal aborted", async () => {
+    let calls = 0;
+    setMailTransport({
+      sendMail: async () => {
+        calls += 1;
+        return {};
+      },
+    } as unknown as Transporter);
+    const controller = new AbortController();
+    controller.abort();
+
+    const error = await rejection(sendMail(MAIL, { signal: controller.signal }));
+
+    expect(error).toBe(controller.signal.reason);
+    expect((error as DOMException).name).toBe("AbortError");
+    expect(calls).toBe(0);
+  });
+
+  test("rejects as soon as the signal aborts while the transport never answers", async () => {
+    let calls = 0;
+    setMailTransport({
+      sendMail: () => {
+        calls += 1;
+        return new Promise(() => undefined);
+      },
+    } as unknown as Transporter);
+    const controller = new AbortController();
+    const sending = sendMail(MAIL, { signal: controller.signal });
+    await Bun.sleep(20);
+    expect(calls).toBe(1);
+
+    const aborted = performance.now();
+    controller.abort();
+    const error = await rejection(sending);
+
+    expect(error).toBe(controller.signal.reason);
+    expect(performance.now() - aborted).toBeLessThan(1_000);
+  });
+
+  test("stops waiting for SMTP settings that never load", async () => {
+    setMailConfigStore({ smtpConfig: () => new Promise<SmtpConfig | null>(() => undefined) });
+    const signal = AbortSignal.timeout(50);
+
+    const error = await rejection(sendMail(MAIL, { signal }));
+
+    expect((error as DOMException).name).toBe("TimeoutError");
+  });
+
+  test("stops waiting for an SMTP server that accepts the connection and never greets", async () => {
+    let accepted = (): void => undefined;
+    const connected = new Promise<void>((resolve) => {
+      accepted = resolve;
+    });
+    const server = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { open: () => accepted(), data: () => undefined },
+    });
+    try {
+      setMailConfigStore({ smtpConfig: async () => ({ host: "127.0.0.1", port: server.port, secure: false }) });
+      const controller = new AbortController();
+      const sending = sendMail(MAIL, { signal: controller.signal });
+      await Promise.race([connected, sending]);
+
+      const aborted = performance.now();
+      controller.abort();
+      const error = await rejection(sending);
+
+      // nodemailer would wait 30 seconds for the greeting.
+      expect((error as DOMException).name).toBe("AbortError");
+      expect(performance.now() - aborted).toBeLessThan(1_000);
+    } finally {
+      server.stop(true);
+    }
+  });
+});

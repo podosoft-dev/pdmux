@@ -117,13 +117,36 @@ const MAX_WRAPPED_ERRORS = 16;
 
 /** Whether an error, or one it wraps, means the database is unavailable rather than the request being wrong. */
 export function isDatabaseUnavailable(error: unknown): boolean {
+  return anyWrappedError(error, signalsUnavailable);
+}
+
+// SQLSTATE 22P02 (invalid_text_representation): PostgreSQL could not read a
+// value as its column's type, such as `x` compared with a uuid column. The value
+// came with the request, so the request is wrong. Bun SQL reports the state as
+// `errno` on SQL.PostgresError; pg reports it as `code` on its DatabaseError,
+// and TypeORM's QueryFailedError copies that `code` and keeps the original as
+// `driverError` (measured with PostgreSQL 16, Bun SQL, pg 8.23, TypeORM 0.3.31).
+// SQLite stores such a value without an error, so nothing matches there.
+const INVALID_TEXT_REPRESENTATION = "22P02";
+
+function signalsInvalidText(error: Error): boolean {
+  if (error instanceof SQL.PostgresError) return error.errno === INVALID_TEXT_REPRESENTATION;
+  return (error as { code?: unknown }).code === INVALID_TEXT_REPRESENTATION;
+}
+
+/** Whether an error, or one it wraps, is PostgreSQL refusing a request value for its type (SQLSTATE 22P02). */
+export function isInvalidTextRepresentation(error: unknown): boolean {
+  return anyWrappedError(error, signalsInvalidText);
+}
+
+function anyWrappedError(error: unknown, matches: (error: Error) => boolean): boolean {
   const pending: unknown[] = [error];
   const seen = new Set<Error>();
   while (pending.length > 0 && seen.size < MAX_WRAPPED_ERRORS) {
     const current = pending.shift();
     if (!(current instanceof Error) || seen.has(current)) continue;
     seen.add(current);
-    if (signalsUnavailable(current)) return true;
+    if (matches(current)) return true;
     // TypeORM's QueryFailedError keeps the driver's error as `driverError`, and
     // a connection that tried several addresses, such as IPv6 and IPv4 for
     // localhost, fails with an AggregateError of the per-address errors.

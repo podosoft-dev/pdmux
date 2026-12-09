@@ -27,8 +27,10 @@ describe("environment validation", () => {
 
 /** Runs `script` next to a copy of env.validation.ts and an env.extensions.ts of the test's own. */
 async function withExtensions(extensions: string, script: string): Promise<{ code: number; stdout: string; stderr: string }> {
-  // Inside the API directory, so the copies resolve zod like the originals.
-  const root = mkdtempSync(join(__dirname, ".env-extensions-"));
+  // In the API directory, so the copies resolve zod like the originals, but
+  // outside src/: under `podo dev`, compose.dev.yaml syncs apps/api/src into the
+  // api and worker containers with sync+restart, so a file written there restarts them.
+  const root = mkdtempSync(join(__dirname, "..", "..", ".test-env-extensions-"));
   try {
     copyFileSync(join(__dirname, "env.validation.ts"), join(root, "env.validation.ts"));
     writeFileSync(join(root, "env.extensions.ts"), extensions);

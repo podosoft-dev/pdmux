@@ -1,3 +1,4 @@
+import { AUDIT_RECORDER } from "@podosoft/podokit-runtime";
 import { AUTH } from "../auth/auth.module";
 import {
   DATABASE,
@@ -7,6 +8,7 @@ import {
   type ServiceKey,
 } from "../core/services";
 import { auditEnabled } from "./audit-enabled";
+import { recordAudit, recordAuditLater } from "./audit-events";
 import { auditRoutes } from "./audit.routes";
 import { AuditService, parseRetentionDays } from "./audit.service";
 
@@ -29,6 +31,8 @@ export const auditModule: PodokitModule = {
       retention: { days: parseRetentionDays(process.env.AUDIT_LOG_RETENTION_DAYS) },
     });
     services.register(AUDIT, audit, () => audit.close());
+    // For modules that record audit entries without depending on this one.
+    services.register(AUDIT_RECORDER, { record: recordAudit, recordLater: recordAuditLater });
     services.onStart(() => {
       audit.connect();
       // Not awaited: the toggle read may wait for the database, which startup does not.

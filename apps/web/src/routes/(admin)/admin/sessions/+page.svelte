@@ -1,4 +1,6 @@
 <script lang="ts">
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import { LogOut, ShieldOff } from "@lucide/svelte";
   import { untrack } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Badge } from "#lib/components/ui/badge/index.js";
@@ -148,8 +150,8 @@
             {/snippet}
           </DropdownMenu.Trigger>
           <DropdownMenu.Content align="end">
-            <DropdownMenu.Item onSelect={() => revoke(r)}>{i18n.t.adminSessions.revoke}</DropdownMenu.Item>
-            <DropdownMenu.Item onSelect={() => revokeAll(r)}>{i18n.t.adminSessions.revokeAll}</DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => revoke(r)}><PopupIcon icon={LogOut} /> {i18n.t.adminSessions.revoke}</DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => revokeAll(r)}><PopupIcon icon={ShieldOff} /> {i18n.t.adminSessions.revokeAll}</DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       </Table.Cell>

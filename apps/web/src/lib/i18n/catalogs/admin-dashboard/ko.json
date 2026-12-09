@@ -2,6 +2,13 @@
   "common": {
     "appName": "관리자"
   },
+  "pagination": {
+    "label": "페이지 이동",
+    "previous": "이전",
+    "next": "다음",
+    "previousPage": "이전 페이지로 이동",
+    "nextPage": "다음 페이지로 이동"
+  },
   "landing": {
     "title": "환영합니다",
     "subtitle": "앱의 홈 페이지입니다. 원하는 내용으로 교체하세요 — 관리자 기능은 /admin 에 있습니다.",
@@ -433,7 +440,132 @@
       "resultsTitle": "테스트 결과",
       "resultSent": "전송됨",
       "resultFailed": "실패",
-      "resultSkipped": "건너뜀 — 꺼져 있거나 설정되지 않음"
+      "resultSkipped": "건너뜀 — 꺼져 있거나 설정되지 않음",
+      "tabChannels": "기본 채널",
+      "tabTargets": "대상",
+      "tabRules": "규칙",
+      "tabDeliveries": "발송 기록",
+      "resultTargets": "대상(규칙)",
+      "actions": "작업",
+      "edit": "편집",
+      "remove": "삭제",
+      "cancel": "취소",
+      "targetsTitle": "알림 대상",
+      "targetsDescription": "대상 하나는 Telegram 대화방이나 Slack 채널 같은 보낼 곳 하나입니다. 어떤 이벤트가 가는지는 규칙이 정합니다.",
+      "targetAdd": "대상 추가",
+      "targetEdit": "대상 편집",
+      "targetName": "이름",
+      "targetChannel": "채널",
+      "targetEnabled": "사용",
+      "targetOn": "켜짐",
+      "targetOff": "꺼짐",
+      "targetsEmpty": "아직 대상이 없습니다.",
+      "targetsLoadFailed": "대상을 불러오지 못했습니다",
+      "targetSaved": "대상을 저장했습니다",
+      "targetSaveFailed": "대상을 저장하지 못했습니다: {error}",
+      "targetRemoved": "대상을 삭제했습니다",
+      "targetRemoveFailed": "대상을 삭제하지 못했습니다",
+      "targetRemoveTitle": "{name}을(를) 삭제할까요?",
+      "targetRemoveDescription": "이 대상의 규칙도 함께 삭제됩니다. 발송 기록은 남습니다.",
+      "targetTest": "시험 발송",
+      "targetTestSent": "{name}(으)로 시험 메시지를 보냈습니다",
+      "targetTestFailed": "{name}(으)로 보낸 시험 메시지가 실패했습니다: {error}",
+      "targetSecretHelp": "비밀 값은 암호화해 저장하며 다시 보여주지 않습니다. 저장된 비밀 값을 유지하려면 비워 두세요.",
+      "channelNames": {
+        "telegram": "Telegram",
+        "slack": "Slack",
+        "discord": "Discord",
+        "teams": "Microsoft Teams",
+        "ntfy": "ntfy",
+        "webhook": "웹훅",
+        "pushover": "Pushover",
+        "email": "이메일"
+      },
+      "channelHints": {
+        "telegram": "@BotFather 로 봇을 만들고, 받을 대화방에서 봇에게 먼저 메시지를 보내세요. 그룹의 대화방 ID 는 -100 으로 시작합니다.",
+        "slack": "Slack 앱 설정에서 채널의 Incoming Webhook 을 만드세요.",
+        "discord": "채널 설정 → 연동 → 웹후크 → 웹후크 URL 복사.",
+        "teams": "채널에 Workflows 템플릿 \"웹후크 요청을 받으면 채널에 게시\"를 추가하고 그 URL 을 붙여넣으세요.",
+        "ntfy": "ntfy 앱에서 토픽을 구독하세요. 사설망의 서버는 NOTIFY_PRIVATE_HOSTS 에 있어야 합니다.",
+        "webhook": "JSON POST 를 받습니다. 서명 비밀 값이 있으면 타임스탬프와 본문으로 X-Podokit-Signature 를 확인하세요.",
+        "pushover": "pushover.net 의 애플리케이션 토큰과 사용자 또는 그룹 키를 쓰세요.",
+        "email": "인증 탭의 SMTP 설정으로 보냅니다."
+      },
+      "fieldLabels": {
+        "telegram": {
+          "botToken": "봇 토큰",
+          "chatId": "대화방 ID",
+          "topicId": "토픽 ID (선택)"
+        },
+        "slack": {
+          "webhookUrl": "웹훅 URL"
+        },
+        "discord": {
+          "webhookUrl": "웹훅 URL"
+        },
+        "teams": {
+          "webhookUrl": "Workflow URL"
+        },
+        "ntfy": {
+          "server": "서버 (기본 https://ntfy.sh)",
+          "topic": "토픽",
+          "token": "접근 토큰 (선택)"
+        },
+        "webhook": {
+          "url": "URL",
+          "signingSecret": "서명 비밀 값 (선택)"
+        },
+        "pushover": {
+          "token": "애플리케이션 토큰",
+          "userKey": "사용자 또는 그룹 키"
+        },
+        "email": {
+          "recipients": "받는 사람 (쉼표로 구분, 최대 20명)"
+        }
+      },
+      "rulesTitle": "규칙",
+      "rulesDescription": "규칙은 일치하는 이벤트를 대상에게 보냅니다. notifyOperators() 로 보낸 알림의 이벤트는 operators 입니다.",
+      "ruleAdd": "규칙 추가",
+      "ruleEdit": "규칙 편집",
+      "ruleEvent": "이벤트",
+      "ruleEventHint": "이벤트 이름, order.* 같은 패턴, 또는 모든 이벤트를 뜻하는 * 를 쓰세요.",
+      "ruleTarget": "대상",
+      "ruleMinSeverity": "최소 심각도",
+      "ruleThrottle": "빈도 제한(초)",
+      "ruleThrottleHint": "이 시간 안에는 대상과 중복 키마다 한 번만 보냅니다. 0 이면 모두 보냅니다.",
+      "ruleEnabled": "사용",
+      "rulesEmpty": "아직 규칙이 없습니다. 규칙이 이벤트를 보내기 전까지 대상은 아무것도 받지 않습니다.",
+      "rulesLoadFailed": "규칙을 불러오지 못했습니다",
+      "ruleNeedsTarget": "먼저 대상을 추가하세요.",
+      "ruleSaved": "규칙을 저장했습니다",
+      "ruleSaveFailed": "규칙을 저장하지 못했습니다: {error}",
+      "ruleRemoved": "규칙을 삭제했습니다",
+      "ruleRemoveFailed": "규칙을 삭제하지 못했습니다",
+      "severity": {
+        "info": "정보",
+        "warning": "경고",
+        "critical": "심각"
+      },
+      "deliveriesTitle": "발송 기록",
+      "deliveriesDescription": "최근 30일의 발송을 최신순으로 보여줍니다. 작업 큐가 있으면 실패한 발송을 최대 다섯 번 시도합니다.",
+      "deliveriesEmpty": "아직 발송이 없습니다.",
+      "deliveriesLoadFailed": "발송 기록을 불러오지 못했습니다",
+      "deliveryTime": "시각",
+      "deliveryEvent": "이벤트",
+      "deliveryTarget": "대상",
+      "deliveryTitle": "제목",
+      "deliveryStatus": "상태",
+      "deliveryAttempts": "시도",
+      "deliveryError": "마지막 오류",
+      "statusFilter": "상태",
+      "statusAll": "전체",
+      "status": {
+        "queued": "대기",
+        "sent": "보냄",
+        "failed": "실패"
+      },
+      "refresh": "새로 고침",
+      "loadMore": "더 보기"
     }
   },
   "dashboard": {
@@ -655,5 +787,20 @@
     "emailChangePending": "현재 메일함에서 변경을 승인해 주세요",
     "verified": "인증됨",
     "unverified": "미인증"
+  },
+  "notifyAction": {
+    "title": "알림 작업",
+    "loading": "불러오는 중…",
+    "prompt": "이 알림에 \"{label}\"을(를) 선택할까요?",
+    "confirm": "{label}",
+    "done": "완료했습니다. {result}",
+    "used": "이미 응답한 알림입니다: {label}.",
+    "usedUnknown": "이미 응답한 알림입니다.",
+    "expired": "만료된 링크입니다.",
+    "invalid": "올바르지 않은 링크입니다.",
+    "forbidden": "이 작업을 할 권한이 없습니다.",
+    "unavailable": "이 서버에서는 이 작업을 쓸 수 없습니다.",
+    "failed": "작업이 실패했습니다. 다시 시도하세요.",
+    "home": "홈으로 가기"
   }
 }

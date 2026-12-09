@@ -17,7 +17,9 @@ import { AdminSessionsService } from "./admin-sessions/admin-sessions.service";
 import { adminUserRoutes } from "./admin-users/admin-users.routes";
 import { AdminUsersService } from "./admin-users/admin-users.service";
 import { AUTH } from "./auth/auth.module";
+import { authConfigStore } from "./auth/auth-config-store";
 import { getAuth } from "./auth/auth-provider";
+import { publishConfigChanged } from "./auth/config-events";
 import {
   ACCESS_POLICY,
   DATABASE,
@@ -145,7 +147,11 @@ export const adminModule: PodokitModule = {
     services.register(ADMIN_SESSIONS, new AdminSessionsService(database.sql, database.provider));
     services.register(ADMIN_USERS, new AdminUsersService(database.sql, database.provider));
     const storage = services.resolve(OBJECT_STORAGE);
-    const site = new SiteSettingsService(services.resolve(DATABASE).sql, storage);
+    // Closing public sign-up applies on this replica at once and tells the others.
+    const site = new SiteSettingsService(services.resolve(DATABASE).sql, storage, Date.now, async () => {
+      authConfigStore.invalidate();
+      await publishConfigChanged();
+    });
     const profileImages = new ProfileImageService(storage, services.resolve(LOGGER));
     services.register(SITE_SETTINGS, site);
     services.register(PROFILE_IMAGES, profileImages, () => profileImages.close());

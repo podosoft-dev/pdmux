@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { Queue, type ConnectionOptions } from "bullmq";
+import type { BackoffOptions } from "@podosoft/podokit-runtime";
 import { BullMqJobQueue, externalJobId, parseExternalJobId } from "./bullmq-job.queue";
 import { producerConnection, reconnectDelay, redisConnection } from "./queue";
 
@@ -155,6 +156,39 @@ describe("BullMqJobQueue schedules", () => {
   });
 });
 
+describe("BullMqJobQueue options", () => {
+  it("rejects a concurrency that is not a whole number of at least 1 before it starts a worker", async () => {
+    const queue = new BullMqJobQueue(producerAt(closedPort()));
+    try {
+      for (const concurrency of [0, -1, 1.5, Number.NaN]) {
+        expect(() => queue.process("demo", () => undefined, { concurrency })).toThrow(
+          "concurrency must be a whole number of at least 1",
+        );
+      }
+    } finally {
+      await queue.close();
+    }
+  });
+
+  it("rejects an unusable backoff or limit before it sends the job", async () => {
+    const queue = new BullMqJobQueue(producerAt(closedPort()));
+    try {
+      const linear = { type: "linear", delayMs: 1_000 } as unknown as BackoffOptions;
+      await expect(queue.enqueue("demo", {}, { attempts: 2, backoff: linear })).rejects.toThrow(
+        "backoff type must be one of fixed, exponential",
+      );
+      await expect(queue.enqueue("demo", {}, { attempts: 2, backoff: { type: "fixed", delayMs: 0.5 } })).rejects.toThrow(
+        "backoff delayMs must be a whole number of at least 0",
+      );
+      await expect(queue.enqueue("demo", {}, { keepCompleted: -1 })).rejects.toThrow(
+        "keepCompleted must be a whole number of at least 0",
+      );
+    } finally {
+      await queue.close();
+    }
+  });
+});
+
 // Runs against the Redis the app's environment names (REDIS_URL or REDIS_HOST, as
 // in .env); skipped when neither is set.
 describe.skipIf(!process.env.REDIS_URL && !process.env.REDIS_HOST)("BullMqJobQueue schedules in Redis", () => {
@@ -231,6 +265,110 @@ describe.skipIf(!process.env.REDIS_URL && !process.env.REDIS_HOST)("BullMqJobQue
       await queue.close();
       await inspect.obliterate({ force: true });
       await inspect.close();
+    }
+  }, 15_000);
+});
+
+/** The BullMQ job id inside an id that `enqueue()` returned. */
+function bullId(id: string): string {
+  const parsed = parseExternalJobId(id);
+  if (!parsed) throw new Error(`Not a job id: ${id}`);
+  return parsed.id;
+}
+
+describe.skipIf(!process.env.REDIS_URL && !process.env.REDIS_HOST)("BullMqJobQueue jobs in Redis", () => {
+  const REDIS = process.env;
+
+  async function withQueue(test: (queue: BullMqJobQueue, name: string, inspect: Queue) => Promise<void>): Promise<void> {
+    const name = `enqueue-test-${crypto.randomUUID()}`;
+    const queue = new BullMqJobQueue(producerConnection(REDIS));
+    const inspect = new Queue(name, { connection: redisConnection(REDIS) });
+    try {
+      await queue.connect();
+      await test(queue, name, inspect);
+    } finally {
+      await queue.close();
+      await inspect.obliterate({ force: true });
+      await inspect.close();
+    }
+  }
+
+  async function until(condition: () => boolean | Promise<boolean>, timeoutMs = 5_000): Promise<void> {
+    for (let waited = 0; !(await condition()) && waited < timeoutMs; waited += 20) await Bun.sleep(20);
+    expect(await condition()).toBe(true);
+  }
+
+  it("adds jobs with 100 completed and 1000 failed kept by default, or the limits and backoff it is given", async () => {
+    await withQueue(async (queue, name, inspect) => {
+      const plain = await queue.enqueue(name, {});
+      const custom = await queue.enqueue(name, {}, {
+        attempts: 3,
+        backoff: { type: "exponential", delayMs: 250 },
+        keepCompleted: 0,
+        keepFailed: 20,
+      });
+      expect((await inspect.getJob(bullId(plain.id)))?.opts).toMatchObject({
+        removeOnComplete: { count: 100 },
+        removeOnFail: { count: 1_000 },
+      });
+      expect((await inspect.getJob(bullId(custom.id)))?.opts).toMatchObject({
+        attempts: 3,
+        backoff: { type: "exponential", delay: 250 },
+        removeOnComplete: { count: 0 },
+        removeOnFail: { count: 20 },
+      });
+    });
+  });
+
+  it("removes finished jobs beyond their limits, and get() still reads a recent one", async () => {
+    await withQueue(async (queue, name, inspect) => {
+      let runs = 0;
+      await queue.process(name, () => { runs += 1; });
+      const ids: string[] = [];
+      for (let index = 0; index < 4; index += 1) ids.push((await queue.enqueue(name, { index }, { keepCompleted: 2 })).id);
+      await until(async () => (await inspect.getJobCounts("completed")).completed === 2 && runs === 4);
+      await expect(queue.get(ids.at(-1) ?? "")).resolves.toMatchObject({ status: "completed" });
+      expect(await queue.get(ids[0] ?? "")).toBeNull();
+
+      // 0 removes only the job itself.
+      const gone = await queue.enqueue(name, {}, { keepCompleted: 0 });
+      await until(() => runs === 5);
+      await until(async () => (await queue.get(gone.id)) === null);
+      expect((await inspect.getJobCounts("completed")).completed).toBe(2);
+    });
+  });
+
+  it("waits the backoff before the next attempt", async () => {
+    await withQueue(async (queue, name) => {
+      const runs: number[] = [];
+      await queue.process(name, () => {
+        runs.push(Date.now());
+        if (runs.length === 1) throw new Error("expected failure");
+      });
+      const job = await queue.enqueue(name, {}, { attempts: 2, backoff: { type: "fixed", delayMs: 600 } });
+      await until(async () => (await queue.get(job.id))?.status === "completed");
+      expect(runs).toHaveLength(2);
+      expect((runs[1] ?? 0) - (runs[0] ?? 0)).toBeGreaterThanOrEqual(600);
+    });
+  }, 10_000);
+
+  it("runs at most the handler's concurrency of jobs at once, and one by default", async () => {
+    for (const [concurrency, expected] of [[undefined, 1], [3, 3]] as const) {
+      await withQueue(async (queue, name) => {
+        let running = 0;
+        let most = 0;
+        let done = 0;
+        await queue.process(name, async () => {
+          running += 1;
+          most = Math.max(most, running);
+          await Bun.sleep(150);
+          running -= 1;
+          done += 1;
+        }, concurrency === undefined ? {} : { concurrency });
+        for (let index = 0; index < 4; index += 1) await queue.enqueue(name, { index });
+        await until(() => done === 4);
+        expect(most).toBe(expected);
+      });
     }
   }, 15_000);
 });

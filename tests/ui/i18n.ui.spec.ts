@@ -45,20 +45,33 @@ test("explicit English overrides a Korean site fallback", { tag: "@exclusive" },
 test("managed admin labels react to locale changes", async ({ browser }) => {
   const context = await browser.newContext({ storageState: adminState });
   const page = await context.newPage();
+  // The table footer's pager: shadcn's prev/next buttons fall back to English.
+  const koreanPager = async (): Promise<void> => {
+    await expect(page.getByRole("button", { name: "이전 페이지로 이동", exact: true })).toContainText("이전");
+    await expect(page.getByRole("button", { name: "다음 페이지로 이동", exact: true })).toContainText("다음");
+  };
+  const englishPager = async (): Promise<void> => {
+    await expect(page.getByRole("button", { name: "Go to previous page", exact: true })).toContainText("Previous");
+    await expect(page.getByRole("button", { name: "Go to next page", exact: true })).toContainText("Next");
+  };
 
   try {
     await ready(page, "/admin/users");
     const initial = await page.locator("html").getAttribute("lang");
     if (initial === "ko") {
       await expect(page.getByRole("columnheader", { name: "이메일" })).toBeVisible();
+      await koreanPager();
       await page.getByRole("button", { name: "언어" }).click();
       await page.getByRole("menuitem", { name: /English/ }).click();
       await expect(page.getByRole("columnheader", { name: "Email" })).toBeVisible();
+      await englishPager();
     } else {
       await expect(page.getByRole("columnheader", { name: "Email" })).toBeVisible();
+      await englishPager();
       await page.getByRole("button", { name: "Language" }).click();
       await page.getByRole("menuitem", { name: /한국어/ }).click();
       await expect(page.getByRole("columnheader", { name: "이메일" })).toBeVisible();
+      await koreanPager();
     }
   } finally {
     await context.close();

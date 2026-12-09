@@ -16,8 +16,10 @@ describe("feature flag defaults", () => {
   });
 
   test("reads stored application flags and keeps their defaults otherwise", async () => {
-    // A copy next to an app-flags.ts of the test's own, in the API directory.
-    const root = mkdtempSync(join(__dirname, ".app-flags-"));
+    // A copy next to an app-flags.ts of the test's own, in the API directory but
+    // outside src/: under `podo dev`, compose.dev.yaml syncs apps/api/src into the
+    // api and worker containers with sync+restart, so a file written there restarts them.
+    const root = mkdtempSync(join(__dirname, "..", "..", ".test-app-flags-"));
     try {
       copyFileSync(join(__dirname, "flag-defaults.ts"), join(root, "flag-defaults.ts"));
       writeFileSync(

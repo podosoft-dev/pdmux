@@ -108,13 +108,50 @@ export type Mail = {
   replyTo?: string;
 };
 
-export async function sendMail(mail: Mail): Promise<void> {
+export type SendMailOptions = {
+  /** Rejects `sendMail` with the signal's reason as soon as it aborts. */
+  signal?: AbortSignal;
+};
+
+/**
+ * Starts `work` unless `signal` has aborted, and rejects with its reason as soon
+ * as it aborts. nodemailer's SMTP transport opens its connection inside `send()`
+ * and exposes neither that connection nor a way to cancel it, so a send already
+ * in flight is abandoned rather than stopped: it ends at nodemailer's own
+ * connection, greeting, and socket timeouts, and its outcome is ignored.
+ */
+async function unlessAborted<T>(work: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return await work();
+  signal.throwIfAborted();
+  const pending = work();
+  return await new Promise<T>((resolve, reject) => {
+    const abort = (): void => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    pending.then(
+      (value) => {
+        signal.removeEventListener("abort", abort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", abort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** Sends one message. With `signal`, a message is never handed to the transport
+ *  after the signal aborts, and the returned promise rejects with the signal's
+ *  reason as soon as it does. */
+export async function sendMail(mail: Mail, options: SendMailOptions = {}): Promise<void> {
+  const { signal } = options;
   if (override) {
-    await override.sendMail({ from: setup.from, ...mail });
+    const custom = override;
+    await unlessAborted(() => custom.sendMail({ from: setup.from, ...mail }), signal);
     return;
   }
-  const current = await currentSetup();
-  const info = await current.transport.sendMail({ from: current.from, ...mail });
+  const current = await unlessAborted(currentSetup, signal);
+  const info = await unlessAborted(() => current.transport.sendMail({ from: current.from, ...mail }), signal);
   if (!current.smtp) {
     // JSON transport: surface the message so the link is grabbable from logs.
     console.log(`[mailer] no SMTP configured; message not delivered:\n${info.message as string}`);

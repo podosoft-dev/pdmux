@@ -2,13 +2,16 @@ import { AppException } from "@podosoft/podokit-contracts";
 import { Queue, RedisConnection, Worker, type ConnectionOptions, type RedisClient } from "bullmq";
 import cronParser from "cron-parser";
 import {
+  assertProcessOptions,
   assertRepeatOptions,
   type EnqueueOptions,
+  enqueueRetention,
   type JobHandler,
   type JobQueue,
   type JobReference,
   type JobSnapshot,
   type JobStatus,
+  type ProcessOptions,
   type RepeatOptions,
   type ScheduleOptions,
   type ScheduleRetention,
@@ -111,17 +114,28 @@ export class BullMqJobQueue implements JobQueue, SupervisedConnection {
     await this.command((client) => client.info());
   }
 
+  /**
+   * Adds the job with BullMQ's `removeOnComplete` and `removeOnFail` counts, so
+   * finished jobs do not pile up in Redis; see `JobRetentionOptions`.
+   */
   async enqueue(
     name: string,
     payload: unknown,
     options: EnqueueOptions = {},
   ): Promise<JobReference> {
+    const retention = enqueueRetention(options);
+    const { backoff } = options;
     const job = await this.command((client) => this.queue(name, client).add(name, payload, {
       ...(options.delayMs === undefined ? {} : { delay: options.delayMs }),
       ...(options.attempts === undefined ? {} : { attempts: options.attempts }),
+      ...(backoff === undefined ? {} : { backoff: { type: backoff.type, delay: backoff.delayMs } }),
       ...(options.deduplicationKey === undefined
         ? {}
         : { deduplication: { id: options.deduplicationKey } }),
+      // As for schedules: a count above 0 trims the queue's whole completed or
+      // failed set to that many jobs; 0 removes only this job.
+      removeOnComplete: { count: retention.keepCompleted },
+      removeOnFail: { count: retention.keepFailed },
     }));
     if (job.id === undefined) throw new Error("BullMQ did not assign a job id");
     return { id: externalJobId(name, job.id), name };
@@ -173,7 +187,9 @@ export class BullMqJobQueue implements JobQueue, SupervisedConnection {
     await this.whenConnected((client) => this.removeSchedule(client, id));
   }
 
-  process(name: string, handler: JobHandler): Promise<Unsubscribe> {
+  /** Runs the handler on a BullMQ worker, whose concurrency is 1 unless `options` sets it. */
+  process(name: string, handler: JobHandler, options: ProcessOptions = {}): Promise<Unsubscribe> {
+    assertProcessOptions(options);
     if (this.workers.has(name)) throw new Error(`A handler is already registered for job ${name}`);
     const worker = new Worker(
       name,
@@ -183,7 +199,10 @@ export class BullMqJobQueue implements JobQueue, SupervisedConnection {
           name,
         });
       },
-      { connection: redisConnection() },
+      {
+        connection: redisConnection(),
+        ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
+      },
     );
     this.workers.set(name, worker);
     return Promise.resolve(async () => {

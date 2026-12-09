@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { SQL } from "bun";
-import { LocalJobQueue, nextScheduledTime, STALLED_JOB_ERROR, type ScheduleTimer } from "./local-job.queue";
+import type { BackoffOptions, JobReference } from "@podosoft/podokit-runtime";
+import { LocalJobQueue, nextScheduledTime, retryDelayMs, STALLED_JOB_ERROR, type ScheduleTimer } from "./local-job.queue";
 
 let sql: SQL | undefined;
 
@@ -319,6 +320,276 @@ describe("local job schedule cleanup", () => {
     expect(kept).toHaveLength(100);
     expect(kept[0]).toBe("report:schedule:tick:6000 completed");
     expect(kept.at(-1)).toBe("report:schedule:tick:105000 completed");
+    queue.close();
+  });
+});
+
+/** A handler that holds each job until the test releases it. */
+function heldJobs(): {
+  handler: (payload: unknown) => Promise<void>;
+  running: () => number;
+  most: () => number;
+  done: () => number;
+  releaseAll: () => void;
+} {
+  const waiting: Array<() => void> = [];
+  let running = 0;
+  let most = 0;
+  let done = 0;
+  return {
+    handler: () => new Promise<void>((resolve) => {
+      running += 1;
+      most = Math.max(most, running);
+      waiting.push(() => {
+        running -= 1;
+        done += 1;
+        resolve();
+      });
+    }),
+    running: () => running,
+    most: () => most,
+    done: () => done,
+    releaseAll: () => { for (const release of waiting.splice(0)) release(); },
+  };
+}
+
+async function until(condition: () => boolean): Promise<void> {
+  for (let waited = 0; !condition() && waited < 2_000; waited += 5) await Bun.sleep(5);
+  expect(condition()).toBe(true);
+}
+
+describe("local job queue concurrency", () => {
+  it("runs at most a handler's concurrency of its jobs at once", async () => {
+    sql = new SQL(":memory:");
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10 });
+    const held = heldJobs();
+    await queue.process("render", held.handler, { concurrency: 2 });
+    for (let index = 0; index < 3; index += 1) await queue.enqueue("render", { index });
+    await queue.start();
+
+    await until(() => held.running() === 2);
+    await Bun.sleep(50);
+    expect(held.running()).toBe(2);
+    held.releaseAll();
+    await until(() => held.running() === 1);
+    held.releaseAll();
+    await until(() => held.done() === 3);
+    expect(held.most()).toBe(2);
+    queue.close();
+  });
+
+  it("runs one job at a time among handlers registered without a concurrency, as before", async () => {
+    sql = new SQL(":memory:");
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10 });
+    const held = heldJobs();
+    await queue.process("first", held.handler);
+    await queue.process("second", held.handler);
+    await queue.enqueue("first", {});
+    await queue.enqueue("second", {});
+    await queue.start();
+
+    await until(() => held.running() === 1);
+    await Bun.sleep(50);
+    expect(held.running()).toBe(1);
+    held.releaseAll();
+    await until(() => held.done() === 1 && held.running() === 1);
+    held.releaseAll();
+    await until(() => held.done() === 2);
+    expect(held.most()).toBe(1);
+    queue.close();
+  });
+
+  it("gives a handler with a concurrency slots of its own beside the shared one", async () => {
+    sql = new SQL(":memory:");
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10 });
+    const held = heldJobs();
+    await queue.process("own", held.handler, { concurrency: 1 });
+    await queue.process("shared", held.handler);
+    await queue.enqueue("own", {});
+    await queue.enqueue("own", {});
+    await queue.enqueue("shared", {});
+    await queue.start();
+
+    await until(() => held.running() === 2);
+    await Bun.sleep(50);
+    expect(held.running()).toBe(2);
+    held.releaseAll();
+    await until(() => held.done() === 2 && held.running() === 1);
+    held.releaseAll();
+    await until(() => held.done() === 3);
+    queue.close();
+  });
+
+  it("rejects a concurrency that is not a whole number of at least 1", async () => {
+    sql = new SQL(":memory:");
+    const queue = new LocalJobQueue(sql);
+    for (const concurrency of [0, -1, 1.5, Number.NaN]) {
+      expect(() => queue.process("demo", () => undefined, { concurrency })).toThrow(
+        "concurrency must be a whole number of at least 1",
+      );
+    }
+    await expect(queue.process("demo", () => undefined, { concurrency: 3 })).resolves.toBeFunction();
+    queue.close();
+  });
+});
+
+describe("local job queue backoff", () => {
+  it("waits the same delay before every retry with a fixed backoff", async () => {
+    sql = new SQL(":memory:");
+    let now = 1_000;
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10, now: () => now });
+    await queue.process("fail", () => { throw new Error("expected failure"); });
+    const job = await queue.enqueue("fail", {}, { attempts: 3, backoff: { type: "fixed", delayMs: 5_000 } });
+
+    expect(await queue.runOnce()).toBe(true);
+    for (const attempts of [1, 2]) {
+      now += 4_999;
+      expect(await queue.runOnce()).toBe(false);
+      await expect(queue.get(job.id)).resolves.toMatchObject({ status: "waiting", attempts });
+      now += 1;
+      expect(await queue.runOnce()).toBe(true);
+    }
+    await expect(queue.get(job.id)).resolves.toMatchObject({ status: "failed", attempts: 3 });
+    queue.close();
+  });
+
+  it("doubles the delay after each failed attempt with an exponential backoff", async () => {
+    sql = new SQL(":memory:");
+    let now = 1_000;
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10, now: () => now });
+    await queue.process("fail", () => { throw new Error("expected failure"); });
+    const job = await queue.enqueue("fail", {}, { attempts: 3, backoff: { type: "exponential", delayMs: 1_000 } });
+
+    expect(await queue.runOnce()).toBe(true);
+    for (const delay of [1_000, 2_000]) {
+      now += delay - 1;
+      expect(await queue.runOnce()).toBe(false);
+      now += 1;
+      expect(await queue.runOnce()).toBe(true);
+    }
+    await expect(queue.get(job.id)).resolves.toMatchObject({ status: "failed", attempts: 3 });
+    queue.close();
+  });
+
+  it("computes retry delays as BullMQ does", () => {
+    expect([1, 2, 3, 4].map((attempts) => retryDelayMs({ type: "exponential", delayMs: 500 }, attempts)))
+      .toEqual([500, 1_000, 2_000, 4_000]);
+    expect(retryDelayMs({ type: "fixed", delayMs: 500 }, 4)).toBe(500);
+    expect(retryDelayMs({ type: "exponential", delayMs: 0 }, 5_000)).toBe(0);
+    expect(retryDelayMs({ type: "exponential", delayMs: 1_000 }, 5_000)).toBe(Number.MAX_SAFE_INTEGER);
+  });
+
+  it("rejects an unusable backoff", async () => {
+    sql = new SQL(":memory:");
+    const queue = new LocalJobQueue(sql);
+    await expect(queue.enqueue("demo", {}, { attempts: 2, backoff: { type: "fixed", delayMs: -1 } })).rejects.toThrow(
+      "backoff delayMs must be a whole number of at least 0",
+    );
+    const linear = { type: "linear", delayMs: 1_000 } as unknown as BackoffOptions;
+    await expect(queue.enqueue("demo", {}, { attempts: 2, backoff: linear })).rejects.toThrow("backoff type must be one of");
+    queue.close();
+  });
+});
+
+async function jobCount(database: SQL, name: string, status: string): Promise<number> {
+  const rows = await database<Array<{ count: number }>>`
+    SELECT COUNT(*) AS "count" FROM "podokit_job" WHERE "name" = ${name} AND "status" = ${status}
+  `;
+  return Number(rows[0]?.count ?? 0);
+}
+
+describe("local job queue retention", () => {
+  it("keeps the newest 100 completed jobs enqueue() added, so get() still finds a recent one", async () => {
+    sql = new SQL(":memory:");
+    let now = 1_000;
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10, now: () => now });
+    await queue.process("demo", () => undefined);
+    await queue.process("other", () => undefined);
+    const other = await queue.enqueue("other", {});
+    const ids: string[] = [];
+    for (let index = 0; index < 105; index += 1) {
+      now += 1;
+      ids.push((await queue.enqueue("demo", { index })).id);
+    }
+    while (await queue.runOnce()) now += 1;
+
+    expect(await jobCount(sql, "demo", "completed")).toBe(100);
+    await expect(queue.get(ids.at(-1) ?? "")).resolves.toMatchObject({ status: "completed" });
+    expect(await queue.get(ids[4] ?? "")).toBeNull();
+    await expect(queue.get(ids[5] ?? "")).resolves.toMatchObject({ status: "completed" });
+    await expect(queue.get(other.id)).resolves.toMatchObject({ status: "completed" });
+    queue.close();
+  });
+
+  it("applies the limits enqueue() is given, and 0 removes only the job itself", async () => {
+    sql = new SQL(":memory:");
+    let now = 1_000;
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10, now: () => now });
+    await queue.process("demo", () => undefined);
+    await queue.process("fail", () => { throw new Error("expected failure"); });
+    const kept: JobReference[] = [];
+    const failed: JobReference[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      now += 1;
+      kept.push(await queue.enqueue("demo", {}, { keepCompleted: 2 }));
+      failed.push(await queue.enqueue("fail", {}, { keepFailed: 1 }));
+    }
+    while (await queue.runOnce()) now += 1;
+
+    expect(await queue.get(kept[0]?.id ?? "")).toBeNull();
+    await expect(queue.get(kept[2]?.id ?? "")).resolves.toMatchObject({ status: "completed" });
+    expect(await jobCount(sql, "demo", "completed")).toBe(2);
+    expect(await queue.get(failed[1]?.id ?? "")).toBeNull();
+    await expect(queue.get(failed[2]?.id ?? "")).resolves.toMatchObject({ status: "failed", error: "expected failure" });
+    expect(await jobCount(sql, "fail", "failed")).toBe(1);
+
+    const gone = await queue.enqueue("demo", {}, { keepCompleted: 0 });
+    expect(await queue.runOnce()).toBe(true);
+    expect(await queue.get(gone.id)).toBeNull();
+    expect(await jobCount(sql, "demo", "completed")).toBe(2);
+    queue.close();
+  });
+
+  it("rejects a limit that is not a whole number of at least 0", async () => {
+    sql = new SQL(":memory:");
+    const queue = new LocalJobQueue(sql);
+    await expect(queue.enqueue("demo", {}, { keepCompleted: -1 })).rejects.toThrow(
+      "keepCompleted must be a whole number of at least 0",
+    );
+    await expect(queue.enqueue("demo", {}, { keepFailed: 1.5 })).rejects.toThrow(
+      "keepFailed must be a whole number of at least 0",
+    );
+    queue.close();
+  });
+
+  it("upgrades a table an earlier version created and trims the jobs it left", async () => {
+    sql = new SQL(":memory:");
+    await sql`
+      CREATE TABLE "podokit_job" (
+        "id" text PRIMARY KEY, "name" text NOT NULL, "payload" text NOT NULL,
+        "status" text NOT NULL, "attempts" integer NOT NULL, "maxAttempts" integer NOT NULL,
+        "availableAt" bigint NOT NULL, "createdAt" bigint NOT NULL, "updatedAt" bigint NOT NULL,
+        "error" text
+      )
+    `;
+    for (let index = 0; index < 120; index += 1) {
+      await sql`
+        INSERT INTO "podokit_job" VALUES (
+          ${`old-${String(index).padStart(3, "0")}`}, 'demo', '{}', 'completed', 1, 1, ${index}, ${index}, ${index}, NULL
+        )
+      `;
+    }
+    await sql`INSERT INTO "podokit_job" VALUES ('old-waiting', 'demo', '{}', 'waiting', 0, 1, 500, 500, 500, NULL)`;
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10, now: () => 1_000 });
+    await queue.process("demo", () => undefined);
+
+    expect(await queue.runOnce()).toBe(true);
+    await expect(queue.get("old-waiting")).resolves.toMatchObject({ status: "completed" });
+    expect(await jobCount(sql, "demo", "completed")).toBe(100);
+    expect(await queue.get("old-020")).toBeNull();
+    await expect(queue.get("old-021")).resolves.toMatchObject({ status: "completed" });
+    // A second queue on the upgraded table leaves it as it is.
+    await new LocalJobQueue(sql).initialize();
     queue.close();
   });
 });

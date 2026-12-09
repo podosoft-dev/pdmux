@@ -2,6 +2,13 @@
   "common": {
     "appName": "Admin"
   },
+  "pagination": {
+    "label": "Pagination",
+    "previous": "Previous",
+    "next": "Next",
+    "previousPage": "Go to previous page",
+    "nextPage": "Go to next page"
+  },
   "landing": {
     "title": "Welcome",
     "subtitle": "This is your app's home page. Replace it with your own content — the admin area lives under /admin.",
@@ -433,7 +440,132 @@
       "resultsTitle": "Test results",
       "resultSent": "Sent",
       "resultFailed": "Failed",
-      "resultSkipped": "Skipped — off or not configured"
+      "resultSkipped": "Skipped — off or not configured",
+      "tabChannels": "Default channels",
+      "tabTargets": "Targets",
+      "tabRules": "Rules",
+      "tabDeliveries": "Delivery log",
+      "resultTargets": "Targets (rules)",
+      "actions": "Actions",
+      "edit": "Edit",
+      "remove": "Remove",
+      "cancel": "Cancel",
+      "targetsTitle": "Notification targets",
+      "targetsDescription": "Each target is one destination, such as a Telegram chat or a Slack channel. Rules decide which events reach it.",
+      "targetAdd": "Add target",
+      "targetEdit": "Edit target",
+      "targetName": "Name",
+      "targetChannel": "Channel",
+      "targetEnabled": "Enabled",
+      "targetOn": "On",
+      "targetOff": "Off",
+      "targetsEmpty": "No targets yet.",
+      "targetsLoadFailed": "Could not load the targets",
+      "targetSaved": "Target saved",
+      "targetSaveFailed": "Could not save the target: {error}",
+      "targetRemoved": "Target removed",
+      "targetRemoveFailed": "Could not remove the target",
+      "targetRemoveTitle": "Remove {name}?",
+      "targetRemoveDescription": "Its rules are removed too. Its delivery log stays.",
+      "targetTest": "Send test",
+      "targetTestSent": "Test message sent to {name}",
+      "targetTestFailed": "The test message to {name} failed: {error}",
+      "targetSecretHelp": "Secrets are stored encrypted and never shown again. Leave a saved secret blank to keep it.",
+      "channelNames": {
+        "telegram": "Telegram",
+        "slack": "Slack",
+        "discord": "Discord",
+        "teams": "Microsoft Teams",
+        "ntfy": "ntfy",
+        "webhook": "Webhook",
+        "pushover": "Pushover",
+        "email": "Email"
+      },
+      "channelHints": {
+        "telegram": "Create a bot with @BotFather and send it a message from the chat first. A group's chat ID starts with -100.",
+        "slack": "Create an incoming webhook for the channel in your Slack app's settings.",
+        "discord": "Channel settings → Integrations → Webhooks → Copy Webhook URL.",
+        "teams": "In the channel, add the Workflows template \"Post to a channel when a webhook request is received\" and paste its URL.",
+        "ntfy": "Subscribe to the topic in the ntfy app. A server on a private network must be listed in NOTIFY_PRIVATE_HOSTS.",
+        "webhook": "Receives a JSON POST. With a signing secret, check X-Podokit-Signature over the timestamp and body.",
+        "pushover": "Use an application token and your user or group key from pushover.net.",
+        "email": "Sent through the SMTP settings on the Authentication tab."
+      },
+      "fieldLabels": {
+        "telegram": {
+          "botToken": "Bot token",
+          "chatId": "Chat ID",
+          "topicId": "Topic ID (optional)"
+        },
+        "slack": {
+          "webhookUrl": "Webhook URL"
+        },
+        "discord": {
+          "webhookUrl": "Webhook URL"
+        },
+        "teams": {
+          "webhookUrl": "Workflow URL"
+        },
+        "ntfy": {
+          "server": "Server (default https://ntfy.sh)",
+          "topic": "Topic",
+          "token": "Access token (optional)"
+        },
+        "webhook": {
+          "url": "URL",
+          "signingSecret": "Signing secret (optional)"
+        },
+        "pushover": {
+          "token": "Application token",
+          "userKey": "User or group key"
+        },
+        "email": {
+          "recipients": "Recipients (comma-separated, up to 20)"
+        }
+      },
+      "rulesTitle": "Rules",
+      "rulesDescription": "A rule sends matching events to a target. Alerts sent with notifyOperators() are the event operators.",
+      "ruleAdd": "Add rule",
+      "ruleEdit": "Edit rule",
+      "ruleEvent": "Event",
+      "ruleEventHint": "An event name, a pattern such as order.*, or * for every event.",
+      "ruleTarget": "Target",
+      "ruleMinSeverity": "Minimum severity",
+      "ruleThrottle": "Throttle (seconds)",
+      "ruleThrottleHint": "At most one delivery per target and dedupe key in this window. 0 sends every one.",
+      "ruleEnabled": "Enabled",
+      "rulesEmpty": "No rules yet. Targets receive nothing until a rule sends events to them.",
+      "rulesLoadFailed": "Could not load the rules",
+      "ruleNeedsTarget": "Add a target first.",
+      "ruleSaved": "Rule saved",
+      "ruleSaveFailed": "Could not save the rule: {error}",
+      "ruleRemoved": "Rule removed",
+      "ruleRemoveFailed": "Could not remove the rule",
+      "severity": {
+        "info": "Info",
+        "warning": "Warning",
+        "critical": "Critical"
+      },
+      "deliveriesTitle": "Delivery log",
+      "deliveriesDescription": "Deliveries from the last 30 days, newest first. With a job queue installed, a failed delivery is tried up to five times.",
+      "deliveriesEmpty": "No deliveries yet.",
+      "deliveriesLoadFailed": "Could not load the delivery log",
+      "deliveryTime": "Time",
+      "deliveryEvent": "Event",
+      "deliveryTarget": "Target",
+      "deliveryTitle": "Title",
+      "deliveryStatus": "Status",
+      "deliveryAttempts": "Attempts",
+      "deliveryError": "Last error",
+      "statusFilter": "Status",
+      "statusAll": "All",
+      "status": {
+        "queued": "Queued",
+        "sent": "Sent",
+        "failed": "Failed"
+      },
+      "refresh": "Refresh",
+      "loadMore": "Load more"
     }
   },
   "dashboard": {
@@ -655,5 +787,20 @@
     "emailChangePending": "Check your current inbox to approve the change",
     "verified": "Verified",
     "unverified": "Unverified"
+  },
+  "notifyAction": {
+    "title": "Notification action",
+    "loading": "Loading…",
+    "prompt": "Choose \"{label}\" for this notification?",
+    "confirm": "{label}",
+    "done": "Done. {result}",
+    "used": "This notification was already answered: {label}.",
+    "usedUnknown": "This notification was already answered.",
+    "expired": "This link has expired.",
+    "invalid": "This link is not valid.",
+    "forbidden": "You may not take this action.",
+    "unavailable": "This action is not available on this server.",
+    "failed": "The action failed. Try again.",
+    "home": "Go to the home page"
   }
 }

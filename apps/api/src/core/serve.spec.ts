@@ -8,12 +8,12 @@ import type { Subprocess } from "bun";
 const FIXTURE = `
 import { SQL } from "bun";
 import { Elysia } from "elysia";
-import { validateEnv } from "../../config/env.validation";
-import { PROVIDERS } from "../../config/providers";
-import { Database } from "../../database/database";
-import { serveApi } from "../serve";
-import { createCoreServices, DATABASE, SHUTDOWN } from "../services";
-import { GOING_AWAY } from "../shutdown";
+import { validateEnv } from "../src/config/env.validation";
+import { PROVIDERS } from "../src/config/providers";
+import { Database } from "../src/database/database";
+import { serveApi } from "../src/core/serve";
+import { createCoreServices, DATABASE, SHUTDOWN } from "../src/core/services";
+import { GOING_AWAY } from "../src/core/shutdown";
 
 // The provider's own URL, though the database it opens is an in-memory SQLite one.
 const env = validateEnv({
@@ -72,8 +72,10 @@ const app = new Elysia()
 void serveApi(app, env, services);
 `;
 
-// Inside the API directory, so the fixture resolves the app's packages.
-const root = mkdtempSync(join(__dirname, ".serve-"));
+// In the API directory, so the fixture resolves the app's packages, but outside
+// src/: under `podo dev`, compose.dev.yaml syncs apps/api/src into the api and
+// worker containers with sync+restart, so a file written there restarts them.
+const root = mkdtempSync(join(__dirname, "..", "..", ".test-serve-"));
 const fixture = join(root, "fixture.ts");
 writeFileSync(fixture, FIXTURE);
 

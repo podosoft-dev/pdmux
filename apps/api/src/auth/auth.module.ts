@@ -18,7 +18,7 @@ import {
   type AuthConfigUpdate,
 } from "../auth-config/auth-config.service";
 import { APP_FLAGS } from "../settings/flag-defaults";
-import { FEATURE_FLAGS, SettingsService, type FeatureFlag } from "../settings/settings.service";
+import { flagUpdate, SettingsService } from "../settings/settings.service";
 import { auditLogAvailable, authConfigStore } from "./auth-config-store";
 import { getAuth, authRuntime, primeAuth } from "./auth-provider";
 import { authHandlerRoutes } from "./auth-handler-routes";
@@ -113,12 +113,7 @@ const accountPlugin: AppPlugin = ({ services }) => {
     })
     .put("/account/settings", async ({ request, body }) => {
       await authService.requireAdmin(request);
-      const update: Partial<Record<FeatureFlag, boolean>> = {};
-      for (const flag of FEATURE_FLAGS) {
-        const value = body[flag];
-        if (typeof value === "boolean") update[flag] = value;
-      }
-      return settings.setMany(update);
+      return settings.setMany(flagUpdate(body));
     }, {
       body: t.Record(t.String(), t.Boolean()),
       detail: { tags: ["account"], summary: "Update authentication feature flags" },

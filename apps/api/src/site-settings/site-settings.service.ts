@@ -53,6 +53,12 @@ export class SiteSettingsService {
     private readonly sql: SQL,
     private readonly storage: ObjectStore,
     private readonly now: () => number = Date.now,
+    /**
+     * Runs after every write, a failed one included. The auth module keeps its
+     * own snapshot of `site.*` rows (public sign-up, the site name), which this
+     * service's snapshot does not cover. Must not throw.
+     */
+    private readonly onChange: () => Promise<void> = async () => undefined,
   ) {}
 
   /** Every `site.*` setting, keyed without the prefix. */
@@ -83,6 +89,7 @@ export class SiteSettingsService {
       } finally {
         // Also after a failure: the outcome of an interrupted commit is unknown.
         this.invalidate();
+        await this.onChange();
       }
     }
     return this.getAll();

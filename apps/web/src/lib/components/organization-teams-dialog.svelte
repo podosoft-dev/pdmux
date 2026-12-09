@@ -1,4 +1,6 @@
 <script lang="ts">
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import { Pencil, UserRound, Users } from "@lucide/svelte";
   import { untrack } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -178,7 +180,7 @@
 <Dialog.Root bind:open>
   <Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
     <Dialog.Header>
-      <Dialog.Title>{organization?.name} · {i18n.t.organizations.teams}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Users} /> {organization?.name} ({i18n.t.organizations.teams})</Dialog.Title>
       <Dialog.Description>{i18n.t.organizations.teamsDesc}</Dialog.Description>
     </Dialog.Header>
 
@@ -196,6 +198,7 @@
             <Select.Content>
               {#each candidates as m (m.userId)}
                 <Select.Item value={m.userId} label={m.user.name || m.user.email}>
+                  <PopupIcon icon={UserRound} />
                   {m.user.name || m.user.email} <span class="text-muted-foreground">· {m.user.email}</span>
                 </Select.Item>
               {/each}
@@ -257,7 +260,7 @@
 <Dialog.Root bind:open={renameOpen}>
   <Dialog.Content>
     <Dialog.Header>
-      <Dialog.Title>{i18n.t.organizations.renameTeam}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Pencil} /> {i18n.t.organizations.renameTeam}</Dialog.Title>
     </Dialog.Header>
     <form class="flex flex-col gap-3" onsubmit={saveRename}>
       <div class="flex flex-col gap-1">

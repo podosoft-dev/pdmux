@@ -23,6 +23,10 @@ preview deployment. Use a separate Google Cloud project and Web client for devel
 2. Add `https://app-dev.example.com/api/auth/callback/google` as the exact redirect URI.
 3. Include both `http://app.localhost` and `https://app-dev.example.com` in
    `CORS_ORIGIN`. Use the HTTPS origin as `BETTER_AUTH_URL` for the tunnel profile.
+   With `podo dev`, which ignores both keys in `.env.docker`, declare the HTTPS
+   origin as `publicUrl` in `.podokit/dev.json`, or under `publicUrls` in the
+   uncommitted `.podokit/dev.local.json`, and start with `PODOKIT_DEV_AUTH_URL` set
+   to it.
 4. Open Admin Settings through the HTTPS origin before saving Google. The displayed
    callback is persisted. With the CLI, `AUTH_SETUP_ORIGIN` derives and persists the
    same callback; set `OAUTH_REDIRECT_URI` only for an explicit override. Configure

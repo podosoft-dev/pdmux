@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { goto } from "$app/navigation";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import * as Sidebar from "#lib/components/ui/sidebar/index.js";
@@ -41,9 +42,9 @@
           {/snippet}
         </DropdownMenu.Trigger>
         <DropdownMenu.Content align="end" side="top" class="w-56">
-          <DropdownMenu.Item onSelect={() => goto("/account")}><UserIcon class="mr-2 size-4" /> {i18n.t.nav.account}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => goto("/account")}><PopupIcon icon={UserIcon} /> {i18n.t.nav.account}</DropdownMenu.Item>
           <DropdownMenu.Separator />
-          <DropdownMenu.Item onSelect={signOut}><LogOutIcon class="mr-2 size-4" /> {i18n.t.nav.signOut}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={signOut}><PopupIcon icon={LogOutIcon} /> {i18n.t.nav.signOut}</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Root>
     </Sidebar.MenuItem>

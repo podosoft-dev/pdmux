@@ -1,4 +1,6 @@
 <script lang="ts">
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import { Settings2, Shield, UserRoundCheck, UserRoundCog, UserRoundPlus } from "@lucide/svelte";
   import { untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -471,10 +473,11 @@
           </DropdownMenu.Trigger>
           <DropdownMenu.Content align="end">
             {#if user.signupApproved === false}
-              <DropdownMenu.Item onSelect={() => approve(user)}>{i18n.t.users.approve}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => approve(user)}><PopupIcon icon={UserRoundCheck} /> {i18n.t.users.approve}</DropdownMenu.Item>
             {/if}
-            <DropdownMenu.Item onSelect={() => openManage(user)}>{i18n.t.users.manage}</DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => openManage(user)}><PopupIcon icon={Settings2} /> {i18n.t.users.manage}</DropdownMenu.Item>
             <DropdownMenu.Item disabled={user.id === data.currentUserId || user.signupApproved === false} onSelect={() => impersonate(user)}>
+              <PopupIcon icon={UserRoundCog} />
               {i18n.t.users.impersonate}
             </DropdownMenu.Item>
           </DropdownMenu.Content>
@@ -487,7 +490,7 @@
 <!-- Create user -->
 <Dialog.Root bind:open={createOpen}>
   <Dialog.Content>
-    <Dialog.Header><Dialog.Title>{i18n.t.users.createTitle}</Dialog.Title></Dialog.Header>
+    <Dialog.Header><Dialog.Title class="flex items-center gap-2"><PopupIcon icon={UserRoundPlus} /> {i18n.t.users.createTitle}</Dialog.Title></Dialog.Header>
     <form onsubmit={createUser} class="flex flex-col gap-3">
       <div class="flex flex-col gap-1"><Label for="c-name">{i18n.t.users.name}</Label><Input id="c-name" bind:value={form.name} required /></div>
       <div class="flex flex-col gap-1"><Label for="c-email">{i18n.t.users.email}</Label><Input id="c-email" type="email" bind:value={form.email} required /></div>
@@ -507,7 +510,7 @@
         <Select.Root type="single" bind:value={form.role}>
           <Select.Trigger id="c-role" class="w-full">{roleLabel(form.role)}</Select.Trigger>
           <Select.Content>
-            {#each roleNames as r (r)}<Select.Item value={r}>{roleLabel(r)}</Select.Item>{/each}
+            {#each roleNames as r (r)}<Select.Item value={r}><PopupIcon icon={Shield} /> {roleLabel(r)}</Select.Item>{/each}
           </Select.Content>
         </Select.Root>
       </div>
@@ -525,7 +528,7 @@
 <!-- Manage user (two-pane) -->
 <Dialog.Root bind:open={manageOpen}>
   <Dialog.Content class="sm:max-w-3xl">
-    <Dialog.Header><Dialog.Title class="truncate">{mUser?.email}</Dialog.Title></Dialog.Header>
+    <Dialog.Header><Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Settings2} /><span class="truncate">{mUser?.email}</span></Dialog.Title></Dialog.Header>
     <div class="flex flex-col gap-4 sm:flex-row">
       <nav class="flex shrink-0 flex-wrap gap-1 sm:w-40 sm:flex-col">
         {#each sections as key (key)}
@@ -550,7 +553,7 @@
               <Select.Root type="single" bind:value={mRole}>
                 <Select.Trigger id="m-role" class="w-full">{roleLabel(mRole)}</Select.Trigger>
                 <Select.Content>
-                  {#each roleNames as r (r)}<Select.Item value={r}>{roleLabel(r)}</Select.Item>{/each}
+                  {#each roleNames as r (r)}<Select.Item value={r}><PopupIcon icon={Shield} /> {roleLabel(r)}</Select.Item>{/each}
                 </Select.Content>
               </Select.Root>
             </div>

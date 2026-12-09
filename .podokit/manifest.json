@@ -1,6 +1,6 @@
 {
   "schemaVersion": 4,
-  "podokitVersion": "1.9.6",
+  "podokitVersion": "1.10.0-rc.m2b.0",
   "template": "fullstack",
   "toolchain": {
     "runtime": "bun",

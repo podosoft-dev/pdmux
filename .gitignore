@@ -23,6 +23,11 @@ output/lighthouse/
 
 # podo dev generated compose overlay
 .podokit/runtime/
+# podo dev settings for this machine only, such as a private tunnel URL
+.podokit/dev.local.json
+
+# API unit-test fixtures, kept outside apps/api/src (the specs remove them)
+apps/api/.test-*/
 
 # Released agent artifacts, produced by `bun run build:agent`.
 #

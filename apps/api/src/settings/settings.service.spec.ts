@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { SQL } from "bun";
 import { createConfigStore, type AppSettingRow, type ConfigVersions } from "@podosoft/podokit-auth";
-import { SettingsService } from "./settings.service";
+import { FEATURE_FLAGS, flagUpdate, SettingsService } from "./settings.service";
 
 type Row = AppSettingRow & { updatedAt: number };
 
@@ -77,5 +77,27 @@ describe("SettingsService", () => {
     const settings = new SettingsService(sql, store());
     (await settings.flags()).require2fa = true;
     expect(await settings.getBool("require2fa")).toBe(false);
+  });
+});
+
+describe("flagUpdate", () => {
+  test("passes known flags through", () => {
+    expect(flagUpdate({ twoFactor: false, require2fa: true })).toEqual({ twoFactor: false, require2fa: true });
+    expect(flagUpdate(Object.fromEntries(FEATURE_FLAGS.map((flag) => [flag, true])))).toHaveProperty("teams", true);
+  });
+
+  test("refuses a name that is not a flag instead of dropping it", () => {
+    let caught: unknown;
+    try {
+      flagUpdate({ twoFactor: true, twoFactr: false });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      code: "VALIDATION_ERROR",
+      statusCode: 400,
+      message: "Unknown setting: twoFactr",
+      details: { unknown: ["twoFactr"] },
+    });
   });
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { currentPath, withAuthRedirect } from "#lib/auth-redirect.js";
@@ -69,12 +70,12 @@
         <span class="text-muted-foreground block truncate text-xs font-normal">{user.email}</span>
       </DropdownMenu.Label>
       <DropdownMenu.Separator />
-      <DropdownMenu.Item onSelect={() => goto("/account")}><UserIcon class="mr-2 size-4" /> {i18n.t.nav.account}</DropdownMenu.Item>
+      <DropdownMenu.Item onSelect={() => goto("/account")}><PopupIcon icon={UserIcon} /> {i18n.t.nav.account}</DropdownMenu.Item>
       {#if user.role === "admin"}
-        <DropdownMenu.Item onSelect={() => goto("/admin")}><LayoutDashboardIcon class="mr-2 size-4" /> {i18n.t.common.appName}</DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={() => goto("/admin")}><PopupIcon icon={LayoutDashboardIcon} /> {i18n.t.common.appName}</DropdownMenu.Item>
       {/if}
       <DropdownMenu.Separator />
-      <DropdownMenu.Item data-testid="sign-out" onSelect={signOut}><LogOutIcon class="mr-2 size-4" /> {i18n.t.nav.signOut}</DropdownMenu.Item>
+      <DropdownMenu.Item data-testid="sign-out" onSelect={signOut}><PopupIcon icon={LogOutIcon} /> {i18n.t.nav.signOut}</DropdownMenu.Item>
     </DropdownMenu.Content>
   </DropdownMenu.Root>
 {:else}

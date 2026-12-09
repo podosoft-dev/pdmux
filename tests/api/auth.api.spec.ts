@@ -537,3 +537,28 @@ test("admin can list users, a normal user cannot (403)", async ({ playwright }) 
   expect(asUser.status()).toBe(403);
   await userCtx.dispose();
 });
+
+test("account settings refuse an unknown flag and a body that is not JSON", async ({ playwright }) => {
+  // A fresh admin context, so the shared admin session is never rotated.
+  const admin = await playwright.request.newContext({ baseURL: base, extraHTTPHeaders: origin });
+  await admin.post("/api/auth/sign-in/email", { data: { email: ADMIN.email, password: ADMIN.password } });
+  try {
+    const before = await (await admin.get("/api/account/capabilities")).json();
+
+    // The known flag keeps its value, so the shared settings stay as they are
+    // even when the unknown name is dropped instead of refused.
+    const unknown = await admin.put("/api/account/settings", { data: { multiSession: before.multiSession, notAFlag: true } });
+    expect(unknown.status()).toBe(400);
+    expect((await unknown.json()).error).toMatchObject({ code: "VALIDATION_ERROR", message: "Unknown setting: notAFlag" });
+
+    const malformed = await admin.put("/api/account/settings", {
+      headers: { "content-type": "application/json" },
+      // A Buffer is sent as it is; Playwright would JSON-encode a string.
+      data: Buffer.from('{"broken":'),
+    });
+    expect(malformed.status()).toBe(400);
+    expect((await malformed.json()).error).toMatchObject({ code: "VALIDATION_ERROR", message: "Malformed request body" });
+  } finally {
+    await admin.dispose();
+  }
+});

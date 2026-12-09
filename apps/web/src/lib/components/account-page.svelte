@@ -1,4 +1,6 @@
 <script lang="ts">
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import { KeyRound, Trash2 } from "@lucide/svelte";
   import { goto, invalidateAll } from "$app/navigation";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -935,7 +937,7 @@
         <Dialog.Root open={createdKey !== null} onOpenChange={(v) => { if (!v) createdKey = null; }}>
           <Dialog.Content>
             <Dialog.Header>
-              <Dialog.Title>{i18n.t.apiKeys.createdTitle}</Dialog.Title>
+              <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={KeyRound} /> {i18n.t.apiKeys.createdTitle}</Dialog.Title>
               <Dialog.Description>{i18n.t.apiKeys.createdDesc}</Dialog.Description>
             </Dialog.Header>
             <div class="bg-muted rounded-md p-3 font-mono text-sm break-all">{createdKey}</div>
@@ -962,7 +964,7 @@
 
 <Dialog.Root bind:open={deleteOpen}>
   <Dialog.Content>
-    <Dialog.Header><Dialog.Title>{i18n.t.account.deleteAccount}</Dialog.Title></Dialog.Header>
+    <Dialog.Header><Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Trash2} /> {i18n.t.account.deleteAccount}</Dialog.Title></Dialog.Header>
     <p class="text-muted-foreground text-sm">{i18n.t.account.deleteAccountConfirm}</p>
     <div class="flex flex-col gap-2">
       <Label for="del-pw">{i18n.t.account.password}</Label>

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import { Building2, Minus } from "@lucide/svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
@@ -201,7 +203,7 @@
 <Dialog.Root bind:open={manageOpen}>
   <Dialog.Content class="max-w-lg">
     <Dialog.Header>
-      <Dialog.Title>{manageOrg?.name}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Building2} /> {manageOrg?.name}</Dialog.Title>
       <Dialog.Description>{i18n.t.organizations.membersDesc}</Dialog.Description>
     </Dialog.Header>
     <form class="flex items-end gap-2" onsubmit={invite}>
@@ -237,7 +239,7 @@
 <Dialog.Root bind:open={createOpen}>
   <Dialog.Content>
     <Dialog.Header>
-      <Dialog.Title>{i18n.t.organizations.createTitle}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Building2} /> {i18n.t.organizations.createTitle}</Dialog.Title>
     </Dialog.Header>
     <form class="flex flex-col gap-3" onsubmit={createOrg}>
       <div class="flex flex-col gap-1">
@@ -253,8 +255,8 @@
         <Select.Root type="single" bind:value={form.parentOrganizationId}>
           <Select.Trigger id="o-parent" class="w-full">{form.parentOrganizationId ? orgName(form.parentOrganizationId) : i18n.t.organizations.noParent}</Select.Trigger>
           <Select.Content>
-            <Select.Item value="">{i18n.t.organizations.noParent}</Select.Item>
-            {#each orgs as o (o.id)}<Select.Item value={o.id}>{o.name}</Select.Item>{/each}
+            <Select.Item value=""><PopupIcon icon={Minus} /> {i18n.t.organizations.noParent}</Select.Item>
+            {#each orgs as o (o.id)}<Select.Item value={o.id}><PopupIcon icon={Building2} /> {o.name}</Select.Item>{/each}
           </Select.Content>
         </Select.Root>
       </div>

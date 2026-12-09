@@ -13,6 +13,7 @@ import {
   Database,
   databaseUrl,
   isDatabaseUnavailable,
+  isInvalidTextRepresentation,
   postgresPoolOptions,
   sqliteDatabasePath,
 } from "./database";
@@ -348,5 +349,31 @@ describe("isDatabaseUnavailable", () => {
       await sql.close();
       server.stop(true);
     }
+  });
+});
+
+describe("isInvalidTextRepresentation", () => {
+  // Shapes measured against PostgreSQL 16 with `SELECT 'x'::uuid`.
+  const bunError = (errno: string): Error =>
+    new SQL.PostgresError('invalid input syntax for type uuid: "x"', { code: "ERR_POSTGRES_SERVER_ERROR", errno });
+  const pgError = (code: string): Error =>
+    Object.assign(new Error('invalid input syntax for type uuid: "x"'), { code, severity: "ERROR" });
+
+  it("recognizes SQLSTATE 22P02 from Bun SQL, pg, and TypeORM", () => {
+    expect(isInvalidTextRepresentation(bunError("22P02"))).toBe(true);
+    expect(isInvalidTextRepresentation(pgError("22P02"))).toBe(true);
+    expect(isInvalidTextRepresentation(new QueryFailedError("SELECT $1::uuid", ["x"], pgError("22P02")))).toBe(true);
+    expect(isInvalidTextRepresentation(new Error("wrapped", { cause: bunError("22P02") }))).toBe(true);
+  });
+
+  it("reads the SQLSTATE, not the message", () => {
+    expect(isInvalidTextRepresentation(bunError("23505"))).toBe(false);
+    expect(isInvalidTextRepresentation(pgError("23505"))).toBe(false);
+    expect(isInvalidTextRepresentation(new Error('invalid input syntax for type uuid: "x"'))).toBe(false);
+    expect(isInvalidTextRepresentation("22P02")).toBe(false);
+  });
+
+  it("is not a database outage", () => {
+    expect(isDatabaseUnavailable(bunError("22P02"))).toBe(false);
   });
 });

@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 const PORT = Number(process.env.PORT ?? 8095);
 /** @type {{to: string, body: string, receivedAt: string}[]} */
 let messages = [];
-/** @type {{name: string, contentType: string, body: string, receivedAt: string}[]} */
+/** @type {{name: string, contentType: string, headers: Record<string, string>, body: string, receivedAt: string}[]} */
 let hooks = [];
 const MAX_HOOKS = 200;
 
@@ -37,7 +37,11 @@ createServer((req, res) => {
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
       const name = url.slice("/hooks/".length);
-      hooks.unshift({ name, contentType: req.headers["content-type"] ?? "", body: raw, receivedAt: new Date().toISOString() });
+      // Keep only PodoKit's own headers (a signed webhook's timestamp and signature).
+      const headers = Object.fromEntries(
+        Object.entries(req.headers).filter(([key, value]) => key.startsWith("x-podokit-") && typeof value === "string"),
+      );
+      hooks.unshift({ name, contentType: req.headers["content-type"] ?? "", headers, body: raw, receivedAt: new Date().toISOString() });
       hooks = hooks.slice(0, MAX_HOOKS);
       // Pushover answers {"status":1}; any 2xx JSON satisfies a generic webhook.
       send(res, 200, { status: 1 });

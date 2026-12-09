@@ -1,7 +1,7 @@
 import { cors } from "@elysia/cors";
 import { openapi } from "@elysia/openapi";
 import { AppException, type ErrorEnvelope } from "@podosoft/podokit-contracts";
-import { Elysia } from "elysia";
+import { Elysia, InvertedStatusMap } from "elysia";
 import { configureServices, extensionModules } from "./app.extensions";
 import { validateEnv, type AppEnv } from "./config/env.validation";
 import { assertSelectedProvidersInstalled } from "./config/provider-selection";
@@ -15,7 +15,7 @@ import {
   type PodokitModule,
   type ServiceRegistry,
 } from "./core/services";
-import { isDatabaseUnavailable } from "./database/database";
+import { isDatabaseUnavailable, isInvalidTextRepresentation } from "./database/database";
 import { healthPlugin } from "./health/health.plugin";
 // podokit:begin:imports
 import { authModule } from "./auth/auth.module";
@@ -148,12 +148,6 @@ export interface ErrorResponseState {
 }
 
 /**
- * Renders a failed request as the standard error envelope: an AppException with
- * its code, status, and details; an unreachable database as 503; Elysia's
- * validation and routing errors as 400 and 404; anything else as 500 without
- * its message.
- */
-/**
  * The status a request was answered with, for the request log. A handler that
  * returns a Response (a mounted handler, a proxied file) sets its own status
  * and leaves Elysia's `set.status` at the default 200.
@@ -163,6 +157,60 @@ export function responseStatus(response: unknown, fallback: number | string | un
   return fallback ?? 200;
 }
 
+interface PublicError {
+  statusCode: number;
+  code: string;
+  message: string;
+}
+
+// Elysia's errors for a request it could not read. Their messages are fixed so
+// that no parser or signature detail reaches the client.
+const UNREADABLE_REQUEST_MESSAGES: Readonly<Record<string, string>> = {
+  PARSE: "Malformed request body",
+  INVALID_COOKIE_SIGNATURE: "Invalid cookie signature",
+  INVALID_FILE_TYPE: "Invalid file type",
+};
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : "Request failed";
+}
+
+/** `Conflict` -> `CONFLICT`, for a status a handler threw with Elysia's status(). */
+function statusCodeName(status: number): string {
+  const phrase = (InvertedStatusMap as Readonly<Record<number, string | undefined>>)[status];
+  return phrase?.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "REQUEST_FAILED";
+}
+
+/** The client's mistakes that Elysia or the database report; undefined for a server failure. */
+function clientError(code: unknown, error: unknown): PublicError | undefined {
+  if (code === "NOT_FOUND") return { statusCode: 404, code: "NOT_FOUND", message: messageOf(error) };
+  if (code === "VALIDATION") return { statusCode: 400, code: "VALIDATION_ERROR", message: messageOf(error) };
+  if (typeof code === "string" && Object.hasOwn(UNREADABLE_REQUEST_MESSAGES, code)) {
+    return { statusCode: 400, code: "VALIDATION_ERROR", message: UNREADABLE_REQUEST_MESSAGES[code] ?? "Request failed" };
+  }
+  // A path or query value PostgreSQL cannot read as its column's type, such as
+  // a malformed uuid. The query and the value stay out of the response.
+  if (isInvalidTextRepresentation(error)) {
+    return { statusCode: 400, code: "VALIDATION_ERROR", message: "Invalid input value" };
+  }
+  // A handler threw Elysia's status() with a client error.
+  if (typeof code === "number" && code >= 400 && code < 500) {
+    const response = (error as { response?: unknown }).response;
+    return {
+      statusCode: code,
+      code: code === 404 ? "NOT_FOUND" : statusCodeName(code),
+      message: typeof response === "string" && response ? response : "Request failed",
+    };
+  }
+  return undefined;
+}
+
+/**
+ * Renders a failed request as the standard error envelope: an AppException with
+ * its code, status, and details; an unreachable database as 503; a request
+ * Elysia could not route, read, or validate, or a value PostgreSQL refused for
+ * its type, as 404 or 400; anything else as 500 without its message.
+ */
 export function renderError(code: unknown, error: unknown, path: string, set: ErrorResponseState): ErrorEnvelope {
   if (error instanceof AppException) {
     set.status = error.statusCode;
@@ -174,19 +222,13 @@ export function renderError(code: unknown, error: unknown, path: string, set: Er
     setRetryAfter(set.headers);
     return errorEnvelope("DATABASE_UNAVAILABLE", "The database is temporarily unavailable", 503, path);
   }
-  const statusCode = code === "NOT_FOUND" ? 404 : code === "VALIDATION" ? 400 : 500;
-  set.status = statusCode;
-  const publicCode = code === "NOT_FOUND"
-    ? "NOT_FOUND"
-    : code === "VALIDATION"
-      ? "VALIDATION_ERROR"
-      : "INTERNAL_ERROR";
-  const message = statusCode === 500
-    ? "Internal server error"
-    : error instanceof Error
-      ? error.message
-      : "Request failed";
-  return errorEnvelope(publicCode, message, statusCode, path);
+  const client = clientError(code, error);
+  if (client) {
+    set.status = client.statusCode;
+    return errorEnvelope(client.code, client.message, client.statusCode, path);
+  }
+  set.status = 500;
+  return errorEnvelope("INTERNAL_ERROR", "Internal server error", 500, path);
 }
 
 const buildApp = (options: CreateAppOptions = {}) => {

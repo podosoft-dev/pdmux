@@ -7,11 +7,17 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
+  import * as Tabs from "#lib/components/ui/tabs/index.js";
   import { getI18n } from "#lib/i18n/index.js";
+  import NotifyDeliveries from "./notify-deliveries.svelte";
+  import NotifyRules from "./notify-rules.svelte";
+  import NotifyTargets from "./notify-targets.svelte";
 
   // Operator notifications (notifier module). The notifier manifest registers
   // this tab only when the module is installed. Secrets are write-only: the API
-  // reports whether one is stored, and a blank field keeps it.
+  // reports whether one is stored, and a blank field keeps it. The default
+  // channels receive every notifyOperators() alert; targets and rules route any
+  // event, notifyOperators() alerts included (as the event "operators").
   type NotifierView = {
     pushover: { enabled: boolean; hasToken: boolean; hasUserKey: boolean };
     email: { enabled: boolean; recipients: string[] };
@@ -31,6 +37,7 @@
   let webhookUrl = $state("");
   let busy = $state(false);
   let results = $state<ChannelResult[] | null>(null);
+  let tab = $state("channels");
 
   function apply(view: NotifierView): void {
     config = view;
@@ -97,6 +104,7 @@
     if (channel === "pushover") return t.pushoverTitle;
     if (channel === "email") return t.emailTitle;
     if (channel === "webhook") return t.webhookTitle;
+    if (channel === "targets") return t.resultTargets;
     return channel;
   }
 
@@ -115,115 +123,132 @@
     <p class="text-muted-foreground text-sm">{t.subtitle}</p>
   </div>
 
-  <div class="grid gap-4 lg:grid-cols-3">
-    <Card.Root data-channel="pushover">
-      <Card.Header>
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <Card.Title>{t.pushoverTitle}</Card.Title>
-            <Card.Description>{t.pushoverDescription}</Card.Description>
-          </div>
-          <Switch aria-label={t.pushoverTitle} bind:checked={pushoverEnabled} disabled={busy || !config} />
-        </div>
-      </Card.Header>
-      <Card.Content class="flex flex-col gap-3">
-        <div class="flex flex-col gap-1.5">
-          <Label for="notifier-pushover-token">{t.pushoverToken}</Label>
-          <Input
-            id="notifier-pushover-token"
-            type="password"
-            autocomplete="off"
-            placeholder={secretPlaceholder(config?.pushover.hasToken)}
-            bind:value={token}
-          />
-        </div>
-        <div class="flex flex-col gap-1.5">
-          <Label for="notifier-pushover-user">{t.pushoverUserKey}</Label>
-          <Input
-            id="notifier-pushover-user"
-            type="password"
-            autocomplete="off"
-            placeholder={secretPlaceholder(config?.pushover.hasUserKey)}
-            bind:value={userKey}
-          />
-        </div>
-      </Card.Content>
-    </Card.Root>
+  <Tabs.Root bind:value={tab}>
+    <Tabs.List class="h-auto flex-wrap">
+      <Tabs.Trigger value="channels">{t.tabChannels}</Tabs.Trigger>
+      <Tabs.Trigger value="targets">{t.tabTargets}</Tabs.Trigger>
+      <Tabs.Trigger value="rules">{t.tabRules}</Tabs.Trigger>
+      <Tabs.Trigger value="deliveries">{t.tabDeliveries}</Tabs.Trigger>
+    </Tabs.List>
 
-    <Card.Root data-channel="email">
-      <Card.Header>
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <Card.Title>{t.emailTitle}</Card.Title>
-            <Card.Description>{t.emailDescription}</Card.Description>
-          </div>
-          <Switch aria-label={t.emailTitle} bind:checked={emailEnabled} disabled={busy || !config} />
-        </div>
-      </Card.Header>
-      <Card.Content class="flex flex-col gap-1.5">
-        <Label for="notifier-email-recipients">{t.emailRecipients}</Label>
-        <Input
-          id="notifier-email-recipients"
-          type="text"
-          inputmode="email"
-          autocomplete="off"
-          placeholder="ops@example.com"
-          bind:value={recipients}
-        />
-        <p class="text-muted-foreground text-xs">{t.emailRecipientsHint}</p>
-      </Card.Content>
-    </Card.Root>
+    <Tabs.Content value="channels" class="flex flex-col gap-4 pt-2">
+      <div class="grid gap-4 lg:grid-cols-3">
+        <Card.Root data-channel="pushover">
+          <Card.Header>
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <Card.Title>{t.pushoverTitle}</Card.Title>
+                <Card.Description>{t.pushoverDescription}</Card.Description>
+              </div>
+              <Switch aria-label={t.pushoverTitle} bind:checked={pushoverEnabled} disabled={busy || !config} />
+            </div>
+          </Card.Header>
+          <Card.Content class="flex flex-col gap-3">
+            <div class="flex flex-col gap-1.5">
+              <Label for="notifier-pushover-token">{t.pushoverToken}</Label>
+              <Input
+                id="notifier-pushover-token"
+                type="password"
+                autocomplete="off"
+                placeholder={secretPlaceholder(config?.pushover.hasToken)}
+                bind:value={token}
+              />
+            </div>
+            <div class="flex flex-col gap-1.5">
+              <Label for="notifier-pushover-user">{t.pushoverUserKey}</Label>
+              <Input
+                id="notifier-pushover-user"
+                type="password"
+                autocomplete="off"
+                placeholder={secretPlaceholder(config?.pushover.hasUserKey)}
+                bind:value={userKey}
+              />
+            </div>
+          </Card.Content>
+        </Card.Root>
 
-    <Card.Root data-channel="webhook">
-      <Card.Header>
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <Card.Title>{t.webhookTitle}</Card.Title>
-            <Card.Description>{t.webhookDescription}</Card.Description>
-          </div>
-          <Switch aria-label={t.webhookTitle} bind:checked={webhookEnabled} disabled={busy || !config} />
-        </div>
-      </Card.Header>
-      <Card.Content class="flex flex-col gap-1.5">
-        <Label for="notifier-webhook-url">{t.webhookUrl}</Label>
-        <Input
-          id="notifier-webhook-url"
-          type="password"
-          autocomplete="off"
-          placeholder={secretPlaceholder(config?.webhook.hasUrl)}
-          bind:value={webhookUrl}
-        />
-      </Card.Content>
-    </Card.Root>
-  </div>
+        <Card.Root data-channel="email">
+          <Card.Header>
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <Card.Title>{t.emailTitle}</Card.Title>
+                <Card.Description>{t.emailDescription}</Card.Description>
+              </div>
+              <Switch aria-label={t.emailTitle} bind:checked={emailEnabled} disabled={busy || !config} />
+            </div>
+          </Card.Header>
+          <Card.Content class="flex flex-col gap-1.5">
+            <Label for="notifier-email-recipients">{t.emailRecipients}</Label>
+            <Input
+              id="notifier-email-recipients"
+              type="text"
+              inputmode="email"
+              autocomplete="off"
+              placeholder="ops@example.com"
+              bind:value={recipients}
+            />
+            <p class="text-muted-foreground text-xs">{t.emailRecipientsHint}</p>
+          </Card.Content>
+        </Card.Root>
 
-  <p class="text-muted-foreground text-sm">{t.secretHelp}</p>
+        <Card.Root data-channel="webhook">
+          <Card.Header>
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <Card.Title>{t.webhookTitle}</Card.Title>
+                <Card.Description>{t.webhookDescription}</Card.Description>
+              </div>
+              <Switch aria-label={t.webhookTitle} bind:checked={webhookEnabled} disabled={busy || !config} />
+            </div>
+          </Card.Header>
+          <Card.Content class="flex flex-col gap-1.5">
+            <Label for="notifier-webhook-url">{t.webhookUrl}</Label>
+            <Input
+              id="notifier-webhook-url"
+              type="password"
+              autocomplete="off"
+              placeholder={secretPlaceholder(config?.webhook.hasUrl)}
+              bind:value={webhookUrl}
+            />
+          </Card.Content>
+        </Card.Root>
+      </div>
 
-  <div class="flex flex-wrap justify-end gap-2">
-    <Button variant="outline" disabled={busy || !config} onclick={sendTest}>{t.sendTest}</Button>
-    <Button disabled={busy || !config} onclick={save}>{t.save}</Button>
-  </div>
+      <p class="text-muted-foreground text-sm">{t.secretHelp}</p>
 
-  {#if results}
-    <Card.Root data-testid="notifier-test-results">
-      <Card.Header>
-        <Card.Title>{t.resultsTitle}</Card.Title>
-      </Card.Header>
-      <Card.Content>
-        <ul class="flex flex-col gap-2">
-          {#each results as result (result.channel)}
-            <li class="flex flex-wrap items-center gap-2 text-sm" data-result-channel={result.channel}>
-              <span class="min-w-24 font-medium">{channelName(result.channel)}</span>
-              <Badge variant={result.ok ? "secondary" : result.skipped ? "outline" : "destructive"}>
-                {result.ok ? t.resultSent : result.skipped ? t.resultSkipped : t.resultFailed}
-              </Badge>
-              {#if result.error}
-                <span class="text-muted-foreground break-all">{result.error}</span>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      </Card.Content>
-    </Card.Root>
-  {/if}
+      <div class="flex flex-wrap justify-end gap-2">
+        <Button variant="outline" disabled={busy || !config} onclick={sendTest}>{t.sendTest}</Button>
+        <Button disabled={busy || !config} onclick={save}>{t.save}</Button>
+      </div>
+
+      {#if results}
+        <Card.Root data-testid="notifier-test-results">
+          <Card.Header>
+            <Card.Title>{t.resultsTitle}</Card.Title>
+          </Card.Header>
+          <Card.Content>
+            <ul class="flex flex-col gap-2">
+              {#each results as result (result.channel)}
+                <li class="flex flex-wrap items-center gap-2 text-sm" data-result-channel={result.channel}>
+                  <span class="min-w-24 font-medium">{channelName(result.channel)}</span>
+                  <Badge variant={result.ok ? "secondary" : result.skipped ? "outline" : "destructive"}>
+                    {result.ok ? t.resultSent : result.skipped ? t.resultSkipped : t.resultFailed}
+                  </Badge>
+                  {#if result.error}
+                    <span class="text-muted-foreground break-all">{result.error}</span>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          </Card.Content>
+        </Card.Root>
+      {/if}
+    </Tabs.Content>
+
+    <!-- Tabs.Content keeps inactive panels mounted; these load on mount, so they
+         render only while active and show fresh data each time they are opened. -->
+    <Tabs.Content value="targets" class="pt-2">{#if tab === "targets"}<NotifyTargets />{/if}</Tabs.Content>
+    <Tabs.Content value="rules" class="pt-2">{#if tab === "rules"}<NotifyRules />{/if}</Tabs.Content>
+    <Tabs.Content value="deliveries" class="pt-2">{#if tab === "deliveries"}<NotifyDeliveries />{/if}</Tabs.Content>
+  </Tabs.Root>
 </section>

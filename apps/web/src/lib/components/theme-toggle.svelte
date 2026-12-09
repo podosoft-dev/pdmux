@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { setMode } from "mode-watcher";
   import SunIcon from "@lucide/svelte/icons/sun";
   import MoonIcon from "@lucide/svelte/icons/moon";
@@ -20,8 +21,8 @@
     {/snippet}
   </DropdownMenu.Trigger>
   <DropdownMenu.Content align="end">
-    <DropdownMenu.Item onSelect={() => setMode("light")}><SunIcon class="mr-2 size-4" /> {i18n.t.theme.light}</DropdownMenu.Item>
-    <DropdownMenu.Item onSelect={() => setMode("dark")}><MoonIcon class="mr-2 size-4" /> {i18n.t.theme.dark}</DropdownMenu.Item>
-    <DropdownMenu.Item onSelect={() => setMode("system")}><MonitorIcon class="mr-2 size-4" /> {i18n.t.theme.system}</DropdownMenu.Item>
+    <DropdownMenu.Item onSelect={() => setMode("light")}><PopupIcon icon={SunIcon} /> {i18n.t.theme.light}</DropdownMenu.Item>
+    <DropdownMenu.Item onSelect={() => setMode("dark")}><PopupIcon icon={MoonIcon} /> {i18n.t.theme.dark}</DropdownMenu.Item>
+    <DropdownMenu.Item onSelect={() => setMode("system")}><PopupIcon icon={MonitorIcon} /> {i18n.t.theme.system}</DropdownMenu.Item>
   </DropdownMenu.Content>
 </DropdownMenu.Root>

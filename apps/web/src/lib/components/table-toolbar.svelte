@@ -9,6 +9,8 @@
 </script>
 
 <script lang="ts">
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import { ListFilter, Search } from "@lucide/svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
@@ -63,7 +65,7 @@
             <Select.Trigger class="w-36">{filterTrigger(f)}</Select.Trigger>
             <Select.Content>
               {#each f.options as o (o.value)}
-                <Select.Item value={o.value}>{o.label}</Select.Item>
+                <Select.Item value={o.value}><PopupIcon icon={ListFilter} /> {o.label}</Select.Item>
               {/each}
             </Select.Content>
           </Select.Root>
@@ -79,7 +81,7 @@
           <Select.Trigger class="w-32">{searchFieldLabel}</Select.Trigger>
           <Select.Content>
             {#each searchFields as f (f.value)}
-              <Select.Item value={f.value}>{f.label}</Select.Item>
+              <Select.Item value={f.value}><PopupIcon icon={Search} /> {f.label}</Select.Item>
             {/each}
           </Select.Content>
         </Select.Root>
