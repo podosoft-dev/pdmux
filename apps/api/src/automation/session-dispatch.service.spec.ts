@@ -1,0 +1,422 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DataSource } from "typeorm";
+
+import type { AgentDownstream, AgentTerminalAbility, DispatchResult } from "@pdmux/protocol";
+
+import { AppException } from "../common/app-exception";
+import { createAppDataSource } from "../database/app-data-source";
+import { APP_ENTITIES } from "../database/entities";
+import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
+import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
+import { Host } from "../hosts/host.entity";
+import { AutomationSlot } from "./automation-slot.entity";
+import { AutomationSlots } from "./automation-slots";
+import { SessionAutomation } from "./session-automation.entity";
+import { SessionDispatch } from "./session-dispatch.entity";
+import { DISPATCH_JOB, outcomeOf, SessionDispatchService, type DispatchCaller, type DispatchTarget } from "./session-dispatch.service";
+
+const ORG = "personal:owner";
+const HOST = "11111111-1111-4111-8111-111111111111";
+const A: DispatchTarget = { backend: "native", sessionKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
+const B: DispatchTarget = { backend: "tmux", sessionKey: "$7" };
+const caller: DispatchCaller = { id: "user-1", name: "Owner", via: "web" };
+
+interface Harness {
+  db: DataSource;
+  service: SessionDispatchService;
+  root: string;
+  frames: AgentDownstream[];
+  queued: Array<{ id: string; delayMs: number }>;
+  clock: { now: number };
+  state: { enabled: boolean; paused: boolean; connected: boolean; ability: AgentTerminalAbility; hostEnabled: boolean };
+  outcomes: SessionDispatch[];
+  /** Runs every job that is due now, as the worker would; delayed ones stay queued. */
+  drain(): Promise<void>;
+  /** Lets the delayed jobs come due, once. */
+  elapse(): Promise<void>;
+  answer(id: string, code: string, extra?: Partial<DispatchResult>): Promise<void>;
+  row(id: string): Promise<SessionDispatch>;
+}
+
+const harnesses: Harness[] = [];
+
+afterEach(async () => {
+  for (const harness of harnesses.splice(0)) {
+    harness.service.stop();
+    await harness.db.destroy();
+    await rm(harness.root, { recursive: true, force: true });
+  }
+});
+
+async function harness(): Promise<Harness> {
+  const root = await mkdtemp(join(tmpdir(), "pdmux-dispatch-test-"));
+  const db = createAppDataSource({
+    type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"),
+    // Every entity: these hang off `Host`, which hangs off the rest.
+    entities: APP_ENTITIES, synchronize: true,
+  });
+  await db.initialize();
+  await db.getRepository(Host).insert({ id: HOST, organizationId: ORG, label: "lab" });
+  const clock = { now: Date.parse("2026-12-09T00:00:00Z") };
+  const state = { enabled: true, paused: false, connected: true, ability: { nativeSessions: true, screenProtocol: 1, dispatch: true } as AgentTerminalAbility, hostEnabled: true };
+  const frames: AgentDownstream[] = [];
+  const queued: Array<{ id: string; delayMs: number }> = [];
+  const outcomes: SessionDispatch[] = [];
+  let runs = 0;
+  const service = new SessionDispatchService(
+    { dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
+    new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now),
+    {
+      async get(organizationId, id) {
+        if (organizationId !== ORG || id !== HOST) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+        return { id, organizationId, enabled: state.hostEnabled } as Host;
+      },
+    },
+    { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: state.paused }) },
+    {
+      isConnected: () => state.connected,
+      terminalAbility: () => state.ability,
+      sendToHost: (_hostId, frame) => {
+        if (!state.connected) return false;
+        frames.push(frame);
+        return true;
+      },
+    },
+    {
+      async enqueue(name, payload, options) {
+        expect(name).toBe(DISPATCH_JOB);
+        queued.push({ id: (payload as { id: string }).id, delayMs: options?.delayMs ?? 0 });
+      },
+    },
+    async () => state.enabled,
+    () => clock.now,
+  );
+  service.onOutcome((row) => outcomes.push(row));
+  const made: Harness = {
+    db, service, root, frames, queued, clock, state, outcomes,
+    async drain() {
+      for (let due = queued.findIndex((job) => job.delayMs === 0); due >= 0; due = queued.findIndex((job) => job.delayMs === 0)) {
+        const [next] = queued.splice(due, 1);
+        // A job that keeps re-queueing itself is a bug, not a slow test.
+        if (++runs > 200) throw new Error(`The queue did not settle: ${next?.id}`);
+        if (next) await service.run({ id: next.id });
+      }
+    },
+    async elapse() {
+      for (const job of queued) job.delayMs = 0;
+      await made.drain();
+    },
+    async answer(id, code, extra = {}) {
+      await service.settle(HOST, { commandId: id, code, message: "", lines: [], ...extra });
+    },
+    async row(id) {
+      return db.getRepository(SessionDispatch).findOneOrFail({ where: { id } });
+    },
+  };
+  harnesses.push(made);
+  return made;
+}
+
+async function allowed(h: Harness, ...targets: DispatchTarget[]): Promise<void> {
+  for (const target of targets) await h.service.setEnabled(ORG, HOST, target, true, caller);
+}
+
+function send(target: DispatchTarget, text = "hello", leaseId: string | null = null): Parameters<SessionDispatchService["submit"]>[0] {
+  return { organizationId: ORG, hostId: HOST, target, action: "send", request: { text, submit: true }, caller, leaseId };
+}
+
+function start(target: DispatchTarget): Parameters<SessionDispatchService["submit"]>[0] {
+  return { organizationId: ORG, hostId: HOST, target, action: "start", request: { program: "claude", permissionMode: "default" }, caller };
+}
+
+async function refusal(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (error: unknown) {
+    if (error instanceof AppException) return error.code;
+    throw error;
+  }
+  return "accepted";
+}
+
+function sentIds(h: Harness): string[] {
+  return h.frames.map((frame) => (frame.type === "dispatch" ? frame.dispatch.commandId : ""));
+}
+
+describe("session dispatch gates", () => {
+  it("[TC-PDAUTO-017] refuses unless the server, the fleet, the session and the host all allow it", async () => {
+    const h = await harness();
+    expect(await refusal(h.service.submit(send(A)))).toBe("SESSION_AUTOMATION_OFF");
+    await allowed(h, A);
+    h.state.enabled = false;
+    expect(await refusal(h.service.submit(send(A)))).toBe("AUTOMATION_DISABLED");
+    h.state.enabled = true;
+    h.state.paused = true;
+    expect(await refusal(h.service.submit(send(A)))).toBe("AUTOMATION_PAUSED");
+    h.state.paused = false;
+    h.state.ability = { nativeSessions: true, screenProtocol: 1, dispatch: false };
+    expect(await refusal(h.service.submit(send(A)))).toBe("DISPATCH_DISABLED");
+    h.state.ability = { nativeSessions: true, screenProtocol: 1, dispatch: true };
+    h.state.hostEnabled = false;
+    expect(await refusal(h.service.submit(send(A)))).toBe("HOST_DISABLED");
+    h.state.hostEnabled = true;
+    // Nothing was recorded for a refused request.
+    expect(await h.db.getRepository(SessionDispatch).count()).toBe(0);
+    expect(await refusal(h.service.submit({ ...send(A), organizationId: "personal:other" }))).toBe("HOST_NOT_FOUND");
+    expect(await refusal(h.service.submit(send(A)))).toBe("accepted");
+  });
+
+  it("[TC-PDAUTO-015] refuses an agent that does not advertise dispatch, and one that is offline, at once", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    h.state.ability = { nativeSessions: true, screenProtocol: 1 };
+    expect(await refusal(h.service.submit(send(A)))).toBe("HOST_DISPATCH_UNSUPPORTED");
+    h.state.ability = { nativeSessions: true, screenProtocol: 1, dispatch: true };
+    h.state.connected = false;
+    expect(await refusal(h.service.submit(send(A)))).toBe("HOST_OFFLINE");
+  });
+
+  it("turning a session off ends its lease", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    await h.service.lease(ORG, HOST, A, caller);
+    await h.service.setEnabled(ORG, HOST, A, false, caller);
+    await allowed(h, A);
+    expect(await refusal(h.service.lease(ORG, HOST, A, caller))).toBe("accepted");
+  });
+});
+
+describe("session dispatch queue", () => {
+  it("[TC-PDFLOW-018] runs one session's dispatches one at a time, in the order they came", async () => {
+    const h = await harness();
+    await allowed(h, A, B);
+    const first = await h.service.submit(send(A, "one"));
+    h.clock.now += 1;
+    const second = await h.service.submit(send(A, "two"));
+    h.clock.now += 1;
+    const other = await h.service.submit(send(B, "elsewhere"));
+    await h.drain();
+    // The other session is not held up by this one.
+    expect(sentIds(h)).toEqual([first.id, other.id]);
+    expect((await h.row(second.id)).status).toBe("queued");
+
+    await h.answer(first.id, "ok");
+    // The release woke the next waiter; nothing polled for it.
+    expect(h.queued.map((job) => job.id)).toContain(second.id);
+    await h.drain();
+    expect(sentIds(h)).toEqual([first.id, other.id, second.id]);
+  });
+
+  it("[TC-PDFLOW-018] a newer request does not overtake an older one that is still waiting", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const first = await h.service.submit(send(A, "one"));
+    await h.drain();
+    h.clock.now += 1;
+    const second = await h.service.submit(send(A, "two"));
+    h.clock.now += 1;
+    const third = await h.service.submit(send(A, "three"));
+    await h.answer(first.id, "ok");
+    // The third's own job runs first and hands the turn to the second.
+    h.queued.sort((x, y) => (x.id === third.id ? -1 : y.id === third.id ? 1 : 0));
+    await h.drain();
+    expect(sentIds(h)).toEqual([first.id, second.id]);
+    expect((await h.row(third.id)).status).toBe("queued");
+  });
+
+  it("[TC-PDFLOW-019] a start takes the session and the host's start slot together, or neither", async () => {
+    const h = await harness();
+    await allowed(h, A, B);
+    const startA = await h.service.submit(start(A));
+    await h.drain();
+    h.clock.now += 1;
+    const startB = await h.service.submit(start(B));
+    await h.drain();
+    expect(sentIds(h)).toEqual([startA.id]);
+    // B waits for the host's start slot without holding its own session.
+    const held = await h.db.getRepository(AutomationSlot).find();
+    expect(held.map((slot) => slot.holderId).sort()).toEqual([startA.id, startA.id]);
+    expect(held.some((slot) => slot.resource.endsWith(`/tmux/${B.sessionKey}`))).toBe(false);
+    // And a later send to B still waits its turn behind the start.
+    h.clock.now += 1;
+    const sendB = await h.service.submit(send(B, "meanwhile"));
+    await h.drain();
+    expect(sentIds(h)).toEqual([startA.id]);
+    expect((await h.row(sendB.id)).status).toBe("queued");
+
+    await h.answer(startA.id, "ok");
+    await h.drain();
+    expect(sentIds(h)).toEqual([startA.id, startB.id]);
+    expect((await h.row(sendB.id)).status).toBe("queued");
+  });
+
+  it("[TC-PDFLOW-022] puts a dispatch the agent was too busy for back in line, after a back-off", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const row = await h.service.submit(send(A));
+    await h.drain();
+    await h.answer(row.id, "AGENT_BUSY");
+    const back = await h.row(row.id);
+    expect(back.status).toBe("queued");
+    expect(back.code).toBe("AGENT_BUSY");
+    // Not run again at once: the wakeup carries a delay, and the slot is free.
+    expect(h.queued).toEqual([{ id: row.id, delayMs: 2_000 }]);
+    await h.drain();
+    expect(sentIds(h)).toEqual([row.id]);
+    await h.elapse();
+    expect(sentIds(h)).toEqual([row.id, row.id]);
+    expect((await h.row(row.id)).attempts).toBe(2);
+  });
+
+  it("[TC-PDFLOW-022] waits out a host that went away after the request, and gives up when the row expires", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const row = await h.service.submit(send(A));
+    h.state.connected = false;
+    await h.drain();
+    await h.elapse();
+    // Each try leaves one delayed wakeup behind it, never a loop.
+    expect(h.queued.length).toBe(1);
+    expect(h.frames.length).toBe(0);
+    expect((await h.row(row.id)).status).toBe("queued");
+    h.clock.now += 11 * 60_000;
+    await h.service.sweep();
+    const expired = await h.row(row.id);
+    expect(expired.status).toBe("expired");
+    expect(expired.request?.text).toBeUndefined();
+  });
+
+  it("[TC-PDFLOW-020] the sweeper turns a dispatch whose answer never came into one a person decides", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const lost = await h.service.submit(send(A, "maybe typed"));
+    h.clock.now += 1;
+    const next = await h.service.submit(send(A, "after"));
+    await h.drain();
+    // The process that sent it died: no timer, only the slot's expiry.
+    h.clock.now += 60_000 + 5_000 + 30_000 + 1;
+    await h.service.sweep();
+    const attention = await h.row(lost.id);
+    expect(attention.status).toBe("needs-attention");
+    expect(attention.code).toBe("AGENT_SILENT");
+    await h.drain();
+    expect(sentIds(h)).toEqual([lost.id, next.id]);
+
+    // A late answer after the verdict changes nothing.
+    await h.answer(lost.id, "ok");
+    expect((await h.row(lost.id)).status).toBe("needs-attention");
+  });
+
+  it("[TC-PDFLOW-020] the sweeper wakes a queued dispatch whose wakeup was lost", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const row = await h.service.submit(send(A));
+    h.queued.length = 0;
+    h.clock.now += 46_000;
+    await h.service.sweep();
+    expect(h.queued.map((job) => job.id)).toEqual([row.id]);
+  });
+
+  it("[TC-PDFLOW-023] a caller that cannot wait gets the dispatch back before its outcome", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const row = await h.service.submit(send(A));
+    await h.drain();
+    const waited = await h.service.waitFor(ORG, row.id, 10);
+    expect(waited.status).toBe("sent");
+    const settled = h.service.waitFor(ORG, row.id, 5_000);
+    await h.answer(row.id, "ok");
+    expect((await settled).status).toBe("done");
+  });
+});
+
+describe("session dispatch records", () => {
+  it("[TC-PDAUTO-016] keeps the text only until an outcome, and never hands it to the audit trail", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const row = await h.service.submit(send(A, "secret prompt"));
+    expect((await h.row(row.id)).request?.text).toBe("secret prompt");
+    expect(row.textBytes).toBe(13);
+    await h.drain();
+    const frame = h.frames[0];
+    expect(frame?.type === "dispatch" ? frame.dispatch.text : null).toBe("secret prompt");
+    await h.answer(row.id, "SUBMIT_UNCONFIRMED", { message: "Enter was not taken" });
+    const done = await h.row(row.id);
+    expect(done.status).toBe("needs-attention");
+    expect(done.request).toEqual({ submit: true });
+    expect(JSON.stringify(h.outcomes)).not.toContain("secret prompt");
+    expect(h.outcomes.map((outcome) => outcome.code)).toEqual(["SUBMIT_UNCONFIRMED"]);
+  });
+
+  it("keeps a screen's rows and nothing typed", async () => {
+    const h = await harness();
+    await allowed(h, B);
+    const row = await h.service.submit({ organizationId: ORG, hostId: HOST, target: B, action: "screen", request: {}, caller });
+    await h.drain();
+    const frame = h.frames[0];
+    expect(frame?.type === "dispatch" ? [frame.dispatch.tmuxId, frame.dispatch.sessionId] : null).toEqual(["$7", undefined]);
+    await h.answer(row.id, "ok", { lines: ["$ ls", "README.md"] });
+    expect((await h.row(row.id)).lines).toEqual(["$ ls", "README.md"]);
+  });
+
+  it("maps each answer to what a person has to do about it", () => {
+    expect(outcomeOf("send", "ok")).toBe("done");
+    expect(outcomeOf("send", "NOT_READY")).toBe("refused");
+    expect(outcomeOf("send", "SEND_INPUT_CHANGED")).toBe("refused");
+    expect(outcomeOf("send", "PASTE_UNCONFIRMED")).toBe("needs-attention");
+    expect(outcomeOf("start", "START_WAITING")).toBe("needs-attention");
+    expect(outcomeOf("start", "START_FAILED")).toBe("failed");
+    expect(outcomeOf("screen", "AGENT_SILENT")).toBe("failed");
+    expect(outcomeOf("send", "AGENT_BUSY")).toBe("retry");
+    // A code a newer agent adds is shown, not retried and not taken for success.
+    expect(outcomeOf("send", "SOMETHING_NEW")).toBe("refused");
+  });
+});
+
+describe("session leases", () => {
+  it("[TC-PDAUTO-018] one holder at a time; others are refused while it stands", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const lease = await h.service.lease(ORG, HOST, A, caller);
+    expect(await refusal(h.service.lease(ORG, HOST, A, { ...caller, id: "other" }))).toBe("SESSION_LEASED");
+    expect(await refusal(h.service.submit(send(A)))).toBe("SESSION_LEASED");
+    expect(await refusal(h.service.submit(send(A, "mine", lease.leaseId)))).toBe("accepted");
+    expect((await h.service.releaseLease(ORG, lease.leaseId)).released).toBe(true);
+    expect(await refusal(h.service.submit(send(A)))).toBe("accepted");
+  });
+
+  it("[TC-PDAUTO-018] expires, and stops taking dispatches once a person typed into the session", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const lease = await h.service.lease(ORG, HOST, A, caller, 60_000);
+    const typedAt = Math.floor(h.clock.now / 1000) + 5;
+    // Typing before the lease was taken does not count.
+    await h.service.noteHeartbeat(HOST, [{ name: "a", backend: "native", sessionId: A.sessionKey, attached: 0, windows: 0, activity: { state: "idle", source: "screen", humanInputAt: typedAt - 10 } }]);
+    expect(await refusal(h.service.submit(send(A, "x", lease.leaseId)))).toBe("accepted");
+    await h.service.noteHeartbeat(HOST, [{ name: "a", backend: "native", sessionId: A.sessionKey, attached: 1, windows: 0, activity: { state: "idle", source: "screen", humanInputAt: typedAt } }]);
+    expect(await refusal(h.service.submit(send(A, "y", lease.leaseId)))).toBe("LEASE_INTERVENED");
+    const described = await h.service.describe([HOST]);
+    expect([...described.values()][0]?.lease?.intervenedAt).not.toBeNull();
+
+    h.clock.now += 61_000;
+    await h.service.sweep();
+    expect(await refusal(h.service.lease(ORG, HOST, A, caller))).toBe("accepted");
+  });
+
+  it("[TC-PDAUTO-018] counts a key pressed in the same second the lease was taken", async () => {
+    // Measured on a live host: the lease at …:01.683, the key at …:01.9, reported as …:01.
+    const h = await harness();
+    await allowed(h, A);
+    h.clock.now += 683;
+    const lease = await h.service.lease(ORG, HOST, A, caller, 60_000);
+    const sameSecond = Math.floor(h.clock.now / 1000);
+    await h.service.noteHeartbeat(HOST, [{ name: "a", backend: "native", sessionId: A.sessionKey, attached: 1, windows: 0, activity: { state: "draft", source: "screen", humanInputAt: sameSecond } }]);
+    expect(await refusal(h.service.submit(send(A, "y", lease.leaseId)))).toBe("LEASE_INTERVENED");
+    const intervenedAt = [...(await h.service.describe([HOST])).values()][0]?.lease?.intervenedAt;
+    // Never earlier than the lease itself.
+    expect(intervenedAt && Date.parse(intervenedAt)).toBeGreaterThanOrEqual(h.clock.now);
+  });
+});

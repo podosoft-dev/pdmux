@@ -42,6 +42,9 @@ export const authModule: PodokitModule = {
       require2fa: false, providers: [], deleteAccount: false, emailVerification: false,
       signupApprovalRequired: false, passwordBreachCheck: false, auditLog: false,
       sessionIdleTimeoutMinutes: null, roles: ["user"],
-      appFlags: { mcpEnabled: await services.resolve(SETTINGS).getBool("mcpEnabled") },
+      appFlags: {
+        mcpEnabled: await services.resolve(SETTINGS).getBool("mcpEnabled"),
+        automationEnabled: await services.resolve(SETTINGS).getBool("automationEnabled"),
+      },
     })),
 };

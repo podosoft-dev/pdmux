@@ -8,4 +8,9 @@
 // mcpEnabled is pdmux's MCP kill switch. It ships on because host-scoped MCP keys
 // were in use before the switch existed; mcp/mcp-enabled.ts reads the stored row
 // across replicas.
-export const APP_FLAG_DEFAULTS = { mcpEnabled: true } satisfies Record<string, boolean>;
+//
+// automationEnabled lets pdmux type into sessions at all: workflows, the session
+// dispatch endpoints and their MCP tools. It ships OFF — pdmux's rule is that it
+// never types into a terminal, and an upgrade must not change that on its own.
+// automation/automation-enabled.ts reads it across replicas and fails closed.
+export const APP_FLAG_DEFAULTS = { mcpEnabled: true, automationEnabled: false } satisfies Record<string, boolean>;

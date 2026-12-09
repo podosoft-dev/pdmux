@@ -1,5 +1,5 @@
 import { ProductLogger } from "../logging/product-logger";
-import { agentUpstreamSchema, safeParse, type AgentUpstream } from "@pdmux/protocol";
+import { agentUpstreamSchema, safeParse, type AgentUpstream, type DispatchResult, type MuxSession } from "@pdmux/protocol";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { GitIngestService } from "../git/git-ingest.service";
 import { HostsService } from "../hosts/hosts.service";
@@ -21,6 +21,12 @@ export type IngestOutcome =
  * NOTHING HERE THROWS ON BAD INPUT. Every frame arrives from another machine, and
  * a malformed one must cost that frame — not the connection, and not the pass.
  */
+/** The part of the session dispatch service the ingest path feeds. */
+export interface IngestDispatches {
+  settle(hostId: string, result: DispatchResult): Promise<void>;
+  noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void>;
+}
+
 export class AgentIngestService {
   private readonly logger = new ProductLogger(AgentIngestService.name);
 
@@ -35,6 +41,16 @@ export class AgentIngestService {
     private readonly exec: AgentExecService,
     private readonly files: AgentFilesService,
   ) {}
+
+  private dispatches: IngestDispatches | null = null;
+
+  /**
+   * Where `dispatchResult` frames and each beat's sessions go. Set once at start-up:
+   * the dispatch service depends on the registry this service is built beside.
+   */
+  setDispatches(dispatches: IngestDispatches): void {
+    this.dispatches = dispatches;
+  }
 
   /**
    * ⚠ THE SCOPE IS NOT A PARAMETER, ON PURPOSE. It used to be: the gateway read
@@ -83,6 +99,11 @@ export class AgentIngestService {
         // A notice, not the heartbeat: `/fleet/events` only tells authorized
         // browsers which of their hosts changed, and they reload the REST view.
         this.events.publish({ type: "host.heartbeat", hostId });
+        // A person typing into a leased session ends that lease's dispatches.
+        // Best effort: a failed lease check must not cost the host its heartbeat.
+        await this.dispatches?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? []).catch((error: unknown) => {
+          this.logger.warn(`Check leases failed host=${hostId}: ${String(error)}`);
+        });
         return { ok: true, type: "heartbeat", sampled: sample !== null };
       }
 
@@ -136,6 +157,11 @@ export class AgentIngestService {
 
       case "fsTransferResult":
         this.files.settle(frame.result, hostId);
+        return { ok: true, type: frame.type };
+
+      case "dispatchResult":
+        // Settled by host as well as id, so one agent cannot close another's dispatch.
+        if (this.dispatches) await this.dispatches.settle(hostId, frame.result);
         return { ok: true, type: frame.type };
 
       default:

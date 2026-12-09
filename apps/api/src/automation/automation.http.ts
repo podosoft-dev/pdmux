@@ -1,0 +1,139 @@
+import { Elysia } from "elysia";
+
+import type { AuthSession } from "../auth/auth.service";
+import { AppException } from "../common/app-exception";
+import { dto } from "../common/dto";
+import type { AppPlugin } from "../core/services";
+import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
+import { audit, sessionFor } from "../pdmux/pdmux.http";
+import { PDMUX } from "../pdmux/pdmux.services";
+import type { MuxSessionDto } from "../terminal/dto/terminal-mux.dto";
+import {
+  LeaseRenewDto,
+  SessionAutomationDto,
+  SessionLeaseDto,
+  SessionSendDto,
+  SessionStartDto,
+  SessionTargetDto,
+} from "./dto/session-dispatch.dto";
+import type { DispatchRequest } from "./session-dispatch.entity";
+import { isFinal, toView, type DispatchAction, type DispatchCaller, type DispatchTarget, type DispatchView } from "./session-dispatch.service";
+
+/** Long enough for a prompt to be pasted and confirmed; short of the web proxy's 30 s. */
+const DEFAULT_WAIT_MS = 20_000;
+
+export function targetOf(input: MuxSessionDto): DispatchTarget {
+  const sessionKey = input.backend === "native" ? input.sessionId : input.tmuxId;
+  if (!sessionKey) {
+    throw new AppException("VALIDATION_FAILED", input.backend === "native" ? "sessionId is required" : "tmuxId is required", 400);
+  }
+  return { backend: input.backend, sessionKey };
+}
+
+export function webCaller(session: AuthSession): DispatchCaller {
+  const name = typeof session.user.name === "string" && session.user.name.length > 0 ? session.user.name : String(session.user.email ?? session.user.id);
+  return { id: session.user.id, name: name.slice(0, 255), via: "web" };
+}
+
+/**
+ * Automated input into sessions, for the dashboard and for scripts holding a session.
+ *
+ * Every request is queued and audited (target, length, code — never the text). A
+ * request answers 200 with the outcome when it comes within `waitMs`, and 202 with
+ * the dispatch otherwise; `GET /terminal/dispatches/:id` reads it later.
+ */
+export const automationHttpPlugin: AppPlugin = (context) => {
+  const pdmux = context.services.resolve(PDMUX);
+  const dispatches = pdmux.sessionDispatch;
+
+  const submit = async (
+    request: Request,
+    set: { status?: number | string },
+    session: AuthSession,
+    hostId: string,
+    action: DispatchAction,
+    input: SessionTargetDto,
+    body: DispatchRequest,
+  ): Promise<{ dispatch: DispatchView }> => {
+    const organizationId = resolveScopeId(session);
+    const target = targetOf(input);
+    const row = await audit(pdmux, request, session, `session.dispatch.${action}`,
+      () => dispatches.submit({ organizationId, hostId, target, action, request: body, caller: webCaller(session), leaseId: input.leaseId ?? null }),
+      (created) => ({
+        type: "host",
+        id: hostId,
+        metadata: {
+          dispatchId: created.id,
+          backend: target.backend,
+          sessionKey: target.sessionKey,
+          textBytes: created.textBytes,
+          program: body.program,
+          model: body.model,
+          effort: body.effort,
+          permissionMode: body.permissionMode,
+        },
+      }));
+    const settled = await dispatches.waitFor(organizationId, row.id, input.waitMs ?? DEFAULT_WAIT_MS);
+    if (!isFinal(settled.status)) set.status = 202;
+    return { dispatch: toView(settled) };
+  };
+
+  return new Elysia({ name: "pdmux.automation.http" })
+    .onBeforeHandle(() => pdmux.database.assertReady())
+    .post("/terminal/:hostId/sessions/automation", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(SessionAutomationDto, body);
+      const target = targetOf(input);
+      return audit(pdmux, request, session, input.enabled ? "session.automation.enable" : "session.automation.disable",
+        () => dispatches.setEnabled(resolveScopeId(session), params.hostId, target, input.enabled, webCaller(session)),
+        () => ({ type: "host", id: params.hostId, metadata: { backend: target.backend, sessionKey: target.sessionKey } }));
+    })
+    .post("/terminal/:hostId/sessions/send", async ({ request, params, body, set }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(SessionSendDto, body);
+      return submit(request, set, session, params.hostId, "send", input, { text: input.text, submit: input.submit ?? true });
+    })
+    .post("/terminal/:hostId/sessions/start", async ({ request, params, body, set }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(SessionStartDto, body);
+      // ⚠ A CLI THAT ASKS NOTHING IS AN ADMINISTRATOR'S CALL. It runs whatever the
+      // prompt says without stopping, including what a prompt injected into it says.
+      if (input.permissionMode === "bypass") assertCanManageFleet(session);
+      return submit(request, set, session, params.hostId, "start", input, {
+        program: input.program,
+        ...(input.model ? { model: input.model } : {}),
+        ...(input.effort ? { effort: input.effort } : {}),
+        permissionMode: input.permissionMode ?? "default",
+        ...(input.cwd ? { cwd: input.cwd } : {}),
+      });
+    })
+    .post("/terminal/:hostId/sessions/screen", async ({ request, params, body, set }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(SessionTargetDto, body);
+      return submit(request, set, session, params.hostId, "screen", input, {});
+    })
+    .post("/terminal/:hostId/sessions/lease", async ({ request, params, body, set }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(SessionLeaseDto, body);
+      const target = targetOf(input);
+      set.status = 201;
+      return audit(pdmux, request, session, "session.lease.take",
+        () => dispatches.lease(resolveScopeId(session), params.hostId, target, webCaller(session), (input.ttlSec ?? 1800) * 1000),
+        (lease) => ({ type: "host", id: params.hostId, metadata: { leaseId: lease.leaseId, backend: target.backend, sessionKey: target.sessionKey } }));
+    })
+    .post("/terminal/leases/:leaseId/renew", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(LeaseRenewDto, body ?? {});
+      return dispatches.renewLease(resolveScopeId(session), params.leaseId, (input.ttlSec ?? 1800) * 1000);
+    })
+    .delete("/terminal/leases/:leaseId", async ({ request, params }) => {
+      const session = await sessionFor(pdmux, request);
+      return audit(pdmux, request, session, "session.lease.release",
+        () => dispatches.releaseLease(resolveScopeId(session), params.leaseId),
+        () => ({ type: "lease", id: params.leaseId }));
+    })
+    .get("/terminal/dispatches/:dispatchId", async ({ request, params }) => {
+      const session = await sessionFor(pdmux, request);
+      return { dispatch: toView(await dispatches.get(resolveScopeId(session), params.dispatchId)) };
+    });
+};

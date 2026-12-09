@@ -10,6 +10,8 @@ import {
 } from "./pdmux.contract";
 import { PdmuxGateway } from "./pdmux.gateway";
 import { pdmuxHttpPlugin } from "./pdmux.http";
+import { AUTOMATION_HTTP_ROUTES } from "../automation/automation.contract";
+import { automationHttpPlugin } from "../automation/automation.http";
 import { PDMUX, type PdmuxServices } from "./pdmux.services";
 import { createPdmuxWsPlugin } from "./pdmux.ws";
 
@@ -34,6 +36,7 @@ function registeredRoutes(): RouteEntry[] {
   const gateway = new PdmuxGateway({} as PdmuxServices);
   return [
     ...entries(pdmuxHttpPlugin({ services } as AppContext)),
+    ...entries(automationHttpPlugin({ services } as AppContext)),
     ...entries(createPdmuxWsPlugin(gateway)({} as AppContext)),
   ];
 }
@@ -44,6 +47,13 @@ describe("PDMUX API contract inventory", () => {
     services.register(PDMUX, {} as PdmuxServices);
     const plugin = pdmuxHttpPlugin({ services } as AppContext);
     expect(routes(plugin)).toEqual([...PDMUX_HTTP_ROUTES].sort());
+  });
+
+  it("[TC-PDAUTO-023] registers every automation endpoint exactly once", () => {
+    const services = new ServiceRegistry();
+    services.register(PDMUX, {} as PdmuxServices);
+    const plugin = automationHttpPlugin({ services } as AppContext);
+    expect(routes(plugin)).toEqual([...AUTOMATION_HTTP_ROUTES].sort());
   });
 
   it("registers both native Bun WebSocket endpoints", () => {

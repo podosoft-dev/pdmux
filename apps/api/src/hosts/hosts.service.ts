@@ -117,7 +117,7 @@ export class HostsService {
   private movingListener: HostMovingListener = () => {};
   private readonly removingGuards: HostRemovingListener[] = [];
   private readonly movingGuards: HostMovingListener[] = [];
-  private viewExtension: HostViewExtension = async (_organizationId, views) => views;
+  private readonly viewExtensions: HostViewExtension[] = [];
 
   constructor(
     private readonly hosts: Repository<Host>,
@@ -195,9 +195,19 @@ export class HostsService {
     this.movingGuards.push(guard);
   }
 
-  /** Adds module-owned blocks (a host's machine) to every view this service returns. */
-  setViewExtension(extension: HostViewExtension): void {
-    this.viewExtension = extension;
+  /**
+   * Adds module-owned blocks (a host's machine, its sessions' automation) to every view
+   * this service returns. ⚠ A LIST, applied in order: it was one slot, and the second
+   * module to set it would have silently removed the first one's block.
+   */
+  addViewExtension(extension: HostViewExtension): void {
+    this.viewExtensions.push(extension);
+  }
+
+  private async viewExtension(organizationId: string, views: HostView[]): Promise<HostView[]> {
+    let out = views;
+    for (const extension of this.viewExtensions) out = await extension(organizationId, out);
+    return out;
   }
 
   /**

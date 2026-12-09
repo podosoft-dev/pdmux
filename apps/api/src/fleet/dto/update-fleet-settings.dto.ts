@@ -98,4 +98,9 @@ export class UpdateFleetSettingsDto {
   @IsOptional()
   @IsBoolean()
   agentAutoUpdate?: boolean;
+
+  // Stops automated input into every session of the fleet. Off by default.
+  @IsOptional()
+  @IsBoolean()
+  automationPaused?: boolean;
 }

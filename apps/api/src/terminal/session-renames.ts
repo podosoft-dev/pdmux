@@ -1,7 +1,14 @@
 import type { MuxSession } from "@pdmux/protocol";
 
 /** A tmux session as the host view reports it, with the names pdmux renamed it from. */
-export type HostSession = MuxSession & { previousNames?: string[] };
+/** Whether automated input is allowed into a session, who holds it, and what is waiting. */
+export interface HostSessionAutomation {
+  enabled: boolean;
+  lease: { leaseId: string; expiresAt: string; intervenedAt: string | null } | null;
+  pending: { id: string; action: "send" | "start" | "screen"; status: string } | null;
+}
+
+export type HostSession = MuxSession & { previousNames?: string[]; automation?: HostSessionAutomation };
 
 /** What a pdmux tmux rename publishes, so every API replica learns it. */
 export interface SessionRenamedEvent {

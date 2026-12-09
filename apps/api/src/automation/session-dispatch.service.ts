@@ -1,0 +1,726 @@
+import { randomUUID } from "node:crypto";
+import { In, LessThan, type Repository } from "typeorm";
+
+import type { AgentDownstream, AgentTerminalAbility, DispatchResult, MuxActivity, MuxSession } from "@pdmux/protocol";
+
+import { AppException } from "../common/app-exception";
+import type { FleetSettingsService } from "../fleet/fleet-settings.service";
+import type { Host } from "../hosts/host.entity";
+import type { HostView } from "../hosts/host-view";
+import { ProductLogger } from "../logging/product-logger";
+import type { AutomationEnabled } from "./automation-enabled";
+import { aiStartResource, leaseResource, sessionResource, type AutomationSlots } from "./automation-slots";
+import type { SessionAutomation } from "./session-automation.entity";
+import type { DispatchRequest, DispatchStatus, SessionDispatch } from "./session-dispatch.entity";
+
+/** The queue every dispatch goes through, so order and load are decided in one place. */
+export const DISPATCH_JOB = "pdmux.session.dispatch";
+/** The minute schedule that recovers what a lost process or a missed wakeup left behind. */
+export const DISPATCH_SWEEP_JOB = "pdmux.session.dispatch-sweep";
+
+/** A queued dispatch nobody could run for this long is given up rather than sent late. */
+const QUEUE_TTL_MS = 10 * 60_000;
+/** A queued row not woken for this long (longer than the longest back-off) is woken by the sweeper. */
+const MISSED_WAKEUP_MS = 45_000;
+/** Kept for the history view and the audit trail, then pruned. */
+const RETENTION_MS = 30 * 24 * 60 * 60_000;
+/** Past the agent's own deadline, so its answer wins the race. */
+const SERVER_GRACE_MS = 5_000;
+/** The slot outlives the server's wait, so a slot is never free while its answer may still come. */
+const SLOT_GRACE_MS = 30_000;
+const LEASE_DEFAULT_MS = 30 * 60_000;
+const LEASE_MAX_MS = 4 * 60 * 60_000;
+
+export type DispatchAction = "send" | "start" | "screen";
+export type DispatchBackend = "native" | "tmux";
+
+export interface DispatchTarget {
+  backend: DispatchBackend;
+  /** The native session's UUID, or the tmux session's id (`$3`). */
+  sessionKey: string;
+}
+
+export interface DispatchCaller {
+  id: string;
+  name: string;
+  via: "web" | "mcp";
+}
+
+export interface DispatchSubmit {
+  organizationId: string;
+  hostId: string;
+  target: DispatchTarget;
+  action: DispatchAction;
+  request: DispatchRequest;
+  caller: DispatchCaller;
+  leaseId?: string | null;
+}
+
+/** What a caller is told about one dispatch. The text is never part of it. */
+export interface DispatchView {
+  id: string;
+  hostId: string;
+  backend: DispatchBackend;
+  sessionKey: string;
+  action: DispatchAction;
+  status: DispatchStatus;
+  code: string | null;
+  message: string | null;
+  textBytes: number;
+  attempts: number;
+  activity: MuxActivity | null;
+  lines: string[];
+  via: "web" | "mcp";
+  requestedByName: string;
+  createdAt: string;
+  sentAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface LeaseView {
+  leaseId: string;
+  hostId: string;
+  backend: DispatchBackend;
+  sessionKey: string;
+  expiresAt: string;
+  intervenedAt: string | null;
+}
+
+/** What a session's card says about automation. */
+export interface SessionAutomationView {
+  enabled: boolean;
+  lease: LeaseView | null;
+  /** The dispatch in flight or waiting, if any. */
+  pending: { id: string; action: DispatchAction; status: DispatchStatus } | null;
+}
+
+export interface DispatchQueue {
+  enqueue(name: string, payload: unknown, options?: { delayMs?: number }): Promise<unknown>;
+}
+
+export interface DispatchTransport {
+  isConnected(hostId: string): boolean;
+  terminalAbility(hostId: string): AgentTerminalAbility;
+  sendToHost(hostId: string, frame: AgentDownstream): boolean;
+}
+
+export interface DispatchHosts {
+  get(organizationId: string, id: string, native?: boolean): Promise<Host>;
+}
+
+export interface DispatchRepositories {
+  dispatches: Repository<SessionDispatch>;
+  automations: Repository<SessionAutomation>;
+}
+
+type Outcome = "done" | "refused" | "failed" | "needs-attention" | "retry";
+
+/** Nothing reached the session, and trying again later may work. */
+const RETRY_CODES = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY"]);
+
+/**
+ * Text may have reached the session, or a program is now asking a person something.
+ * Sending again could submit a prompt twice, so a person decides.
+ */
+const ATTENTION_CODES = new Set([
+  "PASTE_UNCONFIRMED",
+  "SUBMIT_UNCONFIRMED",
+  "DISPATCH_TIMEOUT",
+  "DISPATCH_FAILED",
+  "START_TIMEOUT",
+  "START_WAITING",
+  "AGENT_SILENT",
+  "AGENT_DISCONNECTED",
+]);
+
+/** What a result code means for the row. Exported for the spec that pins the table. */
+export function outcomeOf(action: DispatchAction, code: string): Outcome {
+  if (code === "ok") return "done";
+  if (RETRY_CODES.has(code)) return "retry";
+  if (ATTENTION_CODES.has(code)) {
+    // A screen read types nothing, so an unanswered one is simply a failure.
+    return action === "screen" ? "failed" : "needs-attention";
+  }
+  if (code === "START_FAILED") return "failed";
+  return "refused";
+}
+
+const FINAL: readonly DispatchStatus[] = ["done", "refused", "failed", "needs-attention", "expired"];
+
+export function isFinal(status: DispatchStatus): boolean {
+  return FINAL.includes(status);
+}
+
+/**
+ * Automated input into sessions: the opt-ins, the queue, the slots, the leases.
+ *
+ * ⚠ EVERY REQUEST IS A ROW FIRST AND A JOB SECOND. The row is written `queued` before
+ * anything is sent and the job carries only its id, so a lost job is recovered by the
+ * sweeper and a lost answer is never resent: a `sent` row whose answer does not come
+ * becomes `needs-attention`, because nobody can tell whether the text went in.
+ *
+ * ⚠ THE JOB DOES NOT WAIT FOR THE AGENT. It takes the slots, marks the row `sent`,
+ * writes the frame and returns; the answer settles the row when it arrives. A handler
+ * that waited would hold the queue's single worker for a minute per prompt, and one
+ * slow session would delay every other host's.
+ *
+ * Single API replica: the agent sockets and the timers live in this process. A second
+ * replica would need the job to run where the host's socket is.
+ */
+export class SessionDispatchService {
+  private readonly logger = new ProductLogger(SessionDispatchService.name);
+  /**
+   * ⚠ A DROPPED SOCKET DOES NOT SETTLE ANYTHING. The agent finishes the dispatch it
+   * is running and answers on the connection it has by then, which after a quick
+   * reconnect is a new one; deciding at the drop would turn that answer into a
+   * `needs-attention` for nothing. Only the deadline decides.
+   */
+  private readonly timers = new Map<string, { hostId: string; timer: ReturnType<typeof setTimeout> }>();
+  private readonly waiters = new Map<string, Set<(row: SessionDispatch) => void>>();
+  private changed: (hostId: string) => void = () => undefined;
+  private outcome: (row: SessionDispatch) => void = () => undefined;
+
+  constructor(
+    private readonly repos: DispatchRepositories,
+    private readonly slots: AutomationSlots,
+    private readonly hosts: DispatchHosts,
+    private readonly settings: Pick<FleetSettingsService, "resolve">,
+    private readonly transport: DispatchTransport,
+    private readonly queue: DispatchQueue,
+    private readonly enabled: AutomationEnabled,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** Told when a host's automation state changes, so dashboards re-read it. */
+  onChange(listener: (hostId: string) => void): void {
+    this.changed = listener;
+  }
+
+  /** Told when a dispatch reaches an outcome, for the audit trail. */
+  onOutcome(listener: (row: SessionDispatch) => void): void {
+    this.outcome = listener;
+  }
+
+  // ---------------------------------------------------------------- opt-in
+
+  async isEnabled(hostId: string, target: DispatchTarget): Promise<boolean> {
+    return (await this.repos.automations.count({ where: { hostId, backend: target.backend, sessionKey: target.sessionKey } })) > 0;
+  }
+
+  /** Turn automated input into one session on or off. Off also ends its lease. */
+  async setEnabled(organizationId: string, hostId: string, target: DispatchTarget, enabled: boolean, caller: DispatchCaller): Promise<{ enabled: boolean }> {
+    await this.hosts.get(organizationId, hostId, target.backend === "native");
+    const where = { hostId, backend: target.backend, sessionKey: target.sessionKey };
+    if (enabled) {
+      if ((await this.repos.automations.count({ where })) === 0) {
+        try {
+          await this.repos.automations.insert({ ...where, organizationId, enabledById: caller.id, enabledByName: caller.name });
+        } catch (error: unknown) {
+          // Two people pressing the switch at once both meant "on".
+          if (!(await this.isEnabled(hostId, target))) throw error;
+        }
+      }
+    } else {
+      await this.repos.automations.delete(where);
+      const lease = await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey));
+      if (lease) await this.slots.release(lease.holderId);
+    }
+    this.changed(hostId);
+    return { enabled };
+  }
+
+  /** The automation state of every session a host reports, for its card. */
+  async describe(hostIds: string[]): Promise<Map<string, SessionAutomationView>> {
+    const out = new Map<string, SessionAutomationView>();
+    if (hostIds.length === 0) return out;
+    const [automations, leases, pending] = await Promise.all([
+      this.repos.automations.find({ where: { hostId: In(hostIds) } }),
+      this.slots.forHosts(hostIds, "lease"),
+      this.repos.dispatches.find({ where: { hostId: In(hostIds), status: In(["queued", "sent"]) }, order: { createdAt: "ASC" } }),
+    ]);
+    const view = (hostId: string, backend: DispatchBackend, sessionKey: string): SessionAutomationView => {
+      const key = automationKey(hostId, backend, sessionKey);
+      const current = out.get(key) ?? { enabled: false, lease: null, pending: null };
+      out.set(key, current);
+      return current;
+    };
+    for (const row of automations) view(row.hostId, row.backend, row.sessionKey).enabled = true;
+    for (const slot of leases) {
+      const parsed = parseSessionResource(slot.resource, "lease");
+      if (!parsed) continue;
+      view(slot.hostId, parsed.backend, parsed.sessionKey).lease = leaseView(slot.holderId, slot.hostId, parsed, slot.expiresAt, slot.intervenedAt);
+    }
+    for (const row of pending) {
+      const current = view(row.hostId, row.backend, row.sessionKey);
+      // The one in flight wins over one still waiting behind it.
+      if (!current.pending || row.status === "sent") current.pending = { id: row.id, action: row.action, status: row.status };
+    }
+    return out;
+  }
+
+  /** The host view extension: each live session's automation block. */
+  async decorate(views: HostView[]): Promise<HostView[]> {
+    const described = await this.describe(views.map((view) => view.id));
+    if (described.size === 0) return views;
+    return views.map((view) => ({
+      ...view,
+      sessions: view.sessions.map((session) => {
+        const backend: DispatchBackend = session.backend ?? "tmux";
+        const key = sessionKeyOf(session, backend);
+        const found = key ? described.get(automationKey(view.id, backend, key)) : undefined;
+        if (!found) return session;
+        const lease = found.lease ? { leaseId: found.lease.leaseId, expiresAt: found.lease.expiresAt, intervenedAt: found.lease.intervenedAt } : null;
+        return { ...session, automation: { enabled: found.enabled, lease, pending: found.pending } };
+      }),
+    }));
+  }
+
+  // ---------------------------------------------------------------- requests
+
+  /**
+   * Record a dispatch and queue it. Refuses at once what could never run: automation
+   * off, paused, a session nobody allowed, a lease held by somebody else, an agent
+   * that is offline or cannot take automated input.
+   */
+  async submit(input: DispatchSubmit): Promise<SessionDispatch> {
+    const textBytes = Buffer.byteLength(input.request.text ?? "", "utf8");
+    const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null);
+    if (refusal) throw refusal;
+    const row: Partial<SessionDispatch> = {
+      id: randomUUID(),
+      organizationId: input.organizationId,
+      hostId: input.hostId,
+      backend: input.target.backend,
+      sessionKey: input.target.sessionKey,
+      action: input.action,
+      status: "queued",
+      request: input.request,
+      textBytes,
+      leaseId: input.leaseId ?? null,
+      attempts: 0,
+      code: null,
+      message: null,
+      activity: null,
+      lines: null,
+      via: input.caller.via,
+      requestedById: input.caller.id,
+      requestedByName: input.caller.name,
+      sentAt: null,
+      finishedAt: null,
+      // ⚠ STAMPED HERE, NOT BY THE DATABASE. Order on a session is decided by this
+      // column, and SQLite's default is whole seconds: three requests in one second
+      // would tie, and a row compared against its own stamp read as older than itself.
+      createdAt: new Date(this.now()),
+      updatedAt: new Date(this.now()),
+    };
+    await this.repos.dispatches.insert(row);
+    const saved = await this.repos.dispatches.findOneOrFail({ where: { id: row.id } });
+    this.changed(input.hostId);
+    await this.wake(saved.id);
+    return saved;
+  }
+
+  /** The row as it stands, scoped. */
+  async get(organizationId: string, id: string): Promise<SessionDispatch> {
+    const row = await this.repos.dispatches.findOne({ where: { id, organizationId } });
+    if (!row) throw new AppException("DISPATCH_NOT_FOUND", "Dispatch not found", 404);
+    return row;
+  }
+
+  /** Waits up to `ms` for an outcome; returns the row either way. */
+  async waitFor(organizationId: string, id: string, ms: number): Promise<SessionDispatch> {
+    const first = await this.get(organizationId, id);
+    if (isFinal(first.status) || ms <= 0) return first;
+    await new Promise<void>((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        this.waiters.get(id)?.delete(done);
+        if (this.waiters.get(id)?.size === 0) this.waiters.delete(id);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      const set = this.waiters.get(id) ?? new Set();
+      set.add(done);
+      this.waiters.set(id, set);
+    });
+    return this.get(organizationId, id);
+  }
+
+  // ---------------------------------------------------------------- leases
+
+  async lease(organizationId: string, hostId: string, target: DispatchTarget, caller: DispatchCaller, ttlMs = LEASE_DEFAULT_MS): Promise<LeaseView> {
+    const refusal = await this.gate(organizationId, hostId, target, null);
+    if (refusal) throw refusal;
+    const leaseId = randomUUID();
+    const expiresAt = new Date(this.now() + clampLease(ttlMs));
+    const resource = leaseResource(hostId, target.backend, target.sessionKey);
+    const claimed = await this.slots.claim([{ resource, organizationId, hostId, kind: "lease", holderId: leaseId, ownerId: caller.id, expiresAt }]);
+    if (!claimed) throw new AppException("SESSION_LEASED", "Another workflow or tool holds this session", 409);
+    this.changed(hostId);
+    return leaseView(leaseId, hostId, target, expiresAt, null);
+  }
+
+  async renewLease(organizationId: string, leaseId: string, ttlMs = LEASE_DEFAULT_MS): Promise<LeaseView> {
+    const slot = await this.slots.byHolder(leaseId, "lease");
+    if (!slot || slot.organizationId !== organizationId) throw new AppException("LEASE_NOT_FOUND", "Lease not found or expired", 404);
+    const expiresAt = new Date(this.now() + clampLease(ttlMs));
+    await this.slots.extend(leaseId, expiresAt);
+    const parsed = parseSessionResource(slot.resource, "lease");
+    if (!parsed) throw new AppException("LEASE_NOT_FOUND", "Lease not found or expired", 404);
+    return leaseView(leaseId, slot.hostId, parsed, expiresAt, slot.intervenedAt);
+  }
+
+  async releaseLease(organizationId: string, leaseId: string): Promise<{ released: boolean }> {
+    const slot = await this.slots.byHolder(leaseId, "lease");
+    if (!slot || slot.organizationId !== organizationId) return { released: false };
+    await this.slots.release(leaseId);
+    this.changed(slot.hostId);
+    return { released: true };
+  }
+
+  /**
+   * A person typed into a leased session: the lease stops taking dispatches until its
+   * holder lets go, so a workflow never types over somebody who stepped in.
+   */
+  async noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void> {
+    const leases = await this.slots.forHosts([hostId], "lease");
+    for (const slot of leases) {
+      if (slot.intervenedAt) continue;
+      const parsed = parseSessionResource(slot.resource, "lease");
+      if (!parsed) continue;
+      const session = sessions.find((candidate) => sessionKeyOf(candidate, parsed.backend) === parsed.sessionKey);
+      const typed = session?.activity?.humanInputAt;
+      // ⚠ THE AGENT REPORTS WHOLE SECONDS AND THE LEASE HAS MILLISECONDS. A key pressed
+      // in the second the lease was taken reads as earlier than it, so the person gets
+      // the whole second: a false intervention pauses a workflow until somebody releases
+      // it, a missed one lets it type over them.
+      if (typed === undefined || (typed + 1) * 1000 <= slot.createdAt.getTime()) continue;
+      await this.slots.markIntervened(slot.id, new Date(Math.max(typed * 1000, slot.createdAt.getTime())));
+      this.changed(hostId);
+    }
+  }
+
+  // ---------------------------------------------------------------- the queue
+
+  /** The job handler. Idempotent: a duplicate or late job finds nothing to do. */
+  async run(payload: unknown): Promise<void> {
+    const id = typeof payload === "object" && payload !== null && "id" in payload && typeof payload.id === "string" ? payload.id : null;
+    if (!id) return;
+    const row = await this.repos.dispatches.findOne({ where: { id } });
+    if (!row || row.status !== "queued") return;
+    if (this.now() - row.createdAt.getTime() > QUEUE_TTL_MS) {
+      await this.close(row, "expired", "QUEUE_EXPIRED", "Nothing could run it before it expired");
+      return;
+    }
+    // First come, first served on one session: the oldest waiter goes, not this one.
+    // Found by ordering rather than by comparing stamps, which a database may store
+    // at another precision than the parameter it is compared with.
+    const oldest = await this.repos.dispatches.findOne({
+      where: { hostId: row.hostId, backend: row.backend, sessionKey: row.sessionKey, status: "queued" },
+      order: { createdAt: "ASC", id: "ASC" },
+    });
+    if (oldest && oldest.id !== row.id) {
+      await this.wake(oldest.id);
+      return;
+    }
+    const refusal = await this.gate(row.organizationId, row.hostId, { backend: row.backend, sessionKey: row.sessionKey }, row.leaseId);
+    if (refusal) {
+      // Offline at request time is refused; gone since then is waited out until the row expires.
+      if (refusal.code === "HOST_OFFLINE") {
+        await this.wake(row.id, this.retryDelay(row));
+        return;
+      }
+      await this.close(row, "refused", refusal.code, refusal.message);
+      return;
+    }
+    const timeoutMs = row.request?.timeoutMs ?? 60_000;
+    const expiresAt = new Date(this.now() + timeoutMs + SERVER_GRACE_MS + SLOT_GRACE_MS);
+    const resources = [sessionResource(row.hostId, row.backend, row.sessionKey)];
+    if (row.action === "start") resources.push(aiStartResource(row.hostId));
+    const claimed = await this.slots.claim(resources.map((resource) => ({
+      resource,
+      organizationId: row.organizationId,
+      hostId: row.hostId,
+      kind: "dispatch" as const,
+      holderId: row.id,
+      expiresAt,
+    })));
+    // Held by another dispatch: its release wakes this row.
+    if (!claimed) return;
+    const moved = await this.repos.dispatches.update(
+      { id: row.id, status: "queued" },
+      { status: "sent", sentAt: new Date(this.now()), attempts: row.attempts + 1 },
+    );
+    if (!moved.affected) {
+      await this.releaseAndWake(row.id);
+      return;
+    }
+    this.changed(row.hostId);
+    const frame = dispatchFrame(row, timeoutMs);
+    if (!this.transport.sendToHost(row.hostId, frame)) {
+      // Never left this process, so sending it later cannot type it twice.
+      await this.settle(row.hostId, { commandId: row.id, code: "HOST_OFFLINE", message: "The host's agent is not connected", lines: [] });
+      return;
+    }
+    const timer = setTimeout(() => {
+      void this.settle(row.hostId, { commandId: row.id, code: "AGENT_SILENT", message: "The agent did not answer before the deadline", lines: [] })
+        .catch((error: unknown) => this.logger.warn(`Settle silent dispatch failed id=${row.id}: ${String(error)}`));
+    }, timeoutMs + SERVER_GRACE_MS);
+    // Never what keeps the process alive: after a restart the sweeper decides instead.
+    timer.unref?.();
+    this.timers.set(row.id, { hostId: row.hostId, timer });
+  }
+
+  /**
+   * An agent's answer, or this process's own verdict on a missing one. The row is moved
+   * only from `sent`, so a late answer after the sweeper already decided changes nothing.
+   */
+  async settle(hostId: string, result: DispatchResult): Promise<void> {
+    const pending = this.timers.get(result.commandId);
+    if (pending) {
+      clearTimeout(pending.timer);
+      this.timers.delete(result.commandId);
+    }
+    const row = await this.repos.dispatches.findOne({ where: { id: result.commandId, hostId } });
+    if (!row || row.status !== "sent") return;
+    const outcome = outcomeOf(row.action, result.code);
+    if (outcome === "retry" && this.now() - row.createdAt.getTime() < QUEUE_TTL_MS) {
+      const back = await this.repos.dispatches.update({ id: row.id, status: "sent" }, { status: "queued", code: result.code });
+      if (back.affected) {
+        // ⚠ RELEASED WITHOUT WAKING. This row is now the session's oldest waiter, so the
+        // usual wakeup would run it again at once instead of after the back-off; the
+        // newer rows behind it defer to it anyway.
+        await this.slots.release(row.id);
+        await this.wake(row.id, this.retryDelay(row));
+        this.changed(row.hostId);
+      }
+      return;
+    }
+    const status: DispatchStatus = outcome === "retry" ? "expired" : outcome;
+    await this.close(row, status, result.code, result.message || null, result.activity ?? null, row.action === "screen" ? result.lines : null, "sent");
+  }
+
+  /** Drops the in-process deadlines; the slots' expiry covers what they would have decided. */
+  stop(): void {
+    for (const pending of this.timers.values()) clearTimeout(pending.timer);
+    this.timers.clear();
+  }
+
+  /** The minute schedule. */
+  async sweep(): Promise<void> {
+    const now = this.now();
+    for (const slot of await this.slots.expire()) {
+      if (slot.kind === "lease") {
+        this.changed(slot.hostId);
+        continue;
+      }
+      const row = await this.repos.dispatches.findOne({ where: { id: slot.holderId } });
+      if (row?.status === "sent") {
+        await this.settle(row.hostId, { commandId: row.id, code: "AGENT_SILENT", message: "No answer arrived before the slot expired", lines: [] });
+      }
+      await this.wakeWaitersOf([slot.resource]);
+    }
+    const queued = await this.repos.dispatches.find({ where: { status: "queued" }, order: { createdAt: "ASC" }, take: 500 });
+    for (const row of queued) {
+      if (now - row.createdAt.getTime() > QUEUE_TTL_MS) {
+        await this.close(row, "expired", "QUEUE_EXPIRED", "Nothing could run it before it expired");
+      } else if (now - row.updatedAt.getTime() > MISSED_WAKEUP_MS) {
+        await this.wake(row.id);
+      }
+    }
+    const cutoff = new Date(now - RETENTION_MS);
+    await this.repos.dispatches.delete({ status: In(FINAL as DispatchStatus[]), createdAt: LessThan(cutoff) });
+  }
+
+  // ---------------------------------------------------------------- internals
+
+  /** Longer the longer it has waited, so a host that stays away costs a handful of jobs. */
+  private retryDelay(row: SessionDispatch): number {
+    const age = this.now() - row.createdAt.getTime();
+    return Math.min(30_000, Math.max(2_000, Math.round(age / 4)));
+  }
+
+  private async gate(organizationId: string, hostId: string, target: DispatchTarget, leaseId: string | null): Promise<AppException | null> {
+    if (!(await this.enabled())) {
+      return new AppException("AUTOMATION_DISABLED", "Automated input is turned off on this server", 403);
+    }
+    if ((await this.settings.resolve(organizationId)).automationPaused) {
+      return new AppException("AUTOMATION_PAUSED", "Automated input is paused for this fleet", 409);
+    }
+    let host: Host;
+    try {
+      host = await this.hosts.get(organizationId, hostId, target.backend === "native");
+    } catch (error: unknown) {
+      if (error instanceof AppException) return error;
+      throw error;
+    }
+    if (!host.enabled) return new AppException("HOST_DISABLED", "This host is disabled", 409);
+    if (!(await this.isEnabled(hostId, target))) {
+      return new AppException("SESSION_AUTOMATION_OFF", "Automated input is not allowed in this session. Allow it from the pane menu first.", 409);
+    }
+    const lease = await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey));
+    if (lease && lease.holderId !== leaseId) {
+      return new AppException("SESSION_LEASED", "Another workflow or tool holds this session", 409);
+    }
+    if (leaseId && !lease) return new AppException("LEASE_NOT_FOUND", "Lease not found or expired", 409);
+    if (lease?.intervenedAt) {
+      return new AppException("LEASE_INTERVENED", "A person typed into this session; release the lease to continue", 409);
+    }
+    if (!this.transport.isConnected(hostId)) {
+      return new AppException("HOST_OFFLINE", "This host's agent is not connected", 409);
+    }
+    const ability = this.transport.terminalAbility(hostId);
+    if (ability.dispatch === undefined) {
+      return new AppException("HOST_DISPATCH_UNSUPPORTED", "This host's agent is too old to take automated input. Update it from the dashboard.", 409);
+    }
+    if (!ability.dispatch) {
+      return new AppException("DISPATCH_DISABLED", "Automated input is turned off on this host", 409);
+    }
+    return null;
+  }
+
+  private async wake(id: string, delayMs = 0): Promise<void> {
+    try {
+      await this.queue.enqueue(DISPATCH_JOB, { id }, delayMs > 0 ? { delayMs } : undefined);
+      await this.repos.dispatches.update({ id, status: "queued" }, { updatedAt: new Date(this.now()) });
+    } catch (error: unknown) {
+      // The sweeper wakes it within a minute.
+      this.logger.warn(`Enqueue dispatch failed id=${id}: ${String(error)}`);
+    }
+  }
+
+  private async releaseAndWake(holderId: string): Promise<void> {
+    await this.wakeWaitersOf(await this.slots.release(holderId));
+  }
+
+  /** The oldest waiter of each freed resource goes next. */
+  private async wakeWaitersOf(resources: string[]): Promise<void> {
+    for (const resource of resources) {
+      const session = parseSessionResource(resource, "session");
+      if (session) {
+        const next = await this.repos.dispatches.findOne({
+          where: { hostId: session.hostId, backend: session.backend, sessionKey: session.sessionKey, status: "queued" },
+          order: { createdAt: "ASC" },
+        });
+        if (next) await this.wake(next.id);
+        continue;
+      }
+      const start = /^host:([0-9a-f-]{36}):ai-start$/.exec(resource);
+      if (start?.[1]) {
+        const next = await this.repos.dispatches.findOne({ where: { hostId: start[1], action: "start", status: "queued" }, order: { createdAt: "ASC" } });
+        if (next) await this.wake(next.id);
+      }
+    }
+  }
+
+  private async close(
+    row: SessionDispatch,
+    status: DispatchStatus,
+    code: string,
+    message: string | null,
+    activity: MuxActivity | null = null,
+    lines: string[] | null = null,
+    from: DispatchStatus = "queued",
+  ): Promise<void> {
+    const moved = await this.repos.dispatches.update(
+      { id: row.id, status: from },
+      {
+        status,
+        code,
+        message: message ? message.slice(0, 512) : null,
+        activity,
+        lines,
+        finishedAt: new Date(this.now()),
+        // ⚠ THE TEXT GOES THE MOMENT IT IS NO LONGER NEEDED.
+        request: withoutText(row.request),
+      },
+    );
+    if (!moved.affected) return;
+    await this.releaseAndWake(row.id);
+    const closed = await this.repos.dispatches.findOne({ where: { id: row.id } });
+    if (closed) {
+      for (const resolve of this.waiters.get(row.id) ?? []) resolve(closed);
+      this.outcome(closed);
+    }
+    this.changed(row.hostId);
+  }
+}
+
+export function automationKey(hostId: string, backend: string, sessionKey: string): string {
+  return `${hostId}/${backend}/${sessionKey}`;
+}
+
+export function sessionKeyOf(session: MuxSession, backend: DispatchBackend): string | null {
+  if ((session.backend ?? "tmux") !== backend) return null;
+  return backend === "native" ? session.sessionId ?? null : session.tmuxId ?? null;
+}
+
+export function toView(row: SessionDispatch): DispatchView {
+  return {
+    id: row.id,
+    hostId: row.hostId,
+    backend: row.backend,
+    sessionKey: row.sessionKey,
+    action: row.action,
+    status: row.status,
+    code: row.code,
+    message: row.message,
+    textBytes: row.textBytes,
+    attempts: row.attempts,
+    activity: row.activity,
+    lines: row.lines ?? [],
+    via: row.via,
+    requestedByName: row.requestedByName,
+    createdAt: row.createdAt.toISOString(),
+    sentAt: row.sentAt?.toISOString() ?? null,
+    finishedAt: row.finishedAt?.toISOString() ?? null,
+  };
+}
+
+function dispatchFrame(row: SessionDispatch, timeoutMs: number): AgentDownstream {
+  const request = row.request ?? {};
+  return {
+    type: "dispatch",
+    dispatch: {
+      commandId: row.id,
+      backend: row.backend,
+      ...(row.backend === "native" ? { sessionId: row.sessionKey } : { tmuxId: row.sessionKey }),
+      action: row.action,
+      text: request.text ?? "",
+      submit: request.submit ?? true,
+      ...(request.program ? { program: request.program } : {}),
+      ...(request.model ? { model: request.model } : {}),
+      ...(request.effort ? { effort: request.effort } : {}),
+      permissionMode: request.permissionMode ?? "default",
+      ...(request.cwd ? { cwd: request.cwd } : {}),
+      timeoutMs,
+    },
+  };
+}
+
+function withoutText(request: DispatchRequest | null): DispatchRequest | null {
+  if (!request) return null;
+  const { text: _text, ...rest } = request;
+  return rest;
+}
+
+function clampLease(ttlMs: number): number {
+  return Math.min(LEASE_MAX_MS, Math.max(60_000, Math.trunc(ttlMs)));
+}
+
+function leaseView(leaseId: string, hostId: string, target: DispatchTarget, expiresAt: Date, intervenedAt: Date | null): LeaseView {
+  return {
+    leaseId,
+    hostId,
+    backend: target.backend,
+    sessionKey: target.sessionKey,
+    expiresAt: expiresAt.toISOString(),
+    intervenedAt: intervenedAt?.toISOString() ?? null,
+  };
+}
+
+function parseSessionResource(resource: string, prefix: "session" | "lease"): (DispatchTarget & { hostId: string }) | null {
+  const match = new RegExp(`^${prefix}:([0-9a-f-]{36})/(native|tmux)/(.+)$`).exec(resource);
+  if (!match?.[1] || !match[2] || !match[3]) return null;
+  return { hostId: match[1], backend: match[2] as DispatchBackend, sessionKey: match[3] };
+}

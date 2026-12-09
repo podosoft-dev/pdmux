@@ -129,7 +129,7 @@ export class HostVmsService {
   connect(): void {
     this.hosts.addRemovingGuard((hostId, organizationId) => this.guardRemoval(organizationId, hostId));
     this.hosts.addMovingGuard((hostId, organizationId) => this.guardMove(organizationId, hostId));
-    this.hosts.setViewExtension((organizationId, views) => this.decorate(organizationId, views));
+    this.hosts.addViewExtension((organizationId, views) => this.decorate(organizationId, views));
   }
 
   async link(organizationId: string, hostId: string, input: LinkInput): Promise<HostVmView> {

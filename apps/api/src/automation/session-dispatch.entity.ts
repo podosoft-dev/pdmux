@@ -1,0 +1,107 @@
+import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, UpdateDateColumn } from "typeorm";
+
+import type { MuxActivity } from "@pdmux/protocol";
+import { Host } from "../hosts/host.entity";
+
+export type DispatchStatus = "queued" | "sent" | "done" | "refused" | "failed" | "needs-attention" | "expired";
+
+/** What a dispatch sends; only a queued one still holds its text. */
+export interface DispatchRequest {
+  text?: string;
+  submit?: boolean;
+  program?: string;
+  model?: string;
+  effort?: string;
+  permissionMode?: "default" | "acceptEdits" | "bypass";
+  cwd?: string;
+  timeoutMs?: number;
+}
+
+/**
+ * One request to type into, start in, or read a session, recorded BEFORE it is sent.
+ *
+ * ⚠ THE ID IS WRITTEN FIRST SO A LOST ANSWER IS NEVER RESENT. When the agent's result
+ * does not arrive (the socket dropped, the process died), nobody can tell whether the
+ * text went in; sending it again could submit a prompt twice. The row then becomes
+ * `needs-attention` and a person decides.
+ *
+ * ⚠ THE TEXT LIVES HERE ONLY WHILE IT IS NEEDED. A prompt can carry anything the
+ * caller had, so it is wiped the moment the row reaches an outcome; the audit log
+ * records its length, never its body, and the queue carries only this row's id.
+ */
+@Entity("session_dispatches")
+@Index(["hostId", "status"])
+@Index(["status", "createdAt"])
+export class SessionDispatch {
+  /** Also the agent frame's `commandId`. */
+  @PrimaryColumn({ type: "uuid" })
+  id!: string;
+
+  @Column({ type: "varchar", length: 128 })
+  organizationId!: string;
+
+  @Column({ type: "uuid" })
+  hostId!: string;
+
+  @ManyToOne(() => Host, { onDelete: "CASCADE" })
+  @JoinColumn({ name: "hostId" })
+  host?: Host;
+
+  @Column({ type: "varchar", length: 8 })
+  backend!: "native" | "tmux";
+
+  @Column({ type: "varchar", length: 64 })
+  sessionKey!: string;
+
+  @Column({ type: "varchar", length: 8 })
+  action!: "send" | "start" | "screen";
+
+  @Column({ type: "varchar", length: 16 })
+  status!: DispatchStatus;
+
+  @Column({ type: "jsonb", nullable: true })
+  request!: DispatchRequest | null;
+
+  @Column({ type: "integer" })
+  textBytes!: number;
+
+  @Column({ type: "uuid", nullable: true })
+  leaseId!: string | null;
+
+  @Column({ type: "integer" })
+  attempts!: number;
+
+  @Column({ type: "varchar", length: 64, nullable: true })
+  code!: string | null;
+
+  @Column({ type: "varchar", length: 512, nullable: true })
+  message!: string | null;
+
+  @Column({ type: "jsonb", nullable: true })
+  activity!: MuxActivity | null;
+
+  /** A `screen` dispatch's rows, kept until the row is pruned. */
+  @Column({ type: "jsonb", nullable: true })
+  lines!: string[] | null;
+
+  @Column({ type: "varchar", length: 8 })
+  via!: "web" | "mcp";
+
+  @Column({ type: "varchar", length: 128 })
+  requestedById!: string;
+
+  @Column({ type: "varchar", length: 255 })
+  requestedByName!: string;
+
+  @Column({ type: "timestamptz", nullable: true })
+  sentAt!: Date | null;
+
+  @Column({ type: "timestamptz", nullable: true })
+  finishedAt!: Date | null;
+
+  @CreateDateColumn({ type: "timestamptz" })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ type: "timestamptz" })
+  updatedAt!: Date;
+}

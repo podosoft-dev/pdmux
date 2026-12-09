@@ -4,6 +4,9 @@ import type { DataSourceOptions } from "typeorm";
 import { AgentAuthFailure } from "../agents/agent-auth-failure.entity";
 import { AgentEnrollment } from "../agents/agent-enrollment.entity";
 import { AgentToken } from "../agents/agent-token.entity";
+import { AutomationSlot } from "../automation/automation-slot.entity";
+import { SessionAutomation } from "../automation/session-automation.entity";
+import { SessionDispatch } from "../automation/session-dispatch.entity";
 import { FileTransfer, FileTransferEntry } from "../file-transfers/file-transfer.entity";
 import { FleetSetting } from "../fleet/fleet-setting.entity";
 import { RepoCommit } from "../git/repo-commit.entity";
@@ -38,6 +41,7 @@ export const APP_ENTITIES = [
   AgentAuthFailure,
   AgentEnrollment,
   AgentToken,
+  AutomationSlot,
   FleetSetting,
   Host,
   HostConnector,
@@ -50,6 +54,8 @@ export const APP_ENTITIES = [
   RepoCommit,
   RepoRef,
   ServiceExposure,
+  SessionAutomation,
+  SessionDispatch,
   UserHostPref,
   UserLayout,
   UserMcpKey,

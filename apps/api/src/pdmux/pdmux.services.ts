@@ -25,7 +25,14 @@ import { AUDIT } from "../audit/audit.module";
 import type { AuditService } from "../audit/audit.service";
 import type { AuthService } from "../auth/auth.service";
 import { AUTH } from "../auth/auth.module";
-import { EVENTS, OBJECT_STORAGE } from "@podosoft/podokit-runtime";
+import { EVENTS, JOBS, OBJECT_STORAGE } from "@podosoft/podokit-runtime";
+import { recordAudit } from "../audit/audit-events";
+import { automationEnabled } from "../automation/automation-enabled";
+import { AutomationSlot } from "../automation/automation-slot.entity";
+import { AutomationSlots } from "../automation/automation-slots";
+import { SessionAutomation } from "../automation/session-automation.entity";
+import { SessionDispatch } from "../automation/session-dispatch.entity";
+import { DISPATCH_JOB, DISPATCH_SWEEP_JOB, SessionDispatchService } from "../automation/session-dispatch.service";
 import type { AppEnv } from "../config/env.validation";
 import { PROVIDERS } from "../config/providers";
 import type { ServiceKey, ServiceRegistry } from "../core/services";
@@ -120,6 +127,7 @@ export interface PdmuxServices {
   metricsRetention: MetricsRetentionService;
   cloudflare: CloudflareService;
   hostEvents: HostEvents;
+  sessionDispatch: SessionDispatchService;
 }
 
 export const PDMUX = Symbol("pdmux") as ServiceKey<PdmuxServices>;
@@ -249,6 +257,32 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     events.publish(event);
   });
 
+  // Automated input into sessions. Every request goes through PodoKit's queue and the
+  // slots table; the job runs here, in the process that holds the agent sockets.
+  const queue = services.resolve(JOBS);
+  const sessionDispatch = new SessionDispatchService(
+    { dispatches: dataSource.getRepository(SessionDispatch), automations: dataSource.getRepository(SessionAutomation) },
+    new AutomationSlots(dataSource, dataSource.getRepository(AutomationSlot)),
+    hosts,
+    fleetSettings,
+    agentRegistry,
+    queue,
+    automationEnabled,
+  );
+  sessionDispatch.onChange((hostId) => events.publish({ type: "host.automation-changed", hostId }));
+  // The request was audited when it was made; this records what came of it. Length
+  // and code only: the text is the caller's, and never part of the trail.
+  sessionDispatch.onOutcome((row) => void recordAudit({
+    action: `session.dispatch.${row.status}`,
+    actorId: row.requestedById,
+    actorName: row.requestedByName,
+    targetType: "host",
+    targetId: row.hostId,
+    metadata: { dispatchId: row.id, action: row.action, backend: row.backend, sessionKey: row.sessionKey, code: row.code, textBytes: row.textBytes, via: row.via },
+  }).catch(() => undefined));
+  hosts.addViewExtension(async (_organizationId, views) => sessionDispatch.decorate(views));
+  agentIngest.setDispatches(sessionDispatch);
+
   const authority = new McpAuthorityService(dataSource);
   const hostMcpKeys = new HostMcpKeysService(dataSource.getRepository(HostMcpKey), hosts);
   const userMcpKeys = new UserMcpKeysService(dataSource.getRepository(UserMcpKey), authority);
@@ -296,6 +330,9 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     configPush.connect();
     detailRequests.connect();
     terminalRelay.attach();
+    void queue.process(DISPATCH_JOB, (payload) => sessionDispatch.run(payload));
+    void queue.process(DISPATCH_SWEEP_JOB, () => sessionDispatch.sweep());
+    void queue.schedule(DISPATCH_SWEEP_JOB, DISPATCH_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
   });
   // Registered after the database, so it closes first.
   services.register(PDMUX_LIFECYCLE, terminalRelay, () => terminalRelay.detach());
@@ -335,6 +372,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     metricsRetention,
     cloudflare,
     hostEvents: events,
+    sessionDispatch,
   };
   services.register(PDMUX, result);
   return result;

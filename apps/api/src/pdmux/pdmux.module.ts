@@ -1,6 +1,7 @@
 import { AGENT_WS_PATH, TERMINAL_WS_PATH } from "@pdmux/protocol";
 import { Elysia } from "elysia";
 import { ACCESS_POLICY, type PodokitModule } from "../core/services";
+import { automationHttpPlugin } from "../automation/automation.http";
 import { pdmuxHttpPlugin } from "./pdmux.http";
 import { createPdmuxServices } from "./pdmux.services";
 import { PdmuxGateway } from "./pdmux.gateway";
@@ -23,5 +24,6 @@ export const pdmuxModule: PodokitModule = {
   },
   plugin: (context) => new Elysia({ name: "pdmux" })
     .use(pdmuxHttpPlugin(context))
+    .use(automationHttpPlugin(context))
     .use(pdmuxWsPlugin(context)),
 };

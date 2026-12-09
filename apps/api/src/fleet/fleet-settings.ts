@@ -89,6 +89,15 @@ export interface FleetSettings {
    * it is sent either way.
    */
   agentAutoUpdate: boolean;
+  /**
+   * Stops every automated input into this fleet's sessions: queued dispatches are
+   * refused when their turn comes, and new ones are refused at once. The stop button
+   * for automation, next to the per-session opt-in and each host's own `"dispatch":
+   * false`.
+   *
+   * ⚠ NOT PUSHED TO AGENTS. The server stops sending; the agents are not told.
+   */
+  automationPaused: boolean;
 }
 
 export const FLEET_SETTING_DEFAULTS: FleetSettings = {
@@ -114,6 +123,7 @@ export const FLEET_SETTING_DEFAULTS: FleetSettings = {
   // credential shape it never asked for.
   mcpUserTokens: false,
   agentAutoUpdate: true,
+  automationPaused: false,
 };
 
 export const FLEET_SETTING_KEYS = Object.keys(FLEET_SETTING_DEFAULTS) as (keyof FleetSettings)[];
@@ -200,6 +210,10 @@ export function resolveFleetSettings(rows: { key: string; value: string }[]): Fl
       case "agentAutoUpdate":
         // The reverse of the switch above: only the exact string turns it off.
         out.agentAutoUpdate = row.value !== "false";
+        break;
+      case "automationPaused":
+        // A stop switch: only the exact string releases it, so a damaged row stops.
+        out.automationPaused = row.value !== "false";
         break;
       default:
         break;
