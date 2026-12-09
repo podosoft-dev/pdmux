@@ -1,0 +1,133 @@
+<script lang="ts">
+  /**
+   * The workflow graph, drawn with Svelte Flow.
+   *
+   * ⚠ THE DEFINITION IS THE SOURCE; THE LIBRARY'S ARRAYS ARE A VIEW OF IT. They are
+   * rebuilt whenever the definition or its issues change, and every meaningful thing the
+   * library reports — a drag that ended, a connection, a delete key — is handed up as
+   * an event for the editor to turn into a new definition (`graph.ts`). The library
+   * never adds an edge on its own (`onbeforeconnect` returns false): an edge it made
+   * would be one `parseWorkflow` never saw.
+   *
+   * Read-only when `editable` is false, with `statuses` colouring the cards — the run
+   * screen draws a run with this same component.
+   */
+  import { untrack } from "svelte";
+  import { Background, SvelteFlow, SvelteFlowProvider, type Connection } from "@xyflow/svelte";
+  import "@xyflow/svelte/dist/style.css";
+  import { mode } from "mode-watcher";
+  import type { WorkflowDefinition } from "@pdmux/core";
+  import { getI18n } from "#lib/i18n/index.js";
+  import { provideCanvasActions } from "../canvas-context";
+  import { toFlowEdges, toFlowNodes, type WorkflowFlowEdge, type WorkflowFlowNode } from "../canvas-model";
+  import type { IssueIndex, Point } from "../graph";
+  import CanvasControls from "./canvas-controls.svelte";
+  import WorkflowEdge from "./workflow-edge.svelte";
+  import WorkflowNode from "./workflow-node.svelte";
+
+  let {
+    definition,
+    issues,
+    editable = false,
+    statuses,
+    fitKey = 0,
+    onNodeClick,
+    onPaneClick,
+    onConnect,
+    onMove,
+    onDelete,
+    onInsert,
+    onEdgeCondition,
+  }: {
+    definition: WorkflowDefinition;
+    issues: IssueIndex;
+    editable?: boolean;
+    statuses?: ReadonlyMap<string, string>;
+    fitKey?: number;
+    onNodeClick?: (id: string) => void;
+    onPaneClick?: () => void;
+    onConnect?: (from: string, to: string) => void;
+    onMove?: (positions: Map<string, Point>) => void;
+    onDelete?: (nodeIds: string[], edgeIds: string[]) => void;
+    onInsert?: (edgeId: string, type: string) => void;
+    onEdgeCondition?: (edgeId: string, when: string) => void;
+  } = $props();
+
+  const i18n = getI18n();
+  const nodeTypes = { workflow: WorkflowNode };
+  const edgeTypes = { workflow: WorkflowEdge };
+
+  let nodes = $state.raw<WorkflowFlowNode[]>([]);
+  let edges = $state.raw<WorkflowFlowEdge[]>([]);
+
+  $effect(() => {
+    const next = { definition, issues, statuses, copy: i18n.t.workflows };
+    untrack(() => {
+      nodes = toFlowNodes(next.definition, next.issues, next.copy, nodes, next.statuses);
+      edges = toFlowEdges(next.definition, next.issues, next.copy, edges);
+    });
+  });
+
+  provideCanvasActions({
+    get editable() {
+      return editable;
+    },
+    insert: (edgeId, type) => onInsert?.(edgeId, type),
+    setCondition: (edgeId, when) => onEdgeCondition?.(edgeId, when),
+    removeEdge: (edgeId) => onDelete?.([], [edgeId]),
+  });
+
+  function connect(connection: Connection): false {
+    if (editable && connection.source !== connection.target) onConnect?.(connection.source, connection.target);
+    return false;
+  }
+
+  function dragStopped({ nodes: dragged }: { nodes: WorkflowFlowNode[] }): void {
+    if (!editable || dragged.length === 0) return;
+    onMove?.(new Map(dragged.map((node) => [node.id, node.position] as const)));
+  }
+
+  function deleted({ nodes: gone, edges: cut }: { nodes: WorkflowFlowNode[]; edges: WorkflowFlowEdge[] }): void {
+    if (!editable) return;
+    onDelete?.(gone.map((node) => node.id), cut.map((edge) => edge.id));
+  }
+</script>
+
+<!--
+  The theme reaches the library through its own variables, set to shadcn's tokens, so
+  the canvas follows light and dark with the rest of the app instead of its defaults.
+-->
+<div
+  class="relative h-full min-h-0 w-full"
+  role="group"
+  aria-label={i18n.t.workflows.editor.canvas}
+  data-testid="workflow-canvas"
+  style="--xy-background-color: var(--color-background); --xy-edge-stroke: var(--color-muted-foreground); --xy-edge-stroke-selected: var(--color-primary); --xy-connectionline-stroke: var(--color-primary); --xy-handle-border-color: var(--color-background); --xy-attribution-background-color: transparent; --xy-background-pattern-color: var(--color-border);"
+>
+  <SvelteFlowProvider>
+    <SvelteFlow
+      bind:nodes
+      bind:edges
+      {nodeTypes}
+      {edgeTypes}
+      fitView
+      fitViewOptions={{ padding: "24px", maxZoom: 1 }}
+      minZoom={0.2}
+      maxZoom={1.5}
+      forceColorMode={mode.current === "dark" ? "dark" : "light"}
+      nodesDraggable={editable}
+      nodesConnectable={editable}
+      elementsSelectable
+      deleteKey={editable ? ["Backspace", "Delete"] : null}
+      onbeforeconnect={connect}
+      onnodedragstop={dragStopped}
+      ondelete={deleted}
+      onnodeclick={({ node }) => onNodeClick?.(node.id)}
+      onpaneclick={() => onPaneClick?.()}
+      isValidConnection={(connection) => connection.source !== connection.target}
+    >
+      <Background gap={16} />
+      <CanvasControls {fitKey} />
+    </SvelteFlow>
+  </SvelteFlowProvider>
+</div>

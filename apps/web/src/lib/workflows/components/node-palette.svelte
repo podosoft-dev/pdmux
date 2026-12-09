@@ -1,0 +1,47 @@
+<script lang="ts">
+  /**
+   * The node types, grouped, from the registry in `@pdmux/core`. Used by "Add node" and
+   * by the "+" on an edge; `triggers` is off on an edge, since nothing leads into one.
+   */
+  import { isTriggerType } from "@pdmux/core";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import { getI18n } from "#lib/i18n/index.js";
+  import { NODE_TYPE_ORDER } from "../graph";
+  import { nodeIcon } from "../node-icons";
+  import { paletteGroup, typeLabel } from "../node-form";
+
+  let { triggers = true, onPick }: { triggers?: boolean; onPick: (type: string) => void } = $props();
+  const i18n = getI18n();
+  const copy = $derived(i18n.t.workflows);
+  const GROUPS = ["triggers", "session", "agent", "host", "flow"] as const;
+  const groups = $derived(
+    GROUPS.filter((group) => triggers || group !== "triggers").map((group) => ({
+      group,
+      types: NODE_TYPE_ORDER.filter((type) => paletteGroup(type) === group && (triggers || !isTriggerType(type))),
+    })),
+  );
+</script>
+
+<div class="grid gap-2" data-testid="workflow-palette">
+  {#each groups as { group, types } (group)}
+    <div class="grid gap-0.5">
+      <p class="text-muted-foreground px-2 pt-1 text-xs font-medium">{copy.editor.groups[group]}</p>
+      {#each types as type (type)}
+        {@const Icon = nodeIcon(type)}
+        <Button
+          variant="ghost"
+          class="h-auto min-h-9 w-full justify-start gap-2 px-2 py-1.5 text-left font-normal whitespace-normal pointer-coarse:min-h-11"
+          data-testid="workflow-palette-item"
+          data-node-type={type}
+          onclick={() => onPick(type)}
+        >
+          <Icon class="text-muted-foreground size-4 shrink-0" />
+          <span class="min-w-0 flex-1">
+            <span class="block truncate">{typeLabel(type, copy)}</span>
+            <span class="text-muted-foreground block truncate text-xs">{(copy.nodeTypes as Record<string, { description: string }>)[type]?.description ?? ""}</span>
+          </span>
+        </Button>
+      {/each}
+    </div>
+  {/each}
+</div>

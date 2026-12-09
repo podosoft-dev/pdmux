@@ -1,0 +1,44 @@
+<script lang="ts">
+  /**
+   * One card on the canvas: icon, title, a line of what it will do, and its problems.
+   *
+   * The size is fixed (`NODE_WIDTH` × `NODE_HEIGHT`) because the auto-layout and
+   * "insert on an edge" place cards by that size; a card that grew with its text would
+   * land on its neighbour. Long text is truncated here and read in full in the sheet.
+   */
+  import { Handle, Position, type NodeProps } from "@xyflow/svelte";
+  import { Badge } from "#lib/components/ui/badge/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import type { WorkflowFlowNode } from "../canvas-model";
+  import { nodeIcon } from "../node-icons";
+
+  let { data, selected }: NodeProps<WorkflowFlowNode> = $props();
+  const i18n = getI18n();
+  const Icon = $derived(nodeIcon(data.type));
+  // Under a named card, the type says what it is; an unnamed one already shows the type.
+  const detail = $derived(data.summary || (data.title !== data.typeLabel ? data.typeLabel : ""));
+</script>
+
+<div
+  class={[
+    "bg-card text-card-foreground flex h-full w-full flex-col justify-center gap-0.5 rounded-md border px-3 py-2 shadow-xs",
+    data.problems > 0 ? "border-destructive" : selected ? "border-primary ring-primary/30 ring-2" : "border-border",
+    data.trigger && "border-t-primary border-t-4",
+  ]}
+  data-testid="workflow-node"
+  data-node-id={data.id}
+  data-node-type={data.type}
+  data-problems={data.problems}
+  data-status={data.status}
+>
+  {#if !data.trigger}<Handle type="target" position={Position.Top} class="!bg-muted-foreground !size-2.5" />{/if}
+  <div class="flex min-w-0 items-center gap-2">
+    <Icon class="text-muted-foreground size-4 shrink-0" />
+    <span class="min-w-0 flex-1 truncate text-[0.8125rem] font-medium" title={data.title}>{data.title}</span>
+    {#if data.problems > 0}
+      <Badge variant="destructive" class="shrink-0" aria-label={fmt(i18n.t.workflows.editor.nodeProblems, { count: data.problems })} data-testid="workflow-node-problems">{data.problems}</Badge>
+    {/if}
+  </div>
+  {#if detail}<p class="text-muted-foreground min-w-0 truncate text-xs" title={detail}>{detail}</p>{/if}
+  <Handle type="source" position={Position.Bottom} class="!bg-muted-foreground !size-2.5" />
+</div>

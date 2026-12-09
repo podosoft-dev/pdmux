@@ -1,0 +1,373 @@
+<script lang="ts">
+  /**
+   * A node's settings, in a sheet beside the graph.
+   *
+   * The form is generated from the node type's spec (`nodeFields`), and every change goes
+   * straight into the draft, which `parseWorkflow` judges at once: the problems shown
+   * under a field are the parser's, filed by the path it reported (`issueField`). There
+   * is no "apply" — the draft is what the graph shows and what Save sends.
+   */
+  import { isTriggerType, WORKFLOW_NODE_TYPES, type WorkflowNode } from "@pdmux/core";
+  import TrashIcon from "@lucide/svelte/icons/trash-2";
+  import PlusIcon from "@lucide/svelte/icons/plus";
+  import XIcon from "@lucide/svelte/icons/x";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import { Checkbox } from "#lib/components/ui/checkbox/index.js";
+  import { Input } from "#lib/components/ui/input/index.js";
+  import { Label } from "#lib/components/ui/label/index.js";
+  import * as Select from "#lib/components/ui/select/index.js";
+  import * as Sheet from "#lib/components/ui/sheet/index.js";
+  import { Switch } from "#lib/components/ui/switch/index.js";
+  import { Textarea } from "#lib/components/ui/textarea/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import type { WorkflowEditor } from "../editor-state.svelte";
+  import { changeTrigger, issueField, NODE_TYPE_ORDER, replaceNode } from "../graph";
+  import { nodeIcon } from "../node-icons";
+  import {
+    constraintText,
+    EFFORT_CHOICES,
+    issueText,
+    linesOf,
+    nodeFields,
+    programChoices,
+    sessionChoices,
+    tagsOf,
+    typeLabel,
+    withField,
+    type FieldSpec,
+    type ScopedHost,
+  } from "../node-form";
+
+  let {
+    open = $bindable(false),
+    editor,
+    nodeId,
+    hosts,
+    editable,
+    onDeleteNode,
+  }: {
+    open?: boolean;
+    editor: WorkflowEditor;
+    nodeId: string | null;
+    hosts: readonly ScopedHost[];
+    editable: boolean;
+    onDeleteNode: (id: string) => void;
+  } = $props();
+
+  const i18n = getI18n();
+  const copy = $derived(i18n.t.workflows);
+  const node = $derived(editor.node(nodeId));
+  const problems = $derived(node ? (editor.index.byNode.get(node.id) ?? []) : []);
+  /** Fields drawn outside the spec's list: the node's own name, timeout, retry and onError. */
+  const OWN_FIELDS = new Set(["name", "timeoutMs", "retry", "onError"]);
+  /** Issues with a control to sit under; the rest are listed at the top. */
+  function onAField(issue: { path: string }): boolean {
+    const field = issueField(issue);
+    if (!field || !node) return false;
+    return OWN_FIELDS.has(field) || field in (WORKFLOW_NODE_TYPES[node.type]?.fields ?? {});
+  }
+  const nodeProblems = $derived(problems.filter((issue) => !onAField(issue)));
+  const fields = $derived(node ? nodeFields(node.type) : []);
+  const triggerTypes = NODE_TYPE_ORDER.filter((type) => isTriggerType(type));
+  const UNSET = "__unset__";
+  let content = $state<HTMLElement | null>(null);
+  /** Widgets a person types into; a choice from a list needs no length or range hint. */
+  const TYPED_WIDGETS = new Set(["text", "textarea", "number", "lines", "tags"]);
+
+  function fieldProblems(name: string): string[] {
+    const spec = node ? WORKFLOW_NODE_TYPES[node.type]?.fields[name] : undefined;
+    return problems.filter((issue) => issueField(issue) === name).map((issue) => issueText(issue, copy, spec));
+  }
+
+  function fieldLabel(name: string): string {
+    return (copy.fields as Record<string, string>)[name] ?? name;
+  }
+
+  function valueLabel(name: string, value: string): string {
+    return ((copy.values as Record<string, Record<string, string> | undefined>)[name] ?? {})[value] ?? value;
+  }
+
+  function update(next: WorkflowNode): void {
+    if (!node || !editable) return;
+    editor.apply(replaceNode(editor.draft, node.id, next));
+  }
+
+  function setField(name: string, value: unknown): void {
+    if (!node) return;
+    update({ ...node, config: withField(node.config, name, value) });
+  }
+
+  function setOwn(key: "name" | "timeoutMs" | "onError", value: string | number | undefined): void {
+    if (!node) return;
+    const next: WorkflowNode = { ...node };
+    if (value === undefined || value === "") delete next[key];
+    else if (key === "name" && typeof value === "string") next.name = value;
+    else if (key === "timeoutMs" && typeof value === "number") next.timeoutMs = value;
+    else if (key === "onError" && (value === "stop" || value === "continue")) next.onError = value;
+    update(next);
+  }
+
+  function setRetry(part: "attempts" | "delayMs", raw: string): void {
+    if (!node) return;
+    const current = node.retry ?? { attempts: 0, delayMs: 5_000 };
+    const value = raw === "" ? undefined : Number(raw);
+    const next: WorkflowNode = { ...node };
+    if (part === "attempts" && value === undefined) delete next.retry;
+    else next.retry = { ...current, [part]: value ?? 0 };
+    update(next);
+  }
+
+  function numberOf(raw: string): number | undefined {
+    if (raw.trim() === "") return undefined;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : undefined;
+  }
+
+  function text(value: unknown): string {
+    return typeof value === "string" ? value : "";
+  }
+
+  type OptionRow = { id: string; label: string };
+  function optionsOf(value: unknown): OptionRow[] {
+    if (!Array.isArray(value)) return [];
+    return value.map((option) => {
+      const record = option !== null && typeof option === "object" ? (option as Record<string, unknown>) : {};
+      return { id: text(record.id), label: text(record.label) };
+    });
+  }
+
+  function setOption(index: number, part: "id" | "label", value: string): void {
+    if (!node) return;
+    const rows = optionsOf(node.config.options).map((row, at) => (at === index ? { ...row, [part]: value } : row));
+    setField("options", rows);
+  }
+
+  function addOption(): void {
+    if (!node) return;
+    const rows = optionsOf(node.config.options);
+    const taken = new Set(rows.map((row) => row.id));
+    let n = rows.length + 1;
+    while (taken.has(`option${n}`)) n++;
+    setField("options", [...rows, { id: `option${n}`, label: `Option ${n}` }]);
+  }
+
+  function removeOption(index: number): void {
+    if (!node) return;
+    setField("options", optionsOf(node.config.options).filter((_, at) => at !== index));
+  }
+
+  function toggleHost(id: string, on: boolean): void {
+    if (!node) return;
+    const current = Array.isArray(node.config.hostIds) ? node.config.hostIds.map(String) : [];
+    setField("hostIds", on ? [...new Set([...current, id])] : current.filter((value) => value !== id));
+  }
+</script>
+
+{#snippet hint(spec: FieldSpec)}
+  {@const constraint = constraintText(spec.field, copy)}
+  {#if spec.field.kind === "template" || spec.field.kind === "templates"}
+    <p class="text-muted-foreground text-xs">{copy.sheet.templateHint}</p>
+  {:else if constraint && TYPED_WIDGETS.has(spec.widget)}
+    <p class="text-muted-foreground text-xs">{constraint}</p>
+  {/if}
+{/snippet}
+
+{#snippet control(current: WorkflowNode, spec: FieldSpec)}
+  {@const id = `node-${current.id}-${spec.name}`}
+  {@const value = current.config[spec.name]}
+  {#if spec.widget === "text"}
+    <Input {id} value={text(value)} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value)} data-testid="workflow-field-input" />
+  {:else if spec.widget === "textarea"}
+    <Textarea {id} rows={6} value={text(value)} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value)} data-testid="workflow-field-input" />
+  {:else if spec.widget === "number"}
+    <Input {id} type="number" inputmode="numeric" value={typeof value === "number" ? String(value) : ""} disabled={!editable} oninput={(event) => setField(spec.name, numberOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+  {:else if spec.widget === "switch"}
+    <Switch {id} checked={value === true} disabled={!editable} onCheckedChange={(checked) => setField(spec.name, checked)} data-testid="workflow-field-input" />
+  {:else if spec.widget === "lines"}
+    <Textarea {id} rows={3} class="font-mono text-xs" value={Array.isArray(value) ? value.join("\n") : ""} disabled={!editable} oninput={(event) => setField(spec.name, linesOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+    <p class="text-muted-foreground text-xs">{copy.sheet.onePerLine}</p>
+  {:else if spec.widget === "tags"}
+    <Input {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} onchange={(event) => setField(spec.name, tagsOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+    <p class="text-muted-foreground text-xs">{copy.sheet.commaSeparated}</p>
+  {:else if spec.widget === "select"}
+    <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
+      <Select.Trigger {id} class="w-full" data-testid="workflow-field-select">{text(value) ? valueLabel(spec.name, text(value)) : copy.sheet.unset}</Select.Trigger>
+      <Select.Content>
+        {#if !spec.field.required}<Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>{/if}
+        {#each spec.field.values ?? [] as option (option)}<Select.Item value={option}>{valueLabel(spec.name, option)}</Select.Item>{/each}
+      </Select.Content>
+    </Select.Root>
+  {:else if spec.widget === "session"}
+    {@const picks = sessionChoices(editor.draft, current)}
+    <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
+      <Select.Trigger {id} class="w-full" data-testid="workflow-field-select">{text(value) || copy.sheet.automatic}</Select.Trigger>
+      <Select.Content>
+        <Select.Item value={UNSET}>{copy.sheet.automatic}</Select.Item>
+        {#each picks as pick (pick)}<Select.Item value={pick}>{pick}</Select.Item>{/each}
+      </Select.Content>
+    </Select.Root>
+  {:else if spec.widget === "program"}
+    {@const choices = programChoices(hosts, editor.draft, current)}
+    {@const chosen = text(value)}
+    <Select.Root type="single" value={chosen || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
+      <Select.Trigger {id} class="w-full" data-testid="workflow-field-program">{chosen ? (choices.programs.includes(chosen) ? chosen : fmt(copy.sheet.programNotReported, { program: chosen })) : copy.sheet.unset}</Select.Trigger>
+      <Select.Content>
+        {#if !spec.field.required}<Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>{/if}
+        {#each choices.programs as program (program)}<Select.Item value={program} data-testid="workflow-program-option">{program}</Select.Item>{/each}
+        {#if chosen && !choices.programs.includes(chosen)}<Select.Item value={chosen}>{fmt(copy.sheet.programNotReported, { program: chosen })}</Select.Item>{/if}
+      </Select.Content>
+    </Select.Root>
+    {#if choices.unknown}<p class="text-muted-foreground text-xs" data-testid="workflow-program-unknown">{copy.sheet.programUnknown}</p>{/if}
+    {#if !choices.unknown && choices.programs.length === 0}<p class="text-muted-foreground text-xs">{copy.sheet.noPrograms}</p>{/if}
+  {:else if spec.widget === "effort"}
+    {@const levels = EFFORT_CHOICES[text(current.config.program)] ?? []}
+    {@const chosen = text(value)}
+    <Select.Root type="single" value={chosen || UNSET} disabled={!editable || (levels.length === 0 && !chosen)} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
+      <Select.Trigger {id} class="w-full" data-testid="workflow-field-effort">{chosen || copy.sheet.effortDefault}</Select.Trigger>
+      <Select.Content>
+        <Select.Item value={UNSET}>{copy.sheet.effortDefault}</Select.Item>
+        {#each levels as level (level)}<Select.Item value={level}>{level}</Select.Item>{/each}
+        {#if chosen && !levels.includes(chosen)}<Select.Item value={chosen}>{chosen}</Select.Item>{/if}
+      </Select.Content>
+    </Select.Root>
+    {#if levels.length === 0}<p class="text-muted-foreground text-xs">{copy.sheet.effortUnsupported}</p>{/if}
+  {:else if spec.widget === "hosts"}
+    {@const chosen = Array.isArray(value) ? value.map(String) : []}
+    <div class="grid max-h-40 gap-1 overflow-y-auto rounded-md border p-2">
+      {#each hosts as host (host.id)}
+        <Label class="flex items-center gap-2 font-normal">
+          <Checkbox checked={chosen.includes(host.id)} disabled={!editable} onCheckedChange={(checked) => toggleHost(host.id, checked === true)} />
+          <span class="truncate">{host.label}</span>
+        </Label>
+      {/each}
+    </div>
+    {#if chosen.length === 0}<p class="text-muted-foreground text-xs">{copy.sheet.anyHost}</p>{/if}
+  {:else if spec.widget === "host"}
+    <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
+      <Select.Trigger {id} class="w-full" data-testid="workflow-field-select">{hosts.find((host) => host.id === text(value))?.label ?? (text(value) || copy.sheet.unset)}</Select.Trigger>
+      <Select.Content>
+        <Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>
+        {#each hosts as host (host.id)}<Select.Item value={host.id}>{host.label}</Select.Item>{/each}
+      </Select.Content>
+    </Select.Root>
+  {:else if spec.widget === "options"}
+    {@const rows = optionsOf(value)}
+    <div class="grid gap-2">
+      {#each rows as row, index (index)}
+        <div class="flex items-center gap-2" data-testid="workflow-option-row">
+          <Input class="w-24 shrink-0 font-mono text-xs" aria-label={copy.sheet.optionId} value={row.id} disabled={!editable} oninput={(event) => setOption(index, "id", event.currentTarget.value)} />
+          <Input class="min-w-0 flex-1" aria-label={copy.sheet.optionLabel} value={row.label} disabled={!editable} oninput={(event) => setOption(index, "label", event.currentTarget.value)} />
+          {#if editable}
+            <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(copy.sheet.removeOption, { label: row.label || row.id })} onclick={() => removeOption(index)}>
+              <XIcon class="size-4" aria-hidden="true" />
+            </Button>
+          {/if}
+        </div>
+      {/each}
+      {#if editable}
+        <Button variant="outline" size="sm" class="w-fit" onclick={addOption}><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addOption}</Button>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+<Sheet.Root bind:open>
+  <!--
+    Focus goes to the sheet itself, not its first field: on a phone a focused input
+    raises the keyboard over the form the person opened to read.
+  -->
+  <Sheet.Content
+    bind:ref={content}
+    side="right"
+    class="w-full gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md"
+    tabindex={-1}
+    onOpenAutoFocus={(event) => {
+      event.preventDefault();
+      content?.focus();
+    }}
+    data-testid="workflow-node-sheet"
+  >
+    {#if node}
+      {@const Icon = nodeIcon(node.type)}
+      <Sheet.Header class="border-b p-4 pr-12">
+        <Sheet.Title class="flex items-center gap-2"><Icon class="text-muted-foreground size-4 shrink-0" />{typeLabel(node.type, copy)}</Sheet.Title>
+        <Sheet.Description>{(copy.nodeTypes as Record<string, { description: string }>)[node.type]?.description ?? ""}</Sheet.Description>
+        <p class="text-muted-foreground font-mono text-xs" data-testid="workflow-node-sheet-id">{copy.sheet.id}: {node.id}</p>
+      </Sheet.Header>
+      <div class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4" data-testid="workflow-node-sheet-body">
+        {#if nodeProblems.length > 0}
+          <ul class="border-destructive/40 bg-destructive/5 text-destructive grid gap-1 rounded-md border p-2 text-xs" data-testid="workflow-node-sheet-problems">
+            {#each nodeProblems as issue, index (index)}<li>{issueText(issue, copy)}</li>{/each}
+          </ul>
+        {/if}
+        {#if isTriggerType(node.type)}
+          <div class="grid gap-1.5">
+            <Label for="node-trigger-type">{copy.sheet.triggerType}</Label>
+            <Select.Root type="single" value={node.type} disabled={!editable} onValueChange={(type) => { if (node) editor.apply(changeTrigger(editor.draft, node.id, type)); }}>
+              <Select.Trigger id="node-trigger-type" class="w-full" data-testid="workflow-trigger-type">{typeLabel(node.type, copy)}</Select.Trigger>
+              <Select.Content>
+                {#each triggerTypes as type (type)}<Select.Item value={type}>{typeLabel(type, copy)}</Select.Item>{/each}
+              </Select.Content>
+            </Select.Root>
+          </div>
+        {/if}
+        <div class="grid gap-1.5">
+          <Label for="node-name">{copy.sheet.name}</Label>
+          <Input id="node-name" value={node.name ?? ""} placeholder={copy.sheet.namePlaceholder} disabled={!editable} oninput={(event) => setOwn("name", event.currentTarget.value)} data-testid="workflow-node-name" />
+          {#each fieldProblems("name") as message, index (index)}<p class="text-destructive text-xs">{message}</p>{/each}
+        </div>
+        {#each fields as spec (spec.name)}
+          {@const issues = fieldProblems(spec.name)}
+          <div class="grid gap-1.5" data-testid="workflow-field" data-field={spec.name} data-invalid={issues.length > 0}>
+            <Label for={`node-${node.id}-${spec.name}`}>{fieldLabel(spec.name)}{spec.field.required ? " *" : ""}</Label>
+            {@render control(node, spec)}
+            {#each issues as message, index (index)}<p class="text-destructive text-xs" data-testid="workflow-field-problem">{message}</p>{/each}
+            {@render hint(spec)}
+          </div>
+        {/each}
+        {#if !isTriggerType(node.type)}
+          <fieldset class="grid gap-3 border-t pt-4">
+            <legend class="text-muted-foreground pt-4 text-xs font-medium uppercase">{copy.sheet.errorHandling}</legend>
+            <div class="grid gap-1.5">
+              <Label for="node-timeout">{copy.fields.timeoutMs}</Label>
+              <Input id="node-timeout" type="number" inputmode="numeric" value={node.timeoutMs === undefined ? "" : String(node.timeoutMs)} disabled={!editable} oninput={(event) => setOwn("timeoutMs", numberOf(event.currentTarget.value))} />
+              {#each fieldProblems("timeoutMs") as message, index (index)}<p class="text-destructive text-xs">{message}</p>{/each}
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div class="grid gap-1.5">
+                <Label for="node-retry-attempts">{copy.fields.retryAttempts}</Label>
+                <Input id="node-retry-attempts" type="number" inputmode="numeric" value={node.retry ? String(node.retry.attempts) : ""} disabled={!editable} oninput={(event) => setRetry("attempts", event.currentTarget.value)} />
+              </div>
+              <div class="grid gap-1.5">
+                <Label for="node-retry-delay">{copy.fields.retryDelayMs}</Label>
+                <Input id="node-retry-delay" type="number" inputmode="numeric" value={node.retry ? String(node.retry.delayMs) : ""} disabled={!editable || !node.retry} oninput={(event) => setRetry("delayMs", event.currentTarget.value)} />
+              </div>
+            </div>
+            {#each fieldProblems("retry") as message, index (index)}<p class="text-destructive text-xs">{message}</p>{/each}
+            <div class="grid gap-1.5">
+              <Label for="node-on-error">{copy.fields.onError}</Label>
+              <Select.Root type="single" value={node.onError ?? UNSET} disabled={!editable} onValueChange={(next) => setOwn("onError", next === UNSET ? undefined : next)}>
+                <Select.Trigger id="node-on-error" class="w-full">{node.onError ? valueLabel("onError", node.onError) : copy.sheet.unset}</Select.Trigger>
+                <Select.Content>
+                  <Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>
+                  <Select.Item value="stop">{valueLabel("onError", "stop")}</Select.Item>
+                  <Select.Item value="continue">{valueLabel("onError", "continue")}</Select.Item>
+                </Select.Content>
+              </Select.Root>
+            </div>
+          </fieldset>
+        {/if}
+      </div>
+      <Sheet.Footer class="flex-row justify-between gap-2 border-t p-4">
+        {#if editable && !isTriggerType(node.type)}
+          <Button variant="outline" class="text-destructive" onclick={() => { if (node) onDeleteNode(node.id); }} data-testid="workflow-node-delete">
+            <TrashIcon class="size-4" aria-hidden="true" />{copy.editor.deleteNode}
+          </Button>
+        {:else}
+          <span></span>
+        {/if}
+        <Button onclick={() => (open = false)} data-testid="workflow-node-sheet-done">{copy.sheet.done}</Button>
+      </Sheet.Footer>
+    {/if}
+  </Sheet.Content>
+</Sheet.Root>
