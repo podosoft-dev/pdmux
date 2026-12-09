@@ -68,6 +68,9 @@ func NewObserver(options Options) *Observer {
 	return o
 }
 
+// Profiles are the AI profiles this observer judges with.
+func (o *Observer) Profiles() []Profile { return o.profiles }
+
 // HookDir is the directory hook records land in, "" when hooks are not read.
 func (o *Observer) HookDir() string {
 	if o.hooks == nil {

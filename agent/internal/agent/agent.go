@@ -165,6 +165,8 @@ type Options struct {
 	// sessions without activity, which is what a spec with fake sessions wants:
 	// judging them would read the real host's processes and tmux.
 	Activity *activity.Observer
+	// DispatchOff refuses dispatch frames: the host's own config said so.
+	DispatchOff bool
 }
 
 // Agent owns the one connection and everything that reports over it.
@@ -203,6 +205,12 @@ type Agent struct {
 	// execSlots bounds concurrent commands; see exec.go for why this is a
 	// semaphore rather than the single flag the other passes use.
 	execSlots chan struct{}
+	// dispatch* run `dispatch` frames; see dispatch.go.
+	dispatchSlots chan struct{}
+	dispatchLocks sessionLocks
+	dispatchOff   bool
+	activity      *activity.Observer
+	nativeClient  *nativeSession.Client
 
 	// passes tracks work started off the dispatch goroutine, so shutdown drains
 	// it instead of racing it.
@@ -273,6 +281,10 @@ func New(options Options) *Agent {
 		heartbeatReset: make(chan time.Duration, 1),
 		gitReset:       make(chan time.Duration, 1),
 		execSlots:      make(chan struct{}, execSlots),
+		dispatchSlots:  make(chan struct{}, dispatchSlots),
+		dispatchOff:    options.DispatchOff,
+		activity:       options.Activity,
+		nativeClient:   options.NativeSessions,
 		config:         config,
 		repos:          []git.DiscoveredRepo{},
 		ctx:            context.Background(),
@@ -362,6 +374,10 @@ func New(options Options) *Agent {
 		rename := true
 		hello.Terminal = protocol.AgentTerminalAbility{NativeSessions: true, ScreenProtocol: 1, RenameSessions: &rename}
 	}
+	// Said either way, so a server can tell "turned off on this host" from an
+	// agent that predates dispatch.
+	dispatch := options.Activity != nil && !options.DispatchOff
+	hello.Terminal.Dispatch = &dispatch
 	a.client = net.New(net.Options{
 		URL:          options.URL,
 		Token:        options.Token,
@@ -614,6 +630,9 @@ func (a *Agent) onDownstream(frame protocol.DownstreamFrame) {
 		// Off this goroutine: the read loop must not wait out a command's timeout.
 		command := f.Exec
 		a.spawnPass("exec", func(ctx context.Context) { a.handleExec(ctx, command) })
+	case *protocol.DispatchFrame:
+		command := f.Dispatch
+		a.spawnPass("dispatch", func(ctx context.Context) { a.handleDispatch(ctx, command) })
 	}
 }
 

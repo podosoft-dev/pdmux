@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os/exec"
 	"time"
 )
@@ -44,6 +45,10 @@ type Options struct {
 	Env []string
 	// MaxOutput overrides DefaultMaxOutput. Zero means the default.
 	MaxOutput int
+	// Stdin is the command's standard input; nil gives it none. Text that must
+	// not appear in the process table goes here rather than in args, which any
+	// local user can read.
+	Stdin io.Reader
 }
 
 // cappedBuffer stops writing once it holds Limit bytes. It never returns an error for
@@ -85,6 +90,7 @@ func Run(ctx context.Context, file string, args []string, options Options) Resul
 	cmd := exec.CommandContext(runCtx, file, args...)
 	cmd.Dir = options.Dir
 	cmd.Env = options.Env
+	cmd.Stdin = options.Stdin
 	cmd.WaitDelay = time.Second
 	// exec.CommandContext sends os.Kill by default; state it so a future edit that
 	// switches to SIGTERM has to argue with this comment first.

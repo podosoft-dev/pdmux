@@ -61,6 +61,7 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 		// so it says yes only for a supervisor that would actually relaunch us.
 		UpdateAbility: update.HostAbility,
 		Activity:      activity.NewObserver(activity.Options{Hooks: &activity.HookStore{Dir: activity.DefaultHookDir()}}),
+		DispatchOff:   cfg.DispatchOff,
 	})
 	updater.SetPanes(daemon.TerminalPanes)
 	return daemon.Run(ctx)
