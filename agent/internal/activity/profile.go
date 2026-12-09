@@ -10,9 +10,13 @@
 package activity
 
 import (
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
 // States a session can be in. The contract keeps the word open (an older server
@@ -70,100 +74,119 @@ type Rule struct {
 // interpreters run a CLI whose name is its first argument.
 var interpreters = map[string]bool{"node": true, "nodejs": true, "bun": true, "deno": true, "python": true, "python3": true}
 
-// Builtin returns the profiles this agent knows. The screen rules were read off
+// Builtin returns the profiles this agent ships, compiled from the embedded
+// copy of packages/protocol/src/ai-profiles.ts. The screen rules were read off
 // real screens (testdata/screens, recorded 2026-12-09 from Claude Code 2.1.340,
 // Codex 0.175.0 and opencode 1.19.6); a CLI update that changes its wording is
 // caught there first.
+//
+// ⚠ A BUILT-IN THAT DOES NOT COMPILE IS A BUILD DEFECT, not a host's problem:
+// TestBuiltinProfilesCompile fails on it. At run time it is still only that
+// profile that goes, exactly like a server's.
 func Builtin() []Profile {
-	return []Profile{
-		{
-			ID:       "claude",
-			Names:    []string{"claude"},
-			Commands: []string{"claude"},
-			Rules: []Rule{
-				// A permission question, the folder-trust question, and any other
-				// numbered choice end with this line.
-				{StateWaiting, regexp.MustCompile(`(?i)\besc to cancel$`)},
-				{StateWaiting, regexp.MustCompile(`^\s*Do you want to proceed\?`)},
-				// The status line while a turn runs, wide or narrow.
-				{StateBusy, regexp.MustCompile(`\besc to interrupt\b`)},
-				// The prompt is `❯` and a space, which is a no-break space while the
-				// placeholder shows.
-				{StateIdle, regexp.MustCompile(`^❯[ \x{00A0}]`)},
-			},
-			Prompt: regexp.MustCompile(`^❯[ \x{00A0}]`),
-			Model:  regexp.MustCompile(`\s(?P<model>[A-Z][\w.\- ]*?) with (?P<effort>\w+) effort\b`),
-			// Flags as `claude --help` lists them (2.1.340).
-			Launch: &Launch{
-				Command: "claude",
-				Model:   []string{"--model", "{}"},
-				Effort:  []string{"--effort", "{}"},
-				Permission: map[string][]string{
-					"acceptEdits": {"--permission-mode", "acceptEdits"},
-					"bypass":      {"--dangerously-skip-permissions"},
-				},
-				EnterDelay: 250 * time.Millisecond,
-				Paste:      true,
-			},
-		},
-		{
-			ID:       "codex",
-			Names:    []string{"codex", "codex.js"},
-			Commands: []string{"codex"},
-			Rules: []Rule{
-				{StateWaiting, regexp.MustCompile(`(?i)press enter to confirm or esc to cancel`)},
-				// Every choice Codex asks for ends in such a footer: `enter
-				// continue · esc back`, `enter confirm · esc skip` (hooks to trust).
-				{StateWaiting, regexp.MustCompile(`(?i)^\s*enter \w+ · esc \w+\b`)},
-				{StateBusy, regexp.MustCompile(`\besc to interrupt\b`)},
-				{StateIdle, regexp.MustCompile(`^› `)},
-			},
-			Prompt: regexp.MustCompile(`^› `),
-			// Flags as `codex --help` lists them (0.175.0, which has no --full-auto).
-			Launch: &Launch{
-				Command: "codex",
-				Model:   []string{"-m", "{}"},
-				Effort:  []string{"-c", "model_reasoning_effort={}"},
-				Permission: map[string][]string{
-					"acceptEdits": {"--sandbox", "workspace-write", "--ask-for-approval", "on-request"},
-					"bypass":      {"--dangerously-bypass-approvals-and-sandbox"},
-				},
-				EnterDelay: 250 * time.Millisecond,
-				Paste:      true,
-			},
-			Model: regexp.MustCompile(`^\s+(?P<model>\S+) (?:(?P<effort>minimal|none|low|medium|high|xhigh|max)|default) · `),
-		},
-		{
-			ID:    "opencode",
-			Names: []string{"opencode", "opencode.exe", ".opencode"},
-			// The npm package installs its binary as `opencode.exe` on every
-			// platform and links `opencode` to it (1.19.6).
-			Commands:   []string{"opencode", "opencode.exe"},
-			ListModels: []string{"models"},
-			Rules: []Rule{
-				{StateWaiting, regexp.MustCompile(`△ Permission required`)},
-				{StateBusy, regexp.MustCompile(`\besc interrupt\b`)},
-				{StateIdle, regexp.MustCompile(`ctrl\+p commands`)},
-			},
-			Prompt: regexp.MustCompile(`^\s*┃  `),
-			// The TUI takes a model and --auto (1.19.6); effort (--variant) is a
-			// `run` option only, and there is no edits-only mode.
-			Launch: &Launch{
-				Command:    "opencode",
-				Model:      []string{"-m", "{}"},
-				Permission: map[string][]string{"bypass": {"--auto"}},
-				EnterDelay: 150 * time.Millisecond,
-				Paste:      true,
-			},
-			Model: regexp.MustCompile(`^\s*┃  \w+ · (?P<model>\S+)`),
-		},
-		{
-			// No screen recorded yet: known by its process and its hooks only.
-			ID:       "gemini",
-			Names:    []string{"gemini"},
-			Commands: []string{"gemini"},
-		},
+	defs, err := protocol.BuiltinAIProfiles()
+	if err != nil {
+		return nil
 	}
+	profiles, _ := Compile(defs)
+	return profiles
+}
+
+// Problem is a profile that did not compile and was left out.
+type Problem struct {
+	ID      string
+	Message string
+}
+
+// Compile turns profile definitions into profiles. A definition with a pattern
+// RE2 cannot compile — or no id — is left out and named in the problems; every
+// other definition is compiled, so one bad rule costs one CLI, never the rest.
+func Compile(defs []protocol.AiProfile) ([]Profile, []Problem) {
+	profiles := make([]Profile, 0, len(defs))
+	var problems []Problem
+	for _, def := range defs {
+		profile, err := compileProfile(def)
+		if err != nil {
+			problems = append(problems, Problem{ID: def.ID, Message: err.Error()})
+			continue
+		}
+		profiles = append(profiles, profile)
+	}
+	return profiles, problems
+}
+
+// Merge is the built-ins with the server's profiles over them: one with a
+// built-in's id replaces it in place, a new id is added after. A server profile
+// that did not compile is not in `server` (Compile left it out), so the
+// built-in of that id stays.
+func Merge(builtin, server []Profile) []Profile {
+	out := slices.Clone(builtin)
+	for _, profile := range server {
+		if i := slices.IndexFunc(out, func(p Profile) bool { return p.ID == profile.ID }); i >= 0 {
+			out[i] = profile
+			continue
+		}
+		out = append(out, profile)
+	}
+	return out
+}
+
+func compileProfile(def protocol.AiProfile) (Profile, error) {
+	if def.ID == "" {
+		return Profile{}, fmt.Errorf("a profile has no id")
+	}
+	profile := Profile{ID: def.ID, Names: def.Names, Commands: def.Commands, ListModels: def.ListModels}
+	for i, rule := range def.Rules {
+		pattern, err := regexp.Compile(rule.Pattern)
+		if err != nil {
+			return Profile{}, fmt.Errorf("rule %d: %w", i+1, err)
+		}
+		profile.Rules = append(profile.Rules, Rule{State: rule.State, Pattern: pattern})
+	}
+	var err error
+	if profile.Prompt, err = optionalPattern("prompt", def.Prompt); err != nil {
+		return Profile{}, err
+	}
+	if profile.Model, err = optionalPattern("model", def.Model); err != nil {
+		return Profile{}, err
+	}
+	if def.Launch != nil {
+		launch := &Launch{
+			Command: def.Launch.Command,
+			// The contract defaults a missing list to []; Launch reads nil as "the
+			// CLI has no such option", so an empty one must stay nil.
+			Model:      nilIfEmpty(def.Launch.Model),
+			Effort:     nilIfEmpty(def.Launch.Effort),
+			EnterDelay: time.Duration(def.Launch.EnterDelayMs) * time.Millisecond,
+			Paste:      def.Launch.Paste,
+		}
+		if len(def.Launch.Permission) > 0 {
+			launch.Permission = make(map[string][]string, len(def.Launch.Permission))
+			for _, mode := range def.Launch.Permission {
+				launch.Permission[mode.Mode] = mode.Args
+			}
+		}
+		profile.Launch = launch
+	}
+	return profile, nil
+}
+
+func nilIfEmpty(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	return values
+}
+
+func optionalPattern(name string, source *string) (*regexp.Regexp, error) {
+	if source == nil || *source == "" {
+		return nil, nil
+	}
+	pattern, err := regexp.Compile(*source)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return pattern, nil
 }
 
 // Match is the profile whose process is in names, if any.

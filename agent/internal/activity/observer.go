@@ -32,12 +32,15 @@ type Options struct {
 // Observer judges sessions pass by pass. It remembers when each session entered
 // its state, and the last screen verdict while nothing on the screen moved.
 type Observer struct {
-	profiles []Profile
-	snapshot func() (Table, bool)
-	hooks    *HookStore
-	now      func() time.Time
-	mu       sync.Mutex
-	memory   map[string]*remembered
+	// profiles change when the server sends its own (SetProfiles); every reader
+	// takes the slice once, under profilesMu, and keeps that one for its pass.
+	profilesMu sync.RWMutex
+	profiles   []Profile
+	snapshot   func() (Table, bool)
+	hooks      *HookStore
+	now        func() time.Time
+	mu         sync.Mutex
+	memory     map[string]*remembered
 }
 
 type remembered struct {
@@ -69,7 +72,19 @@ func NewObserver(options Options) *Observer {
 }
 
 // Profiles are the AI profiles this observer judges with.
-func (o *Observer) Profiles() []Profile { return o.profiles }
+func (o *Observer) Profiles() []Profile {
+	o.profilesMu.RLock()
+	defer o.profilesMu.RUnlock()
+	return o.profiles
+}
+
+// SetProfiles replaces the AI profiles, for the server's (Merge); a pass or a
+// dispatch already under way keeps the ones it started with.
+func (o *Observer) SetProfiles(profiles []Profile) {
+	o.profilesMu.Lock()
+	defer o.profilesMu.Unlock()
+	o.profiles = profiles
+}
 
 // HookDir is the directory hook records land in, "" when hooks are not read.
 func (o *Observer) HookDir() string {
@@ -201,7 +216,7 @@ func (p *Pass) Observe(target Target) *protocol.MuxActivity {
 func (p *Pass) findAI(members []Proc) (Profile, int, bool) {
 	for _, member := range members {
 		names := ProcessNames(member.Comm, p.table.Argv(member.PID))
-		if profile, ok := Match(p.o.profiles, names); ok {
+		if profile, ok := Match(p.o.Profiles(), names); ok {
 			return profile, member.PID, true
 		}
 	}

@@ -49,6 +49,9 @@ const (
 	CodeStateUnwritable  = "state.unwritable"
 	CodeGitRootMissing   = "git.root_missing"
 	CodeUsageUnavailable = "usage.unavailable"
+	// CodeAIProfileInvalid names an AI profile the server sent with a pattern
+	// RE2 cannot compile: that profile is off, the rest of the config applies.
+	CodeAIProfileInvalid = "ai.profile_invalid"
 	// Listening ports could not be read at all — which is a different claim from
 	// "this host has none", and the two must not render as the same empty table.
 	CodeListenersUnavailable = "listeners.unavailable"
@@ -110,6 +113,7 @@ type DiagnosticsCollector struct {
 	missingRoots      []string
 	ledgerUnavailable bool
 	usageUnavailable  []string
+	aiProfiles        []string
 	listenersOK       *bool
 	listenersDropped  int
 
@@ -186,6 +190,14 @@ func (d *DiagnosticsCollector) NoteListeners(reading ListenerReading) {
 	d.listenersDropped = reading.Dropped
 }
 
+// NoteAIProfiles records the AI profiles that did not compile, each as
+// `<id> (<why>)`; none clears it.
+func (d *DiagnosticsCollector) NoteAIProfiles(invalid []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.aiProfiles = slices.Clone(invalid)
+}
+
 // Reset drops past observations after a configuration change large enough that
 // they no longer describe what the server asked for.
 func (d *DiagnosticsCollector) Reset() {
@@ -248,6 +260,10 @@ func (d *DiagnosticsCollector) Collect(ctx context.Context, config protocol.Agen
 	if d.listenersDropped > 0 {
 		add(protocol.DiagnosticWarn, CodeListenersTruncated,
 			fmt.Sprintf("Too many listening ports to report; %d are missing from the list.", d.listenersDropped))
+	}
+	if len(d.aiProfiles) > 0 {
+		add(protocol.DiagnosticWarn, CodeAIProfileInvalid,
+			joinNames("AI profile turned off, a pattern does not compile: ", d.aiProfiles, maxDiagnosticMessage))
 	}
 	if silent := configured(d.usageUnavailable, config.UsageProviders); len(silent) > 0 {
 		add(protocol.DiagnosticWarn, CodeUsageUnavailable,

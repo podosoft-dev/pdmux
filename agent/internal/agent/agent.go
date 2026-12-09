@@ -749,11 +749,27 @@ func (a *Agent) applyConfig(config protocol.AgentConfig) {
 		!slices.Equal(previous.UsageProviders, config.UsageProviders) {
 		a.diagnostics.Reset()
 	}
+	a.applyProfiles(config.AIProfiles)
 	if retuneHeartbeat {
 		retune(a.heartbeatReset, time.Duration(config.HeartbeatSec)*time.Second)
 	}
 	if retuneGit {
 		retune(a.gitReset, time.Duration(config.GitIntervalSec)*time.Second)
+	}
+}
+
+// applyProfiles puts the server's AI profiles over the built-ins. One that does
+// not compile is left out and reported; the others, and the rest of the
+// config, apply regardless.
+func (a *Agent) applyProfiles(defs []protocol.AiProfile) {
+	server, problems := activity.Compile(defs)
+	invalid := make([]string, 0, len(problems))
+	for _, problem := range problems {
+		invalid = append(invalid, problem.ID+" ("+problem.Message+")")
+	}
+	a.diagnostics.NoteAIProfiles(invalid)
+	if a.activity != nil {
+		a.activity.SetProfiles(activity.Merge(activity.Builtin(), server))
 	}
 }
 

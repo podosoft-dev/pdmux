@@ -60,6 +60,26 @@ offers no compare-then-write, so before the paste and again before Enter the age
 that the same pane is active, not in copy mode, and read by the same foreground process group.
 The text reaches tmux on standard input, never on a command line other local users can read.
 
+### 2.1 How the agent knows an AI CLI: profiles
+
+What "idle", "busy" and "asking" look like on a CLI's screen, which process is that CLI, and how
+`start` runs it are data, not code: one **profile** per CLI. The built-ins (`claude`, `codex`,
+`opencode`, `gemini`) have one source, `packages/protocol/src/ai-profiles.ts`.
+
+- **One copy, pinned.** `bun run --cwd packages/protocol schema:build` writes it to
+  `packages/protocol/schema/ai-profiles.json`; `go generate ./internal/protocol` copies that file
+  into the agent, which embeds it, and records its sha256 (`AIProfilesSHA256`). A Go test compares
+  the two, so a rule changed in TS and not regenerated fails the agent's suite instead of shipping
+  an agent that reads screens by the old rule.
+- **The patterns are RE2**, the syntax of Go's `regexp`: `(?P<model>…)` groups, no lookaround.
+  Nothing on the TypeScript side runs them.
+- **A server can add or replace profiles** in the agent's `config` (`aiProfiles`, at most 16): a
+  new id is added, a built-in's id replaces that built-in. The schema checks lengths, not
+  patterns, so the frame always applies.
+- **A profile that does not compile is off, and only that one.** The agent leaves it out, keeps
+  the built-in of the same id if there is one, applies the rest of the config, and reports
+  `ai.profile_invalid` on the host's card, naming the profile and the rule.
+
 ## 3. Holding a session: leases
 
 A workflow that needs several steps in one session takes a **lease**. While it is held, only
