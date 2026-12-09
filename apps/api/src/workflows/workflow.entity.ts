@@ -1,0 +1,280 @@
+import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
+
+/**
+ * A workflow: who owns it, whether it runs, and which version is current.
+ *
+ * ⚠ IT RUNS AS ITS OWNER. Every step re-reads the owner's authority in the
+ * organization; whoever pressed "run" or sent the webhook lends nothing.
+ *
+ * ⚠ THE WEBHOOK TOKEN IS STORED AS A HASH. The URL is shown once when it is made; a
+ * database read must not be enough to start somebody's workflow. The signing secret
+ * has to be read back to check a signature, so it is encrypted instead.
+ */
+@Entity("workflows")
+@Index("IDX_workflows_organization", ["organizationId"])
+export class Workflow {
+  @PrimaryGeneratedColumn("uuid")
+  id!: string;
+
+  @Column({ type: "varchar", length: 128 })
+  organizationId!: string;
+
+  @Column({ type: "varchar", length: 128 })
+  ownerId!: string;
+
+  @Column({ type: "varchar", length: 255 })
+  ownerName!: string;
+
+  @Column({ type: "varchar", length: 120 })
+  name!: string;
+
+  @Column({ type: "text", nullable: true })
+  description!: string | null;
+
+  @Column({ type: "boolean", default: true })
+  enabled!: boolean;
+
+  @Column({ type: "varchar", length: 24 })
+  triggerType!: string;
+
+  @Column({ type: "integer" })
+  currentVersion!: number;
+
+  @Index("IDX_workflows_webhook_token", { unique: true })
+  @Column({ type: "varchar", length: 64, nullable: true })
+  webhookTokenHash!: string | null;
+
+  @Column({ type: "text", nullable: true })
+  webhookSecret!: string | null;
+
+  @CreateDateColumn({ type: "timestamptz" })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ type: "timestamptz" })
+  updatedAt!: Date;
+}
+
+/**
+ * One saved definition. A run is pinned to the version it started with, so editing a
+ * workflow never changes a run that is already going.
+ */
+@Entity("workflow_versions")
+@Index("IDX_workflow_versions_workflow_version", ["workflowId", "version"], { unique: true })
+export class WorkflowVersion {
+  @PrimaryGeneratedColumn("uuid")
+  id!: string;
+
+  @Column({ type: "uuid" })
+  workflowId!: string;
+
+  @ManyToOne(() => Workflow, { onDelete: "CASCADE" })
+  @JoinColumn({ name: "workflowId" })
+  workflow?: Workflow;
+
+  @Column({ type: "integer" })
+  version!: number;
+
+  /** The `pdmux.workflow/v1` JSON as saved. */
+  @Column({ type: "text" })
+  definition!: string;
+
+  /** The fleet administrator who saved a version with `allowBypass`; null otherwise. */
+  @Column({ type: "varchar", length: 128, nullable: true })
+  allowBypassSetById!: string | null;
+
+  @Column({ type: "varchar", length: 128 })
+  createdById!: string;
+
+  @Column({ type: "varchar", length: 255 })
+  createdByName!: string;
+
+  @CreateDateColumn({ type: "timestamptz" })
+  createdAt!: Date;
+}
+
+export type WorkflowRunStatus = "pending" | "queued" | "running" | "needs-attention" | "succeeded" | "failed" | "cancelled";
+export type WorkflowTrigger = "manual" | "schedule" | "webhook";
+
+/**
+ * One run. `revision` moves with every change of state, so two loops that both saw
+ * revision n cannot both act on it, and each change queues its own `advance` job.
+ */
+@Entity("workflow_runs")
+@Index("IDX_workflow_runs_delivery", ["workflowId", "deliveryId"], { unique: true })
+@Index("IDX_workflow_runs_organization_status", ["organizationId", "status"])
+@Index("IDX_workflow_runs_owner_status", ["ownerId", "status"])
+@Index("IDX_workflow_runs_status_created", ["status", "createdAt"])
+export class WorkflowRun {
+  @PrimaryColumn({ type: "uuid" })
+  id!: string;
+
+  @Column({ type: "varchar", length: 128 })
+  organizationId!: string;
+
+  @Column({ type: "uuid" })
+  workflowId!: string;
+
+  @ManyToOne(() => Workflow, { onDelete: "CASCADE" })
+  @JoinColumn({ name: "workflowId" })
+  workflow?: Workflow;
+
+  @Column({ type: "uuid" })
+  versionId!: string;
+
+  @ManyToOne(() => WorkflowVersion, { onDelete: "CASCADE" })
+  @JoinColumn({ name: "versionId" })
+  versionRow?: WorkflowVersion;
+
+  @Column({ type: "integer" })
+  version!: number;
+
+  @Column({ type: "varchar", length: 128 })
+  ownerId!: string;
+
+  @Column({ type: "varchar", length: 255 })
+  ownerName!: string;
+
+  /** The owner's authority when the run started; a step stops if it is lower now. */
+  @Column({ type: "varchar", length: 8, nullable: true })
+  ownerTier!: "read" | "operate" | "admin" | null;
+
+  @Column({ type: "varchar", length: 16 })
+  trigger!: WorkflowTrigger;
+
+  /** The webhook's delivery id or the schedule's firing: the same one never makes two runs. */
+  @Column({ type: "varchar", length: 160, nullable: true })
+  deliveryId!: string | null;
+
+  @Column({ type: "varchar", length: 20 })
+  status!: WorkflowRunStatus;
+
+  @Column({ type: "integer" })
+  revision!: number;
+
+  @Column({ type: "jsonb" })
+  inputs!: Record<string, string | number | boolean>;
+
+  /** What the trigger carried: a webhook's body (at most 64 KiB), a schedule's time. */
+  @Column({ type: "jsonb", nullable: true })
+  triggerData!: Record<string, unknown> | null;
+
+  @Column({ type: "varchar", length: 64, nullable: true })
+  code!: string | null;
+
+  @Column({ type: "varchar", length: 512, nullable: true })
+  message!: string | null;
+
+  @Column({ type: "varchar", length: 128, nullable: true })
+  startedById!: string | null;
+
+  @Column({ type: "varchar", length: 255, nullable: true })
+  startedByName!: string | null;
+
+  @CreateDateColumn({ type: "timestamptz" })
+  createdAt!: Date;
+
+  @Column({ type: "timestamptz", nullable: true })
+  startedAt!: Date | null;
+
+  @Column({ type: "timestamptz", nullable: true })
+  finishedAt!: Date | null;
+
+  @UpdateDateColumn({ type: "timestamptz" })
+  updatedAt!: Date;
+}
+
+export type WorkflowStepStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled" | "needs-attention";
+/** What a waiting or queued step is waiting for, so the right event wakes it. */
+export type WorkflowWakeKind = "session" | "pick" | "slot" | "dispatch" | "exec" | "approval" | "time";
+
+/**
+ * One node's execution in one run.
+ *
+ * ⚠ `running` IS HELD ONLY WHILE A LOOP EVALUATES IT. A step that waits — for a session,
+ * an approval, a dispatch's answer, a command — is `waiting`, and whoever moves it on
+ * first takes it to `running` with a conditional write; the second finds nothing to do.
+ * `wakes` counts the times somebody asked for it to be looked at, so a wake that lands
+ * while it is being looked at is not lost.
+ */
+@Entity("workflow_steps")
+@Index("IDX_workflow_steps_run_node", ["runId", "nodeId"], { unique: true })
+@Index("IDX_workflow_steps_wake", ["status", "wakeKind", "wakeKey"])
+@Index("IDX_workflow_steps_dispatch", ["dispatchId"])
+export class WorkflowStep {
+  @PrimaryColumn({ type: "uuid" })
+  id!: string;
+
+  @Column({ type: "uuid" })
+  runId!: string;
+
+  @ManyToOne(() => WorkflowRun, { onDelete: "CASCADE" })
+  @JoinColumn({ name: "runId" })
+  run?: WorkflowRun;
+
+  @Column({ type: "varchar", length: 128 })
+  organizationId!: string;
+
+  @Column({ type: "varchar", length: 64 })
+  nodeId!: string;
+
+  @Column({ type: "varchar", length: 24 })
+  nodeType!: string;
+
+  @Column({ type: "varchar", length: 20 })
+  status!: WorkflowStepStatus;
+
+  /** Retries so far. */
+  @Column({ type: "integer" })
+  attempt!: number;
+
+  @Column({ type: "integer" })
+  wakes!: number;
+
+  @Column({ type: "varchar", length: 64, nullable: true })
+  branch!: string | null;
+
+  @Column({ type: "jsonb", nullable: true })
+  output!: Record<string, unknown> | null;
+
+  @Column({ type: "varchar", length: 64, nullable: true })
+  code!: string | null;
+
+  @Column({ type: "varchar", length: 512, nullable: true })
+  message!: string | null;
+
+  @Column({ type: "uuid", nullable: true })
+  hostId!: string | null;
+
+  @Column({ type: "varchar", length: 16, nullable: true })
+  wakeKind!: WorkflowWakeKind | null;
+
+  /** The host, organization or resource family the wake is keyed by. */
+  @Column({ type: "varchar", length: 160, nullable: true })
+  wakeKey!: string | null;
+
+  @Column({ type: "timestamptz", nullable: true })
+  deadlineAt!: Date | null;
+
+  @Column({ type: "timestamptz", nullable: true })
+  wakeAt!: Date | null;
+
+  /** The session dispatch or command this step sent, recorded BEFORE it is sent. */
+  @Column({ type: "uuid", nullable: true })
+  dispatchId!: string | null;
+
+  /** An approval's answer, written by the person; the step reads it on its next look. */
+  @Column({ type: "jsonb", nullable: true })
+  decision!: { option: string; byId: string; byName: string; at: string } | null;
+
+  @CreateDateColumn({ type: "timestamptz" })
+  createdAt!: Date;
+
+  @Column({ type: "timestamptz", nullable: true })
+  startedAt!: Date | null;
+
+  @Column({ type: "timestamptz", nullable: true })
+  finishedAt!: Date | null;
+
+  @UpdateDateColumn({ type: "timestamptz" })
+  updatedAt!: Date;
+}
