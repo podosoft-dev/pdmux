@@ -221,8 +221,12 @@ export const appViteConfig: UserConfig | UserConfigFnObject = {
    *
    * If another `new dependencies optimized:` line ever appears in the dev log, add that
    * name here too rather than treating the reload as cosmetic.
+   *
+   * The workflow editor's graph libraries are imported only from its routes, which the
+   * first scan does not reach either: opening the editor re-optimized and reloaded the
+   * page mid-navigation (observed 2026-12-09).
    */
-  optimizeDeps: { include: ["zod"], exclude: ["@pdmux/core", "@pdmux/ui", "@pdmux/protocol"] },
+  optimizeDeps: { include: ["zod", "@xyflow/svelte", "@dagrejs/dagre"], exclude: ["@pdmux/core", "@pdmux/ui", "@pdmux/protocol"] },
   // The dev container's host, port, and allowed hosts come from vite.config.ts.
   server: inDocker
     ? {}
