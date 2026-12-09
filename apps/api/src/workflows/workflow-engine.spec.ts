@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { hostAiFacts } from "../hosts/host-ai-facts";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -552,6 +553,23 @@ describe("[TC-PDFLOW-007] session.pick chooses within scope and waits when nothi
     h2.engine.setPorts({ programsOf: (hostId) => (hostId === HOST ? ["codex"] : null) });
     const program = await started(h2, definition([{ id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } }], [["start", "pick"]]));
     expect((await h2.steps(program.runId)).get("pick")?.output).toMatchObject({ hostId: HOST2 });
+  });
+
+  it("reads the hosts' reported programs and accounts without anyone wiring them", async () => {
+    // The module never called `setPorts` for these, so the running app ignored what
+    // hosts reported. Nothing is set by hand here: the engine must read the host facts.
+    const h = await harness();
+    h.hosts.push({ id: HOST2, label: "other", online: true, tags: [], sessions: [{ name: "w9", tmuxId: "$9", state: "shell" }] });
+    hostAiFacts.notePrograms(HOST, { checkedAt: 0, programs: [{ id: "codex", version: null }] });
+    hostAiFacts.notePrograms(HOST2, { checkedAt: 0, programs: [{ id: "claude", version: null }] });
+    hostAiFacts.noteLabels(HOST2, { claude: "work" });
+    try {
+      const { runId } = await started(h, definition([{ id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } }], [["start", "pick"]]));
+      expect((await h.steps(runId)).get("pick")?.output).toMatchObject({ hostId: HOST2, account: expect.stringContaining("work") });
+    } finally {
+      hostAiFacts.forget(HOST);
+      hostAiFacts.forget(HOST2);
+    }
   });
 
   it("leaves keepFree shells to the person and waits in line until one more appears", async () => {

@@ -30,6 +30,7 @@ import { sessionKeyOf } from "../automation/session-dispatch.service";
 import type { DispatchRequest, SessionDispatch } from "../automation/session-dispatch.entity";
 import { AppException } from "../common/app-exception";
 import type { FleetSettingsService } from "../fleet/fleet-settings.service";
+import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import { ProductLogger } from "../logging/product-logger";
 import type { McpTier } from "../mcp/mcp-tier";
@@ -294,7 +295,16 @@ export function pickCandidates(
  */
 export class WorkflowEngine {
   private readonly logger = new ProductLogger(WorkflowEngine.name);
-  private ports: WorkflowPorts = { programsOf: () => null, accountOf: () => null, coresOf: () => null, notifier: null };
+  // The host facts are live by default. Leaving them to a later `setPorts` call meant
+  // the module never made it, and the program filter and account slots did nothing in
+  // the running app while every spec (which set them by hand) passed. Hosts report no
+  // core count, so `coresOf` stays unknown and the load gate falls back to CPU percent.
+  private ports: WorkflowPorts = {
+    programsOf: (hostId) => hostAiFacts.programsOf(hostId),
+    accountOf: (hostId, program) => hostAiFacts.accountOf(hostId, program),
+    coresOf: () => null,
+    notifier: null,
+  };
   private changed: (organizationId: string) => void = () => undefined;
   private readonly definitions = new Map<string, WorkflowDefinition>();
   private readonly runDefinitions = new Map<string, { text: string; definition: WorkflowDefinition }>();
