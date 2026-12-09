@@ -39,6 +39,14 @@
     "agentConfig": {
       "additionalProperties": true,
       "properties": {
+        "aiProfiles": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/aiProfile"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
         "bodyMaxChars": {
           "default": 1200,
           "maximum": 20000,
@@ -1215,6 +1223,164 @@
       },
       "required": [
         "provider"
+      ],
+      "type": "object"
+    },
+    "aiProfile": {
+      "additionalProperties": true,
+      "properties": {
+        "commands": {
+          "default": [],
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9-]{0,31}$",
+          "type": "string"
+        },
+        "launch": {
+          "$ref": "#/$defs/aiProfileLaunch"
+        },
+        "listModels": {
+          "default": [],
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "model": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "names": {
+          "default": [],
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "prompt": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "rules": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/aiProfileRule"
+          },
+          "maxItems": 32,
+          "type": "array"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "aiProfileLaunch": {
+      "additionalProperties": true,
+      "properties": {
+        "command": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "effort": {
+          "default": [],
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "enterDelayMs": {
+          "default": 0,
+          "maximum": 5000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "default": [],
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "paste": {
+          "default": false,
+          "type": "boolean"
+        },
+        "permission": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/aiProfilePermission"
+          },
+          "maxItems": 8,
+          "type": "array"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": "object"
+    },
+    "aiProfilePermission": {
+      "additionalProperties": true,
+      "properties": {
+        "args": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "mode": {
+          "pattern": "^[A-Za-z][A-Za-z0-9-]{0,31}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "args"
+      ],
+      "type": "object"
+    },
+    "aiProfileRule": {
+      "additionalProperties": true,
+      "properties": {
+        "pattern": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "pattern": "^[a-z][a-z-]{0,15}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "pattern"
       ],
       "type": "object"
     },

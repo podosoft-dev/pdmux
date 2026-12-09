@@ -29,6 +29,7 @@ func TestEmbeddedContract(t *testing.T) {
 		}{
 			{"protocol.schema.json", SchemaSHA256},
 			{"constants.json", ConstantsSHA256},
+			{"ai-profiles.json", AIProfilesSHA256},
 		} {
 			data, err := os.ReadFile(filepath.Join(contractDir, file.name))
 			if err != nil {
@@ -46,6 +47,31 @@ func TestEmbeddedContract(t *testing.T) {
 		}
 		if string(SchemaJSON()) != string(upstream) {
 			t.Error("the embedded schema mirror differs from packages/protocol/schema/protocol.schema.json")
+		}
+	})
+
+	t.Run("[TC-PDAUTO-006] the embedded AI profiles hash the same as the TS source's build", func(t *testing.T) {
+		// packages/protocol/src/ai-profiles.ts is built into ai-profiles.json; the agent
+		// embeds a copy. A rule edited in TS and not regenerated here would leave the agent
+		// reading screens by the old rules while the server and docs say the new ones.
+		upstream, err := os.ReadFile(filepath.Join(contractDir, "ai-profiles.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		upstreamSum, embeddedSum := sha256.Sum256(upstream), sha256.Sum256(aiProfilesJSON)
+		if hex.EncodeToString(embeddedSum[:]) != hex.EncodeToString(upstreamSum[:]) || hex.EncodeToString(embeddedSum[:]) != AIProfilesSHA256 {
+			t.Fatalf("the embedded AI profiles (%x) differ from ai-profiles.json (%x, pinned %s) — run `go generate ./internal/protocol`", embeddedSum, upstreamSum, AIProfilesSHA256)
+		}
+		profiles, err := BuiltinAIProfiles()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]string, 0, len(profiles))
+		for _, profile := range profiles {
+			ids = append(ids, profile.ID)
+		}
+		if strings.Join(ids, ",") != "claude,codex,opencode,gemini" {
+			t.Fatalf("built-in profiles = %v", ids)
 		}
 	})
 

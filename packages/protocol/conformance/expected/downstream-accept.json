@@ -5,6 +5,7 @@
 	"accepted": {
 		"config-empty-all-defaults": {
 			"config": {
+				"aiProfiles": [],
 				"bodyMaxChars": 1200,
 				"cloudflared": {
 					"checkIntervalSec": 86400,
@@ -27,6 +28,7 @@
 		},
 		"config-unknown-field-stripped": {
 			"config": {
+				"aiProfiles": [],
 				"bodyMaxChars": 1200,
 				"cloudflared": {
 					"checkIntervalSec": 86400,
@@ -56,6 +58,7 @@
 		},
 		"welcome-without-server-version": {
 			"config": {
+				"aiProfiles": [],
 				"bodyMaxChars": 1200,
 				"cloudflared": {
 					"checkIntervalSec": 86400,

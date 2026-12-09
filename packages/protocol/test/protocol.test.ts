@@ -217,7 +217,7 @@ describe('[TC-PDPROTO-007] the contract evolves additively', () => {
 			'refs', 'remote', 'tree', 'truncated', 'ts', 'uncommitted', 'workingDiff',
 		]);
 		expect(Object.keys(agentConfigSchema.shape).sort()).toEqual([
-			'bodyMaxChars', 'cloudflared', 'gitDetailBudget', 'gitIntervalSec', 'gitLimit', 'gitRoots', 'heartbeatSec',
+			'aiProfiles', 'bodyMaxChars', 'cloudflared', 'gitDetailBudget', 'gitIntervalSec', 'gitLimit', 'gitRoots', 'heartbeatSec',
 			'probeTimeoutMs', 'services', 'statusFileCap', 'terminalBufferBytes', 'usageIntervalSec',
 			'usageProviders',
 		]);

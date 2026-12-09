@@ -41,6 +41,8 @@ const SOURCE_ENTRY = join(PACKAGE_ROOT, 'src', 'index.ts');
 const SCHEMA_DIR = join(PACKAGE_ROOT, 'schema');
 const SCHEMA_FILE = join(SCHEMA_DIR, 'protocol.schema.json');
 const CONSTANTS_FILE = join(SCHEMA_DIR, 'constants.json');
+// The built-in AI profiles: data the agent embeds, not a shape the schema describes.
+const AI_PROFILES_FILE = join(SCHEMA_DIR, 'ai-profiles.json');
 
 const REGENERATE_COMMAND = 'bun run --cwd packages/protocol schema:build';
 const GENERATED_NOTICE =
@@ -420,13 +422,35 @@ async function loadProtocol() {
 	return import(pathToFileURL(SOURCE_ENTRY).href);
 }
 
+/**
+ * The built-in AI profiles as the agent embeds them: each parsed through the schema a server
+ * profile is, so the defaults the agent reads are the ones the contract states.
+ *
+ * @param {Record<string, any>} protocol
+ * @returns {Record<string, unknown>}
+ */
+export function buildProfiles(protocol) {
+	return {
+		$comment: GENERATED_NOTICE,
+		_generated: {
+			doNotEdit: true,
+			command: REGENERATE_COMMAND,
+			source: 'packages/protocol/src/ai-profiles.ts',
+			generator: 'packages/protocol/scripts/build-schema.mjs',
+		},
+		profiles: protocol.AI_PROFILES.map((profile) => sortKeys(protocol.aiProfileSchema.parse(profile))),
+	};
+}
+
 async function main(argv) {
 	const check = argv.includes('--check');
 	const protocol = await loadProtocol();
 	const { schema, constants } = buildSchema(protocol);
+	const profiles = buildProfiles(protocol);
 	const files = [
 		{ path: SCHEMA_FILE, text: serialize(schema), value: schema },
 		{ path: CONSTANTS_FILE, text: serialize(constants), value: constants },
+		{ path: AI_PROFILES_FILE, text: serialize(profiles), value: profiles },
 	];
 
 	if (!check) {

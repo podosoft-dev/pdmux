@@ -49,6 +49,7 @@ func NewAgentConfig() AgentConfig {
 
 // applyDefaults writes the contract's defaults over a zero AgentConfig.
 func (x *AgentConfig) applyDefaults() {
+	x.AIProfiles = []AiProfile{}
 	x.BodyMaxChars = 1200
 	x.Cloudflared.applyDefaults()
 	x.GitDetailBudget = 120
@@ -370,6 +371,123 @@ func (x *AgentUsage) UnmarshalJSON(data []byte) error {
 	// A local type with the same fields and none of the methods — without it this
 	// call would recurse into itself.
 	type plain AgentUsage
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewAiProfile returns a new AiProfile, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewAiProfile() AiProfile {
+	var value AiProfile
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero AiProfile.
+func (x *AiProfile) applyDefaults() {
+	x.Commands = []string{}
+	x.ListModels = []string{}
+	x.Names = []string{}
+	x.Rules = []AiProfileRule{}
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so AiProfile inside a list is defaulted exactly like one at the root.
+func (x *AiProfile) UnmarshalJSON(data []byte) error {
+	*x = AiProfile{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain AiProfile
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewAiProfileLaunch returns a new AiProfileLaunch, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewAiProfileLaunch() AiProfileLaunch {
+	var value AiProfileLaunch
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero AiProfileLaunch.
+func (x *AiProfileLaunch) applyDefaults() {
+	x.Effort = []string{}
+	x.EnterDelayMs = 0
+	x.Model = []string{}
+	x.Paste = false
+	x.Permission = []AiProfilePermission{}
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so AiProfileLaunch inside a list is defaulted exactly like one at the root.
+func (x *AiProfileLaunch) UnmarshalJSON(data []byte) error {
+	*x = AiProfileLaunch{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain AiProfileLaunch
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewAiProfilePermission returns a new AiProfilePermission, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewAiProfilePermission() AiProfilePermission {
+	var value AiProfilePermission
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero AiProfilePermission.
+func (x *AiProfilePermission) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so AiProfilePermission inside a list is defaulted exactly like one at the root.
+func (x *AiProfilePermission) UnmarshalJSON(data []byte) error {
+	*x = AiProfilePermission{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain AiProfilePermission
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewAiProfileRule returns a new AiProfileRule, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewAiProfileRule() AiProfileRule {
+	var value AiProfileRule
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero AiProfileRule.
+func (x *AiProfileRule) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so AiProfileRule inside a list is defaulted exactly like one at the root.
+func (x *AiProfileRule) UnmarshalJSON(data []byte) error {
+	*x = AiProfileRule{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain AiProfileRule
 	return json.Unmarshal(data, (*plain)(x))
 }
 

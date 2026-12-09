@@ -55,6 +55,26 @@ var schemaJSON []byte
 // validator, so callers must treat them as read-only.
 func SchemaJSON() []byte { return schemaJSON }
 
+// The built-in AI profiles, copied by the same generator from the file the TS
+// source (packages/protocol/src/ai-profiles.ts) is built into, and pinned by
+// AIProfilesSHA256.
+//
+//go:embed schema/ai-profiles.json
+var aiProfilesJSON []byte
+
+// BuiltinAIProfiles decodes the embedded built-in AI profiles. They are the same
+// type a server sends in `config.aiProfiles`; compiling them is the activity
+// package's job.
+func BuiltinAIProfiles() ([]AiProfile, error) {
+	var document struct {
+		Profiles []AiProfile `json:"profiles"`
+	}
+	if err := json.Unmarshal(aiProfilesJSON, &document); err != nil {
+		return nil, fmt.Errorf("decoding the built-in AI profiles: %w", err)
+	}
+	return document.Profiles, nil
+}
+
 // ErrInvalidFrame marks every rejection that came from the contract rather than
 // from the transport. Callers use it to decide "drop and log" versus "the socket
 // is broken".

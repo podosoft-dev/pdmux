@@ -907,6 +907,47 @@ type AgentConfig struct {
 	// it drops oldest bytes.
 	TerminalBufferBytes int                    `json:"terminalBufferBytes"`
 	Cloudflared         AgentCloudflaredConfig `json:"cloudflared"`
+	// AIProfiles are AI profiles the server adds to the agent's own; one with a
+	// built-in's id replaces it. A rule that does not compile disables that
+	// profile alone (activity.Compile) and the rest of this frame still applies.
+	AIProfiles []AiProfile `json:"aiProfiles"`
+}
+
+// AiProfile is how the agent recognises an AI CLI's process, reads its screen
+// and starts it. The patterns are RE2; the built-ins are the same type, embedded
+// from packages/protocol/schema/ai-profiles.json.
+type AiProfile struct {
+	ID         string           `json:"id"`
+	Names      []string         `json:"names"`
+	Commands   []string         `json:"commands"`
+	ListModels []string         `json:"listModels"`
+	Rules      []AiProfileRule  `json:"rules"`
+	Prompt     *string          `json:"prompt,omitempty"`
+	Model      *string          `json:"model,omitempty"`
+	Launch     *AiProfileLaunch `json:"launch,omitempty"`
+}
+
+// AiProfileRule maps a line of the screen to a state; the first match wins.
+type AiProfileRule struct {
+	State   string `json:"state"`
+	Pattern string `json:"pattern"`
+}
+
+// AiProfileLaunch is how the agent starts the CLI; `{}` in an argument is the
+// chosen value.
+type AiProfileLaunch struct {
+	Command      string                `json:"command"`
+	Model        []string              `json:"model"`
+	Effort       []string              `json:"effort"`
+	Permission   []AiProfilePermission `json:"permission"`
+	EnterDelayMs int                   `json:"enterDelayMs"`
+	Paste        bool                  `json:"paste"`
+}
+
+// AiProfilePermission is the arguments one permission mode adds to a start.
+type AiProfilePermission struct {
+	Mode string   `json:"mode"`
+	Args []string `json:"args"`
 }
 
 // AgentUpdate is "replace yourself with this build".

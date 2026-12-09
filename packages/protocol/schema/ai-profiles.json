@@ -1,0 +1,190 @@
+{
+  "$comment": "GENERATED FILE — do not hand-edit. Derived from packages/protocol/src/index.ts; regenerate with `bun run --cwd packages/protocol schema:build`.",
+  "_generated": {
+    "command": "bun run --cwd packages/protocol schema:build",
+    "doNotEdit": true,
+    "generator": "packages/protocol/scripts/build-schema.mjs",
+    "source": "packages/protocol/src/ai-profiles.ts"
+  },
+  "profiles": [
+    {
+      "commands": [
+        "claude"
+      ],
+      "id": "claude",
+      "launch": {
+        "command": "claude",
+        "effort": [
+          "--effort",
+          "{}"
+        ],
+        "enterDelayMs": 250,
+        "model": [
+          "--model",
+          "{}"
+        ],
+        "paste": true,
+        "permission": [
+          {
+            "args": [
+              "--permission-mode",
+              "acceptEdits"
+            ],
+            "mode": "acceptEdits"
+          },
+          {
+            "args": [
+              "--dangerously-skip-permissions"
+            ],
+            "mode": "bypass"
+          }
+        ]
+      },
+      "listModels": [],
+      "model": "\\s(?P<model>[A-Z][\\w.\\- ]*?) with (?P<effort>\\w+) effort\\b",
+      "names": [
+        "claude"
+      ],
+      "prompt": "^❯[ \\x{00A0}]",
+      "rules": [
+        {
+          "pattern": "(?i)\\besc to cancel$",
+          "state": "waiting"
+        },
+        {
+          "pattern": "^\\s*Do you want to proceed\\?",
+          "state": "waiting"
+        },
+        {
+          "pattern": "\\besc to interrupt\\b",
+          "state": "busy"
+        },
+        {
+          "pattern": "^❯[ \\x{00A0}]",
+          "state": "idle"
+        }
+      ]
+    },
+    {
+      "commands": [
+        "codex"
+      ],
+      "id": "codex",
+      "launch": {
+        "command": "codex",
+        "effort": [
+          "-c",
+          "model_reasoning_effort={}"
+        ],
+        "enterDelayMs": 250,
+        "model": [
+          "-m",
+          "{}"
+        ],
+        "paste": true,
+        "permission": [
+          {
+            "args": [
+              "--sandbox",
+              "workspace-write",
+              "--ask-for-approval",
+              "on-request"
+            ],
+            "mode": "acceptEdits"
+          },
+          {
+            "args": [
+              "--dangerously-bypass-approvals-and-sandbox"
+            ],
+            "mode": "bypass"
+          }
+        ]
+      },
+      "listModels": [],
+      "model": "^\\s+(?P<model>\\S+) (?:(?P<effort>minimal|none|low|medium|high|xhigh|max)|default) · ",
+      "names": [
+        "codex",
+        "codex.js"
+      ],
+      "prompt": "^› ",
+      "rules": [
+        {
+          "pattern": "(?i)press enter to confirm or esc to cancel",
+          "state": "waiting"
+        },
+        {
+          "pattern": "(?i)^\\s*enter \\w+ · esc \\w+\\b",
+          "state": "waiting"
+        },
+        {
+          "pattern": "\\besc to interrupt\\b",
+          "state": "busy"
+        },
+        {
+          "pattern": "^› ",
+          "state": "idle"
+        }
+      ]
+    },
+    {
+      "commands": [
+        "opencode",
+        "opencode.exe"
+      ],
+      "id": "opencode",
+      "launch": {
+        "command": "opencode",
+        "effort": [],
+        "enterDelayMs": 150,
+        "model": [
+          "-m",
+          "{}"
+        ],
+        "paste": true,
+        "permission": [
+          {
+            "args": [
+              "--auto"
+            ],
+            "mode": "bypass"
+          }
+        ]
+      },
+      "listModels": [
+        "models"
+      ],
+      "model": "^\\s*┃  \\w+ · (?P<model>\\S+)",
+      "names": [
+        "opencode",
+        "opencode.exe",
+        ".opencode"
+      ],
+      "prompt": "^\\s*┃  ",
+      "rules": [
+        {
+          "pattern": "△ Permission required",
+          "state": "waiting"
+        },
+        {
+          "pattern": "\\besc interrupt\\b",
+          "state": "busy"
+        },
+        {
+          "pattern": "ctrl\\+p commands",
+          "state": "idle"
+        }
+      ]
+    },
+    {
+      "commands": [
+        "gemini"
+      ],
+      "id": "gemini",
+      "listModels": [],
+      "names": [
+        "gemini"
+      ],
+      "rules": []
+    }
+  ]
+}

@@ -14,7 +14,9 @@
 import { z } from 'zod';
 import { SESSION_NAME_PATTERN } from './terminal.js';
 import { fsTransferRequestSchema, fsTransferResultSchema } from './file-transfer.js';
+import { aiProfileSchema } from './ai-profiles.js';
 export * from './file-transfer.js';
+export * from './ai-profiles.js';
 
 export const PROTOCOL_VERSION = 1;
 
@@ -1185,6 +1187,13 @@ export const agentConfigSchema = z.object({
 		token: '',
 		checkIntervalSec: 86_400,
 	}),
+	/**
+	 * AI profiles the server adds to the agent's own (`AI_PROFILES`); one with a built-in's id
+	 * replaces it. A rule the agent cannot compile disables that profile alone and is reported
+	 * as a diagnostic — the frame is still applied, which is why the patterns are plain strings
+	 * here rather than something this schema would refuse.
+	 */
+	aiProfiles: z.array(aiProfileSchema).max(16).default([]),
 });
 export type AgentConfig = z.infer<typeof agentConfigSchema>;
 

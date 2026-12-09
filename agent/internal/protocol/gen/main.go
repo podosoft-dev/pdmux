@@ -156,6 +156,13 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("reading the contract constants: %w", err)
 	}
+	profilesBytes, err := os.ReadFile(filepath.Join(*schemaDir, "ai-profiles.json"))
+	if err != nil {
+		return fmt.Errorf("reading the built-in AI profiles: %w", err)
+	}
+	if _, err := decodeJSON(profilesBytes); err != nil {
+		return fmt.Errorf("ai-profiles.json: %w", err)
+	}
 
 	schema, err := decodeJSON(schemaBytes)
 	if err != nil {
@@ -189,7 +196,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	hashes := renderHashes(schemaBytes, constantsBytes)
+	hashes := renderHashes(schemaBytes, constantsBytes, profilesBytes)
 
 	// The mirror is copied byte for byte, so SchemaSHA256 pins exactly what the
 	// running agent validates against.
@@ -201,6 +208,8 @@ func run() error {
 		data []byte
 	}{
 		{filepath.Join(*out, "schema", "protocol.schema.json"), schemaBytes},
+		// The built-in AI profiles, embedded (BuiltinAIProfiles) and pinned the same way.
+		{filepath.Join(*out, "schema", "ai-profiles.json"), profilesBytes},
 		{filepath.Join(*out, "defaults_gen.go"), defaults},
 		{filepath.Join(*out, "consts_gen.go"), consts},
 		{filepath.Join(*out, "schema_hash.go"), hashes},
@@ -731,7 +740,7 @@ const (
 // schema_hash.go
 // ---------------------------------------------------------------------------
 
-func renderHashes(schemaBytes, constantsBytes []byte) []byte {
+func renderHashes(schemaBytes, constantsBytes, profilesBytes []byte) []byte {
 	var buf bytes.Buffer
 	buf.WriteString(generatedHeader)
 	fmt.Fprintf(&buf, `
@@ -751,8 +760,11 @@ const (
 	SchemaSHA256 = %q
 	// ConstantsSHA256 is sha256 of packages/protocol/schema/constants.json.
 	ConstantsSHA256 = %q
+	// AIProfilesSHA256 is sha256 of packages/protocol/schema/ai-profiles.json,
+	// the built-in AI profiles whose TS source is packages/protocol/src/ai-profiles.ts.
+	AIProfilesSHA256 = %q
 )
-`, sha256Hex(schemaBytes), sha256Hex(constantsBytes))
+`, sha256Hex(schemaBytes), sha256Hex(constantsBytes), sha256Hex(profilesBytes))
 	formatted, err := format.Source(buf.Bytes())
 	if err != nil {
 		// The template is fixed; a failure here is a bug in this file.
