@@ -1,0 +1,386 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { SQL } from "bun";
+import type { JobQueue } from "@podosoft/podokit-runtime";
+import type { QueryRunner } from "typeorm";
+import { InitNotifyTargets1792200000000 } from "../migrations/1792200000000-InitNotifyTargets";
+import { NotifyChannelError } from "./notifier";
+import type { Outgoing, TargetChannel, TargetSettings } from "./notify-channels";
+import {
+  DELIVERY_ATTEMPTS,
+  DELIVER_JOB,
+  NotifyService,
+  STALE_DELIVERY_MS,
+  eventMatches,
+  type AuditNote,
+  type NotifyActionHandler,
+} from "./notify-service";
+
+type Sent = { outgoing: Outgoing; settings: TargetSettings };
+
+function recordingChannel(sent: Sent[], fail?: () => Error | undefined): TargetChannel {
+  return {
+    fields: [
+      { key: "room", kind: "text", required: true, maxLength: 64 },
+      { key: "token", kind: "secret", required: true, maxLength: 64 },
+    ],
+    send: async (outgoing, settings) => {
+      const error = fail?.();
+      if (error) throw error;
+      sent.push({ outgoing, settings });
+    },
+  };
+}
+
+async function migrate(sql: SQL): Promise<void> {
+  const runner = {
+    connection: { options: { type: "better-sqlite3" } },
+    query: (text: string) => sql.unsafe(text),
+  } as unknown as QueryRunner;
+  await new InitNotifyTargets1792200000000().up(runner);
+}
+
+type Enqueued = { name: string; payload: unknown; options: unknown };
+
+function fakeJobs(enqueued: Enqueued[]): JobQueue {
+  return {
+    enqueue: async (name: string, payload: unknown, options: unknown) => {
+      enqueued.push({ name, payload, options });
+      return { id: `${name}:${enqueued.length}`, name };
+    },
+  } as unknown as JobQueue;
+}
+
+let sql: SQL;
+let now: number;
+let sent: Sent[];
+let failure: (() => Error | undefined) | undefined;
+let audits: AuditNote[];
+let handlers: Map<string, NotifyActionHandler>;
+
+function service(options: { jobs?: JobQueue } = {}): NotifyService {
+  // Webhook and telegram are real channels; tests use "webhook" as the type a
+  // target is stored with and swap its implementation for a recording one.
+  return new NotifyService({
+    sql,
+    provider: "sqlite",
+    jobs: () => options.jobs ?? null,
+    env: { NOTIFY_LINK_ORIGIN: "https://app.example.com" },
+    logger: { warn: () => {} },
+    audit: (note) => audits.push(note),
+    now: () => now,
+    channels: { webhook: recordingChannel(sent, () => failure?.()) },
+    actionHandlers: handlers,
+    timeoutMs: 200,
+  });
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
+beforeEach(async () => {
+  sql = new SQL(":memory:", { adapter: "sqlite" });
+  await migrate(sql);
+  now = Date.parse("2026-12-09T00:00:00.000Z");
+  sent = [];
+  failure = undefined;
+  audits = [];
+  handlers = new Map();
+});
+
+afterEach(async () => {
+  await sql.close();
+});
+
+describe("event patterns", () => {
+  test("match whole names, with * spanning any run of characters", () => {
+    expect(eventMatches("*", "order.failed")).toBe(true);
+    expect(eventMatches("order.*", "order.failed")).toBe(true);
+    expect(eventMatches("order.*", "orders.failed")).toBe(false);
+    expect(eventMatches("*.failed", "job.export.failed")).toBe(true);
+    expect(eventMatches("order.failed", "order.failed.twice")).toBe(false);
+    // The dot is literal, not "any character".
+    expect(eventMatches("order.failed", "orderxfailed")).toBe(false);
+  });
+});
+
+describe("targets", () => {
+  test("store secrets encrypted and report only that they are set", async () => {
+    const notifier = service();
+    const target = await notifier.createTarget(
+      { name: "Ops", channel: "webhook", settings: { url: "https://203.0.113.10/hook", signingSecret: "s3cret" } },
+      "admin-1",
+    );
+    expect(target.secrets).toEqual({ url: true, signingSecret: true });
+    expect(JSON.stringify(target)).not.toContain("s3cret");
+    const [row] = await sql<{ secrets: string }[]>`SELECT "secrets" FROM "notify_targets"`;
+    expect(row?.secrets).not.toContain("s3cret");
+    expect(row?.secrets).not.toContain("203.0.113.10");
+    expect(audits.map((note) => note.action)).toEqual(["notifier.target.create"]);
+    expect(JSON.stringify(audits)).not.toContain("s3cret");
+  });
+
+  test("keep a secret that an update leaves out and refuse removing a required one", async () => {
+    const notifier = service();
+    const target = await notifier.createTarget(
+      { name: "Ops", channel: "webhook", settings: { url: "https://203.0.113.10/hook", signingSecret: "one" } },
+      null,
+    );
+    const renamed = await notifier.updateTarget(target.id, { name: "Operators", settings: { signingSecret: null } }, null);
+    expect(renamed.name).toBe("Operators");
+    expect(renamed.secrets).toEqual({ url: true, signingSecret: false });
+    await expect(notifier.updateTarget(target.id, { settings: { url: null } }, null)).rejects.toThrow("url is required");
+    await expect(notifier.updateTarget(target.id, { channel: "slack" }, null)).rejects.toThrow("cannot change");
+  });
+
+  test("refuse unknown channels, unknown settings and duplicate names", async () => {
+    const notifier = service();
+    await expect(notifier.createTarget({ name: "x", channel: "fax" }, null)).rejects.toThrow("unknown channel");
+    await expect(notifier.createTarget({ name: "x", channel: "webhook", settings: { url: "https://203.0.113.10", extra: "1" } }, null))
+      .rejects.toThrow("unknown setting extra");
+    await notifier.createTarget({ name: "x", channel: "webhook", settings: { url: "https://203.0.113.10" } }, null);
+    await expect(notifier.createTarget({ name: "x", channel: "webhook", settings: { url: "https://203.0.113.11" } }, null))
+      .rejects.toMatchObject({ code: "TARGET_NAME_TAKEN" });
+  });
+
+  test("removing a target removes its rules", async () => {
+    const notifier = service();
+    const target = await notifier.createTarget({ name: "x", channel: "webhook", settings: { url: "https://203.0.113.10" } }, null);
+    await notifier.createRule({ event: "*", targetId: target.id }, null);
+    await notifier.deleteTarget(target.id, null);
+    expect(await notifier.listRules()).toEqual([]);
+  });
+});
+
+async function targetWithRule(notifier: NotifyService, name: string, rule: Parameters<NotifyService["createRule"]>[0]): Promise<string> {
+  const target = await notifier.createTarget(
+    { name, channel: "webhook", settings: { url: "https://203.0.113.10/hook" } },
+    null,
+  );
+  await notifier.createRule({ ...rule, targetId: target.id }, null);
+  return target.id;
+}
+
+describe("sending", () => {
+  test("routes by event pattern and minimum severity, and delivers at once without a queue", async () => {
+    const notifier = service();
+    await targetWithRule(notifier, "orders", { event: "order.*" });
+    await targetWithRule(notifier, "pager", { event: "*", minSeverity: "critical" });
+
+    const info = await notifier.notify({ event: "order.failed", title: "Order failed", message: "Order 42 failed" });
+    await settle();
+    expect(info.deliveryIds).toHaveLength(1);
+    expect(sent.map((entry) => entry.outgoing.title)).toEqual(["Order failed"]);
+
+    now += 1_000;
+    const critical = await notifier.notify({ event: "disk.full", severity: "critical", title: "Disk full", message: "95%" });
+    await settle();
+    expect(critical.deliveryIds).toHaveLength(1);
+    expect(sent).toHaveLength(2);
+
+    const deliveries = await notifier.listDeliveries();
+    expect(deliveries.map((entry) => [entry.targetName, entry.status, entry.attempts])).toEqual([
+      ["pager", "sent", 1],
+      ["orders", "sent", 1],
+    ]);
+    // The message is not kept once delivered.
+    const rows = await sql<{ payload: string | null }[]>`SELECT "payload" FROM "notify_deliveries"`;
+    expect(rows.every((row) => row.payload === null)).toBe(true);
+  });
+
+  test("sends only to named targets when targets are given", async () => {
+    const notifier = service();
+    await targetWithRule(notifier, "orders", { event: "*" });
+    await targetWithRule(notifier, "other", { event: "*" });
+    const outcome = await notifier.notify({ event: "x", title: "t", message: "m", targets: ["other"] });
+    await settle();
+    expect(outcome.deliveryIds).toHaveLength(1);
+    expect((await notifier.listDeliveries())[0]?.targetName).toBe("other");
+  });
+
+  test("throttles a repeated dedupe key per target within the rule's window", async () => {
+    const notifier = service();
+    await targetWithRule(notifier, "orders", { event: "*", throttleSeconds: 60 });
+    expect((await notifier.notify({ event: "x", title: "t", message: "m", dedupeKey: "k" })).deliveryIds).toHaveLength(1);
+    expect(await notifier.notify({ event: "x", title: "t", message: "m", dedupeKey: "k" })).toEqual({ deliveryIds: [], throttled: 1 });
+    now += 61_000;
+    expect((await notifier.notify({ event: "x", title: "t", message: "m", dedupeKey: "k" })).deliveryIds).toHaveLength(1);
+  });
+
+  test("refuses invalid requests", async () => {
+    const notifier = service();
+    await expect(notifier.notify({ event: "Bad Event", title: "t", message: "m" })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(notifier.notify({ event: "x", title: "t", message: "m", url: "javascript:alert(1)" }))
+      .rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(notifier.notify({ event: "x", title: "t", message: "m", actions: [{ handler: "missing", label: "Go" }] }))
+      .rejects.toThrow("no notification action handler named missing");
+  });
+});
+
+describe("delivery through the queue", () => {
+  test("queues with backoff and keeps retrying only retryable failures", async () => {
+    const enqueued: Enqueued[] = [];
+    const notifier = service({ jobs: fakeJobs(enqueued) });
+    await targetWithRule(notifier, "orders", { event: "*" });
+    const { deliveryIds: [id] } = await notifier.notify({ event: "x", title: "t", message: "m" });
+    expect(enqueued).toEqual([{
+      name: DELIVER_JOB,
+      payload: { id },
+      options: {
+        attempts: DELIVERY_ATTEMPTS,
+        backoff: { type: "exponential", delayMs: 5_000 },
+        keepCompleted: 0,
+        keepFailed: 100,
+        deduplicationKey: `${DELIVER_JOB}:${id}`,
+      },
+    }]);
+
+    failure = () => new NotifyChannelError("HTTP 503", { retryable: true });
+    await expect(notifier.deliver(id as string)).rejects.toThrow("HTTP 503");
+    let [delivery] = await notifier.listDeliveries();
+    expect([delivery?.status, delivery?.attempts, delivery?.lastError]).toEqual(["queued", 1, "HTTP 503"]);
+
+    failure = undefined;
+    await notifier.deliver(id as string);
+    [delivery] = await notifier.listDeliveries();
+    expect([delivery?.status, delivery?.attempts, delivery?.lastError]).toEqual(["sent", 2, null]);
+    // A duplicate job for a finished delivery does nothing.
+    await notifier.deliver(id as string);
+    expect(sent).toHaveLength(1);
+  });
+
+  test("fails at once on a refused request and after the last attempt", async () => {
+    const notifier = service({ jobs: fakeJobs([]) });
+    await targetWithRule(notifier, "orders", { event: "*" });
+    const { deliveryIds: [refused] } = await notifier.notify({ event: "x", title: "t", message: "m" });
+    failure = () => new NotifyChannelError("HTTP 400: chat not found");
+    await notifier.deliver(refused as string);
+    expect((await notifier.listDeliveries())[0]).toMatchObject({ status: "failed", attempts: 1, lastError: "HTTP 400: chat not found" });
+
+    const { deliveryIds: [retried] } = await notifier.notify({ event: "y", title: "t", message: "m" });
+    failure = () => new NotifyChannelError("HTTP 502", { retryable: true });
+    for (let attempt = 1; attempt < DELIVERY_ATTEMPTS; attempt += 1) {
+      await expect(notifier.deliver(retried as string)).rejects.toThrow();
+    }
+    await notifier.deliver(retried as string);
+    const last = (await notifier.listDeliveries()).find((entry) => entry.id === retried);
+    expect(last).toMatchObject({ status: "failed", attempts: DELIVERY_ATTEMPTS, lastError: "HTTP 502" });
+  });
+
+  test("a network error is reported by its code, never its message", async () => {
+    const notifier = service({ jobs: fakeJobs([]) });
+    await targetWithRule(notifier, "orders", { event: "*" });
+    const { deliveryIds: [id] } = await notifier.notify({ event: "x", title: "t", message: "m" });
+    failure = () => Object.assign(new Error("connect ECONNREFUSED https://hooks.example/secret-token"), { code: "ECONNREFUSED" });
+    await expect(notifier.deliver(id as string)).rejects.toThrow("ECONNREFUSED");
+    const [delivery] = await notifier.listDeliveries();
+    expect(delivery?.lastError).toBe("ECONNREFUSED");
+  });
+
+  test("a disabled or removed target fails the delivery instead of sending", async () => {
+    const notifier = service({ jobs: fakeJobs([]) });
+    const targetId = await targetWithRule(notifier, "orders", { event: "*" });
+    const { deliveryIds: [id] } = await notifier.notify({ event: "x", title: "t", message: "m" });
+    await notifier.updateTarget(targetId, { enabled: false }, null);
+    await notifier.deliver(id as string);
+    expect((await notifier.listDeliveries())[0]).toMatchObject({ status: "failed", lastError: "target disabled" });
+    expect(sent).toEqual([]);
+  });
+
+  test("the sweep queues stalled deliveries again and removes old rows", async () => {
+    const enqueued: Enqueued[] = [];
+    const notifier = service({ jobs: fakeJobs(enqueued) });
+    await targetWithRule(notifier, "orders", { event: "*" });
+    const { deliveryIds: [stalled] } = await notifier.notify({ event: "x", title: "t", message: "m" });
+    now += STALE_DELIVERY_MS + 1;
+    await notifier.sweep();
+    expect(enqueued.map((entry) => entry.payload)).toEqual([{ id: stalled }, { id: stalled }]);
+    now += 31 * 86_400_000;
+    await notifier.sweep();
+    expect(await notifier.listDeliveries()).toEqual([]);
+  });
+});
+
+describe("actions", () => {
+  async function actionLinks(notifier: NotifyService): Promise<string[]> {
+    await targetWithRule(notifier, "orders", { event: "*" });
+    await notifier.notify({
+      event: "order.review",
+      title: "Refund order 42?",
+      message: "The customer asked for a refund.",
+      actions: [
+        { handler: "refund", label: "Approve", payload: { order: 42, approve: true }, style: "primary" },
+        { handler: "refund", label: "Reject", payload: { order: 42, approve: false }, style: "danger" },
+      ],
+    });
+    await settle();
+    return (sent[0]?.outgoing.links ?? []).map((link) => link.url);
+  }
+
+  test("links open a confirmation page, and the first choice answers the notification", async () => {
+    const ran: unknown[] = [];
+    handlers.set("refund", { run: ({ payload }) => {
+      ran.push(payload);
+      return "Refunded";
+    } });
+    const notifier = service();
+    const [approve, reject] = await actionLinks(notifier);
+    expect(approve).toStartWith("https://app.example.com/notify/a/");
+    const approveToken = approve?.split("/").pop() as string;
+    const rejectToken = reject?.split("/").pop() as string;
+    // Only a hash of the token is stored.
+    const stored = await sql<{ tokenHash: string }[]>`SELECT "tokenHash" FROM "notify_actions"`;
+    expect(stored.map((row) => row.tokenHash)).not.toContain(approveToken);
+
+    expect(await notifier.describeAction(approveToken)).toMatchObject({ title: "Refund order 42?", label: "Approve", state: "ready" });
+    expect(await notifier.performAction(approveToken, "user-1")).toMatchObject({ state: "used", chosen: "Approve", result: "Refunded" });
+    expect(ran).toEqual([{ order: 42, approve: true }]);
+    await expect(notifier.performAction(rejectToken, "user-2")).rejects.toMatchObject({ code: "ACTION_USED" });
+    expect(await notifier.describeAction(rejectToken)).toMatchObject({ state: "used", chosen: "Approve", result: "Refunded" });
+    expect(audits.at(-1)).toMatchObject({ action: "notifier.action", actorId: "user-1", targetLabel: "Approve" });
+  });
+
+  test("two choices made at the same moment run only one handler", async () => {
+    const ran: string[] = [];
+    handlers.set("refund", { run: async ({ label }) => {
+      ran.push(label);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return label;
+    } });
+    const notifier = service();
+    const tokens = (await actionLinks(notifier)).map((url) => url.split("/").pop() as string);
+    const outcomes = await Promise.allSettled(tokens.map((token, index) => notifier.performAction(token, `user-${index}`)));
+    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.find((outcome) => outcome.status === "rejected")).toMatchObject({ reason: { code: "ACTION_USED" } });
+    expect(ran).toHaveLength(1);
+  });
+
+  test("a failing handler releases the claim, and a refusal or expiry runs nothing", async () => {
+    let fail = true;
+    handlers.set("refund", {
+      authorize: ({ userId }) => userId !== "intruder",
+      run: () => {
+        if (fail) throw new Error("payment provider down");
+        return "Refunded";
+      },
+    });
+    const notifier = service();
+    const [approve] = await actionLinks(notifier);
+    const token = approve?.split("/").pop() as string;
+    await expect(notifier.performAction(token, "intruder")).rejects.toMatchObject({ code: "ACTION_FORBIDDEN" });
+    await expect(notifier.performAction(token, "user-1")).rejects.toMatchObject({ code: "ACTION_FAILED" });
+    fail = false;
+    expect(await notifier.performAction(token, "user-1")).toMatchObject({ result: "Refunded" });
+  });
+
+  test("an expired link cannot be used", async () => {
+    handlers.set("refund", { run: () => "Refunded" });
+    const notifier = service();
+    const [approve] = await actionLinks(notifier);
+    now += 24 * 60 * 60 * 1000 + 1;
+    const token = approve?.split("/").pop() as string;
+    expect((await notifier.describeAction(token)).state).toBe("expired");
+    await expect(notifier.performAction(token, "user-1")).rejects.toMatchObject({ code: "ACTION_EXPIRED" });
+    await expect(notifier.describeAction("x".repeat(32))).rejects.toMatchObject({ code: "ACTION_NOT_FOUND" });
+  });
+});

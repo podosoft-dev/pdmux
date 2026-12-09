@@ -10,3 +10,5 @@ export const apiKeyModule: PodokitModule = { name: "desktop-excluded-api-keys", 
 export const eventsRedisModule: PodokitModule = { name: "desktop-excluded-redis-events" };
 export const jobsModule: PodokitModule = { name: "desktop-excluded-bullmq" };
 export const loggingModule: PodokitModule = { name: "desktop-excluded-server-logs" };
+// No targets or rules to send to and nobody to page: the desktop shell is one person at their own screen.
+export const notifierModule: PodokitModule = { name: "desktop-excluded-notifier" };

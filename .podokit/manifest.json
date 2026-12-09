@@ -130,6 +130,12 @@
       "order": 15,
       "addedWith": "1.6.0",
       "appliedMigrations": []
+    },
+    {
+      "name": "notifier",
+      "order": 16,
+      "addedWith": "1.10.0-rc.m2b.0",
+      "appliedMigrations": []
     }
   ],
   "ownedGlobs": [

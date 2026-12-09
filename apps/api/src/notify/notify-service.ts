@@ -1,0 +1,995 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { SQL } from "bun";
+import { AppException } from "@podosoft/podokit-contracts";
+import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
+import type { DatabaseProviderName, JobQueue } from "@podosoft/podokit-runtime";
+import { NotifyChannelError } from "./notifier";
+import {
+  isSeverity,
+  isTargetChannelType,
+  severityRank,
+  TARGET_CHANNELS,
+  type Outgoing,
+  type OutgoingLink,
+  type Severity,
+  type TargetChannel,
+  type TargetChannelType,
+  type TargetSettings,
+} from "./notify-channels";
+
+// Targeted notifications: `notify()` records one delivery per target the event's
+// rules select (an outbox) and hands each to the job queue, which retries with
+// backoff, so a restart or a service outage delays a notification instead of
+// losing it. Without a job queue a delivery is attempted once, at once.
+//
+// What is kept: a delivery's title, status, attempts and last error, for the
+// delivery log. Its message and links are cleared once it is sent or has failed.
+
+export const DELIVER_JOB = "notifier.deliver";
+export const SWEEP_JOB = "notifier.sweep";
+/** The queue the BullMQ worker process uses to hand a notification to the API process. */
+export const NOTIFY_JOB = "notifier.notify";
+export const DELIVERY_ATTEMPTS = 5;
+export const DELIVERY_BACKOFF_MS = 5_000;
+export const DELIVERY_TIMEOUT_MS = 10_000;
+export const DELIVERY_RETENTION_DAYS = 30;
+export const ACTION_TTL_SECONDS = 24 * 60 * 60;
+export const MAX_ACTION_TTL_SECONDS = 7 * 24 * 60 * 60;
+export const MAX_TARGETS = 100;
+export const MAX_RULES = 200;
+/** Far longer than every retry's backoff together (5 + 10 + 20 + 40 seconds). */
+export const STALE_DELIVERY_MS = 30 * 60_000;
+
+const EVENT_PATTERN = /^[a-z0-9][a-z0-9_.:-]{0,127}$/;
+const RULE_PATTERN = /^(\*|[a-z0-9*][a-z0-9_.:*-]{0,127})$/;
+const HANDLER_PATTERN = /^[a-z0-9][a-z0-9_.:-]{0,63}$/;
+const TITLE_LIMIT = 250;
+const MESSAGE_LIMIT = 4000;
+
+// ── Public shapes ───────────────────────────────────────────────────────────
+
+export type NotifyActionRequest = {
+  /** The handler registered with `setNotifyActionHandler`, e.g. "order.approve". */
+  handler: string;
+  label: string;
+  /** Given to the handler when a person confirms the action; keep it small (ids, not records). */
+  payload?: unknown;
+  style?: "primary" | "danger";
+};
+
+export type NotifyRequest = {
+  /** What happened, e.g. "order.failed". Rules match it; letters, digits and `._:-`. */
+  event: string;
+  severity?: Severity;
+  title: string;
+  message: string;
+  url?: string;
+  urlTitle?: string;
+  /** With a rule's throttle, at most one delivery per target and key in that window. */
+  dedupeKey?: string;
+  /** Target names to send to instead of the rules. */
+  targets?: string[];
+  /** Buttons that open a confirmation page; a person must be signed in to use one. */
+  actions?: NotifyActionRequest[];
+  actionTtlSeconds?: number;
+};
+
+export type NotifyOutcome = { deliveryIds: string[]; throttled: number };
+
+export type TargetView = {
+  id: string;
+  name: string;
+  channel: TargetChannelType;
+  enabled: boolean;
+  /** Non-secret settings. */
+  settings: TargetSettings;
+  /** Which secret settings are stored; secrets are never returned. */
+  secrets: Record<string, boolean>;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TargetInput = {
+  name?: string;
+  channel?: string;
+  enabled?: boolean;
+  /** A secret left out or empty keeps its stored value; null removes it. */
+  settings?: Record<string, string | null>;
+};
+
+export type RuleView = {
+  id: string;
+  event: string;
+  targetId: string;
+  minSeverity: Severity;
+  throttleSeconds: number;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type RuleInput = Partial<Pick<RuleView, "event" | "targetId" | "minSeverity" | "throttleSeconds" | "enabled">>;
+
+export type DeliveryStatus = "queued" | "sent" | "failed";
+
+export type DeliveryView = {
+  id: string;
+  event: string;
+  severity: Severity;
+  targetId: string | null;
+  targetName: string;
+  channel: string;
+  status: DeliveryStatus;
+  attempts: number;
+  title: string;
+  lastError: string | null;
+  createdAt: string;
+  sentAt: string | null;
+};
+
+export type ActionState = "ready" | "used" | "expired";
+
+export type ActionView = {
+  title: string;
+  label: string;
+  style: "primary" | "danger" | null;
+  state: ActionState;
+  /** The label chosen in this group, once one was. */
+  chosen: string | null;
+  result: string | null;
+};
+
+export type NotifyActionContext = { userId: string; payload: unknown; label: string };
+
+export interface NotifyActionHandler {
+  /** Whether this person may take the action. Defaults to any signed-in person. */
+  authorize?(context: NotifyActionContext): boolean | Promise<boolean>;
+  /** Do it. The returned text is shown to the person. Make it safe to run again after a failure. */
+  run(context: NotifyActionContext): string | void | Promise<string | void>;
+}
+
+export type AuditNote = {
+  action: string;
+  actorId: string | null;
+  targetType: string;
+  targetId: string;
+  targetLabel: string;
+  metadata?: Record<string, unknown>;
+};
+
+export type NotifyLogger = { warn(meta: Record<string, unknown>, message: string): void };
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+function registerHandler(map: Map<string, NotifyActionHandler>, name: string, handler: NotifyActionHandler | null): void {
+  if (!HANDLER_PATTERN.test(name)) throw new Error(`Invalid notification action handler name: ${name}`);
+  if (handler) map.set(name, handler);
+  else map.delete(name);
+}
+
+function truncate(value: string, limit: number): string {
+  const chars = Array.from(value);
+  return chars.length <= limit ? value : `${chars.slice(0, limit - 1).join("")}…`;
+}
+
+function iso(value: Date | string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+function bool(value: unknown): boolean {
+  return value === true || value === 1 || value === "1";
+}
+
+function json<T>(value: unknown, fallback: T): T {
+  if (value === null || value === undefined) return fallback;
+  if (typeof value !== "string") return value as T;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function invalid(message: string): never {
+  throw new AppException("VALIDATION_ERROR", message, 400);
+}
+
+/** `*` matches any run of characters, dots included; everything else is literal. */
+export function eventMatches(pattern: string, event: string): boolean {
+  if (pattern === "*") return true;
+  const source = pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\:-]/g, "\\$&")).join(".*");
+  return new RegExp(`^${source}$`).test(event);
+}
+
+export function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+/** The web origin links point at: NOTIFY_LINK_ORIGIN, else the first CORS_ORIGIN. */
+export function notifyLinkOrigin(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.NOTIFY_LINK_ORIGIN?.trim() || (env.CORS_ORIGIN ?? "http://localhost:5001").split(",")[0]?.trim();
+  return (configured || "http://localhost:5001").replace(/\/+$/, "");
+}
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+const EMAIL = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
+
+type TargetRow = {
+  id: string;
+  name: string;
+  channel: string;
+  enabled: unknown;
+  settings: unknown;
+  secrets: unknown;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+};
+
+type RuleRow = {
+  id: string;
+  event: string;
+  targetId: string;
+  minSeverity: string;
+  throttleSeconds: number | string;
+  enabled: unknown;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+};
+
+type DeliveryRow = {
+  id: string;
+  event: string;
+  severity: string;
+  targetId: string | null;
+  targetName: string;
+  channel: string;
+  status: string;
+  attempts: number | string;
+  title: string;
+  payload: unknown;
+  dedupeKey: string | null;
+  lastError: string | null;
+  createdAt: Date | string;
+  sentAt: Date | string | null;
+};
+
+type ActionRow = {
+  id: string;
+  groupId: string;
+  handler: string;
+  label: string;
+  title: string;
+  style: string | null;
+  payload: unknown;
+  expiresAt: Date | string;
+  usedAt: Date | string | null;
+  usedBy: string | null;
+  result: string | null;
+};
+
+type DeliveryPayload = { message: string; links: OutgoingLink[] };
+
+function targetView(row: TargetRow): TargetView {
+  const channel = isTargetChannelType(row.channel) ? row.channel : "webhook";
+  const secrets = json<Record<string, string>>(row.secrets, {});
+  const secretKeys = TARGET_CHANNELS[channel].fields.filter((field) => field.kind === "secret").map((field) => field.key);
+  return {
+    id: row.id,
+    name: row.name,
+    channel,
+    enabled: bool(row.enabled),
+    settings: json<TargetSettings>(row.settings, {}),
+    secrets: Object.fromEntries(secretKeys.map((key) => [key, Boolean(secrets[key])])),
+    createdAt: iso(row.createdAt) ?? "",
+    updatedAt: iso(row.updatedAt) ?? "",
+  };
+}
+
+function ruleView(row: RuleRow): RuleView {
+  return {
+    id: row.id,
+    event: row.event,
+    targetId: row.targetId,
+    minSeverity: isSeverity(row.minSeverity) ? row.minSeverity : "info",
+    throttleSeconds: Number(row.throttleSeconds) || 0,
+    enabled: bool(row.enabled),
+    createdAt: iso(row.createdAt) ?? "",
+    updatedAt: iso(row.updatedAt) ?? "",
+  };
+}
+
+function deliveryView(row: DeliveryRow): DeliveryView {
+  return {
+    id: row.id,
+    event: row.event,
+    severity: isSeverity(row.severity) ? row.severity : "info",
+    targetId: row.targetId,
+    targetName: row.targetName,
+    channel: row.channel,
+    status: row.status === "sent" || row.status === "failed" ? row.status : "queued",
+    attempts: Number(row.attempts) || 0,
+    title: row.title,
+    lastError: row.lastError,
+    createdAt: iso(row.createdAt) ?? "",
+    sentAt: iso(row.sentAt),
+  };
+}
+
+/** Whether another attempt could succeed: timeouts, network failures, 429 and 5xx. */
+export function isRetryable(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  if (error instanceof NotifyChannelError) return error.retryable;
+  return true;
+}
+
+function reasonOf(error: unknown, signal?: AbortSignal): string {
+  if (signal?.aborted) return "timeout";
+  if (error instanceof NotifyChannelError) return truncate(error.message, 200);
+  if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code;
+    // Never the message: a network error can carry the URL, and a URL can carry a token.
+    return typeof code === "string" && code ? code : error.name || "Error";
+  }
+  return "unknown error";
+}
+
+async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>, timeoutMs: number): Promise<{ value?: T; error?: unknown; signal: AbortSignal }> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let release = (): void => {};
+  const abandon = new Promise<never>((_resolve, reject) => {
+    const onAbort = (): void => reject(new NotifyChannelError("timeout", { retryable: true }));
+    signal.addEventListener("abort", onAbort, { once: true });
+    release = () => signal.removeEventListener("abort", onAbort);
+  });
+  try {
+    const running = Promise.resolve().then(() => run(signal));
+    running.catch(() => {});
+    return { value: await Promise.race([running, abandon]), signal };
+  } catch (error) {
+    return { error, signal };
+  } finally {
+    release();
+  }
+}
+
+// ── The service ─────────────────────────────────────────────────────────────
+
+export type NotifyServiceOptions = {
+  sql: SQL;
+  provider?: DatabaseProviderName;
+  /** Resolved on use, so a jobs module configured after this one is still found. */
+  jobs?: () => JobQueue | null | undefined;
+  env?: NodeJS.ProcessEnv;
+  logger?: NotifyLogger;
+  audit?: (note: AuditNote) => void;
+  now?: () => number;
+  channels?: Record<string, TargetChannel>;
+  timeoutMs?: number;
+  /** Defaults to the registry `setNotifyActionHandler` fills. */
+  actionHandlers?: Map<string, NotifyActionHandler>;
+};
+
+/** Action handlers by name; filled by `setNotifyActionHandler` at any point during startup. */
+const actionHandlers = new Map<string, NotifyActionHandler>();
+
+export class NotifyService {
+  private readonly sql: SQL;
+  private readonly jobs: () => JobQueue | null | undefined;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly logger: NotifyLogger;
+  private readonly audit: (note: AuditNote) => void;
+  private readonly now: () => number;
+  private readonly channels: Record<string, TargetChannel>;
+  private readonly timeoutMs: number;
+  private readonly handlers: Map<string, NotifyActionHandler>;
+
+  constructor(options: NotifyServiceOptions) {
+    this.sql = options.sql;
+    this.jobs = options.jobs ?? (() => null);
+    this.env = options.env ?? process.env;
+    this.logger = options.logger ?? { warn: (meta, message) => console.warn(`[notifier] ${message}`, JSON.stringify(meta)) };
+    this.audit = options.audit ?? (() => {});
+    this.now = options.now ?? Date.now;
+    this.channels = options.channels ?? TARGET_CHANNELS;
+    this.timeoutMs = options.timeoutMs ?? DELIVERY_TIMEOUT_MS;
+    this.handlers = options.actionHandlers ?? actionHandlers;
+  }
+
+  private stamp(): string {
+    return new Date(this.now()).toISOString();
+  }
+
+  // ── Actions ───────────────────────────────────────────────────────────────
+
+  setActionHandler(name: string, handler: NotifyActionHandler | null): void {
+    registerHandler(this.handlers, name, handler);
+  }
+
+  private async actionByToken(token: string): Promise<ActionRow | null> {
+    if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
+    const [row] = await this.sql<ActionRow[]>`
+      SELECT "id", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "usedAt", "usedBy", "result"
+      FROM "notify_actions" WHERE "tokenHash" = ${hashToken(token)}
+    `;
+    return row ?? null;
+  }
+
+  private async chosenIn(groupId: string): Promise<ActionRow | null> {
+    const [row] = await this.sql<ActionRow[]>`
+      SELECT "id", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "usedAt", "usedBy", "result"
+      FROM "notify_actions" WHERE "groupId" = ${groupId} AND "result" IS NOT NULL
+    `;
+    return row ?? null;
+  }
+
+  private stateOf(row: ActionRow): ActionState {
+    if (row.usedAt !== null) return "used";
+    if (new Date(iso(row.expiresAt) ?? 0).getTime() <= this.now()) return "expired";
+    return "ready";
+  }
+
+  async describeAction(token: string): Promise<ActionView> {
+    const row = await this.actionByToken(token);
+    if (!row) throw new AppException("ACTION_NOT_FOUND", "This link is not valid", 404);
+    const state = this.stateOf(row);
+    const chosen = state === "used" ? await this.chosenIn(row.groupId) : null;
+    return {
+      title: row.title,
+      label: row.label,
+      style: row.style === "primary" || row.style === "danger" ? row.style : null,
+      state,
+      chosen: chosen?.label ?? null,
+      result: chosen?.result ?? null,
+    };
+  }
+
+  /**
+   * Take the action behind `token` as `userId`. One action per notification: the
+   * first confirmed choice claims its whole group, so "Approve" and "Reject" cannot
+   * both run. A handler that fails releases the claim, so the person can try again.
+   */
+  async performAction(token: string, userId: string): Promise<ActionView> {
+    const row = await this.actionByToken(token);
+    if (!row) throw new AppException("ACTION_NOT_FOUND", "This link is not valid", 404);
+    const state = this.stateOf(row);
+    if (state === "used") throw new AppException("ACTION_USED", "This notification was already answered", 409);
+    if (state === "expired") throw new AppException("ACTION_EXPIRED", "This link has expired", 410);
+    const handler = this.handlers.get(row.handler);
+    if (!handler) throw new AppException("ACTION_UNAVAILABLE", "This action is not available on this server", 503);
+    const context: NotifyActionContext = { userId, payload: json<unknown>(row.payload, null), label: row.label };
+    if (handler.authorize && !(await handler.authorize(context))) {
+      throw new AppException("ACTION_FORBIDDEN", "You may not take this action", 403);
+    }
+    const at = this.stamp();
+    const claimed = await this.sql<{ id: string }[]>`
+      UPDATE "notify_actions" SET "usedAt" = ${at}, "usedBy" = ${userId}
+      WHERE "groupId" = ${row.groupId} AND "usedAt" IS NULL
+      RETURNING "id"
+    `;
+    if (claimed.length === 0) throw new AppException("ACTION_USED", "This notification was already answered", 409);
+    let result: string;
+    try {
+      result = truncate((await handler.run(context)) || "Done", 200);
+    } catch (error) {
+      await this.sql`UPDATE "notify_actions" SET "usedAt" = NULL, "usedBy" = NULL WHERE "groupId" = ${row.groupId}`;
+      if (error instanceof AppException) throw error;
+      this.logger.warn({ handler: row.handler, reason: reasonOf(error) }, "Run notification action failed");
+      throw new AppException("ACTION_FAILED", "The action failed; try again", 502);
+    }
+    await this.sql`UPDATE "notify_actions" SET "result" = ${result} WHERE "id" = ${row.id}`;
+    this.audit({
+      action: "notifier.action",
+      actorId: userId,
+      targetType: "notification-action",
+      targetId: row.id,
+      targetLabel: row.label,
+      metadata: { handler: row.handler },
+    });
+    return { title: row.title, label: row.label, style: null, state: "used", chosen: row.label, result };
+  }
+
+  // ── Sending ───────────────────────────────────────────────────────────────
+
+  private validateRequest(request: NotifyRequest): void {
+    if (!EVENT_PATTERN.test(request.event)) invalid("event must be lowercase letters, digits and ._:- (at most 128)");
+    if (request.severity !== undefined && !isSeverity(request.severity)) invalid("severity must be info, warning or critical");
+    if (typeof request.title !== "string" || typeof request.message !== "string") invalid("title and message are required");
+    if (request.url !== undefined && !isHttpUrl(request.url)) invalid("url must be an http(s) URL");
+    if (request.dedupeKey !== undefined && (request.dedupeKey.length === 0 || request.dedupeKey.length > 200)) {
+      invalid("dedupeKey must be 1 to 200 characters");
+    }
+    const ttl = request.actionTtlSeconds;
+    if (ttl !== undefined && (!Number.isSafeInteger(ttl) || ttl < 60 || ttl > MAX_ACTION_TTL_SECONDS)) {
+      invalid(`actionTtlSeconds must be a whole number from 60 to ${MAX_ACTION_TTL_SECONDS}`);
+    }
+    for (const action of request.actions ?? []) {
+      if (!this.handlers.has(action.handler)) invalid(`no notification action handler named ${action.handler}`);
+      if (!action.label.trim() || action.label.length > 80) invalid("an action label must be 1 to 80 characters");
+    }
+    if ((request.actions?.length ?? 0) > 5) invalid("at most five actions");
+  }
+
+  private async selectTargets(request: NotifyRequest, severity: Severity): Promise<Array<{ target: TargetRow; throttle: number }>> {
+    const targets = await this.sql<TargetRow[]>`
+      SELECT "id", "name", "channel", "enabled", "settings", "secrets", "createdAt", "updatedAt" FROM "notify_targets"
+    `;
+    const enabled = targets.filter((target) => bool(target.enabled));
+    if (request.targets) {
+      return enabled.filter((target) => request.targets?.includes(target.name)).map((target) => ({ target, throttle: 0 }));
+    }
+    const rules = await this.sql<RuleRow[]>`
+      SELECT "id", "event", "targetId", "minSeverity", "throttleSeconds", "enabled", "createdAt", "updatedAt" FROM "notify_rules"
+    `;
+    const throttles = new Map<string, number>();
+    for (const rule of rules.map(ruleView)) {
+      if (!rule.enabled || !eventMatches(rule.event, request.event)) continue;
+      if (severityRank(severity) < severityRank(rule.minSeverity)) continue;
+      throttles.set(rule.targetId, Math.max(throttles.get(rule.targetId) ?? 0, rule.throttleSeconds));
+    }
+    return enabled.filter((target) => throttles.has(target.id))
+      .map((target) => ({ target, throttle: throttles.get(target.id) ?? 0 }));
+  }
+
+  private async throttled(targetId: string, dedupeKey: string | undefined, seconds: number): Promise<boolean> {
+    if (!dedupeKey || seconds <= 0) return false;
+    const since = new Date(this.now() - seconds * 1000).toISOString();
+    const [row] = await this.sql<{ id: string }[]>`
+      SELECT "id" FROM "notify_deliveries"
+      WHERE "targetId" = ${targetId} AND "dedupeKey" = ${dedupeKey} AND "createdAt" > ${since}
+      LIMIT 1
+    `;
+    return Boolean(row);
+  }
+
+  private async createActions(request: NotifyRequest, title: string): Promise<OutgoingLink[]> {
+    if (!request.actions?.length) return [];
+    const groupId = randomUUID();
+    const expiresAt = new Date(this.now() + (request.actionTtlSeconds ?? ACTION_TTL_SECONDS) * 1000).toISOString();
+    const origin = notifyLinkOrigin(this.env);
+    const links: OutgoingLink[] = [];
+    for (const action of request.actions) {
+      const token = randomBytes(24).toString("base64url");
+      await this.sql`
+        INSERT INTO "notify_actions"
+          ("id", "tokenHash", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "createdAt")
+        VALUES (${randomUUID()}, ${hashToken(token)}, ${groupId}, ${action.handler}, ${action.label.trim()}, ${title},
+          ${action.style ?? null}, ${JSON.stringify(action.payload ?? null)}, ${expiresAt}, ${this.stamp()})
+      `;
+      links.push({ label: action.label.trim(), url: `${origin}/notify/a/${token}`, ...(action.style ? { style: action.style } : {}) });
+    }
+    return links;
+  }
+
+  /**
+   * Record a delivery for each target the rules (or `request.targets`) select and
+   * queue it. Throws only for an invalid request; delivery problems are recorded
+   * on the delivery and logged, never thrown.
+   */
+  async notify(request: NotifyRequest): Promise<NotifyOutcome> {
+    this.validateRequest(request);
+    const severity = request.severity ?? "info";
+    const title = truncate(request.title.trim() || "Notification", TITLE_LIMIT);
+    const message = truncate(request.message.trim() || title, MESSAGE_LIMIT);
+    const selected = await this.selectTargets(request, severity);
+    const chosen: TargetRow[] = [];
+    let throttled = 0;
+    for (const { target, throttle } of selected) {
+      if (await this.throttled(target.id, request.dedupeKey, throttle)) throttled += 1;
+      else chosen.push(target);
+    }
+    if (chosen.length === 0) return { deliveryIds: [], throttled };
+    const links: OutgoingLink[] = [];
+    if (request.url) links.push({ label: truncate(request.urlTitle?.trim() || "Open", 80), url: request.url });
+    links.push(...await this.createActions(request, title));
+    const payload = JSON.stringify({ message, links } satisfies DeliveryPayload);
+    const deliveryIds: string[] = [];
+    for (const target of chosen) {
+      const id = randomUUID();
+      const at = this.stamp();
+      await this.sql`
+        INSERT INTO "notify_deliveries"
+          ("id", "event", "severity", "targetId", "targetName", "channel", "status", "attempts", "title", "payload",
+           "dedupeKey", "lastError", "createdAt", "updatedAt", "sentAt")
+        VALUES (${id}, ${request.event}, ${severity}, ${target.id}, ${target.name}, ${target.channel}, ${"queued"}, ${0},
+          ${title}, ${payload}, ${request.dedupeKey ?? null}, ${null}, ${at}, ${at}, ${null})
+      `;
+      deliveryIds.push(id);
+    }
+    for (const id of deliveryIds) await this.dispatch(id);
+    return { deliveryIds, throttled };
+  }
+
+  private async dispatch(id: string): Promise<void> {
+    const jobs = this.jobs();
+    if (jobs) {
+      try {
+        await jobs.enqueue(DELIVER_JOB, { id }, {
+          attempts: DELIVERY_ATTEMPTS,
+          backoff: { type: "exponential", delayMs: DELIVERY_BACKOFF_MS },
+          // The delivery log lives in notify_deliveries, so the queue keeps no finished jobs.
+          keepCompleted: 0,
+          keepFailed: 100,
+          deduplicationKey: `${DELIVER_JOB}:${id}`,
+        });
+        return;
+      } catch (error) {
+        // The queue is down: try once now rather than leave the delivery waiting for nobody.
+        this.logger.warn({ deliveryId: id, reason: reasonOf(error) }, "Queue notification delivery failed; delivering now");
+      }
+    }
+    void this.deliver(id, { final: true }).catch(() => {});
+  }
+
+  private async decryptedSettings(target: TargetRow): Promise<TargetSettings> {
+    const settings = { ...json<TargetSettings>(target.settings, {}) };
+    for (const [key, sealed] of Object.entries(json<Record<string, string>>(target.secrets, {}))) {
+      if (!sealed) continue;
+      try {
+        settings[key] = decryptSecret(sealed);
+      } catch {
+        throw new NotifyChannelError("cannot decrypt a stored secret; check BETTER_AUTH_SECRET");
+      }
+    }
+    return settings;
+  }
+
+  /**
+   * Attempt delivery `id` once. Throws when the queue should try again; returns
+   * once it is sent or has failed for good (or was already finished).
+   */
+  async deliver(id: string, options: { final?: boolean } = {}): Promise<void> {
+    const [row] = await this.sql<DeliveryRow[]>`
+      SELECT "id", "event", "severity", "targetId", "targetName", "channel", "status", "attempts", "title", "payload",
+             "dedupeKey", "lastError", "createdAt", "sentAt"
+      FROM "notify_deliveries" WHERE "id" = ${id}
+    `;
+    if (!row || row.status !== "queued") return;
+    const attempts = (Number(row.attempts) || 0) + 1;
+    await this.sql`UPDATE "notify_deliveries" SET "attempts" = ${attempts}, "updatedAt" = ${this.stamp()} WHERE "id" = ${id}`;
+    const fail = async (reason: string): Promise<void> => {
+      await this.sql`
+        UPDATE "notify_deliveries" SET "status" = ${"failed"}, "lastError" = ${reason}, "payload" = ${null}, "updatedAt" = ${this.stamp()}
+        WHERE "id" = ${id} AND "status" = ${"queued"}
+      `;
+      this.logger.warn({ deliveryId: id, target: row.targetName, reason }, "Deliver notification failed");
+    };
+    const [target] = row.targetId
+      ? await this.sql<TargetRow[]>`
+          SELECT "id", "name", "channel", "enabled", "settings", "secrets", "createdAt", "updatedAt"
+          FROM "notify_targets" WHERE "id" = ${row.targetId}
+        `
+      : [];
+    if (!target) return fail("target removed");
+    if (!bool(target.enabled)) return fail("target disabled");
+    const channel = this.channels[target.channel];
+    if (!channel) return fail("unknown channel");
+    const payload = json<DeliveryPayload | null>(row.payload, null);
+    if (!payload) return fail("message missing");
+    let settings: TargetSettings;
+    try {
+      settings = await this.decryptedSettings(target);
+    } catch (error) {
+      return fail(reasonOf(error));
+    }
+    const outgoing: Outgoing = {
+      deliveryId: id,
+      event: row.event,
+      severity: isSeverity(row.severity) ? row.severity : "info",
+      title: row.title,
+      message: payload.message,
+      links: payload.links,
+    };
+    const { error, signal } = await withTimeout((abort) => channel.send(outgoing, settings, abort), this.timeoutMs);
+    if (error === undefined) {
+      await this.sql`
+        UPDATE "notify_deliveries" SET "status" = ${"sent"}, "sentAt" = ${this.stamp()}, "payload" = ${null},
+          "lastError" = ${null}, "updatedAt" = ${this.stamp()}
+        WHERE "id" = ${id} AND "status" = ${"queued"}
+      `;
+      return;
+    }
+    const reason = reasonOf(error, signal);
+    if (options.final || attempts >= DELIVERY_ATTEMPTS || !isRetryable(error, signal)) return fail(reason);
+    await this.sql`UPDATE "notify_deliveries" SET "lastError" = ${reason}, "updatedAt" = ${this.stamp()} WHERE "id" = ${id}`;
+    throw new NotifyChannelError(reason, { retryable: true });
+  }
+
+  /** Send a fixed message to one target now, without recording a delivery. */
+  async testTarget(id: string): Promise<{ ok: boolean; error?: string }> {
+    const [target] = await this.sql<TargetRow[]>`
+      SELECT "id", "name", "channel", "enabled", "settings", "secrets", "createdAt", "updatedAt"
+      FROM "notify_targets" WHERE "id" = ${id}
+    `;
+    if (!target) throw new AppException("TARGET_NOT_FOUND", "Notification target not found", 404);
+    const channel = this.channels[target.channel];
+    if (!channel) return { ok: false, error: "unknown channel" };
+    let settings: TargetSettings;
+    try {
+      settings = await this.decryptedSettings(target);
+    } catch (error) {
+      return { ok: false, error: reasonOf(error) };
+    }
+    const outgoing: Outgoing = {
+      deliveryId: randomUUID(),
+      event: "notifier.test",
+      severity: "info",
+      title: "Test notification",
+      message: `Notifications to "${target.name}" are working. This is a test sent from the admin Settings page.`,
+      links: [],
+    };
+    const { error, signal } = await withTimeout((abort) => channel.send(outgoing, settings, abort), this.timeoutMs);
+    return error === undefined ? { ok: true } : { ok: false, error: reasonOf(error, signal) };
+  }
+
+  /**
+   * Queue again deliveries still waiting long after their last attempt (their
+   * job was lost, e.g. with the queue's data), then remove deliveries and action
+   * links older than the retention.
+   */
+  async sweep(days = DELIVERY_RETENTION_DAYS): Promise<void> {
+    const stale = new Date(this.now() - STALE_DELIVERY_MS).toISOString();
+    const stuck = await this.sql<{ id: string }[]>`
+      SELECT "id" FROM "notify_deliveries" WHERE "status" = ${"queued"} AND "updatedAt" < ${stale}
+      ORDER BY "createdAt" LIMIT 100
+    `;
+    for (const { id } of stuck) {
+      await this.sql`UPDATE "notify_deliveries" SET "updatedAt" = ${this.stamp()} WHERE "id" = ${id}`;
+      await this.dispatch(id);
+    }
+    const cutoff = new Date(this.now() - days * 86_400_000).toISOString();
+    await this.sql`DELETE FROM "notify_deliveries" WHERE "createdAt" < ${cutoff}`;
+    await this.sql`DELETE FROM "notify_actions" WHERE "expiresAt" < ${cutoff}`;
+  }
+
+  // ── Targets ───────────────────────────────────────────────────────────────
+
+  async listTargets(): Promise<TargetView[]> {
+    const rows = await this.sql<TargetRow[]>`
+      SELECT "id", "name", "channel", "enabled", "settings", "secrets", "createdAt", "updatedAt"
+      FROM "notify_targets" ORDER BY "name"
+    `;
+    return rows.map(targetView);
+  }
+
+  private async targetRow(id: string): Promise<TargetRow> {
+    const [row] = await this.sql<TargetRow[]>`
+      SELECT "id", "name", "channel", "enabled", "settings", "secrets", "createdAt", "updatedAt"
+      FROM "notify_targets" WHERE "id" = ${id}
+    `;
+    if (!row) throw new AppException("TARGET_NOT_FOUND", "Notification target not found", 404);
+    return row;
+  }
+
+  /** Merge `input` into stored settings; pure apart from encryption. */
+  private mergeSettings(
+    channel: TargetChannel,
+    input: Record<string, string | null> | undefined,
+    currentPlain: TargetSettings,
+    currentSecrets: Record<string, string>,
+  ): { settings: TargetSettings; secrets: Record<string, string> } {
+    const settings: TargetSettings = {};
+    const secrets: Record<string, string> = {};
+    const known = new Set(channel.fields.map((field) => field.key));
+    for (const key of Object.keys(input ?? {})) if (!known.has(key)) invalid(`unknown setting ${key}`);
+    for (const field of channel.fields) {
+      const given = input?.[field.key];
+      const value = typeof given === "string" ? given.trim() : given;
+      if (field.kind === "secret") {
+        if (value === null) {
+          /* removed */
+        } else if (value) {
+          if (value.length > field.maxLength) invalid(`${field.key} is too long`);
+          secrets[field.key] = encryptSecret(value);
+        } else if (currentSecrets[field.key]) {
+          secrets[field.key] = currentSecrets[field.key] as string;
+        }
+        if (field.required && !secrets[field.key]) invalid(`${field.key} is required`);
+        continue;
+      }
+      const next = value === undefined ? currentPlain[field.key] ?? "" : value ?? "";
+      if (next.length > field.maxLength) invalid(`${field.key} is too long`);
+      if (field.required && !next) invalid(`${field.key} is required`);
+      if (next && field.kind === "url" && !isHttpUrl(next)) invalid(`${field.key} must be an http(s) URL`);
+      if (next && field.kind === "list") {
+        const entries = next.split(",").map((entry) => entry.trim()).filter(Boolean);
+        if (entries.length > 20 || entries.some((entry) => !EMAIL.test(entry))) invalid(`${field.key} must list up to 20 email addresses`);
+        settings[field.key] = entries.join(", ");
+        continue;
+      }
+      if (next) settings[field.key] = next;
+    }
+    return { settings, secrets };
+  }
+
+  private validName(name: unknown): string {
+    if (typeof name !== "string" || !name.trim() || name.trim().length > 80) invalid("name must be 1 to 80 characters");
+    return name.trim();
+  }
+
+  async createTarget(input: TargetInput, actorId: string | null): Promise<TargetView> {
+    const name = this.validName(input.name);
+    if (!isTargetChannelType(input.channel)) invalid("unknown channel");
+    const [{ count } = { count: 0 }] = await this.sql<{ count: number | string }[]>`SELECT COUNT(*) AS "count" FROM "notify_targets"`;
+    if (Number(count) >= MAX_TARGETS) invalid(`at most ${MAX_TARGETS} targets`);
+    const { settings, secrets } = this.mergeSettings(TARGET_CHANNELS[input.channel], input.settings, {}, {});
+    const id = randomUUID();
+    const at = this.stamp();
+    try {
+      await this.sql`
+        INSERT INTO "notify_targets" ("id", "name", "channel", "enabled", "settings", "secrets", "createdAt", "updatedAt")
+        VALUES (${id}, ${name}, ${input.channel}, ${input.enabled ?? true}, ${JSON.stringify(settings)},
+          ${JSON.stringify(secrets)}, ${at}, ${at})
+      `;
+    } catch (error) {
+      if (await this.nameTaken(name)) throw new AppException("TARGET_NAME_TAKEN", "A target with this name exists", 409);
+      throw error;
+    }
+    this.audit({ action: "notifier.target.create", actorId, targetType: "notification-target", targetId: id, targetLabel: name, metadata: { channel: input.channel } });
+    return targetView(await this.targetRow(id));
+  }
+
+  private async nameTaken(name: string, except?: string): Promise<boolean> {
+    const rows = await this.sql<{ id: string }[]>`SELECT "id" FROM "notify_targets" WHERE "name" = ${name}`;
+    return rows.some((row) => row.id !== except);
+  }
+
+  async updateTarget(id: string, input: TargetInput, actorId: string | null): Promise<TargetView> {
+    const row = await this.targetRow(id);
+    if (input.channel !== undefined && input.channel !== row.channel) invalid("the channel of a target cannot change");
+    const channelType = isTargetChannelType(row.channel) ? row.channel : invalid("unknown channel");
+    const name = input.name === undefined ? row.name : this.validName(input.name);
+    if (name !== row.name && await this.nameTaken(name, id)) throw new AppException("TARGET_NAME_TAKEN", "A target with this name exists", 409);
+    const { settings, secrets } = this.mergeSettings(
+      TARGET_CHANNELS[channelType],
+      input.settings,
+      json<TargetSettings>(row.settings, {}),
+      json<Record<string, string>>(row.secrets, {}),
+    );
+    const enabled = input.enabled ?? bool(row.enabled);
+    await this.sql`
+      UPDATE "notify_targets" SET "name" = ${name}, "enabled" = ${enabled}, "settings" = ${JSON.stringify(settings)},
+        "secrets" = ${JSON.stringify(secrets)}, "updatedAt" = ${this.stamp()}
+      WHERE "id" = ${id}
+    `;
+    this.audit({
+      action: "notifier.target.update",
+      actorId,
+      targetType: "notification-target",
+      targetId: id,
+      targetLabel: name,
+      // Which settings changed, never their values.
+      metadata: { fields: Object.keys(input.settings ?? {}), ...(input.enabled === undefined ? {} : { enabled }) },
+    });
+    return targetView(await this.targetRow(id));
+  }
+
+  async deleteTarget(id: string, actorId: string | null): Promise<void> {
+    const row = await this.targetRow(id);
+    await this.sql.begin(async (tx) => {
+      await tx`DELETE FROM "notify_rules" WHERE "targetId" = ${id}`;
+      await tx`DELETE FROM "notify_targets" WHERE "id" = ${id}`;
+    });
+    this.audit({ action: "notifier.target.delete", actorId, targetType: "notification-target", targetId: id, targetLabel: row.name });
+  }
+
+  // ── Rules ─────────────────────────────────────────────────────────────────
+
+  async listRules(): Promise<RuleView[]> {
+    const rows = await this.sql<RuleRow[]>`
+      SELECT "id", "event", "targetId", "minSeverity", "throttleSeconds", "enabled", "createdAt", "updatedAt"
+      FROM "notify_rules" ORDER BY "event", "createdAt"
+    `;
+    return rows.map(ruleView);
+  }
+
+  private async validRule(input: RuleInput, current?: RuleView): Promise<Omit<RuleView, "id" | "createdAt" | "updatedAt">> {
+    const event = (input.event ?? current?.event ?? "").trim();
+    if (!RULE_PATTERN.test(event)) invalid("event must be an event name, a pattern with *, or *");
+    const targetId = input.targetId ?? current?.targetId ?? "";
+    await this.targetRow(targetId).catch(() => invalid("targetId does not name a target"));
+    const minSeverity = input.minSeverity ?? current?.minSeverity ?? "info";
+    if (!isSeverity(minSeverity)) invalid("minSeverity must be info, warning or critical");
+    const throttleSeconds = input.throttleSeconds ?? current?.throttleSeconds ?? 0;
+    if (!Number.isSafeInteger(throttleSeconds) || throttleSeconds < 0 || throttleSeconds > 86_400) {
+      invalid("throttleSeconds must be a whole number from 0 to 86400");
+    }
+    return { event, targetId, minSeverity, throttleSeconds, enabled: input.enabled ?? current?.enabled ?? true };
+  }
+
+  async createRule(input: RuleInput, actorId: string | null): Promise<RuleView> {
+    const [{ count } = { count: 0 }] = await this.sql<{ count: number | string }[]>`SELECT COUNT(*) AS "count" FROM "notify_rules"`;
+    if (Number(count) >= MAX_RULES) invalid(`at most ${MAX_RULES} rules`);
+    const rule = await this.validRule(input);
+    const id = randomUUID();
+    const at = this.stamp();
+    await this.sql`
+      INSERT INTO "notify_rules" ("id", "event", "targetId", "minSeverity", "throttleSeconds", "enabled", "createdAt", "updatedAt")
+      VALUES (${id}, ${rule.event}, ${rule.targetId}, ${rule.minSeverity}, ${rule.throttleSeconds}, ${rule.enabled}, ${at}, ${at})
+    `;
+    this.audit({ action: "notifier.rule.create", actorId, targetType: "notification-rule", targetId: id, targetLabel: rule.event });
+    return this.rule(id);
+  }
+
+  private async rule(id: string): Promise<RuleView> {
+    const [row] = await this.sql<RuleRow[]>`
+      SELECT "id", "event", "targetId", "minSeverity", "throttleSeconds", "enabled", "createdAt", "updatedAt"
+      FROM "notify_rules" WHERE "id" = ${id}
+    `;
+    if (!row) throw new AppException("RULE_NOT_FOUND", "Notification rule not found", 404);
+    return ruleView(row);
+  }
+
+  async updateRule(id: string, input: RuleInput, actorId: string | null): Promise<RuleView> {
+    const rule = await this.validRule(input, await this.rule(id));
+    await this.sql`
+      UPDATE "notify_rules" SET "event" = ${rule.event}, "targetId" = ${rule.targetId}, "minSeverity" = ${rule.minSeverity},
+        "throttleSeconds" = ${rule.throttleSeconds}, "enabled" = ${rule.enabled}, "updatedAt" = ${this.stamp()}
+      WHERE "id" = ${id}
+    `;
+    this.audit({ action: "notifier.rule.update", actorId, targetType: "notification-rule", targetId: id, targetLabel: rule.event });
+    return this.rule(id);
+  }
+
+  async deleteRule(id: string, actorId: string | null): Promise<void> {
+    const rule = await this.rule(id);
+    await this.sql`DELETE FROM "notify_rules" WHERE "id" = ${id}`;
+    this.audit({ action: "notifier.rule.delete", actorId, targetType: "notification-rule", targetId: id, targetLabel: rule.event });
+  }
+
+  // ── Deliveries ────────────────────────────────────────────────────────────
+
+  async listDeliveries(query: { status?: string; limit?: number; before?: string } = {}): Promise<DeliveryView[]> {
+    const limit = Math.min(Math.max(Math.trunc(query.limit ?? 50), 1), 200);
+    const status = query.status === "queued" || query.status === "sent" || query.status === "failed" ? query.status : null;
+    const before = query.before && !Number.isNaN(Date.parse(query.before)) ? new Date(query.before).toISOString() : null;
+    const sql = this.sql;
+    const rows = await sql<DeliveryRow[]>`
+      SELECT "id", "event", "severity", "targetId", "targetName", "channel", "status", "attempts", "title", "payload",
+             "dedupeKey", "lastError", "createdAt", "sentAt"
+      FROM "notify_deliveries"
+      WHERE 1 = 1
+        ${status ? sql`AND "status" = ${status}` : sql``}
+        ${before ? sql`AND "createdAt" < ${before}` : sql``}
+      ORDER BY "createdAt" DESC, "id" DESC
+      LIMIT ${limit}
+    `;
+    return rows.map(deliveryView);
+  }
+}
+
+// ── Module-level entry point ────────────────────────────────────────────────
+
+let current: NotifyService | null = null;
+
+/** The notifier module installs its service here; tests may too. */
+export function setNotifyService(service: NotifyService | null): void {
+  current = service;
+}
+
+/**
+ * Send a notification through the rules (or to `request.targets`). Call it from
+ * the API process; from the BullMQ worker process, add a job to the `NOTIFY_JOB`
+ * queue with the same request instead. Throws only for an invalid request.
+ */
+export async function notify(request: NotifyRequest): Promise<NotifyOutcome> {
+  if (!current) throw new Error("The notifier module is not configured in this process");
+  return current.notify(request);
+}
+
+/**
+ * Register what a notification action does (see NotifyActionHandler); null removes
+ * it. Call it from apps/api/src/app.extensions.ts; `notify()` refuses an action
+ * whose handler is not registered.
+ */
+export function setNotifyActionHandler(name: string, handler: NotifyActionHandler | null): void {
+  registerHandler(actionHandlers, name, handler);
+}

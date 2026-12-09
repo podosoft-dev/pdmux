@@ -33,6 +33,7 @@ import { eventsModule } from "./events/events.module";
 import { jobsModule } from "./jobs/jobs.module";
 import { loggingModule } from "./logging/logging.module";
 import { jobsLocalModule } from "./jobs-local/jobs-local.module";
+import { notifierModule } from "./notify/notifier.module";
 // podokit:end:imports
 
 export interface CreateAppOptions {
@@ -251,6 +252,7 @@ const buildApp = (options: CreateAppOptions = {}) => {
     jobsModule,
     loggingModule,
     jobsLocalModule,
+    notifierModule,
     // podokit:end:modules
     ...extensionModules,
   ];

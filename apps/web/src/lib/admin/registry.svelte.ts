@@ -4,6 +4,7 @@ import type { Messages } from "#lib/i18n/messages.js";
 import { APP_FLAG_SETTINGS } from "./app-flags";
 // Modules import their nav-entry icons here.
 // podokit:begin:admin-nav-imports
+import NotifierSettings from "#lib/components/settings/notifier-settings.svelte";
 // podokit:end:admin-nav-imports
 
 // Module-driven admin menu registry. Modules append their sidebar nav entries and
@@ -44,6 +45,7 @@ export const moduleNavEntries: AdminNavEntry[] = [
 
 export const moduleSettingsSections: AdminSettingsSection[] = [
   // podokit:begin:admin-settings
+    { value: "notifications", label: (t) => t.settings.notifier.tab, component: NotifierSettings },
   // podokit:end:admin-settings
   // The application's flags, after every module tab, when app-flags.ts lists any.
   ...(APP_FLAG_SETTINGS.length > 0
