@@ -2291,9 +2291,61 @@
       ],
       "type": "object"
     },
+    "muxActivity": {
+      "additionalProperties": true,
+      "properties": {
+        "effort": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "humanInputAt": {
+          "$ref": "#/$defs/epochSeconds"
+        },
+        "lastOutputAt": {
+          "$ref": "#/$defs/epochSeconds"
+        },
+        "model": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "profile": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "program": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "since": {
+          "$ref": "#/$defs/epochSeconds"
+        },
+        "source": {
+          "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "source"
+      ],
+      "type": "object"
+    },
     "muxSession": {
       "additionalProperties": true,
       "properties": {
+        "activity": {
+          "$ref": "#/$defs/muxActivity"
+        },
         "attached": {
           "default": 0,
           "minimum": 0,

@@ -12,6 +12,28 @@
 			}
 		},
 		{
+			"id": "heartbeat-session-activity",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "A session's activity is optional and its state and source are open strings: a state an older server has never heard of (`compacting`) must still be accepted, or a newer agent would take its host off the dashboard. Fields the agent does not know stay absent rather than empty.",
+			"frame": {
+				"type": "heartbeat",
+				"heartbeat": {
+					"ts": 1784000000,
+					"sessions": [
+						{
+							"name": "work",
+							"backend": "native",
+							"sessionId": "0b0d7f3e-1c2a-4b5e-8f00-0a1b2c3d4e5f",
+							"activity": { "state": "busy", "source": "hook", "profile": "claude", "program": "claude", "since": 1783999990, "model": "opus", "effort": "high" }
+						},
+						{ "name": "build", "activity": { "state": "compacting", "source": "screen" } },
+						{ "name": "plain" }
+					]
+				}
+			}
+		},
+		{
 			"id": "heartbeat-zero-is-not-null",
 			"direction": "upstream",
 			"expect": "accept",

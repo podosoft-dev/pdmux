@@ -32,6 +32,66 @@
 			},
 			"type": "heartbeat"
 		},
+		"heartbeat-session-activity": {
+			"heartbeat": {
+				"cloudflared": {
+					"errorCode": null,
+					"state": "off",
+					"version": null
+				},
+				"diagnostics": [],
+				"resource": {
+					"cpuPct": null,
+					"diskPct": null,
+					"diskTotalBytes": null,
+					"diskUsedBytes": null,
+					"load1": null,
+					"memPct": null,
+					"memTotalBytes": null,
+					"memUsedBytes": null,
+					"swapPct": null,
+					"swapTotalBytes": null,
+					"swapUsedBytes": null,
+					"uptimeSec": null
+				},
+				"services": [],
+				"sessions": [
+					{
+						"activity": {
+							"effort": "high",
+							"model": "opus",
+							"profile": "claude",
+							"program": "claude",
+							"since": 1783999990,
+							"source": "hook",
+							"state": "busy"
+						},
+						"attached": 0,
+						"backend": "native",
+						"name": "work",
+						"sessionId": "0b0d7f3e-1c2a-4b5e-8f00-0a1b2c3d4e5f",
+						"windows": 0
+					},
+					{
+						"activity": {
+							"source": "screen",
+							"state": "compacting"
+						},
+						"attached": 0,
+						"name": "build",
+						"windows": 0
+					},
+					{
+						"attached": 0,
+						"name": "plain",
+						"windows": 0
+					}
+				],
+				"ts": 1784000000,
+				"usage": []
+			},
+			"type": "heartbeat"
+		},
 		"heartbeat-zero-is-not-null": {
 			"heartbeat": {
 				"cloudflared": {

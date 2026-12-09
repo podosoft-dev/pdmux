@@ -67,6 +67,7 @@ var objectDefs = map[string]objectUnderTest{
 	"gitUncommitted":         {func() any { return new(GitUncommitted) }, func() any { v := NewGitUncommitted(); return &v }},
 	"heartbeat":              {func() any { return new(Heartbeat) }, func() any { v := NewHeartbeat(); return &v }},
 	"listener":               {func() any { return new(Listener) }, func() any { v := NewListener(); return &v }},
+	"muxActivity":            {func() any { return new(MuxActivity) }, func() any { v := NewMuxActivity(); return &v }},
 	"muxSession":             {func() any { return new(MuxSession) }, func() any { v := NewMuxSession(); return &v }},
 	"repoSnapshot":           {func() any { return new(RepoSnapshot) }, func() any { v := NewRepoSnapshot(); return &v }},
 	"resource":               {func() any { return new(Resource) }, func() any { v := NewResource(); return &v }},

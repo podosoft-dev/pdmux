@@ -1130,6 +1130,33 @@ func (x *Listener) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewMuxActivity returns a new MuxActivity, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewMuxActivity() MuxActivity {
+	var value MuxActivity
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero MuxActivity.
+func (x *MuxActivity) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so MuxActivity inside a list is defaulted exactly like one at the root.
+func (x *MuxActivity) UnmarshalJSON(data []byte) error {
+	*x = MuxActivity{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain MuxActivity
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewMuxSession returns a new MuxSession, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero

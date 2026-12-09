@@ -204,6 +204,28 @@ type MuxSession struct {
 	Name      string  `json:"name"`
 	Attached  int     `json:"attached"`
 	Windows   int     `json:"windows"`
+	// Activity is what the session is doing. Absent — not "unknown" — when the
+	// agent did not look, so an older server and a platform without process
+	// reading both see the same thing as before.
+	Activity *MuxActivity `json:"activity,omitempty"`
+}
+
+// MuxActivity is what a session is doing, as the agent judged it.
+//
+// State and Source are OPEN STRINGS in the contract: a heartbeat that fails
+// validation takes the host off the dashboard, so a state a newer agent adds has
+// to reach an older server as a value it shows as unknown. Every other field has
+// no default and is omitted when unknown, exactly as zod leaves the key absent.
+type MuxActivity struct {
+	State        string  `json:"state"`
+	Source       string  `json:"source"`
+	Profile      *string `json:"profile,omitempty"`
+	Program      *string `json:"program,omitempty"`
+	Since        *int64  `json:"since,omitempty"`
+	LastOutputAt *int64  `json:"lastOutputAt,omitempty"`
+	HumanInputAt *int64  `json:"humanInputAt,omitempty"`
+	Model        *string `json:"model,omitempty"`
+	Effort       *string `json:"effort,omitempty"`
 }
 
 // UsageWindow is one usage window reported by a coding agent (e.g. a session

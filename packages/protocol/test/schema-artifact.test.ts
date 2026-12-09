@@ -95,6 +95,7 @@ const EXPECTED_DEFS = [
 	'gitUncommitted',
 	'heartbeat',
 	'listener',
+	'muxActivity',
 	'muxSession',
 	'percent',
 	'repoSnapshot',

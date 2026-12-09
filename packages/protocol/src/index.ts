@@ -49,6 +49,41 @@ export const epochSeconds = z.number().int().nonnegative();
  * A terminal multiplexer session on the host (tmux today; the shape is generic on
  * purpose — `attached` and `windows` are what a target picker needs to show).
  */
+/**
+ * What a session is doing, as the agent judged it from the session's foreground
+ * process, the hooks an AI CLI reported and, where the session engine offers it,
+ * the screen.
+ *
+ * `state` is one of `shell` (a prompt with nothing running), `program` (a program
+ * that is not an AI CLI, named by `program`), and for an AI CLI `idle`, `busy`,
+ * `waiting` (it asked the person something), `draft` (somebody is typing into it)
+ * or `unknown`. ⚠ AN OPEN STRING, NOT AN ENUM: a heartbeat that fails validation
+ * takes the host off the dashboard, so a state a newer agent adds must reach an
+ * older server as a value it shows as unknown, not as a rejected frame. `source`
+ * is open for the same reason (`hook`, `screen`, `process`).
+ *
+ * The whole object is absent when the agent did not look — an older agent, a
+ * platform it cannot read processes on — which is not the same as `unknown`.
+ */
+export const muxActivitySchema = z.object({
+	state: z.string().min(1).max(32),
+	source: z.string().min(1).max(16),
+	/** The AI profile that matched the foreground process, such as `claude`. */
+	profile: z.string().min(1).max(32).optional(),
+	/** The foreground program's name, for `program` and for an AI CLI. */
+	program: z.string().min(1).max(64).optional(),
+	/** When the session entered `state`. */
+	since: epochSeconds.optional(),
+	/** When the program last wrote to the screen, where the session engine reports it. */
+	lastOutputAt: epochSeconds.optional(),
+	/** When a person last typed into the session, where the session engine reports it. */
+	humanInputAt: epochSeconds.optional(),
+	/** The model and effort the AI CLI reported or was started with; absent when unknown. */
+	model: z.string().min(1).max(128).optional(),
+	effort: z.string().min(1).max(32).optional(),
+});
+export type MuxActivity = z.infer<typeof muxActivitySchema>;
+
 export const muxSessionSchema = z.object({
 	name: z.string().min(1).max(128),
 	backend: z.enum(['native', 'tmux']).optional(),
@@ -56,6 +91,7 @@ export const muxSessionSchema = z.object({
 	tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional(),
 	attached: z.number().int().nonnegative().default(0),
 	windows: z.number().int().nonnegative().default(0),
+	activity: muxActivitySchema.optional(),
 });
 export type MuxSession = z.infer<typeof muxSessionSchema>;
 
