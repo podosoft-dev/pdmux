@@ -75,6 +75,8 @@ type DaemonFunc func(ctx context.Context, cfg DaemonConfig) error
 type Deps struct {
 	Stdout io.Writer
 	Stderr io.Writer
+	// Stdin is what `hook` reads; nil reads the real one.
+	Stdin io.Reader
 	// Env is the process environment; nil reads the real one.
 	Env map[string]string
 	// ReadConfigFile reads config candidates; nil reads the real filesystem.
@@ -134,6 +136,12 @@ func Main(ctx context.Context, argv []string, deps Deps) int {
 	deps = deps.withDefaults()
 	if len(argv) > 0 && argv[0] == "session" {
 		return commandSessions(ctx, argv[1:], deps)
+	}
+	if len(argv) > 0 && argv[0] == "hook" {
+		return commandHook(argv[1:], deps)
+	}
+	if len(argv) > 0 && argv[0] == "hooks" {
+		return commandHooks(argv[1:], deps)
 	}
 	args := Parse(argv)
 	if len(args.Unknown) > 0 {

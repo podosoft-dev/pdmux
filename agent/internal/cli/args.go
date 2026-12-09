@@ -169,6 +169,7 @@ Usage:
   pdmux-agent verify    [--server <url>] [--token <key>] [--config <path>]
   pdmux-agent instances [--json]
   pdmux-agent session new|attach|list|history|terminate [name] [--config <path>]
+  pdmux-agent hooks install|status|uninstall [--provider <cli>] [--project <dir>]
 
 Commands:
   run       Connect to the server and keep reporting (foreground; use a service
@@ -187,6 +188,11 @@ Commands:
   session   Manage native persistent terminals without tmux. Interactive new and
             attach keep the program running after disconnect; Ctrl+] d detaches.
             Use --config to select an agent instance or --root for a local engine.
+  hooks     Let Claude Code, Codex and opencode report what they are doing to
+            this agent through their own hooks, for the dashboard's session
+            titles. install merges only its own entries and prints the files it
+            changed; uninstall removes exactly those. (The CLIs run
+            ` + "`pdmux-agent hook <cli>`" + `; it records a state and prints nothing.)
   verify    Dial the server and exit 0 only if it answered with a welcome frame.
   instances List every agent installed on this machine — its config, its service
             unit and whether a server has ever accepted it — and flag what does
