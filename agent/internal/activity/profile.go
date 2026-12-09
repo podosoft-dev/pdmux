@@ -89,7 +89,9 @@ func Builtin() []Profile {
 			Names: []string{"codex", "codex.js"},
 			Rules: []Rule{
 				{StateWaiting, regexp.MustCompile(`(?i)press enter to confirm or esc to cancel`)},
-				{StateWaiting, regexp.MustCompile(`(?i)^\s*enter continue · esc back`)},
+				// Every choice Codex asks for ends in such a footer: `enter
+				// continue · esc back`, `enter confirm · esc skip` (hooks to trust).
+				{StateWaiting, regexp.MustCompile(`(?i)^\s*enter \w+ · esc \w+\b`)},
 				{StateBusy, regexp.MustCompile(`\besc to interrupt\b`)},
 				{StateIdle, regexp.MustCompile(`^› `)},
 			},

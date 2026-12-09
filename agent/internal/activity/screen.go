@@ -65,16 +65,30 @@ func anyLine(lines []string, match func(string) bool) bool {
 	return false
 }
 
-// drafting is whether the cursor sits on the input row after typed text. An
-// empty prompt keeps the cursor at the start, before any placeholder.
+// draftRows is how far above the cursor a draft's prompt row may be.
+const draftRows = 64
+
+// drafting is whether the cursor sits in the input after typed text. An empty
+// prompt keeps the cursor at the start, before any placeholder.
+//
+// ⚠ THE CURSOR'S ROW IS NOT ALWAYS THE PROMPT'S. A draft of two lines, or one
+// long line wrapped, leaves the cursor on an indented row below the prompt
+// (Claude Code 2.1.340, Codex 0.175.0), and reading only the cursor's row called
+// that an empty prompt: a person's half-typed text read as idle, the state a
+// dispatch pastes into.
 func drafting(profile Profile, screen Screen) bool {
 	if profile.Prompt == nil || screen.CursorY < 0 || screen.CursorY >= len(screen.Lines) {
 		return false
 	}
 	row := screen.Lines[screen.CursorY]
+	// A screen read as text loses its trailing blanks, and with them the space
+	// after an empty prompt (`  ┃`, not `  ┃  `); the cursor's cell was there.
+	if width := ansi.StringWidth(row); width < screen.CursorX {
+		row += strings.Repeat(" ", screen.CursorX-width)
+	}
 	prefix := profile.Prompt.FindStringIndex(row)
 	if prefix == nil || prefix[0] != 0 {
-		return false
+		return belowPrompt(profile, screen)
 	}
 	// The cursor is a cell column; wide glyphs take two cells.
 	left := ansi.Truncate(row, screen.CursorX, "")
@@ -82,4 +96,22 @@ func drafting(profile Profile, screen Screen) bool {
 		return false
 	}
 	return strings.TrimSpace(left[prefix[1]:]) != ""
+}
+
+// belowPrompt is whether the cursor is on a continuation row of the input: the
+// rows up to the prompt are all indented or blank, as a wrapped or multi-line
+// draft is drawn. A border, or anything else at the left edge, ends the input.
+func belowPrompt(profile Profile, screen Screen) bool {
+	for y := screen.CursorY; y >= 0 && screen.CursorY-y <= draftRows; y-- {
+		row := screen.Lines[y]
+		if y < screen.CursorY {
+			if prefix := profile.Prompt.FindStringIndex(row); prefix != nil && prefix[0] == 0 {
+				return true
+			}
+		}
+		if row != "" && !strings.HasPrefix(row, " ") {
+			return false
+		}
+	}
+	return false
 }

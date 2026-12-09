@@ -71,9 +71,16 @@ func TestRecordedScreens(t *testing.T) {
 			{"codex", "cx-draft", StateDraft, "GPT-6.2-Sol", "xhigh"},
 			{"codex", "cx-busy1", StateBusy, "GPT-6.2-Sol", "xhigh"},
 			{"codex", "cx-waiting", StateWaiting, "", ""},
+			// Its first choice is drawn with the prompt's own `› `.
+			{"codex", "cx-hooks-trust", StateWaiting, "", ""},
 			{"codex", "cx-done", StateIdle, "GPT-6.2-Sol", "xhigh"},
 			{"opencode", "oc-idle", StateIdle, "qwen3-27b", ""},
 			{"opencode", "oc-draft", StateDraft, "qwen3-27b", ""},
+			// The cursor below the prompt row: two lines, or one wrapped.
+			{"claude", "cl-draft-lines", StateDraft, "Sonnet 5.5", "low"},
+			{"claude", "cl-draft-wrapped", StateDraft, "Sonnet 5.5", "low"},
+			{"codex", "cx-draft-lines", StateDraft, "GPT-6.2-Sol", "xhigh"},
+			{"opencode", "oc-draft-lines", StateDraft, "qwen3-27b", ""},
 			{"opencode", "oc-busy1", StateBusy, "qwen3-27b", ""},
 			{"opencode", "oc-waiting", StateWaiting, "", ""},
 			{"opencode", "oc-done", StateIdle, "qwen3-27b", ""},

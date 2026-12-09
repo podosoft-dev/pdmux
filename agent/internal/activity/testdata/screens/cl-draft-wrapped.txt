@@ -1,0 +1,46 @@
+# cursor 35 41 alternate 1 size 160x45
+
+ ▐▛███▛█   Claude Code v2.1.340
+▝▜██████▀  Sonnet 5.5 with low effort · Claude Ultra
+ ▝▝   ▝▝   ~/tasklist
+
+
+❯ Count the files in src/ with a shell command, then reply with only the number.
+
+  Searched for 1 pattern
+
+● There's no src/ directory in /home/user/tasklist, so there's no count to give. The find command failed with "No such file or directory". The 0 it
+  printed came from wc counting empty output.
+
+✻ Worked for 5s · done 12:56 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                  ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Reply with the word ok.Please read every file under the issues directory and write a one line summary of each one, then group the summaries by the part of
+  the code they touch and say which
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  user@host:/home/user/tasklist
+  ⏵⏵ auto mode on (shift+tab to cycle)
