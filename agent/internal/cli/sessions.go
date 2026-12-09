@@ -17,9 +17,12 @@ import (
 	xterm "golang.org/x/term"
 )
 
-const sessionHelp = "Usage: pdmux-agent session new|attach|list|terminate|history [name] [--config path] [--root path] [--json]\nDetach: Ctrl+] d. History: Ctrl+] [ / ]. Pan: Ctrl+] arrows. Follow: Ctrl+] f. Literal prefix: Ctrl+] Ctrl+].\n"
+const sessionHelp = "Usage: pdmux-agent session new|attach|list|terminate|history [name] [--config path] [--root path] [--json]\n       pdmux-agent session state|send|start <name> (see `pdmux-agent session state --help`)\nDetach: Ctrl+] d. History: Ctrl+] [ / ]. Pan: Ctrl+] arrows. Follow: Ctrl+] f. Literal prefix: Ctrl+] Ctrl+].\n"
 
 func commandSessions(ctx context.Context, argv []string, deps Deps) int {
+	if len(argv) > 0 && (argv[0] == "state" || argv[0] == "send" || argv[0] == "start") {
+		return commandDispatch(ctx, argv[0], argv[1:], deps)
+	}
 	action, name, root, configuration := "list", "", "", ""
 	jsonOutput := false
 	if len(argv) > 0 {
