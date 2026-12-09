@@ -12,6 +12,7 @@ package activity
 import (
 	"regexp"
 	"strings"
+	"time"
 )
 
 // States a session can be in. The contract keeps the word open (an older server
@@ -50,6 +51,8 @@ type Profile struct {
 	// Model finds the model and effort on the screen: named groups `model` and
 	// `effort`, either may be absent.
 	Model *regexp.Regexp
+	// Launch starts the CLI in an empty shell; nil means the agent does not.
+	Launch *Launch
 }
 
 // Rule maps a line of the screen to a state.
@@ -83,6 +86,18 @@ func Builtin() []Profile {
 			},
 			Prompt: regexp.MustCompile(`^❯[ \x{00A0}]`),
 			Model:  regexp.MustCompile(`\s(?P<model>[A-Z][\w.\- ]*?) with (?P<effort>\w+) effort\b`),
+			// Flags as `claude --help` lists them (2.1.340).
+			Launch: &Launch{
+				Command: "claude",
+				Model:   []string{"--model", "{}"},
+				Effort:  []string{"--effort", "{}"},
+				Permission: map[string][]string{
+					"acceptEdits": {"--permission-mode", "acceptEdits"},
+					"bypass":      {"--dangerously-skip-permissions"},
+				},
+				EnterDelay: 250 * time.Millisecond,
+				Paste:      true,
+			},
 		},
 		{
 			ID:    "codex",
@@ -96,7 +111,19 @@ func Builtin() []Profile {
 				{StateIdle, regexp.MustCompile(`^› `)},
 			},
 			Prompt: regexp.MustCompile(`^› `),
-			Model:  regexp.MustCompile(`^\s+(?P<model>\S+) (?:(?P<effort>minimal|none|low|medium|high|xhigh|max)|default) · `),
+			// Flags as `codex --help` lists them (0.175.0, which has no --full-auto).
+			Launch: &Launch{
+				Command: "codex",
+				Model:   []string{"-m", "{}"},
+				Effort:  []string{"-c", "model_reasoning_effort={}"},
+				Permission: map[string][]string{
+					"acceptEdits": {"--sandbox", "workspace-write", "--ask-for-approval", "on-request"},
+					"bypass":      {"--dangerously-bypass-approvals-and-sandbox"},
+				},
+				EnterDelay: 250 * time.Millisecond,
+				Paste:      true,
+			},
+			Model: regexp.MustCompile(`^\s+(?P<model>\S+) (?:(?P<effort>minimal|none|low|medium|high|xhigh|max)|default) · `),
 		},
 		{
 			ID:    "opencode",
@@ -107,7 +134,16 @@ func Builtin() []Profile {
 				{StateIdle, regexp.MustCompile(`ctrl\+p commands`)},
 			},
 			Prompt: regexp.MustCompile(`^\s*┃  `),
-			Model:  regexp.MustCompile(`^\s*┃  \w+ · (?P<model>\S+)`),
+			// The TUI takes a model and --auto (1.19.6); effort (--variant) is a
+			// `run` option only, and there is no edits-only mode.
+			Launch: &Launch{
+				Command:    "opencode",
+				Model:      []string{"-m", "{}"},
+				Permission: map[string][]string{"bypass": {"--auto"}},
+				EnterDelay: 150 * time.Millisecond,
+				Paste:      true,
+			},
+			Model: regexp.MustCompile(`^\s*┃  \w+ · (?P<model>\S+)`),
 		},
 		{
 			// No screen recorded yet: known by its process and its hooks only.
