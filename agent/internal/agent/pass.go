@@ -27,13 +27,19 @@ import (
 // It never fails as a whole: every collector inside contributes its own
 // nil/empty value on failure, because an agent that goes silent because `df`
 // hung looks exactly like a host that went down.
-func (a *Agent) heartbeatPass(ctx context.Context) {
+func (a *Agent) heartbeatPass(ctx context.Context) { a.runHeartbeat(ctx) }
+
+// runHeartbeat builds and sends one heartbeat. false means another was already
+// being built, and this one did nothing.
+func (a *Agent) runHeartbeat(ctx context.Context) bool {
 	if !a.heartbeatRunning.CompareAndSwap(false, true) {
-		return
+		return false
 	}
+	defer a.finishHeartbeat()
 	defer a.heartbeatRunning.Store(false)
+	a.noteHeartbeat()
 	if !a.client.Connected() {
-		return
+		return true
 	}
 	// Read straight off the store — a write that failed since the last beat must
 	// show up on this one.
@@ -41,6 +47,7 @@ func (a *Agent) heartbeatPass(ctx context.Context) {
 	beat := collect.Heartbeat(ctx, a.Config(), a.deps)
 	beat.Cloudflared = a.cloudflared.Status()
 	a.client.Send(&protocol.HeartbeatFrame{Heartbeat: beat})
+	return true
 }
 
 // gitPass rediscovers the configured roots and ships a snapshot of each

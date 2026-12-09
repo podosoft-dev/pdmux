@@ -31,6 +31,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/activity"
 	"github.com/podosoft-dev/pdmux/agent/internal/cloudflared"
 	"github.com/podosoft-dev/pdmux/agent/internal/collect"
 	"github.com/podosoft-dev/pdmux/agent/internal/fs"
@@ -160,6 +161,10 @@ type Options struct {
 	SpawnPTY func(spec term.Spec) (term.Process, error)
 	// Cloudflared replaces the managed connector in specs. nil builds the live manager.
 	Cloudflared *cloudflared.Manager
+	// Activity judges what each session is doing for the heartbeat. nil sends
+	// sessions without activity, which is what a spec with fake sessions wants:
+	// judging them would read the real host's processes and tmux.
+	Activity *activity.Observer
 }
 
 // Agent owns the one connection and everything that reports over it.
@@ -185,7 +190,11 @@ type Agent struct {
 	// The timer loops read these; applyConfig writes them. Buffered so a `config`
 	// frame never waits on a collector — see retune.
 	heartbeatReset chan time.Duration
-	gitReset       chan time.Duration
+	// early sends a heartbeat soon after a hook reports a session's state moved;
+	// activityHookDir is where those reports land ("" watches nothing).
+	early           earlyBeats
+	activityHookDir string
+	gitReset        chan time.Duration
 
 	// A pass in flight refuses a second one. `collect` is an on-demand request
 	// from the server and lands on top of whatever the timer is already doing.
@@ -287,6 +296,9 @@ func New(options Options) *Agent {
 		deps.Log = logger
 	}
 	a.deps = deps
+	if options.Activity != nil {
+		a.activityHookDir = options.Activity.HookDir()
+	}
 	if options.NativeSessions != nil {
 		legacy := deps.Sessions
 		a.deps.Sessions = func(ctx context.Context) collect.SessionReading {
@@ -297,12 +309,15 @@ func New(options Options) *Agent {
 				reading = collect.ReadSessions(ctx, 4000)
 			}
 			if a.nativeProtocol.Load() < 1 {
+				annotateActivity(ctx, options.Activity, nil, reading.Sessions, nil)
 				return reading
 			}
 			reading.Present = true
-			reply, err := options.NativeSessions.Request(ctx, nativeSession.Request{Action: "list"})
+			natives := map[string]nativeSession.Info{}
+			reply, err := options.NativeSessions.Request(ctx, nativeSession.Request{Action: "list", Activity: options.Activity != nil})
 			if err == nil {
 				for _, info := range reply.Sessions {
+					natives[info.ID] = info
 					entry := protocol.NewMuxSession()
 					entry.Name = info.Name
 					entry.Attached = info.Attached
@@ -316,6 +331,19 @@ func New(options Options) *Agent {
 			if len(reading.Sessions) > 256 {
 				reading.Sessions = reading.Sessions[len(reading.Sessions)-256:]
 			}
+			annotateActivity(ctx, options.Activity, options.NativeSessions, reading.Sessions, natives)
+			return reading
+		}
+	} else if options.Activity != nil {
+		inner := deps.Sessions
+		a.deps.Sessions = func(ctx context.Context) collect.SessionReading {
+			var reading collect.SessionReading
+			if inner != nil {
+				reading = inner(ctx)
+			} else {
+				reading = collect.ReadSessions(ctx, 4000)
+			}
+			annotateActivity(ctx, options.Activity, nil, reading.Sessions, nil)
 			return reading
 		}
 	}
@@ -378,7 +406,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	// collector wait behind the expensive one — and the heartbeat is the frame
 	// that decides whether the dashboard thinks this host is alive.
 	var timers sync.WaitGroup
-	timers.Add(4)
+	timers.Add(5)
 	go func() { defer timers.Done(); a.tick(ctx, "heartbeat", a.heartbeatReset, a.heartbeatPass) }()
 	go func() { defer timers.Done(); a.tick(ctx, "git", a.gitReset, a.gitPass) }()
 	// A third loop rather than a job on one of the two above: this one must report
@@ -387,6 +415,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	// always be read at the same phase of that pass and would never see the rest.
 	go func() { defer timers.Done(); a.transportStats(ctx) }()
 	go func() { defer timers.Done(); a.transferCleanup(ctx) }()
+	go func() { defer timers.Done(); a.watchActivity(ctx, a.activityHookDir) }()
 
 	// Blocks until ctx ends, reconnecting on its own in between. Downstream
 	// frames are dispatched on THIS goroutine.

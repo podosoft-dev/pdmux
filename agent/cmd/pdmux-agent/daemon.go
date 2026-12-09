@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/activity"
 	"github.com/podosoft-dev/pdmux/agent/internal/agent"
 	"github.com/podosoft-dev/pdmux/agent/internal/cli"
 	"github.com/podosoft-dev/pdmux/agent/internal/session"
@@ -59,6 +60,7 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 		// `true` is the one answer that leaves a host stopped with no way back in —
 		// so it says yes only for a supervisor that would actually relaunch us.
 		UpdateAbility: update.HostAbility,
+		Activity:      activity.NewObserver(activity.Options{Hooks: &activity.HookStore{Dir: activity.DefaultHookDir()}}),
 	})
 	updater.SetPanes(daemon.TerminalPanes)
 	return daemon.Run(ctx)
