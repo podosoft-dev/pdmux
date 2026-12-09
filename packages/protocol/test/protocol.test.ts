@@ -199,6 +199,7 @@ describe('[TC-PDPROTO-007] the contract evolves additively', () => {
 		// list has to change, the change must be an ADDITION (and a version bump if
 		// a reader really cannot cope).
 		expect(Object.keys(heartbeatSchema.shape).sort()).toEqual([
+			'aiPrograms',
 			'cloudflared',
 			'diagnostics',
 			'listeners',

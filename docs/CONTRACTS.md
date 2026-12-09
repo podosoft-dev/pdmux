@@ -132,6 +132,15 @@ Carries resources, sessions, agent usage and service probes in one frame.
   appears to change nothing. On the card both read `0%` and the byte hint separates them:
   `0B/0B` has nowhere to swap to, `0B/8Gi` has somewhere and has not needed it.
 - With no multiplexer, the session list is an **empty array**, not an error.
+- `aiPrograms` (optional, in `hello` and `heartbeat`) lists the AI CLIs installed on the host
+  and their versions, and for opencode its models. The agent looks them up on the PATH of the
+  user's login shell, started interactive as a terminal starts it, because the service's own
+  PATH misses per-user installs. A look runs a shell and each CLI's `--version`, so it is not
+  in the first `hello` after a start; it happens at start and then hourly, and a heartbeat
+  carries it **only when it is news** (a look this connection has not been given). A reader
+  keeps the last one it got — absence in a heartbeat is "nothing new", not "uninstalled".
+  It is a field and not a frame of its own because an unknown frame type fails the
+  discriminated union on an older server, while an unknown field is stripped.
 
 ### Usage windows
 

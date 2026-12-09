@@ -16,6 +16,7 @@ const (
 	AgentCloseTokenRevoked = 4003
 	AgentKeyHeader         = "x-api-key"
 	AgentWSPath            = "/agent/ws"
+	AiProgramModelsMax     = 64
 	DiffCapsMaxBytes       = 200000
 	DiffCapsMaxFileLines   = 800
 	DiffCapsMaxLineChars   = 500

@@ -65,6 +65,9 @@ const CONSTANT_NAMES = [
 	'AGENT_CLOSE_TOKEN_REVOKED',
 	'AGENT_KEY_HEADER',
 	'AGENT_WS_PATH',
+	// The agent truncates a program's model list to this before sending; over it the
+	// whole frame is rejected.
+	'AI_PROGRAM_MODELS_MAX',
 	'DIFF_CAPS',
 	'DISPATCH_TEXT_MAX',
 	'EXEC_OUTPUT_MAX',

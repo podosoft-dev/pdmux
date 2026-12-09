@@ -741,6 +741,9 @@
           "maxLength": 32,
           "type": "string"
         },
+        "aiPrograms": {
+          "$ref": "#/$defs/aiPrograms"
+        },
         "arch": {
           "maxLength": 32,
           "type": "string"
@@ -1207,6 +1210,62 @@
       },
       "required": [
         "provider"
+      ],
+      "type": "object"
+    },
+    "aiProgram": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "aiPrograms": {
+      "additionalProperties": true,
+      "properties": {
+        "checkedAt": {
+          "$ref": "#/$defs/epochSeconds"
+        },
+        "programs": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/aiProgram"
+          },
+          "maxItems": 16,
+          "type": "array"
+        }
+      },
+      "required": [
+        "checkedAt"
       ],
       "type": "object"
     },
@@ -2362,6 +2421,9 @@
     "heartbeat": {
       "additionalProperties": true,
       "properties": {
+        "aiPrograms": {
+          "$ref": "#/$defs/aiPrograms"
+        },
         "cloudflared": {
           "$ref": "#/$defs/cloudflaredStatus",
           "default": {

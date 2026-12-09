@@ -350,6 +350,29 @@ type Heartbeat struct {
 	// Diagnostics are degraded capabilities on the host — surfaced on the card, not just in logs.
 	Diagnostics []AgentDiagnostic `json:"diagnostics"`
 	Cloudflared CloudflaredStatus `json:"cloudflared"`
+	// AIPrograms is a newer look at the installed AI CLIs. nil omits the key,
+	// which says "nothing new since hello" — the server keeps what it has.
+	AIPrograms *AiPrograms `json:"aiPrograms,omitempty"`
+}
+
+// AiPrograms is the AI CLIs installed on the host, as of one look. Absent (a
+// nil pointer where it is carried) is an agent that has not looked; an empty
+// Programs is one that looked and found none, so Programs is always a slice.
+type AiPrograms struct {
+	CheckedAt int64       `json:"checkedAt"`
+	Programs  []AiProgram `json:"programs"`
+}
+
+// AiProgram is one installed AI CLI. Version is null when `--version` did not
+// answer in time. Models is a pointer so that "this CLI has no list" (nil,
+// omitted) and "it listed none" stay apart on the wire.
+//
+// ⚠ THE MODEL CAP IS A REJECTION, NOT A TRUNCATION: more than
+// AiProgramModelsMax fails the whole frame. Truncate before sending.
+type AiProgram struct {
+	ID      string    `json:"id"`
+	Version *string   `json:"version"`
+	Models  *[]string `json:"models,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
@@ -803,6 +826,9 @@ type AgentHello struct {
 	// Update is absent from every agent built before remote update — the default says "no".
 	Update     AgentUpdateAbility    `json:"update"`
 	Connectors AgentConnectorAbility `json:"connectors"`
+	// AIPrograms is the last look at the installed AI CLIs; omitted until the
+	// first look has finished, and a heartbeat then carries it.
+	AIPrograms *AiPrograms `json:"aiPrograms,omitempty"`
 }
 
 type AgentTerminalAbility struct {

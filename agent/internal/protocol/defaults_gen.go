@@ -373,6 +373,62 @@ func (x *AgentUsage) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewAiProgram returns a new AiProgram, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewAiProgram() AiProgram {
+	var value AiProgram
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero AiProgram.
+func (x *AiProgram) applyDefaults() {
+	x.Version = nil
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so AiProgram inside a list is defaulted exactly like one at the root.
+func (x *AiProgram) UnmarshalJSON(data []byte) error {
+	*x = AiProgram{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain AiProgram
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewAiPrograms returns a new AiPrograms, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewAiPrograms() AiPrograms {
+	var value AiPrograms
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero AiPrograms.
+func (x *AiPrograms) applyDefaults() {
+	x.Programs = []AiProgram{}
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so AiPrograms inside a list is defaulted exactly like one at the root.
+func (x *AiPrograms) UnmarshalJSON(data []byte) error {
+	*x = AiPrograms{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain AiPrograms
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewCloudflaredStatus returns a new CloudflaredStatus, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero

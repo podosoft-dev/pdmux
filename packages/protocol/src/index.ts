@@ -213,6 +213,42 @@ export const cloudflaredStatusSchema = z.object({
 });
 export type CloudflaredStatus = z.infer<typeof cloudflaredStatusSchema>;
 
+/** The most models one AI program may list; the agent truncates to it before sending. */
+export const AI_PROGRAM_MODELS_MAX = 64;
+
+/**
+ * One AI CLI the agent found installed, looked up on the PATH of the user's login
+ * shell — the PATH a terminal on that host has — not the PATH of the service.
+ *
+ * `id` is the agent's profile id (`claude`, `codex`, `opencode`, `gemini`) and is an
+ * OPEN STRING for the same reason `muxActivity.profile` is: a profile a newer agent adds
+ * must reach an older server as data, not as a rejected frame.
+ */
+export const aiProgramSchema = z.object({
+	id: z.string().min(1).max(32),
+	/** What `--version` printed, reduced to the version. Null when it did not answer in time. */
+	version: z.string().min(1).max(64).nullable().default(null),
+	/** The models the CLI lists itself (`opencode models`). Absent where it has no such list. */
+	models: z.array(z.string().min(1).max(128)).max(AI_PROGRAM_MODELS_MAX).optional(),
+});
+export type AiProgram = z.infer<typeof aiProgramSchema>;
+
+/**
+ * The AI CLIs installed on a host, as of one look.
+ *
+ * ⚠ ABSENT AND EMPTY ARE DIFFERENT ANSWERS, as with `listeners`. Absent is an agent that
+ * did not look (older, or the look is still running); `programs: []` is one that looked
+ * and found none. A heartbeat carries this only when it is news — the first beat after
+ * a look that `hello` did not carry, and after each hourly look — so a reader keeps the
+ * last one it was given rather than clearing it on a heartbeat without it.
+ */
+export const aiProgramsSchema = z.object({
+	/** When the agent looked. */
+	checkedAt: epochSeconds,
+	programs: z.array(aiProgramSchema).max(16).default([]),
+});
+export type AiPrograms = z.infer<typeof aiProgramsSchema>;
+
 export const heartbeatSchema = z.object({
 	ts: epochSeconds,
 	resource: resourceSchema.prefault({}),
@@ -241,6 +277,8 @@ export const heartbeatSchema = z.object({
 	diagnostics: z.array(agentDiagnosticSchema).max(16).default([]),
 	/** Absent from old agents; the default is the fail-closed, inactive state. */
 	cloudflared: cloudflaredStatusSchema.prefault({ state: 'off', version: null, errorCode: null }),
+	/** A newer look at the installed AI CLIs; absent when there is nothing new since `hello`. */
+	aiPrograms: aiProgramsSchema.optional(),
 });
 export type Heartbeat = z.infer<typeof heartbeatSchema>;
 
@@ -893,6 +931,12 @@ export const agentHelloSchema = z.object({
 	 * one; a change between two hellos means the host restarted.
 	 */
 	bootId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
+	/**
+	 * The AI CLIs installed on this host, when the agent has already looked. The look
+	 * runs a login shell and each CLI's `--version`, so the first `hello` after a start
+	 * usually goes without it and a heartbeat brings it (see `aiProgramsSchema`).
+	 */
+	aiPrograms: aiProgramsSchema.optional(),
 });
 export type AgentHello = z.infer<typeof agentHelloSchema>;
 

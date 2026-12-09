@@ -6,6 +6,7 @@
   "AGENT_CLOSE_TOKEN_REVOKED": 4003,
   "AGENT_KEY_HEADER": "x-api-key",
   "AGENT_WS_PATH": "/agent/ws",
+  "AI_PROGRAM_MODELS_MAX": 64,
   "DIFF_CAPS": {
     "maxBytes": 200000,
     "maxFileLines": 800,
