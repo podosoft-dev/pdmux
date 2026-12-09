@@ -5,7 +5,9 @@ import type {
   HostSessionsReport,
   HostUsageReport,
   MetricStats,
+  SessionActivityBrief,
 } from "@pdmux/mcp";
+import type { MuxActivity } from "@pdmux/protocol";
 import { agentRow, liveUsage } from "@pdmux/core";
 
 import type { AgentEnrollmentView } from "../agents/agent-enrollments.service";
@@ -45,7 +47,22 @@ export function sessionsReport(row: HostRow | undefined): HostSessionsReport {
       attached: session.attached,
       windows: session.windows,
       ...(session.previousNames?.length ? { previousNames: session.previousNames } : {}),
+      ...(session.sessionId ? { sessionId: session.sessionId } : {}),
+      ...(session.tmuxId ? { tmuxId: session.tmuxId } : {}),
+      ...(session.activity ? { activity: activityBrief(session.activity) } : {}),
+      ...(session.automation ? { automation: { enabled: session.automation.enabled, leased: session.automation.lease !== null } } : {}),
     })),
+  };
+}
+
+/** The part of a session's activity a model acts on; the timestamps stay on the dashboard. */
+export function activityBrief(activity: MuxActivity): SessionActivityBrief {
+  return {
+    state: activity.state,
+    ...(activity.profile ? { profile: activity.profile } : {}),
+    ...(activity.program ? { program: activity.program } : {}),
+    ...(activity.model ? { model: activity.model } : {}),
+    ...(activity.effort ? { effort: activity.effort } : {}),
   };
 }
 

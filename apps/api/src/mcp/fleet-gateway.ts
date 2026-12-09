@@ -1,6 +1,11 @@
 import type {
+  AgentPermissionMode,
   CreateHostInput,
   DestroyPlan,
+  DispatchOutcome,
+  FreeSession,
+  SessionLeaseInfo,
+  SessionRef,
   EnrollmentStatusReport,
   ExecOutcome,
   FleetEnrollmentOffer,
@@ -22,7 +27,18 @@ import { GitService } from "../git/git.service";
 import { HostServicesService } from "../hosts/host-services.service";
 import { HostsService } from "../hosts/hosts.service";
 import { MetricsService } from "../metrics/metrics.service";
-import { enrollmentReport, metricsReport, sessionsReport, usageReport } from "./host-reports";
+import type { SessionDispatch } from "../automation/session-dispatch.entity";
+import type { SessionDispatchService } from "../automation/session-dispatch.service";
+import { AppException } from "../common/app-exception";
+import { activityBrief, enrollmentReport, metricsReport, sessionsReport, usageReport } from "./host-reports";
+
+/** How long a session tool waits for its outcome before answering with the dispatch id. */
+const SESSION_TOOL_WAIT_MS = 20_000;
+
+export type FleetSessionTools = Pick<
+  SessionDispatchService,
+  "submit" | "waitFor" | "get" | "lease" | "releaseLease"
+>;
 import type { McpUserIdentity } from "./user-mcp-keys.service";
 
 /** Who asked, as the panes of the machine show it. A coding CLI's change reads as "MCP". */
@@ -83,6 +99,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       audit: (entry: { tool: string; target?: { type: string; id?: string; label?: string }; metadata?: Record<string, unknown> }) => void;
       /** `null` on a server without the VM module; the vm_* tools then answer VM_PROVIDERS_UNAVAILABLE. */
       vm?: FleetVmTools | null;
+      /** Automated input into sessions; `null` until the composition root provides it. */
+      sessions?: FleetSessionTools | null;
     },
   ) {}
 
@@ -452,6 +470,110 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     };
   }
 
+  async findFreeSessions(filter: { want: "idle" | "shell"; hostId?: string; profile?: string }): Promise<FreeSession[]> {
+    if (filter.hostId) await this.assertReachable(filter.hostId);
+    const rows = await this.deps.hosts.list(this.scope);
+    const out: FreeSession[] = [];
+    for (const row of rows) {
+      if (!row.online || (filter.hostId && row.id !== filter.hostId)) continue;
+      for (const session of row.sessions) {
+        const automation = session.automation;
+        const activity = session.activity;
+        // ⚠ FREE MEANS ALL FOUR: a person allowed it, nobody holds it, nothing waits for
+        // it, and the agent judged it ready. A session it could not judge is not free.
+        if (!automation?.enabled || automation.lease || automation.pending || !activity) continue;
+        if (activity.state !== filter.want) continue;
+        if (filter.profile && activity.profile !== filter.profile) continue;
+        const backend = session.backend ?? "tmux";
+        out.push({
+          hostId: row.id,
+          hostLabel: row.label,
+          backend,
+          ...(session.sessionId ? { sessionId: session.sessionId } : {}),
+          ...(session.tmuxId ? { tmuxId: session.tmuxId } : {}),
+          name: session.name,
+          activity: activityBrief(activity),
+        });
+      }
+    }
+    return out;
+  }
+
+  async sessionSend(ref: SessionRef, input: { text: string; submit: boolean; leaseId?: string }): Promise<DispatchOutcome> {
+    this.assertTier("operate", "type into a session");
+    return this.dispatch("session_send", ref, "send", { text: input.text, submit: input.submit }, input.leaseId);
+  }
+
+  async sessionStart(
+    ref: SessionRef,
+    input: { program: string; model?: string; effort?: string; permissionMode: AgentPermissionMode; cwd?: string; leaseId?: string },
+  ): Promise<DispatchOutcome> {
+    // A CLI that asks before nothing runs what any prompt says, injected ones included.
+    this.assertTier(input.permissionMode === "bypass" ? "admin" : "operate", "start an AI CLI in that mode");
+    const { leaseId, ...request } = input;
+    return this.dispatch("session_start_agent", ref, "start", request, leaseId);
+  }
+
+  async sessionScreen(ref: SessionRef, input: { leaseId?: string }): Promise<DispatchOutcome> {
+    this.assertTier("operate", "read a session's screen");
+    return this.dispatch("session_screen", ref, "screen", {}, input.leaseId);
+  }
+
+  async sessionLease(ref: SessionRef, ttlSec: number): Promise<SessionLeaseInfo> {
+    this.assertTier("operate", "hold a session");
+    const lease = await this.dispatcher.lease(this.scope, ref.hostId, sessionTarget(ref), this.sessionCaller, ttlSec * 1000);
+    this.deps.audit({ tool: "session_lease", target: { type: "host", id: ref.hostId }, metadata: { leaseId: lease.leaseId, backend: ref.backend } });
+    return { leaseId: lease.leaseId, expiresAt: lease.expiresAt, intervenedAt: lease.intervenedAt };
+  }
+
+  async sessionRelease(leaseId: string): Promise<{ released: boolean }> {
+    this.assertTier("operate", "release a session");
+    const released = await this.dispatcher.releaseLease(this.scope, leaseId);
+    this.deps.audit({ tool: "session_release", target: { type: "lease", id: leaseId } });
+    return released;
+  }
+
+  async dispatchStatus(dispatchId: string): Promise<DispatchOutcome> {
+    return outcomeOf(await this.dispatcher.get(this.scope, dispatchId));
+  }
+
+  private get dispatcher(): FleetSessionTools {
+    if (!this.deps.sessions) {
+      throw Object.assign(new Error("Automated input is not available on this server"), { code: "AUTOMATION_UNAVAILABLE" });
+    }
+    return this.deps.sessions;
+  }
+
+  private get sessionCaller(): { id: string; name: string; via: "mcp" } {
+    return { id: this.identity.userId, name: "MCP", via: "mcp" };
+  }
+
+  private async dispatch(
+    tool: string,
+    ref: SessionRef,
+    action: "send" | "start" | "screen",
+    request: Record<string, unknown>,
+    leaseId: string | undefined,
+  ): Promise<DispatchOutcome> {
+    const target = sessionTarget(ref);
+    const row = await this.dispatcher.submit({
+      organizationId: this.scope,
+      hostId: ref.hostId,
+      target,
+      action,
+      request,
+      caller: this.sessionCaller,
+      leaseId: leaseId ?? null,
+    });
+    // ⚠ LENGTH, NEVER THE TEXT — the same rule as run_command's arguments.
+    this.deps.audit({
+      tool,
+      target: { type: "host", id: ref.hostId },
+      metadata: { dispatchId: row.id, backend: target.backend, sessionKey: target.sessionKey, textBytes: row.textBytes, program: request.program, permissionMode: request.permissionMode },
+    });
+    return outcomeOf(await this.dispatcher.waitFor(this.scope, row.id, SESSION_TOOL_WAIT_MS));
+  }
+
   private offer(
     hostId: string,
     hostLabel: string,
@@ -481,4 +603,23 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       },
     };
   }
+}
+
+function sessionTarget(ref: SessionRef): { backend: "native" | "tmux"; sessionKey: string } {
+  const sessionKey = ref.backend === "native" ? ref.sessionId : ref.tmuxId;
+  if (!sessionKey) {
+    throw new AppException("VALIDATION_FAILED", ref.backend === "native" ? "A native session is named by sessionId" : "A tmux session is named by tmuxId, such as $3", 400);
+  }
+  return { backend: ref.backend, sessionKey };
+}
+
+function outcomeOf(row: SessionDispatch): DispatchOutcome {
+  return {
+    dispatchId: row.id,
+    status: row.status,
+    code: row.code,
+    message: row.message,
+    activity: row.activity ? activityBrief(row.activity) : null,
+    ...(row.action === "screen" && row.lines ? { lines: row.lines } : {}),
+  };
 }

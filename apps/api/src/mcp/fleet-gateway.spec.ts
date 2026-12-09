@@ -311,3 +311,90 @@ describe("[TC-PDMCP-073] the reads say whether they are current", () => {
     expect(report.series).toBeUndefined();
   });
 });
+
+describe("[TC-PDAUTO-024] the session tools", () => {
+  const ref = { hostId: MINE, backend: "native" as const, sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
+
+  function withSessions(tier: McpUserIdentity["effectiveTier"], sessions: Record<string, unknown>[] = []) {
+    const hosts = fakeHosts();
+    hosts.list.mockImplementation(async (scope: string) => (scope === SCOPE
+      ? [{ id: MINE, label: "build-01", online: true, agentVersionState: "current", sessions, usage: [] }]
+      : []) as never);
+    const audit = mock();
+    const dispatcher = {
+      submit: mock(async (input: { organizationId: string; hostId: string; request: { text?: string } }) => {
+        if (input.organizationId !== SCOPE || input.hostId !== MINE) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+        return { id: "d1", textBytes: Buffer.byteLength(input.request.text ?? "") };
+      }),
+      waitFor: mock(async () => ({ id: "d1", action: "send", status: "done", code: "ok", message: null, activity: { state: "busy", source: "screen", profile: "claude", since: 1 }, lines: null })),
+      get: mock(async () => ({ id: "d1", action: "screen", status: "done", code: "ok", message: null, activity: null, lines: ["prompt"] })),
+      lease: mock(async () => ({ leaseId: "l1", expiresAt: "2026-12-09T01:00:00.000Z", intervenedAt: null })),
+      releaseLease: mock(async () => ({ released: true })),
+    };
+    const gateway = new ApiFleetGateway({ ...IDENTITY, effectiveTier: tier }, {
+      hosts: hosts as never,
+      hostServices: {} as never,
+      metrics: {} as never,
+      git: {} as never,
+      enrollments: {} as never,
+      exec: {} as never,
+      updates: {} as never,
+      origin: "https://pdmux.example.test",
+      scopeLabel: "my fleet",
+      audit,
+      sessions: dispatcher as never,
+    });
+    return { gateway, audit, dispatcher };
+  }
+
+  it("refuses a host outside the scope as not found", async () => {
+    const { gateway } = withSessions("operate");
+    await expect(gateway.sessionSend({ ...ref, hostId: THEIRS }, { text: "hi", submit: true })).rejects.toMatchObject({ code: "HOST_NOT_FOUND" });
+  });
+
+  it("types nothing for a read token, and starts a CLI that asks nothing only for an admin one", async () => {
+    const read = withSessions("read");
+    await expect(read.gateway.sessionSend(ref, { text: "hi", submit: true })).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
+    const operate = withSessions("operate");
+    await expect(operate.gateway.sessionStart(ref, { program: "claude", permissionMode: "bypass" })).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
+    expect(operate.dispatcher.submit).not.toHaveBeenCalled();
+    await operate.gateway.sessionStart(ref, { program: "claude", permissionMode: "acceptEdits" });
+    const admin = withSessions("admin");
+    await admin.gateway.sessionStart(ref, { program: "claude", permissionMode: "bypass" });
+    expect(admin.dispatcher.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("records the length of a prompt and never the prompt", async () => {
+    const { gateway, audit } = withSessions("operate");
+    const outcome = await gateway.sessionSend(ref, { text: "the secret plan", submit: true });
+    expect(outcome).toMatchObject({ dispatchId: "d1", status: "done", activity: { state: "busy", profile: "claude" } });
+    expect(JSON.stringify(audit.mock.calls)).not.toContain("secret plan");
+    expect(audit.mock.calls[0]?.[0]).toMatchObject({ tool: "session_send", metadata: { textBytes: 15 } });
+  });
+
+  it("finds only sessions a person allowed, nobody holds, nothing waits for, in the state asked", async () => {
+    const open = { enabled: true, lease: null, pending: null };
+    const session = (name: string, tmuxId: string, state: string | null, automation: Record<string, unknown> | undefined) => ({
+      name, backend: "tmux", tmuxId, attached: 0, windows: 1,
+      ...(state ? { activity: { state, source: "screen", profile: "claude" } } : {}),
+      ...(automation ? { automation } : {}),
+    });
+    const { gateway } = withSessions("read", [
+      session("free", "$1", "idle", open),
+      session("notallowed", "$2", "idle", undefined),
+      session("leased", "$3", "idle", { ...open, lease: { leaseId: "l", expiresAt: "", intervenedAt: null } }),
+      session("waiting", "$4", "idle", { ...open, pending: { id: "p", action: "send", status: "queued" } }),
+      session("unjudged", "$5", null, open),
+      session("empty", "$6", "shell", open),
+    ]);
+    expect((await gateway.findFreeSessions({ want: "idle" })).map((row) => row.name)).toEqual(["free"]);
+    expect((await gateway.findFreeSessions({ want: "shell" })).map((row) => [row.name, row.tmuxId])).toEqual([["empty", "$6"]]);
+    expect(await gateway.findFreeSessions({ want: "idle", profile: "codex" })).toEqual([]);
+    await expect(gateway.findFreeSessions({ want: "idle", hostId: THEIRS })).rejects.toMatchObject({ code: "HOST_NOT_FOUND" });
+  });
+
+  it("returns a screen's rows", async () => {
+    const { gateway } = withSessions("operate");
+    expect((await gateway.dispatchStatus("d1")).lines).toEqual(["prompt"]);
+  });
+});

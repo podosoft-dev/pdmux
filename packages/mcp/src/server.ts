@@ -411,6 +411,30 @@ function registerFleetTools(
     ({ hostId }) => call(() => gateway.vmStatus(hostId)),
   );
 
+  server.registerTool(
+    "session_find_free",
+    {
+      description:
+        "Sessions you could hand work to right now: automated input allowed by a person, no lease, nothing queued. `want: idle` finds an AI CLI waiting for a prompt (for session_send); `want: shell` finds an empty shell (for session_start_agent). Read-only. Each row carries the backend and sessionId or tmuxId the session_* tools take.",
+      inputSchema: {
+        want: z.enum(["idle", "shell"]),
+        hostId: HOST_ID.optional(),
+        profile: z.string().max(32).optional().describe("Only sessions running this AI CLI, such as claude, codex or opencode (want: idle)"),
+      },
+    },
+    (input) => call(() => gateway.findFreeSessions(input)),
+  );
+
+  server.registerTool(
+    "session_dispatch_status",
+    {
+      description:
+        "What became of a session_send, session_start_agent or session_screen that returned before it finished (status queued or sent). Read-only. `needs-attention` means text may have reached the session or the program is asking something: read the screen before sending again.",
+      inputSchema: { dispatchId: z.string().uuid() },
+    },
+    ({ dispatchId }) => call(() => gateway.dispatchStatus(dispatchId)),
+  );
+
   if (!allows(tier, "operate")) {
     // `run_command` alone keeps the register-and-refuse shape — see the comment above.
     server.registerTool(
@@ -600,6 +624,8 @@ function registerFleetTools(
     },
   );
 
+  registerSessionTools(server, gateway, tier);
+
   if (!allows(tier, "admin")) return;
 
   server.registerTool(
@@ -728,6 +754,89 @@ export function createPdmuxMcpServer(options: PdmuxMcpServerOptions): McpServer 
   return server;
 }
 
+const SESSION_REF = {
+  hostId: HOST_ID,
+  backend: z.enum(["native", "tmux"]),
+  sessionId: z.string().uuid().optional().describe("A native session's id, from host_sessions or session_find_free"),
+  tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional().describe("A tmux session's id such as $3 — not its name, which can change"),
+  leaseId: z.string().uuid().optional().describe("The lease you hold on this session, from session_lease"),
+};
+
+/**
+ * ⚠ THESE TYPE INTO A PERSON'S TERMINAL. They reach only a session a person allowed
+ * (the pane menu's automated-input switch) and the agent writes only while the
+ * session is still what it judged; every refusal comes back with a code.
+ */
+function registerSessionTools(server: McpServer, gateway: PdmuxFleetGateway, tier: PdmuxTier): void {
+  server.registerTool(
+    "session_send",
+    {
+      description:
+        "Paste a prompt into an AI CLI that is idle in a session, and press Enter unless submit is false. Refused, with nothing typed, when the session is busy, a person is typing, or the program changed. Only sessions a person allowed for automated input; find them with session_find_free. Returns the outcome, or status sent with a dispatchId when it takes longer than about 20 s.",
+      inputSchema: {
+        ...SESSION_REF,
+        text: z.string().min(1).max(4084).describe("The prompt. Plain text and newlines; no control characters"),
+        submit: z.boolean().default(true),
+      },
+    },
+    ({ hostId, backend, sessionId, tmuxId, leaseId, text: prompt, submit }) =>
+      call(() => gateway.sessionSend({ hostId, backend, sessionId, tmuxId }, { text: prompt, submit, ...(leaseId ? { leaseId } : {}) })),
+  );
+
+  server.registerTool(
+    "session_start_agent",
+    {
+      description:
+        `Start an AI CLI (claude, codex, opencode …) in an empty shell session, with the model, effort and permission mode given, and wait until it is ready for a prompt. Then send work with session_send. permissionMode bypass runs it without asking before any action, so it needs an admin token${allows(tier, "admin") ? "" : " (this one is not)"}. needs-attention with START_WAITING means the CLI is asking something first (such as trusting the folder): read the screen.`,
+      inputSchema: {
+        ...SESSION_REF,
+        program: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).describe("The AI CLI, such as claude, codex or opencode"),
+        model: z.string().max(128).regex(/^[A-Za-z0-9._:/@-]+$/).optional(),
+        effort: z.string().max(32).regex(/^[A-Za-z0-9._:/@-]+$/).optional(),
+        permissionMode: z.enum(["default", "acceptEdits", "bypass"]).default("default"),
+        cwd: z.string().min(1).max(1024).optional().describe("Directory to start in; omit for the shell's own"),
+      },
+    },
+    ({ hostId, backend, sessionId, tmuxId, leaseId, ...rest }) =>
+      call(() => gateway.sessionStart({ hostId, backend, sessionId, tmuxId }, { ...rest, ...(leaseId ? { leaseId } : {}) })),
+  );
+
+  server.registerTool(
+    "session_screen",
+    {
+      description: "Read what a session's screen shows now, as plain text rows. Only sessions a person allowed for automated input.",
+      inputSchema: SESSION_REF,
+    },
+    ({ hostId, backend, sessionId, tmuxId, leaseId }) =>
+      call(() => gateway.sessionScreen({ hostId, backend, sessionId, tmuxId }, leaseId ? { leaseId } : {})),
+  );
+
+  server.registerTool(
+    "session_lease",
+    {
+      description:
+        "Hold a session across several dispatches, so nothing else's input lands between them. Pass the leaseId to each session_* call and release it when done; it also expires on its own. If a person types into the session meanwhile, the lease stops taking dispatches (LEASE_INTERVENED): stop and release it.",
+      inputSchema: {
+        hostId: HOST_ID,
+        backend: SESSION_REF.backend,
+        sessionId: SESSION_REF.sessionId,
+        tmuxId: SESSION_REF.tmuxId,
+        ttlSec: z.number().int().min(60).max(14_400).default(1_800),
+      },
+    },
+    ({ hostId, backend, sessionId, tmuxId, ttlSec }) => call(() => gateway.sessionLease({ hostId, backend, sessionId, tmuxId }, ttlSec)),
+  );
+
+  server.registerTool(
+    "session_release",
+    {
+      description: "Let go of a session_lease.",
+      inputSchema: { leaseId: z.string().uuid() },
+    },
+    ({ leaseId }) => call(() => gateway.sessionRelease(leaseId)),
+  );
+}
+
 /** The names a client should see. Exported so a contract test can assert on it. */
 export const PDMUX_TOOL_NAMES = [
   "host_detail",
@@ -760,6 +869,8 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "host_agent_update_status",
     "vm_status",
     "run_command",
+    "session_find_free",
+    "session_dispatch_status",
   ],
   operate: [
     "pdmux_whoami",
@@ -779,6 +890,13 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "vm_status",
     "vm_power",
     "run_command",
+    "session_find_free",
+    "session_dispatch_status",
+    "session_send",
+    "session_start_agent",
+    "session_screen",
+    "session_lease",
+    "session_release",
   ],
   admin: [
     "pdmux_whoami",
@@ -802,5 +920,12 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "vm_power",
     "vm_create",
     "vm_delete",
+    "session_find_free",
+    "session_dispatch_status",
+    "session_send",
+    "session_start_agent",
+    "session_screen",
+    "session_lease",
+    "session_release",
   ],
 };

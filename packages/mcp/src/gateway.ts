@@ -64,9 +64,65 @@ export interface HostSessionsReport {
     windows: number;
     /** Names a tmux session had before it was renamed through pdmux. */
     previousNames?: string[];
+    /** What the session_* tools take to name it: a native session's UUID, a tmux session's id. */
+    sessionId?: string;
+    tmuxId?: string;
+    /** What runs in it, when the agent judged it: `shell`, `idle`, `busy`, `waiting` … */
+    activity?: SessionActivityBrief;
+    /** Whether automated input is allowed, and whether a lease holds it. */
+    automation?: { enabled: boolean; leased: boolean };
   }>;
   note?: string;
 }
+
+/** A session's state as the agent judged it. Absent fields are unknown, not empty. */
+export interface SessionActivityBrief {
+  state: string;
+  profile?: string;
+  program?: string;
+  model?: string;
+  effort?: string;
+}
+
+/** One session, named the way every session_* tool takes it. */
+export interface SessionRef {
+  hostId: string;
+  backend: "native" | "tmux";
+  sessionId?: string;
+  tmuxId?: string;
+}
+
+/** A session a dispatch could go to now. */
+export interface FreeSession extends SessionRef {
+  hostLabel: string;
+  name: string;
+  activity: SessionActivityBrief;
+}
+
+/**
+ * What became of one dispatch. `status` is `done`, `refused` (nothing was typed,
+ * `code` says why), `failed`, `needs-attention` (text may have gone in or the program
+ * is asking something: look at the screen before sending again), `expired`, or —
+ * when it had not finished by the time the call returned — `queued` or `sent`: poll
+ * session_dispatch_status with `dispatchId`.
+ */
+export interface DispatchOutcome {
+  dispatchId: string;
+  status: string;
+  code: string | null;
+  message: string | null;
+  activity: SessionActivityBrief | null;
+  /** session_screen: the rows, as plain text. */
+  lines?: string[];
+}
+
+export interface SessionLeaseInfo {
+  leaseId: string;
+  expiresAt: string;
+  intervenedAt: string | null;
+}
+
+export type AgentPermissionMode = "default" | "acceptEdits" | "bypass";
 
 export interface AgentBudgetWindow {
   key: string;
@@ -349,4 +405,16 @@ export interface PdmuxFleetGateway {
     hostId: string,
     input: { command: string; args: string[]; cwd?: string; timeoutMs?: number },
   ): Promise<ExecOutcome>;
+
+  /** Sessions a prompt (`idle`) or a new AI CLI (`shell`) could go to now: allowed, unleased, nothing queued. */
+  findFreeSessions(filter: { want: "idle" | "shell"; hostId?: string; profile?: string }): Promise<FreeSession[]>;
+  sessionSend(ref: SessionRef, input: { text: string; submit: boolean; leaseId?: string }): Promise<DispatchOutcome>;
+  sessionStart(
+    ref: SessionRef,
+    input: { program: string; model?: string; effort?: string; permissionMode: AgentPermissionMode; cwd?: string; leaseId?: string },
+  ): Promise<DispatchOutcome>;
+  sessionScreen(ref: SessionRef, input: { leaseId?: string }): Promise<DispatchOutcome>;
+  sessionLease(ref: SessionRef, ttlSec: number): Promise<SessionLeaseInfo>;
+  sessionRelease(leaseId: string): Promise<{ released: boolean }>;
+  dispatchStatus(dispatchId: string): Promise<DispatchOutcome>;
 }

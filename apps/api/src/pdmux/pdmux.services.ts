@@ -298,6 +298,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     agentExec,
     agentUpdates,
   );
+  mcp.setSessionTools(sessionDispatch);
   const agentKit = new AgentKitController();
   const prefs = new PrefsService(
     dataSource.getRepository(UserLayout),
