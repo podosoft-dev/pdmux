@@ -301,6 +301,10 @@ export const terminalApi = {
   rename: (hostId: string, sessionId: string | undefined, name: string, tmuxId?: string): Promise<{ name: string }> =>
     api.post<{ name: string }>(`/terminal/${hostId}/sessions/rename`, { backend: tmuxId ? "tmux" : "native", ...(tmuxId ? { tmuxId } : { sessionId }), name }),
   terminate: (hostId: string, session: string, sessionId?: string, tmuxId?: string): Promise<{ ok: true }> => api.post<{ ok: true }>(`/terminal/${hostId}/sessions/terminate`, { session, ...(tmuxId ? { tmuxId } : { sessionId }), backend: tmuxId ? "tmux" : "native" }),
+  /** Allow or stop automated input into one session. Stopping also ends its lease. */
+  setAutomation: (hostId: string, enabled: boolean, sessionId?: string, tmuxId?: string): Promise<{ enabled: boolean }> =>
+    api.post<{ enabled: boolean }>(`/terminal/${hostId}/sessions/automation`, { backend: tmuxId ? "tmux" : "native", ...(tmuxId ? { tmuxId } : { sessionId }), enabled }),
+  releaseLease: (leaseId: string): Promise<{ released: boolean }> => api.del<{ released: boolean }>(`/terminal/leases/${leaseId}`),
   copyMode: (hostId: string, session: string, action: "enter" | "exit"): Promise<{ ok: true }> =>
     api.post<{ ok: true }>(`/terminal/${hostId}/copy-mode`, { session, action }),
   /**

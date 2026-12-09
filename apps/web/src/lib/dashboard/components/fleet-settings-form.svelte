@@ -110,11 +110,14 @@
    * of sight, and Save is disabled because of it. The tab is in the address (`?tab=`), so a
    * screen can link to the integrations directly.
    */
-  type FleetTab = "collection" | "limits" | "access" | "integrations" | "sweep";
+  type FleetTab = "collection" | "limits" | "access" | "automation" | "integrations" | "sweep";
   const TAB_GROUPS: Record<FleetTab, FleetGroupId[]> = {
     collection: ["cadence", "history"],
     limits: ["caps", "lists"],
     access: ["access"],
+    // Its own tab, not under CLI tokens: it is the emergency stop for workflows and
+    // tools alike, and where a person looks for it is "automation".
+    automation: ["automation"],
     integrations: [],
     sweep: ["sweep"],
   };
@@ -261,6 +264,7 @@
     <Tabs.Content value="collection" class="flex flex-none flex-col gap-4">{@render groups(TAB_GROUPS.collection)}{@render updatesCard()}</Tabs.Content>
     <Tabs.Content value="limits" class="flex flex-none flex-col gap-4">{@render groups(TAB_GROUPS.limits)}</Tabs.Content>
     <Tabs.Content value="access" class="flex flex-none flex-col gap-4">{@render accessCard()}</Tabs.Content>
+    <Tabs.Content value="automation" class="flex flex-none flex-col gap-4">{@render automationCard()}</Tabs.Content>
     {#if serverFeatures}
       <Tabs.Content value="integrations" class="flex flex-none flex-col gap-4">
         <CloudflareIntegrationCard canManage={data.canManage} {target} />
@@ -345,6 +349,29 @@
           <span class="font-medium">{i18n.t.dash.fleet.field.agentAutoUpdate.label}</span>
         </span>
       </label><InfoHint label={i18n.t.dash.fleet.field.agentAutoUpdate.label} text={i18n.t.dash.fleet.field.agentAutoUpdate.hint} /></div>
+    </Card.Content>
+  </Card.Root>
+{/snippet}
+
+{#snippet automationCard()}
+  <Card.Root class="shrink-0" data-testid="fleet-group-automation">
+    <Card.Header>
+      <Card.Title class="flex items-center gap-1">{i18n.t.dash.fleet.group.automation.title}<InfoHint label={i18n.t.dash.fleet.group.automation.title} text={i18n.t.dash.fleet.group.automation.blurb} /></Card.Title>
+    </Card.Header>
+    <Card.Content class="grid gap-3">
+      <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm">
+        <input
+          type="checkbox"
+          class="border-input mt-0.5 size-4 rounded"
+          checked={draft.automationPaused === "true"}
+          disabled={blocked}
+          data-testid="fleet-automation-paused"
+          onchange={(event) => (draft.automationPaused = String(event.currentTarget.checked))}
+        />
+        <span>
+          <span class="font-medium">{i18n.t.dash.fleet.field.automationPaused.label}</span>
+        </span>
+      </label><InfoHint label={i18n.t.dash.fleet.field.automationPaused.label} text={i18n.t.dash.fleet.field.automationPaused.hint} /></div>
     </Card.Content>
   </Card.Root>
 {/snippet}

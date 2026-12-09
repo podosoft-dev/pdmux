@@ -113,7 +113,7 @@ export interface HostView {
   connected: boolean;
   resource: Resource | null;
   /** Live sessions; a tmux session renamed through pdmux lists the names it had (oldest first). */
-  sessions: (MuxSession & { previousNames?: string[] })[];
+  sessions: (MuxSession & { previousNames?: string[]; automation?: SessionAutomation })[];
   usage: AgentUsage[];
   /**
    * What the host cannot do, recomputed every heartbeat.
@@ -415,6 +415,7 @@ export interface FleetSettingsView {
    * automatically — the screen reads the absence as the shipped default, ON.
    */
   agentAutoUpdate?: boolean;
+  automationPaused?: boolean;
 }
 
 /**
@@ -507,4 +508,14 @@ export interface FsFileView {
   truncated: boolean;
   bytes: number;
   error: string | null;
+}
+
+/**
+ * Whether a person allowed automated input into a session, who holds it, and what is
+ * waiting to go in. Absent on a session nobody ever allowed.
+ */
+export interface SessionAutomation {
+  enabled: boolean;
+  lease: { leaseId: string; expiresAt: string; intervenedAt: string | null } | null;
+  pending: { id: string; action: "send" | "start" | "screen"; status: string } | null;
 }

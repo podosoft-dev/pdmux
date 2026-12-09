@@ -106,6 +106,8 @@ test.describe.serial("pdmux fleet settings", () => {
       ["collection", ["cadence", "history"]],
       ["limits", ["caps", "lists"]],
       ["access", ["access"]],
+      // The emergency stop for automated input has a tab of its own.
+      ["automation", ["automation"]],
       ["sweep", ["sweep"]],
     ];
     let fields = 0;

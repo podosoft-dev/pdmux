@@ -9,4 +9,5 @@ import type { AppFlagSetting } from "./registry.svelte.js";
  */
 export const APP_FLAG_SETTINGS: readonly AppFlagSetting[] = [
   { flag: "mcpEnabled", label: (t) => t.settings.mcpEnabled, description: (t) => t.settings.mcpEnabledDesc },
+  { flag: "automationEnabled", label: (t) => t.settings.automationEnabled, description: (t) => t.settings.automationEnabledDesc },
 ];

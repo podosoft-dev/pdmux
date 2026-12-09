@@ -400,6 +400,17 @@
         "minutes": "{n}m",
         "hours": "{n}h",
         "fromScreen": "Read from the screen. Install the CLI hooks for an exact state."
+      },
+      "automation": {
+        "allow": "Allow automated input",
+        "release": "Release the hold",
+        "failed": "Could not change automated input",
+        "state": {
+          "allowed": "Automated input allowed",
+          "pending": "Automated input waiting to go in",
+          "leased": "Held by a workflow or tool",
+          "intervened": "A person typed here, so the workflow stopped sending. Release the hold to let it continue."
+        }
       }
     },
     "picker": {
@@ -805,6 +816,10 @@
         "updates": {
           "title": "Agent updates",
           "blurb": "How hosts get a new agent after the server is updated."
+        },
+        "automation": {
+          "title": "Automated input",
+          "blurb": "Workflows and coding CLIs can type into sessions a person allowed. This stops all of it for the fleet at once."
         }
       },
       "field": {
@@ -871,6 +886,10 @@
         "agentAutoUpdate": {
           "label": "Update agents automatically",
           "hint": "When an agent older than the newest build connects, the server sends it the update. A machine that is offline is updated when it comes back. One host goes first; two failures stop the rollout of that version."
+        },
+        "automationPaused": {
+          "label": "Pause automated input",
+          "hint": "While paused, nothing is typed into any session of this fleet: new requests are refused and queued ones are refused when their turn comes. Turning it off does not resend them."
         }
       },
       "sweep": {
@@ -888,6 +907,7 @@
         "collection": "Collection",
         "limits": "Limits & lists",
         "access": "CLI tokens",
+        "automation": "Automation",
         "integrations": "Integrations",
         "sweep": "Auto-delete",
         "invalid": "A value on this tab needs fixing"
@@ -1337,7 +1357,9 @@
   },
   "settings": {
     "mcpEnabled": "MCP (Model Context Protocol)",
-    "mcpEnabledDesc": "Lets a coding CLI reach PDMux over /mcp with a token. Turning this off makes /mcp answer 404 for every caller. Existing tokens work again when it is re-enabled."
+    "mcpEnabledDesc": "Lets a coding CLI reach PDMux over /mcp with a token. Turning this off makes /mcp answer 404 for every caller. Existing tokens work again when it is re-enabled.",
+    "automationEnabled": "Automated input into sessions",
+    "automationEnabledDesc": "Lets workflows and coding CLIs type into terminal sessions that a person allowed, one session at a time. Off: nothing is ever typed for them, whatever a session allows."
   },
   "agentAuth": {
     "title": "Agent refusals",

@@ -17,6 +17,14 @@
   import SquareIcon from "@lucide/svelte/icons/square";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import TagsIcon from "@lucide/svelte/icons/tags";
+  import WorkflowIcon from "@lucide/svelte/icons/workflow";
+  import LockIcon from "@lucide/svelte/icons/lock";
+  import HandIcon from "@lucide/svelte/icons/hand";
+  import UnlockIcon from "@lucide/svelte/icons/lock-open";
+  import { toast } from "svelte-sonner";
+  import { terminalApi, errorCode } from "#lib/dashboard/api.js";
+  import { automationState, sessionAutomation } from "#lib/dashboard/session-automation.js";
+  import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
@@ -49,12 +57,72 @@
 
   const i18n = getI18n();
   const buttonClass = $derived(compact ? "size-11" : "size-7");
+
+  // Only a session pdmux can name — a native UUID or a tmux id — can be allowed.
+  const nameable = $derived(Boolean(actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell");
+  const automation = $derived(sessionAutomation(host, actions.slot));
+  /** The switch's own value while the request runs; the next host read replaces it. */
+  let pending = $state<boolean | null>(null);
+  const allowed = $derived(pending ?? automation?.enabled ?? false);
+  const automationNow = $derived(automationState(automation));
+  const automationLabel = $derived(automationNow ? i18n.t.pdmux.pane.automation.state[automationNow] : "");
+  /**
+   * ⚠ NOT "ALLOWED" ON A PHONE: at 320px the badge took 30px from the session name, and
+   * a standing permission is the one state nobody needs to see at a glance — the menu
+   * still shows it as a checked row. Waiting, held and stepped-in stay.
+   */
+  const showBadge = $derived(automationNow !== null && !(compact && automationNow === "allowed"));
+
+  async function setAllowed(next: boolean): Promise<void> {
+    if (!host) return;
+    pending = next;
+    try {
+      await terminalApi.setAutomation(host.id, next, actions.slot.sessionId, actions.slot.tmuxId);
+    } catch (cause) {
+      toast.error(i18n.t.pdmux.pane.automation.failed, { description: errorCode(cause) });
+    } finally {
+      pending = null;
+    }
+  }
+
+  async function releaseLease(): Promise<void> {
+    const leaseId = automation?.lease?.leaseId;
+    if (!leaseId) return;
+    try {
+      await terminalApi.releaseLease(leaseId);
+    } catch (cause) {
+      toast.error(i18n.t.pdmux.pane.automation.failed, { description: errorCode(cause) });
+    }
+  }
 </script>
 
 <Tooltip.Provider delayDuration={300}>
   <span class="pdmux-pane-acts" data-testid="pane-actions">
     {#if host?.vm}
       <VmPowerMenu host={{ ...host, vm: host.vm }} {canManage} {now} {buttonClass} />
+    {/if}
+    {#if showBadge}
+      <!-- A status, not a control: an outlined badge, so it does not pass for one of the
+           buttons beside it. ⚠ AN ICON AND WORDS, NEVER COLOUR ALONE — the tooltip and the
+           accessible name carry the state, and the menu repeats it for touch.
+           ⚠ NOT THE BOT GLYPH: the activity chip beside it already uses that for the CLI. -->
+      <Tooltip.Root>
+        <Tooltip.Trigger>
+          {#snippet child({ props })}
+            <Badge
+              {...props}
+              role="img"
+              variant={automationNow === "intervened" ? "destructive" : "outline"}
+              class="mx-0.5 px-1.5 {automationNow === 'allowed' ? 'text-muted-foreground' : ''}"
+              aria-label={automationLabel}
+              data-pdmux-automation={automationNow}
+            >
+              {#if automationNow === "intervened"}<HandIcon />{:else if automationNow === "leased"}<LockIcon />{:else}<WorkflowIcon />{/if}
+            </Badge>
+          {/snippet}
+        </Tooltip.Trigger>
+        <Tooltip.Content side="bottom">{automationLabel}</Tooltip.Content>
+      </Tooltip.Root>
     {/if}
     {#if !standalone}
     <Tooltip.Root>
@@ -162,7 +230,9 @@
           </Button>
         {/snippet}
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end" class="w-52" data-testid="pane-actions-menu">
+      <!-- ⚠ CAPPED TO THE SPACE THERE IS: with the automation rows this menu is ~475px, more
+           than a bottom pane has above it, and uncapped it ran off the top of the window. -->
+      <DropdownMenu.Content align="end" class="w-52 max-h-(--bits-dropdown-menu-content-available-height)" data-testid="pane-actions-menu">
         {#if onRenameSession && (actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell"}
           <DropdownMenu.Item onSelect={() => onRenameSession?.(actions.slot)} data-pdmux-rename-session>
             <PencilIcon class="mr-2 size-4" />{i18n.t.sessionRename.title}
@@ -177,6 +247,28 @@
           <DropdownMenu.Item onSelect={() => onEditPresentation?.(actions.slot)} data-pdmux-edit-presentation>
             <TagsIcon class="mr-2 size-4" />{i18n.t.terminalPresentation.title}
           </DropdownMenu.Item>
+        {/if}
+        {#if nameable && host}
+          {#if automationNow && automationNow !== "allowed"}
+            <DropdownMenu.Label class="text-xs font-normal text-muted-foreground" data-pdmux-automation-note>
+              {automationLabel}
+            </DropdownMenu.Label>
+          {/if}
+          <DropdownMenu.CheckboxItem
+            checked={allowed}
+            disabled={pending !== null}
+            onCheckedChange={(next) => void setAllowed(next)}
+            data-pdmux-automation-switch
+          >
+            <WorkflowIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.automation.allow}
+          </DropdownMenu.CheckboxItem>
+          {#if automation?.lease}
+            <DropdownMenu.Item onSelect={() => void releaseLease()} data-pdmux-automation-release>
+              <UnlockIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.automation.release}
+            </DropdownMenu.Item>
+          {/if}
+        {/if}
+        {#if onEditPresentation || (nameable && host)}
           <DropdownMenu.Separator />
         {/if}
         {#if actions.viewport}
