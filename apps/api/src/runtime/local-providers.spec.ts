@@ -44,4 +44,27 @@ describe("[TC-PDDESKTOP-003] embedded runtime providers", () => {
     expect(completed).toEqual({ id: created.id, state: "completed", result: "DESKTOP" });
     await jobs.close();
   });
+
+  it("runs a daily repeat soon after the start instead of a day later", async () => {
+    // The desktop shell rarely stays open for 24 hours; waiting a full interval meant
+    // the daily stale-host sweep never ran there at all.
+    const jobs = new LocalJobProvider({ firstRunDelayMs: 5 });
+    let runs = 0;
+    jobs.register("maintenance", "sweep", () => { runs += 1; });
+    jobs.repeat("maintenance", "sweep", {}, { id: "sweep", cron: "0 3 * * *", intervalMs: 24 * 60 * 60 * 1_000 });
+    await Bun.sleep(40);
+    expect(runs).toBe(1);
+    await jobs.close();
+  });
+
+  it("drops the oldest finished jobs past the retention limit", async () => {
+    const jobs = new LocalJobProvider({ retainFinished: 2 });
+    jobs.register("demo", "echo", ({ data }) => data.value);
+    const created = [];
+    for (let value = 0; value < 5; value += 1) created.push(await jobs.enqueue("demo", "echo", { value }));
+    await Bun.sleep(5);
+    expect(await jobs.get("demo", created[0]!.id)).toBeNull();
+    expect(await jobs.get("demo", created[4]!.id)).toEqual({ id: created[4]!.id, state: "completed", result: 4 });
+    await jobs.close();
+  });
 });

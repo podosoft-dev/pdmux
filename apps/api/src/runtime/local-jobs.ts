@@ -38,11 +38,33 @@ function processorKey(queue: string, name: string): string {
   return `${queue}:${name}`;
 }
 
+export interface LocalJobProviderOptions {
+  /**
+   * When a repeating job first runs after `repeat()`. The interval alone is not enough:
+   * the desktop shell rarely stays open for a whole day, and a daily job that waited a
+   * full interval after every start never ran.
+   */
+  firstRunDelayMs?: number;
+  /** Finished jobs kept for `get()`; older ones are dropped so a long run does not grow. */
+  retainFinished?: number;
+}
+
+const DEFAULT_FIRST_RUN_DELAY_MS = 60_000;
+const DEFAULT_RETAIN_FINISHED = 100;
+
 export class LocalJobProvider implements JobProvider {
   private readonly jobs = new Map<string, LocalJob>();
+  private readonly finished: string[] = [];
   private readonly processors = new Map<string, JobProcessor>();
-  private readonly timers = new Map<string, ReturnType<typeof setInterval>>();
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly firstRunDelayMs: number;
+  private readonly retainFinished: number;
   private closed = false;
+
+  constructor(options: LocalJobProviderOptions = {}) {
+    this.firstRunDelayMs = Math.max(0, options.firstRunDelayMs ?? DEFAULT_FIRST_RUN_DELAY_MS);
+    this.retainFinished = Math.max(0, options.retainFinished ?? DEFAULT_RETAIN_FINISHED);
+  }
 
   enqueue(queue: string, name: string, data: Record<string, unknown>): Promise<JobSnapshot> {
     if (this.closed) return Promise.reject(new Error("Local job provider is closed"));
@@ -62,16 +84,28 @@ export class LocalJobProvider implements JobProvider {
     this.processors.set(processorKey(queue, name), processor);
   }
 
+  /**
+   * Runs the job once shortly after the start, then every `intervalMs`. The cron
+   * expression is for BullMQ; this process has no schedule that outlives it, so it
+   * catches up on start instead of waiting for a time of day it may never reach.
+   */
   repeat(queue: string, name: string, data: Record<string, unknown>, options: RepeatJobOptions): void {
-    if (this.timers.has(options.id)) return;
-    const timer = setInterval(() => { void this.enqueue(queue, name, data); }, options.intervalMs);
-    timer.unref?.();
-    this.timers.set(options.id, timer);
+    if (this.timers.has(options.id) || this.closed) return;
+    const run = (delayMs: number): void => {
+      const timer = setTimeout(() => {
+        if (this.closed) return;
+        void this.enqueue(queue, name, data).catch(() => undefined);
+        run(options.intervalMs);
+      }, delayMs);
+      timer.unref?.();
+      this.timers.set(options.id, timer);
+    };
+    run(Math.min(this.firstRunDelayMs, options.intervalMs));
   }
 
   close(): Promise<void> {
     this.closed = true;
-    for (const timer of this.timers.values()) clearInterval(timer);
+    for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     return Promise.resolve();
   }
@@ -81,6 +115,7 @@ export class LocalJobProvider implements JobProvider {
     if (!processor) {
       job.state = "failed";
       job.result = { error: `No local processor is registered for ${queue}:${job.name}` };
+      this.retire(`${queue}:${job.id}`);
       return;
     }
     job.state = "active";
@@ -90,6 +125,16 @@ export class LocalJobProvider implements JobProvider {
     } catch (error) {
       job.result = { error: error instanceof Error ? error.message : String(error) };
       job.state = "failed";
+    }
+    this.retire(`${queue}:${job.id}`);
+  }
+
+  /** Keeps the newest `retainFinished` finished jobs, like BullMQ's removeOnComplete. */
+  private retire(key: string): void {
+    this.finished.push(key);
+    while (this.finished.length > this.retainFinished) {
+      const oldest = this.finished.shift();
+      if (oldest) this.jobs.delete(oldest);
     }
   }
 

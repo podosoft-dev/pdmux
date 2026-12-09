@@ -145,10 +145,13 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const events = new HostEvents(services.resolve(EVENTS));
   const auth = services.resolve(AUTH);
   const audit = services.resolve(AUDIT);
-  // Maintenance needs cron repeats, which PodoKit's job queue contract does not
-  // offer, so pdmux schedules them through its own provider. BullMQ applies the
-  // schedules once its supervised connection reaches Redis, so startup never
-  // waits for Redis.
+  // pdmux schedules its maintenance through its own provider. It predates the
+  // cron schedules PodoKit's job queue gained in 1.6.0 (`JobQueue.schedule`), and
+  // moving onto that contract is a separate change: the worker wiring and the
+  // Redis recovery test both name these queues. BullMQ applies the schedules once
+  // its supervised connection reaches Redis, so startup never waits for Redis.
+  // The local provider has no schedule that outlives the process, so it runs each
+  // job soon after the start and then on the interval (`LocalJobProvider.repeat`).
   const jobs: JobProvider = PROVIDERS.jobs === "local" ? new LocalJobProvider() : superviseBullMqJobs(services);
   services.register(PDMUX_JOBS, jobs, () => jobs.close());
 
