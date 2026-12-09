@@ -88,6 +88,10 @@ type Options struct {
 	// building the client — this package logs the URL it dials.
 	Token string
 	Hello protocol.AgentHello
+	// BeforeHello may fill in what changes between connections (a later look
+	// at the host) on a copy of Hello, just before it is sent. It runs on the
+	// connecting goroutine, so it must not block.
+	BeforeHello func(hello *protocol.AgentHello)
 	// Logger records every connection event; nil silences the package, which is
 	// what a spec wants and a daemon never does — a socket that fails quietly is
 	// the hardest thing here to debug from a host you are not sitting at.
@@ -133,6 +137,7 @@ type Client struct {
 	url          string
 	token        string
 	hello        protocol.AgentHello
+	beforeHello  func(hello *protocol.AgentHello)
 	logger       *log.Logger
 	onDownstream func(frame protocol.DownstreamFrame)
 	onConnect    func()
@@ -171,6 +176,7 @@ func New(options Options) *Client {
 		url:          options.URL,
 		token:        options.Token,
 		hello:        options.Hello,
+		beforeHello:  options.BeforeHello,
 		logger:       logger,
 		onDownstream: options.OnDownstream,
 		onConnect:    options.OnConnect,
@@ -353,7 +359,11 @@ func (c *Client) session(ctx context.Context) sessionEnd {
 	}()
 
 	c.logger.Info("Connected to server")
-	c.Send(&protocol.HelloFrame{Hello: c.hello})
+	hello := c.hello
+	if c.beforeHello != nil {
+		c.beforeHello(&hello)
+	}
+	c.Send(&protocol.HelloFrame{Hello: hello})
 	if c.onConnect != nil {
 		c.onConnect()
 	}

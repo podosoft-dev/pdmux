@@ -53,6 +53,12 @@ type Profile struct {
 	Model *regexp.Regexp
 	// Launch starts the CLI in an empty shell; nil means the agent does not.
 	Launch *Launch
+	// Commands are the executables that run the CLI, looked for in this order on
+	// the PATH a terminal has (FindInstalled). None means it is not looked for.
+	Commands []string
+	// ListModels are the arguments that make the CLI print its models, one per
+	// line; none means it has no such list.
+	ListModels []string
 }
 
 // Rule maps a line of the screen to a state.
@@ -71,8 +77,9 @@ var interpreters = map[string]bool{"node": true, "nodejs": true, "bun": true, "d
 func Builtin() []Profile {
 	return []Profile{
 		{
-			ID:    "claude",
-			Names: []string{"claude"},
+			ID:       "claude",
+			Names:    []string{"claude"},
+			Commands: []string{"claude"},
 			Rules: []Rule{
 				// A permission question, the folder-trust question, and any other
 				// numbered choice end with this line.
@@ -100,8 +107,9 @@ func Builtin() []Profile {
 			},
 		},
 		{
-			ID:    "codex",
-			Names: []string{"codex", "codex.js"},
+			ID:       "codex",
+			Names:    []string{"codex", "codex.js"},
+			Commands: []string{"codex"},
 			Rules: []Rule{
 				{StateWaiting, regexp.MustCompile(`(?i)press enter to confirm or esc to cancel`)},
 				// Every choice Codex asks for ends in such a footer: `enter
@@ -128,6 +136,10 @@ func Builtin() []Profile {
 		{
 			ID:    "opencode",
 			Names: []string{"opencode", "opencode.exe", ".opencode"},
+			// The npm package installs its binary as `opencode.exe` on every
+			// platform and links `opencode` to it (1.19.6).
+			Commands:   []string{"opencode", "opencode.exe"},
+			ListModels: []string{"models"},
 			Rules: []Rule{
 				{StateWaiting, regexp.MustCompile(`△ Permission required`)},
 				{StateBusy, regexp.MustCompile(`\besc interrupt\b`)},
@@ -147,8 +159,9 @@ func Builtin() []Profile {
 		},
 		{
 			// No screen recorded yet: known by its process and its hooks only.
-			ID:    "gemini",
-			Names: []string{"gemini"},
+			ID:       "gemini",
+			Names:    []string{"gemini"},
+			Commands: []string{"gemini"},
 		},
 	}
 }

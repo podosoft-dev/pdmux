@@ -167,6 +167,13 @@ type Options struct {
 	Activity *activity.Observer
 	// DispatchOff refuses dispatch frames: the host's own config said so.
 	DispatchOff bool
+	// Programs looks for the installed AI CLIs (activity.FindInstalled). nil
+	// reports none — the key stays out of hello and heartbeat — which is what a
+	// spec wants: a look runs the real host's login shell.
+	Programs func(context.Context) protocol.AiPrograms
+	// ProgramsInterval is how often Programs runs again; zero is
+	// DefaultProgramsInterval.
+	ProgramsInterval time.Duration
 }
 
 // Agent owns the one connection and everything that reports over it.
@@ -211,6 +218,10 @@ type Agent struct {
 	dispatchOff   bool
 	activity      *activity.Observer
 	nativeClient  *nativeSession.Client
+	// programs is the last look at the installed AI CLIs; see programs.go.
+	programs         programs
+	findPrograms     func(context.Context) protocol.AiPrograms
+	programsInterval time.Duration
 
 	// passes tracks work started off the dispatch goroutine, so shutdown drains
 	// it instead of racing it.
@@ -271,23 +282,25 @@ func New(options Options) *Agent {
 	}
 
 	a := &Agent{
-		store:          store,
-		links:          links,
-		serverURL:      options.URL,
-		logger:         logger,
-		version:        version,
-		update:         updater,
-		cloudflared:    connector,
-		heartbeatReset: make(chan time.Duration, 1),
-		gitReset:       make(chan time.Duration, 1),
-		execSlots:      make(chan struct{}, execSlots),
-		dispatchSlots:  make(chan struct{}, dispatchSlots),
-		dispatchOff:    options.DispatchOff,
-		activity:       options.Activity,
-		nativeClient:   options.NativeSessions,
-		config:         config,
-		repos:          []git.DiscoveredRepo{},
-		ctx:            context.Background(),
+		store:            store,
+		links:            links,
+		serverURL:        options.URL,
+		logger:           logger,
+		version:          version,
+		update:           updater,
+		cloudflared:      connector,
+		heartbeatReset:   make(chan time.Duration, 1),
+		gitReset:         make(chan time.Duration, 1),
+		execSlots:        make(chan struct{}, execSlots),
+		dispatchSlots:    make(chan struct{}, dispatchSlots),
+		dispatchOff:      options.DispatchOff,
+		activity:         options.Activity,
+		nativeClient:     options.NativeSessions,
+		findPrograms:     options.Programs,
+		programsInterval: options.ProgramsInterval,
+		config:           config,
+		repos:            []git.DiscoveredRepo{},
+		ctx:              context.Background(),
 	}
 	a.usage = usage.NewCachedCollector(usage.CachedCollectorOptions{
 		TTLSec: config.UsageIntervalSec,
@@ -379,9 +392,12 @@ func New(options Options) *Agent {
 	dispatch := options.Activity != nil && !options.DispatchOff
 	hello.Terminal.Dispatch = &dispatch
 	a.client = net.New(net.Options{
-		URL:          options.URL,
-		Token:        options.Token,
-		Hello:        hello,
+		URL:   options.URL,
+		Token: options.Token,
+		Hello: hello,
+		// Each connection's hello carries the last look at the AI CLIs, which
+		// is also what that connection then knows (programs.go).
+		BeforeHello:  func(hello *protocol.AgentHello) { hello.AIPrograms = a.programs.forHello() },
 		Logger:       logger,
 		OnDownstream: a.onDownstream,
 		OnDisconnect: func() {
@@ -422,7 +438,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	// collector wait behind the expensive one — and the heartbeat is the frame
 	// that decides whether the dashboard thinks this host is alive.
 	var timers sync.WaitGroup
-	timers.Add(5)
+	timers.Add(6)
 	go func() { defer timers.Done(); a.tick(ctx, "heartbeat", a.heartbeatReset, a.heartbeatPass) }()
 	go func() { defer timers.Done(); a.tick(ctx, "git", a.gitReset, a.gitPass) }()
 	// A third loop rather than a job on one of the two above: this one must report
@@ -432,6 +448,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	go func() { defer timers.Done(); a.transportStats(ctx) }()
 	go func() { defer timers.Done(); a.transferCleanup(ctx) }()
 	go func() { defer timers.Done(); a.watchActivity(ctx, a.activityHookDir) }()
+	go func() { defer timers.Done(); a.lookPrograms(ctx, a.findPrograms, a.programsInterval) }()
 
 	// Blocks until ctx ends, reconnecting on its own in between. Downstream
 	// frames are dispatched on THIS goroutine.

@@ -46,6 +46,7 @@ func (a *Agent) runHeartbeat(ctx context.Context) bool {
 	a.diagnostics.NoteLedger(a.store.Unavailable())
 	beat := collect.Heartbeat(ctx, a.Config(), a.deps)
 	beat.Cloudflared = a.cloudflared.Status()
+	beat.AIPrograms = a.programs.forHeartbeat()
 	a.client.Send(&protocol.HeartbeatFrame{Heartbeat: beat})
 	return true
 }

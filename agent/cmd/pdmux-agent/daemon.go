@@ -6,6 +6,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
 	"github.com/podosoft-dev/pdmux/agent/internal/agent"
 	"github.com/podosoft-dev/pdmux/agent/internal/cli"
+	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	"github.com/podosoft-dev/pdmux/agent/internal/session"
 	"github.com/podosoft-dev/pdmux/agent/internal/update"
 )
@@ -62,6 +63,10 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 		UpdateAbility: update.HostAbility,
 		Activity:      activity.NewObserver(activity.Options{Hooks: &activity.HookStore{Dir: activity.DefaultHookDir()}}),
 		DispatchOff:   cfg.DispatchOff,
+		// The installed AI CLIs, looked up on the PATH a terminal on this host has.
+		Programs: func(ctx context.Context) protocol.AiPrograms {
+			return activity.FindInstalled(ctx, activity.Builtin(), activity.InstallOptions{})
+		},
 	})
 	updater.SetPanes(daemon.TerminalPanes)
 	return daemon.Run(ctx)
