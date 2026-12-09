@@ -88,6 +88,11 @@ func sendReply(connection net.Conn, reply Reply) error {
 }
 
 func Serve(ctx context.Context, root, version string, spawn Factory) error {
+	return ServeWithSpawn(ctx, root, version, spawn.spawner())
+}
+
+// ServeWithSpawn is Serve for a spawner that sets per-session environment.
+func ServeWithSpawn(ctx context.Context, root, version string, spawn Spawner) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if err := secureDirectory(root); err != nil {
@@ -132,7 +137,7 @@ func Serve(ctx context.Context, root, version string, spawn Factory) error {
 		return err
 	}
 	defer os.Remove(file)
-	engine := NewEngine(spawn)
+	engine := NewEngineWithSpawn(spawn)
 	engine.EnableRestore(root, sys.BootID(), nil)
 	defer engine.Close()
 	go func() { <-ctx.Done(); engine.MarkClosing(); _ = listener.Close() }()
@@ -226,7 +231,17 @@ func serveConnection(connection net.Conn, metadata endpoint, engine *Engine, shu
 	case "shutdown":
 		err = engine.StopIdle()
 	case "list":
-		reply.Sessions = engine.List()
+		if r.Activity {
+			reply.Sessions = engine.ListWithActivity()
+		} else {
+			reply.Sessions = engine.List()
+		}
+	case "tail":
+		var info Info
+		info, reply.Lines, err = engine.Tail(r.ID)
+		if err == nil {
+			reply.Info = &info
+		}
 	case "history":
 		reply.Lines, reply.ScreenOnly, err = engine.History(r.ID)
 	case "terminate":

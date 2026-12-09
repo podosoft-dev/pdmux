@@ -16,6 +16,11 @@ import (
 // a tmux server the agent starts (and with it every later session), or a hook,
 // diff driver or ssh that git runs would otherwise read it and the rest of the
 // agent's settings as their own.
+//
+// EnvSessionID is here too, though it configures no agent: the session engine
+// sets it for each shell it starts, so a shell's descendants (an AI CLI's hooks)
+// can say which session they run in. An agent or engine started from inside a
+// session inherits its value, and must not hand it on to shells of its own.
 var AgentEnv = []string{
 	"PDMUX_CONFIG",
 	"PDMUX_SERVER",
@@ -26,7 +31,11 @@ var AgentEnv = []string{
 	"PDMUX_RESTART",
 	"PDMUX_GIT_BIN",
 	"PDMUX_DESKTOP_AGENT",
+	EnvSessionID,
 }
+
+// EnvSessionID names the native session a shell was started in (its UUID).
+const EnvSessionID = "PDMUX_SESSION_ID"
 
 // ChildEnv is the agent's environment without AgentEnv.
 func ChildEnv() []string { return WithoutAgentEnv(os.Environ()) }

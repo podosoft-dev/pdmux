@@ -12,6 +12,7 @@ import (
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	"github.com/podosoft-dev/pdmux/agent/internal/session"
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 	"github.com/podosoft-dev/pdmux/agent/internal/term"
 	xterm "golang.org/x/term"
 )
@@ -58,13 +59,7 @@ func commandSessions(ctx context.Context, argv []string, deps Deps) int {
 		if root == "" {
 			return exitRefused
 		}
-		err := session.Serve(ctx, root, AgentVersion, func(cols, rows int, directory string) (session.Process, error) {
-			resolved, err := term.ResolveTarget(protocol.TerminalTarget{Kind: protocol.TerminalShell}, nil)
-			if err != nil {
-				return nil, err
-			}
-			return term.Spawn(term.Spec{File: resolved.File, Args: resolved.Args, Cols: cols, Rows: rows, Dir: directory})
-		})
+		err := session.ServeWithSpawn(ctx, root, AgentVersion, nativeShell)
 		if err != nil {
 			fmt.Fprintln(deps.Stderr, err)
 			return exitFailed
@@ -312,4 +307,18 @@ func attachSession(ctx context.Context, client *session.Client, action, name str
 			}
 		}
 	}
+}
+
+// nativeShell starts a native session's shell. The session's UUID reaches the
+// shell as PDMUX_SESSION_ID, so an AI CLI's hook run inside it can say which
+// session it reports for.
+func nativeShell(r session.SpawnRequest) (session.Process, error) {
+	resolved, err := term.ResolveTarget(protocol.TerminalTarget{Kind: protocol.TerminalShell}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return term.Spawn(term.Spec{
+		File: resolved.File, Args: resolved.Args, Cols: r.Cols, Rows: r.Rows, Dir: r.Directory,
+		ExtraEnv: []string{sys.EnvSessionID + "=" + r.ID},
+	})
 }

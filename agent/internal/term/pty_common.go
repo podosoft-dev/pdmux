@@ -2,6 +2,7 @@ package term
 
 import (
 	"io"
+	"strings"
 	"time"
 )
 
@@ -46,6 +47,30 @@ type Spec struct {
 	// environment without its control variables (sys.AgentEnv), with TERM and an
 	// encoding set on unix, which is what every current caller wants.
 	Env []string
+	// ExtraEnv is NAME=value entries set on top of the environment, replacing
+	// any inherited entry of the same name.
+	ExtraEnv []string
+}
+
+// withExtraEnv returns base with extra set on top: an inherited entry of the
+// same name is dropped rather than left to shadow or be shadowed.
+func withExtraEnv(base, extra []string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	names := make(map[string]bool, len(extra))
+	for _, entry := range extra {
+		name, _, _ := strings.Cut(entry, "=")
+		names[name] = true
+	}
+	out := make([]string, 0, len(base)+len(extra))
+	for _, entry := range base {
+		name, _, _ := strings.Cut(entry, "=")
+		if !names[name] {
+			out = append(out, entry)
+		}
+	}
+	return append(out, extra...)
 }
 
 // Process is one live pseudo-terminal.

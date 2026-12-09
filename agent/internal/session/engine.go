@@ -18,7 +18,7 @@ var validName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 
 type Engine struct {
 	mu       sync.Mutex
-	spawn    Factory
+	spawn    Spawner
 	sessions map[string]*running
 	lastUsed time.Time
 	stopping bool
@@ -51,6 +51,9 @@ type running struct {
 	// active is the viewer that last typed into or resized the session. The screen
 	// takes its size, so the person working in it gets lines wrapped to their pane.
 	active *View
+	// outputSeq and inputSeq count program output and typed input (Activity).
+	outputSeq, inputSeq   uint64
+	lastOutput, lastInput time.Time
 }
 
 type queuedInput struct {
@@ -95,7 +98,11 @@ type View struct {
 	once             sync.Once
 }
 
-func NewEngine(spawn Factory) *Engine {
+func NewEngine(spawn Factory) *Engine { return NewEngineWithSpawn(spawn.spawner()) }
+
+// NewEngineWithSpawn is NewEngine for a spawner that sets per-session
+// environment, such as PDMUX_SESSION_ID.
+func NewEngineWithSpawn(spawn Spawner) *Engine {
 	return &Engine{spawn: spawn, sessions: make(map[string]*running), lastUsed: time.Now()}
 }
 
@@ -144,7 +151,12 @@ func (e *Engine) RefreshRestore() {
 	}
 }
 
-func (e *Engine) List() []Info {
+func (e *Engine) List() []Info { return e.list(false) }
+
+// ListWithActivity is List with each session's Activity.
+func (e *Engine) ListWithActivity() []Info { return e.list(true) }
+
+func (e *Engine) list(activity bool) []Info {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	result := make([]Info, 0, len(e.sessions))
@@ -152,6 +164,9 @@ func (e *Engine) List() []Info {
 		info := s.info
 		info.Cols, info.Rows = s.cols, s.rows
 		info.Attached = len(s.views)
+		if activity {
+			info.Activity = s.activity()
+		}
 		result = append(result, info)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
@@ -260,7 +275,7 @@ func (e *Engine) Open(request Request) (*View, Info, error) {
 			return nil, Info{}, fmt.Errorf("SESSION_LIMIT")
 		}
 		cols, rows := dimensions(request.Cols, request.Rows)
-		p, err := e.spawn(cols, rows, directory)
+		p, err := e.spawn(SpawnRequest{ID: id, Name: name, Cols: cols, Rows: rows, Directory: directory})
 		if err != nil {
 			return nil, Info{}, fmt.Errorf("SESSION_START_FAILED: %w", err)
 		}
@@ -426,6 +441,8 @@ func (e *Engine) pump(s *running) {
 			// line was blank and sent every reader to the oldest line.)
 			before := s.vt.Scrollback().Pushed()
 			_, _ = s.vt.Write(data)
+			s.outputSeq++
+			s.lastOutput = time.Now()
 			added := int(s.vt.Scrollback().Pushed() - before)
 			for v := range s.views {
 				if v.history > 0 {
@@ -539,6 +556,8 @@ func (v *View) Apply(r Request) error {
 			return nil
 		}
 		if Typing(r.Data, r.Source) {
+			v.session.inputSeq++
+			v.session.lastInput = time.Now()
 			if v.session.active != v {
 				v.session.active = v
 				e.resize(v.session)
@@ -629,6 +648,59 @@ func (e *Engine) Terminate(id string) error {
 	e.mu.Unlock()
 	s.process.Kill()
 	return nil
+}
+
+// activity reads the session's Activity. Callers hold e.mu.
+func (s *running) activity() *Activity {
+	cursor := s.vt.CursorPosition()
+	a := &Activity{
+		OutputSeq:      s.outputSeq,
+		InputSeq:       s.inputSeq,
+		LastOutputAt:   unixMilli(s.lastOutput),
+		LastInputAt:    unixMilli(s.lastInput),
+		Alternate:      s.vt.IsAltScreen(),
+		CursorX:        cursor.X,
+		CursorY:        cursor.Y,
+		BracketedPaste: s.modes[ansi.DECMode(2004)],
+	}
+	for v := range s.views {
+		a.Pasting = a.Pasting || v.pasting
+	}
+	if reader, ok := s.process.(ForegroundReader); ok {
+		if pgid, ok := reader.ForegroundPgid(); ok {
+			a.ForegroundPgid = pgid
+		}
+	}
+	return a
+}
+
+func unixMilli(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+// Tail is the session's screen as plain text, one string per row with trailing
+// blanks trimmed, and its Activity — what the agent reads to tell a prompt that
+// is waiting from one that is working. Plain text because the agent matches
+// words, and styles would make every rule a regular expression over escapes.
+func (e *Engine) Tail(id string) (Info, []string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.sessions[id]
+	if s == nil {
+		return Info{}, nil, fmt.Errorf("SESSION_NOT_FOUND")
+	}
+	info := s.info
+	info.Cols, info.Rows = s.cols, s.rows
+	info.Attached = len(s.views)
+	info.Activity = s.activity()
+	lines := make([]string, 0, s.rows)
+	for y := 0; y < s.vt.Height(); y++ {
+		lines = append(lines, plainRow(s.vt, y))
+	}
+	return info, lines, nil
 }
 
 func (e *Engine) History(id string) ([]string, bool, error) {

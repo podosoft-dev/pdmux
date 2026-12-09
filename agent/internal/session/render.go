@@ -94,6 +94,21 @@ func renderRow(terminal *vt.Emulator, x, y, width int) string {
 	return renderCells(rowCells(terminal, x, y, width))
 }
 
+// plainRow is screen row y as text: no styles, no links, trailing blanks trimmed.
+func plainRow(terminal *vt.Emulator, y int) string {
+	var b strings.Builder
+	for _, cell := range rowCells(terminal, 0, y, terminal.Width()) {
+		if cell.Content == "" {
+			if cell.Width > 0 {
+				b.WriteByte(' ')
+			}
+			continue
+		}
+		b.WriteString(cell.Content)
+	}
+	return strings.TrimRight(b.String(), " ")
+}
+
 // rowCells is the part of screen row y a viewport from column x, width wide,
 // shows, without half a wide glyph at either edge.
 func rowCells(terminal *vt.Emulator, x, y, width int) []uv.Cell {

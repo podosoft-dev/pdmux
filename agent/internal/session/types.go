@@ -27,6 +27,30 @@ type Process interface {
 
 type Factory func(cols, rows int, directory string) (Process, error)
 
+// SpawnRequest is what the engine knows about a session it starts a shell for.
+type SpawnRequest struct {
+	// ID is the session's UUID, which the shell sees as PDMUX_SESSION_ID.
+	ID, Name   string
+	Cols, Rows int
+	Directory  string
+}
+
+// Spawner starts a session's shell knowing which session it is for. A Factory
+// is a Spawner that does not need to know.
+type Spawner func(SpawnRequest) (Process, error)
+
+func (f Factory) spawner() Spawner {
+	return func(r SpawnRequest) (Process, error) { return f(r.Cols, r.Rows, r.Directory) }
+}
+
+// ForegroundReader is implemented by a process whose terminal can say which
+// process group it delivers input to: the shell itself at a prompt, the program
+// the shell started otherwise. Unix PTYs can; ConPTY cannot, and a test fake need
+// not, so it is a separate interface rather than a method every Process owes.
+type ForegroundReader interface {
+	ForegroundPgid() (int, bool)
+}
+
 type Info struct {
 	Cols     int    `json:"cols"`
 	Rows     int    `json:"rows"`
@@ -38,6 +62,40 @@ type Info struct {
 	// session was reopened after the machine restarted (RestoredReboot). Helpers
 	// older than restore never set it, which reads as "not restored".
 	Restored string `json:"restored,omitempty"`
+	// Activity is set only when a `list` or `tail` asked for it. An older helper
+	// never sets it, which is how the agent tells "this helper cannot say" from
+	// "nothing happened".
+	Activity *Activity `json:"activity,omitempty"`
+}
+
+// Activity is what the engine knows about a session without judging it.
+//
+// FACTS, NOT A VERDICT. This helper outlives agent updates by weeks, so a rule
+// that decides "the AI is waiting" frozen in here would outlive its own fixes.
+// The network agent reads these and decides.
+//
+// The two counters move with the session itself. Screen.Sequence does not: it
+// counts renders per viewer, and stands still when nobody is watching, which is
+// exactly when an automation acts.
+type Activity struct {
+	// OutputSeq counts writes the program made to the terminal.
+	OutputSeq uint64 `json:"outputSeq"`
+	// InputSeq counts input a person typed or pasted through a viewer. Wheel,
+	// mouse and focus reports are not typing and do not move it.
+	InputSeq uint64 `json:"inputSeq"`
+	// LastOutputAt and LastInputAt are Unix milliseconds; 0 means never.
+	LastOutputAt int64 `json:"lastOutputAt,omitempty"`
+	LastInputAt  int64 `json:"lastInputAt,omitempty"`
+	Alternate    bool  `json:"alternate"`
+	CursorX      int   `json:"cursorX"`
+	CursorY      int   `json:"cursorY"`
+	// BracketedPaste is whether the program asked for pasted text to be marked.
+	BracketedPaste bool `json:"bracketedPaste"`
+	// Pasting is whether a viewer is in the middle of a bracketed paste.
+	Pasting bool `json:"pasting"`
+	// ForegroundPgid is the process group the terminal delivers input to; 0 when
+	// the platform cannot say.
+	ForegroundPgid int `json:"foregroundPgid,omitempty"`
 }
 
 // Screen is a rendered viewport, never raw program escape sequences. Queries
@@ -75,6 +133,9 @@ type Request struct {
 	// session of the same name from an earlier boot, when there is one. Older
 	// helpers ignore the field and simply ensure.
 	Restore bool `json:"restore,omitempty"`
+	// Activity asks `list` to include each session's Activity. Older helpers
+	// ignore it and answer without.
+	Activity bool `json:"activity,omitempty"`
 }
 
 type Reply struct {

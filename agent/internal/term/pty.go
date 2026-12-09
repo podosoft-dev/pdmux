@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
@@ -42,6 +43,7 @@ func Spawn(spec Spec) (Process, error) {
 	if cmd.Env == nil {
 		cmd.Env = spawnEnv()
 	}
+	cmd.Env = withExtraEnv(cmd.Env, spec.ExtraEnv)
 
 	cols, rows := clampWindow(spec.Cols, spec.Rows)
 	// StartWithSize puts the child in its own session with the pty as its
@@ -106,6 +108,33 @@ func (p *ptyProcess) Resize(cols, rows int) error {
 	}
 	c, r := clampWindow(cols, rows)
 	return pty.Setsize(p.ptmx, &pty.Winsize{Rows: r, Cols: c})
+}
+
+// ForegroundPgid is the process group the terminal delivers input to: the
+// shell's own group at a prompt, the group of the program it is running
+// otherwise. It is what keeps text meant for an AI CLI from being typed into a
+// shell whose AI has just exited.
+//
+// Through SyscallConn rather than Fd: Fd would switch the master to blocking
+// mode under the reader.
+func (p *ptyProcess) ForegroundPgid() (int, bool) {
+	p.resizeMu.Lock()
+	defer p.resizeMu.Unlock()
+	if p.exited.Load() {
+		return 0, false
+	}
+	conn, err := p.ptmx.SyscallConn()
+	if err != nil {
+		return 0, false
+	}
+	pgid := 0
+	var ioctlErr error
+	if err := conn.Control(func(fd uintptr) {
+		pgid, ioctlErr = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP)
+	}); err != nil || ioctlErr != nil || pgid <= 0 {
+		return 0, false
+	}
+	return pgid, true
 }
 
 // Kill ends the process GROUP.

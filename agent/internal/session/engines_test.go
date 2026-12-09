@@ -348,3 +348,42 @@ func TestNativeRetiredEngineRestore(t *testing.T) {
 		}
 	})
 }
+
+func TestNativeActivityAcrossEngines(t *testing.T) {
+	ctx := context.Background()
+	t.Run("[TC-PDAUTO-001] tail and activity reach the engine that runs the session", func(t *testing.T) {
+		root, _, kept := busyOldEngine(t)
+		current := newEngineRig(t, "0.1.40")
+		client := &Client{Root: root, Version: "0.1.40", start: current.start}
+		fresh, err := client.Attach(ctx, Request{Action: "create", Name: "fresh", Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer fresh.Close()
+		_ = kept.Send(Request{Action: "input", Data: "OLD_MARK"})
+		_ = fresh.Send(Request{Action: "input", Data: "NEW_MARK"})
+		for id, marker := range map[string]string{kept.Info.ID: "OLD_MARK", fresh.Info.ID: "NEW_MARK"} {
+			eventuallyTrue(t, marker, func() bool {
+				reply, err := client.Request(ctx, Request{Action: "tail", ID: id})
+				return err == nil && reply.Info != nil && reply.Info.Activity != nil &&
+					strings.Contains(strings.Join(reply.Lines, "\n"), marker)
+			})
+		}
+		list, err := client.Request(ctx, Request{Action: "list", Activity: true})
+		if err != nil || len(list.Sessions) != 2 {
+			t.Fatalf("list %+v %v", list, err)
+		}
+		for _, info := range list.Sessions {
+			if info.Activity == nil || info.Activity.OutputSeq == 0 || info.Activity.InputSeq == 0 {
+				t.Fatalf("%s listed without its activity: %+v", info.Name, info.Activity)
+			}
+		}
+		plain, err := client.Request(ctx, Request{Action: "list"})
+		if err != nil || len(plain.Sessions) != 2 || plain.Sessions[0].Activity != nil {
+			t.Fatalf("plain list %+v %v", plain, err)
+		}
+		if _, err := client.Request(ctx, Request{Action: "tail", ID: "missing"}); err == nil || err.Error() != "SESSION_NOT_FOUND" {
+			t.Fatalf("tail of a missing session: %v", err)
+		}
+	})
+}

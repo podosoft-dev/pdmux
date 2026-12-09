@@ -32,6 +32,7 @@ func Spawn(spec Spec) (Process, error) {
 	if environment == nil {
 		environment = spawnEnv()
 	}
+	environment = withExtraEnv(environment, spec.ExtraEnv)
 	cols, rows := clampWindow(spec.Cols, spec.Rows)
 	console, err := conpty.Start(strings.Join(argv, " "), conpty.ConPtyDimensions(int(cols), int(rows)), conpty.ConPtyWorkDir(directory), conpty.ConPtyEnv(environment))
 	if err != nil {

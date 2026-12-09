@@ -104,9 +104,15 @@ type engineList struct {
 
 // lists asks every engine for its sessions, Root's shown by catalog name.
 func (c *Client) lists(ctx context.Context) ([]engineList, error) {
+	return c.listsWith(ctx, false)
+}
+
+// listsWith is lists, asking for each session's Activity when activity is set.
+// An engine older than Activity answers without it.
+func (c *Client) listsWith(ctx context.Context, activity bool) ([]engineList, error) {
 	var lists []engineList
 	for _, dir := range engineDirs(c.Root) {
-		reply, err := c.requestAt(ctx, dir, Request{Action: "list"})
+		reply, err := c.requestAt(ctx, dir, Request{Action: "list", Activity: activity})
 		if err != nil {
 			if c.skippable(dir, err) {
 				continue
@@ -126,14 +132,18 @@ func (c *Client) lists(ctx context.Context) ([]engineList, error) {
 func (c *Client) Request(ctx context.Context, r Request) (Reply, error) {
 	switch r.Action {
 	case "list":
-		return c.listAll(ctx)
+		return c.listAll(ctx, r.Activity)
 	case "ping":
 		return c.pingNewest(ctx)
 	case "shutdown":
 		return c.shutdownAll(ctx)
 	case "rename":
 		return c.rename(ctx, r)
-	case "history", "terminate":
+	case "history", "terminate", "tail":
+		// Asked of the engine running the session: a session in an older
+		// engine's slot is not in the current one, which would answer
+		// SESSION_NOT_FOUND. An engine older than `tail` answers
+		// INVALID_SESSION_ACTION, and the caller falls back to `history`.
 		dir, err := c.owner(ctx, r.ID)
 		if err != nil {
 			return Reply{}, err
@@ -151,8 +161,8 @@ func (c *Client) Request(ctx context.Context, r Request) (Reply, error) {
 	return reply, err
 }
 
-func (c *Client) listAll(ctx context.Context) (Reply, error) {
-	lists, err := c.lists(ctx)
+func (c *Client) listAll(ctx context.Context, activity bool) (Reply, error) {
+	lists, err := c.listsWith(ctx, activity)
 	if err != nil {
 		return Reply{}, err
 	}

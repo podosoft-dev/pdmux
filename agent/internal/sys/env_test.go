@@ -17,6 +17,8 @@ func TestAgentEnv(t *testing.T) {
 		owned := []string{
 			config.EnvConfig, config.EnvServer, config.EnvToken, config.EnvHostname, config.EnvLogLevel,
 			state.EnvStateDir, update.EnvRestart, git.EnvGitBin, "PDMUX_DESKTOP_AGENT",
+			// Not configuration, but inherited the same way (see AgentEnv).
+			sys.EnvSessionID,
 		}
 		for _, name := range owned {
 			if !slices.Contains(sys.AgentEnv, name) {
