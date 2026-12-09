@@ -1,0 +1,125 @@
+/**
+ * Workflow templates: `{{ inputs.title }}`, `{{ trigger.body.issue.number }}`,
+ * `{{ nodes.tests.output.exitCode }}`.
+ *
+ * ⚠ PATH SUBSTITUTION AND NOTHING ELSE. A template names a value; it never computes
+ * one. No expressions, no filters, no function calls: a workflow's text can arrive
+ * from a webhook, and a template language that evaluates anything is a way for that
+ * body to run code on the server. Whatever is not a dotted path is a syntax error.
+ *
+ * ⚠ A MISSING PATH IS AN ERROR, NOT AN EMPTY STRING. A prompt that silently loses the
+ * issue title still gets sent, and the model works on half a sentence. The `exists`
+ * condition is the one caller that asks for absence as a value (`missing: 'empty'`).
+ *
+ * ⚠ ONLY OWN PROPERTIES ARE WALKED. `{{ trigger.body.constructor }}` must not reach
+ * `Object.prototype`; a body is data from another machine.
+ */
+
+/** What a template can name. Node outputs are keyed by node id. */
+export interface TemplateContext {
+	inputs: Record<string, unknown>;
+	trigger: Record<string, unknown>;
+	nodes: Record<string, { output: unknown }>;
+}
+
+export type TemplateErrorCode = 'TEMPLATE_SYNTAX' | 'TEMPLATE_MISSING';
+
+export type TemplateResult =
+	| { ok: true; value: string }
+	| { ok: false; code: TemplateErrorCode; path: string; message: string };
+
+export type TemplatePathsResult =
+	| { ok: true; paths: string[][] }
+	| { ok: false; code: 'TEMPLATE_SYNTAX'; path: string; message: string };
+
+const SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;
+const ROOTS = new Set(['inputs', 'trigger', 'nodes']);
+/** A template longer than this is not a template somebody wrote by hand. */
+const MAX_TEMPLATE = 64 * 1024;
+
+interface Token {
+	literal: string;
+	path: string[] | null;
+	raw: string;
+}
+
+function tokenize(text: string): { ok: true; tokens: Token[] } | { ok: false; raw: string; message: string } {
+	if (text.length > MAX_TEMPLATE) return { ok: false, raw: '', message: 'The text is too long' };
+	const tokens: Token[] = [];
+	let at = 0;
+	while (at < text.length) {
+		const open = text.indexOf('{{', at);
+		if (open < 0) {
+			tokens.push({ literal: text.slice(at), path: null, raw: '' });
+			break;
+		}
+		const close = text.indexOf('}}', open + 2);
+		if (close < 0) return { ok: false, raw: text.slice(open, open + 40), message: 'A template is not closed with }}' };
+		tokens.push({ literal: text.slice(at, open), path: null, raw: '' });
+		const raw = text.slice(open + 2, close).trim();
+		const segments = raw.split('.');
+		const [root, ...rest] = segments;
+		if (!root || !ROOTS.has(root) || rest.length === 0 || !segments.every((segment) => SEGMENT.test(segment))) {
+			return { ok: false, raw, message: 'A template names a path under inputs, trigger or nodes, and nothing else' };
+		}
+		if (root === 'nodes' && (rest.length < 2 || rest[1] !== 'output')) {
+			return { ok: false, raw, message: 'A node is named as nodes.<id>.output' };
+		}
+		tokens.push({ literal: '', path: segments, raw });
+		at = close + 2;
+	}
+	return { ok: true, tokens };
+}
+
+/** The paths a text names, for validation before anything runs. */
+export function templatePaths(text: string): TemplatePathsResult {
+	const parsed = tokenize(text);
+	if (!parsed.ok) return { ok: false, code: 'TEMPLATE_SYNTAX', path: parsed.raw, message: parsed.message };
+	return { ok: true, paths: parsed.tokens.flatMap((token) => (token.path ? [token.path] : [])) };
+}
+
+function lookup(context: TemplateContext, path: string[]): { found: boolean; value: unknown } {
+	let current: unknown = context;
+	for (const segment of path) {
+		if (Array.isArray(current)) {
+			if (!/^[0-9]+$/.test(segment)) return { found: false, value: undefined };
+			const index = Number(segment);
+			if (index >= current.length) return { found: false, value: undefined };
+			current = current[index];
+			continue;
+		}
+		if (typeof current !== 'object' || current === null || !Object.hasOwn(current, segment)) {
+			return { found: false, value: undefined };
+		}
+		current = (current as Record<string, unknown>)[segment];
+	}
+	return { found: current !== undefined, value: current };
+}
+
+function stringify(value: unknown): string {
+	if (typeof value === 'string') return value;
+	if (value === null) return '';
+	if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+	return JSON.stringify(value) ?? '';
+}
+
+/**
+ * Fills every `{{ path }}` in `text` from `context`.
+ * `missing: 'empty'` turns an absent path into an empty string; the default refuses.
+ */
+export function renderTemplate(text: string, context: TemplateContext, options: { missing?: 'error' | 'empty' } = {}): TemplateResult {
+	const parsed = tokenize(text);
+	if (!parsed.ok) return { ok: false, code: 'TEMPLATE_SYNTAX', path: parsed.raw, message: parsed.message };
+	let out = '';
+	for (const token of parsed.tokens) {
+		out += token.literal;
+		if (!token.path) continue;
+		const found = lookup(context, token.path);
+		if (!found.found) {
+			if (options.missing === 'empty') continue;
+			return { ok: false, code: 'TEMPLATE_MISSING', path: token.raw, message: `Nothing at ${token.raw}` };
+		}
+		out += stringify(found.value);
+	}
+	return { ok: true, value: out };
+}

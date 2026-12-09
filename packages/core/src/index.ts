@@ -30,3 +30,6 @@ export * from './file-format.js';
 export * from './fs-sort.js';
 export * from './fs-columns.js';
 export * from './terminal-preferences.js';
+export * from './workflow-template.js';
+export * from './workflow-definition.js';
+export * from './workflow-runtime.js';

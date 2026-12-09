@@ -1,0 +1,179 @@
+/**
+ * What a running workflow does next, decided from the definition and the steps so far.
+ *
+ * ⚠ PURE ON PURPOSE. The engine stores step outcomes and asks this module which nodes
+ * may start; it never walks the graph itself. A run that resumes after a restart reads
+ * the same rows and gets the same answer, and the run screen can draw dead branches
+ * from the same function.
+ */
+import { edgeConditions, isTriggerType, type ConditionOperator, type WorkflowDefinition, type WorkflowNode } from './workflow-definition.js';
+
+export type StepPhase = 'active' | 'succeeded' | 'failed' | 'skipped' | 'paused';
+
+export interface StepState {
+	phase: StepPhase;
+	/** The branch a node that branches took (`true`, an approval option, `idle`, …). */
+	branch?: string | null;
+}
+
+export interface WorkflowFrontier {
+	/** Nodes that may start now: every node before them is settled and one edge into them was taken. */
+	ready: string[];
+	/** Nodes that will never run in this run: settled predecessors, no edge taken. */
+	dead: string[];
+	/** Failed nodes with no failure edge and `onError: stop`: the run fails. */
+	unhandled: string[];
+	/** Nothing is active or ready: the run is over. */
+	complete: boolean;
+}
+
+/**
+ * The edges a finished node follows.
+ *
+ * A branching node follows the edges named after its branch, and its `success` edges
+ * when none are. A failed node follows its `failure` edges; with none, `onError:
+ * continue` follows `success` and `stop` (the default) fails the run.
+ */
+export function takenEdges(definition: Pick<WorkflowDefinition, 'edges'>, node: WorkflowNode, state: StepState): { edges: string[]; unhandled: boolean } {
+	const out = definition.edges.filter((edge) => edge.from === node.id);
+	if (state.phase === 'failed') {
+		const failure = out.filter((edge) => edge.when === 'failure');
+		if (failure.length > 0) return { edges: failure.map((edge) => edge.id), unhandled: false };
+		if (node.onError === 'continue') return { edges: out.filter((edge) => edge.when === 'success').map((edge) => edge.id), unhandled: false };
+		return { edges: [], unhandled: true };
+	}
+	if (state.phase !== 'succeeded' && state.phase !== 'skipped') return { edges: [], unhandled: false };
+	const branch = state.branch ?? null;
+	if (branch !== null) {
+		const named = out.filter((edge) => edge.when === branch);
+		if (named.length > 0) return { edges: named.map((edge) => edge.id), unhandled: false };
+	}
+	return { edges: out.filter((edge) => edge.when === 'success').map((edge) => edge.id), unhandled: false };
+}
+
+/** Kahn's order; the definition was checked acyclic before it was stored. */
+function topological(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>): WorkflowNode[] {
+	const indegree = new Map<string, number>(definition.nodes.map((node) => [node.id, 0]));
+	for (const edge of definition.edges) indegree.set(edge.to, (indegree.get(edge.to) ?? 0) + 1);
+	const queue = definition.nodes.filter((node) => (indegree.get(node.id) ?? 0) === 0);
+	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
+	const order: WorkflowNode[] = [];
+	while (queue.length > 0) {
+		const node = queue.shift();
+		if (!node) break;
+		order.push(node);
+		for (const edge of definition.edges) {
+			if (edge.from !== node.id) continue;
+			const left = (indegree.get(edge.to) ?? 0) - 1;
+			indegree.set(edge.to, left);
+			const next = byId.get(edge.to);
+			if (left === 0 && next) queue.push(next);
+		}
+	}
+	return order;
+}
+
+export function workflowFrontier(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>, states: ReadonlyMap<string, StepState>): WorkflowFrontier {
+	const ready: string[] = [];
+	const dead = new Set<string>();
+	const unhandled: string[] = [];
+	const taken = new Set<string>();
+	let active = false;
+	for (const node of topological(definition)) {
+		const state = states.get(node.id);
+		if (state) {
+			if (state.phase === 'active' || state.phase === 'paused') active = true;
+			const followed = takenEdges(definition, node, state);
+			for (const id of followed.edges) taken.add(id);
+			if (followed.unhandled) unhandled.push(node.id);
+			continue;
+		}
+		if (isTriggerType(node.type)) continue;
+		const incoming = definition.edges.filter((edge) => edge.to === node.id);
+		const settled = incoming.every((edge) => {
+			const source = states.get(edge.from);
+			return dead.has(edge.from) || (source !== undefined && source.phase !== 'active' && source.phase !== 'paused');
+		});
+		if (!settled) continue;
+		if (incoming.some((edge) => taken.has(edge.id))) ready.push(node.id);
+		else dead.add(node.id);
+	}
+	return { ready, dead: [...dead], unhandled, complete: !active && ready.length === 0 };
+}
+
+export type ConditionResult = { ok: true; value: boolean } | { ok: false; code: 'NOT_A_NUMBER' | 'BAD_PATTERN'; message: string };
+
+/** The longest subject a `matches` test reads, and the longest pattern it accepts. */
+const MATCH_SUBJECT_MAX = 64 * 1024;
+const MATCH_PATTERN_MAX = 256;
+
+/**
+ * A structured comparison: no expressions. `exists` is true for anything but an
+ * empty string (the engine renders an absent path as empty for this operator only).
+ */
+export function compareCondition(left: string, op: ConditionOperator, right = ''): ConditionResult {
+	switch (op) {
+		case 'eq':
+			return { ok: true, value: left === right };
+		case 'ne':
+			return { ok: true, value: left !== right };
+		case 'contains':
+			return { ok: true, value: left.includes(right) };
+		case 'exists':
+			return { ok: true, value: left.length > 0 };
+		case 'matches': {
+			if (right.length > MATCH_PATTERN_MAX) return { ok: false, code: 'BAD_PATTERN', message: `A pattern is at most ${MATCH_PATTERN_MAX} characters` };
+			try {
+				return { ok: true, value: new RegExp(right).test(left.slice(0, MATCH_SUBJECT_MAX)) };
+			} catch {
+				return { ok: false, code: 'BAD_PATTERN', message: 'The pattern is not a regular expression' };
+			}
+		}
+		case 'gt':
+		case 'lt': {
+			const a = left.trim() === '' ? Number.NaN : Number(left);
+			const b = right.trim() === '' ? Number.NaN : Number(right);
+			if (!Number.isFinite(a) || !Number.isFinite(b)) return { ok: false, code: 'NOT_A_NUMBER', message: 'gt and lt compare numbers' };
+			return { ok: true, value: op === 'gt' ? a > b : a < b };
+		}
+	}
+}
+
+/** What a host reports about its load, and how many cores it has when known. */
+export interface HostLoad {
+	load1: number | null;
+	cores: number | null;
+	cpuPct: number | null;
+	memPct: number | null;
+}
+
+export interface AiStartLimits {
+	maxLoadPerCore: number;
+	maxCpuPct: number;
+	maxMemPct: number;
+}
+
+export const DEFAULT_AI_START_LIMITS: AiStartLimits = { maxLoadPerCore: 1.5, maxCpuPct: 90, maxMemPct: 90 };
+
+/**
+ * Why an AI CLI should not start on a host right now, or `null`.
+ *
+ * ⚠ UNKNOWN IS NOT BUSY. A host that reports no load (an old agent, a platform it cannot
+ * read) starts as before; holding every start for a number nobody sends would stop the
+ * workflow for good. Load per core needs the core count; without it the CPU percentage
+ * stands in.
+ */
+export function aiStartBlocked(load: HostLoad, limits: AiStartLimits = DEFAULT_AI_START_LIMITS): 'load' | 'cpu' | 'memory' | null {
+	if (load.memPct !== null && load.memPct >= limits.maxMemPct) return 'memory';
+	if (load.load1 !== null && load.cores !== null && load.cores > 0) {
+		if (load.load1 / load.cores >= limits.maxLoadPerCore) return 'load';
+		return null;
+	}
+	if (load.cpuPct !== null && load.cpuPct >= limits.maxCpuPct) return 'cpu';
+	return null;
+}
+
+/** Whether `node` lists `branch` among the conditions of its outgoing edges. */
+export function hasBranchEdge(definition: Pick<WorkflowDefinition, 'edges'>, node: Pick<WorkflowNode, 'id' | 'type' | 'config'>, branch: string): boolean {
+	return edgeConditions(node).includes(branch) && definition.edges.some((edge) => edge.from === node.id && edge.when === branch);
+}

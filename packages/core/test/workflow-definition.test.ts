@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest';
+import { parseWorkflow, resolveInputs, sessionNodeOf, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
+
+const at = { x: 0, y: 0 };
+
+/** The workflow the lab runs: pick a shell, start Claude, prompt, wait, test, approve, release. */
+function lab(): Record<string, unknown> {
+	return {
+		schema: WORKFLOW_SCHEMA,
+		name: 'Fix an issue',
+		inputs: [{ key: 'issue', label: 'Issue', type: 'text', required: true }],
+		allowBypass: true,
+		nodes: [
+			{ id: 'start', type: 'trigger.manual', config: {}, position: at },
+			{ id: 'pick', type: 'session.pick', config: { want: 'shell', program: 'claude' }, position: at },
+			{ id: 'launch', type: 'agent.start', config: { program: 'claude', permissionMode: 'bypass', cwd: '~/project' }, position: at },
+			{ id: 'ask', type: 'agent.prompt', config: { text: 'Fix: {{ inputs.issue }}' }, position: at },
+			{ id: 'wait', type: 'agent.wait', config: {}, position: at, timeoutMs: 600_000 },
+			{ id: 'tests', type: 'host.exec', config: { command: 'python3', args: ['-m', 'unittest'] }, position: at },
+			{ id: 'merge', type: 'approval', config: { title: 'Merge?', message: 'exit {{ nodes.tests.output.exitCode }}', options: [{ id: 'yes', label: 'Merge' }, { id: 'no', label: 'Drop' }] }, position: at },
+			{ id: 'done', type: 'lease.release', config: {}, position: at },
+		],
+		edges: [
+			{ id: 'e1', from: 'start', to: 'pick', when: 'success' },
+			{ id: 'e2', from: 'pick', to: 'launch', when: 'success' },
+			{ id: 'e3', from: 'launch', to: 'ask', when: 'success' },
+			{ id: 'e4', from: 'ask', to: 'wait', when: 'success' },
+			{ id: 'e5', from: 'wait', to: 'tests', when: 'idle' },
+			{ id: 'e6', from: 'tests', to: 'merge', when: 'success' },
+			{ id: 'e7', from: 'merge', to: 'done', when: 'yes' },
+			{ id: 'e8', from: 'merge', to: 'done', when: 'no' },
+		],
+	};
+}
+
+function issuesOf(value: unknown): WorkflowIssue[] {
+	const parsed = parseWorkflow(value);
+	return parsed.ok ? [] : parsed.issues;
+}
+
+function mutate(change: (definition: Record<string, unknown> & { nodes: Record<string, unknown>[]; edges: Record<string, unknown>[] }) => void): Record<string, unknown> {
+	const definition = structuredClone(lab()) as Record<string, unknown> & { nodes: Record<string, unknown>[]; edges: Record<string, unknown>[] };
+	change(definition);
+	return definition;
+}
+
+describe('workflow definition', () => {
+	it('[TC-PDFLOW-001] the lab workflow parses, and resolves each session node to its pick', () => {
+		const parsed = parseWorkflow(lab());
+		expect(parsed.ok).toBe(true);
+		const definition = (parsed as { definition: WorkflowDefinition }).definition;
+		const ask = definition.nodes.find((node) => node.id === 'ask');
+		expect(ask && sessionNodeOf(definition, ask)).toBe('pick');
+	});
+
+	it('[TC-PDFLOW-001] a cycle is refused on every node it passes through', () => {
+		const issues = issuesOf(mutate((d) => d.edges.push({ id: 'back', from: 'wait', to: 'ask', when: 'waiting' })));
+		const cycle = issues.filter((issue) => issue.code === 'CYCLE').map((issue) => issue.nodeId).sort();
+		expect(cycle).toEqual(['ask', 'wait']);
+	});
+
+	it('[TC-PDFLOW-001] an orphan, an unknown type and an unknown field each name their node', () => {
+		const issues = issuesOf(mutate((d) => {
+			d.nodes.push({ id: 'lonely', type: 'delay', config: { ms: 5_000 }, position: at });
+			d.nodes.push({ id: 'script', type: 'code.run', config: {}, position: at });
+			(d.nodes[1] as { config: Record<string, unknown> }).config.shell = 'bash';
+		}));
+		expect(issues).toEqual(expect.arrayContaining([
+			expect.objectContaining({ code: 'ORPHAN', nodeId: 'lonely' }),
+			expect.objectContaining({ code: 'UNKNOWN_NODE_TYPE', nodeId: 'script' }),
+			expect.objectContaining({ code: 'UNKNOWN_FIELD', nodeId: 'pick', path: 'nodes[1].config.shell' }),
+		]));
+	});
+
+	it('[TC-PDFLOW-001] an edge condition its source cannot produce is refused on the edge', () => {
+		const issues = issuesOf(mutate((d) => {
+			(d.edges[6] as { when: string }).when = 'maybe';
+			(d.edges[0] as { when: string }).when = 'failure';
+		}));
+		expect(issues.filter((issue) => issue.code === 'EDGE_BAD_CONDITION').map((issue) => issue.edgeId).sort()).toEqual(['e1', 'e7']);
+	});
+
+	it('[TC-PDFLOW-001] exactly one trigger, and nothing leads into it', () => {
+		expect(issuesOf(mutate((d) => d.nodes.splice(0, 1))).map((issue) => issue.code)).toContain('TRIGGER_MISSING');
+		const two = issuesOf(mutate((d) => {
+			d.nodes.push({ id: 'hook', type: 'trigger.webhook', config: {}, position: at });
+			d.edges.push({ id: 'e9', from: 'done', to: 'hook', when: 'success' });
+		}));
+		expect(two).toEqual(expect.arrayContaining([
+			expect.objectContaining({ code: 'TRIGGER_MULTIPLE', nodeId: 'hook' }),
+			expect.objectContaining({ code: 'TRIGGER_NOT_ROOT', edgeId: 'e9' }),
+		]));
+	});
+
+	it('[TC-PDFLOW-001] templates may only name declared inputs and nodes that run before', () => {
+		const issues = issuesOf(mutate((d) => {
+			(d.nodes[3] as { config: Record<string, unknown> }).config.text = '{{ inputs.ticket }} {{ nodes.merge.output.decision }}';
+		}));
+		expect(issues).toEqual(expect.arrayContaining([
+			expect.objectContaining({ code: 'TEMPLATE_UNKNOWN_INPUT', nodeId: 'ask' }),
+			expect.objectContaining({ code: 'TEMPLATE_UNKNOWN_NODE', nodeId: 'ask' }),
+		]));
+		expect(issuesOf(mutate((d) => {
+			(d.nodes[3] as { config: Record<string, unknown> }).config.text = '{{ inputs.issue | upper }}';
+		}))[0]).toMatchObject({ code: 'TEMPLATE_SYNTAX', nodeId: 'ask' });
+	});
+
+	it('[TC-PDFLOW-001] bypass needs allowBypass, and a command is never a template', () => {
+		const issues = issuesOf(mutate((d) => {
+			d.allowBypass = false;
+			(d.nodes[5] as { config: Record<string, unknown> }).config.command = '{{ inputs.issue }}';
+		}));
+		expect(issues.find((issue) => issue.code === 'BYPASS_NOT_ALLOWED')?.nodeId).toBe('launch');
+		expect(issues.find((issue) => issue.nodeId === 'tests')).toMatchObject({ code: 'FIELD_INVALID', path: 'nodes[5].config.command' });
+	});
+
+	it('[TC-PDFLOW-001] a session node with two picks before it must name one', () => {
+		const issues = issuesOf(mutate((d) => {
+			d.nodes.push({ id: 'pick2', type: 'session.pick', config: { want: 'idle' }, position: at });
+			d.edges.push({ id: 'e10', from: 'start', to: 'pick2', when: 'success' });
+			d.edges.push({ id: 'e11', from: 'pick2', to: 'ask', when: 'success' });
+		}));
+		expect(issues.map((issue) => [issue.code, issue.nodeId])).toEqual(expect.arrayContaining([['SESSION_REF_REQUIRED', 'ask'], ['SESSION_REF_REQUIRED', 'wait']]));
+	});
+
+	it('[TC-PDFLOW-001] inputs are coerced, defaulted and refused when unknown', () => {
+		const declared = [
+			{ key: 'count', label: 'Count', type: 'number' as const, default: 2 },
+			{ key: 'mode', label: 'Mode', type: 'select' as const, options: ['a', 'b'], required: true },
+		];
+		expect(resolveInputs(declared, { mode: 'b', count: '5' })).toEqual({ ok: true, values: { count: 5, mode: 'b' } });
+		expect(resolveInputs(declared, { mode: 'b' })).toEqual({ ok: true, values: { count: 2, mode: 'b' } });
+		const bad = resolveInputs(declared, { mode: 'c', extra: 1 });
+		expect(bad.ok ? [] : bad.issues.map((issue) => issue.code).sort()).toEqual(['FIELD_INVALID', 'UNKNOWN_FIELD']);
+	});
+});

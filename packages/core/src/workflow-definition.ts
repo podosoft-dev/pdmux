@@ -1,0 +1,773 @@
+/**
+ * `pdmux.workflow/v1`: a workflow is data — nodes, edges and their settings — never code.
+ *
+ * ⚠ ONE VALIDATOR FOR THE SERVER AND THE EDITOR. The API refuses a definition this file
+ * refuses, and the canvas draws the same issues on the same nodes; a second copy of these
+ * rules in a form component is how a workflow saves in one place and fails to run in the
+ * other. Every issue names the node or edge it belongs to so a screen can point at it.
+ *
+ * ⚠ UNKNOWN FIELDS ARE REFUSED, NOT DROPPED. An import from a newer pdmux that carries a
+ * field this one does not know must say so: silently dropping `allowBypass: false` or an
+ * edge condition changes what the workflow does.
+ */
+import { templatePaths } from './workflow-template.js';
+
+export const WORKFLOW_SCHEMA = 'pdmux.workflow/v1';
+
+export const WORKFLOW_INPUT_TYPES = ['string', 'text', 'number', 'boolean', 'select'] as const;
+export type WorkflowInputType = (typeof WORKFLOW_INPUT_TYPES)[number];
+
+export interface WorkflowInput {
+	key: string;
+	label: string;
+	type: WorkflowInputType;
+	required?: boolean;
+	default?: string | number | boolean;
+	options?: string[];
+}
+
+export interface WorkflowNode {
+	id: string;
+	type: string;
+	name?: string;
+	config: Record<string, unknown>;
+	position: { x: number; y: number };
+	timeoutMs?: number;
+	retry?: { attempts: number; delayMs: number };
+	onError?: 'stop' | 'continue';
+}
+
+export interface WorkflowEdge {
+	id: string;
+	from: string;
+	to: string;
+	/** `success`, `failure`, or one of the source node's branches. */
+	when: string;
+}
+
+export interface WorkflowDefinition {
+	schema: typeof WORKFLOW_SCHEMA;
+	name: string;
+	description?: string;
+	inputs: WorkflowInput[];
+	nodes: WorkflowNode[];
+	edges: WorkflowEdge[];
+	concurrency?: { maxRuns: number };
+	hostScope?: { hostIds?: string[]; tags?: string[] };
+	allowBypass?: boolean;
+	requireStartApproval?: boolean;
+}
+
+export interface WorkflowIssue {
+	/** A JSON-pointer-like path into the definition, such as `nodes[2].config.text`. */
+	path: string;
+	code: string;
+	message: string;
+	nodeId?: string;
+	edgeId?: string;
+}
+
+export type WorkflowParseResult = { ok: true; definition: WorkflowDefinition } | { ok: false; issues: WorkflowIssue[] };
+
+// ---------------------------------------------------------------- node types
+
+export type WorkflowFieldKind =
+	| 'string'
+	| 'template'
+	| 'number'
+	| 'boolean'
+	| 'enum'
+	| 'strings'
+	| 'templates'
+	| 'options'
+	| 'sessionRef';
+
+export interface WorkflowField {
+	kind: WorkflowFieldKind;
+	required?: boolean;
+	min?: number;
+	max?: number;
+	/** Longest string, or most items. */
+	maxLength?: number;
+	values?: readonly string[];
+	pattern?: RegExp;
+}
+
+export interface WorkflowNodeSpec {
+	trigger: boolean;
+	/** Works on a session a `session.pick` node holds. */
+	session: boolean;
+	fields: Record<string, WorkflowField>;
+	/** Branches beyond `success` and `failure`, named by outgoing edges' `when`. */
+	branches?: (config: Record<string, unknown>) => string[];
+}
+
+/** An AI CLI's name, as the agent's profiles know it. Mirrors the dispatch DTO. */
+export const WORKFLOW_PROGRAM_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+/** Words of a command line the agent assembles (model, effort). Mirrors the protocol. */
+export const WORKFLOW_LAUNCH_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const INPUT_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const OPTION_ID_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
+const CRON_PATTERN = /^\S+(\s+\S+){4,5}$/;
+const TIMEZONE_PATTERN = /^[A-Za-z_+\-/0-9]{1,64}$/;
+const TAG_PATTERN = /^[^\s]{1,64}$/;
+/** Edge conditions every step node understands. */
+const BASE_CONDITIONS = ['success', 'failure'] as const;
+
+export const CONDITION_OPERATORS = ['eq', 'ne', 'contains', 'matches', 'gt', 'lt', 'exists'] as const;
+export type ConditionOperator = (typeof CONDITION_OPERATORS)[number];
+
+export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
+	'trigger.manual': { trigger: true, session: false, fields: {} },
+	'trigger.schedule': {
+		trigger: true,
+		session: false,
+		fields: {
+			cron: { kind: 'string', required: true, maxLength: 120, pattern: CRON_PATTERN },
+			timezone: { kind: 'string', maxLength: 64, pattern: TIMEZONE_PATTERN },
+		},
+	},
+	'trigger.webhook': {
+		trigger: true,
+		session: false,
+		// The URL's token and the signing secret are the server's to hold, never part of
+		// an exported definition; this only says whether a signature is required.
+		fields: { signature: { kind: 'boolean' } },
+	},
+	'session.pick': {
+		trigger: false,
+		session: false,
+		fields: {
+			want: { kind: 'enum', required: true, values: ['shell', 'idle'] },
+			program: { kind: 'string', maxLength: 32, pattern: WORKFLOW_PROGRAM_PATTERN },
+			hostIds: { kind: 'strings', maxLength: 64, pattern: UUID_PATTERN },
+			tags: { kind: 'strings', maxLength: 32, pattern: TAG_PATTERN },
+			keepFree: { kind: 'number', min: 0, max: 16 },
+			leaseTtlSec: { kind: 'number', min: 60, max: 14_400 },
+		},
+	},
+	'agent.start': {
+		trigger: false,
+		session: true,
+		fields: {
+			session: { kind: 'sessionRef' },
+			program: { kind: 'string', required: true, maxLength: 32, pattern: WORKFLOW_PROGRAM_PATTERN },
+			model: { kind: 'string', maxLength: 128, pattern: WORKFLOW_LAUNCH_PATTERN },
+			effort: { kind: 'string', maxLength: 32, pattern: WORKFLOW_LAUNCH_PATTERN },
+			permissionMode: { kind: 'enum', values: ['default', 'acceptEdits', 'bypass'] },
+			cwd: { kind: 'template', maxLength: 1024 },
+		},
+	},
+	'agent.prompt': {
+		trigger: false,
+		session: true,
+		fields: {
+			session: { kind: 'sessionRef' },
+			text: { kind: 'template', required: true, maxLength: 16_384 },
+			submit: { kind: 'boolean' },
+		},
+	},
+	'agent.wait': {
+		trigger: false,
+		session: true,
+		fields: { session: { kind: 'sessionRef' } },
+		branches: () => ['idle', 'waiting'],
+	},
+	'session.screen': { trigger: false, session: true, fields: { session: { kind: 'sessionRef' } } },
+	'lease.release': { trigger: false, session: true, fields: { session: { kind: 'sessionRef' } } },
+	'host.exec': {
+		trigger: false,
+		session: false,
+		fields: {
+			session: { kind: 'sessionRef' },
+			hostId: { kind: 'string', pattern: UUID_PATTERN },
+			// ⚠ THE COMMAND IS NOT A TEMPLATE. Arguments may carry what a webhook sent; the
+			// program that runs may not, or a request body chooses which binary runs.
+			command: { kind: 'string', required: true, maxLength: 256, pattern: /^[^{}\0]+$/ },
+			args: { kind: 'templates', maxLength: 64 },
+			cwd: { kind: 'template', maxLength: 1024 },
+			execTimeoutMs: { kind: 'number', min: 1_000, max: 600_000 },
+		},
+	},
+	approval: {
+		trigger: false,
+		session: false,
+		fields: {
+			title: { kind: 'template', required: true, maxLength: 200 },
+			message: { kind: 'template', maxLength: 4_000 },
+			options: { kind: 'options', required: true, maxLength: 8 },
+		},
+		branches: (config) => optionIds(config.options),
+	},
+	notify: {
+		trigger: false,
+		session: false,
+		fields: {
+			title: { kind: 'template', required: true, maxLength: 200 },
+			message: { kind: 'template', maxLength: 4_000 },
+			level: { kind: 'enum', values: ['info', 'warning', 'error'] },
+		},
+	},
+	condition: {
+		trigger: false,
+		session: false,
+		fields: {
+			left: { kind: 'template', required: true, maxLength: 4_000 },
+			op: { kind: 'enum', required: true, values: CONDITION_OPERATORS },
+			right: { kind: 'template', maxLength: 4_000 },
+		},
+		branches: () => ['true', 'false'],
+	},
+	delay: {
+		trigger: false,
+		session: false,
+		fields: { ms: { kind: 'number', required: true, min: 1_000, max: 7 * 24 * 60 * 60_000 } },
+	},
+};
+
+export const WORKFLOW_LIMITS = { nodes: 100, edges: 200, inputs: 32, name: 120, description: 2_000 } as const;
+
+function optionIds(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+	return value.flatMap((option) => (isRecord(option) && typeof option.id === 'string' ? [option.id] : []));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The conditions an edge leaving `node` may carry. */
+export function edgeConditions(node: Pick<WorkflowNode, 'type' | 'config'>): string[] {
+	const spec = WORKFLOW_NODE_TYPES[node.type];
+	if (!spec) return [];
+	if (spec.trigger) return ['success'];
+	return [...BASE_CONDITIONS, ...(spec.branches?.(node.config) ?? [])];
+}
+
+export function isTriggerType(type: string): boolean {
+	return WORKFLOW_NODE_TYPES[type]?.trigger === true;
+}
+
+/** Every node `nodeId` can be reached from, in no particular order. */
+export function ancestorsOf(definition: Pick<WorkflowDefinition, 'edges'>, nodeId: string): Set<string> {
+	const incoming = new Map<string, string[]>();
+	for (const edge of definition.edges) incoming.set(edge.to, [...(incoming.get(edge.to) ?? []), edge.from]);
+	const seen = new Set<string>();
+	const stack = [...(incoming.get(nodeId) ?? [])];
+	while (stack.length > 0) {
+		const next = stack.pop();
+		if (next === undefined || seen.has(next)) continue;
+		seen.add(next);
+		stack.push(...(incoming.get(next) ?? []));
+	}
+	return seen;
+}
+
+/**
+ * The `session.pick` node a session node works on: the one it names, or the only one
+ * before it. `null` when that is ambiguous or absent.
+ */
+export function sessionNodeOf(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>, node: WorkflowNode): string | null {
+	const named = node.config.session;
+	if (typeof named === 'string') return named;
+	const ancestors = ancestorsOf(definition, node.id);
+	const picks = definition.nodes.filter((candidate) => candidate.type === 'session.pick' && ancestors.has(candidate.id));
+	return picks.length === 1 && picks[0] ? picks[0].id : null;
+}
+
+// ---------------------------------------------------------------- parsing
+
+class Issues {
+	readonly list: WorkflowIssue[] = [];
+	add(path: string, code: string, message: string, at: { nodeId?: string; edgeId?: string } = {}): void {
+		if (this.list.length < 200) this.list.push({ path, code, message, ...at });
+	}
+}
+
+function unknownKeys(value: Record<string, unknown>, allowed: readonly string[], path: string, issues: Issues, at: { nodeId?: string; edgeId?: string } = {}): void {
+	for (const key of Object.keys(value)) {
+		if (!allowed.includes(key)) issues.add(`${path}.${key}`, 'UNKNOWN_FIELD', `Unknown field ${key}`, at);
+	}
+}
+
+function finiteNumber(value: unknown): value is number {
+	return typeof value === 'number' && Number.isFinite(value);
+}
+
+function wholeNumber(value: unknown, min: number, max: number): boolean {
+	return finiteNumber(value) && Number.isInteger(value) && value >= min && value <= max;
+}
+
+function checkTemplate(text: string, path: string, issues: Issues, at: { nodeId?: string }): void {
+	const parsed = templatePaths(text);
+	if (!parsed.ok) issues.add(path, 'TEMPLATE_SYNTAX', parsed.message, at);
+}
+
+function parseField(name: string, field: WorkflowField, value: unknown, path: string, issues: Issues, at: { nodeId: string }): void {
+	const fieldPath = `${path}.${name}`;
+	if (value === undefined) {
+		if (field.required) issues.add(fieldPath, 'FIELD_REQUIRED', `${name} is required`, at);
+		return;
+	}
+	const max = field.maxLength ?? 4_000;
+	switch (field.kind) {
+		case 'string':
+		case 'template':
+		case 'sessionRef':
+			if (typeof value !== 'string' || value.length === 0 || value.length > max) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must be text of 1 to ${max} characters`, at);
+				return;
+			}
+			if (field.pattern && !field.pattern.test(value)) issues.add(fieldPath, 'FIELD_INVALID', `${name} has characters it may not contain`, at);
+			if (field.kind === 'template') checkTemplate(value, fieldPath, issues, at);
+			return;
+		case 'number':
+			if (!wholeNumber(value, field.min ?? 0, field.max ?? Number.MAX_SAFE_INTEGER)) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must be a whole number from ${field.min ?? 0} to ${field.max ?? Number.MAX_SAFE_INTEGER}`, at);
+			}
+			return;
+		case 'boolean':
+			if (typeof value !== 'boolean') issues.add(fieldPath, 'FIELD_INVALID', `${name} must be true or false`, at);
+			return;
+		case 'enum':
+			if (typeof value !== 'string' || !(field.values ?? []).includes(value)) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must be one of ${(field.values ?? []).join(', ')}`, at);
+			}
+			return;
+		case 'strings':
+		case 'templates':
+			if (!Array.isArray(value) || value.length > max) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must be a list of at most ${max} items`, at);
+				return;
+			}
+			value.forEach((item, index) => {
+				if (typeof item !== 'string' || item.length > 4_000 || (field.kind === 'strings' && item.length === 0)) {
+					issues.add(`${fieldPath}[${index}]`, 'FIELD_INVALID', `${name} holds text items`, at);
+				} else if (field.pattern && !field.pattern.test(item)) {
+					issues.add(`${fieldPath}[${index}]`, 'FIELD_INVALID', `${name} has an item it may not contain`, at);
+				} else if (field.kind === 'templates') {
+					checkTemplate(item, `${fieldPath}[${index}]`, issues, at);
+				}
+			});
+			return;
+		case 'options': {
+			if (!Array.isArray(value) || value.length === 0 || value.length > max) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must list 1 to ${max} options`, at);
+				return;
+			}
+			const seen = new Set<string>();
+			value.forEach((option, index) => {
+				const optionPath = `${fieldPath}[${index}]`;
+				if (!isRecord(option)) {
+					issues.add(optionPath, 'FIELD_INVALID', 'An option is { id, label }', at);
+					return;
+				}
+				unknownKeys(option, ['id', 'label'], optionPath, issues, at);
+				if (typeof option.id !== 'string' || !OPTION_ID_PATTERN.test(option.id) || (BASE_CONDITIONS as readonly string[]).includes(option.id)) {
+					issues.add(`${optionPath}.id`, 'FIELD_INVALID', 'An option id is lowercase letters, digits, - and _, and not success or failure', at);
+				} else if (seen.has(option.id)) {
+					issues.add(`${optionPath}.id`, 'DUPLICATE_ID', `Option ${option.id} appears twice`, at);
+				} else {
+					seen.add(option.id);
+				}
+				if (typeof option.label !== 'string' || option.label.length === 0 || option.label.length > 80) {
+					issues.add(`${optionPath}.label`, 'FIELD_INVALID', 'An option label is 1 to 80 characters', at);
+				}
+			});
+			return;
+		}
+	}
+}
+
+function parseInputs(value: unknown, issues: Issues): WorkflowInput[] {
+	if (value === undefined) return [];
+	if (!Array.isArray(value) || value.length > WORKFLOW_LIMITS.inputs) {
+		issues.add('inputs', 'FIELD_INVALID', `inputs must be a list of at most ${WORKFLOW_LIMITS.inputs}`);
+		return [];
+	}
+	const keys = new Set<string>();
+	const out: WorkflowInput[] = [];
+	value.forEach((input, index) => {
+		const path = `inputs[${index}]`;
+		if (!isRecord(input)) {
+			issues.add(path, 'FIELD_INVALID', 'An input is an object');
+			return;
+		}
+		unknownKeys(input, ['key', 'label', 'type', 'required', 'default', 'options'], path, issues);
+		const { key, label, type } = input;
+		if (typeof key !== 'string' || !INPUT_KEY_PATTERN.test(key)) {
+			issues.add(`${path}.key`, 'FIELD_INVALID', 'An input key is a letter or _ followed by letters, digits or _');
+			return;
+		}
+		if (keys.has(key)) issues.add(`${path}.key`, 'DUPLICATE_ID', `Input ${key} appears twice`);
+		keys.add(key);
+		if (typeof label !== 'string' || label.length === 0 || label.length > 120) issues.add(`${path}.label`, 'FIELD_INVALID', 'An input label is 1 to 120 characters');
+		if (typeof type !== 'string' || !(WORKFLOW_INPUT_TYPES as readonly string[]).includes(type)) {
+			issues.add(`${path}.type`, 'FIELD_INVALID', `An input type is one of ${WORKFLOW_INPUT_TYPES.join(', ')}`);
+			return;
+		}
+		const typed = type as WorkflowInputType;
+		if (input.required !== undefined && typeof input.required !== 'boolean') issues.add(`${path}.required`, 'FIELD_INVALID', 'required is true or false');
+		let options: string[] | undefined;
+		if (typed === 'select') {
+			const raw = input.options;
+			if (!Array.isArray(raw) || raw.length === 0 || raw.length > 64 || !raw.every((option) => typeof option === 'string' && option.length > 0 && option.length <= 120)) {
+				issues.add(`${path}.options`, 'FIELD_INVALID', 'A select input lists 1 to 64 options');
+			} else {
+				options = raw as string[];
+			}
+		} else if (input.options !== undefined) {
+			issues.add(`${path}.options`, 'FIELD_INVALID', 'Only a select input has options');
+		}
+		if (input.default !== undefined) {
+			const coerced = coerceInput({ key, label: String(label), type: typed, ...(options ? { options } : {}) }, input.default);
+			if (!coerced.ok) issues.add(`${path}.default`, 'FIELD_INVALID', coerced.message);
+		}
+		out.push({
+			key,
+			label: typeof label === 'string' ? label : key,
+			type: typed,
+			...(input.required === true ? { required: true } : {}),
+			...(input.default !== undefined ? { default: input.default as string | number | boolean } : {}),
+			...(options ? { options } : {}),
+		});
+	});
+	return out;
+}
+
+function parseNode(value: unknown, index: number, issues: Issues): WorkflowNode | null {
+	const path = `nodes[${index}]`;
+	if (!isRecord(value)) {
+		issues.add(path, 'FIELD_INVALID', 'A node is an object');
+		return null;
+	}
+	const id = value.id;
+	if (typeof id !== 'string' || !ID_PATTERN.test(id)) {
+		issues.add(`${path}.id`, 'FIELD_INVALID', 'A node id is a letter followed by letters, digits, - or _');
+		return null;
+	}
+	const at = { nodeId: id };
+	unknownKeys(value, ['id', 'type', 'name', 'config', 'position', 'timeoutMs', 'retry', 'onError'], path, issues, at);
+	const type = value.type;
+	const spec = typeof type === 'string' ? WORKFLOW_NODE_TYPES[type] : undefined;
+	if (typeof type !== 'string' || !spec) {
+		issues.add(`${path}.type`, 'UNKNOWN_NODE_TYPE', `Unknown node type ${String(type)}`, at);
+		return null;
+	}
+	if (value.name !== undefined && (typeof value.name !== 'string' || value.name.length > 120)) issues.add(`${path}.name`, 'FIELD_INVALID', 'A name is at most 120 characters', at);
+	const config = value.config === undefined ? {} : value.config;
+	if (!isRecord(config)) {
+		issues.add(`${path}.config`, 'FIELD_INVALID', 'config is an object', at);
+		return null;
+	}
+	unknownKeys(config, Object.keys(spec.fields), `${path}.config`, issues, at);
+	for (const [name, field] of Object.entries(spec.fields)) parseField(name, field, config[name], `${path}.config`, issues, at);
+	const position = value.position;
+	if (!isRecord(position) || !finiteNumber(position.x) || !finiteNumber(position.y)) {
+		issues.add(`${path}.position`, 'FIELD_INVALID', 'position is { x, y }', at);
+	} else {
+		unknownKeys(position, ['x', 'y'], `${path}.position`, issues, at);
+	}
+	if (value.timeoutMs !== undefined && !wholeNumber(value.timeoutMs, 1_000, 30 * 24 * 60 * 60_000)) {
+		issues.add(`${path}.timeoutMs`, 'FIELD_INVALID', 'timeoutMs is from one second to thirty days', at);
+	}
+	const retry = value.retry;
+	if (retry !== undefined) {
+		if (!isRecord(retry) || !wholeNumber(retry.attempts, 0, 10) || !wholeNumber(retry.delayMs, 0, 60 * 60_000)) {
+			issues.add(`${path}.retry`, 'FIELD_INVALID', 'retry is { attempts: 0..10, delayMs: 0..3600000 }', at);
+		} else {
+			unknownKeys(retry, ['attempts', 'delayMs'], `${path}.retry`, issues, at);
+		}
+	}
+	if (value.onError !== undefined && value.onError !== 'stop' && value.onError !== 'continue') {
+		issues.add(`${path}.onError`, 'FIELD_INVALID', 'onError is stop or continue', at);
+	}
+	if (spec.trigger && (value.timeoutMs !== undefined || retry !== undefined || value.onError !== undefined)) {
+		issues.add(path, 'FIELD_INVALID', 'A trigger has no timeout, retry or onError', at);
+	}
+	return {
+		id,
+		type,
+		...(typeof value.name === 'string' ? { name: value.name } : {}),
+		config,
+		position: isRecord(position) && finiteNumber(position.x) && finiteNumber(position.y) ? { x: position.x, y: position.y } : { x: 0, y: 0 },
+		...(typeof value.timeoutMs === 'number' ? { timeoutMs: value.timeoutMs } : {}),
+		...(isRecord(retry) && typeof retry.attempts === 'number' && typeof retry.delayMs === 'number' ? { retry: { attempts: retry.attempts, delayMs: retry.delayMs } } : {}),
+		...(value.onError === 'stop' || value.onError === 'continue' ? { onError: value.onError } : {}),
+	};
+}
+
+function parseEdge(value: unknown, index: number, issues: Issues): WorkflowEdge | null {
+	const path = `edges[${index}]`;
+	if (!isRecord(value) || typeof value.id !== 'string' || !ID_PATTERN.test(value.id)) {
+		issues.add(path, 'FIELD_INVALID', 'An edge is { id, from, to, when } with a letter-first id');
+		return null;
+	}
+	const at = { edgeId: value.id };
+	unknownKeys(value, ['id', 'from', 'to', 'when'], path, issues, at);
+	if (typeof value.from !== 'string' || typeof value.to !== 'string' || typeof value.when !== 'string') {
+		issues.add(path, 'FIELD_INVALID', 'An edge names from, to and when', at);
+		return null;
+	}
+	return { id: value.id, from: value.from, to: value.to, when: value.when };
+}
+
+/** Nodes on a cycle, found by depth-first search. */
+function cycleNodes(nodes: WorkflowNode[], edges: WorkflowEdge[]): Set<string> {
+	const out = new Map<string, string[]>();
+	for (const edge of edges) out.set(edge.from, [...(out.get(edge.from) ?? []), edge.to]);
+	const state = new Map<string, 'open' | 'done'>();
+	const onCycle = new Set<string>();
+	const stack: string[] = [];
+	const visit = (id: string): void => {
+		state.set(id, 'open');
+		stack.push(id);
+		for (const next of out.get(id) ?? []) {
+			const seen = state.get(next);
+			if (seen === 'open') {
+				for (let at = stack.lastIndexOf(next); at >= 0 && at < stack.length; at++) {
+					const member = stack[at];
+					if (member !== undefined) onCycle.add(member);
+				}
+			} else if (seen === undefined) {
+				visit(next);
+			}
+		}
+		stack.pop();
+		state.set(id, 'done');
+	};
+	for (const node of nodes) if (!state.has(node.id)) visit(node.id);
+	return onCycle;
+}
+
+function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
+	const { nodes, edges } = definition;
+	const byId = new Map<string, WorkflowNode>();
+	nodes.forEach((node, index) => {
+		if (byId.has(node.id)) issues.add(`nodes[${index}].id`, 'DUPLICATE_ID', `Node ${node.id} appears twice`, { nodeId: node.id });
+		else byId.set(node.id, node);
+	});
+	const triggers = nodes.filter((node) => isTriggerType(node.type));
+	if (triggers.length === 0) issues.add('nodes', 'TRIGGER_MISSING', 'A workflow starts from exactly one trigger');
+	for (const extra of triggers.slice(1)) issues.add(`nodes[${nodes.indexOf(extra)}]`, 'TRIGGER_MULTIPLE', 'A workflow has exactly one trigger', { nodeId: extra.id });
+
+	const edgeIds = new Set<string>();
+	const pairs = new Set<string>();
+	const valid: WorkflowEdge[] = [];
+	edges.forEach((edge, index) => {
+		const path = `edges[${index}]`;
+		const at = { edgeId: edge.id };
+		if (edgeIds.has(edge.id)) issues.add(`${path}.id`, 'DUPLICATE_ID', `Edge ${edge.id} appears twice`, at);
+		edgeIds.add(edge.id);
+		const from = byId.get(edge.from);
+		const to = byId.get(edge.to);
+		if (!from) issues.add(`${path}.from`, 'EDGE_UNKNOWN_NODE', `No node ${edge.from}`, at);
+		if (!to) issues.add(`${path}.to`, 'EDGE_UNKNOWN_NODE', `No node ${edge.to}`, at);
+		if (!from || !to) return;
+		if (isTriggerType(to.type)) issues.add(`${path}.to`, 'TRIGGER_NOT_ROOT', 'Nothing leads into a trigger', { edgeId: edge.id, nodeId: to.id });
+		if (!edgeConditions(from).includes(edge.when)) {
+			issues.add(`${path}.when`, 'EDGE_BAD_CONDITION', `An edge from ${from.type} is one of ${edgeConditions(from).join(', ')}`, { edgeId: edge.id, nodeId: from.id });
+		}
+		const pair = `${edge.from}\u0000${edge.to}\u0000${edge.when}`;
+		if (pairs.has(pair)) issues.add(path, 'EDGE_DUPLICATE', 'The same edge appears twice', at);
+		pairs.add(pair);
+		valid.push(edge);
+	});
+
+	for (const id of cycleNodes(nodes, valid)) {
+		issues.add(`nodes[${nodes.findIndex((node) => node.id === id)}]`, 'CYCLE', 'This node is on a cycle; a workflow runs forward only', { nodeId: id });
+	}
+
+	const root = triggers[0];
+	if (root) {
+		const reached = new Set<string>([root.id]);
+		const stack = [root.id];
+		while (stack.length > 0) {
+			const at = stack.pop();
+			for (const edge of valid) {
+				if (edge.from === at && !reached.has(edge.to)) {
+					reached.add(edge.to);
+					stack.push(edge.to);
+				}
+			}
+		}
+		nodes.forEach((node, index) => {
+			if (!reached.has(node.id) && !isTriggerType(node.type)) issues.add(`nodes[${index}]`, 'ORPHAN', 'Nothing leads to this node from the trigger', { nodeId: node.id });
+		});
+	}
+}
+
+function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
+	const inputKeys = new Set(definition.inputs.map((input) => input.key));
+	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
+	definition.nodes.forEach((node, index) => {
+		const spec = WORKFLOW_NODE_TYPES[node.type];
+		if (!spec) return;
+		const at = { nodeId: node.id };
+		const path = `nodes[${index}].config`;
+		const ancestors = ancestorsOf(definition, node.id);
+		for (const [name, field] of Object.entries(spec.fields)) {
+			const value = node.config[name];
+			const texts = field.kind === 'template' && typeof value === 'string'
+				? [value]
+				: field.kind === 'templates' && Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+			for (const text of texts) {
+				const parsed = templatePaths(text);
+				if (!parsed.ok) continue;
+				for (const segments of parsed.paths) {
+					const [root, first] = segments;
+					if (root === 'inputs' && first !== undefined && !inputKeys.has(first)) {
+						issues.add(`${path}.${name}`, 'TEMPLATE_UNKNOWN_INPUT', `No input ${first}`, at);
+					}
+					if (root === 'nodes' && first !== undefined && !ancestors.has(first)) {
+						issues.add(`${path}.${name}`, 'TEMPLATE_UNKNOWN_NODE', `${first} does not run before this node`, at);
+					}
+				}
+			}
+		}
+		if (spec.session || (node.type === 'host.exec' && node.config.hostId === undefined)) {
+			const named = node.config.session;
+			const resolved = sessionNodeOf(definition, node);
+			if (typeof named === 'string' && (byId.get(named)?.type !== 'session.pick' || !ancestors.has(named))) {
+				issues.add(`${path}.session`, 'SESSION_REF_INVALID', `${named} is not a session.pick that runs before this node`, at);
+			} else if (resolved === null) {
+				issues.add(`${path}.session`, 'SESSION_REF_REQUIRED', 'Name the session.pick node this works on', at);
+			}
+		}
+		if (node.type === 'host.exec' && node.config.hostId !== undefined && node.config.session !== undefined) {
+			issues.add(path, 'FIELD_INVALID', 'host.exec names a host or a session, not both', at);
+		}
+		if (node.type === 'agent.start' && node.config.permissionMode === 'bypass' && definition.allowBypass !== true) {
+			issues.add(`${path}.permissionMode`, 'BYPASS_NOT_ALLOWED', 'Starting a CLI that asks before nothing needs allowBypass on the workflow', at);
+		}
+		if (node.type === 'condition' && node.config.op !== 'exists' && node.config.right === undefined) {
+			issues.add(`${path}.right`, 'FIELD_REQUIRED', 'right is required for this operator', at);
+		}
+	});
+}
+
+/**
+ * Parses and checks a definition. On success the result holds only the fields this
+ * schema knows; on failure every issue found, each tied to its node or edge.
+ */
+export function parseWorkflow(value: unknown): WorkflowParseResult {
+	const issues = new Issues();
+	if (!isRecord(value)) return { ok: false, issues: [{ path: '', code: 'FIELD_INVALID', message: 'A workflow is an object' }] };
+	unknownKeys(value, ['schema', 'name', 'description', 'inputs', 'nodes', 'edges', 'concurrency', 'hostScope', 'allowBypass', 'requireStartApproval'], '', issues);
+	if (value.schema !== WORKFLOW_SCHEMA) issues.add('schema', 'SCHEMA_UNSUPPORTED', `schema must be ${WORKFLOW_SCHEMA}`);
+	const name = typeof value.name === 'string' ? value.name.trim() : '';
+	if (name.length === 0 || name.length > WORKFLOW_LIMITS.name) issues.add('name', 'FIELD_INVALID', `name is 1 to ${WORKFLOW_LIMITS.name} characters`);
+	if (value.description !== undefined && (typeof value.description !== 'string' || value.description.length > WORKFLOW_LIMITS.description)) {
+		issues.add('description', 'FIELD_INVALID', `description is at most ${WORKFLOW_LIMITS.description} characters`);
+	}
+	const inputs = parseInputs(value.inputs, issues);
+	const rawNodes = Array.isArray(value.nodes) ? value.nodes : [];
+	const rawEdges = value.edges === undefined ? [] : Array.isArray(value.edges) ? value.edges : null;
+	if (!Array.isArray(value.nodes) || rawNodes.length > WORKFLOW_LIMITS.nodes) issues.add('nodes', 'FIELD_INVALID', `nodes is a list of at most ${WORKFLOW_LIMITS.nodes}`);
+	if (rawEdges === null || rawEdges.length > WORKFLOW_LIMITS.edges) issues.add('edges', 'FIELD_INVALID', `edges is a list of at most ${WORKFLOW_LIMITS.edges}`);
+	const nodes = rawNodes.slice(0, WORKFLOW_LIMITS.nodes).flatMap((node, index) => {
+		const parsed = parseNode(node, index, issues);
+		return parsed ? [parsed] : [];
+	});
+	const edges = (rawEdges ?? []).slice(0, WORKFLOW_LIMITS.edges).flatMap((edge, index) => {
+		const parsed = parseEdge(edge, index, issues);
+		return parsed ? [parsed] : [];
+	});
+	let concurrency: WorkflowDefinition['concurrency'];
+	if (value.concurrency !== undefined) {
+		const raw = value.concurrency;
+		if (!isRecord(raw) || !wholeNumber(raw.maxRuns, 1, 100)) issues.add('concurrency', 'FIELD_INVALID', 'concurrency is { maxRuns: 1..100 }');
+		else {
+			unknownKeys(raw, ['maxRuns'], 'concurrency', issues);
+			concurrency = { maxRuns: raw.maxRuns as number };
+		}
+	}
+	let hostScope: WorkflowDefinition['hostScope'];
+	if (value.hostScope !== undefined) {
+		const raw = value.hostScope;
+		const ids = isRecord(raw) ? raw.hostIds : undefined;
+		const tags = isRecord(raw) ? raw.tags : undefined;
+		const idsOk = ids === undefined || (Array.isArray(ids) && ids.length <= 64 && ids.every((id) => typeof id === 'string' && UUID_PATTERN.test(id)));
+		const tagsOk = tags === undefined || (Array.isArray(tags) && tags.length <= 32 && tags.every((tag) => typeof tag === 'string' && TAG_PATTERN.test(tag)));
+		if (!isRecord(raw) || !idsOk || !tagsOk) issues.add('hostScope', 'FIELD_INVALID', 'hostScope is { hostIds?: uuid[], tags?: string[] }');
+		else {
+			unknownKeys(raw, ['hostIds', 'tags'], 'hostScope', issues);
+			hostScope = { ...(ids ? { hostIds: ids as string[] } : {}), ...(tags ? { tags: tags as string[] } : {}) };
+		}
+	}
+	for (const flag of ['allowBypass', 'requireStartApproval'] as const) {
+		if (value[flag] !== undefined && typeof value[flag] !== 'boolean') issues.add(flag, 'FIELD_INVALID', `${flag} is true or false`);
+	}
+	const definition: WorkflowDefinition = {
+		schema: WORKFLOW_SCHEMA,
+		name,
+		...(typeof value.description === 'string' ? { description: value.description } : {}),
+		inputs,
+		nodes,
+		edges,
+		...(concurrency ? { concurrency } : {}),
+		...(hostScope ? { hostScope } : {}),
+		...(typeof value.allowBypass === 'boolean' ? { allowBypass: value.allowBypass } : {}),
+		...(typeof value.requireStartApproval === 'boolean' ? { requireStartApproval: value.requireStartApproval } : {}),
+	};
+	checkGraph(definition, issues);
+	checkReferences(definition, issues);
+	if (issues.list.length > 0) return { ok: false, issues: issues.list };
+	return { ok: true, definition };
+}
+
+/** The trigger node of a definition that parsed. */
+export function triggerOf(definition: Pick<WorkflowDefinition, 'nodes'>): WorkflowNode | null {
+	return definition.nodes.find((node) => isTriggerType(node.type)) ?? null;
+}
+
+export type InputCoercion = { ok: true; value: string | number | boolean } | { ok: false; message: string };
+
+/** One input value as the form or the API gave it, in the input's type. */
+export function coerceInput(input: Pick<WorkflowInput, 'key' | 'type' | 'options'> & { label?: string }, raw: unknown): InputCoercion {
+	switch (input.type) {
+		case 'string':
+		case 'text': {
+			const max = input.type === 'string' ? 1_000 : 16_000;
+			if (typeof raw !== 'string' || raw.length > max) return { ok: false, message: `${input.key} is text of at most ${max} characters` };
+			return { ok: true, value: raw };
+		}
+		case 'number': {
+			const value = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw;
+			if (!finiteNumber(value)) return { ok: false, message: `${input.key} is a number` };
+			return { ok: true, value };
+		}
+		case 'boolean':
+			if (typeof raw === 'boolean') return { ok: true, value: raw };
+			if (raw === 'true' || raw === 'false') return { ok: true, value: raw === 'true' };
+			return { ok: false, message: `${input.key} is true or false` };
+		case 'select':
+			if (typeof raw !== 'string' || !(input.options ?? []).includes(raw)) return { ok: false, message: `${input.key} is one of its options` };
+			return { ok: true, value: raw };
+	}
+}
+
+export type InputsResult = { ok: true; values: Record<string, string | number | boolean> } | { ok: false; issues: WorkflowIssue[] };
+
+/** A run's inputs: each declared one coerced, defaults filled, unknown ones refused. */
+export function resolveInputs(declared: readonly WorkflowInput[], given: Record<string, unknown>): InputsResult {
+	const issues: WorkflowIssue[] = [];
+	const values: Record<string, string | number | boolean> = {};
+	const known = new Set(declared.map((input) => input.key));
+	for (const key of Object.keys(given)) {
+		if (!known.has(key)) issues.push({ path: `inputs.${key}`, code: 'UNKNOWN_FIELD', message: `Unknown input ${key}` });
+	}
+	for (const input of declared) {
+		const raw = Object.hasOwn(given, input.key) ? given[input.key] : input.default;
+		if (raw === undefined || raw === '') {
+			if (input.required) issues.push({ path: `inputs.${input.key}`, code: 'FIELD_REQUIRED', message: `${input.key} is required` });
+			continue;
+		}
+		const coerced = coerceInput(input, raw);
+		if (coerced.ok) values[input.key] = coerced.value;
+		else issues.push({ path: `inputs.${input.key}`, code: 'FIELD_INVALID', message: coerced.message });
+	}
+	return issues.length > 0 ? { ok: false, issues } : { ok: true, values };
+}
