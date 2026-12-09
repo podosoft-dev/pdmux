@@ -12,6 +12,7 @@
  * on another device with identical results.
  */
 import { type CardPrefsMap, sanitizeCardPrefs } from './cards.js';
+import type { SessionActivity } from './session-activity.js';
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -188,6 +189,8 @@ export interface GridSession {
 	windows?: number;
 	/** Names a tmux session had before renames made through pdmux, oldest first (the API's `SessionRenames`). */
 	previousNames?: readonly string[];
+	/** What the host's agent says the session is doing; absent when it did not say (`session-activity.ts`). */
+	activity?: SessionActivity;
 }
 
 /** A host, reduced to what the grid needs. Structurally a subset of the API's host. */
