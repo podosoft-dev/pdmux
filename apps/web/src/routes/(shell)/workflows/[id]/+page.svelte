@@ -52,7 +52,7 @@
 
   // The page owns the detail after load: a save answers with the next one.
   let detail = $state<WorkflowDetail>(untrack(() => data.workflow));
-  const editor = new WorkflowEditor(untrack(() => data.workflow.definition), untrack(() => data.programs));
+  const editor = new WorkflowEditor(untrack(() => data.workflow.definition), untrack(() => data.programs), untrack(() => data.connections));
   $effect(() => {
     const loaded = data.workflow;
     untrack(() => {

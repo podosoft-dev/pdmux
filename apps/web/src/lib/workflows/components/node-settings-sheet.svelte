@@ -10,6 +10,7 @@
   import { isTriggerType, WORKFLOW_NODE_TYPES, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
+  import SettingsIcon from "@lucide/svelte/icons/settings";
   import XIcon from "@lucide/svelte/icons/x";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Checkbox } from "#lib/components/ui/checkbox/index.js";
@@ -20,10 +21,12 @@
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { useSettings } from "#lib/settings/settings-state.svelte.js";
   import type { WorkflowEditor } from "../editor-state.svelte";
   import { changeTrigger, issueField, NODE_TYPE_ORDER, replaceNode } from "../graph";
   import { nodeIcon } from "../node-icons";
   import {
+    configWith,
     constraintText,
     issueText,
     linesOf,
@@ -81,7 +84,10 @@
     if (!field || !node) return false;
     return OWN_FIELDS.has(field) || fields.some((spec) => spec.name === field);
   }
-  const fields = $derived(node ? nodeFields(node.type) : []);
+  const fields = $derived(node ? nodeFields(node.type, node.config) : []);
+  const settings = useSettings();
+  /** What a body field's text area holds: the JSON as typed, which may not parse yet. */
+  let jsonText = $state<{ key: string; text: string } | null>(null);
   const nodeProblems = $derived(problems.filter((issue) => !onAField(issue)));
   const catalog = $derived(catalogOf(editor.programs));
   /** The program an `agent.start` names, as the catalog knows it. */
@@ -112,7 +118,31 @@
 
   function setField(name: string, value: unknown): void {
     if (!node) return;
-    update({ ...node, config: withField(node.config, name, value) });
+    update({ ...node, config: configWith(node.type, node.config, name, value) });
+  }
+
+  function jsonOf(current: WorkflowNode, name: string): { text: string; invalid: boolean } {
+    const key = `${current.id}:${name}`;
+    if (jsonText?.key === key) return { text: jsonText.text, invalid: parsedJson(jsonText.text) === INVALID };
+    const value = current.config[name];
+    return { text: value === undefined ? "" : JSON.stringify(value, null, 2), invalid: false };
+  }
+
+  const INVALID = Symbol("invalid");
+  function parsedJson(text: string): unknown {
+    if (text.trim() === "") return undefined;
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      return INVALID;
+    }
+  }
+
+  /** Keeps what was typed; the config takes it once it parses, so a half-typed brace is not an error on every key. */
+  function setJson(current: WorkflowNode, name: string, text: string): void {
+    jsonText = { key: `${current.id}:${name}`, text };
+    const parsed = parsedJson(text);
+    if (parsed !== INVALID) setField(name, parsed);
   }
 
   function setOwn(key: "name" | "timeoutMs" | "onError", value: string | number | undefined): void {
@@ -225,7 +255,7 @@
       </Select.Content>
     </Select.Root>
   {:else if spec.widget === "program"}
-    <ProgramPicker {id} value={text(value)} {catalog} reported={programChoices(hosts, editor.draft, current, catalog.map((program) => program.id))} disabled={!editable} {canManage}
+    <ProgramPicker {id} value={text(value)} {catalog} reported={programChoices(hosts, editor.draft, current, catalog.map((program) => program.id))} disabled={!editable} {canManage} clearable={!spec.field.required}
       onChange={(program) => setField(spec.name, program)} onCatalog={(next) => (editor.programs = next)} />
     {#if programChoices(hosts, editor.draft, current).unknown}<p class="text-muted-foreground text-xs" data-testid="workflow-program-unknown">{copy.sheet.programUnknown}</p>{/if}
   {:else if spec.widget === "model"}
@@ -285,6 +315,42 @@
         {#each hosts as host (host.id)}<Select.Item value={host.id}>{host.label}</Select.Item>{/each}
       </Select.Content>
     </Select.Root>
+  {:else if spec.widget === "connection"}
+    {@const connections = editor.connections ?? []}
+    {@const chosen = text(value)}
+    {@const known = connections.find((connection) => connection.name === chosen)}
+    <Select.Root type="single" value={chosen || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
+      <Select.Trigger {id} class="w-full" data-testid="workflow-field-connection">{chosen || copy.sheet.connectionChoose}</Select.Trigger>
+      <Select.Content>
+        {#each connections as connection (connection.id)}
+          <Select.Item value={connection.name} label={connection.name}>
+            <span class="flex min-w-0 flex-col">
+              <span class="truncate">{connection.name}</span>
+              <span class="text-muted-foreground truncate text-xs">{connection.baseUrl}</span>
+            </span>
+          </Select.Item>
+        {/each}
+        {#if chosen && !known}<Select.Item value={chosen}>{chosen}</Select.Item>{/if}
+      </Select.Content>
+    </Select.Root>
+    {#if known}
+      <p class="text-muted-foreground truncate text-xs" data-testid="workflow-connection-target">{fmt(copy.sheet.connectionTarget, { url: known.baseUrl, methods: known.methods.join(", ") })}</p>
+    {:else if chosen && editor.connections}
+      <p class="text-destructive text-xs" data-testid="workflow-connection-missing">{fmt(copy.sheet.connectionMissing, { name: chosen })}</p>
+    {:else if editor.connections && connections.length === 0}
+      <p class="text-muted-foreground text-xs" data-testid="workflow-connection-none">{copy.sheet.connectionNone}</p>
+    {/if}
+    {#if canManage && settings}
+      <Button variant="ghost" size="sm" class="w-fit" onclick={() => settings.show("httpConnections")} data-testid="workflow-connection-settings">
+        <SettingsIcon class="size-4" aria-hidden="true" />{copy.sheet.connectionSettings}
+      </Button>
+    {/if}
+  {:else if spec.widget === "json"}
+    {@const json = jsonOf(current, spec.name)}
+    <Textarea {id} rows={6} class="font-mono text-xs" value={json.text} placeholder={copy.sheet.jsonPlaceholder} disabled={!editable} aria-invalid={json.invalid}
+      oninput={(event) => setJson(current, spec.name, event.currentTarget.value)} data-testid="workflow-field-json" />
+    {#if json.invalid}<p class="text-destructive text-xs" data-testid="workflow-json-invalid">{copy.sheet.jsonInvalid}</p>{/if}
+    <p class="text-muted-foreground text-xs">{copy.sheet.jsonHint}</p>
   {:else if spec.widget === "options"}
     {@const rows = optionsOf(value)}
     <div class="grid gap-2">

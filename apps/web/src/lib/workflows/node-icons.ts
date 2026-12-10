@@ -3,6 +3,7 @@ import BellIcon from "@lucide/svelte/icons/bell";
 import BotIcon from "@lucide/svelte/icons/bot";
 import ClockIcon from "@lucide/svelte/icons/clock";
 import GitBranchIcon from "@lucide/svelte/icons/git-branch";
+import GlobeIcon from "@lucide/svelte/icons/globe";
 import HourglassIcon from "@lucide/svelte/icons/hourglass";
 import LogOutIcon from "@lucide/svelte/icons/log-out";
 import MessageSquareIcon from "@lucide/svelte/icons/message-square";
@@ -13,6 +14,7 @@ import TerminalIcon from "@lucide/svelte/icons/terminal";
 import TimerIcon from "@lucide/svelte/icons/timer";
 import UserCheckIcon from "@lucide/svelte/icons/user-check";
 import WebhookIcon from "@lucide/svelte/icons/webhook";
+import ZapIcon from "@lucide/svelte/icons/zap";
 
 /** One lucide icon per node type, for the graph, the palette, the sheet and the list's trigger column. */
 export type NodeIcon = LucideIcon;
@@ -21,6 +23,7 @@ export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   "trigger.manual": PlayIcon,
   "trigger.schedule": ClockIcon,
   "trigger.webhook": WebhookIcon,
+  "trigger.event": ZapIcon,
   "session.pick": SquareTerminalIcon,
   "agent.start": BotIcon,
   "agent.prompt": MessageSquareIcon,
@@ -32,6 +35,7 @@ export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   notify: BellIcon,
   condition: GitBranchIcon,
   delay: TimerIcon,
+  "http.request": GlobeIcon,
 };
 
 export function nodeIcon(type: string): NodeIcon {

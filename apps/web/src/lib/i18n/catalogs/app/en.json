@@ -1791,7 +1791,7 @@
       "constraintNumber": "A whole number from {min} to {max}",
       "constraintText": "Up to {max} characters",
       "constraintChoice": "One of the listed choices",
-      "templateHint": "May use {{ inputs.name }}, {{ trigger.body.field }} or {{ nodes.id.output.field }}.",
+      "templateHint": "Use {{ inputs.name }}, {{ trigger.body.field }}, {{ trigger.event.field }} and {{ nodes.ID.output.field }}.",
       "programPlaceholder": "Choose a program",
       "programSearch": "Search, or type a new program id",
       "programDefine": "Define “{program}” as a new program…",
@@ -1810,7 +1810,16 @@
       "permissionHint": "Program default sends no permission flag; the program asks as it normally does.",
       "permissionLimited": "{program} has no other permission mode.",
       "chooseProgramFirst": "Choose a program first.",
-      "programNotReportedTag": "not reported by the hosts in scope"
+      "programNotReportedTag": "not reported by the hosts in scope",
+      "connectionChoose": "Choose a connection",
+      "connectionTarget": "Goes to {url} · {methods}",
+      "connectionMissing": "No connection is named {name} on this server.",
+      "connectionNone": "No connections yet. An administrator adds them in Settings → Connections.",
+      "connectionSettings": "Connection settings",
+      "jsonPlaceholder": "{\"title\": \"{{ inputs.title }}\"}",
+      "jsonInvalid": "This is not JSON yet; the last valid body is kept.",
+      "jsonHint": "Templates go inside strings. A string that is only {{ … }} keeps the value's type.",
+      "programAny": "Any program"
     },
     "fields": {
       "cron": "Schedule (cron)",
@@ -1846,7 +1855,13 @@
       "retry": "Retries",
       "retryAttempts": "Retry attempts",
       "retryDelayMs": "Delay between retries (ms)",
-      "onError": "When it fails"
+      "onError": "When it fails",
+      "event": "Event",
+      "minSeverity": "Severity",
+      "connection": "Connection",
+      "method": "Method",
+      "path": "Path",
+      "body": "Body (JSON)"
     },
     "values": {
       "want": {
@@ -1875,6 +1890,18 @@
       "onError": {
         "stop": "Stop the run",
         "continue": "Continue"
+      },
+      "event": {
+        "session.waiting": "A session waits for input",
+        "session.restarted": "A session restarted",
+        "usage.threshold": "Usage crossed its alert line",
+        "host.offline": "A host went offline",
+        "workflow.run.failed": "Another workflow's run failed"
+      },
+      "minSeverity": {
+        "info": "Any",
+        "warning": "Warning or worse",
+        "critical": "Critical only"
       }
     },
     "conditions": {
@@ -1897,6 +1924,10 @@
       "trigger.webhook": {
         "label": "Webhook",
         "description": "Another system starts it by calling a URL. Its run waits for approval first."
+      },
+      "trigger.event": {
+        "label": "Event",
+        "description": "Starts when pdmux sees something happen: a session waiting, a host going offline, a usage alert, a failed run. Only names and states reach the run, as {{ trigger.event.* }}."
       },
       "session.pick": {
         "label": "Pick a session",
@@ -1941,6 +1972,10 @@
       "delay": {
         "label": "Delay",
         "description": "Waits for a while."
+      },
+      "http.request": {
+        "label": "HTTP request",
+        "description": "Calls another system through a connection an administrator defined. The connection fixes the address and the keys; the node chooses the path and the body."
       }
     },
     "issues": {
@@ -1970,7 +2005,9 @@
       "PROGRAM_NOT_DETECTED": "This program has no ready-screen pattern, so a start could never finish. Add one in AI program settings.",
       "PROGRAM_MODEL_UNSUPPORTED": "This program takes no model; leave it empty.",
       "PROGRAM_EFFORT_UNSUPPORTED": "This program has no effort setting; leave it at the program default.",
-      "PROGRAM_PERMISSION_UNSUPPORTED": "This program has no such permission mode."
+      "PROGRAM_PERMISSION_UNSUPPORTED": "This program has no such permission mode.",
+      "EVENT_PROGRAM_UNSUPPORTED": "This event is not about a program; remove the program.",
+      "HTTP_BODY_NOT_ALLOWED": "A GET request sends no body."
     },
     "settings": {
       "general": "General",
@@ -2029,7 +2066,8 @@
       "byTrigger": {
         "manual": "A person",
         "schedule": "Schedule",
-        "webhook": "Webhook"
+        "webhook": "Webhook",
+        "event": "Event"
       }
     },
     "json": {
@@ -2102,7 +2140,8 @@
         "dispatch": "Waiting for the agent",
         "exec": "Waiting for the command",
         "approval": "Waiting for an answer",
-        "time": "Waiting until the time comes"
+        "time": "Waiting until the time comes",
+        "http": "Waiting for the answer"
       },
       "inputs": "Inputs",
       "code": "Code",
@@ -2223,6 +2262,13 @@
         "unreadable": "Cron: {cron}",
         "inZone": "{sentence} ({zone} time)"
       }
+    },
+    "eventSummary": {
+      "session.waiting": "When a session waits for input",
+      "session.restarted": "When a session restarts",
+      "usage.threshold": "When usage crosses its alert line",
+      "host.offline": "When a host goes offline",
+      "workflow.run.failed": "When another workflow's run fails"
     }
   },
   "notifyEvents": {

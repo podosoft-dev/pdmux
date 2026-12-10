@@ -6,6 +6,7 @@
  * what was saved again, and the guard then has nothing to warn about.
  */
 import { agentStartIssues, parseWorkflow, type ProgramCaps, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import type { HttpConnectionRow } from "./connections";
 import { indexIssues, type IssueIndex } from "./graph";
 
 export class WorkflowEditor {
@@ -14,14 +15,17 @@ export class WorkflowEditor {
   selected = $state<string | null>(null);
   /** The scope's programs; until they load, starts are judged by the parser alone. */
   programs = $state.raw<readonly ProgramCaps[] | null>(null);
+  /** The scope's HTTP connections, for `http.request`; null when they could not be read. */
+  connections = $state.raw<readonly HttpConnectionRow[] | null>(null);
   readonly issues: WorkflowIssue[];
   readonly index: IssueIndex;
   readonly dirty: boolean;
 
-  constructor(definition: WorkflowDefinition, programs: readonly ProgramCaps[] | null = null) {
+  constructor(definition: WorkflowDefinition, programs: readonly ProgramCaps[] | null = null, connections: readonly HttpConnectionRow[] | null = null) {
     this.saved = $state.raw(definition);
     this.draft = $state.raw(definition);
     this.programs = programs;
+    this.connections = connections;
     this.issues = $derived.by(() => {
       const parsed = parseWorkflow(this.draft);
       // The same check the server makes on save, so a start it would refuse is shown first.

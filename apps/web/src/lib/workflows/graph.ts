@@ -69,6 +69,10 @@ export function defaultConfig(type: string): Record<string, unknown> {
       return { op: "eq" };
     case "delay":
       return { ms: 60_000 };
+    case "trigger.event":
+      return { event: "session.waiting" };
+    case "http.request":
+      return { method: "GET" };
     case "trigger.schedule":
       // Weekday mornings where the person is; stored in UTC like every schedule the editor writes.
       return { ...storedScheduleConfig({ kind: "weekdays", hour: 9, minute: 0 }) };

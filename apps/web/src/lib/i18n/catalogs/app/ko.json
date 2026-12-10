@@ -1791,7 +1791,7 @@
       "constraintNumber": "{min}~{max} 사이의 정수",
       "constraintText": "최대 {max}자",
       "constraintChoice": "목록에 있는 값 중 하나",
-      "templateHint": "{{ inputs.이름 }}, {{ trigger.body.필드 }}, {{ nodes.ID.output.필드 }} 를 쓸 수 있습니다.",
+      "templateHint": "{{ inputs.이름 }}, {{ trigger.body.필드 }}, {{ trigger.event.필드 }}, {{ nodes.ID.output.필드 }} 를 쓸 수 있습니다.",
       "programPlaceholder": "프로그램 선택",
       "programSearch": "검색하거나 새 프로그램 ID 입력",
       "programDefine": "“{program}”을(를) 새 프로그램으로 정의…",
@@ -1810,7 +1810,16 @@
       "permissionHint": "프로그램 기본값은 권한 플래그를 보내지 않으며, 프로그램이 평소대로 확인을 요청합니다.",
       "permissionLimited": "{program}에는 다른 권한 모드가 없습니다.",
       "chooseProgramFirst": "먼저 프로그램을 고르세요.",
-      "programNotReportedTag": "범위 안의 호스트가 보고하지 않음"
+      "programNotReportedTag": "범위 안의 호스트가 보고하지 않음",
+      "connectionChoose": "연결 고르기",
+      "connectionTarget": "{url} 로 보냅니다 · {methods}",
+      "connectionMissing": "이 서버에는 {name} 연결이 없습니다.",
+      "connectionNone": "아직 연결이 없습니다. 관리자가 설정 → 연결에서 추가합니다.",
+      "connectionSettings": "연결 설정",
+      "jsonPlaceholder": "{\"title\": \"{{ inputs.title }}\"}",
+      "jsonInvalid": "아직 JSON 이 아닙니다. 마지막으로 올바른 본문을 유지합니다.",
+      "jsonHint": "자리 표시는 문자열 안에 씁니다. {{ … }} 하나뿐인 문자열은 값의 형식(숫자·객체)을 그대로 씁니다.",
+      "programAny": "모든 프로그램"
     },
     "fields": {
       "cron": "일정(cron)",
@@ -1846,7 +1855,13 @@
       "retry": "재시도",
       "retryAttempts": "재시도 횟수",
       "retryDelayMs": "재시도 간격(ms)",
-      "onError": "실패하면"
+      "onError": "실패하면",
+      "event": "이벤트",
+      "minSeverity": "심각도",
+      "connection": "연결",
+      "method": "메서드",
+      "path": "경로",
+      "body": "본문(JSON)"
     },
     "values": {
       "want": {
@@ -1875,6 +1890,18 @@
       "onError": {
         "stop": "실행 멈춤",
         "continue": "계속"
+      },
+      "event": {
+        "session.waiting": "세션이 입력을 기다림",
+        "session.restarted": "세션이 다시 시작됨",
+        "usage.threshold": "사용량이 알림 기준을 넘음",
+        "host.offline": "호스트가 오프라인이 됨",
+        "workflow.run.failed": "다른 워크플로 실행이 실패함"
+      },
+      "minSeverity": {
+        "info": "모든 수준",
+        "warning": "경고 이상",
+        "critical": "심각만"
       }
     },
     "conditions": {
@@ -1897,6 +1924,10 @@
       "trigger.webhook": {
         "label": "웹훅",
         "description": "다른 시스템이 URL 을 호출해 시작합니다. 실행은 먼저 승인을 기다립니다."
+      },
+      "trigger.event": {
+        "label": "이벤트",
+        "description": "pdmux 가 일을 감지하면 시작합니다. 세션 입력 대기, 호스트 오프라인, 사용량 알림, 실패한 실행 중에서 고릅니다. 실행에는 이름과 상태만 {{ trigger.event.* }} 로 전달됩니다."
       },
       "session.pick": {
         "label": "세션 고르기",
@@ -1941,6 +1972,10 @@
       "delay": {
         "label": "지연",
         "description": "잠시 기다립니다."
+      },
+      "http.request": {
+        "label": "HTTP 요청",
+        "description": "관리자가 정의한 연결로 다른 시스템을 호출합니다. 주소와 키는 연결이 정하고, 노드는 경로와 본문만 정합니다."
       }
     },
     "issues": {
@@ -1970,7 +2005,9 @@
       "PROGRAM_NOT_DETECTED": "이 프로그램에는 준비 화면 패턴이 없어 시작 단계가 끝날 수 없습니다. AI 프로그램 설정에서 추가하세요.",
       "PROGRAM_MODEL_UNSUPPORTED": "이 프로그램은 모델을 지정할 수 없습니다. 비워 두세요.",
       "PROGRAM_EFFORT_UNSUPPORTED": "이 프로그램은 노력 수준을 지정할 수 없습니다. 프로그램 기본값으로 두세요.",
-      "PROGRAM_PERMISSION_UNSUPPORTED": "이 프로그램에는 그런 권한 모드가 없습니다."
+      "PROGRAM_PERMISSION_UNSUPPORTED": "이 프로그램에는 그런 권한 모드가 없습니다.",
+      "EVENT_PROGRAM_UNSUPPORTED": "이 이벤트에는 프로그램이 없습니다. 프로그램을 지우세요.",
+      "HTTP_BODY_NOT_ALLOWED": "GET 요청은 본문을 보내지 않습니다."
     },
     "settings": {
       "general": "일반",
@@ -2029,7 +2066,8 @@
       "byTrigger": {
         "manual": "사람",
         "schedule": "일정",
-        "webhook": "웹훅"
+        "webhook": "웹훅",
+        "event": "이벤트"
       }
     },
     "json": {
@@ -2102,7 +2140,8 @@
         "dispatch": "에이전트를 기다리는 중",
         "exec": "명령이 끝나기를 기다리는 중",
         "approval": "답을 기다리는 중",
-        "time": "정한 시각을 기다리는 중"
+        "time": "정한 시각을 기다리는 중",
+        "http": "응답을 기다리는 중"
       },
       "inputs": "입력",
       "code": "코드",
@@ -2223,6 +2262,13 @@
         "unreadable": "cron: {cron}",
         "inZone": "{sentence} ({zone} 기준)"
       }
+    },
+    "eventSummary": {
+      "session.waiting": "세션이 입력을 기다리면",
+      "session.restarted": "세션이 다시 시작되면",
+      "usage.threshold": "사용량이 알림 기준을 넘으면",
+      "host.offline": "호스트가 오프라인이 되면",
+      "workflow.run.failed": "다른 워크플로 실행이 실패하면"
     }
   },
   "notifyEvents": {

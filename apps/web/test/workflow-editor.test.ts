@@ -1,4 +1,4 @@
-import { parseWorkflow, WORKFLOW_SCHEMA, type WorkflowDefinition } from "@pdmux/core";
+import { parseWorkflow, WORKFLOW_SCHEMA, WORKFLOW_TRIGGER_EVENTS, type WorkflowDefinition } from "@pdmux/core";
 import { describe, expect, it } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
@@ -15,7 +15,7 @@ import {
   removeNodes,
   setEdgeCondition,
 } from "../src/lib/workflows/graph";
-import { nodeFields, programChoices, sessionChoices, withField } from "../src/lib/workflows/node-form";
+import { configWith, nodeFields, nodeSummary, programChoices, sessionChoices, withField } from "../src/lib/workflows/node-form";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
 import { storedScheduleConfig } from "../src/lib/workflows/time";
 
@@ -153,5 +153,62 @@ describe("[TC-PDFLOW-014] the settings form reads the node spec", () => {
   it("clearing a field removes it, so a required one reads as missing", () => {
     expect(withField({ program: "claude", model: "x" }, "model", "")).toEqual({ program: "claude" });
     expect(withField({}, "args", [])).toEqual({});
+  });
+});
+
+describe("[TC-PDFLOW-029] the event start in the editor", () => {
+  it("an event start is a workflow the server accepts, and says what it waits for", () => {
+    const definition = changeTrigger(base(), "start", "trigger.event");
+    const start = definition.nodes.find((node) => node.id === "start")!;
+    expect(start.config).toEqual({ event: "session.waiting" });
+    expect(parseWorkflow(definition).ok).toBe(true);
+    const node = { ...start, config: { event: "session.waiting", program: "claude", minSeverity: "warning" } };
+    const ko = korean.workflows;
+    expect(nodeSummary(node, ko, "ko")).toBe([ko.eventSummary["session.waiting"], "claude", ko.values.minSeverity.warning].join(" · "));
+    expect(nodeSummary({ ...node, config: { event: "host.offline" } }, english.workflows, "en")).toBe("When a host goes offline");
+  });
+
+  it("the program filter shows only for events about a program, and goes when the event changes", () => {
+    const names = (config: Record<string, unknown>): string[] => nodeFields("trigger.event", config).map((spec) => spec.name);
+    expect(names({ event: "session.waiting" })).toEqual(["event", "program", "minSeverity"]);
+    expect(names({ event: "host.offline" })).toEqual(["event", "minSeverity"]);
+    expect(nodeFields("trigger.event", { event: "usage.threshold" }).find((spec) => spec.name === "program")?.widget).toBe("program");
+    // A hidden program the parser would refuse is a problem nobody could see.
+    expect(configWith("trigger.event", { event: "session.waiting", program: "claude" }, "event", "host.offline")).toEqual({ event: "host.offline" });
+    expect(configWith("trigger.event", { event: "session.waiting", program: "claude" }, "event", "session.restarted")).toEqual({ event: "session.restarted", program: "claude" });
+  });
+
+  it("every event has words in both languages", () => {
+    for (const catalog of [english, korean]) {
+      for (const event of WORKFLOW_TRIGGER_EVENTS) {
+        expect((catalog.workflows.values.event as Record<string, string>)[event], event).toBeTruthy();
+        expect((catalog.workflows.eventSummary as Record<string, string>)[event], event).toBeTruthy();
+      }
+      expect(catalog.workflows.issues.EVENT_PROGRAM_UNSUPPORTED).toBeTruthy();
+      expect(catalog.workflows.runs.byTrigger.event).toBeTruthy();
+    }
+  });
+});
+
+describe("[TC-PDFLOW-030] the HTTP request in the editor", () => {
+  it("the form picks a connection, a method, a path and a JSON body", () => {
+    const widgets = Object.fromEntries(nodeFields("http.request").map((spec) => [spec.name, spec.widget]));
+    expect(widgets).toMatchObject({ connection: "connection", method: "select", path: "text", body: "json" });
+    const definition = addNode(base(), "http.request", { position: at, after: "release" }).definition;
+    const node = definition.nodes.at(-1)!;
+    expect(node.config).toEqual({ method: "GET" });
+    // Connection and path are required and have no obvious first answer.
+    const parsed = parseWorkflow(definition);
+    expect(parsed.ok ? [] : parsed.issues.filter((issue) => issue.nodeId === node.id).map((issue) => issueField(issue)).sort()).toEqual(["connection", "path"]);
+    expect(nodeSummary({ ...node, config: { method: "POST", connection: "tracker", path: "/issues" } }, english.workflows, "en")).toBe("POST tracker/issues");
+  });
+
+  it("every connection problem has words in both languages", () => {
+    const codes = ["CONNECTION_NAME_INVALID", "CONNECTION_URL_INVALID", "CONNECTION_URL_INSECURE", "CONNECTION_METHODS_INVALID", "CONNECTION_HEADERS_INVALID", "CONNECTION_HEADER_RESERVED", "CONNECTION_HEADER_VALUE_REQUIRED", "CONNECTION_NAME_TAKEN", "CONNECTION_NAME_IMMUTABLE", "CONNECTION_LIMIT"];
+    for (const catalog of [english, korean]) {
+      for (const code of codes) expect((catalog.httpConnections.errors as Record<string, string>)[code], code).toBeTruthy();
+      expect(catalog.workflows.issues.HTTP_BODY_NOT_ALLOWED).toBeTruthy();
+      expect(catalog.workflows.runView.waitingFor.http).toBeTruthy();
+    }
   });
 });

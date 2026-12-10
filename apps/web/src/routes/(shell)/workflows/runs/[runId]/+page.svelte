@@ -172,7 +172,7 @@
   function openEditor(): void {
     if (!definition || !focusNode) return;
     pin();
-    editing = { editor: new WorkflowEditor(definition, data.programs), nodeId: focusNode };
+    editing = { editor: new WorkflowEditor(definition, data.programs, data.connections), nodeId: focusNode };
     sheetOpen = true;
   }
 

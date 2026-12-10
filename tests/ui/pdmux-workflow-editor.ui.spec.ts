@@ -414,3 +414,133 @@ test("[TC-PDFLOW-028] empty model, effort and permission mean the program's defa
     await request.delete(`/api/workflows/${id}`);
   }
 });
+
+test("[TC-PDFLOW-029] an event start is chosen with its filters and reads as a sentence on the canvas", async ({ page, request }) => {
+  const id = await createWorkflow(
+    request,
+    `event-${Date.now()}`,
+    [
+      { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+      { id: "wait", type: "delay", config: { ms: 1_000 }, position: { x: 0, y: 150 } },
+    ],
+    [{ id: "e1", from: "start", to: "wait", when: "success" }],
+  );
+  try {
+    await ready(page, `/workflows/${id}`);
+    await openNode(page, "trigger.manual");
+    await choose(page, page.getByTestId("workflow-trigger-type"), "Event");
+    await expect(node(page, "trigger.event")).toHaveCount(1);
+    const event = page.locator('[data-testid="workflow-field"][data-field="event"]');
+    await expect(event.getByTestId("workflow-field-select")).toHaveText("A session waits for input");
+    // A session event can name the program; "any" is the empty filter.
+    await expect(page.getByTestId("workflow-field-program")).toHaveText(/Any program/);
+    await page.getByTestId("workflow-field-program").click();
+    await page.locator('[data-testid="workflow-program-option"][data-program="claude"]').click();
+    await choose(page, page.locator('[data-testid="workflow-field"][data-field="minSeverity"]').getByTestId("workflow-field-select"), "Warning or worse");
+    await closeSheet(page);
+    await expect(node(page, "trigger.event").getByTestId("workflow-node-detail")).toHaveText("When a session waits for input · claude · Warning or worse");
+
+    // A host event names no program: the filter goes with the event, so nothing hidden is left to refuse.
+    await openNode(page, "trigger.event");
+    await choose(page, event.getByTestId("workflow-field-select"), "A host went offline");
+    await expect(page.locator('[data-testid="workflow-field"][data-field="program"]')).toHaveCount(0);
+    await closeSheet(page);
+    await expect(node(page, "trigger.event").getByTestId("workflow-node-detail")).toHaveText("When a host goes offline · Warning or worse");
+    await expect(page.getByTestId("workflow-problems")).toHaveAttribute("data-count", "0");
+    await page.getByTestId("workflow-save").click();
+    await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
+    const saved = (await detail(request, id)).definition;
+    expect(saved.nodes.find((entry) => entry.id === "start")).toMatchObject({ type: "trigger.event", config: { event: "host.offline", minSeverity: "warning" } });
+
+    // The server refuses what the editor cannot produce.
+    const nodes = saved.nodes.map((entry) => (entry.id === "start" ? { ...entry, config: { ...entry.config, program: "claude" } } : entry));
+    const refused = await request.put(`/api/workflows/${id}`, { data: { definition: { ...saved, nodes } } });
+    expect(refused.status()).toBe(400);
+    expect(JSON.stringify(await refused.json())).toContain("EVENT_PROGRAM_UNSUPPORTED");
+  } finally {
+    await request.delete(`/api/workflows/${id}`);
+  }
+});
+
+test("[TC-PDFLOW-030] a connection is defined in settings without showing its secret, and an HTTP request picks it", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const name = `e2e-${Date.now().toString(36)}`;
+  const secret = `Bearer e2e-${Date.now()}`;
+  const id = await createWorkflow(
+    request,
+    `http-${Date.now()}`,
+    [
+      { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+      { id: "call", type: "http.request", config: { method: "GET" }, position: { x: 0, y: 150 } },
+    ],
+    [{ id: "e1", from: "start", to: "call", when: "success" }],
+  );
+  try {
+    await ready(page, "/workflows?preferences=httpConnections");
+    await expect(page.getByTestId("http-connections")).toBeVisible();
+    await page.getByTestId("http-connection-add").click();
+    const dialog = page.getByTestId("http-connection-dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.locator("#http-connection-name").fill(name);
+    await dialog.locator("#http-connection-url").fill("http://tracker.example/api");
+    await dialog.getByLabel("Value of Authorization").fill(secret);
+    // Plain http carries the key in the clear: refused until it is https or marked internal.
+    await page.getByTestId("http-connection-save").click();
+    await expect(dialog.getByTestId("http-connection-problem")).toHaveText(/Use https, or mark the connection internal/);
+    await dialog.locator("#http-connection-url").fill("https://tracker.example/api");
+    await page.getByTestId("http-connection-save").click();
+    await expect(dialog).toBeHidden();
+    const row = page.getByTestId(`http-connection-row-${name}`);
+    await expect(row).toBeVisible();
+    await expect(page.getByTestId("http-connections")).toContainText("Authorization");
+    await expect(page.getByTestId("http-connections")).not.toContainText(secret);
+
+    // Editing shows the header by name only; leaving it empty keeps it.
+    await page.getByTestId(`http-connection-edit-${name}`).click();
+    await expect(dialog.locator("#http-connection-name")).toBeDisabled();
+    const value = dialog.getByLabel("Value of Authorization");
+    await expect(value).toHaveValue("");
+    await expect(value).toHaveAttribute("placeholder", "Saved — type to replace");
+    await page.getByTestId("http-connection-method-DELETE").click();
+    await page.getByTestId("http-connection-save").click();
+    await expect(dialog).toBeHidden();
+    const listed = await (await request.get("/api/http-connections")).text();
+    expect(listed).not.toContain(secret);
+    expect((JSON.parse(listed) as { connections: { name: string; headerNames: string[]; methods: string[] }[] }).connections.find((entry) => entry.name === name)).toMatchObject({ headerNames: ["Authorization"], methods: ["GET", "POST", "DELETE"] });
+
+    // The node picks it, and the canvas says where the request goes.
+    await ready(page, `/workflows/${id}`);
+    await expect(node(page, "http.request")).toHaveAttribute("data-problems", "2");
+    await openNode(page, "http.request");
+    await page.getByTestId("workflow-field-connection").click();
+    await page.getByRole("option", { name: new RegExp(`^${name}`) }).click();
+    await expect(page.getByTestId("workflow-connection-target")).toHaveText("Goes to https://tracker.example/api · GET, POST, DELETE");
+    await choose(page, page.locator('[data-testid="workflow-field"][data-field="method"]').getByTestId("workflow-field-select"), "POST");
+    await page.locator('[data-testid="workflow-field"][data-field="path"] input').fill("/issues");
+    // A half-typed body is kept as typed, and only valid JSON reaches the definition.
+    const body = page.getByTestId("workflow-field-json");
+    await body.fill('{"title": "{{ trigger.body.title }}"');
+    await expect(page.getByTestId("workflow-json-invalid")).toBeVisible();
+    await body.fill('{"title": "{{ trigger.body.title }}", "labels": ["pdmux"]}');
+    await expect(page.getByTestId("workflow-json-invalid")).toHaveCount(0);
+    // GET sends no body: the parser says so under the body.
+    await choose(page, page.locator('[data-testid="workflow-field"][data-field="method"]').getByTestId("workflow-field-select"), "GET");
+    await expect(page.locator('[data-testid="workflow-field"][data-field="body"]')).toHaveAttribute("data-invalid", "true");
+    await choose(page, page.locator('[data-testid="workflow-field"][data-field="method"]').getByTestId("workflow-field-select"), "POST");
+    await closeSheet(page);
+    await expect(node(page, "http.request").getByTestId("workflow-node-detail")).toHaveText(`POST ${name}/issues`);
+    await expect(page.getByTestId("workflow-problems")).toHaveAttribute("data-count", "0");
+    await page.getByTestId("workflow-save").click();
+    await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
+    expect((await detail(request, id)).definition.nodes.find((entry) => entry.id === "call")!.config).toEqual({
+      method: "POST",
+      connection: name,
+      path: "/issues",
+      body: { title: "{{ trigger.body.title }}", labels: ["pdmux"] },
+    });
+  } finally {
+    const listed = (await (await request.get("/api/http-connections")).json()) as { connections: { id: string; name: string }[] };
+    for (const entry of listed.connections.filter((candidate) => candidate.name === name)) await request.delete(`/api/http-connections/${entry.id}`);
+    await request.delete(`/api/workflows/${id}`);
+  }
+});

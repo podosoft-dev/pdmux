@@ -11,6 +11,7 @@
 import {
   AI_PROGRAM_IDS,
   ancestorsOf,
+  eventNamesProgram,
   hostInWorkflowScope,
   installedPrograms,
   sessionNodeOf,
@@ -24,7 +25,7 @@ import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "json";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json";
 
 export interface FieldSpec {
   name: string;
@@ -41,6 +42,9 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   if (name === "model" && type === "agent.start") return "model";
   if (name === "effort" && type === "agent.start") return "effort";
   if (name === "permissionMode" && type === "agent.start") return "permission";
+  if (name === "connection" && type === "http.request") return "connection";
+  // A path is one line however long it may be; a text area would invite a line break the path refuses.
+  if (name === "path" && type === "http.request") return "text";
   if (name === "hostIds") return "hosts";
   if (name === "hostId") return "host";
   if (name === "tags") return "tags";
@@ -73,14 +77,29 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
  */
 const DERIVED_FIELDS: Readonly<Record<string, readonly string[]>> = { "trigger.schedule": ["timezone"] };
 
-/** The fields a node type's form shows, in the spec's order. */
-export function nodeFields(type: string): FieldSpec[] {
+/** Fields that mean nothing for the node's other settings: an event trigger's program, for an event about no program. */
+function inapplicable(type: string, name: string, config: Record<string, unknown>): boolean {
+  return type === "trigger.event" && name === "program" && !eventNamesProgram(config.event);
+}
+
+/** The fields a node type's form shows, in the spec's order, given what the node is set to. */
+export function nodeFields(type: string, config: Record<string, unknown> = {}): FieldSpec[] {
   const spec = WORKFLOW_NODE_TYPES[type];
   if (!spec) return [];
   const derived = DERIVED_FIELDS[type] ?? [];
   return Object.entries(spec.fields)
-    .filter(([name]) => !derived.includes(name))
+    .filter(([name]) => !derived.includes(name) && !inapplicable(type, name, config))
     .map(([name, field]) => ({ name, field, widget: widgetOf(type, name, field) }));
+}
+
+/**
+ * A config after one field changes, with the fields that change makes meaningless
+ * removed: a hidden field the parser would still refuse is a problem nobody can see.
+ */
+export function configWith(type: string, config: Record<string, unknown>, name: string, value: unknown): Record<string, unknown> {
+  let next = withField(config, name, value);
+  for (const other of Object.keys(next)) if (other !== name && inapplicable(type, other, next)) next = withField(next, other, undefined);
+  return next;
 }
 
 export interface ScopedHost {
@@ -227,6 +246,13 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
     }
     case "delay":
       return typeof config.ms === "number" ? `${Math.round(config.ms / 1000)} s` : "";
+    case "trigger.event": {
+      const sentence = (copy.eventSummary as Record<string, string>)[text(config.event)] ?? "";
+      const severity = config.minSeverity === "warning" || config.minSeverity === "critical" ? (copy.values.minSeverity as Record<string, string>)[config.minSeverity] : "";
+      return [sentence, text(config.program), severity].filter(Boolean).join(" · ");
+    }
+    case "http.request":
+      return [text(config.method), `${text(config.connection)}${text(config.path)}`].filter(Boolean).join(" ");
     default:
       return "";
   }
