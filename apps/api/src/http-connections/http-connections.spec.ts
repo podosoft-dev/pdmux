@@ -1,0 +1,108 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { AppException } from "../common/app-exception";
+import { FakeRepository } from "../testing/fake-repository";
+import type { HttpConnectionDto } from "./dto/http-connection.dto";
+import { HttpConnection } from "./http-connection.entity";
+import { createEgressSender, EgressError, isNonPublicAddress } from "./http-egress";
+import { HttpConnectionsService } from "./http-connections.service";
+
+const ORG = "org-a";
+
+function input(overrides: Partial<HttpConnectionDto> = {}): HttpConnectionDto {
+  return {
+    name: "tracker",
+    baseUrl: "https://tracker.example/api/",
+    methods: ["GET", "POST"],
+    headers: [{ name: "Authorization", value: "Bearer s3cret" }],
+    ...overrides,
+  } as HttpConnectionDto;
+}
+
+async function codeOf(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (error: unknown) {
+    if (error instanceof AppException) return error.code;
+    throw error;
+  }
+  return "none";
+}
+
+describe("[TC-PDFLOW-030] HTTP connections are defined once and their secrets never come back", () => {
+  it("creates, lists, edits and removes a connection; values are encrypted and never listed", async () => {
+    const repository = new FakeRepository<HttpConnection>();
+    const connections = new HttpConnectionsService(repository.asRepository());
+    const created = await connections.create(ORG, input());
+    expect(created).toMatchObject({ name: "tracker", baseUrl: "https://tracker.example/api", origin: "https://tracker.example", methods: ["GET", "POST"], headerNames: ["Authorization"], internal: false });
+    expect(JSON.stringify(created)).not.toContain("s3cret");
+    expect(JSON.stringify(await connections.list(ORG))).not.toContain("s3cret");
+    // Stored encrypted: the row holds no plain value either.
+    const row = (await repository.asRepository().find())[0];
+    expect(row?.headerSecret).toBeString();
+    expect(row?.headerSecret).not.toContain("s3cret");
+    expect(await connections.list("org-b")).toEqual([]);
+
+    // An edit that names the header without a value keeps it; a new header needs one.
+    const edited = await connections.update(ORG, created.id, input({ baseUrl: "https://tracker.example/v3", headers: [{ name: "Authorization" }, { name: "X-Team", value: "ops" }] }));
+    expect(edited).toMatchObject({ baseUrl: "https://tracker.example/v3", headerNames: ["Authorization", "X-Team"] });
+    expect((await connections.resolve(ORG, "tracker"))?.headers).toEqual({ Authorization: "Bearer s3cret", "X-Team": "ops" });
+    expect(await codeOf(connections.update(ORG, created.id, input({ headers: [{ name: "X-New" }] })))).toBe("CONNECTION_INVALID");
+    // The name is what workflows call it by.
+    expect(await codeOf(connections.update(ORG, created.id, input({ name: "tracker2" })))).toBe("CONNECTION_NAME_IMMUTABLE");
+    expect(await codeOf(connections.create(ORG, input()))).toBe("CONNECTION_NAME_TAKEN");
+    expect(await codeOf(connections.update("org-b", created.id, input()))).toBe("CONNECTION_NOT_FOUND");
+    expect(await connections.resolve("org-b", "tracker")).toBeNull();
+
+    expect(await connections.remove(ORG, created.id)).toEqual({ id: created.id, name: "tracker" });
+    expect(await connections.resolve(ORG, "tracker")).toBeNull();
+  });
+
+  it("refuses what the settings form refuses, with the same codes", async () => {
+    const connections = new HttpConnectionsService(new FakeRepository<HttpConnection>().asRepository());
+    const problems = async (overrides: Partial<HttpConnectionDto>): Promise<unknown> => {
+      try {
+        await connections.create(ORG, input(overrides));
+      } catch (error: unknown) {
+        if (error instanceof AppException) return (error.details as { problems: unknown }).problems;
+        throw error;
+      }
+      return [];
+    };
+    expect(await problems({ baseUrl: "http://tracker.example" })).toEqual([{ field: "baseUrl", code: "CONNECTION_URL_INSECURE" }]);
+    expect(await problems({ baseUrl: "http://10.0.0.5:8080", internal: true })).toEqual([]);
+    expect(await problems({ headers: [{ name: "Host", value: "x" }] })).toEqual([{ field: "headers", code: "CONNECTION_HEADER_RESERVED" }]);
+  });
+});
+
+describe("[TC-PDFLOW-030] a request reaches only the public internet, unless its connection is internal", () => {
+  const servers: Array<{ stop: (closeActive?: boolean) => void }> = [];
+  afterEach(() => {
+    for (const server of servers.splice(0)) server.stop(true);
+  });
+
+  it("counts loopback, private, link-local, mapped and reserved addresses as not public", () => {
+    for (const address of ["127.0.0.1", "10.1.2.3", "172.25.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "198.18.0.1", "224.0.0.1", "::1", "::", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "64:ff9b::a00:1", "2002:a00:1::", "2001:db8::1", "not-an-ip"]) {
+      expect([address, isNonPublicAddress(address)]).toEqual([address, true]);
+    }
+    for (const address of ["93.184.216.34", "1.1.1.1", "2606:4700:4700::1111", "2a00:1450:4001::200e"]) {
+      expect([address, isNonPublicAddress(address)]).toEqual([address, false]);
+    }
+  });
+
+  it("refuses a private answer before connecting, and an internal connection's timeout says what may have been sent", async () => {
+    let hits = 0;
+    const slow = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async () => { hits += 1; await Bun.sleep(2_000); return new Response("late"); } });
+    servers.push(slow);
+    const send = createEgressSender(async () => [{ address: "127.0.0.1", family: 4 }]);
+    const request = { url: new URL(`http://tracker.invalid:${slow.port}/x`), method: "GET", headers: {}, timeoutMs: 300, maxBytes: 1024 };
+    const refused = await send({ ...request, allowPrivate: false }).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(EgressError);
+    expect(refused).toMatchObject({ code: "HTTP_PRIVATE_ADDRESS", sent: false });
+    expect(hits).toBe(0);
+    const timedOut = await send({ ...request, allowPrivate: true }).catch((error: unknown) => error);
+    expect(timedOut).toMatchObject({ code: "HTTP_TIMEOUT", sent: true });
+    expect(hits).toBe(1);
+    const refusedPort = await send({ ...request, url: new URL("http://tracker.invalid:1/x"), allowPrivate: true }).catch((error: unknown) => error);
+    expect(refusedPort).toMatchObject({ code: "HTTP_CONNECT_FAILED", sent: false });
+  });
+});

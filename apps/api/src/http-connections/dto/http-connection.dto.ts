@@ -1,0 +1,23 @@
+import { Transform, Type } from "class-transformer";
+import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, MaxLength, ValidateNested } from "class-validator";
+
+const trim = ({ value }: { value: unknown }): unknown => (typeof value === "string" ? value.trim() : value);
+
+export class HttpConnectionHeaderDto {
+  @Transform(trim) @IsString() @MaxLength(64) name!: string;
+  /** Absent on an edit: keep the saved value. Never trimmed — a key is what it is. */
+  @IsOptional() @IsString() @MaxLength(4096) value?: string;
+}
+
+/**
+ * A connection as a request carries it. The shape is checked here; what the values may
+ * be (`httpConnectionProblems` in `@pdmux/core`) is checked by the service, so the
+ * settings form and the server refuse the same connections with the same codes.
+ */
+export class HttpConnectionDto {
+  @Transform(trim) @IsString() @MaxLength(48) name!: string;
+  @Transform(trim) @IsString() @MaxLength(2048) baseUrl!: string;
+  @IsArray() @ArrayMaxSize(8) @IsString({ each: true }) methods!: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(16) @ValidateNested({ each: true }) @Type(() => HttpConnectionHeaderDto) headers?: HttpConnectionHeaderDto[];
+  @IsOptional() @IsBoolean() internal?: boolean;
+}

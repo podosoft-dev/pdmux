@@ -54,6 +54,8 @@ import { Repo } from "../git/repo.entity";
 import { HostGitRoot } from "../hosts/host-git-root.entity";
 import { AiProgram } from "../ai-programs/ai-program.entity";
 import { AiProgramsService } from "../ai-programs/ai-programs.service";
+import { HttpConnection } from "../http-connections/http-connection.entity";
+import { HttpConnectionsService } from "../http-connections/http-connections.service";
 import { HostGitRootsService } from "../hosts/host-git-roots.service";
 import { HostService } from "../hosts/host-service.entity";
 import { HostServicesService } from "../hosts/host-services.service";
@@ -109,6 +111,7 @@ export interface PdmuxServices {
   hostServices: HostServicesService;
   hostGitRoots: HostGitRootsService;
   aiPrograms: AiProgramsService;
+  httpConnections: HttpConnectionsService;
   metrics: MetricsService;
   git: GitService;
   gitIngest: GitIngestService;
@@ -170,6 +173,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const hostServices = new HostServicesService(dataSource.getRepository(HostService), hosts);
   const hostGitRoots = new HostGitRootsService(dataSource.getRepository(HostGitRoot), hosts);
   const aiPrograms = new AiProgramsService(dataSource.getRepository(AiProgram));
+  const httpConnections = new HttpConnectionsService(dataSource.getRepository(HttpConnection));
   const cloudflare = new CloudflareService(
     dataSource.getRepository(IntegrationConnection),
     dataSource.getRepository(HostConnector),
@@ -365,6 +369,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     hostServices,
     hostGitRoots,
     aiPrograms,
+    httpConnections,
     metrics,
     git,
     gitIngest,

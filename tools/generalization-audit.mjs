@@ -211,6 +211,10 @@ const PATTERN_ALLOW = [
 	// The rule under test IS "a private address means something specific". Removing the
 	// fixture removes what the spec measures.
 	{ file: 'apps/web/test/map.test.ts', ids: ['home-subnet'] },
+	// A workflow's HTTP request is refused on a non-public address: the guard's table
+	// has to name 192.168.0.0/16, and its spec asserts an address in it is refused.
+	{ file: 'apps/api/src/http-connections/http-egress.ts', ids: ['home-subnet'] },
+	{ file: 'apps/api/src/http-connections/http-connections.spec.ts', ids: ['home-subnet'] },
 	// The Korean README, which is the point of it — and the English one, whose link to
 	// it is labelled in Korean so a Korean reader can find it without reading English
 	// first. That is the ordinary convention for a translated README.

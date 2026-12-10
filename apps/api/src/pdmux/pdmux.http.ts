@@ -48,6 +48,7 @@ import {
 import { MuxCopyModeDto, MuxHistoryDto, MuxRenameDto, MuxSessionDto } from "../terminal/dto/terminal-mux.dto";
 import { PDMUX, type PdmuxServices } from "./pdmux.services";
 import { AiProgramDto } from "../ai-programs/dto/ai-program.dto";
+import { HttpConnectionDto } from "../http-connections/dto/http-connection.dto";
 import { fleetEventResponse } from "./fleet-events";
 
 function record(value: unknown): Record<string, unknown> {
@@ -293,6 +294,34 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       return audit(services, request, session, "ai-program.delete", () =>
         services.aiPrograms.remove(resolveScopeId(session), params.id),
       (result) => ({ type: "ai-program", id: result.id, label: result.programId }));
+    })
+    // The scope's HTTP connections: everyone reads them (the workflow editor offers them),
+    // changing them is the fleet's administrators'. Header values go in and never come out.
+    .get("/http-connections", async ({ request }) => {
+      const session = await sessionFor(services, request);
+      return { connections: await services.httpConnections.list(resolveScopeId(session)) };
+    })
+    .post("/http-connections", async ({ request, body, set }) => {
+      const session = await sessionFor(services, request);
+      assertCanManageFleet(session);
+      set.status = 201;
+      return audit(services, request, session, "http-connection.create", () =>
+        services.httpConnections.create(resolveScopeId(session), dto(HttpConnectionDto, body)),
+      (result) => ({ type: "http-connection", id: result.id, label: result.name, metadata: { origin: result.origin, internal: result.internal, headerCount: result.headerNames.length } }));
+    })
+    .put("/http-connections/:id", async ({ request, params, body }) => {
+      const session = await sessionFor(services, request);
+      assertCanManageFleet(session);
+      return audit(services, request, session, "http-connection.update", () =>
+        services.httpConnections.update(resolveScopeId(session), params.id, dto(HttpConnectionDto, body)),
+      (result) => ({ type: "http-connection", id: result.id, label: result.name, metadata: { origin: result.origin, internal: result.internal, headerCount: result.headerNames.length } }));
+    })
+    .delete("/http-connections/:id", async ({ request, params }) => {
+      const session = await sessionFor(services, request);
+      assertCanManageFleet(session);
+      return audit(services, request, session, "http-connection.delete", () =>
+        services.httpConnections.remove(resolveScopeId(session), params.id),
+      (result) => ({ type: "http-connection", id: result.id, label: result.name }));
     })
     .post("/integrations/cloudflare/discover", async ({ request, body }) => {
       const session = await sessionFor(services, request);

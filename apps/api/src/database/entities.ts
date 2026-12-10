@@ -2,6 +2,7 @@ import { DesktopConnection } from "../desktop/desktop-connection.entity";
 import { DesktopRecord } from "../desktop/desktop-record.entity";
 import type { DataSourceOptions } from "typeorm";
 import { AiProgram } from "../ai-programs/ai-program.entity";
+import { HttpConnection } from "../http-connections/http-connection.entity";
 import { AgentAuthFailure } from "../agents/agent-auth-failure.entity";
 import { AgentEnrollment } from "../agents/agent-enrollment.entity";
 import { AgentToken } from "../agents/agent-token.entity";
@@ -43,6 +44,7 @@ export const APP_ENTITIES = [
   AgentAuthFailure,
   AgentEnrollment,
   AiProgram,
+  HttpConnection,
   AgentToken,
   AutomationSlot,
   FleetSetting,

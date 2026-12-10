@@ -1,0 +1,154 @@
+import { connectionTarget, HTTP_CONNECTION_LIMITS, httpConnectionProblems, type ConnectionTarget, type HttpConnectionInput } from "@pdmux/core";
+import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
+import type { Repository } from "typeorm";
+import { AppException } from "../common/app-exception";
+import type { HttpConnectionDto } from "./dto/http-connection.dto";
+import { HttpConnection } from "./http-connection.entity";
+
+/**
+ * A connection as every screen and API answer shows it.
+ *
+ * ⚠ HEADER NAMES, NEVER VALUES. A value goes in once, on a create or an edit, and only
+ * the engine reads it back (`resolve`), on its way into a request.
+ */
+export interface HttpConnectionView {
+  id: string;
+  name: string;
+  baseUrl: string;
+  origin: string;
+  methods: string[];
+  headerNames: string[];
+  internal: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** What an `http.request` step needs of its connection, secrets included. */
+export interface ResolvedConnection {
+  id: string;
+  name: string;
+  target: ConnectionTarget;
+  methods: string[];
+  headers: Record<string, string>;
+  internal: boolean;
+}
+
+function inputOf(dto: HttpConnectionDto): HttpConnectionInput {
+  return {
+    name: dto.name,
+    baseUrl: dto.baseUrl,
+    methods: dto.methods,
+    headers: (dto.headers ?? []).map((header) => ({ name: header.name, ...(header.value !== undefined ? { value: header.value } : {}) })),
+    internal: dto.internal === true,
+  };
+}
+
+function headersOf(secret: string | null): Record<string, string> {
+  if (!secret) return {};
+  const parsed: unknown = JSON.parse(decryptSecret(secret));
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+  return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+}
+
+/**
+ * The named HTTP connections of a scope. Defining one is a fleet administrator's; any
+ * member may list them (the workflow editor offers them) and a run whose owner may
+ * operate the fleet may call one.
+ */
+export class HttpConnectionsService {
+  constructor(private readonly connections: Repository<HttpConnection>) {}
+
+  async list(organizationId: string): Promise<HttpConnectionView[]> {
+    const rows = await this.connections.find({ where: { organizationId }, order: { name: "ASC" } });
+    return rows.map((row) => this.view(row));
+  }
+
+  async create(organizationId: string, dto: HttpConnectionDto): Promise<HttpConnectionView> {
+    const input = inputOf(dto);
+    const target = this.checked(input, []);
+    if (await this.connections.findOne({ where: { organizationId, name: input.name } })) {
+      throw new AppException("CONNECTION_NAME_TAKEN", `A connection ${input.name} is already defined`, 409);
+    }
+    if ((await this.connections.count({ where: { organizationId } })) >= HTTP_CONNECTION_LIMITS.connections) {
+      throw new AppException("CONNECTION_LIMIT", `A scope defines at most ${HTTP_CONNECTION_LIMITS.connections} connections`, 409);
+    }
+    const headers = Object.fromEntries(input.headers.map((header) => [header.name, header.value ?? ""]));
+    const saved = await this.connections.save(this.connections.create({
+      organizationId,
+      name: input.name,
+      baseUrl: `${target.origin}${target.basePath}`,
+      methods: [...input.methods],
+      headerNames: input.headers.map((header) => header.name),
+      headerSecret: input.headers.length > 0 ? encryptSecret(JSON.stringify(headers)) : null,
+      internal: input.internal,
+    }));
+    return this.view(saved);
+  }
+
+  /**
+   * Replaces a connection. Its headers are the ones the request lists; a header listed
+   * without a value keeps the value saved under that name, so an edit that changes the
+   * URL does not have to carry the API key again.
+   */
+  async update(organizationId: string, id: string, dto: HttpConnectionDto): Promise<HttpConnectionView> {
+    const row = await this.get(organizationId, id);
+    const input = inputOf(dto);
+    const target = this.checked(input, row.headerNames);
+    if (input.name !== row.name) {
+      // The name is what workflows call it by; renaming one would strand them.
+      throw new AppException("CONNECTION_NAME_IMMUTABLE", "A connection's name does not change; define a new one instead", 400);
+    }
+    const saved = headersOf(row.headerSecret);
+    const savedByLower = new Map(Object.entries(saved).map(([name, value]) => [name.toLowerCase(), value]));
+    const headers = Object.fromEntries(input.headers.map((header) => [header.name, header.value ?? savedByLower.get(header.name.toLowerCase()) ?? ""]));
+    row.baseUrl = `${target.origin}${target.basePath}`;
+    row.methods = [...input.methods];
+    row.headerNames = input.headers.map((header) => header.name);
+    row.headerSecret = input.headers.length > 0 ? encryptSecret(JSON.stringify(headers)) : null;
+    row.internal = input.internal;
+    return this.view(await this.connections.save(row));
+  }
+
+  async remove(organizationId: string, id: string): Promise<{ id: string; name: string }> {
+    const row = await this.get(organizationId, id);
+    await this.connections.delete({ id: row.id });
+    return { id: row.id, name: row.name };
+  }
+
+  /** The connection a step names, with its header values, or null when the scope has none by that name. */
+  async resolve(organizationId: string, name: string): Promise<ResolvedConnection | null> {
+    const row = await this.connections.findOne({ where: { organizationId, name } });
+    if (!row) return null;
+    const target = connectionTarget(row.baseUrl);
+    if (!target) return null;
+    return { id: row.id, name: row.name, target, methods: row.methods, headers: headersOf(row.headerSecret), internal: row.internal };
+  }
+
+  private async get(organizationId: string, id: string): Promise<HttpConnection> {
+    const row = /^[0-9a-f-]{36}$/i.test(id) ? await this.connections.findOne({ where: { id, organizationId } }) : null;
+    if (!row) throw new AppException("CONNECTION_NOT_FOUND", "Connection not found", 404);
+    return row;
+  }
+
+  private checked(input: HttpConnectionInput, saved: readonly string[]): ConnectionTarget {
+    const problems = httpConnectionProblems(input, saved);
+    const target = connectionTarget(input.baseUrl);
+    if (problems.length > 0 || !target) throw new AppException("CONNECTION_INVALID", "The connection has problems; see details", 400, { problems });
+    return target;
+  }
+
+  private view(row: HttpConnection): HttpConnectionView {
+    const iso = (value: Date | undefined): string => (value instanceof Date ? value : new Date()).toISOString();
+    return {
+      id: row.id,
+      name: row.name,
+      baseUrl: row.baseUrl,
+      origin: connectionTarget(row.baseUrl)?.origin ?? row.baseUrl,
+      methods: row.methods,
+      headerNames: row.headerNames,
+      internal: row.internal,
+      createdAt: iso(row.createdAt),
+      updatedAt: iso(row.updatedAt),
+    };
+  }
+}
