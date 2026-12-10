@@ -80,7 +80,9 @@ export type WorkflowFieldKind =
 	| 'strings'
 	| 'templates'
 	| 'options'
-	| 'sessionRef';
+	| 'sessionRef'
+	/** Any JSON value whose strings are templates; `maxLength` bounds its serialized size. */
+	| 'json';
 
 export interface WorkflowField {
 	kind: WorkflowFieldKind;
@@ -119,6 +121,36 @@ const BASE_CONDITIONS = ['success', 'failure'] as const;
 export const CONDITION_OPERATORS = ['eq', 'ne', 'contains', 'matches', 'gt', 'lt', 'exists'] as const;
 export type ConditionOperator = (typeof CONDITION_OPERATORS)[number];
 
+/**
+ * The pdmux notices a workflow may start on (`trigger.event`).
+ *
+ * ⚠ ONLY ONE WORKFLOW EVENT. A run that starts on its own kind of news is a loop waiting
+ * for a cause; `workflow.run.failed` is here because "tell the on-call system when a
+ * deploy flow fails" is the case people asked for, and the engine refuses it from the
+ * same workflow and past a chain depth.
+ */
+export const WORKFLOW_TRIGGER_EVENTS = ['session.waiting', 'session.restarted', 'usage.threshold', 'host.offline', 'workflow.run.failed'] as const;
+export type WorkflowTriggerEvent = (typeof WORKFLOW_TRIGGER_EVENTS)[number];
+/** The events a trigger's `program` narrows: those about a program in a session, or its usage account. */
+export const WORKFLOW_PROGRAM_EVENTS: readonly WorkflowTriggerEvent[] = ['session.waiting', 'session.restarted', 'usage.threshold'];
+/** Notice severities, least first; a trigger's `minSeverity` lets through that one and the ones after it. */
+export const WORKFLOW_EVENT_SEVERITIES = ['info', 'warning', 'critical'] as const;
+export type WorkflowEventSeverity = (typeof WORKFLOW_EVENT_SEVERITIES)[number];
+
+/** Methods an `http.request` may use. A connection narrows them further. */
+export const WORKFLOW_HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+export type WorkflowHttpMethod = (typeof WORKFLOW_HTTP_METHODS)[number];
+/** A connection's name, which a definition names it by so it survives an export to another server. */
+export const CONNECTION_NAME_PATTERN = /^[a-z][a-z0-9-]{0,47}$/;
+/**
+ * An `http.request` path as written: one leading slash, then no fragment, backslash or line
+ * break. What the templates fill in is encoded and checked again after rendering; this
+ * only refuses what no rendering could make right.
+ */
+const HTTP_PATH_PATTERN = /^\/(?!\/)[^\\#\r\n\t]*$/;
+/** Nesting deeper than this is not a request body somebody wrote by hand. */
+const JSON_DEPTH = 16;
+
 export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 	'trigger.manual': { trigger: true, session: false, fields: {} },
 	'trigger.schedule': {
@@ -135,6 +167,17 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		// The URL's token and the signing secret are the server's to hold, never part of
 		// an exported definition; this only says whether a signature is required.
 		fields: { signature: { kind: 'boolean' } },
+	},
+	'trigger.event': {
+		trigger: true,
+		session: false,
+		// Which hosts count is the workflow's `hostScope`; an event about no host
+		// (a workflow's run) is not narrowed by it.
+		fields: {
+			event: { kind: 'enum', required: true, values: WORKFLOW_TRIGGER_EVENTS },
+			program: { kind: 'string', maxLength: 32, pattern: WORKFLOW_PROGRAM_PATTERN },
+			minSeverity: { kind: 'enum', values: WORKFLOW_EVENT_SEVERITIES },
+		},
 	},
 	'session.pick': {
 		trigger: false,
@@ -225,6 +268,19 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		session: false,
 		fields: { ms: { kind: 'number', required: true, min: 1_000, max: 7 * 24 * 60 * 60_000 } },
 	},
+	'http.request': {
+		trigger: false,
+		session: false,
+		// ⚠ NO URL. The origin, the secret headers and the methods allowed are a named
+		// connection's, which a fleet administrator defines; a definition names the
+		// connection and supplies only the path, so no template can choose where it goes.
+		fields: {
+			connection: { kind: 'string', required: true, maxLength: 48, pattern: CONNECTION_NAME_PATTERN },
+			method: { kind: 'enum', required: true, values: WORKFLOW_HTTP_METHODS },
+			path: { kind: 'template', required: true, maxLength: 2_048, pattern: HTTP_PATH_PATTERN },
+			body: { kind: 'json', maxLength: 16_384 },
+		},
+	},
 };
 
 export const WORKFLOW_LIMITS = { nodes: 100, edges: 200, inputs: 32, name: 120, description: 2_000 } as const;
@@ -236,6 +292,26 @@ function optionIds(value: unknown): string[] {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Whether `value` is plain JSON no deeper than `depth`: what a `json` field may hold. */
+function plainJson(value: unknown, depth = JSON_DEPTH): boolean {
+	if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+	if (typeof value === 'number') return Number.isFinite(value);
+	if (depth <= 0) return false;
+	if (Array.isArray(value)) return value.every((item) => plainJson(item, depth - 1));
+	if (!isRecord(value)) return false;
+	const prototype: unknown = Object.getPrototypeOf(value);
+	if (prototype !== Object.prototype && prototype !== null) return false;
+	return Object.values(value).every((item) => plainJson(item, depth - 1));
+}
+
+/** The strings inside a JSON value, which a `json` field treats as templates. Keys are not templates. */
+export function jsonStrings(value: unknown): string[] {
+	if (typeof value === 'string') return [value];
+	if (Array.isArray(value)) return value.flatMap(jsonStrings);
+	if (isRecord(value)) return Object.values(value).flatMap(jsonStrings);
+	return [];
 }
 
 /** The conditions an edge leaving `node` may carry. */
@@ -378,6 +454,18 @@ function parseField(name: string, field: WorkflowField, value: unknown, path: st
 				}
 			});
 			return;
+		case 'json': {
+			if (!plainJson(value)) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must be JSON no deeper than ${JSON_DEPTH}`, at);
+				return;
+			}
+			if (JSON.stringify(value).length > max) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must be at most ${max} characters of JSON`, at);
+				return;
+			}
+			for (const text of jsonStrings(value)) checkTemplate(text, fieldPath, issues, at);
+			return;
+		}
 		case 'options': {
 			if (!Array.isArray(value) || value.length === 0 || value.length > max) {
 				issues.add(fieldPath, 'FIELD_INVALID', `${name} must list 1 to ${max} options`, at);
@@ -636,9 +724,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		const ancestors = ancestorsOf(definition, node.id);
 		for (const [name, field] of Object.entries(spec.fields)) {
 			const value = node.config[name];
-			const texts = field.kind === 'template' && typeof value === 'string'
-				? [value]
-				: field.kind === 'templates' && Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+			const texts = templateTexts(field, value);
 			for (const text of texts) {
 				const parsed = templatePaths(text);
 				if (!parsed.ok) continue;
@@ -671,7 +757,31 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (node.type === 'condition' && node.config.op !== 'exists' && node.config.right === undefined) {
 			issues.add(`${path}.right`, 'FIELD_REQUIRED', 'right is required for this operator', at);
 		}
+		if (node.type === 'trigger.event' && node.config.program !== undefined && !eventNamesProgram(node.config.event)) {
+			issues.add(`${path}.program`, 'EVENT_PROGRAM_UNSUPPORTED', 'This event is not about a program', at);
+		}
+		if (node.type === 'http.request' && node.config.body !== undefined && !httpMethodHasBody(node.config.method)) {
+			issues.add(`${path}.body`, 'HTTP_BODY_NOT_ALLOWED', `${String(node.config.method)} sends no body`, at);
+		}
 	});
+}
+
+/** The template texts a field holds, by its kind. */
+function templateTexts(field: WorkflowField, value: unknown): string[] {
+	if (field.kind === 'template') return typeof value === 'string' ? [value] : [];
+	if (field.kind === 'templates') return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+	if (field.kind === 'json') return jsonStrings(value);
+	return [];
+}
+
+/** Whether an event trigger's `program` means anything for `event`. */
+export function eventNamesProgram(event: unknown): boolean {
+	return (WORKFLOW_PROGRAM_EVENTS as readonly unknown[]).includes(event);
+}
+
+/** Whether a request with `method` carries a body. */
+export function httpMethodHasBody(method: unknown): boolean {
+	return method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
 }
 
 /**

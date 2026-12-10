@@ -145,3 +145,44 @@ describe('workflow definition', () => {
 		expect(hostInWorkflowScope(office, { hostIds: ['h1', 'h2'] }, { tags: ['office'] })).toBe(true);
 	});
 });
+
+describe('event triggers and HTTP requests', () => {
+	function flow(trigger: Record<string, unknown>, steps: Record<string, unknown>[] = []): Record<string, unknown> {
+		const nodes = [{ id: 'start', position: at, ...trigger }, ...steps.map((step) => ({ position: at, ...step }))];
+		return {
+			schema: WORKFLOW_SCHEMA,
+			name: 'On an event',
+			inputs: [],
+			nodes,
+			edges: steps.map((step, index) => ({ id: `e${index}`, from: index === 0 ? 'start' : String(steps[index - 1]?.id), to: String(step.id), when: 'success' })),
+		};
+	}
+	const codes = (value: unknown): string[] => issuesOf(value).map((issue) => `${issue.code} ${issue.path}`);
+
+	it('[TC-PDFLOW-029] an event trigger names one of the five events, and a program only for an event about one', () => {
+		expect(parseWorkflow(flow({ type: 'trigger.event', config: { event: 'session.waiting', program: 'claude', minSeverity: 'warning' } })).ok).toBe(true);
+		expect(parseWorkflow(flow({ type: 'trigger.event', config: { event: 'workflow.run.failed' } })).ok).toBe(true);
+		expect(codes(flow({ type: 'trigger.event', config: {} }))).toEqual(['FIELD_REQUIRED nodes[0].config.event']);
+		// The workflow's own chatter is not a trigger: only `workflow.run.failed` is.
+		expect(codes(flow({ type: 'trigger.event', config: { event: 'workflow.run.started' } }))).toEqual(['FIELD_INVALID nodes[0].config.event']);
+		expect(codes(flow({ type: 'trigger.event', config: { event: 'host.offline', program: 'claude' } }))).toEqual(['EVENT_PROGRAM_UNSUPPORTED nodes[0].config.program']);
+		expect(codes(flow({ type: 'trigger.event', config: { event: 'session.waiting', minSeverity: 'loud' } }))).toEqual(['FIELD_INVALID nodes[0].config.minSeverity']);
+	});
+
+	it('[TC-PDFLOW-030] an HTTP request names a connection and a path, never a URL', () => {
+		const request = (config: Record<string, unknown>) => flow({ type: 'trigger.manual', config: {} }, [{ id: 'call', type: 'http.request', config }]);
+		expect(parseWorkflow(request({ connection: 'tracker', method: 'POST', path: '/issues/{{ trigger.body.id }}?x=1', body: { title: '{{ trigger.body.title }}', n: 3, tags: ['a', '{{ trigger.body.tag }}'] } })).ok).toBe(true);
+		expect(codes(request({ connection: 'tracker', method: 'GET', path: 'https://evil.example/x' }))).toEqual(['FIELD_INVALID nodes[1].config.path']);
+		expect(codes(request({ connection: 'tracker', method: 'GET', path: '//evil.example/x' }))).toEqual(['FIELD_INVALID nodes[1].config.path']);
+		expect(codes(request({ connection: 'https://tracker', method: 'GET', path: '/x' }))).toEqual(['FIELD_INVALID nodes[1].config.connection']);
+		expect(codes(request({ connection: 'tracker', method: 'TRACE', path: '/x' }))).toEqual(['FIELD_INVALID nodes[1].config.method']);
+		expect(codes(request({ connection: 'tracker', method: 'GET', path: '/x', body: { a: 1 } }))).toEqual(['HTTP_BODY_NOT_ALLOWED nodes[1].config.body']);
+		// A body is JSON whose strings are templates: a bad template and a function are refused there.
+		expect(codes(request({ connection: 'tracker', method: 'POST', path: '/x', body: { a: '{{ nope }}' } }))).toEqual(['TEMPLATE_SYNTAX nodes[1].config.body']);
+		expect(codes(request({ connection: 'tracker', method: 'POST', path: '/x', body: { a: '{{ nodes.later.output.x }}' } }))).toEqual(['TEMPLATE_UNKNOWN_NODE nodes[1].config.body']);
+		expect(codes(request({ connection: 'tracker', method: 'POST', path: '/x', body: { a: 'x'.repeat(17_000) } }))).toEqual(['FIELD_INVALID nodes[1].config.body']);
+		let deep: unknown = 'leaf';
+		for (let level = 0; level < 20; level++) deep = { level: deep };
+		expect(codes(request({ connection: 'tracker', method: 'POST', path: '/x', body: deep }))).toEqual(['FIELD_INVALID nodes[1].config.body']);
+	});
+});

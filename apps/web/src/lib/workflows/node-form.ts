@@ -24,7 +24,7 @@ import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "json";
 
 export interface FieldSpec {
   name: string;
@@ -62,6 +62,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
       return (field.maxLength ?? 0) > PARAGRAPH ? "textarea" : "text";
     case "string":
       return "text";
+    case "json":
+      return "json";
   }
 }
 

@@ -107,9 +107,21 @@ function stringify(value: unknown): string {
  * Fills every `{{ path }}` in `text` from `context`.
  * `missing: 'empty'` turns an absent path into an empty string; the default refuses.
  */
-export function renderTemplate(text: string, context: TemplateContext, options: { missing?: 'error' | 'empty' } = {}): TemplateResult {
+export function renderTemplate(
+	text: string,
+	context: TemplateContext,
+	options: {
+		missing?: 'error' | 'empty';
+		/**
+		 * Applied to each filled-in value and never to the text around it: a request path
+		 * encodes what a template supplies, so a value cannot add a segment, a query or a host.
+		 */
+		encode?: (value: string) => string;
+	} = {},
+): TemplateResult {
 	const parsed = tokenize(text);
 	if (!parsed.ok) return { ok: false, code: 'TEMPLATE_SYNTAX', path: parsed.raw, message: parsed.message };
+	const encode = options.encode ?? ((value: string) => value);
 	let out = '';
 	for (const token of parsed.tokens) {
 		out += token.literal;
@@ -119,7 +131,51 @@ export function renderTemplate(text: string, context: TemplateContext, options: 
 			if (options.missing === 'empty') continue;
 			return { ok: false, code: 'TEMPLATE_MISSING', path: token.raw, message: `Nothing at ${token.raw}` };
 		}
-		out += stringify(found.value);
+		out += encode(stringify(found.value));
 	}
 	return { ok: true, value: out };
+}
+
+export type JsonTemplateResult = { ok: true; value: unknown } | { ok: false; code: TemplateErrorCode; path: string; message: string };
+
+/**
+ * Fills the templates in the strings of a JSON value (an `http.request` body). Keys,
+ * numbers and booleans are kept as written.
+ *
+ * ⚠ VALUES GO INTO THE STRUCTURE, NOT INTO JSON TEXT. A body rendered as text and parsed
+ * afterwards lets a session name with a quote in it add a key; here a filled-in value is
+ * only ever a string's contents. A string that is exactly one `{{ path }}` takes the
+ * value itself, so a number stays a number and an object an object.
+ */
+export function renderJsonTemplate(value: unknown, context: TemplateContext): JsonTemplateResult {
+	if (typeof value === 'string') {
+		const whole = /^\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}$/.exec(value);
+		if (whole?.[1]) {
+			const paths = templatePaths(value);
+			if (!paths.ok) return { ok: false, code: 'TEMPLATE_SYNTAX', path: paths.path, message: paths.message };
+			const found = lookup(context, paths.paths[0] ?? []);
+			if (!found.found) return { ok: false, code: 'TEMPLATE_MISSING', path: whole[1], message: `Nothing at ${whole[1]}` };
+			return { ok: true, value: found.value === undefined ? null : found.value };
+		}
+		return renderTemplate(value, context);
+	}
+	if (Array.isArray(value)) {
+		const out: unknown[] = [];
+		for (const item of value) {
+			const rendered = renderJsonTemplate(item, context);
+			if (!rendered.ok) return rendered;
+			out.push(rendered.value);
+		}
+		return { ok: true, value: out };
+	}
+	if (typeof value === 'object' && value !== null) {
+		const out: Record<string, unknown> = {};
+		for (const [key, item] of Object.entries(value)) {
+			const rendered = renderJsonTemplate(item, context);
+			if (!rendered.ok) return rendered;
+			out[key] = rendered.value;
+		}
+		return { ok: true, value: out };
+	}
+	return { ok: true, value };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { renderTemplate, templatePaths, type TemplateContext } from '../src/index.js';
+import { renderJsonTemplate, renderTemplate, templatePaths, type TemplateContext } from '../src/index.js';
 
 const context: TemplateContext = {
 	inputs: { issue: 'Empty titles', count: 3, draft: false },
@@ -32,5 +32,20 @@ describe('workflow templates', () => {
 		expect(renderTemplate('{{ trigger.body.constructor }}', context)).toMatchObject({ ok: false, code: 'TEMPLATE_MISSING' });
 		expect(renderTemplate('{{ trigger.body.issue.labels.length }}', context)).toMatchObject({ ok: false, code: 'TEMPLATE_MISSING' });
 		expect(renderTemplate('{{ inputs.issue.length }}', context)).toMatchObject({ ok: false, code: 'TEMPLATE_MISSING' });
+	});
+});
+
+describe('templates in a request', () => {
+	const context = { inputs: {}, trigger: { event: { session: { name: 'a"b/../c?d', count: 3 } } }, nodes: {} };
+
+	it('[TC-PDFLOW-030] a path encodes what a template fills in, and only that', () => {
+		const rendered = renderTemplate('/issues/{{ trigger.event.session.name }}?n={{ trigger.event.session.count }}', context, { encode: encodeURIComponent });
+		expect(rendered).toEqual({ ok: true, value: '/issues/a%22b%2F..%2Fc%3Fd?n=3' });
+	});
+
+	it('[TC-PDFLOW-030] a body keeps its structure: a value never becomes a key, and a whole placeholder keeps its type', () => {
+		const rendered = renderJsonTemplate({ title: 'Session {{ trigger.event.session.name }}', count: '{{ trigger.event.session.count }}', session: '{{ trigger.event.session }}', keep: [1, true, null] }, context);
+		expect(rendered).toEqual({ ok: true, value: { title: 'Session a"b/../c?d', count: 3, session: { name: 'a"b/../c?d', count: 3 }, keep: [1, true, null] } });
+		expect(renderJsonTemplate({ a: '{{ trigger.event.missing }}' }, context)).toMatchObject({ ok: false, code: 'TEMPLATE_MISSING' });
 	});
 });
