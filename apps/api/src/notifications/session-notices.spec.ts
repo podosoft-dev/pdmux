@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import type { AgentUsage, MuxSession } from "@pdmux/protocol";
 import type { NoticeLedger } from "./notice-ledger";
-import type { PdmuxNotice } from "./pdmux-notices";
+import type { ObservedNotice } from "./notice-subject";
+import { PdmuxNotices, type PdmuxNotice } from "./pdmux-notices";
 import { SessionNotices } from "./session-notices";
 
 const HOST = { id: "h1", label: "build-1" };
@@ -181,5 +182,35 @@ describe("[TC-PDNOTIFY-005] session notices carry names and states, never what t
     expect(sent).toHaveLength(1);
     expect(body).toContain("claude");
     expect(Object.keys(sent[0] ?? {}).sort()).toEqual(["dedupeKey", "event", "message", "path", "title"]);
+  });
+});
+
+describe("[TC-PDFLOW-029] a notice says what it is about, for the workflows that start on it", () => {
+  it("names the fleet, the host, the session and its program, or the usage window", async () => {
+    const sent: PdmuxNotice[] = [];
+    const clock = { now: Date.parse("2026-12-09T12:00:00Z") };
+    const notices = new SessionNotices({ emit: async (notice) => { sent.push(notice); } }, { usagePct: 90, now: () => clock.now });
+    const host = { ...HOST, organizationId: "org-a" };
+    await notices.noteHeartbeat(host, [session("w1", "$1", "waiting", seconds(clock.now))], []);
+    await notices.noteHeartbeat(host, [session("w1", "$9", "busy")], [
+      { provider: "claude", account: "work", windows: [{ key: "5h", label: "5 hours", usedPct: 95, remainingPct: null, resetsAt: seconds(clock.now) + 3600 }] } as AgentUsage,
+    ]);
+    expect(sent.map((notice) => [notice.event, notice.subject])).toEqual([
+      ["session.waiting", { organizationId: "org-a", host: { id: "h1", label: "build-1" }, session: { name: "w1", program: "claude" } }],
+      ["session.restarted", { organizationId: "org-a", host: { id: "h1", label: "build-1" }, session: { name: "w1", program: "claude" } }],
+      ["usage.threshold", { organizationId: "org-a", host: { id: "h1", label: "build-1" }, usage: { provider: "claude", account: "work", window: "5 hours", usedPct: 95, resetsAt: new Date(clock.now + 3_600_000).toISOString() } }],
+    ]);
+  });
+
+  it("an observer hears every notice with a subject, even when the notifier fails, and cannot break the send", async () => {
+    const heard: ObservedNotice[] = [];
+    const notices = new PdmuxNotices(async () => { throw new Error("no notifier here"); }, () => "https://pdmux.example");
+    notices.observe(() => { throw new Error("observer bug"); });
+    const stop = notices.observe((notice) => heard.push(notice));
+    await notices.emit({ event: "host.offline", title: "t", message: "m", dedupeKey: "host.offline:h1:1", subject: { organizationId: "org-a", host: { id: "h1", label: "build-1" } } });
+    await notices.emit({ event: "workflow.notify", title: "t", message: "m" });
+    stop();
+    await notices.emit({ event: "host.offline", title: "t", message: "m", dedupeKey: "host.offline:h1:2", subject: { organizationId: "org-a" } });
+    expect(heard).toEqual([{ event: "host.offline", severity: "critical", dedupeKey: "host.offline:h1:1", subject: { organizationId: "org-a", host: { id: "h1", label: "build-1" } } }]);
   });
 });

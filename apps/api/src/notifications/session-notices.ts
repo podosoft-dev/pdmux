@@ -1,11 +1,14 @@
 import type { AgentUsage, MuxSession } from "@pdmux/protocol";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeLedger } from "./notice-ledger";
+import { sessionSubject, usageSubject } from "./notice-subject";
 import type { PdmuxNotices } from "./pdmux-notices";
 
 export interface NoticeHost {
   id: string;
   label: string;
+  /** The host's fleet; a notice without it is not offered to workflows. */
+  organizationId?: string;
 }
 
 export interface SessionNoticeOptions {
@@ -100,6 +103,7 @@ export class SessionNotices {
           message: `The session ${session.name} on ${host.label} was started again. Programs that ran in it have ended.`,
           path: "/terminals",
           dedupeKey: `session.restarted:${host.id}:${session.name}:${key}`,
+          ...sessionSubject(host, session),
         });
       }
       const waiting = session.activity?.state === "waiting";
@@ -118,6 +122,7 @@ export class SessionNotices {
             message: `${program} in the session ${session.name} on ${host.label} asked a question and is waiting for an answer.`,
             path: "/terminals",
             dedupeKey: `session.waiting:${host.id}:${key ?? session.name}:${waitingSince}`,
+            ...sessionSubject(host, session),
           });
         }
       }
@@ -163,6 +168,7 @@ export class SessionNotices {
           message: `${entry.provider}${account} on ${host.label} has used ${Math.round(used)}% of its ${label} window (alert at ${threshold}%).${resets}`,
           path: "/terminals",
           dedupeKey,
+          ...usageSubject(host, { provider: entry.provider, account: entry.account, window: label, usedPct: used, resetsAt }),
         });
       }
     }

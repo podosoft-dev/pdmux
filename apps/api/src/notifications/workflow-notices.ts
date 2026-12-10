@@ -174,6 +174,11 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
       path: `/workflows/runs/${run.id}`,
       linkTitle: "Open the run",
       dedupeKey: `${event}:${run.id}`,
+      subject: {
+        organizationId: run.organizationId,
+        workflow: { id: run.workflowId, name, runId: run.id, ...(code ? { code } : {}) },
+        depth: eventDepthOf(run),
+      },
     }));
   }
 
@@ -185,6 +190,14 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
       // A notice never fails the transition that caused it; PdmuxNotices logs send failures.
     }
   }
+}
+
+/** How many event-started runs led to `run`: its own trigger's count, or none. */
+function eventDepthOf(run: WorkflowRun): number {
+  const event = run.triggerData?.event;
+  if (typeof event !== "object" || event === null) return 0;
+  const depth = (event as { depth?: unknown }).depth;
+  return typeof depth === "number" && Number.isInteger(depth) && depth > 0 ? depth : 0;
 }
 
 function runEventOf(status: WorkflowRunStatus): "workflow.run.started" | "workflow.run.succeeded" | "workflow.run.failed" | "workflow.run.cancelled" | "workflow.run.needs-attention" | null {

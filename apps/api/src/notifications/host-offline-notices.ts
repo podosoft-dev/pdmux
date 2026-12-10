@@ -45,7 +45,7 @@ export class HostOfflineNotices {
     if (since >= cutoff) return 0;
     const quiet = await this.hosts.find({
       where: { enabled: true, lastSeenAt: And(MoreThan(new Date(since)), LessThanOrEqual(new Date(cutoff))) },
-      select: { id: true, label: true, lastSeenAt: true },
+      select: { id: true, label: true, lastSeenAt: true, organizationId: true },
     });
     let sent = 0;
     for (const host of quiet) {
@@ -57,6 +57,7 @@ export class HostOfflineNotices {
         message: `${host.label} has not reported for ${minutes} min. It was last seen at ${host.lastSeenAt.toISOString()}.`,
         path: "/",
         dedupeKey: `host.offline:${host.id}:${host.lastSeenAt.getTime()}`,
+        subject: { organizationId: host.organizationId, host: { id: host.id, label: host.label }, lastSeenAt: host.lastSeenAt.toISOString() },
       });
       sent += 1;
     }

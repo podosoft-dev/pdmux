@@ -29,7 +29,7 @@ export interface IngestDispatches {
 
 /** The session and usage detectors (`notifications/session-notices.ts`). */
 export interface IngestNotices {
-  noteHeartbeat(host: { id: string; label: string }, sessions: MuxSession[], usage: AgentUsage[]): Promise<void>;
+  noteHeartbeat(host: { id: string; label: string; organizationId: string }, sessions: MuxSession[], usage: AgentUsage[]): Promise<void>;
 }
 
 export class AgentIngestService {

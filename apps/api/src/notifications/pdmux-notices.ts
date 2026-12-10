@@ -1,6 +1,7 @@
 import { notifySeverityOf, type NotifySeverity, type PdmuxNotifyEvent } from "@pdmux/core";
 import { ProductLogger } from "../logging/product-logger";
 import { notify, notifyLinkOrigin, type NotifyActionRequest, type NotifyRequest } from "../notify/notify-service";
+import type { NoticeObserver, NoticeSubject } from "./notice-subject";
 
 /** The longest dedupe key the notifier stores (`notify_deliveries.dedupeKey` is varchar(200)). */
 export const NOTICE_DEDUPE_MAX = 200;
@@ -32,6 +33,8 @@ export interface PdmuxNotice {
   dedupeKey?: string;
   actions?: NotifyActionRequest[];
   actionTtlSeconds?: number;
+  /** What the event is about, for the observers (`observe`); never part of the notification. */
+  subject?: NoticeSubject;
 }
 
 /**
@@ -45,13 +48,25 @@ export interface PdmuxNotice {
  */
 export class PdmuxNotices {
   private readonly logger = new ProductLogger(PdmuxNotices.name);
+  private readonly observers = new Set<NoticeObserver>();
 
   constructor(
     private readonly send: NoticeSender = notify,
     private readonly origin: () => string = () => notifyLinkOrigin(),
   ) {}
 
+  /**
+   * Hears every notice that says what it is about, whether or not any notification rule
+   * sends it anywhere: a workflow that starts on `session.waiting` must not depend on
+   * somebody also having a chat target for it. Returns the way to stop.
+   */
+  observe(observer: NoticeObserver): () => void {
+    this.observers.add(observer);
+    return () => this.observers.delete(observer);
+  }
+
   async emit(notice: PdmuxNotice): Promise<void> {
+    if (notice.subject) this.tell(notice, notice.subject);
     const request: NotifyRequest = {
       event: notice.event,
       severity: notice.severity ?? notifySeverityOf(notice.event),
@@ -66,6 +81,18 @@ export class PdmuxNotices {
       await this.send(request);
     } catch (error: unknown) {
       this.logger.warn(`Send notification failed event=${notice.event}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** Each observer, on its own: one that throws neither stops the others nor the notification. */
+  private tell(notice: PdmuxNotice, subject: NoticeSubject): void {
+    const observed = { event: notice.event, severity: notice.severity ?? notifySeverityOf(notice.event), dedupeKey: notice.dedupeKey ? noticeDedupeKey(notice.dedupeKey) : null, subject };
+    for (const observer of this.observers) {
+      try {
+        observer(observed);
+      } catch (error: unknown) {
+        this.logger.warn(`Observe notification failed event=${notice.event}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
   }
 }
