@@ -84,7 +84,7 @@ function glossaryProblems(entries: [string, string][]): string[] {
   });
 }
 
-describe("pdmux's Korean copy follows the plain-Korean glossary", () => {
+describe("[TC-PDWEB-071] pdmux's Korean copy follows the plain-Korean glossary", () => {
   it("finds the copy it checks, and leaves out what PodoKit manages", () => {
     const found = sources().map((path) => relative(ROOT, path));
     expect(found).toEqual(
