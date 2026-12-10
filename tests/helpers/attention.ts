@@ -44,12 +44,17 @@ export async function workflowsOn(request: APIRequestContext): Promise<() => Pro
   };
 }
 
+/** `count` mocked approvals waiting: the inbox and the Workflows entry read this list. */
+export async function mockApprovals(page: Page, count: number): Promise<void> {
+  const list = approvals(count);
+  await page.route("**/api/workflows/approvals", (route) => (route.request().method() === "GET" ? route.fulfill({ json: { approvals: list } }) : route.fallback()));
+}
+
 /** Mocked hosts and approvals: nothing real waits, and nothing the page does is saved to them. */
 export async function mockAttention(page: Page, count: number, theme: "light" | "dark"): Promise<void> {
   await page.addInitScript((mode) => localStorage.setItem("mode-watcher-mode", mode), theme);
   await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [WAITING, QUIET] }) : route.fallback()));
-  const list = approvals(count);
-  await page.route("**/api/workflows/approvals", (route) => (route.request().method() === "GET" ? route.fulfill({ json: { approvals: list } }) : route.fallback()));
+  await mockApprovals(page, count);
 }
 
 /**
@@ -130,13 +135,19 @@ export async function paintOf(page: Page, selector: string): Promise<Paint | nul
   }, selector);
 }
 
+/**
+ * How tall each count is drawn. 20px in a row of its own; the menu's sits on its entry's icon
+ * (2026-12-10, so a "99+" never decides the menu's columns), at the 16px least.
+ */
+export const HEIGHT: Record<keyof typeof SURFACES, number> = { nav: 16, host: 20, inbox: 20, card: 20, pill: 20 };
+
 /** One badge: the attention hue (not the primary colour), at least 4.5:1, 11 to 12px semibold figures. */
-export function expectAttention(name: string, paint: Paint | null): Paint {
+export function expectAttention(name: string, paint: Paint | null, height = 20): Paint {
   expect(paint, `${name} is not drawn`).not.toBeNull();
   const p = paint!;
   expect(p.bg, `${name} wears the primary colour, which reads as a label`).not.toBe(p.primary);
   expect(p.ratio, `${name}: ${p.fg} on ${p.bg}`).toBeGreaterThanOrEqual(4.5);
-  expect(p.height, `${name}'s height`).toBeCloseTo(20, 0);
+  expect(p.height, `${name}'s height`).toBeCloseTo(height, 0);
   expect(p.fontSize, `${name}'s type size`).toBeGreaterThanOrEqual(11);
   expect(p.fontSize, `${name}'s type size`).toBeLessThanOrEqual(12);
   expect(p.fontWeight, `${name}'s weight`).toBeGreaterThanOrEqual(600);

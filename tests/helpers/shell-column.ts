@@ -105,7 +105,8 @@ export async function probeColumn(page: Page): Promise<ColumnProbe> {
       return Math.round((100 * visible) / Math.max(1, b.height));
     };
     const nav = [...document.querySelectorAll("[data-pdmux-sidebar] [data-pdmux-item='nav']")].map((el) => {
-      const label = el.querySelector("span")!;
+      // The label, not the first span: the icon sits in a box of its own, with the count on it.
+      const label = el.querySelector("[data-pdmux-nav-label]") ?? el.querySelector("span")!;
       return { label: label.textContent?.trim() ?? "", box: box(el), shownPct: shown(el), cut: label.scrollWidth > label.clientWidth };
     });
     const host = document.querySelector("[data-pdmux-sidebar] [data-pdmux-item='host']");

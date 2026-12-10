@@ -1,7 +1,7 @@
 import { devices } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
-import { SURFACES, expectAttention, expectShape, mockAttention, paintOf, workflowsOn } from "../helpers/attention";
+import { HEIGHT, SURFACES, expectAttention, expectShape, mockAttention, paintOf, workflowsOn } from "../helpers/attention";
 import { mockAppearance } from "../helpers/appearance";
 
 /**
@@ -27,7 +27,7 @@ test.describe("[TC-PDWEB-068] the attention badge on a phone", () => {
         await page.getByTestId("shell-tab-hosts").tap();
         await expect(page.getByTestId("workflow-inbox")).toHaveAttribute("data-count", "1");
         const column = {
-          nav: expectAttention("the Workflows count", await paintOf(page, SURFACES.nav)),
+          nav: expectAttention("the Workflows count", await paintOf(page, SURFACES.nav), HEIGHT.nav),
           host: expectAttention("the host row's count", await paintOf(page, SURFACES.host)),
           inbox: expectAttention("the inbox count", await paintOf(page, SURFACES.inbox)),
         };

@@ -173,6 +173,10 @@
     return () => observer.disconnect();
   });
 
+  const countWords = (count: number): string => fmt(i18n.t.workflows.approval.inboxCount, { count });
+  // The count is drawn before the label (on the icon) and spoken after it, joined as a host row's parts are.
+  const nameOf = (entry: Entry): string | undefined => (entry.count ? `${entry.label} · ${countWords(entry.count)}` : undefined);
+
   const SPOKEN = new Set(["attention", "working", "ready", "typing", "ai", "program"]);
 
   function hostMenuTrigger(hostId: string): HTMLElement | null {
@@ -256,13 +260,13 @@
                 {#if entry.href}
                   <Sidebar.MenuButton isActive={entry.current} class={ROW}>
                     {#snippet child({ props })}
-                      <a href={entry.href} {...props} aria-current={entry.current ? "page" : undefined} data-testid={`shell-nav-${entry.id}`} data-pdmux-item="nav">
+                      <a href={entry.href} {...props} aria-current={entry.current ? "page" : undefined} aria-label={nameOf(entry)} data-testid={`shell-nav-${entry.id}`} data-pdmux-item="nav">
                         {@render body(entry)}
                       </a>
                     {/snippet}
                   </Sidebar.MenuButton>
                 {:else}
-                  <Sidebar.MenuButton class={ROW} onclick={entry.onSelect} data-testid={`shell-nav-${entry.id}`} data-pdmux-item="nav">
+                  <Sidebar.MenuButton class={ROW} onclick={entry.onSelect} aria-label={nameOf(entry)} data-testid={`shell-nav-${entry.id}`} data-pdmux-item="nav">
                     {@render body(entry)}
                   </Sidebar.MenuButton>
                 {/if}
@@ -324,17 +328,26 @@
 </aside>
 
 {#snippet body(entry: Entry)}
-  <entry.icon class="text-muted-foreground" aria-hidden="true" />
-  <span class="min-w-0 truncate">{entry.label}</span>
-  {#if entry.count}
-    <!-- The same number the inbox badge shows, from the same list. The words are for a screen
-         reader; the figure is for a glance. In the row's flow, not shadcn's absolute MenuBadge:
-         a cell half the column wide put "Workflows" under it (measured, en, at a 250px column),
-         and in the flow it is part of the width the grid sizes its columns by. -->
-    <span class="ms-auto flex shrink-0" data-testid="shell-nav-count">
-      <AttentionCount count={entry.count} label={fmt(i18n.t.workflows.approval.inboxCount, { count: entry.count })} />
-    </span>
-  {/if}
+  <!--
+    ⚠ THE COUNT SITS ON THE ICON, NOT IN THE ROW (2026-12-10). In the row it was part of the width
+    the columns are sized by, so a "99+" decided whether the menu had one column or two. Over the
+    icon's top-right corner it takes no width; it ends 2px before the label (icon 16 + gap 8, the
+    badge's end 6px past the icon), so it never covers a word. 16px, without the Badge's transparent
+    border: with it, a "99+" (28.5px) started outside the row, which clips. The same number the
+    inbox badge shows, from the same list.
+  -->
+  <span class="relative flex shrink-0">
+    <entry.icon class="text-muted-foreground size-4" aria-hidden="true" />
+    {#if entry.count}
+      <AttentionCount
+        count={entry.count}
+        label={countWords(entry.count)}
+        class="pointer-events-none absolute -end-1.5 -top-1.5 h-4 min-w-4 border-0 px-0.5"
+        data-testid="shell-nav-count"
+      />
+    {/if}
+  </span>
+  <span class="min-w-0 truncate" data-pdmux-nav-label>{entry.label}</span>
 {/snippet}
 
 {#snippet sessionBody(session: ManagedSession)}

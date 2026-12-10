@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { openSidebar } from "../helpers/shell";
-import { SURFACES, expectAttention, expectShape, mockAttention, paintOf, workflowsOn, type Paint } from "../helpers/attention";
+import { HEIGHT, SURFACES, expectAttention, expectShape, mockAttention, paintOf, workflowsOn, type Paint } from "../helpers/attention";
 
 /**
  * A count that asks the person to act is one badge (2026-12-10 review). The Workflows count
@@ -22,7 +22,7 @@ async function open(page: Page, count: number, theme: "light" | "dark"): Promise
 
 async function paints(page: Page): Promise<Record<"nav" | "host" | "inbox" | "card", Paint>> {
   return {
-    nav: expectAttention("the Workflows count", await paintOf(page, SURFACES.nav)),
+    nav: expectAttention("the Workflows count", await paintOf(page, SURFACES.nav), HEIGHT.nav),
     host: expectAttention("the host row's count", await paintOf(page, SURFACES.host)),
     inbox: expectAttention("the inbox count", await paintOf(page, SURFACES.inbox)),
     card: expectAttention("the card's count", await paintOf(page, SURFACES.card)),
@@ -64,7 +64,7 @@ test.describe("[TC-PDWEB-068] a count that asks you to act is one attention badg
       await page.setViewportSize({ width: 1280, height: 900 });
       await open(page, 12, "light");
       for (const [name, selector] of [["nav", SURFACES.nav], ["inbox", SURFACES.inbox], ["card", SURFACES.card]] as const) {
-        const paint = expectAttention(name, await paintOf(page, selector));
+        const paint = expectAttention(name, await paintOf(page, selector), HEIGHT[name]);
         expect(paint.figure.length, name).toBe(2);
         expectShape(name, paint);
       }

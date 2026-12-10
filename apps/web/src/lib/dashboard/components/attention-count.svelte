@@ -1,8 +1,8 @@
 <script lang="ts">
   /**
    * A count that asks the person to act: approvals waiting, sessions that need an answer.
-   * One look everywhere (TC-PDWEB-068): the attention hue, a 20px circle for one digit, a
-   * pill for two, `99+` past that. A neutral count (how many hosts) is not this.
+   * One look everywhere (TC-PDWEB-068): the attention hue, a 20px circle for one digit (16px
+   * where it sits on an icon, the main menu's), a pill for two, `99+` past that. A neutral count (how many hosts) is not this.
    *
    * `label` is the count in words for a screen reader, and the figure is then hidden from
    * it. Without one the figure is the text, for a control whose own name already says it.
