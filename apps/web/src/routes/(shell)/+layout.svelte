@@ -17,9 +17,8 @@
   import { MediaQuery } from "svelte/reactivity";
   import { beforeNavigate, goto, replaceState } from "$app/navigation";
   import { page } from "$app/state";
-  import { CardSettingsPopover, HostSidebar, ShellViewTabs, SplitHandle } from "@pdmux/ui";
+  import { ShellViewTabs, SplitHandle } from "@pdmux/ui";
   import {
-    type CardWidget,
     cardCollapsed,
     cardPrefs,
     countActivity,
@@ -34,12 +33,12 @@
   import { toast } from "svelte-sonner";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Toaster } from "#lib/components/ui/sonner/index.js";
-  import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
   import HostFormDialog from "#lib/dashboard/components/host-form-dialog.svelte";
   import ShellUserMenu from "#lib/dashboard/components/shell-user-menu.svelte";
-  import ShellSidebarHead from "#lib/dashboard/components/shell-sidebar-head.svelte";
+  import ShellSidebar from "#lib/dashboard/components/shell-sidebar.svelte";
   import { dismissOnOutside } from "#lib/dashboard/popover-dismiss.svelte.ts";
-  import { openPane as revealDashboardPane, selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
+  import { selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
   import { TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
   import { type ShellHostRow, provideHostRows } from "#lib/dashboard/host-rows.svelte.js";
   import { trackVisualViewport } from "#lib/dashboard/visual-viewport.svelte.ts";
@@ -77,8 +76,7 @@
   const i18n = getI18n();
   let settingsView: ShellView | undefined;
   const settingsDialog = provideSettings({
-    // Whatever opened the dialog, the card's settings popover is done.
-    onOpen: () => { settingsView = shell.view; settings = null; },
+    onOpen: () => { settingsView = shell.view; },
     onClose: () => {
       if (settingsView) {
         shell.view = settingsView;
@@ -161,14 +159,8 @@
    */
   const dockOpen = $derived(page.url.pathname === TERMINALS_PATH && (layout.dockOpen || layout.filesOpen));
 
-  const nowSeconds = $derived(Math.floor(shell.feed.now / 1000));
   const fresh = $derived(freshMetrics(metricsFeed(shell.feed.hosts, shell.feed.now), shell.feed.now));
   const freshById = $derived(new Map((fresh ?? []).map((row) => [row.id, row])));
-  const windowLabels = $derived({
-    session: i18n.t.dash.usageWindow.session,
-    weekly: i18n.t.dash.usageWindow.weekly,
-    monthly: i18n.t.dash.usageWindow.monthly,
-  });
 
   /**
    * The card's one line, composed here because this is the only place that has both
@@ -310,32 +302,12 @@
   });
   const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight));
 
-  /** A terminal number on a card: go to the dashboard, the terminals, and that cell. */
-  function openPane(index: number): Promise<void> {
-    return revealDashboardPane(shell, index, stacked.current);
-  }
-
   async function chooseView(id: string): Promise<void> {
     // The tab bar is only rendered on a narrow screen, where a non-dashboard route
     // occupies the whole shell — so choosing a region has to come home first.
     if (!onTerminals) await goto(TERMINALS_PATH);
     selectView(shell, id as ShellView);
   }
-
-  // --- card settings popover ------------------------------------------------
-  // It belongs to the sidebar, so it lives here: the ⚙ that opens it is on a card.
-  let settings = $state<{ hostId: string; anchor: { x: number; y: number } } | null>(null);
-  const settingsHost = $derived(shell.feed.hosts.find((host) => host.id === settings?.hostId) ?? null);
-
-  function openSettings(hostId: string, element: HTMLElement): void {
-    const rect = element.getBoundingClientRect();
-    settings = { hostId, anchor: { x: rect.left, y: rect.bottom } };
-  }
-
-  dismissOnOutside(
-    () => settings !== null,
-    () => (settings = null),
-  );
 
   // --- agent update popover -------------------------------------------------
   // Same seam as the ⚙ above: the card emits (hostId, anchor) and the app owns the
@@ -383,32 +355,6 @@
   let addOpen = $state(false);
 
 
-  /**
-   * The one line under the host's name in the ⚙ panel.
-   *
-   * Built from the card's own reach vocabulary rather than new copy: the glyph beside
-   * the name already says online/stopped/unknown, and a panel that disagreed with the
-   * dot two pixels above it would be worse than no line at all.
-   */
-  const settingsStatus = $derived.by(() => {
-    if (!settingsHost) return "";
-    const reach = !settingsHost.enabled
-      ? i18n.t.pdmux.host.stopped
-      : settingsHost.online && !serverLost
-        ? i18n.t.pdmux.host.online
-        : i18n.t.pdmux.host.unknown;
-    const seen = settingsHost.lastSeenAt
-      ? formatDateTime(settingsHost.lastSeenAt)
-      : i18n.t.dash.details.never;
-    return `${reach} · ${seen}`;
-  });
-
-  const widgetLabels = $derived({
-    agents: i18n.t.dash.widgets.agents,
-    resources: i18n.t.dash.widgets.resources,
-    links: i18n.t.dash.widgets.links,
-  });
-
   // --- sidebar splitter -----------------------------------------------------
   // The handle reports a delta from where the gesture STARTED, so the width it is
   // applied to has to be the width the gesture started from — adding it to the current
@@ -452,22 +398,21 @@
   data-keyboard={keyboard.open ? "open" : "closed"}
   style="height:auto;--pdmux-left:{layout.sidebarWidth}px;--pdmux-right:{layout.dockWidth}px"
 >
-  <HostSidebar
-    {cards}
-    now={nowSeconds}
-    windowSec={shell.feed.windowSec}
+  <!-- While the column is hidden on a desktop terminal grid, its menu, the inbox and the account
+       tools move to the terminal toolbar (`terminals/+page.svelte`); only the host rows stay. -->
+  <ShellSidebar
+    rows={cards}
+    chrome={columnShown}
+    workflows={!data.desktopStatus.local}
     connection={shell.feed.connection.state}
-    {windowLabels}
+    canManage={data.canManage}
+    power={vmPower}
     {t}
-    onOpenService={(url: string) => window.open(url, "_blank", "noopener")}
-    onOpenSettings={openSettings}
-    onToggleCollapse={(hostId: string) => shell.toggleCollapsed(hostId)}
-  onUpdateAgent={data.canManage ? openUpdate : undefined}
     onAddHost={data.canManage ? () => (addOpen = true) : undefined}
+    onUpdateAgent={openUpdate}
+    onToggleCollapse={(hostId: string) => shell.toggleCollapsed(hostId)}
     onMove={(from: number, to: number) => shell.moveCard(from, to)}
-    onOpenPane={(index: number) => openPane(index)}
-    header={columnShown ? sidebarHead : undefined}
-    footer={columnShown ? sidebarFoot : undefined}
+    footer={sidebarFoot}
   />
 
   <SplitHandle {t} onDrag={(delta) => dragSidebar(delta, false)} onCommit={(delta) => dragSidebar(delta, true)} />
@@ -480,16 +425,6 @@
   </main>
 </div>
 
-<!-- The product, its menu and the host list's label. While the column is hidden on a desktop
-     dashboard, the inbox and the account tools move to the terminal toolbar (`+page.svelte`). -->
-{#snippet sidebarHead()}
-  <ShellSidebarHead
-    workflows={!data.desktopStatus.local}
-    hostCount={cards.length}
-    onAddHost={data.canManage ? () => (addOpen = true) : undefined}
-  />
-{/snippet}
-
 <!-- Who is signed in, and the two preferences every screen needs within one click. -->
 {#snippet sidebarFoot()}
   <div class="flex min-w-0 items-center gap-0.5" data-testid="shell-sidebar-user">
@@ -501,57 +436,6 @@
 
 <SettingsDialog data={data} />
 <SessionManagerDialog bind:open={shell.sessionsOpen} onChanged={(renamed) => { if (renamed) { const next = renameSlotSessions(shell.layout, renamed.hostId, renamed, renamed.name); if (next !== shell.layout) shell.apply(next); } return shell.feed.refresh(); }} />
-
-<!-- The card's own way out of the fleet. Declared here and handed to the popover as a
-     value, so a member is passed nothing at all rather than an empty section.
-
-     The separator and the padding around it used to be here too (`border-t mt-1 pt-2`),
-     which made this snippet responsible for matching the rhythm of a panel it cannot
-     see. That is the package's job and it now does it, so what is left is the one thing
-     only the app can supply: the button, its wording, and the gate behind it. -->
-{#snippet removeAction()}
-  <!--
-    One way out, and it is a link.
-
-    ⚠ THERE WERE SIX BUTTONS HERE. Two of them (install command, update agent) were
-    the same testid as buttons already on the host page; the other three (edit,
-    disable, delete) existed ONLY here, so the page named after the host could not
-    change it. They now live in that page's danger zone, which is where an
-    irreversible action belongs — a 260px panel beside a card is not a place to be
-    offered "delete this host" one row under a display switch.
-  -->
-  <Button
-    href={`/hosts/${settingsHost?.id ?? ""}`}
-    variant="outline"
-    class="w-full"
-    data-testid="host-manage"
-    onclick={(event: MouseEvent) => {
-      // The popover is portalled outside SvelteKit's root, so the router never sees this
-      // click and the browser followed the href as a full load: every terminal reconnected,
-      // and the dialog opened over `/` rather than the page the person was on. A modified
-      // click still opens the link in a tab.
-      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      void goto(`/hosts/${settingsHost?.id ?? ""}`);
-    }}
-  >
-    {i18n.t.dash.hosts.manage}
-  </Button>
-{/snippet}
-
-{#if settings && settingsHost}
-  <CardSettingsPopover
-    hostName={settingsHost.label}
-    prefs={cardPrefs(layout.cards, settingsHost.id)}
-    status={settingsStatus}
-    anchor={settings.anchor}
-    labels={widgetLabels}
-    {t}
-    actions={data.canManage ? removeAction : undefined}
-    onToggle={(widget: CardWidget) => settingsHost && shell.toggleWidget(settingsHost.id, widget)}
-    onClose={() => (settings = null)}
-  />
-{/if}
 
 {#if updating && updatingHost}
   <!--

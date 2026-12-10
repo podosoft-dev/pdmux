@@ -2187,7 +2187,16 @@
     "hosts": "호스트",
     "settings": "설정",
     "hostCount": "호스트 {count}대",
-    "addHost": "호스트 추가"
+    "addHost": "호스트 추가",
+    "hostMenu": "{host} 작업",
+    "hostSettings": "호스트 설정",
+    "updateAgent": "에이전트 업데이트",
+    "moveUp": "위로 이동",
+    "moveDown": "아래로 이동",
+    "openService": "{name} 열기",
+    "needsYou": "{count}개가 확인을 기다림",
+    "sessionsOf": "{host}의 세션",
+    "noSessions": "세션 없음"
   },
   "overview": {
     "title": "대시보드",

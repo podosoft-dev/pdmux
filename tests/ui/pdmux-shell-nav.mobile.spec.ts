@@ -72,7 +72,7 @@ test("[TC-PDWEB-062] at 320 the column's menu, hosts and user row fit above the 
     page.evaluate(() => {
       const box = (selector: string): DOMRect => document.querySelector(selector)!.getBoundingClientRect().toJSON() as DOMRect;
       const sidebar = document.querySelector("[data-pdmux-sidebar]") as HTMLElement;
-      const rows = [...sidebar.querySelectorAll(".pdmux-card, [data-pdmux-add-host]")];
+      const rows = [...sidebar.querySelectorAll("[data-pdmux-host]")];
       const user = document.querySelector("[data-testid='shell-sidebar-user']")!.getBoundingClientRect();
       const hit = document.elementFromPoint(user.x + user.width / 2, user.y + user.height / 2);
       return {
@@ -87,7 +87,10 @@ test("[TC-PDWEB-062] at 320 the column's menu, hosts and user row fit above the 
           const rect = node.getBoundingClientRect();
           return { height: rect.height, right: rect.right };
         }),
-        overflowX: sidebar.scrollWidth - sidebar.clientWidth,
+        // The content region scrolls on its own, so a row that runs past the column's edge
+        // shows up there and not on the column: shadcn's `after:-inset-2` hit extension on a
+        // 44px action did, by 4px.
+        overflowX: Math.max(sidebar.scrollWidth - sidebar.clientWidth, ...[...sidebar.querySelectorAll<HTMLElement>("[data-sidebar='content']")].map((content) => content.scrollWidth - content.clientWidth)),
         userHit: Boolean(hit && document.querySelector("[data-testid='shell-sidebar-user']")!.contains(hit)),
       };
     });
@@ -111,7 +114,7 @@ test("[TC-PDWEB-062] at 320 the column's menu, hosts and user row fit above the 
   expect(before.head.bottom).toBeLessThanOrEqual(before.foot.y);
 
   // Scrolled to the end: the last row is reachable above the footer.
-  await page.locator("[data-pdmux-sidebar]").evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
+  await page.locator("[data-pdmux-sidebar] [data-sidebar='content']").evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
   await page.waitForTimeout(150);
   await page.screenshot({ path: test.info().outputPath("phone-end.png") });
   const end = await measure();

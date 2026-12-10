@@ -2187,7 +2187,16 @@
     "hosts": "Hosts",
     "settings": "Settings",
     "hostCount": "{count} hosts",
-    "addHost": "Add host"
+    "addHost": "Add host",
+    "hostMenu": "Actions for {host}",
+    "hostSettings": "Host settings",
+    "updateAgent": "Update agent",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "openService": "Open {name}",
+    "needsYou": "{count} waiting for you",
+    "sessionsOf": "Sessions on {host}",
+    "noSessions": "No sessions"
   },
   "overview": {
     "title": "Dashboard",

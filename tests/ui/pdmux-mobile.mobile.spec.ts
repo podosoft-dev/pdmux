@@ -358,7 +358,7 @@ test.describe("pdmux on a phone", () => {
       // Measured before this rule: 18x20 and 22x20 icon buttons — under half the 44px a
       // fingertip hits reliably.
       const targets = await page.evaluate(() =>
-        [...document.querySelectorAll<HTMLElement>(".pdmux-ico, .pdmux-btn, .pdmux-chip, .pdmux-cog, .pdmux-tab, .pdmux-key, [data-testid='terminal-toolbar'] button, [data-testid='pane-actions'] button")]
+        [...document.querySelectorAll<HTMLElement>(".pdmux-ico, .pdmux-btn, .pdmux-chip, [data-pdmux-host-menu], .pdmux-tab, .pdmux-key, [data-testid='terminal-toolbar'] button, [data-testid='pane-actions'] button")]
           .filter((el) => el.getClientRects().length > 0)
           .map((el) => ({
             id: el.dataset.testid ?? el.getAttribute("aria-label") ?? el.className,
@@ -412,20 +412,49 @@ test.describe("pdmux on a phone", () => {
     await ready(page, "/terminals");
     await page.locator("[data-testid='shell-tab-hosts']").click();
 
-    // The clamp can only MOVE a popover, so a fixed 260/310px box hung off the right edge
-    // of a 320px phone no matter where it was anchored.
-    const cog = page.locator(".pdmux-cog").first();
-    if ((await cog.count()) === 0) return;
-    await cog.click();
-    const popover = page.locator("[data-pdmux-popover='card-settings']");
-    await expect(popover).toBeVisible();
-    const fit = await page.evaluate(() => {
-      const box = document.querySelector("[data-pdmux-popover]")?.getBoundingClientRect();
-      return { left: Math.round(box?.left ?? -1), right: Math.round(box?.right ?? -1), w: window.innerWidth };
+    // The host row's `⋯` menu: it opens to the side on a desktop, and a 320px screen has no side.
+    const trigger = page.locator("[data-pdmux-host-menu]").first();
+    if ((await trigger.count()) === 0) return;
+    await trigger.click();
+    const menu = page.getByTestId("host-menu");
+    await expect(menu).toBeVisible();
+    const fit = await menu.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      return { left: Math.round(box.left), right: Math.round(box.right), w: window.innerWidth };
     });
     expect(fit.left).toBeGreaterThanOrEqual(0);
-    expect(fit.right, "the popover hangs off the right edge").toBeLessThanOrEqual(fit.w);
+    expect(fit.right, "the menu hangs off the right edge").toBeLessThanOrEqual(fit.w);
     await expectViewportBound(page);
+  });
+
+  test("[TC-PDUI-167] a host row and its ⋯ are fingertip targets, shown without a hover", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await ready(page, "/terminals");
+    await page.locator("[data-testid='shell-tab-hosts']").click();
+    const row = page.locator("[data-pdmux-sidebar] [data-pdmux-host]").first();
+    await expect(row, "no host row to measure").toBeVisible();
+    const trigger = row.locator("[data-pdmux-host-menu]");
+    // A finger has no hover, so the `⋯` cannot wait for one.
+    await expect(trigger).toHaveCSS("opacity", "1");
+    const box = (await trigger.boundingBox())!;
+    const button = (await row.locator("[data-pdmux-fold]").boundingBox())!;
+    expect(Math.min(box.width, box.height), "the ⋯ is smaller than a fingertip").toBeGreaterThanOrEqual(44);
+    expect(button.height, "the row is shorter than a fingertip").toBeGreaterThanOrEqual(44);
+    // A tap near the bottom of this row belongs to this row. shadcn's `after:-inset-2` hit
+    // extension made the next row's `⋯` (later in the document, so on top) reach 8px up into it.
+    if ((await page.locator("[data-pdmux-sidebar] [data-pdmux-host]").count()) > 1) {
+      // Folded, so the next row sits right under this one (its sessions would otherwise).
+      const wasOpen = (await row.getAttribute("data-pdmux-collapsed")) === "false";
+      if (wasOpen) await row.locator("[data-pdmux-fold]").click();
+      await expect(row).toHaveAttribute("data-pdmux-collapsed", "true");
+      const owner = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest("[data-pdmux-host]")?.getAttribute("data-pdmux-host") ?? null, [box.x + box.width / 2, button.y + button.height - 3]);
+      expect(owner, "the next row's ⋯ takes taps meant for this row").toBe(await row.getAttribute("data-pdmux-host"));
+      if (wasOpen) await row.locator("[data-pdmux-fold]").click();
+    }
+    const sessions = row.locator("[data-pdmux-item='session']");
+    for (const height of await sessions.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height))) {
+      expect(height, "a session row is shorter than a fingertip").toBeGreaterThanOrEqual(44);
+    }
   });
 
   test("[TC-PDUI-160] the host list keeps only the columns a phone can show", async ({ page }) => {

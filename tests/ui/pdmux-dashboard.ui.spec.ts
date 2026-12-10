@@ -135,7 +135,8 @@ test.describe.serial("pdmux dashboard", () => {
     await expect(sidebar.locator("[data-pdmux-host]").first()).toBeVisible();
     // The terminals own the rest of the viewport, so the cards cannot push the
     // page: the column is its own scroll container, with a gutter that shows it.
-    await expectScrollable(sidebar, "host sidebar");
+    // The menu and the footer stay put; the shadcn content region between them scrolls.
+    await expectScrollable(sidebar.locator("[data-sidebar='content']"), "host sidebar");
   });
 
   test("[TC-PDUI-122] the terminal grid stays inside the viewport in every split", async ({ page }) => {
@@ -244,41 +245,6 @@ test.describe.serial("pdmux dashboard", () => {
     await expect.poll(storedMode, { timeout: 10_000 }).toBe("split4");
   });
 
-  test("[TC-PDUI-126] a card's widget toggle is remembered per host", async ({ page }) => {
-    await ready(page, "/terminals");
-    const card = page.locator("[data-pdmux-host]").first();
-    const hostId = await card.getAttribute("data-pdmux-host");
-    expect(hostId).toBeTruthy();
-    // 0.17.21: every card starts folded, and a folded card hides its widgets. Open it so
-    // the toggle has something to show, and fold it again at the end if it started folded.
-    const startedFolded = (await card.getAttribute("data-pdmux-collapsed")) === "true";
-    if (startedFolded) await card.locator("[data-pdmux-fold]").click();
-    await expect(card).toHaveAttribute("data-pdmux-collapsed", "false");
-    await expect(card.locator("[data-pdmux-widget='resources']")).toBeVisible();
-
-    await card.locator(".pdmux-cog").click();
-    const popover = page.locator("[data-pdmux-popover='card-settings']");
-    await expect(popover).toBeVisible();
-    await popover.locator("[data-pdmux-toggle='resources']").click();
-    await expect(card.locator("[data-pdmux-widget='resources']")).toHaveCount(0);
-
-    // Written per host to the server, so another device (and this reload) agrees.
-    await page.waitForTimeout(1500);
-    await ready(page, "/terminals");
-    const same = page.locator(`[data-pdmux-host='${hostId}']`);
-    await expect(same.locator("[data-pdmux-widget='resources']")).toHaveCount(0);
-
-    // Restore, so the next run starts from the same screen.
-    await same.locator(".pdmux-cog").click();
-    await page.locator("[data-pdmux-popover='card-settings'] [data-pdmux-toggle='resources']").click();
-    await expect(same.locator("[data-pdmux-widget='resources']")).toBeVisible();
-    if (startedFolded) {
-      await page.keyboard.press("Escape");
-      await same.locator("[data-pdmux-fold]").click();
-      await expect(same).toHaveAttribute("data-pdmux-collapsed", "true");
-    }
-    await page.waitForTimeout(1200);
-  });
 
   test("[TC-PDUI-215] an opened card is remembered per host, and folding is not hiding", async ({ page }) => {
     await ready(page, "/terminals");
@@ -295,8 +261,8 @@ test.describe.serial("pdmux dashboard", () => {
 
     await card.locator("[data-pdmux-fold]").click();
     await expect(card).toHaveAttribute("data-pdmux-collapsed", "false");
-    const before = await card.locator("[data-pdmux-widget]").count();
-    expect(before, "the fixture card shows nothing, so folding it would prove nothing").toBeGreaterThan(0);
+    const before = await card.locator("[data-pdmux-sessions] > li").count();
+    expect(before, "the fixture row lists nothing, so folding it would prove nothing").toBeGreaterThan(0);
 
     // Written per host to the server, so another device (and this reload) agrees. The
     // trap this guards is `sanitizeCardPrefs` dropping a key it does not know: the card
@@ -305,14 +271,14 @@ test.describe.serial("pdmux dashboard", () => {
     await ready(page, "/terminals");
     const same = page.locator(`[data-pdmux-host='${hostId}']`);
     await expect(same).toHaveAttribute("data-pdmux-collapsed", "false");
-    await expect(same.locator("[data-pdmux-widget]")).toHaveCount(before);
+    await expect(same.locator("[data-pdmux-sessions] > li")).toHaveCount(before);
 
     // ⚠ THE WIDGETS ARE HIDDEN, NOT TURNED OFF. Folding and opening again has to bring back
     // exactly what was there — if the fold wrote through the widget switches, this count would drop.
     await same.locator("[data-pdmux-fold]").click();
     await expect(same).toHaveAttribute("data-pdmux-collapsed", "true");
     await same.locator("[data-pdmux-fold]").click();
-    await expect(same.locator("[data-pdmux-widget]")).toHaveCount(before);
+    await expect(same.locator("[data-pdmux-sessions] > li")).toHaveCount(before);
     await page.waitForTimeout(1200);
   });
 
@@ -616,70 +582,42 @@ test.describe.serial("pdmux dashboard", () => {
     await openSidebar(page);
   });
 
-  test("[TC-PDUI-182] host management is reachable from the card it is about", async ({ page, request }) => {
+  test("[TC-PDUI-182] host management is reachable from the row it is about", async ({ page }) => {
     /**
-     * The card already answers "how is this machine", and management is the follow-up to
-     * that answer — so it has to be reachable from the card rather than by finding the
-     * row again in a table.
+     * One hop: the row's `⋯` menu leads to the host's own page, which carries every action.
+     * The menu is a way out, not a second host page, so none of those actions are in it.
      *
-     * ⚠ REACHABLE IS NOT THE SAME AS PRESENT, and this test used to conflate them. The
-     * panel had grown to six buttons and five reference rows; two of those buttons were
-     * the same testid as buttons already on the host page, and three existed ONLY here —
-     * so the page named after the host could not edit, disable or delete it. It is 260px
-     * wide and capped at 70dvh: an entry point, not a container. One hop, and everything
-     * it used to hold is on the page that hop leads to.
+     * ⚠ OVER THE PAGE IT WAS OPENED FROM, WITHOUT A LOAD. The old card panel was portalled
+     * outside SvelteKit's root and its link was followed as a full load: every terminal
+     * reconnected and the dialog opened over `/`. The menu is portalled too, so its item
+     * goes through the router.
      */
-    const target = await repoTarget(request);
     await ready(page, "/terminals");
     await openSidebar(page);
-
-    const card = page.locator("[data-pdmux-host]").first();
-    await expect(card).toBeVisible();
-    const openPopover = async () => {
-      await card.locator(".pdmux-cog").click();
-      await expect(page.locator("[data-pdmux-popover='card-settings']")).toBeVisible();
-    };
-
-    const label = (await card.locator("[data-pdmux-name]").textContent())?.trim() ?? "";
-    await openPopover();
-
-    // What the panel is for: the three switches, and the way out.
-    await expect(page.locator("[data-pdmux-toggle]")).toHaveCount(3);
-    await expect(page.locator("[data-testid='host-manage']")).toHaveAttribute("href", /\/hosts\//);
-
-    // ⚠ And what it must NOT carry. These are the buttons that were duplicated or
-    // stranded here; every one of them is asserted on the host page below.
+    const row = page.locator("[data-pdmux-sidebar] [data-pdmux-host]").first();
+    await expect(row).toBeVisible();
+    const label = (await row.locator("[data-pdmux-name]").textContent())?.trim() ?? "";
+    await row.hover();
+    await row.locator("[data-pdmux-host-menu]").click();
+    const menu = page.getByTestId("host-menu");
+    await expect(menu).toBeVisible();
     for (const gone of ["host-edit", "host-install", "host-toggle-enabled", "host-update", "host-remove"]) {
-      await expect(page.locator(`[data-testid='${gone}']`), `${gone} is still on the card panel`).toHaveCount(0);
+      await expect(page.locator(`[data-testid='${gone}']`), `${gone} is in the row's menu`).toHaveCount(0);
     }
 
-    // One hop, and the host's own panel carries all of it. The link still names
-    // `/hosts/<id>`, and the shell opens that host in the settings dialog over the
-    // dashboard instead of leaving it.
-    await page.locator("[data-testid='host-manage']").click();
+    await menu.getByTestId("host-menu-settings").click();
     await expect(page.getByTestId("settings-dialog")).toBeVisible();
     await expect(page.getByTestId("settings-hosts-back")).toBeVisible();
-    // Over the page it was opened from, without a document load: the link used to be
-    // followed as a full load, which reconnected every terminal and, once the grid moved
-    // to `/terminals`, left the person on the overview instead.
     await expect(page).toHaveURL((url) => url.pathname === "/terminals");
-    expect(await page.evaluate(() => performance.getEntriesByType("navigation").length && (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).name)).toMatch(/\/terminals$/);
+    expect(await page.evaluate(() => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).name)).toMatch(/\/terminals$/);
     for (const action of ["host-edit", "host-install", "host-toggle-enabled", "host-move-open", "host-remove"]) {
       await expect(page.locator(`[data-testid='${action}']`), `${action} is not on the host page`).toBeVisible();
     }
-
-    // Edit opens the shared host form, already filled in for THIS host — a blank form
-    // would mean it opened the "add" path by mistake.
-    //
-    // `clickUntil`, because the route was just reached by a client-side navigation and a
-    // click inside the hydration window is swallowed with no error — this repository's
-    // documented remedy, and the reason that helper exists.
+    // It is the right host's page: the edit form opens on that host's label.
     await clickUntil(page, "[data-testid='host-edit']", page.locator("[data-testid='host-form']"));
-    await expect(page.locator("[data-testid='host-form']")).toBeVisible();
     await expect(page.locator("[data-testid='host-label'] input, input[data-testid='host-label']")).toHaveValue(label);
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-testid='host-form']")).toBeHidden();
-    void target;
   });
 
   test("[TC-PDUI-149] the row whose detail is open looks different from every other row", async ({
@@ -964,7 +902,8 @@ test.describe.serial("pdmux dashboard", () => {
     await page.keyboard.press("Escape");
     await expectViewportBound(page);
     await openSidebar(page);
-    await expectScrollable(sidebar, "host sidebar");
+    // The menu and the footer stay put; the shadcn content region between them scrolls.
+    await expectScrollable(sidebar.locator("[data-sidebar='content']"), "host sidebar");
   });
 
   test("[TC-PDUI-125] clicking a commit shows its patch inside the viewport", async ({ page, request }) => {
@@ -1015,53 +954,37 @@ test.describe.serial("pdmux dashboard", () => {
    * layout and pointer decides size (ARCHITECTURE §7-1), so a desktop regression is
    * invisible to a phone test and vice versa.
    */
-  test("[TC-PDUI-167] the card's settings trigger and its panel are sized to be hit", async ({ page }) => {
+  test("[TC-PDUI-167] a host row's ⋯ is a 32px target that does not grow the row", async ({ page }) => {
+    /**
+     * shadcn's `SidebarMenuAction` is a 20px square; on a 32px row that is a small target
+     * beside the whole-row button that folds the host. Here it is the row's height, square,
+     * and the row stays shadcn's 32px. The touch size (44px) is the phone spec's.
+     */
     await ready(page, "/terminals");
     await openSidebar(page);
+    const row = page.locator("[data-pdmux-sidebar] [data-pdmux-host]").first();
+    await expect(row, "no host row to measure").toBeVisible();
+    await row.hover();
+    const trigger = row.locator("[data-pdmux-host-menu]");
+    await expect(trigger).toHaveCSS("opacity", "1");
+    const box = (await trigger.boundingBox())!;
+    const button = (await row.locator("[data-pdmux-fold]").boundingBox())!;
+    expect(Math.min(box.width, box.height), "the ⋯ is smaller than a 32px target").toBeGreaterThanOrEqual(32);
+    expect(Math.round(button.height), "the row grew").toBe(32);
+    expect(box.y).toBeGreaterThanOrEqual(button.y - 0.5);
+    expect(box.y + box.height).toBeLessThanOrEqual(button.y + button.height + 0.5);
+    await expect(trigger.locator("svg"), "the ⋯ went back to being a text glyph").toHaveCount(1);
+    // Off the row it gets out of the way; the row's name is what is read.
+    await page.mouse.move(0, 0);
+    await expect(trigger).toHaveCSS("opacity", "0");
 
-    const hostId = await page.locator("[data-pdmux-sidebar] [data-pdmux-host]").first().getAttribute("data-pdmux-host");
-    expect(hostId, "no card to measure a trigger on").toBeTruthy();
-    const cogSelector = `[data-pdmux-host='${hostId}'] .pdmux-cog`;
-    const trigger = await page.locator(cogSelector).evaluate((el: HTMLElement) => ({
-      w: Math.round(el.getBoundingClientRect().width),
-      h: Math.round(el.getBoundingClientRect().height),
-      head: Math.round((el.parentElement as HTMLElement).getBoundingClientRect().height),
-      drawn: el.querySelector("svg") !== null,
-    }));
-    expect(Math.min(trigger.w, trigger.h), "the settings trigger is smaller than an icon button").toBeGreaterThanOrEqual(36);
-    /*
-     * …and the size costs the column nothing. The button is pulled into the card's own
-     * padding, so the header it sits in is SHORTER than the button — the property that
-     * lets a 36px target exist on a card whose text line is 23px without adding 13px of
-     * height to every card in the fleet.
-     */
-    expect(trigger.head, "the bigger trigger grew the card header").toBeLessThan(trigger.h);
-    // Drawn, not typed: `⚙` is an emoji-presentation codepoint, so the platform chose
-    // the font and with it the weight and the size.
-    expect(trigger.drawn, "the gear went back to being a text glyph").toBe(true);
-
-    await clickUntil(page, cogSelector, page.locator("[data-pdmux-popover='card-settings']"));
-    const panel = await page.evaluate(() => ({
-      rows: [...document.querySelectorAll<HTMLElement>(".pdmux-toggle")].map((el) =>
-        Math.round(el.getBoundingClientRect().height),
-      ),
-      switches: document.querySelectorAll(".pdmux-switch").length,
-      // `button, a`: the panel's one remaining action is a LINK to the host's page —
-      // the buttons that used to be here moved onto that page. A selector that only
-      // matched `button` would report "no action rendered" for a panel that has one.
-      actions: [...document.querySelectorAll<HTMLElement>("[data-pdmux-popover-acts] button, [data-pdmux-popover-acts] a")].map((el) =>
-        Math.round(el.getBoundingClientRect().height),
-      ),
-    }));
-    // Count first, and against the other half of the row: a selector that matched
-    // nothing would make every size assertion below pass for the wrong reason.
-    expect(panel.rows.length, "no preference rows were measured at all").toBeGreaterThan(0);
-    expect(panel.switches, "a preference row lost its switch").toBe(panel.rows.length);
-    expect(panel.rows.filter((h) => h < 32), "a preference row is thinner than a menu item").toEqual([]);
-    // The app's slot. The package gives it the panel's rhythm and a floor; what it
-    // renders in it is the app's own destructive button (TC-PDUI-166 drives it).
-    expect(panel.actions.length, "the fleet action never rendered").toBeGreaterThan(0);
-    expect(panel.actions.filter((h) => h < 32), "the destructive action is thinner than a button").toEqual([]);
+    // The menu is shadcn's, at shadcn's item size like every other menu in the app.
+    await row.hover();
+    await trigger.click();
+    await expect(page.getByTestId("host-menu").locator("[role='menuitem']").first()).toBeVisible();
+    // On the menu, off the row: the `⋯` that opened it stays drawn.
+    await page.getByTestId("host-menu").hover();
+    await expect(trigger).toHaveCSS("opacity", "1");
     await expectViewportBound(page);
   });
 });
@@ -1171,8 +1094,9 @@ test.describe.serial("pdmux shell fleet controls", () => {
      * typing gate, and the shell has to notice just the same.
      */
     const card = page.locator(`[data-pdmux-host='${hostId}']`);
-    await clickUntil(page, `[data-pdmux-host='${hostId}'] .pdmux-cog`, page.locator("[data-testid='host-manage']"));
-    await page.locator("[data-testid='host-manage']").click();
+    await card.hover();
+    await clickUntil(page, `[data-pdmux-host='${hostId}'] [data-pdmux-host-menu]`, page.getByTestId("host-menu-settings"));
+    await page.getByTestId("host-menu-settings").click();
     await expect(page.getByTestId("settings-hosts-back")).toBeVisible();
     await clickUntil(page, "[data-testid='host-remove']", page.locator("[data-testid='host-delete-input']"));
 
@@ -1766,7 +1690,10 @@ test.describe("agent updates on the sidebar", () => {
     const { updates } = await withHosts(page, [OUTDATED]);
     await page.goto("/terminals");
 
-    await page.locator(`[data-pdmux-host="${OUTDATED.id}"] [data-pdmux-update]`).click();
+    // The row marks it; its `⋯` menu acts on it.
+    await page.locator(`[data-pdmux-host="${OUTDATED.id}"]`).hover();
+    await page.locator(`[data-pdmux-host="${OUTDATED.id}"] [data-pdmux-host-menu]`).click();
+    await page.getByTestId("host-menu-update").click();
 
     const popover = page.getByTestId("agent-update-popover");
     await expect(popover).toBeVisible();
@@ -1802,5 +1729,9 @@ test.describe("agent updates on the sidebar", () => {
     // Not a disabled button — not a button at all, so a second POST is structurally
     // impossible rather than merely discouraged.
     await expect(page.locator(`[data-pdmux-host="${busy.id}"] button[data-pdmux-update]`)).toHaveCount(0);
+    await page.locator(`[data-pdmux-host="${busy.id}"]`).hover();
+    await page.locator(`[data-pdmux-host="${busy.id}"] [data-pdmux-host-menu]`).click();
+    await expect(page.getByTestId("host-menu")).toBeVisible();
+    await expect(page.getByTestId("host-menu-update"), "a second update is offered while one runs").toHaveCount(0);
   });
 });

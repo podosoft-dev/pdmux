@@ -203,7 +203,7 @@ async function column(page: Page): Promise<Record<string, Rect | null> & { cards
     const user = document.querySelector("[data-testid='shell-sidebar-user']");
     const userBox = user?.getBoundingClientRect();
     const hit = userBox ? document.elementFromPoint(userBox.x + userBox.width / 2, userBox.y + userBox.height / 2) : null;
-    const cards = [...sidebar.querySelectorAll(".pdmux-card")];
+    const cards = [...sidebar.querySelectorAll("[data-pdmux-host]")];
     return {
       sidebar: rect(sidebar),
       head: rect(document.querySelector("[data-testid='shell-sidebar-head']")),
@@ -229,7 +229,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }])
     await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: fleet }) : route.fallback()));
     await ready(page, "/terminals");
     await openSidebar(page);
-    await expect(page.locator("[data-pdmux-sidebar] .pdmux-card")).toHaveCount(14);
+    await expect(page.locator("[data-pdmux-sidebar] [data-pdmux-host]")).toHaveCount(14);
     await page.locator("[data-pdmux-sidebar]").screenshot({ path: test.info().outputPath(`column-${size.width}-top.png`) });
 
     const top = await column(page);
@@ -258,14 +258,17 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }])
     expect(top.userRowHit, "rows scrolling under the footer cover the user row").toBe(true);
 
     // Scrolled to the end: still pinned, and the last row and the add row end above it.
-    await page.locator("[data-pdmux-sidebar]").evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
+    // The head, the menu and the footer stay put: shadcn's content region is what scrolls.
+    await page.locator("[data-pdmux-sidebar] [data-sidebar='content']").evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
     await page.waitForTimeout(150);
     await page.locator("[data-pdmux-sidebar]").screenshot({ path: test.info().outputPath(`column-${size.width}-end.png`) });
     const end = await column(page);
     expect(end.lastName).toBe("nav-fleet-13");
     expect(Math.abs(end.foot!.bottom - end.sidebar!.bottom)).toBeLessThanOrEqual(1);
     expect(end.cards.at(-1)!.bottom, "the footer covers the last host").toBeLessThanOrEqual(end.foot!.y + 0.5);
-    expect(end.add!.bottom, "the footer covers the add row").toBeLessThanOrEqual(end.foot!.y + 0.5);
+    // "Add host" is the hosts label's own `+`, not a row after the last host.
+    expect(top.add!.y, "the add action left the hosts label").toBeGreaterThanOrEqual(top.label!.y - 0.5);
+    expect(top.add!.bottom).toBeLessThanOrEqual(top.label!.bottom + 0.5);
     expect(end.userRowHit).toBe(true);
   });
 }
