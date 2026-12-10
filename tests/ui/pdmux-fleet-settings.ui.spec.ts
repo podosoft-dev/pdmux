@@ -136,7 +136,7 @@ test.describe.serial("pdmux fleet settings", () => {
     await page.locator("[data-testid='fleet-tab-sweep']").click();
     await page.getByRole("button", { name: "Help: Delete a host after (days of silence)", exact: true }).click();
     const sweep = page.locator("[data-testid='info-hint-content']");
-    await expect(sweep).toContainText(/tokens and history|토큰·이력/);
+    await expect(sweep).toContainText(/tokens and history|토큰 및 이력/);
     await expect(sweep).toContainText(/Register them again|재등록/);
     await page.keyboard.press("Escape");
     // Off is the shipped state and the card says so rather than leaving `0` to be read.

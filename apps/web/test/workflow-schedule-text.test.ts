@@ -29,7 +29,7 @@ describe("[TC-PDFLOW-025] a schedule reads as a sentence, not a cron", () => {
     expect(describeShape({ kind: "hours", every: 1, start: 0, minute: 5 }, en, "en")).toBe("Every hour at :05");
     expect(describeShape({ kind: "daily", hour: 9, minute: 0 }, en, "en")).toBe("Every day at 9:00 AM");
     expect(describeShape({ kind: "weekdays", hour: 18, minute: 30 }, ko, "ko")).toBe("평일 오후 6:30");
-    expect(describeShape({ kind: "weekly", days: [1, 3], hour: 9, minute: 0 }, ko, "ko")).toBe("매주 월·수 오전 9:00");
+    expect(describeShape({ kind: "weekly", days: [1, 3], hour: 9, minute: 0 }, ko, "ko")).toBe("매주 월, 수 오전 9:00");
     expect(describeShape({ kind: "monthly", day: 1, hour: 9, minute: 0 }, ko, "ko")).toBe("매월 1일 오전 9:00");
   });
 

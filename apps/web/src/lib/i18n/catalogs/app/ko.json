@@ -7,8 +7,8 @@
   },
   "vm": {
     "settings": {
-      "title": "VM 프로바이더",
-      "description": "VM 이 도는 플랫폼을 연결하면 pdmux 에서 호스트를 만들고·깨우고·재우고·다시 시작할 수 있습니다.",
+      "title": "VM 제공자",
+      "description": "VM 이 실행되는 플랫폼을 연결하면 pdmux 에서 호스트를 만들고, 깨우고, 재우고, 다시 시작할 수 있습니다.",
       "platform": {
         "label": "플랫폼",
         "proxmox": "Proxmox VE",
@@ -16,25 +16,25 @@
         "azure": "Azure",
         "soon": "준비 중"
       },
-      "empty": "연결된 VM 프로바이더가 없습니다.",
-      "add": "프로바이더 추가",
+      "empty": "연결된 VM 제공자가 없습니다.",
+      "add": "제공자 추가",
       "edit": "편집",
       "test": "연결 시험",
       "testing": "시험하는 중…",
       "remove": "삭제",
-      "removeTitle": "프로바이더 {name} 을(를) 삭제할까요?",
-      "removeBody": "연결만 지웁니다. VM 은 건드리지 않습니다. 먼저 이 프로바이더의 VM 연결을 해제하거나 VM 을 삭제하세요.",
+      "removeTitle": "제공자 {name} 을(를) 삭제할까요?",
+      "removeBody": "연결만 지웁니다. VM 은 건드리지 않습니다. 먼저 이 제공자의 VM 연결을 해제하거나 VM 을 삭제하세요.",
       "removed": "{name} 을(를) 삭제했습니다",
       "saved": "{name} 을(를) 저장했습니다",
       "tested": "{name} 이(가) 응답했습니다",
-      "inUse": "이 프로바이더에 연결된 VM 이 {count}개 남아 있습니다",
+      "inUse": "이 제공자에 연결된 VM 이 {count}개 남아 있습니다",
       "machines": "VM {count}개",
       "newMachines": "새 VM: {summary}",
       "neverTested": "아직 시험하지 않음",
       "lastOk": "{when} 연결 확인",
       "lastError": "{when} 실패: {error}",
       "form": {
-        "titleNew": "VM 프로바이더 추가",
+        "titleNew": "VM 제공자 추가",
         "titleEdit": "{name} 편집",
         "kind": "플랫폼",
         "name": "이름",
@@ -98,7 +98,7 @@
         "poolPrivs": "VM.Audit, VM.PowerMgmt, VM.Clone, VM.Allocate, VM.Config.* (재우기 전 백업을 쓰면 + VM.Backup)",
         "template": "템플릿",
         "templatePrivs": "VM.Clone, VM.Audit",
-        "storage": "VM 디스크·백업 저장소",
+        "storage": "VM 디스크와 백업 저장소",
         "storagePrivs": "Datastore.AllocateSpace, Datastore.Audit",
         "network": "네트워크(브리지의 SDN 존)",
         "networkPrivs": "SDN.Use",
@@ -109,21 +109,21 @@
     },
     "section": {
       "title": "가상 머신",
-      "description": "이 호스트 뒤의 VM — VM 프로바이더에 있는 그 VM 입니다.",
-      "provider": "프로바이더",
+      "description": "이 호스트 뒤의 VM — VM 제공자에 있는 그 VM 입니다.",
+      "provider": "제공자",
       "location": "노드",
       "vmid": "VM 번호",
       "state": "상태",
       "link": "VM 연결",
-      "linkHint": "이미 있는 VM 을 이 호스트에 연결하면 여기서 깨우고·재우고·다시 시작할 수 있습니다.",
+      "linkHint": "이미 있는 VM 을 이 호스트에 연결하면 여기서 깨우고, 재우고, 다시 시작할 수 있습니다.",
       "linkSubmit": "연결",
       "linked": "{name} 을(를) 연결했습니다",
-      "noProviders": "연결된 VM 프로바이더가 없습니다. 관리자가 설정에서 연결합니다.",
+      "noProviders": "연결된 VM 제공자가 없습니다. 관리자가 설정에서 연결합니다.",
       "unlink": "연결 해제",
       "unlinkTitle": "{name} 연결을 해제할까요?",
       "unlinkBody": "VM 자체는 그대로입니다. 이 호스트가 전원을 관리하지 않게 될 뿐입니다.",
       "unlinked": "{name} 연결을 해제했습니다",
-      "chooseProvider": "프로바이더 선택",
+      "chooseProvider": "제공자 선택",
       "chooseNode": "노드 선택",
       "created": "pdmux 가 만듦",
       "linkedOrigin": "연결됨"
@@ -136,7 +136,7 @@
       "stopped": "꺼짐",
       "paused": "일시정지",
       "unknown": "상태를 알 수 없음",
-      "missing": "프로바이더에 없음"
+      "missing": "제공자에 없음"
     },
     "action": {
       "wake": "깨우기",
@@ -169,8 +169,8 @@
     },
     "step": {
       "backup": "먼저 백업하는 중",
-      "request": "프로바이더에 요청하는 중",
-      "wait": "프로바이더를 기다리는 중",
+      "request": "제공자에 요청하는 중",
+      "wait": "제공자를 기다리는 중",
       "clone": "템플릿 복제 중",
       "configure": "설정하는 중",
       "firmware": "등록 코드 전달 중",
@@ -179,7 +179,7 @@
       "enroll": "에이전트를 기다리는 중",
       "clear": "마무리하는 중",
       "stop": "전원을 끄는 중",
-      "remove": "프로바이더에서 삭제하는 중",
+      "remove": "제공자에서 삭제하는 중",
       "release": "호스트를 정리하는 중"
     },
     "progress": "{operation} · {name} 님 요청 · {seconds}초",
@@ -189,7 +189,7 @@
       "asleep": "재워 둔 VM 입니다",
       "off": "꺼져 있는 VM 입니다",
       "paused": "일시정지된 VM 입니다",
-      "missing": "프로바이더에서 이 VM 을 찾을 수 없습니다",
+      "missing": "제공자에서 이 VM 을 찾을 수 없습니다",
       "waiting": "에이전트 연결을 기다리는 중…",
       "noPermission": "켜려면 관리자에게 요청하세요"
     },
@@ -206,24 +206,24 @@
       "VM_BACKUP_FAILED": "재우기 전 백업에 실패해 재우지 않았습니다",
       "VM_OPERATION_IN_PROGRESS": "{name} 님이 이 VM 을 바꾸는 중입니다",
       "VM_ACTION_NOT_AVAILABLE": "지금 상태에서는 할 수 없습니다",
-      "VM_PROVIDER_FORBIDDEN": "프로바이더 자격증명에 이 권한이 없습니다",
-      "VM_PROVIDER_UNAVAILABLE": "프로바이더에 연결할 수 없습니다",
-      "VM_PROVIDER_TIMEOUT": "프로바이더가 제때 응답하지 않았습니다",
-      "VM_PROVIDER_TLS_FAILED": "프로바이더 인증서를 확인할 수 없습니다",
-      "VM_PROVIDER_AUTH_FAILED": "프로바이더가 자격증명을 거부했습니다",
-      "VM_NOT_FOUND": "프로바이더에 그런 VM 이 없습니다",
-      "VM_LOCKED": "프로바이더에서 다른 작업이 이 VM 을 쓰는 중입니다",
+      "VM_PROVIDER_FORBIDDEN": "제공자 자격증명에 이 권한이 없습니다",
+      "VM_PROVIDER_UNAVAILABLE": "제공자에 연결할 수 없습니다",
+      "VM_PROVIDER_TIMEOUT": "제공자가 제때 응답하지 않았습니다",
+      "VM_PROVIDER_TLS_FAILED": "제공자 인증서를 확인할 수 없습니다",
+      "VM_PROVIDER_AUTH_FAILED": "제공자가 자격증명을 거부했습니다",
+      "VM_NOT_FOUND": "제공자에 그런 VM 이 없습니다",
+      "VM_LOCKED": "제공자에서 다른 작업이 이 VM 을 쓰는 중입니다",
       "VM_ENROLL_TIMEOUT": "VM 이 15분 안에 등록되지 않았습니다 — 템플릿이 첫 부팅 때 등록하도록 되어 있어야 합니다",
-      "VM_ID_RANGE_FULL": "프로바이더 번호 범위에 VM·백업이 없는 빈 번호가 없습니다",
-      "VM_TEMPLATE_REQUIRED": "템플릿을 고르거나 프로바이더에 기본 템플릿을 정하세요",
+      "VM_ID_RANGE_FULL": "제공자 번호 범위에 VM 과 백업이 모두 없는 빈 번호가 없습니다",
+      "VM_TEMPLATE_REQUIRED": "템플릿을 고르거나 제공자에 기본 템플릿을 정하세요",
       "VM_DELETE_NAME_MISMATCH": "입력한 이름이 VM 이름과 다릅니다",
       "VM_NOT_CREATED_BY_PDMUX": "pdmux 가 만든 VM 만 삭제할 수 있습니다. 이 VM 은 연결 해제하세요",
-      "VM_ID_TAKEN": "프로바이더에서 다른 VM 이 그 번호를 먼저 썼습니다",
+      "VM_ID_TAKEN": "제공자에서 다른 VM 이 그 번호를 먼저 썼습니다",
       "VM_DELETE_FAILED": "삭제하려고 VM 전원을 끄지 못했습니다",
-      "VM_TASK_FAILED": "프로바이더 작업이 실패했습니다",
+      "VM_TASK_FAILED": "제공자 작업이 실패했습니다",
       "VM_ALREADY_LINKED": "이 호스트에는 이미 VM 이 있습니다",
-      "VM_PROVIDER_IN_USE": "이 프로바이더에 연결된 VM 이 남아 있습니다",
-      "VM_PROVIDER_NAME_TAKEN": "같은 이름의 프로바이더가 이미 있습니다",
+      "VM_PROVIDER_IN_USE": "이 제공자에 연결된 VM 이 남아 있습니다",
+      "VM_PROVIDER_NAME_TAKEN": "같은 이름의 제공자가 이미 있습니다",
       "VM_PROVIDER_CA_INVALID": "CA 인증서를 PEM 인증서로 읽을 수 없습니다",
       "generic": "VM 작업에 실패했습니다({code})"
     },
@@ -233,15 +233,15 @@
     "create": {
       "tabInstall": "직접 설치",
       "tabVm": "VM 만들기",
-      "hint": "프로바이더의 템플릿으로 새 VM 을 만듭니다. 첫 부팅 때 스스로 등록하므로 붙여 넣을 것이 없습니다.",
-      "provider": "프로바이더",
+      "hint": "제공자의 템플릿으로 새 VM 을 만듭니다. 첫 부팅 때 스스로 등록하므로 붙여 넣을 것이 없습니다.",
+      "provider": "제공자",
       "template": "템플릿",
-      "templateDefault": "{name}(프로바이더 기본값)",
+      "templateDefault": "{name}(제공자 기본값)",
       "cores": "코어",
       "memory": "메모리(GB)",
       "submit": "만들기",
       "accepted": "{name} 을(를) 만드는 중입니다 — 등록되면 바로 보입니다",
-      "noTemplate": "이 프로바이더에는 템플릿이 없고 기본 템플릿도 정해져 있지 않습니다.",
+      "noTemplate": "이 제공자에는 템플릿이 없고 기본 템플릿도 정해져 있지 않습니다.",
       "disk": "디스크(GB)",
       "templateTagged": "{name}(자동)"
     },
@@ -606,7 +606,7 @@
       "bulkNothing": "선택한 호스트 중 업데이트할 수 있는 것이 없습니다.",
       "bulkDelete": "삭제",
       "bulkDeleteTitle": "{count}개 호스트 삭제",
-      "bulkDeleteWarning": "되돌릴 수 없습니다. 각 호스트의 서비스·토큰·등록 코드·수집된 이력이 함께 삭제되고 에이전트 연결이 끊깁니다 — 그 머신들에는 에이전트가 남아 있어 새 코드로 다시 등록하기 전까지 거부됩니다. 삭제하려면 삭제할 개수 {count} 를 입력하세요.",
+      "bulkDeleteWarning": "되돌릴 수 없습니다. 각 호스트의 서비스, 토큰, 등록 코드, 수집된 이력이 함께 삭제되고 에이전트 연결이 끊깁니다 — 그 머신들에는 에이전트가 남아 있어 새 코드로 다시 등록하기 전까지 거부됩니다. 삭제하려면 삭제할 개수 {count} 를 입력하세요.",
       "bulkDeleted": "{count}개 호스트를 삭제했습니다",
       "bulkDeleteFailed": "{count}개 호스트를 삭제하지 못했습니다",
       "selectAll": "전체 선택",
@@ -642,8 +642,8 @@
       "runHint": "호스트에서 실행하세요:",
       "osLinux": "Linux",
       "osMacos": "macOS",
-      "serviceLinux": "systemd 서비스로 등록되어 재부팅·크래시 뒤에도 스스로 돌아옵니다. amd64·arm64 는 자동으로 판별합니다.",
-      "serviceMacos": "launchd 데몬으로 등록되어 재부팅·크래시 뒤에도 스스로 돌아옵니다. Intel·Apple Silicon 은 자동으로 판별합니다.",
+      "serviceLinux": "systemd 서비스로 등록되어 재부팅이나 크래시 뒤에도 다시 실행됩니다. amd64와 arm64는 자동으로 판별합니다.",
+      "serviceMacos": "launchd 데몬으로 등록되어 재부팅이나 크래시 뒤에도 다시 실행됩니다. Intel과 Apple Silicon은 자동으로 판별합니다.",
       "minting": "등록 코드를 발급하는 중…",
       "copyCommand": "명령 복사",
       "regenerate": "재발급",
@@ -689,7 +689,7 @@
       "noRepos": "이 호스트에서 수집된 저장소가 아직 없습니다",
       "noHost": "호스트를 선택하세요",
       "detach": "새 창으로 열기",
-      "refs": "브랜치·태그",
+      "refs": "브랜치와 태그",
       "head": "HEAD",
       "detachedHead": "detached",
       "uncommittedRow": "미커밋 {count}건",
@@ -727,14 +727,14 @@
     },
     "hosts": {
       "title": "호스트",
-      "subtitle": "호스트를 등록하고 에이전트 설치·연결 상태를 관리합니다.",
+      "subtitle": "호스트를 등록하고 에이전트 설치와 연결 상태를 관리합니다.",
       "add": "호스트 추가",
       "edit": "수정",
       "editTitle": "호스트 수정",
       "addTitle": "호스트 추가",
       "delete": "삭제",
       "deleteTitle": "호스트 삭제",
-      "deleteWarning": "되돌릴 수 없습니다. 서비스·토큰·등록 코드·수집된 이력이 함께 삭제되고 에이전트 연결이 끊깁니다 — 그 머신에는 에이전트가 남아 있어 새 코드로 다시 등록하기 전까지 거부됩니다. 삭제하려면 {label} 을(를) 입력하세요.",
+      "deleteWarning": "되돌릴 수 없습니다. 서비스, 토큰, 등록 코드, 수집된 이력이 함께 삭제되고 에이전트 연결이 끊깁니다 — 그 머신에는 에이전트가 남아 있어 새 코드로 다시 등록하기 전까지 거부됩니다. 삭제하려면 {label} 을(를) 입력하세요.",
       "moveUp": "위로",
       "moveDown": "아래로",
       "enable": "활성화",
@@ -770,7 +770,7 @@
       "moveAction": "호스트 옮기기",
       "moveEmail": "옮겨받을 계정의 이메일",
       "moveWarning": "\"{label}\" 이 이 계정의 목록에서 사라지고 그 계정에 나타납니다.",
-      "moveKeeps": "에이전트는 그대로 돌고 재설치하지 않습니다. 토큰·서비스·저장소·이력은 호스트를 따라가며, 외부 연결은 먼저 제거해야 합니다.",
+      "moveKeeps": "에이전트는 계속 실행되고 재설치하지 않습니다. 토큰, 서비스, 저장소, 이력은 호스트를 따라가며, 외부 연결은 먼저 제거해야 합니다.",
       "moveExternalAccess": "다른 계정으로 옮기기 전에 이 호스트의 외부 연결을 제거하세요.",
       "dangerTitle": "호스트",
       "dangerIntro": "호스트를 삭제하면 연결 토큰과 이력도 삭제됩니다. 삭제는 되돌릴 수 없습니다.",
@@ -779,8 +779,8 @@
     "hostsLink": "호스트",
     "fleet": {
       "title": "호스트 공통 설정",
-      "subtitle": "호스트에 공통으로 적용할 수집·보관 설정입니다.",
-      "scopeNote": "현재 작업공간의 호스트에 적용됩니다. 연결된 에이전트에는 바로 반영됩니다.",
+      "subtitle": "호스트에 공통으로 적용할 수집과 보관 설정입니다.",
+      "scopeNote": "현재 작업공간의 호스트에 적용됩니다. 연결된 에이전트에는 바로 적용됩니다.",
       "save": "저장",
       "saving": "저장 중…",
       "saved": "호스트 공통 설정을 저장했습니다",
@@ -805,7 +805,7 @@
         },
         "caps": {
           "title": "상한",
-          "blurb": "수집할 커밋·파일·텍스트의 크기를 제한합니다."
+          "blurb": "수집할 커밋, 파일, 텍스트의 크기를 제한합니다."
         },
         "lists": {
           "title": "목록",
@@ -847,7 +847,7 @@
         },
         "metricStepSec": {
           "label": "지표 저장 간격(초)",
-          "why": "CPU·메모리·디스크 기록을 저장하는 간격입니다. 간격을 늘리면 저장 공간을 줄일 수 있습니다."
+          "why": "CPU, 메모리, 디스크 기록을 저장하는 간격입니다. 간격을 늘리면 저장 공간을 줄일 수 있습니다."
         },
         "metricRetentionDays": {
           "label": "지표 보관 기간(일)",
@@ -882,8 +882,8 @@
           "why": "사용량을 수집할 코딩 CLI 목록입니다."
         },
         "staleHostRetentionDays": {
-          "label": "조용한 호스트를 삭제하기까지(일)",
-          "why": "0이면 자동 삭제하지 않습니다. 지정한 기간 동안 연결이 없는 호스트는 토큰·이력과 함께 삭제되며, 다시 연결하려면 재등록해야 합니다."
+          "label": "연결 없는 호스트를 삭제하기까지(일)",
+          "why": "0이면 자동 삭제하지 않습니다. 지정한 기간 동안 연결이 없는 호스트는 토큰 및 이력과 함께 삭제되며, 다시 연결하려면 재등록해야 합니다."
         },
         "mcpUserTokens": {
           "label": "호스트 전체 토큰 허용",
@@ -900,18 +900,18 @@
       },
       "sweep": {
         "offNote": "0 — 어떤 호스트도 자동으로 삭제되지 않습니다. 배포 기본값입니다.",
-        "onNote": "켜져 있습니다. 창보다 오래 조용한 호스트는 다음 쓸기에서 삭제되고, 목록은 그 전 7일 동안 미리 알립니다.",
-        "neverSwept": "한 번도 접속한 적 없는 호스트는 절대 쓸려가지 않습니다 — 마지막 접속 기록이 없는 행은 아직 설치를 못 돌린 머신입니다.",
+        "onNote": "켜져 있습니다. 설정한 기간보다 오래 연결이 없는 호스트는 다음 자동 삭제 때 삭제되고, 목록은 그 전 7일 동안 미리 알립니다.",
+        "neverSwept": "한 번도 접속한 적 없는 호스트는 절대 삭제되지 않습니다 — 마지막 접속 기록이 없는 행은 아직 설치 명령을 실행하지 않은 머신입니다.",
         "armTitle": "호스트 자동 삭제를 켭니다",
-        "armWarning": "창보다 오래 조용한 호스트는 다음 쓸기에서 삭제되고 에이전트 토큰·등록 코드·서비스·수집 이력이 함께 사라집니다. 그 머신들은 누군가 다시 등록하고 설치 명령을 다시 돌릴 때까지 거부됩니다. 되돌릴 수 없습니다.",
+        "armWarning": "설정한 기간보다 오래 연결이 없는 호스트는 다음 자동 삭제 때 삭제되고 에이전트 토큰, 등록 코드, 서비스, 수집 이력이 함께 사라집니다. 그 머신들은 누군가 다시 등록하고 설치 명령을 다시 실행할 때까지 거부됩니다. 되돌릴 수 없습니다.",
         "armConfirm": "삭제를 켠다",
-        "atRisk": "이미 {days}일을 넘긴 호스트가 {count}대 있고, 다음 쓸기에서 사라집니다:",
-        "atRiskNone": "오늘 기준 {days}일을 넘긴 호스트는 없어서 다음 쓸기는 아무것도 가져가지 않습니다 — 다만 이후 그만큼 조용해지는 호스트는 가져갑니다.",
+        "atRisk": "이미 {days}일을 넘긴 호스트가 {count}대 있고, 다음 자동 삭제 때 삭제됩니다:",
+        "atRiskNone": "오늘 기준 {days}일을 넘긴 호스트는 없어서 다음 자동 삭제 때 삭제되는 호스트는 없습니다 — 다만 이후 그만큼 연결이 없는 호스트는 삭제됩니다.",
         "typeDays": "적용하려면 {days} 를 입력하세요."
       },
       "tabs": {
         "collection": "수집",
-        "limits": "한도·목록",
+        "limits": "한도와 목록",
         "access": "CLI 토큰",
         "automation": "자동화",
         "integrations": "연동",
@@ -927,7 +927,7 @@
       "connectedToast": "Cloudflare를 연결했습니다",
       "disconnectedToast": "Cloudflare 연결을 해제했습니다",
       "apiToken": "Cloudflare API 토큰",
-      "apiTokenPlaceholder": "Tunnel·DNS·Access 권한이 있는 토큰",
+      "apiTokenPlaceholder": "Tunnel, DNS, Access 권한이 있는 토큰",
       "permissions": "필요 권한: Cloudflare Tunnel Edit, DNS Edit, Access Apps and Policies Write. 토큰은 암호화해 저장하며 브라우저로 다시 보내지 않습니다.",
       "discover": "토큰 확인",
       "discovering": "확인 중…",
@@ -969,7 +969,7 @@
       "noTlsVerify": "신뢰되지 않는 원본 인증서 허용",
       "noTlsVerifyHint": "자체 서명 인증서를 쓰는 로컬 HTTPS 서비스에만 사용하세요. 브라우저 쪽 TLS는 계속 Cloudflare가 관리합니다.",
       "accessPolicyApplied": "DNS가 트래픽을 받기 전에 재사용 정책 “{policy}”을 적용합니다.",
-      "publicWarning": "인터넷의 누구나 이 호스트명에 접근할 수 있습니다. 서비스 자체 인증·권한 검사가 반드시 필요합니다.",
+      "publicWarning": "인터넷의 누구나 이 호스트명에 접근할 수 있습니다. 서비스 자체 인증과 권한 검사가 반드시 필요합니다.",
       "publicConfirm": "이 호스트명이 인터넷에 완전히 공개되는 것을 이해했습니다.",
       "publicConfirmation": "저장하기 전에 완전 공개를 확인하세요",
       "exposureSaved": "외부 연결을 저장했습니다",
@@ -1045,12 +1045,12 @@
       "editTitle": "경로 수정",
       "path": "경로",
       "pathHint": "그 호스트 위의 절대경로입니다.",
-      "pathDepthWarning": "체크아웃 자체이거나, 체크아웃들을 담고 있는 디렉토리까지만 봅니다(한 단계). 하위 디렉토리를 재귀로 훑지 않습니다.",
+      "pathDepthWarning": "체크아웃 자체이거나, 체크아웃들을 담고 있는 디렉토리까지만 봅니다(한 단계). 하위 디렉토리를 재귀로 검색하지 않습니다.",
       "pathPlaceholder": "/home/you/work",
       "status": "상태",
       "found": "정상",
       "pending": "확인 중",
-      "pendingHint": "에이전트가 아직 이 경로를 훑지 않았습니다. git 검사는 주기적으로 돌기 때문에 최대 {sec}초까지 걸립니다.",
+      "pendingHint": "에이전트가 아직 이 경로를 검사하지 않았습니다. git 검사는 주기적으로 실행되기 때문에 최대 {sec}초까지 걸립니다.",
       "missing": "없음",
       "empty": "저장소 없음",
       "off": "꺼짐",
@@ -1081,8 +1081,8 @@
       "exposed": "외부 접근 가능",
       "unnamed": "알 수 없음",
       "register": "서비스로 등록",
-      "showFolded": "시스템·임시 포트 {count}개 보기",
-      "hideFolded": "시스템·임시 포트 숨기기",
+      "showFolded": "시스템과 임시 포트 {count}개 보기",
+      "hideFolded": "시스템과 임시 포트 숨기기",
       "foldedNote": "운영체제나 브라우저가 쓰는 포트, 그리고 재시작할 때마다 번호가 바뀌는 임시 포트라 따로 모아 두었습니다.",
       "fold": {
         "ephemeral": "임시 포트",
@@ -1094,7 +1094,7 @@
       "unreported": "이 호스트의 에이전트가 오래되어 열린 포트를 보고하지 못합니다. 포트가 없다는 뜻이 아니라 확인하지 못한 것입니다. 에이전트를 업데이트하면 여기에 표시됩니다.",
       "search": "포트 번호나 프로세스 이름으로 검색",
       "searchNoMatch": "검색과 일치하는 포트가 없습니다.",
-      "searchIncludesFolded": "검색은 시스템·임시 포트까지 함께 찾습니다."
+      "searchIncludesFolded": "검색은 시스템과 임시 포트까지 함께 찾습니다."
     },
     "sidebarToggle": "호스트 카드 접기/펴기",
     "tabs": {
@@ -1112,9 +1112,9 @@
       "dropped": "출력 속도를 따라가기 위해 {count} 바이트를 버렸습니다",
       "hostOffline": "호스트가 오프라인입니다. 에이전트가 다시 연결될 때까지 재시도합니다…",
       "missingTarget": "터미널 대상이 지정되지 않았습니다",
-      "reconnecting": "터미널 중계에 다시 연결하는 중…",
+      "reconnecting": "터미널에 다시 연결하는 중…",
       "restored": "터미널에 다시 연결했습니다",
-      "unavailable": "터미널 중계에 연결할 수 없습니다",
+      "unavailable": "터미널에 연결할 수 없습니다",
       "failed": "터미널이 오류로 중단되었습니다: {message}"
     },
     "title": "대시보드",
@@ -1144,7 +1144,7 @@
       "expiryLabel": "만료",
       "expiryNever": "없음",
       "expiryDays": "{days}일",
-      "expiryHint": "호스트의 에이전트는 자기 자격증명을 스스로 갱신하지 못하므로, 실제로 쓰는 머신에는 “없음”을 씁니다. 잠깐 띄우는 에이전트에만 기간을 정하세요 — 그러면 쓸 수 있는 키를 계속 들고 있지 않고 스스로 멈춥니다.",
+      "expiryHint": "호스트의 에이전트는 자기 자격증명을 스스로 갱신하지 못하므로, 실제로 쓰는 머신에는 “없음”을 씁니다. 잠깐 실행하는 에이전트에만 기간을 정하세요 — 그러면 쓸 수 있는 키를 계속 보관하지 않고 스스로 멈춥니다.",
       "expired": "만료됨",
       "expiresOn": "{date} 까지"
     },
@@ -1165,7 +1165,7 @@
     },
     "mcp": {
       "title": "코딩 CLI 연결",
-      "intro": "이 호스트를 Codex·Claude Code에 연결합니다.",
+      "intro": "이 호스트를 Codex 또는 Claude Code에 연결합니다.",
       "endpoint": "MCP 주소",
       "osTitle": "그 호스트의 OS",
       "osLinux": "Linux",
@@ -1198,10 +1198,10 @@
       "until": "{date} 까지",
       "createdTitle": "키가 발급됐습니다",
       "createdHint": "지금 복사하세요. 전체 값은 다시 보이지 않습니다.",
-      "createdEnvHint": "CLI 가 도는 환경의 {envVar} 로 설정하세요.",
+      "createdEnvHint": "CLI 가 실행되는 환경의 {envVar} 로 설정하세요.",
       "copyKey": "키 복사",
       "summaryKeys": "키 {count}개",
-      "summaryNone": "키 없음 — CLI 를 붙이려면 여기서",
+      "summaryNone": "키 없음 — CLI 를 연결하려면 여기서",
       "expand": "코딩 CLI 연결 펼치기",
       "collapse": "코딩 CLI 연결 접기",
       "keyPrefix": "키",
@@ -1215,7 +1215,7 @@
     },
     "mcpTokens": {
       "title": "코딩 CLI 접근",
-      "blurb": "Codex·Claude Code에서 접근 가능한 모든 호스트를 관리합니다. 한 호스트만 연결하려면 해당 호스트의 키를 사용하세요.",
+      "blurb": "Codex 또는 Claude Code에서 접근 가능한 모든 호스트를 관리합니다. 한 호스트만 연결하려면 해당 호스트의 키를 사용하세요.",
       "endpointTitle": "CLI 연결",
       "envHint": "CLI를 실행하는 환경의 {envVar}에 토큰을 저장하세요. 설정 파일이나 Git에는 넣지 마세요.",
       "copyConfig": "설정 복사",
@@ -1251,24 +1251,24 @@
         "read": {
           "name": "읽기 전용",
           "can": [
-            "호스트·지표·세션·서비스·Git·CLI 사용량 조회"
+            "호스트, 지표, 세션, 서비스, Git, CLI 사용량 조회"
           ],
           "cannot": [
             "명령 실행이나 호스트 변경",
-            "자격증명 발급·폐기"
+            "자격증명 발급과 폐기"
           ]
         },
         "operate": {
           "name": "운영",
           "can": [
             "읽기 전용의 모든 기능",
-            "호스트 등록·수정 및 에이전트 설치 명령 발급",
+            "호스트 등록과 수정, 에이전트 설치 명령 발급",
             "호스트에서 명령 실행"
           ],
           "cannot": [
-            "호스트·서비스·저장소 삭제",
+            "호스트, 서비스, 저장소 삭제",
             "여러 호스트 일괄 업데이트",
-            "자격증명 발급·폐기"
+            "자격증명 발급과 폐기"
           ]
         },
         "admin": {
@@ -1279,7 +1279,7 @@
             "여러 호스트 일괄 업데이트"
           ],
           "cannot": [
-            "자격증명 발급·폐기",
+            "자격증명 발급과 폐기",
             "호스트 공통 설정 변경",
             "작업공간 밖의 호스트 접근"
           ]
@@ -1385,11 +1385,11 @@
     "automationEnabled": "세션 자동 입력",
     "automationEnabledDesc": "사람이 허용한 터미널 세션에 워크플로와 코딩 CLI 가 입력할 수 있게 합니다. 끄면 세션 허용 여부와 관계없이 어떤 입력도 하지 않습니다.",
     "workflowsEnabled": "워크플로",
-    "workflowsEnabledDesc": "저장한 워크플로가 버튼·일정·웹훅으로 실행을 시작할 수 있게 합니다. 끄면 읽기·편집·취소는 되지만 실행이 시작되지 않고 어떤 단계도 진행되지 않습니다. 세션 단계에는 세션 자동 입력도 켜져 있어야 합니다."
+    "workflowsEnabledDesc": "저장한 워크플로가 버튼, 일정, 웹훅으로 실행을 시작할 수 있게 합니다. 끄면 읽기, 편집, 취소는 되지만 실행이 시작되지 않고 어떤 단계도 진행되지 않습니다. 세션 단계에는 세션 자동 입력도 켜져 있어야 합니다."
   },
   "agentAuth": {
     "title": "에이전트 거절",
-    "intro": "게이트웨이가 돌려보내고 있는 에이전트. 사유·호스트·출발 주소마다 한 행이다 — 자격증명을 잃은 에이전트는 영원히 재시도하므로 시도마다 적지 않고 세어 둔다.",
+    "intro": "게이트웨이가 거부하고 있는 에이전트. 사유, 호스트, 출발 주소마다 한 행이다 — 자격증명을 잃은 에이전트는 계속 재시도하므로 시도마다 적지 않고 세어 둔다.",
     "reason": "사유",
     "host": "호스트",
     "source": "출발 주소",
@@ -1409,9 +1409,9 @@
   },
   "desktop": {
     "title": "서버 연결",
-    "localDescription": "로그인 없이 로컬 터미널을 사용합니다. 호스트·설정을 동기화하려면 서버를 연결하세요.",
+    "localDescription": "로그인 없이 로컬 터미널을 사용합니다. 호스트와 설정을 동기화하려면 서버를 연결하세요.",
     "server": "선택적 서버 연결",
-    "sharing": "연결하면 호스트와 설정을 동기화합니다. 데스크톱이 실행·로그인된 동안 서버에서 현재 및 이후에 추가할 로컬 호스트를 사용할 수 있습니다.",
+    "sharing": "연결하면 호스트와 설정을 동기화합니다. 데스크톱이 실행되어 로그인된 동안 서버에서 현재 및 이후에 추가할 로컬 호스트를 사용할 수 있습니다.",
     "connected": "연결됨",
     "reconnecting": "다시 연결하는 중",
     "localOnly": "로컬 모드",
@@ -1590,7 +1590,7 @@
   "workflows": {
     "nav": "워크플로",
     "title": "워크플로",
-    "help": "워크플로는 저장해 둔 단계 그래프로, 소유자의 권한으로 호스트에서 실행됩니다. 빈 세션을 고르고, 코딩 CLI 를 띄우고, 프롬프트를 보내고, 기다리고, 명령을 실행하고, 사람에게 묻습니다.",
+    "help": "워크플로는 저장해 둔 단계 그래프로, 소유자의 권한으로 호스트에서 실행됩니다. 빈 세션을 고르고, 코딩 CLI 를 실행하고, 프롬프트를 보내고, 기다리고, 명령을 실행하고, 사람에게 묻습니다.",
     "disabledNotice": "이 서버에서 워크플로가 꺼져 있습니다. 만들고 고칠 수는 있지만, 관리자가 켜기 전에는 실행이 시작되지 않습니다.",
     "disabledLink": "설정 열기",
     "unavailable": "워크플로는 pdmux 서버에서 실행됩니다. 이 앱은 실행하지 않습니다.",
@@ -1609,7 +1609,7 @@
       "actions": "작업"
     },
     "last24h": "성공 {ok} · 실패 {failed}",
-    "enabledLabel": "{name} 켜기·끄기",
+    "enabledLabel": "{name} 켜기 또는 끄기",
     "actions": {
       "menu": "{name} 작업",
       "run": "실행",
@@ -1680,7 +1680,7 @@
       "issueToSession": {
         "name": "이슈를 AI 세션으로",
         "title": "이슈 → AI 세션",
-        "description": "이슈 트래커의 웹훅이 빈 셸에 코딩 CLI 를 띄우고 이슈를 넘깁니다. 시작 전에 승인을 기다립니다.",
+        "description": "이슈 트래커의 웹훅이 빈 셸에서 코딩 CLI 를 실행하고 이슈를 넘깁니다. 시작 전에 승인을 기다립니다.",
         "prompt": "이 이슈를 처리하고 끝나면 멈추세요.\n\n{{ trigger.body.issue.title }}\n\n{{ trigger.body.issue.body }}",
         "reviewTitle": "AI 세션의 작업을 검토하세요",
         "done": "완료"
@@ -1822,7 +1822,7 @@
       "connectionSettings": "연결 설정",
       "jsonPlaceholder": "{\"title\": \"{{ inputs.title }}\"}",
       "jsonInvalid": "아직 JSON 이 아닙니다. 마지막으로 올바른 본문을 유지합니다.",
-      "jsonHint": "자리 표시는 문자열 안에 씁니다. {{ … }} 하나뿐인 문자열은 값의 형식(숫자·객체)을 그대로 씁니다.",
+      "jsonHint": "자리 표시는 문자열 안에 씁니다. {{ … }} 하나뿐인 문자열은 값의 형식(숫자, 객체)을 그대로 씁니다.",
       "programAny": "모든 프로그램"
     },
     "fields": {
@@ -1875,7 +1875,7 @@
       "permissionMode": {
         "default": "평소처럼 묻기",
         "acceptEdits": "편집 허용",
-        "bypass": "아무것도 묻지 않기(우회)"
+        "bypass": "아무것도 묻지 않기"
       },
       "level": {
         "info": "정보",
@@ -1939,7 +1939,7 @@
       },
       "agent.start": {
         "label": "코딩 CLI 시작",
-        "description": "고른 셸에서 코딩 CLI 를 띄우고 준비될 때까지 기다립니다."
+        "description": "고른 셸에서 코딩 CLI 를 실행하고 준비될 때까지 기다립니다."
       },
       "agent.prompt": {
         "label": "프롬프트 보내기",
@@ -1991,7 +1991,7 @@
       "TEMPLATE_UNKNOWN_NODE": "이 노드보다 먼저 실행되지 않는 노드를 가리킵니다.",
       "SESSION_REF_INVALID": "이 노드보다 먼저 실행되는 세션 고르기를 가리켜야 합니다.",
       "SESSION_REF_REQUIRED": "이 노드가 쓸 세션 고르기를 정하세요.",
-      "BYPASS_NOT_ALLOWED": "쓰려면 워크플로 설정에서 「우회 허용」을 켜세요.",
+      "BYPASS_NOT_ALLOWED": "쓰려면 워크플로 설정에서 「묻지 않기 허용」을 켜세요.",
       "TRIGGER_MISSING": "워크플로는 시작 방식 하나로 시작합니다.",
       "TRIGGER_MULTIPLE": "워크플로의 시작 방식은 하나뿐입니다.",
       "TRIGGER_NOT_ROOT": "시작 방식으로 들어오는 연결은 둘 수 없습니다.",
@@ -2035,7 +2035,7 @@
         "string": "짧은 글",
         "text": "긴 글",
         "number": "숫자",
-        "boolean": "예·아니요",
+        "boolean": "예 또는 아니요",
         "select": "선택"
       },
       "scope": "호스트",
@@ -2043,7 +2043,7 @@
       "scopeTags": "호스트 태그",
       "maxRuns": "동시 실행 수",
       "maxRunsHelp": "이 워크플로의 실행이 동시에 몇 개까지 열려 있을 수 있는지입니다. 비우면 따로 제한하지 않습니다.",
-      "allowBypass": "우회 허용",
+      "allowBypass": "묻지 않기 허용",
       "allowBypassHelp": "코딩 CLI 를 아무것도 묻지 않는 모드로 시작할 수 있게 합니다. 관리자만 저장할 수 있습니다.",
       "requireStartApproval": "웹훅 실행을 먼저 승인",
       "requireStartApprovalHelp": "웹훅으로 시작한 실행은 사람이 승인해야 시작됩니다. 관리자만 끌 수 있습니다.",
@@ -2245,7 +2245,7 @@
       "dstNote": "이 시간대는 일광 절약 시간을 씁니다. 일정은 고정된 시차로 저장되므로 한 해의 일부 기간에는 현지 시각보다 1시간 이르거나 늦게 실행됩니다.",
       "keptZone": "이 일정은 UTC로 정확히 옮길 수 없어 {zone} 시간대로 저장됩니다.",
       "otherZone": "이 일정은 {zone} 시간대로 저장되어 그 시간대로 표시합니다.",
-      "listSeparator": "·",
+      "listSeparator": ", ",
       "sentence": {
         "everyMinute": "매분",
         "minutes": "{count}분마다",
@@ -2278,7 +2278,7 @@
   "notifyEvents": {
     "tab": "pdmux 이벤트",
     "title": "pdmux 가 보내는 이벤트",
-    "intro": "알림의 규칙 탭에서 이 이벤트를 대상으로 보냅니다. 규칙의 이벤트에는 workflow.* 처럼 와일드카드를 쓸 수 있습니다. 알림에는 호스트·세션·워크플로 이름과 이 서버로 가는 링크만 담고, 터미널 내용·명령 출력·비밀 값은 담지 않습니다.",
+    "intro": "알림의 규칙 탭에서 이 이벤트를 대상으로 보냅니다. 규칙의 이벤트에는 workflow.* 처럼 와일드카드를 쓸 수 있습니다. 알림에는 호스트, 세션, 워크플로 이름과 이 서버로 가는 링크만 담고, 터미널 내용, 명령 출력, 비밀 값은 담지 않습니다.",
     "event": "이벤트",
     "severity": "기본 심각도",
     "description": "보내는 때",
@@ -2290,7 +2290,7 @@
     },
     "events": {
       "sessionWaiting": "세션의 코딩 CLI 가 질문을 하고 답을 기다립니다. 기다림마다 한 번 보냅니다.",
-      "sessionRestarted": "세션이 새 엔진 id 로 다시 나타났습니다. 셸과 그 안에서 돌던 프로그램이 다시 시작됐습니다.",
+      "sessionRestarted": "세션이 새 엔진 id 로 다시 나타났습니다. 셸과 그 안에서 실행되던 프로그램이 다시 시작됐습니다.",
       "usageThreshold": "코딩 CLI 의 사용량 구간이 알림 비율을 넘었습니다(서버가 PDMUX_NOTIFY_USAGE_PCT 를 정하지 않으면 90%). 구간이 초기화될 때까지 한 번 보냅니다.",
       "hostOffline": "호스트가 기본 5분(PDMUX_NOTIFY_OFFLINE_AFTER_SEC) 동안 아무것도 보내지 않았습니다. 끊길 때마다 한 번 보냅니다.",
       "workflowRunStarted": "워크플로 실행이 시작됐습니다.",
@@ -2301,7 +2301,7 @@
       "workflowStepFailed": "워크플로 단계가 실패했습니다.",
       "workflowApprovalRequested": "워크플로가 결정을 기다립니다. 알림의 버튼은 로그인한 소유자나 관리자가 선택 하나를 확정하는 화면을 엽니다.",
       "workflowApprovalDecided": "누군가 워크플로 승인을 결정했습니다.",
-      "workflowNotify": "워크플로의 알림 단계입니다. 작성자가 적은 제목·내용·수준으로 보냅니다."
+      "workflowNotify": "워크플로의 알림 단계입니다. 작성자가 적은 제목, 내용, 수준으로 보냅니다."
     }
   },
   "shellNav": {
@@ -2455,7 +2455,7 @@
       "titleEdit": "{program} 수정",
       "description": "에이전트가 이 CLI를 시작하고 터미널에서 알아보는 방법입니다.",
       "id": "ID",
-      "idHint": "영문 소문자·숫자·하이픈. 워크플로는 이 ID로 프로그램을 가리키며, 내장 ID를 쓰면 그 내장 프로그램을 바꿉니다.",
+      "idHint": "영문 소문자, 숫자, 하이픈. 워크플로는 이 ID로 프로그램을 가리키며, 내장 ID를 쓰면 그 내장 프로그램을 바꿉니다.",
       "label": "이름",
       "command": "명령",
       "commandHint": "실행 파일 이름 또는 경로 하나이며, 셸 문법은 쓸 수 없습니다.",
@@ -2485,10 +2485,10 @@
       "cancel": "취소"
     },
     "errors": {
-      "AI_PROGRAM_ID_INVALID": "영문 소문자로 시작하고 소문자·숫자·하이픈만 쓰세요.",
+      "AI_PROGRAM_ID_INVALID": "영문 소문자로 시작하고 소문자, 숫자, 하이픈만 쓰세요.",
       "AI_PROGRAM_LABEL_INVALID": "64자 이내의 이름을 입력하세요.",
       "AI_PROGRAM_COMMAND_INVALID": "공백이나 셸 문법 없이 실행 파일 이름이나 경로 하나만 입력하세요.",
-      "AI_PROGRAM_ARGS_INVALID": "인자는 공백 없는 단어이며, {}는 모델·노력 수준 플래그에만 쓸 수 있습니다.",
+      "AI_PROGRAM_ARGS_INVALID": "인자는 공백 없는 단어이며, {}는 모델과 노력 수준 플래그에만 쓸 수 있습니다.",
       "AI_PROGRAM_ARGS_NO_VALUE": "고른 값이 들어갈 자리에 {}를 넣으세요.",
       "AI_PROGRAM_VALUES_INVALID": "각 값은 한 단어여야 합니다.",
       "AI_PROGRAM_PATTERN_INVALID": "패턴은 1~512자입니다.",
@@ -2499,7 +2499,7 @@
   },
   "httpConnections": {
     "title": "연결",
-    "description": "워크플로의 HTTP 요청이 갈 수 있는 곳입니다. 연결이 기본 URL·메서드·비밀 헤더를 정하고, 워크플로는 연결 이름과 경로만 정합니다. 헤더 값은 저장한 뒤 다시 표시되지 않습니다.",
+    "description": "워크플로의 HTTP 요청이 갈 수 있는 곳입니다. 연결이 기본 URL, 메서드, 비밀 헤더를 정하고, 워크플로는 연결 이름과 경로만 정합니다. 헤더 값은 저장한 뒤 다시 표시되지 않습니다.",
     "add": "연결 추가",
     "columns": {
       "name": "이름",
@@ -2521,8 +2521,8 @@
     "readOnly": "관리자만 연결을 바꿀 수 있습니다.",
     "loadFailed": "연결을 불러오지 못했습니다.",
     "errors": {
-      "CONNECTION_NAME_INVALID": "영문 소문자로 시작하고 소문자·숫자·하이픈만 씁니다.",
-      "CONNECTION_URL_INVALID": "사용자 정보·쿼리·프래그먼트가 없는 http(s) URL 이어야 합니다.",
+      "CONNECTION_NAME_INVALID": "영문 소문자로 시작하고 소문자, 숫자, 하이픈만 씁니다.",
+      "CONNECTION_URL_INVALID": "사용자 정보, 쿼리, 프래그먼트가 없는 http(s) URL 이어야 합니다.",
       "CONNECTION_URL_INSECURE": "https 를 쓰거나 내부 연결로 표시하세요. 헤더가 암호화되지 않은 채 오갑니다.",
       "CONNECTION_METHODS_INVALID": "메서드를 하나 이상 허용하세요.",
       "CONNECTION_HEADERS_INVALID": "헤더 이름은 한 단어로 한 번씩만, 값에는 줄바꿈을 쓸 수 없습니다.",
@@ -2551,7 +2551,7 @@
       "removeHeader": "{name} 지우기",
       "addHeader": "헤더 추가",
       "internal": "내부 연결: 사설 주소 허용",
-      "internalHint": "끄면 이름이 어떤 주소로 풀리든 루프백·사설·링크 로컬 주소로 가는 요청을 거절합니다. 내 네트워크 안의 서비스에만 켜세요.",
+      "internalHint": "끄면 이름이 어떤 주소를 가리키든 루프백, 사설, 링크 로컬 주소로 가는 요청을 거절합니다. 내 네트워크 안의 서비스에만 켜세요.",
       "cancel": "취소",
       "save": "저장",
       "saving": "저장 중…"

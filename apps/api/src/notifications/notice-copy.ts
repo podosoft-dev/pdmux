@@ -107,7 +107,7 @@ const ko: NoticeCopy = {
   session: {
     restarted: {
       title: "{host} 호스트의 {session} 세션이 다시 시작됨",
-      message: "{host} 호스트의 {session} 세션이 다시 시작됐습니다. 그 안에서 돌던 프로그램은 종료됐습니다.",
+      message: "{host} 호스트의 {session} 세션이 다시 시작됐습니다. 그 안에서 실행되던 프로그램은 종료됐습니다.",
     },
     waiting: {
       title: "{host} 호스트의 {session} 세션이 답을 기다립니다",
