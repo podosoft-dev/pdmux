@@ -1,5 +1,6 @@
 import { And, LessThanOrEqual, MoreThan, type Repository } from "typeorm";
 import type { Host } from "../hosts/host.entity";
+import { fill, noticeText } from "./notice-copy";
 import type { PdmuxNotices } from "./pdmux-notices";
 
 /** The `JobQueue` job that looks for hosts that went quiet, and its schedule's id. */
@@ -50,11 +51,11 @@ export class HostOfflineNotices {
     let sent = 0;
     for (const host of quiet) {
       if (this.options.isConnected(host.id) || !host.lastSeenAt) continue;
-      const minutes = Math.round(this.options.afterSec / 60);
+      const values = { host: host.label, minutes: Math.round(this.options.afterSec / 60) };
       await this.notices.emit({
         event: "host.offline",
-        title: `${host.label} is offline`,
-        message: `${host.label} has not reported for ${minutes} min. It was last seen at ${host.lastSeenAt.toISOString()}.`,
+        // No clock time: the reader's time zone is not known here, and "for N min" says it.
+        ...noticeText(({ host: { offline } }) => ({ title: fill(offline.title, values), message: fill(offline.message, values) })),
         path: "/",
         dedupeKey: `host.offline:${host.id}:${host.lastSeenAt.getTime()}`,
         subject: { organizationId: host.organizationId, host: { id: host.id, label: host.label }, lastSeenAt: host.lastSeenAt.toISOString() },

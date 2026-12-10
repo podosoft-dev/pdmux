@@ -2,6 +2,7 @@ import type { AgentUsage, MuxSession } from "@pdmux/protocol";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeLedger } from "./notice-ledger";
 import { sessionSubject, usageSubject } from "./notice-subject";
+import { fill, noticeText, resetsIn } from "./notice-copy";
 import type { PdmuxNotices } from "./pdmux-notices";
 
 export interface NoticeHost {
@@ -97,10 +98,10 @@ export class SessionNotices {
       const previous = marks.get(session.name);
       const key = sessionKeyOf(session);
       if (previous?.key && key && previous.key !== key) {
+        const names = { session: session.name, host: host.label };
         await this.notices.emit({
           event: "session.restarted",
-          title: `Session ${session.name} restarted on ${host.label}`,
-          message: `The session ${session.name} on ${host.label} was started again. Programs that ran in it have ended.`,
+          ...noticeText((copy) => ({ title: fill(copy.session.restarted.title, names), message: fill(copy.session.restarted.message, names) })),
           path: "/terminals",
           dedupeKey: `session.restarted:${host.id}:${session.name}:${key}`,
           ...sessionSubject(host, session),
@@ -115,11 +116,14 @@ export class SessionNotices {
         const newPeriod = previous?.waitingSince !== waitingSince || previous?.key !== key;
         const known = previous !== undefined && previous.key === key;
         if (newPeriod && (known || now - waitingSince <= FIRST_SIGHT_MS)) {
-          const program = session.activity?.program ?? session.activity?.profile ?? "A program";
+          const program = session.activity?.program ?? session.activity?.profile;
+          const names = { session: session.name, host: host.label, ...(program ? { program } : {}) };
           await this.notices.emit({
             event: "session.waiting",
-            title: `${session.name} on ${host.label} is waiting for you`,
-            message: `${program} in the session ${session.name} on ${host.label} asked a question and is waiting for an answer.`,
+            ...noticeText(({ session: { waiting } }) => ({
+              title: fill(waiting.title, names),
+              message: fill(program ? waiting.message : waiting.messageAnyProgram, names),
+            })),
             path: "/terminals",
             dedupeKey: `session.waiting:${host.id}:${key ?? session.name}:${waitingSince}`,
             ...sessionSubject(host, session),
@@ -158,17 +162,24 @@ export class SessionNotices {
         const dedupeKey = `usage.threshold:${id.replaceAll("\u0000", ":")}:${resetsAt ?? "open"}`;
         const firstSight = !this.armed.delete(id);
         if (firstSight && await this.reportedBefore(dedupeKey)) continue;
-        const account = entry.account ? ` (${entry.account})` : "";
-        const label = window.label ?? window.key;
-        const resets = resetsAt !== null ? ` It resets at ${new Date(resetsAt).toISOString()}.` : "";
+        const values = {
+          agent: entry.account ? `${entry.provider} (${entry.account})` : entry.provider,
+          host: host.label,
+          percent: Math.round(used),
+          window: window.label ?? window.key,
+          threshold,
+        };
         await this.notices.emit({
           event: "usage.threshold",
           severity: used >= 100 ? "critical" : "warning",
-          title: `${entry.provider}${account} on ${host.label} has used ${Math.round(used)}% of its ${label} limit`,
-          message: `${entry.provider}${account} on ${host.label} has used ${Math.round(used)}% of its ${label} window (alert at ${threshold}%).${resets}`,
+          // A span rather than a clock time: the reader's time zone is not known here.
+          ...noticeText((copy) => ({
+            title: fill(copy.usage.threshold.title, values),
+            message: [fill(copy.usage.threshold.message, values), ...(resetsAt !== null ? [resetsIn(resetsAt - now, copy)] : [])].join(" "),
+          })),
           path: "/terminals",
           dedupeKey,
-          ...usageSubject(host, { provider: entry.provider, account: entry.account, window: label, usedPct: used, resetsAt }),
+          ...usageSubject(host, { provider: entry.provider, account: entry.account, window: values.window, usedPct: used, resetsAt }),
         });
       }
     }

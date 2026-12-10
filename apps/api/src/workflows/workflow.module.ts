@@ -78,6 +78,21 @@ export const workflowModule: PodokitModule = {
         const rows = (await dataSource.query('SELECT "name", "email" FROM "user" WHERE "id" = $1 LIMIT 1', [userId])) as { name: string | null; email: string | null }[];
         return rows[0]?.name || rows[0]?.email || null;
       },
+      // The account's language, else the site's: what PodoKit's notifier uses for the
+      // person who pressed. Either may be missing (a schema without the column), so a
+      // failure is "no language".
+      userLocale: async (userId) => {
+        const first = async (query: string, parameters: unknown[]): Promise<string | null> => {
+          try {
+            const rows = (await dataSource.query(query, parameters)) as { value: unknown }[];
+            return typeof rows[0]?.value === "string" && rows[0].value ? rows[0].value : null;
+          } catch {
+            return null;
+          }
+        };
+        return (await first('SELECT "locale" AS "value" FROM "user" WHERE "id" = $1 LIMIT 1', [userId]))
+          ?? first('SELECT "value" FROM "app_setting" WHERE "key" = $1 LIMIT 1', ["site.locale"]);
+      },
     });
     engine.setPorts({ notifier: notices, events: notices });
     setNotifyActionHandler(WORKFLOW_DECIDE_ACTION, notices.actionHandler());

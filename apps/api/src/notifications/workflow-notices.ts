@@ -1,10 +1,11 @@
 import type { NotifySeverity } from "@pdmux/core";
 import type { Repository } from "typeorm";
 import type { McpTier } from "../mcp/mcp-tier";
-import type { NotifyActionHandler, NotifyActionRequest } from "../notify/notify-service";
+import type { NotifyActionHandler } from "../notify/notify-service";
 import type { WorkflowEvents, WorkflowNotice, WorkflowNotifier } from "../workflows/workflow-engine";
 import type { Workflow, WorkflowRun, WorkflowRunStatus, WorkflowStep } from "../workflows/workflow.entity";
-import type { PdmuxNotices } from "./pdmux-notices";
+import { fill, NOTICE_COPY, noticeLabels, noticeLocale, noticeText, type NoticeCopy } from "./notice-copy";
+import type { NoticeAction, PdmuxNotices } from "./pdmux-notices";
 
 /** The notifier action an approval's buttons run. */
 export const WORKFLOW_DECIDE_ACTION = "pdmux.workflow.decide";
@@ -28,7 +29,24 @@ export interface WorkflowNoticeDependencies {
   /** The engine's own decision path, so a button and the approvals page are one decision. */
   decide(step: WorkflowStep, option: string, by: { id: string; name: string }): Promise<void>;
   userName(userId: string): Promise<string | null>;
+  /**
+   * The language a person reads a button's answer in: their account's, else the site's.
+   * Null (or no lookup) is English.
+   */
+  userLocale?(userId: string): Promise<string | null>;
   now?: () => number;
+}
+
+/**
+ * An approval's answer in `copy`'s language. The engine's own start approval (a webhook
+ * run waiting to begin) has pdmux's words; any other approval's answers are what its
+ * author typed, the same in every language.
+ */
+function optionLabel(output: Record<string, unknown> | null | undefined, option: ApprovalOption, copy: NoticeCopy): string {
+  if (output?.start !== true) return option.label;
+  if (option.id === "approve") return copy.workflow.approval.start.approve;
+  if (option.id === "reject") return copy.workflow.approval.start.reject;
+  return option.label;
 }
 
 function optionsOf(output: Record<string, unknown> | null | undefined): ApprovalOption[] {
@@ -46,7 +64,7 @@ function payloadOf(payload: unknown): { stepId: string; option: string } | null 
   return typeof stepId === "string" && typeof option === "string" ? { stepId, option } : null;
 }
 
-function styleOf(option: ApprovalOption): NotifyActionRequest["style"] {
+function styleOf(option: ApprovalOption): NoticeAction["style"] {
   if (option.id === "approve") return "primary";
   if (option.id === "reject") return "danger";
   return undefined;
@@ -66,13 +84,14 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
   }
 
   async notify(notice: WorkflowNotice): Promise<void> {
+    // The node's text is its author's, the same in every language; only the link is pdmux's.
+    const text = { title: notice.title, message: notice.message || notice.title };
     await this.notices.emit({
       event: "workflow.notify",
       severity: LEVEL_SEVERITY[notice.level],
-      title: notice.title,
-      message: notice.message || notice.title,
+      ...noticeText(() => text),
       path: `/workflows/runs/${notice.runId}`,
-      linkTitle: "Open the run",
+      link: "run",
     });
   }
 
@@ -83,10 +102,15 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
   stepFailed(run: WorkflowRun, step: WorkflowStep, code: string | null): void {
     void this.withName(run, (name) => this.notices.emit({
       event: "workflow.step.failed",
-      title: `${name}: step ${step.nodeId} failed`,
-      message: `The step ${step.nodeId} (${step.nodeType}) of ${name} failed${code ? ` with ${code}` : ""}.`,
+      ...noticeText(({ workflow }) => {
+        const values = { workflow: name, step: step.nodeId, type: step.nodeType, ...(code ? { code } : {}) };
+        return {
+          title: fill(workflow.step.failed.title, values),
+          message: withCode(fill(workflow.step.failed.message, values), code, workflow.run.code),
+        };
+      }),
       path: `/workflows/runs/${run.id}`,
-      linkTitle: "Open the run",
+      link: "run",
       dedupeKey: `workflow.step.failed:${step.id}`,
     }));
   }
@@ -94,11 +118,12 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
   approval(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null): void {
     void this.withName(run, (name) => {
       const options = optionsOf(output);
-      const title = typeof output?.title === "string" && output.title ? output.title : "Approval";
+      const authored = typeof output?.title === "string" && output.title ? output.title : null;
       const actions = options.length > 0 && options.length <= MAX_ACTIONS
-        ? options.map((option): NotifyActionRequest => ({
+        ? options.map((option): NoticeAction => ({
           handler: WORKFLOW_DECIDE_ACTION,
-          label: option.label,
+          label: optionLabel(output, option, NOTICE_COPY.en),
+          labels: noticeLabels((copy) => optionLabel(output, option, copy)),
           payload: { stepId: step.id, option: option.id },
           ...(styleOf(option) ? { style: styleOf(option) } : {}),
         }))
@@ -106,10 +131,19 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
       const left = step.deadlineAt ? Math.floor((step.deadlineAt.getTime() - this.now()) / 1000) : MAX_ACTION_TTL_SECONDS;
       return this.notices.emit({
         event: "workflow.approval.requested",
-        title: `${name}: ${title}`.slice(0, 250),
-        message: `${name} is waiting for a decision: ${options.map((option) => option.label).join(" / ") || "open the run"}.`,
+        ...noticeText((copy) => {
+          const { approval } = copy.workflow;
+          // The engine's start approval stores English words of its own; say them in this language.
+          const title = output?.start === true ? approval.start.title : (authored ?? approval.defaultTitle);
+          const answers = options.map((option) => optionLabel(output, option, copy)).join(" / ");
+          const values = { workflow: name, title, options: answers };
+          return {
+            title: fill(approval.requested.title, values),
+            message: fill(answers ? approval.requested.message : approval.requested.messageOpen, values),
+          };
+        }),
         path: `/workflows/runs/${run.id}`,
-        linkTitle: "Open the run",
+        link: "run",
         dedupeKey: `workflow.approval.requested:${step.id}`,
         actions,
         actionTtlSeconds: Math.max(MIN_ACTION_TTL_SECONDS, Math.min(MAX_ACTION_TTL_SECONDS, left)),
@@ -119,13 +153,15 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
 
   decided(run: WorkflowRun, step: WorkflowStep, option: string, by: { id: string; name: string }): void {
     void this.withName(run, (name) => {
-      const label = optionsOf(step.output).find((candidate) => candidate.id === option)?.label ?? option;
+      const chosen = optionsOf(step.output).find((candidate) => candidate.id === option);
       return this.notices.emit({
         event: "workflow.approval.decided",
-        title: `${name}: ${by.name} chose ${label}`,
-        message: `${by.name} chose ${label} for ${name}.`,
+        ...noticeText((copy) => {
+          const values = { workflow: name, person: by.name, option: chosen ? optionLabel(step.output, chosen, copy) : option };
+          return { title: fill(copy.workflow.approval.decided.title, values), message: fill(copy.workflow.approval.decided.message, values) };
+        }),
         path: `/workflows/runs/${run.id}`,
-        linkTitle: "Open the run",
+        link: "run",
         dedupeKey: `workflow.approval.decided:${step.id}`,
       });
     });
@@ -144,16 +180,27 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
         const ceiling = await this.deps.authority.ceilingFor(userId, target.run.organizationId);
         return ceiling !== null && (target.run.ownerId === userId || ceiling === "admin");
       },
+      // The answer goes back to the person who pressed, in their language.
       run: async ({ userId, payload }) => {
+        const copy = NOTICE_COPY[noticeLocale(await this.localeOf(userId))];
+        const { approval } = copy.workflow;
         const target = await this.approvalOf(payload);
-        if (!target) return "This approval has already ended";
-        const label = optionsOf(target.step.output).find((option) => option.id === target.option)?.label;
-        if (!label) return "That is not one of this approval's options";
+        if (!target) return approval.ended;
+        const chosen = optionsOf(target.step.output).find((option) => option.id === target.option);
+        if (!chosen) return approval.notAnOption;
         const name = (await this.deps.userName(userId)) ?? userId;
         await this.deps.decide(target.step, target.option, { id: userId, name });
-        return `Chose ${label}`;
+        return fill(approval.chose, { option: optionLabel(target.step.output, chosen, copy) });
       },
     };
+  }
+
+  private async localeOf(userId: string): Promise<string | null> {
+    try {
+      return (await this.deps.userLocale?.(userId)) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   private async approvalOf(payload: unknown): Promise<{ step: WorkflowStep; run: WorkflowRun; option: string } | null> {
@@ -169,10 +216,12 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
     if (!event) return;
     await this.withName(run, (name) => this.notices.emit({
       event,
-      title: `${name}: ${status === "running" ? "started" : status}`,
-      message: `The run of ${name} is ${status === "running" ? "running" : status}${code ? ` (${code})` : ""}.`,
+      ...noticeText(({ workflow }) => {
+        const words = workflow.run[RUN_COPY[event]];
+        return { title: fill(words.title, { workflow: name }), message: withCode(fill(words.message, { workflow: name }), code, workflow.run.code) };
+      }),
       path: `/workflows/runs/${run.id}`,
-      linkTitle: "Open the run",
+      link: "run",
       dedupeKey: `${event}:${run.id}`,
       subject: {
         organizationId: run.organizationId,
@@ -198,6 +247,20 @@ function eventDepthOf(run: WorkflowRun): number {
   if (typeof event !== "object" || event === null) return 0;
   const depth = (event as { depth?: unknown }).depth;
   return typeof depth === "number" && Number.isInteger(depth) && depth > 0 ? depth : 0;
+}
+
+/** The words of each run event in the notice copy. */
+const RUN_COPY = {
+  "workflow.run.started": "started",
+  "workflow.run.succeeded": "succeeded",
+  "workflow.run.failed": "failed",
+  "workflow.run.cancelled": "cancelled",
+  "workflow.run.needs-attention": "needsAttention",
+} as const satisfies Record<NonNullable<ReturnType<typeof runEventOf>>, keyof NoticeCopy["workflow"]["run"]>;
+
+/** A sentence, then the error code that ended it when there is one. */
+function withCode(sentence: string, code: string | null, template: string): string {
+  return code ? `${sentence} ${fill(template, { code })}` : sentence;
 }
 
 function runEventOf(status: WorkflowRunStatus): "workflow.run.started" | "workflow.run.succeeded" | "workflow.run.failed" | "workflow.run.cancelled" | "workflow.run.needs-attention" | null {

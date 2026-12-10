@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { AgentUsage, MuxSession } from "@pdmux/protocol";
 import type { NoticeLedger } from "./notice-ledger";
+import { noticeText } from "./notice-copy";
 import type { ObservedNotice } from "./notice-subject";
 import { PdmuxNotices, type PdmuxNotice } from "./pdmux-notices";
 import { SessionNotices } from "./session-notices";
@@ -181,7 +182,9 @@ describe("[TC-PDNOTIFY-005] session notices carry names and states, never what t
     const body = JSON.stringify(sent);
     expect(sent).toHaveLength(1);
     expect(body).toContain("claude");
-    expect(Object.keys(sent[0] ?? {}).sort()).toEqual(["dedupeKey", "event", "message", "path", "title"]);
+    expect(Object.keys(sent[0] ?? {}).sort()).toEqual(["dedupeKey", "event", "localized", "message", "path", "title"]);
+    // Each language is the same two fields, nothing more.
+    expect(Object.values(sent[0]?.localized ?? {}).map((text) => Object.keys(text).sort())).toEqual([["message", "title"], ["message", "title"]]);
   });
 });
 
@@ -203,14 +206,15 @@ describe("[TC-PDFLOW-029] a notice says what it is about, for the workflows that
   });
 
   it("an observer hears every notice with a subject, even when the notifier fails, and cannot break the send", async () => {
+    const TEXT = noticeText(() => ({ title: "t", message: "m" }));
     const heard: ObservedNotice[] = [];
     const notices = new PdmuxNotices(async () => { throw new Error("no notifier here"); }, () => "https://pdmux.example");
     notices.observe(() => { throw new Error("observer bug"); });
     const stop = notices.observe((notice) => heard.push(notice));
-    await notices.emit({ event: "host.offline", title: "t", message: "m", dedupeKey: "host.offline:h1:1", subject: { organizationId: "org-a", host: { id: "h1", label: "build-1" } } });
-    await notices.emit({ event: "workflow.notify", title: "t", message: "m" });
+    await notices.emit({ event: "host.offline", ...TEXT, dedupeKey: "host.offline:h1:1", subject: { organizationId: "org-a", host: { id: "h1", label: "build-1" } } });
+    await notices.emit({ event: "workflow.notify", ...TEXT });
     stop();
-    await notices.emit({ event: "host.offline", title: "t", message: "m", dedupeKey: "host.offline:h1:2", subject: { organizationId: "org-a" } });
+    await notices.emit({ event: "host.offline", ...TEXT, dedupeKey: "host.offline:h1:2", subject: { organizationId: "org-a" } });
     expect(heard).toEqual([{ event: "host.offline", severity: "critical", dedupeKey: "host.offline:h1:1", subject: { organizationId: "org-a", host: { id: "h1", label: "build-1" } } }]);
   });
 });

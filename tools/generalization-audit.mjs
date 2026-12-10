@@ -244,6 +244,11 @@ const PATTERN_ALLOW = [
 	// run before the web application exists. The spec pins the same translated data.
 	{ file: 'apps/desktop/src/i18n.ts', ids: ['korean'] },
 	{ file: 'apps/desktop/src/config.spec.ts', ids: ['korean'] },
+	// Notices leave the API for chats and mail in their reader's language, and the API
+	// has no catalogue of its own: its words are this small in-code one, nested like the
+	// web catalog. The spec asserts the Korean sentences a reader gets.
+	{ file: 'apps/api/src/notifications/notice-copy.ts', ids: ['korean'] },
+	{ file: 'apps/api/src/notifications/notice-copy.spec.ts', ids: ['korean'] },
 	// ⚠ Korean as a MULTI-BYTE FIXTURE. These specs cut a UTF-8 sequence at a byte
 	// boundary and check the halves; replacing the text deletes what they measure.
 	{ file: 'agent/internal/term/pty_test.go', ids: ['korean'] },

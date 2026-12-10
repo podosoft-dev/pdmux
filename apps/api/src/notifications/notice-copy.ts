@@ -1,0 +1,184 @@
+/**
+ * The words pdmux's notices are sent in, one object per language, nested like the web
+ * app's catalog and using its terms (`apps/web/src/lib/i18n/catalogs/app`): a workflow,
+ * a host and the run link read as `workflows.*`, `dash.hosts.*` and
+ * `workflows.approval.openRun` do on the dashboard.
+ *
+ * Every notice carries every language (`localized`), and PodoKit's notifier picks one per
+ * target: the target's Language setting, else the linked account's preferred language,
+ * else the site's. English is also the base text, for a target with none of those.
+ *
+ * ⚠ ONLY THE SURROUNDING WORDS ARE TRANSLATED. A workflow's name, an approval's title and
+ * options, a notify node's text, a host's or session's name are what a person typed, and
+ * they go out as typed in every language. So each Korean sentence puts a fixed word
+ * after a placeholder before any particle, and no particle has to agree with a name.
+ *
+ * Placeholders are `{name}`, as in the web catalog. `fill` replaces them in one pass, so
+ * a name that itself contains braces is never read as a placeholder.
+ */
+
+const en = {
+  link: { open: "Open in pdmux", run: "Open the run" },
+  workflow: {
+    run: {
+      started: { title: "{workflow}: started", message: "A run of {workflow} started." },
+      succeeded: { title: "{workflow}: succeeded", message: "A run of {workflow} succeeded." },
+      failed: { title: "{workflow}: failed", message: "A run of {workflow} failed." },
+      cancelled: { title: "{workflow}: cancelled", message: "A run of {workflow} was cancelled." },
+      needsAttention: { title: "{workflow}: needs attention", message: "A run of {workflow} stopped and needs attention." },
+      code: "Code: {code}.",
+    },
+    step: {
+      failed: { title: "{workflow}: step {step} failed", message: "The step {step} ({type}) of {workflow} failed." },
+    },
+    approval: {
+      requested: {
+        title: "{workflow}: {title}",
+        message: "{workflow} is waiting for an answer: {options}.",
+        messageOpen: "{workflow} is waiting for an answer. Open the run to answer it.",
+      },
+      defaultTitle: "Approval",
+      start: { title: "Start this run?", approve: "Start", reject: "Do not start" },
+      decided: { title: "{workflow}: {person} chose {option}", message: "{person} chose {option} for {workflow}." },
+      chose: "Chose {option}",
+      ended: "This approval has already ended",
+      notAnOption: "That is not one of this approval's answers",
+    },
+  },
+  session: {
+    restarted: {
+      title: "Session {session} restarted on {host}",
+      message: "The session {session} on {host} was started again. Programs that ran in it have ended.",
+    },
+    waiting: {
+      title: "{session} on {host} is waiting for you",
+      message: "{program} in the session {session} on {host} asked a question and is waiting for an answer.",
+      messageAnyProgram: "A program in the session {session} on {host} asked a question and is waiting for an answer.",
+    },
+  },
+  usage: {
+    threshold: {
+      title: "{agent} on {host} has used {percent}% of its {window} limit",
+      message: "{agent} on {host} has used {percent}% of its {window} window (alert at {threshold}%).",
+      resets: "It resets in {duration}.",
+      resetsSoon: "It resets within a minute.",
+    },
+    duration: { days: "{days} d {hours} h", hours: "{hours} h {minutes} min", minutes: "{minutes} min" },
+  },
+  host: {
+    offline: { title: "{host} is offline", message: "{host} has not reported for {minutes} min." },
+  },
+};
+
+/** Every language has every key: a missing or extra one is a type error. */
+export type NoticeCopy = typeof en;
+
+const ko: NoticeCopy = {
+  link: { open: "pdmux 에서 열기", run: "실행 열기" },
+  workflow: {
+    run: {
+      started: { title: "{workflow}: 시작", message: "{workflow} 워크플로의 실행이 시작됐습니다." },
+      succeeded: { title: "{workflow}: 성공", message: "{workflow} 워크플로의 실행이 성공했습니다." },
+      failed: { title: "{workflow}: 실패", message: "{workflow} 워크플로의 실행이 실패했습니다." },
+      cancelled: { title: "{workflow}: 취소됨", message: "{workflow} 워크플로의 실행이 취소됐습니다." },
+      needsAttention: { title: "{workflow}: 확인 필요", message: "{workflow} 워크플로의 실행이 멈춰 확인이 필요합니다." },
+      code: "코드: {code}.",
+    },
+    step: {
+      failed: { title: "{workflow}: {step} 단계 실패", message: "{workflow} 워크플로의 {step} 단계({type})가 실패했습니다." },
+    },
+    approval: {
+      requested: {
+        title: "{workflow}: {title}",
+        message: "{workflow} 워크플로가 답을 기다립니다: {options}.",
+        messageOpen: "{workflow} 워크플로가 답을 기다립니다. 실행을 열어 답하세요.",
+      },
+      defaultTitle: "승인",
+      start: { title: "이 실행을 시작할까요?", approve: "시작", reject: "시작하지 않음" },
+      decided: {
+        title: "{workflow}: {person} 님이 「{option}」(으)로 답함",
+        message: "{person} 님이 {workflow} 워크플로의 승인에 「{option}」(으)로 답했습니다.",
+      },
+      chose: "「{option}」(으)로 답했습니다.",
+      ended: "이미 끝난 승인입니다.",
+      notAnOption: "이 승인의 답이 아닙니다.",
+    },
+  },
+  session: {
+    restarted: {
+      title: "{host} 호스트의 {session} 세션이 다시 시작됨",
+      message: "{host} 호스트의 {session} 세션이 다시 시작됐습니다. 그 안에서 돌던 프로그램은 종료됐습니다.",
+    },
+    waiting: {
+      title: "{host} 호스트의 {session} 세션이 답을 기다립니다",
+      message: "{host} 호스트의 {session} 세션에서 {program} 프로그램이 질문하고 답을 기다립니다.",
+      messageAnyProgram: "{host} 호스트의 {session} 세션에서 프로그램이 질문하고 답을 기다립니다.",
+    },
+  },
+  usage: {
+    threshold: {
+      title: "{host} 호스트의 {agent}: {window} 한도의 {percent}% 사용",
+      message: "{host} 호스트의 {agent} 사용량이 {window} 한도의 {percent}% 에 이르렀습니다(알림 기준 {threshold}%).",
+      resets: "{duration} 뒤 초기화됩니다.",
+      resetsSoon: "1분 안에 초기화됩니다.",
+    },
+    duration: { days: "{days}일 {hours}시간", hours: "{hours}시간 {minutes}분", minutes: "{minutes}분" },
+  },
+  host: {
+    offline: { title: "{host} 호스트 오프라인", message: "{host} 호스트가 {minutes}분 동안 보고하지 않았습니다." },
+  },
+};
+
+export const NOTICE_LOCALES = ["en", "ko"] as const;
+export type NoticeLocale = (typeof NOTICE_LOCALES)[number];
+export const NOTICE_COPY: Readonly<Record<NoticeLocale, NoticeCopy>> = { en, ko };
+
+export type NoticeParams = Readonly<Record<string, string | number>>;
+export interface NoticeText {
+  title: string;
+  message: string;
+}
+/** A notice's words: English as the base `title`/`message`, and every language in `localized`. */
+export interface LocalizedNotice extends NoticeText {
+  localized: Record<NoticeLocale, NoticeText>;
+}
+
+/** `template` with each `{name}` in `params` replaced, in one pass; unknown names stay. */
+export function fill(template: string, params: NoticeParams): string {
+  return template.replace(/\{(\w+)\}/g, (match, name: string) => (Object.hasOwn(params, name) ? String(params[name]) : match));
+}
+
+/** The notice in every language; `build` picks and fills the words of one. */
+export function noticeText(build: (copy: NoticeCopy, locale: NoticeLocale) => NoticeText): LocalizedNotice {
+  const localized = Object.fromEntries(NOTICE_LOCALES.map((locale) => [locale, build(NOTICE_COPY[locale], locale)])) as Record<NoticeLocale, NoticeText>;
+  return { ...localized.en, localized };
+}
+
+/** One string in every language, for an action button's `labels`. */
+export function noticeLabels(pick: (copy: NoticeCopy) => string): Record<NoticeLocale, string> {
+  return Object.fromEntries(NOTICE_LOCALES.map((locale) => [locale, pick(NOTICE_COPY[locale])])) as Record<NoticeLocale, string>;
+}
+
+/** The language pdmux has for a language tag ("ko-KR" is Korean), English otherwise. */
+export function noticeLocale(tag: string | null | undefined): NoticeLocale {
+  const language = tag?.trim().toLowerCase().split("-")[0];
+  return NOTICE_LOCALES.find((locale) => locale === language) ?? "en";
+}
+
+/**
+ * When something happens, as a span from now ("in 2 h 15 min"): a notice has no time
+ * zone for its reader, so it never names a clock time.
+ */
+export function resetsIn(ms: number, copy: NoticeCopy): string {
+  if (ms < 60_000) return copy.usage.threshold.resetsSoon;
+  return fill(copy.usage.threshold.resets, { duration: durationText(Math.ceil(ms / 60_000), copy) });
+}
+
+function durationText(totalMinutes: number, copy: NoticeCopy): string {
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return fill(copy.usage.duration.days, { days, hours });
+  if (hours > 0) return fill(copy.usage.duration.hours, { hours, minutes });
+  return fill(copy.usage.duration.minutes, { minutes });
+}
