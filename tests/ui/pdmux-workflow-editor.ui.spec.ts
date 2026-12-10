@@ -469,11 +469,8 @@ test("[TC-PDFLOW-030] a connection is defined in settings without showing its se
   const id = await createWorkflow(
     request,
     `http-${Date.now()}`,
-    [
-      { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
-      { id: "call", type: "http.request", config: { method: "GET" }, position: { x: 0, y: 150 } },
-    ],
-    [{ id: "e1", from: "start", to: "call", when: "success" }],
+    [{ id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } }],
+    [],
   );
   try {
     await ready(page, "/workflows?preferences=httpConnections");
@@ -502,16 +499,21 @@ test("[TC-PDFLOW-030] a connection is defined in settings without showing its se
     await expect(value).toHaveValue("");
     await expect(value).toHaveAttribute("placeholder", "Saved — type to replace");
     await page.getByTestId("http-connection-method-DELETE").click();
+    // The value is never read back, so the list cannot show it was kept: the edit must send the name without one.
+    const edited = page.waitForRequest((sent) => sent.method() === "PUT" && sent.url().includes("/api/http-connections/"));
     await page.getByTestId("http-connection-save").click();
+    expect(((await edited).postDataJSON() as { headers: Record<string, unknown>[] }).headers).toEqual([{ name: "Authorization" }]);
     await expect(dialog).toBeHidden();
     const listed = await (await request.get("/api/http-connections")).text();
     expect(listed).not.toContain(secret);
     expect((JSON.parse(listed) as { connections: { name: string; headerNames: string[]; methods: string[] }[] }).connections.find((entry) => entry.name === name)).toMatchObject({ headerNames: ["Authorization"], methods: ["GET", "POST", "DELETE"] });
 
-    // The node picks it, and the canvas says where the request goes.
+    // A new request node needs a connection and a path; it picks the connection, and the canvas says where it goes.
     await ready(page, `/workflows/${id}`);
+    await node(page, "trigger.manual").click();
+    await closeSheet(page);
+    await addNode(page, "http.request");
     await expect(node(page, "http.request")).toHaveAttribute("data-problems", "2");
-    await openNode(page, "http.request");
     await page.getByTestId("workflow-field-connection").click();
     await page.getByRole("option", { name: new RegExp(`^${name}`) }).click();
     await expect(page.getByTestId("workflow-connection-target")).toHaveText("Goes to https://tracker.example/api · GET, POST, DELETE");
@@ -532,7 +534,7 @@ test("[TC-PDFLOW-030] a connection is defined in settings without showing its se
     await expect(page.getByTestId("workflow-problems")).toHaveAttribute("data-count", "0");
     await page.getByTestId("workflow-save").click();
     await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
-    expect((await detail(request, id)).definition.nodes.find((entry) => entry.id === "call")!.config).toEqual({
+    expect((await detail(request, id)).definition.nodes.find((entry) => entry.type === "http.request")!.config).toEqual({
       method: "POST",
       connection: name,
       path: "/issues",
