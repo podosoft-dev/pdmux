@@ -24,6 +24,8 @@ export const workflowsApi = {
     (await api.post<{ run: WorkflowRunView }>(`/workflows/${id}/runs`, { inputs })).run,
   runs: async (workflowId: string, limit = 50): Promise<WorkflowRunView[]> =>
     (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?workflowId=${encodeURIComponent(workflowId)}&limit=${limit}`)).runs,
+  /** The latest runs of every workflow, newest first (the overview dashboard). */
+  recent: async (limit = 50): Promise<WorkflowRunView[]> => (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?limit=${limit}`)).runs,
   runsWith: async (status: WorkflowRunStatus, limit = 50): Promise<WorkflowRunView[]> =>
     (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?status=${status}&limit=${limit}`)).runs,
   getRun: async (runId: string): Promise<WorkflowRunDetail> => (await api.get<{ run: WorkflowRunDetail }>(`/workflows/runs/${encodeURIComponent(runId)}`)).run,
