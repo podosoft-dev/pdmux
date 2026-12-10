@@ -383,6 +383,27 @@ describe('[TC-PDUI-002] a gauge row draws remaining budget and omits unreported 
 	});
 });
 
+describe('[TC-PDAUTO-028] a running program that reported no budget gets the consumer\'s hint', () => {
+	const hint = createRawSnippet((row: () => { provider: string }) => ({
+		render: () => `<button type="button" data-testid="usage-hint">${row().provider}</button>`,
+	}));
+	const rowOf = (processes: number, windows: { key: string; remainingPct: number }[]) =>
+		agentRows([{ provider: 'claude', processes, ts: NOW / 1000, windows }], ['claude'], NOW)[0]!;
+
+	it('draws it after the sentence only while the program runs without a budget', () => {
+		const running = render(UsageGaugeRow, { props: { row: rowOf(2, []), emptyHint: hint } });
+		const empty = running.container.querySelector('[data-pdmux-empty="usage"]');
+		const drawn = running.container.querySelector('[data-pdmux-usage-hint] [data-testid="usage-hint"]');
+		expect(drawn?.textContent).toBe('claude');
+		expect(empty?.nextElementSibling?.hasAttribute('data-pdmux-usage-hint')).toBe(true);
+
+		// Not installed or not running: nothing to turn on here. Reporting: nothing to explain.
+		expect(render(UsageGaugeRow, { props: { row: rowOf(0, []), emptyHint: hint } }).container.querySelector('[data-pdmux-usage-hint]')).toBeNull();
+		expect(render(UsageGaugeRow, { props: { row: rowOf(2, [{ key: 'weekly', remainingPct: 60 }]), emptyHint: hint } }).container.querySelector('[data-pdmux-usage-hint]')).toBeNull();
+		expect(render(UsageGaugeRow, { props: { row: rowOf(2, []) } }).container.querySelector('[data-pdmux-usage-hint]')).toBeNull();
+	});
+});
+
 describe('[TC-PDUI-003] a resource row is a dash when unmeasured and red at the threshold', () => {
 	it('renders the value and only draws a sparkline when there is history', () => {
 		const now = 1_800_000_000;

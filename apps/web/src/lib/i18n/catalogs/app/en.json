@@ -1153,6 +1153,10 @@
       "weekly": "7d",
       "monthly": "30d"
     },
+    "usageSetup": {
+      "label": "Claude usage",
+      "claude": "Claude Code reports its plan limits only to its status line. To show them here, run this on the host:\npdmux-agent hooks install --provider claude\nYour own status line keeps working inside it."
+    },
     "userMenu": "Account menu",
     "widgets": {
       "agents": "Coding agents",

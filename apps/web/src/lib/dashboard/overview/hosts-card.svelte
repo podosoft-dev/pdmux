@@ -6,7 +6,8 @@
    */
   import ServerIcon from "@lucide/svelte/icons/server";
   import { HOT_PCT, SWAP_HOT_PCT } from "@pdmux/core";
-  import { ResourceRow, UsageGaugeRow } from "@pdmux/ui";
+  import { ResourceRow } from "@pdmux/ui";
+  import UsageRow from "../components/usage-row.svelte";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -75,7 +76,7 @@
               <!-- Room for a provider's whole name: the column's 44px label fits `CPU`, not `Claude`. -->
               <ul class="pdmux pdmux-widget [--pdmux-card-label-w:3.5rem]" aria-label={copy.usage} data-testid="overview-host-usage">
                 {#each row.agents as agent (agent.provider)}
-                  <UsageGaugeRow row={agent} {windowLabels} {t} />
+                  <UsageRow row={agent} {windowLabels} {t} />
                 {/each}
               </ul>
             {/if}

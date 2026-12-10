@@ -1278,6 +1278,16 @@ button.pdmux-card-pane:focus-visible {
 	white-space: nowrap;
 }
 
+/* The consumer's "how to turn this on" control, after the sentence it explains. A
+   pointer-sized button is taller than the 18px line; the negative margin keeps the row the
+   height of its text, so the row does not grow because it has something to explain. */
+.pdmux-usage-hint {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	margin-block: -3px;
+}
+
 .pdmux-gauge-wrap {
 	flex: 1 1 0;
 	display: flex;

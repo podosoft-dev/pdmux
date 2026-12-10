@@ -11,7 +11,8 @@
    */
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import { HOT_PCT, SWAP_HOT_PCT } from "@pdmux/core";
-  import { ResourceRow, UsageGaugeRow, type Translate } from "@pdmux/ui";
+  import { ResourceRow, type Translate } from "@pdmux/ui";
+  import UsageRow from "./usage-row.svelte";
   import * as Collapsible from "#lib/components/ui/collapsible/index.js";
   import * as Sidebar from "#lib/components/ui/sidebar/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -123,7 +124,7 @@
             {#if row.agents.length}
               <ul class="pdmux pdmux-widget" aria-label={i18n.t.overview.hosts.usage} data-testid="shell-host-panel-usage">
                 {#each row.agents as agent (agent.provider)}
-                  <UsageGaugeRow row={agent} {windowLabels} {t} />
+                  <UsageRow row={agent} {windowLabels} {t} />
                 {/each}
               </ul>
             {/if}

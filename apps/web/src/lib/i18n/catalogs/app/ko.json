@@ -1153,6 +1153,10 @@
       "weekly": "7일",
       "monthly": "30일"
     },
+    "usageSetup": {
+      "label": "Claude 사용량",
+      "claude": "Claude Code 는 요금제 한도를 상태줄에만 알려 줍니다. 여기에 보이려면 그 호스트에서 다음을 실행하세요.\npdmux-agent hooks install --provider claude\n쓰던 상태줄은 그 안에서 그대로 동작합니다."
+    },
     "userMenu": "계정 메뉴",
     "widgets": {
       "agents": "코딩 에이전트",

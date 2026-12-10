@@ -7,6 +7,7 @@
 	 * promised data that would never arrive. When nothing at all is reported the row
 	 * says so instead of drawing an empty promise.
 	 */
+	import type { Snippet } from 'svelte';
 	import { type AgentRow, GAUGE, providerLabel } from '@pdmux/core';
 	import { type Translate, translator } from '../i18n.js';
 
@@ -15,9 +16,16 @@
 		/** Optional short label per window key, e.g. `{ session: '5h', weekly: '7d' }`. */
 		windowLabels?: Record<string, string>;
 		t?: Translate;
+		/**
+		 * Drawn after "no budget reported" when the program is running and reported no
+		 * budget — the consumer's place to say how to turn reporting on. A snippet, not a
+		 * string: the hint is a control (a tooltip, a popover on touch), and controls are
+		 * the consumer's design system, which this package does not import.
+		 */
+		emptyHint?: Snippet<[AgentRow]>;
 	}
 
-	let { row, windowLabels = {}, t }: Props = $props();
+	let { row, windowLabels = {}, t, emptyHint }: Props = $props();
 
 	const tr = $derived(translator(t));
 	const label = (key: string, fallback: string | null): string => windowLabels[key] ?? fallback ?? key;
@@ -85,5 +93,8 @@
 		<span class="pdmux-meta" data-pdmux-empty="usage" title={tr('pdmux.usage.none', 'no budget reported')}
 			>{tr('pdmux.usage.none', 'no budget reported')}</span
 		>
+		{#if emptyHint && row.processes > 0}
+			<span class="pdmux-usage-hint" data-pdmux-usage-hint>{@render emptyHint(row)}</span>
+		{/if}
 	{/if}
 </li>
