@@ -47,6 +47,7 @@ import {
 } from "../integrations/dto/cloudflare.dto";
 import { MuxCopyModeDto, MuxHistoryDto, MuxRenameDto, MuxSessionDto } from "../terminal/dto/terminal-mux.dto";
 import { PDMUX, type PdmuxServices } from "./pdmux.services";
+import { AiProgramDto } from "../ai-programs/dto/ai-program.dto";
 import { fleetEventResponse } from "./fleet-events";
 
 function record(value: unknown): Record<string, unknown> {
@@ -263,6 +264,35 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       return audit(services, request, session, "fleet.settings.update", () =>
         services.fleetSettings.update(resolveScopeId(session), update),
       (result) => ({ type: "fleet-settings", metadata: { settings: result } }));
+    })
+    // The scope's AI programs: everyone reads them (the workflow editor offers them),
+    // changing them is the fleet's administrators', like the rest of what agents run.
+    .get("/ai-programs", async ({ request }) => {
+      const session = await sessionFor(services, request);
+      const scope = resolveScopeId(session);
+      return { programs: await services.aiPrograms.list(scope), catalog: await services.aiPrograms.catalog(scope) };
+    })
+    .post("/ai-programs", async ({ request, body, set }) => {
+      const session = await sessionFor(services, request);
+      assertCanManageFleet(session);
+      set.status = 201;
+      return audit(services, request, session, "ai-program.create", () =>
+        services.aiPrograms.create(resolveScopeId(session), dto(AiProgramDto, body)),
+      (result) => ({ type: "ai-program", id: result.id, label: result.spec.id, metadata: { command: result.spec.command } }));
+    })
+    .put("/ai-programs/:id", async ({ request, params, body }) => {
+      const session = await sessionFor(services, request);
+      assertCanManageFleet(session);
+      return audit(services, request, session, "ai-program.update", () =>
+        services.aiPrograms.update(resolveScopeId(session), params.id, dto(AiProgramDto, body)),
+      (result) => ({ type: "ai-program", id: result.id, label: result.spec.id, metadata: { command: result.spec.command } }));
+    })
+    .delete("/ai-programs/:id", async ({ request, params }) => {
+      const session = await sessionFor(services, request);
+      assertCanManageFleet(session);
+      return audit(services, request, session, "ai-program.delete", () =>
+        services.aiPrograms.remove(resolveScopeId(session), params.id),
+      (result) => ({ type: "ai-program", id: result.id, label: result.programId }));
     })
     .post("/integrations/cloudflare/discover", async ({ request, body }) => {
       const session = await sessionFor(services, request);

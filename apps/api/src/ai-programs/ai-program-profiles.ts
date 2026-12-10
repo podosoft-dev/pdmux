@@ -1,0 +1,98 @@
+import {
+  AI_PROGRAM_IDS,
+  BUILTIN_PROGRAM_HINTS,
+  hasScreenRules,
+  programCapsOf,
+  programCapsOfSpec,
+  type AiProgramSpec,
+  type ProgramCaps,
+} from "@pdmux/core";
+import { AI_PROFILES, type AiProfileInput, type AiProfileRule } from "@pdmux/protocol";
+
+/**
+ * An organization's program definitions as the agent and the editor see them.
+ *
+ * Free of TypeORM and HTTP so the mapping — the part that decides what a host will
+ * type — is tested on its own.
+ */
+
+/** Between pasting a prompt and pressing Enter: what the built-ins that paste use. */
+const ENTER_DELAY_MS = 250;
+
+function builtinOf(id: string): AiProfileInput | undefined {
+  return AI_PROFILES.find((profile) => profile.id === id);
+}
+
+function baseName(command: string): string {
+  return command.split("/").filter(Boolean).pop() ?? command;
+}
+
+function rulesOf(spec: AiProgramSpec): AiProfileRule[] {
+  // First match wins, so a question on screen beats the status line, which beats the prompt.
+  const rules: AiProfileRule[] = [];
+  if (spec.waitingPattern) rules.push({ state: "waiting", pattern: spec.waitingPattern });
+  if (spec.busyPattern) rules.push({ state: "busy", pattern: spec.busyPattern });
+  if (spec.readyPattern) rules.push({ state: "idle", pattern: spec.readyPattern });
+  return rules;
+}
+
+/**
+ * The profile the agent receives for a definition.
+ *
+ * ⚠ THE AGENT REPLACES A BUILT-IN WHOLE (`activity.Merge`), it does not merge fields. So
+ * an override that only changes how the CLI starts carries the built-in's screen rules,
+ * prompt and model patterns with it; without them the agent would stop recognising a
+ * CLI it recognised before the override, and every start would time out.
+ */
+export function profileOfSpec(spec: AiProgramSpec): AiProfileInput {
+  const builtin = builtinOf(spec.id);
+  const ownRules = hasScreenRules(spec);
+  const permission = [
+    ...(spec.acceptEditsArgs.length > 0 ? [{ mode: "acceptEdits", args: spec.acceptEditsArgs }] : []),
+    ...(spec.bypassArgs.length > 0 ? [{ mode: "bypass", args: spec.bypassArgs }] : []),
+  ];
+  const profile: AiProfileInput = {
+    id: spec.id,
+    names: spec.processNames.length > 0 ? spec.processNames : builtin?.names ?? [baseName(spec.command)],
+    commands: [spec.command],
+    listModels: spec.listModels.length > 0 ? spec.listModels : builtin?.listModels ?? [],
+    rules: ownRules ? rulesOf(spec) : builtin?.rules ?? [],
+    launch: {
+      command: spec.command,
+      model: spec.modelArgs,
+      effort: spec.effortArgs,
+      permission,
+      enterDelayMs: builtin?.launch?.enterDelayMs ?? ENTER_DELAY_MS,
+      paste: spec.paste,
+    },
+  };
+  const prompt = spec.promptPattern ?? (ownRules ? undefined : builtin?.prompt);
+  if (prompt !== undefined) profile.prompt = prompt;
+  if (!ownRules && builtin?.model !== undefined) profile.model = builtin.model;
+  return profile;
+}
+
+/** What `agentConfig.aiProfiles` carries for a scope. */
+export function agentProfilesOf(specs: readonly AiProgramSpec[]): AiProfileInput[] {
+  return specs.map(profileOfSpec);
+}
+
+/**
+ * Every program a scope can start, in the order an editor lists them: the built-ins
+ * (each replaced in place by a definition with its id), then the scope's own by id.
+ */
+export function programCatalog(specs: readonly AiProgramSpec[]): ProgramCaps[] {
+  const byId = new Map(specs.map((spec) => [spec.id, spec] as const));
+  const known: readonly string[] = AI_PROGRAM_IDS;
+  const builtins = AI_PROFILES.map((profile) => {
+    const spec = byId.get(profile.id);
+    if (spec) return programCapsOfSpec(spec, true, (profile.rules ?? []).some((rule) => rule.state === "idle"));
+    const hints = BUILTIN_PROGRAM_HINTS[profile.id];
+    return programCapsOf(profile, { source: "builtin", ...(hints?.efforts ? { efforts: hints.efforts } : {}), ...(hints?.models ? { models: hints.models } : {}) });
+  });
+  const custom = specs
+    .filter((spec) => !builtins.some((program) => program.id === spec.id) && !known.includes(spec.id))
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((spec) => programCapsOfSpec(spec, false));
+  return [...builtins, ...custom];
+}

@@ -12,6 +12,8 @@ import type { HostGitRoot } from "../hosts/host-git-root.entity";
 import { HostServicesService } from "../hosts/host-services.service";
 import type { HostService } from "../hosts/host-service.entity";
 import { CloudflareService } from "../integrations/cloudflare.service";
+import type { AiProgramsService } from "../ai-programs/ai-programs.service";
+import type { AiProfileInput } from "@pdmux/protocol";
 
 /**
  * Builds the `config` the server pushes to an agent.
@@ -27,6 +29,7 @@ export class AgentConfigService {
     private readonly services: HostServicesService,
     private readonly gitRoots: HostGitRootsService,
     private readonly cloudflare?: CloudflareService,
+    private readonly aiPrograms?: Pick<AiProgramsService, "profiles">,
   ) {}
 
   async build(hostId: string, organizationId: string): Promise<AgentConfig> {
@@ -38,7 +41,8 @@ export class AgentConfigService {
       token: "",
       checkIntervalSec: 86_400,
     };
-    return buildAgentConfig(settings, services, roots, cloudflared);
+    const aiProfiles = await this.aiPrograms?.profiles(organizationId) ?? [];
+    return buildAgentConfig(settings, services, roots, cloudflared, aiProfiles);
   }
 }
 
@@ -47,6 +51,8 @@ export function buildAgentConfig(
   services: HostService[],
   gitRoots: HostGitRoot[] = [],
   cloudflared: AgentCloudflaredConfig = { enabled: false, token: "", checkIntervalSec: 86_400 },
+  /** The scope's own AI programs (`AiProgramsService.profiles`); the agent puts them over its built-ins. */
+  aiProfiles: AiProfileInput[] = [],
 ): AgentConfig {
   const probes: AgentServiceConfig[] = services
     // ⚠ HALF OF WHAT "off" MEANS, and the half that costs something: a disabled
@@ -86,5 +92,6 @@ export function buildAgentConfig(
     bodyMaxChars: settings.bodyMaxChars,
     terminalBufferBytes: settings.terminalBufferBytes,
     cloudflared,
+    aiProfiles,
   });
 }

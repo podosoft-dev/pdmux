@@ -12,6 +12,9 @@ import { fakeAgentReleases } from "../testing/fake-agent-releases";
 import { fakeDataSource } from "../testing/fake-data-source";
 import { FakeRepository } from "../testing/fake-repository";
 import { AgentConfigPushService } from "./agent-config-push.service";
+import { AiProgram } from "../ai-programs/ai-program.entity";
+import { AiProgramsService } from "../ai-programs/ai-programs.service";
+import type { AiProgramDto } from "../ai-programs/dto/ai-program.dto";
 import { AgentConfigService } from "./agent-config.service";
 import { AgentRegistryService, type AgentSocket } from "./agent-registry.service";
 
@@ -44,6 +47,7 @@ function build(): {
   gitRoots: HostGitRootsService;
   config: AgentConfigService;
   registry: AgentRegistryService;
+  aiPrograms: AiProgramsService;
 } {
   const hostRepo = new FakeRepository<Host>({ tags: [], capabilities: [], sortOrder: 0, enabled: true });
   const serviceRepo = new FakeRepository<HostService>({ sortOrder: 0, probe: "tcp", path: "/" });
@@ -61,12 +65,13 @@ function build(): {
   // ⚠ THE PUSHER NOW REGISTERS ON THREE SERVICES, not two — a git root belongs to
   // one host exactly as a service does, so it pushes through the same seam.
   const gitRoots = new HostGitRootsService(gitRootRepo.asRepository(), hosts);
-  const config = new AgentConfigService(settings, services, gitRoots);
+  const aiPrograms = new AiProgramsService(new FakeRepository<AiProgram>().asRepository());
+  const config = new AgentConfigService(settings, services, gitRoots, undefined, aiPrograms);
   const registry = new AgentRegistryService();
   // The seam under test: the pusher registers itself on the two services from the
   // agents side, exactly as the runtime does at startup.
-  new AgentConfigPushService(settings, services, gitRoots, hosts, config, registry).connect();
-  return { settings, hosts, services, gitRoots, config, registry };
+  new AgentConfigPushService(settings, services, gitRoots, hosts, config, registry, undefined, aiPrograms).connect();
+  return { settings, hosts, services, gitRoots, config, registry, aiPrograms };
 }
 
 describe("[TC-PDHOST-012] a settings change reaches the agents that are connected now", () => {
@@ -170,5 +175,24 @@ describe("[TC-PDHOST-012] a settings change reaches the agents that are connecte
 
     // Nothing about the other machine changed, so it hears nothing.
     expect(bystanderSocket.sent).toEqual([]);
+  });
+});
+
+describe("[TC-PDFLOW-027] an AI program change reaches the scope's connected agents", () => {
+  it("[TC-PDFLOW-027] pushes the profiles to every connected host in the scope, and to nobody else", async () => {
+    const ctx = build();
+    const host = await ctx.hosts.create(ORG_A, { label: "build-01" });
+    const foreign = await ctx.hosts.create(ORG_B, { label: "other-org" });
+    const socket = new RecordingSocket();
+    const foreignSocket = new RecordingSocket();
+    ctx.registry.register(host.id, socket, "token-a");
+    ctx.registry.register(foreign.id, foreignSocket, "token-b");
+    const created = await ctx.aiPrograms.create(ORG_A, { id: "aider", label: "Aider", command: "aider", readyPattern: "^> " } as AiProgramDto);
+    expect(socket.configs().at(-1)?.aiProfiles.map((profile) => profile.id)).toEqual(["aider"]);
+    // The welcome a reconnect gets says the same.
+    expect((await ctx.config.build(host.id, ORG_A)).aiProfiles).toEqual(socket.configs().at(-1)?.aiProfiles ?? []);
+    await ctx.aiPrograms.remove(ORG_A, created.id);
+    expect(socket.configs().at(-1)?.aiProfiles).toEqual([]);
+    expect(foreignSocket.sent).toEqual([]);
   });
 });

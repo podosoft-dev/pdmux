@@ -1,0 +1,101 @@
+import { describe, expect, it } from "bun:test";
+import { agentConfigSchema, AI_PROFILES } from "@pdmux/protocol";
+import type { QueryRunner } from "typeorm";
+import { getMetadataArgsStorage } from "typeorm";
+import { buildAgentConfig } from "../agents/agent-config.service";
+import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
+import { AddAiPrograms1792640000000 } from "../migrations/1792640000000-AddAiPrograms";
+import { FakeRepository } from "../testing/fake-repository";
+import { agentProfilesOf, profileOfSpec, programCatalog } from "./ai-program-profiles";
+import { AiProgram } from "./ai-program.entity";
+import { AiProgramsService } from "./ai-programs.service";
+import type { AiProgramDto } from "./dto/ai-program.dto";
+
+const ORG = "org-a";
+
+function input(overrides: Partial<AiProgramDto> = {}): AiProgramDto {
+  return {
+    id: "aider",
+    label: "Aider",
+    command: "aider",
+    modelArgs: ["--model", "{}"],
+    bypassArgs: ["--yes-always"],
+    readyPattern: "^> ",
+    ...overrides,
+  } as AiProgramDto;
+}
+
+function service(): { programs: AiProgramsService; pushed: string[] } {
+  const programs = new AiProgramsService(new FakeRepository<AiProgram>().asRepository());
+  const pushed: string[] = [];
+  programs.setChangeListener((organizationId) => {
+    pushed.push(organizationId);
+  });
+  return { programs, pushed };
+}
+
+describe("[TC-PDFLOW-027] an organization's AI programs reach its agents", () => {
+  it("[TC-PDFLOW-027] maps a definition onto the profile the agent reads", async () => {
+    const { programs } = service();
+    await programs.create(ORG, input({ processNames: [], paste: true, waitingPattern: "Allow\\?" }));
+    const [profile] = await programs.profiles(ORG);
+    expect(profile).toEqual({
+      id: "aider",
+      names: ["aider"],
+      commands: ["aider"],
+      listModels: [],
+      rules: [{ state: "waiting", pattern: "Allow\\?" }, { state: "idle", pattern: "^> " }],
+      launch: { command: "aider", model: ["--model", "{}"], effort: [], permission: [{ mode: "bypass", args: ["--yes-always"] }], enterDelayMs: 250, paste: true },
+    });
+    // The frame the server sends parses, with the profile in it.
+    const config = buildAgentConfig(FLEET_SETTING_DEFAULTS, [], [], undefined, await programs.profiles(ORG));
+    expect(agentConfigSchema.parse(config).aiProfiles.map((item) => item.id)).toEqual(["aider"]);
+  });
+
+  it("[TC-PDFLOW-027] keeps a built-in's screen rules when a definition only changes how it starts", () => {
+    const claude = AI_PROFILES.find((profile) => profile.id === "claude");
+    const profile = profileOfSpec({ id: "claude", label: "Claude (work)", command: "/opt/claude/bin/claude", modelArgs: ["--model", "{}"], effortArgs: [], efforts: [], models: [], acceptEditsArgs: [], bypassArgs: [], processNames: [], listModels: [], paste: true });
+    expect(profile.rules).toEqual(claude?.rules);
+    expect(profile.prompt).toBe(claude?.prompt);
+    expect(profile.names).toEqual(claude?.names);
+    expect(profile.launch).toMatchObject({ command: "/opt/claude/bin/claude", effort: [], permission: [] });
+  });
+
+  it("[TC-PDFLOW-027] lists the built-ins, replaced in place, then the scope's own", () => {
+    const catalog = programCatalog([
+      { id: "zed-ai", label: "Zed", command: "zed-ai", modelArgs: [], effortArgs: [], efforts: [], models: [], acceptEditsArgs: [], bypassArgs: [], processNames: [], listModels: [], paste: false },
+      { id: "codex", label: "Codex (pinned)", command: "codex", modelArgs: ["-m", "{}"], effortArgs: [], efforts: [], models: ["o3"], acceptEditsArgs: [], bypassArgs: [], processNames: [], listModels: [], paste: true },
+    ]);
+    expect(catalog.map((program) => [program.id, program.source])).toEqual([["claude", "builtin"], ["codex", "override"], ["opencode", "builtin"], ["gemini", "builtin"], ["zed-ai", "custom"]]);
+    expect(catalog[1]).toMatchObject({ label: "Codex (pinned)", effort: false, models: ["o3"], detects: true });
+    expect(catalog[0]).toMatchObject({ effort: true, efforts: ["low", "medium", "high", "xhigh", "max"], permissions: ["acceptEdits", "bypass"] });
+    expect(catalog[3]).toMatchObject({ id: "gemini", startable: false });
+    expect(catalog[4]).toMatchObject({ detects: false, startable: true });
+  });
+
+  it("[TC-PDFLOW-027] refuses a bad definition, a taken id and a renamed one, and pushes every change", async () => {
+    const { programs, pushed } = service();
+    await expect(programs.create(ORG, input({ command: "aider --yes" }))).rejects.toMatchObject({ code: "AI_PROGRAM_INVALID" });
+    const created = await programs.create(ORG, input());
+    await expect(programs.create(ORG, input())).rejects.toMatchObject({ code: "AI_PROGRAM_ID_TAKEN" });
+    await expect(programs.update(ORG, created.id, input({ id: "aider2" }))).rejects.toMatchObject({ code: "AI_PROGRAM_ID_IMMUTABLE" });
+    await expect(programs.update("org-b", created.id, input())).rejects.toMatchObject({ code: "AI_PROGRAM_NOT_FOUND" });
+    const updated = await programs.update(ORG, created.id, input({ label: "Aider 2", modelArgs: [], efforts: [" "] }));
+    expect(updated.spec).toMatchObject({ label: "Aider 2", modelArgs: [], efforts: [] });
+    await programs.remove(ORG, created.id);
+    expect(await programs.list(ORG)).toEqual([]);
+    expect(pushed).toEqual([ORG, ORG, ORG]);
+    expect(agentProfilesOf([])).toEqual([]);
+  });
+
+  it("[TC-PDFLOW-027] creates the table under the index the entity declares", async () => {
+    const queries: string[] = [];
+    const runner = { query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])) } as unknown as QueryRunner;
+    await new AddAiPrograms1792640000000().up(runner);
+    const created = [...queries.join("\n").matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g)].map((match) => match[1]);
+    const declared = getMetadataArgsStorage().indices.filter((index) => index.target === AiProgram).map((index) => index.name);
+    expect(declared).toEqual(created);
+    await new AddAiPrograms1792640000000().down(runner);
+    expect(queries.at(-1)).toBe('DROP TABLE "ai_programs"');
+  });
+});

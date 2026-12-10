@@ -6,6 +6,7 @@ import { HostsService } from "../hosts/hosts.service";
 import { AgentConfigService } from "./agent-config.service";
 import { AgentRegistryService } from "./agent-registry.service";
 import { CloudflareService } from "../integrations/cloudflare.service";
+import type { AiProgramsService } from "../ai-programs/ai-programs.service";
 
 /**
  * Delivers a settings change to the agents that are connected RIGHT NOW.
@@ -41,6 +42,7 @@ export class AgentConfigPushService {
     private readonly config: AgentConfigService,
     private readonly registry: AgentRegistryService,
     private readonly cloudflare?: CloudflareService,
+    private readonly aiPrograms?: Pick<AiProgramsService, "setChangeListener">,
   ) {}
 
   /**
@@ -62,6 +64,8 @@ export class AgentConfigPushService {
     this.cloudflare?.setChangeListener((hostId, organizationId) =>
       this.pushHost(hostId, organizationId),
     );
+    // A program definition is every host's in the scope: their profiles changed together.
+    this.aiPrograms?.setChangeListener((organizationId) => this.pushScope(organizationId));
   }
 
   /** Every connected host in one scope, after a fleet-settings edit. */

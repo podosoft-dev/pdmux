@@ -52,6 +52,8 @@ import { RepoCommit } from "../git/repo-commit.entity";
 import { RepoRef } from "../git/repo-ref.entity";
 import { Repo } from "../git/repo.entity";
 import { HostGitRoot } from "../hosts/host-git-root.entity";
+import { AiProgram } from "../ai-programs/ai-program.entity";
+import { AiProgramsService } from "../ai-programs/ai-programs.service";
 import { HostGitRootsService } from "../hosts/host-git-roots.service";
 import { HostService } from "../hosts/host-service.entity";
 import { HostServicesService } from "../hosts/host-services.service";
@@ -105,6 +107,7 @@ export interface PdmuxServices {
   hosts: HostsService;
   hostServices: HostServicesService;
   hostGitRoots: HostGitRootsService;
+  aiPrograms: AiProgramsService;
   metrics: MetricsService;
   git: GitService;
   gitIngest: GitIngestService;
@@ -165,6 +168,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   hosts.setListChangeListener((change) => events.publish(change));
   const hostServices = new HostServicesService(dataSource.getRepository(HostService), hosts);
   const hostGitRoots = new HostGitRootsService(dataSource.getRepository(HostGitRoot), hosts);
+  const aiPrograms = new AiProgramsService(dataSource.getRepository(AiProgram));
   const cloudflare = new CloudflareService(
     dataSource.getRepository(IntegrationConnection),
     dataSource.getRepository(HostConnector),
@@ -196,7 +200,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const agentExec = new AgentExecService(agentRegistry, hosts);
   const agentFiles = new AgentFilesService(agentRegistry, hosts);
   const fileTransfers = new FileTransfersService(dataSource, agentFiles, hosts);
-  const agentConfig = new AgentConfigService(fleetSettings, hostServices, hostGitRoots, cloudflare);
+  const agentConfig = new AgentConfigService(fleetSettings, hostServices, hostGitRoots, cloudflare, aiPrograms);
   const disconnect = new AgentDisconnectService(hosts, agentRegistry);
   const agentTokens = new AgentTokensService(dataSource.getRepository(AgentToken), hosts, disconnect);
   const agentEnrollments = new AgentEnrollmentsService(
@@ -231,6 +235,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     agentConfig,
     agentRegistry,
     cloudflare,
+    aiPrograms,
   );
   const detailRequests = new AgentDetailRequestService(git, agentRegistry);
   const terminalRelay = new TerminalRelayService(agentRegistry);
@@ -356,6 +361,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     hosts,
     hostServices,
     hostGitRoots,
+    aiPrograms,
     metrics,
     git,
     gitIngest,
