@@ -7,6 +7,8 @@
    * because the sidebar popover shows the same thing and a second implementation
    * would be a second, weaker door to the same destructive action.
    */
+  import DownloadIcon from "@lucide/svelte/icons/download";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { PaneSlot } from "#lib/dashboard/agent-update.js";
@@ -32,7 +34,7 @@
 <Dialog.Root bind:open>
   <Dialog.Content data-testid="agent-update-dialog">
     <Dialog.Header>
-      <Dialog.Title>{fmt(i18n.t.dash.agent.updateTitle, { label: host?.label ?? "" })}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={DownloadIcon} />{fmt(i18n.t.dash.agent.updateTitle, { label: host?.label ?? "" })}</Dialog.Title>
     </Dialog.Header>
 
     <AgentUpdateConfirm

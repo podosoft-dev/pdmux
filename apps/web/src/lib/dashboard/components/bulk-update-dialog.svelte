@@ -20,6 +20,8 @@
    * when it is happening on six machines at once. The gate is on the count, so it
    * cannot be configured away.
    */
+  import DownloadIcon from "@lucide/svelte/icons/download";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -91,7 +93,7 @@
 <Dialog.Root bind:open>
   <Dialog.Content data-testid="bulk-update-dialog">
     <Dialog.Header>
-      <Dialog.Title>{fmt(i18n.t.dash.agent.bulkUpdateTitle, { count: hosts.length })}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={DownloadIcon} />{fmt(i18n.t.dash.agent.bulkUpdateTitle, { count: hosts.length })}</Dialog.Title>
       <Dialog.Description data-testid="bulk-update-target">
         {#if plan.version}
           {fmt(i18n.t.dash.agent.bulkUpdateTo, { version: plan.version })}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SlidersHorizontalIcon from "@lucide/svelte/icons/sliders-horizontal";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -19,7 +20,7 @@
 
 
 <div class="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-6" data-testid="fleet-settings-panel" data-pdmux-region="page">
-  <PageHeading title={i18n.t.dash.fleet.title} testId="fleet-settings-title" help={`${i18n.t.dash.fleet.subtitle}\n${data.desktopStatus.local ? i18n.t.desktop.settings.separate : i18n.t.dash.fleet.scopeNote}`} />
+  <PageHeading icon={SlidersHorizontalIcon} title={i18n.t.dash.fleet.title} testId="fleet-settings-title" help={`${i18n.t.dash.fleet.subtitle}\n${data.desktopStatus.local ? i18n.t.desktop.settings.separate : i18n.t.dash.fleet.scopeNote}`} />
   {#if data.desktopStatus.local}
     <Tabs.Root class="contents" value={data.settingsTarget} onValueChange={value => onTarget(value === "server" ? "server" : "local")}>
       <Tabs.List aria-label={i18n.t.desktop.settings.target}>

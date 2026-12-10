@@ -3,6 +3,8 @@
    * "New workflow": a card per template. Choosing one saves the definition at once and
    * opens it in the editor — there is no unsaved new workflow to lose.
    */
+  import LayoutTemplateIcon from "@lucide/svelte/icons/layout-template";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { goto } from "$app/navigation";
   import { toast } from "svelte-sonner";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -37,7 +39,7 @@
 <Dialog.Root bind:open>
   <Dialog.Content class="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" data-testid="workflow-gallery">
     <Dialog.Header>
-      <Dialog.Title>{copy.gallery.title}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={LayoutTemplateIcon} />{copy.gallery.title}</Dialog.Title>
       <Dialog.Description>{copy.gallery.description}</Dialog.Description>
     </Dialog.Header>
     <ul class="grid gap-3 sm:grid-cols-2">

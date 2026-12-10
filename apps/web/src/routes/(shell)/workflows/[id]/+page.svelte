@@ -13,6 +13,10 @@
   import { untrack } from "svelte";
   import { toast } from "svelte-sonner";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
+  import HistoryIcon from "@lucide/svelte/icons/history";
+  import PenLineIcon from "@lucide/svelte/icons/pen-line";
+  import SettingsIcon from "@lucide/svelte/icons/settings";
+  import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import BracesIcon from "@lucide/svelte/icons/braces";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import LayoutGridIcon from "@lucide/svelte/icons/layout-grid";
@@ -197,7 +201,7 @@
       <Button href="/workflows" variant="outline" size="sm" class="size-11 shrink-0 p-0 sm:h-7 sm:w-auto sm:px-2.5 pointer-coarse:h-11" aria-label={copy.editor.back} data-testid="workflow-back">
         <ArrowLeftIcon class="size-4" aria-hidden="true" /><span class="hidden sm:inline">{copy.editor.back}</span>
       </Button>
-      <h1 class="min-w-0 truncate text-lg font-semibold sm:text-xl" data-testid="workflow-editor-title">{editor.draft.name || detail.name}</h1>
+      <h1 class="flex min-w-0 items-center gap-2 text-lg font-semibold sm:text-xl" data-testid="workflow-editor-title"><WorkflowIcon class="text-muted-foreground size-5 shrink-0" aria-hidden="true" data-page-icon="" /><span class="min-w-0 truncate">{editor.draft.name || detail.name}</span></h1>
     </div>
     <div class="flex min-w-0 items-center gap-2">
       <Badge variant="secondary" class="shrink-0" data-testid="workflow-version">{fmt(copy.editor.version, { version: detail.currentVersion })}</Badge>
@@ -221,10 +225,10 @@
 
   <Tabs.Root bind:value={tab} class="flex min-h-0 flex-1 flex-col">
     <Tabs.List class="shrink-0">
-      <Tabs.Trigger value="editor" data-testid="workflow-tab-editor">{copy.editor.tabs.editor}</Tabs.Trigger>
-      <Tabs.Trigger value="runs" data-testid="workflow-tab-runs">{copy.editor.tabs.runs}</Tabs.Trigger>
+      <Tabs.Trigger value="editor" data-testid="workflow-tab-editor"><PenLineIcon aria-hidden="true" />{copy.editor.tabs.editor}</Tabs.Trigger>
+      <Tabs.Trigger value="runs" data-testid="workflow-tab-runs"><HistoryIcon aria-hidden="true" />{copy.editor.tabs.runs}</Tabs.Trigger>
       <Tabs.Trigger value="settings" data-testid="workflow-tab-settings">
-        {copy.editor.tabs.settings}
+        <SettingsIcon aria-hidden="true" />{copy.editor.tabs.settings}
         {#if editor.index.general.length > 0}<CircleAlertIcon class="text-destructive size-3.5" aria-hidden="true" />{/if}
       </Tabs.Trigger>
     </Tabs.List>

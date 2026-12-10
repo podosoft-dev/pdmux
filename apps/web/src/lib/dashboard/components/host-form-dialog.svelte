@@ -17,6 +17,8 @@
    * mutation updates the cards and the table at once. Both call sites live inside
    * `(shell)`, which is what makes `useShellState()` available here.
    */
+  import ServerIcon from "@lucide/svelte/icons/server";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { untrack } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
@@ -149,7 +151,7 @@
 <Dialog.Root bind:open>
   <Dialog.Content data-testid="host-form">
     <Dialog.Header>
-      <Dialog.Title>{editing ? i18n.t.dash.hosts.editTitle : i18n.t.dash.hosts.addTitle}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={ServerIcon} />{editing ? i18n.t.dash.hosts.editTitle : i18n.t.dash.hosts.addTitle}</Dialog.Title>
     </Dialog.Header>
     {#if !editing && providers.length > 0}
       <Tabs.Root bind:value={() => mode, (value) => (mode = value === "vm" ? "vm" : "install")}>

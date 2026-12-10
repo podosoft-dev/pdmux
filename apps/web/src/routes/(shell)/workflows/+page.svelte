@@ -6,11 +6,20 @@
    * the API's answer carries the summary numbers (last run, the day's counts) that only
    * it can compute.
    */
+  import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import { goto, invalidate, replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { untrack } from "svelte";
   import { toast } from "svelte-sonner";
+  import ActivityIcon from "@lucide/svelte/icons/activity";
+  import CopyIcon from "@lucide/svelte/icons/copy";
+  import DownloadIcon from "@lucide/svelte/icons/download";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
+  import InfoIcon from "@lucide/svelte/icons/info";
+  import ListIcon from "@lucide/svelte/icons/list";
+  import PencilIcon from "@lucide/svelte/icons/pencil";
+  import PlayIcon from "@lucide/svelte/icons/play";
+  import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import UploadIcon from "@lucide/svelte/icons/upload";
   import DataTable, { type DataTableColumn } from "#lib/components/data-table.svelte";
@@ -30,6 +39,8 @@
   import TemplateGallery from "#lib/workflows/components/template-gallery.svelte";
   import WorkflowStatusBoard from "#lib/workflows/components/workflow-status-board.svelte";
   import { typeLabel } from "#lib/workflows/node-form.js";
+  import { nodeIcon } from "#lib/workflows/node-icons.js";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import type { WorkflowDetail, WorkflowSummary } from "#lib/workflows/types.js";
   import { downloadJson, exportFileName, workflowError } from "#lib/workflows/wording.js";
   import type { PageData } from "./$types";
@@ -144,7 +155,7 @@
 
 <!-- The shell owns the viewport, so this column owns its own scrolling (ARCHITECTURE §7). -->
 <div class="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-6" data-testid="workflows-page" data-pdmux-region="page">
-  <PageHeading title={copy.title} help={copy.help} testId="workflows-title">
+  <PageHeading icon={WorkflowIcon} title={copy.title} help={copy.help} testId="workflows-title">
     {#if data.state !== "unavailable"}
       <div class="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" onclick={() => (importOpen = true)} data-testid="workflow-import-open">
@@ -162,15 +173,16 @@
   {:else}
     <Tabs.Root value={view} onValueChange={chooseView} class="flex min-h-0 flex-col gap-4">
       <Tabs.List class="shrink-0">
-        <Tabs.Trigger value="list" data-testid="workflows-tab-list">{copy.tabs.list}</Tabs.Trigger>
+        <Tabs.Trigger value="list" data-testid="workflows-tab-list"><ListIcon aria-hidden="true" />{copy.tabs.list}</Tabs.Trigger>
         <Tabs.Trigger value="status" data-testid="workflows-tab-status">
-          {copy.tabs.status}
+          <ActivityIcon aria-hidden="true" />{copy.tabs.status}
           {#if activeCount}<span data-testid="workflows-active-count" class="bg-primary text-primary-foreground rounded-full px-1.5 text-[0.6875rem] tabular-nums" aria-label={fmt(copy.board.activeCount, { count: activeCount })}>{activeCount}</span>{/if}
         </Tabs.Trigger>
       </Tabs.List>
       <Tabs.Content value="list" class="flex flex-col gap-4">
         {#if !data.runsEnabled}
           <Alert.Root data-testid="workflows-disabled">
+            <InfoIcon aria-hidden="true" />
             <Alert.Description class="flex flex-wrap items-center gap-2">
               <span>{copy.disabledNotice}</span>
               {#if isAdmin}<a class="underline underline-offset-4" href="/admin/settings">{copy.disabledLink}</a>{/if}
@@ -186,7 +198,10 @@
                 <Table.Cell class="max-w-0 min-w-32 font-medium">
                   <a class="block truncate hover:underline" href={`/workflows/${workflow.id}`} data-testid="workflow-row-name" data-workflow-id={workflow.id}>{workflow.name}</a>
                 </Table.Cell>
-                <Table.Cell class={context.cellClass("triggerType")}>{typeLabel(workflow.triggerType, copy)}</Table.Cell>
+                {@const TriggerIcon = nodeIcon(workflow.triggerType)}
+                <Table.Cell class={context.cellClass("triggerType")}>
+                  <span class="inline-flex items-center gap-1.5" data-testid="workflow-row-trigger"><TriggerIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{typeLabel(workflow.triggerType, copy)}</span>
+                </Table.Cell>
                 <Table.Cell>
                   <Switch
                     checked={workflow.enabled}
@@ -221,14 +236,14 @@
                     </DropdownMenu.Trigger>
                     <DropdownMenu.Content align="end">
                       {#if mayChange(workflow)}
-                        <DropdownMenu.Item onSelect={() => openRun(workflow)} data-testid="workflow-action-run">{copy.actions.run}</DropdownMenu.Item>
+                        <DropdownMenu.Item onSelect={() => openRun(workflow)} data-testid="workflow-action-run"><PopupIcon icon={PlayIcon} />{copy.actions.run}</DropdownMenu.Item>
                       {/if}
-                      <DropdownMenu.Item onSelect={() => goto(`/workflows/${workflow.id}`)} data-testid="workflow-action-edit">{copy.actions.edit}</DropdownMenu.Item>
-                      <DropdownMenu.Item onSelect={() => duplicate(workflow)} data-testid="workflow-action-duplicate">{copy.actions.duplicate}</DropdownMenu.Item>
-                      <DropdownMenu.Item onSelect={() => exportOne(workflow)} data-testid="workflow-action-export">{copy.actions.export}</DropdownMenu.Item>
+                      <DropdownMenu.Item onSelect={() => goto(`/workflows/${workflow.id}`)} data-testid="workflow-action-edit"><PopupIcon icon={PencilIcon} />{copy.actions.edit}</DropdownMenu.Item>
+                      <DropdownMenu.Item onSelect={() => duplicate(workflow)} data-testid="workflow-action-duplicate"><PopupIcon icon={CopyIcon} />{copy.actions.duplicate}</DropdownMenu.Item>
+                      <DropdownMenu.Item onSelect={() => exportOne(workflow)} data-testid="workflow-action-export"><PopupIcon icon={DownloadIcon} />{copy.actions.export}</DropdownMenu.Item>
                       {#if mayChange(workflow)}
                         <DropdownMenu.Separator />
-                        <DropdownMenu.Item class="text-destructive" onSelect={() => { deleting = workflow; deleteOpen = true; }} data-testid="workflow-action-delete">{copy.actions.delete}</DropdownMenu.Item>
+                        <DropdownMenu.Item class="text-destructive" onSelect={() => { deleting = workflow; deleteOpen = true; }} data-testid="workflow-action-delete"><PopupIcon icon={Trash2Icon} />{copy.actions.delete}</DropdownMenu.Item>
                       {/if}
                     </DropdownMenu.Content>
                   </DropdownMenu.Root>

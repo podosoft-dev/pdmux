@@ -52,7 +52,10 @@
         <p class="text-destructive px-1 text-xs" data-testid="workflow-inbox-failed">{copy.failed}</p>
       {/if}
       {#if count === 0 && approvals.state === "ok"}
-        <p class="text-muted-foreground px-1 pb-1 text-sm" data-testid="workflow-inbox-empty">{copy.none}</p>
+        <div class="text-muted-foreground flex flex-col items-center gap-2 px-1 py-3 text-center text-sm" data-testid="workflow-inbox-empty">
+          <InboxIcon class="size-6" aria-hidden="true" />
+          <p>{copy.none}</p>
+        </div>
       {/if}
       {#each approvals.items as approval (approval.stepId)}
         <ApprovalCard {approval} showWorkflow runLink compact onAnswered={(stepId) => approvals.answered(stepId)} />

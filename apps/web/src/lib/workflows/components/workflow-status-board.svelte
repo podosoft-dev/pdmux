@@ -8,6 +8,7 @@
    * moved; a clock only advances the elapsed times. The count is reported as soon as the
    * lists are in — it does not depend on the steps, and the tab's badge waits on it.
    */
+  import ActivityIcon from "@lucide/svelte/icons/activity";
   import { onDestroy, onMount } from "svelte";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -80,7 +81,10 @@
     <Alert.Root variant="destructive" data-testid="workflow-board-failed"><Alert.Description>{copy.board.loadFailed}</Alert.Description></Alert.Root>
   {/if}
   {#if phase === "ok" && runs.length === 0}
-    <p class="text-muted-foreground rounded-md border border-dashed p-6 text-center text-sm" data-testid="workflow-board-empty">{copy.board.empty}</p>
+    <div class="text-muted-foreground flex flex-col items-center gap-2 rounded-md border border-dashed p-6 text-center text-sm" data-testid="workflow-board-empty">
+      <ActivityIcon class="size-6" aria-hidden="true" />
+      <p>{copy.board.empty}</p>
+    </div>
   {/if}
   {#if total > STATUS_BOARD_LIMIT}
     <p class="text-muted-foreground text-xs">{fmt(copy.board.limited, { count: STATUS_BOARD_LIMIT })}</p>

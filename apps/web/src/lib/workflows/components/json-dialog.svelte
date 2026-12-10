@@ -4,6 +4,8 @@
    * function the server uses — and replaces the draft only when it passes, so the graph
    * is never handed something it cannot draw. Saving is still the toolbar's job.
    */
+  import BracesIcon from "@lucide/svelte/icons/braces";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { parseWorkflow, type WorkflowDefinition } from "@pdmux/core";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
@@ -56,7 +58,7 @@
 <Dialog.Root bind:open>
   <Dialog.Content class="flex max-h-[90dvh] flex-col sm:max-w-2xl" data-testid="workflow-json">
     <Dialog.Header>
-      <Dialog.Title>{copy.json.title}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={BracesIcon} />{copy.json.title}</Dialog.Title>
       <Dialog.Description>{copy.json.description}</Dialog.Description>
     </Dialog.Header>
     <Textarea

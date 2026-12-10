@@ -1,4 +1,6 @@
 <script lang="ts">
+  import KeyRoundIcon from "@lucide/svelte/icons/key-round";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import InfoHint from "./info-hint.svelte";
   /**
    * Connect a coding CLI on this host to pdmux.
@@ -384,7 +386,7 @@
   }}>
   <Dialog.Content data-testid="agent-key-revealed">
     <Dialog.Header>
-      <Dialog.Title>{i18n.t.dash.mcp.createdTitle}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={KeyRoundIcon} />{i18n.t.dash.mcp.createdTitle}</Dialog.Title>
       <Dialog.Description>{i18n.t.dash.mcp.createdHint}</Dialog.Description>
     </Dialog.Header>
     <pre

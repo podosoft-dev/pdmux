@@ -1,4 +1,13 @@
 <script lang="ts">
+  import TerminalSquareIcon from "@lucide/svelte/icons/square-terminal";
+  import DownloadIcon from "@lucide/svelte/icons/download";
+  import PencilIcon from "@lucide/svelte/icons/pencil";
+  import PowerIcon from "@lucide/svelte/icons/power";
+  import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
+  import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
+  import Trash2Icon from "@lucide/svelte/icons/trash-2";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import ServerIcon from "@lucide/svelte/icons/server";
   import PageHeading from "#lib/dashboard/components/page-heading.svelte";
   /**
    * The host list: add, edit, enable, reorder, delete — rendered in the shell's right-
@@ -447,7 +456,7 @@
 <!-- The shell owns the viewport, so this column owns its own scrolling (ARCHITECTURE §7). -->
 <div class="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-6" data-testid="hosts-panel" data-pdmux-region="page">
 
-  <PageHeading title={i18n.t.dash.hosts.title} help={i18n.t.dash.hosts.subtitle}>
+  <PageHeading icon={ServerIcon} title={i18n.t.dash.hosts.title} help={i18n.t.dash.hosts.subtitle}>
     {#if data.canManage}<Button onclick={openCreate} data-testid="host-add"><PlusIcon class="size-4" />{i18n.t.dash.hosts.add}</Button>{/if}
   </PageHeading>
 
@@ -595,7 +604,7 @@
             </DropdownMenu.Trigger>
             <DropdownMenu.Content align="end">
               <DropdownMenu.Item onSelect={() => openInstall(host.id, host.label)} data-testid={`host-install-${host.label}`}>
-                {i18n.t.dash.enroll.menu}
+                <PopupIcon icon={TerminalSquareIcon} />{i18n.t.dash.enroll.menu}
               </DropdownMenu.Item>
               <!-- `ahead` gets no update: that host is a developer on a local build
                    and "update" would silently downgrade them. -->
@@ -605,18 +614,18 @@
                   onSelect={() => askUpdate(host)}
                   data-testid={`host-update-${host.label}`}
                 >
-                  {i18n.t.dash.agent.update}
+                  <PopupIcon icon={DownloadIcon} />{i18n.t.dash.agent.update}
                 </DropdownMenu.Item>
               {/if}
               <DropdownMenu.Separator />
-              <DropdownMenu.Item onSelect={() => openEdit(host)}>{i18n.t.dash.hosts.edit}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => openEdit(host)}><PopupIcon icon={PencilIcon} />{i18n.t.dash.hosts.edit}</DropdownMenu.Item>
               <DropdownMenu.Item onSelect={() => void setEnabled(host, !host.enabled)}>
-                {host.enabled ? i18n.t.dash.hosts.disable : i18n.t.dash.hosts.enable}
+                <PopupIcon icon={PowerIcon} />{host.enabled ? i18n.t.dash.hosts.disable : i18n.t.dash.hosts.enable}
               </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => void move(host, -1)}>{i18n.t.dash.hosts.moveUp}</DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => void move(host, 1)}>{i18n.t.dash.hosts.moveDown}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => void move(host, -1)}><PopupIcon icon={ArrowUpIcon} />{i18n.t.dash.hosts.moveUp}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => void move(host, 1)}><PopupIcon icon={ArrowDownIcon} />{i18n.t.dash.hosts.moveDown}</DropdownMenu.Item>
               <DropdownMenu.Separator />
-              <DropdownMenu.Item onSelect={() => askDelete(host)}>{i18n.t.dash.hosts.delete}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => askDelete(host)}><PopupIcon icon={Trash2Icon} />{i18n.t.dash.hosts.delete}</DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Root>
         {/if}

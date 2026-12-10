@@ -1,4 +1,7 @@
 <script lang="ts">
+  import GitCompareIcon from "@lucide/svelte/icons/git-compare";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import CloudIcon from "@lucide/svelte/icons/cloud";
   import { onMount } from "svelte";
   import type { SyncConflict } from "@pdmux/desktop-protocol";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -42,7 +45,7 @@
   }
 </script>
 <div class="flex h-full min-h-0 flex-col gap-5 overflow-y-auto p-6" data-pdmux-region="page" data-testid="desktop-connection">
-  <PageHeading title={i18n.t.desktop.title} help={i18n.t.desktop.localDescription} />
+  <PageHeading icon={CloudIcon} title={i18n.t.desktop.title} help={i18n.t.desktop.localDescription} />
   <LocalHostCard />
   {#if data.status.local}
     <Card.Root class="shrink-0">
@@ -92,7 +95,7 @@
 </div>
 <Dialog.Root open={Boolean(conflict)} onOpenChange={open => { if (!open) conflict = null; }}>
   <Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
-    <Dialog.Header><Dialog.Title>{i18n.t.desktop.review}</Dialog.Title><Dialog.Description>{conflict?.key}</Dialog.Description></Dialog.Header>
+    <Dialog.Header><Dialog.Title class="flex items-center gap-2"><PopupIcon icon={GitCompareIcon} />{i18n.t.desktop.review}</Dialog.Title><Dialog.Description>{conflict?.key}</Dialog.Description></Dialog.Header>
     <div class="grid min-w-0 gap-4 sm:grid-cols-2">
       <section class="min-w-0"><h2 class="mb-2 text-sm font-medium">{i18n.t.desktop.localValue}</h2><pre class="bg-muted max-h-80 overflow-auto rounded-md p-3 text-xs">{JSON.stringify(conflict?.local.value, null, 2)}</pre></section>
       <section class="min-w-0"><h2 class="mb-2 text-sm font-medium">{i18n.t.desktop.serverValue}</h2><pre class="bg-muted max-h-80 overflow-auto rounded-md p-3 text-xs">{JSON.stringify(conflict?.server.value, null, 2)}</pre></section>

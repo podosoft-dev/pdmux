@@ -26,6 +26,8 @@
    * already knows. The one interval this component owns is a 1s clock for the
    * countdown, which talks to nobody.
    */
+  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Collapsible from "#lib/components/ui/collapsible/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
@@ -213,7 +215,7 @@
 <Dialog.Root bind:open>
   <Dialog.Content class="max-h-[85dvh] overflow-y-auto sm:max-w-2xl" data-testid="enroll-dialog">
     <Dialog.Header>
-      <Dialog.Title>{fmt(i18n.t.dash.enroll.title, { label })}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={SquareTerminalIcon} />{fmt(i18n.t.dash.enroll.title, { label })}</Dialog.Title>
       <Dialog.Description>{i18n.t.dash.enroll.subtitle}</Dialog.Description>
     </Dialog.Header>
 

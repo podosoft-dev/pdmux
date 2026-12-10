@@ -8,6 +8,8 @@
    * of typing a name. A plain success edge shows its chip only while selected, which
    * keeps an ordinary chain of steps free of labels.
    */
+  import Trash2Icon from "@lucide/svelte/icons/trash-2";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { BaseEdge, EdgeLabel, getBezierPath, type EdgeProps } from "@xyflow/svelte";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -55,7 +57,7 @@
               {/each}
             </DropdownMenu.RadioGroup>
             <DropdownMenu.Separator />
-            <DropdownMenu.Item class="text-destructive" onSelect={() => actions.removeEdge(id)} data-testid="workflow-edge-delete">{copy.editor.deleteEdge}</DropdownMenu.Item>
+            <DropdownMenu.Item class="text-destructive" onSelect={() => actions.removeEdge(id)} data-testid="workflow-edge-delete"><PopupIcon icon={Trash2Icon} />{copy.editor.deleteEdge}</DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       {:else}

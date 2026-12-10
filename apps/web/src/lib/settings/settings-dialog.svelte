@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { untrack } from "svelte";
   import { invalidateAll } from "$app/navigation";
   import { SvelteSet } from "svelte/reactivity";
@@ -110,7 +111,7 @@
 <Dialog.Root open={settings.open} onOpenChange={open => { if (!open && !settings.busy) settings.close(); }}>
   <Dialog.Content showCloseButton={false} class="flex h-[min(52rem,calc(100dvh-2rem))] w-[calc(100%-1rem)] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl" data-testid="settings-dialog" onEscapeKeydown={event => { if (settings.busy) event.preventDefault(); }} onInteractOutside={event => event.preventDefault()}>
     <Dialog.Header class="flex-row items-center justify-between space-y-0 border-b px-4 py-3">
-      <Dialog.Title>{i18n.t.settingsDialog.title}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={SettingsIcon} />{i18n.t.settingsDialog.title}</Dialog.Title>
       <Dialog.Description class="sr-only">{i18n.t.settingsDialog.description}</Dialog.Description>
       <Button variant="ghost" size="icon" onclick={() => settings.close()} disabled={settings.busy} aria-label={i18n.t.settingsDialog.close} data-testid="settings-close"><XIcon class="size-4" /></Button>
     </Dialog.Header>

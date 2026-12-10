@@ -17,6 +17,8 @@
    * is the thing most likely to end up committed, so it carries a variable NAME and
    * a placeholder — the same rule `host-agent-access.svelte` states for its own.
    */
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import { onMount } from "svelte";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -186,7 +188,7 @@
   data-pdmux-region="page"
 >
 
-  <PageHeading title={i18n.t.dash.mcpTokens.title} help={i18n.t.dash.mcpTokens.blurb} />
+  <PageHeading icon={KeyRoundIcon} title={i18n.t.dash.mcpTokens.title} help={i18n.t.dash.mcpTokens.blurb} />
 
   <Card.Root class="shrink-0">
     <Card.Header>
@@ -335,7 +337,7 @@
   }}>
   <Dialog.Content data-testid="mcp-token-revealed">
     <Dialog.Header>
-      <Dialog.Title>{i18n.t.dash.mcpTokens.createdTitle}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={KeyRoundIcon} />{i18n.t.dash.mcpTokens.createdTitle}</Dialog.Title>
       <Dialog.Description>{i18n.t.dash.mcpTokens.createdHint}</Dialog.Description>
     </Dialog.Header>
     <pre

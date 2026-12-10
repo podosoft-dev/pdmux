@@ -20,6 +20,7 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import { toast } from "svelte-sonner";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
+  import HistoryIcon from "@lucide/svelte/icons/history";
   import CircleStopIcon from "@lucide/svelte/icons/circle-stop";
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PencilIcon from "@lucide/svelte/icons/pencil";
@@ -248,7 +249,7 @@
       <Button href={`/workflows/${run.workflowId}?tab=runs`} variant="outline" size="sm" class="size-11 shrink-0 p-0 sm:h-7 sm:w-auto sm:px-2.5 pointer-coarse:h-11" aria-label={copy.runView.back} data-testid="workflow-run-back">
         <ArrowLeftIcon class="size-4" aria-hidden="true" /><span class="hidden sm:inline">{copy.runView.back}</span>
       </Button>
-      <h1 class="min-w-0 truncate text-lg font-semibold sm:text-xl" data-testid="workflow-run-title">{run.workflowName ?? copy.runView.title}</h1>
+      <h1 class="flex min-w-0 items-center gap-2 text-lg font-semibold sm:text-xl" data-testid="workflow-run-title"><HistoryIcon class="text-muted-foreground size-5 shrink-0" aria-hidden="true" data-page-icon="" /><span class="min-w-0 truncate">{run.workflowName ?? copy.runView.title}</span></h1>
     </div>
     <div class="flex min-w-0 flex-wrap items-center gap-2 text-xs">
       <RunStatus status={run.status} />

@@ -4,6 +4,8 @@
    * the server checks every field with `parseWorkflow`, and an unknown field is refused
    * rather than dropped, so this never "cleans up" what it was given.
    */
+  import UploadIcon from "@lucide/svelte/icons/upload";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { goto } from "$app/navigation";
   import { toast } from "svelte-sonner";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -62,7 +64,7 @@
 <Dialog.Root bind:open>
   <Dialog.Content class="max-h-[90dvh] overflow-y-auto" data-testid="workflow-import">
     <Dialog.Header>
-      <Dialog.Title>{copy.importDialog.title}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={UploadIcon} />{copy.importDialog.title}</Dialog.Title>
       <Dialog.Description>{copy.importDialog.description}</Dialog.Description>
     </Dialog.Header>
     <div class="grid gap-2">

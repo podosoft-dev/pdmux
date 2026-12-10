@@ -1,4 +1,4 @@
-import type { Component } from "svelte";
+import type { LucideIcon } from "@lucide/svelte";
 import BellIcon from "@lucide/svelte/icons/bell";
 import BotIcon from "@lucide/svelte/icons/bot";
 import ClockIcon from "@lucide/svelte/icons/clock";
@@ -14,8 +14,8 @@ import TimerIcon from "@lucide/svelte/icons/timer";
 import UserCheckIcon from "@lucide/svelte/icons/user-check";
 import WebhookIcon from "@lucide/svelte/icons/webhook";
 
-/** One lucide icon per node type, for the graph, the palette and the sheet. */
-export type NodeIcon = Component<{ class?: string }>;
+/** One lucide icon per node type, for the graph, the palette, the sheet and the list's trigger column. */
+export type NodeIcon = LucideIcon;
 
 export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   "trigger.manual": PlayIcon,

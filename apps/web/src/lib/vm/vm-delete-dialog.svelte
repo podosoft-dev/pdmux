@@ -5,6 +5,8 @@
    * The name is typed again, and the server compares it too — a dialog that only asks "are you
    * sure?" is one Enter key away from destroying a disk.
    */
+  import Trash2Icon from "@lucide/svelte/icons/trash-2";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { toast } from "svelte-sonner";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
@@ -54,7 +56,7 @@
 <Dialog.Root bind:open>
   <Dialog.Content data-testid="vm-delete">
     <Dialog.Header>
-      <Dialog.Title>{fmt(i18n.t.vm.remove.title, { name })}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Trash2Icon} />{fmt(i18n.t.vm.remove.title, { name })}</Dialog.Title>
       <Dialog.Description>{fmt(i18n.t.vm.remove.body, { provider: host.vm?.provider.name ?? "" })}</Dialog.Description>
     </Dialog.Header>
     <form class="flex flex-col gap-3" onsubmit={(event) => { event.preventDefault(); void confirm(); }}>

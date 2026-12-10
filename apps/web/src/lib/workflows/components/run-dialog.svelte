@@ -7,6 +7,8 @@
    * Always a dialog, even with no inputs: a run acts on hosts as the owner, and one
    * press on a list row should not be all it takes.
    */
+  import PlayIcon from "@lucide/svelte/icons/play";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { resolveInputs, type WorkflowInput } from "@pdmux/core";
   import { toast } from "svelte-sonner";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -82,7 +84,7 @@
 <Dialog.Root bind:open>
   <Dialog.Content data-testid="workflow-run-dialog" class="max-h-[90dvh] overflow-y-auto">
     <Dialog.Header>
-      <Dialog.Title>{copy.run.title}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={PlayIcon} />{copy.run.title}</Dialog.Title>
       <Dialog.Description class="break-words">{name}</Dialog.Description>
     </Dialog.Header>
     {#if inputs.length > 0}

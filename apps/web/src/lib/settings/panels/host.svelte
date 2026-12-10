@@ -1,4 +1,16 @@
 <script lang="ts">
+  import PlugIcon from "@lucide/svelte/icons/plug";
+  import KeyRoundIcon from "@lucide/svelte/icons/key-round";
+  import ArrowRightLeftIcon from "@lucide/svelte/icons/arrow-right-left";
+  import PowerIcon from "@lucide/svelte/icons/power";
+  import PencilIcon from "@lucide/svelte/icons/pencil";
+  import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
+  import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
+  import Trash2Icon from "@lucide/svelte/icons/trash-2";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
+  import BanIcon from "@lucide/svelte/icons/ban";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import ServerIcon from "@lucide/svelte/icons/server";
   import VmHostCard from "#lib/vm/vm-host-card.svelte";
   import PageHeading from "#lib/dashboard/components/page-heading.svelte";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
@@ -688,7 +700,7 @@
 
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div class="min-w-0">
-      <PageHeading title={host.label} testId="host-title" />
+      <PageHeading icon={ServerIcon} title={host.label} testId="host-title" />
       <!--
         ⚠ THE STATE OF THE HOST WAS NOT ON THE PAGE NAMED AFTER IT. Online,
         last seen and os/arch lived only on the sidebar card, so answering "is
@@ -826,24 +838,24 @@
                 onSelect={() => void toggleService(service)}
                 data-testid={`service-toggle-${service.label}`}
               >
-                {service.enabled ? i18n.t.dash.services.turnOff : i18n.t.dash.services.turnOn}
+                <PopupIcon icon={PowerIcon} />{service.enabled ? i18n.t.dash.services.turnOff : i18n.t.dash.services.turnOn}
               </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => openServiceEdit(service)}>{i18n.t.dash.hosts.edit}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => openServiceEdit(service)}><PopupIcon icon={PencilIcon} />{i18n.t.dash.hosts.edit}</DropdownMenu.Item>
               <DropdownMenu.Item onSelect={() => openExposure(service)} data-testid={`service-expose-${service.label}`}>
-                {exposure ? i18n.t.dash.cloudflare.editExposure : i18n.t.dash.cloudflare.expose}
+                <PopupIcon icon={CloudIcon} />{exposure ? i18n.t.dash.cloudflare.editExposure : i18n.t.dash.cloudflare.expose}
               </DropdownMenu.Item>
               <DropdownMenu.Item onSelect={() => void moveService(service, -1)}>
-                {i18n.t.dash.hosts.moveUp}
+                <PopupIcon icon={ArrowUpIcon} />{i18n.t.dash.hosts.moveUp}
               </DropdownMenu.Item>
               <DropdownMenu.Item onSelect={() => void moveService(service, 1)}>
-                {i18n.t.dash.hosts.moveDown}
+                <PopupIcon icon={ArrowDownIcon} />{i18n.t.dash.hosts.moveDown}
               </DropdownMenu.Item>
               <DropdownMenu.Separator />
               <DropdownMenu.Item
                 onSelect={() => {
                   deletingService = service;
                   serviceDeleteOpen = true;
-                }}>{i18n.t.dash.hosts.delete}</DropdownMenu.Item
+                }}><PopupIcon icon={Trash2Icon} />{i18n.t.dash.hosts.delete}</DropdownMenu.Item
               >
             </DropdownMenu.Content>
           </DropdownMenu.Root>
@@ -938,14 +950,14 @@
             </DropdownMenu.Trigger>
             <DropdownMenu.Content align="end">
               <DropdownMenu.Item disabled={Boolean(token.revokedAt)} onSelect={() => void rotate(token)}>
-                {i18n.t.dash.tokens.rotate}
+                <PopupIcon icon={RefreshCwIcon} />{i18n.t.dash.tokens.rotate}
               </DropdownMenu.Item>
               <DropdownMenu.Item
                 disabled={Boolean(token.revokedAt)}
                 onSelect={() => {
                   revoking = token;
                   revokeOpen = true;
-                }}>{i18n.t.dash.tokens.revoke}</DropdownMenu.Item
+                }}><PopupIcon icon={BanIcon} />{i18n.t.dash.tokens.revoke}</DropdownMenu.Item
               >
             </DropdownMenu.Content>
           </DropdownMenu.Root>
@@ -1073,7 +1085,7 @@
     data-testid="service-exposure-form"
   >
     <Dialog.Header>
-      <Dialog.Title>{editingExposure ? i18n.t.dash.cloudflare.editExposure : i18n.t.dash.cloudflare.expose}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={CloudIcon} />{editingExposure ? i18n.t.dash.cloudflare.editExposure : i18n.t.dash.cloudflare.expose}</Dialog.Title>
       <Dialog.Description>{i18n.t.dash.cloudflare.exposureIntro}</Dialog.Description>
     </Dialog.Header>
     {#if !cloudflare}
@@ -1205,7 +1217,7 @@
     class={editingService ? "max-h-[85vh] overflow-y-auto" : "max-h-[85vh] overflow-y-auto sm:max-w-2xl"}
   >
     <Dialog.Header>
-      <Dialog.Title>{editingService ? i18n.t.dash.services.editTitle : i18n.t.dash.services.addTitle}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={PlugIcon} />{editingService ? i18n.t.dash.services.editTitle : i18n.t.dash.services.addTitle}</Dialog.Title>
     </Dialog.Header>
     {#if !editingService}
       <!--
@@ -1351,7 +1363,7 @@
 
 <Dialog.Root bind:open={mintOpen}>
   <Dialog.Content data-testid="token-form">
-    <Dialog.Header><Dialog.Title>{i18n.t.dash.tokens.mint}</Dialog.Title></Dialog.Header>
+    <Dialog.Header><Dialog.Title class="flex items-center gap-2"><PopupIcon icon={KeyRoundIcon} />{i18n.t.dash.tokens.mint}</Dialog.Title></Dialog.Header>
     <form onsubmit={mint} class="flex flex-col gap-3">
       <div class="flex flex-col gap-1.5">
         <Label for="token-name">{i18n.t.dash.tokens.name}</Label>
@@ -1382,7 +1394,7 @@
 
 <Dialog.Root open={Boolean(minted)} onOpenChange={(open: boolean) => !open && (minted = null)}>
   <Dialog.Content data-testid="token-reveal">
-    <Dialog.Header><Dialog.Title>{i18n.t.dash.tokens.plaintextTitle}</Dialog.Title></Dialog.Header>
+    <Dialog.Header><Dialog.Title class="flex items-center gap-2"><PopupIcon icon={KeyRoundIcon} />{i18n.t.dash.tokens.plaintextTitle}</Dialog.Title></Dialog.Header>
     <p class="text-muted-foreground text-sm">{i18n.t.dash.tokens.plaintextWarning}</p>
     <p class="text-sm">{i18n.t.dash.tokens.installHint}</p>
     <pre
@@ -1438,7 +1450,7 @@
 <Dialog.Root bind:open={moveOpen}>
   <Dialog.Content data-testid="host-move-dialog">
     <Dialog.Header>
-      <Dialog.Title>{i18n.t.dash.hosts.moveTitle}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={ArrowRightLeftIcon} />{i18n.t.dash.hosts.moveTitle}</Dialog.Title>
       <Dialog.Description>{fmt(i18n.t.dash.hosts.moveWarning, { label: host.label })}</Dialog.Description>
     </Dialog.Header>
     <div class="flex flex-col gap-1.5">

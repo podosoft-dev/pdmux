@@ -10,6 +10,7 @@
    * fails later. The token secret is write-only: the form never shows it back, and leaving it
    * empty on edit keeps the stored one.
    */
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
@@ -342,7 +343,7 @@
   <!-- The fields scroll between a fixed header and footer: on a short screen Save stays in view. -->
   <Dialog.Content class="flex max-h-[90dvh] flex-col sm:max-w-2xl" data-testid="vm-provider-form">
     <Dialog.Header>
-      <Dialog.Title>{editing ? fmt(i18n.t.vm.settings.form.titleEdit, { name: editing.name }) : i18n.t.vm.settings.form.titleNew}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={ServerCogIcon} />{editing ? fmt(i18n.t.vm.settings.form.titleEdit, { name: editing.name }) : i18n.t.vm.settings.form.titleNew}</Dialog.Title>
       <Dialog.Description>{i18n.t.vm.settings.form.required}</Dialog.Description>
     </Dialog.Header>
     <!-- Only what a connection cannot do without is open: the platform, the address and the

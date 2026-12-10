@@ -1,4 +1,6 @@
 <script lang="ts">
+  import TerminalIcon from "@lucide/svelte/icons/terminal";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
@@ -78,7 +80,7 @@
 <Dialog.Root bind:open>
   <Dialog.Content class="flex max-h-[90dvh] min-h-0 flex-col overflow-hidden sm:max-w-3xl" data-testid="session-manager-dialog">
     <Dialog.Header>
-      <Dialog.Title>{i18n.t.sessionManager.title}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={TerminalIcon} />{i18n.t.sessionManager.title}</Dialog.Title>
       <Dialog.Description>{i18n.t.sessionManager.description}</Dialog.Description>
     </Dialog.Header>
     <div class="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto" data-testid="session-manager-body">

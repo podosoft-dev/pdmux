@@ -1,4 +1,8 @@
 <script lang="ts">
+  import PowerIcon from "@lucide/svelte/icons/power";
+  import PencilIcon from "@lucide/svelte/icons/pencil";
+  import Trash2Icon from "@lucide/svelte/icons/trash-2";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import InfoHint from "./info-hint.svelte";
   /**
    * Where this host's agent looks for git checkouts.
@@ -25,6 +29,7 @@
   import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
   import ConfirmDialog from "./confirm-dialog.svelte";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
+  import FolderGitIcon from "@lucide/svelte/icons/folder-git-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import { toast } from "svelte-sonner";
@@ -301,17 +306,17 @@
                     onSelect={() => void toggle(entry.root)}
                     data-testid={`git-root-toggle-${entry.root.path}`}
                   >
-                    {entry.root.enabled ? i18n.t.dash.gitRoots.turnOff : i18n.t.dash.gitRoots.turnOn}
+                    <PopupIcon icon={PowerIcon} />{entry.root.enabled ? i18n.t.dash.gitRoots.turnOff : i18n.t.dash.gitRoots.turnOn}
                   </DropdownMenu.Item>
                   <DropdownMenu.Item onSelect={() => openEdit(entry.root)}>
-                    {i18n.t.dash.hosts.edit}
+                    <PopupIcon icon={PencilIcon} />{i18n.t.dash.hosts.edit}
                   </DropdownMenu.Item>
                   <DropdownMenu.Separator />
                   <DropdownMenu.Item
                     onSelect={() => {
                       deleting = entry.root;
                       deleteOpen = true;
-                    }}>{i18n.t.dash.hosts.delete}</DropdownMenu.Item
+                    }}><PopupIcon icon={Trash2Icon} />{i18n.t.dash.hosts.delete}</DropdownMenu.Item
                   >
                 </DropdownMenu.Content>
               </DropdownMenu.Root>
@@ -326,8 +331,8 @@
 <Dialog.Root bind:open={formOpen}>
   <Dialog.Content data-testid="git-root-dialog">
     <Dialog.Header>
-      <Dialog.Title>
-        {editing ? i18n.t.dash.gitRoots.editTitle : i18n.t.dash.gitRoots.addTitle}
+      <Dialog.Title class="flex items-center gap-2">
+        <PopupIcon icon={FolderGitIcon} />{editing ? i18n.t.dash.gitRoots.editTitle : i18n.t.dash.gitRoots.addTitle}
       </Dialog.Title>
     </Dialog.Header>
     <div class="space-y-2">

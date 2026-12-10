@@ -4,6 +4,7 @@
   import ReplaceIcon from "@lucide/svelte/icons/replace";
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
   import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
+  import TerminalIcon from "@lucide/svelte/icons/terminal";
   import MaximizeIcon from "@lucide/svelte/icons/maximize-2";
   import MinimizeIcon from "@lucide/svelte/icons/minimize-2";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
@@ -240,7 +241,7 @@
         {/if}
         {#if onManageSessions}
           <DropdownMenu.Item onSelect={onManageSessions} data-pdmux-manage-sessions>
-            <ScrollTextIcon class="mr-2 size-4" />{i18n.t.sessionManager.title}
+            <TerminalIcon class="mr-2 size-4" />{i18n.t.sessionManager.title}
           </DropdownMenu.Item>
         {/if}
         {#if onEditPresentation}
