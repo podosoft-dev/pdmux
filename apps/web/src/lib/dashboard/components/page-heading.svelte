@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
   import type { Snippet } from "svelte";
   import type { LucideIcon } from "@lucide/svelte";
   import { useSettings } from "#lib/settings/settings-state.svelte.js";
@@ -19,7 +20,7 @@
     {#if !embedded}<DashboardBack />{/if}
     <div class="flex min-w-0 items-center gap-1">
       <svelte:element this={embedded ? "h2" : "h1"} class="flex min-w-0 items-center gap-2 text-2xl font-semibold" data-testid={testId}>
-        {#if Icon}<Icon class="text-muted-foreground size-6 shrink-0" aria-hidden="true" data-page-icon="" />{/if}
+        {#if Icon}<LabelIcon icon={Icon} size="page" />{/if}
         <span class="min-w-0 break-words">{title}</span>
       </svelte:element>
       {#if help}<InfoHint label={title} text={help} />{/if}

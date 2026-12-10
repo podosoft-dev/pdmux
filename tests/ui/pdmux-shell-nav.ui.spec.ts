@@ -164,7 +164,7 @@ test("[TC-PDWEB-061] page titles, workflow tabs, trigger kinds and run states sh
     await ready(page, "/workflows");
     const heading = page.getByRole("heading", { level: 1, name: "Workflows", exact: true });
     await expect(heading).toBeVisible();
-    await expect(heading.locator("svg[data-page-icon]")).toHaveAttribute("aria-hidden", "true");
+    await expect(heading.locator("svg[data-label-icon='page']")).toHaveAttribute("aria-hidden", "true");
     for (const word of ["Workflows", "Status"]) {
       await expectIconBeside(page.getByRole("tab", { name: word, exact: true }), word);
     }
@@ -178,7 +178,7 @@ test("[TC-PDWEB-061] page titles, workflow tabs, trigger kinds and run states sh
 
     // The editor: its title and its three tabs.
     await ready(page, `/workflows/${id}`);
-    await expect(page.getByTestId("workflow-editor-title").locator("svg[data-page-icon]")).toHaveAttribute("aria-hidden", "true");
+    await expect(page.getByTestId("workflow-editor-title").locator("svg[data-label-icon='page']")).toHaveAttribute("aria-hidden", "true");
     for (const word of ["Editor", "Runs", "Settings"]) {
       await expectIconBeside(page.getByRole("tab", { name: word, exact: true }), word);
     }
@@ -186,7 +186,7 @@ test("[TC-PDWEB-061] page titles, workflow tabs, trigger kinds and run states sh
     // A page drawn by `PageHeading` elsewhere: the account page.
     await ready(page, "/account");
     const account = page.getByRole("heading", { level: 1, name: "Account", exact: true });
-    await expect(account.locator("svg[data-page-icon]")).toHaveAttribute("aria-hidden", "true");
+    await expect(account.locator("svg[data-label-icon='page']")).toHaveAttribute("aria-hidden", "true");
   } finally {
     if (id) await request.delete(`/api/workflows/${id}`);
     await request.put("/api/account/settings", { data: { workflowsEnabled: was } });

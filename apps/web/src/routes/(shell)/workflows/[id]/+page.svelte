@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
   /**
    * One workflow: the graph editor, its runs and its settings.
    *
@@ -201,7 +202,7 @@
       <Button href="/workflows" variant="outline" size="sm" class="size-11 shrink-0 p-0 sm:h-7 sm:w-auto sm:px-2.5 pointer-coarse:h-11" aria-label={copy.editor.back} data-testid="workflow-back">
         <ArrowLeftIcon class="size-4" aria-hidden="true" /><span class="hidden sm:inline">{copy.editor.back}</span>
       </Button>
-      <h1 class="flex min-w-0 items-center gap-2 text-lg font-semibold sm:text-xl" data-testid="workflow-editor-title"><WorkflowIcon class="text-muted-foreground size-5 shrink-0" aria-hidden="true" data-page-icon="" /><span class="min-w-0 truncate">{editor.draft.name || detail.name}</span></h1>
+      <h1 class="flex min-w-0 items-center gap-2 text-lg font-semibold sm:text-xl" data-testid="workflow-editor-title"><LabelIcon icon={WorkflowIcon} size="page" class="size-5" /><span class="min-w-0 truncate">{editor.draft.name || detail.name}</span></h1>
     </div>
     <div class="flex min-w-0 items-center gap-2">
       <Badge variant="secondary" class="shrink-0" data-testid="workflow-version">{fmt(copy.editor.version, { version: detail.currentVersion })}</Badge>
