@@ -19,7 +19,8 @@ secure-by-default), `admin-dashboard` (user/session/org management + audit +
 runtime settings, requires auth), `redis`, `bullmq` (queue + worker),
 `job-progress` (SSE progress), `object-storage-s3`, `file-upload`, `sse`,
 `rate-limit`, `logging`, `api-key-auth`, `notifier` (operator alerts via
-Pushover, email, or a webhook; requires mailer).
+Pushover, email, or a webhook; requires mailer), `turnstile` (Cloudflare
+Turnstile human check for public forms).
 
 Notes:
 - A module auto-adds its required modules (e.g. `admin-dashboard` adds `auth`).

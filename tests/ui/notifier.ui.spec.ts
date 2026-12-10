@@ -50,7 +50,7 @@ test("operator notifications tab saves a webhook and shows test results", { tag:
   }
 });
 
-test("targets and rules tabs add a target and a rule, and the log lists deliveries", { tag: "@exclusive" }, async ({ page }) => {
+test("targets and rules tabs add a target and a rule, and the log lists deliveries @smoke", { tag: "@exclusive" }, async ({ page }) => {
   test.skip(!(await seededAdmin()), "requires the admin-dashboard module");
   const { ready } = await import("../helpers/hydration");
   const name = `ui-target-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -99,6 +99,8 @@ test("targets and rules tabs add a target and a rule, and the log lists deliveri
     await panel.getByRole("tab", { name: "Delivery log" }).click();
     const log = page.getByTestId("notify-deliveries");
     await expect(log.getByRole("heading", { name: "Delivery log" })).toBeVisible();
+    // A select is announced as one: bits-ui renders Select.Trigger as a
+    // combobox from 2.20.0, the template's floor. Before it, a plain button.
     await expect(log.getByRole("combobox", { name: "Status" })).toBeVisible();
     await expect(log.getByRole("button", { name: "Refresh" })).toBeEnabled();
     // Opening the log loads it once; the panel must not refetch on its own updates.

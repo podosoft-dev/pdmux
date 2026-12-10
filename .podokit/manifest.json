@@ -1,6 +1,6 @@
 {
   "schemaVersion": 4,
-  "podokitVersion": "1.10.0-rc.m2b.0",
+  "podokitVersion": "1.10.0",
   "template": "fullstack",
   "toolchain": {
     "runtime": "bun",
@@ -153,6 +153,7 @@
     "apps/web/src/lib/server/body-limits.ts",
     "apps/web/src/lib/server/proxy-timeouts.ts",
     "apps/web/vite.extensions.ts",
+    "apps/web/src/env.ts",
     "apps/web/src/app.extensions.css",
     "apps/web/src/error.html",
     "AGENTS.md",
