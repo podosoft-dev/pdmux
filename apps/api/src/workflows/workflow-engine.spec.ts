@@ -471,6 +471,22 @@ describe("[TC-PDFLOW-008] a workflow drives a coding CLI from an empty shell to 
   });
 });
 
+describe("[TC-PDFLOW-028] an empty model, effort and permission reach the host as nothing", () => {
+  it("starts the program with no model, no effort and the default permission", async () => {
+    const h = await harness();
+    const bare = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+        { id: "launch", type: "agent.start", config: { program: "claude" } },
+      ],
+      [["start", "pick"], ["pick", "launch"]],
+    );
+    await started(h, bare);
+    // No key at all, so the agent's argv has no flag for any of them (`Launch.Argv`).
+    expect(h.dispatch.submits[0]?.request).toStrictEqual({ program: "claude", permissionMode: "default" });
+  });
+});
+
 describe("[TC-PDFLOW-003] a run keeps the version it started with", () => {
   it("finishes on its version after the workflow is saved again, and export then import gives the same definition", async () => {
     const h = await harness();
