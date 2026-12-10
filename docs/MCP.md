@@ -144,6 +144,7 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `vm_delete` | always | the machine is deleted at its provider with its disks, then its host as `host_delete` would; the plan's `retryWith` carries the machine's name and the server compares it — the tool's form of typing the name on the screen. Machines pdmux only linked are refused (`VM_NOT_CREATED_BY_PDMUX`) |
 | `vm_power` | `stop`/`reset` always; the others when they cut someone off | a forced change loses unsaved work in the guest (and needs an **admin** token). `shutdown`/`reboot` end the machine's sessions, `hibernate` cuts open terminals until it is woken — a model cannot see who is working on a machine, so those are described first. A change that cuts nobody off runs at once, and `start` never asks |
 | `vm_create` | no | it adds a machine and a host; `vm_delete` takes them back. Admin only, and asks for a label instead of inventing one |
+| `workflow_delete` | always | the workflow goes with every version and every run's history; one with open runs is refused (`WORKFLOW_RUNNING`), and the plan counts them |
 | `host_update` | no | reversible by calling again, including `enabled: false` |
 | `run_command` | no | arbitrary, so it cannot be pre-classified — and a confirmation on every call is a rubber stamp the model learns to pass |
 
@@ -279,3 +280,116 @@ record the dispatch id, target and the **length** of the text, never the text.
 `run_command`'s arguments are not recorded — only the binary and how many arguments there
 were. A command line is the likeliest place on this surface for a secret, and an audit
 table that records secrets is a second place they leak from.
+
+The `workflow_*` tools (§11) record ids, counts and names of fields: a save records the
+version and how many nodes it has, a run start its **input keys** and not their values, a
+run edit the setting names it changed (`fields`) and not what they became. Prompts live in
+all three. A refusal by the approval guards is recorded as well, as
+`refused: "APPROVAL_NEEDS_PERSON"` — an agent that keeps trying to get past a gate is the
+line an operator wants most after a delete.
+
+---
+
+## 11. Workflows: a person's gate stays a person's
+
+Fleet tokens reach workflows through the service the dashboard's routes call, with the
+token's scope and the token's person as the actor. A read token lists and reads
+workflows, runs, pending approvals, the AI programs a workflow can start (the catalog and
+each host's installed list) and the HTTP connections a step can name. An operate token
+also saves, turns on and off, deletes (confirm-gated, §5), starts, cancels, pauses,
+resumes, retries and skips, and edits a step still ahead in one run. A host key has none
+of it: a workflow belongs to the organization, and a host key reaches one machine.
+
+Failures come back as answers, not exceptions (§6). A document the parser refuses returns
+`WORKFLOW_INVALID` with `details.issues`, each with its path and node. A run that moved on
+returns `RUN_REVISION_CHANGED` with the revision it is at now. A schedule is given as the
+editor draws it — a shape (`daily 09:30`, `weekly Mon,Thu 18:00` …) and an IANA zone —
+and stored the way the editor stores it (`storeSchedule`: a cron in UTC when that is
+exact). The answer says what was stored. An unknown zone is refused, not read as UTC: the
+editor's zone is the browser's and always valid, while one a model typed is neither, and
+falling back would move every run by the zone's offset. A connection is its name and
+origin; its headers are its secrets and no tool reads or sets them.
+
+### No tool decides an approval
+
+An approval is a person's gate on what an AI runs. A credential an AI holds answering
+one would be the AI opening its own gate, so there is no decide tool at any tier — not an
+admin one, and no opt-in. `workflow_approvals_list` returns what each approval asks, its
+options and `decideAt` (the run's page), together with a sentence saying why the token
+cannot answer. `workflow_run_start` on a workflow that asks before each start leaves the
+run `pending` exactly as the dashboard's button does. The answer then adds
+`waitingForPerson: true` and the same `decideAt`, so a model tells the person instead of
+polling a run that cannot move.
+
+### ⚠ The gate can be gone around without deciding
+
+Taking the decide tool away closes one door. These others stay open unless they are
+closed too:
+
+- **skip** — an approval that times out stops the run, and skipping the stopped step lets
+  the run go on as though somebody had answered;
+- **run edit** — deleting or changing an approval still ahead in one run;
+- **a new version** — runs take the version they start with. One that drops a gate,
+  changes what it asks, swaps which option leads on, reconnects its edges, or adds a path
+  that reaches what it guarded is a run without the gate, started by the same token a
+  moment later;
+- **the start approval** — `requireStartApproval: false`, including on a webhook, where
+  leaving it unset means asking.
+
+So, for a token, the API refuses each of these with `APPROVAL_NEEDS_PERSON` (403) and the
+reason. The check is one pure function (`apps/api/src/mcp/approval-gate.ts`), run on a
+save against the current version and on a run edit against the run's own copy (its
+version's when it has none). An existing approval must:
+
+1. keep its settings (type, config, timeout, retry, `onError`), apart from its name and
+   place on the canvas;
+2. keep every edge into and out of it, and gain no new way out;
+3. stay the only way from a trigger to everything it guarded. The graph's reachability
+   is computed with the approval taken out. A node the old graph reached only through
+   the approval must not be reachable without it in the new graph.
+
+A start approval must stay on. Reachability ignores an edge's `when`: a branch the run
+might not take is still a way around. That refuses more than it strictly has to, which
+is the side to err on. Adding approvals, and edges into one, is allowed: that puts more
+of the flow behind a gate.
+
+⚠ **The edit is checked at the revision it will apply to.** A run's definition changes
+only with its revision, and the engine applies an edit only at the revision it is given.
+The preview therefore refuses a stale revision itself, before it reads anything. When
+the revisions agree, the definition it checked is the one the edit changes.
+
+Retry stays open: trying an approval again asks the person again.
+
+**What this does not claim.** An operate token can already put work into a terminal
+(`session_send`, `run_command`), and it can create a new workflow with no approval in
+it, just as its person can on the page. The guards do not make AI-run work gated. They
+make sure **a gate a person put in place still holds while that person believes it
+does**. The same goes for editing a step the gate guarded after the person approved: the
+gate still stands where it was, and changing what runs after it is a change to the
+workflow, which REST allows the token's person too.
+
+### Privileged settings: the same check, not a copy
+
+What the dashboard reserves for a fleet administrator, the service checks against one
+flag on the actor, `canManage`:
+
+- allowing a CLI that asks before nothing (`allowBypass`, which `permissionMode: bypass`
+  needs), and every later version that keeps it on;
+- writing `permissionMode: bypass` into a step in one run's edit. That is the same rule
+  applied to the run's copy. Before it was added, the engine refused it only when the
+  step ran, and only if the run's owner was not an administrator. That left an operate
+  token of an administrator able to set it. The refusal now comes when the edit is made,
+  for every editor without fleet authority, the dashboard included;
+- a webhook that starts without approval;
+- acting on another person's workflow or run.
+
+For a token, `canManage` is **the effective admin tier** (§4): the same `check`, with
+authority as it is now, not as it was granted. A person who could not do it on the page
+cannot mint a token that does it, because the tier's ceiling is what the page allows. An
+operate token is refused even where its person could act.
+
+`hostScope` is not admin-only in REST, so it is not admin-only here: parity, not a
+stricter rule on one surface. Narrowing who may widen it is a product decision for both
+surfaces at once.
+
+Webhook rotation (it shows a token and a signing secret once) is not on this surface.
