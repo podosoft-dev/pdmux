@@ -1,4 +1,7 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import ShieldCheckIcon from "@lucide/svelte/icons/shield-check";
+  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import { goto } from "$app/navigation";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -84,12 +87,12 @@
 <div class="flex min-h-svh items-center justify-center p-4">
   <Card.Root class="w-full max-w-md">
     <Card.Header>
-      <Card.Title>{i18n.t.setup2fa.title}</Card.Title>
+      <Card.Title class="flex items-center gap-2"><LabelIcon icon={ShieldCheckIcon} size="section" />{i18n.t.setup2fa.title}</Card.Title>
       <Card.Description>{i18n.t.setup2fa.subtitle}</Card.Description>
     </Card.Header>
     <Card.Content class="flex flex-col gap-4">
       {#if error}
-        <Alert.Root variant="destructive"><Alert.Description>{error}</Alert.Description></Alert.Root>
+        <Alert.Root variant="destructive"><LabelIcon icon={CircleAlertIcon} /><Alert.Description>{error}</Alert.Description></Alert.Root>
       {/if}
 
       {#if !setup}

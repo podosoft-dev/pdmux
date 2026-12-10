@@ -1,4 +1,6 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import HandshakeIcon from "@lucide/svelte/icons/handshake";
   import { page } from "$app/state";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
@@ -33,7 +35,7 @@
 <div class="mx-auto flex min-h-[70vh] max-w-md items-center">
   <Card.Root class="w-full">
     <Card.Header>
-      <Card.Title>{i18n.t.consent.title}</Card.Title>
+      <Card.Title class="flex items-center gap-2"><LabelIcon icon={HandshakeIcon} size="section" />{i18n.t.consent.title}</Card.Title>
       <Card.Description>{i18n.t.consent.subtitle}</Card.Description>
     </Card.Header>
     <Card.Content class="flex flex-col gap-4">

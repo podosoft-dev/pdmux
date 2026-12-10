@@ -1,4 +1,8 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import BrushIcon from "@lucide/svelte/icons/brush";
+  import InfoIcon from "@lucide/svelte/icons/info";
+  import WrenchIcon from "@lucide/svelte/icons/wrench";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { Languages } from "@lucide/svelte";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -103,7 +107,7 @@
   <div class="grid items-start gap-6 lg:grid-cols-2">
     <Card.Root>
     <Card.Header>
-      <Card.Title>{t.brandingTitle}</Card.Title>
+      <Card.Title class="flex items-center gap-2"><LabelIcon icon={BrushIcon} size="section" />{t.brandingTitle}</Card.Title>
       <Card.Description>{t.brandingDesc}</Card.Description>
     </Card.Header>
     <Card.Content class="flex flex-col gap-4">
@@ -134,7 +138,7 @@
 
   <Card.Root class="lg:row-span-2">
     <Card.Header>
-      <Card.Title>{t.infoTitle}</Card.Title>
+      <Card.Title class="flex items-center gap-2"><LabelIcon icon={InfoIcon} size="section" />{t.infoTitle}</Card.Title>
       <Card.Description>{t.infoDesc}</Card.Description>
     </Card.Header>
     <Card.Content class="flex flex-col gap-4">
@@ -182,7 +186,7 @@
 
   <Card.Root>
     <Card.Header>
-      <Card.Title>{t.opsTitle}</Card.Title>
+      <Card.Title class="flex items-center gap-2"><LabelIcon icon={WrenchIcon} size="section" />{t.opsTitle}</Card.Title>
     </Card.Header>
     <Card.Content class="flex flex-col gap-4">
       <div class="flex items-center justify-between gap-4">

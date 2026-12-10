@@ -1,4 +1,8 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import LogInIcon from "@lucide/svelte/icons/log-in";
+  import TimerIcon from "@lucide/svelte/icons/timer";
+  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -215,17 +219,19 @@
 
 <Card.Root>
   <Card.Header>
-    <Card.Title>{i18n.t.auth.signInTitle}</Card.Title>
+    <Card.Title class="flex items-center gap-2"><LabelIcon icon={LogInIcon} size="section" />{i18n.t.auth.signInTitle}</Card.Title>
     <Card.Description>{i18n.t.auth.signInDesc}</Card.Description>
   </Card.Header>
   <Card.Content>
     {#if data.idleLogout}
       <Alert.Root data-testid="session-timeout-message" class="mb-4">
+        <LabelIcon icon={TimerIcon} />
         <Alert.Description>{i18n.t.auth.idleLogout}</Alert.Description>
       </Alert.Root>
     {/if}
     {#if error}
       <Alert.Root data-testid="auth-error" variant="destructive" class="mb-4">
+        <LabelIcon icon={CircleAlertIcon} />
         <Alert.Description>
           {error}
           {#if unverified}

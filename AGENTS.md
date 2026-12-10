@@ -230,6 +230,7 @@ checks twice on one commit, and keep this public repository's jobs on GitHub-hos
 - Prefer **shadcn-svelte components** over raw HTML (`<button>`, `<input>`, `<select>`, …).
 - **Do not edit `src/lib/components/ui/**`** (the shadcn primitives). Customize in a separate wrapper.
 - Use `#lib/components/popup-icon.svelte` with an appropriate Lucide icon beside the translated label in popup actions, choice rows, and dialog titles. Keep the text as the accessible name of the control.
+- Use `#lib/components/label-icon.svelte` before page titles (`size="page"`), card and section titles (`size="section"`), and inside tabs, navigation buttons, status badges, and alerts (default `inline`). Use the same icon for the same concept everywhere, and keep the words as the accessible name.
 - Tailwind v4 (CSS-first, no `tailwind.config`). Use semantic classes: `bg-background`, `text-foreground`, `border-border`. Dark mode via `mode-watcher`. Responsive (`sm:`/`md:`/`lg:`).
 
 ### i18n & errors

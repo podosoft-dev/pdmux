@@ -1,4 +1,6 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import BellIcon from "@lucide/svelte/icons/bell";
   import { ApiError } from "@podosoft/podokit-api-client";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
@@ -85,7 +87,7 @@
   <Card.Root class="w-full">
     <Card.Header>
       {#if view}<Card.Description>{t.title}</Card.Description>{/if}
-      <Card.Title class="break-words">{view?.title ?? t.title}</Card.Title>
+      <Card.Title class="flex items-center gap-2 break-words"><LabelIcon icon={BellIcon} size="section" /><span class="min-w-0">{view?.title ?? t.title}</span></Card.Title>
     </Card.Header>
     <Card.Content class="flex flex-col gap-4">
       <p class="text-sm" data-testid="notify-action-message" aria-live="polite">{message()}</p>

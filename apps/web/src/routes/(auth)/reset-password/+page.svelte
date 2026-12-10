@@ -1,4 +1,7 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import RectangleEllipsisIcon from "@lucide/svelte/icons/rectangle-ellipsis";
+  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -38,15 +41,15 @@
 
 <Card.Root>
   <Card.Header>
-    <Card.Title>{i18n.t.auth.newTitle}</Card.Title>
+    <Card.Title class="flex items-center gap-2"><LabelIcon icon={RectangleEllipsisIcon} size="section" />{i18n.t.auth.newTitle}</Card.Title>
   </Card.Header>
   <Card.Content>
     <form class="flex flex-col gap-4" onsubmit={submit}>
       {#if error}
-        <Alert.Root variant="destructive"><Alert.Description>{error}</Alert.Description></Alert.Root>
+        <Alert.Root variant="destructive"><LabelIcon icon={CircleAlertIcon} /><Alert.Description>{error}</Alert.Description></Alert.Root>
       {/if}
       {#if !token}
-        <Alert.Root variant="destructive"><Alert.Description>{i18n.t.auth.missingToken}</Alert.Description></Alert.Root>
+        <Alert.Root variant="destructive"><LabelIcon icon={CircleAlertIcon} /><Alert.Description>{i18n.t.auth.missingToken}</Alert.Description></Alert.Root>
       {/if}
       <div class="flex flex-col gap-2">
         <Label for="password">{i18n.t.auth.newPassword}</Label>

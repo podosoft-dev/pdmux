@@ -1,4 +1,8 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import RectangleEllipsisIcon from "@lucide/svelte/icons/rectangle-ellipsis";
+  import MailCheckIcon from "@lucide/svelte/icons/mail-check";
+  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import { page } from "$app/state";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -36,16 +40,16 @@
 
 <Card.Root>
   <Card.Header>
-    <Card.Title>{i18n.t.auth.resetTitle}</Card.Title>
+    <Card.Title class="flex items-center gap-2"><LabelIcon icon={RectangleEllipsisIcon} size="section" />{i18n.t.auth.resetTitle}</Card.Title>
     <Card.Description>{i18n.t.auth.resetDesc}</Card.Description>
   </Card.Header>
   <Card.Content>
     {#if sent}
-      <Alert.Root><Alert.Description>{i18n.t.auth.resetSent}</Alert.Description></Alert.Root>
+      <Alert.Root><LabelIcon icon={MailCheckIcon} /><Alert.Description>{i18n.t.auth.resetSent}</Alert.Description></Alert.Root>
     {:else}
       <form class="flex flex-col gap-4" onsubmit={submit}>
         {#if error}
-          <Alert.Root variant="destructive"><Alert.Description>{error}</Alert.Description></Alert.Root>
+          <Alert.Root variant="destructive"><LabelIcon icon={CircleAlertIcon} /><Alert.Description>{error}</Alert.Description></Alert.Root>
         {/if}
         <div class="flex flex-col gap-2">
           <Label for="email">{i18n.t.auth.email}</Label>

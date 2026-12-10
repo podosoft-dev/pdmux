@@ -1,4 +1,11 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import GlobeIcon from "@lucide/svelte/icons/globe";
+  import TargetIcon from "@lucide/svelte/icons/target";
+  import UserIcon from "@lucide/svelte/icons/user";
+  import ZapIcon from "@lucide/svelte/icons/zap";
   import { onMount } from "svelte";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
@@ -36,11 +43,11 @@
 
   // The server pages by time with a cursor, so time is the only sortable column.
   const columns = $derived<DataTableColumn<AuditLogEntry>[]>([
-    { key: "createdAt", label: i18n.t.audit.when, sortable: true, class: "whitespace-nowrap" },
-    { key: "actor", label: i18n.t.audit.actor },
-    { key: "action", label: i18n.t.audit.action },
-    { key: "target", label: i18n.t.audit.target },
-    { key: "ip", label: i18n.t.audit.ip },
+    { key: "createdAt", label: i18n.t.audit.when, icon: CalendarIcon, sortable: true, class: "whitespace-nowrap" },
+    { key: "actor", label: i18n.t.audit.actor, icon: UserIcon },
+    { key: "action", label: i18n.t.audit.action, icon: ZapIcon },
+    { key: "target", label: i18n.t.audit.target, icon: TargetIcon },
+    { key: "ip", label: i18n.t.audit.ip, icon: GlobeIcon },
   ]);
 
   const actionOptions = $derived([...new Set([...actions, ...(applied.action ? [applied.action] : [])])].sort());
@@ -118,7 +125,7 @@
 </script>
 
 <div class="flex flex-col gap-4">
-  <h1 class="text-2xl font-semibold">{i18n.t.audit.title}</h1>
+  <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={ScrollTextIcon} size="page" />{i18n.t.audit.title}</h1>
 
   <TableToolbar
     {filters}

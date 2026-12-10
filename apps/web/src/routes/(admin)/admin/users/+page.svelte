@@ -1,4 +1,11 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import UsersIcon from "@lucide/svelte/icons/users";
+  import HourglassIcon from "@lucide/svelte/icons/hourglass";
+  import BanIcon from "@lucide/svelte/icons/ban";
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+  import MailCheckIcon from "@lucide/svelte/icons/mail-check";
+  import MailWarningIcon from "@lucide/svelte/icons/mail-warning";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { Settings2, Shield, UserRoundCheck, UserRoundCog, UserRoundPlus } from "@lucide/svelte";
   import { untrack } from "svelte";
@@ -16,6 +23,13 @@
   import TableToolbar, { type ToolbarFilter, type ToolbarSearchField } from "#lib/components/table-toolbar.svelte";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import PlusIcon from "@lucide/svelte/icons/plus";
+  import AtSignIcon from "@lucide/svelte/icons/at-sign";
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import GlobeIcon from "@lucide/svelte/icons/globe";
+  import MonitorSmartphoneIcon from "@lucide/svelte/icons/monitor-smartphone";
+  import ShieldUserIcon from "@lucide/svelte/icons/shield-user";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
   import { listAdminSessions, revokeAdminSession, type AdminSession } from "#lib/admin/sessions.js";
@@ -71,13 +85,14 @@
   let appliedFilters = $state<Record<string, string>>({ role: "", status: "" });
 
   const columns = $derived<DataTableColumn<Row>[]>([
-    { key: "name", label: i18n.t.users.name, sortable: true },
-    { key: "email", label: i18n.t.users.email, sortable: true },
-    { key: "role", label: i18n.t.users.role, sortable: true, hideBelow: "md" },
-    { key: "status", label: i18n.t.users.status, hideBelow: "lg" },
+    { key: "name", label: i18n.t.users.name, icon: TypeIcon, sortable: true },
+    { key: "email", label: i18n.t.users.email, icon: AtSignIcon, sortable: true },
+    { key: "role", label: i18n.t.users.role, icon: ShieldUserIcon, sortable: true, hideBelow: "md" },
+    { key: "status", label: i18n.t.users.status, icon: CircleDotIcon, hideBelow: "lg" },
     {
       key: "createdAt",
       label: i18n.t.users.joined,
+      icon: CalendarIcon,
       sortable: true,
       hideBelow: "lg",
       value: (u) => (u.createdAt ? new Date(u.createdAt).getTime() : 0),
@@ -233,9 +248,9 @@
   let mSessionsPage = $state(1);
   let mSessionsSort = $state<SortState | null>(null);
   const mSessionsColumns: DataTableColumn<AdminSession>[] = [
-    { key: "userAgent", label: i18n.t.adminSessions.device, sortable: true, value: (s) => deviceLabel(s.userAgent) ?? s.userAgent ?? "" },
-    { key: "ipAddress", label: i18n.t.adminSessions.ip, sortable: true },
-    { key: "createdAt", label: i18n.t.adminSessions.since, sortable: true, value: (s) => new Date(s.createdAt).getTime() },
+    { key: "userAgent", label: i18n.t.adminSessions.device, icon: MonitorSmartphoneIcon, sortable: true, value: (s) => deviceLabel(s.userAgent) ?? s.userAgent ?? "" },
+    { key: "ipAddress", label: i18n.t.adminSessions.ip, icon: GlobeIcon, sortable: true },
+    { key: "createdAt", label: i18n.t.adminSessions.since, icon: CalendarIcon, sortable: true, value: (s) => new Date(s.createdAt).getTime() },
     { key: "actions", label: "", class: "w-10" },
   ];
   // danger
@@ -415,7 +430,7 @@
 
 <div class="flex flex-col gap-4">
   <div class="flex items-center justify-between gap-2">
-    <h1 class="text-2xl font-semibold">{i18n.t.users.title}</h1>
+    <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={UsersIcon} size="page" />{i18n.t.users.title}</h1>
     <Button onclick={() => { createError = ""; createOpen = true; }}><PlusIcon class="size-4" />{i18n.t.users.addUser}</Button>
   </div>
   <TableToolbar
@@ -452,14 +467,14 @@
       <Table.Cell class={cellClass("status")}>
         <div class="flex flex-wrap gap-1">
           {#if user.signupApproved === false}
-            <Badge variant="secondary">{i18n.t.users.pendingApproval}</Badge>
+            <Badge variant="secondary"><LabelIcon icon={HourglassIcon} />{i18n.t.users.pendingApproval}</Badge>
           {:else if user.banned}
-            <Badge variant="destructive">{i18n.t.users.banned}</Badge>
+            <Badge variant="destructive"><LabelIcon icon={BanIcon} />{i18n.t.users.banned}</Badge>
           {:else}
-            <Badge variant="outline">{i18n.t.users.active}</Badge>
+            <Badge variant="outline"><LabelIcon icon={CircleCheckIcon} />{i18n.t.users.active}</Badge>
           {/if}
           {#if emailVerificationEnabled}
-            {#if user.emailVerified}<Badge variant="outline" class="text-green-600 dark:text-green-400">{i18n.t.users.verified}</Badge>{:else}<Badge variant="secondary">{i18n.t.users.unverified}</Badge>{/if}
+            {#if user.emailVerified}<Badge variant="outline" class="text-green-600 dark:text-green-400"><LabelIcon icon={MailCheckIcon} />{i18n.t.users.verified}</Badge>{:else}<Badge variant="secondary"><LabelIcon icon={MailWarningIcon} />{i18n.t.users.unverified}</Badge>{/if}
           {/if}
         </div>
       </Table.Cell>
@@ -557,10 +572,10 @@
                 </Select.Content>
               </Select.Root>
             </div>
-            {#if mUser?.banned}<Badge variant="destructive" class="w-fit">{i18n.t.users.banned}</Badge>{/if}
+            {#if mUser?.banned}<Badge variant="destructive" class="w-fit"><LabelIcon icon={BanIcon} />{i18n.t.users.banned}</Badge>{/if}
             {#if mUser?.signupApproved === false}
               <div class="flex items-center gap-2">
-                <Badge variant="secondary">{i18n.t.users.pendingApproval}</Badge>
+                <Badge variant="secondary"><LabelIcon icon={HourglassIcon} />{i18n.t.users.pendingApproval}</Badge>
                 <Button type="button" variant="outline" size="sm" disabled={busy} onclick={() => { if (mUser) void approve(mUser); }}>
                   {i18n.t.users.approve}
                 </Button>
@@ -569,9 +584,9 @@
             <!-- Shown even with email verification off: a verified email is also what lets a
                  social sign-in with that address link to this account. -->
             <div class="flex flex-wrap items-center gap-2" data-testid="manage-email-verification">
-              {#if mUser?.emailVerified}<Badge variant="outline" class="text-green-600 dark:text-green-400">{i18n.t.users.verified}</Badge>
+              {#if mUser?.emailVerified}<Badge variant="outline" class="text-green-600 dark:text-green-400"><LabelIcon icon={MailCheckIcon} />{i18n.t.users.verified}</Badge>
               {:else}
-                <Badge variant="secondary">{i18n.t.users.unverified}</Badge>
+                <Badge variant="secondary"><LabelIcon icon={MailWarningIcon} />{i18n.t.users.unverified}</Badge>
                 {#if emailVerificationEnabled}
                   <Button type="button" variant="outline" size="sm" disabled={busy} onclick={resendVerification}>{i18n.t.users.sendVerification}</Button>
                 {/if}

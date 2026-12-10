@@ -1,4 +1,7 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import UserRoundPlusIcon from "@lucide/svelte/icons/user-round-plus";
+  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -73,13 +76,13 @@
 
 <Card.Root>
   <Card.Header>
-    <Card.Title>{i18n.t.auth.createTitle}</Card.Title>
+    <Card.Title class="flex items-center gap-2"><LabelIcon icon={UserRoundPlusIcon} size="section" />{i18n.t.auth.createTitle}</Card.Title>
     <Card.Description>{i18n.t.auth.createDesc}</Card.Description>
   </Card.Header>
   <Card.Content>
     <form class="flex flex-col gap-4" onsubmit={submit}>
       {#if error}
-        <Alert.Root variant="destructive"><Alert.Description>{error}</Alert.Description></Alert.Root>
+        <Alert.Root variant="destructive"><LabelIcon icon={CircleAlertIcon} /><Alert.Description>{error}</Alert.Description></Alert.Root>
       {/if}
       <div class="flex flex-col gap-2">
         <Label for="name">{i18n.t.auth.name}</Label>

@@ -1,6 +1,15 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import SettingsIcon from "@lucide/svelte/icons/settings";
+  import SlidersHorizontalIcon from "@lucide/svelte/icons/sliders-horizontal";
+  import PaletteIcon from "@lucide/svelte/icons/palette";
+  import LockKeyholeIcon from "@lucide/svelte/icons/lock-keyhole";
+  import LogInIcon from "@lucide/svelte/icons/log-in";
+  import MailIcon from "@lucide/svelte/icons/mail";
+  import ShieldIcon from "@lucide/svelte/icons/shield";
+  import PuzzleIcon from "@lucide/svelte/icons/puzzle";
   import PopupIcon from "#lib/components/popup-icon.svelte";
-  import { Fingerprint, KeyRound, Mail, Timer } from "@lucide/svelte";
+  import { KeyRound, Link2, Mail, Timer } from "@lucide/svelte";
   import { invalidateAll } from "$app/navigation";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
@@ -258,10 +267,10 @@
     flagCard("oidcProvider", i18n.t.settings.oidcProvider, i18n.t.settings.oidcProviderDesc),
   ]);
   const sections = $derived([
-    { title: i18n.t.settings.signInTitle, subtitle: i18n.t.settings.signInSubtitle, items: signInMethods },
-    { title: i18n.t.settings.emailTitle, subtitle: i18n.t.settings.emailSubtitle, items: emailSettings },
-    { title: i18n.t.settings.securityTitle, subtitle: i18n.t.settings.securitySubtitle, items: security },
-    { title: i18n.t.settings.advancedTitle, subtitle: i18n.t.settings.advancedSubtitle, items: advanced },
+    { icon: LogInIcon, title: i18n.t.settings.signInTitle, subtitle: i18n.t.settings.signInSubtitle, items: signInMethods },
+    { icon: MailIcon, title: i18n.t.settings.emailTitle, subtitle: i18n.t.settings.emailSubtitle, items: emailSettings },
+    { icon: ShieldIcon, title: i18n.t.settings.securityTitle, subtitle: i18n.t.settings.securitySubtitle, items: security },
+    { icon: PuzzleIcon, title: i18n.t.settings.advancedTitle, subtitle: i18n.t.settings.advancedSubtitle, items: advanced },
   ]);
 </script>
 
@@ -293,17 +302,17 @@
 
 <div class="flex flex-col gap-6">
   <div>
-    <h1 class="text-2xl font-semibold">{i18n.t.settings.title}</h1>
+    <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={SettingsIcon} size="page" />{i18n.t.settings.title}</h1>
     <p class="text-muted-foreground text-sm">{i18n.t.settings.subtitle}</p>
   </div>
 
   <Tabs.Root value="general">
     <Tabs.List class="h-auto max-w-full flex-wrap justify-start">
-      <Tabs.Trigger value="general">{i18n.t.general.tab}</Tabs.Trigger>
-      <Tabs.Trigger value="appearance">{i18n.t.general.appearanceTitle}</Tabs.Trigger>
-      <Tabs.Trigger value="auth">{i18n.t.settings.tab}</Tabs.Trigger>
+      <Tabs.Trigger value="general"><LabelIcon icon={SlidersHorizontalIcon} />{i18n.t.general.tab}</Tabs.Trigger>
+      <Tabs.Trigger value="appearance"><LabelIcon icon={PaletteIcon} />{i18n.t.general.appearanceTitle}</Tabs.Trigger>
+      <Tabs.Trigger value="auth"><LabelIcon icon={LockKeyholeIcon} />{i18n.t.settings.tab}</Tabs.Trigger>
       {#each moduleSettingsSections as s (s.value)}
-        <Tabs.Trigger value={s.value}>{s.label(i18n.t)}</Tabs.Trigger>
+        <Tabs.Trigger value={s.value}>{#if s.icon}<LabelIcon icon={s.icon} />{/if}{s.label(i18n.t)}</Tabs.Trigger>
       {/each}
     </Tabs.List>
 
@@ -319,7 +328,7 @@
       {#each sections as section (section.title)}
         <section class="flex flex-col gap-3">
           <div>
-            <h2 class="text-lg font-semibold">{section.title}</h2>
+            <h2 class="flex items-center gap-2 text-lg font-semibold"><LabelIcon icon={section.icon} size="section" />{section.title}</h2>
             <p class="text-muted-foreground text-sm">{section.subtitle}</p>
           </div>
           <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -343,7 +352,7 @@
 <Dialog.Root open={openDialog === "social"} onOpenChange={(v) => { if (!v) openDialog = null; }}>
   <Dialog.Content>
     <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Fingerprint} /> {i18n.t.settings.socialTitle}</Dialog.Title>
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Link2} /> {i18n.t.settings.socialTitle}</Dialog.Title>
       <Dialog.Description>{socialView === "list" ? i18n.t.settings.socialSubtitle : i18n.t.settings.socialDialogDesc}</Dialog.Description>
     </Dialog.Header>
 

@@ -1,4 +1,7 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import MonitorSmartphoneIcon from "@lucide/svelte/icons/monitor-smartphone";
+  import VenetianMaskIcon from "@lucide/svelte/icons/venetian-mask";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { LogOut, ShieldOff } from "@lucide/svelte";
   import { untrack } from "svelte";
@@ -9,6 +12,9 @@
   import DataTable, { type DataTableColumn, type SortState, DEFAULT_PAGE_SIZE } from "#lib/components/data-table.svelte";
   import TableToolbar, { type ToolbarSearchField } from "#lib/components/table-toolbar.svelte";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import GlobeIcon from "@lucide/svelte/icons/globe";
+  import UserIcon from "@lucide/svelte/icons/user";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
   import { KeysetPages, listAdminSessions, revokeAdminSession, type AdminSession } from "#lib/admin/sessions.js";
@@ -34,11 +40,11 @@
   let shownPage = 1;
 
   const columns = $derived<DataTableColumn<AdminSession>[]>([
-    { key: "user", label: i18n.t.adminSessions.user },
-    { key: "device", label: i18n.t.adminSessions.device },
-    { key: "ip", label: i18n.t.adminSessions.ip },
-    { key: "createdAt", label: i18n.t.adminSessions.since },
-    { key: "expiresAt", label: i18n.t.adminSessions.expires },
+    { key: "user", label: i18n.t.adminSessions.user, icon: UserIcon },
+    { key: "device", label: i18n.t.adminSessions.device, icon: MonitorSmartphoneIcon },
+    { key: "ip", label: i18n.t.adminSessions.ip, icon: GlobeIcon },
+    { key: "createdAt", label: i18n.t.adminSessions.since, icon: CalendarIcon },
+    { key: "expiresAt", label: i18n.t.adminSessions.expires, icon: CalendarIcon },
     { key: "actions", label: "", class: "w-10" },
   ]);
 
@@ -103,7 +109,7 @@
 </script>
 
 <div class="flex flex-col gap-4">
-  <h1 class="text-2xl font-semibold">{i18n.t.adminSessions.title}</h1>
+  <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={MonitorSmartphoneIcon} size="page" />{i18n.t.adminSessions.title}</h1>
 
   <TableToolbar
     {searchFields}
@@ -134,7 +140,7 @@
       <Table.Cell>
         <div class="flex items-center gap-2">
           <div class="font-medium">{r.userName}</div>
-          {#if r.impersonatedBy}<Badge variant="outline">{i18n.t.adminSessions.impersonated}</Badge>{/if}
+          {#if r.impersonatedBy}<Badge variant="outline"><LabelIcon icon={VenetianMaskIcon} />{i18n.t.adminSessions.impersonated}</Badge>{/if}
         </div>
         <div class="text-muted-foreground text-xs">{r.userEmail}</div>
       </Table.Cell>
