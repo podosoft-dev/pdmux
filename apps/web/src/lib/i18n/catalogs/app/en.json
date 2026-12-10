@@ -2273,7 +2273,12 @@
     "openService": "Open {name}",
     "needsYou": "{count} waiting for you",
     "sessionsOf": "Sessions on {host}",
-    "noSessions": "No sessions"
+    "noSessions": "No sessions",
+    "hostPanel": {
+      "title": "Host info",
+      "hint": "Pick a host to see its usage here.",
+      "machine": "Machine"
+    }
   },
   "overview": {
     "title": "Dashboard",

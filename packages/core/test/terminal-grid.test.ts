@@ -499,6 +499,14 @@ describe('[TC-PDCORE-087] an unreadable fleet never reads as a deleted one', () 
 });
 
 describe('[TC-PDCORE-017] shell reducers clamp to usable ranges', () => {
+	it('remembers whether the host panel is unfolded, folded by default', () => {
+		expect(defaultLayout().hostPanelOpen).toBe(false);
+		const open = { ...defaultLayout(), hostPanelOpen: true };
+		expect(normalizeLayout(JSON.parse(JSON.stringify(open)), []).hostPanelOpen).toBe(true);
+		// A stored value that is not a boolean falls back rather than unfolding the panel.
+		expect(normalizeLayout({ ...defaultLayout(), hostPanelOpen: 'yes' } as unknown as Record<string, unknown>, []).hostPanelOpen).toBe(false);
+	});
+
 	it('toggles the sidebar, the click mode and the widths without touching terminals', () => {
 		const base = layout();
 		expect(toggleSidebar(base).sidebarOpen).toBe(false);

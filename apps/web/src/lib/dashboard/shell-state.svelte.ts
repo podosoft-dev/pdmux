@@ -15,6 +15,7 @@
  * navigation-group on the client, which is exactly the lifetime the shell needs.
  */
 import { getContext, setContext } from "svelte";
+import type { HostPick } from "./host-panel";
 import { browser } from "$app/env";
 import {
   type CardPrefsMap,
@@ -145,6 +146,12 @@ export class ShellState {
    * cursor (which must not travel to other devices); `seq` lets the same number be pressed twice.
    */
   paneRequest = $state<{ index: number; seq: number } | null>(null);
+  /**
+   * A host clicked in the column, which the host panel shows until a pane takes the focus
+   * (`host-panel.ts`). Here rather than in the column because a phone unmounts the column
+   * when another tab is chosen, and the pick should survive that round trip.
+   */
+  hostPick = $state<HostPick | null>(null);
 
   private readonly saver: LayoutSaver;
 
@@ -266,6 +273,15 @@ export class ShellState {
         // As in `writeCard`: the layout save carries the same order moments later.
       });
     }
+  }
+
+  pickHost(hostId: string): void {
+    this.hostPick = { hostId, focusId: this.layout.focusId };
+  }
+
+  /** The host panel's fold, kept with the layout so it survives a reload like the column's width. */
+  toggleHostPanel(): void {
+    this.apply({ ...this.layout, hostPanelOpen: !this.layout.hostPanelOpen });
   }
 
   revealPane(index: number): void {

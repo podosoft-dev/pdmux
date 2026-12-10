@@ -127,6 +127,15 @@ export interface TerminalLayout {
 	clickAction: ClickAction;
 	sidebarOpen: boolean;
 	sidebarWidth: number;
+	/**
+	 * Whether the host panel at the foot of the column is unfolded.
+	 *
+	 * Folded is one line (the host's name and a CPU/MEM summary), so the default
+	 * costs the host list nothing; unfolding is the person asking for the detail.
+	 * Which host it shows is not stored: it follows the focused pane, and a host
+	 * clicked in the column is true only until the next pane takes the focus.
+	 */
+	hostPanelOpen: boolean;
 	dockOpen: boolean;
 	dockWidth: number;
 	/**
@@ -308,6 +317,7 @@ export const defaultLayout = (): TerminalLayout => ({
 	clickAction: 'zoom',
 	sidebarOpen: true,
 	sidebarWidth: 300,
+	hostPanelOpen: false,
 	dockOpen: false,
 	dockWidth: 420,
 	filesOpen: false,
@@ -1037,6 +1047,7 @@ export function normalizeLayout(
 		sidebarWidth: Number.isFinite(input.sidebarWidth)
 			? clamp(input.sidebarWidth as number, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX)
 			: base.sidebarWidth,
+		hostPanelOpen: typeof input.hostPanelOpen === 'boolean' ? input.hostPanelOpen : base.hostPanelOpen,
 		dockOpen: typeof input.dockOpen === 'boolean' ? input.dockOpen : base.dockOpen,
 		filesOpen: typeof input.filesOpen === 'boolean' ? input.filesOpen : base.filesOpen,
 		filesShare: Number.isFinite(input.filesShare)

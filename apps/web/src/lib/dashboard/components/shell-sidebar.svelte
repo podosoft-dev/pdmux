@@ -54,6 +54,8 @@
   import { revealSession } from "../reveal-session.js";
   import { managedSessions, type ManagedSession } from "../session-manager.js";
   import ReachDot from "./reach-dot.svelte";
+  import HostPanel from "./host-panel.svelte";
+  import { panelHostId } from "../host-panel.js";
 
   let {
     rows,
@@ -96,6 +98,9 @@
   const waiting = $derived(approvals?.items.length ?? 0);
   const path = $derived(page.url.pathname);
   const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`);
+  /** The host the panel shows: the focused pane's, unless one was clicked here since. */
+  const selectedId = $derived(panelHostId(shell.hostPick, shell.layout));
+  const selectedRow = $derived(rows.find((row) => row.host.id === selectedId) ?? null);
 
   type Entry = {
     id: "dashboard" | "terminals" | "workflows" | "sessions" | "hosts" | "settings";
@@ -288,6 +293,10 @@
       </Sidebar.Group>
     </Sidebar.Content>
 
+    {#if chrome}
+      <HostPanel row={selectedRow} open={shell.layout.hostPanelOpen} {t} onToggle={() => shell.toggleHostPanel()} {onUpdateAgent} />
+    {/if}
+
     {#if footer && chrome}
       <Sidebar.Footer class="border-sidebar-border border-t" data-pdmux-sidebar-foot>{@render footer()}</Sidebar.Footer>
     {/if}
@@ -319,9 +328,26 @@
   {@const waitingHere = row.activity?.attention ?? 0}
   {@const items = view.vm ? powerItems(view.vm, canManage) : []}
   <!-- The root lends its props to the `<li>`: a wrapping `<div>` would sit inside the `<ul>`. -->
-  <Collapsible.Root open={!row.collapsed} onOpenChange={() => onToggleCollapse(host.id)}>
+  {@const selected = host.id === selectedId}
+  <!-- A click both folds the row (as before) and shows the host in the panel below. -->
+  <Collapsible.Root
+    open={!row.collapsed}
+    onOpenChange={() => {
+      onToggleCollapse(host.id);
+      shell.pickHost(host.id);
+    }}
+  >
     {#snippet child({ props: collapsible })}
-    <Sidebar.MenuItem {...collapsible} data-pdmux-host={host.id} data-pdmux-collapsed={row.collapsed ? "true" : "false"} data-pdmux-state={state}>
+    <!-- The chosen host is marked by a bar in the row's left margin, where only marks about the
+         whole row live: not the current page's fill, which would say "you are here". -->
+    <Sidebar.MenuItem
+      {...collapsible}
+      class={selected ? "before:bg-sidebar-primary before:absolute before:top-2 before:-start-1.5 before:h-4 before:w-0.5 before:rounded-full pointer-coarse:before:top-3.5" : ""}
+      data-pdmux-host={host.id}
+      data-pdmux-collapsed={row.collapsed ? "true" : "false"}
+      data-pdmux-state={state}
+      data-pdmux-selected={selected ? "true" : "false"}
+    >
       <Collapsible.Trigger>
         {#snippet child({ props })}
           <Sidebar.MenuButton {...props} class={ROW} data-pdmux-fold data-pdmux-item="host" aria-label={[host.name, reachLabel(state), waitingHere > 0 ? fmt(copy.needsYou, { count: waitingHere }) : "", host.update?.label ?? "", host.power?.label ?? ""].filter(Boolean).join(" · ")}>
