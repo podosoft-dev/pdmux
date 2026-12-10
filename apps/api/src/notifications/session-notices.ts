@@ -86,7 +86,7 @@ export class SessionNotices {
           event: "session.restarted",
           title: `Session ${session.name} restarted on ${host.label}`,
           message: `The session ${session.name} on ${host.label} was started again. Programs that ran in it have ended.`,
-          path: "/",
+          path: "/terminals",
           dedupeKey: `session.restarted:${host.id}:${session.name}:${key}`,
         });
       }
@@ -104,7 +104,7 @@ export class SessionNotices {
             event: "session.waiting",
             title: `${session.name} on ${host.label} is waiting for you`,
             message: `${program} in the session ${session.name} on ${host.label} asked a question and is waiting for an answer.`,
-            path: "/",
+            path: "/terminals",
             dedupeKey: `session.waiting:${host.id}:${key ?? session.name}:${waitingSince}`,
           });
         }
@@ -144,7 +144,7 @@ export class SessionNotices {
           severity: used >= 100 ? "critical" : "warning",
           title: `${entry.provider}${account} on ${host.label} has used ${Math.round(used)}% of its ${label} limit`,
           message: `${entry.provider}${account} on ${host.label} has used ${Math.round(used)}% of its ${label} window (alert at ${threshold}%).${resets}`,
-          path: "/",
+          path: "/terminals",
           dedupeKey: `usage.threshold:${id.replaceAll("\u0000", ":")}:${resetsAt ?? "open"}`,
         });
       }

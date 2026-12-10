@@ -67,7 +67,7 @@ export async function verifyNativeMobileInput(options) {
         assert.ok(response.ok(),`mobile fixture layout: ${response.status()}`);
       };
       await save({...saved.payload,mode:'split4',page:0,focusId:`${name}-slot`,slots:[{id:`${name}-slot`,hostId,kind:'new',session:name,backend:'native',intent:'create'}]});
-      await page.goto(`${origin}/`);
+      await page.goto(`${origin}/terminals`);
       await page.bringToFront();
       const tabs=page.locator('[data-pdmux-region="tabs"]');
       await tabs.waitFor({state:'visible'});

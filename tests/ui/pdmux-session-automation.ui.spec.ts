@@ -84,7 +84,7 @@ test("[TC-PDAUTO-026] a pane allows automated input, shows who holds it, and a p
     await writeLayout(request, { name: saved?.name ?? "default", payload: { mode: "tab", slots: [slot], focusId: slot.id, sidebarOpen: false, dockOpen: false, filesOpen: false }, isDefault: true });
     // Short enough that the menu, with its automation rows, is taller than the room under its button.
     await page.setViewportSize({ width: 1280, height: 440 });
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const pane = page.locator(`[data-pdmux-pane="${slot.id}"]`);
     await expect.poll(() => sessions().length).toBe(1);
     const target = { backend: "native", sessionId: sessions()[0]!.id };

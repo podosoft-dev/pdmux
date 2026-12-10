@@ -4,6 +4,7 @@
   import * as Card from "#lib/components/ui/card/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { desktopLocalAgent, type LocalAgentStatus } from "#lib/desktop.js";
+  import { TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
   import { getI18n } from "#lib/i18n/index.js";
   const i18n = getI18n();
   let status = $state<LocalAgentStatus | undefined>();
@@ -11,7 +12,7 @@
   onMount(() => { void desktopLocalAgent()?.status().then(value => { status = value; }); });
   async function retry(): Promise<void> {
     busy = true;
-    try { status = await desktopLocalAgent()?.retry(); await invalidateAll(); if (status?.phase === "ready") await goto("/"); }
+    try { status = await desktopLocalAgent()?.retry(); await invalidateAll(); if (status?.phase === "ready") await goto(TERMINALS_PATH); }
     catch { status = { phase: "failed", code: "DESKTOP_LOCAL_AGENT_FAILED" }; }
     finally { busy = false; }
   }

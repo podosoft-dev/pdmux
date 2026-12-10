@@ -88,7 +88,7 @@ test.describe.serial("pdmux fleet settings", () => {
     // Entered the way an operator enters it: from the dashboard, through the sidebar's
     // own nav. The collapsed state is persisted, so open it rather than assuming — and
     // only the dashboard carries the toggle, so this has to happen before the move.
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await openSidebar(page);
     const sidebar = page.locator("[data-pdmux-sidebar]");
     await sidebar.evaluate((el: Marked, mark: number) => (el.__pdmuxMark = mark), MARK);

@@ -87,7 +87,7 @@ test("[TC-PDFLOW-016] on a phone, approvals are answered from the inbox and the 
 
     // From the dashboard: the servers tab carries the header, and its inbox the question.
     const first = await startWaiting(request, workflowId);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await expectTabsClear(page);
     await page.getByTestId("shell-tab-hosts").tap();
     const inbox = page.getByTestId("workflow-inbox");

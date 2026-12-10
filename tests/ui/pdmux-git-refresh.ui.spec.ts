@@ -80,7 +80,7 @@ async function inDock(page: Page, state: Fixture, run: () => Promise<void>): Pro
     await writeLayout(page.request, { ...saved, payload: { ...saved.payload,
       slots: [], dockOpen: true, filesOpen: false, dockWidth: 520, dockRefsHidden: false,
       dockTarget: { hostId: host.id, repo: state.graph.repo.id } } });
-    await page.goto("/");
+    await page.goto("/terminals");
     await page.locator('html[data-hydrated="true"]').waitFor();
     await run();
   } finally {

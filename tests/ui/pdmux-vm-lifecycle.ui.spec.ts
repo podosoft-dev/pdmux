@@ -59,7 +59,7 @@ test.describe.serial("pdmux VM create and delete", () => {
       await route.fulfill({ status: 202, json: { hostId, label: "Build box", vm: { ...machine("unknown", NONE), origin: "created", name: "build-box" } } });
     });
 
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await page.locator("[data-pdmux-add-host]").first().click();
     const dialog = page.getByTestId("host-form");
     await dialog.getByTestId("host-add-vm").click();
@@ -86,7 +86,7 @@ test.describe.serial("pdmux VM create and delete", () => {
 
   test("[TC-PDVM-028] without a provider, Add host is the install path alone", async ({ page }) => {
     await page.route("**/api/vm/providers", (route) => route.fulfill({ json: [] }));
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await page.locator("[data-pdmux-add-host]").first().click();
     await expect(page.getByTestId("host-form").getByTestId("host-label")).toBeVisible();
     await expect(page.getByTestId("host-add-mode")).toHaveCount(0);

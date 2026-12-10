@@ -147,7 +147,7 @@ test.describe("pdmux terminal", () => {
     test.skip(!host, "no online host — start an agent to exercise the terminal relay");
     if (!host) return;
 
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const pane = await ensureGridPane(page, host);
     await expectOnScreen(pane, "grid pane");
     await expect(pane.locator("[data-pdmux-surface] .xterm-rows")).toBeVisible({ timeout: 15_000 });
@@ -160,7 +160,7 @@ test.describe("pdmux terminal", () => {
     if (!host) return;
 
     const saved = await captureLayout(request);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const panes = page.locator("[data-pdmux-pane]:not([hidden])");
     await ensureGridPane(page, host);
 
@@ -211,7 +211,7 @@ test.describe("pdmux terminal", () => {
     test.skip(!host, "no online host — start an agent to exercise the terminal relay");
     if (!host) return;
 
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const own = workerSession();
     const panes = page.locator("[data-pdmux-pane]:not([hidden])");
     // Wait for the neighbour rather than sampling the count once: panes mount as their
@@ -342,7 +342,7 @@ test.describe("pdmux terminal", () => {
         isDefault: true,
       },
     });
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const surface = page.locator("[data-pdmux-surface]").first();
     await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 15_000 });
     await expect.poll(async () => (await surface.innerText()).trim().length, { timeout: 20_000 }).toBeGreaterThan(0);
@@ -554,7 +554,7 @@ test.describe("pdmux terminal", () => {
     if (!host) return;
 
     const saved = await captureLayout(request);
-    await ready(page, "/");
+    await ready(page, "/terminals");
 
     // A session this worker OWNS, under a name nobody would mistake for theirs.
     //
@@ -651,7 +651,7 @@ test.describe("pdmux terminal on a host without an agent", () => {
     });
     try {
       await seedSoloPane(request, saved, { id: "offline-1", hostId, kind: "shell", session: null });
-      await ready(page, "/");
+      await ready(page, "/terminals");
       const pane = page.locator("[data-pdmux-pane='offline-1']");
       await expect(pane).toBeVisible();
       await expectOnScreen(pane, "offline host pane");

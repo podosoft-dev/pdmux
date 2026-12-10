@@ -132,7 +132,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
     try {
       // A SHELL pane, because it is the one that has xterm scrollback at all.
       await seedSoloPane(request, saved, { id: "scroll1", hostId: host.id, kind: "shell", session: null });
-      await ready(page, "/");
+      await ready(page, "/terminals");
       const surface = page.locator("[data-pdmux-surface]").first();
       await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 30_000 });
       const viewport = surface.locator(".xterm-viewport");
@@ -203,7 +203,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
     try {
       // --- the NORMAL buffer: xterm's own scrollback, which xterm must keep scrolling -------
       await seedSoloPane(request, saved, { id: "scroll2", hostId: host.id, kind: "shell", session: null });
-      await ready(page, "/");
+      await ready(page, "/terminals");
       const surface = page.locator("[data-pdmux-surface]").first();
       await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 30_000 });
       const viewport = surface.locator(".xterm-viewport");
@@ -236,7 +236,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
       // --- the ALTERNATE buffer: tmux, where xterm has no scrollback to scroll -------------
       await seedSoloPane(request, saved, { id: "scroll3", hostId: host.id, kind: "new", session: scrollSession() });
       await page.reload();
-      await ready(page, "/");
+      await ready(page, "/terminals");
       const tmux = page.locator("[data-pdmux-surface]").first();
       await expect(tmux.locator(".xterm-rows")).toBeVisible({ timeout: 30_000 });
       const tmuxViewport = tmux.locator(".xterm-viewport");
@@ -332,7 +332,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
         kind: "new",
         session: workerSession("pdmux-e2e-mouse"),
       });
-      await ready(page, "/");
+      await ready(page, "/terminals");
       const surface = page.locator("[data-pdmux-surface]").first();
       await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 30_000 });
       /**
@@ -429,7 +429,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
     await recordSocket(page);
     try {
       await seedSoloPane(request, saved, { id: "scroll6", hostId: host.id, kind: "shell", session: null });
-      await ready(page, "/");
+      await ready(page, "/terminals");
       const surface = page.locator("[data-pdmux-surface]").first();
       await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 30_000 });
       const viewport = surface.locator(".xterm-viewport");
@@ -481,7 +481,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
     try {
       // The ALTERNATE buffer, which is what nearly every pane on this dashboard is showing.
       await seedSoloPane(request, saved, { id: "scroll4", hostId: host.id, kind: "new", session: scrollSession() });
-      await ready(page, "/");
+      await ready(page, "/terminals");
       const surface = page.locator("[data-pdmux-surface]").first();
       await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 30_000 });
       // The premise, asserted rather than assumed: xterm has no scrollback of its own here, so

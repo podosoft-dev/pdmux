@@ -103,7 +103,7 @@ test("[TC-PDUI-237] [TC-PDUI-236] [TC-PDTERM-022] personal names and colored tag
       const value = JSON.parse(String(frame.payload)) as { type: string };
       if (value.type === "open") opens++;
     }));
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const pane = page.locator(`[data-pdmux-pane="${slot.id}"]`);
     await expect.poll(() => sessions().length).toBe(1);
     const original = sessions()[0]!;
@@ -173,7 +173,7 @@ finally:
     // A second window must learn the name through the host's UUID, not this layout.
     const observer = await context.newPage();
     try {
-      await ready(observer, test.info().project.use.baseURL as string);
+      await ready(observer, "/terminals");
       await expect(observer.locator(".pdmux-pane-caption")).toContainText("presentation-test");
       const renameCount = opens;
       await pane.locator("[data-pdmux-pane-more]").click();
@@ -286,7 +286,7 @@ finally:
     const mobile = await browser.newContext({ ...devices["Pixel 7"], viewport: { width: 320, height: 740 }, storageState: await context.storageState() });
     try {
       const phone = await mobile.newPage();
-      await ready(phone, test.info().project.use.baseURL as string);
+      await ready(phone, "/terminals");
       await phone.getByTestId("shell-tab-terminal").click();
       await expect(phone.locator(".pdmux-pane-tag")).toHaveText("\uc6b4\uc601");
       await expect(phone.locator(".pdmux-pane-tag")).toHaveCSS("color", "rgb(253, 224, 71)");

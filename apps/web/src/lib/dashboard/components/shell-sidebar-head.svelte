@@ -20,6 +20,7 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import ServerIcon from "@lucide/svelte/icons/server";
   import SettingsIcon from "@lucide/svelte/icons/settings";
+  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import TerminalIcon from "@lucide/svelte/icons/terminal";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -28,6 +29,7 @@
   import { useWorkflowApprovals } from "#lib/workflows/approvals.svelte.js";
   import ApprovalInbox from "#lib/workflows/components/approval-inbox.svelte";
   import { useShellState } from "../shell-state.svelte.js";
+  import { DASHBOARD_PATH, TERMINALS_PATH } from "../shell-paths.js";
 
   let {
     workflows,
@@ -55,7 +57,7 @@
   const path = $derived(page.url.pathname);
 
   type Entry = {
-    id: "dashboard" | "workflows" | "sessions" | "hosts" | "settings";
+    id: "dashboard" | "terminals" | "workflows" | "sessions" | "hosts" | "settings";
     label: string;
     icon: LucideIcon;
     href?: string;
@@ -65,7 +67,8 @@
   };
 
   const entries = $derived.by((): Entry[] => [
-    { id: "dashboard", label: copy.dashboard, icon: LayoutDashboardIcon, href: "/", current: path === "/" },
+    { id: "dashboard", label: copy.dashboard, icon: LayoutDashboardIcon, href: DASHBOARD_PATH, current: path === DASHBOARD_PATH },
+    { id: "terminals", label: copy.terminals, icon: SquareTerminalIcon, href: TERMINALS_PATH, current: path === TERMINALS_PATH },
     ...(workflows
       ? [{ id: "workflows" as const, label: copy.workflows, icon: WorkflowIcon, href: "/workflows", current: path === "/workflows" || path.startsWith("/workflows/"), count: waiting }]
       : []),

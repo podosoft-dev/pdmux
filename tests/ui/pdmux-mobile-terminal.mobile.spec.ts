@@ -100,7 +100,7 @@ async function useOwnSession(page: Page, request: APIRequestContext, host: HostR
     ...base,
     payload: { ...base.payload, mode: "split4", page: 0, slots: [slot], focusId: null, zoomId: null },
   });
-  await ready(page, "/");
+  await ready(page, "/terminals");
   await showTab(page, "terminal");
   const label = page.locator(`.pdmux-pane-label:has-text("${own}")`);
   await expect(label).toBeVisible({ timeout: 20_000 });
@@ -129,7 +129,7 @@ test.describe("pdmux terminal on a phone", () => {
     test.skip(!stored && !host, "no host in the fleet — nothing to page between");
     const slots = host ? { slots: [{ id: "phone-pager", hostId: host.id, kind: "shell", session: null }] } : {};
     await writeLayout(request, { ...desktop, payload: { ...desktop.payload, mode: "split9", ...slots } });
-    await ready(page, "/");
+    await ready(page, "/terminals");
 
     // CELLS, not panes: a cell may be empty (a first visit opens four and joins at most one
     // session), and the claim here is that a phone renders exactly ONE of them.
@@ -149,7 +149,7 @@ test.describe("pdmux terminal on a phone", () => {
     await page.locator("[data-testid='page-next']").click();
     await expect(cells).toHaveCount(1);
     await page.reload();
-    await ready(page, "/");
+    await ready(page, "/terminals");
 
     // …and the desktop's split is still nine.
     const after = await readLayout(request);
@@ -164,7 +164,7 @@ test.describe("pdmux terminal on a phone", () => {
     if (!host) return;
 
     const saved = await readLayout(request);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await showTab(page, "terminal");
     // Bring up a pane this suite owns: a first visit may have none at all.
     await useOwnSession(page, request, host);
@@ -206,7 +206,7 @@ test.describe("pdmux terminal on a phone", () => {
     test.slow();
 
     const saved = await readLayout(request);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await showTab(page, "terminal");
     // Everything below TYPES, so it must be typing into a session this test created.
     await useOwnSession(page, request, host);
@@ -309,7 +309,7 @@ test.describe("pdmux terminal on a phone", () => {
         return original.call(this, data);
       };
     });
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await showTab(page, "terminal");
     await useOwnSession(page, request, host);
     const pane = page.locator("[data-pdmux-pane]:not([hidden])").first();
@@ -411,7 +411,7 @@ test.describe("pdmux terminal on a phone", () => {
         return original.call(this, data);
       };
     });
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await showTab(page, "terminal");
     await useOwnSession(page, request, host);
     const pane = page.locator("[data-pdmux-pane]:not([hidden])").first();
@@ -496,7 +496,7 @@ test.describe("pdmux terminal on a phone", () => {
       },
       isDefault: true,
     });
-    await ready(page, "/");
+    await ready(page, "/terminals");
 
     // No tap, no swipe, no tab: a phone opens on the terminal view by itself.
     await expect(page.locator("[data-testid='dashboard-shell']")).toHaveAttribute("data-view", "terminal");
@@ -543,7 +543,7 @@ test.describe("pdmux terminal on a phone", () => {
     });
     try {
       const wide = await desktop.newPage();
-      await ready(wide, "/");
+      await ready(wide, "/terminals");
       const cells = wide.locator("[data-pdmux-cell]:not([hidden])");
       expect(await cells.count(), "a desktop shows the user's split, not one cell").toBeGreaterThan(1);
       await expect(wide.locator("[data-pdmux-pane]:not([hidden])")).toHaveCount(1);
@@ -560,7 +560,7 @@ test.describe("pdmux terminal on a phone", () => {
   });
 
   test("[TC-PDUI-156] the shell yields to the software keyboard", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await showTab(page, "terminal");
     const shell = page.locator("[data-testid='dashboard-shell']");
 

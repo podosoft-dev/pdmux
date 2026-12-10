@@ -46,11 +46,11 @@ test.describe("pdmux account", () => {
     await expect(page.getByRole("button", { name: "Home" })).toHaveCount(0);
     await page.locator("[data-testid='open-dashboard']").click();
     await expect(page).toHaveURL((url) => url.pathname === "/");
-    await expect(page.locator("[data-pdmux-grid]")).toBeVisible();
+    await expect(page.getByTestId("overview-dashboard")).toBeVisible();
   });
 
   test("[TC-PDUI-140] an administrator reaches the console from the account menu", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await expect(async () => {
       await page.locator("[data-testid='shell-user']").click();
       await expect(page.locator("[data-testid='shell-user-admin']")).toBeVisible({ timeout: 1000 });
@@ -68,7 +68,7 @@ test.describe("pdmux account (member)", () => {
   test.use({ storageState: userState });
 
   test("[TC-PDUI-140] a member sees no admin entry, and still reaches their account", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await expect(async () => {
       await page.locator("[data-testid='shell-user']").click();
       await expect(page.locator("[data-testid='shell-user-account']")).toBeVisible({ timeout: 1000 });

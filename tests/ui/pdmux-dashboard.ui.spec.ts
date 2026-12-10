@@ -117,7 +117,7 @@ test.describe.serial("pdmux dashboard", () => {
   });
 
   test("[TC-PDUI-120] the shell fills the viewport and the page never scrolls", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const shell = page.locator("[data-testid='dashboard-shell']");
     await expect(shell).toBeVisible();
 
@@ -130,7 +130,7 @@ test.describe.serial("pdmux dashboard", () => {
   });
 
   test("[TC-PDUI-121] the host column scrolls on its own", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const sidebar = page.locator("[data-pdmux-sidebar]");
     await expect(sidebar.locator("[data-pdmux-host]").first()).toBeVisible();
     // The terminals own the rest of the viewport, so the cards cannot push the
@@ -139,7 +139,7 @@ test.describe.serial("pdmux dashboard", () => {
   });
 
   test("[TC-PDUI-122] the terminal grid stays inside the viewport in every split", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     for (const mode of ["split4", "split9", "tab"] as const) {
       await page.locator(`[data-testid='mode-${mode}']`).click();
       await expect(page.locator("[data-pdmux-grid]")).toHaveAttribute("data-pdmux-mode", mode);
@@ -174,7 +174,7 @@ test.describe.serial("pdmux dashboard", () => {
     });
 
     try {
-      await ready(page, "/");
+      await ready(page, "/terminals");
       const mode = page.locator("[data-testid='mode-split4']");
       const indicator = page.locator("[data-testid='page-indicator']");
       await expect(indicator).toContainText("1");
@@ -194,7 +194,7 @@ test.describe.serial("pdmux dashboard", () => {
   });
 
   test("[TC-PDUI-123] dragging the splitter resizes the host column", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const shell = page.locator("[data-testid='dashboard-shell']");
     const handle = page.locator(".pdmux-handle").first();
     const before = await shell.evaluate((el: HTMLElement) => el.style.getPropertyValue("--pdmux-left"));
@@ -216,7 +216,7 @@ test.describe.serial("pdmux dashboard", () => {
   });
 
   test("[TC-PDUI-124] the layout survives a reload", async ({ page, request }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await page.locator("[data-testid='mode-split9']").click();
     await expect(page.locator("[data-pdmux-grid]")).toHaveAttribute("data-pdmux-mode", "split9");
 
@@ -236,7 +236,7 @@ test.describe.serial("pdmux dashboard", () => {
     };
     await expect.poll(storedMode, { timeout: 10_000, message: "the layout never reached the server" }).toBe("split9");
 
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await expect(page.locator("[data-pdmux-grid]")).toHaveAttribute("data-pdmux-mode", "split9");
 
     // Leave the split as the other specs expect to find it.
@@ -245,7 +245,7 @@ test.describe.serial("pdmux dashboard", () => {
   });
 
   test("[TC-PDUI-126] a card's widget toggle is remembered per host", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const card = page.locator("[data-pdmux-host]").first();
     const hostId = await card.getAttribute("data-pdmux-host");
     expect(hostId).toBeTruthy();
@@ -264,7 +264,7 @@ test.describe.serial("pdmux dashboard", () => {
 
     // Written per host to the server, so another device (and this reload) agrees.
     await page.waitForTimeout(1500);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const same = page.locator(`[data-pdmux-host='${hostId}']`);
     await expect(same.locator("[data-pdmux-widget='resources']")).toHaveCount(0);
 
@@ -281,7 +281,7 @@ test.describe.serial("pdmux dashboard", () => {
   });
 
   test("[TC-PDUI-215] an opened card is remembered per host, and folding is not hiding", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const card = page.locator("[data-pdmux-host]").first();
     const hostId = await card.getAttribute("data-pdmux-host");
     expect(hostId).toBeTruthy();
@@ -302,7 +302,7 @@ test.describe.serial("pdmux dashboard", () => {
     // trap this guards is `sanitizeCardPrefs` dropping a key it does not know: the card
     // opens on screen, the row is written, and the reload quietly comes back folded.
     await page.waitForTimeout(1500);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const same = page.locator(`[data-pdmux-host='${hostId}']`);
     await expect(same).toHaveAttribute("data-pdmux-collapsed", "false");
     await expect(same.locator("[data-pdmux-widget]")).toHaveCount(before);
@@ -364,7 +364,7 @@ test.describe.serial("pdmux dashboard", () => {
     // Dragged to the narrowest dock a person can choose, the column cannot seat both and
     // the graph wins.
     await putLayout(request, { dockWidth: 260 });
-    await ready(page, "/");
+    await ready(page, "/terminals");
     // Present but hidden — asserted in that order, because `toBeHidden()` alone is also
     // true for an element that was never rendered, which would pass for the wrong reason.
     await expect(page.locator("[data-pdmux-refs]")).toHaveCount(1);
@@ -373,7 +373,7 @@ test.describe.serial("pdmux dashboard", () => {
 
     // Back to a normal width and it returns — nothing was unmounted, only hidden.
     await putLayout(request, { dockWidth: 420 });
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await expect(page.locator("[data-pdmux-refs]")).toBeVisible();
   });
 
@@ -387,7 +387,7 @@ test.describe.serial("pdmux dashboard", () => {
     // the panel hidden, and then "it is visible by default" fails for a reason that has
     // nothing to do with the default.
     await resetDock(request);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     // The dock column is always mounted (closing it narrows its grid tracks to zero
     // rather than unmounting it, so terminals never reconnect), so the shell attribute
     // is what says whether it is open — not the presence of the component.
@@ -414,7 +414,7 @@ test.describe.serial("pdmux dashboard", () => {
     await page.locator("[data-testid='dock-refs']").click();
     await expect(panel).toHaveCount(0);
     await page.waitForTimeout(1500);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await expect(page.locator("[data-pdmux-refs]")).toHaveCount(0);
 
     // …and showing it again sticks too.
@@ -436,7 +436,7 @@ test.describe.serial("pdmux dashboard", () => {
     // is about 270px there, and the author, the date and the sha filled all of it: every
     // subject was 0px wide, chips or not.
     await resetDock(request);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const shell = page.locator("[data-testid='dashboard-shell']");
     await expect(async () => {
       if ((await shell.getAttribute("data-dock")) !== "open") {
@@ -576,7 +576,7 @@ test.describe.serial("pdmux dashboard", () => {
      * theme — and the toolbar keeps the 0.17.21 arrangement for the one state where the column
      * is not on screen: hidden on a desktop dashboard. Exactly one copy exists at a time.
      */
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await openSidebar(page);
     const shown = await page.evaluate(() => {
       const sidebar = document.querySelector("[data-pdmux-sidebar]") as HTMLElement;
@@ -630,7 +630,7 @@ test.describe.serial("pdmux dashboard", () => {
      * it used to hold is on the page that hop leads to.
      */
     const target = await repoTarget(request);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await openSidebar(page);
 
     const card = page.locator("[data-pdmux-host]").first();
@@ -659,7 +659,11 @@ test.describe.serial("pdmux dashboard", () => {
     await page.locator("[data-testid='host-manage']").click();
     await expect(page.getByTestId("settings-dialog")).toBeVisible();
     await expect(page.getByTestId("settings-hosts-back")).toBeVisible();
-    await expect(page).toHaveURL((url) => url.pathname === "/");
+    // Over the page it was opened from, without a document load: the link used to be
+    // followed as a full load, which reconnected every terminal and, once the grid moved
+    // to `/terminals`, left the person on the overview instead.
+    await expect(page).toHaveURL((url) => url.pathname === "/terminals");
+    expect(await page.evaluate(() => performance.getEntriesByType("navigation").length && (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).name)).toMatch(/\/terminals$/);
     for (const action of ["host-edit", "host-install", "host-toggle-enabled", "host-move-open", "host-remove"]) {
       await expect(page.locator(`[data-testid='${action}']`), `${action} is not on the host page`).toBeVisible();
     }
@@ -783,7 +787,7 @@ test.describe.serial("pdmux dashboard", () => {
     // In the dock the height is the user's saved layout — the detached window keeps its
     // own local proportions, which TC-PDUI-147 covers.
     await resetDock(request);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const shell = page.locator("[data-testid='dashboard-shell']");
     await expect(async () => {
       if ((await shell.getAttribute("data-dock")) !== "open") {
@@ -810,7 +814,7 @@ test.describe.serial("pdmux dashboard", () => {
     const resized = await detail.evaluate((el) => Math.round(el.getBoundingClientRect().height));
     // Wait out the debounced write, then come back to a fresh document.
     await page.waitForTimeout(1500);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await rows.nth(1).click();
     await expect(detail).toBeVisible();
     const restored = await detail.evaluate((el) => Math.round(el.getBoundingClientRect().height));
@@ -841,7 +845,7 @@ test.describe.serial("pdmux dashboard", () => {
     });
     expect(written.ok(), `writing the legacy layout failed (${written.status()})`).toBe(true);
 
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await expect(page.locator("[data-pdmux-refs]")).toBeVisible();
     await expectViewportBound(page);
 
@@ -853,7 +857,7 @@ test.describe.serial("pdmux dashboard", () => {
   test("[TC-PDUI-145] collapsing the sidebar frees its column instead of hiding under the panes", async ({
     page,
   }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const shell = page.locator("[data-testid='dashboard-shell']");
     const sidebar = page.locator("[data-pdmux-sidebar]");
 
@@ -909,7 +913,7 @@ test.describe.serial("pdmux dashboard", () => {
   });
 
   test("[TC-PDUI-138] while the column is hidden, the signed-in user is an avatar at the end of the toolbar's account controls", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     // With the column on screen the person is its footer row (TC-PDUI-184); the toolbar takes
     // them over only while it is hidden.
     await collapseSidebar(page);
@@ -1012,7 +1016,7 @@ test.describe.serial("pdmux dashboard", () => {
    * invisible to a phone test and vice versa.
    */
   test("[TC-PDUI-167] the card's settings trigger and its panel are sized to be hit", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await openSidebar(page);
 
     const hostId = await page.locator("[data-pdmux-sidebar] [data-pdmux-host]").first().getAttribute("data-pdmux-host");
@@ -1097,7 +1101,7 @@ test.describe.serial("pdmux shell fleet controls", () => {
   });
 
   test("[TC-PDUI-165] the card column registers a host without leaving the dashboard", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await openSidebar(page);
     const shell = page.locator("[data-testid='dashboard-shell']");
     // Mark the live shell: "in place" is not "the URL happens to be the same" — a
@@ -1106,7 +1110,7 @@ test.describe.serial("pdmux shell fleet controls", () => {
     await shell.evaluate((el: Marked, mark: number) => (el.__pdmuxMark = mark), MARK);
 
     await clickUntil(page, "[data-pdmux-add-host]", page.locator("[data-testid='host-label']"));
-    await expect(page).toHaveURL((url) => url.pathname === "/");
+    await expect(page).toHaveURL((url) => url.pathname === "/terminals");
     await expect(page.locator("[data-pdmux-grid]")).toBeVisible();
 
     await page.locator("[data-testid='host-label']").fill(label);
@@ -1125,7 +1129,7 @@ test.describe.serial("pdmux shell fleet controls", () => {
 
     // The card is in the column, and the shell around it was never re-created.
     await expect(page.locator("[data-pdmux-sidebar] [data-pdmux-name]").filter({ hasText: label })).toBeVisible();
-    await expect(page).toHaveURL((url) => url.pathname === "/");
+    await expect(page).toHaveURL((url) => url.pathname === "/terminals");
     expect(await shell.evaluate((el: Marked) => el.__pdmuxMark ?? null)).toBe(MARK);
     await expectViewportBound(page);
   });
@@ -1153,7 +1157,7 @@ test.describe.serial("pdmux shell fleet controls", () => {
       focusId: null,
     });
 
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await openSidebar(page);
     const pane = page.locator(".pdmux-pane-label").filter({ hasText: label });
     await expect(pane).toBeVisible();
@@ -1198,7 +1202,7 @@ test.describe.serial("pdmux shell fleet controls", () => {
       .not.toContain(hostId);
 
     // Now the dashboard, which is where the half this test exists for is visible.
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await openSidebar(page);
 
     // Gone from the column, with the shell still around it.
@@ -1292,7 +1296,7 @@ test("[TC-PDUI-203] the commit list keeps its width when the branch panel opens"
   );
 
   await resetDock(page.request);
-  await page.goto("/");
+  await page.goto("/terminals");
   await page.waitForSelector("[data-testid='commit-dock']");
   await page.waitForSelector(".pdmux-graph-list");
 
@@ -1396,7 +1400,7 @@ async function withFabricatedCommit(page: Page): Promise<void> {
     });
   });
   await resetDock(page.request);
-  await page.goto("/");
+  await page.goto("/terminals");
   await page.waitForSelector("[data-testid='commit-dock']");
   await page.locator(".pdmux-graph-row").first().click();
   await page.waitForSelector("[data-pdmux-file-row]");
@@ -1577,7 +1581,7 @@ test("[TC-PDUI-207] fetches a commit’s file listing only when that face is ope
   });
 
   await resetDock(page.request);
-  await page.goto("/");
+  await page.goto("/terminals");
   await page.waitForSelector("[data-testid='commit-dock']");
   await page.locator(".pdmux-graph-row").first().click();
   await expect(page.locator("[data-pdmux-tabpanel='changes']")).toBeVisible();
@@ -1679,7 +1683,7 @@ test("[TC-PDUI-207] gives up on an unanswerable listing instead of asking foreve
   });
 
   await resetDock(page.request);
-  await page.goto("/");
+  await page.goto("/terminals");
   await page.waitForSelector("[data-testid='commit-dock']");
   await page.locator(".pdmux-graph-row").first().click();
   await expect(page.locator("[data-pdmux-tabpanel='changes']")).toBeVisible();
@@ -1711,7 +1715,7 @@ test("[TC-PDUI-207] gives up on an unanswerable listing instead of asking foreve
 test("[TC-PDUI-206] the phone tab bar is not drawn at desktop width", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await resetDock(page.request);
-  await page.goto("/");
+  await page.goto("/terminals");
   await page.waitForSelector("[data-testid='commit-dock']");
 
   const bar = page.locator("[data-testid='shell-tabs']");
@@ -1747,7 +1751,7 @@ test.describe("agent updates on the sidebar", () => {
 
   test("[TC-PDUI-202] marks only the hosts that have somewhere to go", async ({ page }) => {
     await withHosts(page, [OUTDATED, CURRENT]);
-    await page.goto("/");
+    await page.goto("/terminals");
 
     await expect(page.locator(`[data-pdmux-host="${OUTDATED.id}"] [data-pdmux-update]`)).toHaveAttribute(
       "data-pdmux-update",
@@ -1760,7 +1764,7 @@ test.describe("agent updates on the sidebar", () => {
 
   test("[TC-PDUI-202] confirms before it acts", async ({ page }) => {
     const { updates } = await withHosts(page, [OUTDATED]);
-    await page.goto("/");
+    await page.goto("/terminals");
 
     await page.locator(`[data-pdmux-host="${OUTDATED.id}"] [data-pdmux-update]`).click();
 
@@ -1791,7 +1795,7 @@ test.describe("agent updates on the sidebar", () => {
       lastUpdate: mockUpdate(0, 0, { phase: "restarting", targetVersion: "1.5.0" }),
     });
     await withHosts(page, [busy]);
-    await page.goto("/");
+    await page.goto("/terminals");
 
     const mark = page.locator(`[data-pdmux-host="${busy.id}"] [data-pdmux-update]`);
     await expect(mark).toHaveAttribute("data-pdmux-update", "busy");

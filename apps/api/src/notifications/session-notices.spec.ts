@@ -31,7 +31,7 @@ describe("[TC-PDNOTIFY-001] a session that waits is announced once per wait", ()
     clock.now += 5_000;
     await notices.noteHeartbeat(HOST, [session("w1", "$1", "waiting", since)], []);
     expect(sent.map((notice) => notice.event)).toEqual(["session.waiting"]);
-    expect(sent[0]).toMatchObject({ title: "w1 on build-1 is waiting for you", path: "/" });
+    expect(sent[0]).toMatchObject({ title: "w1 on build-1 is waiting for you", path: "/terminals" });
     expect(sent[0]?.severity).toBeUndefined();
 
     // Answered, then a new question: a new wait, a new notice.

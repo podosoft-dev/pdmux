@@ -38,7 +38,7 @@ test.describe.serial("pdmux VM power from terminals", () => {
     const fleet: Fleet = { hostId, vm: machine("running", RUNNING), online: true, requests: [] };
     await serveMachine(page.context(), fleet);
     await layoutOn(page.request, saved, hostId, 1);
-    await ready(page, "/");
+    await ready(page, "/terminals");
 
     const power = page.locator("[data-pdmux-pane] [data-pdmux-vm-power]");
     await expect(power).toHaveAttribute("data-pdmux-vm-state", "running");
@@ -64,7 +64,7 @@ test.describe.serial("pdmux VM power from terminals", () => {
     const fleet: Fleet = { hostId, vm: machine("running", RUNNING), online: true, requests: [] };
     await serveMachine(page.context(), fleet);
     await layoutOn(page.request, saved, hostId, 2);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const other = await browser.newContext({ storageState: e2eState });
     await serveMachine(other, fleet);
     const second = await other.newPage();
@@ -72,7 +72,7 @@ test.describe.serial("pdmux VM power from terminals", () => {
     // worker here), so it reads the same two panes — four panes on two screens in all. That the
     // server refuses a second claim (409, with who holds it) is the service spec's job
     // (`vm-operations.service.spec.ts`); this one measures what every screen shows.
-    await ready(second, "/");
+    await ready(second, "/terminals");
 
     // Sleep from the first pane.
     await page.locator("[data-pdmux-pane]").first().locator("[data-pdmux-vm-power]").click();
@@ -115,7 +115,7 @@ test.describe.serial("pdmux VM power from terminals", () => {
     const fleet: Fleet = { hostId, vm: machine("hibernated", ASLEEP), online: false, requests: [] };
     await serveMachine(page.context(), fleet);
     await layoutOn(page.request, saved, hostId, 2);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const pane = page.locator("[data-pdmux-pane]").first();
     const veil = pane.locator("[data-pdmux-veil]");
     await expect(veil).toBeVisible({ timeout: 15_000 });

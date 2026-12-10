@@ -33,7 +33,7 @@ test("[TC-PDFLOW-013] the list makes a workflow from a template, and runs, switc
     expect((await request.put("/api/account/settings", { data: { workflowsEnabled: true } })).ok()).toBe(true);
 
     // The entry is the shell menu.
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await page.getByTestId("shell-user").click();
     await page.getByTestId("shell-user-workflows").click();
     await expect(page).toHaveURL(/\/workflows$/);

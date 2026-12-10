@@ -30,7 +30,7 @@ test.describe.serial("pdmux VM power on a phone", () => {
   test("[TC-PDVM-026] a sleeping machine's pane offers a finger-sized wake button and an on-screen power menu", async ({ page }) => {
     await serveMachine(page.context(), { hostId, vm: machine("hibernated", ASLEEP), online: false, requests: [] });
     await layoutOn(page.request, saved, hostId, 1);
-    await ready(page, "/");
+    await ready(page, "/terminals");
 
     const pane = page.locator("[data-pdmux-pane]").first();
     const wake = pane.getByTestId("vm-veil-action");

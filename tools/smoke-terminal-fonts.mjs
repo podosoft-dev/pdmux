@@ -19,7 +19,7 @@ if (process.argv.includes("--web")) {
       try {
         await context.grantPermissions(["local-fonts"], { origin: baseURL });
         await context.addCookies([{ name: "locale", value: "ko", url: baseURL }]);
-        const page = await context.newPage(); await page.goto(baseURL);
+        const page = await context.newPage(); await page.goto(new URL("/terminals", baseURL).href);
         await page.locator('html[data-hydrated="true"]').waitFor({ timeout: 60_000 });
         if (mobile) {
           for (const tab of ["hosts", "terminal", "git", "files"]) assert.equal(await page.getByTestId(`shell-tab-${tab}`).isVisible(), true);
@@ -35,7 +35,7 @@ if (process.argv.includes("--web")) {
       try {
         if (supported) await context.grantPermissions([], { origin: baseURL });
         else await context.addInitScript(() => Object.defineProperty(window, "queryLocalFonts", { value: undefined, configurable: true }));
-        const page = await context.newPage(); await page.goto(baseURL);
+        const page = await context.newPage(); await page.goto(new URL("/terminals", baseURL).href);
         await page.locator('html[data-hydrated="true"]').waitFor();
         await page.getByTestId("shell-user").click(); await page.getByTestId("shell-user-settings").click(); await page.getByTestId("settings-tab-terminal").click();
         if (supported) await page.getByTestId("terminal-fonts-load").click();

@@ -27,8 +27,10 @@ export async function verifyDesktopNavigation(page, directory, connected = false
     measurements.push({ route, backBox, titleBox, ...geometry });
     await page.screenshot({ path: join(directory, `${prefix}-${route.slice(1).replaceAll("/", "-")}.png`) });
     await close.click();
+    // A settings route opens the dialog over `/`, which is the overview dashboard since the grid
+    // moved to `/terminals` (2026-12-10); closing it leaves that dashboard on screen.
     await page.waitForURL(url => url.pathname === "/");
-    await page.locator('[data-pdmux-grid]').waitFor();
+    await page.locator('[data-testid="overview-dashboard"]').waitFor();
   }
   await page.goto(origin + "/settings");
   await page.locator('html[data-hydrated="true"]').waitFor();

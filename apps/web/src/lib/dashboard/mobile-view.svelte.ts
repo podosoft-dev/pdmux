@@ -19,6 +19,7 @@
  */
 import { goto, pushState } from "$app/navigation";
 import { page } from "$app/state";
+import { TERMINALS_PATH } from "./shell-paths";
 import type { ShellState, ShellView } from "./shell-state.svelte";
 
 const VIEWS: readonly ShellView[] = ["hosts", "terminal", "git", "files", "page"];
@@ -60,12 +61,12 @@ export function syncViewFromHistory(shell: ShellState, state: unknown, fallback:
 }
 
 /**
- * Show dashboard cell `index`: come home first, turn a phone to the terminals, and ask the
+ * Show grid cell `index`: go to the terminals (`/terminals`) first, turn a phone to them, and ask the
  * grid to reveal the cell (a desktop turns to its page and focuses it). A host card's pane
  * number and a workflow run's "open in dashboard" go through here, so both land the same way.
  */
 export async function openPane(shell: ShellState, index: number, stacked: boolean): Promise<void> {
-  if (page.url.pathname !== "/") await goto("/");
+  if (page.url.pathname !== TERMINALS_PATH) await goto(TERMINALS_PATH);
   // Only a narrow screen has regions to switch; on a desktop the terminals are already there.
   if (stacked) selectView(shell, "terminal");
   shell.revealPane(index);

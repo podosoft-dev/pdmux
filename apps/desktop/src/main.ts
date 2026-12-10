@@ -41,6 +41,15 @@ let quitting = false;
 let restartAttempts = 0;
 let runtimeStop: Promise<void> | undefined;
 
+/**
+ * The window's first screen: the terminal workspace. `/` became the overview dashboard
+ * (2026-12-10) and the grid moved to `/terminals`; the desktop app is opened to work in its
+ * terminals, and its smoke flows start there, so it keeps opening on them.
+ */
+function startUrl(appUrl: string): string {
+  return new URL("/terminals", appUrl).href;
+}
+
 function stopRuntime(): Promise<void> {
   if (runtimeStop) return runtimeStop;
   cloud?.close(); cloud = undefined;
@@ -195,7 +204,7 @@ async function initialize(): Promise<void> {
           await localAgent?.start();
           fileTransfers?.setAppUrl(webUrl);
           await cloud?.setAppUrl(webUrl);
-          return mainWindow?.loadURL(webUrl);
+          return mainWindow?.loadURL(startUrl(webUrl));
         }).catch((error: unknown) => {
           logError("Restart desktop runtime", error);
         });
@@ -282,7 +291,7 @@ async function initialize(): Promise<void> {
     { type: "separator" },
     { label: messages.quit, click: () => { quitting = true; app.quit(); } },
   ]));
-  await window.loadURL(localAgent?.status().phase === "failed" ? new URL("/connection", appUrl).href : appUrl);
+  await window.loadURL(localAgent?.status().phase === "failed" ? new URL("/connection", appUrl).href : startUrl(appUrl));
   void updater.check().catch((error: unknown) => logError("Check desktop update", error));
 }
 

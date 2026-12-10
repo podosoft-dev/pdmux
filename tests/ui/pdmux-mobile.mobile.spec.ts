@@ -63,7 +63,7 @@ async function regionBoxes(page: Page): Promise<Record<string, { w: number; h: n
 
 test.describe("pdmux on a phone", () => {
   test("[TC-PDUI-150] the terminals get a real column, not zero pixels", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
 
     // The regression, exactly as measured: four panes mounted into a 366x0 box. A pane
     // that reports its own size as 0 has nothing to render into, so xterm draws nothing
@@ -79,7 +79,7 @@ test.describe("pdmux on a phone", () => {
   });
 
   test("[TC-PDUI-151] no shell state can bring the desktop grid back", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
 
     // The second regression is a specificity inversion, not a missing rule: the mobile
     // block's selectors top out at (0,2,0) while
@@ -105,7 +105,7 @@ test.describe("pdmux on a phone", () => {
   });
 
   test("[TC-PDUI-153] each tab gives its region the whole screen", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const tabs = page.locator("[data-testid='shell-tabs']");
     await expect(tabs).toBeVisible();
     await expectOnScreen(tabs, "view tabs");
@@ -131,7 +131,7 @@ test.describe("pdmux on a phone", () => {
   });
 
   test("[TC-PDUI-154] the back button returns to the previous tab", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const shell = page.locator("[data-testid='dashboard-shell']");
 
     // A tab bar with no history entries makes Back leave the app — on Android that is the
@@ -185,7 +185,7 @@ test.describe("pdmux on a phone", () => {
   });
 
   test("[TC-PDUI-157] the git tab stacks the repository panel and drops what does not fit", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await page.locator("[data-testid='shell-tab-git']").click();
     await expect(page.locator("[data-testid='dashboard-shell']")).toHaveAttribute("data-view", "git");
 
@@ -287,7 +287,7 @@ test.describe("pdmux on a phone", () => {
      * of the list, and drifted 16px per row above that, putting a dot beside the wrong
      * commit within three rows. The row height is now measured and fed to the geometry.
      */
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await page.locator("[data-testid='shell-tab-git']").click();
     await expect(page.locator("[data-testid='dashboard-shell']")).toHaveAttribute("data-view", "git");
     const list = page.locator(".pdmux-graph-list");
@@ -352,7 +352,7 @@ test.describe("pdmux on a phone", () => {
     });
 
     try {
-      await ready(page, "/");
+      await ready(page, "/terminals");
       expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), "not emulating touch").toBe(true);
 
       // Measured before this rule: 18x20 and 22x20 icon buttons — under half the 44px a
@@ -409,7 +409,7 @@ test.describe("pdmux on a phone", () => {
 
   test("[TC-PDUI-159] a popover fits the screen it opens on", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await page.locator("[data-testid='shell-tab-hosts']").click();
 
     // The clamp can only MOVE a popover, so a fixed 260/310px box hung off the right edge
@@ -436,12 +436,12 @@ test.describe("pdmux on a phone", () => {
     // Seven columns measured 611px inside a 390px screen: nothing was clipped (the table
     // scrolls) but the row menu was four columns away.
     const headers = await page.evaluate(() =>
-      [...document.querySelectorAll("thead th")].filter((th) => th.getClientRects().length > 0).length,
+      [...document.querySelectorAll("[data-testid='hosts-panel'] thead th")].filter((th) => th.getClientRects().length > 0).length,
     );
     expect(headers).toBeLessThanOrEqual(3);
     // Header and cell classes must agree, or the columns shift out of line.
     const cells = await page.evaluate(() => {
-      const row = document.querySelector("tbody tr");
+      const row = document.querySelector("[data-testid='hosts-panel'] tbody tr");
       return row ? [...row.children].filter((td) => td.getClientRects().length > 0).length : 0;
     });
     if (cells > 0) expect(cells).toBe(headers);
@@ -453,7 +453,7 @@ test.describe("pdmux on a phone", () => {
     // display-zoom. The fixed-width furniture (260/310px popovers, 282px of author/date/
     // sha columns in a commit row) breaks here first.
     await page.setViewportSize({ width: 320, height: 640 });
-    await ready(page, "/");
+    await ready(page, "/terminals");
 
     const overflow = await page.evaluate(() => {
       const el = document.scrollingElement as Element;

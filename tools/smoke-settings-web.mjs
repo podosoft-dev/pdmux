@@ -20,7 +20,8 @@ try {
       const page = await context.newPage();
       const pageErrors = [];
       page.on("pageerror", error => pageErrors.push(error.message));
-      const response = await page.goto(baseURL);
+      // The settings dialog must leave the terminal grid untouched behind it: open it over the grid.
+      const response = await page.goto(new URL("/terminals", baseURL).href);
       try { await page.locator('html[data-hydrated="true"]').waitFor(); }
       catch (error) { await page.screenshot({ path: join(directory, "load-failure.png"), scale: "css" }); console.error(JSON.stringify({ url: page.url(), status: response?.status(), pageErrors })); throw error; }
       if (mobile) {

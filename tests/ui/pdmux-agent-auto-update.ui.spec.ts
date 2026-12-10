@@ -26,7 +26,7 @@ test.describe("automatic agent updates", () => {
     const saved = await captureLayout(page.request);
     try {
       await layoutOn(page.request, saved, hostId, 2);
-      await ready(page, "/");
+      await ready(page, "/terminals");
 
       const covers = page.locator("[data-pdmux-pane] [data-pdmux-agent-update]");
       await expect(covers).toHaveCount(2);

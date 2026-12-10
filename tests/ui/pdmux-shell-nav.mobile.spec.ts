@@ -19,7 +19,7 @@ test.use({ ...iphone, viewport: { width: 320, height: 640 }, locale: "ko-KR" });
 const TABS = ["hosts", "terminal", "git", "files"] as const;
 
 /** The Korean menu words, from the catalogue the app renders them from. */
-const ko = (JSON.parse(readFileSync(join(__dirname, "../../apps/web/src/lib/i18n/catalogs/app/ko.json"), "utf8")) as { shellNav: { label: string; dashboard: string; workflows: string; sessions: string; hosts: string; settings: string } }).shellNav;
+const ko = (JSON.parse(readFileSync(join(__dirname, "../../apps/web/src/lib/i18n/catalogs/app/ko.json"), "utf8")) as { shellNav: { label: string; dashboard: string; terminals: string; workflows: string; sessions: string; hosts: string; settings: string } }).shellNav;
 
 /** The four tabs: on screen, a fingertip wide and tall, and each the element a tap at its centre reaches. */
 async function expectTabsClear(page: Page): Promise<{ top: number }> {
@@ -42,7 +42,7 @@ async function expectTabsClear(page: Page): Promise<{ top: number }> {
 
 async function hostsTab(page: Page, baseURL: string | undefined): Promise<void> {
   await page.context().addCookies([{ name: "locale", value: "ko", url: baseURL ?? "http://localhost:5001" }]);
-  await ready(page, "/");
+  await ready(page, "/terminals");
   await page.getByTestId("shell-tab-hosts").tap();
   await expect(page.getByTestId("shell-nav")).toBeVisible();
 }
@@ -51,11 +51,12 @@ test("[TC-PDWEB-060] on a phone the servers tab shows the primary menu, and Work
   await hostsTab(page, baseURL);
   const nav = page.getByRole("navigation", { name: ko.label });
   await expect(nav).toBeVisible();
-  for (const word of [ko.dashboard, ko.workflows, ko.sessions, ko.hosts, ko.settings]) {
+  for (const word of [ko.dashboard, ko.terminals, ko.workflows, ko.sessions, ko.hosts, ko.settings]) {
     const entry = nav.getByText(word, { exact: true });
     await expect(entry).toBeVisible();
   }
-  await expect(page.getByTestId("shell-nav-dashboard")).toHaveAttribute("aria-current", "page");
+  // The servers tab is a view of the terminal page, so that is the entry marked current.
+  await expect(page.getByTestId("shell-nav-terminals")).toHaveAttribute("aria-current", "page");
   await page.getByTestId("shell-nav-workflows").tap();
   await expect(page).toHaveURL(/\/workflows$/);
   await expect(page.getByTestId("workflows-title")).toBeVisible();

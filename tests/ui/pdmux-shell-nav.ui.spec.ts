@@ -15,7 +15,7 @@ import { openSidebar } from "../helpers/shell";
  * they found.
  */
 
-const ENTRIES = ["dashboard", "workflows", "sessions", "hosts", "settings"] as const;
+const ENTRIES = ["dashboard", "terminals", "workflows", "sessions", "hosts", "settings"] as const;
 
 type Rect = { x: number; y: number; width: number; height: number; right: number; bottom: number };
 
@@ -41,15 +41,16 @@ async function flagWas(request: APIRequestContext): Promise<boolean> {
 }
 
 test("[TC-PDWEB-060] the primary menu is on screen and each entry leads where it says", async ({ page }) => {
-  await ready(page, "/");
+  await ready(page, "/terminals");
   await openSidebar(page);
   const nav = page.getByRole("navigation", { name: "Main menu" });
   await expect(nav).toBeVisible();
   expect(await entryIds(page)).toEqual(ENTRIES.map((id) => `shell-nav-${id}`));
-  for (const [id, word] of [["dashboard", "Dashboard"], ["workflows", "Workflows"], ["sessions", "Sessions"], ["hosts", "Hosts"], ["settings", "Settings"]] as const) {
+  for (const [id, word] of [["dashboard", "Dashboard"], ["terminals", "Terminals"], ["workflows", "Workflows"], ["sessions", "Sessions"], ["hosts", "Hosts"], ["settings", "Settings"]] as const) {
     await expectIconBeside(page.getByTestId(`shell-nav-${id}`), word);
   }
-  await expect(page.getByTestId("shell-nav-dashboard")).toHaveAttribute("aria-current", "page");
+  // The grid is `/terminals` (2026-12-10), so the menu marks its own entry, not the dashboard.
+  await expect(page.getByTestId("shell-nav-terminals")).toHaveAttribute("aria-current", "page");
   await expect(page.locator("[data-testid='shell-nav'] [aria-current='page']")).toHaveCount(1);
 
   // Sessions and Settings open their dialogs over the terminals; nothing navigates.
@@ -88,7 +89,7 @@ test("[TC-PDWEB-060] the Workflows entry counts what the inbox counts, and the i
     // Switched off, the server still has the list (it is built and edited there), so the
     // entry stays; only the inbox and its number go.
     await flag(request, false);
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await openSidebar(page);
     await expect(page.getByTestId("shell-nav-workflows")).toBeVisible();
     await expect(page.getByTestId("workflow-inbox")).toHaveCount(0);
@@ -113,7 +114,7 @@ test("[TC-PDWEB-060] the Workflows entry counts what the inbox counts, and the i
     await page.route("**/api/workflows/approvals", (route) =>
       route.request().method() === "GET" ? route.fulfill({ json: { approvals } }) : route.fallback(),
     );
-    await ready(page, "/");
+    await ready(page, "/terminals");
     const inbox = page.getByTestId("workflow-inbox");
     await expect(inbox).toHaveAttribute("data-count", "3");
     await expect(page.getByTestId("workflow-inbox-count")).toHaveText("3");
@@ -226,7 +227,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }])
     // Fourteen hosts: more than either window holds, so the footer has rows under it.
     const fleet = Array.from({ length: 14 }, (_, index) => mockHost(`nav-fleet-${String(index).padStart(2, "0")}`, { sortOrder: index }));
     await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: fleet }) : route.fallback()));
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await openSidebar(page);
     await expect(page.locator("[data-pdmux-sidebar] .pdmux-card")).toHaveCount(14);
     await page.locator("[data-pdmux-sidebar]").screenshot({ path: test.info().outputPath(`column-${size.width}-top.png`) });
@@ -245,7 +246,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }])
     const entries = await page.locator("[data-testid='shell-nav'] li > *").evaluateAll((nodes) =>
       nodes.map((node) => node.getBoundingClientRect()).map((box) => ({ y: box.y, bottom: box.bottom, height: box.height })),
     );
-    expect(entries).toHaveLength(5);
+    expect(entries).toHaveLength(ENTRIES.length);
     for (const [index, entry] of entries.entries()) {
       expect(entry.height).toBeGreaterThanOrEqual(32);
       if (index > 0) expect(entry.y).toBeGreaterThanOrEqual(entries[index - 1]!.bottom - 0.5);

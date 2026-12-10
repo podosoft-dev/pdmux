@@ -40,6 +40,8 @@
   import ShellSidebarHead from "#lib/dashboard/components/shell-sidebar-head.svelte";
   import { dismissOnOutside } from "#lib/dashboard/popover-dismiss.svelte.ts";
   import { openPane as revealDashboardPane, selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
+  import { TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
+  import { type ShellHostRow, provideHostRows } from "#lib/dashboard/host-rows.svelte.js";
   import { trackVisualViewport } from "#lib/dashboard/visual-viewport.svelte.ts";
   import { toastOffsets } from "#lib/dashboard/toast-offset.js";
   import { type ShellView, provideShellState } from "#lib/dashboard/shell-state.svelte.ts";
@@ -75,7 +77,8 @@
   const i18n = getI18n();
   let settingsView: ShellView | undefined;
   const settingsDialog = provideSettings({
-    onOpen: () => { settingsView = shell.view; },
+    // Whatever opened the dialog, the card's settings popover is done.
+    onOpen: () => { settingsView = shell.view; settings = null; },
     onClose: () => {
       if (settingsView) {
         shell.view = settingsView;
@@ -156,7 +159,7 @@
    * explorer, and reading only `dockOpen` would give the explorer a zero-width column
    * whenever the graph was closed — visible as "the toggle does nothing".
    */
-  const dockOpen = $derived(page.url.pathname === "/" && (layout.dockOpen || layout.filesOpen));
+  const dockOpen = $derived(page.url.pathname === TERMINALS_PATH && (layout.dockOpen || layout.filesOpen));
 
   const nowSeconds = $derived(Math.floor(shell.feed.now / 1000));
   const fresh = $derived(freshMetrics(metricsFeed(shell.feed.hosts, shell.feed.now), shell.feed.now));
@@ -220,7 +223,8 @@
   /** Terminal cells per host, numbered as the pane headers number them (`#N` = index + 1). */
   const panesByHost = $derived(paneIndexesByHost(layout.slots));
   const cards = $derived(
-    shell.orderedHosts.map((host) => ({
+    shell.orderedHosts.map((host): ShellHostRow => ({
+      view: host,
       host: serverLost
         ? { ...hostSummary(host, updateMark(host), powerMark(host)), state: "unknown" as const }
         : hostSummary(host, updateMark(host), powerMark(host)),
@@ -235,11 +239,14 @@
       activity: !serverLost && host.online ? countActivity(host.sessions, shell.feed.now) : null,
     })),
   );
+  provideHostRows(() => cards);
 
   // --- navigation -----------------------------------------------------------
   // The column opens with the product's primary menu (`ShellSidebarHead`) and ends with the
   // signed-in user, language and theme (`sidebarFoot`); the avatar menu keeps every entry too.
-  const onDashboard = $derived(page.url.pathname === "/");
+  // The terminal grid (`/terminals`, 2026-12-10; it was `/`) is the one route with regions of
+  // its own; every other route, the overview dashboard included, is a page in the main area.
+  const onTerminals = $derived(page.url.pathname === TERMINALS_PATH);
 
   // --- narrow screens: one region at a time ---------------------------------
   // Three regions side by side need about 1000px. Below that they were stacked and the
@@ -247,7 +254,7 @@
   // A route other than `/` has no terminal or dock region to compete with, so its own
   // panel IS the view — deriving it means `data-view` can never name a region the
   // current route did not render.
-  const view = $derived(onDashboard ? shell.view : "page");
+  const view = $derived(onTerminals ? shell.view : "page");
   /** Same breakpoint as the dashboard page: below it one region is shown at a time. */
   const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`, untrack(() => data.phoneHint));
   /**
@@ -255,7 +262,7 @@
    * terminal toolbar carries the inbox and the account tools (`+page.svelte`), and keeping a
    * hidden second copy here would double every test id and tab stop.
    */
-  const columnShown = $derived(layout.sidebarOpen || !onDashboard || stacked.current);
+  const columnShown = $derived(layout.sidebarOpen || !onTerminals || stacked.current);
   const tabs = $derived([
     { id: "hosts", label: i18n.t.dash.tabs.hosts, iconKind: "servers" as const },
     { id: "terminal", label: i18n.t.dash.tabs.terminal, iconKind: "terminal" as const },
@@ -311,7 +318,7 @@
   async function chooseView(id: string): Promise<void> {
     // The tab bar is only rendered on a narrow screen, where a non-dashboard route
     // occupies the whole shell — so choosing a region has to come home first.
-    if (!onDashboard) await goto("/");
+    if (!onTerminals) await goto(TERMINALS_PATH);
     selectView(shell, id as ShellView);
   }
 
@@ -439,7 +446,7 @@
   bind:this={shellElement}
   class="pdmux pdmux-shell min-h-0 flex-1"
   data-testid="dashboard-shell"
-  data-sidebar={layout.sidebarOpen || !onDashboard ? "open" : "hidden"}
+  data-sidebar={layout.sidebarOpen || !onTerminals ? "open" : "hidden"}
   data-dock={dockOpen ? "open" : "closed"}
   data-view={view}
   data-keyboard={keyboard.open ? "open" : "closed"}
@@ -469,7 +476,7 @@
 
   <!-- Last in DOM order and pinned to row 2 by CSS, so what a route renders cannot
        displace it. Hidden entirely at desktop widths. -->
-  <ShellViewTabs {tabs} active={onDashboard ? shell.view : null} {t} onSelect={chooseView} />
+  <ShellViewTabs {tabs} active={onTerminals ? shell.view : null} {t} onSelect={chooseView} />
   </main>
 </div>
 
@@ -518,7 +525,15 @@
     variant="outline"
     class="w-full"
     data-testid="host-manage"
-    onclick={() => (settings = null)}
+    onclick={(event: MouseEvent) => {
+      // The popover is portalled outside SvelteKit's root, so the router never sees this
+      // click and the browser followed the href as a full load: every terminal reconnected,
+      // and the dialog opened over `/` rather than the page the person was on. A modified
+      // click still opens the link in a tab.
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      void goto(`/hosts/${settingsHost?.id ?? ""}`);
+    }}
   >
     {i18n.t.dash.hosts.manage}
   </Button>
