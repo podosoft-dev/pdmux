@@ -413,6 +413,16 @@
 
 {#snippet paneWarning()}<TerminalPaneWarning />{/snippet}
 
+<!-- The inbox and the account tools live in the host column (its brand row and footer). Hiding
+     the column must not hide them, so while it is hidden they sit at the end of the toolbar
+     instead — the 0.17.21 arrangement (TC-PDUI-184). -->
+{#snippet accountTools()}
+  <ApprovalInbox />
+  <LanguageSwitch />
+  <ThemeToggle />
+  <ShellUserMenu user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} />
+{/snippet}
+
 {#snippet paneActions(actions: TerminalPaneActionContext)}
   <TerminalPaneActions
     {actions}
@@ -444,14 +454,8 @@
     onToggleFiles={() => shell.apply(toggleFiles(layout))}
     onAdd={(element: HTMLElement) => openPicker(null, element)}
     compact={stacked.current}
-  >
-    {#snippet trailing()}
-      <ApprovalInbox />
-      <LanguageSwitch />
-      <ThemeToggle />
-      <ShellUserMenu user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} />
-    {/snippet}
-  </TerminalToolbar>
+    trailing={layout.sidebarOpen ? undefined : accountTools}
+  />
   <TerminalGrid
     createSurface={desktopTerminalSurface}
     layout={viewLayout}

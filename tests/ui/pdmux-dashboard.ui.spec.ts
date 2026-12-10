@@ -3,7 +3,7 @@ import { expect, test } from "../helpers/pdmux-test";
 import { expectControlsInside, expectOnScreen, expectScrollable, expectViewportBound } from "../helpers/geometry";
 import { ready } from "../helpers/hydration";
 import { clickUntil } from "../helpers/pdmux-hydration";
-import { openSidebar } from "../helpers/shell";
+import { collapseSidebar, openSidebar } from "../helpers/shell";
 import { mockHost, mockUpdate, type MockHost } from "../helpers/fleet";
 
 /**
@@ -568,17 +568,30 @@ test.describe.serial("pdmux dashboard", () => {
     expect(placed.reachable).toBe(true);
   });
 
-  test("[TC-PDUI-184] the host column starts with its cards; language, theme and profile sit in the toolbar", async ({ page }) => {
+  test("[TC-PDUI-184] language, theme and profile sit in the column's footer, or in the toolbar while the column is hidden", async ({ page }) => {
     /**
-     * The column exists to hold cards; every pixel above the first one is overhead. It once
-     * spent two rows on the product name and these controls, then one (2026-09); since 0.17.21
-     * it spends none on a desktop dashboard: language, theme and profile moved to the terminal
-     * toolbar, past the panel toggles and set apart by a rule. Where that toolbar is not drawn
-     * (a phone) they stay at the top of the column.
+     * 0.17.21 moved language, theme and profile out of the column into the terminal toolbar,
+     * so the column began with its cards. The 2026-12-10 redesign gives the column a head (the
+     * product and its menu, TC-PDWEB-060) and a footer with the signed-in person, language and
+     * theme — and the toolbar keeps the 0.17.21 arrangement for the one state where the column
+     * is not on screen: hidden on a desktop dashboard. Exactly one copy exists at a time.
      */
     await ready(page, "/");
     await openSidebar(page);
+    const shown = await page.evaluate(() => {
+      const sidebar = document.querySelector("[data-pdmux-sidebar]") as HTMLElement;
+      const foot = sidebar.querySelector("[data-testid='shell-sidebar-user']");
+      return {
+        first: sidebar.firstElementChild?.querySelector("[data-testid='shell-sidebar-head']") !== null || sidebar.firstElementChild?.getAttribute("data-testid") === "shell-sidebar-head",
+        toolbar: document.querySelectorAll("[data-testid='toolbar-account']").length,
+        labels: foot ? [...foot.querySelectorAll<HTMLElement>("button, a")].map((control) => control.getAttribute("aria-label")) : [],
+      };
+    });
+    expect(shown.first, "the column does not open with the product and its menu").toBe(true);
+    expect(shown.toolbar, "the toolbar repeats the column's account tools").toBe(0);
+    expect(shown.labels).toEqual(["Account menu", "Language", "Toggle theme"]);
 
+    await collapseSidebar(page);
     const probe = await page.evaluate(() => {
       const sidebar = document.querySelector("[data-pdmux-sidebar]") as HTMLElement;
       const account = document.querySelector("[data-testid='toolbar-account']") as HTMLElement | null;
@@ -587,8 +600,7 @@ test.describe.serial("pdmux dashboard", () => {
       const box = (el: HTMLElement) => el.getBoundingClientRect();
       const first = controls[0] ?? null;
       return {
-        firstInColumn: sidebar.firstElementChild?.hasAttribute("data-pdmux-host") ?? false,
-        columnTools: sidebar.querySelectorAll("[data-testid='shell-toolbar']").length,
+        columnTools: sidebar.querySelectorAll("[data-testid='shell-sidebar-user'], [data-testid='shell-user']").length,
         labels: controls.map((control) => control.getAttribute("aria-label")),
         afterFiles: Boolean(files && first && box(files).right <= box(first).left),
         sameRow: Boolean(first) && controls.every((control) => Math.abs(box(control).y - box(first!).y) < 2),
@@ -596,12 +608,12 @@ test.describe.serial("pdmux dashboard", () => {
       };
     });
 
-    expect(probe.firstInColumn, "something sits above the first card").toBe(true);
-    expect(probe.columnTools).toBe(0);
+    expect(probe.columnTools, "the hidden column keeps a second copy of the account tools").toBe(0);
     expect(probe.labels).toEqual(["Language", "Toggle theme", "Account menu"]);
     expect(probe.afterFiles, "the account tools are not after the file explorer toggle").toBe(true);
     expect(probe.sameRow).toBe(true);
     expect(probe.insideWindow).toBe(true);
+    await openSidebar(page);
   });
 
   test("[TC-PDUI-182] host management is reachable from the card it is about", async ({ page, request }) => {
@@ -896,17 +908,19 @@ test.describe.serial("pdmux dashboard", () => {
     await expect(sidebar).toBeVisible();
   });
 
-  test("[TC-PDUI-138] the signed-in user is an avatar at the end of the toolbar's account controls", async ({ page }) => {
+  test("[TC-PDUI-138] while the column is hidden, the signed-in user is an avatar at the end of the toolbar's account controls", async ({ page }) => {
     await ready(page, "/");
+    // With the column on screen the person is its footer row (TC-PDUI-184); the toolbar takes
+    // them over only while it is hidden.
+    await collapseSidebar(page);
     const sidebar = page.locator("[data-pdmux-sidebar]");
     const account = page.locator("[data-testid='toolbar-account']");
     const trigger = account.locator("[data-testid='shell-user']");
     const theme = account.getByRole("button", { name: "Toggle theme" });
     await expect(trigger).toBeVisible();
 
-    // The band it used to occupy is GONE, not merely emptied. That block cost ~52px of
-    // a column whose whole job is to hold host cards, and reclaiming them is the point
-    // of the change — a footer slot that still renders would give none of them back.
+    // The hidden column draws no footer: one copy of the account controls, not a visible one
+    // and a hidden one with the same test ids and tab stops.
     await expect(page.locator("[data-pdmux-sidebar-foot]")).toHaveCount(0);
 
     // Since 0.17.21 a desktop dashboard draws language, theme and profile in the terminal
@@ -932,7 +946,6 @@ test.describe.serial("pdmux dashboard", () => {
     expect(box.userRight).toBeGreaterThan(themeBox.right);
     expect(Math.abs(box.userTop - themeBox.top), "the avatar left the theme toggle's row").toBeLessThanOrEqual(4);
     await expectOnScreen(trigger, "user menu trigger");
-    await expectScrollable(sidebar, "host sidebar");
     await expectViewportBound(page);
 
     // The identity the trigger gave up has to be reachable, or the avatar answers
@@ -946,6 +959,8 @@ test.describe.serial("pdmux dashboard", () => {
     await expect(page.locator("[data-testid='shell-user-signout']")).toBeVisible();
     await page.keyboard.press("Escape");
     await expectViewportBound(page);
+    await openSidebar(page);
+    await expectScrollable(sidebar, "host sidebar");
   });
 
   test("[TC-PDUI-125] clicking a commit shows its patch inside the viewport", async ({ page, request }) => {

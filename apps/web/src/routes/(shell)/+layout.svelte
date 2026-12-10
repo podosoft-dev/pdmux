@@ -37,6 +37,7 @@
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
   import HostFormDialog from "#lib/dashboard/components/host-form-dialog.svelte";
   import ShellUserMenu from "#lib/dashboard/components/shell-user-menu.svelte";
+  import ShellSidebarHead from "#lib/dashboard/components/shell-sidebar-head.svelte";
   import { dismissOnOutside } from "#lib/dashboard/popover-dismiss.svelte.ts";
   import { openPane as revealDashboardPane, selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
   import { trackVisualViewport } from "#lib/dashboard/visual-viewport.svelte.ts";
@@ -66,7 +67,6 @@
   import SessionManagerDialog from "#lib/dashboard/components/session-manager-dialog.svelte";
   import SettingsDialog from "#lib/settings/settings-dialog.svelte";
   import { WorkflowApprovals, provideWorkflowApprovals } from "#lib/workflows/approvals.svelte.js";
-  import ApprovalInbox from "#lib/workflows/components/approval-inbox.svelte";
   import { provideSettings, settingsLocation } from "#lib/settings/settings-state.svelte.js";
   import { desktopActions } from "#lib/desktop.js";
 
@@ -233,8 +233,8 @@
   );
 
   // --- navigation -----------------------------------------------------------
-  // Secondary navigation lives in the profile menu; product pages provide their own
-  // return action and adding a host already has a tile below the cards.
+  // The column opens with the product's primary menu (`ShellSidebarHead`) and ends with the
+  // signed-in user, language and theme (`sidebarFoot`); the avatar menu keeps every entry too.
   const onDashboard = $derived(page.url.pathname === "/");
 
   // --- narrow screens: one region at a time ---------------------------------
@@ -244,14 +244,14 @@
   // panel IS the view — deriving it means `data-view` can never name a region the
   // current route did not render.
   const view = $derived(onDashboard ? shell.view : "page");
-  /**
-   * Language, theme and profile sit in the dashboard's toolbar, beside the file explorer
-   * toggle (0.17.21: the column is for hosts). Where there is no such toolbar — any route
-   * but `/`, and a narrow screen whose toolbar is compact — they stay at the top of the
-   * column, so they are never out of reach. Same breakpoint as the dashboard page.
-   */
+  /** Same breakpoint as the dashboard page: below it one region is shown at a time. */
   const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`, untrack(() => data.phoneHint));
-  const toolsInToolbar = $derived(onDashboard && !stacked.current);
+  /**
+   * The column's head and foot exist once. While a desktop dashboard hides the column, the
+   * terminal toolbar carries the inbox and the account tools (`+page.svelte`), and keeping a
+   * hidden second copy here would double every test id and tab stop.
+   */
+  const columnShown = $derived(layout.sidebarOpen || !onDashboard || stacked.current);
   const tabs = $derived([
     { id: "hosts", label: i18n.t.dash.tabs.hosts, iconKind: "servers" as const },
     { id: "terminal", label: i18n.t.dash.tabs.terminal, iconKind: "terminal" as const },
@@ -455,7 +455,8 @@
     onAddHost={data.canManage ? () => (addOpen = true) : undefined}
     onMove={(from: number, to: number) => shell.moveCard(from, to)}
     onOpenPane={(index: number) => openPane(index)}
-    header={toolsInToolbar ? undefined : sidebarTools}
+    header={columnShown ? sidebarHead : undefined}
+    footer={columnShown ? sidebarFoot : undefined}
   />
 
   <SplitHandle {t} onDrag={(delta) => dragSidebar(delta, false)} onCommit={(delta) => dragSidebar(delta, true)} />
@@ -468,15 +469,22 @@
   </main>
 </div>
 
-<!-- Preferences and profile; return navigation belongs to each page. -->
-{#snippet sidebarTools()}
-  <div class="flex items-center gap-1" data-testid="shell-toolbar">
-    <div class="ms-auto flex items-center gap-0.5">
-      <ApprovalInbox />
-      <LanguageSwitch />
-      <ThemeToggle />
-      <ShellUserMenu user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} />
-    </div>
+<!-- The product, its menu and the host list's label. While the column is hidden on a desktop
+     dashboard, the inbox and the account tools move to the terminal toolbar (`+page.svelte`). -->
+{#snippet sidebarHead()}
+  <ShellSidebarHead
+    workflows={!data.desktopStatus.local}
+    hostCount={cards.length}
+    onAddHost={data.canManage ? () => (addOpen = true) : undefined}
+  />
+{/snippet}
+
+<!-- Who is signed in, and the two preferences every screen needs within one click. -->
+{#snippet sidebarFoot()}
+  <div class="flex min-w-0 items-center gap-0.5" data-testid="shell-sidebar-user">
+    <ShellUserMenu user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} variant="row" />
+    <LanguageSwitch />
+    <ThemeToggle />
   </div>
 {/snippet}
 

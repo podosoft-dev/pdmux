@@ -49,8 +49,9 @@
     onToggleFiles: () => void;
     onAdd: (anchor: HTMLElement) => void;
     /**
-     * Language, theme and profile, after the panel toggles (0.17.21: moved out of the host
-     * column). Drawn only on the full toolbar; a compact one leaves them in the column.
+     * The approval inbox, language, theme and profile, after the panel toggles. The page passes
+     * them only while the host column (which carries them) is hidden. Drawn only on the full
+     * toolbar; a compact one leaves them in the column.
      */
     trailing?: Snippet;
   } = $props();

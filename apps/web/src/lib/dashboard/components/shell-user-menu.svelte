@@ -1,14 +1,15 @@
 <script lang="ts">
   /**
-   * Who is signed in — an avatar in the sidebar's control row, beside the theme switch.
+   * Who is signed in, and the menu of where else to go.
    *
-   * WHY AN AVATAR AND NOT A BLOCK: it used to be a name-plus-address row pinned to the
-   * bottom of the column, and it cost ~52px of a column whose entire job is to hold host
-   * cards. Nobody needs telling which account they are signed in as on every paint — it
-   * is a question asked once, and a menu is where an answer to a rare question belongs.
-   * So the identity moved INTO the menu (name, address, and the same routes), and what
-   * stays on screen is the one pixel-cheap thing that still answers "am I me?" at a
-   * glance: the avatar. The row it joins already exists, so this costs no height at all.
+   * TWO TRIGGERS, ONE MENU. In the host column's footer it is a row — avatar, name, address —
+   * the shape shadcn's Sidebar (NavUser), Coolify and Notion give the signed-in user (2026-12-10:
+   * the column was redesigned on review). While that column is hidden on a desktop dashboard the
+   * toolbar carries the 32px avatar instead (0.17.21), so the menu is one click away either way.
+   *
+   * ⚠ THE ROW ONCE COST ~52px of a column that held nothing but host cards, which is why it
+   * became an avatar. The column now opens with a menu and a sticky footer, so the row sits in
+   * that footer and does not push a card down.
    *
    * WHY IT IS NOT PodoKit's `sidebar-user-menu.svelte`: that component is built from
    * shadcn's `Sidebar.*` primitives, which read a `Sidebar.Provider` context this shell
@@ -32,7 +33,20 @@
   import { APP_VERSION } from "#lib/version.js";
   import type { SessionUser } from "../../../app.d.ts";
 
-  let { user }: { user: SessionUser; canManage: boolean; desktopStatus?: import("#lib/desktop.js").DesktopStatusView } = $props();
+  let {
+    user,
+    variant = "avatar",
+  }: {
+    user: SessionUser;
+    canManage: boolean;
+    desktopStatus?: import("#lib/desktop.js").DesktopStatusView;
+    /**
+     * `row`: the footer of the host column (avatar, name and address, the shadcn Sidebar's user
+     * row), opening upwards. `avatar`: the dashboard toolbar's 32px trigger, used while that
+     * column is hidden.
+     */
+    variant?: "avatar" | "row";
+  } = $props();
 
   const i18n = getI18n();
 
@@ -63,23 +77,42 @@
            a pointer can still ask who this is without opening anything. The label is
            the translated one, since a screen reader needs to know it is a MENU; the
            name it announces comes from the identity block once the menu is open. -->
-      <Button
-        {...props}
-        variant="ghost"
-        size="icon"
-        class="rounded-full"
-        title={user.name}
-        aria-label={i18n.t.dash.userMenu}
-        data-testid="shell-user"
-      >
-        <UserAvatar {user} class="size-6" />
-      </Button>
+      {#if variant === "row"}
+        <!-- The whole row is the trigger. The label stays the menu's name; the visible name
+             and address are what a sighted person reads, and the menu repeats them. -->
+        <Button
+          {...props}
+          variant="ghost"
+          class="hover:bg-sidebar-accent h-auto min-w-0 flex-1 justify-start gap-2 px-1.5 py-1.5 font-normal"
+          title={user.name}
+          aria-label={i18n.t.dash.userMenu}
+          data-testid="shell-user"
+        >
+          <ProfileIdentity {user} />
+        </Button>
+      {:else}
+        <Button
+          {...props}
+          variant="ghost"
+          size="icon"
+          class="rounded-full"
+          title={user.name}
+          aria-label={i18n.t.dash.userMenu}
+          data-testid="shell-user"
+        >
+          <UserAvatar {user} class="size-6" />
+        </Button>
+      {/if}
     {/snippet}
   </DropdownMenu.Trigger>
-  <!-- Downwards now, and aligned to its end: the trigger sits at the TOP of the column
-       and near its right edge, so the panel hangs below it and stays inside the sidebar
-       rather than reaching across the terminals. -->
-  <DropdownMenu.Content align="end" side="bottom" class="w-56" data-testid="shell-user-menu">
+  <!-- From the footer row it opens upwards and as wide as the row, like shadcn's NavUser; from
+       the toolbar's avatar it hangs below and aligns to its end, inside the window. -->
+  <DropdownMenu.Content
+    align={variant === "row" ? "start" : "end"}
+    side={variant === "row" ? "top" : "bottom"}
+    class={variant === "row" ? "w-(--bits-dropdown-menu-anchor-width) min-w-56" : "w-56"}
+    data-testid="shell-user-menu"
+  >
     <!-- The identity the trigger gave up. It is a `Label`, not an `Item`: it answers a
          question, nothing here is clickable. -->
     <DropdownMenu.Label class="flex items-center gap-2 py-1.5 font-normal" data-testid="shell-user-identity">

@@ -2138,7 +2138,8 @@
       "answered": "「{option}」(으)로 답했습니다.",
       "start": "실행 시작",
       "expires": "{time} 만료",
-      "options": "답"
+      "options": "답",
+      "openList": "워크플로 열기"
     }
   },
   "notifyEvents": {
@@ -2169,5 +2170,16 @@
       "workflowApprovalDecided": "누군가 워크플로 승인을 결정했습니다.",
       "workflowNotify": "워크플로의 알림 단계입니다. 작성자가 적은 제목·내용·수준으로 보냅니다."
     }
+  },
+  "shellNav": {
+    "label": "주 메뉴",
+    "home": "대시보드로 가기",
+    "dashboard": "대시보드",
+    "workflows": "워크플로",
+    "sessions": "세션",
+    "hosts": "호스트",
+    "settings": "설정",
+    "hostCount": "호스트 {count}대",
+    "addHost": "호스트 추가"
   }
 }

@@ -2138,7 +2138,8 @@
       "answered": "Answered “{option}”.",
       "start": "Start of the run",
       "expires": "Expires {time}",
-      "options": "Answers"
+      "options": "Answers",
+      "openList": "Open workflows"
     }
   },
   "notifyEvents": {
@@ -2169,5 +2170,16 @@
       "workflowApprovalDecided": "Somebody decided a workflow approval.",
       "workflowNotify": "A workflow's Notify step, with the title, message and level its author wrote."
     }
+  },
+  "shellNav": {
+    "label": "Main menu",
+    "home": "Go to the dashboard",
+    "dashboard": "Dashboard",
+    "workflows": "Workflows",
+    "sessions": "Sessions",
+    "hosts": "Hosts",
+    "settings": "Settings",
+    "hostCount": "{count} hosts",
+    "addHost": "Add host"
   }
 }

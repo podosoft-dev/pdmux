@@ -10,14 +10,21 @@
    * the column and is capped at 70dvh, which leaves the bottom 49px bar uncovered on any
    * phone taller than ~330px — an open inbox never hides the four tabs a phone navigates by
    * (measured in TC-PDFLOW-016).
+   *
+   * The panel ends in a way into the workflow list: the inbox is the one workflow control a
+   * person sees on every screen, so it is where "where do I find these?" gets its answer.
    */
   import InboxIcon from "@lucide/svelte/icons/inbox";
+  import WorkflowIcon from "@lucide/svelte/icons/workflow";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Popover from "#lib/components/ui/popover/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { useWorkflowApprovals } from "../approvals.svelte";
   import ApprovalCard from "./approval-card.svelte";
 
+  /** `start` where the trigger sits at the left of the screen (the sidebar's brand row). */
+  let { align = "end" }: { align?: "start" | "end" } = $props();
   const approvals = useWorkflowApprovals();
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows.approval);
@@ -43,7 +50,7 @@
       {/snippet}
     </Popover.Trigger>
     <Popover.Content
-      align="end"
+      {align}
       class="grid max-h-[min(70dvh,var(--bits-popover-content-available-height))] w-96 max-w-[calc(100vw-1rem)] gap-2 overflow-y-auto p-2"
       data-testid="workflow-inbox-panel"
     >
@@ -60,6 +67,9 @@
       {#each approvals.items as approval (approval.stepId)}
         <ApprovalCard {approval} showWorkflow runLink compact onAnswered={(stepId) => approvals.answered(stepId)} />
       {/each}
+      <Button href="/workflows" variant="ghost" size="sm" class="justify-start" onclick={() => (open = false)} data-testid="workflow-inbox-open-list">
+        <PopupIcon icon={WorkflowIcon} />{copy.openList}
+      </Button>
     </Popover.Content>
   </Popover.Root>
 {/if}
