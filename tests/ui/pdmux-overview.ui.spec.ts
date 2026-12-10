@@ -3,6 +3,7 @@ import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { mockHost, type MockHost } from "../helpers/fleet";
 import { openSidebar } from "../helpers/shell";
+import { readLayout, seedSoloPane, writeLayout } from "../helpers/pdmux-layout";
 
 /**
  * `/` is the overview dashboard and the terminal grid is `/terminals` (2026-12-10).
@@ -56,17 +57,48 @@ test.describe("[TC-PDWEB-064] the terminal grid moved to /terminals", () => {
     await expect(page).toHaveURL((url) => url.pathname === "/");
   });
 
-  test("going between the two keeps the shell, its sockets and its terminals", async ({ page }) => {
-    const sockets: string[] = [];
-    page.on("websocket", (socket) => sockets.push(new URL(socket.url()).pathname));
+  test("going between the two keeps the shell and loads no document", async ({ page }) => {
+    await roundTrip(page, false);
+  });
+
+  test("going between the two keeps a live terminal's socket", async ({ page, request }) => {
+    const hosts = (await (await request.get("/api/hosts")).json()) as { id: string; online: boolean; enabled: boolean }[];
+    const host = hosts.find((candidate) => candidate.online && candidate.enabled);
+    test.skip(!host, "no online host — start an agent to exercise the terminal relay");
+    if (!host) return;
+    const saved = await readLayout(request);
+    await seedSoloPane(request, saved, { id: "overview-trip", hostId: host.id, kind: "shell", session: null });
+    try {
+      await roundTrip(page, true);
+    } finally {
+      await writeLayout(request, saved);
+    }
+  });
+});
+
+async function roundTrip(page: Page, terminal: boolean): Promise<void> {
+  {
+    // Every socket, with when it opened and closed. A host whose agent is gone has its
+    // socket refused and retried on a backoff whatever the page does; those are not what a
+    // round trip is about, so only sockets that were up and STAYED up before it count.
+    const sockets: { path: string; host: string | null; opened: number; closed: number | null }[] = [];
+    page.on("websocket", (socket) => {
+      const url = new URL(socket.url());
+      const entry = { path: url.pathname, host: url.searchParams.get("hostId"), opened: Date.now(), closed: null as number | null };
+      sockets.push(entry);
+      socket.on("close", () => (entry.closed = Date.now()));
+    });
     let loads = 0;
     page.on("load", () => (loads += 1));
     await ready(page, "/terminals");
     await openSidebar(page);
+    if (terminal) await expect(page.locator("[data-pdmux-surface] .xterm-rows").first()).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(1500);
     const shell = page.getByTestId("dashboard-shell");
     await shell.evaluate((element) => ((element as HTMLElement & { __pdmuxMark?: number }).__pdmuxMark = 64));
-    const opened = sockets.length;
+    const settled = Date.now();
+    const live = sockets.filter((socket) => socket.closed === null && settled - socket.opened > 1000);
+    if (terminal) expect(live.filter((socket) => socket.path === "/terminal/ws").length, "no terminal was connected to begin with").toBeGreaterThan(0);
     const panes = await page.locator("[data-pdmux-pane]:not([hidden])").count();
 
     for (let trip = 0; trip < 2; trip += 1) {
@@ -78,12 +110,14 @@ test.describe("[TC-PDWEB-064] the terminal grid moved to /terminals", () => {
     await page.waitForTimeout(1500);
 
     // The layout holds the relay and the fleet feed; the page under it is all that changed.
-    expect(sockets.slice(opened), "a round trip opened new sockets").toEqual([]);
+    expect(live.filter((socket) => socket.closed !== null).map((socket) => socket.path), "a round trip closed a live socket").toEqual([]);
+    const reopened = sockets.filter((socket) => socket.opened >= settled && live.some((before) => before.path === socket.path && before.host === socket.host));
+    expect(reopened.map((socket) => socket.path), "a round trip reconnected a live host").toEqual([]);
     expect(loads, "a round trip reloaded the document").toBe(1);
     expect(await shell.evaluate((element) => (element as HTMLElement & { __pdmuxMark?: number }).__pdmuxMark ?? null)).toBe(64);
     await expect(page.locator("[data-pdmux-pane]:not([hidden])")).toHaveCount(panes);
-  });
-});
+  }
+}
 
 test.describe("[TC-PDWEB-063] the overview dashboard", () => {
   test("counts the fleet, lists what needs a person and every session, and opens one on the grid", async ({ page }) => {
