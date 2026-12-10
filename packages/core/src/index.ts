@@ -38,3 +38,4 @@ export * from './workflow-runtime.js';
 export * from './workflow-run-edit.js';
 export * from './notify-events.js';
 export * from './workflow-schedule.js';
+export * from './workflow-programs.js';
