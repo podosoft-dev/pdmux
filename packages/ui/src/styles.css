@@ -1278,14 +1278,17 @@ button.pdmux-card-pane:focus-visible {
 	white-space: nowrap;
 }
 
-/* The consumer's "how to turn this on" control, after the sentence it explains. A
-   pointer-sized button is taller than the 18px line; the negative margin keeps the row the
-   height of its text, so the row does not grow because it has something to explain. */
+/* The consumer's "how to turn this on" control, after the sentence it explains. Its box is one
+   line tall whatever the consumer draws in it, and the control is centred on that line and
+   overflows it: a pointer button is 24px and a touch target 44px, both taller than the line.
+   Letting either set the height grew the row on a phone (21px to 38px), and because the name
+   and count sit at the top while the sentence is centred, the sentence dropped below them
+   (2026-12-10, 320px). The row stays the height of its text. */
 .pdmux-usage-hint {
 	flex: none;
 	display: inline-flex;
 	align-items: center;
-	margin-block: -3px;
+	height: 1lh;
 }
 
 .pdmux-gauge-wrap {
