@@ -293,7 +293,9 @@ line an operator wants most after a delete.
 ## 11. Workflows: a person's gate stays a person's
 
 Fleet tokens reach workflows through the service the dashboard's routes call, with the
-token's scope and the token's person as the actor. A read token lists and reads
+token's scope and the token's person as the actor. The names a workflow stores (its owner,
+who saved a version, who started or changed a run) are therefore that person's name, as on
+the page. The audit (§10) is what records that a change came through a token. A read token lists and reads
 workflows, runs, pending approvals, the AI programs a workflow can start (the catalog and
 each host's installed list) and the HTTP connections a step can name. An operate token
 also saves, turns on and off, deletes (confirm-gated, §5), starts, cancels, pauses,

@@ -115,7 +115,18 @@ export const workflowModule: PodokitModule = {
     }));
 
     // The workflow_* MCP tools reach the same service the routes call (`docs/MCP.md` §11).
-    pdmux.mcp.setWorkflowTools({ service, enabled: workflowsEnabled, programs: pdmux.aiPrograms, connections: pdmux.httpConnections });
+    pdmux.mcp.setWorkflowTools({
+      service,
+      enabled: workflowsEnabled,
+      programs: pdmux.aiPrograms,
+      connections: pdmux.httpConnections,
+      // As `actorOf` names a signed-in person: the name, else the email. Read only.
+      nameOf: async (userId) => {
+        const rows = (await dataSource.query('SELECT "name", "email" FROM "user" WHERE "id" = $1 LIMIT 1', [userId])) as { name: string | null; email: string | null }[];
+        const row = rows[0];
+        return row ? (row.name?.trim() ? row.name : row.email) : null;
+      },
+    });
 
     let unsubscribe: Unsubscribe | null = null;
     services.register(WORKFLOWS, { engine, service, enabled: workflowsEnabled }, () => {

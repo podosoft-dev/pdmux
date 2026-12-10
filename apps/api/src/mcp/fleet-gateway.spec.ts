@@ -488,6 +488,7 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
         enabled: async () => options.enabled ?? true,
         programs: { catalog: mock(async () => []) } as never,
         connections: connections as never,
+        nameOf: async (userId: string) => (userId === IDENTITY.userId ? "Dana" : null),
       },
     });
     return { gateway, service, audit };
@@ -497,7 +498,8 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
     const operate = withWorkflows("operate");
     await operate.gateway.workflowCreate({ definition: definition() });
     expect(operate.service.create.mock.calls[0]?.[0]).toBe(SCOPE);
-    expect(operate.service.create.mock.calls[0]?.[1]).toEqual({ id: IDENTITY.userId, name: "MCP", canManage: false });
+    // The person's name, as the page stores it: a constant would name nobody on the workflow for good.
+    expect(operate.service.create.mock.calls[0]?.[1]).toEqual({ id: IDENTITY.userId, name: "Dana", canManage: false });
 
     const admin = withWorkflows("admin");
     await admin.gateway.workflowCreate({ definition: definition() });

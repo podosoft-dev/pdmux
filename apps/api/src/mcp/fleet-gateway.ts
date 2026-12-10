@@ -86,6 +86,8 @@ export interface FleetWorkflowTools {
   enabled: () => Promise<boolean>;
   programs: Pick<AiProgramsService, "catalog">;
   connections: Pick<HttpConnectionsService, "list">;
+  /** A person's name as the dashboard shows it (name, else email); null when there is no such person. */
+  nameOf: (userId: string) => Promise<string | null>;
 }
 
 const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled"];
@@ -614,6 +616,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return this.deps.workflows;
   }
 
+  private actor: Promise<WorkflowActor> | null = null;
+
   /**
    * The token's person, with the authority the token has now.
    *
@@ -622,10 +626,18 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
    * a webhook that starts without approval, another person's workflow) the service checks
    * against it — the same check, not a second copy here, so an operate token cannot do
    * through MCP what its person could not do on the page without being an administrator.
-   * The name is how the run and its versions show it: a change made through MCP reads "MCP".
+   *
+   * ⚠ THE NAME IS THE PERSON'S, as on the page. It is stored: a workflow keeps its owner's
+   * name, a version who saved it, a run who started and changed it. A constant like "MCP"
+   * there would name nobody for good; that it came through a token is the audit's to say.
    */
-  private get workflowActor(): WorkflowActor {
-    return { id: this.identity.userId, name: "MCP", canManage: this.tier === "admin" };
+  private workflowActor(): Promise<WorkflowActor> {
+    this.actor ??= this.workflows.nameOf(this.identity.userId).then((name) => ({
+      id: this.identity.userId,
+      name: (name ?? this.identity.userId).slice(0, 255),
+      canManage: this.tier === "admin",
+    }));
+    return this.actor;
   }
 
   async workflowsList(): Promise<unknown> {
@@ -644,7 +656,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
 
   async workflowCreate(input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown> {
     const { definition, schedule } = withSchedule(input.definition, input.schedule);
-    const created = await this.workflows.service.create(this.scope, this.workflowActor, definition);
+    const created = await this.workflows.service.create(this.scope, await this.workflowActor(), definition);
     this.deps.audit({ tool: "workflow_create", target: { type: "workflow", id: created.id, label: created.name }, metadata: { version: created.currentVersion, nodes: created.definition.nodes.length } });
     return { workflow: created, ...(schedule ? { schedule } : {}) };
   }
@@ -668,13 +680,13 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
         throw error;
       }
     }
-    const updated = await service.update(this.scope, workflowId, this.workflowActor, definition);
+    const updated = await service.update(this.scope, workflowId, await this.workflowActor(), definition);
     this.deps.audit({ tool: "workflow_update", target: { type: "workflow", id: updated.id, label: updated.name }, metadata: { version: updated.currentVersion, nodes: updated.definition.nodes.length } });
     return { workflow: updated, ...(schedule ? { schedule } : {}) };
   }
 
   async workflowSetEnabled(workflowId: string, enabled: boolean): Promise<unknown> {
-    const updated = await this.workflows.service.setEnabled(this.scope, workflowId, this.workflowActor, enabled);
+    const updated = await this.workflows.service.setEnabled(this.scope, workflowId, await this.workflowActor(), enabled);
     this.deps.audit({ tool: "workflow_set_enabled", target: { type: "workflow", id: updated.id, label: updated.name }, metadata: { enabled } });
     return { workflow: updated };
   }
@@ -699,7 +711,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async workflowDelete(workflowId: string): Promise<{ id: string; name: string }> {
-    const removed = await this.workflows.service.remove(this.scope, workflowId, this.workflowActor);
+    const removed = await this.workflows.service.remove(this.scope, workflowId, await this.workflowActor());
     this.deps.audit({ tool: "workflow_delete", target: { type: "workflow", id: removed.id, label: removed.name }, metadata: { dryRun: false, confirmed: true } });
     return removed;
   }
@@ -711,7 +723,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   async workflowRunStart(workflowId: string, inputs: Record<string, unknown>): Promise<WorkflowRunStarted> {
     const { service, enabled } = this.workflows;
     if (!(await enabled())) throw Object.assign(new Error("Workflows are turned off on this server"), { code: "WORKFLOWS_DISABLED" });
-    const run = await service.runManual(this.scope, workflowId, this.workflowActor, inputs);
+    const run = await service.runManual(this.scope, workflowId, await this.workflowActor(), inputs);
     // Input keys are recorded, their values are not: an input can be a prompt.
     this.deps.audit({ tool: "workflow_run_start", target: { type: "workflow", id: workflowId }, metadata: { runId: run.id, status: run.status, inputKeys: Object.keys(inputs).slice(0, 32) } });
     return { run };
@@ -733,26 +745,26 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async workflowRunCancel(runId: string, revision?: number): Promise<unknown> {
-    const run = await this.workflows.service.cancelRun(this.scope, runId, this.workflowActor, revision);
+    const run = await this.workflows.service.cancelRun(this.scope, runId, await this.workflowActor(), revision);
     this.deps.audit({ tool: "workflow_run_cancel", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId } });
     return { run };
   }
 
   async workflowRunPause(runId: string, revision: number): Promise<unknown> {
-    const run = await this.workflows.service.pauseRun(this.scope, runId, this.workflowActor, revision);
+    const run = await this.workflows.service.pauseRun(this.scope, runId, await this.workflowActor(), revision);
     this.deps.audit({ tool: "workflow_run_pause", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId, revision: run.revision } });
     return { run };
   }
 
   async workflowRunResume(runId: string, revision: number): Promise<unknown> {
-    const run = await this.workflows.service.resumeRun(this.scope, runId, this.workflowActor, revision);
+    const run = await this.workflows.service.resumeRun(this.scope, runId, await this.workflowActor(), revision);
     this.deps.audit({ tool: "workflow_run_resume", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId, revision: run.revision } });
     return { run };
   }
 
   /** Trying an approval again asks the person again, so it stays open to a token. */
   async workflowStepRetry(runId: string, stepId: string, revision: number): Promise<unknown> {
-    const result = await this.workflows.service.retryStep(this.scope, runId, stepId, this.workflowActor, revision);
+    const result = await this.workflows.service.retryStep(this.scope, runId, stepId, await this.workflowActor(), revision);
     this.deps.audit({ tool: "workflow_step_retry", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, stepId, nodeId: result.nodeId, outcome: result.outcome } });
     return result;
   }
@@ -766,7 +778,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { stepId, refused: "APPROVAL_NEEDS_PERSON" } });
       throw new AppException("APPROVAL_NEEDS_PERSON", `Skipping the approval ${step.nodeId} would decide it. ${APPROVAL_NOTE}`, 403, { approval: step.nodeId });
     }
-    const result = await service.skipStep(this.scope, runId, stepId, this.workflowActor, revision);
+    const result = await service.skipStep(this.scope, runId, stepId, await this.workflowActor(), revision);
     this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, stepId, nodeId: result.nodeId } });
     return result;
   }
@@ -797,14 +809,14 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
         throw error;
       }
     }
-    const result = await service.editRun(this.scope, runId, this.workflowActor, edit);
+    const result = await service.editRun(this.scope, runId, await this.workflowActor(), edit);
     // Ids and setting names only: a step's settings can hold a prompt.
     this.deps.audit({ tool: "workflow_run_edit", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, action: edit.action, nodeId: edit.nodeId, fields: result.fields, revision: result.run.revision } });
     return result;
   }
 
   async workflowApprovals(): Promise<WorkflowApprovalBrief[]> {
-    return this.workflows.service.pendingApprovals(this.scope, this.workflowActor);
+    return this.workflows.service.pendingApprovals(this.scope, await this.workflowActor());
   }
 
   async aiPrograms(hostId?: string): Promise<unknown> {
