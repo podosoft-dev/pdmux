@@ -143,6 +143,45 @@ test.describe.serial("pdmux fleet settings", () => {
     await expect(page.locator("[data-testid='fleet-sweep-state']")).toContainText(/deleted automatically|자동으로 삭제/);
   });
 
+  test("[TC-PDWEB-023] a help button clicked while its panel still scrolls keeps its explanation", async ({ page }) => {
+    /**
+     * REPORTED 2026-12-10 by this spec: the bottom-most help button of the 720px dialog never
+     * opened. It predates the 2026-12 shell rounds. The click scrolled the panel to reveal the
+     * button, the click's focus opened the hint, and that scroll's event — a frame late —
+     * closed it again: a tooltip closes when its trigger's container scrolls. A person meets
+     * the same thing clicking during trackpad inertia. A click now pins the hint.
+     */
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await ready(page, "/terminals");
+    await openSettings(page, "fleet");
+    const panel = page.getByTestId("fleet-settings-panel");
+    await panel.evaluate((element) => (element.scrollTop = 0));
+    const help = page.getByRole("button", { name: "Help: Heartbeat interval (seconds)", exact: true });
+    const box = (await help.boundingBox())!;
+    // Scroll a pixel a frame for ten frames and click straight away, at the button's spot:
+    // `locator.click()` would wait for the scroll to settle and miss the case.
+    await panel.evaluate((element) => {
+      let steps = 0;
+      const step = (): void => {
+        element.scrollTop += 1;
+        if (++steps < 10) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(() => panel.evaluate((element) => element.scrollTop)).toBe(10);
+    await page.waitForTimeout(300);
+    await expect(page.locator("[data-testid='info-hint-content']")).toBeVisible();
+    await expect(help).toHaveAttribute("aria-expanded", "true");
+    // Pinned is not stuck: Escape lets it go, and so does the button again.
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-testid='info-hint-content']")).toHaveCount(0);
+    await help.click();
+    await expect(page.locator("[data-testid='info-hint-content']")).toBeVisible();
+    await help.click();
+    await expect(help).toHaveAttribute("aria-expanded", "false");
+  });
+
   test("[TC-PDWEB-026] no group clips its own fields, and the column scrolls instead", async ({ page }) => {
     /**
      * REPORTED, on this screen, before it shipped: only the first field of the
