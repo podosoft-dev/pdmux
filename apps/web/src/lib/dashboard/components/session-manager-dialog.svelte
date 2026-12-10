@@ -17,6 +17,7 @@
   import { uiTranslate } from "../ui-i18n.js";
   import SessionRenameDialog from "./session-rename-dialog.svelte";
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
+  import { ATTENTION_TEXT } from "../attention";
 
   let { open = $bindable(false), onChanged }: {
     open?: boolean;
@@ -39,7 +40,7 @@
   const t = $derived(uiTranslate(i18n.t));
   /** The app's warning amber (as the agent-version cell) for "needs you", the accent for "working". */
   function toneClass(tone: ActivityTone): string {
-    if (tone === "attention") return "font-medium text-amber-600 dark:text-amber-400";
+    if (tone === "attention") return `font-medium ${ATTENTION_TEXT}`;
     if (tone === "working") return "text-primary";
     return "text-muted-foreground";
   }

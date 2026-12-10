@@ -56,6 +56,8 @@
   import ReachDot from "./reach-dot.svelte";
   import HostPanel from "./host-panel.svelte";
   import { panelHostId } from "../host-panel.js";
+  import AttentionCount from "./attention-count.svelte";
+  import { ATTENTION_FILL } from "../attention";
 
   let {
     rows,
@@ -241,9 +243,8 @@
                 {#if entry.count}
                   <!-- The same number the inbox badge shows, from the same list. The words are for
                        a screen reader; the figure is for a glance. -->
-                  <Sidebar.MenuBadge class="bg-primary text-primary-foreground rounded-full" data-testid="shell-nav-count">
-                    <span aria-hidden="true">{entry.count > 99 ? "99+" : entry.count}</span>
-                    <span class="sr-only">{fmt(i18n.t.workflows.approval.inboxCount, { count: entry.count })}</span>
+                  <Sidebar.MenuBadge class="px-0" data-testid="shell-nav-count">
+                    <AttentionCount count={entry.count} label={fmt(i18n.t.workflows.approval.inboxCount, { count: entry.count })} />
                   </Sidebar.MenuBadge>
                 {/if}
               </Sidebar.MenuItem>
@@ -314,7 +315,7 @@
   {#if tone && SPOKEN.has(tone)}
     <Badge
       variant={tone === "attention" ? "default" : "outline"}
-      class={`h-5 shrink-0 px-1.5 ${tone === "attention" ? "bg-amber-600 text-white dark:bg-amber-500 dark:text-black" : "text-muted-foreground"}`}
+      class={`h-5 shrink-0 px-1.5 ${tone === "attention" ? ATTENTION_FILL : "text-muted-foreground"}`}
       data-tone={tone}
     >{i18n.t.overview.status[tone]}</Badge>
   {/if}
@@ -354,9 +355,7 @@
             <ReachDot {state} label={reachLabel(state)} class="size-4" />
             <span class="min-w-0 flex-1 truncate" data-pdmux-name>{host.name}</span>
             {#if waitingHere > 0}
-              <Badge class="h-5 min-w-5 rounded-full bg-amber-600 px-1.5 text-white tabular-nums dark:bg-amber-500 dark:text-black" data-pdmux-needs={waitingHere}>
-                {waitingHere}
-              </Badge>
+              <AttentionCount count={waitingHere} data-pdmux-needs={waitingHere} />
             {/if}
             {#if host.update}
               <span class={MARK} title={host.update.label} data-pdmux-update={host.update.kind}>

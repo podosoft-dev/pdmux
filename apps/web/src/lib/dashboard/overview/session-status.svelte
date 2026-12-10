@@ -10,6 +10,7 @@
   import type { ActivityTone } from "@pdmux/core";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { getI18n } from "#lib/i18n/index.js";
+  import { ATTENTION_FILL } from "../attention";
 
   let { tone }: { tone: ActivityTone | null } = $props();
   const i18n = getI18n();
@@ -20,7 +21,7 @@
 
 <Badge
   variant={tone === "attention" ? "default" : "outline"}
-  class={tone === "attention" ? "bg-amber-600 text-white dark:bg-amber-500 dark:text-black" : tone === null ? "text-muted-foreground" : ""}
+  class={tone === "attention" ? ATTENTION_FILL : tone === null ? "text-muted-foreground" : ""}
   data-testid="overview-session-status"
   data-tone={tone ?? "unreported"}
 >

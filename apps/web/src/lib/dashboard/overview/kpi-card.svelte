@@ -2,11 +2,12 @@
   /** One number at the top of the dashboard: what it counts, the count, and what it is made of. */
   import type { LucideIcon } from "@lucide/svelte";
   import * as Card from "#lib/components/ui/card/index.js";
+  import { ATTENTION_TEXT } from "../attention";
 
   type Part = { text: string; tone?: "attention" | "bad" | "good" };
   let { id, icon: Icon, label, value, parts = [], note = "", href }: { id: string; icon: LucideIcon; label: string; value: string; parts?: Part[]; note?: string; href?: string } = $props();
   const toneClass = (tone: Part["tone"]): string =>
-    tone === "attention" ? "text-amber-600 dark:text-amber-400" : tone === "bad" ? "text-destructive" : tone === "good" ? "text-green-600 dark:text-green-400" : "";
+    tone === "attention" ? ATTENTION_TEXT : tone === "bad" ? "text-destructive" : tone === "good" ? "text-green-600 dark:text-green-400" : "";
 </script>
 
 <Card.Root class="gap-2 py-4" data-testid={`overview-kpi-${id}`}>

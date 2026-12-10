@@ -22,6 +22,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { useWorkflowApprovals } from "../approvals.svelte";
   import ApprovalCard from "./approval-card.svelte";
+  import AttentionCount from "#lib/dashboard/components/attention-count.svelte";
 
   /** `start` where the trigger sits at the left of the screen (the sidebar's brand row). */
   let { align = "end" }: { align?: "start" | "end" } = $props();
@@ -40,11 +41,7 @@
         <Button {...props} variant="ghost" size="icon" class="relative" title={label} aria-label={label} data-testid="workflow-inbox" data-count={count}>
           <InboxIcon class="size-4" aria-hidden="true" />
           {#if count > 0}
-            <span
-              class="bg-primary text-primary-foreground absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[0.625rem] leading-none font-medium tabular-nums"
-              aria-hidden="true"
-              data-testid="workflow-inbox-count"
-            >{count > 99 ? "99+" : count}</span>
+            <AttentionCount {count} class="absolute -top-1 -right-1" aria-hidden="true" data-testid="workflow-inbox-count" />
           {/if}
         </Button>
       {/snippet}

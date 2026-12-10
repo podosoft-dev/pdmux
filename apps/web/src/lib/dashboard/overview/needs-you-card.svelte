@@ -15,6 +15,8 @@
   import * as Card from "#lib/components/ui/card/index.js";
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
   import type { NeedsYouItem } from "./overview-model";
+  import AttentionCount from "../components/attention-count.svelte";
+  import { ATTENTION_TEXT } from "../attention";
 
   let { items, onOpenSession }: { items: NeedsYouItem[]; onOpenSession: (slot: TerminalSlot) => void } = $props();
   const i18n = getI18n();
@@ -25,7 +27,14 @@
 <Card.Root class="gap-3" data-testid="overview-needs">
   <Card.Header>
     <Card.Title class="flex items-center gap-2 text-sm font-medium"><BellRingIcon class="size-4" aria-hidden="true" />{copy.title}</Card.Title>
-    <Card.Action><Badge variant={items.length ? "default" : "secondary"} class="tabular-nums" aria-label={fmt(copy.count, { n: items.length })}>{items.length}</Badge></Card.Action>
+    <!-- Something waiting is the attention count; nothing waiting is a neutral zero. -->
+    <Card.Action>
+      {#if items.length}
+        <AttentionCount count={items.length} aria-label={fmt(copy.count, { n: items.length })} data-testid="overview-needs-count" />
+      {:else}
+        <Badge variant="secondary" class="tabular-nums" aria-label={fmt(copy.count, { n: 0 })} data-testid="overview-needs-count">0</Badge>
+      {/if}
+    </Card.Action>
   </Card.Header>
   <Card.Content>
     {#if items.length === 0}
@@ -44,7 +53,7 @@
               </div>
               <Button href={`/workflows/runs/${encodeURIComponent(item.approval.runId)}`} variant="outline" size="sm" class={actionClass}>{copy.openApproval}</Button>
             {:else if item.kind === "session"}
-              <CircleHelpIcon class="size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              <CircleHelpIcon class={`size-4 shrink-0 ${ATTENTION_TEXT}`} aria-hidden="true" />
               <div class="min-w-0 flex-1">
                 <p class="truncate text-sm font-medium">{item.session.name}</p>
                 <p class="text-muted-foreground truncate text-xs">{fmt(copy.session, { host: item.session.hostName })}{item.session.activity?.program ? ` · ${item.session.activity.program}` : ""}</p>
