@@ -35,7 +35,7 @@ import { SessionDispatch } from "../automation/session-dispatch.entity";
 import { DISPATCH_JOB, DISPATCH_SWEEP_JOB, SessionDispatchService } from "../automation/session-dispatch.service";
 import type { AppEnv } from "../config/env.validation";
 import { PROVIDERS } from "../config/providers";
-import type { ServiceKey, ServiceRegistry } from "../core/services";
+import { DATABASE, type ServiceKey, type ServiceRegistry } from "../core/services";
 import {
   ApplicationDatabase,
   applicationDataSourceOptions,
@@ -68,6 +68,7 @@ import {
 import { isDesktopRuntime } from "../desktop/local-auth";
 import { HOST_OFFLINE_EVERY_MS, HOST_OFFLINE_JOB, HostOfflineNotices } from "../notifications/host-offline-notices";
 import { PdmuxNotices, envInteger } from "../notifications/pdmux-notices";
+import { deliveryLedger } from "../notifications/notice-ledger";
 import { SessionNotices } from "../notifications/session-notices";
 import { startMaintenance } from "./maintenance-jobs";
 import { HostMcpKey } from "../mcp/host-mcp-key.entity";
@@ -316,6 +317,8 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   if (notices) {
     agentIngest.setNotices(new SessionNotices(notices, {
       usagePct: envInteger(process.env.PDMUX_NOTIFY_USAGE_PCT, 90, 0, 100),
+      // The notifier's own connection, resolved per lookup: the notifier module registers it.
+      ledger: deliveryLedger(() => services.resolve(DATABASE).sql),
     }));
   }
   // The transfer service resumes what the previous process left behind, which

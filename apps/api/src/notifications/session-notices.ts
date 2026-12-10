@@ -1,4 +1,6 @@
 import type { AgentUsage, MuxSession } from "@pdmux/protocol";
+import { ProductLogger } from "../logging/product-logger";
+import type { NoticeLedger } from "./notice-ledger";
 import type { PdmuxNotices } from "./pdmux-notices";
 
 export interface NoticeHost {
@@ -9,6 +11,8 @@ export interface NoticeHost {
 export interface SessionNoticeOptions {
   /** Used percent at or above which a usage window is reported once per reset; 0 turns it off. */
   usagePct: number;
+  /** Where earlier processes' usage notices are looked up; without it a restart reports them again. */
+  ledger?: NoticeLedger;
   now?: () => number;
 }
 
@@ -46,14 +50,21 @@ function usedPercent(window: AgentUsage["windows"][number]): number | null {
  * window and reset.
  *
  * Kept in this process's memory, like the automation slots' owner of record: the API
- * runs as one replica. A restart forgets what it saw, which costs at most one repeated
- * usage notice — never a storm of waiting notices (see FIRST_SIGHT_MS) and never a false
- * restart, because a first sight has nothing to compare with.
+ * runs as one replica. A restart forgets what it saw. That never costs a storm of waiting
+ * notices (see FIRST_SIGHT_MS) or a false restart, because a first sight has nothing to
+ * compare with. Usage windows outlive a restart, though, so a window this process first
+ * sees over the line is looked up in the notifier's delivery log (`NoticeLedger`) by its
+ * dedupe key before it is reported. A window this process saw under the line needs no
+ * lookup: its next crossing is news, which is how a window without a reset time re-arms.
+ * A lookup that fails sends the notice — a repeat is better than a silent miss.
  */
 export class SessionNotices {
   private readonly sessions = new Map<string, Map<string, SessionMark>>();
   /** Usage windows already reported, with when that report stops counting (the reset, or never). */
   private readonly usage = new Map<string, number | null>();
+  /** Usage windows this process saw under the line: their next crossing is reported without a lookup. */
+  private readonly armed = new Set<string>();
+  private readonly logger = new ProductLogger(SessionNotices.name);
   private readonly now: () => number;
 
   constructor(private readonly notices: Pick<PdmuxNotices, "emit">, private readonly options: SessionNoticeOptions) {
@@ -69,6 +80,7 @@ export class SessionNotices {
   forget(hostId: string): void {
     this.sessions.delete(hostId);
     for (const key of [...this.usage.keys()]) if (key.startsWith(`${hostId}\u0000`)) this.usage.delete(key);
+    for (const key of [...this.armed]) if (key.startsWith(`${hostId}\u0000`)) this.armed.delete(key);
   }
 
   private async noteSessions(host: NoticeHost, sessions: readonly MuxSession[]): Promise<void> {
@@ -132,10 +144,15 @@ export class SessionNotices {
         if (used < threshold) {
           // Below the line again without a reset time: the next crossing is news.
           if (resetsAt === null) this.usage.delete(id);
+          this.armed.add(id);
           continue;
         }
         if (this.usage.has(id)) continue;
+        // Marked before the lookup, so a beat that arrives meanwhile does not ask twice.
         this.usage.set(id, resetsAt);
+        const dedupeKey = `usage.threshold:${id.replaceAll("\u0000", ":")}:${resetsAt ?? "open"}`;
+        const firstSight = !this.armed.delete(id);
+        if (firstSight && await this.reportedBefore(dedupeKey)) continue;
         const account = entry.account ? ` (${entry.account})` : "";
         const label = window.label ?? window.key;
         const resets = resetsAt !== null ? ` It resets at ${new Date(resetsAt).toISOString()}.` : "";
@@ -145,9 +162,19 @@ export class SessionNotices {
           title: `${entry.provider}${account} on ${host.label} has used ${Math.round(used)}% of its ${label} limit`,
           message: `${entry.provider}${account} on ${host.label} has used ${Math.round(used)}% of its ${label} window (alert at ${threshold}%).${resets}`,
           path: "/terminals",
-          dedupeKey: `usage.threshold:${id.replaceAll("\u0000", ":")}:${resetsAt ?? "open"}`,
+          dedupeKey,
         });
       }
+    }
+  }
+
+  private async reportedBefore(dedupeKey: string): Promise<boolean> {
+    if (!this.options.ledger) return false;
+    try {
+      return await this.options.ledger.recorded(dedupeKey);
+    } catch (error: unknown) {
+      this.logger.warn(`Read notice ledger failed key=${dedupeKey}, sending: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   }
 }

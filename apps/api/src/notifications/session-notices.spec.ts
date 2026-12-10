@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { AgentUsage, MuxSession } from "@pdmux/protocol";
+import type { NoticeLedger } from "./notice-ledger";
 import type { PdmuxNotice } from "./pdmux-notices";
 import { SessionNotices } from "./session-notices";
 
@@ -94,6 +95,77 @@ describe("[TC-PDNOTIFY-002] a restarted session and a usage threshold are announ
     const on = setup(90);
     await on.notices.noteHeartbeat(HOST, [], [{ provider: "codex", processes: 0, ts: null, windows: [{ key: "weekly", usedPct: null, remainingPct: 5, resetsAt: null }] }]);
     expect(on.sent.map((notice) => notice.title)).toEqual(["codex on build-1 has used 95% of its weekly limit"]);
+  });
+});
+
+/**
+ * A restart: a new SessionNotices over the same delivery log. The fake notifier records
+ * every key it was handed, as `notify_deliveries` does (`notice-ledger.spec.ts` checks
+ * the real table).
+ */
+function restartable(usagePct = 80) {
+  const log = new Set<string>();
+  const sent: PdmuxNotice[] = [];
+  const clock = { now: Date.parse("2026-12-09T12:00:00Z") };
+  const state = { failing: false };
+  const ledger: NoticeLedger = {
+    recorded: async (key) => {
+      if (state.failing) throw new Error("connection refused");
+      return log.has(key);
+    },
+  };
+  const start = (): SessionNotices => new SessionNotices(
+    { emit: async (notice) => { sent.push(notice); if (notice.dedupeKey) log.add(notice.dedupeKey); } },
+    { usagePct, ledger, now: () => clock.now },
+  );
+  return { sent, clock, state, start };
+}
+
+function claudeUsage(usedPct: number, resetsAt: number | null): AgentUsage[] {
+  return [{ provider: "claude", account: "work", processes: 1, ts: null, windows: [{ key: "session", label: "5h", usedPct, remainingPct: null, resetsAt }] }];
+}
+
+describe("[TC-PDNOTIFY-002] a usage window is announced once per reset across API restarts", () => {
+  it("does not announce a window again after a restart, and does after its reset", async () => {
+    const { sent, clock, start } = restartable();
+    const resetsAt = seconds(clock.now + 60 * 60_000);
+    await start().noteHeartbeat(HOST, [], claudeUsage(85, resetsAt));
+    expect(sent).toHaveLength(1);
+
+    const restarted = start();
+    await restarted.noteHeartbeat(HOST, [], claudeUsage(90, resetsAt));
+    await restarted.noteHeartbeat(HOST, [], claudeUsage(92, resetsAt));
+    expect(sent).toHaveLength(1);
+
+    clock.now += 61 * 60_000;
+    await restarted.noteHeartbeat(HOST, [], claudeUsage(95, seconds(clock.now + 5 * 60 * 60_000)));
+    expect(sent.map((notice) => notice.title)).toEqual([
+      "claude (work) on build-1 has used 85% of its 5h limit",
+      "claude (work) on build-1 has used 95% of its 5h limit",
+    ]);
+  });
+
+  it("re-arms a window without a reset time once it drops under the line, after a restart too", async () => {
+    const { sent, start } = restartable();
+    await start().noteHeartbeat(HOST, [], claudeUsage(85, null));
+    const restarted = start();
+    await restarted.noteHeartbeat(HOST, [], claudeUsage(88, null));
+    expect(sent).toHaveLength(1);
+    await restarted.noteHeartbeat(HOST, [], claudeUsage(40, null));
+    await restarted.noteHeartbeat(HOST, [], claudeUsage(86, null));
+    expect(sent.map((notice) => notice.dedupeKey)).toEqual([
+      "usage.threshold:h1:claude:work:session:open",
+      "usage.threshold:h1:claude:work:session:open",
+    ]);
+  });
+
+  it("announces when the delivery log cannot be read, rather than staying silent", async () => {
+    const { sent, clock, state, start } = restartable();
+    const resetsAt = seconds(clock.now + 60 * 60_000);
+    await start().noteHeartbeat(HOST, [], claudeUsage(85, resetsAt));
+    state.failing = true;
+    await start().noteHeartbeat(HOST, [], claudeUsage(90, resetsAt));
+    expect(sent.map((notice) => notice.event)).toEqual(["usage.threshold", "usage.threshold"]);
   });
 });
 

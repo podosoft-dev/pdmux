@@ -2,6 +2,14 @@ import { notifySeverityOf, type NotifySeverity, type PdmuxNotifyEvent } from "@p
 import { ProductLogger } from "../logging/product-logger";
 import { notify, notifyLinkOrigin, type NotifyActionRequest, type NotifyRequest } from "../notify/notify-service";
 
+/** The longest dedupe key the notifier stores (`notify_deliveries.dedupeKey` is varchar(200)). */
+export const NOTICE_DEDUPE_MAX = 200;
+
+/** A dedupe key as `emit` sends it, so a lookup in the delivery log asks for what was stored. */
+export function noticeDedupeKey(key: string): string {
+  return key.slice(0, NOTICE_DEDUPE_MAX);
+}
+
 /** How a notice reaches PodoKit's notifier; `notify` outside tests. */
 export type NoticeSender = (request: NotifyRequest) => Promise<unknown>;
 
@@ -50,7 +58,7 @@ export class PdmuxNotices {
       title: notice.title,
       message: notice.message,
       ...(notice.path ? { url: `${this.origin()}${notice.path}`, urlTitle: notice.linkTitle ?? "Open in pdmux" } : {}),
-      ...(notice.dedupeKey ? { dedupeKey: notice.dedupeKey.slice(0, 200) } : {}),
+      ...(notice.dedupeKey ? { dedupeKey: noticeDedupeKey(notice.dedupeKey) } : {}),
       ...(notice.actions?.length ? { actions: notice.actions } : {}),
       ...(notice.actionTtlSeconds ? { actionTtlSeconds: notice.actionTtlSeconds } : {}),
     };
