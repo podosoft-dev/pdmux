@@ -21,7 +21,7 @@ class Page {
   }
 }
 
-describe("[TC-PDWEB-066] on the web the account's language wins over the shared record", () => {
+describe("[TC-PDNOTIFY-008] on the web the account's language wins over the shared record", () => {
   it("an account with no language keeps this browser's language, while the theme still follows", () => {
     // What an e2e account's record did to every page set to Korean by its cookie (2026-12-10).
     const record = { value: { theme: "dark", locale: "en" } as Appearance | null };
