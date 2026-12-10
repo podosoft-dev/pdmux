@@ -1,4 +1,9 @@
 <script lang="ts">
+  import BoxIcon from "@lucide/svelte/icons/box";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import HashIcon from "@lucide/svelte/icons/hash";
+  import ServerIcon from "@lucide/svelte/icons/server";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import TerminalIcon from "@lucide/svelte/icons/terminal";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { untrack } from "svelte";
@@ -56,11 +61,11 @@
   // Match the rendered cells and footer colspan to the visible columns. Hiding
   // cells with CSS leaves phantom columns in a fixed-layout table on phones.
   const columns = $derived<DataTableColumn<ManagedSession>[]>([
-    { key: "name", label: i18n.t.sessionRename.name, sortable: true, class: "min-w-0" },
-    ...(wide.current ? [{ key: "status", label: i18n.t.sessionManager.status, sortable: true, class: "w-44", value: (row: ManagedSession) => row.statusRank }] : []),
-    ...(wide.current ? [{ key: "hostName", label: i18n.t.sessionManager.host, sortable: true }] : []),
-    ...(desktop.current ? [{ key: "backend", label: i18n.t.sessionManager.backend, sortable: true }] : []),
-    ...(wide.current ? [{ key: "attached", label: i18n.t.sessionManager.attached, sortable: true, class: "w-20 text-right" }] : []),
+    { key: "name", icon: TypeIcon, label: i18n.t.sessionRename.name, sortable: true, class: "min-w-0" },
+    ...(wide.current ? [{ key: "status", icon: CircleDotIcon, label: i18n.t.sessionManager.status, sortable: true, class: "w-44", value: (row: ManagedSession) => row.statusRank }] : []),
+    ...(wide.current ? [{ key: "hostName", icon: ServerIcon, label: i18n.t.sessionManager.host, sortable: true }] : []),
+    ...(desktop.current ? [{ key: "backend", icon: BoxIcon, label: i18n.t.sessionManager.backend, sortable: true }] : []),
+    ...(wide.current ? [{ key: "attached", icon: HashIcon, label: i18n.t.sessionManager.attached, sortable: true, class: "w-20 text-right" }] : []),
   ]);
   $effect(() => {
     if (!open) return;

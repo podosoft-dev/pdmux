@@ -1,4 +1,8 @@
 <script lang="ts">
+  import DownloadIcon from "@lucide/svelte/icons/download";
+  import FileIcon from "@lucide/svelte/icons/file";
+  import TypeIcon from "@lucide/svelte/icons/type";
+  import ZapIcon from "@lucide/svelte/icons/zap";
   import GitCompareIcon from "@lucide/svelte/icons/git-compare";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import CloudIcon from "@lucide/svelte/icons/cloud";
@@ -22,7 +26,7 @@
   const i18n = getI18n();
   let server = $state(""); let code = $state(""); let busy = $state(false); let pending = $state(false); let failed = $state(false);
   let conflict = $state<SyncConflict | null>(null);
-  const columns = $derived([{ key: "key", label: i18n.t.desktop.item }, { key: "action", label: i18n.t.desktop.review }]);
+  const columns = $derived([{ key: "key", icon: TypeIcon, label: i18n.t.desktop.item }, { key: "action", icon: ZapIcon, label: i18n.t.desktop.review }]);
   onMount(() => { server = data.status.serverUrl ?? ""; const timer = setInterval(() => { void refresh(); }, 5_000); return () => clearInterval(timer); });
   async function run(action: () => Promise<unknown>): Promise<void> {
     busy = true; failed = false;
@@ -86,7 +90,7 @@
     </Card.Root>
     {#if data.agents}
       <Card.Root class="shrink-0"><Card.Header><Card.Title class="flex items-center gap-1">{i18n.t.desktop.agents}<InfoHint label={i18n.t.desktop.agents} text={i18n.t.desktop.agentDescription} /></Card.Title></Card.Header><Card.Content>
-        <DataTable columns={[{ key: "file", label: i18n.t.desktop.item }, { key: "available", label: i18n.t.desktop.download }]} rows={data.agents.artifacts}>
+        <DataTable columns={[{ key: "file", icon: FileIcon, label: i18n.t.desktop.item }, { key: "available", icon: DownloadIcon, label: i18n.t.desktop.download }]} rows={data.agents.artifacts}>
           {#snippet row(item)}<Table.Cell class="text-xs">{item.file}</Table.Cell><Table.Cell>{#if item.available}<span class="text-muted-foreground text-sm">{i18n.t.desktop.available}</span>{:else}<Button size="sm" variant="outline" disabled={busy} onclick={() => run(() => download(item.file))}>{i18n.t.desktop.download}</Button>{/if}</Table.Cell>{/snippet}
         </DataTable>
       </Card.Content></Card.Root>

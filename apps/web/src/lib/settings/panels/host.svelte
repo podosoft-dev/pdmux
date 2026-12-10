@@ -1,4 +1,12 @@
 <script lang="ts">
+  import ActivityIcon from "@lucide/svelte/icons/activity";
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import CpuIcon from "@lucide/svelte/icons/cpu";
+  import EyeIcon from "@lucide/svelte/icons/eye";
+  import LinkIcon from "@lucide/svelte/icons/link";
+  import NetworkIcon from "@lucide/svelte/icons/network";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import PlugIcon from "@lucide/svelte/icons/plug";
   import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import ArrowRightLeftIcon from "@lucide/svelte/icons/arrow-right-left";
@@ -183,16 +191,17 @@
   let savingService = $state(false);
 
   const serviceColumns = $derived<DataTableColumn<HostServiceView>[]>([
-    { key: "label", label: i18n.t.dash.services.label, sortable: true },
-    { key: "port", label: i18n.t.dash.services.port, sortable: true },
-    { key: "probe", label: i18n.t.dash.services.probe, hideBelow: "sm" },
-    { key: "status", label: i18n.t.dash.services.status, hideBelow: "md" },
+    { key: "label", icon: TypeIcon, label: i18n.t.dash.services.label, sortable: true },
+    { key: "port", icon: PlugIcon, label: i18n.t.dash.services.port, sortable: true },
+    { key: "probe", icon: ActivityIcon, label: i18n.t.dash.services.probe, hideBelow: "sm" },
+    { key: "status", icon: CircleDotIcon, label: i18n.t.dash.services.status, hideBelow: "md" },
     {
       key: "exposure",
+      icon: EyeIcon,
       label: i18n.t.dash.cloudflare.exposure,
       value: (service) => exposureFor(service)?.status ?? "off",
     },
-    { key: "url", label: i18n.t.dash.services.url, hideBelow: "md", value: (service) => serviceHref(service) },
+    { key: "url", icon: LinkIcon, label: i18n.t.dash.services.url, hideBelow: "md", value: (service) => serviceHref(service) },
     { key: "actions", label: "" },
   ]);
 
@@ -439,9 +448,9 @@
   const PORTS_PER_PAGE = 5;
 
   const portColumns = $derived<DataTableColumn<DiscoveredPort>[]>([
-    { key: "port", label: i18n.t.dash.services.port, sortable: true },
-    { key: "process", label: i18n.t.dash.ports.process, sortable: true },
-    { key: "reach", label: i18n.t.dash.ports.reach },
+    { key: "port", icon: PlugIcon, label: i18n.t.dash.services.port, sortable: true },
+    { key: "process", icon: CpuIcon, label: i18n.t.dash.ports.process, sortable: true },
+    { key: "reach", icon: NetworkIcon, label: i18n.t.dash.ports.reach },
     { key: "actions", label: "" },
   ]);
 
@@ -515,11 +524,11 @@
   }
 
   const tokenColumns = $derived<DataTableColumn<AgentTokenView>[]>([
-    { key: "name", label: i18n.t.dash.tokens.name, sortable: true },
-    { key: "createdAt", label: i18n.t.dash.tokens.created, sortable: true },
-    { key: "lastUsedAt", label: i18n.t.dash.tokens.lastUsed, sortable: true },
-    { key: "expiresAt", label: i18n.t.dash.tokens.expires, sortable: true },
-    { key: "state", label: i18n.t.dash.tokens.state, value: tokenState },
+    { key: "name", icon: TypeIcon, label: i18n.t.dash.tokens.name, sortable: true },
+    { key: "createdAt", icon: CalendarIcon, label: i18n.t.dash.tokens.created, sortable: true },
+    { key: "lastUsedAt", icon: CalendarIcon, label: i18n.t.dash.tokens.lastUsed, sortable: true },
+    { key: "expiresAt", icon: CalendarIcon, label: i18n.t.dash.tokens.expires, sortable: true },
+    { key: "state", icon: CircleDotIcon, label: i18n.t.dash.tokens.state, value: tokenState },
     { key: "actions", label: "" },
   ]);
 

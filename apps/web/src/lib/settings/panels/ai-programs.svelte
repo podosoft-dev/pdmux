@@ -1,4 +1,8 @@
 <script lang="ts">
+  import AppWindowIcon from "@lucide/svelte/icons/app-window";
+  import ShapesIcon from "@lucide/svelte/icons/shapes";
+  import SlidersHorizontalIcon from "@lucide/svelte/icons/sliders-horizontal";
+  import TerminalIcon from "@lucide/svelte/icons/terminal";
   /**
    * The AI programs a workflow can start in this scope: the built-in ones the agent
    * ships with, and the ones an administrator defined. A built-in row is read-only; its
@@ -95,10 +99,10 @@
   }
 
   const columns = $derived([
-    { key: "label", label: copy.columns.program, sortable: true },
-    { key: "command", label: copy.columns.command, hideBelow: "md" as const },
-    { key: "options", label: copy.columns.options, hideBelow: "sm" as const },
-    { key: "source", label: copy.columns.source },
+    { key: "label", icon: AppWindowIcon, label: copy.columns.program, sortable: true },
+    { key: "command", icon: TerminalIcon, label: copy.columns.command, hideBelow: "md" as const },
+    { key: "options", icon: SlidersHorizontalIcon, label: copy.columns.options, hideBelow: "sm" as const },
+    { key: "source", icon: ShapesIcon, label: copy.columns.source },
     { key: "actions", label: "" },
   ]);
 </script>

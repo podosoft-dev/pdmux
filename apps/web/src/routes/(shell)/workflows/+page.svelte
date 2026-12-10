@@ -6,6 +6,12 @@
    * the API's answer carries the summary numbers (last run, the day's counts) that only
    * it can compute.
    */
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import HashIcon from "@lucide/svelte/icons/hash";
+  import ToggleRightIcon from "@lucide/svelte/icons/toggle-right";
+  import TypeIcon from "@lucide/svelte/icons/type";
+  import UserIcon from "@lucide/svelte/icons/user";
+  import ZapIcon from "@lucide/svelte/icons/zap";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import { goto, invalidate, replaceState } from "$app/navigation";
   import { page } from "$app/state";
@@ -82,12 +88,12 @@
   }
 
   const columns = $derived<DataTableColumn<WorkflowSummary>[]>([
-    { key: "name", label: copy.columns.name, sortable: true },
-    { key: "triggerType", label: copy.columns.trigger, sortable: true, hideBelow: "sm", value: (row) => typeLabel(row.triggerType, copy) },
-    { key: "enabled", label: copy.columns.enabled, class: "w-16" },
-    { key: "lastRun", label: copy.columns.lastRun, sortable: true, hideBelow: "md", value: (row) => row.lastRun?.createdAt ?? "" },
-    { key: "last24h", label: copy.columns.last24h, hideBelow: "lg" },
-    { key: "ownerName", label: copy.columns.owner, sortable: true, hideBelow: "lg" },
+    { key: "name", icon: TypeIcon, label: copy.columns.name, sortable: true },
+    { key: "triggerType", icon: ZapIcon, label: copy.columns.trigger, sortable: true, hideBelow: "sm", value: (row) => typeLabel(row.triggerType, copy) },
+    { key: "enabled", icon: ToggleRightIcon, label: copy.columns.enabled, class: "w-16" },
+    { key: "lastRun", icon: CalendarIcon, label: copy.columns.lastRun, sortable: true, hideBelow: "md", value: (row) => row.lastRun?.createdAt ?? "" },
+    { key: "last24h", icon: HashIcon, label: copy.columns.last24h, hideBelow: "lg" },
+    { key: "ownerName", icon: UserIcon, label: copy.columns.owner, sortable: true, hideBelow: "lg" },
     { key: "actions", label: copy.columns.actions, class: "w-12 text-right" },
   ]);
 

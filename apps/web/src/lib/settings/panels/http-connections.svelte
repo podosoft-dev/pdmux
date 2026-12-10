@@ -8,9 +8,12 @@
    * the dialog's Save does not cover them.
    */
   import GlobeIcon from "@lucide/svelte/icons/globe";
+  import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import PlusIcon from "@lucide/svelte/icons/plus";
+  import SendIcon from "@lucide/svelte/icons/send";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
   import DataTable, { type SortState } from "#lib/components/data-table.svelte";
@@ -72,10 +75,10 @@
   }
 
   const columns = $derived([
-    { key: "name", label: copy.columns.name, sortable: true },
-    { key: "baseUrl", label: copy.columns.baseUrl, hideBelow: "sm" as const },
-    { key: "methods", label: copy.columns.methods, hideBelow: "md" as const },
-    { key: "headers", label: copy.columns.headers, hideBelow: "md" as const },
+    { key: "name", icon: TypeIcon, label: copy.columns.name, sortable: true },
+    { key: "baseUrl", icon: GlobeIcon, label: copy.columns.baseUrl, hideBelow: "sm" as const },
+    { key: "methods", icon: SendIcon, label: copy.columns.methods, hideBelow: "md" as const },
+    { key: "headers", icon: KeyRoundIcon, label: copy.columns.headers, hideBelow: "md" as const },
     { key: "actions", label: "" },
   ]);
 </script>

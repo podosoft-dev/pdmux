@@ -1,4 +1,7 @@
 <script lang="ts">
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import FolderIcon from "@lucide/svelte/icons/folder";
+  import HashIcon from "@lucide/svelte/icons/hash";
   import PowerIcon from "@lucide/svelte/icons/power";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
@@ -86,9 +89,9 @@
   let page = $state(1);
 
   const columns: DataTableColumn<GitRootRow>[] = [
-    { key: "path", label: i18n.t.dash.gitRoots.path },
-    { key: "status", label: i18n.t.dash.gitRoots.status },
-    { key: "repos", label: i18n.t.dash.gitRoots.repos },
+    { key: "path", icon: FolderIcon, label: i18n.t.dash.gitRoots.path },
+    { key: "status", icon: CircleDotIcon, label: i18n.t.dash.gitRoots.status },
+    { key: "repos", icon: HashIcon, label: i18n.t.dash.gitRoots.repos },
     { key: "actions", label: "", sortable: false },
   ];
 

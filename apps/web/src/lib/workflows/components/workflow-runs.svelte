@@ -4,6 +4,10 @@
    * (`/workflows/runs/:runId`), which draws it on the graph (TC-PDFLOW-015). The list
    * re-reads itself when the fleet stream says workflows moved.
    */
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import TagIcon from "@lucide/svelte/icons/tag";
+  import ZapIcon from "@lucide/svelte/icons/zap";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import DataTable, { type DataTableColumn } from "#lib/components/data-table.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -52,11 +56,11 @@
   }
 
   const columns = $derived<DataTableColumn<WorkflowRunView>[]>([
-    { key: "status", label: copy.runs.columns.status, sortable: true },
-    { key: "trigger", label: copy.runs.columns.trigger, sortable: true, hideBelow: "sm" },
-    { key: "version", label: copy.runs.columns.version, sortable: true, hideBelow: "md" },
-    { key: "createdAt", label: copy.runs.columns.created, sortable: true },
-    { key: "finishedAt", label: copy.runs.columns.finished, sortable: true, hideBelow: "md", value: (row) => row.finishedAt ?? "" },
+    { key: "status", icon: CircleDotIcon, label: copy.runs.columns.status, sortable: true },
+    { key: "trigger", icon: ZapIcon, label: copy.runs.columns.trigger, sortable: true, hideBelow: "sm" },
+    { key: "version", icon: TagIcon, label: copy.runs.columns.version, sortable: true, hideBelow: "md" },
+    { key: "createdAt", icon: CalendarIcon, label: copy.runs.columns.created, sortable: true },
+    { key: "finishedAt", icon: CalendarIcon, label: copy.runs.columns.finished, sortable: true, hideBelow: "md", value: (row) => row.finishedAt ?? "" },
   ]);
 </script>
 

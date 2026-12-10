@@ -1,4 +1,7 @@
 <script lang="ts">
+  import AlignLeftIcon from "@lucide/svelte/icons/align-left";
+  import GaugeIcon from "@lucide/svelte/icons/gauge";
+  import ZapIcon from "@lucide/svelte/icons/zap";
   import { PDMUX_NOTIFY_EVENTS, type NotifySeverity } from "@pdmux/core";
   import DataTable, { type DataTableColumn } from "#lib/components/data-table.svelte";
   import { Badge } from "#lib/components/ui/badge/index.js";
@@ -18,9 +21,9 @@
     description: t.events[entry.key],
   })));
   const columns = $derived<DataTableColumn<EventRow>[]>([
-    { key: "event", label: t.event },
-    { key: "severity", label: t.severity, hideBelow: "sm" },
-    { key: "description", label: t.description, hideBelow: "sm" },
+    { key: "event", icon: ZapIcon, label: t.event },
+    { key: "severity", icon: GaugeIcon, label: t.severity, hideBelow: "sm" },
+    { key: "description", icon: AlignLeftIcon, label: t.description, hideBelow: "sm" },
   ]);
 
   function variantOf(severity: NotifySeverity): "secondary" | "outline" | "destructive" {

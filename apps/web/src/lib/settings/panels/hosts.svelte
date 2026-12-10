@@ -1,4 +1,10 @@
 <script lang="ts">
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import GlobeIcon from "@lucide/svelte/icons/globe";
+  import LayersIcon from "@lucide/svelte/icons/layers";
+  import TagIcon from "@lucide/svelte/icons/tag";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import TerminalSquareIcon from "@lucide/svelte/icons/square-terminal";
   import DownloadIcon from "@lucide/svelte/icons/download";
   import PencilIcon from "@lucide/svelte/icons/pencil";
@@ -185,11 +191,12 @@
     ...(data.canManage
       ? [{ key: "select", label: i18n.t.dash.agent.selectAll, head: selectAllHead, class: `w-8 ${NARROW_HIDDEN}` }]
       : []),
-    { key: "label", label: i18n.t.dash.hosts.label, sortable: true },
-    { key: "address", label: i18n.t.dash.hosts.address, sortable: true, class: NARROW_HIDDEN },
-    { key: "state", label: i18n.t.dash.hosts.state, value: (host) => hostState(host) },
+    { key: "label", icon: TypeIcon, label: i18n.t.dash.hosts.label, sortable: true },
+    { key: "address", icon: GlobeIcon, label: i18n.t.dash.hosts.address, sortable: true, class: NARROW_HIDDEN },
+    { key: "state", icon: CircleDotIcon, label: i18n.t.dash.hosts.state, value: (host) => hostState(host) },
     {
       key: "agentVersion",
+      icon: TagIcon,
       label: i18n.t.dash.hosts.agentVersion,
       sortable: true,
       class: NARROW_HIDDEN,
@@ -200,11 +207,12 @@
     },
     {
       key: "services",
+      icon: LayersIcon,
       label: i18n.t.dash.hosts.services,
       value: (host) => host.services.length,
       class: NARROW_HIDDEN,
     },
-    { key: "lastSeenAt", label: i18n.t.dash.hosts.lastSeen, sortable: true, class: NARROW_HIDDEN },
+    { key: "lastSeenAt", icon: CalendarIcon, label: i18n.t.dash.hosts.lastSeen, sortable: true, class: NARROW_HIDDEN },
     { key: "actions", label: "" },
   ]);
 

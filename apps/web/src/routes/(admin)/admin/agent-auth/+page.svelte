@@ -1,4 +1,9 @@
 <script lang="ts">
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
+  import GlobeIcon from "@lucide/svelte/icons/globe";
+  import HashIcon from "@lucide/svelte/icons/hash";
+  import ServerIcon from "@lucide/svelte/icons/server";
   /**
    * Which agents the gateway is turning away.
    *
@@ -63,12 +68,12 @@
   }
 
   const columns = $derived<DataTableColumn<Refusal>[]>([
-    { key: "lastSeenAt", label: i18n.t.agentAuth.lastSeen, sortable: true, class: "whitespace-nowrap" },
-    { key: "reason", label: i18n.t.agentAuth.reason, sortable: true, value: (row) => reasonLabel(row.reason) },
-    { key: "host", label: i18n.t.agentAuth.host, sortable: true, value: (row) => row.hostLabel ?? row.hostId },
-    { key: "sourceIp", label: i18n.t.agentAuth.source, sortable: true },
-    { key: "count", label: i18n.t.agentAuth.count, sortable: true, class: "text-right" },
-    { key: "firstSeenAt", label: i18n.t.agentAuth.firstSeen, sortable: true, class: "whitespace-nowrap" },
+    { key: "lastSeenAt", icon: CalendarIcon, label: i18n.t.agentAuth.lastSeen, sortable: true, class: "whitespace-nowrap" },
+    { key: "reason", icon: CircleAlertIcon, label: i18n.t.agentAuth.reason, sortable: true, value: (row) => reasonLabel(row.reason) },
+    { key: "host", icon: ServerIcon, label: i18n.t.agentAuth.host, sortable: true, value: (row) => row.hostLabel ?? row.hostId },
+    { key: "sourceIp", icon: GlobeIcon, label: i18n.t.agentAuth.source, sortable: true },
+    { key: "count", icon: HashIcon, label: i18n.t.agentAuth.count, sortable: true, class: "text-right" },
+    { key: "firstSeenAt", icon: CalendarIcon, label: i18n.t.agentAuth.firstSeen, sortable: true, class: "whitespace-nowrap" },
   ]);
 
   const reasons = $derived([...new Set(rows.map((row) => row.reason))].sort());

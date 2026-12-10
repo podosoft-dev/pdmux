@@ -18,6 +18,10 @@
    * a placeholder — the same rule `host-agent-access.svelte` states for its own.
    */
   import PopupIcon from "#lib/components/popup-icon.svelte";
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import ShieldUserIcon from "@lucide/svelte/icons/shield-user";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import { onMount } from "svelte";
   import { Badge } from "#lib/components/ui/badge/index.js";
@@ -160,12 +164,12 @@
 
 
   const columns = [
-    { key: "label", label: i18n.t.dash.mcpTokens.colLabel, sortable: true },
-    { key: "keyPrefix", label: i18n.t.dash.mcpTokens.colToken },
-    { key: "tier", label: i18n.t.dash.mcpTokens.colTier },
-    { key: "status", label: i18n.t.dash.mcpTokens.colStatus },
-    { key: "lastUsedAt", label: i18n.t.dash.mcpTokens.colLastUsed, sortable: true },
-    { key: "expiresAt", label: i18n.t.dash.mcpTokens.colExpires, sortable: true },
+    { key: "label", icon: TypeIcon, label: i18n.t.dash.mcpTokens.colLabel, sortable: true },
+    { key: "keyPrefix", icon: KeyRoundIcon, label: i18n.t.dash.mcpTokens.colToken },
+    { key: "tier", icon: ShieldUserIcon, label: i18n.t.dash.mcpTokens.colTier },
+    { key: "status", icon: CircleDotIcon, label: i18n.t.dash.mcpTokens.colStatus },
+    { key: "lastUsedAt", icon: CalendarIcon, label: i18n.t.dash.mcpTokens.colLastUsed, sortable: true },
+    { key: "expiresAt", icon: CalendarIcon, label: i18n.t.dash.mcpTokens.colExpires, sortable: true },
     { key: "actions", label: "" },
   ];
 </script>

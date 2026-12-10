@@ -1,4 +1,8 @@
 <script lang="ts">
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import ShieldUserIcon from "@lucide/svelte/icons/shield-user";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import InfoHint from "./info-hint.svelte";
@@ -55,11 +59,11 @@
   let keySort = $state<SortState | null>(null);
   let keyPage = $state(1);
   const keyColumns = $derived<DataTableColumn<McpKeyView>[]>([
-    { key: "label", label: i18n.t.dash.mcp.keyLabel, sortable: true },
-    { key: "keyPrefix", label: i18n.t.dash.mcp.keyPrefix },
-    { key: "scopes", label: i18n.t.dash.mcp.keyScope },
-    { key: "status", label: i18n.t.dash.mcp.keyStatus },
-    { key: "expiresAt", label: i18n.t.dash.mcp.keyExpiry, sortable: true },
+    { key: "label", icon: TypeIcon, label: i18n.t.dash.mcp.keyLabel, sortable: true },
+    { key: "keyPrefix", icon: KeyRoundIcon, label: i18n.t.dash.mcp.keyPrefix },
+    { key: "scopes", icon: ShieldUserIcon, label: i18n.t.dash.mcp.keyScope },
+    { key: "status", icon: CircleDotIcon, label: i18n.t.dash.mcp.keyStatus },
+    { key: "expiresAt", icon: CalendarIcon, label: i18n.t.dash.mcp.keyExpiry, sortable: true },
     { key: "actions", label: i18n.t.dash.mcp.keyActions },
   ]);
 

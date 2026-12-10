@@ -4,6 +4,10 @@
    * and for how long. The session's name opens it on the terminal grid (`revealSession`); the
    * managed `DataTable` has no row-click, so the one control per row is that name.
    */
+  import AppWindowIcon from "@lucide/svelte/icons/app-window";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import ClockIcon from "@lucide/svelte/icons/clock";
+  import ServerIcon from "@lucide/svelte/icons/server";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import type { RelativeAge, TerminalSlot } from "@pdmux/core";
   import DataTable, { type DataTableColumn } from "#lib/components/data-table.svelte";
@@ -33,11 +37,11 @@
   }
 
   const columns = $derived<DataTableColumn<ManagedSession>[]>([
-    { key: "session", label: copy.session, sortable: true, value: (row) => row.name },
-    { key: "host", label: copy.host, sortable: true, value: (row) => row.hostName, hideBelow: "sm" },
-    { key: "program", label: copy.program, sortable: true, value: (row) => row.activity?.program ?? "", hideBelow: "md" },
-    { key: "status", label: copy.status, sortable: true, value: (row) => row.statusRank },
-    { key: "since", label: copy.since, sortable: true, value: (row) => (row.activity?.age.known ? row.activity.age.ageMs : null), class: "w-16 text-right", hideBelow: "sm" },
+    { key: "session", icon: SquareTerminalIcon, label: copy.session, sortable: true, value: (row) => row.name },
+    { key: "host", icon: ServerIcon, label: copy.host, sortable: true, value: (row) => row.hostName, hideBelow: "sm" },
+    { key: "program", icon: AppWindowIcon, label: copy.program, sortable: true, value: (row) => row.activity?.program ?? "", hideBelow: "md" },
+    { key: "status", icon: CircleDotIcon, label: copy.status, sortable: true, value: (row) => row.statusRank },
+    { key: "since", icon: ClockIcon, label: copy.since, sortable: true, value: (row) => (row.activity?.age.known ? row.activity.age.ageMs : null), class: "w-16 text-right", hideBelow: "sm" },
   ]);
 </script>
 
