@@ -4,10 +4,11 @@ import { type Appearance, AppearanceAgreement, parseAppearance } from "$lib/appe
 /** One page driven the way `appearance-sync.svelte` drives its agreement. */
 class Page {
   readonly agreement = new AppearanceAgreement();
-  constructor(public current: Appearance) {}
+  /** `adoptLocale`: the desktop app, or a web page whose account has a language. */
+  constructor(public current: Appearance, private readonly adoptLocale = true) {}
 
   poll(record: { value: Appearance | null }): void {
-    this.current = { ...this.current, ...this.agreement.read(record.value, this.current) };
+    this.current = { ...this.current, ...this.agreement.read(record.value, this.current, this.adoptLocale) };
   }
 
   /** The write effect, after its delay; the server accepts. */
@@ -19,6 +20,33 @@ class Page {
     this.agreement.wrote(this.current, write);
   }
 }
+
+describe("[TC-PDWEB-066] on the web the account's language wins over the shared record", () => {
+  it("an account with no language keeps this browser's language, while the theme still follows", () => {
+    // What an e2e account's record did to every page set to Korean by its cookie (2026-12-10).
+    const record = { value: { theme: "dark", locale: "en" } as Appearance | null };
+    const korean = new Page({ theme: "light", locale: "ko" }, false);
+    korean.poll(record);
+    korean.flush(record);
+    expect(korean.current).toEqual({ theme: "dark", locale: "ko" });
+    expect(record.value, "nothing was chosen here, so nothing is written").toEqual({ theme: "dark", locale: "en" });
+    // A theme chosen here carries the record's language on, not this page's.
+    korean.current = { ...korean.current, theme: "light" };
+    korean.flush(record);
+    expect(record.value).toEqual({ theme: "light", locale: "en" });
+    korean.poll(record);
+    expect(korean.current.locale).toBe("ko");
+  });
+
+  it("the desktop app, and a page whose account has a language, still follow it", () => {
+    // On the web the adoption reloads the page data and the server renders the account's
+    // language; a disagreeing record is then rewritten to it (measured 2026-12-10).
+    const record = { value: { theme: "dark", locale: "en" } as Appearance | null };
+    const follower = new Page({ theme: "dark", locale: "ko" });
+    follower.poll(record);
+    expect(follower.current.locale).toBe("en");
+  });
+});
 
 describe("[TC-PDWEB-052] devices sharing one appearance record do not flip each other", () => {
   it("adopts the record on the first read and a change made elsewhere, never a page's mere disagreement", () => {

@@ -14,6 +14,16 @@
  * - This page writes only when someone changed a field HERE after the page settled, and it
  *   writes that field alone — the other one keeps the record's value, so a theme toggle on a
  *   device showing English does not also publish English.
+ *
+ * ⚠ THE WEB'S LANGUAGE IS THE ACCOUNT'S (2026-12-10). Since PodoKit 1.11 a signed-in person's
+ * language is stored on their account and the server renders every page in it, so the record's
+ * language is a second store. It is followed only where the account has a language: there the
+ * server settles any disagreement in the account's favour on the reload the adoption triggers,
+ * and a change made on another device arrives live. An account with no language has nothing to
+ * follow, and the record's language can be one nobody chose (a theme choice writes the language
+ * the page showed): adopting it replaced the language this browser was set to. Measured on an e2e
+ * account whose record said English — every page set to Korean by its cookie turned English.
+ * The desktop app keeps following the record either way (`adoptLocale`).
  */
 export type Theme = "light" | "dark" | "system";
 export interface Appearance {
@@ -35,10 +45,10 @@ export function parseAppearance(value: unknown, locales: readonly string[]): App
  * What to change on this page after reading the record. `seen` is the record as this page last
  * saw or wrote it; null before the first read, when the record is adopted outright.
  */
-export function remoteChanges(remote: Appearance, current: Appearance, seen: Appearance | null): Partial<Appearance> {
+export function remoteChanges(remote: Appearance, current: Appearance, seen: Appearance | null, adoptLocale = true): Partial<Appearance> {
   const changes: Partial<Appearance> = {};
   if ((seen === null || remote.theme !== seen.theme) && remote.theme !== current.theme) changes.theme = remote.theme;
-  if ((seen === null || remote.locale !== seen.locale) && remote.locale !== current.locale) changes.locale = remote.locale;
+  if (adoptLocale && (seen === null || remote.locale !== seen.locale) && remote.locale !== current.locale) changes.locale = remote.locale;
   return changes;
 }
 
@@ -68,13 +78,16 @@ export class AppearanceAgreement {
     this.baseline = null;
   }
 
-  /** A record was read (null: none stored yet). Returns what this page should adopt. */
-  read(remote: Appearance | null, current: Appearance): Partial<Appearance> {
+  /**
+   * A record was read (null: none stored yet). Returns what this page should adopt.
+   * `adoptLocale`: whether the record's language is followed — see the note at the top.
+   */
+  read(remote: Appearance | null, current: Appearance, adoptLocale = true): Partial<Appearance> {
     if (!remote) {
       this.baseline ??= { ...current };
       return {};
     }
-    const changes = remoteChanges(remote, current, this.seen);
+    const changes = remoteChanges(remote, current, this.seen, adoptLocale);
     this.seen = remote;
     // Only the adopted fields settle: a choice made here and not yet written stays pending.
     this.baseline = { ...(this.baseline ?? current), ...changes };

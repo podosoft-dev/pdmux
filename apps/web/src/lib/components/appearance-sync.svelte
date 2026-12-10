@@ -14,6 +14,13 @@
   const LOCALES = ["en", "ko"] as const;
   const i18n = getI18n();
   const userId = $derived((page.data as { user?: { id?: string } }).user?.id);
+  /**
+   * Whether the record's language is followed: in the desktop app, and on the web only for an
+   * account that has a language of its own (`#lib/appearance-sync.ts`, the note at the top).
+   */
+  const adoptLocale = $derived(
+    (typeof window !== "undefined" && "pdmuxDesktop" in window) || Boolean((page.data as { user?: { locale?: string | null } }).user?.locale),
+  );
   const current = $derived<Appearance>({ theme: userPrefersMode.current ?? "system", locale: i18n.locale });
   const agreement = new AppearanceAgreement();
   /** Bumped when the agreement settles, so the write effect looks again. */
@@ -35,7 +42,7 @@
     const owner = userId;
     const response = await fetch("/api/desktop/appearance");
     if (!response.ok || owner !== userId || writing) return;
-    const changes = agreement.read(parseAppearance(await response.json(), LOCALES), current);
+    const changes = agreement.read(parseAppearance(await response.json(), LOCALES), current, adoptLocale);
     settled += 1;
     if (changes.theme) setMode(changes.theme);
     // Another device changed the language. When it was signed in it also saved the
