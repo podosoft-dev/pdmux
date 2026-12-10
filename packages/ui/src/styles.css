@@ -4392,6 +4392,17 @@ button.pdmux-card-pane:focus-visible {
 	justify-content: flex-end;
 }
 
+/* The column's picture, before its word (TC-PDWEB-066). Always muted, even on the sorted
+   column: the label carries that state. `margin` widens the 2px gap to 4px on this side
+   only — the arrow after the label stays tight. */
+.pdmux-files-col-icon {
+	flex: none;
+	width: 12px;
+	height: 12px;
+	margin-inline-end: 2px;
+	color: var(--pdmux-muted);
+}
+
 .pdmux-files-col-label {
 	overflow: hidden;
 	text-overflow: ellipsis;

@@ -67,6 +67,10 @@
 		UNKNOWN_VALUE,
 		visibleFsColumns,
 	} from '@pdmux/core';
+	import CalendarIcon from '@lucide/svelte/icons/calendar';
+	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
+	import LockIcon from '@lucide/svelte/icons/lock';
+	import TypeIcon from '@lucide/svelte/icons/type';
 	import { tick, type Snippet } from 'svelte';
 	import type { CheckMode, FsDirView, FsEntryView, FsFileView, SelectMode } from '../types.js';
 	import { type Translate, translator } from '../i18n.js';
@@ -239,6 +243,21 @@
 		mode: ['pdmux.files.colMode', 'Mode'],
 	};
 
+	/**
+	 * Each header names its column with an icon as well as a word, like the app's
+	 * `DataTable` headers: one icon per concept, the same one wherever the concept is a
+	 * column. Name (`Type`) and date (`Calendar`) are the app's; size and permissions are
+	 * not columns anywhere else, so they take the closest plain picture.
+	 *
+	 * The icon is the arrow's size (12px), not the 14px of a row icon: the label is 11px.
+	 */
+	const COLUMN_ICONS: Readonly<Record<FsSortKey, typeof TypeIcon>> = {
+		name: TypeIcon,
+		size: HardDriveIcon,
+		modified: CalendarIcon,
+		mode: LockIcon,
+	};
+
 	const headerLabel = (key: FsSortKey): string => {
 		const [id, fallback] = COLUMN_LABELS[key];
 		return tr(id, fallback);
@@ -388,6 +407,7 @@
 							aria-label={sortLabel('name')}
 							onclick={() => onSort?.('name')}
 						>
+							{@render columnIcon('name')}
 							<span class="pdmux-files-col-label">{headerLabel('name')}</span>
 							{@render arrow('name')}
 						</button>
@@ -422,6 +442,7 @@
 								aria-label={sortLabel(key)}
 								onclick={() => onSort?.(key)}
 							>
+								{@render columnIcon(key)}
 								<span class="pdmux-files-col-label">{headerLabel(key)}</span>
 								{@render arrow(key)}
 							</button>
@@ -567,6 +588,12 @@
 	column leaves the others looking like labels, and a person cannot tell that
 	clicking them does anything — the same affordance `DataTable` gives.
 -->
+<!-- Decoration: the button's name is the label (and its sort state), not the picture. -->
+{#snippet columnIcon(key: FsSortKey)}
+	{@const Icon = COLUMN_ICONS[key]}
+	<Icon class="pdmux-files-col-icon" aria-hidden="true" data-pdmux-col-icon={key} />
+{/snippet}
+
 {#snippet arrow(key: FsSortKey)}
 	<svg
 		class="pdmux-files-arrow"

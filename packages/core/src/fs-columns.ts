@@ -35,8 +35,15 @@ export const FS_COLUMN_ORDER: readonly FsColumnKey[] = ['size', 'modified', 'mod
  */
 export const FS_COLUMN_DEFAULTS: Readonly<FsColumns> = { size: 64, modified: 116, mode: 82 };
 
-/** Below this a column cannot show its own header label, so it is not a column. */
-export const FS_COLUMN_MIN: Readonly<FsColumns> = { size: 48, modified: 64, mode: 56 };
+/**
+ * Below this a column cannot show its own header label, so it is not a column.
+ *
+ * ⚠ THE HEADER IS ICON + LABEL + ARROW, AND THE LABEL IS THE LONGEST TRANSLATION. Measured
+ * in the package's geometry harness (Chromium, Linux, 2026-12-10): with the column icon the
+ * headers need 57 / 83 / 57px in English and 52 / 81 / 52px in Korean. The old 48 / 64 / 56
+ * predated the icon, and 64 already cut `Modified` (it needed 67 without one).
+ */
+export const FS_COLUMN_MIN: Readonly<FsColumns> = { size: 60, modified: 84, mode: 60 };
 
 export const FS_COLUMN_MAX = 240;
 

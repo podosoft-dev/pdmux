@@ -935,6 +935,49 @@ test.describe('pdmux ui geometry', () => {
 		});
 	}
 
+	/**
+	 * A header names its column with an icon and a word, like the app's `DataTable`. The
+	 * risk is width: these columns are 48–116px, and an icon and its gap come out of the
+	 * label's room. So it is measured at the narrowest each column may be, in both
+	 * languages, where a cut label would read as a different word (`Modif…`).
+	 */
+	for (const lang of ['en', 'ko'] as const) {
+		for (const narrow of [false, true]) {
+			test(`[TC-PDWEB-066] each file column header shows its icon before a whole label (${lang}${narrow ? ', narrowest columns' : ''})`, async ({ page }) => {
+				await page.goto(`/?screen=files&width=520${lang === 'ko' ? '&lang=ko' : ''}${narrow ? '&narrow=1' : ''}`);
+				await page.waitForSelector('[data-pdmux-files-head]');
+				const heads = await page.locator('[data-pdmux-files-head] .pdmux-files-col').evaluateAll((nodes) =>
+					nodes.map((node) => {
+						const box = (selector: string): DOMRect | null => node.querySelector(selector)?.getBoundingClientRect() ?? null;
+						const label = node.querySelector('.pdmux-files-col-label') as HTMLElement;
+						const icon = node.querySelector('.pdmux-files-col-icon');
+						const cell = node.getBoundingClientRect();
+						return {
+							key: (node as HTMLElement).dataset.pdmuxCol,
+							text: label.textContent,
+							cut: label.scrollWidth > label.clientWidth,
+							iconHidden: icon?.getAttribute('aria-hidden') ?? null,
+							iconWidth: box('.pdmux-files-col-icon')?.width ?? 0,
+							iconBeforeLabel: (box('.pdmux-files-col-icon')?.right ?? Infinity) <= (box('.pdmux-files-col-label')?.left ?? -Infinity),
+							inside: [box('.pdmux-files-col-icon'), box('.pdmux-files-col-label'), box('.pdmux-files-arrow')].every(
+								(part) => part !== null && part.left >= cell.left - 0.5 && part.right <= cell.right + 0.5,
+							),
+						};
+					}),
+				);
+				await page.locator('[data-harness="files"]').screenshot({ path: test.info().outputPath(`files-head-${lang}${narrow ? '-narrow' : ''}.png`) });
+				expect(heads.map((head) => head.key)).toEqual(['name', 'size', 'modified', 'mode']);
+				for (const head of heads) {
+					expect(head.iconHidden, `${head.key}: the icon is read aloud`).toBe('true');
+					expect(head.iconWidth, `${head.key}: no icon`).toBe(12);
+					expect(head.iconBeforeLabel, `${head.key}: the icon is not before the label`).toBe(true);
+					expect(head.cut, `${head.key}: "${head.text}" is cut`).toBe(false);
+					expect(head.inside, `${head.key}: a part of the header leaves its column`).toBe(true);
+				}
+			});
+		}
+	}
+
 	test('[TC-PDUI-225] dragging a column edge moves the header and the cells together', async ({ page }) => {
 		await page.goto('/?screen=files&width=520');
 		await page.waitForSelector('[data-pdmux-files-head]');

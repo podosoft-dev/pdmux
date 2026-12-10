@@ -23,6 +23,7 @@
 	} from '@pdmux/core';
 	import {
 		defaultFsColumns,
+		FS_COLUMN_MIN,
 		nextFsSort,
 		sortFsEntries,
 		type FsColumnKey,
@@ -440,7 +441,20 @@
 		(typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('select')) === '1';
 	let filesSelected = $state<string[]>(['module-1.ts', 'module-2.ts']);
 	let filesSort = $state<FsSort>({ key: 'name', dir: 'asc' });
-	let filesColumns = $state<FsColumns>(defaultFsColumns());
+	/**
+	 * `?narrow=1` starts every column at its minimum, the width below which a column is not
+	 * drawn at all — where a header label is most likely to be cut (TC-PDWEB-066).
+	 * `?lang=ko` labels the header with the app's Korean catalogue, read, not copied.
+	 */
+	const filesNarrow = query.get('narrow') === '1';
+	const filesT =
+		query.get('lang') === 'ko'
+			? (key: string, fallback: string): string =>
+					key.startsWith('pdmux.files.')
+						? ((korean.pdmux.files as Record<string, unknown>)[key.slice('pdmux.files.'.length)] as string | undefined) ?? fallback
+						: fallback
+			: undefined;
+	let filesColumns = $state<FsColumns>(filesNarrow ? { ...FS_COLUMN_MIN } : defaultFsColumns());
 	let columnBase: number | null = null;
 	function dragColumn(key: FsColumnKey, delta: number, commit: boolean, panelWidth: number): void {
 		// The same base latch the app keeps, for the same reason: the delta is measured
@@ -541,6 +555,7 @@
 			sort={filesSort}
 			columns={filesColumns}
 			scheme={filesScheme}
+			t={filesT}
 			formatDate={(seconds) => new Date(seconds * 1000).toISOString().slice(0, 16).replace('T', ' ')}
 			onSort={(key) => (filesSort = nextFsSort(filesSort, key))}
 			onColumnResize={dragColumn}
