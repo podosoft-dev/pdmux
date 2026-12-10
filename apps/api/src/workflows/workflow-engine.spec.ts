@@ -20,10 +20,12 @@ import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import type { HostView } from "../hosts/host-view";
 import type { McpTier } from "../mcp/mcp-tier";
+import { createEgressSender, type AddressResolver, type EgressSender } from "../http-connections/http-egress";
+import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import type { ObservedNotice } from "../notifications/notice-subject";
 import { PdmuxNotices, type PdmuxNotice } from "../notifications/pdmux-notices";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
-import { EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, OWNER_RUN_CAP, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
+import { EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
 
@@ -1322,5 +1324,173 @@ describe("[TC-PDFLOW-029] workflows start on pdmux events", () => {
     }
     await h.drain();
     expect(await eventRuns(h, workflow.id)).toHaveLength(EVENT_RUNS_PER_HOUR);
+  });
+});
+
+// ---------------------------------------------------------------- http.request
+
+interface Hit {
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: string;
+}
+
+function receiver(respond: (request: Request) => Response | Promise<Response> = () => Response.json({ ok: true, id: 7 })): { url: string; hits: Hit[]; stop: () => void } {
+  const hits: Hit[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url);
+      hits.push({ method: request.method, path: `${url.pathname}${url.search}`, headers: Object.fromEntries(request.headers), body: await request.text() });
+      return respond(request);
+    },
+  });
+  return { url: `http://127.0.0.1:${server.port}`, hits, stop: () => server.stop(true) };
+}
+
+function connection(name: string, url: string, overrides: Partial<ResolvedConnection> = {}): ResolvedConnection {
+  const parsed = new URL(url);
+  return { id: randomUUID(), name, target: { origin: parsed.origin, basePath: parsed.pathname.replace(/\/+$/, "") }, methods: ["GET", "POST"], headers: { authorization: "Bearer s3cret" }, internal: true, ...overrides };
+}
+
+async function httpHarness(connections: ResolvedConnection[], sender?: EgressSender, resolver?: AddressResolver): Promise<Harness> {
+  const byName = new Map(connections.map((entry) => [entry.name, entry]));
+  return harness({
+    connections: { resolve: async (_organizationId, name) => byName.get(name) ?? null },
+    http: sender ?? createEgressSender(resolver ?? (async () => [{ address: "127.0.0.1", family: 4 }])),
+  });
+}
+
+/** Waits for a request's answer to be written and its wake queued, then runs what follows. */
+async function settleHttp(h: Harness): Promise<void> {
+  for (let tries = 0; tries < 300; tries++) {
+    if (h.jobs.some((job) => job.name === FLOW_STEP_JOB && job.dueAt <= h.clock.now)) break;
+    await Bun.sleep(5);
+  }
+  await h.drain();
+}
+
+const call = (config: Json, extra: Json = {}): Json => definition([{ id: "call", type: "http.request", config, ...extra }], [["start", "call"]], { inputs: [{ key: "title", label: "Title", type: "string", default: "x" }] });
+
+describe("[TC-PDFLOW-030] http.request goes through a named connection and nowhere else", () => {
+  const servers: Array<{ stop: () => void }> = [];
+  afterEach(() => {
+    for (const server of servers.splice(0)) server.stop();
+  });
+
+  it("sends the connection's secret header and a JSON body, and keeps the answer", async () => {
+    const tracker = receiver();
+    servers.push(tracker);
+    const h = await httpHarness([connection("tracker", `${tracker.url}/api`)]);
+    const { runId } = await started(h, call({ connection: "tracker", method: "POST", path: "/issues/{{ inputs.title }}", body: { title: "{{ inputs.title }}", n: 1 } }), { title: 'a"b/c?d' });
+    await settleHttp(h);
+    expect(tracker.hits).toHaveLength(1);
+    expect(tracker.hits[0]).toMatchObject({ method: "POST", path: "/api/issues/a%22b%2Fc%3Fd", body: '{"title":"a\\"b/c?d","n":1}' });
+    expect(tracker.hits[0]?.headers).toMatchObject({ authorization: "Bearer s3cret", "content-type": "application/json" });
+    expect((await h.run(runId)).status).toBe("succeeded");
+    expect((await h.steps(runId)).get("call")?.output).toMatchObject({ connection: "tracker", method: "POST", status: 200, json: { ok: true, id: 7 }, truncated: false });
+    // The audit says which connection and what status, never the path, the body or the key.
+    const audit = h.audits.find((entry) => entry.action === "workflow.http");
+    expect(audit?.metadata).toEqual({ runId, workflowId: expect.any(String), stepId: expect.any(String), method: "POST", status: 200, code: null });
+    expect(JSON.stringify(h.audits)).not.toContain("s3cret");
+    expect(JSON.stringify(h.audits)).not.toContain("issues");
+    // A value that would climb out of the base path once a server decodes it is refused.
+    const climbing = await started(h, call({ connection: "tracker", method: "GET", path: "/issues/{{ inputs.title }}" }), { title: "../../admin" });
+    await h.drain();
+    expect((await h.steps(climbing.runId)).get("call")?.code).toBe("HTTP_PATH_INVALID");
+    expect(tracker.hits).toHaveLength(1);
+  });
+
+  it("refuses a private address on a connection that is not internal, and does not retry it", async () => {
+    const tracker = receiver();
+    servers.push(tracker);
+    const h = await httpHarness([connection("tracker", tracker.url, { internal: false })]);
+    const { runId } = await started(h, call({ connection: "tracker", method: "GET", path: "/x" }, { retry: { attempts: 3, delayMs: 1_000 } }));
+    await settleHttp(h);
+    await h.pass(10_000);
+    expect(tracker.hits).toHaveLength(0);
+    const step = (await h.steps(runId)).get("call");
+    expect(step).toMatchObject({ status: "failed", code: "HTTP_PRIVATE_ADDRESS", attempt: 0 });
+    expect(step?.output).toMatchObject({ sent: false });
+  });
+
+  it("connects to the address it checked: a name answering public and private is refused, a pinned one is reached", async () => {
+    const tracker = receiver();
+    servers.push(tracker);
+    const port = new URL(tracker.url).port;
+    // Not a public name; only the checked answer can take the socket there.
+    const rebinding: AddressResolver = async () => [{ address: "93.184.216.34", family: 4 }, { address: "127.0.0.1", family: 4 }];
+    const h = await httpHarness([connection("public", `https://tracker.invalid:${port}`, { internal: false })], undefined, rebinding);
+    const refused = await started(h, call({ connection: "public", method: "GET", path: "/x" }));
+    await settleHttp(h);
+    expect((await h.steps(refused.runId)).get("call")?.code).toBe("HTTP_PRIVATE_ADDRESS");
+    const pinned = await httpHarness([connection("lab", `http://tracker.invalid:${port}`)], undefined, async () => [{ address: "127.0.0.1", family: 4 }]);
+    const reached = await started(pinned, call({ connection: "lab", method: "GET", path: "/hook" }));
+    await settleHttp(pinned);
+    expect((await pinned.steps(reached.runId)).get("call")?.status).toBe("succeeded");
+    expect(tracker.hits.map((hit) => [hit.path, hit.headers.host])).toEqual([["/hook", `tracker.invalid:${port}`]]);
+  });
+
+  it("does not follow a redirect to another origin, and a value never names a host", async () => {
+    const elsewhere = receiver();
+    const tracker = receiver((request) => (new URL(request.url).pathname === "/move" ? new Response(null, { status: 302, headers: { location: `${elsewhere.url}/steal` } }) : Response.json({})));
+    servers.push(elsewhere, tracker);
+    const h = await httpHarness([connection("tracker", tracker.url)]);
+    const moved = await started(h, call({ connection: "tracker", method: "GET", path: "/move" }));
+    await settleHttp(h);
+    expect(elsewhere.hits).toHaveLength(0);
+    expect((await h.steps(moved.runId)).get("call")).toMatchObject({ status: "failed", code: "HTTP_REDIRECT_NOT_FOLLOWED", output: { status: 302, headers: { location: `${elsewhere.url}/steal` } } });
+    const injected = await started(h, call({ connection: "tracker", method: "GET", path: "/{{ inputs.title }}" }), { title: `@${new URL(elsewhere.url).host}/x` });
+    await settleHttp(h);
+    expect((await h.steps(injected.runId)).get("call")?.status).toBe("succeeded");
+    expect(elsewhere.hits).toHaveLength(0);
+    expect(tracker.hits.at(-1)?.path).toBe(`/%40${encodeURIComponent(new URL(elsewhere.url).host)}%2Fx`);
+    // A path that climbs out of the base path is refused before anything is sent.
+    const climbing = await started(h, call({ connection: "tracker", method: "GET", path: "/%2e%2e/admin" }));
+    await h.drain();
+    expect((await h.steps(climbing.runId)).get("call")?.code).toBe("HTTP_PATH_INVALID");
+  });
+
+  it("reads at most its cap, refuses a method the connection does not allow, retries a 503 by the node's policy", async () => {
+    let calls = 0;
+    const tracker = receiver((request) => {
+      calls += 1;
+      if (new URL(request.url).pathname === "/big") return new Response("x".repeat(HTTP_RESPONSE_MAX + 50_000), { headers: { "content-type": "text/plain", "set-cookie": "s=1" } });
+      return new Response("busy", { status: calls === 1 ? 503 : 200 });
+    });
+    servers.push(tracker);
+    const h = await httpHarness([connection("tracker", tracker.url, { methods: ["GET"] })]);
+    const big = await started(h, call({ connection: "tracker", method: "GET", path: "/big" }));
+    await settleHttp(h);
+    const output = (await h.steps(big.runId)).get("call")?.output ?? {};
+    expect(output).toMatchObject({ status: 200, truncated: true, bytes: HTTP_RESPONSE_MAX });
+    expect(String(output.text).length).toBe(16 * 1024);
+    // Cookies and the rest of the headers stay behind.
+    expect(output.headers).toEqual({ "content-type": "text/plain", "content-length": String(HTTP_RESPONSE_MAX + 50_000) });
+    const post = await started(h, call({ connection: "tracker", method: "POST", path: "/x" }));
+    await h.drain();
+    expect((await h.steps(post.runId)).get("call")?.code).toBe("HTTP_METHOD_NOT_ALLOWED");
+    calls = 0;
+    const flaky = await started(h, call({ connection: "tracker", method: "GET", path: "/flaky" }, { retry: { attempts: 1, delayMs: 1_000 } }));
+    await settleHttp(h);
+    await h.pass(2_000);
+    await settleHttp(h);
+    expect(calls).toBe(2);
+    expect((await h.steps(flaky.runId)).get("call")).toMatchObject({ status: "succeeded", attempt: 1 });
+  });
+
+  it("an answer that never arrives is a question for a person, not a resend", async () => {
+    const sends: string[] = [];
+    const h = await httpHarness([connection("tracker", "https://tracker.example")], async (request) => {
+      sends.push(request.url.href);
+      return new Promise(() => undefined);
+    });
+    const { runId } = await started(h, call({ connection: "tracker", method: "POST", path: "/x" }, { timeoutMs: 5_000, retry: { attempts: 3, delayMs: 1_000 } }));
+    await h.pass(5_000 + 30_000 + 1_000);
+    expect(sends).toEqual(["https://tracker.example/x"]);
+    expect((await h.run(runId)).status).toBe("needs-attention");
+    expect((await h.steps(runId)).get("call")).toMatchObject({ status: "needs-attention", code: "HTTP_UNCONFIRMED" });
   });
 });

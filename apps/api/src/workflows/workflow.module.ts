@@ -9,6 +9,7 @@ import { ACCESS_POLICY, type PodokitModule } from "../core/services";
 import { isDesktopRuntime } from "../desktop/local-auth";
 import { ProductLogger } from "../logging/product-logger";
 import { McpAuthorityService } from "../mcp/mcp-authority.service";
+import { createEgressSender } from "../http-connections/http-egress";
 import { PdmuxNotices } from "../notifications/pdmux-notices";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
 import { setNotifyActionHandler } from "../notify/notify-service";
@@ -59,6 +60,8 @@ export const workflowModule: PodokitModule = {
       queue,
       flags: { workflows: workflowsEnabled, automation: automationEnabled },
       audit: (entry) => void recordAudit(entry).catch(() => undefined),
+      connections: pdmux.httpConnections,
+      http: createEgressSender(),
     });
     engine.onChange((organizationId) => pdmux.hostEvents.publishWorkflowsChanged(organizationId));
     // Notify nodes, transitions and approval buttons go through PodoKit's notifier; its

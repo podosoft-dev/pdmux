@@ -5,9 +5,12 @@ import {
   aiStartBlocked,
   applyRunEdit,
   compareCondition,
+  connectionRequestUrl,
   hasBranchEdge,
   hostInWorkflowScope,
+  httpMethodHasBody,
   parseWorkflow,
+  renderJsonTemplate,
   renderTemplate,
   resolveInputs,
   sessionNodeOf,
@@ -34,6 +37,8 @@ import { AppException } from "../common/app-exception";
 import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
+import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
+import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeSubject, ObservedNotice } from "../notifications/notice-subject";
 import type { McpTier } from "../mcp/mcp-tier";
@@ -93,6 +98,17 @@ export const EVENT_CHAIN_LIMIT = 3;
  * about can cause its own next event, and nothing in a chain depth sees that loop.
  */
 export const EVENT_RUNS_PER_HOUR = 30;
+/** How long a request may take unless its node says otherwise, and the most it may say. */
+const HTTP_TIMEOUT_MS = 30_000;
+const HTTP_TIMEOUT_MAX_MS = 120_000;
+/** Past the request's own timeout, after which its fate is unknown (the process may have died). */
+const HTTP_GRACE_MS = 30_000;
+/** The most of a response read; the socket closes past it. */
+export const HTTP_RESPONSE_MAX = 256 * 1024;
+/** What a step keeps of a response that is not JSON, from the start. */
+const HTTP_TEXT_KEPT = 16 * 1024;
+/** Response headers a step keeps; the rest (cookies included) are dropped. */
+const HTTP_HEADERS_KEPT = ["content-type", "content-length", "location", "etag", "last-modified", "retry-after", "x-request-id"] as const;
 
 /** Nothing happened on the host, and trying later may work. Only these back off on their own. */
 const RETRYABLE = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "QUEUE_EXPIRED", "AUTOMATION_PAUSED", "DISPATCH_NOT_SENT"]);
@@ -174,6 +190,10 @@ export interface EngineDependencies {
   queue: FlowQueue;
   flags: { workflows(): Promise<boolean>; automation(): Promise<boolean> };
   audit(entry: AuditEntry): void;
+  /** The scope's named HTTP connections; absent, an `http.request` step fails saying so. */
+  connections?: { resolve(organizationId: string, name: string): Promise<ResolvedConnection | null> };
+  /** Sends an `http.request` to the address it checked (`createEgressSender`). */
+  http?: EgressSender;
   now?: () => number;
 }
 
@@ -252,6 +272,8 @@ function tierAtLeast(tier: McpTier | null, needed: McpTier): boolean {
 export function requiredTier(node: Pick<WorkflowNode, "type" | "config">): McpTier {
   if (node.type === "agent.start" && node.config.permissionMode === "bypass") return "admin";
   if (node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release" || node.type === "host.exec") return "operate";
+  // A request carries the connection's credentials to another system: acting, not reading.
+  if (node.type === "http.request") return "operate";
   return "read";
 }
 
@@ -315,6 +337,30 @@ function eventContext(event: WorkflowEvent, depth: number, at: Date): Record<str
     ...(subject.lastSeenAt ? { lastSeenAt: subject.lastSeenAt } : {}),
     ...(subject.workflow ? { workflow: { ...subject.workflow } } : {}),
   };
+}
+
+function headersKept(headers: EgressResponse["headers"]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of HTTP_HEADERS_KEPT) {
+    const value = headers[name];
+    if (typeof value === "string") out[name] = value.slice(0, 1_024);
+  }
+  return out;
+}
+
+/** A response as a step's output keeps it: JSON parsed when it is whole and says it is JSON, else the start of the text. */
+function responseOutput(response: EgressResponse): Record<string, unknown> {
+  const headers = headersKept(response.headers);
+  const base = { status: response.status, headers, bytes: response.body.length, truncated: response.truncated };
+  const text = response.body.toString("utf8");
+  if (!response.truncated && /\bjson\b/i.test(headers["content-type"] ?? "")) {
+    try {
+      return { ...base, json: JSON.parse(text) as unknown };
+    } catch {
+      // Not the JSON it said it was: kept as text below.
+    }
+  }
+  return { ...base, text: text.slice(0, HTTP_TEXT_KEPT), truncated: response.truncated || text.length > HTTP_TEXT_KEPT };
 }
 
 /**
@@ -1138,6 +1184,8 @@ export class WorkflowEngine {
         return this.condition(run, node);
       case "delay":
         return this.delay(node, step);
+      case "http.request":
+        return this.httpRequest(run, node, step);
       default:
         return fail("UNKNOWN_NODE_TYPE", `This server cannot run ${node.type}`);
     }
@@ -1510,6 +1558,119 @@ export class WorkflowEngine {
     if (result.timedOut === true) return fail("EXEC_TIMEOUT", "The command ran past its time limit", "policy", output);
     if (result.exitCode === 0) return done("succeeded", { output });
     return fail("EXIT_NONZERO", `The command exited with ${String(result.exitCode)}`, "policy", output);
+  }
+
+  /**
+   * Sends a request through a named connection. Like a command, it is not awaited here:
+   * the step job would hold the one start-and-step worker for as long as the other
+   * server takes. The answer is written onto the step and wakes it.
+   */
+  private async httpRequest(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+    if (step.dispatchId) return this.awaitHttp(step);
+    const { connections, http } = this.deps;
+    if (!connections || !http) return fail("HTTP_UNAVAILABLE", "This server does not send workflow requests");
+    const name = String(node.config.connection ?? "");
+    const connection = await connections.resolve(run.organizationId, name);
+    if (!connection) return fail("CONNECTION_NOT_FOUND", `No connection is named ${name}`);
+    const method = String(node.config.method ?? "");
+    if (!connection.methods.includes(method)) return fail("HTTP_METHOD_NOT_ALLOWED", `The connection ${name} does not allow ${method}`);
+    const context = await this.context(run);
+    // ⚠ EVERY FILLED-IN VALUE IS ENCODED: a value may name a resource, never a host,
+    // a query or a segment of its own.
+    const path = renderTemplate(String(node.config.path ?? ""), context, { encode: encodeURIComponent });
+    if (!path.ok) return fail(path.code, path.message);
+    const target = connectionRequestUrl(connection.target, path.value);
+    if (!target.ok) return fail(target.code, target.message);
+    let body: string | undefined;
+    if (node.config.body !== undefined && httpMethodHasBody(method)) {
+      const rendered = renderJsonTemplate(node.config.body, context);
+      if (!rendered.ok) return fail(rendered.code, rendered.message);
+      body = JSON.stringify(rendered.value);
+    }
+    const timeoutMs = Math.min(HTTP_TIMEOUT_MAX_MS, Math.max(1_000, node.timeoutMs ?? HTTP_TIMEOUT_MS));
+    const requestId = randomUUID();
+    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, updatedAt: this.date() });
+    if (!recorded.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
+    const request = { connection: connection.name, method, path: target.url.pathname };
+    void http({
+      url: target.url,
+      method,
+      headers: {
+        accept: "application/json, text/plain;q=0.9, */*;q=0.5",
+        "user-agent": "pdmux-workflow",
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        ...connection.headers,
+      },
+      ...(body !== undefined ? { body } : {}),
+      timeoutMs,
+      maxBytes: HTTP_RESPONSE_MAX,
+      allowPrivate: connection.internal,
+    })
+      .then((response) => this.finishHttp(run, step.id, requestId, connection, request, { response }))
+      .catch((error: unknown) => this.finishHttp(run, step.id, requestId, connection, request, { error }))
+      .catch((error: unknown) => this.logger.warn(`Record request result failed step=${step.id}: ${String(error)}`));
+    return { kind: "wait", wakeKind: "http", wakeKey: requestId, deadlineAt: this.date(timeoutMs + HTTP_GRACE_MS) };
+  }
+
+  private async finishHttp(
+    run: WorkflowRun,
+    stepId: string,
+    requestId: string,
+    connection: ResolvedConnection,
+    request: { connection: string; method: string; path: string },
+    outcome: { response: EgressResponse } | { error: unknown },
+  ): Promise<void> {
+    let result: Record<string, unknown>;
+    if ("response" in outcome) {
+      result = responseOutput(outcome.response);
+    } else {
+      const error = outcome.error;
+      const code = error instanceof EgressError ? error.code : "HTTP_FAILED";
+      result = { code, message: (error instanceof Error ? error.message : String(error)).slice(0, 512), sent: error instanceof EgressError ? error.sent : true };
+    }
+    await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: { request, result }, updatedAt: this.date() });
+    // ⚠ IDS AND STATUS ONLY. The path and body can carry what a webhook sent, and the
+    // response what the other system holds; the run's page shows those to its readers.
+    this.deps.audit({
+      action: "workflow.http",
+      actorId: run.ownerId,
+      actorName: run.ownerName,
+      targetType: "http-connection",
+      targetId: connection.id,
+      metadata: {
+        runId: run.id,
+        workflowId: run.workflowId,
+        stepId,
+        method: request.method,
+        status: typeof result.status === "number" ? result.status : null,
+        code: typeof result.code === "string" ? result.code : null,
+      },
+    });
+    await this.wake(stepId);
+  }
+
+  private awaitHttp(step: WorkflowStep): StepResult {
+    const request = isRecord(step.output?.request) ? step.output.request : {};
+    const result = isRecord(step.output?.result) ? step.output.result : null;
+    if (!result) {
+      // ⚠ NO ANSWER PAST THE DEADLINE IS NOT A FAILURE: the request may have arrived. A person looks.
+      if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) {
+        return { kind: "attention", code: "HTTP_UNCONFIRMED", message: "No answer was recorded for the request; it may or may not have arrived" };
+      }
+      return { kind: "wait", wakeKind: "http", wakeKey: step.dispatchId, deadlineAt: step.deadlineAt };
+    }
+    if (typeof result.code === "string") {
+      const output = { ...request, code: result.code, sent: result.sent === true };
+      // A refusal is the connection's answer and will not change; anything else is the
+      // node's retry policy's to decide, POST included (docs/WORKFLOWS.md).
+      return fail(result.code, String(result.message ?? result.code), result.code === "HTTP_PRIVATE_ADDRESS" ? "never" : "policy", output);
+    }
+    const status = typeof result.status === "number" ? result.status : 0;
+    const output = { ...request, ...result };
+    if (status >= 200 && status < 300) return done("succeeded", { output });
+    if (status >= 300 && status < 400) return fail("HTTP_REDIRECT_NOT_FOLLOWED", `The server answered ${status}; redirects are not followed`, "never", output);
+    const retryable = status === 408 || status === 425 || status === 429 || status >= 500;
+    return fail("HTTP_STATUS", `The server answered ${status}`, retryable ? "policy" : "never", output);
   }
 
   private async approval(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
@@ -1931,7 +2092,7 @@ export class WorkflowEngine {
       where: [
         { status: "waiting", deadlineAt: LessThan(overdue) },
         { status: "waiting", wakeAt: LessThan(overdue) },
-        { status: "waiting", wakeKind: In(["session", "pick", "dispatch", "exec"]), updatedAt: LessThan(new Date(now - WATCHED_WAIT_MS)) },
+        { status: "waiting", wakeKind: In(["session", "pick", "dispatch", "exec", "http"]), updatedAt: LessThan(new Date(now - WATCHED_WAIT_MS)) },
       ],
       take: 500,
     });
