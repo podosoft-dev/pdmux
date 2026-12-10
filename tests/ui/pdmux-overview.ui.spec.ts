@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
-import { mockHost, type MockHost } from "../helpers/fleet";
+import { mockHost, mockMetricHistory, type MockHost } from "../helpers/fleet";
 import { openSidebar } from "../helpers/shell";
 import { readLayout, seedSoloPane, writeLayout } from "../helpers/pdmux-layout";
 
@@ -185,5 +185,18 @@ test.describe("[TC-PDWEB-063] the overview dashboard", () => {
     expect(shapes[1]).toMatchObject({ state: "offline", fill: "none", dash: "none" });
     await expect(hosts.first().getByTestId("overview-host-resources").locator("li")).toHaveCount(4);
     await expect(hosts.first().getByTestId("overview-host-open")).toHaveAttribute("href", `/hosts/${String(BUILD.id)}`);
+  });
+
+  test("draws each host's machine history as a line", async ({ page, request }) => {
+    // The feed asks for the history of the hosts the server rendered, so the mock borrows
+    // the id of a host this account has.
+    const real = (await (await request.get("/api/hosts")).json()) as { id: string }[];
+    test.skip(real.length === 0, "needs one host in this account's fleet");
+    await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [{ ...BUILD, id: real[0]!.id }] }) : route.fallback()));
+    await mockMetricHistory(page);
+    await ready(page, "/");
+    // The feed's clock is milliseconds and the rows plot seconds: passed through, every sample
+    // read as decades old and no line was drawn.
+    await expect(page.getByTestId("overview-host-resources").first().locator("[data-pdmux-metric='CPU'] svg path").first()).toBeAttached();
   });
 });

@@ -1,5 +1,5 @@
 import { test, type APIRequestContext, type Page } from "@playwright/test";
-import { mockHost, type MockHost } from "./fleet";
+import { mockHost, mockMetricHistory, type MockHost } from "./fleet";
 import { writeLayout, type SavedLayout } from "./pdmux-layout";
 
 /** The host panel's fleet (`pdmux-host-panel.*.spec.ts`): one host with every figure, and its neighbours. */
@@ -53,12 +53,6 @@ export async function withFleet(page: Page, request: APIRequestContext, saved: S
   BUILD.id = real[0]!.id;
   const hosts = [BUILD, WEB, DOWN, ...(options.fillers ? FILLERS : [])];
   await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: hosts satisfies MockHost[] }) : route.fallback()));
-  await page.route(/\/api\/hosts\/[^/]+\/metrics/, (route) => {
-    const end = now();
-    const t = Array.from({ length: 30 }, (_, index) => end - (29 - index) * 60);
-    const wave = (base: number) => t.map((_, index) => Math.max(0, Math.min(100, base + 12 * Math.sin(index / 3))));
-    const hostId = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[3] ?? "");
-    route.fulfill({ json: { hostId, t, cpu: wave(20), mem: wave(35), disk: wave(60), swap: wave(4), step: 60, window: 3600, latest: null } });
-  });
+  await mockMetricHistory(page);
   await writeLayout(request, { name: saved?.name ?? "default", isDefault: true, payload: { ...(saved?.payload ?? {}), ...GRID(), ...options.layout } });
 }

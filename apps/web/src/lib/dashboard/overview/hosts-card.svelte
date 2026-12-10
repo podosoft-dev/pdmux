@@ -18,6 +18,8 @@
   const i18n = getI18n();
   const copy = $derived(i18n.t.overview.hosts);
   const t = $derived(uiTranslate(i18n.t));
+  /** The package's rows plot epoch SECONDS (the metrics API's unit); `now` is the feed's milliseconds. */
+  const nowSec = $derived(Math.floor(now / 1000));
   const windowLabels = $derived({ session: i18n.t.dash.usageWindow.session, weekly: i18n.t.dash.usageWindow.weekly, monthly: i18n.t.dash.usageWindow.monthly });
   // The words the column's mark uses, so the two places name a state the same way.
   const reachLabel = (state: "online" | "offline" | "unknown"): string =>
@@ -66,7 +68,7 @@
             </div>
             <ul class="pdmux pdmux-widget [--pdmux-card-label-w:3.5rem]" data-testid="overview-host-resources">
               {#each metrics(row) as metric (metric.key)}
-                <ResourceRow label={metric.label} pct={metric.pct} samples={row.history?.[metric.key] ?? []} {now} {windowSec} hint={metric.hint} hotPct={metric.hot} {t} />
+                <ResourceRow label={metric.label} pct={metric.pct} samples={row.history?.[metric.key] ?? []} now={nowSec} {windowSec} hint={metric.hint} hotPct={metric.hot} {t} />
               {/each}
             </ul>
             {#if row.agents.length}

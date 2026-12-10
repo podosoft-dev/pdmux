@@ -11,6 +11,7 @@
  * free — and two copies would drift into disagreeing about what a `HostView` looks
  * like, which is the failure this file prevents rather than the duplication.
  */
+import type { Page } from "@playwright/test";
 
 export type MockHost = Record<string, unknown>;
 
@@ -59,4 +60,19 @@ export function mockUpdate(shellPanes: number, sessionPanes: number, overrides: 
     sessionPanes,
     ...overrides,
   };
+}
+
+/**
+ * Answers every host's metric history with half an hour of minute samples, so the trend lines
+ * draw. The feed asks for the hosts the server rendered, so a host that should get a line must
+ * carry the id of one the account has.
+ */
+export async function mockMetricHistory(page: Page): Promise<void> {
+  await page.route(/\/api\/hosts\/[^/]+\/metrics/, (route) => {
+    const end = Math.floor(Date.now() / 1000);
+    const t = Array.from({ length: 30 }, (_, index) => end - (29 - index) * 60);
+    const wave = (base: number) => t.map((_, index) => Math.max(0, Math.min(100, base + 12 * Math.sin(index / 3))));
+    const hostId = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[3] ?? "");
+    return route.fulfill({ json: { hostId, t, cpu: wave(20), mem: wave(35), disk: wave(60), swap: wave(4), step: 60, window: 3600, latest: null } });
+  });
 }
