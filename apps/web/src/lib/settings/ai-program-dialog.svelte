@@ -1,0 +1,196 @@
+<script lang="ts">
+  /**
+   * One AI program definition: how the agent starts the CLI and recognises it. Used by
+   * the settings tab and by the workflow sheet, where a person can define the program
+   * they just typed without leaving the node.
+   *
+   * The form checks what the server checks (`aiProgramProblems`) and shows each problem
+   * under its field; a definition with a problem is not sent.
+   */
+  import { aiProgramProblems, argsOfTemplate, type AiProgramSpec } from "@pdmux/core";
+  import BotIcon from "@lucide/svelte/icons/bot";
+  import { untrack } from "svelte";
+  import { toast } from "svelte-sonner";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import { Input } from "#lib/components/ui/input/index.js";
+  import { Label } from "#lib/components/ui/label/index.js";
+  import { Switch } from "#lib/components/ui/switch/index.js";
+  import { errorCode } from "#lib/dashboard/api.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { aiProgramsApi, type AiProgramRow } from "#lib/workflows/programs.js";
+
+  let {
+    open = $bindable(false),
+    initial,
+    rowId,
+    builtin = false,
+    onSaved,
+  }: {
+    open?: boolean;
+    initial: AiProgramSpec;
+    /** The stored row being edited; null adds a new one. */
+    rowId: string | null;
+    /** The id is a built-in's: empty screen patterns keep the built-in's rules. */
+    builtin?: boolean;
+    onSaved?: (row: AiProgramRow) => void;
+  } = $props();
+
+  const i18n = getI18n();
+  const copy = $derived(i18n.t.aiPrograms);
+  type Draft = Record<"id" | "label" | "command" | "modelArgs" | "effortArgs" | "efforts" | "models" | "acceptEditsArgs" | "bypassArgs" | "processNames" | "listModels" | "readyPattern" | "busyPattern" | "waitingPattern" | "promptPattern", string> & { paste: boolean };
+  let draft = $state<Draft>(fromSpec(untrack(() => initial)));
+  let saving = $state(false);
+  let failure = $state<string | null>(null);
+  let touched = $state(false);
+  let content = $state<HTMLElement | null>(null);
+
+  $effect(() => {
+    if (open) {
+      draft = fromSpec(initial);
+      failure = null;
+      touched = false;
+    }
+  });
+
+  function fromSpec(spec: AiProgramSpec): Draft {
+    const words = (values: readonly string[]): string => values.join(" ");
+    const commas = (values: readonly string[]): string => values.join(", ");
+    return {
+      id: spec.id,
+      label: spec.label,
+      command: spec.command,
+      modelArgs: words(spec.modelArgs),
+      effortArgs: words(spec.effortArgs),
+      efforts: commas(spec.efforts),
+      models: commas(spec.models),
+      acceptEditsArgs: words(spec.acceptEditsArgs),
+      bypassArgs: words(spec.bypassArgs),
+      processNames: commas(spec.processNames),
+      listModels: words(spec.listModels),
+      readyPattern: spec.readyPattern ?? "",
+      busyPattern: spec.busyPattern ?? "",
+      waitingPattern: spec.waitingPattern ?? "",
+      promptPattern: spec.promptPattern ?? "",
+      paste: spec.paste,
+    };
+  }
+
+  function commaList(text: string): string[] {
+    return text.split(",").map((value) => value.trim()).filter((value) => value.length > 0);
+  }
+
+  const spec = $derived.by((): AiProgramSpec => {
+    const out: AiProgramSpec = {
+      id: draft.id.trim(),
+      label: draft.label.trim(),
+      command: draft.command.trim(),
+      modelArgs: argsOfTemplate(draft.modelArgs),
+      effortArgs: argsOfTemplate(draft.effortArgs),
+      efforts: commaList(draft.efforts),
+      models: commaList(draft.models),
+      acceptEditsArgs: argsOfTemplate(draft.acceptEditsArgs),
+      bypassArgs: argsOfTemplate(draft.bypassArgs),
+      processNames: commaList(draft.processNames),
+      listModels: argsOfTemplate(draft.listModels),
+      paste: draft.paste,
+    };
+    for (const field of ["readyPattern", "busyPattern", "waitingPattern", "promptPattern"] as const) {
+      if (draft[field].trim() !== "") out[field] = draft[field];
+    }
+    return out;
+  });
+  const problems = $derived(aiProgramProblems(spec));
+  const title = $derived.by(() => {
+    if (rowId) return fmt(copy.dialog.titleEdit, { program: initial.label || initial.id });
+    return builtin ? fmt(copy.customize, { program: initial.label || initial.id }) : copy.dialog.titleNew;
+  });
+
+  function problemOf(field: string): string | null {
+    if (!touched) return null;
+    const problem = problems.find((entry) => entry.field === field);
+    return problem ? ((copy.errors as Record<string, string>)[problem.code] ?? copy.errors.other) : null;
+  }
+
+  async function save(event: Event): Promise<void> {
+    event.preventDefault();
+    touched = true;
+    if (problems.length > 0 || saving) return;
+    saving = true;
+    failure = null;
+    try {
+      const row = rowId ? await aiProgramsApi.update(rowId, spec) : await aiProgramsApi.create(spec);
+      toast.success(fmt(copy.saved, { program: row.spec.label }));
+      open = false;
+      onSaved?.(row);
+    } catch (cause) {
+      const code = errorCode(cause);
+      failure = (copy.errors as Record<string, string>)[code] ?? copy.errors.other;
+    } finally {
+      saving = false;
+    }
+  }
+
+  const TEXT_FIELDS = [
+    { key: "command", hint: "commandHint", mono: true },
+    { key: "modelArgs", hint: "modelArgsHint", mono: true },
+    { key: "models", hint: "commaHint", mono: false },
+    { key: "effortArgs", hint: "effortArgsHint", mono: true },
+    { key: "efforts", hint: "commaHint", mono: false },
+    { key: "acceptEditsArgs", hint: "permissionHint", mono: true },
+    { key: "bypassArgs", hint: "permissionHint", mono: true },
+    { key: "processNames", hint: "processNamesHint", mono: false },
+    { key: "listModels", hint: null, mono: true },
+  ] as const;
+  const PATTERNS = ["readyPattern", "busyPattern", "waitingPattern", "promptPattern"] as const;
+</script>
+
+{#snippet field(key: keyof Draft & string, hint: string | null, mono: boolean, disabled = false)}
+  {@const problem = problemOf(key)}
+  <div class="grid content-start gap-1.5" data-testid={`ai-program-field-${key}`}>
+    <Label for={`ai-program-${key}`}>{(copy.dialog as Record<string, string>)[key] ?? key}</Label>
+    <Input id={`ai-program-${key}`} class={mono ? "font-mono text-sm" : ""} value={String(draft[key])} {disabled} aria-invalid={problem !== null}
+      oninput={(event) => { (draft as Record<string, unknown>)[key] = event.currentTarget.value; }} />
+    {#if problem}<p class="text-destructive text-xs" data-testid="ai-program-problem">{problem}</p>{/if}
+    {#if hint}<p class="text-muted-foreground text-xs">{(copy.dialog as Record<string, string>)[hint]}</p>{/if}
+  </div>
+{/snippet}
+
+<Dialog.Root bind:open>
+  <!-- Focus goes to the dialog, not its first field: on a phone a focused input raises the keyboard over the form. -->
+  <Dialog.Content bind:ref={content} tabindex={-1} class="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-2xl" data-testid="ai-program-dialog"
+    onOpenAutoFocus={(event) => { event.preventDefault(); content?.focus(); }}>
+    <Dialog.Header class="border-b p-4 pr-12">
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={BotIcon} />{title}</Dialog.Title>
+      <Dialog.Description>{copy.dialog.description}</Dialog.Description>
+    </Dialog.Header>
+    <form id="ai-program-form" class="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4" onsubmit={save}>
+      {#if failure}<p class="border-destructive/40 bg-destructive/5 text-destructive rounded-md border p-2 text-sm" role="alert" data-testid="ai-program-failure">{failure}</p>{/if}
+      <div class="grid gap-4 sm:grid-cols-2">
+        <div class="grid content-start gap-1.5" data-testid="ai-program-field-id">
+          <Label for="ai-program-id">{copy.dialog.id}</Label>
+          <Input id="ai-program-id" class="font-mono text-sm" value={draft.id} disabled={rowId !== null || builtin} aria-invalid={problemOf("id") !== null}
+            oninput={(event) => { draft.id = event.currentTarget.value; }} />
+          {#if problemOf("id")}<p class="text-destructive text-xs" data-testid="ai-program-problem">{problemOf("id")}</p>{/if}
+          <p class="text-muted-foreground text-xs">{copy.dialog.idHint}</p>
+        </div>
+        {@render field("label", null, false)}
+      </div>
+      {#each TEXT_FIELDS as entry (entry.key)}{@render field(entry.key, entry.hint, entry.mono)}{/each}
+      <fieldset class="grid gap-3 border-t pt-4">
+        <legend class="text-muted-foreground pt-4 text-xs font-medium uppercase">{copy.dialog.detection}</legend>
+        <p class="text-muted-foreground text-xs">{copy.dialog.detectionHint}{builtin ? ` ${copy.dialog.detectionBuiltin}` : ""}</p>
+        {#each PATTERNS as key (key)}{@render field(key, null, true)}{/each}
+        <Label class="flex items-center gap-2 font-normal">
+          <Switch checked={draft.paste} onCheckedChange={(checked) => { draft.paste = checked; }} data-testid="ai-program-paste" />
+          {copy.dialog.paste}
+        </Label>
+      </fieldset>
+    </form>
+    <Dialog.Footer class="mx-0 mb-0 flex-row justify-end gap-2 border-t p-4">
+      <Button variant="outline" onclick={() => (open = false)} disabled={saving}>{copy.dialog.cancel}</Button>
+      <Button type="submit" form="ai-program-form" disabled={saving} data-testid="ai-program-save">{saving ? copy.dialog.saving : copy.dialog.save}</Button>
+    </Dialog.Footer>
+  </Dialog.Content>
+</Dialog.Root>

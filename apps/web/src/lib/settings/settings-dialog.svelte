@@ -11,6 +11,7 @@
   import ServerIcon from "@lucide/svelte/icons/server";
   import SlidersIcon from "@lucide/svelte/icons/sliders-horizontal";
   import KeyIcon from "@lucide/svelte/icons/key-round";
+  import BotIcon from "@lucide/svelte/icons/bot";
   import CloudIcon from "@lucide/svelte/icons/cloud";
   import WrenchIcon from "@lucide/svelte/icons/wrench";
   import XIcon from "@lucide/svelte/icons/x";
@@ -23,6 +24,7 @@
   import HostPanel from "./panels/host.svelte";
   import FleetPanel from "./panels/fleet.svelte";
   import AccessPanel from "./panels/access.svelte";
+  import AiProgramsPanel from "./panels/ai-programs.svelte";
   import ConnectionPanel from "./panels/connection.svelte";
   import { useSettings, type SettingsTab } from "./settings-state.svelte.js";
   import { fleetPanelData, hostPanelData, settingsRead } from "./settings-data.js";
@@ -45,6 +47,7 @@
     { id: "hosts" as const, label: i18n.t.dash.hosts.title, icon: ServerIcon },
     { id: "fleet" as const, label: i18n.t.dash.fleet.title, icon: SlidersIcon },
     { id: "access" as const, label: i18n.t.dash.mcpTokens.title, icon: KeyIcon },
+    { id: "aiPrograms" as const, label: i18n.t.aiPrograms.title, icon: BotIcon },
     ...(data.desktopStatus.local ? [
       { id: "connection" as const, label: i18n.t.desktop.title, icon: CloudIcon },
       { id: "advanced" as const, label: i18n.t.desktop.preferences.advanced, icon: WrenchIcon },
@@ -132,6 +135,7 @@
                 {#each [fleetLocal, fleetServer] as panel, index (index)}{#if panel}<div class="h-full" hidden={(index === 1 ? "server" : "local") !== settings.target}><FleetPanel data={{ ...panel, desktopStatus: data.desktopStatus }} onTarget={target => { settings.target = target; }} /></div>{/if}{/each}
                 {#if settings.target === "local" ? !fleetLocal : !fleetServer}{@render loading()}{/if}
               {:else if item.id === "access"}<AccessPanel />
+              {:else if item.id === "aiPrograms"}<AiProgramsPanel canManage={data.canManage} />
               {:else if item.id === "connection"}{#if connection}<ConnectionPanel data={connection} refresh={refreshConnection} onConnectionChange={() => { fleetServer = null; }} />{:else}{@render loading()}{/if}
               {:else if item.id === "advanced"}<AdvancedSettings />{/if}
             {/if}
