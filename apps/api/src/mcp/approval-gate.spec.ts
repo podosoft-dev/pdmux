@@ -1,0 +1,137 @@
+import { describe, expect, it } from "bun:test";
+import { parseWorkflow, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
+
+import { AppException } from "../common/app-exception";
+import { approvalWeakening, assertGateKept } from "./approval-gate";
+
+/**
+ * start → build → gate(ship: deploy, stop: note)
+ *
+ * ⚠ EACH CASE IS A WAY PAST `gate` THAT NOBODY DECIDES. The tools refuse to decide an
+ * approval; these are the other doors, and the check has to close every one of them while
+ * leaving a person's ordinary edits alone.
+ */
+function flow(change: (nodes: WorkflowNode[], edges: WorkflowEdge[]) => void = () => undefined, extra: Partial<WorkflowDefinition> = {}): WorkflowDefinition {
+  const nodes: WorkflowNode[] = [
+    { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+    { id: "build", type: "notify", config: { title: "built" }, position: { x: 0, y: 100 } },
+    {
+      id: "gate",
+      type: "approval",
+      config: { title: "Ship it?", options: [{ id: "ship", label: "Ship" }, { id: "stop", label: "Stop" }] },
+      position: { x: 0, y: 200 },
+    },
+    { id: "deploy", type: "notify", config: { title: "deploying" }, position: { x: 0, y: 300 } },
+    { id: "after", type: "notify", config: { title: "deployed" }, position: { x: 0, y: 400 } },
+    { id: "note", type: "notify", config: { title: "stopped" }, position: { x: 200, y: 300 } },
+  ];
+  const edges: WorkflowEdge[] = [
+    { id: "e1", from: "start", to: "build", when: "success" },
+    { id: "e2", from: "build", to: "gate", when: "success" },
+    { id: "e3", from: "gate", to: "deploy", when: "ship" },
+    { id: "e4", from: "gate", to: "note", when: "stop" },
+    { id: "e5", from: "deploy", to: "after", when: "success" },
+  ];
+  change(nodes, edges);
+  const parsed = parseWorkflow({ schema: WORKFLOW_SCHEMA, name: "Ship", inputs: [], nodes, edges, ...extra });
+  if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+  return parsed.definition;
+}
+
+const gate = (nodes: WorkflowNode[]) => nodes.find((node) => node.id === "gate") as WorkflowNode;
+
+describe("[TC-PDMCP-106] a save that goes around an approval is refused", () => {
+  it("[TC-PDMCP-106] takes the approval out", () => {
+    const after = flow((nodes, edges) => {
+      nodes.splice(nodes.indexOf(gate(nodes)), 1);
+      edges.splice(0, edges.length, { id: "e1", from: "start", to: "build", when: "success" }, { id: "e2", from: "build", to: "deploy", when: "success" }, { id: "e5", from: "deploy", to: "after", when: "success" });
+      nodes.splice(nodes.findIndex((node) => node.id === "note"), 1);
+    });
+    expect(approvalWeakening(flow(), after)).toMatchObject({ approval: "gate", reason: expect.stringMatching(/takes out/) });
+  });
+
+  it("[TC-PDMCP-106] changes what the approval asks or which option leads on", () => {
+    const title = flow((nodes) => {
+      gate(nodes).config = { ...gate(nodes).config, title: "Ship it now" };
+    });
+    expect(approvalWeakening(flow(), title)?.reason).toMatch(/changes the approval gate/);
+    // The option that led to `stop` now carries the id that leads to `deploy`.
+    const options = flow((nodes) => {
+      gate(nodes).config = { title: "Ship it?", options: [{ id: "ship", label: "Stop" }, { id: "stop", label: "Ship" }] };
+    });
+    expect(approvalWeakening(flow(), options)?.reason).toMatch(/changes the approval gate/);
+    const lenient = flow((nodes) => {
+      gate(nodes).onError = "continue";
+    });
+    expect(approvalWeakening(flow(), lenient)?.reason).toMatch(/changes the approval gate/);
+  });
+
+  it("[TC-PDMCP-106] reconnects an edge in or out of the approval", () => {
+    // The options' edges swap: deciding "stop" now ships.
+    const rewired = flow((_nodes, edges) => {
+      (edges.find((edge) => edge.id === "e3") as WorkflowEdge).when = "stop";
+      (edges.find((edge) => edge.id === "e4") as WorkflowEdge).when = "ship";
+    });
+    expect(approvalWeakening(flow(), rewired)?.reason).toMatch(/reconnects the approval gate/);
+    const extraWayOut = flow((_nodes, edges) => {
+      edges.push({ id: "e6", from: "gate", to: "after", when: "stop" });
+    });
+    expect(approvalWeakening(flow(), extraWayOut)?.reason).toMatch(/adds a way out of the approval gate/);
+  });
+
+  it("[TC-PDMCP-106] adds a path that reaches what the approval guarded without passing it", () => {
+    const around = flow((_nodes, edges) => {
+      edges.push({ id: "e7", from: "build", to: "deploy", when: "failure" });
+    });
+    expect(approvalWeakening(flow(), around)).toMatchObject({ approval: "gate", reason: expect.stringMatching(/lets deploy run without passing/) });
+    // Two steps downstream counts too: the path need not end at the approval's direct child.
+    const deeper = flow((_nodes, edges) => {
+      edges.push({ id: "e8", from: "start", to: "after", when: "success" });
+    });
+    expect(approvalWeakening(flow(), deeper)?.reason).toMatch(/lets after run without passing/);
+  });
+
+  it("[TC-PDMCP-106] stops asking before a start, including a webhook's default", () => {
+    expect(approvalWeakening(flow(undefined, { requireStartApproval: true }), flow())?.reason).toMatch(/before a run starts/);
+    const webhook = (extra: Partial<WorkflowDefinition>) =>
+      flow((nodes) => {
+        nodes[0] = { id: "start", type: "trigger.webhook", config: {}, position: { x: 0, y: 0 } };
+      }, extra);
+    expect(approvalWeakening(webhook({}), webhook({ requireStartApproval: false }))?.reason).toMatch(/before a run starts/);
+    expect(approvalWeakening(webhook({}), webhook({ requireStartApproval: true }))).toBeNull();
+  });
+
+  it("[TC-PDMCP-106] leaves ordinary edits and new approvals alone", () => {
+    const ordinary = flow((nodes) => {
+      (nodes.find((node) => node.id === "deploy") as WorkflowNode).config = { title: "deploying v2" };
+      gate(nodes).position = { x: 40, y: 220 };
+      gate(nodes).name = "Release check";
+    });
+    expect(approvalWeakening(flow(), ordinary)).toBeNull();
+    // A second approval on the way in, and a new edge into the existing one: more gating, not less.
+    const more = flow((nodes, edges) => {
+      nodes.push({ id: "gate2", type: "approval", config: { title: "Really?", options: [{ id: "yes", label: "Yes" }] }, position: { x: 0, y: 500 } });
+      edges.push({ id: "e9", from: "after", to: "gate2", when: "success" });
+      nodes.push({ id: "lint", type: "notify", config: { title: "linted" }, position: { x: 200, y: 100 } });
+      edges.push({ id: "e10", from: "start", to: "lint", when: "success" });
+      edges.push({ id: "e11", from: "lint", to: "gate", when: "success" });
+    });
+    expect(approvalWeakening(flow(), more)).toBeNull();
+    expect(approvalWeakening(flow(), flow(undefined, { requireStartApproval: true }))).toBeNull();
+  });
+
+  it("[TC-PDMCP-106] refuses with APPROVAL_NEEDS_PERSON and the reason a token cannot", () => {
+    const around = flow((_nodes, edges) => {
+      edges.push({ id: "e7", from: "build", to: "deploy", when: "failure" });
+    });
+    let refused: unknown;
+    try {
+      assertGateKept(flow(), around);
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toBeInstanceOf(AppException);
+    expect(refused).toMatchObject({ code: "APPROVAL_NEEDS_PERSON", statusCode: 403, details: { approval: "gate" } });
+    expect((refused as Error).message).toMatch(/gone around without deciding/);
+  });
+});

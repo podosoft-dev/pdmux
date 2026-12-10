@@ -195,6 +195,41 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     vmCreate: (input) => note(`vmCreate:${input.label}`, { hostId: "h-vm" }),
     vmDeletePlan: (hostId) => note(`vmDeletePlan:${hostId}`, plan({ hostId, confirmName: "build-01" })),
     vmDelete: (hostId, confirmName) => note(`vmDelete:${hostId}:${confirmName}`, { hostId }),
+    workflowsList: () => note("workflowsList", { workflows: [] }),
+    workflowGet: (workflowId) => note(`workflowGet:${workflowId}`, { id: workflowId }),
+    workflowExport: (workflowId) => note(`workflowExport:${workflowId}`, { schema: "pdmux.workflow/v1" }),
+    workflowCreate: () => {
+      calls.push("workflowCreate");
+      // How the API refuses a document: a code, and the issues as details.
+      return Promise.reject(Object.assign(new Error("The workflow is not valid"), {
+        code: "WORKFLOW_INVALID",
+        details: { issues: [{ path: "nodes[1].config.text", code: "FIELD_REQUIRED", message: "text is required", nodeId: "send" }] },
+      }));
+    },
+    workflowUpdate: (workflowId) => note(`workflowUpdate:${workflowId}`, { id: workflowId }),
+    workflowSetEnabled: (workflowId, enabled) => note(`workflowSetEnabled:${workflowId}:${enabled}`, { id: workflowId, enabled }),
+    workflowDeletePlan: (workflowId) =>
+      note(`workflowDeletePlan:${workflowId}`, { willDestroy: [{ type: "workflow", id: workflowId, label: "nightly" }], reversible: false, retryWith: { workflowId, confirm: true } }),
+    workflowDelete: (workflowId) => note(`workflowDelete:${workflowId}`, { id: workflowId, name: "nightly" }),
+    workflowRunStart: (workflowId) =>
+      note(`workflowRunStart:${workflowId}`, { run: { id: "run-1", status: workflowId === "gated" ? "pending" : "queued", revision: 0, workflowId } }),
+    workflowRunsList: () => note("workflowRunsList", { runs: [] }),
+    workflowRunGet: (runId) => note(`workflowRunGet:${runId}`, { id: runId }),
+    workflowRunCancel: (runId) => note(`workflowRunCancel:${runId}`, {}),
+    workflowRunPause: (runId) => note(`workflowRunPause:${runId}`, {}),
+    workflowRunResume: (runId) => note(`workflowRunResume:${runId}`, {}),
+    workflowStepRetry: (runId, stepId) => note(`workflowStepRetry:${runId}:${stepId}`, {}),
+    workflowStepSkip: (runId, stepId) => note(`workflowStepSkip:${runId}:${stepId}`, {}),
+    workflowRunEdit: (runId, edit) => {
+      calls.push(`workflowRunEdit:${runId}:${JSON.stringify(edit)}`);
+      return Promise.reject(Object.assign(new Error("The run moved on since it was read; look at it again"), { code: "RUN_REVISION_CHANGED", details: { revision: 7 } }));
+    },
+    workflowApprovals: () =>
+      note("workflowApprovals", [
+        { stepId: "s-1", runId: "run-9", workflowId: "w-1", workflowName: "nightly", kind: "step", title: "Ship it?", message: "", options: [{ id: "yes", label: "Yes" }], ownerName: "Dana", createdAt: "2026-12-10T00:00:00.000Z", deadlineAt: null },
+      ]),
+    aiPrograms: (hostId) => note(`aiPrograms:${hostId ?? "all"}`, { programs: [], hosts: [] }),
+    httpConnections: () => note("httpConnections", [{ name: "ci", origin: "https://ci.example.test" }]),
     run: (hostId, input) => {
       calls.push(`run:${hostId}`);
       return Promise.resolve({
@@ -663,5 +698,134 @@ describe("[TC-PDVM-036] the VM tools, by tier", () => {
     const done = body(await client.callTool({ name: "vm_delete", arguments: dry.retryWith as Record<string, unknown> }));
     expect(done.pdmux).toBe("done");
     expect(gateway.calls).toContain(`vmDelete:${HOST_A}:build-01`);
+  });
+});
+
+/** The workflow tools, by the tier that may call them — written out, not imported. */
+const WORKFLOW_READ = [
+  "workflow_list",
+  "workflow_get",
+  "workflow_export",
+  "workflow_runs_list",
+  "workflow_run_get",
+  "workflow_approvals_list",
+  "ai_programs_list",
+  "http_connections_list",
+];
+const WORKFLOW_OPERATE = [
+  "workflow_create",
+  "workflow_update",
+  "workflow_set_enabled",
+  "workflow_delete",
+  "workflow_run_start",
+  "workflow_run_cancel",
+  "workflow_run_pause",
+  "workflow_run_resume",
+  "workflow_step_retry",
+  "workflow_step_skip",
+  "workflow_run_edit",
+];
+
+function textOf(result: Awaited<ReturnType<Client["callTool"]>>): string {
+  return (result.content as { type: string; text: string }[])[0]?.text ?? "";
+}
+
+describe("[TC-PDMCP-104] workflows through a fleet token", () => {
+  it("[TC-PDMCP-104] reads at read, changes at operate, and a host key has none of it", async () => {
+    const read = (await (await connectFleet("read")).client.listTools()).tools.map((tool) => tool.name);
+    const operate = (await (await connectFleet("operate")).client.listTools()).tools.map((tool) => tool.name);
+    const host = (await (await connect(true)).client.listTools()).tools.map((tool) => tool.name);
+    expect(read).toEqual(expect.arrayContaining(WORKFLOW_READ));
+    expect(read.filter((name) => WORKFLOW_OPERATE.includes(name))).toEqual([]);
+    expect(operate).toEqual(expect.arrayContaining([...WORKFLOW_READ, ...WORKFLOW_OPERATE]));
+    expect(host.filter((name) => /workflow|ai_programs|http_connections/.test(name))).toEqual([]);
+  });
+
+  it("[TC-PDMCP-104] returns a refused definition's issues, so the model can fix the field it names", async () => {
+    const { client } = await connectFleet("operate");
+    const result = await client.callTool({ name: "workflow_create", arguments: { definition: { name: "x" } } });
+    expect(result.isError).toBe(true);
+    const [first, second] = textOf(result).split("\n");
+    expect(first).toBe("WORKFLOW_INVALID: The workflow is not valid");
+    expect(JSON.parse(second ?? "{}")).toEqual({ details: { issues: [expect.objectContaining({ path: "nodes[1].config.text", nodeId: "send" })] } });
+  });
+
+  it("[TC-PDMCP-104] plans a delete without confirm and deletes only with its own retryWith", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    const planned = body(await client.callTool({ name: "workflow_delete", arguments: { workflowId: "w-1" } }));
+    expect(planned.pdmux).toBe("dry-run");
+    expect(gateway.calls).toEqual(["workflowDeletePlan:w-1"]);
+    await client.callTool({ name: "workflow_delete", arguments: planned.retryWith as Record<string, unknown> });
+    expect(gateway.calls).toEqual(["workflowDeletePlan:w-1", "workflowDelete:w-1"]);
+  });
+
+  it("[TC-PDMCP-104] takes a schedule as a shape and a zone, never a cron the model worked out", async () => {
+    const { client } = await connectFleet("operate");
+    const create = (await client.listTools()).tools.find((tool) => tool.name === "workflow_create");
+    const schedule = (create?.inputSchema.properties as Record<string, { description?: string; properties?: Record<string, unknown> }>).schedule;
+    expect(Object.keys(schedule?.properties ?? {})).toEqual(["shape", "timeZone"]);
+    expect(schedule?.description).toMatch(/UTC/);
+  });
+});
+
+describe("[TC-PDMCP-105] runs through a fleet token", () => {
+  it("[TC-PDMCP-105] passes a run edit through as given, and a stale revision comes back with the revision now", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    const edit = { runId: "run-1", revision: 3, action: "update", nodeId: "send", node: { config: { text: "hi" } } };
+    const result = await client.callTool({ name: "workflow_run_edit", arguments: edit });
+    expect(gateway.calls).toEqual([`workflowRunEdit:run-1:${JSON.stringify({ revision: 3, action: "update", nodeId: "send", node: { config: { text: "hi" } } })}`]);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('"revision":7');
+  });
+
+  it("[TC-PDMCP-105] says a run that waits for its start approval waits for a person, and where", async () => {
+    const { client } = await connectFleet("operate");
+    const gated = body(await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "gated" } }));
+    expect(gated).toMatchObject({ waitingForPerson: true, decideAt: "https://pdmux.example.test/workflows/runs/run-1" });
+    const plain = body(await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "plain" } }));
+    expect(plain.waitingForPerson).toBeUndefined();
+  });
+});
+
+describe("[TC-PDMCP-106] no token decides an approval", () => {
+  it("[TC-PDMCP-106] offers no tool that decides, at any tier", async () => {
+    for (const tier of ["read", "operate", "admin"] as const) {
+      const names = (await (await connectFleet(tier)).client.listTools()).tools.map((tool) => tool.name);
+      expect(names.filter((name) => /decide|approve|reject/.test(name))).toEqual([]);
+    }
+  });
+
+  it("[TC-PDMCP-106] lists approvals with where a person decides and why the token cannot", async () => {
+    const { client } = await connectFleet("admin");
+    const listed = body(await client.callTool({ name: "workflow_approvals_list", arguments: {} })) as {
+      approvals: { decideAt: string }[];
+      whoDecides: string;
+    };
+    expect(listed.approvals[0]?.decideAt).toBe("https://pdmux.example.test/workflows/runs/run-9");
+    expect(listed.whoDecides).toMatch(/gone around without deciding/);
+  });
+
+  it("[TC-PDMCP-106] warns before the calls the API refuses for an approval", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    for (const name of ["workflow_step_skip", "workflow_run_edit", "workflow_update"]) {
+      expect(tools.find((tool) => tool.name === name)?.description).toMatch(/APPROVAL_NEEDS_PERSON/);
+    }
+  });
+});
+
+describe("[TC-PDMCP-107] programs and connections are read, and a connection's headers never cross", () => {
+  it("[TC-PDMCP-107] reads both at the read tier", async () => {
+    const { client, gateway } = await connectFleet("read");
+    await client.callTool({ name: "ai_programs_list", arguments: {} });
+    const connections = JSON.parse(textOf(await client.callTool({ name: "http_connections_list", arguments: {} }))) as unknown[];
+    expect(gateway.calls).toEqual(["aiPrograms:all", "httpConnections"]);
+    expect(connections).toEqual([{ name: "ci", origin: "https://ci.example.test" }]);
+  });
+
+  it("[TC-PDMCP-107] has no tool that writes a connection or program, and no argument named for a secret", async () => {
+    const tools = (await (await connectFleet("admin")).client.listTools()).tools;
+    expect(tools.filter((tool) => /http_connection_|ai_program_/.test(tool.name))).toEqual([]);
+    const fields = tools.flatMap((tool) => Object.keys((tool.inputSchema.properties as Record<string, unknown>) ?? {}));
+    expect(fields.filter((field) => /header|secret|token|password/i.test(field))).toEqual([]);
   });
 });

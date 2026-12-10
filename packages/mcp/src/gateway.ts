@@ -363,6 +363,64 @@ export interface VmCreateRequest {
   idempotencyKey?: string;
 }
 
+/**
+ * A schedule as the workflow editor draws it. Every time is wall-clock time in `timeZone`;
+ * the server stores it the way the editor does (`storeSchedule` in `@pdmux/core`): a cron in
+ * UTC when that is exact, else the cron in the zone.
+ */
+export type WorkflowScheduleShape =
+  | { kind: "minutes"; every: number; start: number }
+  | { kind: "hours"; every: number; start: number; minute: number }
+  | { kind: "daily"; hour: number; minute: number }
+  | { kind: "weekdays"; hour: number; minute: number }
+  | { kind: "weekly"; days: number[]; hour: number; minute: number }
+  | { kind: "monthly"; day: number; hour: number; minute: number };
+
+export interface WorkflowScheduleInput {
+  shape: WorkflowScheduleShape;
+  /** An IANA zone, such as `Asia/Seoul`. */
+  timeZone: string;
+}
+
+/** A change to a step still ahead in one run, at the revision the caller read. */
+export interface WorkflowRunEditInput {
+  revision: number;
+  action: "update" | "delete" | "insert";
+  nodeId: string;
+  position?: "before" | "after";
+  node?: Record<string, unknown>;
+}
+
+/** A run as a start answers it: enough to say whether a person has to act first. */
+export interface WorkflowRunStarted {
+  run: { id: string; status: string; revision: number; workflowId: string };
+}
+
+/** One approval waiting on a person. */
+export interface WorkflowApprovalBrief {
+  stepId: string;
+  runId: string;
+  workflowId: string;
+  workflowName: string | null;
+  /** `start`: the run waits to begin. `step`: an approval node in the flow. */
+  kind: string;
+  title: string;
+  message: string;
+  options: { id: string; label: string }[];
+  ownerName: string;
+  createdAt: string;
+  deadlineAt: string | null;
+}
+
+/**
+ * Why no tool decides an approval, and why the tools that could go around one refuse.
+ * One sentence in one place: the tool results and the API's refusals both carry it.
+ */
+export const APPROVAL_GATE_NOTE =
+  "An approval is a person's gate on what an AI runs. A credential an AI holds cannot answer it, skip it, or edit or rewire the " +
+  "workflow so that runs no longer pass it: the gate can be gone around without deciding, so each of those is refused here. " +
+  "Tell the person where to decide (decideAt) and wait; read the run again with workflow_run_get.";
+
 export interface PdmuxFleetGateway {
   listHosts(filter: { onlineOnly?: boolean; tag?: string; query?: string }): Promise<HostBrief[]>;
 
@@ -417,4 +475,36 @@ export interface PdmuxFleetGateway {
   sessionLease(ref: SessionRef, ttlSec: number): Promise<SessionLeaseInfo>;
   sessionRelease(leaseId: string): Promise<{ released: boolean }>;
   dispatchStatus(dispatchId: string): Promise<DispatchOutcome>;
+
+  /*
+   * Workflows, as the dashboard's own routes reach them: the same service, the token's
+   * scope, and the token's person as the actor. A refusal carries its code, and a
+   * definition the server refuses carries its issues (`details.issues`).
+   */
+  workflowsList(): Promise<unknown>;
+  /** The workflow, its current definition and its versions. */
+  workflowGet(workflowId: string): Promise<unknown>;
+  /** A version's definition exactly as saved; importing it gives the same workflow. */
+  workflowExport(workflowId: string, version?: number): Promise<unknown>;
+  workflowCreate(input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown>;
+  workflowUpdate(workflowId: string, input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown>;
+  workflowSetEnabled(workflowId: string, enabled: boolean): Promise<unknown>;
+  /** Read-only, like every plan here. */
+  workflowDeletePlan(workflowId: string): Promise<DestroyPlan>;
+  workflowDelete(workflowId: string): Promise<{ id: string; name: string }>;
+  workflowRunStart(workflowId: string, inputs: Record<string, unknown>): Promise<WorkflowRunStarted>;
+  workflowRunsList(filter: { workflowId?: string; status?: string; limit?: number }): Promise<unknown>;
+  workflowRunGet(runId: string): Promise<unknown>;
+  workflowRunCancel(runId: string, revision?: number): Promise<unknown>;
+  workflowRunPause(runId: string, revision: number): Promise<unknown>;
+  workflowRunResume(runId: string, revision: number): Promise<unknown>;
+  workflowStepRetry(runId: string, stepId: string, revision: number): Promise<unknown>;
+  workflowStepSkip(runId: string, stepId: string, revision: number): Promise<unknown>;
+  workflowRunEdit(runId: string, edit: WorkflowRunEditInput): Promise<unknown>;
+  /** Approvals this token's person could decide in the dashboard. Nothing here decides one. */
+  workflowApprovals(): Promise<WorkflowApprovalBrief[]>;
+  /** The programs a workflow can start (built-in and configured), and which are installed where. */
+  aiPrograms(hostId?: string): Promise<unknown>;
+  /** Each connection's name and origin. Its headers never leave the server. */
+  httpConnections(): Promise<{ name: string; origin: string }[]>;
 }

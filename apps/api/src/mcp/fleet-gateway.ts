@@ -18,7 +18,13 @@ import type {
   PdmuxTier,
   VmCreateRequest,
   VmPowerAction,
+  WorkflowApprovalBrief,
+  WorkflowRunEditInput,
+  WorkflowRunStarted,
+  WorkflowScheduleInput,
 } from "@pdmux/mcp";
+import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
+import { applyRunEdit, isTimeZone, parseWorkflow, storeSchedule, type RunEdit, type RunEditNode } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
@@ -30,6 +36,11 @@ import { MetricsService } from "../metrics/metrics.service";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import type { SessionDispatchService } from "../automation/session-dispatch.service";
 import { AppException } from "../common/app-exception";
+import type { AiProgramsService } from "../ai-programs/ai-programs.service";
+import type { HttpConnectionsService } from "../http-connections/http-connections.service";
+import type { WorkflowRunStatus } from "../workflows/workflow.entity";
+import type { WorkflowActor, WorkflowsService } from "../workflows/workflows.service";
+import { assertGateKept } from "./approval-gate";
 import { activityBrief, enrollmentReport, metricsReport, sessionsReport, usageReport } from "./host-reports";
 
 /** How long a session tool waits for its outcome before answering with the dispatch id. */
@@ -60,6 +71,24 @@ export interface FleetVmTools {
   deletePlan(scope: string, hostId: string): Promise<DestroyPlan>;
   remove(scope: string, hostId: string, confirmName: string, actor: VmToolActor): Promise<{ name: string }>;
 }
+
+/**
+ * Workflows for the workflow_* tools, when this server runs the workflow module: the same
+ * service the dashboard's routes call, and the two lists an author needs beside it.
+ */
+export interface FleetWorkflowTools {
+  service: Pick<
+    WorkflowsService,
+    | "list" | "get" | "create" | "update" | "setEnabled" | "remove" | "versions" | "definition"
+    | "runManual" | "listRuns" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals"
+  >;
+  /** `workflowsEnabled`: starting anything needs it, as on the routes; reading and changing do not. */
+  enabled: () => Promise<boolean>;
+  programs: Pick<AiProgramsService, "catalog">;
+  connections: Pick<HttpConnectionsService, "list">;
+}
+
+const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled"];
 
 /**
  * A whole fleet's view of pdmux, assembled from the same services the dashboard's
@@ -101,6 +130,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       vm?: FleetVmTools | null;
       /** Automated input into sessions; `null` until the composition root provides it. */
       sessions?: FleetSessionTools | null;
+      /** `null` on a server without the workflow module; the workflow tools then answer WORKFLOWS_UNAVAILABLE. */
+      workflows?: FleetWorkflowTools | null;
     },
   ) {}
 
@@ -574,6 +605,229 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return outcomeOf(await this.dispatcher.waitFor(this.scope, row.id, SESSION_TOOL_WAIT_MS));
   }
 
+  // ---------------------------------------------------------------- workflows
+
+  private get workflows(): FleetWorkflowTools {
+    if (!this.deps.workflows) {
+      throw Object.assign(new Error("Workflows are not available on this server"), { code: "WORKFLOWS_UNAVAILABLE" });
+    }
+    return this.deps.workflows;
+  }
+
+  /**
+   * The token's person, with the authority the token has now.
+   *
+   * ⚠ `canManage` IS THE EFFECTIVE ADMIN TIER, and it is the only thing the service asks.
+   * What the dashboard reserves for a fleet administrator (a CLI that asks before nothing,
+   * a webhook that starts without approval, another person's workflow) the service checks
+   * against it — the same check, not a second copy here, so an operate token cannot do
+   * through MCP what its person could not do on the page without being an administrator.
+   * The name is how the run and its versions show it: a change made through MCP reads "MCP".
+   */
+  private get workflowActor(): WorkflowActor {
+    return { id: this.identity.userId, name: "MCP", canManage: this.tier === "admin" };
+  }
+
+  async workflowsList(): Promise<unknown> {
+    return { workflows: await this.workflows.service.list(this.scope) };
+  }
+
+  async workflowGet(workflowId: string): Promise<unknown> {
+    const { service } = this.workflows;
+    const workflow = await service.get(this.scope, workflowId);
+    return { workflow, versions: await service.versions(this.scope, workflowId) };
+  }
+
+  async workflowExport(workflowId: string, version?: number): Promise<unknown> {
+    return this.workflows.service.definition(this.scope, workflowId, version);
+  }
+
+  async workflowCreate(input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown> {
+    const { definition, schedule } = withSchedule(input.definition, input.schedule);
+    const created = await this.workflows.service.create(this.scope, this.workflowActor, definition);
+    this.deps.audit({ tool: "workflow_create", target: { type: "workflow", id: created.id, label: created.name }, metadata: { version: created.currentVersion, nodes: created.definition.nodes.length } });
+    return { workflow: created, ...(schedule ? { schedule } : {}) };
+  }
+
+  /**
+   * ⚠ A NEW VERSION MAY NOT WEAKEN AN APPROVAL THE CURRENT ONE HAS. Runs take the version
+   * they start with, so a version that drops or routes around a gate is a run with no gate,
+   * started by the same token a moment later. A document the parser refuses goes on to the
+   * service, which answers with its issues.
+   */
+  async workflowUpdate(workflowId: string, input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown> {
+    const { service } = this.workflows;
+    const { definition, schedule } = withSchedule(input.definition, input.schedule);
+    const parsed = parseWorkflow(definition);
+    if (parsed.ok) {
+      const current = await service.definition(this.scope, workflowId);
+      try {
+        assertGateKept(current, parsed.definition);
+      } catch (error) {
+        this.deps.audit({ tool: "workflow_update", target: { type: "workflow", id: workflowId }, metadata: { refused: "APPROVAL_NEEDS_PERSON" } });
+        throw error;
+      }
+    }
+    const updated = await service.update(this.scope, workflowId, this.workflowActor, definition);
+    this.deps.audit({ tool: "workflow_update", target: { type: "workflow", id: updated.id, label: updated.name }, metadata: { version: updated.currentVersion, nodes: updated.definition.nodes.length } });
+    return { workflow: updated, ...(schedule ? { schedule } : {}) };
+  }
+
+  async workflowSetEnabled(workflowId: string, enabled: boolean): Promise<unknown> {
+    const updated = await this.workflows.service.setEnabled(this.scope, workflowId, this.workflowActor, enabled);
+    this.deps.audit({ tool: "workflow_set_enabled", target: { type: "workflow", id: updated.id, label: updated.name }, metadata: { enabled } });
+    return { workflow: updated };
+  }
+
+  async workflowDeletePlan(workflowId: string): Promise<DestroyPlan> {
+    const { service } = this.workflows;
+    const workflow = await service.get(this.scope, workflowId);
+    const versions = await service.versions(this.scope, workflowId);
+    const runs = await service.listRuns(this.scope, { workflowId, limit: 200 });
+    const open = runs.filter((run) => ["pending", "queued", "running", "paused", "needs-attention"].includes(run.status)).length;
+    this.deps.audit({ tool: "workflow_delete", target: { type: "workflow", id: workflowId, label: workflow.name }, metadata: { dryRun: true, confirmed: false } });
+    return {
+      willDestroy: [
+        { type: "workflow", id: workflowId, label: workflow.name },
+        { type: "workflow-version", count: versions.length },
+        { type: "workflow-run", count: runs.length, note: `${runs.length >= 200 ? "at least " : ""}every run's history and steps go with it` },
+        ...(open > 0 ? [{ type: "open-run", count: open, note: "the delete is refused until these are cancelled (workflow_run_cancel)" }] : []),
+      ],
+      reversible: false,
+      retryWith: { workflowId, confirm: true },
+    };
+  }
+
+  async workflowDelete(workflowId: string): Promise<{ id: string; name: string }> {
+    const removed = await this.workflows.service.remove(this.scope, workflowId, this.workflowActor);
+    this.deps.audit({ tool: "workflow_delete", target: { type: "workflow", id: removed.id, label: removed.name }, metadata: { dryRun: false, confirmed: true } });
+    return removed;
+  }
+
+  /**
+   * The service starts it as the dashboard's button does — including a start approval: a
+   * workflow that asks before each start leaves the run `pending` for a person.
+   */
+  async workflowRunStart(workflowId: string, inputs: Record<string, unknown>): Promise<WorkflowRunStarted> {
+    const { service, enabled } = this.workflows;
+    if (!(await enabled())) throw Object.assign(new Error("Workflows are turned off on this server"), { code: "WORKFLOWS_DISABLED" });
+    const run = await service.runManual(this.scope, workflowId, this.workflowActor, inputs);
+    // Input keys are recorded, their values are not: an input can be a prompt.
+    this.deps.audit({ tool: "workflow_run_start", target: { type: "workflow", id: workflowId }, metadata: { runId: run.id, status: run.status, inputKeys: Object.keys(inputs).slice(0, 32) } });
+    return { run };
+  }
+
+  async workflowRunsList(filter: { workflowId?: string; status?: string; limit?: number }): Promise<unknown> {
+    const status = RUN_STATUSES.find((value) => value === filter.status);
+    return {
+      runs: await this.workflows.service.listRuns(this.scope, {
+        ...(filter.workflowId ? { workflowId: filter.workflowId } : {}),
+        ...(status ? { status } : {}),
+        limit: filter.limit ?? 20,
+      }),
+    };
+  }
+
+  async workflowRunGet(runId: string): Promise<unknown> {
+    return this.workflows.service.getRun(this.scope, runId);
+  }
+
+  async workflowRunCancel(runId: string, revision?: number): Promise<unknown> {
+    const run = await this.workflows.service.cancelRun(this.scope, runId, this.workflowActor, revision);
+    this.deps.audit({ tool: "workflow_run_cancel", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId } });
+    return { run };
+  }
+
+  async workflowRunPause(runId: string, revision: number): Promise<unknown> {
+    const run = await this.workflows.service.pauseRun(this.scope, runId, this.workflowActor, revision);
+    this.deps.audit({ tool: "workflow_run_pause", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId, revision: run.revision } });
+    return { run };
+  }
+
+  async workflowRunResume(runId: string, revision: number): Promise<unknown> {
+    const run = await this.workflows.service.resumeRun(this.scope, runId, this.workflowActor, revision);
+    this.deps.audit({ tool: "workflow_run_resume", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId, revision: run.revision } });
+    return { run };
+  }
+
+  /** Trying an approval again asks the person again, so it stays open to a token. */
+  async workflowStepRetry(runId: string, stepId: string, revision: number): Promise<unknown> {
+    const result = await this.workflows.service.retryStep(this.scope, runId, stepId, this.workflowActor, revision);
+    this.deps.audit({ tool: "workflow_step_retry", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, stepId, nodeId: result.nodeId, outcome: result.outcome } });
+    return result;
+  }
+
+  /** ⚠ SKIPPING AN APPROVAL IS DECIDING IT: one that timed out stops the run, and passing over it lets the run on. */
+  async workflowStepSkip(runId: string, stepId: string, revision: number): Promise<unknown> {
+    const { service } = this.workflows;
+    const run = await service.getRun(this.scope, runId);
+    const step = run.steps.find((candidate) => candidate.id === stepId);
+    if (step?.nodeType === "approval") {
+      this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { stepId, refused: "APPROVAL_NEEDS_PERSON" } });
+      throw new AppException("APPROVAL_NEEDS_PERSON", `Skipping the approval ${step.nodeId} would decide it. ${APPROVAL_NOTE}`, 403, { approval: step.nodeId });
+    }
+    const result = await service.skipStep(this.scope, runId, stepId, this.workflowActor, revision);
+    this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, stepId, nodeId: result.nodeId } });
+    return result;
+  }
+
+  /**
+   * ⚠ THE EDIT IS TRIED ON THE RUN'S OWN COPY FIRST, read-only, and refused when it would
+   * take out, change or route around an approval still ahead. An edit the engine itself
+   * refuses (a stale revision, a step already started) goes on to it for its own answer.
+   */
+  async workflowRunEdit(runId: string, edit: WorkflowRunEditInput): Promise<unknown> {
+    const { service } = this.workflows;
+    const run = await service.getRun(this.scope, runId);
+    // ⚠ THE PREVIEW HOLDS ONLY AT THE REVISION IT READ. A run's definition changes only with
+    // its revision, and the engine applies an edit only at the revision it is given — so
+    // when the two agree here, the definition checked is the one the edit will change.
+    if (run.revision !== edit.revision) {
+      throw new AppException("RUN_REVISION_CHANGED", "The run moved on since it was read; look at it again", 409, { revision: run.revision });
+    }
+    // Null is "as its version has it" — an un-edited run is checked against that, not skipped.
+    const definition = run.definition ?? (await service.definition(this.scope, run.workflowId, run.version));
+    const started = new Set(run.steps.filter((step) => step.started).map((step) => step.nodeId));
+    const preview = applyRunEdit(definition, runEditOf(edit), started);
+    if (preview.ok) {
+      try {
+        assertGateKept(definition, preview.definition);
+      } catch (error) {
+        this.deps.audit({ tool: "workflow_run_edit", target: { type: "workflow-run", id: runId }, metadata: { action: edit.action, nodeId: edit.nodeId, refused: "APPROVAL_NEEDS_PERSON" } });
+        throw error;
+      }
+    }
+    const result = await service.editRun(this.scope, runId, this.workflowActor, edit);
+    // Ids and setting names only: a step's settings can hold a prompt.
+    this.deps.audit({ tool: "workflow_run_edit", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, action: edit.action, nodeId: edit.nodeId, fields: result.fields, revision: result.run.revision } });
+    return result;
+  }
+
+  async workflowApprovals(): Promise<WorkflowApprovalBrief[]> {
+    return this.workflows.service.pendingApprovals(this.scope, this.workflowActor);
+  }
+
+  async aiPrograms(hostId?: string): Promise<unknown> {
+    const { programs } = this.workflows;
+    const hosts = hostId ? [await this.deps.hosts.get(this.scope, hostId)] : await this.deps.hosts.list(this.scope);
+    return {
+      programs: await programs.catalog(this.scope),
+      hosts: hosts.map((host) => ({
+        hostId: host.id,
+        label: host.label,
+        // Null is "this agent has not said", not "nothing installed".
+        installed: host.aiPrograms ? host.aiPrograms.programs : null,
+        checkedAt: host.aiPrograms ? host.aiPrograms.checkedAt : null,
+      })),
+    };
+  }
+
+  /** ⚠ NAME AND ORIGIN ONLY. A connection's headers are its secrets, and they stay on the server. */
+  async httpConnections(): Promise<{ name: string; origin: string }[]> {
+    const rows = await this.workflows.connections.list(this.scope);
+    return rows.map((row) => ({ name: row.name, origin: row.origin }));
+  }
+
   private offer(
     hostId: string,
     hostLabel: string,
@@ -622,4 +876,37 @@ function outcomeOf(row: SessionDispatch): DispatchOutcome {
     activity: row.activity ? activityBrief(row.activity) : null,
     ...(row.action === "screen" && row.lines ? { lines: row.lines } : {}),
   };
+}
+
+const APPROVAL_NOTE = APPROVAL_GATE_NOTE;
+
+/** The engine's edit from the tool's arguments; what the engine does not take is dropped. */
+function runEditOf(edit: WorkflowRunEditInput): RunEdit {
+  // The engine validates the node itself (NODE_TYPE_INVALID, WORKFLOW_INVALID); this is the tool's object, passed on.
+  const node = { config: {}, ...(edit.node ?? {}) } as RunEditNode & { type: string };
+  if (edit.action === "delete") return { action: "delete", nodeId: edit.nodeId };
+  if (edit.action === "insert") return { action: "insert", nodeId: edit.nodeId, position: edit.position ?? "after", node };
+  return { action: "update", nodeId: edit.nodeId, node };
+}
+
+/**
+ * A schedule given as a shape and a zone, written into the trigger the way the editor writes
+ * it (`storeSchedule`: a cron in UTC when exact, else the cron in the zone).
+ *
+ * ⚠ AN UNKNOWN ZONE IS REFUSED, NOT READ AS UTC. The editor's own zone is the browser's and
+ * always valid; a zone a model typed is neither, and falling back would move every run.
+ */
+function withSchedule(raw: Record<string, unknown>, schedule: WorkflowScheduleInput | undefined): { definition: Record<string, unknown>; schedule?: { cron: string; timezone: string; exact: boolean } } {
+  if (!schedule) return { definition: raw };
+  const refuse = (code: string, message: string): never => {
+    throw new AppException("WORKFLOW_INVALID", message, 400, { issues: [{ path: "schedule", code, message }] });
+  };
+  if (!isTimeZone(schedule.timeZone)) refuse("TIMEZONE_INVALID", `${schedule.timeZone} is not an IANA time zone`);
+  const nodes = Array.isArray(raw.nodes) ? (raw.nodes as unknown[]) : [];
+  const at = nodes.findIndex((node) => typeof node === "object" && node !== null && (node as { type?: unknown }).type === "trigger.schedule");
+  if (at < 0) refuse("SCHEDULE_WITHOUT_TRIGGER", "A schedule is for a workflow whose trigger is trigger.schedule");
+  const stored = storeSchedule(schedule.shape, schedule.timeZone);
+  const trigger = nodes[at] as { config?: Record<string, unknown> };
+  const next = nodes.map((node, index) => (index === at ? { ...trigger, config: { ...(trigger.config ?? {}), cron: stored.cron, timezone: stored.timezone } } : node));
+  return { definition: { ...raw, nodes: next }, schedule: stored };
 }

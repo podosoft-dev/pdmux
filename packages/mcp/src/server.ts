@@ -2,7 +2,14 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { destructive, needsInput } from "./confirm.js";
-import { VM_POWER_ACTIONS, type FleetIdentity, type PdmuxFleetGateway, type PdmuxHostGateway, type PdmuxTier } from "./gateway.js";
+import {
+  APPROVAL_GATE_NOTE,
+  VM_POWER_ACTIONS,
+  type FleetIdentity,
+  type PdmuxFleetGateway,
+  type PdmuxHostGateway,
+  type PdmuxTier,
+} from "./gateway.js";
 
 /**
  * The pdmux tool surface — two of them, for two credentials.
@@ -59,7 +66,12 @@ function text(value: unknown): ToolResult {
 function failure(error: unknown): ToolResult {
   const code = error instanceof Error && "code" in error ? String((error as { code: unknown }).code) : "TOOL_FAILED";
   const message = error instanceof Error ? error.message : String(error);
-  return { content: [{ type: "text", text: `${code}: ${message}` }], isError: true };
+  // ⚠ THE DETAILS ARE THE CORRECTION. A refused workflow carries its issues (which field,
+  // which node) and a stale run edit the revision the run is at now; without them a model
+  // can only guess what to change, so they ride on a second line as JSON.
+  const details = error instanceof Error && "details" in error ? (error as { details: unknown }).details : undefined;
+  const extra = details !== undefined && details !== null ? `\n${JSON.stringify({ details })}` : "";
+  return { content: [{ type: "text", text: `${code}: ${message}${extra}` }], isError: true };
 }
 
 /**
@@ -434,6 +446,8 @@ function registerFleetTools(
     },
     ({ dispatchId }) => call(() => gateway.dispatchStatus(dispatchId)),
   );
+
+  registerWorkflowTools(server, gateway, tier, options.origin);
 
   if (!allows(tier, "operate")) {
     // `run_command` alone keeps the register-and-refuse shape — see the comment above.
@@ -849,6 +863,257 @@ export const PDMUX_TOOL_NAMES = [
   "run_command",
 ] as const;
 
+const WORKFLOW_ID = z.string().min(1).max(64).describe("Which workflow, from workflow_list");
+const RUN_ID = z.string().min(1).max(64).describe("Which run, from workflow_runs_list or workflow_run_start");
+const STEP_ID = z.string().min(1).max(64).describe("The step's id in workflow_run_get's steps (not its nodeId)");
+const REVISION = z
+  .number()
+  .int()
+  .min(0)
+  .describe("The run's revision as you last read it (workflow_run_get). A run that moved on refuses with RUN_REVISION_CHANGED and its revision now: read it again, then decide");
+const RUN_STATUSES = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled"] as const;
+const HOUR = z.number().int().min(0).max(23);
+const MINUTE = z.number().int().min(0).max(59);
+const SCHEDULE = z
+  .object({
+    shape: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("minutes"), every: z.number().int().min(1).max(30), start: MINUTE }),
+      z.object({ kind: z.literal("hours"), every: z.number().int().min(1).max(12), start: HOUR, minute: MINUTE }),
+      z.object({ kind: z.literal("daily"), hour: HOUR, minute: MINUTE }),
+      z.object({ kind: z.literal("weekdays"), hour: HOUR, minute: MINUTE }),
+      z.object({ kind: z.literal("weekly"), days: z.array(z.number().int().min(0).max(6)).min(1).max(7), hour: HOUR, minute: MINUTE }),
+      z.object({ kind: z.literal("monthly"), day: z.number().int().min(1).max(31), hour: HOUR, minute: MINUTE }),
+    ]),
+    timeZone: z.string().min(1).max(64).describe("The IANA zone the person means, such as Asia/Seoul — ask rather than assume UTC"),
+  })
+  .optional()
+  .describe(
+    "For a workflow whose trigger is trigger.schedule: when it runs, as the person said it, in their zone. Stored as the editor stores it (a cron in UTC when exact); the answer says what was stored. Leave the trigger's cron empty when you pass this.",
+  );
+const DEFINITION = z
+  .record(z.string(), z.unknown())
+  .describe(
+    "The whole workflow document (schema, name, inputs, nodes, edges …). Read an existing one with workflow_export for the shape. A refused document comes back with details.issues, each naming its path and node: fix those and call again.",
+  );
+
+/**
+ * Workflows, their runs and approvals, the programs a workflow can start and the HTTP
+ * connections it can call.
+ *
+ * ⚠ NOTHING HERE DECIDES AN APPROVAL, at any tier. An approval is a person's gate on what an
+ * AI runs; a credential an AI holds answering it would be the AI opening its own gate. And
+ * deciding is not the only way through: skipping a timed-out approval, editing or deleting
+ * an approval step still ahead, or saving a version that rewires around one all get past
+ * it without anyone deciding. The API refuses those for a token (APPROVAL_NEEDS_PERSON);
+ * these descriptions say so first, and the approvals list says where a person decides.
+ *
+ * Fleet tokens only: a workflow belongs to the organisation, and a host key reaches one
+ * machine.
+ */
+function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, tier: PdmuxTier, origin: string): void {
+  const decideAt = (runId: string) => `${origin}/workflows/runs/${runId}`;
+
+  server.registerTool(
+    "workflow_list",
+    { description: "The organisation's workflows: name, trigger, whether it is on, its owner and version. Read-only.", inputSchema: {} },
+    () => call(() => gateway.workflowsList()),
+  );
+  server.registerTool(
+    "workflow_get",
+    { description: "One workflow: its settings, the current definition and its versions. Read-only.", inputSchema: { workflowId: WORKFLOW_ID } },
+    ({ workflowId }) => call(() => gateway.workflowGet(workflowId)),
+  );
+  server.registerTool(
+    "workflow_export",
+    {
+      description: "A version's definition exactly as saved — the document workflow_create and workflow_update take. Read-only. Omit version for the current one.",
+      inputSchema: { workflowId: WORKFLOW_ID, version: z.number().int().min(1).optional() },
+    },
+    ({ workflowId, version }) => call(() => gateway.workflowExport(workflowId, version)),
+  );
+  server.registerTool(
+    "workflow_runs_list",
+    {
+      description: "Recent runs, newest first, with status and revision. Read-only. needs-attention means a step stopped and waits for a decision; pending means the run waits for its start approval.",
+      inputSchema: {
+        workflowId: WORKFLOW_ID.optional(),
+        status: z.enum(RUN_STATUSES).optional(),
+        limit: z.number().int().min(1).max(200).default(20),
+      },
+    },
+    (input) => call(() => gateway.workflowRunsList(input)),
+  );
+  server.registerTool(
+    "workflow_run_get",
+    {
+      description: "One run: its status, revision, inputs, every step (status, code, message, what it waits for) and the run's own copy of the definition. Read-only. Read it before any change to the run: those take the revision.",
+      inputSchema: { runId: RUN_ID },
+    },
+    ({ runId }) => call(() => gateway.workflowRunGet(runId)),
+  );
+  server.registerTool(
+    "workflow_approvals_list",
+    {
+      description: "Approvals waiting on a person: what each asks and its options. Read-only, and nothing in this surface decides one — tell the person where (decideAt) and wait.",
+      inputSchema: {},
+    },
+    () =>
+      call(async () => {
+        const approvals = await gateway.workflowApprovals();
+        return { approvals: approvals.map((approval) => ({ ...approval, decideAt: decideAt(approval.runId) })), whoDecides: APPROVAL_GATE_NOTE };
+      }),
+  );
+  server.registerTool(
+    "ai_programs_list",
+    {
+      description: "The AI CLIs a workflow's agent.start can start (built-in and the organisation's own): the models, effort levels and permission modes each takes, and which hosts have each installed. Read-only.",
+      inputSchema: { hostId: z.string().uuid().optional().describe("Only this host's installed programs") },
+    },
+    ({ hostId }) => call(() => gateway.aiPrograms(hostId)),
+  );
+  server.registerTool(
+    "http_connections_list",
+    {
+      description: "The HTTP connections an http.request step can name: each one's name and origin. Read-only. Their headers stay on the server: no tool reads or sets them.",
+      inputSchema: {},
+    },
+    () => call(() => gateway.httpConnections()),
+  );
+
+  if (!allows(tier, "operate")) return;
+
+  server.registerTool(
+    "workflow_create",
+    {
+      description:
+        "Save a new workflow, owned by this token's person. A refused document returns its issues. Allowing a CLI that asks before nothing (allowBypass) or a webhook that starts without approval needs an admin token, as in the dashboard.",
+      inputSchema: { definition: DEFINITION, schedule: SCHEDULE },
+    },
+    ({ definition, schedule }) => call(() => gateway.workflowCreate({ definition, ...(schedule ? { schedule } : {}) })),
+  );
+  server.registerTool(
+    "workflow_update",
+    {
+      description:
+        "Save a workflow's definition as its next version (an unchanged one saves nothing); runs already started keep theirs. Refused with APPROVAL_NEEDS_PERSON when the new version takes out, changes or routes around an approval the current one has, or stops asking before a start — adding approvals is fine.",
+      inputSchema: { workflowId: WORKFLOW_ID, definition: DEFINITION, schedule: SCHEDULE },
+    },
+    ({ workflowId, definition, schedule }) => call(() => gateway.workflowUpdate(workflowId, { definition, ...(schedule ? { schedule } : {}) })),
+  );
+  server.registerTool(
+    "workflow_set_enabled",
+    {
+      description: "Turn a workflow on or off. Off stops its schedule and triggers; runs already started go on. Reversible by calling again.",
+      inputSchema: { workflowId: WORKFLOW_ID, enabled: z.boolean() },
+    },
+    ({ workflowId, enabled }) => call(() => gateway.workflowSetEnabled(workflowId, enabled)),
+  );
+  server.registerTool(
+    "workflow_delete",
+    {
+      description: "Delete a workflow with its versions. A workflow with open runs is refused: cancel them first. Needs confirm — without it you get what would be deleted and the arguments to confirm with.",
+      inputSchema: { workflowId: WORKFLOW_ID, confirm: z.boolean().optional() },
+    },
+    (input) =>
+      guard(() =>
+        destructive(
+          "workflow_delete",
+          input,
+          () => gateway.workflowDeletePlan(input.workflowId),
+          () => gateway.workflowDelete(input.workflowId),
+        ),
+      ),
+  );
+  server.registerTool(
+    "workflow_run_start",
+    {
+      description:
+        "Start a run with the workflow's inputs. Accepted is not finished: poll workflow_run_get. A workflow that asks before each start leaves the run pending until a person approves it — the answer says so and where.",
+      inputSchema: { workflowId: WORKFLOW_ID, inputs: z.record(z.string(), z.unknown()).optional().describe("By input key, as the workflow declares them") },
+    },
+    ({ workflowId, inputs }) =>
+      call(async () => {
+        const started = await gateway.workflowRunStart(workflowId, inputs ?? {});
+        if (started.run.status !== "pending") return started;
+        return { ...started, waitingForPerson: true, decideAt: decideAt(started.run.id), note: APPROVAL_GATE_NOTE };
+      }),
+  );
+  server.registerTool(
+    "workflow_run_cancel",
+    {
+      description: "Cancel an open run; a step already under way still finishes. Pass revision to cancel only the run you read.",
+      inputSchema: { runId: RUN_ID, revision: REVISION.optional() },
+    },
+    ({ runId, revision }) => call(() => gateway.workflowRunCancel(runId, revision)),
+  );
+  server.registerTool(
+    "workflow_run_pause",
+    { description: "Stop a running run from starting more steps. Resume with workflow_run_resume.", inputSchema: { runId: RUN_ID, revision: REVISION } },
+    ({ runId, revision }) => call(() => gateway.workflowRunPause(runId, revision)),
+  );
+  server.registerTool(
+    "workflow_run_resume",
+    { description: "Let a paused run go on.", inputSchema: { runId: RUN_ID, revision: REVISION } },
+    ({ runId, revision }) => call(() => gateway.workflowRunResume(runId, revision)),
+  );
+  server.registerTool(
+    "workflow_step_retry",
+    {
+      description: "Try a step that stopped the run again: one that needs attention, or the failure that ended it. A CLI start that already typed its command is checked on screen first rather than typed twice.",
+      inputSchema: { runId: RUN_ID, stepId: STEP_ID, revision: REVISION },
+    },
+    ({ runId, stepId, revision }) => call(() => gateway.workflowStepRetry(runId, stepId, revision)),
+  );
+  server.registerTool(
+    "workflow_step_skip",
+    {
+      description: "Pass over a step that stopped the run; the run goes on past it. An approval step is refused (APPROVAL_NEEDS_PERSON): skipping one is deciding it.",
+      inputSchema: { runId: RUN_ID, stepId: STEP_ID, revision: REVISION },
+    },
+    ({ runId, stepId, revision }) => call(() => gateway.workflowStepSkip(runId, stepId, revision)),
+  );
+  server.registerTool(
+    "workflow_run_edit",
+    {
+      description:
+        "Change a step still ahead in this run only: update its settings, delete it, or insert a step before or after it. The workflow's own versions are untouched. Refused with APPROVAL_NEEDS_PERSON when it would take out, change or route around an approval.",
+      inputSchema: {
+        runId: RUN_ID,
+        revision: REVISION,
+        action: z.enum(["update", "delete", "insert"]),
+        nodeId: z.string().min(1).max(64).describe("The step's node id in the run's definition"),
+        position: z.enum(["before", "after"]).optional().describe("For insert"),
+        node: z.record(z.string(), z.unknown()).optional().describe("For update: the settings to change ({ config, timeoutMs … }). For insert: the new node with its type"),
+      },
+    },
+    ({ runId, ...edit }) => call(() => gateway.workflowRunEdit(runId, edit)),
+  );
+}
+
+const WORKFLOW_READ_TOOLS = [
+  "workflow_list",
+  "workflow_get",
+  "workflow_export",
+  "workflow_runs_list",
+  "workflow_run_get",
+  "workflow_approvals_list",
+  "ai_programs_list",
+  "http_connections_list",
+] as const;
+const WORKFLOW_OPERATE_TOOLS = [
+  "workflow_create",
+  "workflow_update",
+  "workflow_set_enabled",
+  "workflow_delete",
+  "workflow_run_start",
+  "workflow_run_cancel",
+  "workflow_run_pause",
+  "workflow_run_resume",
+  "workflow_step_retry",
+  "workflow_step_skip",
+  "workflow_run_edit",
+] as const;
+
 /**
  * The fleet-mode names, by tier. A contract test asserts `tools/list` equals the
  * cumulative list for each tier, against a LITERAL written in the test — an
@@ -871,6 +1136,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "run_command",
     "session_find_free",
     "session_dispatch_status",
+    ...WORKFLOW_READ_TOOLS,
   ],
   operate: [
     "pdmux_whoami",
@@ -897,6 +1163,8 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "session_screen",
     "session_lease",
     "session_release",
+    ...WORKFLOW_READ_TOOLS,
+    ...WORKFLOW_OPERATE_TOOLS,
   ],
   admin: [
     "pdmux_whoami",
@@ -927,5 +1195,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "session_screen",
     "session_lease",
     "session_release",
+    ...WORKFLOW_READ_TOOLS,
+    ...WORKFLOW_OPERATE_TOOLS,
   ],
 };

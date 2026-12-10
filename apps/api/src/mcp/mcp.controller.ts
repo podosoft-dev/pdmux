@@ -10,7 +10,7 @@ import { HostServicesService } from "../hosts/host-services.service";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { HostsService } from "../hosts/hosts.service";
 import { MetricsService } from "../metrics/metrics.service";
-import { ApiFleetGateway, type FleetSessionTools, type FleetVmTools } from "./fleet-gateway";
+import { ApiFleetGateway, type FleetSessionTools, type FleetVmTools, type FleetWorkflowTools } from "./fleet-gateway";
 import { ApiHostGateway } from "./host-gateway";
 import { recordAudit } from "../audit/audit-events";
 import { clientAddressOf } from "../core/client-address";
@@ -96,6 +96,13 @@ export class McpController {
   /** Called once by the VM module at startup: it loads after this one, on servers only. */
   setVmTools(tools: FleetVmTools): void {
     this.vmTools = tools;
+  }
+
+  private workflowTools: FleetWorkflowTools | null = null;
+
+  /** Called once by the workflow module at startup: it loads after this one, and not everywhere. */
+  setWorkflowTools(tools: FleetWorkflowTools): void {
+    this.workflowTools = tools;
   }
 
   private sessionTools: FleetSessionTools | null = null;
@@ -203,6 +210,7 @@ export class McpController {
           audit: (entry) => this.recordToolAudit(request, identity, entry),
           vm: this.vmTools,
           sessions: this.sessionTools,
+          workflows: this.workflowTools,
         }),
         scopeLabel: identity.organizationId.startsWith("personal:") ? "your machines" : identity.organizationId,
         origin: publicOrigin(request),

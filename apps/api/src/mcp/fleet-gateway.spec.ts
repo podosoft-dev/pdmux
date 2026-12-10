@@ -398,3 +398,201 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     expect((await gateway.dispatchStatus("d1")).lines).toEqual(["prompt"]);
   });
 });
+
+/**
+ * The workflow tools reach the same service the routes call. What these pin down is what
+ * the gateway adds on top: the token's scope and actor, the approval guards, a schedule
+ * given as a shape, and a connection read without its headers.
+ */
+describe("[TC-PDMCP-104] the workflow tools", () => {
+  const WORKFLOW = "w-1";
+  type Doc = { nodes: { id: string; type: string; config: Record<string, unknown>; position: { x: number; y: number } }[]; edges: { id: string; from: string; to: string; when: string }[] } & Record<string, unknown>;
+  const definition = (extra: Record<string, unknown> = {}): Doc => ({
+    schema: "pdmux.workflow/v1",
+    name: "Ship",
+    inputs: [],
+    nodes: [
+      { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+      { id: "gate", type: "approval", config: { title: "Ship it?", options: [{ id: "ship", label: "Ship" }] }, position: { x: 0, y: 100 } },
+      { id: "deploy", type: "notify", config: { title: "deploying" }, position: { x: 0, y: 200 } },
+    ],
+    edges: [
+      { id: "e1", from: "start", to: "gate", when: "success" },
+      { id: "e2", from: "gate", to: "deploy", when: "ship" },
+    ],
+    ...extra,
+  });
+  const run = (patch: Record<string, unknown> = {}) => ({
+    id: "run-1",
+    workflowId: WORKFLOW,
+    version: 3,
+    revision: 4,
+    status: "needs-attention",
+    definition: null,
+    steps: [
+      { id: "s-gate", nodeId: "gate", nodeType: "approval", status: "needs-attention", started: true },
+      { id: "s-deploy", nodeId: "deploy", nodeType: "notify", status: "queued", started: false },
+    ],
+    ...patch,
+  });
+
+  function withWorkflows(tier: McpUserIdentity["effectiveTier"] = "operate", options: { enabled?: boolean; run?: Record<string, unknown> } = {}) {
+    const notFound = () => new AppException("WORKFLOW_NOT_FOUND", "Workflow not found", 404);
+    const inScope = (scope: string) => {
+      if (scope !== SCOPE) throw notFound();
+    };
+    const service = {
+      list: mock(async (scope: string) => (inScope(scope), [])),
+      get: mock(async (scope: string, id: string) => (inScope(scope), { id, name: "Ship" })),
+      versions: mock(async (scope: string) => (inScope(scope), [{ version: 3 }])),
+      definition: mock(async (scope: string, _id: string, _version?: number) => (inScope(scope), definition())),
+      create: mock(async (scope: string, _actor: unknown, raw: Record<string, unknown>) => (inScope(scope), { id: WORKFLOW, name: "Ship", currentVersion: 1, definition: raw })),
+      update: mock(async (scope: string, id: string, _actor: unknown, raw: Record<string, unknown>) => {
+        inScope(scope);
+        // As the real one refuses a document: with its issues.
+        if (!Array.isArray(raw.nodes)) throw new AppException("WORKFLOW_INVALID", "The workflow is not valid", 400, { issues: [{ path: "nodes", code: "FIELD_REQUIRED" }] });
+        return { id, name: "Ship", currentVersion: 4, definition: raw };
+      }),
+      setEnabled: mock(async (scope: string, id: string) => (inScope(scope), { id, name: "Ship", enabled: false })),
+      remove: mock(async (scope: string, id: string) => (inScope(scope), { id, name: "Ship" })),
+      runManual: mock(async (scope: string, id: string) => (inScope(scope), { id: "run-1", workflowId: id, status: "pending", revision: 0 })),
+      listRuns: mock(async (scope: string) => (inScope(scope), [{ id: "run-1", status: "succeeded" }])),
+      getRun: mock(async (scope: string) => (inScope(scope), run(options.run))),
+      editRun: mock(async (scope: string) => (inScope(scope), { run: run({ revision: 5 }), nodeId: "deploy", fields: ["config.title"] })),
+      skipStep: mock(async (scope: string) => (inScope(scope), { run: run({ revision: 5 }), nodeId: "deploy" })),
+      retryStep: mock(async (scope: string) => (inScope(scope), { run: run({ revision: 5 }), nodeId: "gate", outcome: "retried" })),
+      cancelRun: mock(async () => run()),
+      pauseRun: mock(async () => run()),
+      resumeRun: mock(async () => run()),
+      pendingApprovals: mock(async () => []),
+    };
+    const connections = {
+      list: mock(async (scope: string) => (inScope(scope), [
+        { id: "c1", name: "ci", baseUrl: "https://ci.example.test/api", origin: "https://ci.example.test", methods: ["POST"], headerNames: ["Authorization"], internal: false },
+      ])),
+    };
+    const audit = mock();
+    const gateway = new ApiFleetGateway({ ...IDENTITY, effectiveTier: tier }, {
+      hosts: fakeHosts() as never,
+      hostServices: {} as never,
+      metrics: {} as never,
+      git: {} as never,
+      enrollments: {} as never,
+      exec: {} as never,
+      updates: {} as never,
+      origin: "https://pdmux.example.test",
+      scopeLabel: "my fleet",
+      audit,
+      workflows: {
+        service: service as never,
+        enabled: async () => options.enabled ?? true,
+        programs: { catalog: mock(async () => []) } as never,
+        connections: connections as never,
+      },
+    });
+    return { gateway, service, audit };
+  }
+
+  it("[TC-PDMCP-104] acts in the token's scope, as its person, with admin authority only at the effective admin tier", async () => {
+    const operate = withWorkflows("operate");
+    await operate.gateway.workflowCreate({ definition: definition() });
+    expect(operate.service.create.mock.calls[0]?.[0]).toBe(SCOPE);
+    expect(operate.service.create.mock.calls[0]?.[1]).toEqual({ id: IDENTITY.userId, name: "MCP", canManage: false });
+
+    const admin = withWorkflows("admin");
+    await admin.gateway.workflowCreate({ definition: definition() });
+    expect(admin.service.create.mock.calls[0]?.[1]).toMatchObject({ canManage: true });
+
+    // ⚠ The granted tier says admin; the person was demoted. The service is asked with what is true now.
+    const { service, gateway } = withWorkflows("operate");
+    await gateway.workflowCreate({ definition: definition({ allowBypass: true }) });
+    expect(service.create.mock.calls[0]?.[1]).toMatchObject({ canManage: false });
+  });
+
+  it("[TC-PDMCP-104] stores a schedule given as a shape and a zone the way the editor does, and refuses an unknown zone", async () => {
+    const { gateway, service } = withWorkflows();
+    const scheduled = definition();
+    scheduled.nodes[0] = { id: "start", type: "trigger.schedule", config: { cron: "" }, position: { x: 0, y: 0 } };
+    const answer = (await gateway.workflowCreate({ definition: scheduled, schedule: { shape: { kind: "daily", hour: 9, minute: 30 }, timeZone: "Asia/Seoul" } })) as { schedule: unknown };
+    const saved = service.create.mock.calls[0]?.[2] as { nodes: { config: Record<string, unknown> }[] };
+    // 09:30 in Seoul is 00:30 UTC, and Seoul has no daylight saving: exact.
+    expect(saved.nodes[0]?.config).toEqual({ cron: "30 0 * * *", timezone: "UTC" });
+    expect(answer.schedule).toEqual({ cron: "30 0 * * *", timezone: "UTC", exact: true });
+
+    await expect(gateway.workflowCreate({ definition: scheduled, schedule: { shape: { kind: "daily", hour: 9, minute: 30 }, timeZone: "Mars/Olympus" } })).rejects.toMatchObject({
+      code: "WORKFLOW_INVALID",
+      details: { issues: [expect.objectContaining({ code: "TIMEZONE_INVALID" })] },
+    });
+    expect(service.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("[TC-PDMCP-106] refuses a new version that routes around an approval, before the service saves anything", async () => {
+    const { gateway, service, audit } = withWorkflows();
+    const around = definition();
+    around.edges.push({ id: "e3", from: "start", to: "deploy", when: "success" });
+    await expect(gateway.workflowUpdate(WORKFLOW, { definition: around })).rejects.toMatchObject({ code: "APPROVAL_NEEDS_PERSON" });
+    expect(service.update).not.toHaveBeenCalled();
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "workflow_update", metadata: { refused: "APPROVAL_NEEDS_PERSON" } }));
+
+    // An ordinary change still saves; a document the parser refuses goes on for the service's issues.
+    const renamed = definition();
+    renamed.nodes[2] = { id: "deploy", type: "notify", config: { title: "deploying v2" }, position: { x: 0, y: 200 } };
+    await gateway.workflowUpdate(WORKFLOW, { definition: renamed });
+    await expect(gateway.workflowUpdate(WORKFLOW, { definition: { name: "broken" } })).rejects.toMatchObject({ code: "WORKFLOW_INVALID", details: { issues: [expect.objectContaining({ path: "nodes" })] } });
+    expect(service.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("[TC-PDMCP-106] never skips an approval step, and still retries one (that asks the person again)", async () => {
+    const { gateway, service } = withWorkflows();
+    await expect(gateway.workflowStepSkip("run-1", "s-gate", 4)).rejects.toMatchObject({ code: "APPROVAL_NEEDS_PERSON", details: { approval: "gate" } });
+    expect(service.skipStep).not.toHaveBeenCalled();
+    await gateway.workflowStepRetry("run-1", "s-gate", 4);
+    expect(service.retryStep).toHaveBeenCalledTimes(1);
+  });
+
+  it("[TC-PDMCP-106] checks a run edit against the run's version when the run has no copy of its own", async () => {
+    const { gateway, service } = withWorkflows("operate", { run: { status: "running", steps: [{ id: "s-gate", nodeId: "gate", nodeType: "approval", status: "waiting", started: true }] } });
+    // Inserting before what the approval guards rewires its way out.
+    await expect(gateway.workflowRunEdit("run-1", { revision: 4, action: "insert", nodeId: "deploy", position: "before", node: { type: "notify", config: { title: "x" } } })).rejects.toMatchObject({ code: "APPROVAL_NEEDS_PERSON" });
+    expect(service.definition.mock.calls[0]).toEqual([SCOPE, WORKFLOW, 3]);
+    // An edit to a step past the approval that keeps it in place goes through.
+    await gateway.workflowRunEdit("run-1", { revision: 4, action: "update", nodeId: "deploy", node: { config: { title: "deploying v2" } } });
+    expect(service.editRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("[TC-PDMCP-105] answers a stale revision with the revision now, before previewing anything", async () => {
+    const { gateway, service } = withWorkflows();
+    await expect(gateway.workflowRunEdit("run-1", { revision: 3, action: "delete", nodeId: "gate" })).rejects.toMatchObject({ code: "RUN_REVISION_CHANGED", details: { revision: 4 } });
+    expect(service.definition).not.toHaveBeenCalled();
+    expect(service.editRun).not.toHaveBeenCalled();
+  });
+
+  it("[TC-PDMCP-105] starts only while workflows are on, and records input keys, never values", async () => {
+    const off = withWorkflows("operate", { enabled: false });
+    await expect(off.gateway.workflowRunStart(WORKFLOW, {})).rejects.toMatchObject({ code: "WORKFLOWS_DISABLED" });
+    expect(off.service.runManual).not.toHaveBeenCalled();
+
+    const { gateway, audit } = withWorkflows();
+    const started = await gateway.workflowRunStart(WORKFLOW, { prompt: "a secret plan" });
+    expect(started.run.status).toBe("pending");
+    expect(JSON.stringify(audit.mock.calls)).not.toContain("a secret plan");
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "workflow_run_start", metadata: expect.objectContaining({ inputKeys: ["prompt"] }) }));
+  });
+
+  it("[TC-PDMCP-104] plans a delete without deleting", async () => {
+    const { gateway, service } = withWorkflows();
+    const plan = await gateway.workflowDeletePlan(WORKFLOW);
+    expect(plan.retryWith).toEqual({ workflowId: WORKFLOW, confirm: true });
+    expect(service.remove).not.toHaveBeenCalled();
+  });
+
+  it("[TC-PDMCP-107] gives a connection's name and origin and nothing else", async () => {
+    const { gateway } = withWorkflows("read");
+    expect(await gateway.httpConnections()).toEqual([{ name: "ci", origin: "https://ci.example.test" }]);
+  });
+
+  it("[TC-PDMCP-104] answers WORKFLOWS_UNAVAILABLE on a server without the workflow module", async () => {
+    const { gateway } = context();
+    await expect(gateway.workflowsList()).rejects.toMatchObject({ code: "WORKFLOWS_UNAVAILABLE" });
+  });
+});

@@ -1,0 +1,107 @@
+import type { WorkflowDefinition, WorkflowEdge, WorkflowNode } from "@pdmux/core";
+import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
+
+import { AppException } from "../common/app-exception";
+
+/** The approval node, as the engine runs it. */
+const APPROVAL = "approval";
+
+type Graph = Pick<WorkflowDefinition, "nodes" | "edges" | "requireStartApproval">;
+
+/**
+ * Whether a change a credential an AI holds is making would let a run past a person's gate
+ * without anyone deciding it — and if so, how. `before` is what is there now (the current
+ * version, or a run's own copy); `after` is what the change would leave.
+ *
+ * ⚠ THE GATE CAN BE GONE AROUND WITHOUT DECIDING. No tool decides an approval, but deleting
+ * one, editing what it asks or which option leads on, reconnecting its edges, or adding a
+ * path that reaches its downstream steps another way all get a run past it just the same.
+ * So an existing approval must keep its settings and every edge it had, gain no new way out,
+ * and stay the only way from a trigger to whatever it guarded. A start approval must stay
+ * on. Adding approvals, and edges into one, is fine: that makes more of the flow pass a gate.
+ *
+ * Reachability ignores what an edge's `when` says: a branch the run might not take is still
+ * a way around. That over-refuses rather than under-refuses, which is the side to err on.
+ */
+export function approvalWeakening(before: Graph, after: Graph): { reason: string; approval?: string } | null {
+  if (asksBeforeStart(before) && !asksBeforeStart(after)) return { reason: "It stops asking a person before a run starts" };
+  const kept = new Map(after.nodes.map((node) => [node.id, node] as const));
+  for (const gate of before.nodes.filter((node) => node.type === APPROVAL)) {
+    const now = kept.get(gate.id);
+    if (!now) return { reason: `It takes out the approval ${gate.id}`, approval: gate.id };
+    if (canonical(settingsOf(now)) !== canonical(settingsOf(gate))) return { reason: `It changes the approval ${gate.id}`, approval: gate.id };
+    const had = new Set(before.edges.filter((edge) => touches(edge, gate.id)).map(edgeKey));
+    const has = new Set(after.edges.filter((edge) => touches(edge, gate.id)).map(edgeKey));
+    for (const key of had) if (!has.has(key)) return { reason: `It reconnects the approval ${gate.id}`, approval: gate.id };
+    for (const edge of after.edges) {
+      if (edge.from === gate.id && !had.has(edgeKey(edge))) return { reason: `It adds a way out of the approval ${gate.id}`, approval: gate.id };
+    }
+    const guarded = reachable(before, [gate.id], null);
+    guarded.delete(gate.id);
+    const aroundBefore = reachable(before, triggersOf(before), gate.id);
+    const aroundAfter = reachable(after, triggersOf(after), gate.id);
+    for (const node of guarded) {
+      if (aroundAfter.has(node) && !aroundBefore.has(node)) {
+        return { reason: `It lets ${node} run without passing the approval ${gate.id}`, approval: gate.id };
+      }
+    }
+  }
+  return null;
+}
+
+/** Refuses with the reason and the note every tool result shares. */
+export function assertGateKept(before: Graph, after: Graph): void {
+  const weakened = approvalWeakening(before, after);
+  if (weakened) {
+    throw new AppException("APPROVAL_NEEDS_PERSON", `${weakened.reason}. ${APPROVAL_GATE_NOTE}`, 403, weakened.approval ? { approval: weakened.approval } : undefined);
+  }
+}
+
+/** As the engine decides it when it makes a run: asked for, or a webhook by default. */
+function asksBeforeStart(definition: Graph): boolean {
+  const trigger = definition.nodes.find((node) => node.type.startsWith("trigger."));
+  return definition.requireStartApproval ?? trigger?.type === "trigger.webhook";
+}
+
+/** Everything about a node that changes what it does; its name and place on the canvas do not. */
+function settingsOf(node: WorkflowNode): unknown {
+  return { type: node.type, config: node.config, timeoutMs: node.timeoutMs ?? null, retry: node.retry ?? null, onError: node.onError ?? null };
+}
+
+function touches(edge: WorkflowEdge, nodeId: string): boolean {
+  return edge.from === nodeId || edge.to === nodeId;
+}
+
+/** An edge by what it connects; its id is a name. */
+function edgeKey(edge: WorkflowEdge): string {
+  return `${edge.from}\u0000${edge.to}\u0000${edge.when}`;
+}
+
+function triggersOf(definition: Graph): string[] {
+  return definition.nodes.filter((node) => node.type.startsWith("trigger.")).map((node) => node.id);
+}
+
+/** The nodes reachable from `from` along edges, never entering `avoid`. */
+function reachable(definition: Graph, from: readonly string[], avoid: string | null): Set<string> {
+  const next = new Map<string, string[]>();
+  for (const edge of definition.edges) next.set(edge.from, [...(next.get(edge.from) ?? []), edge.to]);
+  const seen = new Set<string>();
+  const queue = from.filter((id) => id !== avoid);
+  while (queue.length > 0) {
+    const id = queue.shift() as string;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const to of next.get(id) ?? []) if (to !== avoid && !seen.has(to)) queue.push(to);
+  }
+  return seen;
+}
+
+/** JSON with object keys sorted, so the same settings written in another order compare equal. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).filter(([, item]) => item !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}

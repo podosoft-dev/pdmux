@@ -114,6 +114,9 @@ export const workflowModule: PodokitModule = {
       logger.warn(`Queue workflow event failed event=${notice.event}: ${String(error)}`);
     }));
 
+    // The workflow_* MCP tools reach the same service the routes call (`docs/MCP.md` §11).
+    pdmux.mcp.setWorkflowTools({ service, enabled: workflowsEnabled, programs: pdmux.aiPrograms, connections: pdmux.httpConnections });
+
     let unsubscribe: Unsubscribe | null = null;
     services.register(WORKFLOWS, { engine, service, enabled: workflowsEnabled }, () => {
       stopObserving();
