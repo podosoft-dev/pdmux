@@ -1,6 +1,7 @@
 import { devices, type APIRequestContext } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
+import { mockAppearance } from "../helpers/appearance";
 
 /**
  * Changing a run from a phone: at the narrowest width the product supports (320px) and in
@@ -61,6 +62,8 @@ test("[TC-PDFLOW-017] on a 320px phone in Korean, a step ahead is changed with e
     await expect.poll(async () => (await readRun(request, runId)).steps.find((step) => step.nodeId === "ask")?.status, { timeout: 20_000 }).toBe("waiting");
 
     await page.context().addCookies([{ name: "locale", value: "ko", url: baseURL ?? "http://localhost:5001" }]);
+    // The account's shared appearance record would replace the cookie's language (helpers/appearance.ts).
+    await mockAppearance(page, null);
     await ready(page, `/workflows/runs/${runId}`);
     await page.locator('[data-testid="workflow-node"][data-node-id="note"]').click();
     await expect(page.getByTestId("workflow-step-detail")).toHaveAttribute("data-node-id", "note");

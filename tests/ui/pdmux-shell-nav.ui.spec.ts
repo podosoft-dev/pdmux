@@ -3,6 +3,7 @@ import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { mockHost } from "../helpers/fleet";
 import { openSidebar } from "../helpers/shell";
+import { mockAppearance } from "../helpers/appearance";
 
 /**
  * The shell's primary menu (2026-12-10 redesign): the product and its inbox at the top of the
@@ -226,6 +227,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }])
   test(`[TC-PDWEB-062] the column's head, menu, hosts and user row keep apart at ${size.width}, with a fleet that overflows`, async ({ page, baseURL }) => {
     await page.setViewportSize(size);
     await page.context().addCookies([{ name: "locale", value: "ko", url: baseURL ?? "http://localhost:5001" }]);
+    // The account's shared appearance record would replace the cookie's language (helpers/appearance.ts).
+    await mockAppearance(page, null);
     // Fourteen hosts: more than either window holds, so the footer has rows under it.
     const fleet = Array.from({ length: 14 }, (_, index) => mockHost(`nav-fleet-${String(index).padStart(2, "0")}`, { sortOrder: index }));
     await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: fleet }) : route.fallback()));

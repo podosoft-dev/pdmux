@@ -3,6 +3,7 @@ import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { readLayout, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
 import { BUILD, withFleet } from "../helpers/host-panel";
+import { mockAppearance } from "../helpers/appearance";
 
 /**
  * The host panel on a phone: the servers tab shows the same column, so the same panel sits at
@@ -26,6 +27,8 @@ test.describe("[TC-PDWEB-067] the host panel in the phone's servers tab", () => 
   test("a 44px header above the tabs; unfolded it keeps to its share and the list stays clear", async ({ page, request, baseURL }) => {
     await withFleet(page, request, saved, { fillers: true, layout: { hostPanelOpen: false } });
     await page.context().addCookies([{ name: "locale", value: "ko", url: baseURL ?? "http://localhost:5001" }]);
+    // The account's shared appearance record would replace the cookie's language (helpers/appearance.ts).
+    await mockAppearance(page, null);
     await ready(page, "/terminals");
     await page.getByTestId("shell-tab-hosts").tap();
     const panel = page.getByTestId("shell-host-panel");

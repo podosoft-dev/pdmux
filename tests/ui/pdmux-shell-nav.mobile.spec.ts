@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { devices, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
+import { mockAppearance } from "../helpers/appearance";
 
 /**
  * The phone's servers tab shows the same column as the desktop: the product, the primary menu,
@@ -42,6 +43,8 @@ async function expectTabsClear(page: Page): Promise<{ top: number }> {
 
 async function hostsTab(page: Page, baseURL: string | undefined): Promise<void> {
   await page.context().addCookies([{ name: "locale", value: "ko", url: baseURL ?? "http://localhost:5001" }]);
+  // The account's shared appearance record would replace the cookie's language (helpers/appearance.ts).
+  await mockAppearance(page, null);
   await ready(page, "/terminals");
   await page.getByTestId("shell-tab-hosts").tap();
   await expect(page.getByTestId("shell-nav")).toBeVisible();

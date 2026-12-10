@@ -2,6 +2,7 @@ import { devices } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { SURFACES, expectAttention, expectShape, mockAttention, paintOf, workflowsOn } from "../helpers/attention";
+import { mockAppearance } from "../helpers/appearance";
 
 /**
  * The same attention badge on a phone, in Korean: the servers tab carries the column's
@@ -19,6 +20,8 @@ test.describe("[TC-PDWEB-068] the attention badge on a phone", () => {
       const restore = await workflowsOn(request);
       try {
         await page.context().addCookies([{ name: "locale", value: "ko", url: baseURL ?? "http://localhost:5001" }]);
+        // The account's shared appearance record would replace the cookie's language (helpers/appearance.ts).
+        await mockAppearance(page, null);
         await mockAttention(page, 1, theme);
         await ready(page, "/terminals");
         await page.getByTestId("shell-tab-hosts").tap();

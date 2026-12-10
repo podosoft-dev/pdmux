@@ -1,6 +1,7 @@
 import { devices, type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
+import { mockAppearance } from "../helpers/appearance";
 
 /**
  * A phone finishes what a run asks for without leaving its dashboard behind: from `/`, the
@@ -84,6 +85,8 @@ test("[TC-PDFLOW-016] on a phone, approvals are answered from the inbox and the 
     expect(created.status(), await created.text()).toBe(201);
     workflowId = ((await created.json()) as { id: string }).id;
     await page.context().addCookies([{ name: "locale", value: "ko", url: baseURL ?? "http://localhost:5001" }]);
+    // The account's shared appearance record would replace the cookie's language (helpers/appearance.ts).
+    await mockAppearance(page, null);
 
     // From the dashboard: the servers tab carries the header, and its inbox the question.
     const first = await startWaiting(request, workflowId);
