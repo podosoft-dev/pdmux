@@ -75,7 +75,7 @@ export const workflowModule: PodokitModule = {
     });
     engine.setPorts({ notifier: notices, events: notices });
     setNotifyActionHandler(WORKFLOW_DECIDE_ACTION, notices.actionHandler());
-    const service = new WorkflowsService(repos, engine);
+    const service = new WorkflowsService(repos, engine, Date.now, (organizationId) => pdmux.aiPrograms.catalog(organizationId));
 
     services.resolve(ACCESS_POLICY).register("POST", WORKFLOW_HOOK_ROUTE, "public");
     const budgets = services.tryResolve(RATE_LIMIT_ROUTES);

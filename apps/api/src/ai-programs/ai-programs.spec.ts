@@ -1,11 +1,21 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { WORKFLOW_SCHEMA } from "@pdmux/core";
 import { agentConfigSchema, AI_PROFILES } from "@pdmux/protocol";
 import type { QueryRunner } from "typeorm";
 import { getMetadataArgsStorage } from "typeorm";
 import { buildAgentConfig } from "../agents/agent-config.service";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import { AddAiPrograms1792640000000 } from "../migrations/1792640000000-AddAiPrograms";
+import { createAppDataSource } from "../database/app-data-source";
+import { APP_ENTITIES } from "../database/entities";
+import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { FakeRepository } from "../testing/fake-repository";
+import type { WorkflowEngine } from "../workflows/workflow-engine";
+import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "../workflows/workflow.entity";
+import { WorkflowsService } from "../workflows/workflows.service";
 import { agentProfilesOf, profileOfSpec, programCatalog } from "./ai-program-profiles";
 import { AiProgram } from "./ai-program.entity";
 import { AiProgramsService } from "./ai-programs.service";
@@ -97,5 +107,55 @@ describe("[TC-PDFLOW-027] an organization's AI programs reach its agents", () =>
     expect(declared).toEqual(created);
     await new AddAiPrograms1792640000000().down(runner);
     expect(queries.at(-1)).toBe('DROP TABLE "ai_programs"');
+  });
+});
+
+describe("[TC-PDFLOW-028] a start the program cannot take is refused when the workflow is saved", () => {
+  it("[TC-PDFLOW-028] checks every agent.start against the scope's programs", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pdmux-ai-programs-"));
+    const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
+    await db.initialize();
+    try {
+      const programs = new AiProgramsService(db.getRepository(AiProgram));
+      const repos = { workflows: db.getRepository(Workflow), versions: db.getRepository(WorkflowVersion), runs: db.getRepository(WorkflowRun), steps: db.getRepository(WorkflowStep) };
+      const engine = { applySchedule: async () => undefined } as unknown as WorkflowEngine;
+      const workflows = new WorkflowsService(repos, engine, Date.now, (organizationId) => programs.catalog(organizationId));
+      const owner = { id: "owner", name: "Owner", canManage: true };
+      const save = (config: Record<string, unknown>): Promise<unknown> => workflows.create(ORG, owner, {
+        schema: WORKFLOW_SCHEMA,
+        name: "Start",
+        nodes: [
+          { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+          { id: "pick", type: "session.pick", config: { want: "shell" }, position: { x: 0, y: 0 } },
+          { id: "launch", type: "agent.start", config, position: { x: 0, y: 0 } },
+        ],
+        edges: [{ id: "e1", from: "start", to: "pick", when: "success" }, { id: "e2", from: "pick", to: "launch", when: "success" }],
+      });
+      const codes = async (config: Record<string, unknown>): Promise<string[]> => {
+        try {
+          await save(config);
+          return [];
+        } catch (error) {
+          const details = (error as { details?: { issues?: { code: string }[] } }).details;
+          return (details?.issues ?? []).map((issue) => issue.code);
+        }
+      };
+      // Nothing chosen: the program's own model, effort and permissions.
+      expect(await codes({ program: "claude" })).toEqual([]);
+      expect(await codes({ program: "codex", model: "o3", effort: "high", permissionMode: "acceptEdits" })).toEqual([]);
+      expect(await codes({ program: "opencode", effort: "high", permissionMode: "acceptEdits" })).toEqual(["PROGRAM_EFFORT_UNSUPPORTED", "PROGRAM_PERMISSION_UNSUPPORTED"]);
+      expect(await codes({ program: "gemini" })).toEqual(["PROGRAM_NOT_STARTABLE"]);
+      expect(await codes({ program: "aider" })).toEqual(["PROGRAM_UNKNOWN"]);
+      const created = await programs.create(ORG, input());
+      // The definition survives the desktop's SQLite as it does PostgreSQL's jsonb.
+      expect((await programs.list(ORG))[0]?.spec.modelArgs).toEqual(["--model", "{}"]);
+      expect(await codes({ program: "aider", model: "gpt-x" })).toEqual([]);
+      expect(await codes({ program: "aider", effort: "high" })).toEqual(["PROGRAM_EFFORT_UNSUPPORTED"]);
+      await programs.remove(ORG, created.id);
+      expect(await codes({ program: "aider" })).toEqual(["PROGRAM_UNKNOWN"]);
+    } finally {
+      await db.destroy();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

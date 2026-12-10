@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { In, MoreThan, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { parseWorkflow, resolveInputs, stepHasStarted, triggerOf, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, parseWorkflow, resolveInputs, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 
 import { AppException } from "../common/app-exception";
 import type { WorkflowEngine } from "./workflow-engine";
@@ -196,6 +196,8 @@ export class WorkflowsService {
     private readonly repos: WorkflowRepositories,
     private readonly engine: Pick<WorkflowEngine, "createRun" | "cancel" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep">,
     private readonly now: () => number = Date.now,
+    /** The programs a scope can start (`AiProgramsService.catalog`); absent, starts are not checked. */
+    private readonly programs?: (organizationId: string) => Promise<readonly ProgramCaps[]>,
   ) {}
 
   // ---------------------------------------------------------------- workflows
@@ -213,6 +215,7 @@ export class WorkflowsService {
   /** Saves a new workflow from a definition; `import` is the same, audited apart. */
   async create(organizationId: string, actor: WorkflowActor, raw: unknown): Promise<WorkflowDetail> {
     const definition = this.check(raw, actor);
+    await this.checkPrograms(organizationId, definition);
     const trigger = triggerOf(definition);
     const workflow: Workflow = this.repos.workflows.create({
       id: randomUUID(),
@@ -239,6 +242,7 @@ export class WorkflowsService {
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
     const definition = this.check(raw, actor);
+    await this.checkPrograms(organizationId, definition);
     const current = await this.repos.versions.findOneOrFail({ where: { workflowId: id, version: workflow.currentVersion } });
     if (current.definition === JSON.stringify(definition)) return this.detail(workflow);
     const trigger = triggerOf(definition);
@@ -490,6 +494,17 @@ export class WorkflowsService {
       if (issues.length > 0) throw invalid(issues);
     }
     return definition;
+  }
+
+  /**
+   * Each CLI start against the programs the scope has: a program nobody defined, or a
+   * model, effort or mode it has no flag for, is refused here rather than by an agent
+   * when the run gets there.
+   */
+  private async checkPrograms(organizationId: string, definition: WorkflowDefinition): Promise<void> {
+    if (!this.programs) return;
+    const issues = agentStartIssues(definition, await this.programs(organizationId));
+    if (issues.length > 0) throw invalid(issues);
   }
 
   private version(workflowId: string, version: number, definition: WorkflowDefinition, actor: WorkflowActor): Partial<WorkflowVersion> {
