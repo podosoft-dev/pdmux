@@ -75,6 +75,7 @@ fills in a form for it.
 | `trigger.manual` | a person starts it with inputs | `{ type }` |
 | `trigger.schedule` | `cron` (5 or 6 fields) in `timezone`; one run per minute of the schedule (§3.1) | `{ type }` |
 | `trigger.webhook` | a token URL, optional HMAC signature (§6) | `{ type }`; the body is `trigger.body` |
+| `trigger.event` | something pdmux noticed: `event` with optional `program` and `minSeverity` (§3.2) | `{ type }`; the event is `trigger.event` |
 | `session.pick` | a free session (§4) and a lease on it; waits in line when none fits | `hostId`, `sessionKey`, `sessionName`, `leaseId` |
 | `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model, effort or permission sends no flag, so the CLI uses its own default; done when the CLI is ready for a prompt | `program`, `state`, `sentAt` |
 | `agent.prompt` | pastes `text` (a template, at most 4084 bytes once filled in) and submits it | `textBytes`, `sentAt` |
@@ -86,14 +87,15 @@ fills in a form for it.
 | `notify` | tells the owner (`title`, `message`, `level`) | `title` |
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
 | `delay` | waits `ms` | `waitedMs` |
+| `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
 
 Session nodes work on the session of the nearest `session.pick` before them, or the one named in
 `config.session`. A prompt is never part of a start: it goes in only after the CLI said it is
 ready, as its own request, so it never appears on a command line.
 
-**Not yet:** an HTTP request node, and any node that runs code or scripts. Both are later
-milestones; until then a workflow reaches outside pdmux only through `host.exec`, which is held to
-the same rules as a person's command.
+**Not yet:** any node that runs code or scripts. A workflow reaches outside pdmux through
+`host.exec`, held to the same rules as a person's command, and `http.request`, held to the
+connections an administrator defined.
 
 `notify` has no delivery channel yet. Until one is wired in, the step is `skipped` with
 `NOTIFIER_UNAVAILABLE` and the run continues.
@@ -116,6 +118,77 @@ name. `@pdmux/core` (`workflow-schedule.ts`) holds the conversion and its tests.
 
 Every other time a workflow screen shows (runs, steps, approvals) is in the browser's zone too,
 without a zone label.
+
+### 3.2 Event triggers
+
+`trigger.event` starts a run when pdmux emits one of its notices — the same ones the notifier
+sends — in the workflow's organization:
+
+| `event` | Raised when | `program` filters on |
+|---|---|---|
+| `session.waiting` | a coding CLI in a session waits for input | the session's program |
+| `session.restarted` | a session's program started again | the session's program |
+| `usage.threshold` | an account's usage crossed its alert line | the usage provider |
+| `host.offline` | a host stopped reporting | — (refused: `EVENT_PROGRAM_UNSUPPORTED`) |
+| `workflow.run.failed` | another workflow's run failed | — (refused) |
+
+`minSeverity` (`info` < `warning` < `critical`) drops quieter notices. Session, usage and host
+events are kept to the workflow's `hostScope`; a run-failed event is about a workflow, not a
+host, and is not narrowed by it.
+
+- **Fired from the notice, through the queue.** The notice's own key deduplicates the start
+  (`pdmux.flow.start` with `event:<sha256 of the key>`), so a notice raised twice, or by two
+  replicas, starts one run. A notice fires workflows whether or not the notifier delivered it.
+- **Names and states, never content.** `{{ trigger.event.* }}` holds `name`, `severity`, `at`,
+  `depth`, `subject` (a key naming what it is about) and whichever applies of `host` (`id`,
+  `label`), `session` (`name`, `program`), `usage` (`provider`, `account`, `window`, `usedPct`,
+  `resetsAt`), `lastSeenAt` and `workflow` (`id`, `name`, `runId`, `code`). No screen text, prompt, output or error message reaches a run.
+- **Loops are refused three ways.** A workflow never starts on its own run's failure. A run started
+  by an event carries its depth, and an event raised by such a run is one deeper; past depth 3 it
+  starts nothing. And one workflow keeps one open run per subject (a session, a host, an account)
+  and at most 30 event runs an hour — a workflow whose prompt makes the same session wait again
+  cannot feed itself.
+- An event run needs no start approval unless the definition asks for one, like a schedule.
+- ⚠ **A run started by `session.waiting` cannot `session.pick` the waiting session.** A pick takes
+  a free session, and the waiting one is held by whatever made it wait. Act on it by name through
+  `host.exec`, or notify a person.
+
+### 3.3 HTTP requests and connections
+
+A workflow never names an address. A fleet administrator defines **connections** (Settings →
+Connections): a name, a base URL, the methods allowed, the headers sent with every request (an
+API key, say) and whether the connection is **internal**. A node names the connection and supplies
+the method, a path and a body.
+
+- **The address is pinned.** The path is a template whose values are URL-encoded, joined under the
+  base URL's path; a path starting `//`, holding `\`, `#`, a control character or a `.`/`..`
+  segment (also when encoded) is refused (`HTTP_PATH_INVALID`), and the result must keep the base
+  URL's origin (`HTTP_ORIGIN_MISMATCH`). A value cannot add a scheme, a host or a port.
+- **The body is JSON, templated leaf by leaf.** Every string in it is a template; a string that is
+  exactly one `{{ path }}` takes the value with its type. A value cannot add a key or close a
+  string. `GET` sends no body (`HTTP_BODY_NOT_ALLOWED`).
+- **Private addresses need an internal connection.** Otherwise a name that resolves to a loopback,
+  private, link-local, carrier-grade NAT, unique-local or multicast address (IPv4, IPv6, mapped
+  and NAT64 forms) is refused before connecting (`HTTP_PRIVATE_ADDRESS`, never retried). The check
+  is made on the addresses the request actually connects to, so a name that resolves differently a
+  second time (DNS rebinding) is caught. A connection that is not internal must use https, since
+  its headers would otherwise cross the network in the clear.
+- **Redirects are not followed.** A 3xx is the step's failure (`HTTP_REDIRECT_NOT_FOLLOWED`).
+- **Headers are secrets.** Their values are stored encrypted and never sent back by any route; an
+  edit lists them by name, and a header listed without a value keeps the saved one. `Host`,
+  `Content-Length` and the other framing headers are refused.
+- **Limits.** 30 seconds by default (the node's `timeoutMs`, 1 s to 120 s); at most 256 KiB of
+  response, past which the body is cut and `truncated` is true. A JSON answer is parsed; anything
+  else keeps its first 16 KiB as `text`. Of the response headers only `content-type`,
+  `content-length`, `location`, `etag`, `last-modified`, `retry-after` and `x-request-id` are kept.
+- **Retries.** A request that never reached the server (no address, a refused connection, a TLS
+  failure) and a 408, 425, 429 or 5xx follow the node's `retry`; other 4xx do not. ⚠ **A retried
+  `POST` may arrive twice** — the first attempt can reach the server and still fail on the way
+  back. Leave `retry` at `never` for a request that must not repeat, or make the receiver
+  idempotent. A request whose answer was lost past its deadline is never sent again: the step
+  becomes `needs-attention` (`HTTP_UNCONFIRMED`).
+- **Who may.** The node needs `operate`, like `host.exec`. Defining connections needs a fleet
+  administrator; every member can list them by name and address.
 
 ## 4. Choosing a session
 
@@ -313,6 +386,7 @@ All except the webhook need a session.
 | `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it |
 | `GET /workflows/approvals` · `POST /workflows/approvals/:stepId { option }` | approvals waiting on me; decide one |
 | `POST /workflows/hooks/:token` | the webhook (§7) |
+| `GET /http-connections` · `POST` · `PUT /http-connections/:id` · `DELETE …/:id` | connections (§3.3): any member lists them (names, address, header names); a fleet administrator changes them |
 
 `/fleet/events` sends `workflows.changed` to the organization whose workflows or runs changed;
 screens re-read the routes above. No run detail travels on the stream. A run's `ownerId` is in its
@@ -325,7 +399,9 @@ Audited: creating, importing, saving, enabling, deleting a workflow; rotating it
 token or secret); a run requested, started, paused for attention and ended
 (`workflow.run.<status>`); each decision; each webhook delivery (its length); each command
 (`workflow.exec`: the command name, the number of arguments, the exit code and output lengths);
-each change a person made to a run (`workflow.run.update`·`delete`·`insert`·`pause`·`resume` and
+each HTTP request (`workflow.http`: the run, step, method and status — never the path, body or
+answer); each change to a connection (its origin, whether internal and how many headers); each
+change a person made to a run (`workflow.run.update`·`delete`·`insert`·`pause`·`resume` and
 `workflow.run.step.retry`·`skip`: the step and node ids, the names of the settings changed, the
 revision).
 **Never** a prompt, an input value, a webhook body or a command's arguments — each can carry a
@@ -353,8 +429,9 @@ answers held in the API process.
 |---|---|
 | `/workflows` — list | every workflow, its trigger, switch, last run and the day's counts; the template gallery and import |
 | `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
-| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program |
+| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes |
 | Settings → AI programs | the built-in and the organization's programs, what each can be asked for, and add, change and delete for administrators ([AUTOMATION.md](AUTOMATION.md) §2.1) |
+| Settings → Connections | the organization's HTTP connections: name, base URL, methods, header names; add, change and delete for administrators. A saved header value is never shown |
 | `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first |
 | header inbox | the approvals waiting on this person, answerable in place, on every shell screen |
 

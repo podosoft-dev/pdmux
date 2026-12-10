@@ -559,6 +559,10 @@ every event with its default severity; the names are a contract with saved rules
   restart a wait that began more than five minutes earlier is not reported again; a usage window
   may be. A host that went quiet while no API process ran is not reported.
 - The desktop app sends no notifications.
+- `session.waiting`, `session.restarted`, `usage.threshold`, `host.offline` and
+  `workflow.run.failed` can also start workflows (`trigger.event`, [WORKFLOWS.md](WORKFLOWS.md)
+  §3.2). That does not depend on a target or a rule: an event fires workflows even when no
+  notification is routed, and the rules above do not filter what a workflow sees.
 
 ## 3. Retention and capacity
 
