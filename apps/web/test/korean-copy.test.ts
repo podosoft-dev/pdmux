@@ -1,0 +1,110 @@
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+/**
+ * pdmux's own Korean copy follows the plain-Korean glossary — the rule PodoKit's
+ * `scripts/korean-copy.test.mjs` enforces for its templates, applied to what this repository owns.
+ *
+ * ⚠ WORDS ARE NOT JOINED WITH A MIDDLE DOT. A pair takes 와/과, three or more take commas, "A or B"
+ * takes 또는 — 「서비스·토큰·이력」 reads as one coined word to somebody who has not met it. A spaced
+ * " · " between values ("vCPU 4 · 메모리 8 GB") is a field separator and stays. A bare "·" is
+ * flagged too: as a list joiner it builds the same 「월·수」 at runtime.
+ *
+ * ⚠ OWNERSHIP DECIDES WHAT IS CHECKED, NOT A LIST HERE. A file PodoKit manages (`.podokit/files.lock`)
+ * is fixed upstream and arrives with its next release; failing on it here would ask for an edit the
+ * next `podo update` throws away. A catalogue this repository owns is checked the day it is added.
+ */
+const WEB = fileURLToPath(new URL("..", import.meta.url));
+const ROOT = join(WEB, "..", "..");
+const CATALOGS = join(WEB, "src/lib/i18n/catalogs");
+
+const JOINED_WITH_DOT = /\S·\S/;
+const HARD_WORDS = ["증적", "반영", "대조", "롤백", "폴백", "프로바이더"];
+
+const managed = new Set(
+  Object.entries((JSON.parse(readFileSync(join(ROOT, ".podokit/files.lock"), "utf8")) as { files: Record<string, { tier: string }> }).files)
+    .filter(([, entry]) => entry.tier === "managed")
+    .map(([path]) => path),
+);
+
+/** pdmux's own Korean: every owned `ko.json` catalogue, the API's notice copy, the desktop menu, the iOS app. */
+function sources(): string[] {
+  const catalogues = readdirSync(CATALOGS, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join(CATALOGS, entry.name, "ko.json"))
+    .filter((path) => existsSync(path));
+  const ios = join(ROOT, "apps/ios/PDMux/ko.lproj");
+  return [
+    ...catalogues,
+    join(WEB, "src/lib/i18n/locales/ko.json"),
+    join(ROOT, "apps/api/src/notifications/notice-copy.ts"),
+    join(ROOT, "apps/desktop/src/i18n.ts"),
+    ...readdirSync(ios).filter((name) => name.endsWith(".strings")).map((name) => join(ios, name)),
+  ].filter((path) => !managed.has(relative(ROOT, path)));
+}
+
+function strings(node: unknown, key = "", out: [string, string][] = []): [string, string][] {
+  if (typeof node === "string") out.push([key, node]);
+  else if (Array.isArray(node)) node.forEach((value, index) => strings(value, `${key}[${index}]`, out));
+  else if (node && typeof node === "object") {
+    for (const [name, value] of Object.entries(node)) strings(value, key ? `${key}.${name}` : name, out);
+  }
+  return out;
+}
+
+/** Korean string literals in a source file, by line. */
+function literals(source: string): [string, string][] {
+  return source.split("\n").flatMap((line, index) =>
+    [...line.matchAll(/(["`])((?:\\.|(?!\1).)*)\1/g)]
+      .map((match): [string, string] => [`line ${index + 1}`, match[2] ?? ""])
+      .filter(([, text]) => /[가-힣]/.test(text)),
+  );
+}
+
+function entriesOf(path: string): [string, string][] {
+  const source = readFileSync(path, "utf8");
+  if (path.endsWith(".json")) return strings(JSON.parse(source));
+  if (path.endsWith(".strings")) {
+    return [...source.matchAll(/^"([^"]+)"\s*=\s*"((?:\\.|[^"\\])*)";/gm)].map((match): [string, string] => [match[1] ?? "", match[2] ?? ""]);
+  }
+  return literals(source);
+}
+
+function glossaryProblems(entries: [string, string][]): string[] {
+  return entries.flatMap(([key, text]) => {
+    const words = HARD_WORDS.filter((word) => text.includes(word));
+    if (JOINED_WITH_DOT.test(text) || text === "·") words.unshift("·");
+    return words.length > 0 ? [`${key}: ${words.join(", ")} in "${text}"`] : [];
+  });
+}
+
+describe("pdmux's Korean copy follows the plain-Korean glossary", () => {
+  it("finds the copy it checks, and leaves out what PodoKit manages", () => {
+    const found = sources().map((path) => relative(ROOT, path));
+    expect(found).toEqual(
+      expect.arrayContaining([
+        "apps/web/src/lib/i18n/catalogs/app/ko.json",
+        "apps/api/src/notifications/notice-copy.ts",
+        "apps/desktop/src/i18n.ts",
+        "apps/ios/PDMux/ko.lproj/Localizable.strings",
+      ]),
+    );
+    expect(found).not.toContain("apps/web/src/lib/i18n/catalogs/admin-dashboard/ko.json");
+    for (const path of sources()) expect(entriesOf(path).length, relative(ROOT, path)).toBeGreaterThan(0);
+  });
+
+  it("flags a dot-joined word and a hard word, and lets a spaced separator through", () => {
+    expect(glossaryProblems([["a", "서비스·토큰"], ["b", "바로 반영됩니다"], ["c", "·"], ["d", "vCPU {cores} · 메모리 {memory} GB"]])).toEqual([
+      'a: · in "서비스·토큰"',
+      'b: 반영 in "바로 반영됩니다"',
+      'c: · in "·"',
+    ]);
+  });
+
+  it("has no dot-joined words and none of the glossary's hard words", () => {
+    const problems = sources().flatMap((path) => glossaryProblems(entriesOf(path)).map((problem) => `${relative(ROOT, path)} ${problem}`));
+    expect(problems).toEqual([]);
+  });
+});
