@@ -61,6 +61,15 @@ type Accounter interface {
 	Account() string
 }
 
+// Measurer is a provider whose numbers say when they were taken. A snapshot file is
+// written by somebody else at their own pace, so the time this agent read it is not
+// the time it describes: a wrapper that stopped hours ago must read as hours old,
+// which is what dims the row (`ts` in the contract).
+type Measurer interface {
+	// MeasuredAt is in epoch seconds; 0 when unknown.
+	MeasuredAt() int64
+}
+
 // Collect asks every provider what it has. A provider contributes a row only
 // when it has something to say.
 func Collect(ctx context.Context, providers []Provider, now func() int64) []protocol.AgentUsage {
@@ -93,6 +102,11 @@ func collectRows(ctx context.Context, providers []Provider, now func() int64, lo
 		row.Provider = id
 		row.Processes = processes
 		timestamp := now()
+		if measurer, ok := provider.(Measurer); ok && len(windows) > 0 {
+			if measured := measurer.MeasuredAt(); measured > 0 && measured <= timestamp {
+				timestamp = measured
+			}
+		}
 		row.Ts = &timestamp
 		row.Windows = windows
 		if accounter, ok := provider.(Accounter); ok {

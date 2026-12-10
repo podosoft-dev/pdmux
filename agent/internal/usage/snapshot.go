@@ -25,6 +25,7 @@ package usage
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -111,8 +112,9 @@ type SnapshotFileProvider struct {
 	now         func() int64
 	procDir     string
 
-	mu      sync.Mutex
-	account string
+	mu       sync.Mutex
+	account  string
+	measured int64
 }
 
 // maxAccount is the contract's cap on a usage row's account.
@@ -138,6 +140,37 @@ func (p *SnapshotFileProvider) Account() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.account
+}
+
+// MeasuredAt is when the last snapshot read was written, in epoch seconds; 0 when it
+// did not say.
+func (p *SnapshotFileProvider) MeasuredAt() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.measured
+}
+
+// SnapshotTime is a snapshot's `ts` in epoch seconds, or 0 when it has none. A value
+// past the year 33658 in seconds is read as milliseconds, and a time ahead of now (a
+// clock that differs from the writer's) as now: it is the age that matters, and an
+// age below zero is not one.
+func SnapshotTime(document any, nowSec int64) int64 {
+	record, ok := document.(map[string]any)
+	if !ok {
+		return 0
+	}
+	value, ok := record["ts"].(float64)
+	if !ok || !finite(value) || value <= 0 {
+		return 0
+	}
+	if value > 1e12 {
+		value /= 1000
+	}
+	seconds := int64(math.Floor(value))
+	if seconds > nowSec {
+		return nowSec
+	}
+	return seconds
 }
 
 // NewSnapshotFileProvider builds a provider, filling in the host defaults for
@@ -197,23 +230,25 @@ func (p *SnapshotFileProvider) Windows(ctx context.Context) []protocol.UsageWind
 	// No file anywhere = the CLI is not installed, never ran, or has no wrapper. No
 	// rows, no zeros.
 	if !ok {
-		p.setAccount("")
+		p.setRead("", 0)
 		return empty
 	}
 	var document any
 	if err := json.Unmarshal([]byte(text), &document); err != nil {
 		// A half-written file: the wrapper rewrites this snapshot while we read it,
 		// so a truncated document is an ordinary race and the next pass gets it.
-		p.setAccount("")
+		p.setRead("", 0)
 		return empty
 	}
-	p.setAccount(SnapshotAccount(document))
-	return NormalizeWindows(ParseSnapshotWindows(document), p.now())
+	now := p.now()
+	p.setRead(SnapshotAccount(document), SnapshotTime(document, now))
+	return NormalizeWindows(ParseSnapshotWindows(document), now)
 }
 
-func (p *SnapshotFileProvider) setAccount(account string) {
+func (p *SnapshotFileProvider) setRead(account string, measured int64) {
 	p.mu.Lock()
 	p.account = account
+	p.measured = measured
 	p.mu.Unlock()
 }
 

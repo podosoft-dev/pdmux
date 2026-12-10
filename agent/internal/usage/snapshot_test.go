@@ -1,11 +1,14 @@
 package usage
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
 func snapshotJSON(t *testing.T, document any) string {
@@ -186,4 +189,41 @@ func TestSnapshotAccount(t *testing.T) {
 			t.Errorf("[TC-PDAUTO-019] account %q was kept as %q", bad, got)
 		}
 	}
+}
+
+func TestSnapshotTime(t *testing.T) {
+	window := map[string]any{"used_pct": 10, "remaining_pct": 90, "resets_at": testNow + 86_400}
+	read := func(t *testing.T, document map[string]any) protocol.AgentUsage {
+		t.Helper()
+		text := snapshotJSON(t, document)
+		provider := NewSnapshotFileProvider(SnapshotFileOptions{
+			ID: "claude", Path: "/snap.json", ProcDir: t.TempDir(),
+			ReadFile: func(string) (string, bool) { return text, true },
+			Now:      fixedClock(testNow),
+		})
+		rows := Collect(context.Background(), []Provider{provider}, fixedClock(testNow))
+		if len(rows) != 1 {
+			t.Fatalf("rows = %d, want 1", len(rows))
+		}
+		return rows[0]
+	}
+
+	t.Run("[TC-PDAUTO-028] a row carries the time the snapshot was written, so an old one dims", func(t *testing.T) {
+		row := read(t, map[string]any{"ts": testNow - 3*3_600, "seven_day": window})
+		if row.Ts == nil || *row.Ts != testNow-3*3_600 {
+			t.Fatalf("ts = %v, want the snapshot's %d", row.Ts, testNow-3*3_600)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-028] milliseconds, a future time and no time at all", func(t *testing.T) {
+		if row := read(t, map[string]any{"ts": (testNow - 60) * 1000, "seven_day": window}); *row.Ts != testNow-60 {
+			t.Fatalf("milliseconds read as %d", *row.Ts)
+		}
+		if row := read(t, map[string]any{"ts": testNow + 999, "seven_day": window}); *row.Ts != testNow {
+			t.Fatalf("a future ts read as %d, want now", *row.Ts)
+		}
+		if row := read(t, map[string]any{"seven_day": window}); *row.Ts != testNow {
+			t.Fatalf("no ts read as %d, want the time it was read", *row.Ts)
+		}
+	})
 }
