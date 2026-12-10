@@ -359,6 +359,14 @@ export class WorkflowsService {
   ): Promise<{ run: RunDetail; nodeId: string; fields: string[] }> {
     const run = await this.mayChange(organizationId, runId, actor);
     const edit = this.runEditOf(input);
+    // ⚠ THE SAME RULE AS A SAVED VERSION (`check`): a step that starts a CLI asking before
+    // nothing is written by somebody who may change the fleet, or editing its prompt in one
+    // run would inherit the permission. The engine refuses it at the step anyway when the
+    // owner is not an administrator; this refuses the editor, who may be someone else — a
+    // fleet token below admin among them (`docs/MCP.md` §11).
+    if (edit.action !== "delete" && edit.node.config.permissionMode === "bypass" && !actor.canManage) {
+      throw new AppException("FLEET_ADMIN_REQUIRED", "Only a fleet administrator can set a CLI that asks before nothing", 403);
+    }
     const result = await this.engine.editRun(run, input.revision, edit, actor);
     return { run: await this.getRun(organizationId, runId), nodeId: result.nodeId, fields: result.fields };
   }

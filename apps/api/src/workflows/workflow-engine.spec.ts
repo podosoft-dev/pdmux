@@ -1060,6 +1060,34 @@ describe("[TC-PDFLOW-017] a person changes the steps still ahead of a run", () =
   });
 });
 
+describe("[TC-PDMCP-104] a CLI that asks before nothing is set only by an administrator, in a run edit too", () => {
+  it("[TC-PDMCP-104] refuses an editor without fleet authority, and lets one with it through", async () => {
+    const h = await harness();
+    const launch = { config: { program: "claude", model: "sonnet", effort: "high", permissionMode: "bypass", cwd: "~/src/tasklist" } };
+    // The gate holds the run before the CLI starts, so `launch` is still ahead.
+    const flow = definition(
+      [
+        { id: "gate", type: "approval", config: { title: "Go?", options: [{ id: "go", label: "Go" }] } },
+        { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+        { id: "launch", type: "agent.start", ...launch },
+      ],
+      [["start", "gate"], ["gate", "pick", "go"], ["pick", "launch"]],
+      { allowBypass: true },
+    );
+    const { runId } = await started(h, flow);
+    const revision = (await h.run(runId)).revision;
+    // The owner as a fleet token below admin sees them: same id, no fleet authority.
+    const asToken: WorkflowActor = { ...OWNER, canManage: false };
+    expect(await codeOf(h.service.editRun(ORG, runId, asToken, { revision, action: "update", nodeId: "launch", node: launch }))).toBe("FLEET_ADMIN_REQUIRED");
+    expect(await codeOf(h.service.editRun(ORG, runId, asToken, { revision, action: "insert", nodeId: "launch", position: "after", node: { type: "agent.start", ...launch } }))).toBe("FLEET_ADMIN_REQUIRED");
+    // The same step without bypass is an ordinary edit.
+    const plain = await h.service.editRun(ORG, runId, asToken, { revision, action: "update", nodeId: "launch", node: { config: { ...launch.config, permissionMode: "default" } } });
+    expect(plain.fields).toEqual(["config.permissionMode"]);
+    const admin = await h.service.editRun(ORG, runId, OWNER, { revision: plain.run.revision, action: "update", nodeId: "launch", node: launch });
+    expect(admin.fields).toEqual(["config.permissionMode"]);
+  });
+});
+
 describe("[TC-PDFLOW-017] a person tries again or passes over the step that stopped a run", () => {
   function picked(): Json {
     return definition(
