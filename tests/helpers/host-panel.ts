@@ -45,13 +45,13 @@ const GRID = () => ({
  * The fleet is mocked in the browser; the layout is read by the server while it renders, so
  * it is seeded through the API like the other grid specs do, and put back after each test.
  */
-export async function withFleet(page: Page, request: APIRequestContext, saved: SavedLayout | null, options: { fillers?: boolean; layout?: Record<string, unknown> } = {}): Promise<void> {
+export async function withFleet(page: Page, request: APIRequestContext, saved: SavedLayout | null, options: { fillers?: boolean; layout?: Record<string, unknown>; name?: string } = {}): Promise<void> {
   // The server renders the grid against the real fleet and drops panes of hosts it does not
   // know, so the focused host borrows the id of one this account has; the browser sees the mock.
   const real = (await (await request.get("/api/hosts")).json()) as { id: string }[];
   test.skip(real.length === 0, "needs one host in this account's fleet for the grid's panes");
   BUILD.id = real[0]!.id;
-  const hosts = [BUILD, WEB, DOWN, ...(options.fillers ? FILLERS : [])];
+  const hosts = [options.name ? { ...BUILD, label: options.name } : BUILD, WEB, DOWN, ...(options.fillers ? FILLERS : [])];
   await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: hosts satisfies MockHost[] }) : route.fallback()));
   await mockMetricHistory(page);
   await writeLayout(request, { name: saved?.name ?? "default", isDefault: true, payload: { ...(saved?.payload ?? {}), ...GRID(), ...options.layout } });

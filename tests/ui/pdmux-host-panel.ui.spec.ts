@@ -89,6 +89,44 @@ test.describe("[TC-PDWEB-067] the host panel under the column", () => {
     await expect(page.getByTestId("agent-update-popover")).toBeVisible();
   });
 
+  for (const width of [180, 234, 300]) {
+    test(`folded at a ${width}px column the name keeps its room and the summary gives way, in en and ko`, async ({ page, request, baseURL }) => {
+      // Reported at 234: "revi…  CPU 14% · MEM 50%" — the summary kept its width and cut the
+      // name, which is what says whose panel this is. The summary drops a whole part at a
+      // time (MEM, then CPU), and the name is cut only once nothing of it is left.
+      const name = "review-agent";
+      await withFleet(page, request, saved, { layout: { hostPanelOpen: false, sidebarWidth: width }, name });
+      for (const lang of ["en", "ko"]) {
+        await page.context().addCookies([{ name: "locale", value: lang, url: baseURL ?? "http://localhost:5001" }]);
+        await ready(page, "/terminals");
+        await openSidebar(page);
+        await expect(panel(page).locator("[data-pdmux-panel-name]")).toHaveText(name);
+        const fit = await head(page).evaluate((button) => {
+          const label = button.querySelector("[data-pdmux-panel-name]")!;
+          const summary = button.querySelector("[data-testid='shell-host-panel-summary']");
+          const clip = summary?.getBoundingClientRect();
+          const edge = button.getBoundingClientRect();
+          const parts = summary ? [...summary.querySelectorAll("[data-pdmux-summary-part]")] : [];
+          const drawn = (parts.length ? parts : summary ? [summary] : []).map((part) => {
+            const box = part.getBoundingClientRect();
+            const inside = !!clip && box.width > 0 && box.left >= clip.left - 0.5 && box.right <= Math.min(clip.right, edge.right) + 0.5 && box.top >= clip.top - 0.5 && box.bottom <= clip.bottom + 0.5;
+            const touching = !!clip && box.right > clip.left && box.left < clip.right && box.bottom > clip.top && box.top < clip.bottom;
+            return { text: (part.textContent ?? "").trim(), inside, partial: touching && !inside };
+          });
+          return {
+            nameCut: label.scrollWidth > label.clientWidth + 0.5,
+            shown: drawn.filter((part) => part.inside).map((part) => part.text),
+            partial: drawn.filter((part) => part.partial).map((part) => part.text),
+          };
+        });
+        expect(fit.partial, `${lang} at ${width}px: a summary part is half drawn`).toEqual([]);
+        if (fit.nameCut) expect(fit.shown, `${lang} at ${width}px: the name is cut while the summary shows`).toEqual([]);
+        if (width >= 234) expect(fit.nameCut, `${lang} at ${width}px: a 12-character name is cut`).toBe(false);
+        if (width === 300) expect(fit.shown.join(" "), `${lang} at ${width}px: room for the summary, none shown`).toContain("CPU 17%");
+      }
+    });
+  }
+
   for (const width of [180, 234]) {
     test(`at a ${width}px column every line fits, or ends in an ellipsis, in en and ko`, async ({ page, request, baseURL }) => {
       // 180 is the narrowest the column can be dragged (`SIDEBAR_WIDTH_MIN`); 234 is where the

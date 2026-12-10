@@ -90,9 +90,20 @@
                 <ChevronRightIcon class={`transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`} aria-hidden="true" />
                 <span class="sr-only">{copy.title}:</span>
                 {#if row}
-                  <span class="min-w-0 flex-1 truncate font-medium" data-pdmux-panel-name>{row.host.name}</span>
+                  <!-- The name says whose panel this is, so it takes its own width first and is cut
+                       only once the summary has nothing left. The summary's parts share one clipped
+                       line after a zero-width spacer: a part that does not fit whole wraps below the
+                       line and is not drawn, so MEM drops, then CPU, never half of one. The spacer
+                       needs the line's height; an empty one is a 0px line of its own and lifts the
+                       next part into view. The words all stay in the accessible name. -->
+                  <span class="min-w-0 truncate font-medium" data-pdmux-panel-name>{row.host.name}</span>
                   {#if !open && summary}
-                    <span class="text-muted-foreground shrink-0 text-xs tabular-nums" data-testid="shell-host-panel-summary">{summary}</span>
+                    <span class="text-muted-foreground flex h-4 min-w-0 flex-1 flex-wrap justify-end gap-x-1 overflow-hidden text-xs leading-4 tabular-nums" data-testid="shell-host-panel-summary">
+                      <span class="h-4 w-0" aria-hidden="true"></span>
+                      {#each summary.split(" · ") as part, index (index)}
+                        <span class="whitespace-nowrap" data-pdmux-summary-part>{index ? ` · ${part}` : part}</span>
+                      {/each}
+                    </span>
                   {/if}
                 {:else}
                   <span class="text-muted-foreground min-w-0 flex-1 truncate" data-pdmux-panel-name>{copy.title}</span>
