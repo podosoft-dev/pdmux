@@ -651,16 +651,27 @@ describe('[TC-PDUI-195] the sidebar pads its right side by the scrollbar it meas
 		// Chromium on Linux reserved 10px for `thin`, Mac Chrome 11px; a constant was right on one.
 		expect(measured(300, 290)).toBe('10px');
 		expect(measured(300, 289)).toBe('11px');
-		// An overlay scrollbar reserves nothing, and the padding takes the whole 16px.
+		// An overlay scrollbar reserves nothing, and the padding takes the whole inset.
 		expect(measured(300, 300)).toBe('0px');
 	});
 
-	it('spends exactly what the scrollbar leaves of 16px, in the padding and in the footer', () => {
+	// The inset is one number (`--pdmux-sidebar-pad`, 12px since the 2026-12-10 redesign) and
+	// every side, the footer's included, is written in terms of it.
+	it('spends exactly what the scrollbar leaves of the inset, in the padding and in the footer', () => {
 		const css = readFileSync(join(import.meta.dirname, '../src/styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 		const rule = (selector: string): string => css.match(new RegExp(`\\n${selector.replace('.', '\\.')}\\s*\\{[^}]*\\}`))?.[0] ?? '';
-		expect(rule('.pdmux-sidebar')).toContain('--pdmux-sidebar-pad-right: max(0px, calc(16px - var(--pdmux-sidebar-gutter, 11px)))');
-		expect(rule('.pdmux-sidebar')).toContain('padding: 16px var(--pdmux-sidebar-pad-right) 16px 16px');
-		expect(rule('.pdmux-sidebar-foot')).toContain('margin: auto calc(-1 * var(--pdmux-sidebar-pad-right)) -16px -16px');
+		const inset = rule('.pdmux-sidebar').match(/--pdmux-sidebar-pad:\s*(\d+)px/)?.[1];
+		// Wider than any gutter measured (10px Linux Chromium, 11px Mac Chrome), or `max(0px, …)`
+		// clamps and the right side reads wider than the left.
+		expect(Number(inset)).toBeGreaterThan(11);
+		expect(rule('.pdmux-sidebar')).toContain('--pdmux-sidebar-pad-right: max(0px, calc(var(--pdmux-sidebar-pad) - var(--pdmux-sidebar-gutter, 11px)))');
+		expect(rule('.pdmux-sidebar')).toContain(
+			'padding: var(--pdmux-sidebar-pad) var(--pdmux-sidebar-pad-right) var(--pdmux-sidebar-pad) var(--pdmux-sidebar-pad)',
+		);
+		expect(rule('.pdmux-sidebar-foot').replace(/\s+/g, ' ')).toContain(
+			'margin: auto calc(-1 * var(--pdmux-sidebar-pad-right)) calc(-1 * var(--pdmux-sidebar-pad)) calc(-1 * var(--pdmux-sidebar-pad))',
+		);
+		expect(rule('.pdmux-sidebar-foot')).toContain('padding: 8px var(--pdmux-sidebar-pad-right) 8px var(--pdmux-sidebar-pad)');
 		// No second, constant answer anywhere else in the file.
 		expect(css).not.toMatch(/\.pdmux-sidebar\s*\{[^}]*padding-right:/);
 	});

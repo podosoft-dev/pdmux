@@ -274,13 +274,23 @@
 		     "you have no hosts" with no way to get one from where you are reading it is a
 		     dead end. It scrolls with the cards
 		     rather than pinning like the footer slot, because it IS the last card. -->
-		<!-- ⚠ NOT `.pdmux-card`. It is card-SHAPED, and reusing the class made it a card to
+		<!-- ⚠ NOT `.pdmux-card`. It was card-shaped once, and reusing the class made it a card to
 		     every query that has ever been written against one: two geometry specs walk
 		     `.pdmux-card` and read a name and a reachability glyph out of each, and both
-		     failed on a tile that has neither. The look is shared through CSS, the identity
-		     is not. -->
+		     failed on a tile that has neither. It is a row of its own (`.pdmux-card-add`), not a host
+		     row. -->
 		<button type="button" class="pdmux pdmux-card-add" data-pdmux-add-host onclick={() => onAddHost?.()}>
-			<span class="pdmux-card-add-mark" aria-hidden="true">+</span>
+			<!-- lucide `plus` (ISC), drawn for the reason the card's ⚙ is: no icon dependency here. -->
+			<svg
+				class="pdmux-card-add-mark"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"><path d="M5 12h14" /><path d="M12 5v14" /></svg
+			>
 			<span>{tr('pdmux.sidebar.add', 'Add host')}</span>
 		</button>
 	{/if}

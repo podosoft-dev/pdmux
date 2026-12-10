@@ -159,6 +159,15 @@
 		{ key: 'disk' as const, label: 'DISK', pct: resources.diskPct, hint: resources.diskHint ?? '', hot: HOT_PCT },
 	]);
 
+	/**
+	 * The row's left bar (`.pdmux-card[data-pdmux-accent]`): `down` when the host does not
+	 * answer, `attention` when a session on it waits for a person. Nothing otherwise — a bar on
+	 * every row would mark none of them. The words on the row still say which it is.
+	 */
+	const accent = $derived(
+		reach === 'offline' ? 'down' : (activity?.attention ?? 0) > 0 ? 'attention' : undefined,
+	);
+
 	const activityParts = $derived(
 		activity
 			? ([
@@ -177,6 +186,7 @@
 	data-pdmux-host={host.id}
 	data-pdmux-state={host.state ?? 'online'}
 	data-pdmux-collapsed={folded ? 'true' : 'false'}
+	data-pdmux-accent={accent}
 	data-pdmux-dragging={dragging ? 'true' : undefined}
 	data-pdmux-drop={drop ?? undefined}
 	style:--pdmux-card-name-indent={`${nameIndent}px`}

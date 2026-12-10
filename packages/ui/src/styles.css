@@ -521,31 +521,43 @@
 /* --- sidebar -------------------------------------------------------------- */
 
 .pdmux-sidebar {
+	/* shadcn's Sidebar surface and hover, read the way the other tokens are (Tailwind name, raw
+	   shadcn name, then this file's own): the column is a sidebar, not a page, and a themed app
+	   tints it that way (2026-12-10 redesign). */
+	--pdmux-sidebar-bg: var(--color-sidebar, var(--sidebar, var(--pdmux-bg)));
+	--pdmux-sidebar-hover: var(--color-sidebar-accent, var(--sidebar-accent, var(--pdmux-hover)));
+	/* The column's inset. 12px, not 16px: the host rows are flat now and carry their own 8px, so
+	   16px would push every name 24px in. Every number below derives from this one. */
+	--pdmux-sidebar-pad: 12px;
 	overflow: auto;
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
-	gap: 12px;
+	/* Tight, like a list: the rows are separated by their hover surface, not by boxes. The
+	   consumer's header slot keeps its own spacing. */
+	gap: 2px;
 	/* ASYMMETRIC ON PURPOSE, and it is what makes the column LOOK symmetric.
 	   `scrollbar-gutter: stable` reserves the scrollbar's width OUTSIDE the content box,
 	   so a plain `padding: 16px` does not render as 16px on both sides: measured at
 	   1440px, every card and the control row ended 32px clear of the column's right edge
-	   against 16px on its left. The right padding is what the scrollbar leaves of 16px.
+	   against 16px on its left. The right padding is what the scrollbar leaves of the inset.
 
 	   ⚠ THE SCROLLBAR'S WIDTH IS THE PLATFORM'S, SO `HostSidebar` MEASURES IT into
 	   `--pdmux-sidebar-gutter`. A constant was right on one machine only: `thin` reserved
 	   11px in Mac Chrome (2026-08) and 10px in Chromium 151 on Linux, headless and headed,
 	   at dpr 1 and 2 (2026-10-19), so a 5px padding read 16 left against 15 right there.
+	   ⚠ So the inset must stay WIDER than any gutter it meets, or `max(0px, …)` clamps and the
+	   right reads wider than the left: 12px clears both measured gutters.
 	   An overlay scrollbar measures 0 and gets the full 16px. 11px is only the first
 	   paint, before the measurement.
 
 	   ⚠ THE 1px `border-right` BELOW IS NOT PART OF THIS SUM, and a measurement that
 	   includes it will read the right gap as 17 against a left of 16. The gap a person
 	   sees runs from the card to the border, not past it. */
-	--pdmux-sidebar-pad-right: max(0px, calc(16px - var(--pdmux-sidebar-gutter, 11px)));
-	padding: 16px var(--pdmux-sidebar-pad-right) 16px 16px;
+	--pdmux-sidebar-pad-right: max(0px, calc(var(--pdmux-sidebar-pad) - var(--pdmux-sidebar-gutter, 11px)));
+	padding: var(--pdmux-sidebar-pad) var(--pdmux-sidebar-pad-right) var(--pdmux-sidebar-pad) var(--pdmux-sidebar-pad);
 	border-right: 1px solid var(--pdmux-line);
-	background: var(--pdmux-bg);
+	background: var(--pdmux-sidebar-bg);
 	scrollbar-gutter: stable;
 	scrollbar-width: thin;
 }
@@ -557,13 +569,18 @@
    cards scroll underneath it rather than beside it. */
 .pdmux-sidebar-foot {
 	position: sticky;
-	bottom: -16px;
+	bottom: calc(-1 * var(--pdmux-sidebar-pad));
+	/* Above the rows it scrolls over: they are positioned (their attention bar), and a later
+	   positioned sibling only wins without a z-index of its own by luck of order. */
+	z-index: 1;
 	/* Each margin cancels the padding on its own side, and the right one is whatever the
-	   scrollbar left of 16px — see `.pdmux-sidebar`. `-16px` would bleed into the
-	   scrollbar's gutter and put the footer under the thumb. */
-	margin: auto calc(-1 * var(--pdmux-sidebar-pad-right)) -16px -16px;
-	padding: 8px 16px;
-	background: var(--pdmux-bg);
+	   scrollbar left of the inset — see `.pdmux-sidebar`. The full inset would bleed into the
+	   scrollbar's gutter and put the footer under the thumb. The padding mirrors the column's,
+	   so what the footer holds lines up with the rows above it. */
+	margin: auto calc(-1 * var(--pdmux-sidebar-pad-right)) calc(-1 * var(--pdmux-sidebar-pad))
+		calc(-1 * var(--pdmux-sidebar-pad));
+	padding: 8px var(--pdmux-sidebar-pad-right) 8px var(--pdmux-sidebar-pad);
+	background: var(--pdmux-sidebar-bg);
 	border-top: 1px solid var(--pdmux-line);
 }
 
@@ -572,7 +589,7 @@
    `--pdmux-down`, not `--pdmux-idle`: this is a fault the user should notice, unlike a host
    that is merely switched off. */
 .pdmux-sidebar-notice {
-	margin: 0;
+	margin: 4px 0;
 	padding: 6px 10px;
 	border: 1px solid var(--pdmux-down);
 	border-radius: var(--pdmux-radius-sm);
@@ -601,57 +618,109 @@
 
 /* --- card ----------------------------------------------------------------- */
 
+/*
+ * A host is a ROW of a list, not a box (2026-12-10 redesign, after shadcn's Sidebar and Notion).
+ *
+ * ⚠ THE BOX IS GONE, NOT HIDDEN. Each card used to carry a border, a card fill and 14px of
+ * padding, and a column of three hosts read as three forms stacked on a page. The row is now
+ * flat on the sidebar's own surface, separated by the 2px list gap and a hover fill. The
+ * negative margins of the header controls (grip -8px, ⚙ -6px) were sized against 14px of
+ * padding and still fit inside 8px, so the header keeps its 24px.
+ */
 .pdmux-card {
-	background: var(--pdmux-card);
-	border: 1px solid var(--pdmux-line);
-	border-radius: 10px;
-	padding: 14px;
+	position: relative;
+	background: none;
+	border-radius: var(--pdmux-radius-md);
+	padding: 8px;
 	font-size: 12px;
+	transition: background-color 0.12s ease;
 }
 
-/* The last tile in the column: a card's box, drawn as an outline so it reads as a SLOT
-   rather than as a host that has gone quiet. `background: none` matters for that — filled,
-   it looked like a card whose values had all failed to arrive.
-   ⚠ The BOX is repeated here rather than shared by putting `.pdmux-card` on the element:
-   two geometry specs walk `.pdmux-card` and demand a host name and a reachability glyph
-   from each hit, so wearing that class made a tile that has neither into a broken card.
-   Four declarations of duplication is the cheap half of that trade. */
+/* Only where hovering exists: on a phone a tapped row would otherwise stay lit. The fill is
+   lighter than the sidebar accent so the ⚙ and the chevron, which hover in that accent, still
+   show their own state inside a hovered row. */
+@media (hover: hover) {
+	.pdmux-card:hover {
+		background: color-mix(in oklab, var(--pdmux-sidebar-hover, var(--pdmux-hover)) 70%, transparent);
+	}
+}
+
+/*
+ * The row's left accent: something on this host wants a person (a session waiting for an
+ * answer), or the host itself is down. A bar, not a fill — the row's text keeps its contrast —
+ * and as tall as the row, so it marks the whole host rather than one line of it ([TC-PDUI-255]).
+ * The words on the row still carry the state; this is where the eye lands first.
+ */
+.pdmux-card[data-pdmux-accent]::before {
+	content: '';
+	position: absolute;
+	inset-block: 0;
+	inset-inline-start: 0;
+	inline-size: 3px;
+	border-radius: 3px;
+	background: var(--pdmux-warning, #a16207);
+}
+
+.pdmux-card[data-pdmux-accent='down']::before {
+	background: var(--pdmux-down);
+}
+
+/* The last row of the list: a quiet "+ Add host", muted until it is pointed at — the way a
+   list's own add row reads in Notion or Linear. It was a dashed card-sized box (2026-12-10),
+   which made the most frequent screen's last thing its loudest outline.
+   ⚠ NOT `.pdmux-card`: two geometry specs walk `.pdmux-card` and demand a host name and a
+   reachability glyph from each hit, so wearing that class made a tile that has neither into
+   a broken card. */
 .pdmux-card-add {
 	display: flex;
 	align-items: center;
-	justify-content: center;
 	gap: 8px;
 	/* It never shrinks to share the column with a tall fleet: it is a control, and a
 	   control squeezed to a few pixels cannot be hit. */
 	flex: none;
 	width: 100%;
-	padding: 14px;
-	border: 1px dashed var(--pdmux-line);
-	border-radius: 10px;
+	min-height: 32px;
+	margin-top: 2px;
+	padding: 6px 8px;
+	border: 0;
+	border-radius: var(--pdmux-radius-md);
 	background: none;
 	color: var(--pdmux-muted);
 	font: inherit;
-	font-size: 13px;
+	font-size: 0.8125rem;
+	text-align: start;
 	cursor: pointer;
+	transition:
+		background-color 0.12s ease,
+		color 0.12s ease;
 }
 
 .pdmux-card-add:hover,
 .pdmux-card-add:focus-visible {
-	border-color: var(--pdmux-accent);
+	background: var(--pdmux-sidebar-hover, var(--pdmux-hover));
 	color: var(--pdmux-fg);
 }
 
+.pdmux-card-add:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 3px color-mix(in oklab, var(--pdmux-ring) 50%, transparent);
+}
+
 .pdmux-card-add-mark {
-	font-size: 16px;
-	line-height: 1;
+	flex: none;
+	inline-size: 16px;
+	block-size: 16px;
+	pointer-events: none;
 }
 
 .pdmux-card-head {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	font-size: 15px;
-	font-weight: 600;
+	/* shadcn's panel-title scale (ui-changes: titles do not grow bold): a row in a list, not a
+	   page heading. It was 15px/600 inside a bordered card. */
+	font-size: 0.875rem;
+	font-weight: 500;
 	/* Lets the name shrink instead of pushing the dot and the cog out of the card. */
 	min-width: 0;
 }
@@ -746,7 +815,7 @@
  *
  * ⚠ THE NEGATIVE MARGINS ARE LOAD-BEARING, and they are why a bigger target costs
  * nothing. A 36px button in a header whose text line is ~23px would add 13px to EVERY
- * card in the column. Pulling it 6px into the card's own 14px padding (the same trick
+ * card in the column. Pulling it 6px into the card's own padding (the same trick
  * shadcn's card actions use with `-me-2`) leaves the header 24px tall, so the fleet
  * column grows by one pixel per card while the target more than doubles.
  */
@@ -1081,7 +1150,7 @@ button.pdmux-card-pane:focus-visible {
 /* A folded card is a header and nothing else, so the padding that framed four widgets
    is suddenly most of its height. */
 .pdmux-card[data-pdmux-collapsed='true'] {
-	padding-block: 8px;
+	padding-block: 6px;
 }
 
 .pdmux-widget {
@@ -3147,9 +3216,10 @@ button.pdmux-card-pane:focus-visible {
 		min-height: 44px;
 	}
 
-	/* The update row is full-width already, so only its height needs the fingertip
-	   rule — `min-width: 44px` on a block element would do nothing. */
-	.pdmux-card-update {
+	/* The update row and the add row are full-width already, so only their height needs
+	   the fingertip rule — `min-width: 44px` on a block element would do nothing. */
+	.pdmux-card-update,
+	.pdmux-card-add {
 		min-height: 44px;
 	}
 
