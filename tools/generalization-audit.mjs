@@ -237,6 +237,10 @@ const PATTERN_ALLOW = [
 	// The activity chip's geometry runs on the Korean catalogue (`?activity=ko`) and
 	// asserts which translated words were left on screen at each width.
 	{ file: 'packages/ui/test/geometry/pane-activity.spec.ts', ids: ['korean'] },
+	// The Korean copy guard checks catalogue values against the plain-Korean glossary:
+	// its word list and the fixtures that prove it can fail are Korean data. Its comments
+	// stay English.
+	{ file: 'apps/web/test/korean-copy.test.ts', ids: ['korean'] },
 	// The public first-party sign-in default is a user-requested client feature.
 	// Other deployment hosts remain forbidden; self-hosted clients can override it.
 	{ file: 'apps/desktop/src/config.ts', ids: ['deployment-host'] },

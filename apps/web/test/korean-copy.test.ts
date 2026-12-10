@@ -7,10 +7,14 @@ import { describe, expect, it } from "vitest";
  * pdmux's own Korean copy follows the plain-Korean glossary — the rule PodoKit's
  * `scripts/korean-copy.test.mjs` enforces for its templates, applied to what this repository owns.
  *
- * ⚠ WORDS ARE NOT JOINED WITH A MIDDLE DOT. A pair takes 와/과, three or more take commas, "A or B"
- * takes 또는 — 「서비스·토큰·이력」 reads as one coined word to somebody who has not met it. A spaced
- * " · " between values ("vCPU 4 · 메모리 8 GB") is a field separator and stays. A bare "·" is
- * flagged too: as a list joiner it builds the same 「월·수」 at runtime.
+ * ⚠ WORDS ARE NOT JOINED WITH A MIDDLE DOT. A pair takes the Korean "and" particle, three or more
+ * take commas, and "A or B" spells out "or" — three nouns glued with dots read as one coined word to
+ * somebody who has not met it. A spaced " · " between values (`vCPU {cores} · …`) is a field
+ * separator and stays. A bare "·" is flagged too: as a list joiner it glues weekdays the same way
+ * at runtime (`workflows.schedule.listSeparator`).
+ *
+ * The Korean in this file is data — the glossary's word list and the fixtures that prove the check
+ * can fail — which is why the generalization audit exempts it.
  *
  * ⚠ OWNERSHIP DECIDES WHAT IS CHECKED, NOT A LIST HERE. A file PodoKit manages (`.podokit/files.lock`)
  * is fixed upstream and arrives with its next release; failing on it here would ask for an edit the
@@ -59,7 +63,7 @@ function literals(source: string): [string, string][] {
   return source.split("\n").flatMap((line, index) =>
     [...line.matchAll(/(["`])((?:\\.|(?!\1).)*)\1/g)]
       .map((match): [string, string] => [`line ${index + 1}`, match[2] ?? ""])
-      .filter(([, text]) => /[가-힣]/.test(text)),
+      .filter(([, text]) => /[\uAC00-\uD7A3]/.test(text)),
   );
 }
 
