@@ -29,6 +29,7 @@ import { configureAuthQueryDatabase } from "./db";
 import { configEvents, publishConfigChanged } from "./config-events";
 import { setMailConfigStore } from "../mail/mailer";
 import { assertTeamsEnabled, listTeamMembersFor } from "./org-teams";
+import { LOCALE_MAX_LENGTH, normalizeUserLocale, userLocale } from "./account-locale";
 
 export const AUTH = Symbol("auth") as ServiceKey<AuthService>;
 export const SETTINGS = Symbol("settings") as ServiceKey<SettingsService>;
@@ -76,6 +77,32 @@ const accountPlugin: AppPlugin = ({ services }) => {
       return session.user;
     }, {
       detail: { tags: ["account"], summary: "Get the current account" },
+    })
+    .get("/account/locale", async ({ request }) => {
+      const session = await authService.requireSession(request);
+      return { locale: userLocale(session.user) };
+    }, {
+      detail: {
+        tags: ["account"],
+        summary: "Get your preferred language",
+        description: "Requires a session. `null` follows the site default.",
+      },
+    })
+    .put("/account/locale", async ({ request, body }) => {
+      const session = await authService.requireSession(request);
+      const locale = normalizeUserLocale(body.locale);
+      // The internal adapter writes a field that sign-up and update-user refuse
+      // (`input: false`), and refreshes sessions kept in secondary storage.
+      await (await getAuth().$context).internalAdapter.updateUser(session.user.id, { locale });
+      return { locale };
+    }, {
+      body: t.Object({ locale: t.Nullable(t.String({ maxLength: LOCALE_MAX_LENGTH })) }),
+      detail: {
+        tags: ["account"],
+        summary: "Set your preferred language",
+        description: "Requires a session. A BCP 47 language tag, or `null` to follow the site default. " +
+          "Signed-in pages render in this language.",
+      },
     })
     .get("/account/require-2fa", async () => ({ require2fa: await settings.getBool("require2fa") }), {
       detail: { tags: ["account"], summary: "Get the two-factor enrolment policy" },

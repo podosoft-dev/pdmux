@@ -14,6 +14,8 @@ export type SessionUser = {
   username?: string | null;
   phoneNumber?: string | null;
   phoneNumberVerified?: boolean | null;
+  /** The preferred language; null follows the site default. */
+  locale?: string | null;
 };
 
 declare global {

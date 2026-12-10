@@ -296,6 +296,13 @@ export function buildAuth(config: AuthConfig) {
           defaultValue: true,
           input: false,
         },
+        // The person's preferred language; null follows the site default. Set
+        // through PUT /account/locale, which validates it.
+        locale: {
+          type: "string",
+          required: false,
+          input: false,
+        },
       },
       // Self-service email change. When email verification is on, better-auth sends
       // an approval link to the current address before switching; otherwise it

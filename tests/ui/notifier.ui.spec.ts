@@ -122,3 +122,60 @@ test("an unknown notification action link says it is not valid", async ({ page }
   await expect(page.getByTestId("notify-action-message")).toHaveText("This link is not valid.");
   await expect(page.getByRole("button", { name: "Go to the home page" })).toBeVisible();
 });
+
+test("a Telegram target answers buttons in the chat, and a person links Telegram under Account", { tag: "@exclusive" }, async ({ page }) => {
+  test.skip(!(await seededAdmin()), "requires the admin-dashboard module");
+  const { ready } = await import("../helpers/hydration");
+  const name = `ui-telegram-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  try {
+    await ready(page, "/admin/settings");
+    await page.getByRole("tab", { name: "Notifications" }).click();
+    const panel = page.getByTestId("notifier-settings");
+    await panel.getByRole("tab", { name: "Targets" }).click();
+    const targets = page.getByTestId("notify-targets");
+    await targets.getByRole("button", { name: "Add target" }).click();
+    const form = page.getByTestId("notify-target-form");
+    await form.getByLabel("Name").fill(name);
+    await form.getByLabel("Channel").click();
+    await page.getByRole("option", { name: "Telegram" }).click();
+    await form.getByLabel("Bot token").fill(`4242:${"A".repeat(35)}`);
+    await form.getByLabel("Chat ID").fill("-1001");
+    const interactive = form.getByRole("switch", { name: "Answer buttons in Telegram" });
+    await expect(interactive).toHaveAttribute("aria-checked", "false");
+    await interactive.click();
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("Target saved")).toBeVisible();
+    const row = targets.getByRole("row").filter({ hasText: name });
+    await expect(row.getByTestId("notify-target-interactive")).toHaveText("Buttons in chat");
+
+    // Editing shows the switch on and how the update reader is doing.
+    await row.getByRole("button", { name: `Actions: ${name}` }).click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
+    await expect(interactive).toHaveAttribute("aria-checked", "true");
+    await expect(form.getByTestId("notify-interactive-status")).toBeVisible();
+    await form.getByRole("button", { name: "Cancel" }).click();
+
+    await ready(page, "/account");
+    await page.getByRole("button", { name: "Notifications" }).click();
+    const card = page.getByTestId("notify-telegram-link");
+    await expect(card.getByText("Telegram", { exact: true })).toBeVisible();
+    const create = card.getByRole("button", { name: "Create link code" });
+    const unavailable = card.getByTestId("notify-telegram-unavailable");
+    await expect(create.or(unavailable)).toBeVisible();
+    if (await create.isVisible()) {
+      // With a jobs module the code is shown as the command to send to the bot.
+      await create.click();
+      const command = card.getByLabel("Send this to the bot in a private chat");
+      await expect(command).toHaveValue(/^\/start [A-Za-z0-9_-]{22}$/);
+      const box = await command.boundingBox();
+      expect(box?.width ?? 0).toBeGreaterThan(200);
+    }
+  } finally {
+    const listed = await page.request.get("/api/admin/notifier/targets");
+    const all = listed.ok() ? ((await listed.json()) as { targets: Array<{ id: string; name: string }> }).targets : [];
+    for (const target of all.filter((entry) => entry.name === name)) {
+      await page.request.delete(`/api/admin/notifier/targets/${target.id}`);
+    }
+  }
+});

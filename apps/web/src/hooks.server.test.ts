@@ -36,7 +36,7 @@ function requestEvent(pathname: string, cookies: Record<string, string> = {}): R
   return {
     route: { id: pathname },
     url: new URL(`http://localhost${pathname}`),
-    cookies: { get: (name: string) => cookies[name] },
+    cookies: { get: (name: string) => cookies[name], set: vi.fn() },
     locals: {},
   } as unknown as RequestEvent;
 }
@@ -75,6 +75,54 @@ describe("handle", () => {
       user: { id: "user-1" },
       session: { id: "session-1", impersonatedBy: "admin-1" },
     });
+  });
+
+  it("renders a signed-in person's preferred language and moves the cookie to it", async () => {
+    client.get.mockResolvedValue({ locale: "en" });
+    client.getSession.mockResolvedValue({
+      data: { user: { id: "user-1", locale: "ko" } as unknown as { id: string }, session: { id: "session-1" } },
+      error: null,
+    });
+    const event = requestEvent("/account", { locale: "en" });
+
+    await handle({ event, resolve });
+
+    expect(event.locals.locale).toBe("ko");
+    expect(event.cookies.set).toHaveBeenCalledWith(
+      "locale",
+      "ko",
+      expect.objectContaining({ path: "/", httpOnly: false, sameSite: "lax", secure: false }),
+    );
+  });
+
+  it("follows the cookie, then the site, when the preference is empty or unknown", async () => {
+    client.get.mockResolvedValue({ locale: "ko" });
+    for (const locale of [null, "xx"]) {
+      client.getSession.mockResolvedValue({
+        data: { user: { id: "user-1", locale } as unknown as { id: string }, session: { id: "session-1" } },
+        error: null,
+      });
+      const withCookie = requestEvent("/account", { locale: "en" });
+      await handle({ event: withCookie, resolve });
+      expect(withCookie.locals.locale).toBe("en");
+      expect(withCookie.cookies.set).not.toHaveBeenCalled();
+
+      const withoutCookie = requestEvent("/account");
+      await handle({ event: withoutCookie, resolve });
+      expect(withoutCookie.locals.locale).toBe("ko");
+    }
+  });
+
+  it("leaves a matching cookie alone", async () => {
+    client.get.mockResolvedValue({ locale: "en" });
+    client.getSession.mockResolvedValue({
+      data: { user: { id: "user-1", locale: "ko" } as unknown as { id: string }, session: { id: "session-1" } },
+      error: null,
+    });
+    const event = requestEvent("/account", { locale: "ko" });
+    await handle({ event, resolve });
+    expect(event.locals.locale).toBe("ko");
+    expect(event.cookies.set).not.toHaveBeenCalled();
   });
 
   it("treats a site settings client error as a reachable backend", async () => {

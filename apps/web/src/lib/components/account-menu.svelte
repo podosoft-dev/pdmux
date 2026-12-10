@@ -1,4 +1,6 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import LogInIcon from "@lucide/svelte/icons/log-in";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
@@ -79,5 +81,5 @@
     </DropdownMenu.Content>
   </DropdownMenu.Root>
 {:else}
-  <Button data-testid="sign-in-link" href={loginHref} variant="ghost" class={className}>{i18n.t.auth.signIn}</Button>
+  <Button data-testid="sign-in-link" href={loginHref} variant="ghost" class={className}><LabelIcon icon={LogInIcon} />{i18n.t.auth.signIn}</Button>
 {/if}

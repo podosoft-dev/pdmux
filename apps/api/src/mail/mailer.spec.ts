@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { SmtpConfig } from "@podosoft/podokit-auth";
 import type { Transporter } from "nodemailer";
 import { mailTransport, sendMail, setMailConfigStore, setMailTransport } from "./mailer";
@@ -154,6 +154,53 @@ describe("mailer cancellation", () => {
       expect(performance.now() - aborted).toBeLessThan(1_000);
     } finally {
       server.stop(true);
+    }
+  });
+});
+
+describe("mailer without SMTP", () => {
+  const saved = { nodeEnv: process.env.NODE_ENV, smtpHost: process.env.SMTP_HOST };
+  afterEach(() => {
+    process.env.NODE_ENV = saved.nodeEnv;
+    if (saved.smtpHost === undefined) delete process.env.SMTP_HOST;
+    else process.env.SMTP_HOST = saved.smtpHost;
+  });
+
+  const message = { to: "jane.doe@example.com", subject: "Inquiry from Jane Doe", text: "Call me on 010-1234-5678" };
+
+  function logged(spy: { mock: { calls: unknown[][] } }): string {
+    return spy.mock.calls.map((args) => args.map(String).join(" ")).join("\n");
+  }
+
+  test("logs the whole message outside production so a dev link can be copied", async () => {
+    process.env.NODE_ENV = "development";
+    delete process.env.SMTP_HOST;
+    setMailConfigStore({ smtpConfig: async () => null });
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await sendMail(message);
+      expect(logged(log)).toContain("010-1234-5678");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test("in production says nothing was delivered and never logs the message", async () => {
+    process.env.NODE_ENV = "production";
+    delete process.env.SMTP_HOST;
+    setMailConfigStore({ smtpConfig: async () => null });
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await sendMail(message);
+      const all = `${logged(log)}\n${logged(warn)}`;
+      expect(logged(warn)).toContain("no SMTP configured; message not delivered");
+      for (const secret of ["jane.doe@example.com", "Jane Doe", "010-1234-5678"]) {
+        expect(all).not.toContain(secret);
+      }
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
     }
   });
 });

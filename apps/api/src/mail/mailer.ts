@@ -153,7 +153,14 @@ export async function sendMail(mail: Mail, options: SendMailOptions = {}): Promi
   const current = await unlessAborted(currentSetup, signal);
   const info = await unlessAborted(() => current.transport.sendMail({ from: current.from, ...mail }), signal);
   if (!current.smtp) {
-    // JSON transport: surface the message so the link is grabbable from logs.
+    if (process.env.NODE_ENV === "production") {
+      // ⚠ Never the message itself in production. It carries what people typed into
+      // the app (names, addresses, form fields) and sign-in links, and server logs
+      // are kept and shipped elsewhere. Say only that nothing was delivered.
+      console.warn("[mailer] no SMTP configured; message not delivered");
+      return;
+    }
+    // JSON transport: surface the message so a dev link is grabbable from logs.
     console.log(`[mailer] no SMTP configured; message not delivered:\n${info.message as string}`);
   }
 }

@@ -30,6 +30,13 @@
   $effect(() => {
     applyTheme(themeConfigFromSettings(site.value));
   });
+
+  // The server writes <html lang> into the first page; a client navigation that
+  // changes the language (the switch, the first page after signing in) sets it here.
+  const locale = $derived((page.data as { locale?: string }).locale);
+  $effect(() => {
+    if (locale) document.documentElement.lang = locale;
+  });
 </script>
 
 <svelte:head>

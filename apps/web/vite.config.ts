@@ -113,7 +113,10 @@ export default defineConfig((env) =>
           ...(publicOrigin ? { paths: { ...appSvelteKitConfig.paths, origin: publicOrigin } } : {}),
         }),
       ],
-      ssr: { noExternal: webDependencies },
+      // Build only. In the dev server, noExternal makes Vite run each listed
+      // dependency through its ESM module runner, where a CommonJS package such as
+      // sanitize-html fails with "require is not defined".
+      ...(env.command === "build" ? { ssr: { noExternal: webDependencies } } : {}),
       define: {
         __PODOKIT_CSRF_TRUSTED_ORIGINS__: JSON.stringify(appSvelteKitConfig.csrf?.trustedOrigins ?? []),
       },

@@ -3,6 +3,7 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { sendMail } from "../mail/mailer";
 import { NotifyChannelError } from "./notifier";
+import { notifyStrings } from "./notify-locale";
 
 // The channels a notification target can use. A target is one destination (a
 // Telegram chat, a Slack channel's webhook, a topic on an ntfy server) with its
@@ -20,8 +21,12 @@ export function severityRank(severity: Severity): number {
   return SEVERITIES.indexOf(severity);
 }
 
-/** A link a person opens: the notification's own `url` or one of its actions. */
-export type OutgoingLink = { label: string; url: string; style?: "primary" | "danger" };
+/**
+ * A link a person opens: the notification's own `url` or one of its actions. An
+ * action also has `callback`, the data a Telegram button that decides in the chat
+ * carries; other channels use the link.
+ */
+export type OutgoingLink = { label: string; url: string; style?: "primary" | "danger"; callback?: string };
 
 /** What every channel receives for one delivery. */
 export type Outgoing = {
@@ -31,9 +36,15 @@ export type Outgoing = {
   title: string;
   message: string;
   links: OutgoingLink[];
+  /**
+   * The language the delivery is written in (see NotifyLocales); a channel's own
+   * words, such as Telegram's "on the web" buttons, use it. Null or absent: English.
+   */
+  locale?: string | null;
 };
 
-export type ChannelFieldKind = "text" | "secret" | "url" | "list";
+/** `switch` is on when its value is "true". */
+export type ChannelFieldKind = "text" | "secret" | "url" | "list" | "switch";
 
 export type ChannelField = {
   key: string;
@@ -149,19 +160,37 @@ async function postJson(url: string, body: unknown, signal: AbortSignal, headers
 
 export const DEFAULT_TELEGRAM_API_URL = "https://api.telegram.org";
 
-type TelegramButton = { text: string; url: string };
+type TelegramButton = { text: string; url: string } | { text: string; callback_data: string };
 
-function telegramBody(outgoing: Outgoing, settings: TargetSettings, withButtons: boolean): Record<string, unknown> {
+/** Whether a Telegram target answers its action buttons in the chat. */
+export function telegramInteractive(settings: TargetSettings): boolean {
+  return settings.interactive === "true";
+}
+
+/**
+ * An interactive target gives each action a row of two buttons: one that decides in
+ * the chat (callback data) and the action's signed web link, so a person who has not
+ * linked Telegram, or anyone while nothing reads the bot's updates, can still decide
+ * on the web. With `urlButtons` false every link goes into the text instead and only
+ * the buttons that decide in the chat stay.
+ */
+function telegramBody(outgoing: Outgoing, settings: TargetSettings, urlButtons: boolean): Record<string, unknown> {
   const links = outgoing.links.slice(0, MAX_LINKS);
-  const text = withButtons ? `${outgoing.title}\n\n${outgoing.message}` : plainText({ ...outgoing, links });
+  const interactive = telegramInteractive(settings);
+  const text = !urlButtons && links.length ? plainText({ ...outgoing, links }) : `${outgoing.title}\n\n${outgoing.message}`;
   const topic = Number.parseInt(settings.topicId ?? "", 10);
-  const buttons: TelegramButton[][] = links.map((link) => [{ text: truncate(link.label, 60), url: link.url }]);
+  const buttons = links.flatMap((link): TelegramButton[][] => {
+    if (!interactive || !link.callback) return urlButtons ? [[{ text: truncate(link.label, 60), url: link.url }]] : [];
+    const chat: TelegramButton = { text: truncate(link.label, 60), callback_data: link.callback };
+    const web = notifyStrings(outgoing.locale).onTheWeb(truncate(link.label, 48));
+    return [urlButtons ? [chat, { text: web, url: link.url }] : [chat]];
+  });
   return {
     chat_id: settings.chatId,
     ...(Number.isSafeInteger(topic) && topic > 0 ? { message_thread_id: topic } : {}),
     text: truncate(text, 4096),
     link_preview_options: { is_disabled: true },
-    ...(withButtons && buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {}),
+    ...(buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {}),
   };
 }
 
@@ -170,6 +199,8 @@ export const telegramChannel: TargetChannel = {
     { key: "botToken", kind: "secret", required: true, maxLength: 128 },
     { key: "chatId", kind: "text", required: true, maxLength: 64 },
     { key: "topicId", kind: "text", required: false, maxLength: 16 },
+    // Actions decide in the chat; the notifier reads this bot's updates for that.
+    { key: "interactive", kind: "switch", required: false, maxLength: 5 },
   ],
   send: async (outgoing, settings, signal) => {
     const base = (process.env.TELEGRAM_API_URL || DEFAULT_TELEGRAM_API_URL).replace(/\/+$/, "");
@@ -315,7 +346,8 @@ export const webhookTargetChannel: TargetChannel = {
       severity: outgoing.severity,
       title: outgoing.title,
       message: outgoing.message,
-      links: outgoing.links,
+      // A Telegram button's callback data stays inside the app.
+      links: outgoing.links.map((link) => ({ label: link.label, url: link.url, ...(link.style ? { style: link.style } : {}) })),
       sentAt: new Date().toISOString(),
     });
     const timestamp = String(Math.floor(Date.now() / 1000));

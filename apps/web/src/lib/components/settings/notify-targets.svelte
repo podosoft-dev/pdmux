@@ -1,6 +1,6 @@
 <script lang="ts" module>
   // Shapes of the notifier module's /admin/notifier API (targets and channels).
-  export type ChannelFieldKind = "text" | "secret" | "url" | "list";
+  export type ChannelFieldKind = "text" | "secret" | "url" | "list" | "switch";
   export type ChannelField = { key: string; kind: ChannelFieldKind; required: boolean; maxLength: number };
   export type ChannelInfo = { type: string; fields: ChannelField[] };
   export type NotifyTarget = {
@@ -10,16 +10,26 @@
     enabled: boolean;
     settings: Record<string, string>;
     secrets: Record<string, boolean>;
+    /** Set for a Telegram target whose buttons decide in the chat. */
+    interactive?: { available: boolean; botUsername: string | null; lastPolledAt: string | null; lastError: string | null };
     createdAt: string;
     updatedAt: string;
   };
 </script>
 
 <script lang="ts">
+  import MousePointerClickIcon from "@lucide/svelte/icons/mouse-pointer-click";
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import BellRingIcon from "@lucide/svelte/icons/bell-ring";
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+  import CircleMinusIcon from "@lucide/svelte/icons/circle-minus";
   import { untrack } from "svelte";
   import { ApiError } from "@podosoft/podokit-api-client";
   import { BellRing, Pencil, Plus, Send, Trash2 } from "@lucide/svelte";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
+  import RadioIcon from "@lucide/svelte/icons/radio";
+  import ToggleRightIcon from "@lucide/svelte/icons/toggle-right";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
   import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
@@ -33,7 +43,8 @@
   import * as Select from "#lib/components/ui/select/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
-  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { LOCALES, localeNames } from "#lib/i18n/messages.js";
 
   const i18n = getI18n();
   const t = $derived(i18n.t.settings.notifier);
@@ -51,15 +62,18 @@
   let channel = $state("telegram");
   let enabled = $state(true);
   let values = $state<Record<string, string>>({});
+  // The target's `locale` setting (every channel): AUTO_LOCALE stores an empty value.
+  const AUTO_LOCALE = "auto";
+  let locale = $state(AUTO_LOCALE);
 
   let removing = $state<NotifyTarget | null>(null);
   let removeOpen = $state(false);
 
   const fields = $derived(channels.find((entry) => entry.type === channel)?.fields ?? []);
   const columns = $derived<DataTableColumn<NotifyTarget>[]>([
-    { key: "name", label: t.targetName, sortable: true },
-    { key: "channel", label: t.targetChannel, sortable: true, value: (row) => channelName(row.channel) },
-    { key: "enabled", label: t.targetEnabled, sortable: true, hideBelow: "sm" },
+    { key: "name", label: t.targetName, icon: TypeIcon, sortable: true },
+    { key: "channel", label: t.targetChannel, icon: RadioIcon, sortable: true, value: (row) => channelName(row.channel) },
+    { key: "enabled", label: t.targetEnabled, icon: ToggleRightIcon, sortable: true, hideBelow: "sm" },
     { key: "actions", label: t.actions, class: "w-12 text-right" },
   ]);
 
@@ -73,6 +87,10 @@
 
   function fieldLabel(type: string, key: string): string {
     return (t.fieldLabels as Record<string, Record<string, string>>)[type]?.[key] ?? key;
+  }
+
+  function localeName(value: string): string {
+    return value === AUTO_LOCALE ? t.targetLocaleAuto : (localeNames[value] ?? value);
   }
 
   function errorText(error: unknown): string {
@@ -99,6 +117,7 @@
     channel = channels[0]?.type ?? "telegram";
     enabled = true;
     values = {};
+    locale = AUTO_LOCALE;
     dialogOpen = true;
   }
 
@@ -108,6 +127,7 @@
     channel = target.channel;
     enabled = target.enabled;
     values = { ...target.settings };
+    locale = target.settings.locale || AUTO_LOCALE;
     dialogOpen = true;
   }
 
@@ -123,8 +143,9 @@
     for (const field of fields) {
       const value = (values[field.key] ?? "").trim();
       if (field.kind === "secret" && !value) continue;
-      settings[field.key] = value;
+      settings[field.key] = field.kind === "switch" ? String(value === "true") : value;
     }
+    settings.locale = locale === AUTO_LOCALE ? "" : locale;
     try {
       if (editing) {
         await api.patch(`/admin/notifier/targets/${editing.id}`, { name: name.trim(), enabled, settings });
@@ -178,7 +199,7 @@
 <div class="flex flex-col gap-3" data-testid="notify-targets">
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div>
-      <h3 class="text-base font-semibold">{t.targetsTitle}</h3>
+      <h3 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={BellRingIcon} size="section" />{t.targetsTitle}</h3>
       <p class="text-muted-foreground text-sm">{t.targetsDescription}</p>
     </div>
     <Button size="sm" disabled={busy || !loaded} onclick={openAdd}><Plus class="size-4" /> {t.targetAdd}</Button>
@@ -196,9 +217,16 @@
   >
     {#snippet row(target, ctx)}
       <Table.Cell class="font-medium whitespace-normal [overflow-wrap:anywhere]">{target.name}</Table.Cell>
-      <Table.Cell>{channelName(target.channel)}</Table.Cell>
+      <Table.Cell>
+        <span class="flex flex-wrap items-center gap-1.5">
+          {channelName(target.channel)}
+          {#if target.settings.interactive === "true"}
+            <Badge variant="outline" data-testid="notify-target-interactive"><LabelIcon icon={MousePointerClickIcon} />{t.interactiveBadge}</Badge>
+          {/if}
+        </span>
+      </Table.Cell>
       <Table.Cell class={ctx.cellClass("enabled")}>
-        <Badge variant={target.enabled ? "secondary" : "outline"}>{target.enabled ? t.targetOn : t.targetOff}</Badge>
+        <Badge variant={target.enabled ? "secondary" : "outline"}><LabelIcon icon={target.enabled ? CircleCheckIcon : CircleMinusIcon} />{target.enabled ? t.targetOn : t.targetOff}</Badge>
       </Table.Cell>
       <Table.Cell class="text-right">
         <DropdownMenu.Root>
@@ -249,6 +277,35 @@
         </Select.Root>
       </div>
       {#each fields as field (`${channel}.${field.key}`)}
+        {#if field.kind === "switch"}
+          <div class="flex flex-col gap-1.5" data-testid={`notify-field-${field.key}`}>
+            <div class="flex items-center justify-between gap-3">
+              <Label for={`notify-field-${field.key}`}>{fieldLabel(channel, field.key)}</Label>
+              <Switch
+                id={`notify-field-${field.key}`}
+                checked={values[field.key] === "true"}
+                onCheckedChange={(checked) => (values[field.key] = checked ? "true" : "")}
+              />
+            </div>
+            {#if field.key === "interactive"}
+              <p class="text-muted-foreground text-xs">{t.interactiveHelp}</p>
+              {#if values.interactive === "true" && editing?.interactive}
+                {@const status = editing.interactive}
+                <p class="text-xs" data-testid="notify-interactive-status">
+                  {#if !status.available}
+                    <span class="text-destructive">{t.interactiveNeedsJobs}</span>
+                  {:else if status.lastError}
+                    <span class="text-destructive">{fmt(t.interactiveError, { error: status.lastError })}</span>
+                  {:else if status.lastPolledAt}
+                    {fmt(t.interactiveActive, { time: formatDateTime(status.lastPolledAt) })}
+                  {:else}
+                    {t.interactiveWaiting}
+                  {/if}
+                </p>
+              {/if}
+            {/if}
+          </div>
+        {:else}
         <div class="flex flex-col gap-1.5">
           <Label for={`notify-field-${field.key}`}>{fieldLabel(channel, field.key)}</Label>
           {#if field.kind === "secret"}
@@ -273,7 +330,21 @@
             />
           {/if}
         </div>
+        {/if}
       {/each}
+      <div class="flex flex-col gap-1.5">
+        <Label for="notify-target-locale">{t.targetLocale}</Label>
+        <Select.Root type="single" bind:value={locale}>
+          <Select.Trigger id="notify-target-locale" class="w-full">{localeName(locale)}</Select.Trigger>
+          <Select.Content>
+            <Select.Item value={AUTO_LOCALE} label={localeName(AUTO_LOCALE)}>{localeName(AUTO_LOCALE)}</Select.Item>
+            {#each [...new Set([...LOCALES, ...(locale === AUTO_LOCALE ? [] : [locale])])] as code (code)}
+              <Select.Item value={code} label={localeName(code)}>{localeName(code)}</Select.Item>
+            {/each}
+          </Select.Content>
+        </Select.Root>
+        <p class="text-muted-foreground text-xs">{t.targetLocaleHelp}</p>
+      </div>
       <div class="flex items-center justify-between gap-3">
         <Label for="notify-target-enabled">{t.targetEnabled}</Label>
         <Switch id="notify-target-enabled" bind:checked={enabled} />

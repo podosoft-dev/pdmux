@@ -1,4 +1,17 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import BellIcon from "@lucide/svelte/icons/bell";
+  import RadioIcon from "@lucide/svelte/icons/radio";
+  import BellRingIcon from "@lucide/svelte/icons/bell-ring";
+  import ListFilterIcon from "@lucide/svelte/icons/list-filter";
+  import SendIcon from "@lucide/svelte/icons/send";
+  import SmartphoneIcon from "@lucide/svelte/icons/smartphone";
+  import MailIcon from "@lucide/svelte/icons/mail";
+  import WebhookIcon from "@lucide/svelte/icons/webhook";
+  import ListChecksIcon from "@lucide/svelte/icons/list-checks";
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+  import CircleMinusIcon from "@lucide/svelte/icons/circle-minus";
+  import CircleXIcon from "@lucide/svelte/icons/circle-x";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
   import { Badge } from "#lib/components/ui/badge/index.js";
@@ -119,16 +132,16 @@
 
 <section class="flex flex-col gap-4" data-testid="notifier-settings">
   <div>
-    <h2 class="text-lg font-semibold">{t.title}</h2>
+    <h2 class="flex items-center gap-2 text-lg font-semibold"><LabelIcon icon={BellIcon} size="section" />{t.title}</h2>
     <p class="text-muted-foreground text-sm">{t.subtitle}</p>
   </div>
 
   <Tabs.Root bind:value={tab}>
     <Tabs.List class="h-auto flex-wrap">
-      <Tabs.Trigger value="channels">{t.tabChannels}</Tabs.Trigger>
-      <Tabs.Trigger value="targets">{t.tabTargets}</Tabs.Trigger>
-      <Tabs.Trigger value="rules">{t.tabRules}</Tabs.Trigger>
-      <Tabs.Trigger value="deliveries">{t.tabDeliveries}</Tabs.Trigger>
+      <Tabs.Trigger value="channels"><LabelIcon icon={RadioIcon} />{t.tabChannels}</Tabs.Trigger>
+      <Tabs.Trigger value="targets"><LabelIcon icon={BellRingIcon} />{t.tabTargets}</Tabs.Trigger>
+      <Tabs.Trigger value="rules"><LabelIcon icon={ListFilterIcon} />{t.tabRules}</Tabs.Trigger>
+      <Tabs.Trigger value="deliveries"><LabelIcon icon={SendIcon} />{t.tabDeliveries}</Tabs.Trigger>
     </Tabs.List>
 
     <Tabs.Content value="channels" class="flex flex-col gap-4 pt-2">
@@ -137,7 +150,7 @@
           <Card.Header>
             <div class="flex items-start justify-between gap-3">
               <div>
-                <Card.Title>{t.pushoverTitle}</Card.Title>
+                <Card.Title class="flex items-center gap-2"><LabelIcon icon={SmartphoneIcon} size="section" />{t.pushoverTitle}</Card.Title>
                 <Card.Description>{t.pushoverDescription}</Card.Description>
               </div>
               <Switch aria-label={t.pushoverTitle} bind:checked={pushoverEnabled} disabled={busy || !config} />
@@ -171,7 +184,7 @@
           <Card.Header>
             <div class="flex items-start justify-between gap-3">
               <div>
-                <Card.Title>{t.emailTitle}</Card.Title>
+                <Card.Title class="flex items-center gap-2"><LabelIcon icon={MailIcon} size="section" />{t.emailTitle}</Card.Title>
                 <Card.Description>{t.emailDescription}</Card.Description>
               </div>
               <Switch aria-label={t.emailTitle} bind:checked={emailEnabled} disabled={busy || !config} />
@@ -195,7 +208,7 @@
           <Card.Header>
             <div class="flex items-start justify-between gap-3">
               <div>
-                <Card.Title>{t.webhookTitle}</Card.Title>
+                <Card.Title class="flex items-center gap-2"><LabelIcon icon={WebhookIcon} size="section" />{t.webhookTitle}</Card.Title>
                 <Card.Description>{t.webhookDescription}</Card.Description>
               </div>
               <Switch aria-label={t.webhookTitle} bind:checked={webhookEnabled} disabled={busy || !config} />
@@ -224,7 +237,7 @@
       {#if results}
         <Card.Root data-testid="notifier-test-results">
           <Card.Header>
-            <Card.Title>{t.resultsTitle}</Card.Title>
+            <Card.Title class="flex items-center gap-2"><LabelIcon icon={ListChecksIcon} size="section" />{t.resultsTitle}</Card.Title>
           </Card.Header>
           <Card.Content>
             <ul class="flex flex-col gap-2">
@@ -232,6 +245,7 @@
                 <li class="flex flex-wrap items-center gap-2 text-sm" data-result-channel={result.channel}>
                   <span class="min-w-24 font-medium">{channelName(result.channel)}</span>
                   <Badge variant={result.ok ? "secondary" : result.skipped ? "outline" : "destructive"}>
+                    <LabelIcon icon={result.ok ? CircleCheckIcon : result.skipped ? CircleMinusIcon : CircleXIcon} />
                     {result.ok ? t.resultSent : result.skipped ? t.resultSkipped : t.resultFailed}
                   </Badge>
                   {#if result.error}

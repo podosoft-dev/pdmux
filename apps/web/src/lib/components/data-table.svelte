@@ -1,11 +1,18 @@
 <script lang="ts" module>
   import type { Snippet } from "svelte";
+  import type { LucideIcon } from "@lucide/svelte";
   import { cn } from "#lib/utils.js";
 
   export type DataTableBreakpoint = "sm" | "md" | "lg" | "xl";
   export type DataTableColumn<Row> = {
     key: string;
     label: string;
+    // A Lucide icon drawn before the label, the way Notion marks a property's
+    // type: 14 px and muted, hidden from assistive technology, so the label stays
+    // the header's accessible name. Use the same icon for the same concept in
+    // every table (docs/development.md, "Data tables"); leave it out for an
+    // actions column. Ignored when `head` is set.
+    icon?: LucideIcon;
     // Header content in place of the label and sort button, such as a
     // select-all checkbox. Give it its own accessible name.
     head?: Snippet;
@@ -44,6 +51,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
   import TablePagination from "#lib/components/table-pagination.svelte";
+  import LabelIcon from "#lib/components/label-icon.svelte";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
@@ -103,6 +111,9 @@
 
   const rowContext: DataTableRowContext = { cellClass };
 
+  // The sort arrows' size, so an icon never makes a header taller than its row.
+  const COLUMN_ICON_CLASS = "text-muted-foreground size-3.5";
+
   function cmp(a: unknown, b: unknown): number {
     if (a == null && b == null) return 0;
     if (a == null) return -1;
@@ -139,6 +150,7 @@
               {@render col.head()}
             {:else if col.sortable}
               <Button variant="ghost" size="sm" class="-mx-2 h-auto gap-1 px-2 py-1 font-medium" onclick={() => toggle(col)}>
+                {#if col.icon}<LabelIcon icon={col.icon} class={COLUMN_ICON_CLASS} />{/if}
                 {col.label}
                 {#if sort?.key === col.key}
                   {#if sort.dir === "asc"}<ChevronUpIcon class="size-3.5" />{:else}<ChevronDownIcon class="size-3.5" />{/if}
@@ -146,6 +158,12 @@
                   <ChevronsUpDownIcon class="size-3.5 opacity-40" />
                 {/if}
               </Button>
+            {:else if col.icon}
+              <!-- align-top: the icon would otherwise become the span's baseline
+                   and push the label off the line it shares with other headers. -->
+              <span class="inline-flex items-center gap-1 align-top">
+                <LabelIcon icon={col.icon} class={COLUMN_ICON_CLASS} />{col.label}
+              </span>
             {:else}
               {col.label}
             {/if}

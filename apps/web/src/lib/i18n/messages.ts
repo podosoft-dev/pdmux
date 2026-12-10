@@ -38,14 +38,32 @@ export const localeNames: Record<string, string> = Object.fromEntries(
   localeDefinitions.map((definition) => [definition.code, definition.name]),
 );
 
-export function resolveLocale(value: string | undefined | null): Locale {
-  if (!value) return defaultLocale;
+/** The enabled locale `value` names (case-insensitively), or null. */
+export function matchLocale(value: string | undefined | null): Locale | null {
+  if (!value) return null;
   const exact = localeDefinitions.find((definition) => definition.code === value);
   if (exact) return exact.code;
   const insensitive = localeDefinitions.find(
     (definition) => definition.code.toLowerCase() === value.toLowerCase(),
   );
-  return insensitive?.code ?? defaultLocale;
+  return insensitive?.code ?? null;
+}
+
+export function resolveLocale(value: string | undefined | null): Locale {
+  return matchLocale(value) ?? defaultLocale;
+}
+
+/**
+ * The language a page renders in: a signed-in person's preference (the account's
+ * `locale`), then the `locale` cookie the language switch writes, then the site
+ * default, then the app default. A preference this app has no catalog for is skipped.
+ */
+export function resolvePageLocale(input: {
+  preference?: string | null;
+  cookie?: string | null;
+  site?: string | null;
+}): Locale {
+  return matchLocale(input.preference) ?? resolveLocale(input.cookie || input.site || undefined);
 }
 
 function isObject(value: unknown): value is JsonObject {

@@ -80,7 +80,7 @@
         "@pdmux/desktop-protocol": "workspace:*",
         "@pdmux/protocol": "workspace:*",
         "@pdmux/ui": "workspace:*",
-        "@podosoft/podokit-api-client": "^0.10.5",
+        "@podosoft/podokit-api-client": "^0.11.0",
         "@xyflow/svelte": "2.0.3",
         "better-auth": "1.7.28",
         "bits-ui": "^2.20.0",
@@ -369,7 +369,7 @@
 
     "@playwright/test": ["@playwright/test@1.62.1", "", { "dependencies": { "playwright": "1.62.1" }, "bin": { "playwright": "cli.js" } }, "sha512-DTcUc8qii+cpHvtOwggMtBRMjKZHXYWdw8syRYu2vtzuq4Wxphqq4NfCs5Zt44L6mA8rfDfj+PHnxFc/FeK6mQ=="],
 
-    "@podosoft/podokit-api-client": ["@podosoft/podokit-api-client@0.10.5", "", { "dependencies": { "@better-auth/api-key": "^1.7.26", "@better-auth/passkey": "^1.7.26", "@podosoft/podokit-contracts": "^0.7.0", "better-auth": "^1.7.26" } }, "sha512-Tya1iPidz83KAilrRblm7TAYvg/mXttJpqh9vz23Fv9i8bfPS1hsYQabhcD/CaqoKILLX8arCB/38bMXYP0XlA=="],
+    "@podosoft/podokit-api-client": ["@podosoft/podokit-api-client@0.11.0", "", { "dependencies": { "@better-auth/api-key": "^1.7.26", "@better-auth/passkey": "^1.7.26", "@podosoft/podokit-contracts": "^0.7.0", "better-auth": "^1.7.26" } }, "sha512-LF5N0C4XCw1cfmSCS1dnlwnGLHin5I+Ss5FFNBEFScIOwYtvMcDciXg0Bo7tnyLPcPca3H5nYF170x+BEfLxbw=="],
 
     "@podosoft/podokit-auth": ["@podosoft/podokit-auth@0.6.0", "", {}, "sha512-xSEX3iXdUHkyZ2eosiA4svMk196w0eixPPuhOCK8weL+pjoFAZx8UgmfbSToNHMM02cmsKQBohXEgGKwLcFmgQ=="],
 

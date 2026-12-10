@@ -298,6 +298,16 @@ const PATTERN_ALLOW = [
 	{ file: 'apps/api/src/notify/notify-channels.spec.ts', ids: ['home-subnet'] },
 	{ file: 'apps/web/src/lib/components/table-pagination.test.ts', ids: ['korean'] },
 	{ file: 'tests/ui/popup-icons.ui.spec.ts', ids: ['korean'] },
+	// PodoKit 1.11.0 writes notifications in the reader's language: the notifier's own
+	// words are an in-code catalogue (`notify-locale.ts`, one example in a doc comment),
+	// and these specs assert the Korean ones or pick a language by its name.
+	{ file: 'apps/api/src/notify/notify-locale.ts', ids: ['korean'] },
+	{ file: 'apps/api/src/notify/notify-locale.spec.ts', ids: ['korean'] },
+	{ file: 'apps/api/src/notify/notify-service.ts', ids: ['korean'] },
+	{ file: 'apps/api/src/notify/notify-service.spec.ts', ids: ['korean'] },
+	{ file: 'apps/api/src/notify/notify-telegram.spec.ts', ids: ['korean'] },
+	{ file: 'tests/api/notifier.api.spec.ts', ids: ['korean'] },
+	{ file: 'tests/ui/account-language.ui.spec.ts', ids: ['korean'] },
 	// These native input probes compare Korean clipboard and PTY bytes, not prose.
 	{ file: 'tools/smoke-native-input-ui.mjs', ids: ['korean'] },
 	{ file: 'tools/native-mobile-input.mjs', ids: ['korean'] },

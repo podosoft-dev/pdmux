@@ -1,4 +1,6 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import PaletteIcon from "@lucide/svelte/icons/palette";
   // Admin Appearance settings. Pending values stay inside the preview until
   // the user saves, then apply across the app through the shared theme helper.
   import Check from "@lucide/svelte/icons/check";
@@ -140,7 +142,7 @@
 
 <Card.Root>
   <Card.Header class="gap-1.5 border-b border-border">
-    <Card.Title role="heading" aria-level={2}>{t.appearanceTitle}</Card.Title>
+    <Card.Title role="heading" aria-level={2} class="flex items-center gap-2"><LabelIcon icon={PaletteIcon} size="section" />{t.appearanceTitle}</Card.Title>
     <Card.Description>{t.appearanceDesc}</Card.Description>
   </Card.Header>
 

@@ -42,9 +42,12 @@ test("explicit English overrides a Korean site fallback", { tag: "@exclusive" },
   }
 });
 
-test("managed admin labels react to locale changes", async ({ browser }) => {
+// Signed in, the switch also saves the administrator's preferred language, which
+// every admin session then renders in: exclusive, and the preference is restored.
+test("managed admin labels react to locale changes", { tag: "@exclusive" }, async ({ browser }) => {
   const context = await browser.newContext({ storageState: adminState });
   const page = await context.newPage();
+  const saved = (await (await page.request.get("/api/account/locale")).json()) as { locale: string | null };
   // The table footer's pager: shadcn's prev/next buttons fall back to English.
   const koreanPager = async (): Promise<void> => {
     await expect(page.getByRole("button", { name: "이전 페이지로 이동", exact: true })).toContainText("이전");
@@ -74,6 +77,7 @@ test("managed admin labels react to locale changes", async ({ browser }) => {
       await koreanPager();
     }
   } finally {
+    await page.request.put("/api/account/locale", { headers: origin, data: { locale: saved.locale } });
     await context.close();
   }
 });

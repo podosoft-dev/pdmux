@@ -26,7 +26,8 @@
     "signIn": "관리자 로그인"
   },
   "language": {
-    "label": "언어"
+    "label": "언어",
+    "saveFailed": "언어를 저장하지 못했습니다. 다시 시도하세요."
   },
   "toolbar": {
     "filter": "필터",
@@ -457,6 +458,9 @@
       "targetName": "이름",
       "targetChannel": "채널",
       "targetEnabled": "사용",
+      "targetLocale": "언어",
+      "targetLocaleAuto": "자동",
+      "targetLocaleHelp": "자동은 연결된 텔레그램 개인 대화의 사용자, 또는 이메일을 받는 단일 계정의 기본 언어를 쓰고, 그 밖에는 사이트 언어를 씁니다.",
       "targetOn": "켜짐",
       "targetOff": "꺼짐",
       "targetsEmpty": "아직 대상이 없습니다.",
@@ -495,7 +499,8 @@
         "telegram": {
           "botToken": "봇 토큰",
           "chatId": "대화방 ID",
-          "topicId": "토픽 ID (선택)"
+          "topicId": "토픽 ID (선택)",
+          "interactive": "텔레그램에서 버튼으로 응답"
         },
         "slack": {
           "webhookUrl": "웹훅 URL"
@@ -565,7 +570,13 @@
         "failed": "실패"
       },
       "refresh": "새로 고침",
-      "loadMore": "더 보기"
+      "loadMore": "더 보기",
+      "interactiveBadge": "채팅 버튼",
+      "interactiveHelp": "계정 → 알림에서 텔레그램 계정을 연결한 사람은 채팅 안의 작업 버튼으로 바로 결정하고, 그 밖의 사람은 옆의 웹 링크로 결정합니다. 앱이 이 봇의 업데이트를 읽으므로 다른 프로그램이 읽고 있다면 끄세요. 작업 큐 모듈이 필요합니다.",
+      "interactiveNeedsJobs": "작업 큐 모듈이 없어 봇의 업데이트를 읽지 않습니다. 메시지에는 웹 링크만 담깁니다.",
+      "interactiveError": "봇 업데이트를 읽지 못했습니다: {error}",
+      "interactiveActive": "봇 업데이트를 읽는 중입니다. 마지막 확인: {time}",
+      "interactiveWaiting": "몇 초 안에 봇 업데이트를 읽기 시작합니다."
     }
   },
   "dashboard": {
@@ -720,6 +731,11 @@
     "profileImageTooLarge": "이미지는 2MB 이하여야 합니다",
     "profileImageDimensionsInvalid": "이미지는 2048 × 2048px를 초과할 수 없습니다",
     "profileImageFailed": "프로필 이미지 변경에 실패했습니다",
+    "language": "언어",
+    "languageHint": "로그인한 뒤 페이지와 나에게 오는 알림이 이 언어로 표시됩니다.",
+    "languageSiteDefault": "사이트 기본값",
+    "languageSaved": "언어를 저장했습니다",
+    "languageSaveFailed": "언어를 저장하지 못했습니다",
     "name": "이름",
     "username": "사용자명",
     "phone": "전화번호",
@@ -745,7 +761,8 @@
       "connected": "연결",
       "sessions": "세션",
       "apiKeys": "API 키",
-      "danger": "위험 영역"
+      "danger": "위험 영역",
+      "notifications": "알림"
     },
     "twoFactorTitle": "2단계 인증",
     "twoFactorDesc": "로그인 시 인증 앱의 일회용 코드를 추가로 요구합니다.",
@@ -786,7 +803,32 @@
     "emailChanged": "이메일 주소를 변경했습니다",
     "emailChangePending": "현재 메일함에서 변경을 승인해 주세요",
     "verified": "인증됨",
-    "unverified": "미인증"
+    "unverified": "미인증",
+    "notifications": {
+      "telegramTitle": "텔레그램",
+      "telegramDescription": "텔레그램 계정을 연결하면 알림의 버튼에 텔레그램에서 바로 응답할 수 있습니다. 그곳에서 누른 버튼은 이 사이트와 같은 권한으로 내 계정의 결정이 됩니다.",
+      "loading": "불러오는 중…",
+      "loadFailed": "텔레그램 연결 상태를 불러오지 못했습니다",
+      "linked": "연결됨",
+      "linkedAs": "{name} 계정과 연결됨",
+      "linkedSince": "{time}부터",
+      "unlink": "연결 해제",
+      "unlinkTitle": "텔레그램 연결을 해제할까요?",
+      "unlinkDescription": "다시 연결할 때까지 텔레그램에서 누른 버튼은 내 계정으로 처리되지 않습니다.",
+      "unlinked": "텔레그램 계정 연결을 해제했습니다",
+      "unlinkFailed": "텔레그램 계정 연결을 해제하지 못했습니다",
+      "unavailable": "아직 텔레그램에서 버튼으로 응답하는 알림 대상이 없습니다. 관리자가 텔레그램 대상에서 켤 수 있습니다.",
+      "createCode": "연결 코드 만들기",
+      "codeFailed": "연결 코드를 만들지 못했습니다",
+      "codeLabel": "봇과의 개인 채팅에 이 내용을 보내세요",
+      "codeHelp": "코드는 한 번만 쓸 수 있고 {time}에 만료됩니다. 연결되면 이 화면이 바뀝니다.",
+      "copy": "복사",
+      "copied": "복사했습니다",
+      "copyFailed": "복사하지 못했습니다. 텍스트를 직접 선택하세요",
+      "openBot": "{bot} 열기",
+      "checkLinked": "다시 확인",
+      "cancel": "취소"
+    }
   },
   "notifyAction": {
     "title": "알림 작업",

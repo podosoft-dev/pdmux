@@ -5,7 +5,7 @@ import { routes } from "$app/manifest";
 import { serverApiClient } from "#lib/server/api.js";
 import { appHandle } from "#lib/server/app-hooks.js";
 import { refuseCrossSiteForm } from "#lib/server/csrf.js";
-import { resolveLocale } from "#lib/i18n/messages.js";
+import { matchLocale, resolveLocale, resolvePageLocale } from "#lib/i18n/messages.js";
 import { applySearchIndexingHeaders } from "#lib/server/search-indexing.js";
 import { isPublicPath } from "#lib/server/guards.js";
 import { needsRuntimeContext } from "#lib/server/runtime-context.js";
@@ -50,9 +50,6 @@ async function loadRuntimeContext(event: RequestEvent): Promise<void> {
     event.locals.siteUnavailable = isTemporaryServiceFailure(siteResult.reason);
   }
   event.locals.site = site;
-  // A visitor with no locale cookie falls back to the admin-configured site
-  // locale, then the app default.
-  event.locals.locale = resolveLocale(event.cookies.get("locale") ?? site?.locale ?? undefined);
 
   event.locals.user = null;
   event.locals.session = null;
@@ -74,6 +71,23 @@ async function loadRuntimeContext(event: RequestEvent): Promise<void> {
     // Transport failures do not invalidate the browser's session cookie. A
     // protected loader will fail closed with 503 until the backend recovers.
     event.locals.authUnavailable = true;
+  }
+  // A signed-in person's preferred language wins; otherwise the locale cookie,
+  // the admin-configured site locale, then the app default.
+  const cookie = event.cookies.get("locale");
+  const preference = matchLocale(event.locals.user?.locale);
+  event.locals.locale = resolvePageLocale({ preference, cookie, site: site?.locale });
+  // The cookie follows the preference, so the first page after signing in (any
+  // sign-in method) and pages rendered without a session lookup agree with it.
+  if (preference && cookie !== preference) {
+    event.cookies.set("locale", preference, {
+      path: "/",
+      maxAge: 60 * 60 * 24 * 365,
+      sameSite: "lax",
+      // The language switch rewrites it from the browser.
+      httpOnly: false,
+      secure: event.url.protocol === "https:",
+    });
   }
   if (
     (event.locals.authUnavailable || event.locals.siteUnavailable) &&

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { createServer, type UserConfig, type ViteDevServer } from "vite";
@@ -14,6 +14,22 @@ describe("dev-server browser errors", () => {
     // A page that fails to hydrate otherwise leaves nothing in the server log.
     expect((await resolved("serve")).server?.forwardConsole).toEqual({ unhandledErrors: true, logLevels: ["error"] });
     expect((await resolved("build")).server?.forwardConsole).toBeUndefined();
+  });
+});
+
+describe("server bundle dependencies", () => {
+  it("bundles the web dependencies into the production server build only", async () => {
+    const dependencies = Object.keys(
+      (JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as {
+        dependencies?: Record<string, string>;
+      }).dependencies ?? {},
+    );
+
+    // The production image copies only the build, so every dependency must be in it.
+    expect((await resolved("build")).ssr?.noExternal).toEqual(dependencies);
+    // The dev server must load them from node_modules: its ESM module runner cannot
+    // run a CommonJS dependency such as sanitize-html ("require is not defined").
+    expect((await resolved("serve")).ssr?.noExternal).toBeUndefined();
   });
 });
 

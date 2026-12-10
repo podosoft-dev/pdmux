@@ -3,6 +3,8 @@ import { SQL } from "bun";
 import type { JobQueue } from "@podosoft/podokit-runtime";
 import type { QueryRunner } from "typeorm";
 import { InitNotifyTargets1792200000000 } from "../migrations/1792200000000-InitNotifyTargets";
+import { NotifyTelegramButtons1792300000000 } from "../migrations/1792300000000-NotifyTelegramButtons";
+import { NotifyActionLocales1792400000000 } from "../migrations/1792400000000-NotifyActionLocales";
 import { NotifyChannelError } from "./notifier";
 import type { Outgoing, TargetChannel, TargetSettings } from "./notify-channels";
 import {
@@ -37,6 +39,8 @@ async function migrate(sql: SQL): Promise<void> {
     query: (text: string) => sql.unsafe(text),
   } as unknown as QueryRunner;
   await new InitNotifyTargets1792200000000().up(runner);
+  await new NotifyTelegramButtons1792300000000().up(runner);
+  await new NotifyActionLocales1792400000000().up(runner);
 }
 
 type Enqueued = { name: string; payload: unknown; options: unknown };
@@ -382,5 +386,95 @@ describe("actions", () => {
     expect((await notifier.describeAction(token)).state).toBe("expired");
     await expect(notifier.performAction(token, "user-1")).rejects.toMatchObject({ code: "ACTION_EXPIRED" });
     await expect(notifier.describeAction("x".repeat(32))).rejects.toMatchObject({ code: "ACTION_NOT_FOUND" });
+  });
+});
+
+describe("languages", () => {
+  async function siteLocale(value: string): Promise<void> {
+    await sql.unsafe(`CREATE TABLE IF NOT EXISTS "app_setting" ("key" text PRIMARY KEY, "value" text)`);
+    await sql`INSERT INTO "app_setting" ("key", "value") VALUES (${"site.locale"}, ${value})`;
+  }
+
+  async function target(notifier: NotifyService, name: string, locale?: string): Promise<void> {
+    const created = await notifier.createTarget(
+      { name, channel: "webhook", settings: { url: "https://203.0.113.10/hook", ...(locale === undefined ? {} : { locale }) } },
+      null,
+    );
+    await notifier.createRule({ event: "*", targetId: created.id }, null);
+  }
+
+  const request = {
+    event: "order.review",
+    title: "Refund order 42?",
+    message: "The customer asked for a refund.",
+    url: "https://app.example.com/orders/42",
+    urlTitle: "Open order",
+    localized: { ko: { title: "주문 42 환불?", message: "고객이 환불을 요청했습니다.", urlTitle: "주문 열기" } },
+    actions: [{ handler: "refund", label: "Approve", labels: { ko: "승인" } }],
+  };
+
+  test("each target gets the text, links and fixed strings of its language", async () => {
+    handlers.set("refund", { run: () => "Refunded" });
+    await siteLocale("ko");
+    const notifier = service();
+    await target(notifier, "site");
+    await target(notifier, "english", "en");
+    await notifier.notify(request);
+    await settle();
+
+    const byLocale = Object.fromEntries(sent.map((entry) => [entry.outgoing.locale ?? "none", entry.outgoing]));
+    expect(byLocale.ko).toMatchObject({ title: "주문 42 환불?", message: "고객이 환불을 요청했습니다." });
+    expect(byLocale.ko?.links.map((link) => link.label)).toEqual(["주문 열기", "승인"]);
+    expect(byLocale.en).toMatchObject({ title: "Refund order 42?", message: "The customer asked for a refund." });
+    expect(byLocale.en?.links.map((link) => link.label)).toEqual(["Open order", "Approve"]);
+    const titles = await sql<{ title: string }[]>`SELECT "title" FROM "notify_deliveries" ORDER BY "title"`;
+    expect(titles.map((row) => row.title).sort()).toEqual(["Refund order 42?", "주문 42 환불?"].sort());
+
+    // The action's page and its answer use the reader's language.
+    const token = byLocale.ko?.links[1]?.url.split("/").pop() as string;
+    expect(await notifier.describeAction(token, "ko")).toMatchObject({ title: "주문 42 환불?", label: "승인" });
+    expect(await notifier.describeAction(token, "en")).toMatchObject({ title: "Refund order 42?", label: "Approve" });
+    expect(await notifier.performAction(token, "user-1", "ko")).toMatchObject({ chosen: "승인" });
+    expect(await notifier.describeAction(token)).toMatchObject({ chosen: "Approve" });
+  });
+
+  test("a request without localized text is sent as it is, with the fixed strings of the language", async () => {
+    await siteLocale("ko");
+    const notifier = service();
+    await target(notifier, "site");
+    await notifier.notify({ event: "order.failed", title: "Order failed", message: "Order 42 failed", url: "https://app.example.com/o/42" });
+    await settle();
+    expect(sent[0]?.outgoing).toMatchObject({ title: "Order failed", message: "Order 42 failed", locale: "ko" });
+    expect(sent[0]?.outgoing.links).toEqual([{ label: "열기", url: "https://app.example.com/o/42" }]);
+  });
+
+  test("without a site language nothing changes", async () => {
+    const notifier = service();
+    await target(notifier, "plain");
+    await notifier.notify({ ...request, actions: undefined });
+    await settle();
+    expect(sent[0]?.outgoing).toMatchObject({ title: "Refund order 42?", locale: null });
+    expect(sent[0]?.outgoing.links).toEqual([{ label: "Open order", url: "https://app.example.com/orders/42" }]);
+  });
+
+  test("the test message is in the target's language", async () => {
+    const notifier = service();
+    const created = await notifier.createTarget({ name: "ops", channel: "webhook", settings: { url: "https://203.0.113.10", locale: "ko" } }, null);
+    expect(created.settings.locale).toBe("ko");
+    expect(await notifier.testTarget(created.id)).toEqual({ ok: true });
+    expect(sent[0]?.outgoing).toMatchObject({ title: "테스트 알림", locale: "ko" });
+    expect(sent[0]?.outgoing.links).toEqual([{ label: "설정 열기", url: "https://app.example.com/admin/settings" }]);
+  });
+
+  test("refuses a target locale or localized keys that are not language tags", async () => {
+    const notifier = service();
+    await expect(notifier.createTarget({ name: "x", channel: "webhook", settings: { url: "https://203.0.113.10", locale: "korean!" } }, null))
+      .rejects.toThrow("locale must be a language tag");
+    const cleared = await notifier.createTarget({ name: "y", channel: "webhook", settings: { url: "https://203.0.113.10", locale: "ko" } }, null);
+    expect((await notifier.updateTarget(cleared.id, { settings: { locale: "" } }, null)).settings.locale).toBeUndefined();
+    await expect(notifier.notify({ event: "e", title: "t", message: "m", localized: { "not a tag": { title: "t", message: "m" } } }))
+      .rejects.toThrow("localized keys must be language tags");
+    await expect(notifier.notify({ event: "e", title: "t", message: "m", localized: { ko: { title: "t" } as never } }))
+      .rejects.toThrow("localized.ko needs a title and a message");
   });
 });

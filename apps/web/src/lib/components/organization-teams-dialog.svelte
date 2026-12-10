@@ -1,4 +1,7 @@
 <script lang="ts">
+  import AtSignIcon from "@lucide/svelte/icons/at-sign";
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { Pencil, UserRound, Users } from "@lucide/svelte";
   import { untrack } from "svelte";
@@ -47,13 +50,13 @@
   let renameValue = $state("");
 
   const teamColumns = $derived<DataTableColumn<Team>[]>([
-    { key: "name", label: i18n.t.organizations.teamName, sortable: true },
-    { key: "createdAt", label: i18n.t.organizations.created, sortable: true, hideBelow: "sm" },
+    { key: "name", label: i18n.t.organizations.teamName, icon: TypeIcon, sortable: true },
+    { key: "createdAt", label: i18n.t.organizations.created, icon: CalendarIcon, sortable: true, hideBelow: "sm" },
     { key: "actions", label: "", class: "w-10" },
   ]);
   const memberColumns = $derived<DataTableColumn<TeamMember>[]>([
-    { key: "name", label: i18n.t.organizations.name, sortable: true },
-    { key: "email", label: i18n.t.organizations.email, sortable: true, hideBelow: "sm" },
+    { key: "name", label: i18n.t.organizations.name, icon: TypeIcon, sortable: true },
+    { key: "email", label: i18n.t.organizations.email, icon: AtSignIcon, sortable: true, hideBelow: "sm" },
     { key: "actions", label: "", class: "w-10" },
   ]);
 

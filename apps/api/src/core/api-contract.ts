@@ -20,6 +20,8 @@ const TEMPLATE_ROUTES: Record<string, string[]> = {
 const MODULE_ROUTES: Record<string, string[]> = {
   auth: [
     "GET /account/me",
+    "GET /account/locale",
+    "PUT /account/locale",
     "GET /account/require-2fa",
     "GET /account/capabilities",
     "PUT /account/settings",

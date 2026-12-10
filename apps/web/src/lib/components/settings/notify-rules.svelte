@@ -1,8 +1,17 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import ListFilterIcon from "@lucide/svelte/icons/list-filter";
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+  import CircleMinusIcon from "@lucide/svelte/icons/circle-minus";
   import { untrack } from "svelte";
   import { ApiError } from "@podosoft/podokit-api-client";
   import { ListFilter, Pencil, Plus, Trash2 } from "@lucide/svelte";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
+  import BellRingIcon from "@lucide/svelte/icons/bell-ring";
+  import GaugeIcon from "@lucide/svelte/icons/gauge";
+  import TimerIcon from "@lucide/svelte/icons/timer";
+  import ToggleRightIcon from "@lucide/svelte/icons/toggle-right";
+  import ZapIcon from "@lucide/svelte/icons/zap";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
   import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
@@ -47,11 +56,11 @@
   let enabled = $state(true);
 
   const columns = $derived<DataTableColumn<NotifyRule>[]>([
-    { key: "event", label: t.ruleEvent, sortable: true },
-    { key: "target", label: t.ruleTarget, sortable: true, value: (rule) => targetName(rule.targetId) },
-    { key: "minSeverity", label: t.ruleMinSeverity, sortable: true, hideBelow: "md", value: (rule) => SEVERITIES.indexOf(rule.minSeverity) },
-    { key: "throttleSeconds", label: t.ruleThrottle, sortable: true, hideBelow: "lg" },
-    { key: "enabled", label: t.ruleEnabled, sortable: true, hideBelow: "sm" },
+    { key: "event", label: t.ruleEvent, icon: ZapIcon, sortable: true },
+    { key: "target", label: t.ruleTarget, icon: BellRingIcon, sortable: true, value: (rule) => targetName(rule.targetId) },
+    { key: "minSeverity", label: t.ruleMinSeverity, icon: GaugeIcon, sortable: true, hideBelow: "md", value: (rule) => SEVERITIES.indexOf(rule.minSeverity) },
+    { key: "throttleSeconds", label: t.ruleThrottle, icon: TimerIcon, sortable: true, hideBelow: "lg" },
+    { key: "enabled", label: t.ruleEnabled, icon: ToggleRightIcon, sortable: true, hideBelow: "sm" },
     { key: "actions", label: t.actions, class: "w-12 text-right" },
   ]);
 
@@ -145,7 +154,7 @@
 <div class="flex flex-col gap-3" data-testid="notify-rules">
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div>
-      <h3 class="text-base font-semibold">{t.rulesTitle}</h3>
+      <h3 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={ListFilterIcon} size="section" />{t.rulesTitle}</h3>
       <p class="text-muted-foreground text-sm">{t.rulesDescription}</p>
     </div>
     <Button size="sm" disabled={busy || targets.length === 0} onclick={openAdd}><Plus class="size-4" /> {t.ruleAdd}</Button>
@@ -173,7 +182,7 @@
       <Table.Cell class={ctx.cellClass("minSeverity")}>{severityName(rule.minSeverity)}</Table.Cell>
       <Table.Cell class={ctx.cellClass("throttleSeconds")}>{rule.throttleSeconds}</Table.Cell>
       <Table.Cell class={ctx.cellClass("enabled")}>
-        <Badge variant={rule.enabled ? "secondary" : "outline"}>{rule.enabled ? t.targetOn : t.targetOff}</Badge>
+        <Badge variant={rule.enabled ? "secondary" : "outline"}><LabelIcon icon={rule.enabled ? CircleCheckIcon : CircleMinusIcon} />{rule.enabled ? t.targetOn : t.targetOff}</Badge>
       </Table.Cell>
       <Table.Cell class="text-right">
         <DropdownMenu.Root>

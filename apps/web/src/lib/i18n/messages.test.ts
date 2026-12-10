@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadMessages } from "./messages";
+import { loadMessages, defaultLocale, matchLocale, resolvePageLocale } from "./messages";
 
 describe("loadMessages", () => {
   afterEach(() => {
@@ -25,5 +25,20 @@ describe("loadMessages", () => {
 
     expect(second).not.toBe(first);
     expect(second).toEqual(first);
+  });
+});
+
+describe("resolvePageLocale", () => {
+  it("prefers the person's language, then the cookie, the site, and the app default", () => {
+    expect(resolvePageLocale({ preference: "ko", cookie: "en", site: "en" })).toBe("ko");
+    expect(resolvePageLocale({ preference: null, cookie: "ko", site: "en" })).toBe("ko");
+    expect(resolvePageLocale({ preference: null, cookie: undefined, site: "ko" })).toBe("ko");
+    expect(resolvePageLocale({})).toBe(defaultLocale);
+  });
+
+  it("skips a preference the app has no catalog for", () => {
+    expect(resolvePageLocale({ preference: "xx", cookie: "ko" })).toBe("ko");
+    expect(matchLocale("xx")).toBeNull();
+    expect(matchLocale("KO")).toBe("ko");
   });
 });

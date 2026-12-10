@@ -12,12 +12,15 @@ put pagination outside the table.
 
 ```svelte
 <script lang="ts">
+  import TypeIcon from "@lucide/svelte/icons/type";
+  import AtSignIcon from "@lucide/svelte/icons/at-sign";
+  import ShieldUserIcon from "@lucide/svelte/icons/shield-user";
   import DataTable from "#lib/components/data-table.svelte";
   import { cn } from "#lib/utils.js";
   const columns = [
-    { key: "name", label: "Name", sortable: true },
-    { key: "email", label: "Email", sortable: true },
-    { key: "role", label: "Role", sortable: true, hideBelow: "md" },
+    { key: "name", label: "Name", icon: TypeIcon, sortable: true },
+    { key: "email", label: "Email", icon: AtSignIcon, sortable: true },
+    { key: "role", label: "Role", icon: ShieldUserIcon, sortable: true, hideBelow: "md" },
   ];
   let { rows } = $props();   // Svelte 5 runes only
 </script>
@@ -38,8 +41,18 @@ put pagination outside the table.
 - Responsive columns: set `hideBelow` to `sm`, `md`, `lg`, or `xl`, then apply
   `cellClass(columnKey)` to the matching `Table.Cell`. Never repeat the
   responsive class by hand; the shared class keeps headers and cells aligned.
+- Header icons: give every data column an `icon` (a Lucide component), drawn
+  14 px and muted before the label the way Notion marks a property's type.
+  It is hidden from assistive technology, so the label stays the header's
+  name. Reuse the icon the other tables give the same concept: name/title
+  `Type`, email `AtSign`, role `ShieldUser`, status `CircleDot`, any date or
+  time `Calendar`, IP `Globe`, device `MonitorSmartphone`, user/actor/author
+  `User`, action/event `Zap`, count `Hash`, notification channel `Radio`,
+  notification target `BellRing` (the full table is in `docs/development.md`,
+  "Data tables"). Leave it out of the actions column.
 - Header controls such as a select-all checkbox: pass a `head` snippet on the
-  column; it replaces the label and sort button. Give the control an aria-label.
+  column; it replaces the label, icon, and sort button. Give the control an
+  aria-label.
 - Give each table an `ariaLabel` and scope Playwright locators to that table.
 - No footer needed: `perPage={0}`.
 - **Search & filters**: put the shared `table-toolbar.svelte` (`TableToolbar`)

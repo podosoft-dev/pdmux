@@ -1,4 +1,6 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import ToggleRightIcon from "@lucide/svelte/icons/toggle-right";
   import { invalidateAll } from "$app/navigation";
   import { page } from "$app/state";
   import type { Capabilities } from "@podosoft/podokit-api-client";
@@ -32,7 +34,7 @@
 
 <section class="flex flex-col gap-3">
   <div>
-    <h2 class="text-lg font-semibold">{i18n.t.settings.appFlags.title}</h2>
+    <h2 class="flex items-center gap-2 text-lg font-semibold"><LabelIcon icon={ToggleRightIcon} size="section" />{i18n.t.settings.appFlags.title}</h2>
     <p class="text-muted-foreground text-sm">{i18n.t.settings.appFlags.subtitle}</p>
   </div>
   <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

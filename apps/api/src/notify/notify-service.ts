@@ -9,6 +9,7 @@ import {
   isTargetChannelType,
   severityRank,
   TARGET_CHANNELS,
+  telegramInteractive,
   type Outgoing,
   type OutgoingLink,
   type Severity,
@@ -16,6 +17,7 @@ import {
   type TargetChannelType,
   type TargetSettings,
 } from "./notify-channels";
+import { isLocaleTag, NotifyLocales, notifyStrings, pickLocale } from "./notify-locale";
 
 // Targeted notifications: `notify()` records one delivery per target the event's
 // rules select (an outbox) and hands each to the job queue, which retries with
@@ -37,6 +39,8 @@ export const ACTION_TTL_SECONDS = 24 * 60 * 60;
 export const MAX_ACTION_TTL_SECONDS = 7 * 24 * 60 * 60;
 export const MAX_TARGETS = 100;
 export const MAX_RULES = 200;
+/** Starts a Telegram button's callback data; a short random id of the action follows. */
+export const CALLBACK_PREFIX = "pkn:";
 /** Far longer than every retry's backoff together (5 + 10 + 20 + 40 seconds). */
 export const STALE_DELIVERY_MS = 30 * 60_000;
 
@@ -52,6 +56,8 @@ export type NotifyActionRequest = {
   /** The handler registered with `setNotifyActionHandler`, e.g. "order.approve". */
   handler: string;
   label: string;
+  /** `label` in other languages, by locale, e.g. `{ ko: "승인" }`. */
+  labels?: Record<string, string>;
   /** Given to the handler when a person confirms the action; keep it small (ids, not records). */
   payload?: unknown;
   style?: "primary" | "danger";
@@ -72,19 +78,38 @@ export type NotifyRequest = {
   /** Buttons that open a confirmation page; a person must be signed in to use one. */
   actions?: NotifyActionRequest[];
   actionTtlSeconds?: number;
+  /**
+   * The text in other languages, by locale (`{ ko: { title, message } }`). Each
+   * target gets the entry for its language (see NotifyLocales), else the fields above.
+   */
+  localized?: Record<string, LocalizedNotification>;
 };
 
+/** A notification's text in one language. */
+export type LocalizedNotification = { title: string; message: string; urlTitle?: string };
+
 export type NotifyOutcome = { deliveryIds: string[]; throttled: number };
+
+/** How a Telegram target that answers buttons in the chat is doing. */
+export type InteractiveStatus = {
+  /** Whether a jobs module runs the update reader; without one, messages carry the web links only. */
+  available: boolean;
+  botUsername: string | null;
+  lastPolledAt: string | null;
+  lastError: string | null;
+};
 
 export type TargetView = {
   id: string;
   name: string;
   channel: TargetChannelType;
   enabled: boolean;
-  /** Non-secret settings. */
+  /** Non-secret settings; `locale` (every channel) names the language, empty for automatic. */
   settings: TargetSettings;
   /** Which secret settings are stored; secrets are never returned. */
   secrets: Record<string, boolean>;
+  /** Set for a Telegram target whose buttons decide in the chat. */
+  interactive?: InteractiveStatus;
   createdAt: string;
   updatedAt: string;
 };
@@ -195,6 +220,16 @@ function invalid(message: string): never {
   throw new AppException("VALIDATION_ERROR", message, 400);
 }
 
+/** The entries of a per-locale map; throws for a key that is not a language tag. */
+function localeEntries<T>(map: Record<string, T> | undefined, name: string): Array<[string, T]> {
+  if (map === undefined) return [];
+  if (typeof map !== "object" || map === null || Array.isArray(map)) invalid(`${name} must map locales to values`);
+  const entries = Object.entries(map);
+  if (entries.length > 20) invalid(`${name} may name at most 20 locales`);
+  for (const [locale] of entries) if (!isLocaleTag(locale)) invalid(`${name} keys must be language tags such as "ko"`);
+  return entries;
+}
+
 /** `*` matches any run of characters, dots included; everything else is literal. */
 export function eventMatches(pattern: string, event: string): boolean {
   if (pattern === "*") return true;
@@ -264,6 +299,7 @@ type DeliveryRow = {
 
 type ActionRow = {
   id: string;
+  callbackId: string | null;
   groupId: string;
   handler: string;
   label: string;
@@ -274,9 +310,42 @@ type ActionRow = {
   usedAt: Date | string | null;
   usedBy: string | null;
   result: string | null;
+  /** JSON `{ [locale]: { title, label } }` from the request's `localized` and `labels`. */
+  localized: unknown;
 };
 
-type DeliveryPayload = { message: string; links: OutgoingLink[] };
+type ActionText = { title?: string; label?: string };
+
+type DeliveryPayload = { message: string; links: OutgoingLink[]; locale?: string | null };
+
+/** A row's title and label in `locale`, else as sent. */
+function actionText(row: ActionRow, locale: string | null | undefined): { title: string; label: string } {
+  const text = pickLocale(json<Record<string, ActionText>>(row.localized, {}), locale);
+  return { title: text?.title ?? row.title, label: text?.label ?? row.label };
+}
+
+/** Each language the request has text for, with the title and labels of its actions. */
+function actionTexts(request: NotifyRequest, action: NotifyActionRequest): Record<string, ActionText> {
+  const locales = new Set([...Object.keys(request.localized ?? {}), ...Object.keys(action.labels ?? {})]);
+  const texts: Record<string, ActionText> = {};
+  for (const locale of locales) {
+    const title = request.localized?.[locale]?.title?.trim();
+    const label = action.labels?.[locale]?.trim();
+    texts[locale] = {
+      ...(title ? { title: truncate(title, TITLE_LIMIT) } : {}),
+      ...(label ? { label } : {}),
+    };
+  }
+  return texts;
+}
+
+/** The bot's id: the number before the colon of its token. */
+export function telegramBotId(token: string): string | null {
+  const match = /^(\d{1,20}):[A-Za-z0-9_-]{20,}$/.exec(token.trim());
+  return match?.[1] ?? null;
+}
+
+type BotStateRow = { botId: string; username: string | null; lastPolledAt: Date | string | null; lastError: string | null };
 
 function targetView(row: TargetRow): TargetView {
   const channel = isTargetChannelType(row.channel) ? row.channel : "webhook";
@@ -391,6 +460,9 @@ export class NotifyService {
   private readonly channels: Record<string, TargetChannel>;
   private readonly timeoutMs: number;
   private readonly handlers: Map<string, NotifyActionHandler>;
+  /** Which language each target, chat, and account uses. */
+  readonly locales: NotifyLocales;
+  private targetsChanged: () => void = () => {};
 
   constructor(options: NotifyServiceOptions) {
     this.sql = options.sql;
@@ -402,10 +474,46 @@ export class NotifyService {
     this.channels = options.channels ?? TARGET_CHANNELS;
     this.timeoutMs = options.timeoutMs ?? DELIVERY_TIMEOUT_MS;
     this.handlers = options.actionHandlers ?? actionHandlers;
+    this.locales = new NotifyLocales(options.sql);
+  }
+
+  /** The language of a Telegram chat the notifier writes to (see NotifyLocales.telegramChat). */
+  async telegramChatLocale(chatId: string | number): Promise<string | null> {
+    const rows = await this.sql<TargetRow[]>`
+      SELECT "id", "name", "channel", "enabled", "settings", "secrets", "createdAt", "updatedAt"
+      FROM "notify_targets" WHERE "channel" = ${"telegram"}
+    `;
+    return this.locales.telegramChat(chatId, rows.map((row) => ({ channel: row.channel, settings: json<TargetSettings>(row.settings, {}) })));
   }
 
   private stamp(): string {
     return new Date(this.now()).toISOString();
+  }
+
+  /** Called after a target is added, changed, or removed (the Telegram reader starts or stops). */
+  onTargetsChanged(listener: () => void): void {
+    this.targetsChanged = listener;
+  }
+
+  /** Whether a jobs module is configured; Telegram buttons decide in the chat only with one. */
+  hasJobs(): boolean {
+    return Boolean(this.jobs());
+  }
+
+  /** The bots of enabled Telegram targets whose buttons decide in the chat, once per bot. */
+  async interactiveBots(): Promise<Array<{ botId: string; token: string }>> {
+    const rows = await this.sql<TargetRow[]>`
+      SELECT "id", "name", "channel", "enabled", "settings", "secrets", "createdAt", "updatedAt"
+      FROM "notify_targets" WHERE "channel" = ${"telegram"} ORDER BY "updatedAt" DESC
+    `;
+    const bots = new Map<string, string>();
+    for (const row of rows) {
+      if (!bool(row.enabled) || !telegramInteractive(json<TargetSettings>(row.settings, {}))) continue;
+      const token = (await this.decryptedSettings(row).catch(() => ({} as TargetSettings))).botToken?.trim() ?? "";
+      const botId = telegramBotId(token);
+      if (botId && !bots.has(botId)) bots.set(botId, token);
+    }
+    return [...bots].map(([botId, token]) => ({ botId, token }));
   }
 
   // ── Actions ───────────────────────────────────────────────────────────────
@@ -417,7 +525,8 @@ export class NotifyService {
   private async actionByToken(token: string): Promise<ActionRow | null> {
     if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
     const [row] = await this.sql<ActionRow[]>`
-      SELECT "id", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "usedAt", "usedBy", "result"
+      SELECT "id", "callbackId", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "usedAt", "usedBy", "result",
+             "localized"
       FROM "notify_actions" WHERE "tokenHash" = ${hashToken(token)}
     `;
     return row ?? null;
@@ -425,7 +534,8 @@ export class NotifyService {
 
   private async chosenIn(groupId: string): Promise<ActionRow | null> {
     const [row] = await this.sql<ActionRow[]>`
-      SELECT "id", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "usedAt", "usedBy", "result"
+      SELECT "id", "callbackId", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "usedAt", "usedBy", "result",
+             "localized"
       FROM "notify_actions" WHERE "groupId" = ${groupId} AND "result" IS NOT NULL
     `;
     return row ?? null;
@@ -437,17 +547,17 @@ export class NotifyService {
     return "ready";
   }
 
-  async describeAction(token: string): Promise<ActionView> {
+  /** What the link behind `token` does, with the app's text in `locale` when it sent some. */
+  async describeAction(token: string, locale?: string | null): Promise<ActionView> {
     const row = await this.actionByToken(token);
     if (!row) throw new AppException("ACTION_NOT_FOUND", "This link is not valid", 404);
     const state = this.stateOf(row);
     const chosen = state === "used" ? await this.chosenIn(row.groupId) : null;
     return {
-      title: row.title,
-      label: row.label,
+      ...actionText(row, locale),
       style: row.style === "primary" || row.style === "danger" ? row.style : null,
       state,
-      chosen: chosen?.label ?? null,
+      chosen: chosen ? actionText(chosen, locale).label : null,
       result: chosen?.result ?? null,
     };
   }
@@ -457,9 +567,45 @@ export class NotifyService {
    * first confirmed choice claims its whole group, so "Approve" and "Reject" cannot
    * both run. A handler that fails releases the claim, so the person can try again.
    */
-  async performAction(token: string, userId: string): Promise<ActionView> {
+  async performAction(token: string, userId: string, locale?: string | null): Promise<ActionView> {
     const row = await this.actionByToken(token);
     if (!row) throw new AppException("ACTION_NOT_FOUND", "This link is not valid", 404);
+    return this.decide(row, userId, "link", locale);
+  }
+
+  private async actionByCallback(callbackId: string): Promise<ActionRow | null> {
+    if (!/^[A-Za-z0-9_-]{8,24}$/.test(callbackId)) return null;
+    const [row] = await this.sql<ActionRow[]>`
+      SELECT "id", "callbackId", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "usedAt", "usedBy", "result",
+             "localized"
+      FROM "notify_actions" WHERE "callbackId" = ${callbackId}
+    `;
+    return row ?? null;
+  }
+
+  /**
+   * Take the action behind a Telegram button's callback id as `userId`, the app
+   * user the pressing Telegram account is linked to. The same checks and the same
+   * single claim as `performAction`, so a link and a button decide once in total.
+   */
+  async performCallback(callbackId: string, userId: string, locale?: string | null): Promise<ActionView> {
+    const row = await this.actionByCallback(callbackId);
+    if (!row) throw new AppException("ACTION_NOT_FOUND", "This button is no longer valid", 404);
+    return this.decide(row, userId, "telegram", locale);
+  }
+
+  /** The choice that answered the notification behind a callback id, once one did. */
+  async answeredByCallback(
+    callbackId: string,
+    locale?: string | null,
+  ): Promise<{ label: string; userId: string | null; title: string } | null> {
+    const row = await this.actionByCallback(callbackId);
+    if (!row) return null;
+    const chosen = await this.chosenIn(row.groupId);
+    return chosen ? { label: actionText(chosen, locale).label, userId: chosen.usedBy, title: actionText(row, locale).title } : null;
+  }
+
+  private async decide(row: ActionRow, userId: string, via: "link" | "telegram", locale?: string | null): Promise<ActionView> {
     const state = this.stateOf(row);
     if (state === "used") throw new AppException("ACTION_USED", "This notification was already answered", 409);
     if (state === "expired") throw new AppException("ACTION_EXPIRED", "This link has expired", 410);
@@ -492,9 +638,10 @@ export class NotifyService {
       targetType: "notification-action",
       targetId: row.id,
       targetLabel: row.label,
-      metadata: { handler: row.handler },
+      metadata: { handler: row.handler, via },
     });
-    return { title: row.title, label: row.label, style: null, state: "used", chosen: row.label, result };
+    const text = actionText(row, locale);
+    return { ...text, style: null, state: "used", chosen: text.label, result };
   }
 
   // ── Sending ───────────────────────────────────────────────────────────────
@@ -514,8 +661,19 @@ export class NotifyService {
     for (const action of request.actions ?? []) {
       if (!this.handlers.has(action.handler)) invalid(`no notification action handler named ${action.handler}`);
       if (!action.label.trim() || action.label.length > 80) invalid("an action label must be 1 to 80 characters");
+      for (const [locale, label] of localeEntries(action.labels, "labels")) {
+        if (typeof label !== "string" || !label.trim() || label.length > 80) {
+          invalid(`an action label for ${locale} must be 1 to 80 characters`);
+        }
+      }
     }
     if ((request.actions?.length ?? 0) > 5) invalid("at most five actions");
+    for (const [locale, text] of localeEntries(request.localized, "localized")) {
+      if (typeof text !== "object" || text === null || typeof text.title !== "string" || typeof text.message !== "string") {
+        invalid(`localized.${locale} needs a title and a message`);
+      }
+      if (text.urlTitle !== undefined && typeof text.urlTitle !== "string") invalid(`localized.${locale}.urlTitle must be a string`);
+    }
   }
 
   private async selectTargets(request: NotifyRequest, severity: Severity): Promise<Array<{ target: TargetRow; throttle: number }>> {
@@ -550,21 +708,38 @@ export class NotifyService {
     return Boolean(row);
   }
 
-  private async createActions(request: NotifyRequest, title: string): Promise<OutgoingLink[]> {
+  private async createActions(
+    request: NotifyRequest,
+    title: string,
+  ): Promise<Array<{ link: OutgoingLink; labels: Record<string, string> }>> {
     if (!request.actions?.length) return [];
     const groupId = randomUUID();
     const expiresAt = new Date(this.now() + (request.actionTtlSeconds ?? ACTION_TTL_SECONDS) * 1000).toISOString();
     const origin = notifyLinkOrigin(this.env);
-    const links: OutgoingLink[] = [];
+    const links: Array<{ link: OutgoingLink; labels: Record<string, string> }> = [];
     for (const action of request.actions) {
       const token = randomBytes(24).toString("base64url");
+      const texts = actionTexts(request, action);
+      // A Telegram button carries this instead of the token: 16 characters that
+      // name the action row and nothing else (Telegram allows 64 bytes).
+      const callbackId = randomBytes(12).toString("base64url");
       await this.sql`
         INSERT INTO "notify_actions"
-          ("id", "tokenHash", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "createdAt")
-        VALUES (${randomUUID()}, ${hashToken(token)}, ${groupId}, ${action.handler}, ${action.label.trim()}, ${title},
-          ${action.style ?? null}, ${JSON.stringify(action.payload ?? null)}, ${expiresAt}, ${this.stamp()})
+          ("id", "tokenHash", "callbackId", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "createdAt",
+           "localized")
+        VALUES (${randomUUID()}, ${hashToken(token)}, ${callbackId}, ${groupId}, ${action.handler}, ${action.label.trim()}, ${title},
+          ${action.style ?? null}, ${JSON.stringify(action.payload ?? null)}, ${expiresAt}, ${this.stamp()},
+          ${Object.keys(texts).length ? JSON.stringify(texts) : null})
       `;
-      links.push({ label: action.label.trim(), url: `${origin}/notify/a/${token}`, ...(action.style ? { style: action.style } : {}) });
+      links.push({
+        link: {
+          label: action.label.trim(),
+          url: `${origin}/notify/a/${token}`,
+          ...(action.style ? { style: action.style } : {}),
+          callback: `${CALLBACK_PREFIX}${callbackId}`,
+        },
+        labels: Object.fromEntries(Object.entries(texts).flatMap(([locale, text]) => text.label ? [[locale, text.label]] : [])),
+      });
     }
     return links;
   }
@@ -578,7 +753,6 @@ export class NotifyService {
     this.validateRequest(request);
     const severity = request.severity ?? "info";
     const title = truncate(request.title.trim() || "Notification", TITLE_LIMIT);
-    const message = truncate(request.message.trim() || title, MESSAGE_LIMIT);
     const selected = await this.selectTargets(request, severity);
     const chosen: TargetRow[] = [];
     let throttled = 0;
@@ -587,12 +761,24 @@ export class NotifyService {
       else chosen.push(target);
     }
     if (chosen.length === 0) return { deliveryIds: [], throttled };
-    const links: OutgoingLink[] = [];
-    if (request.url) links.push({ label: truncate(request.urlTitle?.trim() || "Open", 80), url: request.url });
-    links.push(...await this.createActions(request, title));
-    const payload = JSON.stringify({ message, links } satisfies DeliveryPayload);
+    const actions = await this.createActions(request, title);
+    // Each target gets the request's text in its language (or as sent), so the
+    // title, message and links are worked out per delivery.
+    let site: Promise<string | null> | undefined;
+    const siteLocale = (): Promise<string | null> => (site ??= this.locales.site());
     const deliveryIds: string[] = [];
     for (const target of chosen) {
+      const locale = await this.locales.target({ channel: target.channel, settings: json<TargetSettings>(target.settings, {}) }, siteLocale);
+      const strings = notifyStrings(locale);
+      const text = pickLocale(request.localized, locale);
+      const localTitle = truncate(text?.title.trim() || request.title.trim() || strings.untitled, TITLE_LIMIT);
+      const message = truncate((text?.message ?? request.message).trim() || localTitle, MESSAGE_LIMIT);
+      const links: OutgoingLink[] = [];
+      if (request.url) {
+        links.push({ label: truncate((text?.urlTitle ?? request.urlTitle)?.trim() || strings.open, 80), url: request.url });
+      }
+      for (const action of actions) links.push({ ...action.link, label: pickLocale(action.labels, locale) ?? action.link.label });
+      const payload = JSON.stringify({ message, links, locale } satisfies DeliveryPayload);
       const id = randomUUID();
       const at = this.stamp();
       await this.sql`
@@ -600,7 +786,7 @@ export class NotifyService {
           ("id", "event", "severity", "targetId", "targetName", "channel", "status", "attempts", "title", "payload",
            "dedupeKey", "lastError", "createdAt", "updatedAt", "sentAt")
         VALUES (${id}, ${request.event}, ${severity}, ${target.id}, ${target.name}, ${target.channel}, ${"queued"}, ${0},
-          ${title}, ${payload}, ${request.dedupeKey ?? null}, ${null}, ${at}, ${at}, ${null})
+          ${localTitle}, ${payload}, ${request.dedupeKey ?? null}, ${null}, ${at}, ${at}, ${null})
       `;
       deliveryIds.push(id);
     }
@@ -680,6 +866,9 @@ export class NotifyService {
     } catch (error) {
       return fail(reasonOf(error));
     }
+    // Without a jobs module nothing reads the bot's updates, so a button that decides
+    // in the chat would do nothing: such a target sends its web links only.
+    if (settings.interactive && !this.hasJobs()) settings = { ...settings, interactive: "false" };
     const outgoing: Outgoing = {
       deliveryId: id,
       event: row.event,
@@ -687,6 +876,7 @@ export class NotifyService {
       title: row.title,
       message: payload.message,
       links: payload.links,
+      locale: payload.locale ?? null,
     };
     const { error, signal } = await withTimeout((abort) => channel.send(outgoing, settings, abort), this.timeoutMs);
     if (error === undefined) {
@@ -718,13 +908,16 @@ export class NotifyService {
     } catch (error) {
       return { ok: false, error: reasonOf(error) };
     }
+    const locale = await this.locales.target({ channel: target.channel, settings: json<TargetSettings>(target.settings, {}) });
+    const strings = notifyStrings(locale);
     const outgoing: Outgoing = {
       deliveryId: randomUUID(),
       event: "notifier.test",
       severity: "info",
-      title: "Test notification",
-      message: `Notifications to "${target.name}" are working. This is a test sent from the admin Settings page.`,
-      links: [],
+      title: strings.testTitle,
+      message: strings.testMessage(target.name),
+      links: [{ label: strings.testLink, url: `${notifyLinkOrigin(this.env)}/admin/settings` }],
+      locale,
     };
     const { error, signal } = await withTimeout((abort) => channel.send(outgoing, settings, abort), this.timeoutMs);
     return error === undefined ? { ok: true } : { ok: false, error: reasonOf(error, signal) };
@@ -748,6 +941,7 @@ export class NotifyService {
     const cutoff = new Date(this.now() - days * 86_400_000).toISOString();
     await this.sql`DELETE FROM "notify_deliveries" WHERE "createdAt" < ${cutoff}`;
     await this.sql`DELETE FROM "notify_actions" WHERE "expiresAt" < ${cutoff}`;
+    await this.sql`DELETE FROM "notify_telegram_codes" WHERE "expiresAt" < ${this.stamp()}`;
   }
 
   // ── Targets ───────────────────────────────────────────────────────────────
@@ -757,7 +951,26 @@ export class NotifyService {
       SELECT "id", "name", "channel", "enabled", "settings", "secrets", "createdAt", "updatedAt"
       FROM "notify_targets" ORDER BY "name"
     `;
-    return rows.map(targetView);
+    const views = rows.map(targetView);
+    const interactive = rows.filter((row) => row.channel === "telegram" && telegramInteractive(json<TargetSettings>(row.settings, {})));
+    if (interactive.length === 0) return views;
+    const states = await this.sql<BotStateRow[]>`
+      SELECT "botId", "username", "lastPolledAt", "lastError" FROM "notify_telegram_bots"
+    `;
+    for (const row of interactive) {
+      const token = (await this.decryptedSettings(row).catch(() => ({} as TargetSettings))).botToken ?? "";
+      const botId = telegramBotId(token);
+      const state = states.find((entry) => entry.botId === botId);
+      const view = views.find((entry) => entry.id === row.id);
+      if (!view) continue;
+      view.interactive = {
+        available: this.hasJobs(),
+        botUsername: state?.username ?? null,
+        lastPolledAt: iso(state?.lastPolledAt),
+        lastError: botId ? state?.lastError ?? null : "the bot token is not valid",
+      };
+    }
+    return views;
   }
 
   private async targetRow(id: string): Promise<TargetRow> {
@@ -778,8 +991,18 @@ export class NotifyService {
   ): { settings: TargetSettings; secrets: Record<string, string> } {
     const settings: TargetSettings = {};
     const secrets: Record<string, string> = {};
-    const known = new Set(channel.fields.map((field) => field.key));
+    const known = new Set([...channel.fields.map((field) => field.key), "locale"]);
     for (const key of Object.keys(input ?? {})) if (!known.has(key)) invalid(`unknown setting ${key}`);
+    // Every channel has a `locale`: a language tag, or empty for automatic.
+    const locale = (input?.locale === undefined ? currentPlain.locale ?? "" : input.locale ?? "").trim();
+    if (locale) {
+      if (!isLocaleTag(locale)) invalid("locale must be a language tag such as \"ko\", or empty for automatic");
+      try {
+        settings.locale = Intl.getCanonicalLocales(locale)[0] ?? locale;
+      } catch {
+        invalid("locale must be a language tag such as \"ko\", or empty for automatic");
+      }
+    }
     for (const field of channel.fields) {
       const given = input?.[field.key];
       const value = typeof given === "string" ? given.trim() : given;
@@ -793,6 +1016,13 @@ export class NotifyService {
           secrets[field.key] = currentSecrets[field.key] as string;
         }
         if (field.required && !secrets[field.key]) invalid(`${field.key} is required`);
+        continue;
+      }
+      if (field.kind === "switch") {
+        if (value !== undefined && value !== null && !["", "true", "false"].includes(value)) {
+          invalid(`${field.key} must be true or false`);
+        }
+        if (value === undefined ? currentPlain[field.key] === "true" : value === "true") settings[field.key] = "true";
         continue;
       }
       const next = value === undefined ? currentPlain[field.key] ?? "" : value ?? "";
@@ -834,6 +1064,7 @@ export class NotifyService {
       throw error;
     }
     this.audit({ action: "notifier.target.create", actorId, targetType: "notification-target", targetId: id, targetLabel: name, metadata: { channel: input.channel } });
+    this.targetsChanged();
     return targetView(await this.targetRow(id));
   }
 
@@ -869,6 +1100,7 @@ export class NotifyService {
       // Which settings changed, never their values.
       metadata: { fields: Object.keys(input.settings ?? {}), ...(input.enabled === undefined ? {} : { enabled }) },
     });
+    this.targetsChanged();
     return targetView(await this.targetRow(id));
   }
 
@@ -879,6 +1111,7 @@ export class NotifyService {
       await tx`DELETE FROM "notify_targets" WHERE "id" = ${id}`;
     });
     this.audit({ action: "notifier.target.delete", actorId, targetType: "notification-target", targetId: id, targetLabel: row.name });
+    this.targetsChanged();
   }
 
   // ── Rules ─────────────────────────────────────────────────────────────────
