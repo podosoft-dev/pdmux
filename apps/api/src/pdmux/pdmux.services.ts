@@ -112,6 +112,8 @@ export interface PdmuxServices {
   hostGitRoots: HostGitRootsService;
   aiPrograms: AiProgramsService;
   httpConnections: HttpConnectionsService;
+  /** The notices pdmux sends; null on the desktop, which has no notifier. Workflows observe it. */
+  notices: PdmuxNotices | null;
   metrics: MetricsService;
   git: GitService;
   gitIngest: GitIngestService;
@@ -370,6 +372,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     hostGitRoots,
     aiPrograms,
     httpConnections,
+    notices,
     metrics,
     git,
     gitIngest,

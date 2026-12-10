@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { In, IsNull, LessThan, type QueryDeepPartialEntity, type Repository } from "typeorm";
+import { createHash, randomUUID } from "node:crypto";
+import { In, IsNull, LessThan, MoreThan, type QueryDeepPartialEntity, type Repository } from "typeorm";
 
 import {
   aiStartBlocked,
@@ -20,6 +20,8 @@ import {
   type TemplateContext,
   type WorkflowDefinition,
   type WorkflowNode,
+  WORKFLOW_EVENT_SEVERITIES,
+  WORKFLOW_TRIGGER_EVENTS,
 } from "@pdmux/core";
 import type { ExecResult } from "@pdmux/protocol";
 
@@ -33,6 +35,7 @@ import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import { ProductLogger } from "../logging/product-logger";
+import type { NoticeSubject, ObservedNotice } from "../notifications/notice-subject";
 import type { McpTier } from "../mcp/mcp-tier";
 import type {
   Workflow,
@@ -79,6 +82,17 @@ const AUTO_RETRY_DELAY_MS = 5_000;
 const OUTPUT_TAIL = 16 * 1024;
 const SCREEN_LINES = 200;
 const DISPATCH_TEXT_MAX = 4084;
+/**
+ * An event-started run may lead to another this many times in a row (run A fails, its
+ * `workflow.run.failed` starts B, B fails …); the next event in the chain starts nothing.
+ */
+export const EVENT_CHAIN_LIMIT = 3;
+/**
+ * Event-started runs one workflow may make in an hour. Past it events are dropped and
+ * logged: a workflow that answers `session.waiting` by prompting the session it heard
+ * about can cause its own next event, and nothing in a chain depth sees that loop.
+ */
+export const EVENT_RUNS_PER_HOUR = 30;
 
 /** Nothing happened on the host, and trying later may work. Only these back off on their own. */
 const RETRYABLE = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "QUEUE_EXPIRED", "AUTOMATION_PAUSED", "DISPATCH_NOT_SENT"]);
@@ -239,6 +253,68 @@ export function requiredTier(node: Pick<WorkflowNode, "type" | "config">): McpTi
   if (node.type === "agent.start" && node.config.permissionMode === "bypass") return "admin";
   if (node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release" || node.type === "host.exec") return "operate";
   return "read";
+}
+
+/** An event as a start job carries it: the observed notice, minus nothing. */
+export interface WorkflowEvent {
+  name: string;
+  severity: string;
+  dedupeKey: string;
+  subject: NoticeSubject;
+}
+
+/**
+ * Whether an event trigger's filters let `event` through. The workflow's `hostScope` is
+ * checked by the caller, which has to look the host up for its tags.
+ */
+export function eventTriggerMatches(config: Record<string, unknown>, event: Pick<WorkflowEvent, "name" | "severity" | "subject">): boolean {
+  if (config.event !== event.name) return false;
+  const rank = (value: unknown): number => (WORKFLOW_EVENT_SEVERITIES as readonly unknown[]).indexOf(value);
+  if (typeof config.minSeverity === "string" && rank(event.severity) < rank(config.minSeverity)) return false;
+  if (typeof config.program === "string") {
+    const program = event.subject.session?.program ?? event.subject.usage?.provider;
+    if (program !== config.program) return false;
+  }
+  return true;
+}
+
+/** What one event is about, so a second event about it waits for the first run: `host:<id>:session:<name>` and the like. */
+export function eventSubjectKey(subject: NoticeSubject): string {
+  if (subject.workflow) return `workflow:${subject.workflow.id}`;
+  const host = subject.host ? `host:${subject.host.id}` : "fleet";
+  if (subject.session) return `${host}:session:${subject.session.name}`;
+  if (subject.usage) return `${host}:usage:${subject.usage.provider}:${subject.usage.account ?? ""}:${subject.usage.window}`;
+  return host;
+}
+
+/** A run's delivery id for an event: the notice's dedupe key, hashed to fit the column. */
+function eventDeliveryId(dedupeKey: string): string {
+  return `event:${createHash("sha256").update(dedupeKey).digest("base64url")}`;
+}
+
+function eventOf(value: unknown): WorkflowEvent | null {
+  if (!isRecord(value)) return null;
+  const { name, severity, dedupeKey, subject } = value;
+  if (typeof name !== "string" || !(WORKFLOW_TRIGGER_EVENTS as readonly string[]).includes(name)) return null;
+  if (typeof severity !== "string" || typeof dedupeKey !== "string" || !isRecord(subject) || typeof subject.organizationId !== "string") return null;
+  return { name, severity, dedupeKey, subject: subject as unknown as NoticeSubject };
+}
+
+/** What `{{ trigger.event.* }}` reads: names and states, never a screen or a message. */
+function eventContext(event: WorkflowEvent, depth: number, at: Date): Record<string, unknown> {
+  const { subject } = event;
+  return {
+    name: event.name,
+    severity: event.severity,
+    at: at.toISOString(),
+    depth,
+    subject: eventSubjectKey(subject),
+    ...(subject.host ? { host: { id: subject.host.id, label: subject.host.label } } : {}),
+    ...(subject.session ? { session: { name: subject.session.name, ...(subject.session.program ? { program: subject.session.program } : {}) } } : {}),
+    ...(subject.usage ? { usage: { ...subject.usage } } : {}),
+    ...(subject.lastSeenAt ? { lastSeenAt: subject.lastSeenAt } : {}),
+    ...(subject.workflow ? { workflow: { ...subject.workflow } } : {}),
+  };
 }
 
 /**
@@ -482,6 +558,10 @@ export class WorkflowEngine {
       await this.fireSchedule(payload.workflowId);
       return;
     }
+    if (isRecord(payload) && payload.event !== undefined) {
+      await this.fireEvent(payload.event);
+      return;
+    }
     const runId = isRecord(payload) && typeof payload.runId === "string" ? payload.runId : null;
     if (!runId) return;
     const run = await this.repos.runs.findOne({ where: { id: runId } });
@@ -535,6 +615,70 @@ export class WorkflowEngine {
     // One run per minute of the schedule, however many times the queue fires it.
     const minute = new Date(Math.floor(this.now() / 60_000) * 60_000).toISOString();
     await this.createRun({ workflow, trigger: "schedule", inputs: inputs.values, triggerData: { firedAt: minute }, deliveryId: `schedule:${minute}`, startedBy: null });
+  }
+
+  /**
+   * A pdmux notice happened. When a workflow in its fleet starts on events, one start job
+   * goes in the queue, keyed by the notice's own dedupe key: two API processes that see
+   * the same heartbeat, or a notice sent twice, start one run per workflow.
+   */
+  async noteNotice(notice: ObservedNotice): Promise<void> {
+    if (!(WORKFLOW_TRIGGER_EVENTS as readonly string[]).includes(notice.event) || !notice.dedupeKey) return;
+    if (!(await this.deps.flags.workflows())) return;
+    const listening = await this.repos.workflows.count({ where: { organizationId: notice.subject.organizationId, triggerType: "trigger.event", enabled: true } });
+    if (listening === 0) return;
+    const event: WorkflowEvent = { name: notice.event, severity: notice.severity, dedupeKey: notice.dedupeKey, subject: notice.subject };
+    await this.enqueue(FLOW_START_JOB, { event }, { deduplicationKey: eventDeliveryId(notice.dedupeKey) });
+  }
+
+  private async fireEvent(raw: unknown): Promise<void> {
+    const event = eventOf(raw);
+    if (!event) return;
+    if (!(await this.deps.flags.workflows())) return;
+    const workflows = await this.repos.workflows.find({ where: { organizationId: event.subject.organizationId, triggerType: "trigger.event", enabled: true } });
+    for (const workflow of workflows) {
+      try {
+        await this.fireEventFor(workflow, event);
+      } catch (error: unknown) {
+        this.logger.warn(`Start workflow on event failed workflow=${workflow.id} event=${event.name}: ${String(error)}`);
+      }
+    }
+  }
+
+  private async fireEventFor(workflow: Workflow, event: WorkflowEvent): Promise<void> {
+    // ⚠ A WORKFLOW NEVER STARTS ON ITS OWN NEWS, and a chain of runs starting runs stops.
+    if (event.subject.workflow?.id === workflow.id) return;
+    const depth = (event.subject.depth ?? 0) + 1;
+    if (depth > EVENT_CHAIN_LIMIT) {
+      this.logger.warn(`Event chain stopped workflow=${workflow.id} event=${event.name} depth=${depth}`);
+      return;
+    }
+    const version = await this.repos.versions.findOneOrFail({ where: { workflowId: workflow.id, version: workflow.currentVersion } });
+    const { definition } = await this.definitionOf(version.id);
+    const trigger = triggerOf(definition);
+    if (trigger?.type !== "trigger.event" || !eventTriggerMatches(trigger.config, event)) return;
+    if (event.subject.host) {
+      const host = await this.deps.hosts.getView(workflow.organizationId, event.subject.host.id).catch(() => null);
+      if (!host || !hostInWorkflowScope({ id: host.id, tags: host.tags }, definition.hostScope)) return;
+    }
+    const subject = eventSubjectKey(event.subject);
+    const open = await this.repos.runs.find({ where: { workflowId: workflow.id, trigger: "event", status: In(OPEN_RUN) }, select: { id: true, triggerData: true } });
+    if (open.some((run) => isRecord(run.triggerData?.event) && run.triggerData.event.subject === subject)) return;
+    const recent = await this.repos.runs.count({ where: { workflowId: workflow.id, trigger: "event", createdAt: MoreThan(this.date(-60 * 60_000)) } });
+    if (recent >= EVENT_RUNS_PER_HOUR) {
+      this.logger.warn(`Event runs over the hourly limit workflow=${workflow.id} event=${event.name} limit=${EVENT_RUNS_PER_HOUR}`);
+      return;
+    }
+    const inputs = resolveInputs(definition.inputs, {});
+    if (!inputs.ok) return;
+    await this.createRun({
+      workflow,
+      trigger: "event",
+      inputs: inputs.values,
+      triggerData: { event: eventContext(event, depth, this.date()) },
+      deliveryId: eventDeliveryId(event.dedupeKey),
+      startedBy: null,
+    });
   }
 
   /** The advance job: the steps that may start now are created and woken; a finished run is closed. */

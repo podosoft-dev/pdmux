@@ -63,7 +63,10 @@ export const workflowModule: PodokitModule = {
     engine.onChange((organizationId) => pdmux.hostEvents.publishWorkflowsChanged(organizationId));
     // Notify nodes, transitions and approval buttons go through PodoKit's notifier; its
     // rules decide who hears about what.
-    const notices = new WorkflowNotices(new PdmuxNotices(), {
+    // The same notices the heartbeat and the offline sweep send through, so one observer
+    // hears all of them, the workflows' own `workflow.run.failed` included.
+    const pdmuxNotices = pdmux.notices ?? new PdmuxNotices();
+    const notices = new WorkflowNotices(pdmuxNotices, {
       workflows: repos.workflows,
       steps: repos.steps,
       authority,
@@ -87,8 +90,17 @@ export const workflowModule: PodokitModule = {
       logger.warn(`Wake workflow step failed dispatch=${row.id}: ${String(error)}`);
     }));
 
+    // An event trigger hears every notice that names its fleet; the engine queues one
+    // start job per notice and decides there which workflows it starts.
+    const stopObserving = pdmuxNotices.observe((notice) => void engine.noteNotice(notice).catch((error: unknown) => {
+      logger.warn(`Queue workflow event failed event=${notice.event}: ${String(error)}`);
+    }));
+
     let unsubscribe: Unsubscribe | null = null;
-    services.register(WORKFLOWS, { engine, service, enabled: workflowsEnabled }, () => { void unsubscribe?.(); });
+    services.register(WORKFLOWS, { engine, service, enabled: workflowsEnabled }, () => {
+      stopObserving();
+      void unsubscribe?.();
+    });
     services.onStart(() => {
       // A job that fails here (the database away, say) leaves its step or run as it
       // was; the sweeper finds it within a minute.

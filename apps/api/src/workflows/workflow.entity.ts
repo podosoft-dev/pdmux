@@ -109,7 +109,7 @@ export interface WorkflowRunChange {
   /** Which settings an update or an insert set (`config.text`), never what to. */
   fields?: string[];
 }
-export type WorkflowTrigger = "manual" | "schedule" | "webhook";
+export type WorkflowTrigger = "manual" | "schedule" | "webhook" | "event";
 
 /**
  * One run. `revision` moves with every change of state, so two loops that both saw

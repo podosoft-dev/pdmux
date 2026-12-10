@@ -20,9 +20,10 @@ import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import type { HostView } from "../hosts/host-view";
 import type { McpTier } from "../mcp/mcp-tier";
-import type { PdmuxNotice } from "../notifications/pdmux-notices";
+import type { ObservedNotice } from "../notifications/notice-subject";
+import { PdmuxNotices, type PdmuxNotice } from "../notifications/pdmux-notices";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
-import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, OWNER_RUN_CAP, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
+import { EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, OWNER_RUN_CAP, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
 
@@ -262,7 +263,7 @@ describe("[TC-PDNOTIFY-004] run, step and approval transitions become workflow e
   });
 });
 
-async function harness(): Promise<Harness> {
+async function harness(extra: Partial<EngineDependencies> = {}): Promise<Harness> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-workflow-test-"));
   const db = createAppDataSource({
     type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"),
@@ -319,6 +320,7 @@ async function harness(): Promise<Harness> {
     flags: { workflows: async () => state.workflows, automation: async () => state.automation },
     audit: (entry) => { audits.push(entry); },
     now: () => clock.now,
+    ...extra,
   };
   const engine = new WorkflowEngine(deps);
   const service = new WorkflowsService(repos, engine, () => clock.now);
@@ -1171,5 +1173,154 @@ describe("[TC-PDFLOW-017] a person tries again or passes over the step that stop
     expect(restarted.outcome).toBe("retried");
     await shell.drain();
     expect(shell.dispatch.submits.map((submit) => submit.action)).toEqual(["start", "start"]);
+  });
+});
+
+
+// ---------------------------------------------------------------- event triggers
+
+function onEvent(config: Json, nodes: Json[] = [{ id: "tell", type: "condition", config: { left: "{{ trigger.event.host.label }}", op: "exists" } }], extra: Json = {}): Json {
+  const raw = definition(nodes, nodes.length > 0 ? [["start", String(nodes[0]?.id)]] : [], extra) as { nodes: Json[] };
+  raw.nodes[0] = { id: "start", type: "trigger.event", config, position: at };
+  return raw;
+}
+
+function waiting(overrides: Omit<Partial<ObservedNotice>, "subject"> & { subject?: Partial<ObservedNotice["subject"]> } = {}): ObservedNotice {
+  return {
+    event: "session.waiting",
+    severity: "warning",
+    dedupeKey: `session.waiting:${HOST}:$1:${Date.now()}:${Math.random()}`,
+    ...overrides,
+    subject: { organizationId: ORG, host: { id: HOST, label: "build-1" }, session: { name: "w1", program: "claude" }, ...overrides.subject },
+  };
+}
+
+async function eventRuns(h: Harness, workflowId: string): Promise<WorkflowRun[]> {
+  return h.db.getRepository(WorkflowRun).find({ where: { workflowId, trigger: "event" }, order: { createdAt: "ASC" } });
+}
+
+describe("[TC-PDFLOW-029] workflows start on pdmux events", () => {
+  it("a matching notice starts one run, with names and states to read, however often it is sent", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, onEvent({ event: "session.waiting", program: "claude" }));
+    const notice = waiting();
+    await h.engine.noteNotice(notice);
+    await h.engine.noteNotice(notice);
+    await h.drain();
+    const runs = await eventRuns(h, workflow.id);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.status).toBe("succeeded");
+    expect(runs[0]?.triggerData?.event).toEqual({
+      name: "session.waiting",
+      severity: "warning",
+      at: expect.any(String),
+      depth: 1,
+      subject: `host:${HOST}:session:w1`,
+      host: { id: HOST, label: "build-1" },
+      session: { name: "w1", program: "claude" },
+    });
+    // The template read the host's label; the condition saw it.
+    expect((await h.steps(String(runs[0]?.id))).get("tell")?.output).toEqual({ result: true });
+    // The same notice reaching the start job again — a second API process, a queue that forgot
+    // the key — after the first run ended still starts nothing: the run is keyed by the notice.
+    await h.engine.start({ event: { name: notice.event, severity: notice.severity, dedupeKey: notice.dedupeKey, subject: notice.subject } });
+    await h.drain();
+    expect(await eventRuns(h, workflow.id)).toHaveLength(1);
+  });
+
+  it("the trigger's filters and the workflow's host scope decide which notices count", async () => {
+    const h = await harness();
+    h.hosts.push({ id: HOST2, label: "other", online: true, tags: ["lab"], sessions: [] });
+    const claude = await h.service.create(ORG, OWNER, onEvent({ event: "session.waiting", program: "claude" }, undefined, { hostScope: { tags: ["build"] } }));
+    const critical = await h.service.create(ORG, OWNER, onEvent({ event: "usage.threshold", minSeverity: "critical" }));
+    const usage = (severity: string, usedPct: number): ObservedNotice => ({
+      event: "usage.threshold",
+      severity: severity as ObservedNotice["severity"],
+      dedupeKey: `usage.threshold:${HOST}:claude::5h:${usedPct}`,
+      subject: { organizationId: ORG, host: { id: HOST, label: "build-1" }, usage: { provider: "claude", window: "5h", usedPct } },
+    });
+    await h.engine.noteNotice(waiting({ subject: { session: { name: "w1", program: "codex" } } }));
+    await h.engine.noteNotice(waiting({ subject: { host: { id: HOST2, label: "other" } } }));
+    await h.engine.noteNotice(waiting({ subject: { organizationId: "personal:someone-else" } }));
+    await h.engine.noteNotice(usage("warning", 92));
+    await h.drain();
+    expect(await eventRuns(h, claude.id)).toHaveLength(0);
+    expect(await eventRuns(h, critical.id)).toHaveLength(0);
+    await h.engine.noteNotice(waiting());
+    await h.engine.noteNotice(usage("critical", 100));
+    await h.drain();
+    expect(await eventRuns(h, claude.id)).toHaveLength(1);
+    expect((await eventRuns(h, critical.id))[0]?.triggerData?.event).toMatchObject({ usage: { provider: "claude", window: "5h", usedPct: 100 } });
+    // Off, a notice queues nothing at all.
+    h.state.workflows = false;
+    const before = h.jobs.length;
+    await h.engine.noteNotice(waiting());
+    expect(h.jobs.length).toBe(before);
+  });
+
+  it("a workflow never starts on its own failure, and a chain of failures stops at its limit", async () => {
+    const h = await harness();
+    const sent: PdmuxNotice[] = [];
+    const notices = new PdmuxNotices(async (request) => { sent.push(request as unknown as PdmuxNotice); });
+    notices.observe((notice) => void h.engine.noteNotice(notice));
+    const workflowNotices = new WorkflowNotices(notices, {
+      workflows: h.db.getRepository(Workflow),
+      steps: h.db.getRepository(WorkflowStep),
+      authority: { ceilingFor: async (userId) => h.state.tiers.get(userId) ?? null },
+      decide: (step, option, by) => h.engine.decide(step, option, by),
+      userName: async () => "Owner",
+      now: () => h.clock.now,
+    });
+    h.engine.setPorts({ notifier: workflowNotices, events: workflowNotices });
+    const settle = async (): Promise<void> => {
+      await Bun.sleep(20);
+      await h.drain();
+    };
+    // A deploy that fails, and a handler that fails too: each hears the other.
+    const deploy = await h.service.create(ORG, OWNER, definition([{ id: "cmd", type: "host.exec", config: { hostId: HOST, command: "deploy" } }], [["start", "cmd"]], { name: "Deploy" }));
+    const handler = await h.service.create(ORG, OWNER, onEvent({ event: "workflow.run.failed" }, [{ id: "cmd", type: "host.exec", config: { hostId: HOST, command: "page" } }]));
+    const run = await h.service.runManual(ORG, deploy.id, OWNER, {});
+    await h.drain();
+    await h.answer(0, { exitCode: 1 });
+    await settle();
+    const first = await eventRuns(h, handler.id);
+    expect(first).toHaveLength(1);
+    expect(first[0]?.triggerData?.event).toMatchObject({ name: "workflow.run.failed", depth: 1, workflow: { id: deploy.id, name: "Deploy", runId: run.id, code: expect.any(String) } });
+    // The handler's own failure does not start the handler again, nor anything past the limit.
+    await h.answer(1, { exitCode: 1 });
+    await settle();
+    expect(await eventRuns(h, handler.id)).toHaveLength(1);
+    expect(h.execs).toHaveLength(2);
+    // A deep chain: an event already EVENT_CHAIN_LIMIT runs deep starts nothing more.
+    const failed = (depth: number): ObservedNotice => ({
+      event: "workflow.run.failed",
+      severity: "critical",
+      dedupeKey: `workflow.run.failed:${randomUUID()}`,
+      subject: { organizationId: ORG, workflow: { id: randomUUID(), name: "Elsewhere", runId: randomUUID() }, depth },
+    });
+    await h.engine.noteNotice(failed(EVENT_CHAIN_LIMIT));
+    await settle();
+    expect(await eventRuns(h, handler.id)).toHaveLength(1);
+    // The notifier got the subject's words in its message, never the subject itself.
+    expect(sent.every((notice) => !("subject" in notice))).toBe(true);
+  });
+
+  it("one open run per subject, and at most an hour's worth of runs from events", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, onEvent({ event: "session.waiting" }, [{ id: "hold", type: "delay", config: { ms: 60_000 } }]));
+    await h.engine.noteNotice(waiting());
+    await h.drain();
+    // The same session waits again while the first run is still going: nothing new.
+    await h.engine.noteNotice(waiting());
+    await h.drain();
+    expect(await eventRuns(h, workflow.id)).toHaveLength(1);
+    await h.pass(61_000);
+    expect((await eventRuns(h, workflow.id))[0]?.status).toBe("succeeded");
+    // Ended, the next wait starts a run; past the hour's limit, events are dropped.
+    for (let index = 0; index < EVENT_RUNS_PER_HOUR + 3; index++) {
+      await h.engine.noteNotice(waiting({ subject: { session: { name: `s${index}`, program: "claude" } } }));
+    }
+    await h.drain();
+    expect(await eventRuns(h, workflow.id)).toHaveLength(EVENT_RUNS_PER_HOUR);
   });
 });
