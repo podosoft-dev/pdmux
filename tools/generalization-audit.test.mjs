@@ -35,6 +35,12 @@ function repo() {
 	return dir;
 }
 
+// Each test runs the whole audit over this repository (the first one twice), which takes
+// about 1.5 s on an idle machine. At load 9 on 8 CPUs, right after preflight's Go suite,
+// the first test passed bun's 5 s default and failed with an empty report. 30 s leaves
+// room for a busy machine and still ends a hung child.
+const AUDIT_TIMEOUT_MS = 30_000;
+
 function hitsIn(dir, file) {
 	const r = spawnSync('bun', [AUDIT, '--json', '--extra-root', dir], { encoding: 'utf8', env: cleanEnv() });
 	const report = JSON.parse(r.stdout);
@@ -59,7 +65,7 @@ describe('generalization audit and skip-worktree', () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
-	});
+	}, AUDIT_TIMEOUT_MS);
 
 	test('skip-worktree does not hide what the index would publish', () => {
 		const dir = repo();
@@ -73,5 +79,5 @@ describe('generalization audit and skip-worktree', () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
-	});
+	}, AUDIT_TIMEOUT_MS);
 });
