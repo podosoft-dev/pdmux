@@ -246,12 +246,17 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }])
       expect(part.right).toBeLessThanOrEqual(sidebar.right + 0.5);
     }
     const entries = await page.locator("[data-testid='shell-nav'] li > *").evaluateAll((nodes) =>
-      nodes.map((node) => node.getBoundingClientRect()).map((box) => ({ y: box.y, bottom: box.bottom, height: box.height })),
+      nodes.map((node) => node.getBoundingClientRect()).map((box) => ({ x: box.x, right: box.right, y: box.y, bottom: box.bottom, height: box.height })),
     );
     expect(entries).toHaveLength(ENTRIES.length);
+    // Two columns since 2026-12-10 (TC-PDWEB-069), so "apart" is no entry overlapping another.
     for (const [index, entry] of entries.entries()) {
       expect(entry.height).toBeGreaterThanOrEqual(32);
-      if (index > 0) expect(entry.y).toBeGreaterThanOrEqual(entries[index - 1]!.bottom - 0.5);
+      for (const other of entries.slice(index + 1)) {
+        const across = Math.min(entry.right, other.right) - Math.max(entry.x, other.x);
+        const down = Math.min(entry.bottom, other.bottom) - Math.max(entry.y, other.y);
+        expect(across > 0.5 && down > 0.5, "two menu entries overlap").toBe(false);
+      }
     }
     // The user row is pinned to the bottom and is what a click there reaches.
     expect(Math.abs(top.foot!.bottom - sidebar.bottom)).toBeLessThanOrEqual(1);

@@ -74,8 +74,14 @@ test.describe("[TC-PDWEB-065] the column is the app's shadcn Sidebar", () => {
     expect(new Set(items.flatMap((item) => [item.size, item.textSize])), "an entry is set in its own type size").toEqual(new Set(["14px"]));
     expect(items.filter((item) => item.weight !== (item.current ? "500" : "400")), "only the current entry is medium").toEqual([]);
     expect(items.filter((item) => item.lines !== 1), "an entry wraps to a second line").toEqual([]);
-    // Menu and hosts share an edge; sessions are indented under the host they belong to.
-    expect(new Set(items.filter((item) => item.kind !== "session").map((item) => item.left)).size).toBe(1);
+    // The menu's first column and the hosts share an edge; sessions are indented under the host
+    // they belong to. The menu is two columns since 2026-12-10 (TC-PDWEB-069), so its second
+    // column has an edge of its own.
+    const hostLefts = new Set(items.filter((item) => item.kind === "host").map((item) => item.left));
+    const navLefts = [...new Set(items.filter((item) => item.kind === "nav").map((item) => item.left))].sort((a, b) => a - b);
+    expect(hostLefts.size).toBe(1);
+    expect(navLefts[0], "the menu does not start at the hosts' edge").toBe([...hostLefts][0]);
+    expect(navLefts.length, "the menu is drawn in more than two columns").toBeLessThanOrEqual(2);
     expect(items.filter((item) => item.kind !== "session" && item.height !== 32), "a row is not shadcn's 32px").toEqual([]);
     // No second line and no metrics: nothing the cards used to carry is left in a row.
     await expect(page.locator("[data-pdmux-sidebar] :is(.pdmux-card, [data-pdmux-widget], .pdmux-cog)")).toHaveCount(0);

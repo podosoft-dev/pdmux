@@ -220,11 +220,23 @@
       and the `+` follows. The width is the platform's, so it is measured, as the package
       column does: 10px on Chromium/Linux, 11px on Mac Chrome, 0 for an overlay bar.
     -->
-    <Sidebar.Content bind:ref={content} class="gap-0 [scrollbar-gutter:stable] [scrollbar-width:thin]" style={`--pdmux-inset:${Math.max(0, 8 - gutter)}px`}>
+    <Sidebar.Content
+      bind:ref={content}
+      class="gap-0 [scrollbar-gutter:stable] [scrollbar-width:thin]"
+      style={`--pdmux-inset:${Math.max(0, 8 - gutter)}px`}
+    >
       {#if chrome}
       <Sidebar.Group class="pe-(--pdmux-inset) pb-0">
-        <nav aria-label={copy.label} data-testid="shell-nav">
-          <Sidebar.Menu>
+        <!--
+          ⚠ TWO COLUMNS, ON EVERY SCREEN (2026-12-10, the fourth sidebar review). Six rows of menu
+          took 284px on a phone, so the servers tab showed the menu and the host panel and no host
+          at all. Three rows of two keep the same entries, icons and words at both densities (32px
+          rows, 44px under a finger). A column is as wide as its widest entry (`max-content`) and they
+          share what is left, so no label is cut; below 17rem the two widest entries (English
+          "Workflows" with a "99+" count beside "Terminals", 266px) no longer fit, so it is one column.
+        -->
+        <nav aria-label={copy.label} class="@container" data-testid="shell-nav">
+          <Sidebar.Menu class="grid grid-cols-1 gap-1 @min-[17rem]:grid-cols-[repeat(2,minmax(max-content,1fr))]">
             {#each entries as entry (entry.id)}
               <Sidebar.MenuItem>
                 {#if entry.href}
@@ -239,13 +251,6 @@
                   <Sidebar.MenuButton class={ROW} onclick={entry.onSelect} data-testid={`shell-nav-${entry.id}`} data-pdmux-item="nav">
                     {@render body(entry)}
                   </Sidebar.MenuButton>
-                {/if}
-                {#if entry.count}
-                  <!-- The same number the inbox badge shows, from the same list. The words are for
-                       a screen reader; the figure is for a glance. -->
-                  <Sidebar.MenuBadge class="px-0" data-testid="shell-nav-count">
-                    <AttentionCount count={entry.count} label={fmt(i18n.t.workflows.approval.inboxCount, { count: entry.count })} />
-                  </Sidebar.MenuBadge>
                 {/if}
               </Sidebar.MenuItem>
             {/each}
@@ -307,6 +312,15 @@
 {#snippet body(entry: Entry)}
   <entry.icon class="text-muted-foreground" aria-hidden="true" />
   <span class="min-w-0 truncate">{entry.label}</span>
+  {#if entry.count}
+    <!-- The same number the inbox badge shows, from the same list. The words are for a screen
+         reader; the figure is for a glance. In the row's flow, not shadcn's absolute MenuBadge:
+         a cell half the column wide put "Workflows" under it (measured, en, at a 250px column),
+         and in the flow it is part of the width the grid sizes its columns by. -->
+    <span class="ms-auto flex shrink-0" data-testid="shell-nav-count">
+      <AttentionCount count={entry.count} label={fmt(i18n.t.workflows.approval.inboxCount, { count: entry.count })} />
+    </span>
+  {/if}
 {/snippet}
 
 {#snippet sessionBody(session: ManagedSession)}
