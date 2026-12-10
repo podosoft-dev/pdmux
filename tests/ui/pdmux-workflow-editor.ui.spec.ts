@@ -82,21 +82,18 @@ test("[TC-PDFLOW-014] the canvas editor builds a graph, shows the parser's probl
     await expect(node(page, "agent.start")).toHaveAttribute("data-problems", "1");
     await expect(page.getByTestId("workflow-save")).toBeDisabled();
 
-    // Program offers only coding CLIs; effort offers the chosen one's levels; model is free text.
+    // Program offers the organization's programs; effort offers the chosen one's levels; model is free text.
     await program.getByTestId("workflow-field-program").click();
     const options = page.getByTestId("workflow-program-option");
     await expect(options.first()).toBeVisible();
-    const offered = (await options.allTextContents()).map((text) => text.trim());
-    expect(offered.length).toBeGreaterThan(0);
-    for (const id of offered) expect(["claude", "codex", "opencode", "gemini"]).toContain(id);
-    const chosen = offered.includes("claude") ? "claude" : offered[0]!;
-    await options.filter({ hasText: chosen }).click();
+    const offered = await options.evaluateAll((elements) => elements.map((element) => element.getAttribute("data-program") ?? ""));
+    for (const id of ["claude", "codex", "opencode", "gemini"]) expect(offered).toContain(id);
+    const chosen = "claude";
+    await page.locator('[data-testid="workflow-program-option"][data-program="claude"]').click();
     await expect(program).toHaveAttribute("data-invalid", "false");
-    if (chosen === "claude") {
-      await page.getByTestId("workflow-field-effort").click();
-      await page.getByRole("option", { name: "high", exact: true }).click();
-      await expect(page.getByTestId("workflow-field-effort")).toHaveText("high");
-    }
+    await page.getByTestId("workflow-field-effort").click();
+    await page.getByRole("option", { name: "high", exact: true }).click();
+    await expect(page.getByTestId("workflow-field-effort")).toHaveText("high");
     await page.locator('[data-testid="workflow-field"][data-field="model"] input').fill("opus");
     await closeSheet(page);
     await expect(node(page, "agent.start")).toHaveAttribute("data-problems", "0");
@@ -269,4 +266,151 @@ test.describe("schedules in the browser's time zone", () => {
       await request.delete(`/api/workflows/${id}`);
     }
   });
+});
+
+test("[TC-PDFLOW-027] AI programs are added, changed and removed in settings, and offered to agent.start", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const programId = `e2e-${Date.now().toString(36)}`;
+  const flowId = await createWorkflow(
+    request,
+    `programs-${Date.now()}`,
+    [
+      { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+      { id: "pick", type: "session.pick", config: { want: "shell" }, position: { x: 0, y: 150 } },
+      { id: "run", type: "agent.start", config: { session: "pick", program: "claude" }, position: { x: 0, y: 300 } },
+    ],
+    [
+      { id: "e1", from: "start", to: "pick", when: "success" },
+      { id: "e2", from: "pick", to: "run", when: "success" },
+    ],
+  );
+  try {
+    await ready(page, "/workflows?preferences=aiPrograms");
+    const panel = page.getByTestId("ai-programs");
+    await expect(panel).toBeVisible();
+    // Built-ins are listed and read-only: no delete, only a way to change how they start.
+    for (const id of ["claude", "codex", "opencode", "gemini"]) await expect(page.getByTestId(`ai-program-source-${id}`)).toHaveText("Built-in");
+    await expect(page.getByTestId("ai-program-delete-claude")).toHaveCount(0);
+
+    // Add one: the form refuses what the server would.
+    await page.getByTestId("ai-program-add").click();
+    const dialog = page.getByTestId("ai-program-dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.locator("#ai-program-id").fill(programId);
+    await dialog.locator("#ai-program-label").fill("Lab CLI");
+    await dialog.locator("#ai-program-command").fill("lab cli");
+    await dialog.locator("#ai-program-modelArgs").fill("--model");
+    await page.getByTestId("ai-program-save").click();
+    await expect(dialog.getByTestId("ai-program-problem")).toHaveCount(2);
+    await dialog.locator("#ai-program-command").fill("lab-cli");
+    await dialog.locator("#ai-program-modelArgs").fill("--model {}");
+    await dialog.locator("#ai-program-readyPattern").fill("^> $");
+    await page.getByTestId("ai-program-save").click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId(`ai-program-source-${programId}`)).toHaveText("Custom");
+    await expect(page.getByTestId(`ai-program-row-${programId}`)).toContainText("Lab CLI");
+
+    // Change it.
+    await page.getByTestId(`ai-program-edit-${programId}`).click();
+    await expect(dialog.locator("#ai-program-id")).toBeDisabled();
+    await dialog.locator("#ai-program-label").fill("Lab CLI 2");
+    await page.getByTestId("ai-program-save").click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId(`ai-program-row-${programId}`)).toContainText("Lab CLI 2");
+    const listed = (await (await request.get("/api/ai-programs")).json()) as { catalog: { id: string; model: boolean; effort: boolean }[] };
+    expect(listed.catalog.find((entry) => entry.id === programId)).toMatchObject({ model: true, effort: false });
+
+    // The workflow editor offers it.
+    await ready(page, `/workflows/${flowId}`);
+    await openNode(page, "agent.start");
+    await page.getByTestId("workflow-field-program").click();
+    await page.locator(`[data-testid="workflow-program-option"][data-program="${programId}"]`).click();
+    await expect(page.getByTestId("workflow-field-program")).toContainText("Lab CLI 2");
+    await expect(page.getByTestId("workflow-field-model")).toHaveAttribute("placeholder", "Empty: Lab CLI 2's default model");
+    await expect(page.getByTestId("workflow-field-effort")).toBeDisabled();
+    await closeSheet(page);
+    await expect(page.getByTestId("workflow-problems")).toHaveAttribute("data-count", "0");
+    await page.getByTestId("workflow-save").click();
+    await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
+
+    // Remove it: the node that names it is then refused before save.
+    await ready(page, "/workflows?preferences=aiPrograms");
+    await page.getByTestId(`ai-program-delete-${programId}`).click();
+    await page.getByTestId("ai-program-delete-confirm").click();
+    await expect(page.getByTestId(`ai-program-row-${programId}`)).toHaveCount(0);
+    await ready(page, `/workflows/${flowId}`);
+    await expect(node(page, "agent.start")).toHaveAttribute("data-problems", "1");
+    await openNode(page, "agent.start");
+    const field = page.locator('[data-testid="workflow-field"][data-field="program"]');
+    await expect(field.getByTestId("workflow-field-problem")).toHaveText("No AI program with this id is defined.");
+    await page.getByTestId("workflow-field-program").click();
+    await page.locator('[data-testid="workflow-program-option"][data-program="claude"]').click();
+    await closeSheet(page);
+    await expect(page.getByTestId("workflow-problems")).toHaveAttribute("data-count", "0");
+  } finally {
+    const listed = (await (await request.get("/api/ai-programs")).json()) as { programs: { id: string; spec: { id: string } }[] };
+    for (const entry of listed.programs.filter((candidate) => candidate.spec.id === programId)) await request.delete(`/api/ai-programs/${entry.id}`);
+    await request.delete(`/api/workflows/${flowId}`);
+  }
+});
+
+test("[TC-PDFLOW-028] empty model, effort and permission mean the program's defaults, and what a program lacks is refused", async ({ page, request }) => {
+  const id = await createWorkflow(
+    request,
+    `defaults-${Date.now()}`,
+    [
+      { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+      { id: "pick", type: "session.pick", config: { want: "shell" }, position: { x: 0, y: 150 } },
+      { id: "run", type: "agent.start", config: { session: "pick", program: "codex" }, position: { x: 0, y: 300 } },
+    ],
+    [
+      { id: "e1", from: "start", to: "pick", when: "success" },
+      { id: "e2", from: "pick", to: "run", when: "success" },
+    ],
+  );
+  try {
+    await ready(page, `/workflows/${id}`);
+    await openNode(page, "agent.start");
+    // Empty says whose default it is.
+    await expect(page.getByTestId("workflow-field-model")).toHaveValue("");
+    await expect(page.getByTestId("workflow-field-model")).toHaveAttribute("placeholder", "Empty: Codex's default model");
+    await expect(page.getByTestId("workflow-model-hint")).toContainText("no model flag is sent");
+    await expect(page.getByTestId("workflow-field-effort")).toHaveText("Program default");
+    await expect(page.getByTestId("workflow-field-permission")).toHaveText("Program default");
+
+    // Effort offers the program's own levels.
+    await page.getByTestId("workflow-field-effort").click();
+    const levels = await page.getByRole("option").allTextContents();
+    expect(levels.map((text) => text.trim())).toEqual(["Program default", "minimal", "low", "medium", "high", "xhigh"]);
+    await page.getByRole("option", { name: "high", exact: true }).click();
+    await choose(page, page.getByTestId("workflow-field-permission"), "Accept edits");
+
+    // opencode has no effort flag: the level it carried is refused under the field and Save is off.
+    await page.getByTestId("workflow-field-program").click();
+    await page.locator('[data-testid="workflow-program-option"][data-program="opencode"]').click();
+    const effort = page.locator('[data-testid="workflow-field"][data-field="effort"]');
+    await expect(effort).toHaveAttribute("data-invalid", "true");
+    await expect(effort.getByTestId("workflow-field-problem")).toContainText("no effort setting");
+    await expect(page.locator('[data-testid="workflow-field"][data-field="permissionMode"]')).toHaveAttribute("data-invalid", "true");
+    await expect(page.getByTestId("workflow-save")).toBeDisabled();
+    await choose(page, page.getByTestId("workflow-field-effort"), "Program default");
+    await choose(page, page.getByTestId("workflow-field-permission"), "Program default");
+    await expect(effort).toHaveAttribute("data-invalid", "false");
+    await expect(page.getByTestId("workflow-effort-hint")).toHaveText("opencode has no effort setting.");
+    await closeSheet(page);
+    await page.getByTestId("workflow-save").click();
+    await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
+    // Defaults are saved as absent fields, which is what makes the agent send no flag.
+    const saved = (await detail(request, id)).definition.nodes.find((entry) => entry.id === "run")!.config;
+    expect(saved).toEqual({ session: "pick", program: "opencode" });
+
+    // The server refuses what the editor refuses.
+    const current = (await detail(request, id)).definition;
+    const nodes = current.nodes.map((entry) => (entry.id === "run" ? { ...entry, config: { ...entry.config, effort: "high" } } : entry));
+    const refused = await request.put(`/api/workflows/${id}`, { data: { definition: { ...current, nodes } } });
+    expect(refused.status()).toBe(400);
+    expect(JSON.stringify(await refused.json())).toContain("PROGRAM_EFFORT_UNSUPPORTED");
+  } finally {
+    await request.delete(`/api/workflows/${id}`);
+  }
 });

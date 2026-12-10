@@ -52,7 +52,7 @@
 
   // The page owns the detail after load: a save answers with the next one.
   let detail = $state<WorkflowDetail>(untrack(() => data.workflow));
-  const editor = new WorkflowEditor(untrack(() => data.workflow.definition));
+  const editor = new WorkflowEditor(untrack(() => data.workflow.definition), untrack(() => data.programs));
   $effect(() => {
     const loaded = data.workflow;
     untrack(() => {
@@ -321,7 +321,7 @@
   </Tabs.Root>
 </div>
 
-<NodeSettingsSheet bind:open={sheetOpen} {editor} nodeId={editor.selected} hosts={data.hosts} {editable} onDeleteNode={(id) => remove([id], [])} />
+<NodeSettingsSheet bind:open={sheetOpen} {editor} nodeId={editor.selected} hosts={data.hosts} {editable} canManage={data.canManage} onDeleteNode={(id) => remove([id], [])} />
 <JsonDialog bind:open={jsonOpen} definition={editor.draft} {editable} onApply={change} />
 <RunDialog bind:open={runOpen} workflowId={detail.id} name={detail.name} inputs={detail.definition.inputs} onStarted={() => { runsKey++; tab = "runs"; }} />
 <ConfirmDialog

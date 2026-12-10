@@ -24,7 +24,7 @@ import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "effort" | "schedule" | "hosts" | "host";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host";
 
 export interface FieldSpec {
   name: string;
@@ -38,7 +38,9 @@ const PARAGRAPH = 1_024;
 function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget {
   if (name === "program") return "program";
   if (name === "cron" && type === "trigger.schedule") return "schedule";
+  if (name === "model" && type === "agent.start") return "model";
   if (name === "effort" && type === "agent.start") return "effort";
+  if (name === "permissionMode" && type === "agent.start") return "permission";
   if (name === "hostIds") return "hosts";
   if (name === "hostId") return "host";
   if (name === "tags") return "tags";
@@ -79,18 +81,6 @@ export function nodeFields(type: string): FieldSpec[] {
     .map(([name, field]) => ({ name, field, widget: widgetOf(type, name, field) }));
 }
 
-
-/**
- * Effort levels each CLI takes, as its own `--help` lists them (2026-12-09: Claude Code
- * 2.1.340 `--effort`, Codex 0.175.0 `model_reasoning_effort`). A CLI absent here has
- * no effort option and the agent refuses one (`LAUNCH_EFFORT_UNSUPPORTED`), so the
- * form offers none rather than a value that fails the start.
- */
-export const EFFORT_CHOICES: Readonly<Record<string, readonly string[]>> = {
-  claude: ["low", "medium", "high", "xhigh", "max"],
-  codex: ["minimal", "low", "medium", "high", "xhigh"],
-};
-
 export interface ScopedHost {
   id: string;
   label: string;
@@ -119,15 +109,14 @@ function pickConfig(definition: WorkflowDefinition, node: WorkflowNode): Record<
  * host in scope has said, the form falls back to every profile the agent knows and says
  * so, rather than offering nothing on a fleet whose agents predate the report.
  */
-export function programChoices(hosts: readonly ScopedHost[], definition: WorkflowDefinition, node: WorkflowNode): ProgramChoices {
+export function programChoices(hosts: readonly ScopedHost[], definition: WorkflowDefinition, node: WorkflowNode, known: readonly string[] = AI_PROGRAM_IDS): ProgramChoices {
   const config = pickConfig(definition, node);
   const reported = hosts
     .filter((host) => hostInWorkflowScope(host, definition.hostScope, config))
     .map((host) => installedPrograms(host.aiPrograms))
     .filter((programs): programs is string[] => programs !== null);
-  if (reported.length === 0) return { programs: [...AI_PROGRAM_IDS], unknown: true };
+  if (reported.length === 0) return { programs: [...known], unknown: true };
   const union = new Set(reported.flat());
-  const known: readonly string[] = AI_PROGRAM_IDS;
   const ordered = [...known.filter((id) => union.has(id)), ...[...union].filter((id) => !known.includes(id)).sort()];
   return { programs: ordered, unknown: false };
 }

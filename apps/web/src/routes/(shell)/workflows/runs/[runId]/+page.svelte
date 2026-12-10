@@ -172,7 +172,7 @@
   function openEditor(): void {
     if (!definition || !focusNode) return;
     pin();
-    editing = { editor: new WorkflowEditor(definition), nodeId: focusNode };
+    editing = { editor: new WorkflowEditor(definition, data.programs), nodeId: focusNode };
     sheetOpen = true;
   }
 
@@ -394,6 +394,7 @@
     nodeId={editing.nodeId}
     hosts={data.hosts}
     editable={true}
+    canManage={data.canManage}
     notice={copy.runView.editNotice}
     onDeleteNode={() => (deleteOpen = true)}
     apply={{ label: copy.runView.applyEdit, busy, onApply: () => void applyEdit() }}

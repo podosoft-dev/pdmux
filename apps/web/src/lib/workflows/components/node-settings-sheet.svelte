@@ -25,7 +25,6 @@
   import { nodeIcon } from "../node-icons";
   import {
     constraintText,
-    EFFORT_CHOICES,
     issueText,
     linesOf,
     nodeFields,
@@ -37,6 +36,9 @@
     type FieldSpec,
     type ScopedHost,
   } from "../node-form";
+  import { catalogOf, modelChoices } from "../programs";
+  import ModelPicker from "./model-picker.svelte";
+  import ProgramPicker from "./program-picker.svelte";
   import ScheduleEditor from "./schedule-editor.svelte";
 
   let {
@@ -45,6 +47,7 @@
     nodeId,
     hosts,
     editable,
+    canManage = false,
     onDeleteNode,
     apply,
     notice,
@@ -54,6 +57,8 @@
     nodeId: string | null;
     hosts: readonly ScopedHost[];
     editable: boolean;
+    /** May define a new AI program from the program field. */
+    canManage?: boolean;
     onDeleteNode: (id: string) => void;
     /**
      * Where the sheet edits something other than a draft that Save sends — a step of a
@@ -78,6 +83,9 @@
   }
   const fields = $derived(node ? nodeFields(node.type) : []);
   const nodeProblems = $derived(problems.filter((issue) => !onAField(issue)));
+  const catalog = $derived(catalogOf(editor.programs));
+  /** The program an `agent.start` names, as the catalog knows it. */
+  const programOf = (current: WorkflowNode) => catalog.find((program) => program.id === text(current.config.program));
   const triggerTypes = NODE_TYPE_ORDER.filter((type) => isTriggerType(type));
   const UNSET = "__unset__";
   let content = $state<HTMLElement | null>(null);
@@ -217,30 +225,44 @@
       </Select.Content>
     </Select.Root>
   {:else if spec.widget === "program"}
-    {@const choices = programChoices(hosts, editor.draft, current)}
-    {@const chosen = text(value)}
-    <Select.Root type="single" value={chosen || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="w-full" data-testid="workflow-field-program">{chosen ? (choices.programs.includes(chosen) ? chosen : fmt(copy.sheet.programNotReported, { program: chosen })) : copy.sheet.unset}</Select.Trigger>
-      <Select.Content>
-        {#if !spec.field.required}<Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>{/if}
-        {#each choices.programs as program (program)}<Select.Item value={program} data-testid="workflow-program-option">{program}</Select.Item>{/each}
-        {#if chosen && !choices.programs.includes(chosen)}<Select.Item value={chosen}>{fmt(copy.sheet.programNotReported, { program: chosen })}</Select.Item>{/if}
-      </Select.Content>
-    </Select.Root>
-    {#if choices.unknown}<p class="text-muted-foreground text-xs" data-testid="workflow-program-unknown">{copy.sheet.programUnknown}</p>{/if}
-    {#if !choices.unknown && choices.programs.length === 0}<p class="text-muted-foreground text-xs">{copy.sheet.noPrograms}</p>{/if}
+    <ProgramPicker {id} value={text(value)} {catalog} reported={programChoices(hosts, editor.draft, current, catalog.map((program) => program.id))} disabled={!editable} {canManage}
+      onChange={(program) => setField(spec.name, program)} onCatalog={(next) => (editor.programs = next)} />
+    {#if programChoices(hosts, editor.draft, current).unknown}<p class="text-muted-foreground text-xs" data-testid="workflow-program-unknown">{copy.sheet.programUnknown}</p>{/if}
+  {:else if spec.widget === "model"}
+    {@const program = programOf(current)}
+    <ModelPicker {id} value={text(value)} program={program?.label ?? (text(current.config.program) || null)} supported={program?.model ?? true}
+      suggestions={modelChoices(program, hosts)} disabled={!editable} onChange={(model) => setField(spec.name, model)} />
   {:else if spec.widget === "effort"}
-    {@const levels = EFFORT_CHOICES[text(current.config.program)] ?? []}
+    {@const program = programOf(current)}
+    {@const levels = program?.efforts ?? []}
     {@const chosen = text(value)}
-    <Select.Root type="single" value={chosen || UNSET} disabled={!editable || (levels.length === 0 && !chosen)} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="w-full" data-testid="workflow-field-effort">{chosen || copy.sheet.effortDefault}</Select.Trigger>
+    {@const supported = program?.effort ?? false}
+    {#if supported && levels.length === 0}
+      <Input {id} value={chosen} placeholder={copy.sheet.effortDefault} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value.trim() || undefined)} data-testid="workflow-field-effort" />
+    {:else}
+      <Select.Root type="single" value={chosen || UNSET} disabled={!editable || (!supported && !chosen)} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
+        <Select.Trigger {id} class="w-full" data-testid="workflow-field-effort">{chosen || copy.sheet.effortDefault}</Select.Trigger>
+        <Select.Content>
+          <Select.Item value={UNSET}>{copy.sheet.effortDefault}</Select.Item>
+          {#each levels as level (level)}<Select.Item value={level}>{level}</Select.Item>{/each}
+          {#if chosen && !levels.includes(chosen)}<Select.Item value={chosen}>{chosen}</Select.Item>{/if}
+        </Select.Content>
+      </Select.Root>
+    {/if}
+    <p class="text-muted-foreground text-xs" data-testid="workflow-effort-hint">{supported || !program ? copy.sheet.effortHint : fmt(copy.sheet.effortNotSupported, { program: program.label })}</p>
+  {:else if spec.widget === "permission"}
+    {@const program = programOf(current)}
+    {@const modes = program?.permissions ?? []}
+    {@const chosen = text(value) === "default" ? "" : text(value)}
+    <Select.Root type="single" value={chosen || UNSET} disabled={!editable || (modes.length === 0 && !chosen)} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
+      <Select.Trigger {id} class="w-full" data-testid="workflow-field-permission">{chosen ? valueLabel(spec.name, chosen) : copy.sheet.permissionDefault}</Select.Trigger>
       <Select.Content>
-        <Select.Item value={UNSET}>{copy.sheet.effortDefault}</Select.Item>
-        {#each levels as level (level)}<Select.Item value={level}>{level}</Select.Item>{/each}
-        {#if chosen && !levels.includes(chosen)}<Select.Item value={chosen}>{chosen}</Select.Item>{/if}
+        <Select.Item value={UNSET}>{copy.sheet.permissionDefault}</Select.Item>
+        {#each modes as mode (mode)}<Select.Item value={mode}>{valueLabel(spec.name, mode)}</Select.Item>{/each}
+        {#if chosen && !(modes as readonly string[]).includes(chosen)}<Select.Item value={chosen}>{valueLabel(spec.name, chosen)}</Select.Item>{/if}
       </Select.Content>
     </Select.Root>
-    {#if levels.length === 0}<p class="text-muted-foreground text-xs">{copy.sheet.effortUnsupported}</p>{/if}
+    <p class="text-muted-foreground text-xs" data-testid="workflow-permission-hint">{program && modes.length === 0 ? fmt(copy.sheet.permissionLimited, { program: program.label }) : copy.sheet.permissionHint}</p>
   {:else if spec.widget === "schedule"}
     <ScheduleEditor {id} cron={text(value)} timezone={text(current.config.timezone) || undefined} disabled={!editable}
       onChange={(next) => { if (node) update({ ...node, config: withField(withField(node.config, "cron", next.cron), "timezone", next.timezone) }); }} />

@@ -1,5 +1,6 @@
 import type { WorkflowDefinition } from "@pdmux/core";
 import { error } from "@sveltejs/kit";
+import { loadProgramCatalog } from "#lib/workflows/programs.js";
 import type { WorkflowRunDetail } from "#lib/workflows/types.js";
 import type { PageServerLoad } from "./$types";
 
@@ -25,5 +26,5 @@ export const load: PageServerLoad = async ({ fetch, params }) => {
   } catch {
     // The timeline still reads without the graph; the page says the graph is missing.
   }
-  return { run, definition };
+  return { run, definition, programs: await loadProgramCatalog(fetch) };
 };

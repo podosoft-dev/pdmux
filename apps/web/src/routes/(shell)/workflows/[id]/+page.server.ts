@@ -1,5 +1,6 @@
 import { error } from "@sveltejs/kit";
 import type { PageServerLoad } from "./$types";
+import { loadProgramCatalog } from "#lib/workflows/programs.js";
 import type { WorkflowDetail } from "#lib/workflows/types.js";
 
 /**
@@ -17,5 +18,5 @@ export const load: PageServerLoad = async ({ fetch, params, depends }) => {
   if (response.status === 404) error(404, "Workflow not found");
   if (!response.ok) error(response.status >= 500 ? 503 : response.status, "The workflow could not be loaded");
   const { workflow } = (await response.json()) as { workflow: WorkflowDetail };
-  return { workflow };
+  return { workflow, programs: await loadProgramCatalog(fetch) };
 };

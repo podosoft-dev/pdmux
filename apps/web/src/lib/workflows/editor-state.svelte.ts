@@ -5,23 +5,28 @@
  * Dirty is a comparison, not a flag: undoing a change by hand makes the draft equal to
  * what was saved again, and the guard then has nothing to warn about.
  */
-import { parseWorkflow, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, parseWorkflow, type ProgramCaps, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 import { indexIssues, type IssueIndex } from "./graph";
 
 export class WorkflowEditor {
   saved: WorkflowDefinition;
   draft: WorkflowDefinition;
   selected = $state<string | null>(null);
+  /** The scope's programs; until they load, starts are judged by the parser alone. */
+  programs = $state.raw<readonly ProgramCaps[] | null>(null);
   readonly issues: WorkflowIssue[];
   readonly index: IssueIndex;
   readonly dirty: boolean;
 
-  constructor(definition: WorkflowDefinition) {
+  constructor(definition: WorkflowDefinition, programs: readonly ProgramCaps[] | null = null) {
     this.saved = $state.raw(definition);
     this.draft = $state.raw(definition);
+    this.programs = programs;
     this.issues = $derived.by(() => {
       const parsed = parseWorkflow(this.draft);
-      return parsed.ok ? [] : parsed.issues;
+      // The same check the server makes on save, so a start it would refuse is shown first.
+      const starts = this.programs ? agentStartIssues(this.draft, this.programs) : [];
+      return [...(parsed.ok ? [] : parsed.issues), ...starts];
     });
     this.index = $derived(indexIssues(this.issues));
     this.dirty = $derived(JSON.stringify(this.draft) !== JSON.stringify(this.saved));

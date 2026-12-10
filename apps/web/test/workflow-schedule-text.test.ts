@@ -1,7 +1,9 @@
+import type { ProgramCaps } from "@pdmux/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import { nodeFields, nodeSummary } from "../src/lib/workflows/node-form";
+import { catalogOf, modelChoices } from "../src/lib/workflows/programs";
 import { describeShape, scheduleSummary } from "../src/lib/workflows/schedule-text";
 import { formatFlowDateTime, storedScheduleConfig } from "../src/lib/workflows/time";
 
@@ -71,5 +73,23 @@ describe("[TC-PDFLOW-026] schedules and times are in the browser's zone, stored 
     const text = formatFlowDateTime("2026-12-10T00:00:00Z", "en");
     expect(text).toContain("9:00:00 AM");
     expect(text).not.toMatch(/UTC|GMT/);
+  });
+});
+
+describe("[TC-PDFLOW-028] model suggestions and the catalog's fallback", () => {
+  const claude = catalogOf(null).find((program) => program.id === "claude") as ProgramCaps;
+
+  it("without a loaded catalog the built-in programs are offered with what they take", () => {
+    expect(catalogOf(null).map((program) => program.id)).toEqual(["claude", "codex", "opencode", "gemini"]);
+    expect(claude).toMatchObject({ source: "builtin", model: true, effort: true });
+  });
+
+  it("suggests the program's models, then the ones its hosts listed, once each", () => {
+    const hosts = [
+      { id: "a", label: "a", tags: [], aiPrograms: { programs: [{ id: "claude", models: ["opus", "claude-opus-4-1"] }, { id: "codex", models: ["gpt-5"] }] } },
+      { id: "b", label: "b", tags: [], aiPrograms: null },
+    ];
+    expect(modelChoices(claude, hosts)).toEqual(["sonnet", "opus", "haiku", "claude-opus-4-1"]);
+    expect(modelChoices(undefined, hosts)).toEqual([]);
   });
 });

@@ -122,7 +122,7 @@ describe("[TC-PDFLOW-014] canvas operations", () => {
 describe("[TC-PDFLOW-014] the settings form reads the node spec", () => {
   it("agent.start offers program, model and effort controls from its spec", () => {
     const widgets = Object.fromEntries(nodeFields("agent.start").map((spec) => [spec.name, spec.widget]));
-    expect(widgets).toMatchObject({ session: "session", program: "program", model: "text", effort: "effort", permissionMode: "select" });
+    expect(widgets).toMatchObject({ session: "session", program: "program", model: "model", effort: "effort", permissionMode: "permission" });
     expect(nodeFields("agent.prompt").find((spec) => spec.name === "text")?.widget).toBe("textarea");
   });
 
