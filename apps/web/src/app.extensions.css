@@ -2,3 +2,12 @@
 
 /* Include utilities used by the compiled product workspace components. */
 @source "../../../node_modules/@pdmux/ui/dist";
+
+/* The managed correction in `app.css` resets the leaked active look only `:not(:hover)`, so a
+   hovered row still took the leak's medium weight and its text grew by a few pixels under the
+   pointer (measured 2026-12-10: 400 at rest, 500 on hover, in the shell column). Weight is not
+   hover feedback; the accent background already is. Drop with the managed rule. */
+[data-sidebar="menu-button"][data-active="false"],
+[data-sidebar="menu-sub-button"][data-active="false"] {
+  font-weight: 400;
+}
