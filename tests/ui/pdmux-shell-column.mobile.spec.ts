@@ -48,6 +48,21 @@ test.describe("[TC-PDWEB-069] the host column in the phone's servers tab", () =>
         expect(probe.nav.every((entry) => Math.round(entry.box.height) === 44), "touch entries are not 44px").toBe(true);
         expect(probe.panelHead!.height, "the panel's header is not a fingertip tall").toBeGreaterThanOrEqual(44);
         await page.screenshot({ path: test.info().outputPath(`servers-${width}x${height}-${open ? "open" : "folded"}.png`) });
+        if (open) {
+          // Measured before (2026-12-10): the body ended mid-row (the swap line cut in half at 320,
+          // the agent line at 390) with nothing to say it scrolls. It fades while more is below.
+          const body = page.getByTestId("shell-host-panel-body");
+          const fade = (): Promise<{ more: boolean; mask: string }> =>
+            body.evaluate((el) => {
+              const style = getComputedStyle(el) as CSSStyleDeclaration & { webkitMaskImage?: string };
+              return { more: el.scrollHeight - el.clientHeight - el.scrollTop > 1, mask: style.maskImage || style.webkitMaskImage || "none" };
+            });
+          const before = await fade();
+          expect(before.more, "the panel's body is not clipped here, so the fade is unmeasured").toBe(true);
+          expect(before.mask, "a clipped body ends mid-row with nothing to say it scrolls").toContain("linear-gradient");
+          await body.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+          await expect.poll(async () => (await fade()).mask, { message: "the fade stays once the body's end is in view" }).toBe("none");
+        }
       });
     }
   }

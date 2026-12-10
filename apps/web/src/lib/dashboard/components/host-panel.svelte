@@ -59,6 +59,34 @@
     return state === "online" ? panelSummary(row.resources) : reachLabel(state);
   });
 
+  /**
+   * Whether the open body holds more below its fold. The panel gives way first on a short column
+   * (`max-h-[40%]`), and on a phone its body then ended mid-row with nothing to say it scrolls
+   * (2026-12-10: the swap line cut in half at 320×568, the agent line at 390×664). While there is
+   * more below, the last 1.5rem fades out; scrolled to the end, or with nothing hidden, it does not.
+   */
+  let body = $state<HTMLElement | null>(null);
+  let clipped = $state(false);
+  $effect(() => {
+    const element = body;
+    if (!element) {
+      clipped = false;
+      return;
+    }
+    const measure = (): void => {
+      clipped = element.scrollHeight - element.clientHeight - element.scrollTop > 1;
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    for (const child of element.children) observer.observe(child);
+    element.addEventListener("scroll", measure, { passive: true });
+    measure();
+    return () => {
+      observer.disconnect();
+      element.removeEventListener("scroll", measure);
+    };
+  });
+
   function metrics(r: ShellHostRow): { key: "cpu" | "mem" | "swap" | "disk"; label: string; pct: number | null | undefined; hint: string; hot: number }[] {
     const res = r.resources;
     return [
@@ -123,7 +151,12 @@
         </Sidebar.MenuItem>
       </Sidebar.Menu>
 
-      <Collapsible.Content class="min-h-0 overflow-y-auto [scrollbar-width:thin]" data-testid="shell-host-panel-body">
+      <Collapsible.Content
+        bind:ref={body}
+        class="min-h-0 overflow-y-auto [scrollbar-width:thin] data-[pdmux-clipped]:[mask-image:linear-gradient(to_bottom,#000_calc(100%_-_1.5rem),transparent)]"
+        data-pdmux-clipped={clipped || undefined}
+        data-testid="shell-host-panel-body"
+      >
         <!-- Lines start under the host's name (8px padding + 16px chevron + 8px gap = the list's name x). -->
         <div class="flex flex-col gap-2 pt-1 ps-8 pe-2 pb-1 text-xs [--pdmux-card-label-w:3.5rem]">
           {#if !row}
