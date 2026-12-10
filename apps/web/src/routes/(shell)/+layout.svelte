@@ -176,6 +176,8 @@
     if (!data.canManage) return null;
     const verdict = cardUpdate(host);
     if (!verdict) return null;
+    // `short` is the badge's one word on the row's meta line; `label` stays the sentence the
+    // badge is named by and the tooltip says, so the version and the phase are not lost.
     if (verdict.kind === "busy") {
       return {
         kind: "busy",
@@ -183,10 +185,11 @@
         // while downloading and pins to 100 for the rest, so a number here would sit
         // frozen inside a tooltip nobody watches.
         label: fmt(i18n.t.dash.agent.cardUpdating, { phase: i18n.t.dash.agent.phase[verdict.phase as keyof typeof i18n.t.dash.agent.phase] }),
+        short: i18n.t.dash.agent.cardBadge.busy,
       };
     }
     const key = verdict.kind === "urgent" ? i18n.t.dash.agent.cardUpdateIncompatible : i18n.t.dash.agent.cardUpdate;
-    return { kind: verdict.kind, label: fmt(key, { version: verdict.version }) };
+    return { kind: verdict.kind, label: fmt(key, { version: verdict.version }), short: i18n.t.dash.agent.cardBadge[verdict.kind] };
   }
 
   /** The machine's line on its card, worded here for the same reason as `updateMark`. */
@@ -200,10 +203,11 @@
         name: vm.operation.requestedBy.name ?? i18n.t.vm.someone,
         seconds: elapsedSeconds(vm, shell.feed.now),
       });
-      return { kind, label };
+      return { kind, label, short: i18n.t.vm.operation[vm.operation.action] };
     }
-    if (kind === "error" && vm.error) return { kind, label: vmPower.describe(null, vm.error.code) };
-    return { kind, label: `${i18n.t.vm.badge} · ${i18n.t.vm.state[vm.state]}` };
+    // The badge's word leads the sentence, so what is read aloud contains what is on screen.
+    if (kind === "error" && vm.error) return { kind, label: `${i18n.t.vm.cardError} · ${vmPower.describe(null, vm.error.code)}`, short: i18n.t.vm.cardError };
+    return { kind, label: `${i18n.t.vm.badge} · ${i18n.t.vm.state[vm.state]}`, short: i18n.t.vm.state[vm.state] };
   }
 
   /**

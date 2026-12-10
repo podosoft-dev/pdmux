@@ -112,7 +112,8 @@ The scrolling column of host cards.
 
 | prop | type | description |
 |---|---|---|
-| `host` | `{ id, name, state?: 'online'\|'offline'\|'unknown' }` | a badge appears only for `offline`/`unknown` |
+| `host` | `{ id, name, state?: 'online'\|'offline'\|'unknown', update?, power? }` | `state` is a status dot before the name: filled (online), a ring (offline), a dashed ring (unknown). `update` and `power` are `{ kind, label, short? }`: a badge on the row's second line that shows `short` (one word) and is named by `label` (the whole sentence); both stay when the row is folded |
+| `panes`, `activity` | `number[]`, `ActivityCounts` | the row's second line: the terminal numbers (`onOpenPane`) and what its sessions are doing |
 | `agents` | `AgentRow[]` (core `agentRows()`) | the agent widget |
 | `resources` | `{ cpuPct, memPct, diskPct, swapPct, memHint?, diskHint?, swapHint? }` | the four resource rows (swap sits under memory) |
 | `history` | `HostSeries` (core `historySeries()`) | trends |

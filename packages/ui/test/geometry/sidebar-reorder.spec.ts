@@ -9,6 +9,9 @@ test.describe('[TC-PDUI-252] reordering the column and the terminal numbers on i
 		const cards = page.locator('[data-pdmux-sidebar] > [data-pdmux-host]');
 		await expect(cards).toHaveCount(2);
 		for (const card of await cards.all()) {
+			// On a fine pointer the ⚙ waits for the row's hover and then sits over the end of the
+			// name, which steps back for it ([TC-PDUI-256]); the header is measured as it is then.
+			await card.hover();
 			const geometry = await card.evaluate((node) => {
 				const box = (selector: string): DOMRect => (node.querySelector(selector) as HTMLElement).getBoundingClientRect();
 				const name = node.querySelector('[data-pdmux-name]') as HTMLElement;
@@ -25,7 +28,7 @@ test.describe('[TC-PDUI-252] reordering the column and the terminal numbers on i
 					cog: box('.pdmux-cog'),
 				};
 			});
-			// The header row: grip, name, ⚙ in order and one line tall.
+			// The header row: grip, name, ⚙ in order and one line tall, the grip outside the text.
 			expect(geometry.grip.right).toBeLessThanOrEqual(geometry.name.left + 1);
 			expect(geometry.name.right).toBeLessThanOrEqual(geometry.cog.left + 1);
 			expect(geometry.cog.right).toBeLessThanOrEqual(geometry.card.right + 1);

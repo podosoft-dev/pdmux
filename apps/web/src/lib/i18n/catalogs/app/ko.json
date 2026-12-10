@@ -228,6 +228,7 @@
       "generic": "VM 작업에 실패했습니다({code})"
     },
     "badge": "VM",
+    "cardError": "VM 오류",
     "accepted": "{name} {operation}",
     "create": {
       "tabInstall": "직접 설치",
@@ -612,7 +613,12 @@
       "probation": "새 바이너리가 접속을 증명하면 확정되고, 실패하면 이전 버전으로 스스로 되돌아갑니다.",
       "cardUpdate": "업데이트 가능 — {version}",
       "cardUpdateIncompatible": "호환 안됨 — {version} 로 업데이트",
-      "cardUpdating": "업데이트 중 — {phase}"
+      "cardUpdating": "업데이트 중 — {phase}",
+      "cardBadge": {
+        "offer": "업데이트",
+        "urgent": "호환 안됨",
+        "busy": "업데이트 중"
+      }
     },
     "breadcrumbLabel": "이동 경로",
     "clickAction": {

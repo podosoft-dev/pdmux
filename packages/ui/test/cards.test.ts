@@ -37,16 +37,16 @@ const AGENTS = agentRows(
 );
 
 /**
- * Is the reachability glyph a JOINED link, or a parted one?
+ * Is the reachability dot FILLED, or a ring?
  *
- * The three states are one chain-link drawing in three conditions, and the connector
- * between the two arcs is what separates "connected" from "disconnected". Reading it here
- * rather than reading the colour is deliberate: the colour was the ONLY channel when this
- * was a disc, and a test that reads the hue would pass just as happily if all three states
- * drew the identical shape — which is the failure being guarded against.
+ * The three states are one dot in three conditions — filled (reachable), a ring (asked, no
+ * answer), a ring the stylesheet dashes (nobody is asking). Reading the fill here rather than
+ * the colour is deliberate: the colour was the ONLY channel when this was a disc, and a test
+ * that reads the hue would pass just as happily if all three states drew the identical shape —
+ * which is the failure being guarded against. The dash is CSS, so the browser spec checks it.
  */
-function joinedBar(dot: Element | null | undefined): boolean {
-	return [...(dot?.querySelectorAll('path') ?? [])].some((path) => (path.getAttribute('d') ?? '').includes('M8 12h8'));
+function filledDot(dot: Element | null | undefined): boolean {
+	return [...(dot?.querySelectorAll('circle') ?? [])].some((circle) => circle.getAttribute('fill') === 'currentColor');
 }
 
 const SERVICES = serviceOptions([
@@ -78,10 +78,10 @@ describe('[TC-PDUI-001] a host card renders only the widgets its preferences all
 		// told from one whose mark failed to render.
 		const dot = container.querySelector('.pdmux-state-dot');
 		expect(dot?.getAttribute('data-pdmux-reach')).toBe('online');
-		// A JOINED link: two arcs and the bar between them. The bar is the whole difference
-		// from `offline`, so an assertion on the state attribute alone would not have seen
-		// the two states render the same picture.
-		expect(joinedBar(dot)).toBe(true);
+		// A FILLED dot. The fill is the whole difference from `offline`'s ring, so an
+		// assertion on the state attribute alone would not have seen the two states render
+		// the same picture.
+		expect(filledDot(dot)).toBe(true);
 		fireEvent.click(container.querySelector('.pdmux-cog') as HTMLElement);
 		expect(onOpenSettings).toHaveBeenCalledWith('h1', expect.anything());
 	});
@@ -101,9 +101,9 @@ describe('[TC-PDUI-001] a host card renders only the widgets its preferences all
 		// busy/idle one was dropped.
 		expect(dot?.getAttribute('aria-label')).toBe('stopped');
 		expect(dot?.getAttribute('title')).toBe('stopped');
-		// ⚠ AND NOT THE SAME PICTURE AS `online`. The colour swap is the accent; the link is
-		// PARTED, which is what stays legible in greyscale and at a glance.
-		expect(joinedBar(dot)).toBe(false);
+		// ⚠ AND NOT THE SAME PICTURE AS `online`. The colour swap is the accent; the dot is a
+		// RING, which is what stays legible in greyscale and at a glance.
+		expect(filledDot(dot)).toBe(false);
 		// Offline means every URL on the host is dead, so the launcher is disabled.
 		expect((container.querySelector('.pdmux-launcher select') as HTMLSelectElement).disabled).toBe(true);
 	});
@@ -206,6 +206,7 @@ describe('[TC-PDUI-202] a host card says when its agent has somewhere to go', ()
 		expect(control?.getAttribute('aria-label')).toBe('Update available — 0.1.7');
 		expect(control?.getAttribute('title')).toBe('Update available — 0.1.7');
 		expect(control?.textContent).toContain('0.1.7');
+		// Without a `short` word the badge says the whole line; that is the fallback, not the look.
 
 		fireEvent.click(control as HTMLElement);
 		expect(onUpdateAgent).toHaveBeenCalledWith('h1', expect.anything());
@@ -253,7 +254,7 @@ describe('[TC-PDUI-202] a host card says when its agent has somewhere to go', ()
 
 	/**
 	 * ⚠ THREE SHAPES, NOT ONE SHAPE IN THREE COLOURS. This is the assertion that fails
-	 * when somebody "simplifies" the icons — the same guard `joinedBar` gives the
+	 * when somebody "simplifies" the icons — the same guard `filledDot` gives the
 	 * reachability mark, and the reason that mark survived while the chip did not.
 	 * `urgent` is not a red `offer`: outdated is advisory, incompatible means the host
 	 * already cannot talk to this server.
@@ -326,11 +327,10 @@ describe('[TC-PDUI-177] a card says reachability with a picture, not only a colo
 		const dot = container.querySelector('.pdmux-state-dot');
 		expect(dot?.getAttribute('data-pdmux-reach')).toBe('unknown');
 		expect(dot?.getAttribute('aria-label')).toBe('unknown');
-		// It draws the JOINED link and the stylesheet dashes it: a host nobody is asking is
-		// not being reported as disconnected. The dash is a texture on the same path, which
-		// is why the shape here matches `online` and not `offline` — and why the browser
-		// spec, not this one, is where the dashing itself is checked (jsdom loads no CSS).
-		expect(joinedBar(dot)).toBe(true);
+		// Not the filled dot of a host that answers: nobody is asking this one. The stylesheet
+		// dashes its ring, which is what keeps it apart from `offline`'s solid ring — and the
+		// browser spec, not this one, is where the dashing itself is checked (jsdom loads no CSS).
+		expect(filledDot(dot)).toBe(false);
 	});
 
 });
@@ -726,8 +726,12 @@ describe('[TC-PDUI-251] a card shows which terminals are open on its host, folde
 			props: { host: { id: 'h1', name: 'alpha' }, panes: [2, 3], collapsed: true, onToggleCollapse: vi.fn(), onOpenPane },
 		});
 		const jumps = container.querySelectorAll<HTMLButtonElement>('button[data-pdmux-pane-jump]');
-		expect([...jumps].map((button) => button.textContent)).toEqual(['#3', '#4']);
+		// One terminal mark for the group, then the bare numbers (2026-12-10); the `#3` the pane
+		// header shows is in each button's name and tooltip.
+		expect([...jumps].map((button) => button.textContent)).toEqual(['3', '4']);
 		expect(jumps[0]?.getAttribute('aria-label')).toBe('go to terminal #3');
+		expect(jumps[0]?.getAttribute('title')).toBe('go to terminal #3');
+		expect(container.querySelector('[data-pdmux-panes] svg.pdmux-card-panes-mark')).not.toBeNull();
 		await fireEvent.click(jumps[1]!);
 		expect(onOpenPane).toHaveBeenCalledWith(3);
 	});
@@ -738,6 +742,45 @@ describe('[TC-PDUI-251] a card shows which terminals are open on its host, folde
 		cleanup();
 		const plain = render(HostCard, { props: { host: { id: 'h1', name: 'alpha' }, panes: [0] } });
 		expect(plain.container.querySelector('button[data-pdmux-pane-jump]')).toBeNull();
-		expect(plain.container.querySelector('[data-pdmux-pane-jump]')?.textContent).toBe('#1');
+		const number = plain.container.querySelector('[data-pdmux-pane-jump]');
+		expect(number?.textContent).toBe('1');
+		expect(number?.getAttribute('title')).toBe('#1');
+	});
+});
+
+describe('[TC-PDUI-257] the update and power badges say one word and are named by the sentence', () => {
+	it('shows the word, names the badge with the whole line, and keeps both on a folded row', () => {
+		const { container } = render(HostCard, {
+			props: {
+				host: {
+					id: 'h1',
+					name: 'alpha',
+					state: 'offline',
+					update: { kind: 'urgent', label: 'Incompatible — update to 0.1.42', short: 'Incompatible' },
+					power: { kind: 'asleep', label: 'VM · Asleep', short: 'Asleep' },
+				},
+				collapsed: true,
+				onToggleCollapse: vi.fn(),
+				onUpdateAgent: vi.fn(),
+			},
+		});
+		// Folded: the widgets are gone, the badges are not.
+		expect(container.querySelector('[data-pdmux-card-body]')).toBeNull();
+		const update = container.querySelector('button[data-pdmux-update="urgent"]');
+		expect(update?.textContent?.trim()).toBe('Incompatible');
+		expect(update?.getAttribute('aria-label')).toBe('Incompatible — update to 0.1.42');
+		expect(update?.getAttribute('title')).toBe('Incompatible — update to 0.1.42');
+		const power = container.querySelector('[data-pdmux-power="asleep"]');
+		expect(power?.textContent?.trim()).toBe('Asleep');
+		expect(power?.getAttribute('aria-label')).toBe('VM · Asleep');
+		expect(power?.getAttribute('role')).toBe('img');
+		// Both on the row's meta line, not rows of their own.
+		expect(update?.parentElement?.hasAttribute('data-pdmux-card-meta')).toBe(true);
+		expect(power?.parentElement?.hasAttribute('data-pdmux-card-meta')).toBe(true);
+	});
+
+	it('draws a meta line only when there is something on it', () => {
+		const { container } = render(HostCard, { props: { host: { id: 'h1', name: 'alpha' } } });
+		expect(container.querySelector('[data-pdmux-card-meta]')).toBeNull();
 	});
 });

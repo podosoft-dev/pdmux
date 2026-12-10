@@ -5,6 +5,7 @@
 	 * list a scroll container, is the detail inside the viewport) can only be answered
 	 * by a real engine.
 	 */
+	import english from '../../../../apps/web/src/lib/i18n/catalogs/app/en.json';
 	import korean from '../../../../apps/web/src/lib/i18n/catalogs/app/ko.json';
 	import {
 		type GridHost,
@@ -287,6 +288,129 @@
 	const screen = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('screen');
 
 	/**
+	 * `?screen=rows&lang=ko|en`: the host column alone, one row per state a host can be in —
+	 * reachable, down, unknown, waiting for a person, the machine asleep / changing / failed, an
+	 * update offered / incompatible / running, a long name with many terminals. `&fold=1` folds
+	 * every row. The words are the app's catalogue, read rather than copied, so a row is measured
+	 * at the width it really has; the update and power sentences are composed the way the shell
+	 * composes them (`updateMark` / `powerMark`).
+	 */
+	const rowsLang = query.get('lang') === 'en' ? 'en' : 'ko';
+	const rowsCatalog = (rowsLang === 'en' ? english : korean) as unknown as Record<string, unknown>;
+	const rowsWord = (key: string): string | undefined => {
+		let node: unknown = rowsCatalog;
+		for (const part of key.split('.')) node = node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined;
+		return typeof node === 'string' ? node : undefined;
+	};
+	const rowsT = (key: string, fallback: string): string => rowsWord(key) ?? fallback;
+	const rowsFmt = (key: string, values: Record<string, string>): string =>
+		Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), rowsWord(key) ?? key);
+	const rowsFolded = query.get('fold') === '1';
+	let rowsFold = $state<Record<string, boolean>>({});
+	const rowsAgents = agentRows(
+		[
+			{
+				provider: 'claude',
+				processes: 2,
+				ts: seconds,
+				windows: [
+					{ key: 'session', label: '5h', remainingPct: 82 },
+					{ key: 'weekly', label: '7d', remainingPct: 40 },
+				],
+			},
+		],
+		['claude', 'codex'],
+		NOW,
+	);
+	const rowsFixtures: {
+		id: string;
+		name: string;
+		state?: 'online' | 'offline' | 'unknown';
+		panes?: number[];
+		activity?: { attention: number; working: number; free: number } | null;
+		update?: { kind: 'offer' | 'urgent' | 'busy'; label: string; short?: string } | null;
+		power?: { kind: 'asleep' | 'off' | 'busy' | 'error' | 'missing'; label: string; short?: string } | null;
+	}[] = [
+		{ id: 'r-online', name: 'dev-pdindex', panes: [0, 2], activity: { attention: 0, working: 2, free: 1 } },
+		{ id: 'r-attention', name: 'api-01', panes: [1, 3, 4], activity: { attention: 1, working: 0, free: 1 } },
+		{ id: 'r-offline', name: 'build-01', state: 'offline' },
+		{ id: 'r-unknown', name: 'staging-db', state: 'unknown' },
+		{
+			id: 'r-asleep',
+			name: 'gpu-box',
+			state: 'offline',
+			power: { kind: 'asleep', label: `${rowsWord('vm.badge')} · ${rowsWord('vm.state.hibernated')}`, short: rowsWord('vm.state.hibernated') },
+		},
+		{
+			id: 'r-waking',
+			name: 'gpu-box-2',
+			state: 'offline',
+			power: {
+				kind: 'busy',
+				label: rowsFmt('vm.progress', { operation: rowsWord('vm.operation.start') ?? '', name: 'Admin', seconds: '12' }),
+				short: rowsWord('vm.operation.start'),
+			},
+		},
+		{
+			id: 'r-power-error',
+			name: 'gpu-box-3',
+			state: 'offline',
+			power: {
+				kind: 'error',
+				label: `${rowsWord('vm.cardError')} · ${rowsWord('vm.error.VM_PROVIDER_UNAVAILABLE')}`,
+				short: rowsWord('vm.cardError'),
+			},
+		},
+		{
+			id: 'r-update',
+			name: 'worker-02',
+			panes: [0],
+			update: { kind: 'offer', label: rowsFmt('dash.agent.cardUpdate', { version: '0.1.42' }), short: rowsWord('dash.agent.cardBadge.offer') },
+		},
+		{
+			id: 'r-urgent',
+			name: 'ci-runner',
+			update: {
+				kind: 'urgent',
+				label: rowsFmt('dash.agent.cardUpdateIncompatible', { version: '0.1.42' }),
+				short: rowsWord('dash.agent.cardBadge.urgent'),
+			},
+		},
+		{
+			id: 'r-updating',
+			name: 'db-replica',
+			activity: { attention: 0, working: 1, free: 0 },
+			update: {
+				kind: 'busy',
+				label: rowsFmt('dash.agent.cardUpdating', { phase: rowsWord('dash.agent.phase.swapping') ?? '' }),
+				short: rowsWord('dash.agent.cardBadge.busy'),
+			},
+		},
+		{
+			id: 'r-long',
+			name: 'ip-10-0-12-233.ap-northeast-2.compute.internal',
+			panes: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			activity: { attention: 12, working: 3, free: 27 },
+		},
+	];
+	let rowsOrder = $state<string[]>(rowsFixtures.map((row) => row.id));
+	const rowsCards = $derived(
+		rowsOrder
+			.map((id) => rowsFixtures.find((row) => row.id === id)!)
+			.map((row) => ({
+				host: { id: row.id, name: row.name, state: row.state ?? ('online' as const), update: row.update ?? null, power: row.power ?? null },
+				agents: rowsAgents,
+				resources: { cpuPct: 91, memPct: 47, diskPct: 66, swapPct: 62, swapHint: '5.0Gi/8.0Gi' },
+				history,
+				services: serviceOptions([{ id: 'web', label: 'web', url: 'https://web.test', status: 'up' as const }]),
+				prefs: cardPrefs({ [row.id]: { links: true } }, row.id),
+				collapsed: rowsFold[row.id] ?? rowsFolded,
+				panes: row.panes ?? [],
+				activity: row.activity ?? null,
+			})),
+	);
+
+	/**
 	 * The file explorer face.
 	 *
 	 * ⚠ IT IS MEASURED AT A CHOSEN WIDTH, BECAUSE THAT IS THE WHOLE RISK. The dock this
@@ -462,6 +586,27 @@
 				onSelect={(sha) => (selected = sha)}
 			/>
 		</div>
+	</div>
+{:else if screen === 'rows'}
+	<!-- The column alone: the app's default 300px sidebar, or the whole width of a phone, which is
+	     what the hosts tab gives it there. -->
+	<div class="pdmux" data-harness="rows" style:width={(globalThis.innerWidth ?? 1280) <= 480 ? '100vw' : '300px'} style="height:100vh;display:flex;flex-direction:column">
+		<HostSidebar
+			cards={rowsCards}
+			connection="online"
+			t={rowsT}
+			now={seconds}
+			onAddHost={() => {}}
+			onUpdateAgent={() => {}}
+			onToggleCollapse={(hostId) => (rowsFold = { ...rowsFold, [hostId]: !(rowsFold[hostId] ?? rowsFolded) })}
+			onMove={(from, to) => {
+				const next = [...rowsOrder];
+				const [moved] = next.splice(from, 1);
+				if (moved) next.splice(to, 0, moved);
+				rowsOrder = next;
+			}}
+			onOpenPane={() => {}}
+		/>
 	</div>
 {:else if screen === 'tree'}
 <!--

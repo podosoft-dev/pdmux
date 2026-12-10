@@ -622,16 +622,31 @@
  * A host is a ROW of a list, not a box (2026-12-10 redesign, after shadcn's Sidebar and Notion).
  *
  * ⚠ THE BOX IS GONE, NOT HIDDEN. Each card used to carry a border, a card fill and 14px of
- * padding, and a column of three hosts read as three forms stacked on a page. The row is now
- * flat on the sidebar's own surface, separated by the 2px list gap and a hover fill. The
- * negative margins of the header controls (grip -8px, ⚙ -6px) were sized against 14px of
- * padding and still fit inside 8px, so the header keeps its 24px.
+ * padding, and a column of three hosts read as three forms stacked on a page. The row is flat
+ * on the sidebar's own surface, separated by the list gap and a hover fill.
+ *
+ * ⚠ ONE TEXT COLUMN, AND THESE NUMBERS ARE ITS ONLY DEFINITION. The row's padding on the start
+ * side IS the column's edge: the name, the meta line, the widget labels all start there, and
+ * anything before them (the reach dot, the grip) is pulled out of it by these same variables.
+ * `--pdmux-card-slot` is the nav icons' 16px and the inset is their 8px, so on the app's column
+ * the dot sits under the nav icons and the name under the nav labels. Retyping any of the three
+ * as a literal is how a row grows a second left edge again ([TC-PDUI-256]).
  */
 .pdmux-card {
+	--pdmux-card-inset: 8px;
+	--pdmux-card-slot: 16px;
+	--pdmux-card-gap: 8px;
+	--pdmux-card-indent: calc(var(--pdmux-card-inset) + var(--pdmux-card-slot) + var(--pdmux-card-gap));
+	/* The header's icon buttons (shadcn `size="icon-sm"`), pulled into a 24px line. */
+	--pdmux-card-ctl: 32px;
+	--pdmux-card-ctl-pull: calc((24px - var(--pdmux-card-ctl)) / 2);
+	/* One label column for every widget row: the agent names and CPU/MEM/SWAP/DISK start their
+	   values at the same x. 44px is what `Claude` needs ([TC-PDUI-183]); SWAP fits with room. */
+	--pdmux-card-label-w: 44px;
 	position: relative;
 	background: none;
 	border-radius: var(--pdmux-radius-md);
-	padding: 8px;
+	padding: 6px var(--pdmux-card-inset) 6px var(--pdmux-card-indent);
 	font-size: 12px;
 	transition: background-color 0.12s ease;
 }
@@ -714,14 +729,16 @@
 }
 
 .pdmux-card-head {
+	position: relative;
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: var(--pdmux-card-gap);
+	min-block-size: 24px;
 	/* shadcn's panel-title scale (ui-changes: titles do not grow bold): a row in a list, not a
-	   page heading. It was 15px/600 inside a bordered card. */
+	   page heading. Medium weight is what makes the name the row's anchor. */
 	font-size: 0.875rem;
 	font-weight: 500;
-	/* Lets the name shrink instead of pushing the dot and the cog out of the card. */
+	/* Lets the name shrink instead of pushing the controls out of the row. */
 	min-width: 0;
 }
 
@@ -740,6 +757,7 @@
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+	color: var(--pdmux-fg);
 }
 
 .pdmux-badge {
@@ -752,41 +770,38 @@
 }
 
 /*
- * Reachability, as a GLYPH beside the ⚙ instead of a word.
+ * Reachability, as a STATUS DOT before the name.
  *
  * ⚠ THREE STATES, NOT TWO, AND NEVER COLOUR ALONE. The header used to carry a busy/idle
  * chip and it was dropped for restating the agent count in colour — but the same note kept
  * the stopped/unknown chip deliberately: "without it a card whose every value is a dash
- * looks broken instead of switched off". Whatever sits here has to carry that meaning, so
- * `unknown` (disabled — nobody is asking) stays distinct from `offline` (asked, no answer),
- * and every one of them carries its state name in `title` + `aria-label` for anyone who
- * cannot separate the hues.
+ * looks broken instead of switched off". Whatever sits here carries that meaning, so
+ * `unknown` (nobody is asking) stays distinct from `offline` (asked, no answer), and every
+ * one of them carries its state name in `title` + `aria-label`.
  *
- * ⚠ THIS WAS AN 8px COLOURED DISC AND IT WAS WRONG. Reported as looking odd next to the
- * ⚙, and it was: a pinhead beside a 16px icon, on a row where every other mark is a
- * drawing. It also leaned its entire meaning on hue — the three states were three colours
- * and nothing else, with the name reachable only by hovering. A shape is legible at a
- * glance and survives greyscale, so the states are now three silhouettes at the ⚙'s own
- * 16px: joined link, parted link, dashed link.
+ * ⚠ IT HAS BEEN WRONG TWICE, IN TWO DIFFERENT WAYS. An 8px coloured disc beside the ⚙ said
+ * nothing but its hue. A 16px chain link (joined / parted / dashed) fixed the shape and kept
+ * the place, and beside the ⚙ a link glyph read as a "link" button (2026-12-10). So: before
+ * the name, where a list's status is looked for, in the slot the nav icons use, and three
+ * silhouettes that survive greyscale — a filled dot, a ring, a dashed ring.
  *
- * The colour therefore moves from `background` to `color`, which is what the stroke reads.
- * A card is not a control, so there is no hover or focus state here — this is a readout.
+ * A readout, not a control: no hover, no focus, no pointer ([TC-PDUI-257]).
  */
 .pdmux-state-dot {
 	flex: none;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	/* The ⚙'s glyph size, not the ⚙'s 36px button box: that button is oversized on purpose,
-	   for a fingertip. Nobody presses this, so it is the drawing that has to match. */
-	inline-size: 16px;
-	block-size: 16px;
+	inline-size: var(--pdmux-card-slot, 16px);
+	block-size: var(--pdmux-card-slot, 16px);
+	/* Out of the text column, into the slot left of it — the name keeps the column's edge. */
+	margin-inline-start: calc(-1 * (var(--pdmux-card-slot, 16px) + var(--pdmux-card-gap, 8px)));
 	color: var(--pdmux-idle);
 }
 
 .pdmux-state-dot svg {
-	inline-size: 100%;
-	block-size: 100%;
+	inline-size: 10px;
+	block-size: 10px;
 }
 
 .pdmux-state-dot[data-pdmux-reach='online'] {
@@ -797,90 +812,59 @@
 	color: var(--pdmux-down);
 }
 
-/* `unknown` draws the JOINED link and dashes it, rather than the parted one: the host is
-   not reported as disconnected, it is not being asked. Same path, so the difference from
-   `online` is a texture and the difference from `offline` is a whole shape. */
+/* `unknown` dashes the ring rather than drawing a third shape: not reported as disconnected,
+   just not asked. Six dashes round a 3.5 radius (22px of stroke). */
 .pdmux-state-dot[data-pdmux-reach='unknown'] svg {
-	stroke-dasharray: 3 2.5;
+	stroke-dasharray: 2 1.67;
 }
 
 /*
- * The card's settings trigger — a ghost icon button in shadcn's terms.
- *
- * It was a 13px `⚙` in 2px of padding, measured at 16x17: a quarter of the area of the
- * smallest button this app's own registry ships, with no hover or focus state to say it
- * was a control at all. Sizes here are that registry's, not invented ones: 36px is
- * `size="icon-lg"` (`size-9`), and the touch block at the end of this file takes it to
- * 44px on a coarse pointer, which is the size a fingertip actually hits.
- *
- * ⚠ THE NEGATIVE MARGINS ARE LOAD-BEARING, and they are why a bigger target costs
- * nothing. A 36px button in a header whose text line is ~23px would add 13px to EVERY
- * card in the column. Pulling it 6px into the card's own padding (the same trick
- * shadcn's card actions use with `-me-2`) leaves the header 24px tall, so the fleet
- * column grows by one pixel per card while the target more than doubles.
+ * The meta line: the row's second line and the only one a folded row keeps — terminal numbers,
+ * session activity, and the power and update badges. One wrapping flex line on the text column,
+ * so a part that wraps starts again at the name's edge. Badge scale, muted: the name is the row.
  */
-/* The agent-update row: a fourth conditional body widget, never a header glyph.
-   The header's width is the scarce resource — the name truncates there — and the
-   body already carries three rows like this one, so it costs the header nothing.
-
-   ⚠ NOT `.pdmux-badge`. That class is the remnant of the deleted busy/idle chip and
-   `cards.test.ts` asserts a rendered card does not contain it. Reusing it would
-   break that test AND quietly re-introduce the thing it was deleted for. */
-.pdmux-card-update {
+.pdmux-card-meta {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 6px;
-	inline-size: 100%;
+	gap: 2px 8px;
+	margin-block-start: 2px;
 	min-inline-size: 0;
-	padding: 5px 8px;
-	margin: 0;
-	border: 0;
-	border-radius: var(--pdmux-radius-md);
-	background: none;
-	font: inherit;
-	font-size: 12px;
-	text-align: start;
-	color: var(--pdmux-accent, var(--pdmux-fg));
-	cursor: pointer;
-	transition:
-		background-color 0.12s ease,
-		color 0.12s ease;
-}
-
-/* The machine's power row (`HostCard`): the busy update row's look, because it is the same
-   kind of thing — a sentence, not a control. Error reads in the "down" colour, like an urgent
-   update. */
-.pdmux-card-power {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	inline-size: 100%;
-	min-inline-size: 0;
-	padding: 5px 8px;
-	font-size: 12px;
+	font-size: 0.6875rem;
+	font-weight: 500;
+	line-height: 18px;
+	font-variant-numeric: tabular-nums;
 	color: var(--pdmux-muted);
 }
 
-.pdmux-card-power[data-pdmux-power='error'] {
-	color: var(--pdmux-down, var(--pdmux-fg));
-}
+/* The agent-update and power badges. Words, with an icon; the colour is the accent.
 
-.pdmux-card-power svg {
-	flex: none;
-	inline-size: 14px;
-	block-size: 14px;
-	fill: none;
-	stroke: currentColor;
-	stroke-width: 2;
-	stroke-linecap: round;
-	stroke-linejoin: round;
-}
-
-.pdmux-card-power span {
+   ⚠ NOT `.pdmux-badge`. That class is the remnant of the deleted busy/idle chip and
+   `cards.test.ts` asserts a rendered card does not contain it. Reusing it would break that
+   test AND quietly re-introduce the thing it was deleted for. */
+.pdmux-card-update,
+.pdmux-card-power {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	max-inline-size: 100%;
 	min-inline-size: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	block-size: 18px;
+	padding: 0 6px;
+	margin: 0;
+	border: 0;
+	border-radius: var(--pdmux-radius-sm);
+	/* A tint of the badge's own colour: shadcn's secondary badge, in this badge's accent. */
+	background: color-mix(in oklab, currentColor 12%, transparent);
+	font: inherit;
+	text-align: start;
+	color: var(--pdmux-muted);
+}
+
+.pdmux-card-update {
+	color: var(--pdmux-accent, var(--pdmux-fg));
+	cursor: pointer;
+	transition: background-color 0.12s ease;
 }
 
 /* The `busy` readout is not a control: no pointer, no hover, out of the tab order
@@ -890,12 +874,13 @@
 	cursor: default;
 }
 
-.pdmux-card-update[data-pdmux-update='urgent'] {
+.pdmux-card-update[data-pdmux-update='urgent'],
+.pdmux-card-power[data-pdmux-power='error'] {
 	color: var(--pdmux-down, var(--pdmux-fg));
 }
 
 .pdmux-card-update:is(button):hover {
-	background: var(--pdmux-hover);
+	background: color-mix(in oklab, currentColor 20%, transparent);
 }
 
 .pdmux-card-update:focus-visible {
@@ -903,10 +888,11 @@
 	box-shadow: 0 0 0 3px color-mix(in oklab, var(--pdmux-ring) 50%, transparent);
 }
 
-.pdmux-card-update svg {
+.pdmux-card-update svg,
+.pdmux-card-power svg {
 	flex: none;
-	inline-size: 14px;
-	block-size: 14px;
+	inline-size: 12px;
+	block-size: 12px;
 	fill: none;
 	stroke: currentColor;
 	stroke-width: 2;
@@ -915,9 +901,10 @@
 	pointer-events: none;
 }
 
-/* The label truncates rather than wrapping: a card that grows a line taller when a
-   version string is long would shuffle every card below it. */
-.pdmux-card-update span {
+/* A word truncates rather than wrapping inside its badge; the whole sentence is the badge's
+   name and tooltip. */
+.pdmux-card-update span,
+.pdmux-card-power span {
 	min-inline-size: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -925,23 +912,22 @@
 }
 
 /*
- * The card header's two icon buttons share ONE box.
+ * The header's two icon buttons — the ⚙ and the chevron — share ONE box.
  *
- * ⚠ THE NUMBERS LIVE HERE ONCE. A second 36px/-6px pair copied for the fold control
- * is a pair that drifts, and the header's height is exactly what the negative margins
- * are holding at 24px — the ⚙ and the chevron have to agree to the pixel or the row
- * grows on whichever card happens to draw both. The coarse-pointer block near the end
- * of this file raises both to 44px for the same reason.
+ * ⚠ THE NUMBERS LIVE HERE ONCE (`--pdmux-card-ctl`). The header is a 24px line and the
+ * buttons are pulled into it by `--pdmux-card-ctl-pull`; a second pair copied for one of them
+ * would drift, and the row would grow on whichever host draws both. Sizes are shadcn's:
+ * 32px is `size="icon-sm"`, and the touch block at the end of this file takes them to 44px.
  */
 .pdmux-cog,
 .pdmux-card-fold {
 	flex: none;
-	margin-block: -6px;
+	margin-block: var(--pdmux-card-ctl-pull, -4px);
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	inline-size: 36px;
-	block-size: 36px;
+	inline-size: var(--pdmux-card-ctl, 32px);
+	block-size: var(--pdmux-card-ctl, 32px);
 	padding: 0;
 	border: 0;
 	background: none;
@@ -950,23 +936,19 @@
 	border-radius: var(--pdmux-radius-md);
 	transition:
 		background-color 0.12s ease,
-		color 0.12s ease;
+		color 0.12s ease,
+		opacity 0.12s ease;
 }
 
-/* The ⚙ is the LAST thing in the header; the chevron is the first, so only one of them
-   claims the space the name did not use. */
-.pdmux-cog {
-	margin-inline-start: auto;
+/* The last control in the header takes 6px of the row's inset, so its glyph — not its box —
+   lines up with the column's right edge. */
+.pdmux-card-head > :last-child:is(.pdmux-cog, .pdmux-card-fold) {
 	margin-inline-end: -6px;
-}
-
-.pdmux-card-fold {
-	margin-inline-start: -6px;
 }
 
 .pdmux-cog:hover,
 .pdmux-card-fold:hover {
-	background: var(--pdmux-hover);
+	background: var(--pdmux-sidebar-hover, var(--pdmux-hover));
 	color: var(--pdmux-hover-fg);
 }
 
@@ -991,8 +973,8 @@
 /*
  * OPEN POINTS DOWN, CLOSED POINTS RIGHT — one path, turned.
  *
- * The rotation is on the svg rather than the button so the 36px hit box never moves,
- * and it is a transition so the state is legible as it changes rather than only after.
+ * The rotation is on the svg rather than the button so the hit box never moves, and it is a
+ * transition so the state is legible as it changes rather than only after.
  */
 .pdmux-card-fold svg {
 	transition: transform 0.12s ease;
@@ -1003,42 +985,29 @@
 }
 
 /*
- * The reorder grip. Narrow (a handle, not a target you aim a click at) but as tall as the
- * other header controls, so the row keeps its 24px. Quiet until the card is hovered or the
- * grip has focus: six dots on every card at full contrast would be the busiest thing in the
- * column, and the column was simplified on purpose (0.17.21).
+ * The reorder grip, in the SIDEBAR'S OWN INSET — left of the row, outside the text column, so
+ * it moves nothing and nothing lines up against it. As tall as the header controls; as wide
+ * as the inset plus the row's own padding. The glyph sits in the inset, clear of the accent bar.
  */
 .pdmux-card-grip {
-	flex: none;
-	margin-block: -6px;
-	margin-inline: -8px -6px;
+	position: absolute;
+	inset-block-start: 50%;
+	inset-inline-start: calc(-1 * (var(--pdmux-card-indent, 32px) + var(--pdmux-sidebar-pad, 12px)));
+	translate: 0 -50%;
 	display: inline-flex;
 	align-items: center;
-	justify-content: center;
-	inline-size: 20px;
-	block-size: 36px;
+	justify-content: flex-start;
+	inline-size: calc(var(--pdmux-sidebar-pad, 12px) + var(--pdmux-card-inset, 8px));
+	block-size: var(--pdmux-card-ctl, 32px);
 	padding: 0;
 	border: 0;
 	background: none;
 	color: var(--pdmux-muted);
-	opacity: 0.35;
+	opacity: 0.7;
 	cursor: grab;
 	touch-action: none;
 	border-radius: var(--pdmux-radius-sm);
 	transition: opacity 0.12s ease;
-}
-
-.pdmux-card:hover .pdmux-card-grip,
-.pdmux-card-grip:focus-visible,
-.pdmux-card[data-pdmux-dragging='true'] .pdmux-card-grip {
-	opacity: 1;
-}
-
-/* No hover on a touch screen, so the grip cannot wait for one. */
-@media (hover: none) {
-	.pdmux-card-grip {
-		opacity: 0.7;
-	}
 }
 
 .pdmux-card-grip:focus-visible {
@@ -1048,9 +1017,45 @@
 }
 
 .pdmux-card-grip svg {
-	inline-size: 14px;
-	block-size: 14px;
+	inline-size: var(--pdmux-sidebar-pad, 12px);
+	block-size: var(--pdmux-sidebar-pad, 12px);
 	pointer-events: none;
+}
+
+/*
+ * ⚠ ON A FINE POINTER THE GRIP AND THE ⚙ WAIT FOR THE ROW. Six dots and a gear on every row at
+ * rest were the busiest thing in the column (2026-12-10). They appear on the row's hover and on
+ * focus anywhere in it, so the keyboard still reaches both: opacity, never `display: none` or
+ * `visibility`, which would take them out of the tab order. The ⚙ then sits over the end of the
+ * name — absolutely, so it costs the name no width at rest — and the name steps back from it
+ * while it shows. On touch (no hover to wait for) both stay visible and the ⚙ takes its place.
+ */
+@media (hover: hover) and (pointer: fine) {
+	.pdmux-card-grip,
+	.pdmux-cog {
+		opacity: 0;
+	}
+
+	.pdmux-card:is(:hover, :focus-within) :is(.pdmux-card-grip, .pdmux-cog),
+	.pdmux-card[data-pdmux-dragging='true'] .pdmux-card-grip {
+		opacity: 1;
+	}
+
+	.pdmux-cog {
+		position: absolute;
+		inset-block-start: 50%;
+		inset-inline-end: -6px;
+		translate: 0 -50%;
+		margin: 0;
+	}
+
+	.pdmux-card-head[data-pdmux-foldable] .pdmux-cog {
+		inset-inline-end: calc(var(--pdmux-card-ctl, 32px) - 6px);
+	}
+
+	.pdmux-card:is(:hover, :focus-within) .pdmux-card-head [data-pdmux-name] {
+		margin-inline-end: var(--pdmux-card-ctl, 32px);
+	}
 }
 
 /* While a card is carried: it steps back, and a line shows where it will land. The line is
@@ -1073,30 +1078,36 @@
 	box-shadow: 0 3px 0 0 var(--pdmux-accent);
 }
 
-/* The terminal numbers, on a row under the name (0.17.23 — beside it they cost the name most of
-   the header). Indented to the name's own start, past the grip and the chevron, so the numbers
-   read as belonging to it; wraps rather than clips when a host has many. Muted tabular figures,
-   like the pane header, so `#3` here reads as the same `#3` there. */
+/* The terminal numbers (`#3` on the pane headers), as small quiet buttons on the meta line:
+   one terminal mark, then the bare numbers, text until pointed at and then a tint. They were
+   five outlined `#N` pills, which took a folded row's whole second line on their own
+   (2026-12-10). The mark starts the group, so the group's edge is the column's edge. Wraps
+   rather than clips when a host has many. */
 .pdmux-card-panes {
-	display: flex;
+	display: inline-flex;
 	flex-wrap: wrap;
-	gap: 2px 4px;
-	margin: 2px 0 0 var(--pdmux-card-name-indent, 32px);
-	font-size: 11px;
-	font-weight: 500;
-	line-height: 1.5;
-	font-variant-numeric: tabular-nums;
-	color: var(--pdmux-muted);
+	align-items: center;
+	gap: 0;
+	min-inline-size: 0;
+}
+
+.pdmux-card-panes-mark {
+	flex: none;
+	inline-size: 12px;
+	block-size: 12px;
+	margin-inline-end: 2px;
 }
 
 .pdmux-card-pane {
 	flex: none;
-	padding: 0 5px;
-	border: 1px solid var(--pdmux-line);
-	border-radius: 999px;
+	padding: 0 2.5px;
+	border: 0;
+	border-radius: var(--pdmux-radius-sm);
 	background: none;
 	color: inherit;
 	font: inherit;
+	line-height: 18px;
+	text-align: center;
 }
 
 button.pdmux-card-pane {
@@ -1106,23 +1117,19 @@ button.pdmux-card-pane {
 button.pdmux-card-pane:hover,
 button.pdmux-card-pane:focus-visible {
 	outline: none;
-	background: var(--pdmux-hover);
+	background: color-mix(in oklab, var(--pdmux-fg) 10%, transparent);
 	color: var(--pdmux-fg);
+	text-decoration: underline;
+	text-underline-offset: 2px;
 }
 
-/* What the host's sessions are doing — the pane row's indent and type, so the two rows read
-   as one block under the name. Not a control: nothing here is pressed. The working icon does
-   not spin here; the pane title is where motion says "now". */
+/* What the host's sessions are doing. Not a control: nothing here is pressed. The working
+   icon does not spin here; the pane title is where motion says "now". */
 .pdmux-card-activity {
-	display: flex;
+	display: inline-flex;
 	flex-wrap: wrap;
-	gap: 2px 10px;
-	margin: 2px 0 0 var(--pdmux-card-name-indent, 32px);
-	font-size: 11px;
-	font-weight: 500;
-	line-height: 1.5;
-	font-variant-numeric: tabular-nums;
-	color: var(--pdmux-muted);
+	gap: 0 6px;
+	min-inline-size: 0;
 }
 
 .pdmux-card-activity-part {
@@ -1138,24 +1145,37 @@ button.pdmux-card-pane:focus-visible {
 	flex: none;
 }
 
+/* The colour and the icon carry it — and the row's accent bar beside it. It was bold too, and
+   bold is what pushed a folded row's activity to a third line in English (2026-12-10). */
 .pdmux-card-activity-part[data-pdmux-activity='attention'] {
 	color: var(--pdmux-warning, #a16207);
-	font-weight: 600;
 }
 
 .pdmux-card-activity-part[data-pdmux-activity='working'] {
 	color: var(--pdmux-accent);
 }
 
-/* A folded card is a header and nothing else, so the padding that framed four widgets
-   is suddenly most of its height. */
-.pdmux-card[data-pdmux-collapsed='true'] {
-	padding-block: 6px;
+/*
+ * The expanded widgets, in ONE inset block inside the row: a muted surface whose TEXT sits on
+ * the column's edge — the surface reaches back over the gap before it, the way an inset
+ * callout's text lines up with the paragraph. Before this the gauges ran straight into the
+ * next host's name (2026-12-10). The block and the 6px under it are also what separate one
+ * expanded host from the next.
+ */
+.pdmux-card-body {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-block: 6px 2px;
+	margin-inline-start: calc(-1 * var(--pdmux-card-gap, 8px));
+	padding: 8px var(--pdmux-card-gap, 8px);
+	border-radius: var(--pdmux-radius-md);
+	background: color-mix(in oklab, var(--pdmux-fg) 4%, transparent);
 }
 
 .pdmux-widget {
 	list-style: none;
-	margin: 8px 0 0;
+	margin: 0;
 	padding: 0;
 	display: flex;
 	flex-direction: column;
@@ -1189,7 +1209,9 @@ button.pdmux-card-pane:focus-visible {
 
 .pdmux-agent-label {
 	flex: none;
-	width: 44px;
+	/* The row's shared label column (`--pdmux-card-label-w`), so `Claude` and `CPU` start their
+	   values at the same x. */
+	width: var(--pdmux-card-label-w, 44px);
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
@@ -1207,10 +1229,12 @@ button.pdmux-card-pane:focus-visible {
    rounds to an integer, so 34.22 in 34 reads as a fit. 38px puts ~4px back under the
    widest label. The sparkline is `flex: 1 1 0` and simply gives up the 4px.
    ⚠ THE LABEL AND VALUE WIDTHS ARE NOT THE SAME NUMBER any more, and should not be
-   made one: the value holds at most "100%" and has its own headroom. */
+   made one: the value holds at most "100%" and has its own headroom.
+   In a host row the label takes the row's one label column (44px, the agent names' width,
+   2026-12-10) so the usage and resource rows share an edge for their values too. */
 .pdmux-metric-label {
 	flex: none;
-	width: 38px;
+	width: var(--pdmux-card-label-w, 38px);
 }
 
 .pdmux-metric-value {
@@ -1297,7 +1321,7 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-launcher {
-	margin-top: 12px;
+	margin-top: 0;
 	display: flex;
 	gap: 6px;
 	align-items: center;
@@ -3216,11 +3240,32 @@ button.pdmux-card-pane:focus-visible {
 		min-height: 44px;
 	}
 
-	/* The update row and the add row are full-width already, so only their height needs
-	   the fingertip rule — `min-width: 44px` on a block element would do nothing. */
-	.pdmux-card-update,
+	/* The add row is full-width already, so only its height needs the fingertip rule —
+	   `min-width: 44px` on a block element would do nothing. */
 	.pdmux-card-add {
 		min-height: 44px;
+	}
+
+	/* A host row's header buttons at the fingertip size, still pulled into the line by 6px
+	   each way — the header reads 32px on a phone, not 44px. */
+	.pdmux-card {
+		--pdmux-card-ctl: 44px;
+		--pdmux-card-ctl-pull: -6px;
+	}
+
+	/* The meta line's buttons (terminal numbers, the update badge) keep their 18px look and get
+	   a taller hit box from a pseudo-element: growing the buttons themselves would make the
+	   folded row's second line 44px tall. */
+	button.pdmux-card-pane,
+	button.pdmux-card-update {
+		position: relative;
+	}
+
+	button.pdmux-card-pane::after,
+	button.pdmux-card-update::after {
+		content: '';
+		position: absolute;
+		inset: -8px -1px;
 	}
 
 	.pdmux-launcher select,

@@ -48,6 +48,12 @@ export interface HostUpdateMark {
 	kind: HostUpdateKind;
 	/** The whole line, already translated and interpolated. Never colour alone. */
 	label: string;
+	/**
+	 * The badge's word (`Update`, `Incompatible`, `Updating`), when the row has room for a word
+	 * and not a sentence. `label` stays the accessible name and the tooltip, so the version and
+	 * the phase are still one hover or one screen-reader read away. Absent = the badge says `label`.
+	 */
+	short?: string;
 }
 
 export interface HostSummary {
@@ -72,6 +78,8 @@ export interface HostPowerMark {
 	kind: HostPowerKind;
 	/** The whole line, already translated. Never colour alone. */
 	label: string;
+	/** The badge's word (`Asleep`, `Starting`), `label` staying the accessible name — as `HostUpdateMark.short`. */
+	short?: string;
 }
 
 export interface HostResources {

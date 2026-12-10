@@ -605,17 +605,21 @@ test.describe('pdmux ui geometry', () => {
 					// engine. Comparing them catches the drift and travels.
 					foldBox: Math.round(fold.getBoundingClientRect().height),
 					cogBox: Math.round(cog.getBoundingClientRect().height),
-					// The chevron opens the header, the ⚙ closes it: anything else means one
-					// of them jumped the name it is meant to sit beside.
-					order: fold.getBoundingClientRect().left < name.getBoundingClientRect().left,
+					// The chevron closes the header (2026-12-10 — it used to open it, and three
+					// glyphs before every name pushed the whole text column in): anything else
+					// means it jumped the name it discloses.
+					order: name.getBoundingClientRect().right <= fold.getBoundingClientRect().left + 0.5,
 					cogInside: Math.round(cog.getBoundingClientRect().right - el.getBoundingClientRect().right),
 					foldInside: Math.round(el.getBoundingClientRect().left - fold.getBoundingClientRect().left),
 				};
 			});
 
+		// Both states under the pointer, as the click leaves it: on a fine pointer a hovered row
+		// shows its ⚙ and the name steps back for it ([TC-PDUI-256]), which is not a reflow.
+		await card.hover();
 		const open = await read();
 		expect(open.expanded).toBe('true');
-		expect(open.order, 'the chevron must precede the name it discloses').toBe(true);
+		expect(open.order, 'the chevron must close the header, after the name it discloses').toBe(true);
 		expect(open.widgets).toBeGreaterThan(0);
 		expect(open.foldBox, 'the fold control is not the size of the ⚙ beside it').toBe(open.cogBox);
 
@@ -724,31 +728,28 @@ test.describe('pdmux ui geometry', () => {
 	test('[TC-PDUI-177] every card states its reachability without relying on colour', async ({ page }) => {
 		// The busy/idle chip was dropped, but the stopped/unknown one was deliberately kept:
 		// "without it a card whose every value is a dash looks broken instead of switched
-		// off". The glyph inherits that duty, so it must exist on every card and carry a name.
+		// off". The mark inherits that duty, so it must exist on every card and carry a name.
 		//
-		// ⚠ IT WAS AN 8px DISC AND THE ONLY THING IT SAID WAS ITS HUE — reported as looking
-		// wrong beside the ⚙, which it was: a pinhead next to a 16px drawing. So this asks
-		// for the two things a DOM assertion cannot see. That it is DRAWN: a glyph whose
-		// paths never rendered has an empty bounding box while the element itself still
-		// measures 16px, so the box is the only honest witness. And that it MATCHES THE ⚙:
-		// the requirement was "the size of the settings icon", and the ⚙ is measured here
-		// rather than restated as a number, so the two cannot drift apart silently.
+		// ⚠ IT HAS BEEN WRONG TWICE: an 8px disc beside the ⚙ that said only its hue, then a
+		// 16px chain link beside the ⚙ that read as a "link" button. So this asks for the
+		// things a DOM assertion cannot see. That it is DRAWN: a glyph whose shape never
+		// rendered has an empty bounding box while the element itself still measures, so the
+		// box is the only honest witness. That it is a STATUS and not a control: before the
+		// name, small, not focusable. And that it is PAINTED in its state's colour.
 		const marks = await page.evaluate(() =>
 			[...document.querySelectorAll('.pdmux-card')].map((card) => {
 				const dot = card.querySelector('.pdmux-state-dot') as HTMLElement | null;
-				const cog = card.querySelector('.pdmux-cog svg') as SVGGraphicsElement | null;
-				if (!dot || !cog) return null;
+				const name = card.querySelector('[data-pdmux-name]') as HTMLElement | null;
+				if (!dot || !name) return null;
 				const svg = dot.querySelector('svg') as SVGGraphicsElement | null;
-				const box = dot.getBoundingClientRect();
 				return {
 					reach: dot.dataset.pdmuxReach,
 					label: dot.getAttribute('aria-label') ?? '',
-					// The stroke is what carries the accent now that there is no fill.
 					painted: svg ? getComputedStyle(svg).stroke : '',
-					size: Math.round(box.width),
-					cogSize: Math.round(cog.getBoundingClientRect().width),
-					// Non-zero only if the paths actually rendered something.
+					drawn: svg ? Math.round(svg.getBoundingClientRect().width) : 0,
 					inked: svg ? Math.round(svg.getBBox().width) : 0,
+					before: dot.getBoundingClientRect().right <= name.getBoundingClientRect().left + 0.5,
+					control: dot.matches('button, a, [tabindex]') || dot.tabIndex >= 0,
 				};
 			}),
 		);
@@ -757,8 +758,11 @@ test.describe('pdmux ui geometry', () => {
 		for (const mark of marks) {
 			expect(mark, 'a card rendered no reachability mark at all').not.toBeNull();
 			expect(mark!.label.length, 'the mark carries no accessible state name').toBeGreaterThan(0);
-			expect(mark!.size, 'the reachability mark is not the size of the ⚙ beside it').toBe(mark!.cogSize);
-			expect(mark!.inked, 'the glyph box is empty — the paths drew nothing').toBeGreaterThan(0);
+			expect(mark!.inked, 'the glyph box is empty — the shape drew nothing').toBeGreaterThan(0);
+			expect(mark!.before, 'the status sits before the name it describes').toBe(true);
+			// A status dot, not a control-sized icon: a 16px glyph here is what read as a button.
+			expect(mark!.drawn).toBeLessThanOrEqual(12);
+			expect(mark!.control, 'the status mark must not be a control').toBe(false);
 			// A token that failed to resolve leaves the stroke unpainted.
 			expect(mark!.painted).not.toBe('none');
 			expect(mark!.painted).not.toBe('rgba(0, 0, 0, 0)');

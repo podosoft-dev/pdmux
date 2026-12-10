@@ -2,25 +2,28 @@
 	/**
 	 * One host: what is running on it, what it is using, and where to open it.
 	 *
-	 * The header carries the name and the settings trigger only. A "busy"/"idle" chip
-	 * used to sit here and was dropped: it merely restated the agent count in colour,
-	 * and could not tell an agent waiting at a prompt from one doing work. A
-	 * stopped/unknown chip stays — without it a card whose every value is a dash looks
-	 * broken instead of switched off.
+	 * ⚠ ONE LEFT EDGE (2026-12-10). Every line of the row — the name, the terminal numbers, the
+	 * activity, the update and power badges, the labels of the expanded widgets — starts where
+	 * the name starts. Before this a single host had four left edges (grip, name, update row,
+	 * widget labels, and the numbers at a fifth on a phone) and read as parts stacked on each
+	 * other rather than one thing. What sits left of that edge sits in two fixed columns: the
+	 * reachability dot in the slot the column's nav icons use, and the reorder grip in the
+	 * sidebar's own inset, both outside the text so neither moves it.
 	 *
-	 * That chip is now a GLYPH beside the ⚙ rather than a word, because the word was the
-	 * widest thing in a narrow column. The requirement it inherits is unchanged: three
-	 * states, and never colour alone. `unknown` (disabled — nobody is asking) has to stay
-	 * separable from `offline` (asked, no answer), and the state name travels in `title` +
-	 * `aria-label` so the card still reads as switched-off rather than broken to anyone
-	 * who cannot separate the hues.
+	 * The header is `[dot][name] … [⚙][chevron]`. A "busy"/"idle" chip used to sit here and
+	 * was dropped: it merely restated the agent count in colour, and could not tell an agent
+	 * waiting at a prompt from one doing work. A stopped/unknown mark stays — without it a
+	 * card whose every value is a dash looks broken instead of switched off — and it keeps the
+	 * rule the chip was dropped for: three states, and never colour alone. `unknown`
+	 * (disabled — nobody is asking) stays separable from `offline` (asked, no answer), and the
+	 * state name travels in `title` + `aria-label`.
 	 *
-	 * It was an 8px COLOURED DISC first, and that was reported as looking wrong beside the
-	 * ⚙: two controls-sized shapes in a row and then a pinhead, saying nothing but its hue.
-	 * A disc leans its whole meaning on colour — the label underneath it was the only other
-	 * channel, and a label you have to hover for is not a channel you can glance at. A
-	 * SHAPE reads at a glance and survives greyscale, so each state is now its own drawing
-	 * at the ⚙'s own 16px.
+	 * That mark has been three things. An 8px COLOURED DISC beside the ⚙, reported as a pinhead
+	 * saying nothing but its hue. Then a chain link at the ⚙'s 16px, joined / parted / dashed —
+	 * right about the shape, wrong about the place: beside the ⚙ it read as a "link" BUTTON.
+	 * It is now a status dot before the name, where a list's status is looked for, and the
+	 * SHAPE is still the channel: filled (reachable), a ring (no answer), a dashed ring (not
+	 * asked). Colour is the accent on top.
 	 */
 	import ActivityIcon from './ActivityIcon.svelte';
 	import {
@@ -128,14 +131,6 @@
 	 * user cannot get back, and nothing on screen would say why.
 	 */
 	const folded = $derived(collapsed && onToggleCollapse !== undefined);
-	/**
-	 * Where the name starts in the header, so the terminal-number row lines up under it: the
-	 * grip ends 6px in (20px box, -8/-6 margins), the chevron 30px later (36px box, -6 margin),
-	 * each followed by the header's 8px gap. Measured in the harness, not guessed (TC-PDUI-252).
-	 */
-	const nameIndent = $derived(
-		(onGripPointerDown || onGripKey ? 14 : 0) + (onToggleCollapse ? 38 : 0),
-	);
 	const reorderLabel = $derived(tr('pdmux.card.reorder', 'move card ({name})').replaceAll('{name}', host.name));
 	const paneLabel = (index: number): string =>
 		tr('pdmux.card.paneJump', 'go to terminal #{n}').replaceAll('{n}', String(index + 1));
@@ -179,7 +174,12 @@
 					.map(([tone, count, words]) => ({ tone, text: words.replaceAll('{n}', String(count)) }))
 			: [],
 	);
+	/** The update badge exists: a job in flight always, an offer only for someone who can act on it. */
+	const updateShown = $derived(Boolean(host.update) && (host.update?.kind === 'busy' || onUpdateAgent !== undefined));
+	const hasMeta = $derived(panes.length > 0 || activityParts.length > 0 || Boolean(host.power) || updateShown);
+	const hasBody = $derived(!folded && (widgets.agents || widgets.resources || widgets.links));
 </script>
+
 
 <article
 	class="pdmux pdmux-card"
@@ -189,15 +189,15 @@
 	data-pdmux-accent={accent}
 	data-pdmux-dragging={dragging ? 'true' : undefined}
 	data-pdmux-drop={drop ?? undefined}
-	style:--pdmux-card-name-indent={`${nameIndent}px`}
 >
-	<header class="pdmux-card-head">
+	<header class="pdmux-card-head" data-pdmux-foldable={onToggleCollapse ? 'true' : undefined}>
 		<!--
-			The reorder grip, before everything else in the header: it is the handle of the
-			whole card, and the left edge is where a list's handles are looked for. Six dots,
-			drawn (lucide `grip-vertical`, ISC), narrower than the other controls because it is
-			a handle rather than a button you aim at — the 36px hit box is kept vertically.
-			Arrow keys move the card one place while it has focus.
+			The reorder grip — the handle of the whole row, so it comes first and sits at the left
+			edge, where a list's handles are looked for. It is positioned in the sidebar's own inset,
+			outside the text column, so it costs the name nothing and nothing lines up against it.
+			Quiet until the row is pointed at or holds focus on a fine pointer; always there on touch,
+			which has no hover to wait for. Six dots, drawn (lucide `grip-vertical`, ISC). Arrow keys
+			move the row one place while it has focus.
 		-->
 		{#if onGripPointerDown || onGripKey}
 			<button
@@ -220,18 +220,60 @@
 			</button>
 		{/if}
 		<!--
-			The disclosure control, and it goes FIRST — before the thing it discloses,
-			which is where every tree and accordion has taught people to look for it. The
-			right-hand cluster (reach mark, ⚙) is already two controls wide in a 300px
-			column, and a third there would be the busy/idle chip's mistake again: spending
-			the header's scarce width on something that has a better home.
+			Reachability: ONE FAMILY, THREE SILHOUETTES — a filled dot (connected), a ring (asked, no
+			answer), a dashed ring (nobody is asking). The labels say the same in words.
 
-			⚠ One path, rotated by the stylesheet. Drawing a second chevron for the open
-			state would be two shapes to keep in agreement, and the rotation is also what
-			makes the state legible while it changes.
+			⚠ THE SHAPE IS THE CHANNEL, the colour is the accent. Whoever cannot separate green from
+			red still sees a dot or a hole, and `unknown` stays its own texture rather than a dimmer
+			`offline`. The dash comes from the stylesheet, so the drawing is the same ring as
+			`offline`'s: a host nobody asks is drawn as not-known, not as a third kind of broken.
 
-			Path data is lucide's `chevron-right` (ISC, © Lucide Icons and Contributors),
-			copied for the same reason the ⚙ and the link marks are.
+			⚠ A READOUT, NOT A CONTROL: no hover, no focus, no pointer. In the slot the column's nav
+			icons use, so the dot sits under them and the name under their labels.
+		-->
+		<span class="pdmux-state-dot" data-pdmux-reach={reach} role="img" title={reachLabel} aria-label={reachLabel}>
+			<svg viewBox="0 0 10 10" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+				<circle cx="5" cy="5" r="3.5" fill={reach === 'online' ? 'currentColor' : 'none'} />
+			</svg>
+		</span>
+		<span data-pdmux-name title={host.name}>{host.name}</span>
+		<!--
+			The gear is drawn, not typed: `⚙` is an emoji-presentation codepoint, a flat glyph here
+			and a colour sticker on a phone. An inline path is one shape everywhere and costs no
+			dependency (this package has exactly one peer). On a fine pointer it waits for the row's
+			hover or focus and then sits over the end of the name, which steps back to make room; it
+			takes no width at rest. On touch it is always there and takes its place in the row.
+		-->
+		<button
+			class="pdmux-cog"
+			type="button"
+			aria-label={tr('pdmux.card.settings', 'card settings')}
+			onclick={(event) => onOpenSettings?.(host.id, event.currentTarget as HTMLElement)}
+		>
+			<svg
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"
+			>
+				<path
+					d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+				/>
+				<circle cx="12" cy="12" r="3" />
+			</svg>
+		</button>
+		<!--
+			The disclosure control CLOSES the header (2026-12-10). It used to open it, tree-style, and
+			that put three glyphs before every name and pushed the text column — and with it every
+			widget, which needs the width for its gauges — 50px in. Trailing is also how shadcn's own
+			collapsible sidebar items carry it (`ChevronRight` at `ml-auto`, turned 90° open), and
+			with the ⚙ waiting for hover the trailing cluster at rest is this one control.
+
+			⚠ One path, rotated by the stylesheet: a second chevron for the open state would be two
+			shapes to keep in agreement. Path data is lucide's `chevron-right` (ISC).
 		-->
 		{#if onToggleCollapse}
 			<button
@@ -256,245 +298,189 @@
 				</svg>
 			</button>
 		{/if}
-		<span data-pdmux-name title={host.name}>{host.name}</span>
-		<!--
-			Reachability, drawn. ONE FAMILY, THREE SILHOUETTES: a chain link that is joined,
-			parted, or dashed — which is exactly what the three labels already said in words
-			(connected / disconnected / unknown), so the picture and the word agree.
-
-			⚠ THE SHAPE IS THE CHANNEL, the colour is the accent. Whoever cannot separate green
-			from red still sees a bar in the middle or a gap where it should be, and `unknown`
-			stays its own thing rather than a dimmer `offline` — the point the busy/idle chip
-			was dropped for and this one was kept for. Its dash comes from the stylesheet, so
-			the path itself stays identical to the joined one: nothing is being reported as
-			broken, we are simply not asking.
-
-			Path data is lucide's `link-2` / `unlink-2` (ISC, © Lucide Icons and Contributors).
-			Copied rather than imported for the same reason the ⚙ is: this package ships with
-			exactly one peer dependency and an icon library is not worth breaking that for.
-		-->
-		<span
-			class="pdmux-state-dot"
-			data-pdmux-reach={reach}
-			role="img"
-			title={reachLabel}
-			aria-label={reachLabel}
-		>
-			<svg
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				aria-hidden="true"
-			>
-				{#if reach === 'offline'}
-					<path d="M15 7h2a5 5 0 0 1 0 10h-2m-6 0H7A5 5 0 0 1 7 7h2" />
-				{:else}
-					<path d="M9 17H7A5 5 0 0 1 7 7h2" />
-					<path d="M15 7h2a5 5 0 1 1 0 10h-2" />
-					<path d="M8 12h8" />
-				{/if}
-			</svg>
-		</span>
-		<!--
-			The gear is drawn, not typed. `⚙` is an emoji-presentation codepoint: the platform
-			picks the font, so the same button was a flat glyph here and a colour sticker on a
-			phone, at whatever size that font felt like. An inline path is one shape everywhere,
-			inherits `currentColor` for the hover and focus states, and costs no dependency —
-			this package has exactly one peer (svelte) and an icon library would not be worth
-			breaking that for. Geometry (36px, 44px on a coarse pointer) is in the stylesheet.
-		-->
-		<button
-			class="pdmux-cog"
-			type="button"
-			aria-label={tr('pdmux.card.settings', 'card settings')}
-			onclick={(event) => onOpenSettings?.(host.id, event.currentTarget as HTMLElement)}
-		>
-			<svg
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				aria-hidden="true"
-			>
-				<path
-					d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
-				/>
-				<circle cx="12" cy="12" r="3" />
-			</svg>
-		</button>
 	</header>
 	<!--
-		Which terminals show this host, as the pane headers number them (`#3`). A row of its own
-		under the name, not beside it: in the header they cost the name most of a 300px card
-		(`dev-p…` with `#3 #4`, 2026-10-26), and the name is what identifies the card. Only hosts
-		with a terminal get the row; it stays when the card is folded, since "where is this host
-		open" is exactly what a folded column is for.
+		The row's second line, and the only one a folded row keeps: where the host is open, what
+		its sessions are doing, and the machine's and the agent's state. One wrapping flex line, so
+		whatever wraps starts again at the name's edge. Muted, small, quiet — the name is the row.
 	-->
-	{#if panes.length}
-		<div class="pdmux-card-panes" data-pdmux-panes title={panes.map((index) => `#${index + 1}`).join(' ')}>
-			{#each panes as index (index)}
-				{#if onOpenPane}
-					<button
-						type="button"
-						class="pdmux-card-pane"
-						data-pdmux-pane-jump={index}
-						aria-label={paneLabel(index)}
-						title={paneLabel(index)}
-						onclick={() => onOpenPane(index)}>#{index + 1}</button
-					>
-				{:else}
-					<span class="pdmux-card-pane" data-pdmux-pane-jump={index}>#{index + 1}</span>
-				{/if}
-			{/each}
-		</div>
-	{/if}
-
-	<!--
-		What the host's sessions are doing, in the order a person acts on it: who is waiting for
-		them, who is working, where a new task could go. Kept when folded — "does anything need
-		me" is what a folded column is for. Words with every icon, never colour alone.
-	-->
-	{#if activityParts.length}
-		<div class="pdmux-card-activity" data-pdmux-card-activity title={activityParts.map((part) => part.text).join(' · ')}>
-			{#each activityParts as part (part.tone)}
-				<span class="pdmux-card-activity-part" data-pdmux-activity={part.tone}>
-					<ActivityIcon tone={part.tone} />
-					{part.text}
-				</span>
-			{/each}
-		</div>
-	{/if}
-
-	{#if widgets.agents && !folded}
-		<ul class="pdmux-widget" data-pdmux-widget="agents">
-			{#each agents as row (row.provider)}
-				<UsageGaugeRow {row} {windowLabels} {t} />
-			{/each}
-		</ul>
-	{/if}
-
-	{#if widgets.resources && !folded}
-		<ul class="pdmux-widget" data-pdmux-widget="resources">
-			{#each rows as row (row.key)}
-				<ResourceRow
-					label={row.label}
-					pct={row.pct}
-					samples={history?.[row.key] ?? []}
-					{now}
-					{windowSec}
-					hint={row.hint}
-					hotPct={row.hot}
-					{t}
-				/>
-			{/each}
-		</ul>
-	{/if}
-
-	{#if widgets.links && !folded}
-		<div data-pdmux-widget="links">
-			<ServiceLauncher options={services} disabled={offline} {t} onOpen={(url) => onOpenService?.(url, host.id)} />
-		</div>
-	{/if}
-
-	<!--
-		⚠ A BODY ROW, NOT A HEADER GLYPH. The header is the scarce resource — the name
-		truncates there and the busy/idle chip was deleted for spending it — but the
-		body already carries three conditional rows, so a fourth costs the header
-		nothing.
-
-		⚠ AND IT IS CONDITIONAL, WHICH IS HALF THE DESIGN. A row that always rendered
-		would be the deleted chip returning by the front door; a fleet with nothing to
-		update pays no pixels at all.
-
-		⚠ THE WORD CARRIES THE STATE, NOT THE COLOUR. `label` is the whole sentence and
-		it is also the accessible name, so the card still works in greyscale and to a
-		screen reader — the rule the reachability mark survived by and the chip did not.
-
-		⚠ AND IT SURVIVES A FOLD — the one thing here that does. Folding is decluttering,
-		not muting: the widgets it hides answer "how is this host doing right now", which
-		is a question you can ask again whenever you like, while this row is the only
-		place an agent that needs updating ever says so. A rarely-watched host is exactly
-		the one whose agent goes stale unnoticed, so hiding this behind a chevron would
-		make the fold quietly harmful. It is conditional already, so an up-to-date fleet
-		still folds to bare headers.
-	-->
-	<!--
-		The machine's power, under the same rules as the update row below: a body row, only when
-		there is something to say, the word carrying the state, and it survives a fold — a card
-		folded to its header must still say the machine is asleep. Not a control: waking happens in
-		the pane, where the terminals that need it are.
-	-->
-	{#if host.power}
-		<div
-			class="pdmux-card-power"
-			data-pdmux-widget="power"
-			data-pdmux-power={host.power.kind}
-			role="img"
-			aria-label={host.power.label}
-			title={host.power.label}
-		>
-			{#if host.power.kind === 'busy'}
-				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.6" /></svg>
-			{:else if host.power.kind === 'asleep'}
-				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></svg>
-			{:else if host.power.kind === 'error'}
-				<svg viewBox="0 0 24 24" aria-hidden="true"
-					><path d="M10.3 4.3 2.6 18a1.5 1.5 0 0 0 1.3 2.2h16.2a1.5 1.5 0 0 0 1.3-2.2L13.7 4.3a1.5 1.5 0 0 0-2.6 0Z" /><path
-						d="M12 9v4"
-					/><path d="M12 17h.01" /></svg
-				>
-			{:else}
-				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" /></svg>
-			{/if}
-			<span>{host.power.label}</span>
-		</div>
-	{/if}
-	{#if host.update}
-		{#if host.update.kind === 'busy'}
+	{#if hasMeta}
+		<div class="pdmux-card-meta" data-pdmux-card-meta>
 			<!--
-				⚠ NOT A DISABLED BUTTON. A second POST is impossible because there is no
-				control here at all, which is a stronger promise than one the DOM can be
-				talked out of.
+				Which terminals show this host, as the pane headers number them (`#3`). Not in the
+				header: there they cost the name most of a 300px row (`dev-p…` with `#3 #4`,
+				2026-10-26), and the name is what identifies the host.
+
+				⚠ ONE TERMINAL MARK, THEN BARE NUMBERS. Written `#1 #2 #3 #4 #5` the five took 99px,
+				and with the activity beside them a folded row went to three lines (2026-12-10). The
+				`#` is said once, by the icon; each button's name and tooltip still say `#3`.
+				Path data is lucide's `terminal` (ISC).
 			-->
-			<div
-				class="pdmux-card-update"
-				data-pdmux-widget="update"
-				data-pdmux-update="busy"
-				role="img"
-				aria-label={host.update.label}
-				title={host.update.label}
-			>
-				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.6" /></svg>
-				<span>{host.update.label}</span>
-			</div>
-		{:else if onUpdateAgent}
-			<button
-				class="pdmux-card-update"
-				data-pdmux-widget="update"
-				data-pdmux-update={host.update.kind}
-				type="button"
-				aria-label={host.update.label}
-				title={host.update.label}
-				onclick={(event) => onUpdateAgent(host.id, event.currentTarget as HTMLElement)}
-			>
-				{#if host.update.kind === 'urgent'}
-					<svg viewBox="0 0 24 24" aria-hidden="true"
-						><path d="M10.3 4.3 2.6 18a1.5 1.5 0 0 0 1.3 2.2h16.2a1.5 1.5 0 0 0 1.3-2.2L13.7 4.3a1.5 1.5 0 0 0-2.6 0Z" /><path
-							d="M12 9v4"
-						/><path d="M12 17h.01" /></svg
+			{#if panes.length}
+				<div class="pdmux-card-panes" data-pdmux-panes title={panes.map((index) => `#${index + 1}`).join(' ')}>
+					<svg
+						class="pdmux-card-panes-mark"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"><path d="m4 17 6-6-6-6" /><path d="M12 19h8" /></svg
 					>
-				{:else}
-					<svg viewBox="0 0 24 24" aria-hidden="true"
-						><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M4 21h16" /></svg
+					{#each panes as index (index)}
+						{#if onOpenPane}
+							<button
+								type="button"
+								class="pdmux-card-pane"
+								data-pdmux-pane-jump={index}
+								aria-label={paneLabel(index)}
+								title={paneLabel(index)}
+								onclick={() => onOpenPane(index)}>{index + 1}</button
+							>
+						{:else}
+							<span class="pdmux-card-pane" data-pdmux-pane-jump={index} title={`#${index + 1}`}>{index + 1}</span>
+						{/if}
+					{/each}
+				</div>
+			{/if}
+			<!--
+				What the host's sessions are doing, in the order a person acts on it: who is waiting for
+				them, who is working, where a new task could go. Words with every icon, never colour alone.
+			-->
+			{#if activityParts.length}
+				<div class="pdmux-card-activity" data-pdmux-card-activity title={activityParts.map((part) => part.text).join(' · ')}>
+					{#each activityParts as part (part.tone)}
+						<span class="pdmux-card-activity-part" data-pdmux-activity={part.tone}>
+							<ActivityIcon tone={part.tone} />
+							{part.text}
+						</span>
+					{/each}
+				</div>
+			{/if}
+			<!--
+				The machine's power and the agent's update, as BADGES on this line — they used to be
+				full-width sentence rows of their own and made a folded host three or four lines tall.
+
+				⚠ CONDITIONAL, WHICH IS HALF THE DESIGN. Drawn only when there is something to say, so
+				a fleet with nothing to report pays no pixels — the deleted busy/idle chip must not
+				come back by this door.
+
+				⚠ THE WORD CARRIES THE STATE, NOT THE COLOUR. The badge shows `short` (one word) when
+				the app gives one and the whole `label` otherwise; `label` is always the accessible name
+				and the tooltip, so the version or the phase is one hover or one screen-reader read
+				away, and the row still works in greyscale.
+
+				⚠ THEY SURVIVE A FOLD. Folding is decluttering, not muting: the widgets it hides answer a
+				question you can ask again whenever you like, while this is the only place a sleeping
+				machine or a stale agent ever says so — and the rarely-watched host is exactly the one
+				whose agent goes stale unnoticed.
+
+				Power is never a control here: waking happens in the pane, where the terminals that need
+				it are. A running update is not a disabled button either — there is no control at all,
+				which is a stronger promise than one the DOM can be talked out of.
+			-->
+			{#if host.power}
+				<span
+					class="pdmux-card-power"
+					data-pdmux-widget="power"
+					data-pdmux-power={host.power.kind}
+					role="img"
+					aria-label={host.power.label}
+					title={host.power.label}
+				>
+					{#if host.power.kind === 'busy'}
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.6" /></svg>
+					{:else if host.power.kind === 'asleep'}
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></svg>
+					{:else if host.power.kind === 'error'}
+						<svg viewBox="0 0 24 24" aria-hidden="true"
+							><path d="M10.3 4.3 2.6 18a1.5 1.5 0 0 0 1.3 2.2h16.2a1.5 1.5 0 0 0 1.3-2.2L13.7 4.3a1.5 1.5 0 0 0-2.6 0Z" /><path
+								d="M12 9v4"
+							/><path d="M12 17h.01" /></svg
+						>
+					{:else}
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" /></svg>
+					{/if}
+					<span>{host.power.short ?? host.power.label}</span>
+				</span>
+			{/if}
+			{#if host.update && updateShown}
+				{#if host.update.kind === 'busy'}
+					<span
+						class="pdmux-card-update"
+						data-pdmux-widget="update"
+						data-pdmux-update="busy"
+						role="img"
+						aria-label={host.update.label}
+						title={host.update.label}
 					>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.6" /></svg>
+						<span>{host.update.short ?? host.update.label}</span>
+					</span>
+				{:else if onUpdateAgent}
+					<button
+						class="pdmux-card-update"
+						data-pdmux-widget="update"
+						data-pdmux-update={host.update.kind}
+						type="button"
+						aria-label={host.update.label}
+						title={host.update.label}
+						onclick={(event) => onUpdateAgent(host.id, event.currentTarget as HTMLElement)}
+					>
+						{#if host.update.kind === 'urgent'}
+							<svg viewBox="0 0 24 24" aria-hidden="true"
+								><path d="M10.3 4.3 2.6 18a1.5 1.5 0 0 0 1.3 2.2h16.2a1.5 1.5 0 0 0 1.3-2.2L13.7 4.3a1.5 1.5 0 0 0-2.6 0Z" /><path
+									d="M12 9v4"
+								/><path d="M12 17h.01" /></svg
+							>
+						{:else}
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M4 21h16" /></svg>
+						{/if}
+						<span>{host.update.short ?? host.update.label}</span>
+					</button>
 				{/if}
-				<span>{host.update.label}</span>
-			</button>
-		{/if}
+			{/if}
+		</div>
+	{/if}
+
+	<!--
+		The expanded widgets, in ONE inset block: a muted surface inside the row, its text on the
+		name's edge. Without it the gauges and sparklines ran straight into the next host's name
+		with nothing to say where one host ended (2026-12-10).
+	-->
+	{#if hasBody}
+		<div class="pdmux-card-body" data-pdmux-card-body>
+			{#if widgets.agents}
+				<ul class="pdmux-widget" data-pdmux-widget="agents">
+					{#each agents as row (row.provider)}
+						<UsageGaugeRow {row} {windowLabels} {t} />
+					{/each}
+				</ul>
+			{/if}
+
+			{#if widgets.resources}
+				<ul class="pdmux-widget" data-pdmux-widget="resources">
+					{#each rows as row (row.key)}
+						<ResourceRow
+							label={row.label}
+							pct={row.pct}
+							samples={history?.[row.key] ?? []}
+							{now}
+							{windowSec}
+							hint={row.hint}
+							hotPct={row.hot}
+							{t}
+						/>
+					{/each}
+				</ul>
+			{/if}
+
+			{#if widgets.links}
+				<div data-pdmux-widget="links">
+					<ServiceLauncher options={services} disabled={offline} {t} onOpen={(url) => onOpenService?.(url, host.id)} />
+				</div>
+			{/if}
+		</div>
 	{/if}
 </article>

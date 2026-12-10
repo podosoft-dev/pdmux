@@ -228,6 +228,7 @@
       "generic": "The machine change failed ({code})"
     },
     "badge": "VM",
+    "cardError": "VM error",
     "accepted": "{operation} {name}",
     "create": {
       "tabInstall": "Install on a machine",
@@ -612,7 +613,12 @@
       "probation": "It is committed once the new binary proves it can connect; if it cannot, the agent rolls itself back.",
       "cardUpdate": "Update available — {version}",
       "cardUpdateIncompatible": "Incompatible — update to {version}",
-      "cardUpdating": "Updating — {phase}"
+      "cardUpdating": "Updating — {phase}",
+      "cardBadge": {
+        "offer": "Update",
+        "urgent": "Incompatible",
+        "busy": "Updating"
+      }
     },
     "breadcrumbLabel": "Breadcrumb",
     "clickAction": {
