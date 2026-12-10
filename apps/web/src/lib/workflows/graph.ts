@@ -12,6 +12,7 @@
  */
 import { Graph, layout } from "@dagrejs/dagre";
 import { edgeConditions, isTriggerType, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowEdge, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
+import { storedScheduleConfig } from "./time";
 
 export type Point = { x: number; y: number };
 
@@ -69,7 +70,8 @@ export function defaultConfig(type: string): Record<string, unknown> {
     case "delay":
       return { ms: 60_000 };
     case "trigger.schedule":
-      return { timezone: "UTC" };
+      // Weekday mornings where the person is; stored in UTC like every schedule the editor writes.
+      return { ...storedScheduleConfig({ kind: "weekdays", hour: 9, minute: 0 }) };
     default:
       return {};
   }

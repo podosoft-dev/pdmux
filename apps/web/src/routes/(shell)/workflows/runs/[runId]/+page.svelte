@@ -36,7 +36,8 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
-  import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { errorCode } from "#lib/dashboard/api.js";
   import { workflowsApi } from "#lib/workflows/api.js";
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
@@ -257,7 +258,7 @@
       <span class="text-muted-foreground tabular-nums" data-testid="workflow-run-elapsed">
         {fmt(active ? copy.runView.running : copy.runView.took, { time: formatElapsed(runElapsedMs(run, now), copy.elapsed) })}
       </span>
-      <span class="text-muted-foreground hidden md:inline">{fmt(copy.runView.started, { time: formatDateTime(run.createdAt) })}</span>
+      <span class="text-muted-foreground hidden md:inline">{fmt(copy.runView.started, { time: formatFlowDateTime(run.createdAt, i18n.locale) })}</span>
     </div>
     {#if active && mayCancel}
       <div class="ms-auto flex flex-wrap items-center gap-2">

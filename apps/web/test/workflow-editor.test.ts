@@ -17,6 +17,7 @@ import {
 } from "../src/lib/workflows/graph";
 import { nodeFields, programChoices, sessionChoices, withField } from "../src/lib/workflows/node-form";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
+import { storedScheduleConfig } from "../src/lib/workflows/time";
 
 const at = { x: 0, y: 0 };
 
@@ -105,7 +106,8 @@ describe("[TC-PDFLOW-014] canvas operations", () => {
 
   it("changing the trigger keeps its id, place and edges", () => {
     const definition = changeTrigger(base(), "start", "trigger.schedule");
-    expect(definition.nodes[0]).toEqual({ id: "start", type: "trigger.schedule", config: { timezone: "UTC" }, position: at });
+    // A new schedule is weekday mornings where the person is, stored as the editor stores every schedule.
+    expect(definition.nodes[0]).toEqual({ id: "start", type: "trigger.schedule", config: storedScheduleConfig({ kind: "weekdays", hour: 9, minute: 0 }), position: at });
     expect(definition.edges).toEqual(base().edges);
   });
 

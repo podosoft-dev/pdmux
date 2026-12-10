@@ -3,7 +3,8 @@
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
-  import { formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { getI18n } from "#lib/i18n/index.js";
+  import { formatFlowDateTime } from "#lib/workflows/time.js";
   import RunStatus from "#lib/workflows/components/run-status.svelte";
   import { formatElapsed } from "#lib/workflows/run-model.js";
   import type { WorkflowRunView } from "#lib/workflows/types.js";
@@ -33,7 +34,7 @@
             <a href={`/workflows/runs/${encodeURIComponent(run.id)}`} class="hover:bg-accent/50 focus-visible:ring-ring/50 -mx-2 flex min-h-9 items-center gap-3 rounded-md px-2 outline-none focus-visible:ring-3 pointer-coarse:min-h-11">
               <span class="min-w-0 flex-1">
                 <span class="block truncate text-sm font-medium">{run.workflowName ?? copy.untitled}</span>
-                <span class="text-muted-foreground block truncate text-xs tabular-nums">{formatDateTime(run.startedAt ?? run.createdAt)}{duration !== null ? ` · ${formatElapsed(duration, i18n.t.workflows.elapsed)}` : ""}</span>
+                <span class="text-muted-foreground block truncate text-xs tabular-nums">{formatFlowDateTime(run.startedAt ?? run.createdAt, i18n.locale)}{duration !== null ? ` · ${formatElapsed(duration, i18n.t.workflows.elapsed)}` : ""}</span>
               </span>
               <RunStatus status={run.status} />
             </a>

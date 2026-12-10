@@ -55,6 +55,7 @@ export function toFlowNodes(
   copy: Copy,
   previous: readonly WorkflowFlowNode[] = [],
   statuses?: ReadonlyMap<string, NodeRunMark>,
+  locale = "en",
 ): WorkflowFlowNode[] {
   const before = new Map(previous.map((node) => [node.id, node] as const));
   return definition.nodes.map((node) => {
@@ -75,7 +76,7 @@ export function toFlowNodes(
         type: node.type,
         title: nodeTitle(node, copy),
         typeLabel: typeLabel(node.type, copy),
-        summary: nodeSummary(node, copy),
+        summary: nodeSummary(node, copy, locale),
         trigger: isTriggerType(node.type),
         problems: issues.byNode.get(node.id)?.length ?? 0,
         ...(statuses ? { run: true } : {}),

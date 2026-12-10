@@ -8,7 +8,8 @@
    * pushing the session buttons off the screen.
    */
   import type { WorkflowNode } from "@pdmux/core";
-  import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { nodeTitle, typeLabel } from "../node-form";
   import { formatElapsed, stepElapsedMs, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
@@ -59,7 +60,7 @@
     {:else}
       <div class="text-muted-foreground grid gap-0.5 text-xs">
         {#if step.attempt > 1}<p>{fmt(copy.runView.attempt, { attempt: step.attempt })}</p>{/if}
-        {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatDateTime(step.startedAt) })}</p>{/if}
+        {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatFlowDateTime(step.startedAt, i18n.locale) })}</p>{/if}
         {#if step.waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[step.waitingFor] ?? step.waitingFor}</p>{/if}
         {#if step.decision}<p>{fmt(copy.runView.decision, { option: step.decision.option, name: step.decision.byName })}</p>{/if}
       </div>

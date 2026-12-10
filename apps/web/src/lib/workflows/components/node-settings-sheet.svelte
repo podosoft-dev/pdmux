@@ -37,6 +37,7 @@
     type FieldSpec,
     type ScopedHost,
   } from "../node-form";
+  import ScheduleEditor from "./schedule-editor.svelte";
 
   let {
     open = $bindable(false),
@@ -73,10 +74,10 @@
   function onAField(issue: { path: string }): boolean {
     const field = issueField(issue);
     if (!field || !node) return false;
-    return OWN_FIELDS.has(field) || field in (WORKFLOW_NODE_TYPES[node.type]?.fields ?? {});
+    return OWN_FIELDS.has(field) || fields.some((spec) => spec.name === field);
   }
-  const nodeProblems = $derived(problems.filter((issue) => !onAField(issue)));
   const fields = $derived(node ? nodeFields(node.type) : []);
+  const nodeProblems = $derived(problems.filter((issue) => !onAField(issue)));
   const triggerTypes = NODE_TYPE_ORDER.filter((type) => isTriggerType(type));
   const UNSET = "__unset__";
   let content = $state<HTMLElement | null>(null);
@@ -240,6 +241,9 @@
       </Select.Content>
     </Select.Root>
     {#if levels.length === 0}<p class="text-muted-foreground text-xs">{copy.sheet.effortUnsupported}</p>{/if}
+  {:else if spec.widget === "schedule"}
+    <ScheduleEditor {id} cron={text(value)} timezone={text(current.config.timezone) || undefined} disabled={!editable}
+      onChange={(next) => { if (node) update({ ...node, config: withField(withField(node.config, "cron", next.cron), "timezone", next.timezone) }); }} />
   {:else if spec.widget === "hosts"}
     {@const chosen = Array.isArray(value) ? value.map(String) : []}
     <div class="grid max-h-40 gap-1 overflow-y-auto rounded-md border p-2">
@@ -329,7 +333,8 @@
         {#each fields as spec (spec.name)}
           {@const issues = fieldProblems(spec.name)}
           <div class="grid gap-1.5" data-testid="workflow-field" data-field={spec.name} data-invalid={issues.length > 0}>
-            <Label for={`node-${node.id}-${spec.name}`}>{fieldLabel(spec.name)}{spec.field.required ? " *" : ""}</Label>
+            <!-- The schedule editor labels its own controls; a second label above "Repeats" read as a stutter. -->
+            {#if spec.widget !== "schedule"}<Label for={`node-${node.id}-${spec.name}`}>{fieldLabel(spec.name)}{spec.field.required ? " *" : ""}</Label>{/if}
             {@render control(node, spec)}
             {#each issues as message, index (index)}<p class="text-destructive text-xs" data-testid="workflow-field-problem">{message}</p>{/each}
             {@render hint(spec)}

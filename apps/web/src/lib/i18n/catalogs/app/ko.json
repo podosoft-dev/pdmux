@@ -1873,7 +1873,7 @@
       },
       "trigger.schedule": {
         "label": "일정",
-        "description": "시간대에 맞춘 cron 일정으로 시작합니다."
+        "description": "정한 일정에 따라 시작합니다. 몇 분마다, 매일, 요일 지정, 매월 중에서 고릅니다."
       },
       "trigger.webhook": {
         "label": "웹훅",
@@ -2146,6 +2146,58 @@
       "expires": "{time} 만료",
       "options": "답",
       "openList": "워크플로 열기"
+    },
+    "schedule": {
+      "repeat": "반복",
+      "kinds": {
+        "minutes": "몇 분마다",
+        "hours": "몇 시간마다",
+        "daily": "매일",
+        "weekdays": "평일(월–금)",
+        "weekly": "요일 지정",
+        "monthly": "매월 날짜 지정",
+        "cron": "고급 (cron)"
+      },
+      "every": "간격",
+      "minutesOption": "{count}분",
+      "hoursOption": "{count}시간",
+      "startAt": "시작 시각",
+      "minuteOfHour": "매시 몇 분",
+      "time": "시각",
+      "days": "요일",
+      "dayOfMonth": "날짜",
+      "dayOption": "{day}일",
+      "cron": "cron 식",
+      "cronHint": "분 시 일 월 요일 순서이며, 이 브라우저의 시간대로 읽습니다.",
+      "summary": "실행",
+      "next": "다음 실행",
+      "noNext": "앞으로 4년 안에는 실행되지 않습니다.",
+      "nextUnknown": "여기서는 다음 실행 시각을 계산할 수 없습니다. 저장할 때 서버가 cron 식을 확인합니다.",
+      "zoneNote": "시각은 이 브라우저의 시간대({zone})로 표시됩니다.",
+      "dstNote": "이 시간대는 일광 절약 시간을 씁니다. 일정은 고정된 시차로 저장되므로 한 해의 일부 기간에는 현지 시각보다 1시간 이르거나 늦게 실행됩니다.",
+      "keptZone": "이 일정은 UTC로 정확히 옮길 수 없어 {zone} 시간대로 저장됩니다.",
+      "otherZone": "이 일정은 {zone} 시간대로 저장되어 그 시간대로 표시합니다.",
+      "listSeparator": "·",
+      "sentence": {
+        "everyMinute": "매분",
+        "minutes": "{count}분마다",
+        "minutesFrom": "{count}분마다(매시 {minute}분부터)",
+        "hourly": "매시 {minute}분",
+        "hours": "{time}부터 {count}시간마다",
+        "daily": "매일 {time}",
+        "weekdays": "평일 {time}",
+        "weekly": "매주 {days} {time}",
+        "monthly": "매월 {day}일 {time}",
+        "everyDay": "매일",
+        "everyHourAt": "매시 {minutes}분",
+        "hoursAndMinutes": "{hours}시 {minutes}분",
+        "daysOfMonth": "매월 {days}일",
+        "daysOrWeekdays": "매월 {days}일 또는 {weekdays}",
+        "generic": "{when} {times}",
+        "inMonths": "{months}에만: {sentence}",
+        "unreadable": "cron: {cron}",
+        "inZone": "{sentence} ({zone} 기준)"
+      }
     }
   },
   "notifyEvents": {

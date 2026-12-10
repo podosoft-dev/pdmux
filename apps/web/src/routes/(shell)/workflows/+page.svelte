@@ -31,7 +31,8 @@
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import PageHeading from "#lib/dashboard/components/page-heading.svelte";
-  import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { workflowsApi } from "#lib/workflows/api.js";
   import ImportDialog from "#lib/workflows/components/import-dialog.svelte";
   import RunDialog from "#lib/workflows/components/run-dialog.svelte";
@@ -215,7 +216,7 @@
                   {#if workflow.lastRun}
                     <span class="flex flex-wrap items-center gap-2">
                       <RunStatus status={workflow.lastRun.status} />
-                      <span class="text-muted-foreground text-xs">{formatDateTime(workflow.lastRun.createdAt)}</span>
+                      <span class="text-muted-foreground text-xs">{formatFlowDateTime(workflow.lastRun.createdAt, i18n.locale)}</span>
                     </span>
                   {:else}
                     <span class="text-muted-foreground">{copy.never}</span>

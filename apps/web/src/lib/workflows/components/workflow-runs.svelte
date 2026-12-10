@@ -8,7 +8,8 @@
   import DataTable, { type DataTableColumn } from "#lib/components/data-table.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
-  import { formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { getI18n } from "#lib/i18n/index.js";
+  import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { workflowsApi } from "../api";
   import type { WorkflowRunView } from "../types";
   import { workflowError } from "../wording";
@@ -69,8 +70,8 @@
       <Table.Cell><a href={`/workflows/runs/${run.id}`} class="rounded-md" data-testid="workflow-run-link" data-run-id={run.id}><RunStatus status={run.status} /></a></Table.Cell>
       <Table.Cell class={context.cellClass("trigger")}>{triggerLabel(run.trigger)}{run.startedByName ? ` · ${run.startedByName}` : ""}</Table.Cell>
       <Table.Cell class="tabular-nums {context.cellClass('version')}">{run.version}</Table.Cell>
-      <Table.Cell class="text-muted-foreground text-xs"><a class="hover:underline" href={`/workflows/runs/${run.id}`}>{formatDateTime(run.createdAt)}</a></Table.Cell>
-      <Table.Cell class="text-muted-foreground text-xs {context.cellClass('finishedAt')}">{run.finishedAt ? formatDateTime(run.finishedAt) : ""}</Table.Cell>
+      <Table.Cell class="text-muted-foreground text-xs"><a class="hover:underline" href={`/workflows/runs/${run.id}`}>{formatFlowDateTime(run.createdAt, i18n.locale)}</a></Table.Cell>
+      <Table.Cell class="text-muted-foreground text-xs {context.cellClass('finishedAt')}">{run.finishedAt ? formatFlowDateTime(run.finishedAt, i18n.locale) : ""}</Table.Cell>
     {/snippet}
   </DataTable>
 </div>

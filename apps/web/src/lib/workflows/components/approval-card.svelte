@@ -10,7 +10,8 @@
    */
   import { toast } from "svelte-sonner";
   import { Button } from "#lib/components/ui/button/index.js";
-  import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { workflowsApi } from "../api";
   import type { PendingApproval } from "../run-model";
   import { workflowError } from "../wording";
@@ -61,7 +62,7 @@
       <p class={["text-muted-foreground text-[0.8125rem] break-words whitespace-pre-line", compact && "line-clamp-3"]} data-testid="workflow-approval-message">{approval.message}</p>
     {/if}
     {#if approval.deadlineAt}
-      <p class="text-muted-foreground text-xs">{fmt(copy.approval.expires, { time: formatDateTime(approval.deadlineAt) })}</p>
+      <p class="text-muted-foreground text-xs">{fmt(copy.approval.expires, { time: formatFlowDateTime(approval.deadlineAt, i18n.locale) })}</p>
     {/if}
   </div>
   <div class="flex flex-wrap items-center gap-2" role="group" aria-label={copy.approval.options}>

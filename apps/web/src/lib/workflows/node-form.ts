@@ -22,8 +22,9 @@ import {
 } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
+import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "effort" | "hosts" | "host";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "effort" | "schedule" | "hosts" | "host";
 
 export interface FieldSpec {
   name: string;
@@ -36,6 +37,7 @@ const PARAGRAPH = 1_024;
 
 function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget {
   if (name === "program") return "program";
+  if (name === "cron" && type === "trigger.schedule") return "schedule";
   if (name === "effort" && type === "agent.start") return "effort";
   if (name === "hostIds") return "hosts";
   if (name === "hostId") return "host";
@@ -61,12 +63,22 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   }
 }
 
+/**
+ * Fields a person never edits by hand: a schedule's zone follows its cron, which the
+ * schedule editor writes for both.
+ */
+const DERIVED_FIELDS: Readonly<Record<string, readonly string[]>> = { "trigger.schedule": ["timezone"] };
+
 /** The fields a node type's form shows, in the spec's order. */
 export function nodeFields(type: string): FieldSpec[] {
   const spec = WORKFLOW_NODE_TYPES[type];
   if (!spec) return [];
-  return Object.entries(spec.fields).map(([name, field]) => ({ name, field, widget: widgetOf(type, name, field) }));
+  const derived = DERIVED_FIELDS[type] ?? [];
+  return Object.entries(spec.fields)
+    .filter(([name]) => !derived.includes(name))
+    .map(([name, field]) => ({ name, field, widget: widgetOf(type, name, field) }));
 }
+
 
 /**
  * Effort levels each CLI takes, as its own `--help` lists them (2026-12-09: Claude Code
@@ -198,13 +210,13 @@ export function edgeConditionLabel(source: Pick<WorkflowNode, "type" | "config">
   return conditionLabel(when, copy);
 }
 
-/** A one-line summary of what a node will do, for its card. */
-export function nodeSummary(node: WorkflowNode, copy: Copy): string {
+/** A one-line summary of what a node will do, for its card, in `locale`'s words and the browser's time zone. */
+export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): string {
   const config = node.config;
   const text = (value: unknown): string => (typeof value === "string" ? value : "");
   switch (node.type) {
     case "trigger.schedule":
-      return [text(config.cron), text(config.timezone)].filter(Boolean).join(" · ");
+      return scheduleSummary(config, copy.schedule, locale);
     case "session.pick": {
       const want = (copy.values.want as Record<string, string>)[text(config.want)] ?? "";
       return [want, text(config.program)].filter(Boolean).join(" · ");

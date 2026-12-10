@@ -9,6 +9,7 @@
 import { WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
 import type { Messages } from "#lib/i18n/messages.js";
 import { autoLayout } from "./graph";
+import { storedScheduleConfig } from "./time";
 
 export const WORKFLOW_TEMPLATE_IDS = ["blank", "issueToSession", "alertInvestigation", "scheduledCheck", "approveThenCommand"] as const;
 export type WorkflowTemplateId = (typeof WORKFLOW_TEMPLATE_IDS)[number];
@@ -72,7 +73,7 @@ export function workflowTemplate(id: WorkflowTemplateId, copy: Copy): WorkflowDe
     }
     case "scheduledCheck": {
       const nodes = [
-        node("schedule", "trigger.schedule", { cron: "0 9 * * 1-5", timezone: "UTC" }),
+        node("schedule", "trigger.schedule", storedScheduleConfig({ kind: "weekdays", hour: 9, minute: 0 })),
         node("pick", "session.pick", { want: "shell" }),
         node("check", "host.exec", { command: "df", args: ["-h"] }),
         node("release", "lease.release"),

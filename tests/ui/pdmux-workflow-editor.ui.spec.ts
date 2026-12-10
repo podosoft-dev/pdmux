@@ -167,3 +167,106 @@ test("[TC-PDFLOW-014] the canvas editor builds a graph, shows the parser's probl
     await request.delete(`/api/workflows/${id}`);
   }
 });
+
+/** Open the sheet of the one node of `type`. */
+async function openNode(page: Page, type: string): Promise<void> {
+  await node(page, type).click();
+  await expect(page.getByTestId("workflow-node-sheet")).toBeVisible();
+}
+
+async function choose(page: Page, trigger: Locator, option: string): Promise<void> {
+  await trigger.click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
+
+async function createWorkflow(request: APIRequestContext, name: string, nodes: unknown[], edges: unknown[]): Promise<string> {
+  const created = await request.post("/api/workflows", { data: { definition: { schema: "pdmux.workflow/v1", name, inputs: [], nodes, edges } } });
+  expect(created.ok(), await created.text()).toBe(true);
+  return ((await created.json()) as { id: string }).id;
+}
+
+test.describe("schedules in the browser's time zone", () => {
+  // A person in Seoul: every time on screen is KST, every stored schedule is UTC.
+  test.use({ timezoneId: "Asia/Seoul" });
+
+  test("[TC-PDFLOW-025] a schedule is built from a repeat and a time, and reads as a sentence with its next runs", async ({ page, request }) => {
+    const id = await createWorkflow(request, `schedule-${Date.now()}`, [{ id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } }], []);
+    try {
+      await ready(page, `/workflows/${id}`);
+      await openNode(page, "trigger.manual");
+      await choose(page, page.getByTestId("workflow-trigger-type"), "Schedule");
+      const schedule = page.getByTestId("workflow-schedule");
+      await expect(schedule).toBeVisible();
+      // No cron and no time-zone field: the builder writes both.
+      await expect(page.locator('[data-testid="workflow-field"][data-field="timezone"]')).toHaveCount(0);
+      await expect(page.getByTestId("workflow-schedule-cron")).toHaveCount(0);
+
+      await choose(page, page.getByTestId("workflow-schedule-kind"), "Weekdays (Mon–Fri)");
+      await page.getByTestId("workflow-schedule-time").fill("09:30");
+      await expect(page.getByTestId("workflow-schedule-sentence")).toHaveText("Weekdays at 9:30 AM");
+      const next = page.getByTestId("workflow-schedule-next").locator("li");
+      await expect(next).toHaveCount(3);
+      for (const text of await next.allTextContents()) expect(text).toMatch(/^(Mon|Tue|Wed|Thu|Fri), .* 9:30 AM$/);
+
+      await choose(page, page.getByTestId("workflow-schedule-kind"), "Every few minutes");
+      await choose(page, page.getByTestId("workflow-schedule-every"), "20 min");
+      await expect(page.getByTestId("workflow-schedule-sentence")).toHaveText("Every 20 minutes");
+
+      await choose(page, page.getByTestId("workflow-schedule-kind"), "On a day of the month");
+      await choose(page, page.getByTestId("workflow-schedule-day"), "15");
+      await page.getByTestId("workflow-schedule-time").fill("18:00");
+      await expect(page.getByTestId("workflow-schedule-sentence")).toHaveText("Monthly on day 15 at 6:00 PM");
+
+      // The geometry of the builder inside the sheet: nothing spills sideways.
+      const body = page.getByTestId("workflow-node-sheet-body");
+      expect(await body.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+      const box = (await schedule.boundingBox())!;
+      expect(box.width).toBeGreaterThan(250);
+
+      // The card says the same sentence; nothing on it is cron.
+      await closeSheet(page);
+      await expect(node(page, "trigger.schedule")).toContainText("Monthly on day 15 at 6:00 PM");
+      await expect(node(page, "trigger.schedule")).not.toContainText("*");
+
+      // Anything else goes in the advanced field, and still reads as words.
+      await openNode(page, "trigger.schedule");
+      await choose(page, page.getByTestId("workflow-schedule-kind"), "Advanced (cron)");
+      await page.getByTestId("workflow-schedule-cron").fill("0,30 9 * * 1,3");
+      await page.getByTestId("workflow-schedule-cron").blur();
+      await expect(page.getByTestId("workflow-schedule-sentence")).toHaveText("Mon, Wed, 9:00 AM, 9:30 AM");
+      await closeSheet(page);
+      await page.getByTestId("workflow-save").click();
+      await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
+      // Seoul's 9:00 and 9:30 on Monday and Wednesday are midnight and 00:30 UTC on the same days.
+      expect((await detail(request, id)).definition.nodes[0]!.config).toEqual({ cron: "*/30 0 * * 1,3", timezone: "UTC" });
+    } finally {
+      await request.delete(`/api/workflows/${id}`);
+    }
+  });
+
+  test("[TC-PDFLOW-026] a time set in KST is stored in UTC, crossing the day, and no UTC is shown", async ({ page, request }) => {
+    // 23:00 UTC on Sunday is 08:00 KST on Monday.
+    const id = await createWorkflow(request, `zone-${Date.now()}`, [{ id: "start", type: "trigger.schedule", config: { cron: "0 23 * * 0", timezone: "UTC" }, position: { x: 0, y: 0 } }], []);
+    try {
+      await ready(page, `/workflows/${id}`);
+      await expect(node(page, "trigger.schedule")).toContainText("Every Mon at 8:00 AM");
+      await openNode(page, "trigger.schedule");
+      await expect(page.getByTestId("workflow-schedule-kind")).toHaveText("On chosen weekdays");
+      await expect(page.getByTestId("workflow-schedule-time")).toHaveValue("08:00");
+      await expect(page.getByTestId("workflow-schedule-zone")).toContainText("Asia/Seoul");
+      await expect(page.getByTestId("workflow-node-sheet")).not.toContainText("UTC");
+      // Add Wednesday at 07:00 KST: Tuesday and Sunday 22:00 UTC.
+      await page.getByTestId("workflow-schedule-days").getByRole("button", { name: "Wed", exact: true }).click();
+      await page.getByTestId("workflow-schedule-time").fill("07:00");
+      await expect(page.getByTestId("workflow-schedule-sentence")).toHaveText("Every Mon, Wed at 7:00 AM");
+      await closeSheet(page);
+      await page.getByTestId("workflow-save").click();
+      await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
+      expect((await detail(request, id)).definition.nodes[0]!.config).toEqual({ cron: "0 22 * * 0,2", timezone: "UTC" });
+      // The runs tab prints its times in KST without a zone label as well.
+      await expect(page.locator("body")).not.toContainText("UTC");
+    } finally {
+      await request.delete(`/api/workflows/${id}`);
+    }
+  });
+});

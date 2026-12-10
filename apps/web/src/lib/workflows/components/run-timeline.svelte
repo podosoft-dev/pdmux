@@ -17,6 +17,7 @@
   import { nodeTitle, typeLabel } from "../node-form";
   import { changeText, timelineEvents } from "../run-changes";
   import { formatElapsed, stepElapsedMs } from "../run-model";
+  import { formatFlowClock } from "../time";
   import type { WorkflowRunChange, WorkflowStepView } from "../types";
   import StepStatus from "./step-status.svelte";
 
@@ -47,7 +48,7 @@
   }
 
   function clock(value: string): string {
-    return new Date(value).toLocaleTimeString(i18n.locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return formatFlowClock(value, i18n.locale);
   }
 </script>
 

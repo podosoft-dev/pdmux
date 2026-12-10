@@ -1873,7 +1873,7 @@
       },
       "trigger.schedule": {
         "label": "Schedule",
-        "description": "Starts on a cron schedule in a time zone."
+        "description": "Starts on a schedule: every few minutes, daily, on chosen days or monthly."
       },
       "trigger.webhook": {
         "label": "Webhook",
@@ -2146,6 +2146,58 @@
       "expires": "Expires {time}",
       "options": "Answers",
       "openList": "Open workflows"
+    },
+    "schedule": {
+      "repeat": "Repeats",
+      "kinds": {
+        "minutes": "Every few minutes",
+        "hours": "Every few hours",
+        "daily": "Every day",
+        "weekdays": "Weekdays (Mon–Fri)",
+        "weekly": "On chosen weekdays",
+        "monthly": "On a day of the month",
+        "cron": "Advanced (cron)"
+      },
+      "every": "Every",
+      "minutesOption": "{count} min",
+      "hoursOption": "{count} h",
+      "startAt": "Starting at",
+      "minuteOfHour": "Minutes past the hour",
+      "time": "Time",
+      "days": "Days",
+      "dayOfMonth": "Day of the month",
+      "dayOption": "{day}",
+      "cron": "Cron expression",
+      "cronHint": "Minute, hour, day, month, weekday, read in this browser's time zone.",
+      "summary": "Runs",
+      "next": "Next runs",
+      "noNext": "It does not run within the next four years.",
+      "nextUnknown": "The next runs cannot be worked out here; the server checks the cron when you save.",
+      "zoneNote": "Times are in this browser's time zone ({zone}).",
+      "dstNote": "This time zone uses daylight saving time. The schedule is stored at a fixed offset, so for part of the year it runs an hour earlier or later in local time.",
+      "keptZone": "This schedule cannot be moved to UTC exactly, so it is stored in {zone}.",
+      "otherZone": "This schedule was saved in {zone} and is shown in that time zone.",
+      "listSeparator": ", ",
+      "sentence": {
+        "everyMinute": "Every minute",
+        "minutes": "Every {count} minutes",
+        "minutesFrom": "Every {count} minutes from minute {minute}",
+        "hourly": "Every hour at :{minute}",
+        "hours": "Every {count} hours from {time}",
+        "daily": "Every day at {time}",
+        "weekdays": "Weekdays at {time}",
+        "weekly": "Every {days} at {time}",
+        "monthly": "Monthly on day {day} at {time}",
+        "everyDay": "Every day",
+        "everyHourAt": "every hour at minute {minutes}",
+        "hoursAndMinutes": "at minute {minutes} of hour {hours}",
+        "daysOfMonth": "Day {days} of the month",
+        "daysOrWeekdays": "Day {days} of the month or {weekdays}",
+        "generic": "{when}, {times}",
+        "inMonths": "{sentence}, in {months} only",
+        "unreadable": "Cron: {cron}",
+        "inZone": "{sentence} ({zone} time)"
+      }
     }
   },
   "notifyEvents": {
