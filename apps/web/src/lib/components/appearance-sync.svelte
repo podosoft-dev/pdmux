@@ -8,6 +8,7 @@
   import { invalidateAll } from "$app/navigation";
   import { setMode, userPrefersMode } from "mode-watcher";
   import { getI18n } from "#lib/i18n/index.js";
+  import { writeLocaleCookie } from "#lib/i18n/locale-cookie.js";
   import { type Appearance, AppearanceAgreement, parseAppearance } from "#lib/appearance-sync.js";
 
   const LOCALES = ["en", "ko"] as const;
@@ -37,7 +38,11 @@
     const changes = agreement.read(parseAppearance(await response.json(), LOCALES), current);
     settled += 1;
     if (changes.theme) setMode(changes.theme);
-    if (changes.locale) { document.cookie = `locale=${changes.locale};path=/;max-age=31536000;samesite=lax`; await invalidateAll(); }
+    // Another device changed the language. When it was signed in it also saved the
+    // account's language, which the server applies on the next load; the cookie is for
+    // this page meanwhile. This never writes the account's language itself: the shared
+    // record can be older than the choice made on the account page.
+    if (changes.locale) { writeLocaleCookie(changes.locale); await invalidateAll(); }
   }
 
   $effect(() => {

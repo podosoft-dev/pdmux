@@ -284,6 +284,7 @@ const PATTERN_ALLOW = [
 	{ file: 'tests/ui/pdmux-terminal.ui.spec.ts', ids: ['korean'] },
 	{ file: 'tests/ui/pdmux-mobile-terminal.mobile.spec.ts', ids: ['korean'] },
 	{ file: 'tests/ui/pdmux-workflow-run.mobile.spec.ts', ids: ['korean'] },
+	{ file: 'tests/ui/pdmux-account-language.ui.spec.ts', ids: ['korean'] },
 	// The workflow screens' Korean condition and state words were reworded after review;
 	// the spec pins the wording itself, so the translated strings are what it asserts.
 	{ file: 'apps/web/test/workflow-run.test.ts', ids: ['korean'] },

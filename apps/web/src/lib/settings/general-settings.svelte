@@ -1,12 +1,17 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import { page } from "$app/state";
   import { invalidateAll } from "$app/navigation";
+  import { toast } from "svelte-sonner";
+  import { api } from "#lib/api.js";
   import { setMode, userPrefersMode } from "mode-watcher";
   import * as Select from "#lib/components/ui/select/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import { getI18n } from "#lib/i18n/index.js";
   import { LOCALES, localeNames } from "#lib/i18n/messages.js";
+  import { writeLocaleCookie } from "#lib/i18n/locale-cookie.js";
+  import { chooseLanguage } from "./choose-language.js";
   import { useSettings } from "./settings-state.svelte.js";
 
   const i18n = getI18n();
@@ -22,9 +27,14 @@
     reset() { locale = savedLocale; mode = savedMode; },
     async save() {
       const languageChanged = locale !== savedLocale;
-      if (languageChanged) {
-        document.cookie = `locale=${locale};path=/;max-age=31536000;samesite=lax`;
-        document.documentElement.lang = locale;
+      // The header's language switch does the same: see `chooseLanguage`.
+      if (languageChanged && !await chooseLanguage(locale, {
+        signedIn: Boolean((page.data as { user?: unknown }).user),
+        saveToAccount: (next) => api.put("/account/locale", { locale: next }),
+        writeCookie: writeLocaleCookie,
+      })) {
+        toast.error(i18n.t.language.saveFailed);
+        return false;
       }
       setMode(mode);
       if (languageChanged) await invalidateAll();

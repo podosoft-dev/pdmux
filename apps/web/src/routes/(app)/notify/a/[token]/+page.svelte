@@ -41,9 +41,14 @@
     return "failed";
   }
 
+  // The app's text (title, button labels) in the page's language, when it sent some.
+  function actionPath(): string {
+    return `/notify/actions/${encodeURIComponent(token)}?locale=${encodeURIComponent(i18n.locale)}`;
+  }
+
   async function load(): Promise<void> {
     try {
-      view = await api.get<ActionView>(`/notify/actions/${encodeURIComponent(token)}`);
+      view = await api.get<ActionView>(actionPath());
       failure = null;
     } catch (error) {
       failure = failureOf(error);
@@ -53,7 +58,7 @@
   async function confirm(): Promise<void> {
     busy = true;
     try {
-      view = await api.post<ActionView>(`/notify/actions/${encodeURIComponent(token)}`);
+      view = await api.post<ActionView>(actionPath());
       failure = null;
       answeredHere = true;
     } catch (error) {
