@@ -118,7 +118,9 @@ test("[TC-PDWEB-060] the Workflows entry counts what the inbox counts, and the i
     const inbox = page.getByTestId("workflow-inbox");
     await expect(inbox).toHaveAttribute("data-count", "3");
     await expect(page.getByTestId("workflow-inbox-count")).toHaveText("3");
-    await expect(page.getByTestId("shell-nav-count")).toHaveText("3");
+    // The figure is drawn and the words are spoken; the element holds both.
+    await expect(page.getByTestId("shell-nav-count").locator("[aria-hidden='true']")).toHaveText("3");
+    await expect(page.getByTestId("shell-nav-count")).toContainText("3 approvals waiting");
 
     // The inbox sits at the column's top-left now, so its panel opens from its start edge
     // and stays inside the window.
