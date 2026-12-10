@@ -1,7 +1,7 @@
 import { getContext, setContext } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 
-export type SettingsTab = "general" | "terminal" | "hosts" | "fleet" | "access" | "aiPrograms" | "connection" | "advanced";
+export type SettingsTab = "general" | "terminal" | "hosts" | "fleet" | "access" | "aiPrograms" | "httpConnections" | "connection" | "advanced";
 export interface SettingsDraft {
   readonly dirty: boolean;
   readonly valid: boolean;
@@ -66,6 +66,6 @@ export function settingsLocation(url: URL): { tab: SettingsTab; host?: string; t
   if (path === "/access") return { tab: "access" };
   if (path === "/connection") return { tab: "connection" };
   const tab = url.searchParams.get("preferences");
-  if (["general", "terminal", "hosts", "fleet", "access", "aiPrograms", "connection", "advanced"].includes(tab ?? "")) return { tab: tab as SettingsTab, host: url.searchParams.get("host") ?? undefined, target: url.searchParams.get("scope") === "server" ? "server" : undefined };
+  if (["general", "terminal", "hosts", "fleet", "access", "aiPrograms", "httpConnections", "connection", "advanced"].includes(tab ?? "")) return { tab: tab as SettingsTab, host: url.searchParams.get("host") ?? undefined, target: url.searchParams.get("scope") === "server" ? "server" : undefined };
   return null;
 }

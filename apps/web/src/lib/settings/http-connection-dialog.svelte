@@ -1,0 +1,183 @@
+<script lang="ts">
+  /**
+   * One HTTP connection: where an `http.request` goes, which methods it may use and
+   * which headers go with it.
+   *
+   * ⚠ A SAVED HEADER'S VALUE IS NEVER SHOWN, BECAUSE IT IS NEVER SENT HERE. An edit lists
+   * the saved headers by name with an empty value, which means "keep it"; typing a value
+   * replaces it. The form checks what the server checks (`httpConnectionProblems`).
+   */
+  import { httpConnectionProblems, WORKFLOW_HTTP_METHODS } from "@pdmux/core";
+  import GlobeIcon from "@lucide/svelte/icons/globe";
+  import PlusIcon from "@lucide/svelte/icons/plus";
+  import XIcon from "@lucide/svelte/icons/x";
+  import { toast } from "svelte-sonner";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import { Checkbox } from "#lib/components/ui/checkbox/index.js";
+  import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import { Input } from "#lib/components/ui/input/index.js";
+  import { Label } from "#lib/components/ui/label/index.js";
+  import { Switch } from "#lib/components/ui/switch/index.js";
+  import { errorCode } from "#lib/dashboard/api.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { connectionsApi, type HttpConnectionBody, type HttpConnectionRow } from "#lib/workflows/connections.js";
+
+  let {
+    open = $bindable(false),
+    row,
+    onSaved,
+  }: {
+    open?: boolean;
+    /** The connection being edited; null adds a new one. */
+    row: HttpConnectionRow | null;
+    onSaved?: (row: HttpConnectionRow) => void;
+  } = $props();
+
+  const i18n = getI18n();
+  const copy = $derived(i18n.t.httpConnections);
+  interface HeaderDraft {
+    name: string;
+    value: string;
+    /** Saved before this edit: an empty value keeps it. */
+    saved: boolean;
+  }
+  interface Draft {
+    name: string;
+    baseUrl: string;
+    methods: string[];
+    headers: HeaderDraft[];
+    internal: boolean;
+  }
+  let draft = $state<Draft>(blank());
+  let saving = $state(false);
+  let failure = $state<string | null>(null);
+  let touched = $state(false);
+  let content = $state<HTMLElement | null>(null);
+
+  function blank(): Draft {
+    return { name: "", baseUrl: "https://", methods: ["GET", "POST"], headers: [{ name: "Authorization", value: "", saved: false }], internal: false };
+  }
+
+  $effect(() => {
+    if (open) {
+      draft = row
+        ? { name: row.name, baseUrl: row.baseUrl, methods: [...row.methods], headers: row.headerNames.map((name) => ({ name, value: "", saved: true })), internal: row.internal }
+        : blank();
+      failure = null;
+      touched = false;
+    }
+  });
+
+  const body = $derived.by((): HttpConnectionBody => ({
+    name: draft.name.trim(),
+    baseUrl: draft.baseUrl.trim(),
+    methods: WORKFLOW_HTTP_METHODS.filter((method) => draft.methods.includes(method)),
+    headers: draft.headers
+      .filter((header) => header.name.trim() !== "")
+      .map((header) => ({ name: header.name.trim(), ...(header.saved && header.value === "" ? {} : { value: header.value }) })),
+    internal: draft.internal,
+  }));
+  const savedNames = $derived(row?.headerNames ?? []);
+  const problems = $derived(httpConnectionProblems(body, savedNames));
+
+  function problemOf(field: string): string | null {
+    if (!touched) return null;
+    const problem = problems.find((entry) => entry.field === field);
+    return problem ? ((copy.errors as Record<string, string>)[problem.code] ?? copy.errors.other) : null;
+  }
+
+  function toggleMethod(method: string, on: boolean): void {
+    draft.methods = on ? [...new Set([...draft.methods, method])] : draft.methods.filter((value) => value !== method);
+  }
+
+  async function save(event: Event): Promise<void> {
+    event.preventDefault();
+    touched = true;
+    if (problems.length > 0 || saving) return;
+    saving = true;
+    failure = null;
+    try {
+      const saved = row ? await connectionsApi.update(row.id, body) : await connectionsApi.create(body);
+      toast.success(fmt(copy.saved, { name: saved.name }));
+      open = false;
+      onSaved?.(saved);
+    } catch (cause) {
+      const code = errorCode(cause);
+      failure = (copy.errors as Record<string, string>)[code] ?? copy.errors.other;
+    } finally {
+      saving = false;
+    }
+  }
+</script>
+
+<Dialog.Root bind:open>
+  <!-- Focus goes to the dialog, not its first field: on a phone a focused input raises the keyboard over the form. -->
+  <Dialog.Content bind:ref={content} tabindex={-1} class="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-xl" data-testid="http-connection-dialog"
+    onOpenAutoFocus={(event) => { event.preventDefault(); content?.focus(); }}>
+    <Dialog.Header class="border-b p-4 pr-12">
+      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={GlobeIcon} />{row ? fmt(copy.dialog.titleEdit, { name: row.name }) : copy.dialog.titleNew}</Dialog.Title>
+      <Dialog.Description>{copy.dialog.description}</Dialog.Description>
+    </Dialog.Header>
+    <form id="http-connection-form" class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4" onsubmit={save}>
+      {#if failure}<p class="border-destructive/40 bg-destructive/5 text-destructive rounded-md border p-2 text-sm" role="alert" data-testid="http-connection-failure">{failure}</p>{/if}
+      <div class="grid content-start gap-1.5" data-testid="http-connection-field-name">
+        <Label for="http-connection-name">{copy.dialog.name}</Label>
+        <Input id="http-connection-name" class="font-mono text-sm" value={draft.name} disabled={row !== null} aria-invalid={problemOf("name") !== null}
+          oninput={(event) => { draft.name = event.currentTarget.value; }} />
+        {#if problemOf("name")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("name")}</p>{/if}
+        <p class="text-muted-foreground text-xs">{copy.dialog.nameHint}</p>
+      </div>
+      <div class="grid content-start gap-1.5" data-testid="http-connection-field-baseUrl">
+        <Label for="http-connection-url">{copy.dialog.baseUrl}</Label>
+        <Input id="http-connection-url" class="font-mono text-sm" value={draft.baseUrl} inputmode="url" aria-invalid={problemOf("baseUrl") !== null}
+          oninput={(event) => { draft.baseUrl = event.currentTarget.value; }} />
+        {#if problemOf("baseUrl")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("baseUrl")}</p>{/if}
+        <p class="text-muted-foreground text-xs">{copy.dialog.baseUrlHint}</p>
+      </div>
+      <fieldset class="grid gap-2" data-testid="http-connection-field-methods">
+        <legend class="text-sm font-medium">{copy.dialog.methods}</legend>
+        <div class="flex flex-wrap gap-x-4 gap-y-2">
+          {#each WORKFLOW_HTTP_METHODS as method (method)}
+            <Label class="flex items-center gap-2 font-mono text-xs font-normal">
+              <Checkbox checked={draft.methods.includes(method)} onCheckedChange={(checked) => toggleMethod(method, checked === true)} data-testid={`http-connection-method-${method}`} />{method}
+            </Label>
+          {/each}
+        </div>
+        {#if problemOf("methods")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("methods")}</p>{/if}
+      </fieldset>
+      <fieldset class="grid gap-2" data-testid="http-connection-field-headers">
+        <legend class="text-sm font-medium">{copy.dialog.headers}</legend>
+        <p class="text-muted-foreground text-xs">{copy.dialog.headersHint}</p>
+        {#each draft.headers as header, index (index)}
+          <div class="flex items-center gap-2" data-testid="http-connection-header-row">
+            <Input class="w-40 shrink-0 font-mono text-xs" aria-label={copy.dialog.headerName} value={header.name} disabled={header.saved}
+              oninput={(event) => { header.name = event.currentTarget.value; }} />
+            <Input class="min-w-0 flex-1 font-mono text-xs" type="password" autocomplete="off" aria-label={fmt(copy.dialog.headerValue, { name: header.name || "…" })}
+              placeholder={header.saved ? copy.dialog.headerKept : copy.dialog.headerValuePlaceholder} value={header.value}
+              oninput={(event) => { header.value = event.currentTarget.value; }} />
+            <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(copy.dialog.removeHeader, { name: header.name || "…" })}
+              onclick={() => { draft.headers = draft.headers.filter((_, at) => at !== index); }}>
+              <XIcon class="size-4" aria-hidden="true" />
+            </Button>
+          </div>
+        {/each}
+        <Button variant="outline" size="sm" class="w-fit" onclick={() => { draft.headers = [...draft.headers, { name: "", value: "", saved: false }]; }} data-testid="http-connection-add-header">
+          <PlusIcon class="size-4" aria-hidden="true" />{copy.dialog.addHeader}
+        </Button>
+        {#if problemOf("headers")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("headers")}</p>{/if}
+      </fieldset>
+      <div class="grid gap-1.5 border-t pt-4">
+        <Label class="flex items-center gap-2 font-normal">
+          <Switch checked={draft.internal} onCheckedChange={(checked) => { draft.internal = checked; }} data-testid="http-connection-internal" />
+          {copy.dialog.internal}
+        </Label>
+        <p class="text-muted-foreground text-xs">{copy.dialog.internalHint}</p>
+      </div>
+    </form>
+    <Dialog.Footer class="mx-0 mb-0 flex-row justify-end gap-2 border-t p-4">
+      <Button variant="outline" onclick={() => (open = false)} disabled={saving}>{copy.dialog.cancel}</Button>
+      <Button type="submit" form="http-connection-form" disabled={saving} data-testid="http-connection-save">{saving ? copy.dialog.saving : copy.dialog.save}</Button>
+    </Dialog.Footer>
+  </Dialog.Content>
+</Dialog.Root>

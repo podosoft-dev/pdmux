@@ -2446,5 +2446,65 @@
       "AI_PROGRAM_LIMIT": "At most 16 programs can be defined.",
       "other": "The program could not be saved."
     }
+  },
+  "httpConnections": {
+    "title": "Connections",
+    "description": "Where a workflow's HTTP request may go. A connection fixes the base URL, the methods and the secret headers; a workflow names the connection and supplies only a path. Header values are never shown again after they are saved.",
+    "add": "Add connection",
+    "columns": {
+      "name": "Name",
+      "baseUrl": "Base URL",
+      "methods": "Methods",
+      "headers": "Headers"
+    },
+    "internal": "Internal",
+    "noHeaders": "None",
+    "empty": "No connections yet.",
+    "edit": "Edit {name}",
+    "delete": "Delete {name}",
+    "deleteTitle": "Delete {name}?",
+    "deleteWarning": "Workflows that call this connection will fail at that step until a connection with the same name is defined again.",
+    "confirmDelete": "Delete",
+    "cancel": "Cancel",
+    "saved": "Saved {name}.",
+    "deleted": "Deleted {name}.",
+    "readOnly": "Only administrators can change connections.",
+    "loadFailed": "Could not load the connections.",
+    "errors": {
+      "CONNECTION_NAME_INVALID": "Lowercase letters, digits and hyphens, starting with a letter.",
+      "CONNECTION_URL_INVALID": "An http(s) URL without a user, a query or a fragment.",
+      "CONNECTION_URL_INSECURE": "Use https, or mark the connection internal: its headers would cross the network unencrypted.",
+      "CONNECTION_METHODS_INVALID": "Allow at least one method.",
+      "CONNECTION_HEADERS_INVALID": "Header names are single words, each once; values have no line breaks.",
+      "CONNECTION_HEADER_RESERVED": "That header is set by the request itself.",
+      "CONNECTION_HEADER_VALUE_REQUIRED": "A new header needs a value.",
+      "CONNECTION_NAME_TAKEN": "A connection with this name already exists.",
+      "CONNECTION_NAME_IMMUTABLE": "A connection keeps its name.",
+      "CONNECTION_LIMIT": "This fleet has as many connections as it may have.",
+      "other": "Could not save the connection."
+    },
+    "dialog": {
+      "titleNew": "Add connection",
+      "titleEdit": "Edit {name}",
+      "description": "Workflows call this by its name; the address and the keys stay here.",
+      "name": "Name",
+      "nameHint": "What a workflow names it by. It does not change later.",
+      "baseUrl": "Base URL",
+      "baseUrlHint": "Every request goes under this address; a workflow cannot reach another one.",
+      "methods": "Methods allowed",
+      "headers": "Headers",
+      "headersHint": "Sent with every request, such as an API key. Saved values are not shown; leave one empty to keep it.",
+      "headerName": "Header name",
+      "headerValue": "Value of {name}",
+      "headerValuePlaceholder": "Value",
+      "headerKept": "Saved — type to replace",
+      "removeHeader": "Remove {name}",
+      "addHeader": "Add header",
+      "internal": "Internal: may reach private addresses",
+      "internalHint": "Off, a request to a loopback, private or link-local address is refused, whatever the name resolves to. Turn it on only for a service on your own network.",
+      "cancel": "Cancel",
+      "save": "Save",
+      "saving": "Saving…"
+    }
   }
 }

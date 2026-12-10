@@ -2446,5 +2446,65 @@
       "AI_PROGRAM_LIMIT": "프로그램은 16개까지 정의할 수 있습니다.",
       "other": "프로그램을 저장하지 못했습니다."
     }
+  },
+  "httpConnections": {
+    "title": "연결",
+    "description": "워크플로의 HTTP 요청이 갈 수 있는 곳입니다. 연결이 기본 URL·메서드·비밀 헤더를 정하고, 워크플로는 연결 이름과 경로만 정합니다. 헤더 값은 저장한 뒤 다시 표시되지 않습니다.",
+    "add": "연결 추가",
+    "columns": {
+      "name": "이름",
+      "baseUrl": "기본 URL",
+      "methods": "메서드",
+      "headers": "헤더"
+    },
+    "internal": "내부",
+    "noHeaders": "없음",
+    "empty": "아직 연결이 없습니다.",
+    "edit": "{name} 수정",
+    "delete": "{name} 삭제",
+    "deleteTitle": "{name}을(를) 삭제할까요?",
+    "deleteWarning": "이 연결을 호출하는 워크플로는 같은 이름의 연결을 다시 만들기 전까지 그 단계에서 실패합니다.",
+    "confirmDelete": "삭제",
+    "cancel": "취소",
+    "saved": "{name}을(를) 저장했습니다.",
+    "deleted": "{name}을(를) 삭제했습니다.",
+    "readOnly": "관리자만 연결을 바꿀 수 있습니다.",
+    "loadFailed": "연결을 불러오지 못했습니다.",
+    "errors": {
+      "CONNECTION_NAME_INVALID": "영문 소문자로 시작하고 소문자·숫자·하이픈만 씁니다.",
+      "CONNECTION_URL_INVALID": "사용자 정보·쿼리·프래그먼트가 없는 http(s) URL 이어야 합니다.",
+      "CONNECTION_URL_INSECURE": "https 를 쓰거나 내부 연결로 표시하세요. 헤더가 암호화되지 않은 채 오갑니다.",
+      "CONNECTION_METHODS_INVALID": "메서드를 하나 이상 허용하세요.",
+      "CONNECTION_HEADERS_INVALID": "헤더 이름은 한 단어로 한 번씩만, 값에는 줄바꿈을 쓸 수 없습니다.",
+      "CONNECTION_HEADER_RESERVED": "요청이 직접 정하는 헤더입니다.",
+      "CONNECTION_HEADER_VALUE_REQUIRED": "새 헤더에는 값이 필요합니다.",
+      "CONNECTION_NAME_TAKEN": "같은 이름의 연결이 이미 있습니다.",
+      "CONNECTION_NAME_IMMUTABLE": "연결의 이름은 바꿀 수 없습니다.",
+      "CONNECTION_LIMIT": "이 플릿이 가질 수 있는 연결 수를 다 썼습니다.",
+      "other": "연결을 저장하지 못했습니다."
+    },
+    "dialog": {
+      "titleNew": "연결 추가",
+      "titleEdit": "{name} 수정",
+      "description": "워크플로는 이름으로 이 연결을 부릅니다. 주소와 키는 여기에만 둡니다.",
+      "name": "이름",
+      "nameHint": "워크플로가 부르는 이름이며 나중에 바꿀 수 없습니다.",
+      "baseUrl": "기본 URL",
+      "baseUrlHint": "모든 요청은 이 주소 아래로만 갑니다. 워크플로가 다른 주소로 보낼 수 없습니다.",
+      "methods": "허용할 메서드",
+      "headers": "헤더",
+      "headersHint": "API 키처럼 모든 요청에 붙는 헤더입니다. 저장된 값은 보이지 않으며, 비워 두면 그대로 유지합니다.",
+      "headerName": "헤더 이름",
+      "headerValue": "{name} 값",
+      "headerValuePlaceholder": "값",
+      "headerKept": "저장됨 — 입력하면 바꿉니다",
+      "removeHeader": "{name} 지우기",
+      "addHeader": "헤더 추가",
+      "internal": "내부 연결: 사설 주소 허용",
+      "internalHint": "끄면 이름이 어떤 주소로 풀리든 루프백·사설·링크 로컬 주소로 가는 요청을 거절합니다. 내 네트워크 안의 서비스에만 켜세요.",
+      "cancel": "취소",
+      "save": "저장",
+      "saving": "저장 중…"
+    }
   }
 }
