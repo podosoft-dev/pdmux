@@ -227,6 +227,9 @@ const PATTERN_ALLOW = [
 	{ file: 'apps/ios/PDMux/ko.lproj/Localizable.strings', ids: ['korean'] },
 	// PodoKit's message loader spec asserts a value from the Korean catalogue.
 	{ file: 'apps/web/src/lib/i18n/messages.test.ts', ids: ['korean'] },
+	// The schedule sentence is assembled from catalogue words in an order each language
+	// owns (weekday list, AM/PM before the time); the spec pins the Korean order.
+	{ file: 'apps/web/test/workflow-schedule-text.test.ts', ids: ['korean'] },
 	// The activity chip's geometry runs on the Korean catalogue (`?activity=ko`) and
 	// asserts which translated words were left on screen at each width.
 	{ file: 'packages/ui/test/geometry/pane-activity.spec.ts', ids: ['korean'] },

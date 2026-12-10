@@ -1,6 +1,7 @@
 /**
  * A schedule as a sentence, in the app's language: "Weekdays at 9:00 AM",
- * "매주 월·수 오후 6:30". The logic (shapes, zones, next runs) is `@pdmux/core`'s;
+ * "Every Mon, Wed at 6:30 PM" (`workflows.schedule.*` in the catalogues). The
+ * logic (shapes, zones, next runs) is `@pdmux/core`'s;
  * this is only wording.
  */
 import { parseCron, shapeOfFields, viewSchedule, type CronFields, type ScheduleShape, type ScheduleView } from "@pdmux/core";
