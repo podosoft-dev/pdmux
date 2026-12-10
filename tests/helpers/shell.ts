@@ -61,12 +61,14 @@ export async function openUserMenu(page: Page): Promise<void> {
 }
 
 
-/** Opens the shared modal without navigating away from the terminal grid. */
+/**
+ * Opens the shared modal without navigating away from the terminal grid, from the column's menu
+ * (the footer row's account menu no longer repeats it, TC-PDWEB-070).
+ */
 export async function openSettings(page: Page, tab: string): Promise<void> {
   if (!await page.getByTestId("settings-dialog").isVisible()) {
     await openSidebar(page);
-    await openUserMenu(page);
-    await page.getByTestId("shell-user-settings").click();
+    await page.getByTestId("shell-nav-settings").click();
   }
   await page.getByTestId(`settings-tab-${tab}`).click();
   await page.getByTestId(`settings-content-${tab}`).waitFor();

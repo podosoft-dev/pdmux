@@ -16,5 +16,7 @@ export const appPaths: Partial<AppPaths> = {
   homeReady: (page) => page.getByTestId("dashboard-shell"),
   indexable: [],
   accountMenu: null,
-  themeToggle: "/account",
+  // The shell's theme is a choice in its account menu (TC-PDWEB-070); the platform console still
+  // draws PodoKit's managed switch.
+  themeToggle: "/admin/users",
 };

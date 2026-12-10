@@ -73,9 +73,10 @@ test.describe("pdmux account (member)", () => {
       await page.locator("[data-testid='shell-user']").click();
       await expect(page.locator("[data-testid='shell-user-account']")).toBeVisible({ timeout: 1000 });
     }).toPass({ timeout: 15_000 });
-    // The address lives in the open menu now, not on the trigger — the trigger is an
-    // avatar. Asserting it here is what keeps "who am I signed in as?" answerable at all.
-    await expect(page.locator("[data-testid='shell-user-identity']")).toContainText(USER.email);
+    // The address is on the footer row that opens the menu, or, while the column is hidden and
+    // the trigger is an avatar, in the menu itself. Asserting it is what keeps "who am I signed
+    // in as?" answerable at all.
+    await expect(page.locator("[data-pdmux-sidebar-foot] [data-testid='shell-user'], [data-testid='shell-user-identity']").first()).toContainText(USER.email);
     // Presentation only — /admin still meets PodoKit's own guard — but offering a link
     // that answers 403 is how a product teaches people to distrust its navigation.
     await expect(page.locator("[data-testid='shell-user-admin']")).toHaveCount(0);

@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
+import { openSidebar } from "../helpers/shell";
 
 /**
  * The workflow list: reached from the shell menu, a new workflow comes from the template
@@ -32,10 +33,10 @@ test("[TC-PDFLOW-013] the list makes a workflow from a template, and runs, switc
   try {
     expect((await request.put("/api/account/settings", { data: { workflowsEnabled: true } })).ok()).toBe(true);
 
-    // The entry is the shell menu.
+    // The entry is the column's menu.
     await ready(page, "/terminals");
-    await page.getByTestId("shell-user").click();
-    await page.getByTestId("shell-user-workflows").click();
+    await openSidebar(page);
+    await page.getByTestId("shell-nav-workflows").click();
     await expect(page).toHaveURL(/\/workflows$/);
     await expect(page.getByTestId("workflows-title")).toBeVisible();
     await expect(page.getByTestId("workflows-disabled")).toHaveCount(0);

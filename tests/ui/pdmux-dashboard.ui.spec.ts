@@ -534,13 +534,14 @@ test.describe.serial("pdmux dashboard", () => {
     expect(placed.reachable).toBe(true);
   });
 
-  test("[TC-PDUI-184] language, theme and profile sit in the column's footer, or in the toolbar while the column is hidden", async ({ page }) => {
+  test("[TC-PDUI-184] language and profile sit in the column's footer, or in the toolbar while the column is hidden", async ({ page }) => {
     /**
      * 0.17.21 moved language, theme and profile out of the column into the terminal toolbar,
      * so the column began with its cards. The 2026-12-10 redesign gives the column a head (the
      * product and its menu, TC-PDWEB-060) and a footer with the signed-in person, language and
      * theme — and the toolbar keeps the 0.17.21 arrangement for the one state where the column
-     * is not on screen: hidden on a desktop dashboard. Exactly one copy exists at a time.
+     * is not on screen: hidden on a desktop dashboard. Exactly one copy exists at a time. The
+     * theme has since moved into the account menu (TC-PDWEB-070), so both places hold two.
      */
     await ready(page, "/terminals");
     await openSidebar(page);
@@ -555,7 +556,7 @@ test.describe.serial("pdmux dashboard", () => {
     });
     expect(shown.first, "the column does not open with the product and its menu").toBe(true);
     expect(shown.toolbar, "the toolbar repeats the column's account tools").toBe(0);
-    expect(shown.labels).toEqual(["Account menu", "Language", "Toggle theme"]);
+    expect(shown.labels).toEqual(["Account menu", "Language"]);
 
     await collapseSidebar(page);
     const probe = await page.evaluate(() => {
@@ -575,7 +576,7 @@ test.describe.serial("pdmux dashboard", () => {
     });
 
     expect(probe.columnTools, "the hidden column keeps a second copy of the account tools").toBe(0);
-    expect(probe.labels).toEqual(["Language", "Toggle theme", "Account menu"]);
+    expect(probe.labels).toEqual(["Language", "Account menu"]);
     expect(probe.afterFiles, "the account tools are not after the file explorer toggle").toBe(true);
     expect(probe.sameRow).toBe(true);
     expect(probe.insideWindow).toBe(true);
@@ -858,16 +859,17 @@ test.describe.serial("pdmux dashboard", () => {
     const sidebar = page.locator("[data-pdmux-sidebar]");
     const account = page.locator("[data-testid='toolbar-account']");
     const trigger = account.locator("[data-testid='shell-user']");
-    const theme = account.getByRole("button", { name: "Toggle theme" });
+    const language = account.getByRole("button", { name: "Language" });
     await expect(trigger).toBeVisible();
 
     // The hidden column draws no footer: one copy of the account controls, not a visible one
     // and a hidden one with the same test ids and tab stops.
     await expect(page.locator("[data-pdmux-sidebar-foot]")).toHaveCount(0);
 
-    // Since 0.17.21 a desktop dashboard draws language, theme and profile in the terminal
-    // toolbar (TC-PDUI-184), so the avatar is the last of those controls: on their row, to
-    // the RIGHT of the theme toggle, and not in the host column at all.
+    // Since 0.17.21 a desktop dashboard draws the language and the profile in the terminal
+    // toolbar (TC-PDUI-184; the theme is in the menu since TC-PDWEB-070), so the avatar is the
+    // last of those controls: on their row, to the RIGHT of the language switch, and not in the
+    // host column at all.
     await expect(sidebar.locator("[data-testid='shell-user']")).toHaveCount(0);
     const box = await page.evaluate(() => {
       const user = document.querySelector("[data-testid='toolbar-account'] [data-testid='shell-user']")?.getBoundingClientRect();
@@ -881,12 +883,12 @@ test.describe.serial("pdmux dashboard", () => {
     });
     expect(box.userRight, "the avatar is not the last account control").toBe(box.lastRight);
     expect(box.userRight).toBeLessThanOrEqual(page.viewportSize()?.width ?? Infinity);
-    const themeBox = await theme.evaluate((node) => {
+    const languageBox = await language.evaluate((node) => {
       const rect = node.getBoundingClientRect();
       return { right: Math.round(rect.right), top: Math.round(rect.top) };
     });
-    expect(box.userRight).toBeGreaterThan(themeBox.right);
-    expect(Math.abs(box.userTop - themeBox.top), "the avatar left the theme toggle's row").toBeLessThanOrEqual(4);
+    expect(box.userRight).toBeGreaterThan(languageBox.right);
+    expect(Math.abs(box.userTop - languageBox.top), "the avatar left the language switch's row").toBeLessThanOrEqual(4);
     await expectOnScreen(trigger, "user menu trigger");
     await expectViewportBound(page);
 
@@ -897,6 +899,8 @@ test.describe.serial("pdmux dashboard", () => {
       await expect(page.locator("[data-testid='shell-user-account']")).toBeVisible({ timeout: 1000 });
     }).toPass({ timeout: 15_000 });
     await expectOnScreen(page.locator("[data-testid='shell-user-identity']"), "identity block");
+    // The toolbar has no theme button any more, so its menu is where the theme is.
+    await expectOnScreen(page.locator("[data-testid='shell-user-theme']"), "theme choice");
     await expectOnScreen(page.locator("[data-testid='shell-user-account']"), "account item");
     await expect(page.locator("[data-testid='shell-user-signout']")).toBeVisible();
     await page.keyboard.press("Escape");

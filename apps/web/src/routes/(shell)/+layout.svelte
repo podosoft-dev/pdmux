@@ -29,7 +29,6 @@
   } from "@pdmux/core";
   import LanguageSwitch from "#lib/components/language-switch.svelte";
   import ImpersonationBanner from "#lib/components/impersonation-banner.svelte";
-  import ThemeToggle from "#lib/components/theme-toggle.svelte";
   import { toast } from "svelte-sonner";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Toaster } from "#lib/components/ui/sonner/index.js";
@@ -425,12 +424,14 @@
   </main>
 </div>
 
-<!-- Who is signed in, and the two preferences every screen needs within one click. -->
+<!-- Who is signed in (the row opens the account menu, which holds the theme) and the language,
+     which stays one tap away: someone who lands in a language they cannot read finds a globe
+     without reading a menu. The managed switch is 36px, so under a finger it gets the 44px the
+     column's rows have. -->
 {#snippet sidebarFoot()}
-  <div class="flex min-w-0 items-center gap-0.5" data-testid="shell-sidebar-user">
+  <div class="flex min-w-0 items-center gap-0.5 pointer-coarse:[&>button:last-child]:size-11" data-testid="shell-sidebar-user">
     <ShellUserMenu user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} variant="row" />
     <LanguageSwitch />
-    <ThemeToggle />
   </div>
 {/snippet}
 
