@@ -1,6 +1,7 @@
 import { test, expect } from "../helpers/pdmux-test";
 import { hydrated, ready } from "../helpers/hydration";
 import { readLayout, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
+import { mockApprovals, workflowsOn } from "../helpers/attention";
 import { MENU_COPY, expectColumn, expectMenu, mockAppearance, mockColumnFleet, probeColumn, probeMenu, setPanel, showFirstHost } from "../helpers/shell-column";
 
 /**
@@ -49,6 +50,46 @@ test.describe("[TC-PDWEB-069] the host column on a desktop", () => {
     await openColumn(page, request, { sidebarWidth: 180, hostPanelOpen: false });
     expectColumn(await probeColumn(page), 1);
     await page.locator("[data-pdmux-sidebar]").screenshot({ path: test.info().outputPath("column-narrow.png") });
+  });
+
+  // Measured before (2026-12-10, the review's admin at 1440×900): a saved 235px column in Korean
+  // kept one column of six rows, because a container query at 17rem decided, sized for English
+  // with a "99+" beside "Workflows". The labels decide now, and the count takes no row width.
+  test("at a 235px column in Korean the menu keeps two columns, and a 99+ count sits on the icon", { tag: "@exclusive" }, async ({ page, request, baseURL }) => {
+    const restore = await workflowsOn(request);
+    try {
+      await mockAppearance(page, { theme: "light", locale: "ko" });
+      await page.context().addCookies([{ name: "locale", value: "ko", url: baseURL ?? "http://localhost:5001" }]);
+      await mockApprovals(page, 120);
+      await openColumn(page, request, { sidebarWidth: 235, hostPanelOpen: false });
+      const count = page.getByTestId("shell-nav-count");
+      await expect(count.locator("[aria-hidden='true']")).toHaveText("99+");
+      expectColumn(await probeColumn(page), 2);
+
+      const box = await page.evaluate(() => {
+        const rect = (el: Element | null): { left: number; right: number; top: number; bottom: number } => {
+          const r = el!.getBoundingClientRect();
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+        };
+        const entry = document.querySelector("[data-testid='shell-nav-workflows']");
+        return {
+          row: rect(entry),
+          icon: rect(entry!.querySelector("svg")),
+          label: rect(entry!.querySelector("[data-pdmux-nav-label]")),
+          count: rect(document.querySelector("[data-testid='shell-nav-count']")),
+        };
+      });
+      expect(box.count.right, "the count covers the label").toBeLessThanOrEqual(box.label.left + 0.5);
+      expect(box.count.left, "the count runs out of its row (the row clips it)").toBeGreaterThanOrEqual(box.row.left - 0.5);
+      expect(box.count.top, "the count runs out of its row (the row clips it)").toBeGreaterThanOrEqual(box.row.top - 0.5);
+      expect(box.count.top < box.icon.top && box.count.left < box.icon.right && box.count.right > box.icon.right, "the count is not on the icon's top-right corner").toBe(true);
+      // Drawn before the label, spoken after it, with the count in full.
+      const label = (await page.locator("[data-testid='shell-nav-workflows'] [data-pdmux-nav-label]").textContent())?.trim() ?? "";
+      await expect(page.getByTestId("shell-nav-workflows")).toHaveAccessibleName(new RegExp(`^${label}\\s.*120`));
+      await page.locator("[data-pdmux-sidebar]").screenshot({ path: test.info().outputPath("column-235-ko.png") });
+    } finally {
+      await restore();
+    }
   });
 });
 

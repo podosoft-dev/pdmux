@@ -57,6 +57,7 @@
   import HostPanel from "./host-panel.svelte";
   import { panelHostId } from "../host-panel.js";
   import AttentionCount from "./attention-count.svelte";
+  import { navColumns, type NavColumns } from "../nav-columns";
   import { ATTENTION_FILL } from "../attention";
 
   let {
@@ -173,6 +174,38 @@
     return () => observer.disconnect();
   });
 
+  /**
+   * The main menu's columns, from its labels (TC-PDWEB-069, `nav-columns.ts`). Each entry's whole
+   * width is the label's start in its row, the label untruncated and the row's end padding: it does
+   * not depend on the column it is in, so choosing a column count cannot change it (no loop). A
+   * label's box changes with the language and the font, so the labels are observed with the menu.
+   */
+  let menu = $state<HTMLElement | null>(null);
+  let columns = $state<NavColumns>(2);
+  let measured = $state(false);
+  $effect(() => {
+    const element = menu;
+    if (!element) return;
+    void entries.map((entry) => entry.label).join();
+    const measure = (): void => {
+      const needs = [...element.querySelectorAll<HTMLElement>("[data-pdmux-item='nav']")].map((row) => {
+        const label = row.querySelector<HTMLElement>("[data-pdmux-nav-label]");
+        if (!label) return 0;
+        const box = label.getBoundingClientRect();
+        return Math.ceil(box.left - row.getBoundingClientRect().left + Math.max(box.width, label.scrollWidth) + parseFloat(getComputedStyle(row).paddingRight));
+      });
+      const list = element.firstElementChild;
+      columns = navColumns(needs, element.clientWidth, list ? parseFloat(getComputedStyle(list).columnGap) || 0 : 0);
+      measured = true;
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    for (const label of element.querySelectorAll("[data-pdmux-nav-label]")) observer.observe(label);
+    measure();
+    void document.fonts?.ready.then(measure);
+    return () => observer.disconnect();
+  });
+
   const countWords = (count: number): string => fmt(i18n.t.workflows.approval.inboxCount, { count });
   // The count is drawn before the label (on the icon) and spoken after it, joined as a host row's parts are.
   const nameOf = (entry: Entry): string | undefined => (entry.count ? `${entry.label} · ${countWords(entry.count)}` : undefined);
@@ -250,11 +283,17 @@
           took 284px on a phone, so the servers tab showed the menu and the host panel and no host
           at all. Three rows of two keep the same entries, icons and words at both densities (32px
           rows, 44px under a finger). A column is as wide as its widest entry (`max-content`) and they
-          share what is left, so no label is cut; below 17rem the two widest entries (English
-          "Workflows" with a "99+" count beside "Terminals", 266px) no longer fit, so it is one column.
+          share what is left, so no label is cut. It is one column only when the labels say so
+          (`columns`, measured above); before that first measure the halves truncate rather than
+          overflow.
         -->
-        <nav aria-label={copy.label} class="@container" data-testid="shell-nav">
-          <Sidebar.Menu class="grid grid-cols-1 gap-1 @min-[17rem]:grid-cols-[repeat(2,minmax(max-content,1fr))]">
+        <nav bind:this={menu} aria-label={copy.label} data-testid="shell-nav" data-pdmux-columns={columns}>
+          <Sidebar.Menu
+            class={[
+              "grid gap-1",
+              columns === 1 ? "grid-cols-1" : measured ? "grid-cols-[repeat(2,minmax(max-content,1fr))]" : "grid-cols-2"
+            ]}
+          >
             {#each entries as entry (entry.id)}
               <Sidebar.MenuItem>
                 {#if entry.href}
