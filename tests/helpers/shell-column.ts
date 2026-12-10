@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { mockHost, mockMetricHistory, type MockHost } from "./fleet";
 export { mockAppearance } from "./appearance";
 
@@ -242,4 +242,21 @@ export function expectMenu(probe: MenuProbe, itemMin: number, copy: (typeof MENU
     expect(item.ratio, `"${item.text}" reads below 4.5:1`).toBeGreaterThanOrEqual(4.5);
   }
   for (const label of probe.labels) expect(label.ratio, `"${label.text}" reads below 4.5:1`).toBeGreaterThanOrEqual(4.5);
+}
+
+/**
+ * A region that ends mid-row says there is more below (`more-below.ts`): it fades while more is
+ * hidden, and the fade goes once its end is scrolled into view.
+ */
+export async function expectMoreBelow(region: Locator, name: string): Promise<void> {
+  const fade = (): Promise<{ more: boolean; mask: string }> =>
+    region.evaluate((el) => {
+      const style = getComputedStyle(el) as CSSStyleDeclaration & { webkitMaskImage?: string };
+      return { more: el.scrollHeight - el.clientHeight - el.scrollTop > 1, mask: style.maskImage || style.webkitMaskImage || "none" };
+    });
+  const before = await fade();
+  expect(before.more, `${name} is not clipped here, so its fade is unmeasured`).toBe(true);
+  expect(before.mask, `${name} ends mid-row with nothing to say it scrolls`).toContain("linear-gradient");
+  await region.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect.poll(async () => (await fade()).mask, { message: `${name} stays faded once its end is in view` }).toBe("none");
 }

@@ -58,6 +58,7 @@
   import { panelHostId } from "../host-panel.js";
   import AttentionCount from "./attention-count.svelte";
   import { navColumns, type NavColumns } from "../nav-columns";
+  import { MORE_BELOW, watchMoreBelow } from "../more-below.js";
   import { ATTENTION_FILL } from "../attention";
 
   let {
@@ -174,6 +175,12 @@
     return () => observer.disconnect();
   });
 
+  // The list fades while more is below (`more-below.ts`), as the host panel's body does.
+  $effect(() => {
+    if (!content) return;
+    return watchMoreBelow(content);
+  });
+
   /**
    * The main menu's columns, from its labels (TC-PDWEB-069, `nav-columns.ts`). Each entry's whole
    * width is the label's start in its row, the label untruncated and the row's end padding: it does
@@ -273,7 +280,7 @@
     -->
     <Sidebar.Content
       bind:ref={content}
-      class="gap-0 [scrollbar-gutter:stable] [scrollbar-width:thin]"
+      class={`gap-0 [scrollbar-gutter:stable] [scrollbar-width:thin] ${MORE_BELOW}`}
       style={`--pdmux-inset:${Math.max(0, 8 - gutter)}px;${listMin ? `flex:1 1 ${listMin}px` : ""}`}
     >
       {#if chrome}
