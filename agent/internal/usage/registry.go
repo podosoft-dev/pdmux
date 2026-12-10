@@ -26,6 +26,10 @@ type RegistryOptions struct {
 	ReadFile ReadFileFunc
 	ProcDir  string
 	Now      func() int64
+	// Getenv reads this agent's environment; nil is os.Getenv. Only
+	// `CLAUDE_CONFIG_DIR` is read, to find the claude snapshot where the status
+	// line wrapper writes it.
+	Getenv func(string) string
 }
 
 // GenericSnapshotPath is where a wrapper for an unknown provider drops its
@@ -83,10 +87,18 @@ func NewProvider(id string, options RegistryOptions) Provider {
 			NewRPCCLIProvider(RPCCLIOptions{ID: id, ProcDir: options.ProcDir, Now: options.Now, Home: home}),
 		)
 	case "claude":
+		// `pdmux-agent usage statusline` writes it (statusline.go). The directory is
+		// Claude Code's own, so an agent that does not share the CLI's
+		// CLAUDE_CONFIG_DIR looks in ~/.claude and finds nothing — USAGE-COLLECTION.md.
+		getenv := options.Getenv
+		if getenv == nil {
+			getenv = os.Getenv
+		}
+		dir := ClaudeConfigDir(home, getenv)
 		return NewSnapshotFileProvider(SnapshotFileOptions{
 			ID:        id,
-			Path:      filepath.Join(home, ".claude", "pdmux-usage.json"),
-			Fallbacks: legacySnapshotPaths(filepath.Join(home, ".claude")),
+			Path:      filepath.Join(dir, ClaudeSnapshotName),
+			Fallbacks: legacySnapshotPaths(dir),
 			ReadFile:  options.ReadFile,
 			ProcDir:   options.ProcDir,
 			Now:       options.Now,

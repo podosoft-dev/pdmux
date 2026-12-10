@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -50,6 +51,12 @@ accurate than reading its screen. install merges only entries it owns into the
 CLI's settings and prints what it changed; uninstall removes exactly those.
 --project writes the project's settings instead of your own. Codex runs a new
 hook only after you review and trust it with /hooks.
+
+For Claude Code, install also wraps your own status line: Claude reports its
+plan limits only to the status line, and the wrapper records them, then runs
+the status line you had and prints only its output. Your status line is kept in
+pdmux-statusline.json beside settings.json, and uninstall puts it back.
+--dry-run shows both changes without making them.
 `
 
 // hookFile is where one CLI's hooks live.
@@ -106,15 +113,28 @@ func commandHooks(argv []string, deps Deps) int {
 	failed := false
 	for _, provider := range providers {
 		file := hookFileFor(provider, project, deps.Home, getenv)
+		// The status line is the account's, not a project's: only your own settings carry it.
+		wrapStatusline := provider == "claude" && project == ""
 		var err error
 		switch action {
 		case "status":
 			fmt.Fprintf(deps.Stdout, "%-9s %s  %s\n", provider, hookStatus(file, deps.Executable), file.path)
+			if wrapStatusline {
+				fmt.Fprintf(deps.Stdout, "%-9s statusline %s  %s\n", provider, statuslineStatus(file.path, deps.Executable), file.path)
+			}
 			continue
 		case "install":
 			err = applyHooks(file, deps.Executable, true, dryRun, deps.Stdout)
+			if err == nil && wrapStatusline {
+				err = applyStatusline(file.path, deps.Executable, true, dryRun, deps.Stdout)
+			}
 		case "uninstall":
-			err = applyHooks(file, deps.Executable, false, dryRun, deps.Stdout)
+			if wrapStatusline {
+				err = applyStatusline(file.path, deps.Executable, false, dryRun, deps.Stdout)
+			}
+			if err == nil {
+				err = applyHooks(file, deps.Executable, false, dryRun, deps.Stdout)
+			}
 		}
 		if err != nil {
 			fmt.Fprintf(deps.Stderr, "%s: %s: %v\n", provider, file.path, err)
@@ -385,6 +405,194 @@ func stripOurs(group json.RawMessage, provider string) (json.RawMessage, error) 
 	}
 	object.set("hooks", list)
 	return object.MarshalJSON()
+}
+
+// statuslineStorePath is where install keeps the status line it replaced: beside the
+// settings file, which is where `usage statusline` looks for it (CLAUDE_CONFIG_DIR).
+func statuslineStorePath(settingsPath string) string {
+	return filepath.Join(filepath.Dir(settingsPath), statuslineStoreName)
+}
+
+// readStatusline is the settings file and its `statusLine`: the object (nil when
+// absent or null) and its command.
+func readStatusline(settingsPath string) (settings *orderedObject, exists bool, line *orderedObject, command string, err error) {
+	before, err := os.ReadFile(settingsPath)
+	exists = err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil, "", err
+	}
+	settings = &orderedObject{values: map[string]json.RawMessage{}}
+	if len(bytes.TrimSpace(before)) > 0 {
+		if settings, err = parseObject(before); err != nil {
+			return nil, exists, nil, "", fmt.Errorf("not a JSON object, so not editing it: %w", err)
+		}
+	}
+	raw := settings.get("statusLine")
+	if raw == nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return settings, exists, nil, "", nil
+	}
+	if line, err = parseObject(raw); err != nil {
+		return settings, exists, nil, "", fmt.Errorf("`statusLine` is not an object: %w", err)
+	}
+	_ = json.Unmarshal(line.get("command"), &command)
+	return settings, exists, line, command, nil
+}
+
+func statuslineStatus(settingsPath, executable string) string {
+	_, _, line, command, err := readStatusline(settingsPath)
+	switch {
+	case err != nil:
+		return "unreadable (" + err.Error() + ")"
+	case line == nil || !statuslineOurs(command):
+		return "not wrapped"
+	case command != statuslineCommand(executable):
+		return "wrapped for another binary"
+	}
+	data, err := os.ReadFile(statuslineStorePath(settingsPath))
+	switch {
+	case err != nil:
+		return "wrapped, but your own status line was not recorded"
+	case bytes.Equal(bytes.TrimSpace(data), []byte("null")):
+		return "wrapped (you had no status line of your own)"
+	}
+	return "wrapped (your status line runs inside it)"
+}
+
+// applyStatusline wraps Claude Code's status line in `usage statusline`, or puts the
+// person's own back.
+//
+// ⚠ NEVER TWICE. A status line that is already this wrapper is left as it is (only
+// its binary path follows the one installing), and the kept original is not touched:
+// wrapping the wrapper would record the wrapper as the person's own status line and
+// lose theirs for good. The original is written before settings.json, so a failure
+// between the two leaves a status line that still works.
+func applyStatusline(settingsPath, executable string, install, dryRun bool, out io.Writer) error {
+	settings, exists, line, command, err := readStatusline(settingsPath)
+	if err != nil {
+		return err
+	}
+	storePath := statuslineStorePath(settingsPath)
+	wrapped := line != nil && statuslineOurs(command)
+	var store []byte
+	if install {
+		if runtime.GOOS == "windows" {
+			// Claude Code runs a Windows status line through Git Bash or PowerShell, and
+			// the wrapper runs the original with /bin/sh.
+			fmt.Fprintf(out, "%-9s statusline left as it is (not wrapped on Windows)  %s\n", "claude", settingsPath)
+			return nil
+		}
+		next := &orderedObject{values: map[string]json.RawMessage{}}
+		switch {
+		case wrapped && command == statuslineCommand(executable):
+			fmt.Fprintf(out, "%-9s statusline unchanged  %s\n", "claude", settingsPath)
+			return nil
+		case wrapped:
+			next = line
+		case line != nil:
+			var kind string
+			if raw := line.get("type"); raw != nil && json.Unmarshal(raw, &kind) != nil || kind != "command" || strings.TrimSpace(command) == "" {
+				fmt.Fprintf(out, "%-9s statusline left as it is (not a command)  %s\n", "claude", settingsPath)
+				return nil
+			}
+			if store, err = indentJSON(settings.get("statusLine")); err != nil {
+				return err
+			}
+			for _, key := range line.keys {
+				next.set(key, line.get(key))
+			}
+		default:
+			store = []byte("null\n")
+			next.set("type", json.RawMessage(`"command"`))
+		}
+		next.set("command", json.RawMessage(jsString(statuslineCommand(executable))))
+		encoded, err := next.MarshalJSON()
+		if err != nil {
+			return err
+		}
+		settings.set("statusLine", encoded)
+	} else {
+		if !wrapped {
+			// A wrapper the person has since replaced leaves only a stale copy behind.
+			if _, err := os.Stat(storePath); err == nil && !dryRun {
+				if err := os.Remove(storePath); err != nil {
+					return err
+				}
+			}
+			fmt.Fprintf(out, "%-9s statusline not wrapped  %s\n", "claude", settingsPath)
+			return nil
+		}
+		original, readErr := os.ReadFile(storePath)
+		var kept *orderedObject
+		if readErr == nil && !bytes.Equal(bytes.TrimSpace(original), []byte("null")) {
+			kept, _ = parseObject(bytes.TrimSpace(original))
+		}
+		if kept != nil {
+			encoded, err := kept.MarshalJSON()
+			if err != nil {
+				return err
+			}
+			settings.set("statusLine", encoded)
+		} else {
+			if readErr != nil || !bytes.Equal(bytes.TrimSpace(original), []byte("null")) {
+				fmt.Fprintf(out, "%-9s statusline: your own was not recorded in %s, so none is put back\n", "claude", storePath)
+			}
+			settings.remove("statusLine")
+		}
+	}
+	var after []byte
+	if len(settings.keys) > 0 {
+		encoded, err := settings.MarshalJSON()
+		if err != nil {
+			return err
+		}
+		if after, err = indentJSON(encoded); err != nil {
+			return err
+		}
+	}
+	verb := "wrapped"
+	if !install {
+		verb = "restored"
+	}
+	if dryRun {
+		fmt.Fprintf(out, "%-9s statusline would be %s  %s\n", "claude", verb, settingsPath)
+		if after != nil {
+			fmt.Fprintf(out, "%s\n", after)
+		}
+		if store != nil {
+			fmt.Fprintf(out, "%-9s your status line would be kept in %s:\n%s\n", "claude", storePath, store)
+		}
+		return nil
+	}
+	if store != nil {
+		if err := writeAtomic(storePath, store, false); err != nil {
+			return err
+		}
+	}
+	if after == nil {
+		if err := os.Remove(settingsPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	} else if err := writeAtomic(settingsPath, after, exists); err != nil {
+		return err
+	}
+	if !install {
+		if err := os.Remove(storePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	fmt.Fprintf(out, "%-9s statusline %s  %s\n", "claude", verb, settingsPath)
+	return nil
+}
+
+// indentJSON is a value as this package writes a settings file: two-space indent and
+// a final newline.
+func indentJSON(compact []byte) ([]byte, error) {
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, compact, "", "  "); err != nil {
+		return nil, err
+	}
+	pretty.WriteByte('\n')
+	return pretty.Bytes(), nil
 }
 
 // writeAtomic replaces a file through a sibling temporary, keeping its mode.

@@ -193,6 +193,9 @@ Commands:
             titles. install merges only its own entries and prints the files it
             changed; uninstall removes exactly those. (The CLIs run
             ` + "`pdmux-agent hook <cli>`" + `; it records a state and prints nothing.)
+            For Claude Code it also wraps your status line, the only place
+            Claude reports its plan limits (` + "`pdmux-agent usage statusline`" + `),
+            and uninstall puts your own status line back.
   verify    Dial the server and exit 0 only if it answered with a welcome frame.
   instances List every agent installed on this machine — its config, its service
             unit and whether a server has ever accepted it — and flag what does

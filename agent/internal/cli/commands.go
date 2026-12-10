@@ -145,6 +145,9 @@ func Main(ctx context.Context, argv []string, deps Deps) int {
 	if len(argv) > 0 && argv[0] == "hooks" {
 		return commandHooks(argv[1:], deps)
 	}
+	if len(argv) > 0 && argv[0] == "usage" {
+		return commandUsage(argv[1:], deps)
+	}
 	args := Parse(argv)
 	if len(args.Unknown) > 0 {
 		// Refused, not ignored: a mistyped flag in a unit file (`--sever`) would

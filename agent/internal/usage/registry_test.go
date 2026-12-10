@@ -7,6 +7,9 @@ import (
 )
 
 func TestRegistry(t *testing.T) {
+	// The snapshot follows Claude Code's own directory; this agent's environment must not
+	// move it under these paths.
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Run("[TC-PDAGENT-020] gives an unknown provider a generic snapshot path", func(t *testing.T) {
 		// This is what makes a new CLI an integration rather than a release: a
 		// wrapper writes one small JSON file and the agent already reads it.
@@ -92,6 +95,7 @@ func TestRegistry(t *testing.T) {
 }
 
 func TestSnapshotFallbacks(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	// A statusline wrapper outlives the deployment that told the operator to install it.
 	// Measured on this fleet: a wrapper from the predecessor tool wrote a valid snapshot
 	// every few seconds into `dev-ws-usage.json` while the agent read `pdmux-usage.json`,
