@@ -47,7 +47,7 @@ touching a credential**. There is no reason to take the one that only adds expos
 | Method | Where | What of theirs we depend on | What a person must do |
 |---|---|---|---|
 | **Session transcript** | the CLI's conversation log at `…/sessions/YYYY/MM/DD/*.jsonl` | the transcript **path convention** and the **field names** of the limit record inside it | nothing |
-| **Snapshot file** | a small JSON a wrapper writes | the statusline **payload shape** | install the wrapper once |
+| **Snapshot file** | a small JSON a wrapper writes | the statusline **payload shape** | install the wrapper once (`pdmux-agent hooks install --provider claude`) |
 | **Running the CLI** (fallback) | spawn `app-server`, speak JSON-RPC | the **RPC method name and response shape** | nothing |
 
 Read cost (measured):
@@ -73,6 +73,76 @@ Read cost (measured):
 And **name a window by its length, not by its slot.** `primary`/`secondary` is not the
 window's identity — accounts exist where the weekly window arrives in `primary` and
 `secondary` is empty. Decide by length in minutes.
+
+### The Claude Code status line wrapper
+
+Claude Code tells its plan limits to one place: the JSON it pipes into the person's status
+line command. `rate_limits.five_hour` and `rate_limits.seven_day` each carry
+`used_percentage` (0–100) and `resets_at` (epoch seconds). The object is absent before the
+session's first response and for accounts without a plan limit, and each window can be absent
+on its own. Checked on 2026-12-10 against the status line documentation and a real payload
+from Claude Code 2.1.341, whose account had `seven_day` and no `five_hour`.
+
+`pdmux-agent usage statusline` is that command:
+
+1. It reads the payload and writes `pdmux-usage.json` in Claude Code's configuration directory
+   (`CLAUDE_CONFIG_DIR`, else `~/.claude`). The write goes through a sibling temporary and a
+   rename, at mode 0600. The file holds `ts`, `five_hour` and `seven_day`, each with `used_pct`,
+   `remaining_pct` and `resets_at`, and keeps an `account` label already in the file. A payload
+   without numbers writes nothing, so the last numbers stay.
+
+   ⚠ **A payload's numbers are as old as that session's last response, not as old as the payload.**
+   Claude Code hands every session's status line the limits that session last saw, and an idle
+   session redraws too. Measured 2026-12-10, one account on three hosts: an idle session wrote 4%
+   used a minute after another session had written 28% of the same weekly window. Usage within a
+   window only grows, so the wrapper never steps back. A lower number for the same reset, or a number
+   for an earlier reset while the stored window is still open, keeps the stored number. A payload
+   that improves on nothing writes nothing, so `ts` stays the time the newest number arrived.
+2. It runs the person's own status line command with the same bytes on stdin, through
+   `/bin/sh -c`, which is how Claude Code runs it (checked on 2.1.341, Linux). That command's
+   stdout, stderr and exit code come back unchanged.
+
+⚠ **It fails open and prints nothing of its own.** A payload that is not JSON, a directory it
+cannot write or a panic in the recorder still runs the original. It opens no connection and
+starts nothing but that one command. If the original turns out to call the wrapper back, the
+inner run stops there (`PDMUX_STATUSLINE_WRAPPED`) instead of starting itself forever.
+
+`pdmux-agent hooks install --provider claude` puts it in place, with the same merge-and-print
+behaviour as the hooks, and `--dry-run` shows both changes:
+
+- **What it changes:** your own `settings.json`'s `statusLine`. The command is replaced; `padding`,
+  `refreshInterval` and every other key stay yours. The original object is kept verbatim in
+  `pdmux-statusline.json` beside `settings.json`, or `null` when there was none.
+- **Never twice:** a status line that is already the wrapper is left alone, apart from its binary
+  path, which follows the binary that ran install. The kept copy is never overwritten with the
+  wrapper.
+- **Undo and check:** `uninstall` writes the kept object back, or removes `statusLine` when there
+  was none, then deletes the copy. A wrapper you have since replaced with something else is yours,
+  and uninstall leaves it. `status` says which of these you are in.
+- **Where it does not apply:** not with `--project`, because the status line is the account's. Not
+  on Windows, where Claude Code runs a status line through Git Bash or PowerShell.
+
+⚠ **The command names the binary that ran install, so run install from a path that stays.** Use
+the binary the agent's service runs, not a copy you will delete. If that path disappears, the
+shell prints an error to stderr and the person's status line goes blank.
+
+⚠ **A host with no status line of its own gets one that prints nothing.** Claude Code stops showing
+some footer hints, `? for shortcuts` among them, once any status line is configured (status line
+documentation, 2026-12-10).
+
+**The row is as old as the snapshot.** The agent reports the snapshot's `ts` as the row's `ts`, so
+when Claude Code has not drawn its status line for two hours the row is dimmed. Until then it is
+read as current. The agent finds the directory from its own environment. An agent that does not
+share the CLI's `CLAUDE_CONFIG_DIR` looks in `~/.claude`.
+
+⚠ **`~/.claude.json`'s `cachedUsageUtilization` is not read.** It looks like a free fallback, but:
+
+- **It does not refresh in normal use.** On 2026-12-10 it was 9.9 and 6.2 days old on two hosts
+  where Claude ran every day, and absent on a third.
+- **What it held was already gone.** Its windows had already reset, so at best it adds nothing. At
+  worst it shows a weekly number from days ago.
+- **It holds more than the numbers.** The file keeps the account's id and other account metadata
+  beside them.
 
 ### Which account the numbers belong to
 
