@@ -2204,7 +2204,7 @@
       "running": "{n} running",
       "approvals": "{n} awaiting approval",
       "off": "Switched off on this server",
-      "runs": "Runs · last 24 hours",
+      "runs": "24h runs",
       "succeeded": "{n} succeeded",
       "failed": "{n} failed",
       "atLeast": "{n}+"

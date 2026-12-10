@@ -38,6 +38,10 @@ test("[TC-PDWEB-063][TC-PDWEB-064] the dashboard fits a phone, and its tab bar s
       mainBottom: main.getBoundingClientRect().bottom,
       tabsTop: tabs?.getBoundingClientRect().top ?? null,
       kpiColumns: new Set(kpis.map((card) => Math.round(card.left))).size,
+      // Each label beside its icon on one line: "runs in the last 24 hours" used to wrap at 320.
+      kpiLabelLines: [...document.querySelectorAll("[data-testid^='overview-kpi-'] [data-slot='card-description'] > :is(a, span)")].map((label) =>
+        Math.round(label.getBoundingClientRect().height / parseFloat(getComputedStyle(label).lineHeight)),
+      ),
       openHeight: open.height,
     };
   });
@@ -46,6 +50,7 @@ test("[TC-PDWEB-063][TC-PDWEB-064] the dashboard fits a phone, and its tab bar s
   expect(geometry.tabsTop).not.toBeNull();
   expect(geometry.mainBottom).toBeLessThanOrEqual((geometry.tabsTop ?? 0) + 0.5);
   expect(geometry.kpiColumns).toBe(2);
+  expect(geometry.kpiLabelLines).toEqual([1, 1, 1, 1]);
   expect(geometry.openHeight, "a session's name is a fingertip target").toBeGreaterThanOrEqual(44);
 
   // The terminal tab goes to the moved grid, on its terminal region.

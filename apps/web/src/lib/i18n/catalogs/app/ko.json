@@ -2204,7 +2204,7 @@
       "running": "실행 중 {n}",
       "approvals": "승인 대기 {n}",
       "off": "이 서버에서 꺼져 있음",
-      "runs": "실행 · 최근 24시간",
+      "runs": "24시간 실행",
       "succeeded": "성공 {n}",
       "failed": "실패 {n}",
       "atLeast": "{n}+"
