@@ -147,14 +147,28 @@
   // that changes it (a different zoom, a different screen).
   let content = $state<HTMLElement | null>(null);
   let gutter = $state(0);
+  /**
+   * How tall the region must be to show the menu and the first host whole: the first host row's
+   * bottom, measured from the region's top. It is the region's flex basis, and the host panel
+   * below shrinks ten thousand times faster, so on a short column the panel gives up its body before
+   * the list loses its first row (2026-12-10: at 320×568 the open panel and a six-row menu left
+   * no host row at all). It depends on the region's width, never its height, so it cannot loop.
+   */
+  let listMin = $state(0);
   $effect(() => {
     const element = content;
     if (!element) return;
+    void rows.length;
+    void chrome;
     const measure = (): void => {
       gutter = element.offsetWidth - element.clientWidth;
+      const top = element.getBoundingClientRect().top - element.scrollTop;
+      const first = element.querySelector("[data-pdmux-item='host'], [data-pdmux-empty='hosts']") ?? element.querySelector("[data-testid='shell-hosts-label']");
+      listMin = first ? Math.ceil(first.getBoundingClientRect().bottom - top) : 0;
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    for (const child of element.children) observer.observe(child);
     measure();
     return () => observer.disconnect();
   });
@@ -223,7 +237,7 @@
     <Sidebar.Content
       bind:ref={content}
       class="gap-0 [scrollbar-gutter:stable] [scrollbar-width:thin]"
-      style={`--pdmux-inset:${Math.max(0, 8 - gutter)}px`}
+      style={`--pdmux-inset:${Math.max(0, 8 - gutter)}px;${listMin ? `flex:1 1 ${listMin}px` : ""}`}
     >
       {#if chrome}
       <Sidebar.Group class="pe-(--pdmux-inset) pb-0">

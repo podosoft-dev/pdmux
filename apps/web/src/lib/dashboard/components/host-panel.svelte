@@ -6,7 +6,15 @@
    * The column keeps one line per host, so these figures moved to the overview page and were
    * then a page away from the terminals they explain. Folded, the panel is one line (the
    * host and its CPU/MEM); unfolded, it takes at most 40% of the column and scrolls on its
-   * own, so the host list above it is never covered. The rows are the package's content
+   * own, so the host list above it is never covered.
+   *
+   * ⚠ IT SHRINKS FIRST. The list region's basis is the height that shows its menu and first
+   * host (`shell-sidebar.svelte`); this section shrinks with ten thousand times the weight (a
+   * shrink factor is scaled by the basis, and at 100 the list still lost a pixel) and
+   * stops at its header: the head's 32px (44px under a finger) + `p-2` + the border. Not
+   * `min-h-min`: a min-content minimum is the whole body and beats `max-h-[40%]` (measured: 267px
+   * of a 520px column). The body below has `min-h-0` and scrolls. Measured on a 320×568 phone
+   * before this: the open panel took 208px and no host row was left. The rows are the package's content
    * components (`ResourceRow`, `UsageGaugeRow`), the same drawing as the overview's host card.
    */
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
@@ -77,7 +85,7 @@
   {#snippet child({ props: collapsible })}
     <section
       {...collapsible}
-      class="border-sidebar-border flex max-h-[40%] min-h-0 flex-none flex-col border-t p-2"
+      class="border-sidebar-border flex max-h-[40%] min-h-[calc(2rem+1rem+1px)] flex-[0_10000_auto] flex-col border-t p-2 pointer-coarse:min-h-[calc(2.75rem+1rem+1px)]"
       aria-label={copy.title}
       data-testid="shell-host-panel"
       data-pdmux-panel-open={open ? "true" : "false"}
