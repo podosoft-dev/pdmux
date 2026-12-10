@@ -76,6 +76,19 @@ What "idle", "busy" and "asking" look like on a CLI's screen, which process is t
 - **A server can add or replace profiles** in the agent's `config` (`aiProfiles`, at most 16): a
   new id is added, a built-in's id replaces that built-in. The schema checks lengths, not
   patterns, so the frame always applies.
+- **An organization defines its own programs** under Settings → AI programs (`GET /ai-programs`,
+  and `POST`, `PUT /ai-programs/:id` and `DELETE /ai-programs/:id` for administrators, each
+  audited). A definition is the command, the argv words for a model, an effort and each
+  permission mode (`{}` stands for the chosen value), process names, and optional RE2 patterns
+  for the ready, busy and asking screens. The server turns it into a profile, sends the
+  organization's profiles to its connected agents at once, and keeps a built-in's screen rules
+  when a definition with that id leaves the patterns empty; deleting that definition restores
+  the built-in. A program with no ready pattern can be typed but never finishes a `start`, so a
+  workflow that starts it is refused (`PROGRAM_NOT_DETECTED`).
+- **An empty model, effort or permission sends no flag.** The CLI then runs on its own default
+  (its config, its account). A value the program has no flag for is refused when a workflow is
+  saved (`PROGRAM_MODEL_UNSUPPORTED`, `PROGRAM_EFFORT_UNSUPPORTED`,
+  `PROGRAM_PERMISSION_UNSUPPORTED`), and the editor shows the same problems before Save.
 - **A profile that does not compile is off, and only that one.** The agent leaves it out, keeps
   the built-in of the same id if there is one, applies the rest of the config, and reports
   `ai.profile_invalid` on the host's card, naming the profile and the rule.

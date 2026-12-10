@@ -73,10 +73,10 @@ fills in a form for it.
 | Type | Does | Output |
 |---|---|---|
 | `trigger.manual` | a person starts it with inputs | `{ type }` |
-| `trigger.schedule` | `cron` (5 or 6 fields) in `timezone`; one run per minute of the schedule | `{ type }` |
+| `trigger.schedule` | `cron` (5 or 6 fields) in `timezone`; one run per minute of the schedule (§3.1) | `{ type }` |
 | `trigger.webhook` | a token URL, optional HMAC signature (§6) | `{ type }`; the body is `trigger.body` |
 | `session.pick` | a free session (§4) and a lease on it; waits in line when none fits | `hostId`, `sessionKey`, `sessionName`, `leaseId` |
-| `agent.start` | starts `program` with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; done when the CLI is ready for a prompt | `program`, `state`, `sentAt` |
+| `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model, effort or permission sends no flag, so the CLI uses its own default; done when the CLI is ready for a prompt | `program`, `state`, `sentAt` |
 | `agent.prompt` | pastes `text` (a template, at most 4084 bytes once filled in) and submits it | `textBytes`, `sentAt` |
 | `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent it | `state`, `since`, `model` |
 | `session.screen` | reads the session's screen | `lines` |
@@ -97,6 +97,25 @@ the same rules as a person's command.
 
 `notify` has no delivery channel yet. Until one is wired in, the step is `skipped` with
 `NOTIFIER_UNAVAILABLE` and the run continues.
+
+### 3.1 Schedules in the editor
+
+The editor never shows a cron or a time zone. A person picks a repeat (every few minutes, every
+few hours, every day, weekdays, chosen weekdays, a day of the month) and a time, read in the
+browser's time zone, and sees the schedule as a sentence with its next three runs. Anything else
+goes in an advanced cron field, still read in the browser's zone and still shown as a sentence.
+
+What is stored is the same schedule in UTC (`timezone: "UTC"`): the browser's offset is applied
+to the hour, and a time that crosses midnight moves the weekday or the day of the month with it
+(09:00 on Monday in Seoul is `0 0 * * 1`, 08:00 is `0 23 * * 0`). The offset is the one in force
+when the schedule is saved, so in a zone with daylight saving the run moves by an hour in local
+time for part of the year, which the editor says. A schedule that cannot be moved exactly (a day
+of the month past the 28th after the shift, a restricted month, both day fields) is stored in
+the browser's zone instead, and a schedule saved in another zone is shown in that zone with its
+name. `@pdmux/core` (`workflow-schedule.ts`) holds the conversion and its tests.
+
+Every other time a workflow screen shows (runs, steps, approvals) is in the browser's zone too,
+without a zone label.
 
 ## 4. Choosing a session
 
@@ -334,7 +353,8 @@ answers held in the API process.
 |---|---|
 | `/workflows` — list | every workflow, its trigger, switch, last run and the day's counts; the template gallery and import |
 | `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
-| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings |
+| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program |
+| Settings → AI programs | the built-in and the organization's programs, what each can be asked for, and add, change and delete for administrators ([AUTOMATION.md](AUTOMATION.md) §2.1) |
 | `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first |
 | header inbox | the approvals waiting on this person, answerable in place, on every shell screen |
 
