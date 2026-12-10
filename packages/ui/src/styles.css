@@ -1243,9 +1243,43 @@ button.pdmux-card-pane:focus-visible {
 	text-align: right;
 }
 
+/* A usage row never runs past its box. The windows travel together and drop under the name,
+   on the row's left edge, when they do not fit beside it; two windows need about 110px and the
+   narrowest column (180px) leaves the host panel about 40px beside `Claude`. Each window keeps
+   its word and its number (min-content), so a row wraps instead of cutting `58%` in half.
+   Scoped to usage rows: `.pdmux-row` is also every resource row, which must stay one line. */
+.pdmux-row[data-pdmux-agent] {
+	flex-wrap: wrap;
+	row-gap: 2px;
+}
+
+/* When the windows wrap among themselves beside the name, the name stays on the first line.
+   On a one-line row this is the centre it had: name, count and windows are all one line tall. */
+.pdmux-row[data-pdmux-agent] > .pdmux-agent-label,
+.pdmux-row[data-pdmux-agent] > .pdmux-agent-count {
+	align-self: flex-start;
+}
+
+.pdmux-gauges {
+	flex: 1 1 0;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px 5px;
+}
+
+/* Cut with an ellipsis, never mid-word, and drop under the name before it shrinks to a stub;
+   the whole sentence stays the text (so the accessible name) and the title. */
+.pdmux-meta[data-pdmux-empty='usage'] {
+	flex: 1 1 0;
+	min-width: min(100%, 6rem);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 .pdmux-gauge-wrap {
 	flex: 1 1 0;
-	min-width: 0;
 	display: flex;
 	align-items: center;
 	gap: 3px;

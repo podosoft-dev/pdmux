@@ -123,9 +123,11 @@
             </ul>
             <dl class="flex flex-col gap-1">
               {#if agentLine}
-                <div class="flex min-h-6 min-w-0 items-center gap-[5px]" data-testid="shell-host-panel-agent">
+                <!-- The version and its button travel together and drop under the label, on the row's
+                     left edge, when they do not fit beside it (the narrowest column, in Korean). -->
+                <div class="flex min-h-6 min-w-0 flex-wrap items-center gap-x-[5px] gap-y-1" data-testid="shell-host-panel-agent">
                   <dt class={LABEL}>{i18n.t.dash.agent.column}</dt>
-                  <dd class="flex min-w-0 flex-1 items-center gap-2">
+                  <dd class="flex flex-1 items-center gap-2">
                     <span class="font-medium tabular-nums">{agentLine.version}</span>
                     {#if row.host.update && row.host.update.kind !== "busy"}
                       <Button

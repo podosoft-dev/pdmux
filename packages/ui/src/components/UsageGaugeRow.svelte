@@ -48,6 +48,7 @@
 	<span class="pdmux-agent-label">{name}</span>
 	<b class="pdmux-agent-count" data-pdmux-count={row.processes}>{row.processes}</b>
 	{#if row.windows.length}
+		<span class="pdmux-gauges">
 		{#each row.windows as w (w.key)}
 			<!-- The percentages exist ONLY in this tooltip, which a finger cannot open, so the
 			     same text is the accessible name. -->
@@ -79,7 +80,10 @@
 				<b class="pdmux-metric-value" class:pdmux-low={w.low}>{w.pct}%</b>
 			</span>
 		{/each}
+		</span>
 	{:else}
-		<span class="pdmux-meta" data-pdmux-empty="usage">{tr('pdmux.usage.none', 'no budget reported')}</span>
+		<span class="pdmux-meta" data-pdmux-empty="usage" title={tr('pdmux.usage.none', 'no budget reported')}
+			>{tr('pdmux.usage.none', 'no budget reported')}</span
+		>
 	{/if}
 </li>

@@ -89,6 +89,33 @@ test.describe("[TC-PDWEB-067] the host panel under the column", () => {
     await expect(page.getByTestId("agent-update-popover")).toBeVisible();
   });
 
+  for (const width of [180, 234]) {
+    test(`at a ${width}px column every line fits, or ends in an ellipsis, in en and ko`, async ({ page, request, baseURL }) => {
+      // 180 is the narrowest the column can be dragged (`SIDEBAR_WIDTH_MIN`); 234 is where the
+      // usage note was reported cut mid-word ("no budget reporte").
+      await withFleet(page, request, saved, { layout: { hostPanelOpen: true, sidebarWidth: width } });
+      for (const lang of ["en", "ko"]) {
+        await page.context().addCookies([{ name: "locale", value: lang, url: baseURL ?? "http://localhost:5001" }]);
+        await ready(page, "/terminals");
+        await openSidebar(page);
+        const body = page.getByTestId("shell-host-panel-body");
+        await expect(body.locator("[data-pdmux-empty='usage']")).toBeVisible();
+        const lines = await body.evaluate((node) =>
+          [...node.querySelectorAll("li, [data-testid='shell-host-panel-agent'], [data-testid='shell-host-panel-power']")].map((line) => ({
+            text: (line.textContent ?? "").replace(/\s+/g, " ").trim(),
+            over: line.scrollWidth - line.clientWidth,
+            right: line.getBoundingClientRect().right,
+          })),
+        );
+        const edge = await body.evaluate((node) => node.getBoundingClientRect().right);
+        expect(lines.filter((line) => line.over > 0 || line.right > edge + 0.5), `${lang} at ${width}px`).toEqual([]);
+        // A note that had to shorten keeps its whole sentence for a pointer and a reader.
+        const note = body.locator("[data-pdmux-empty='usage']").first();
+        await expect(note).toHaveAttribute("title", ((await note.textContent()) ?? "").trim());
+      }
+    });
+  }
+
   test("a host clicked in the column wins until a pane takes the focus; the chosen row carries a mark", async ({ page, request }) => {
     await withFleet(page, request, saved, { layout: { hostPanelOpen: true, mode: "split2" } });
     await ready(page, "/terminals");
