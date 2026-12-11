@@ -15,17 +15,23 @@ const OTHER_SESSIONS = 150;
 const DAY_MS = 86_400_000;
 
 // Callers name their session with a test header; its row says whose it is.
-function authFor(db: SQL): Pick<AuthService, "requireSession"> {
+// An x-test-api-key header stands for a request authenticated by an API key.
+function authFor(db: SQL): Pick<AuthService, "requireSession" | "requireInteractiveSession"> {
+  const requireSession = async (request: Request): Promise<AuthSession> => {
+    const id = request.headers.get("x-test-session");
+    const [row] = id
+      ? await db<Array<{ userId: string; createdAt: string }>>`
+          SELECT "userId", "createdAt" FROM "session" WHERE "id" = ${id}
+        `
+      : [];
+    if (!row) throw new AppException("AUTH_REQUIRED", "Authentication is required", 401);
+    return { user: { id: row.userId }, session: { id, createdAt: row.createdAt } };
+  };
   return {
-    requireSession: async (request: Request): Promise<AuthSession> => {
-      const id = request.headers.get("x-test-session");
-      const [row] = id
-        ? await db<Array<{ userId: string; createdAt: string }>>`
-            SELECT "userId", "createdAt" FROM "session" WHERE "id" = ${id}
-          `
-        : [];
-      if (!row) throw new AppException("AUTH_REQUIRED", "Authentication is required", 401);
-      return { user: { id: row.userId }, session: { id, createdAt: row.createdAt } };
+    requireSession,
+    requireInteractiveSession: async (request: Request): Promise<AuthSession> => {
+      if (request.headers.has("x-test-api-key")) throw new AppException("API_KEY_FORBIDDEN", "API keys cannot manage sessions", 403);
+      return requireSession(request);
     },
   };
 }
@@ -140,6 +146,14 @@ describe("account session routes", () => {
     const [token, headers] = revoke.mock.calls[0] ?? [];
     expect(token).toBe("secret-3");
     expect(headers?.get("cookie")).toBe("session=1");
+  });
+
+  test("refuses to revoke a session for an API key", async () => {
+    const response = await send("/account/sessions/other-3", { method: "DELETE", headers: { "x-test-api-key": "1" } });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ code: "API_KEY_FORBIDDEN" });
+    expect(revoke).not.toHaveBeenCalled();
   });
 
   test("does not reveal or revoke another user's session", async () => {

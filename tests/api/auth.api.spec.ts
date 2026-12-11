@@ -282,17 +282,17 @@ test("a user can create, list and revoke a personal API key", async ({ playwrigh
   const email = `apikey-${Date.now()}@example.com`;
   await ctx.post("/api/auth/sign-up/email", { data: { email, password: "Podokit3e-Str0ng!pw", name: "Key" } });
 
-  const created = await ctx.post("/api/auth/api-key/create", { data: { name: "ci" } });
-  expect(created.ok()).toBeTruthy();
+  const created = await ctx.post("/api/account/api-keys", { data: { name: "ci", tier: "read" } });
+  expect(created.status(), await created.text()).toBe(201);
   const key = (await created.json())?.key as string;
   expect(typeof key).toBe("string");
   expect(key.length).toBeGreaterThan(0);
 
-  const body = (await (await ctx.get("/api/auth/api-key/list")).json()) as { apiKeys: Array<{ id: string; name: string | null }> };
-  expect(body.apiKeys.some((k) => k.name === "ci")).toBeTruthy();
+  const keys = (await (await ctx.get("/api/account/api-keys")).json()) as Array<{ id: string; name: string | null; tier: string }>;
+  expect(keys.some((k) => k.name === "ci" && k.tier === "read")).toBeTruthy();
 
-  const del = await ctx.post("/api/auth/api-key/delete", { data: { keyId: body.apiKeys[0]?.id } });
-  expect(del.ok()).toBeTruthy();
+  const del = await ctx.delete(`/api/account/api-keys/${keys[0]?.id}`);
+  expect(del.status()).toBe(204);
   await ctx.dispose();
 });
 

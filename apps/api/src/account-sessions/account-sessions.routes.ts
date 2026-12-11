@@ -35,7 +35,7 @@ export interface AccountSessionPage {
 export type OwnSessionRevoker = (sessionToken: string, headers: Headers) => Promise<void>;
 
 export interface AccountSessionRoutesOptions {
-  auth: Pick<AuthService, "requireSession">;
+  auth: Pick<AuthService, "requireSession" | "requireInteractiveSession">;
   sessions: AdminSessionsService;
   revoke: OwnSessionRevoker;
   /** Better Auth's `session.freshAge` in seconds; 0 turns the check off. */
@@ -100,7 +100,8 @@ export function accountSessionRoutes({
       },
     })
     .delete("/account/sessions/:id", async ({ request, params, set }) => {
-      const session = await auth.requireSession(request);
+      // Ending a session is for a person, never an API key.
+      const session = await auth.requireInteractiveSession(request);
       const token = await sessions.tokenOf(params.id, session.user.id);
       if (!token) throw new AppException(ACCOUNT_SESSION_NOT_FOUND, "Session not found.", 404);
       await revoke(token, request.headers);

@@ -15,6 +15,8 @@ import { APP_PROXY_TIMEOUTS } from "./proxy-timeouts";
 const FORWARDED_HEADERS = [
   "authorization",
   "cookie",
+  // Personal API keys of the auth module and static keys of api-key-auth.
+  "x-api-key",
   "content-type",
   "accept",
   "origin",

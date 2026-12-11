@@ -1,10 +1,13 @@
 import { describe, expect, mock, test } from "bun:test";
-import { AccessPolicy, ResolvedSessions, type RequestIdentity, type ResolvedSession } from "../core/services";
+import { API_KEY_PREFIX } from "@podosoft/podokit-contracts";
+import { AccessPolicy, ApiKeyScopeRegistry, ResolvedSessions, type RequestIdentity, type ResolvedSession } from "../core/services";
+import type { ApiKeyIdentity, ApiKeyResolution } from "./api-key-policy";
 import type { SettingsService } from "../settings/settings.service";
 import {
   AuthService,
   createRequestIdentity,
   rolesOf,
+  type ApiKeyResolver,
   type AuthSession,
   type SessionResolver,
 } from "./auth.service";
@@ -172,5 +175,125 @@ describe("createRequestIdentity", () => {
 
     await identity.userId(request());
     expect(resolver).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("AuthService with a personal API key", () => {
+  const key = `${API_KEY_PREFIX}${"k".repeat(64)}`;
+
+  function keyRequest(method = "GET", path = "/todos"): Request {
+    return new Request(`http://localhost${path}`, { method, headers: { "x-api-key": key } });
+  }
+
+  function keyIdentity(overrides: Partial<ApiKeyIdentity> = {}): ApiKeyIdentity {
+    return { keyId: "key-1", name: "ci", userId: "user-1", tier: "write", scopes: [], organizationId: null, ...overrides };
+  }
+
+  function withKey(
+    resolution: ApiKeyResolution,
+    options: { scopes?: ApiKeyScopeRegistry; require2fa?: boolean } = {},
+  ): { service: AuthService; cookieLookups: number } {
+    const state = { cookieLookups: 0 };
+    const resolveApiKey: ApiKeyResolver = async () => resolution;
+    const service = new AuthService(settings(options.require2fa ?? false), new AccessPolicy(), {
+      resolveSession: async () => {
+        state.cookieLookups += 1;
+        return session({ role: "admin" });
+      },
+      resolveApiKey,
+      apiKeyScopes: options.scopes,
+    });
+    return {
+      service,
+      get cookieLookups() {
+        return state.cookieLookups;
+      },
+    };
+  }
+
+  function valid(identity: Partial<ApiKeyIdentity> = {}, user: Record<string, unknown> = {}): ApiKeyResolution {
+    return { ok: true, identity: keyIdentity(identity), user: { id: "user-1", ...user } };
+  }
+
+  test("a key takes the place of the cookie session and carries the key and its organization", async () => {
+    const subject = withKey(valid({ organizationId: "org-1" }, { name: "Key user" }));
+    const resolved = await subject.service.requireSession(keyRequest());
+    expect(resolved.user).toMatchObject({ id: "user-1", name: "Key user" });
+    expect(resolved.apiKey).toMatchObject({ keyId: "key-1", tier: "write" });
+    expect(resolved.session).toMatchObject({ id: "key-1", userId: "user-1", activeOrganizationId: "org-1" });
+    expect(await subject.service.apiKey(keyRequest())).toMatchObject({ keyId: "key-1" });
+    expect(subject.cookieLookups).toBe(0);
+  });
+
+  test("an invalid key is a 401, not a fall back to the cookie", async () => {
+    const subject = withKey({ ok: false, status: 401 });
+    await expect(subject.service.requireSession(keyRequest())).rejects.toMatchObject({ code: "API_KEY_INVALID", statusCode: 401 });
+    expect(subject.cookieLookups).toBe(0);
+  });
+
+  test("a read key may only read", async () => {
+    const { service } = withKey(valid({ tier: "read" }));
+    await expect(service.requireSession(keyRequest("GET"))).resolves.toBeDefined();
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      await expect(service.requireSession(keyRequest(method)))
+        .rejects.toMatchObject({ code: "API_KEY_FORBIDDEN", statusCode: 403, details: { reason: "read-only" } });
+    }
+  });
+
+  test("requireAdmin refuses a write key even for an administrator", async () => {
+    const { service } = withKey(valid({ tier: "write" }, { role: "admin" }));
+    await expect(service.requireAdmin(keyRequest()))
+      .rejects.toMatchObject({ code: "API_KEY_FORBIDDEN", statusCode: 403, details: { reason: "admin-tier" } });
+    const identity = createRequestIdentity(service);
+    expect(await identity.isAdmin(keyRequest())).toBe(false);
+    expect(await identity.roles(keyRequest())).toEqual([]);
+  });
+
+  test("an admin key works only while its user is an administrator", async () => {
+    const admin = withKey(valid({ tier: "admin" }, { role: "admin" }));
+    await expect(admin.service.requireAdmin(keyRequest())).resolves.toMatchObject({ apiKey: { tier: "admin" } });
+    expect(await createRequestIdentity(admin.service).isAdmin(keyRequest())).toBe(true);
+
+    const demoted = withKey(valid({ tier: "admin" }, { role: "user" }));
+    await expect(demoted.service.requireAdmin(keyRequest())).rejects.toMatchObject({ code: "ADMIN_REQUIRED", statusCode: 403 });
+    expect(await createRequestIdentity(demoted.service).isAdmin(keyRequest())).toBe(false);
+  });
+
+  test("a key never passes requireInteractiveSession; a signed-in person does", async () => {
+    const { service } = withKey(valid({ tier: "admin" }, { role: "admin" }));
+    await expect(service.requireInteractiveSession(keyRequest("POST")))
+      .rejects.toMatchObject({ code: "API_KEY_FORBIDDEN", details: { reason: "account-management" } });
+    await expect(service.requireInteractiveSession(new Request("http://localhost/account/api-keys", { method: "POST" })))
+      .resolves.toMatchObject({ user: { id: "user-1" } });
+  });
+
+  test("refuses a key whose user left its organization or whose account is unavailable", async () => {
+    for (const reason of ["organization", "account-unavailable"] as const) {
+      const { service } = withKey({ ok: false, status: 403, reason });
+      await expect(service.requireSession(keyRequest()))
+        .rejects.toMatchObject({ code: "API_KEY_FORBIDDEN", statusCode: 403, details: { reason } });
+    }
+  });
+
+  test("requireScope needs the scope on the key, and an adminOnly scope needs an administrator now", async () => {
+    const scopes = new ApiKeyScopeRegistry();
+    scopes.register({ id: "workflow:approve", labelKey: "scopes.approve", adminOnly: false });
+    scopes.register({ id: "workflow:admin", labelKey: "scopes.admin", adminOnly: true });
+
+    const granted = withKey(valid({ scopes: ["workflow:approve", "workflow:admin"] }, { role: "user" }), { scopes });
+    await expect(granted.service.requireScope(keyRequest(), "workflow:approve")).resolves.toBeDefined();
+    await expect(granted.service.requireScope(keyRequest(), "workflow:admin"))
+      .rejects.toMatchObject({ code: "API_KEY_FORBIDDEN", details: { reason: "scope" } });
+
+    const missing = withKey(valid({ scopes: [] }), { scopes });
+    await expect(missing.service.requireScope(keyRequest(), "workflow:approve"))
+      .rejects.toMatchObject({ code: "API_KEY_FORBIDDEN", details: { reason: "scope" } });
+    // A signed-in person is not limited by scopes.
+    await expect(missing.service.requireScope(new Request("http://localhost/x"), "workflow:approve")).resolves.toBeDefined();
+  });
+
+  test("two-factor enforcement applies to key sessions as to any other", async () => {
+    const { service } = withKey(valid({}, { twoFactorEnabled: false }), { require2fa: true });
+    await expect(service.guard(keyRequest())).rejects.toMatchObject({ code: "TWO_FACTOR_REQUIRED" });
   });
 });

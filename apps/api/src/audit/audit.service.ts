@@ -422,6 +422,11 @@ export class AuditService {
     target: AuditTarget = {},
     options: RecordRequestOptions = {},
   ): Promise<void> {
+    // A request made with a personal API key names the key next to its user.
+    const key = session.apiKey;
+    const metadata = key
+      ? { ...target.metadata, apiKey: { id: key.keyId, name: key.name } }
+      : (target.metadata ?? null);
     const entry: AuditEntry = {
       action,
       actorId: session.user.id,
@@ -430,7 +435,7 @@ export class AuditService {
       targetType: target.type ?? null,
       targetId: target.id ?? null,
       targetLabel: target.label ?? null,
-      metadata: target.metadata ?? null,
+      metadata,
       ip: clientAddressOf(request.headers) ?? null,
     };
     if (options.defer) this.recordLater(entry);

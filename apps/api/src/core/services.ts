@@ -1,5 +1,6 @@
 import { Elysia } from "elysia";
 import pino, { type Logger } from "pino";
+import type { ApiKeyScope } from "@podosoft/podokit-contracts";
 import {
   DATABASE as RUNTIME_DATABASE,
   type ServiceKey,
@@ -336,6 +337,38 @@ export class ResolvedSessions {
   }
 }
 
+const API_KEY_SCOPE_ID = /^[a-z0-9][a-z0-9._-]*(?::[a-z0-9][a-z0-9._-]*)*$/;
+const API_KEY_SCOPE_ID_MAX_LENGTH = 64;
+
+/**
+ * The application-defined scopes a personal API key can carry, beyond its tier.
+ * Register them while modules configure, for example
+ * `services.resolve(API_KEY_SCOPES).register({ id: "workflow:approve", labelKey: "app.scopes.workflowApprove", adminOnly: false })`.
+ * The account page offers every registered scope (adminOnly ones to administrators
+ * only), and `AuthService.requireScope()` checks one on a request.
+ */
+export class ApiKeyScopeRegistry {
+  private readonly scopes = new Map<string, ApiKeyScope>();
+
+  register(scope: ApiKeyScope): void {
+    if (!API_KEY_SCOPE_ID.test(scope.id) || scope.id.length > API_KEY_SCOPE_ID_MAX_LENGTH) {
+      throw new Error(`Invalid API key scope id: ${JSON.stringify(scope.id)}`);
+    }
+    if (this.scopes.has(scope.id)) throw new Error(`API key scope already registered: ${scope.id}`);
+    if (scope.labelKey.trim() === "") throw new Error(`API key scope ${scope.id} needs a labelKey`);
+    this.scopes.set(scope.id, { id: scope.id, labelKey: scope.labelKey, adminOnly: scope.adminOnly });
+  }
+
+  get(id: string): ApiKeyScope | undefined {
+    return this.scopes.get(id);
+  }
+
+  /** Every registered scope, in registration order. */
+  list(): ApiKeyScope[] {
+    return [...this.scopes.values()];
+  }
+}
+
 export interface OpenApiContribution {
   document: Record<string, unknown>;
   pathPrefix?: string;
@@ -364,6 +397,8 @@ export const REQUEST_GUARDS = Symbol("request-guards") as ServiceKey<RequestGuar
 export const REQUEST_IDENTITY = Symbol("request-identity") as ServiceKey<RequestIdentity>;
 export const RESOLVED_SESSIONS = Symbol("resolved-sessions") as ServiceKey<ResolvedSessions>;
 export const OPENAPI = Symbol("openapi") as ServiceKey<OpenApiRegistry>;
+/** Application-defined personal API key scopes; see {@link ApiKeyScopeRegistry}. */
+export const API_KEY_SCOPES = Symbol("api-key-scopes") as ServiceKey<ApiKeyScopeRegistry>;
 /** Ends streams and WebSockets when the API shuts down; see core/shutdown.ts. */
 export const SHUTDOWN = Symbol("shutdown") as ServiceKey<Shutdown>;
 
@@ -438,6 +473,7 @@ export function createCoreServices(env: AppEnv): ServiceRegistry {
   });
   services.register(RESOLVED_SESSIONS, new ResolvedSessions());
   services.register(OPENAPI, openapiRegistry);
+  services.register(API_KEY_SCOPES, new ApiKeyScopeRegistry());
   services.register(SHUTDOWN, new Shutdown((error) => {
     services.resolve(LOGGER).warn({ reason: reasonOf(error) }, "Close a connection at shutdown failed");
   }));

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { ready } from "../helpers/hydration";
-import { ADMIN } from "../helpers/accounts";
+import { ADMIN, userState } from "../helpers/accounts";
 import { paths } from "../helpers/paths";
 
 const PNG = Buffer.from(
@@ -63,6 +63,36 @@ test("account displays profile image limits and updates every avatar", { tag: "@
   await expect(page.getByRole("button", { name: /Upload image|이미지 업로드/ })).toBeVisible();
 });
 
+// The profile image picker is a visually hidden file input opened by a button.
+// shadcn's file Input adds `w-full`, which outweighs `sr-only`: the absolutely
+// positioned input then spans the viewport and the page scrolls sideways. Signed
+// in as a member: the page header is the application's own, and an
+// administrator's carries one more button.
+test.describe("signed in as a member", () => {
+  test.use({ storageState: userState });
+
+  for (const width of [1440, 320]) {
+    test(`account page does not scroll sideways at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await ready(page, "/account");
+      await expect(page.locator("#profile-image")).toBeAttached();
+      const viewport = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth);
+      const input = await page.locator("#profile-image").evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, width: rect.width };
+      });
+      expect(input.width).toBeLessThanOrEqual(1);
+      expect(input.left).toBeGreaterThanOrEqual(-1);
+      expect(input.right).toBeLessThanOrEqual(viewport.innerWidth);
+    });
+  }
+});
+
 test("account rejects invalid profile images before upload", async ({ page }) => {
   await ready(page, "/admin/account");
   await page.locator("#profile-image").setInputFiles({
@@ -107,13 +137,19 @@ test("account can create and revoke an API key when enabled", async ({ page }) =
   await nav.click();
   const name = `ui-${Date.now()}`;
   await page.getByLabel("Name", { exact: true }).fill(name);
+  // An administrator may give a key any of the three access tiers.
+  await page.getByTestId("api-key-tier").click();
+  await expect(page.getByRole("option")).toHaveText(["Read only", "Read and write", "Administrator"]);
+  await page.getByRole("option", { name: "Read and write" }).click();
+  await expect(page.getByTestId("api-key-tier")).toHaveText("Read and write");
   await page.getByRole("button", { name: "Create key" }).click();
   // the full key is shown once in a dialog
   await expect(page.getByText("API key created")).toBeVisible();
   await page.getByRole("button", { name: "Done" }).click();
-  // it now appears in the list; revoke it to clean up
+  // it now appears in the list with its access; revoke it to clean up
   const row = page.getByRole("row", { name: new RegExp(name) });
   await expect(row).toBeVisible();
+  await expect(row.getByText("Read and write")).toBeVisible();
   await row.getByRole("button", { name: "Revoke" }).click();
   await expect(page.getByText("Key revoked")).toBeVisible();
 });

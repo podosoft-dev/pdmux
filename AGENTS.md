@@ -318,6 +318,7 @@ Conventional Commits (`feat|fix|docs|refactor|test|chore`), imperative mood,
 ### auth (Better Auth + Elysia)
 - The API is secure by default: every application route needs a session except health, OpenAPI, `/api/auth/*`, and routes explicitly registered in `ACCESS_POLICY`.
 - Register a public route during module configuration with `services.resolve(ACCESS_POLICY).register("GET", "/path", "public")`; use `AUTH` and `AuthService.requireSession()` or `requireAdmin()` when a handler needs the current user.
+- Personal API keys (`X-API-Key: pdk_…`) act as their user within a tier: `read` (GET/HEAD/OPTIONS), `write` (no admin routes), `admin` (while the user is an admin). Guard credential or session management with `requireInteractiveSession()`; guard an app capability with `requireScope(request, id)` after registering `{ id, labelKey, adminOnly }` in `API_KEY_SCOPES`; read the key with `AuthService.apiKey(request)`.
 - Configure OAuth providers, SMTP, sign-up approval, automatic logout, and server toggles on the admin Settings page. Only `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` are required environment variables.
 - Use `bun run --cwd apps/api auth:configure -- ...` and `.claude/skills/podokit-configure-auth` to apply OAuth/SMTP credentials without committing secrets.
 - Run `bun run --cwd apps/api migrate:all` in development and production so Better Auth and application migrations use the versions installed by the app.

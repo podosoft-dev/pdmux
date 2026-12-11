@@ -6,12 +6,12 @@ import { APIError } from "better-auth/api";
 import { twoFactor, haveIBeenPwned, magicLink, emailOTP, username, multiSession, phoneNumber, organization, jwt, bearer, openAPI } from "better-auth/plugins";
 import { actionEmail, sendMail } from "../mail/mailer";
 import { sendSms } from "../sms/sms";
-import { assertUserCreationAllowed, createFeatureGate, featureGatePlugin, readSignupOpen, type FeatureGateSettings } from "./feature-gate";
+import { assertUserCreationAllowed, createFeatureGate, featureGatePlugin, readFeatureFlags, readSignupOpen, type FeatureGateSettings } from "./feature-gate";
+import { personalApiKeyPlugins } from "./api-key-policy";
 import { AUTH_CONFIG_DEFAULTS, featureFlags, isSignupOpen } from "./auth-config-store";
 import { orgAc, orgRoles } from "./org-permissions";
 import { authDatabase } from "./db";
 import { type AuthConfig, envAuthConfig, sessionIdleOptions, SUPPORTED_PROVIDER_IDS } from "@podosoft/podokit-auth";
-import { apiKey } from "@better-auth/api-key";
 import { passkey } from "@better-auth/passkey";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { SIGNUP_APPROVAL_REQUIRED } from "@podosoft/podokit-contracts";
@@ -148,8 +148,10 @@ export function buildAuth(config: AuthConfig) {
         await sendSms({ to, body: `Your verification code is ${code}` });
       },
     }),
-    // User-issued API keys (DB-backed). Distinct from the static X-API-Key module.
-    apiKey(),
+    // Personal API keys, issued by POST /account/api-keys with a tier and scopes.
+    // A key in X-API-Key authenticates as its user within that boundary; see
+    // api-key-policy.ts. Distinct from the static X-API-Key module.
+    ...personalApiKeyPlugins({ keysEnabled: async () => (await readFeatureFlags(gateSettings.flags)).apiKey }),
     // Passwordless sign-in with WebAuthn passkeys. The ceremony runs at the web
     // origin, so expected origins are the CORS origins and rpID is their host.
     // rpName is the name the browser shows in the passkey prompt.

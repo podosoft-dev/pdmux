@@ -29,11 +29,26 @@
   import * as Card from "#lib/components/ui/card/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import * as Select from "#lib/components/ui/select/index.js";
+  import { Checkbox } from "#lib/components/ui/checkbox/index.js";
   import DataTable, { type DataTableColumn, type SortState, DEFAULT_PAGE_SIZE } from "#lib/components/data-table.svelte";
   import { deviceLabel } from "#lib/device-label.js";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
   import { listAccountSessions, revokeAccountSession, type AccountSession } from "#lib/account-sessions.js";
+  import {
+    createApiKey as createAccountApiKey,
+    grantableScopes,
+    grantableTiers,
+    hasAdminRole,
+    listApiKeys,
+    listApiKeyScopes,
+    messageAt,
+    revokeApiKey,
+    type ApiKeyScope,
+    type ApiKeyTier,
+    type ApiKeyView,
+  } from "#lib/api-keys.js";
   import { KeysetPages } from "#lib/admin/sessions.js";
   import { getI18n, fmt, formatDateTime } from "#lib/i18n/index.js";
   import { untrack } from "svelte";
@@ -552,43 +567,78 @@
     await goto(returnPath, { invalidateAll: true });
   }
 
-  // Personal API keys (apiKey plugin). The full key is shown once on creation.
-  type ApiKey = { id: string; name: string | null; start: string | null; createdAt: string | Date; expiresAt: string | Date | null };
+  // Personal API keys. Each has one access tier and the scopes the app
+  // registered; the server sets both and shows the key once on creation.
+  type ApiKey = ApiKeyView;
   let apiKeys = $state<ApiKey[]>([]);
+  let apiKeyScopes = $state<ApiKeyScope[]>([]);
   let apiKeysPage = $state(1);
   let apiKeysSort = $state<SortState | null>(null);
+  const keyAdmin = $derived(hasAdminRole(data.user.role));
+  const keyTiers = $derived(grantableTiers(keyAdmin));
+  const keyScopes = $derived(grantableScopes(apiKeyScopes, keyAdmin));
+  const tierLabel = (tier: ApiKeyTier | null): string => (tier ? i18n.t.apiKeys.tiers[tier] : i18n.t.apiKeys.noAccess);
+  const scopeLabel = (id: string): string => {
+    const scope = apiKeyScopes.find((entry) => entry.id === id);
+    return scope ? messageAt(i18n.t, scope.labelKey, id) : id;
+  };
   const apiKeysColumns: DataTableColumn<ApiKey>[] = [
     { key: "name", label: i18n.t.apiKeys.name, icon: TypeIcon, sortable: true, value: (k) => k.name ?? "" },
     { key: "keyColumn", label: i18n.t.apiKeys.keyColumn, icon: KeyRoundIcon },
+    { key: "tier", label: i18n.t.apiKeys.tier, icon: ShieldIcon, sortable: true, value: (k) => k.tier ?? "" },
+    { key: "scopes", label: i18n.t.apiKeys.scopes, icon: ShieldCheckIcon },
     { key: "createdAt", label: i18n.t.apiKeys.created, icon: CalendarIcon, sortable: true, value: (k) => new Date(k.createdAt).getTime() },
     { key: "actions", label: "", class: "w-10" },
   ];
   let newKeyName = $state("");
+  let newKeyTier = $state<ApiKeyTier>("read");
+  let newKeyScopes = $state<string[]>([]);
   let createdKey = $state<string | null>(null);
   let keyBusy = $state(false);
+  function toggleKeyScope(id: string, checked: boolean): void {
+    newKeyScopes = checked ? [...new Set([...newKeyScopes, id])] : newKeyScopes.filter((scope) => scope !== id);
+  }
   async function loadApiKeys(): Promise<void> {
     if (!caps.apiKey) return;
-    const { data: res } = await api.auth.apiKey.list();
-    // the endpoint returns { apiKeys: [...] }; tolerate a bare array too
-    apiKeys = (Array.isArray(res) ? res : ((res as { apiKeys?: ApiKey[] } | null)?.apiKeys ?? [])) as ApiKey[];
+    try {
+      [apiKeys, apiKeyScopes] = await Promise.all([listApiKeys(api), listApiKeyScopes(api)]);
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : i18n.t.apiKeys.loadFailed);
+    }
   }
   async function createApiKey(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    const name = newKeyName.trim();
+    if (!name) return void toast.error(i18n.t.apiKeys.nameRequired);
     keyBusy = true;
-    const { data: res, error } = await api.auth.apiKey.create({ name: newKeyName.trim() || undefined });
-    keyBusy = false;
-    if (error) return void toast.error(error.message ?? i18n.t.account.saveFailed);
-    createdKey = res?.key ?? null;
-    newKeyName = "";
-    await loadApiKeys();
+    try {
+      const created = await createAccountApiKey(api, {
+        name,
+        tier: newKeyTier,
+        scopes: newKeyScopes.filter((id) => keyScopes.some((scope) => scope.id === id)),
+      });
+      createdKey = created.key;
+      newKeyName = "";
+      newKeyTier = "read";
+      newKeyScopes = [];
+      await loadApiKeys();
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : i18n.t.account.saveFailed);
+    } finally {
+      keyBusy = false;
+    }
   }
   async function deleteApiKey(keyId: string): Promise<void> {
     keyBusy = true;
-    const { error } = await api.auth.apiKey.delete({ keyId });
-    keyBusy = false;
-    if (error) return void toast.error(error.message ?? i18n.t.apiKeys.revokeFailed);
-    toast.success(i18n.t.apiKeys.revoked);
-    await loadApiKeys();
+    try {
+      await revokeApiKey(api, keyId);
+      toast.success(i18n.t.apiKeys.revoked);
+      await loadApiKeys();
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : i18n.t.apiKeys.revokeFailed);
+    } finally {
+      keyBusy = false;
+    }
   }
   async function copyKey(): Promise<void> {
     if (createdKey) await navigator.clipboard.writeText(createdKey).catch(() => undefined);
@@ -639,14 +689,17 @@
                 <p id="profile-image-hint" class="text-muted-foreground text-xs" data-testid="profile-image-hint">
                   {profileImageHint}
                 </p>
-                <Input
+                <!-- A plain input: shadcn's file Input adds `w-full`, which outweighs
+                     `sr-only`, so the hidden input spans the viewport and the page
+                     scrolls sideways. The button below opens it. -->
+                <input
                   id="profile-image"
                   type="file"
                   accept={profileImageAccept}
                   class="sr-only"
                   aria-describedby="profile-image-hint"
                   disabled={profileImageBusy}
-                  bind:ref={profileImageInput}
+                  bind:this={profileImageInput}
                   onchange={uploadProfileImage}
                 />
                 <div class="flex flex-wrap gap-2">
@@ -954,12 +1007,43 @@
             <Card.Description>{i18n.t.apiKeys.subtitle}</Card.Description>
           </Card.Header>
           <Card.Content class="flex flex-col gap-4">
-            <form class="flex items-end gap-2" onsubmit={createApiKey}>
-              <div class="flex flex-1 flex-col gap-2">
-                <Label for="key-name">{i18n.t.apiKeys.name}</Label>
-                <Input id="key-name" bind:value={newKeyName} placeholder={i18n.t.apiKeys.namePlaceholder} />
+            <form class="flex flex-col gap-4" onsubmit={createApiKey} data-testid="api-key-form">
+              <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_14rem]">
+                <div class="flex min-w-0 flex-col gap-2">
+                  <Label for="key-name">{i18n.t.apiKeys.name}</Label>
+                  <Input id="key-name" bind:value={newKeyName} maxlength={32} required placeholder={i18n.t.apiKeys.namePlaceholder} />
+                </div>
+                <div class="flex min-w-0 flex-col gap-2">
+                  <Label for="key-tier">{i18n.t.apiKeys.tier}</Label>
+                  <Select.Root type="single" bind:value={newKeyTier}>
+                    <Select.Trigger id="key-tier" class="w-full" data-testid="api-key-tier">{tierLabel(newKeyTier)}</Select.Trigger>
+                    <Select.Content>
+                      {#each keyTiers as tier (tier)}
+                        <Select.Item value={tier} label={tierLabel(tier)}>{tierLabel(tier)}</Select.Item>
+                      {/each}
+                    </Select.Content>
+                  </Select.Root>
+                </div>
               </div>
-              <Button type="submit" disabled={keyBusy}>{i18n.t.apiKeys.create}</Button>
+              <p class="text-muted-foreground text-sm">{i18n.t.apiKeys.tierHints[newKeyTier]}</p>
+              {#if keyScopes.length > 0}
+                <fieldset class="flex flex-col gap-2" data-testid="api-key-scopes">
+                  <legend class="mb-2 text-sm font-medium">{i18n.t.apiKeys.scopes}</legend>
+                  {#each keyScopes as scope (scope.id)}
+                    <Label class="flex items-center gap-2 font-normal">
+                      <Checkbox
+                        checked={newKeyScopes.includes(scope.id)}
+                        onCheckedChange={(checked) => toggleKeyScope(scope.id, checked === true)}
+                        aria-label={scopeLabel(scope.id)}
+                      />
+                      <span class="min-w-0 break-words">{scopeLabel(scope.id)}</span>
+                    </Label>
+                  {/each}
+                </fieldset>
+              {/if}
+              <div class="flex justify-end">
+                <Button type="submit" disabled={keyBusy}>{i18n.t.apiKeys.create}</Button>
+              </div>
             </form>
             <DataTable
               columns={apiKeysColumns}
@@ -974,6 +1058,16 @@
               {#snippet row(k)}
                 <Table.Cell class="font-medium">{k.name || i18n.t.apiKeys.untitled}</Table.Cell>
                 <Table.Cell class="text-muted-foreground font-mono text-xs">{k.start ? `${k.start}…` : "—"}</Table.Cell>
+                <Table.Cell><Badge variant="secondary">{tierLabel(k.tier)}</Badge></Table.Cell>
+                <Table.Cell class="text-muted-foreground">
+                  {#if k.scopes.length === 0}
+                    —
+                  {:else}
+                    <div class="flex flex-wrap gap-1">
+                      {#each k.scopes as scope (scope)}<Badge variant="outline">{scopeLabel(scope)}</Badge>{/each}
+                    </div>
+                  {/if}
+                </Table.Cell>
                 <Table.Cell class="text-muted-foreground">{formatDateTime(k.createdAt)}</Table.Cell>
                 <Table.Cell>
                   <Button variant="ghost" size="sm" disabled={keyBusy} onclick={() => deleteApiKey(k.id)}>{i18n.t.apiKeys.revoke}</Button>

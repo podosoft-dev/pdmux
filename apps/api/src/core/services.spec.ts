@@ -3,7 +3,9 @@ import type { DatabaseProviderName } from "@podosoft/podokit-runtime";
 import { validateEnv } from "../config/env.validation";
 import { PROVIDERS } from "../config/providers";
 import {
+  API_KEY_SCOPES,
   AccessPolicy,
+  ApiKeyScopeRegistry,
   ConnectionSupervisor,
   createCoreServices,
   OpenApiRegistry,
@@ -294,6 +296,22 @@ describe("OpenApiRegistry", () => {
   });
 });
 
+describe("ApiKeyScopeRegistry", () => {
+  test("lists registered scopes in order and refuses duplicates and malformed ids", () => {
+    const registry = new ApiKeyScopeRegistry();
+    registry.register({ id: "workflow:approve", labelKey: "app.scopes.approve", adminOnly: false });
+    registry.register({ id: "hosts:manage", labelKey: "app.scopes.hosts", adminOnly: true });
+    expect(registry.list().map((scope) => scope.id)).toEqual(["workflow:approve", "hosts:manage"]);
+    expect(registry.get("hosts:manage")?.adminOnly).toBe(true);
+    expect(registry.get("missing")).toBeUndefined();
+    expect(() => registry.register({ id: "workflow:approve", labelKey: "x", adminOnly: false })).toThrow("already registered");
+    for (const id of ["", "Upper", "has space", ":leading", "trailing:", "a".repeat(65)]) {
+      expect(() => registry.register({ id, labelKey: "x", adminOnly: false })).toThrow("Invalid API key scope id");
+    }
+    expect(() => registry.register({ id: "no-label", labelKey: " ", adminOnly: false })).toThrow("labelKey");
+  });
+});
+
 describe("RequestIdentity", () => {
   test("treats every request as anonymous until an auth module overrides it", async () => {
     const services = createCoreServices(validateEnv({
@@ -309,6 +327,7 @@ describe("RequestIdentity", () => {
       expect(await identity.isAdmin(request)).toBe(false);
       expect(await identity.roles(request)).toEqual([]);
       expect(await identity.activeOrganizationId(request)).toBeUndefined();
+      expect(services.resolve(API_KEY_SCOPES).list()).toEqual([]);
     } finally {
       await services.close();
     }

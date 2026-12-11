@@ -10,7 +10,7 @@ export const ADMIN_SESSION_NOT_FOUND = "ADMIN_SESSION_NOT_FOUND";
 export type SessionRevoker = (sessionToken: string, headers: Headers) => Promise<void>;
 
 export interface AdminSessionRoutesOptions {
-  auth: Pick<AuthService, "requireAdmin">;
+  auth: Pick<AuthService, "requireAdmin" | "requireInteractiveSession">;
   sessions: AdminSessionsService;
   revoke: SessionRevoker;
 }
@@ -34,6 +34,8 @@ export function adminSessionRoutes({ auth, sessions, revoke }: AdminSessionRoute
       },
     })
     .delete("/admin/sessions/:id", async ({ request, params, set }) => {
+      // Ending a session is for a person, never an API key.
+      await auth.requireInteractiveSession(request);
       await auth.requireAdmin(request);
       const token = await sessions.tokenOf(params.id);
       if (!token) throw new AppException(ADMIN_SESSION_NOT_FOUND, "Session not found.", 404);

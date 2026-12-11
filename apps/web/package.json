@@ -23,7 +23,7 @@
     "@pdmux/desktop-protocol": "workspace:*",
     "@pdmux/protocol": "workspace:*",
     "@pdmux/ui": "workspace:*",
-    "@podosoft/podokit-api-client": "^0.11.0",
+    "@podosoft/podokit-api-client": "^0.12.0-rc.apikey.0",
     "@xyflow/svelte": "2.0.3",
     "better-auth": "1.7.28",
     "bits-ui": "^2.20.0",

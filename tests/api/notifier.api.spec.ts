@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { expect, test, type APIRequestContext, type PlaywrightWorkerArgs } from "@playwright/test";
+import { notifyStrings } from "../../apps/api/src/notify/notify-locale";
 import { seededAdmin } from "../helpers/seeded-admin";
 
 // Operator notifications: admin-only settings and the test endpoint. Delivery is
@@ -33,6 +34,20 @@ async function signInAdmin(ctx: APIRequestContext): Promise<boolean> {
   const admin = await seededAdmin();
   if (!admin) return false;
   return (await ctx.post("/api/auth/sign-in/email", { data: admin })).ok();
+}
+
+// The notifier writes its own words (test messages, bot replies) in the language
+// it resolves for each target or chat: the preferred language of a linked or
+// addressed account, then the site default. The specs expect the same table
+// entries, so they hold on a site with any default language.
+async function siteLanguage(ctx: APIRequestContext): Promise<string | null> {
+  const response = await ctx.get("/api/site/settings");
+  return response.ok() ? ((await response.json()) as { locale?: string | null }).locale || null : null;
+}
+
+async function accountLanguage(ctx: APIRequestContext): Promise<string | null> {
+  const response = await ctx.get("/api/account/locale");
+  return response.ok() ? ((await response.json()) as { locale: string | null }).locale : null;
 }
 
 async function reachable(url: string): Promise<boolean> {
@@ -244,7 +259,8 @@ test("targets and rules route operator alerts, and the log records them", { tag:
     expect(tested).toEqual({ ok: true });
     const [testHook] = await hooksNamed(name);
     const body = JSON.parse(testHook?.body ?? "{}") as { event?: string; title?: string };
-    expect(body).toMatchObject({ event: "notifier.test", title: "Test notification" });
+    // A webhook has no account to follow, so the test is in the site language.
+    expect(body).toMatchObject({ event: "notifier.test", title: notifyStrings(await siteLanguage(admin)).testTitle });
     const timestamp = testHook?.headers?.["x-podokit-timestamp"] ?? "";
     const expected = `sha256=${createHmac("sha256", signingSecret).update(`${timestamp}.${testHook?.body ?? ""}`).digest("hex")}`;
     expect(testHook?.headers?.["x-podokit-signature"]).toBe(expected);
@@ -345,6 +361,12 @@ test("a Telegram account links with a one-time code sent to the bot", { tag: "@e
     const { code } = await codeResponse.json() as { code: string };
     expect(code).toMatch(/^[A-Za-z0-9_-]{22}$/);
 
+    // The linked chat follows the administrator's language; a chat nobody linked, the site's.
+    const site = await siteLanguage(admin);
+    const linkedWords = notifyStrings((await accountLanguage(admin)) ?? site);
+    const siteWords = notifyStrings(site);
+    const adminName = ((await (await admin.get("/api/auth/get-session")).json()) as { user: { name: string } }).user.name;
+
     const telegramId = 700_000_000 + Math.floor(Math.random() * 1_000_000);
     await scriptUpdate(privateMessage(telegramId, `/start ${code}`));
     const linked = await waitFor(async () => {
@@ -352,14 +374,14 @@ test("a Telegram account links with a one-time code sent to the bot", { tag: "@e
       return status.linked ? status : undefined;
     }, 30_000);
     expect(linked).toMatchObject({ linked: true, telegramName: `@e2e${telegramId}`, bots: ["podokit_sink_bot"] });
-    expect((await telegramCalls("sendMessage")).some((call) => call.chat_id === telegramId && String(call.text).includes("is linked to"))).toBe(true);
+    expect((await telegramCalls("sendMessage")).some((call) => call.chat_id === telegramId && call.text === linkedWords.linked(adminName))).toBe(true);
 
     // The code works once.
     const other = telegramId + 1;
     await scriptUpdate(privateMessage(other, `/start ${code}`));
     const refused = await waitFor(async () =>
       (await telegramCalls("sendMessage")).find((call) => call.chat_id === other), 30_000);
-    expect(String(refused?.text)).toContain("not valid or has expired");
+    expect(refused?.text).toBe(siteWords.codeInvalid);
 
     // A press on a button this server does not know is answered and decides nothing.
     await scriptUpdate({
@@ -367,7 +389,7 @@ test("a Telegram account links with a one-time code sent to the bot", { tag: "@e
     });
     const answered = await waitFor(async () =>
       (await telegramCalls("answerCallbackQuery")).find((call) => call.callback_query_id === `cq-${telegramId}`), 30_000);
-    expect(answered).toMatchObject({ text: "This button is no longer valid.", show_alert: true });
+    expect(answered).toMatchObject({ text: linkedWords.refused.ACTION_NOT_FOUND, show_alert: true });
 
     const targets = await (await admin.get("/api/admin/notifier/targets")).json() as { targets: Array<Target & { interactive?: unknown }> };
     expect(targets.targets.find((target) => target.id === targetId)?.interactive)

@@ -3,6 +3,7 @@ import { Elysia, t } from "elysia";
 import { EVENTS } from "@podosoft/podokit-runtime";
 import {
   ACCESS_POLICY,
+  API_KEY_SCOPES,
   DATABASE,
   LOGGER,
   OPENAPI,
@@ -25,6 +26,7 @@ import { authHandlerRoutes } from "./auth-handler-routes";
 import { cachedAuthOpenApiDocuments } from "./auth.openapi";
 import { ROLE_NAMES } from "./permissions";
 import { AuthService, createRequestIdentity } from "./auth.service";
+import { apiKeyRoutes } from "./api-keys";
 import { configureAuthQueryDatabase } from "./db";
 import { configEvents, publishConfigChanged } from "./config-events";
 import { setMailConfigStore } from "../mail/mailer";
@@ -72,6 +74,11 @@ const accountPlugin: AppPlugin = ({ services }) => {
 
   return new Elysia({ name: "podokit.auth" })
     .use(authHandlerRoutes(authRuntime.handler))
+    .use(apiKeyRoutes({
+      auth: authService,
+      enabled: async () => (await settings.flags()).apiKey,
+      scopes: services.resolve(API_KEY_SCOPES),
+    }))
     .get("/account/me", async ({ request }) => {
       const session = await authService.requireSession(request);
       return session.user;
@@ -200,6 +207,7 @@ export const authModule: PodokitModule = {
     const settings = new SettingsService(database.sql, authConfigStore, publishConfigChanged);
     const authService = new AuthService(settings, accessPolicy, {
       resolvedSessions: services.resolve(RESOLVED_SESSIONS),
+      apiKeyScopes: services.resolve(API_KEY_SCOPES),
     });
     services.register(SETTINGS, settings);
     services.register(AUTH_CONFIG, new AuthConfigService(database.sql, database.provider));

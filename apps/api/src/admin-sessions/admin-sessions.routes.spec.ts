@@ -6,10 +6,15 @@ import type { AuthService, AuthSession } from "../auth/auth.service";
 import { adminSessionRoutes, type SessionRevoker } from "./admin-sessions.routes";
 import { AdminSessionsService } from "./admin-sessions.service";
 
-type Auth = Pick<AuthService, "requireAdmin">;
+type Auth = Pick<AuthService, "requireAdmin" | "requireInteractiveSession">;
 
-// Callers identify themselves with a test header; only "admin" passes.
+// Callers identify themselves with a test header; only "admin" passes. An
+// x-test-api-key header stands for a request authenticated by an API key.
 const auth: Auth = {
+  requireInteractiveSession: async (request: Request): Promise<AuthSession> => {
+    if (request.headers.has("x-test-api-key")) throw new AppException("API_KEY_FORBIDDEN", "API keys cannot manage sessions", 403);
+    return { user: { id: "admin-1", role: "admin" }, session: {} };
+  },
   requireAdmin: async (request: Request): Promise<AuthSession> => {
     const role = request.headers.get("x-test-role");
     if (!role) throw new AppException("AUTH_REQUIRED", "Authentication is required", 401);
@@ -110,6 +115,14 @@ describe("admin session routes", () => {
     const [token, headers] = revoke.mock.calls[0] ?? [];
     expect(token).toBe("secret-token-1");
     expect(headers?.get("cookie")).toBe("admin-session=1");
+  });
+
+  test("refuses an API key, even an administrator's, without revoking anything", async () => {
+    const reply = await send("/admin/sessions/session-1", { method: "DELETE", headers: { "x-test-api-key": "1" } });
+
+    expect(reply.status).toBe(403);
+    expect(JSON.parse(reply.text)).toEqual({ code: "API_KEY_FORBIDDEN" });
+    expect(revoke).not.toHaveBeenCalled();
   });
 
   test("reports an unknown session without revoking anything", async () => {

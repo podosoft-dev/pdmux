@@ -10,6 +10,7 @@ import { setSessionCookie } from "better-auth/cookies";
 import { getAuthTables } from "better-auth/db";
 import { admin, bearer, emailOTP, jwt, magicLink, multiSession, phoneNumber, twoFactor } from "better-auth/plugins";
 import { buildAuth } from "../auth/auth";
+import { apiKeyPermissions, personalApiKeyPlugins } from "../auth/api-key-policy";
 import { setAuditRecorder, type AuditEntry } from "./audit-events";
 import { auditPlugin, NOT_SIGN_INS, SIGN_IN_METHODS } from "./audit-hook";
 
@@ -28,7 +29,9 @@ const PODOKIT_PLUGINS = new Set([
   "username",
   "multi-session",
   "phone-number",
+  "podokit-api-key-gate",
   "api-key",
+  "podokit-api-key-session",
   "passkey",
   "organization",
   "bearer",
@@ -963,6 +966,33 @@ describe("audit plugin accounts and sessions", () => {
     expect((await owner.post("/email-otp/request-email-change", { newEmail: "new-address@example.com" })).status).toBe(200);
     expect((await owner.post("/email-otp/change-email", { newEmail: "new-address@example.com", otp: mail.otp })).status).toBe(200);
     expect(actions("auth.email_change")).toEqual([expect.objectContaining({ actorEmail: "old-address@example.com" })]);
+  });
+});
+
+describe("audit entries of a personal API key", () => {
+  test("name the key next to the user it acts as", async () => {
+    const db: Record<string, Record<string, unknown>[]> = {};
+    const options = {
+      baseURL: BASE_URL,
+      secret: "audit-hook-test-secret-0123456789abcdef",
+      database: memoryAdapter(db),
+      emailAndPassword: { enabled: true },
+      plugins: [...personalApiKeyPlugins({ keysEnabled: async () => true }), auditPlugin({ enabled: async () => true })],
+    };
+    for (const table of Object.values(getAuthTables(options))) db[table.modelName] = [];
+    const auth = betterAuth(options);
+    const owner = await signUp(auth, "keyed@example.com");
+    const api = auth.api as unknown as { createApiKey(options: { body: Record<string, unknown> }): Promise<{ key: string }> };
+    const { key } = await api.createApiKey({
+      body: { name: "agent", userId: await userId(owner), permissions: apiKeyPermissions("write", []), metadata: { organizationId: null } },
+    });
+    entries = [];
+
+    expect((await new Browser(auth, { "x-api-key": key }).post("/update-user", { name: "Agent" })).status).toBe(200);
+    expect(actions("account.update")).toEqual([
+      expect.objectContaining({ actorEmail: "keyed@example.com", metadata: { apiKey: { id: expect.any(String), name: "agent" } } }),
+    ]);
+    expect(logins()).toEqual([]);
   });
 });
 

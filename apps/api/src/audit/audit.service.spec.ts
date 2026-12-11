@@ -192,6 +192,24 @@ describe("AuditService", () => {
     expect(capture.batches.map((batch) => batch[0]?.ip)).toEqual(["203.0.113.7", null]);
   });
 
+  test("names the API key a request was made with next to its user", async () => {
+    const capture = sqlCapture();
+    const service = new AuditService(capture.sql, { dialect: "postgres", enabled: on });
+    const keySession: AuthSession = {
+      user: { id: "user-1" },
+      session: {},
+      apiKey: { keyId: "key-1", name: "ci", userId: "user-1", tier: "write", scopes: [], organizationId: null },
+    };
+    await service.recordRequest("todo.create", new Request("http://localhost/todos"), keySession, {
+      metadata: { title: "Ship" },
+    });
+    await service.recordRequest("todo.create", new Request("http://localhost/todos"), { user: { id: "user-1" }, session: {} });
+    expect(capture.batches.map((batch) => [batch[0]?.actorId, batch[0]?.metadata])).toEqual([
+      ["user-1", { title: "Ship", apiKey: { id: "key-1", name: "ci" } }],
+      ["user-1", null],
+    ]);
+  });
+
   test("warns once at startup when the toggle is off", async () => {
     const warnings: string[] = [];
     const logger: AuditLogger = { warn: (_details, message) => warnings.push(message) };

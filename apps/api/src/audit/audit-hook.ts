@@ -2,6 +2,7 @@ import type { BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import { createAuthMiddleware, isAPIError } from "better-auth/api";
 import { parseSetCookieHeader } from "better-auth/cookies";
 import { clientAddressOf } from "../core/client-address";
+import { apiKeyOfSession } from "../auth/api-key-policy";
 import { recordAudit, type AuditEntry } from "./audit-events";
 import { auditEnabled } from "./audit-enabled";
 
@@ -295,6 +296,9 @@ export function auditPlugin(options: AuditPluginOptions = {}): BetterAuthPlugin 
             // skips the lookups below when auditing is off.
             if (!(await enabled())) return;
             const ip = clientAddressOf(ctx.headers) ?? null;
+            // A request made with a personal API key names the key next to its user.
+            const key = apiKeyOfSession(ctx.context.session);
+            const keyMetadata = key ? { apiKey: key } : null;
             const seen = observations.get(ctx.context);
             // A failed lookup leaves the entry without that user; it never fails the request.
             const quietly = async (find: () => Promise<AuditUser | null | undefined>): Promise<AuditUser | null> => {
@@ -358,7 +362,7 @@ export function auditPlugin(options: AuditPluginOptions = {}): BetterAuthPlugin 
               const targetId = body.userId ?? subject?.id ?? null;
               let targetLabel = body.email ?? subject?.email ?? body.phoneNumber ?? null;
               if (!targetLabel && targetId) targetLabel = (await userById(targetId))?.email ?? targetId;
-              await recordAudit({ action, ...who(actor), targetId, targetLabel, ip });
+              await recordAudit({ action, ...who(actor), targetId, targetLabel, ip, ...(keyMetadata ? { metadata: keyMetadata } : {}) });
             }
 
             if (!login) return;

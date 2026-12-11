@@ -144,6 +144,19 @@ describe("backend proxy client address handling", () => {
     expect(upstreamHeaders?.get("user-agent")).toBe(agent);
   });
 
+  it("forwards an API key so a personal or static key reaches the API", async () => {
+    let upstreamHeaders: Headers | undefined;
+    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+      upstreamHeaders = new Headers(init?.headers);
+      return new Response(null, { status: 204 });
+    });
+
+    const request = new Request("http://app.localhost/api/todos", { headers: { "x-api-key": "pdk_example" } });
+    await proxyRequest(request, "http://api:5002/todos");
+
+    expect(upstreamHeaders?.get("x-api-key")).toBe("pdk_example");
+  });
+
   it("aborts the upstream request when the client disconnects", async () => {
     let upstreamSignal: AbortSignal | undefined;
     vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -450,11 +463,11 @@ describe("backend proxy application header lists", () => {
     });
 
     const response = await proxy(
-      new Request("http://app.localhost/api/documents/1", { headers: { "x-api-key": "key" } }),
+      new Request("http://app.localhost/api/documents/1", { headers: { "x-document-tag": "draft" } }),
       "http://api:5002/documents/1",
     );
 
-    expect(upstreamHeaders?.get("x-api-key")).toBeNull();
+    expect(upstreamHeaders?.get("x-document-tag")).toBeNull();
     expect(response.headers.get("x-checksum-sha256")).toBeNull();
   });
 
