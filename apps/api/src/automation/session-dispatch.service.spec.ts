@@ -132,6 +132,10 @@ function start(target: DispatchTarget): Parameters<SessionDispatchService["submi
   return { organizationId: ORG, hostId: HOST, target, action: "start", request: { program: "claude", permissionMode: "default" }, caller };
 }
 
+function screen(target: DispatchTarget): Parameters<SessionDispatchService["submit"]>[0] {
+  return { organizationId: ORG, hostId: HOST, target, action: "screen", request: {}, caller: { ...caller, id: "reader" } };
+}
+
 async function refusal(promise: Promise<unknown>): Promise<string> {
   try {
     await promise;
@@ -403,6 +407,20 @@ describe("session leases", () => {
     expect(await refusal(h.service.submit(send(A, "mine", lease.leaseId)))).toBe("accepted");
     expect((await h.service.releaseLease(ORG, lease.leaseId)).released).toBe(true);
     expect(await refusal(h.service.submit(send(A)))).toBe("accepted");
+  });
+
+  it("[TC-PDAUTO-029] a lease holds the session's input, not its screen: another caller still reads it", async () => {
+    // An approval that asks a person to answer the AI has to be decidable over MCP too, and the
+    // one deciding it must see the question. The pane shows it to a person; a read is no input.
+    const h = await harness();
+    await allowed(h, A);
+    await h.service.lease(ORG, HOST, A, caller);
+    expect(await refusal(h.service.submit(send(A)))).toBe("SESSION_LEASED");
+    const read = await h.service.submit(screen(A));
+    await h.drain();
+    expect(sentIds(h)).toEqual([read.id]);
+    await h.answer(read.id, "ok", { lines: ["❯ Allow this command?"] });
+    expect((await h.row(read.id)).lines).toEqual(["❯ Allow this command?"]);
   });
 
   it("[TC-PDAUTO-018] expires, and stops taking dispatches once a person typed into the session", async () => {

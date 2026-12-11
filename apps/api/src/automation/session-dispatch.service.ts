@@ -49,6 +49,17 @@ export interface DispatchCaller {
 
 export type DispatchVia = "web" | "mcp" | "flow";
 
+/**
+ * A lease holds a session's INPUT for one workflow or tool. Reading the screen types nothing,
+ * and the pane already shows that screen to any person with the session open, so a read is
+ * not refused for a lease (nor does it count as stepping in). Without this, an approval that
+ * asks someone to answer the AI could be decided over MCP only blind: the run holds the lease
+ * exactly while it waits for that answer.
+ */
+function readsOnly(action: DispatchAction): { lease: boolean } {
+  return { lease: action !== "screen" };
+}
+
 export interface DispatchSubmit {
   organizationId: string;
   hostId: string;
@@ -293,7 +304,7 @@ export class SessionDispatchService {
    */
   async submit(input: DispatchSubmit): Promise<SessionDispatch> {
     const textBytes = Buffer.byteLength(input.request.text ?? "", "utf8");
-    const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null);
+    const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null, readsOnly(input.action));
     if (refusal) throw refusal;
     const row: Partial<SessionDispatch> = {
       id: input.id ?? randomUUID(),
@@ -432,7 +443,7 @@ export class SessionDispatchService {
       await this.wake(oldest.id);
       return;
     }
-    const refusal = await this.gate(row.organizationId, row.hostId, { backend: row.backend, sessionKey: row.sessionKey }, row.leaseId);
+    const refusal = await this.gate(row.organizationId, row.hostId, { backend: row.backend, sessionKey: row.sessionKey }, row.leaseId, readsOnly(row.action));
     if (refusal) {
       // Offline at request time is refused; gone since then is waited out until the row expires.
       if (refusal.code === "HOST_OFFLINE") {

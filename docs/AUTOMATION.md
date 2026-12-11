@@ -96,7 +96,10 @@ What "idle", "busy" and "asking" look like on a CLI's screen, which process is t
 ## 3. Holding a session: leases
 
 A workflow that needs several steps in one session takes a **lease**. While it is held, only
-requests that carry the lease id are accepted (`SESSION_LEASED` otherwise). A lease expires
+requests that carry the lease id are accepted (`SESSION_LEASED` otherwise). A lease holds the
+session's input, not its screen: a screen read is accepted without the lease id, because it
+types nothing and the pane already shows the same screen to a person. That is what lets an
+approval that asks someone to answer the AI be decided over MCP with the question in view. A lease expires
 (30 minutes by default, at most 4 hours) unless renewed.
 
 If a person types into a held session, the lease is marked **intervened** and stops accepting

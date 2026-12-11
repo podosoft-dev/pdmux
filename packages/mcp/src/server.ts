@@ -840,7 +840,7 @@ function registerSessionTools(server: McpServer, gateway: PdmuxFleetGateway, tie
   server.registerTool(
     "session_screen",
     {
-      description: "Read what a session's screen shows now, as plain text rows. Only sessions a person allowed for automated input.",
+      description: "Read what a session's screen shows now, as plain text rows. Only sessions a person allowed for automated input. A lease on the session does not stop a read: it holds input, not the screen.",
       inputSchema: SESSION_REF,
     },
     ({ hostId, backend, sessionId, tmuxId, leaseId }) =>

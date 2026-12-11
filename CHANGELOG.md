@@ -22,6 +22,10 @@
   is not a server administrator still approves on the run's page. Coding CLI access tokens
   (`pdmux_usr_`) keep working unchanged. Updates PodoKit to 1.12, whose keys made before
   tiers existed must be made again.
+- A session's screen can be read while a workflow or tool holds its lease. The lease
+  still holds the session's input. Before, `session_screen` answered `SESSION_LEASED`,
+  so an approval asking someone to answer the AI could not be decided over MCP with the
+  question in view.
 
 ## 0.18.0
 
