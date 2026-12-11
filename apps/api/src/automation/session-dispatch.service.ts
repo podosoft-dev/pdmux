@@ -551,7 +551,27 @@ export class SessionDispatchService {
     return Math.min(30_000, Math.max(2_000, Math.round(age / 4)));
   }
 
-  private async gate(organizationId: string, hostId: string, target: DispatchTarget, leaseId: string | null): Promise<AppException | null> {
+  /**
+   * The gate a dispatch passes, without the lease: for keys typed through a terminal as a
+   * person's would be (`session_send_keys`). Throws its refusal.
+   *
+   * ⚠ THE LEASE IS LEFT OUT ON PURPOSE, not forgotten. Those keys are a viewer's input, so a
+   * lease on the session sees a person step in — the same as somebody pressing a key in the
+   * pane. Refusing them for a lease would make them something other than a person's typing;
+   * letting them through unseen would make them a way around one.
+   */
+  async assertTypable(organizationId: string, hostId: string, target: DispatchTarget): Promise<void> {
+    const refusal = await this.gate(organizationId, hostId, target, null, { lease: false });
+    if (refusal) throw refusal;
+  }
+
+  private async gate(
+    organizationId: string,
+    hostId: string,
+    target: DispatchTarget,
+    leaseId: string | null,
+    options: { lease: boolean } = { lease: true },
+  ): Promise<AppException | null> {
     if (!(await this.enabled())) {
       return new AppException("AUTOMATION_DISABLED", "Automated input is turned off on this server", 403);
     }
@@ -569,13 +589,15 @@ export class SessionDispatchService {
     if (!(await this.isEnabled(hostId, target))) {
       return new AppException("SESSION_AUTOMATION_OFF", "Automated input is not allowed in this session. Allow it from the pane menu first.", 409);
     }
-    const lease = await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey));
-    if (lease && lease.holderId !== leaseId) {
-      return new AppException("SESSION_LEASED", "Another workflow or tool holds this session", 409);
-    }
-    if (leaseId && !lease) return new AppException("LEASE_NOT_FOUND", "Lease not found or expired", 409);
-    if (lease?.intervenedAt) {
-      return new AppException("LEASE_INTERVENED", "A person typed into this session; release the lease to continue", 409);
+    if (options.lease) {
+      const lease = await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey));
+      if (lease && lease.holderId !== leaseId) {
+        return new AppException("SESSION_LEASED", "Another workflow or tool holds this session", 409);
+      }
+      if (leaseId && !lease) return new AppException("LEASE_NOT_FOUND", "Lease not found or expired", 409);
+      if (lease?.intervenedAt) {
+        return new AppException("LEASE_INTERVENED", "A person typed into this session; release the lease to continue", 409);
+      }
     }
     if (!this.transport.isConnected(hostId)) {
       return new AppException("HOST_OFFLINE", "This host's agent is not connected", 409);

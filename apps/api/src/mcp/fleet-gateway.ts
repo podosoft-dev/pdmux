@@ -1,5 +1,6 @@
 import type {
   AgentPermissionMode,
+  AppFlagsReport,
   CreateHostInput,
   DestroyPlan,
   DispatchOutcome,
@@ -14,11 +15,23 @@ import type {
   HostSessionsReport,
   HostSummary,
   HostUsageReport,
+  HttpConnectionBrief,
+  HttpConnectionCreateInput,
+  HttpConnectionUpdateInput,
+  NotifyChannelBrief,
+  NotifyRuleBrief,
+  NotifyRuleInput,
+  NotifyTargetBrief,
+  NotifyTargetInput,
   PdmuxFleetGateway,
   PdmuxTier,
   VmCreateRequest,
+  SessionCreated,
+  SessionKey,
+  SessionKeysSent,
   VmPowerAction,
   WorkflowApprovalBrief,
+  WorkflowDecisionResult,
   WorkflowRunEditInput,
   WorkflowRunStarted,
   WorkflowScheduleInput,
@@ -37,7 +50,13 @@ import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import type { SessionDispatchService } from "../automation/session-dispatch.service";
 import { AppException } from "../common/app-exception";
 import type { AiProgramsService } from "../ai-programs/ai-programs.service";
-import type { HttpConnectionsService } from "../http-connections/http-connections.service";
+import { dto } from "../common/dto";
+import { HttpConnectionDto } from "../http-connections/dto/http-connection.dto";
+import type { HttpConnectionsService, HttpConnectionView } from "../http-connections/http-connections.service";
+import type { NotifyService, TargetView } from "../notify/notify-service";
+import { APP_FLAG_DEFAULTS } from "../settings/app-flags";
+import { flagUpdate, type SettingsService } from "../settings/settings.service";
+import type { HeadlessTerminal } from "../terminal/headless-terminal";
 import type { WorkflowRunStatus } from "../workflows/workflow.entity";
 import type { WorkflowActor, WorkflowsService } from "../workflows/workflows.service";
 import { assertGateKept } from "./approval-gate";
@@ -48,8 +67,77 @@ const SESSION_TOOL_WAIT_MS = 20_000;
 
 export type FleetSessionTools = Pick<
   SessionDispatchService,
-  "submit" | "waitFor" | "get" | "lease" | "releaseLease"
+  "submit" | "waitFor" | "get" | "lease" | "releaseLease" | "setEnabled" | "assertTypable"
 >;
+
+/**
+ * A terminal with nobody at a screen, for session_create and session_send_keys: the relay a
+ * person's pane goes through. `nameOf` names the token's person in the terminal audit.
+ */
+export interface FleetTerminalTools {
+  client: Pick<HeadlessTerminal, "createSession" | "pressKeys">;
+  nameOf: (userId: string) => Promise<string | null>;
+}
+
+/**
+ * What the admin tools change: this fleet's HTTP connections, and two things that belong to
+ * the whole server — the application's switches and where notifications go. Each is the
+ * service its REST route calls.
+ */
+export interface FleetAdminTools {
+  connections: Pick<HttpConnectionsService, "list" | "create" | "update" | "remove">;
+  /** Whether a person is a server administrator now: the role the server-wide routes ask for. */
+  isServerAdmin: (userId: string) => Promise<boolean>;
+  /** `null` where the settings store is not configured. */
+  flags: Pick<SettingsService, "flags" | "setMany"> | null;
+  /** `null` where the notifier is not configured (and always on the desktop: `notify-admin.ts`). */
+  notify: FleetNotifyTools | null;
+}
+
+/**
+ * The notifier's service and its channels' settings. The channels come with the service
+ * rather than from an import here, because importing them brings the mailer into every
+ * build of this gateway, the desktop's included (`notify-admin.ts` says why).
+ */
+export interface FleetNotifyTools {
+  service: Pick<
+    NotifyService,
+    "listTargets" | "createTarget" | "updateTarget" | "deleteTarget" | "listRules" | "createRule" | "updateRule" | "deleteRule"
+  >;
+  channels: readonly NotifyChannelBrief[];
+}
+
+/** The bytes each key sends: what a terminal sends for it in its default modes. */
+const KEY_BYTES: Record<SessionKey, string> = {
+  enter: "\r",
+  escape: "\x1b",
+  tab: "\t",
+  space: " ",
+  backspace: "\x7f",
+  up: "\x1b[A",
+  down: "\x1b[B",
+  right: "\x1b[C",
+  left: "\x1b[D",
+  y: "y",
+  n: "n",
+  "0": "0",
+  "1": "1",
+  "2": "2",
+  "3": "3",
+  "4": "4",
+  "5": "5",
+  "6": "6",
+  "7": "7",
+  "8": "8",
+  "9": "9",
+};
+/** The second half of the tool's limit (`SESSION_KEYS_MAX`), held where the bytes leave. */
+const KEYS_PER_CALL = 16;
+
+/** The switch this surface cannot throw, and why. */
+const LOCKED_FLAGS: Record<string, string> = {
+  mcpEnabled: "Turning it off closes the channel this call came in on; only a person on the admin Settings page changes it.",
+};
 import type { McpUserIdentity } from "./user-mcp-keys.service";
 
 /** Who asked, as the panes of the machine show it. A coding CLI's change reads as "MCP". */
@@ -81,6 +169,7 @@ export interface FleetWorkflowTools {
     WorkflowsService,
     | "list" | "get" | "create" | "update" | "setEnabled" | "remove" | "versions" | "definition"
     | "runManual" | "listRuns" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals"
+    | "decide"
   >;
   /** `workflowsEnabled`: starting anything needs it, as on the routes; reading and changing do not. */
   enabled: () => Promise<boolean>;
@@ -134,6 +223,10 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       sessions?: FleetSessionTools | null;
       /** `null` on a server without the workflow module; the workflow tools then answer WORKFLOWS_UNAVAILABLE. */
       workflows?: FleetWorkflowTools | null;
+      /** `null` until the composition root provides it; the admin tools then answer ADMIN_TOOLS_UNAVAILABLE. */
+      admin?: FleetAdminTools | null;
+      /** `null` until the composition root provides it; session_create and session_send_keys then answer TERMINAL_UNAVAILABLE. */
+      terminal?: FleetTerminalTools | null;
     },
   ) {}
 
@@ -570,6 +663,62 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return outcomeOf(await this.dispatcher.get(this.scope, dispatchId));
   }
 
+  /** The pane menu's switch. Off also ends a lease on the session, as there. */
+  async sessionAutomationSet(ref: SessionRef, enabled: boolean): Promise<{ enabled: boolean }> {
+    this.assertTier("operate", "allow or stop automated input");
+    const target = sessionTarget(ref);
+    const result = await this.dispatcher.setEnabled(this.scope, ref.hostId, target, enabled, this.sessionCaller);
+    this.deps.audit({ tool: "session_automation_set", target: { type: "host", id: ref.hostId }, metadata: { backend: target.backend, sessionKey: target.sessionKey, enabled } });
+    return result;
+  }
+
+  /** As opening a new terminal in the dashboard does: the same authorisation, the same audit. */
+  async sessionCreate(hostId: string, name: string): Promise<SessionCreated> {
+    this.assertTier("operate", "create a session");
+    const created = await this.terminal.client.createSession(await this.terminalCaller(), hostId, name);
+    this.deps.audit({ tool: "session_create", target: { type: "host", id: hostId }, metadata: { backend: "native", sessionKey: created.sessionId, name: created.name } });
+    return { hostId, backend: "native", sessionId: created.sessionId, name: created.name };
+  }
+
+  /**
+   * Keys, through a terminal, as a person presses them.
+   *
+   * ⚠ ONLY WHERE A PERSON ALLOWED AUTOMATED INPUT, and on every condition session_screen
+   * has (`assertTypable`) except a lease: these keys are a viewer's input, so a lease sees a
+   * person step in, which is what the description tells the model before it calls.
+   *
+   * ⚠ THE KEY COUNT IS AUDITED, NOT THE KEYS. Sixteen digits are enough to carry a code.
+   */
+  async sessionSendKeys(hostId: string, sessionId: string, keys: SessionKey[]): Promise<SessionKeysSent> {
+    this.assertTier("operate", "press keys in a session");
+    if (keys.length === 0 || keys.length > KEYS_PER_CALL) {
+      throw new AppException("VALIDATION_FAILED", `Press 1-${KEYS_PER_CALL} keys per call`, 400);
+    }
+    const bytes = keys.map((key) => (Object.hasOwn(KEY_BYTES, key) ? KEY_BYTES[key] : null));
+    if (bytes.some((value) => value === null)) {
+      throw new AppException("VALIDATION_FAILED", `Only these keys exist here: ${Object.keys(KEY_BYTES).join(", ")}`, 400);
+    }
+    const target = { backend: "native" as const, sessionKey: sessionId };
+    await this.dispatcher.assertTypable(this.scope, hostId, target);
+    const row = (await this.deps.hosts.list(this.scope)).find((candidate) => candidate.id === hostId);
+    const watched = (row?.sessions.find((session) => session.sessionId === sessionId)?.attached ?? 0) > 0;
+    const sent = await this.terminal.client.pressKeys(await this.terminalCaller(), hostId, sessionId, bytes as string[], watched);
+    this.deps.audit({ tool: "session_send_keys", target: { type: "host", id: hostId }, metadata: { backend: "native", sessionKey: sessionId, keyCount: keys.length, cols: sent.cols, rows: sent.rows } });
+    return { hostId, sessionId, sent: sent.sent, cols: sent.cols, rows: sent.rows };
+  }
+
+  private get terminal(): FleetTerminalTools {
+    if (!this.deps.terminal) {
+      throw Object.assign(new Error("Terminals cannot be opened from this server's MCP endpoint"), { code: "TERMINAL_UNAVAILABLE" });
+    }
+    return this.deps.terminal;
+  }
+
+  /** The token's person, as a terminal's audit names a person. */
+  private async terminalCaller(): Promise<{ userId: string; userName: string | null; scopeId: string }> {
+    return { userId: this.identity.userId, userName: await this.terminal.nameOf(this.identity.userId), scopeId: this.scope };
+  }
+
   private get dispatcher(): FleetSessionTools {
     if (!this.deps.sessions) {
       throw Object.assign(new Error("Automated input is not available on this server"), { code: "AUTOMATION_UNAVAILABLE" });
@@ -636,6 +785,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       id: this.identity.userId,
       name: (name ?? this.identity.userId).slice(0, 255),
       canManage: this.tier === "admin",
+      // A run this starts remembers the key, and the key is refused on that run's approvals.
+      viaKey: { id: this.identity.keyId, name: this.identity.keyName },
     }));
     return this.actor;
   }
@@ -819,6 +970,35 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return this.workflows.service.pendingApprovals(this.scope, await this.workflowActor());
   }
 
+  /**
+   * An approval's answer, as the dashboard's buttons give it.
+   *
+   * ⚠ TWO RULES, AND THEY LIVE IN TWO PLACES ON PURPOSE. Whether this key may approve at all is
+   * the key's (`canApprove`, which only a fleet administrator grants), so it is checked here,
+   * where the identity is. Whether it started this run needs the run, so the service checks it
+   * (APPROVAL_STARTED_BY_THIS_KEY) for every caller that names a key. Everything else — the
+   * owner-or-administrator rule, an option the approval has, an approval still open — is the
+   * same service call the page makes.
+   */
+  async workflowApprovalDecide(stepId: string, option: string): Promise<WorkflowDecisionResult> {
+    this.assertTier("operate", "decide an approval");
+    if (!this.identity.canApprove) {
+      this.deps.audit({ tool: "workflow_approval_decide", target: { type: "workflow-step", id: stepId }, metadata: { option, refused: "APPROVAL_KEY_NOT_ALLOWED" } });
+      throw new AppException("APPROVAL_KEY_NOT_ALLOWED", `This key is not allowed to decide approvals. ${APPROVAL_NOTE}`, 403);
+    }
+    let decided: WorkflowDecisionResult;
+    try {
+      decided = await this.workflows.service.decide(this.scope, stepId, await this.workflowActor(), option);
+    } catch (error) {
+      if (error instanceof AppException && error.code === "APPROVAL_STARTED_BY_THIS_KEY") {
+        this.deps.audit({ tool: "workflow_approval_decide", target: { type: "workflow-step", id: stepId }, metadata: { option, refused: error.code } });
+      }
+      throw error;
+    }
+    this.deps.audit({ tool: "workflow_approval_decide", target: { type: "workflow-run", id: decided.runId }, metadata: { stepId, option } });
+    return decided;
+  }
+
   async aiPrograms(hostId?: string): Promise<unknown> {
     const { programs } = this.workflows;
     const hosts = hostId ? [await this.deps.hosts.get(this.scope, hostId)] : await this.deps.hosts.list(this.scope);
@@ -838,6 +1018,201 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   async httpConnections(): Promise<{ name: string; origin: string }[]> {
     const rows = await this.workflows.connections.list(this.scope);
     return rows.map((row) => ({ name: row.name, origin: row.origin }));
+  }
+
+  // ---------------------------------------------------------------- settings
+
+  private get admin(): FleetAdminTools {
+    if (!this.deps.admin) throw Object.assign(new Error("Settings cannot be changed from this server's MCP endpoint"), { code: "ADMIN_TOOLS_UNAVAILABLE" });
+    return this.deps.admin;
+  }
+
+  /**
+   * ⚠ THE ADMIN TIER IS NOT ENOUGH FOR WHAT THE WHOLE SERVER SHARES. A personal fleet's owner
+   * holds the admin tier for their own machines; the application's switches and its
+   * notification targets are every fleet's, and their routes answer ADMIN_REQUIRED to anyone
+   * who is not a server administrator. So does this.
+   */
+  private async assertServerAdmin(what: string): Promise<void> {
+    this.assertTier("admin", what);
+    if (!(await this.admin.isServerAdmin(this.identity.userId))) {
+      throw new AppException("ADMIN_REQUIRED", `Only a server administrator can ${what}`, 403);
+    }
+  }
+
+  private get flagStore(): Pick<SettingsService, "flags" | "setMany"> {
+    const store = this.admin.flags;
+    if (!store) throw Object.assign(new Error("This server has no settings store"), { code: "ADMIN_TOOLS_UNAVAILABLE" });
+    return store;
+  }
+
+  /** As `GET /account/capabilities` shows them to anyone signed in: read with the admin tier alone. */
+  async appFlags(): Promise<AppFlagsReport> {
+    this.assertTier("admin", "read the application's switches");
+    return flagsReport(await this.flagStore.flags());
+  }
+
+  async appFlagsSet(update: Record<string, boolean>): Promise<AppFlagsReport> {
+    await this.assertServerAdmin("change the application's switches");
+    const names = Object.keys(update);
+    if (names.length === 0) throw new AppException("VALIDATION_ERROR", "Name at least one switch", 400);
+    const locked = names.filter((name) => Object.hasOwn(LOCKED_FLAGS, name));
+    if (locked.length > 0) {
+      this.deps.audit({ tool: "app_flags_set", target: { type: "app-settings", id: "flags" }, metadata: { flags: update, refused: "MCP_FLAG_LOCKED" } });
+      throw new AppException("MCP_FLAG_LOCKED", `${locked.join(", ")}: ${locked.map((name) => LOCKED_FLAGS[name]).join(" ")}`, 403, { locked });
+    }
+    const unknown = names.filter((name) => !Object.hasOwn(APP_FLAG_DEFAULTS, name));
+    if (unknown.length > 0) {
+      throw new AppException("APP_FLAG_UNKNOWN", `Not a switch this tool changes: ${unknown.join(", ")}. Authentication settings stay with a person on the admin Settings page.`, 400, {
+        unknown,
+        settable: settableFlags(),
+      });
+    }
+    const saved = await this.flagStore.setMany(flagUpdate(update));
+    this.deps.audit({ tool: "app_flags_set", target: { type: "app-settings", id: "flags" }, metadata: { flags: update } });
+    return flagsReport(saved);
+  }
+
+  async httpConnectionCreate(input: HttpConnectionCreateInput): Promise<HttpConnectionBrief> {
+    this.assertTier("admin", "define an HTTP connection");
+    // No headers: their values are secrets, and a person adds them on the settings screen.
+    const body = { name: input.name, baseUrl: input.baseUrl, methods: input.methods, internal: input.internal ?? false, headers: [] };
+    const view = await this.admin.connections.create(this.scope, dto(HttpConnectionDto, body));
+    this.deps.audit({ tool: "http_connection_create", target: { type: "http-connection", id: view.id, label: view.name }, metadata: connectionAudit(view) });
+    return connectionBrief(view);
+  }
+
+  /**
+   * ⚠ HEADERS BY NAME. The service keeps a saved header's value when an edit names the header
+   * without one, and refuses a name it has no value for (CONNECTION_HEADER_VALUE_REQUIRED).
+   * Sending every kept name without a value is therefore all this needs: a name left out is
+   * dropped with its value, and a new name waits for a person to give it one.
+   */
+  async httpConnectionUpdate(name: string, input: HttpConnectionUpdateInput): Promise<HttpConnectionBrief> {
+    this.assertTier("admin", "change an HTTP connection");
+    const current = await this.connectionNamed(name);
+    const kept = input.headerNames ?? current.headerNames;
+    const body = {
+      name: current.name,
+      baseUrl: input.baseUrl ?? current.baseUrl,
+      methods: input.methods ?? current.methods,
+      internal: input.internal ?? current.internal,
+      headers: kept.map((header) => ({ name: header })),
+    };
+    const view = await this.admin.connections.update(this.scope, current.id, dto(HttpConnectionDto, body));
+    this.deps.audit({ tool: "http_connection_update", target: { type: "http-connection", id: view.id, label: view.name }, metadata: connectionAudit(view) });
+    return connectionBrief(view);
+  }
+
+  async httpConnectionDeletePlan(name: string): Promise<DestroyPlan> {
+    this.assertTier("admin", "delete an HTTP connection");
+    const current = await this.connectionNamed(name);
+    this.deps.audit({ tool: "http_connection_delete", target: { type: "http-connection", id: current.id, label: current.name }, metadata: { dryRun: true, confirmed: false } });
+    return {
+      willDestroy: [
+        { type: "http-connection", id: current.id, label: current.name },
+        ...(current.headerNames.length > 0
+          ? [{ type: "saved-header-value", count: current.headerNames.length, note: "only a person can set them again" }]
+          : []),
+        { type: "workflow-step-reference", note: "an http.request step that names it fails until a connection by that name is defined again" },
+      ],
+      reversible: false,
+      retryWith: { name: current.name, confirm: true },
+    };
+  }
+
+  async httpConnectionDelete(name: string): Promise<{ id: string; name: string }> {
+    this.assertTier("admin", "delete an HTTP connection");
+    const current = await this.connectionNamed(name);
+    const removed = await this.admin.connections.remove(this.scope, current.id);
+    this.deps.audit({ tool: "http_connection_delete", target: { type: "http-connection", id: removed.id, label: removed.name }, metadata: { dryRun: false, confirmed: true } });
+    return removed;
+  }
+
+  /** By name, as http_connections_list shows them and workflows call them; scoped by the service. */
+  private async connectionNamed(name: string): Promise<HttpConnectionView> {
+    const found = (await this.admin.connections.list(this.scope)).find((row) => row.name === name);
+    if (!found) throw new AppException("CONNECTION_NOT_FOUND", "Connection not found", 404);
+    return found;
+  }
+
+  private async notifier(what: string): Promise<FleetNotifyTools> {
+    await this.assertServerAdmin(what);
+    const notify = this.admin.notify;
+    if (!notify) throw Object.assign(new Error("This server has no notifier"), { code: "NOTIFY_UNAVAILABLE" });
+    return notify;
+  }
+
+  async notifyTargets(): Promise<{ targets: NotifyTargetBrief[]; channels: NotifyChannelBrief[] }> {
+    const notify = await this.notifier("read notification targets");
+    return { targets: (await notify.service.listTargets()).map(targetBrief), channels: notify.channels.map((channel) => ({ type: channel.type, fields: channel.fields.map((field) => ({ ...field })) })) };
+  }
+
+  async notifyTargetCreate(input: NotifyTargetInput): Promise<NotifyTargetBrief> {
+    const notify = await this.notifier("add a notification target");
+    assertNoSecret(input.settings, notify.channels);
+    const created = await notify.service.createTarget(targetInput(input), this.identity.userId);
+    this.deps.audit({ tool: "notify_targets_create", target: { type: "notify-target", id: created.id, label: created.name }, metadata: { channel: created.channel, settings: Object.keys(input.settings ?? {}) } });
+    return targetBrief(created);
+  }
+
+  async notifyTargetUpdate(targetId: string, input: NotifyTargetInput): Promise<NotifyTargetBrief> {
+    const notify = await this.notifier("change a notification target");
+    assertNoSecret(input.settings, notify.channels);
+    const updated = await notify.service.updateTarget(targetId, targetInput(input), this.identity.userId);
+    this.deps.audit({ tool: "notify_targets_update", target: { type: "notify-target", id: updated.id, label: updated.name }, metadata: { fields: Object.keys(input), settings: Object.keys(input.settings ?? {}) } });
+    return targetBrief(updated);
+  }
+
+  async notifyTargetDeletePlan(targetId: string): Promise<DestroyPlan> {
+    const notify = await this.notifier("remove a notification target");
+    const target = (await notify.service.listTargets()).find((row) => row.id === targetId);
+    if (!target) throw new AppException("TARGET_NOT_FOUND", "Notification target not found", 404);
+    const rules = (await notify.service.listRules()).filter((rule) => rule.targetId === targetId);
+    this.deps.audit({ tool: "notify_targets_delete", target: { type: "notify-target", id: target.id, label: target.name }, metadata: { dryRun: true, confirmed: false } });
+    const stored = Object.values(target.secrets).filter(Boolean).length;
+    return {
+      willDestroy: [
+        { type: "notify-target", id: target.id, label: target.name },
+        ...(rules.length > 0 ? [{ type: "notify-rule", count: rules.length, note: rules.map((rule) => rule.event).slice(0, 20).join(", ") }] : []),
+        ...(stored > 0 ? [{ type: "stored-secret", count: stored, note: "only a person can set them again" }] : []),
+      ],
+      reversible: false,
+      retryWith: { targetId, confirm: true },
+    };
+  }
+
+  async notifyTargetDelete(targetId: string): Promise<{ id: string }> {
+    const notify = await this.notifier("remove a notification target");
+    await notify.service.deleteTarget(targetId, this.identity.userId);
+    this.deps.audit({ tool: "notify_targets_delete", target: { type: "notify-target", id: targetId }, metadata: { dryRun: false, confirmed: true } });
+    return { id: targetId };
+  }
+
+  async notifyRules(): Promise<NotifyRuleBrief[]> {
+    const notify = await this.notifier("read notification rules");
+    return notify.service.listRules();
+  }
+
+  async notifyRuleCreate(input: NotifyRuleInput): Promise<NotifyRuleBrief> {
+    const notify = await this.notifier("add a notification rule");
+    const rule = await notify.service.createRule(input, this.identity.userId);
+    this.deps.audit({ tool: "notify_rules_create", target: { type: "notify-rule", id: rule.id, label: rule.event }, metadata: { targetId: rule.targetId, minSeverity: rule.minSeverity } });
+    return rule;
+  }
+
+  async notifyRuleUpdate(ruleId: string, input: NotifyRuleInput): Promise<NotifyRuleBrief> {
+    const notify = await this.notifier("change a notification rule");
+    const rule = await notify.service.updateRule(ruleId, input, this.identity.userId);
+    this.deps.audit({ tool: "notify_rules_update", target: { type: "notify-rule", id: rule.id, label: rule.event }, metadata: { fields: Object.keys(input) } });
+    return rule;
+  }
+
+  async notifyRuleDelete(ruleId: string): Promise<{ id: string }> {
+    const notify = await this.notifier("remove a notification rule");
+    await notify.service.deleteRule(ruleId, this.identity.userId);
+    this.deps.audit({ tool: "notify_rules_delete", target: { type: "notify-rule", id: ruleId } });
+    return { id: ruleId };
   }
 
   private offer(
@@ -891,6 +1266,75 @@ function outcomeOf(row: SessionDispatch): DispatchOutcome {
 }
 
 const APPROVAL_NOTE = APPROVAL_GATE_NOTE;
+
+function settableFlags(): string[] {
+  return Object.keys(APP_FLAG_DEFAULTS).filter((name) => !Object.hasOwn(LOCKED_FLAGS, name));
+}
+
+/** The application's switches only; PodoKit's authentication settings are not reported or set here. */
+function flagsReport(all: Readonly<Record<string, boolean>>): AppFlagsReport {
+  const flags = Object.fromEntries(
+    Object.entries(APP_FLAG_DEFAULTS).map(([name, fallback]) => [name, typeof all[name] === "boolean" ? all[name] : fallback]),
+  );
+  return { flags, settable: settableFlags(), locked: Object.entries(LOCKED_FLAGS).map(([name, why]) => ({ name, why })) };
+}
+
+function connectionBrief(view: HttpConnectionView): HttpConnectionBrief {
+  return {
+    id: view.id,
+    name: view.name,
+    baseUrl: view.baseUrl,
+    origin: view.origin,
+    methods: view.methods,
+    headerNames: view.headerNames,
+    internal: view.internal,
+  };
+}
+
+function connectionAudit(view: HttpConnectionView): Record<string, unknown> {
+  return { origin: view.origin, internal: view.internal, headerCount: view.headerNames.length };
+}
+
+/**
+ * ⚠ REFUSED, NOT DROPPED. A model that sent a bot token and was told "saved" would believe
+ * the target works; and a null for a secret would remove one a person set. Either way the
+ * value is not this surface's to touch.
+ */
+function assertNoSecret(settings: Record<string, string | null> | undefined, channels: readonly NotifyChannelBrief[]): void {
+  // Every setting some channel keeps as a secret, so a key that is one anywhere is refused everywhere.
+  const secrets = new Set(channels.flatMap((channel) => channel.fields.filter((field) => field.secret).map((field) => field.key)));
+  const secret = Object.keys(settings ?? {}).filter((key) => secrets.has(key));
+  if (secret.length > 0) {
+    throw new AppException(
+      "NOTIFY_SECRET_NOT_ACCEPTED",
+      `${secret.join(", ")} ${secret.length === 1 ? "is a secret" : "are secrets"}: a person sets ${secret.length === 1 ? "it" : "them"} on the admin Settings page`,
+      400,
+      { secret },
+    );
+  }
+}
+
+function targetInput(input: NotifyTargetInput): NotifyTargetInput {
+  return {
+    ...(input.name !== undefined ? { name: input.name } : {}),
+    ...(input.channel !== undefined ? { channel: input.channel } : {}),
+    ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+    ...(input.settings !== undefined ? { settings: input.settings } : {}),
+  };
+}
+
+function targetBrief(view: TargetView): NotifyTargetBrief {
+  return {
+    id: view.id,
+    name: view.name,
+    channel: view.channel,
+    enabled: view.enabled,
+    settings: view.settings,
+    secrets: view.secrets,
+    createdAt: view.createdAt,
+    updatedAt: view.updatedAt,
+  };
+}
 
 /** The engine's edit from the tool's arguments; what the engine does not take is dropped. */
 function runEditOf(edit: WorkflowRunEditInput): RunEdit {

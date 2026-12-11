@@ -179,6 +179,23 @@ describe("session dispatch gates", () => {
     expect(await refusal(h.service.submit(send(A)))).toBe("HOST_OFFLINE");
   });
 
+  it("[TC-PDMCP-079] keys typed as a person pass every gate but the lease, which then sees a person", async () => {
+    const h = await harness();
+    expect(await refusal(h.service.assertTypable(ORG, HOST, A))).toBe("SESSION_AUTOMATION_OFF");
+    await allowed(h, A);
+    h.state.enabled = false;
+    expect(await refusal(h.service.assertTypable(ORG, HOST, A))).toBe("AUTOMATION_DISABLED");
+    h.state.enabled = true;
+    h.state.ability = { nativeSessions: true, screenProtocol: 1, dispatch: false };
+    expect(await refusal(h.service.assertTypable(ORG, HOST, A))).toBe("DISPATCH_DISABLED");
+    h.state.ability = { nativeSessions: true, screenProtocol: 1, dispatch: true };
+    expect(await refusal(h.service.assertTypable("personal:other", HOST, A))).toBe("HOST_NOT_FOUND");
+    // Somebody else holds it: a dispatch waits its turn, a person's key does not.
+    await h.service.lease(ORG, HOST, A, { id: "flow-owner", name: "Flow", via: "flow" });
+    expect(await refusal(h.service.submit(send(A)))).toBe("SESSION_LEASED");
+    expect(await refusal(h.service.assertTypable(ORG, HOST, A))).toBe("accepted");
+  });
+
   it("turning a session off ends its lease", async () => {
     const h = await harness();
     await allowed(h, A);

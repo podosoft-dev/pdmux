@@ -3,6 +3,7 @@ import type { QueryRunner } from "typeorm";
 import { getMetadataArgsStorage } from "typeorm";
 
 import { AddWorkflows1792600000000 } from "../migrations/1792600000000-AddWorkflows";
+import { AddWorkflowRunStartedViaKey1792660000000 } from "../migrations/1792660000000-AddWorkflowRunStartedViaKey";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 
 function recordingRunner(queries: string[]): QueryRunner {
@@ -42,5 +43,19 @@ describe("workflow migration", () => {
     const drops = queries.map((sql) => sql.trim()).filter((sql) => sql.startsWith("DROP TABLE"));
     expect(drops).toEqual(['DROP TABLE "workflow_steps"', 'DROP TABLE "workflow_runs"', 'DROP TABLE "workflow_versions"', 'DROP TABLE "workflows"']);
     expect(queries.join("\n")).toContain(`DELETE FROM "automation_slots" WHERE "kind" = 'flow'`);
+  });
+
+  it("[TC-PDMCP-077] adds the key a run was started through as a nullable column, and takes it away again", async () => {
+    const up: string[] = [];
+    await new AddWorkflowRunStartedViaKey1792660000000().up(recordingRunner(up));
+    // Additive and nullable: every existing run reads as started by no key, and a running
+    // server is not disturbed by a column it has not heard of.
+    expect(up).toEqual(['ALTER TABLE "workflow_runs" ADD COLUMN "startedViaKeyId" varchar(64)']);
+    const column = getMetadataArgsStorage().columns.find((entry) => entry.target === WorkflowRun && entry.propertyName === "startedViaKeyId");
+    expect(column?.options).toMatchObject({ type: "varchar", length: 64, nullable: true });
+
+    const down: string[] = [];
+    await new AddWorkflowRunStartedViaKey1792660000000().down(recordingRunner(down));
+    expect(down).toEqual(['ALTER TABLE "workflow_runs" DROP COLUMN "startedViaKeyId"']);
   });
 });

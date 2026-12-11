@@ -166,13 +166,54 @@ person has allowed.
 | `session_send` · `session_screen` · `session_lease` · `session_release` | operate | as the routes above |
 | `session_start_agent` | operate; `bypass` needs admin | as the route above |
 
+| `session_automation_set` | operate | allows or stops automated input into one session, as the pane menu's switch does |
+| `session_create` | operate | opens a named native session, as a new terminal does, and returns its id |
+| `session_send_keys` | operate | presses up to 16 keys from a fixed list in a native session |
+
 A host outside the token's scope is not found, never forbidden. `host_sessions` reports each
 session's id, what runs in it and whether automated input is allowed, so a model can pick a
 target without guessing.
+
+### 6.1 Doing what a person does in a pane
+
+The last three tools are not dispatches. They do what a person does in the dashboard, through
+the same path: the API opens a terminal to the host as the token's person would, through the
+relay the browser uses, with the same authorization (a parked host is refused, a host outside
+the scope is not found) and the same `terminal.open`/`terminal.close` audit. There is no agent
+change behind them.
+
+- **`session_automation_set`** is the pane menu's switch. Turning it on is what lets the
+  dispatch tools reach a session at all (§1), so its description tells a model to do it only
+  when the person asked. Off also ends any lease.
+- **`session_create`** opens a named native session at 80 × 24 and lets go of it at once. A
+  shell runs in it and nothing else; automated input is off, as in any new session. The name
+  follows the pane's rule (1–32 letters, digits, `-`, `_`), and the engine's refusal comes back
+  as its code (`SESSION_EXISTS`, `NATIVE_SESSIONS_UNSUPPORTED`).
+- **`session_send_keys`** answers what a CLI asks with a key, not text: `enter`, `escape`,
+  `tab`, `space`, `backspace`, the four arrows, `y`, `n` and the digits, at most 16 per call.
+  Text goes through `session_send`, which checks that the program is waiting for it (§2);
+  the list is kept to keys that answer, not keys that write. It needs the same switches as
+  a dispatch (§1), apart from the lease.
+
+⚠ **Pressed keys count as a person's typing, on purpose.** They reach the session engine as
+input from a terminal, exactly as a person's keys do, so a lease on that session (the
+token's own included) is marked intervened and stops taking dispatches (`LEASE_INTERVENED`),
+and a workflow step waiting on the session reads it as a person carrying on. Doing otherwise
+would need a second kind of input the engine trusts, and a key that "does not count" is a key
+that can answer a question a person was meant to answer. The tool's description says so, so a
+model knows before it presses anything.
+
+⚠ **The screen keeps its size.** A native session's screen follows the viewer that typed last,
+so a viewer that types at its own size would resize a person's pane. The tool attaches
+smaller than any pane, reads the size the session's screen has, resizes to exactly that and
+only then presses keys. A session nobody watches is typed into at 80 × 24. The order is the
+assertion of `[TC-PDMCP-079]`; typing before the resize lets the first key land at the wrong
+size.
 
 ## 7. What is recorded
 
 Allowing and stopping are audited as `session.automation.enable` / `.disable`. Each request is
 audited as `session.dispatch.<action>` and its outcome as `session.dispatch.<status>`, with the
 target, the length of the text and the result code.
-**Never the text** — a prompt can carry anything. MCP tool calls follow the same rule.
+**Never the text** — a prompt can carry anything. MCP tool calls follow the same rule:
+`session_send_keys` records how many keys it pressed, never which.

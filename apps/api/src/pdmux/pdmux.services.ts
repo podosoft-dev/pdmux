@@ -24,7 +24,7 @@ import { AgentUpdateService } from "../agents/agent-update.service";
 import { AUDIT } from "../audit/audit.module";
 import type { AuditService } from "../audit/audit.service";
 import type { AuthService } from "../auth/auth.service";
-import { AUTH } from "../auth/auth.module";
+import { AUTH, SETTINGS } from "../auth/auth.module";
 import { EVENTS, JOBS, OBJECT_STORAGE } from "@podosoft/podokit-runtime";
 import { recordAudit } from "../audit/audit-events";
 import { automationEnabled } from "../automation/automation-enabled";
@@ -96,6 +96,8 @@ import { HostConnector } from "../integrations/host-connector.entity";
 import { IntegrationConnection } from "../integrations/integration-connection.entity";
 import { ServiceExposure } from "../integrations/service-exposure.entity";
 import { PrefsService } from "../prefs/prefs.service";
+import { notifyAdminTools } from "../mcp/notify-admin";
+import { HeadlessTerminal } from "../terminal/headless-terminal";
 import { TerminalRelayService } from "../terminal/terminal-relay.service";
 import { HostEvents } from "./host-events";
 import { TerminalMuxController } from "../terminal/terminal-mux.controller";
@@ -299,6 +301,27 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     agentUpdates,
   );
   mcp.setSessionTools(sessionDispatch);
+  // As `actorOf` names a signed-in person: the name, else the email. Read only.
+  const personName = async (userId: string): Promise<string | null> => {
+    const rows = (await dataSource.query('SELECT "name", "email" FROM "user" WHERE "id" = $1 LIMIT 1', [userId])) as { name: string | null; email: string | null }[];
+    const row = rows[0];
+    return row ? (row.name?.trim() ? row.name : row.email) : null;
+  };
+  mcp.setTerminalTools({
+    client: new HeadlessTerminal({
+      relay: terminalRelay,
+      hosts,
+      bufferBytes: async (scopeId) => (await fleetSettings.resolve(scopeId)).terminalBufferBytes,
+    }),
+    nameOf: personName,
+  });
+  // Both modules configure before this one (app.ts), so each is there unless it is not installed.
+  mcp.setAdminTools({
+    connections: httpConnections,
+    isServerAdmin: (userId) => authority.isServerAdmin(userId),
+    flags: services.tryResolve(SETTINGS) ?? null,
+    notify: notifyAdminTools(services),
+  });
   const agentKit = new AgentKitController();
   const prefs = new PrefsService(
     dataSource.getRepository(UserLayout),

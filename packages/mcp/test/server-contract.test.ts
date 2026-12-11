@@ -3,7 +3,6 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
-  PDMUX_FLEET_TOOL_NAMES,
   PDMUX_TOOL_NAMES,
   createPdmuxMcpServer,
   type EnrollmentStatusReport,
@@ -228,8 +227,27 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
       note("workflowApprovals", [
         { stepId: "s-1", runId: "run-9", workflowId: "w-1", workflowName: "nightly", kind: "step", title: "Ship it?", message: "", options: [{ id: "yes", label: "Yes" }], ownerName: "Dana", createdAt: "2026-12-10T00:00:00.000Z", deadlineAt: null },
       ]),
+    workflowApprovalDecide: (stepId, option) => note(`workflowApprovalDecide:${stepId}:${option}`, { stepId, option, runId: "run-9" }),
     aiPrograms: (hostId) => note(`aiPrograms:${hostId ?? "all"}`, { programs: [], hosts: [] }),
     httpConnections: () => note("httpConnections", [{ name: "ci", origin: "https://ci.example.test" }]),
+    appFlags: () => note("appFlags", { flags: { mcpEnabled: true, automationEnabled: false }, settable: ["automationEnabled"], locked: [{ name: "mcpEnabled", why: "x" }] }),
+    appFlagsSet: (update) => note(`appFlagsSet:${JSON.stringify(update)}`, { flags: {}, settable: [], locked: [] }),
+    httpConnectionCreate: (input) => note(`httpConnectionCreate:${input.name}`, { id: "c1", name: input.name, baseUrl: input.baseUrl, origin: input.baseUrl, methods: input.methods, headerNames: [], internal: false }),
+    httpConnectionUpdate: (name, input) => note(`httpConnectionUpdate:${name}:${JSON.stringify(input)}`, { id: "c1", name, baseUrl: "", origin: "", methods: [], headerNames: input.headerNames ?? [], internal: false }),
+    httpConnectionDeletePlan: (name) => note(`httpConnectionDeletePlan:${name}`, { willDestroy: [{ type: "http-connection", label: name }], reversible: false, retryWith: { name, confirm: true } }),
+    httpConnectionDelete: (name) => note(`httpConnectionDelete:${name}`, { id: "c1", name }),
+    notifyTargets: () => note("notifyTargets", { targets: [], channels: [] }),
+    notifyTargetCreate: (input) => note(`notifyTargetCreate:${input.name ?? ""}`, { id: "t1", name: input.name ?? "", channel: input.channel ?? "", enabled: true, settings: {}, secrets: {}, createdAt: "", updatedAt: "" }),
+    notifyTargetUpdate: (targetId) => note(`notifyTargetUpdate:${targetId}`, { id: targetId, name: "", channel: "", enabled: true, settings: {}, secrets: {}, createdAt: "", updatedAt: "" }),
+    notifyTargetDeletePlan: (targetId) => note(`notifyTargetDeletePlan:${targetId}`, { willDestroy: [{ type: "notify-target", id: targetId }], reversible: false, retryWith: { targetId, confirm: true } }),
+    notifyTargetDelete: (targetId) => note(`notifyTargetDelete:${targetId}`, { id: targetId }),
+    notifyRules: () => note("notifyRules", []),
+    notifyRuleCreate: (input) => note(`notifyRuleCreate:${input.event ?? ""}`, { id: "r1", event: input.event ?? "", targetId: input.targetId ?? "", minSeverity: "info", throttleSeconds: 0, enabled: true, createdAt: "", updatedAt: "" }),
+    notifyRuleUpdate: (ruleId) => note(`notifyRuleUpdate:${ruleId}`, { id: ruleId, event: "", targetId: "", minSeverity: "info", throttleSeconds: 0, enabled: true, createdAt: "", updatedAt: "" }),
+    notifyRuleDelete: (ruleId) => note(`notifyRuleDelete:${ruleId}`, { id: ruleId }),
+    sessionAutomationSet: (ref, enabled) => note(`sessionAutomationSet:${ref.hostId}:${ref.sessionId ?? ref.tmuxId ?? ""}:${enabled}`, { enabled }),
+    sessionCreate: (hostId, name) => note(`sessionCreate:${hostId}:${name}`, { hostId, backend: "native", sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name }),
+    sessionSendKeys: (hostId, sessionId, keys) => note(`sessionSendKeys:${hostId}:${sessionId}:${keys.join(",")}`, { hostId, sessionId, sent: keys.length, cols: 120, rows: 40 }),
     run: (hostId, input) => {
       calls.push(`run:${hostId}`);
       return Promise.resolve({
@@ -245,7 +263,7 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
   } as PdmuxFleetGateway & { calls: string[] };
 }
 
-async function connectFleet(tier: PdmuxTier) {
+async function connectFleet(tier: PdmuxTier, options: { canApprove?: boolean } = {}) {
   const gateway = fakeFleetGateway();
   const server = createPdmuxMcpServer({
     mode: "fleet",
@@ -253,6 +271,7 @@ async function connectFleet(tier: PdmuxTier) {
     scopeLabel: "my fleet",
     origin: "https://pdmux.example.test",
     tier,
+    ...(options.canApprove === undefined ? {} : { canApprove: options.canApprove }),
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "contract", version: "1.0.0" });
@@ -431,11 +450,104 @@ describe("[TC-PDMCP-072] a failure is returned to the model, not thrown at the t
  * rather than dropping it.
  * ──────────────────────────────────────────────────────────────────────────── */
 
+/**
+ * Each tier's surface, WRITTEN OUT.
+ *
+ * ⚠ NOT `PDMUX_FLEET_TOOL_NAMES`. This test used to compare `tools/list` with that constant,
+ * so a tool added to the server and to the constant in the same diff passed — the widening
+ * the test claimed to catch was invisible to it. A literal makes every new tool a line a
+ * reviewer reads here, under the tier that gets it.
+ */
+const FLEET_READ_TOOLS = [
+  "pdmux_whoami",
+  "hosts_list",
+  "host_detail",
+  "host_metrics",
+  "host_sessions",
+  "host_services",
+  "host_usage",
+  "host_repos",
+  "host_enrollment_status",
+  "host_agent_update_status",
+  "vm_status",
+  "run_command",
+  "session_find_free",
+  "session_dispatch_status",
+  "workflow_list",
+  "workflow_get",
+  "workflow_export",
+  "workflow_runs_list",
+  "workflow_run_get",
+  "workflow_approvals_list",
+  "ai_programs_list",
+  "http_connections_list",
+];
+const FLEET_OPERATE_ADDS = [
+  "host_create",
+  "host_update",
+  "host_install_command",
+  "host_agent_update",
+  "vm_power",
+  "session_send",
+  "session_start_agent",
+  "session_screen",
+  "session_lease",
+  "session_release",
+  "session_automation_set",
+  "session_create",
+  "session_send_keys",
+  "workflow_create",
+  "workflow_update",
+  "workflow_set_enabled",
+  "workflow_delete",
+  "workflow_run_start",
+  "workflow_run_cancel",
+  "workflow_run_pause",
+  "workflow_run_resume",
+  "workflow_step_retry",
+  "workflow_step_skip",
+  "workflow_run_edit",
+  "workflow_approval_decide",
+];
+const FLEET_ADMIN_ADDS = [
+  "fleet_agent_update",
+  "host_delete",
+  "vm_create",
+  "vm_delete",
+  "app_flags_get",
+  "app_flags_set",
+  "http_connection_create",
+  "http_connection_update",
+  "http_connection_delete",
+  "notify_targets_list",
+  "notify_targets_create",
+  "notify_targets_update",
+  "notify_targets_delete",
+  "notify_rules_list",
+  "notify_rules_create",
+  "notify_rules_update",
+  "notify_rules_delete",
+];
+const FLEET_SURFACE: Record<PdmuxTier, string[]> = {
+  read: FLEET_READ_TOOLS,
+  operate: [...FLEET_READ_TOOLS, ...FLEET_OPERATE_ADDS],
+  admin: [...FLEET_READ_TOOLS, ...FLEET_OPERATE_ADDS, ...FLEET_ADMIN_ADDS],
+};
+
 describe("[TC-PDMCP-070] the fleet surface grows with the tier and nothing else", () => {
-  it.each(["read", "operate", "admin"] as const)("[TC-PDMCP-070] %s sees exactly its own tools", async (tier) => {
+  it.each(["read", "operate", "admin"] as const)("[TC-PDMCP-070] %s sees exactly its own tools, as written here", async (tier) => {
     const { client } = await connectFleet(tier);
     const names = (await client.listTools()).tools.map((tool) => tool.name).sort();
-    expect(names).toEqual([...PDMUX_FLEET_TOOL_NAMES[tier]].sort());
+    expect(names).toEqual([...FLEET_SURFACE[tier]].sort());
+  });
+
+  it("[TC-PDMCP-070] names every missing tool in pdmux_whoami with the tier that has it", async () => {
+    const { client } = await connectFleet("read");
+    const who = body(await client.callTool({ name: "pdmux_whoami", arguments: {} })) as { unavailableTools: { name: string; needsTier: string }[] };
+    const missing = Object.fromEntries(who.unavailableTools.map((tool) => [tool.name, tool.needsTier]));
+    expect(Object.keys(missing).sort()).toEqual([...FLEET_OPERATE_ADDS, ...FLEET_ADMIN_ADDS].sort());
+    for (const name of FLEET_OPERATE_ADDS) expect(missing[name]).toBe("operate");
+    for (const name of FLEET_ADMIN_ADDS) expect(missing[name]).toBe("admin");
   });
 
   it("[TC-PDMCP-070] never advertises a destructive verb to a token that cannot use it", async () => {
@@ -724,6 +836,7 @@ const WORKFLOW_OPERATE = [
   "workflow_step_retry",
   "workflow_step_skip",
   "workflow_run_edit",
+  "workflow_approval_decide",
 ];
 
 function textOf(result: Awaited<ReturnType<Client["callTool"]>>): string {
@@ -787,21 +900,49 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
   });
 });
 
-describe("[TC-PDMCP-106] no token decides an approval", () => {
-  it("[TC-PDMCP-106] offers no tool that decides, at any tier", async () => {
-    for (const tier of ["read", "operate", "admin"] as const) {
-      const names = (await (await connectFleet(tier)).client.listTools()).tools.map((tool) => tool.name);
-      expect(names.filter((name) => /decide|approve|reject/.test(name))).toEqual([]);
+describe("[TC-PDMCP-106] only a key allowed to approve decides an approval", () => {
+  /**
+   * ⚠ THIS USED TO SAY "NO TOOL DECIDES". The rule is now that every operation a person does on
+   * the page can be automated, deciding included — by a key a fleet administrator allowed to
+   * approve, never on a run that key started. The second half is the API's (it needs the run);
+   * the first is held twice: here, before the gateway is reached, and in the gateway.
+   */
+  it("[TC-PDMCP-106] refuses to decide without canApprove, at any tier, and never reaches the gateway", async () => {
+    for (const tier of ["operate", "admin"] as const) {
+      const { client, gateway } = await connectFleet(tier);
+      const result = await client.callTool({ name: "workflow_approval_decide", arguments: { stepId: "s-1", option: "yes" } });
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toMatch(/^APPROVAL_KEY_NOT_ALLOWED: /);
+      expect(gateway.calls).toEqual([]);
+      const who = body(await client.callTool({ name: "pdmux_whoami", arguments: {} })) as { canApprove: boolean };
+      expect(who.canApprove).toBe(false);
     }
+    const read = (await (await connectFleet("read", { canApprove: true })).client.listTools()).tools.map((tool) => tool.name);
+    expect(read).not.toContain("workflow_approval_decide");
   });
 
-  it("[TC-PDMCP-106] lists approvals with where a person decides and why the token cannot", async () => {
+  it("[TC-PDMCP-106] decides with canApprove, passing the step and option through, and the same-key refusal comes back with its code", async () => {
+    const { client, gateway } = await connectFleet("operate", { canApprove: true });
+    const decided = JSON.parse(textOf(await client.callTool({ name: "workflow_approval_decide", arguments: { stepId: "s-1", option: "yes" } }))) as Record<string, unknown>;
+    expect(decided).toEqual({ stepId: "s-1", option: "yes", runId: "run-9" });
+    expect(gateway.calls).toEqual(["workflowApprovalDecide:s-1:yes"]);
+
+    gateway.workflowApprovalDecide = () =>
+      Promise.reject(Object.assign(new Error("This key started the run"), { code: "APPROVAL_STARTED_BY_THIS_KEY" }));
+    const refused = await client.callTool({ name: "workflow_approval_decide", arguments: { stepId: "s-2", option: "yes" } });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toMatch(/^APPROVAL_STARTED_BY_THIS_KEY: /);
+  });
+
+  it("[TC-PDMCP-106] lists approvals with where a person decides and who else may", async () => {
     const { client } = await connectFleet("admin");
     const listed = body(await client.callTool({ name: "workflow_approvals_list", arguments: {} })) as {
       approvals: { decideAt: string }[];
       whoDecides: string;
     };
     expect(listed.approvals[0]?.decideAt).toBe("https://pdmux.example.test/workflows/runs/run-9");
+    expect(listed.whoDecides).toMatch(/allowed to approve/);
+    expect(listed.whoDecides).toMatch(/never on a run that same key started/);
     expect(listed.whoDecides).toMatch(/gone around without deciding/);
   });
 
@@ -813,7 +954,7 @@ describe("[TC-PDMCP-106] no token decides an approval", () => {
   });
 });
 
-describe("[TC-PDMCP-107] programs and connections are read, and a connection's headers never cross", () => {
+describe("[TC-PDMCP-107] programs and connections are read, and no secret crosses", () => {
   it("[TC-PDMCP-107] reads both at the read tier", async () => {
     const { client, gateway } = await connectFleet("read");
     await client.callTool({ name: "ai_programs_list", arguments: {} });
@@ -822,10 +963,101 @@ describe("[TC-PDMCP-107] programs and connections are read, and a connection's h
     expect(connections).toEqual([{ name: "ci", origin: "https://ci.example.test" }]);
   });
 
-  it("[TC-PDMCP-107] has no tool that writes a connection or program, and no argument named for a secret", async () => {
+  /**
+   * ⚠ NARROWER THAN IT WAS, ON PURPOSE. It used to say no tool writes a connection at all. Now
+   * an admin token can define and edit one — by header NAME — so what this holds is the part
+   * that mattered: no argument, at any depth of any tool's schema, carries a secret. A header
+   * value, a token, a password or a whole `headers` list (name + value) would put the secret
+   * in the model's transcript.
+   */
+  it("[TC-PDMCP-107] has no argument, at any depth, that carries a header value, secret, token or password", async () => {
     const tools = (await (await connectFleet("admin")).client.listTools()).tools;
-    expect(tools.filter((tool) => /http_connection_|ai_program_/.test(tool.name))).toEqual([]);
-    const fields = tools.flatMap((tool) => Object.keys((tool.inputSchema.properties as Record<string, unknown>) ?? {}));
-    expect(fields.filter((field) => /header|secret|token|password/i.test(field))).toEqual([]);
+    const names: string[] = [];
+    const walk = (schema: unknown): void => {
+      if (Array.isArray(schema)) return schema.forEach(walk);
+      if (!schema || typeof schema !== "object") return;
+      const node = schema as Record<string, unknown>;
+      if (node.properties && typeof node.properties === "object") {
+        for (const [key, child] of Object.entries(node.properties as Record<string, unknown>)) {
+          names.push(key);
+          walk(child);
+        }
+      }
+      for (const key of ["items", "additionalProperties", "anyOf", "oneOf", "allOf"]) walk(node[key]);
+    };
+    for (const tool of tools) walk(tool.inputSchema);
+    expect(names).toContain("headerNames");
+    expect(names.filter((name) => /^headers?$|header_?values?|^values?$|secret|token|password|api_?key/i.test(name))).toEqual([]);
+    // The connection tools take names; the AI program tools still do not exist.
+    expect(tools.filter((tool) => /ai_program_/.test(tool.name))).toEqual([]);
+  });
+});
+
+describe("[TC-PDMCP-074] the application's switches through an admin token", () => {
+  it("[TC-PDMCP-074] reads and sets switches, and says which switch it cannot throw", async () => {
+    const { client, gateway } = await connectFleet("admin");
+    const report = body(await client.callTool({ name: "app_flags_get", arguments: {} })) as { locked: { name: string }[] };
+    expect(report.locked.map((entry) => entry.name)).toEqual(["mcpEnabled"]);
+    await client.callTool({ name: "app_flags_set", arguments: { flags: { automationEnabled: true } } });
+    expect(gateway.calls).toEqual(["appFlags", 'appFlagsSet:{"automationEnabled":true}']);
+    const description = (await client.listTools()).tools.find((tool) => tool.name === "app_flags_set")?.description ?? "";
+    expect(description).toMatch(/mcpEnabled is refused \(MCP_FLAG_LOCKED\)/);
+  });
+});
+
+describe("[TC-PDMCP-075] HTTP connections through an admin token", () => {
+  it("[TC-PDMCP-075] edits by header name and plans a delete before it deletes", async () => {
+    const { client, gateway } = await connectFleet("admin");
+    await client.callTool({ name: "http_connection_update", arguments: { name: "ci", headerNames: ["Authorization"] } });
+    expect(gateway.calls).toEqual(['httpConnectionUpdate:ci:{"headerNames":["Authorization"]}']);
+    const planned = JSON.parse(textOf(await client.callTool({ name: "http_connection_delete", arguments: { name: "ci" } }))) as { confirmed: boolean };
+    expect(planned.confirmed).toBe(false);
+    expect(gateway.calls).toEqual(['httpConnectionUpdate:ci:{"headerNames":["Authorization"]}', "httpConnectionDeletePlan:ci"]);
+    await client.callTool({ name: "http_connection_delete", arguments: { name: "ci", confirm: true } });
+    expect(gateway.calls.at(-1)).toBe("httpConnectionDelete:ci");
+  });
+});
+
+describe("[TC-PDMCP-076] notifications through an admin token", () => {
+  it("[TC-PDMCP-076] plans a target's removal, and removes a rule without asking", async () => {
+    const { client, gateway } = await connectFleet("admin");
+    const target = "33333333-3333-4333-8333-333333333333";
+    const planned = JSON.parse(textOf(await client.callTool({ name: "notify_targets_delete", arguments: { targetId: target } }))) as { confirmed: boolean };
+    expect(planned.confirmed).toBe(false);
+    await client.callTool({ name: "notify_rules_delete", arguments: { ruleId: target } });
+    expect(gateway.calls).toEqual([`notifyTargetDeletePlan:${target}`, `notifyRuleDelete:${target}`]);
+  });
+});
+
+describe("[TC-PDMCP-078] sessions are created and switched as a person does", () => {
+  it("[TC-PDMCP-078] creates a session by a name the terminal takes, and refuses one it does not", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    const created = JSON.parse(textOf(await client.callTool({ name: "session_create", arguments: { hostId: HOST_A, name: "build-1" } }))) as { sessionId: string };
+    expect(created.sessionId).toBe("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    const refused = await client.callTool({ name: "session_create", arguments: { hostId: HOST_A, name: "has space" } });
+    expect(refused.isError).toBe(true);
+    await client.callTool({ name: "session_automation_set", arguments: { hostId: HOST_A, backend: "native", sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", enabled: true } });
+    expect(gateway.calls).toEqual([`sessionCreate:${HOST_A}:build-1`, `sessionAutomationSet:${HOST_A}:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:true`]);
+  });
+});
+
+describe("[TC-PDMCP-079] keys are pressed from a short list, and said to count as a person's", () => {
+  const session = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+  it("[TC-PDMCP-079] presses listed keys in order, and refuses an unlisted key or a seventeenth before the gateway", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    const sent = JSON.parse(textOf(await client.callTool({ name: "session_send_keys", arguments: { hostId: HOST_A, sessionId: session, keys: ["2", "enter"] } }))) as { sent: number };
+    expect(sent.sent).toBe(2);
+    for (const keys of [["ctrl-c"], Array.from({ length: 17 }, () => "y"), []]) {
+      const refused = await client.callTool({ name: "session_send_keys", arguments: { hostId: HOST_A, sessionId: session, keys } });
+      expect(refused.isError).toBe(true);
+    }
+    expect(gateway.calls).toEqual([`sessionSendKeys:${HOST_A}:${session}:2,enter`]);
+  });
+
+  it("[TC-PDMCP-079] tells the model, before it calls, that a lease sees the keys as a person stepping in", async () => {
+    const tool = (await (await connectFleet("operate")).client.listTools()).tools.find((candidate) => candidate.name === "session_send_keys");
+    expect(tool?.description).toMatch(/TYPES AS A PERSON WOULD/);
+    expect(tool?.description).toMatch(/LEASE_INTERVENED/);
   });
 });

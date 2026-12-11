@@ -4,6 +4,8 @@ import { z } from "zod";
 import { destructive, needsInput } from "./confirm.js";
 import {
   APPROVAL_GATE_NOTE,
+  SESSION_KEYS,
+  SESSION_KEYS_MAX,
   VM_POWER_ACTIONS,
   type FleetIdentity,
   type PdmuxFleetGateway,
@@ -54,6 +56,11 @@ export type PdmuxMcpServerOptions =
       origin: string;
       /** ⚠ The EFFECTIVE tier — what current authority allows, not what was granted. */
       tier: PdmuxTier;
+      /**
+       * Whether a fleet administrator allowed this credential to decide approvals. Absent is
+       * false: a `pdmux_usr_` token cannot, and workflow_approval_decide refuses for it.
+       */
+      canApprove?: boolean;
     };
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
@@ -269,7 +276,7 @@ const HOST_ID = z.string().uuid().describe("Which host, from hosts_list. Never g
  * fact that decides whether a model behaves correctly when asked to "install the
  * agent", and it has to reach a client that never loaded a skill.
  */
-function whoami(options: { tier: PdmuxTier; scopeLabel: string; origin: string }): FleetIdentity {
+function whoami(options: { tier: PdmuxTier; scopeLabel: string; origin: string; canApprove: boolean }): FleetIdentity {
   const available = [...PDMUX_FLEET_TOOL_NAMES[options.tier]];
   const unavailable = PDMUX_FLEET_TOOL_NAMES.admin
     .filter((name) => !available.includes(name))
@@ -283,12 +290,17 @@ function whoami(options: { tier: PdmuxTier; scopeLabel: string; origin: string }
     origin: options.origin,
     availableTools: available,
     unavailableTools: unavailable,
+    canApprove: options.canApprove,
     notes: [
       "pdmux NEVER connects to a host and holds no ssh credentials. When something must run ON a machine, these tools hand you the command and YOU run it from your own shell — ask the user for access if you do not have it.",
       "A host's `address` is operator context only. It is free-form text pdmux never connects to; do not ssh to it without asking.",
       "An enrollment code is single-use and expires in 15 minutes. For several machines, do one at a time: create, install, verify.",
       "Accepting an agent update is not the same as it succeeding — poll host_agent_update_status.",
       "vm_* tools act on the machine behind a host at the fleet's VM provider. A host without one answers VM_NOT_LINKED; a server without providers answers VM_PROVIDERS_UNAVAILABLE. A power change is accepted, then runs — poll vm_status.",
+      options.canApprove
+        ? "This key may decide workflow approvals (workflow_approval_decide), except on a run it started itself."
+        : "This key may not decide workflow approvals: tell the person where to decide (decideAt) and wait.",
+      "app_flags_set and the notify_* tools change the whole server, not only this fleet: they also need the token's person to be a server administrator (ADMIN_REQUIRED otherwise). No tool takes or returns a secret — header values, bot tokens and webhook URLs are set by a person.",
     ],
   };
 }
@@ -313,7 +325,7 @@ const allows = (tier: PdmuxTier, needs: PdmuxTier): boolean =>
 function registerFleetTools(
   server: McpServer,
   gateway: PdmuxFleetGateway,
-  options: { tier: PdmuxTier; scopeLabel: string; origin: string },
+  options: { tier: PdmuxTier; scopeLabel: string; origin: string; canApprove: boolean },
 ): void {
   const tier = options.tier;
   server.registerTool(
@@ -447,7 +459,7 @@ function registerFleetTools(
     ({ dispatchId }) => call(() => gateway.dispatchStatus(dispatchId)),
   );
 
-  registerWorkflowTools(server, gateway, tier, options.origin);
+  registerWorkflowTools(server, gateway, tier, options.origin, options.canApprove);
 
   if (!allows(tier, "operate")) {
     // `run_command` alone keeps the register-and-refuse shape — see the comment above.
@@ -733,6 +745,8 @@ function registerFleetTools(
         ),
       ),
   );
+
+  registerAdminTools(server, gateway);
 }
 
 /**
@@ -764,9 +778,16 @@ export function createPdmuxMcpServer(options: PdmuxMcpServerOptions): McpServer 
         "`confirm: true` by describing what they would destroy.",
     },
   );
-  registerFleetTools(server, options.gateway, options);
+  registerFleetTools(server, options.gateway, { ...options, canApprove: options.canApprove === true });
   return server;
 }
+
+/**
+ * A session name, as the terminal protocol takes it. A copy of `SESSION_NAME_PATTERN` in
+ * `@pdmux/protocol`, which this package does not depend on; the agent refuses anything else
+ * (INVALID_SESSION_NAME) whichever copy drifts.
+ */
+const SESSION_NAME = /^[A-Za-z0-9_-]{1,32}$/;
 
 const SESSION_REF = {
   hostId: HOST_ID,
@@ -849,6 +870,230 @@ function registerSessionTools(server: McpServer, gateway: PdmuxFleetGateway, tie
     },
     ({ leaseId }) => call(() => gateway.sessionRelease(leaseId)),
   );
+
+  server.registerTool(
+    "session_automation_set",
+    {
+      description:
+        "Allow or stop automated input into one session, as the pane menu's switch does. Off also ends any lease on it. Allowing it lets session_send, session_start_agent, session_screen and session_send_keys reach that session, so do it only when the person asked for it.",
+      inputSchema: {
+        hostId: HOST_ID,
+        backend: SESSION_REF.backend,
+        sessionId: SESSION_REF.sessionId,
+        tmuxId: SESSION_REF.tmuxId,
+        enabled: z.boolean(),
+      },
+    },
+    ({ hostId, backend, sessionId, tmuxId, enabled }) =>
+      call(() => gateway.sessionAutomationSet({ hostId, backend, sessionId, tmuxId }, enabled)),
+  );
+
+  server.registerTool(
+    "session_create",
+    {
+      description:
+        "Create a named session on a host, as opening a new terminal in the dashboard does, and return its sessionId. Nothing runs in it but the host's shell, and nobody is attached when this returns; the session stays until it is closed. Automated input is off in a new session: a person allows it (or session_automation_set). Refused with SESSION_EXISTS when the host already has a session of that name.",
+      inputSchema: {
+        hostId: HOST_ID,
+        name: z.string().regex(SESSION_NAME).describe("1-32 letters, digits, - or _"),
+      },
+    },
+    ({ hostId, name }) => call(() => gateway.sessionCreate(hostId, name)),
+  );
+
+  server.registerTool(
+    "session_send_keys",
+    {
+      description:
+        `Press up to ${SESSION_KEYS_MAX} keys in a native session, in order: answer a prompt (y, n, a digit, enter), move through a menu (arrows, tab) or back out (escape). Only these keys exist here; text goes through session_send. Only sessions a person allowed for automated input. ⚠ THIS TYPES AS A PERSON WOULD, through a terminal: it is recorded as a person's input, so a lease on the session (yours included) stops taking dispatches (LEASE_INTERVENED), and a workflow step waiting on that session reads it as a person carrying on. The screen keeps its size.`,
+      inputSchema: {
+        hostId: HOST_ID,
+        sessionId: z.string().uuid().describe("A native session's id, from host_sessions"),
+        keys: z.array(z.enum(SESSION_KEYS)).min(1).max(SESSION_KEYS_MAX),
+      },
+    },
+    ({ hostId, sessionId, keys }) => call(() => gateway.sessionSendKeys(hostId, sessionId, keys)),
+  );
+}
+
+
+const NOTIFY_SEVERITY = z.enum(["info", "warning", "critical"]);
+const NOTIFY_SETTINGS = z
+  .record(z.string().max(64), z.string().max(4096).nullable())
+  .describe("The channel's non-secret settings by key (see notify_targets_list's channels). A secret setting is refused: a person sets it on the admin Settings page.");
+
+/**
+ * What the admin Settings page and the settings screens change: the application's switches,
+ * the HTTP connections workflows call, and where notifications go. Admin tier only, and each
+ * calls the service its REST route calls.
+ *
+ * ⚠ NO TOOL HERE TAKES OR RETURNS A SECRET. A connection's header values, a bot token, a
+ * webhook URL are set by a person in the dashboard, or over REST by a tool that reads them
+ * from a vault. A model holding a secret would put it in its transcript, and from there it
+ * reaches whatever the transcript reaches. So a connection is edited by header NAME — a name
+ * kept keeps its saved value — and a target's secret settings are refused, not ignored.
+ *
+ * ⚠ mcpEnabled IS NOT A SWITCH THIS SURFACE CAN THROW. Turning it off closes the channel the
+ * call came in on, and the only way back is a person on the Settings page: a model would have
+ * locked itself and every other client out with no way to say so.
+ */
+function registerAdminTools(server: McpServer, gateway: PdmuxFleetGateway): void {
+  server.registerTool(
+    "app_flags_get",
+    {
+      description: "The application's on/off switches (automated input, workflows, MCP) as the admin Settings page shows them, which of them app_flags_set may change, and why the others are locked. Read-only.",
+      inputSchema: {},
+    },
+    () => call(() => gateway.appFlags()),
+  );
+  server.registerTool(
+    "app_flags_set",
+    {
+      description:
+        "Turn application switches on or off, as the admin Settings page does: { automationEnabled: true } and the like. They apply to the whole server, so the token's person must be a server administrator. mcpEnabled is refused (MCP_FLAG_LOCKED): turning it off would close this channel. Authentication settings are not switches here.",
+      inputSchema: { flags: z.record(z.string().max(64), z.boolean()).describe("Switch name → on or off, from app_flags_get's settable list") },
+    },
+    ({ flags }) => call(() => gateway.appFlagsSet(flags)),
+  );
+
+  server.registerTool(
+    "http_connection_create",
+    {
+      description:
+        "Define a named HTTP connection an http.request step can call: its base URL, the methods it allows, and whether it may reach private addresses (internal). It starts with no headers: header values are secrets a person adds on the settings screen, so this tool takes none. The name cannot change later.",
+      inputSchema: {
+        name: z.string().min(1).max(48).describe("How workflows name it; lowercase letters, digits and -"),
+        baseUrl: z.string().min(1).max(2048).describe("https:// (http:// only when internal), no query or credentials"),
+        methods: z.array(z.string().max(8)).min(1).max(8).describe("Such as GET, POST"),
+        internal: z.boolean().optional().describe("May reach private and loopback addresses"),
+      },
+    },
+    (input) => call(() => gateway.httpConnectionCreate(input)),
+  );
+  server.registerTool(
+    "http_connection_update",
+    {
+      description:
+        "Change a connection's base URL, methods or internal switch, or drop headers it sends. Omitted fields stay as they are. headerNames lists the headers to keep, each with the value already saved; a name with no saved value is refused (CONNECTION_HEADER_VALUE_REQUIRED), because only a person sets a header's value.",
+      inputSchema: {
+        name: z.string().min(1).max(48).describe("The connection's name, from http_connections_list"),
+        baseUrl: z.string().min(1).max(2048).optional(),
+        methods: z.array(z.string().max(8)).min(1).max(8).optional(),
+        internal: z.boolean().optional(),
+        headerNames: z.array(z.string().min(1).max(64)).max(16).optional().describe("Header names to keep; omit to keep them all"),
+      },
+    },
+    ({ name, ...input }) => call(() => gateway.httpConnectionUpdate(name, input)),
+  );
+  server.registerTool(
+    "http_connection_delete",
+    {
+      description: "Delete a connection with its saved header values; a workflow step that names it then fails until one is defined again. Needs confirm — without it you get what would be deleted.",
+      inputSchema: { name: z.string().min(1).max(48), confirm: z.boolean().default(false) },
+    },
+    (input) =>
+      guard(() =>
+        destructive(
+          "http_connection_delete",
+          input,
+          () => gateway.httpConnectionDeletePlan(input.name),
+          () => gateway.httpConnectionDelete(input.name),
+        ),
+      ),
+  );
+
+  server.registerTool(
+    "notify_targets_list",
+    {
+      description: "Where notifications can go (Telegram, Slack, email …): each target's non-secret settings and which secrets are stored, never their values, and each channel's settings. Read-only. Server-wide: needs a server administrator.",
+      inputSchema: {},
+    },
+    () => call(() => gateway.notifyTargets()),
+  );
+  server.registerTool(
+    "notify_targets_create",
+    {
+      description: "Add a notification target. Secret settings (a bot token, a webhook URL) are refused: a channel that needs one is created by a person on the admin Settings page, and this surface can then rename it, turn it on or off and route rules to it.",
+      inputSchema: {
+        name: z.string().min(1).max(80),
+        channel: z.string().max(32).describe("A channel type from notify_targets_list"),
+        enabled: z.boolean().optional(),
+        settings: NOTIFY_SETTINGS.optional(),
+      },
+    },
+    (input) => call(() => gateway.notifyTargetCreate(input)),
+  );
+  server.registerTool(
+    "notify_targets_update",
+    {
+      description: "Rename a target, turn it on or off, or change its non-secret settings. Settings left out stay; a stored secret stays as it is.",
+      inputSchema: {
+        targetId: z.string().uuid(),
+        name: z.string().min(1).max(80).optional(),
+        enabled: z.boolean().optional(),
+        settings: NOTIFY_SETTINGS.optional(),
+      },
+    },
+    ({ targetId, ...input }) => call(() => gateway.notifyTargetUpdate(targetId, input)),
+  );
+  server.registerTool(
+    "notify_targets_delete",
+    {
+      description: "Remove a target and every rule that sends to it; its stored secrets go too, and only a person can put them back. Needs confirm — without it you get what would be removed.",
+      inputSchema: { targetId: z.string().uuid(), confirm: z.boolean().default(false) },
+    },
+    (input) =>
+      guard(() =>
+        destructive(
+          "notify_targets_delete",
+          input,
+          () => gateway.notifyTargetDeletePlan(input.targetId),
+          () => gateway.notifyTargetDelete(input.targetId),
+        ),
+      ),
+  );
+  server.registerTool(
+    "notify_rules_list",
+    { description: "Which events go to which target, from what severity, how often. Read-only. Server-wide: needs a server administrator.", inputSchema: {} },
+    () => call(() => gateway.notifyRules()),
+  );
+  server.registerTool(
+    "notify_rules_create",
+    {
+      description: "Send an event to a target. event is an event name, a pattern where * matches any run of characters, or * for every event.",
+      inputSchema: {
+        event: z.string().min(1).max(128),
+        targetId: z.string().uuid(),
+        minSeverity: NOTIFY_SEVERITY.optional(),
+        throttleSeconds: z.number().int().min(0).max(86_400).optional(),
+        enabled: z.boolean().optional(),
+      },
+    },
+    (input) => call(() => gateway.notifyRuleCreate(input)),
+  );
+  server.registerTool(
+    "notify_rules_update",
+    {
+      description: "Change a rule; fields left out stay.",
+      inputSchema: {
+        ruleId: z.string().uuid(),
+        event: z.string().min(1).max(128).optional(),
+        targetId: z.string().uuid().optional(),
+        minSeverity: NOTIFY_SEVERITY.optional(),
+        throttleSeconds: z.number().int().min(0).max(86_400).optional(),
+        enabled: z.boolean().optional(),
+      },
+    },
+    ({ ruleId, ...input }) => call(() => gateway.notifyRuleUpdate(ruleId, input)),
+  );
+  server.registerTool(
+    "notify_rules_delete",
+    {
+      description: "Remove a rule. Reversible by creating it again, so it asks for no confirmation.",
+      inputSchema: { ruleId: z.string().uuid() },
+    },
+    ({ ruleId }) => call(() => gateway.notifyRuleDelete(ruleId)),
+  );
 }
 
 /** The names a client should see. Exported so a contract test can assert on it. */
@@ -900,17 +1145,25 @@ const DEFINITION = z
  * Workflows, their runs and approvals, the programs a workflow can start and the HTTP
  * connections it can call.
  *
- * ⚠ NOTHING HERE DECIDES AN APPROVAL, at any tier. An approval is a person's gate on what an
- * AI runs; a credential an AI holds answering it would be the AI opening its own gate. And
- * deciding is not the only way through: skipping a timed-out approval, editing or deleting
- * an approval step still ahead, or saving a version that rewires around one all get past
- * it without anyone deciding. The API refuses those for a token (APPROVAL_NEEDS_PERSON);
- * these descriptions say so first, and the approvals list says where a person decides.
+ * ⚠ ONLY A KEY A FLEET ADMINISTRATOR ALLOWED TO APPROVE DECIDES AN APPROVAL, and never on a
+ * run it started. An approval is a person's gate on what an AI runs. Every operation a person
+ * does on the page is meant to be automatable, and deciding is one; what keeps the gate a
+ * gate is that the credential deciding is not the one that asked to go through it. So the
+ * permission is the key's (`canApprove`, granted by a fleet administrator, never by the key's
+ * own holder), and the run remembers which key started it (`startedViaKeyId`) so that key is
+ * refused on it. A `pdmux_usr_` token never carries the permission, so for it nothing changed.
+ *
+ * ⚠ DECIDING IS NOT THE ONLY WAY THROUGH, AND THE OTHER WAYS STAY SHUT FOR EVERY KEY.
+ * Skipping a timed-out approval, editing or deleting an approval step still ahead, or saving a
+ * version that rewires around one all get past it without anyone deciding. The API refuses
+ * those for a token (APPROVAL_NEEDS_PERSON) whatever it may approve: a key allowed to answer
+ * the question is not allowed to delete it. These descriptions say so first, and the
+ * approvals list says where a person decides.
  *
  * Fleet tokens only: a workflow belongs to the organisation, and a host key reaches one
  * machine.
  */
-function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, tier: PdmuxTier, origin: string): void {
+function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, tier: PdmuxTier, origin: string, canApprove: boolean): void {
   const decideAt = (runId: string) => `${origin}/workflows/runs/${runId}`;
 
   server.registerTool(
@@ -954,7 +1207,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_approvals_list",
     {
-      description: "Approvals waiting on a person: what each asks and its options. Read-only, and nothing in this surface decides one — tell the person where (decideAt) and wait.",
+      description: "Approvals waiting on a person: what each asks and its options. Read-only. Only a key a fleet administrator allowed to approve decides one (workflow_approval_decide, never on a run it started); otherwise tell the person where (decideAt) and wait.",
       inputSchema: {},
     },
     () =>
@@ -974,7 +1227,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "http_connections_list",
     {
-      description: "The HTTP connections an http.request step can name: each one's name and origin. Read-only. Their headers stay on the server: no tool reads or sets them.",
+      description: "The HTTP connections an http.request step can name: each one's name and origin. Read-only. Their header values stay on the server: no tool reads or sets one.",
       inputSchema: {},
     },
     () => call(() => gateway.httpConnections()),
@@ -1073,6 +1326,26 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     ({ runId, stepId, revision }) => call(() => gateway.workflowStepSkip(runId, stepId, revision)),
   );
   server.registerTool(
+    "workflow_approval_decide",
+    {
+      description:
+        `Answer an approval with one of its options, as the dashboard's buttons do. Only with a key a fleet administrator allowed to approve${canApprove ? "" : " (this one is not: it is refused with APPROVAL_KEY_NOT_ALLOWED)"}, and never on a run this same key started (APPROVAL_STARTED_BY_THIS_KEY). The decision records which key made it. Take stepId and the option id from workflow_approvals_list.`,
+      inputSchema: {
+        stepId: z.string().min(1).max(64).describe("The approval's stepId from workflow_approvals_list"),
+        option: z.string().min(1).max(64).describe("One of the approval's option ids"),
+      },
+    },
+    ({ stepId, option }) => {
+      // The first half of the rule; the gateway checks it again against the identity.
+      if (!canApprove) {
+        return call(() =>
+          Promise.reject(Object.assign(new Error(`This key is not allowed to decide approvals. ${APPROVAL_GATE_NOTE}`), { code: "APPROVAL_KEY_NOT_ALLOWED" })),
+        );
+      }
+      return call(() => gateway.workflowApprovalDecide(stepId, option));
+    },
+  );
+  server.registerTool(
     "workflow_run_edit",
     {
       description:
@@ -1112,13 +1385,32 @@ const WORKFLOW_OPERATE_TOOLS = [
   "workflow_step_retry",
   "workflow_step_skip",
   "workflow_run_edit",
+  "workflow_approval_decide",
+] as const;
+const SESSION_OPERATE_TOOLS = ["session_automation_set", "session_create", "session_send_keys"] as const;
+const ADMIN_TOOLS = [
+  "app_flags_get",
+  "app_flags_set",
+  "http_connection_create",
+  "http_connection_update",
+  "http_connection_delete",
+  "notify_targets_list",
+  "notify_targets_create",
+  "notify_targets_update",
+  "notify_targets_delete",
+  "notify_rules_list",
+  "notify_rules_create",
+  "notify_rules_update",
+  "notify_rules_delete",
 ] as const;
 
 /**
- * The fleet-mode names, by tier. A contract test asserts `tools/list` equals the
- * cumulative list for each tier, against a LITERAL written in the test — an
- * imported constant cannot catch a widening, because whoever adds a tool adds it to
- * both sides.
+ * The fleet-mode names, by tier. `pdmux_whoami` reads it to name what a token is missing.
+ *
+ * ⚠ IT IS NOT WHAT THE CONTRACT TEST COMPARES AGAINST. `[TC-PDMCP-070]` asserts `tools/list`
+ * for each tier against LITERAL lists written in the test: an imported constant cannot catch
+ * a widening, because whoever adds a tool adds it to both sides. (Until 2026-12 the test did
+ * import this, and this comment said it did not.)
  */
 export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
   read: [
@@ -1163,6 +1455,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "session_screen",
     "session_lease",
     "session_release",
+    ...SESSION_OPERATE_TOOLS,
     ...WORKFLOW_READ_TOOLS,
     ...WORKFLOW_OPERATE_TOOLS,
   ],
@@ -1195,7 +1488,9 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "session_screen",
     "session_lease",
     "session_release",
+    ...SESSION_OPERATE_TOOLS,
     ...WORKFLOW_READ_TOOLS,
     ...WORKFLOW_OPERATE_TOOLS,
+    ...ADMIN_TOOLS,
   ],
 };

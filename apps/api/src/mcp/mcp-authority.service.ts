@@ -1,6 +1,6 @@
 import { DataSource } from "typeorm";
 
-import { mcpCeilingFor, type ScopedSession } from "../fleet/session-scope";
+import { isAdmin, mcpCeilingFor, type ScopedSession } from "../fleet/session-scope";
 import type { McpTier } from "./mcp-tier";
 
 /**
@@ -92,6 +92,20 @@ export class McpAuthorityService {
     for (const [key, entry] of this.cache) {
       if (now - entry.at >= McpAuthorityService.TTL_MS) this.cache.delete(key);
     }
+  }
+
+  /**
+   * Whether this person is a server administrator right now — the role the admin Settings page
+   * and the notifier routes ask for (`ADMIN_REQUIRED`), read the same way.
+   *
+   * ⚠ NOT THE ADMIN TIER. A personal fleet's owner gets the admin tier for their own machines;
+   * the application's switches and its notification targets belong to the whole server, so the
+   * tools that change them need this as well. Not cached: it is asked only by those tools, and
+   * a demotion must take effect on the next call.
+   */
+  async isServerAdmin(userId: string): Promise<boolean> {
+    const user = await this.user(userId);
+    return user !== null && isAdmin({ user: { id: userId, role: user.role } });
   }
 
   private async compute(userId: string, scopeId: string): Promise<McpTier | null> {

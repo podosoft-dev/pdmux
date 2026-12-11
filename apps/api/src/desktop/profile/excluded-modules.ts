@@ -12,3 +12,5 @@ export const jobsModule: PodokitModule = { name: "desktop-excluded-bullmq" };
 export const loggingModule: PodokitModule = { name: "desktop-excluded-server-logs" };
 // No targets or rules to send to and nobody to page: the desktop shell is one person at their own screen.
 export const notifierModule: PodokitModule = { name: "desktop-excluded-notifier" };
+// `mcp/notify-admin.ts`: with no notifier, the MCP admin tools answer NOTIFY_UNAVAILABLE.
+export const notifyAdminTools = (): null => null;

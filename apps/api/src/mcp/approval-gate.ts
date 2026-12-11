@@ -13,9 +13,10 @@ type Graph = Pick<WorkflowDefinition, "nodes" | "edges" | "requireStartApproval"
  * without anyone deciding it — and if so, how. `before` is what is there now (the current
  * version, or a run's own copy); `after` is what the change would leave.
  *
- * ⚠ THE GATE CAN BE GONE AROUND WITHOUT DECIDING. No tool decides an approval, but deleting
- * one, editing what it asks or which option leads on, reconnecting its edges, or adding a
- * path that reaches its downstream steps another way all get a run past it just the same.
+ * ⚠ THE GATE CAN BE GONE AROUND WITHOUT DECIDING. Only a key allowed to approve decides one
+ * (never on a run it started), but deleting one, editing what it asks or which option leads
+ * on, reconnecting its edges, or adding a path that reaches its downstream steps another way
+ * all get a run past it just the same, and that holds for an allowed key too.
  * So an existing approval must keep its settings and every edge it had, gain no new way out,
  * and stay the only way from a trigger to whatever it guarded. A start approval must stay
  * on. Adding approvals, and edges into one, is fine: that makes more of the flow pass a gate.

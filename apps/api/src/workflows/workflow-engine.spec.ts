@@ -759,6 +759,46 @@ describe("[TC-PDFLOW-010] outside input waits for a person, and bypass is an adm
   });
 });
 
+describe("[TC-PDMCP-077] a key never answers for a run it started, and an answer names the key", () => {
+  const KEY_A: WorkflowActor = { ...OWNER, viaKey: { id: "key-a", name: "ci runner" } };
+  const KEY_B: WorkflowActor = { ...OWNER, viaKey: { id: "key-b", name: "reviewer bot" } };
+  const gate = (): Json => definition([{ id: "ask", type: "approval", config: { title: "Go?", options: [{ id: "go", label: "Go" }] } }], [["start", "ask"]]);
+
+  it("refuses the key that started the run, lets another key decide, and keeps which key it was", async () => {
+    const h = await harness();
+    const { runId } = await started(h, gate(), {}, KEY_A);
+    expect((await h.run(runId)).startedViaKeyId).toBe("key-a");
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    const stepId = approval?.stepId ?? "";
+
+    // The same credential asked to go through the gate; it does not open it.
+    expect(await codeOf(h.service.decide(ORG, stepId, KEY_A, "go"))).toBe("APPROVAL_STARTED_BY_THIS_KEY");
+    expect((await h.steps(runId)).get("ask")?.decision).toBeNull();
+
+    await h.service.decide(ORG, stepId, KEY_B, "go");
+    expect((await h.steps(runId)).get("ask")?.decision).toMatchObject({
+      option: "go",
+      byId: OWNER.id,
+      byName: OWNER.name,
+      via: { kind: "mcp", keyId: "key-b", keyName: "reviewer bot" },
+    });
+    await h.drain();
+    expect((await h.run(runId)).status).toBe("succeeded");
+  });
+
+  it("leaves a person's answer and a person's run as they were: no key, no via", async () => {
+    const h = await harness();
+    const { runId } = await started(h, gate());
+    expect((await h.run(runId)).startedViaKeyId).toBeNull();
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    // A key may decide a run a person started — the rule is about the key's own runs.
+    await h.service.decide(ORG, approval?.stepId ?? "", OWNER, "go");
+    const decision = (await h.steps(runId)).get("ask")?.decision;
+    expect(decision).toMatchObject({ option: "go", byId: OWNER.id });
+    expect(decision).not.toHaveProperty("via");
+  });
+});
+
 describe("[TC-PDFLOW-011] the owner's authority is read again at every step", () => {
   it("stops a run whose owner was demoted, and gives its session back", async () => {
     const h = await harness();

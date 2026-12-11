@@ -44,6 +44,7 @@ import type { NoticeSubject, ObservedNotice } from "../notifications/notice-subj
 import type { McpTier } from "../mcp/mcp-tier";
 import type {
   Workflow,
+  WorkflowDecisionVia,
   WorkflowRun,
   WorkflowRunChange,
   WorkflowRunStatus,
@@ -530,6 +531,8 @@ export class WorkflowEngine {
     triggerData: Record<string, unknown> | null;
     deliveryId: string | null;
     startedBy: { id: string; name: string } | null;
+    /** The MCP key whose call started it, if one did. */
+    startedViaKeyId?: string | null;
   }): Promise<{ run: WorkflowRun; duplicate: boolean }> {
     const { workflow } = input;
     const version = await this.repos.versions.findOneOrFail({ where: { workflowId: workflow.id, version: workflow.currentVersion } });
@@ -557,6 +560,7 @@ export class WorkflowEngine {
       message: null,
       startedById: input.startedBy?.id ?? null,
       startedByName: input.startedBy?.name ?? null,
+      startedViaKeyId: input.startedViaKeyId ?? null,
       createdAt: this.date(),
       startedAt: null,
       finishedAt: null,
@@ -768,15 +772,16 @@ export class WorkflowEngine {
   }
 
   /**
-   * A person's answer to an approval. The answer is written to the step and the step
-   * reads it on its next look, so a decision never races the loop looking at it.
+   * An answer to an approval. The answer is written to the step and the step reads it on its
+   * next look, so a decision never races the loop looking at it. `via` is the MCP key it came
+   * through, kept with the answer so the run view says so.
    */
-  async decide(step: WorkflowStep, option: string, by: { id: string; name: string }): Promise<void> {
+  async decide(step: WorkflowStep, option: string, by: { id: string; name: string; via?: WorkflowDecisionVia }): Promise<void> {
     const options = Array.isArray(step.output?.options) ? (step.output.options as unknown[]) : [];
     if (!options.some((candidate) => isRecord(candidate) && candidate.id === option)) {
       throw new AppException("APPROVAL_OPTION_INVALID", "That is not one of this approval's options", 400);
     }
-    const decision = { option, byId: by.id, byName: by.name.slice(0, 255), at: this.date().toISOString() };
+    const decision = { option, byId: by.id, byName: by.name.slice(0, 255), at: this.date().toISOString(), ...(by.via ? { via: by.via } : {}) };
     const moved = await this.repos.steps.update(
       { id: step.id, decision: IsNull(), status: In(["waiting", "running"]) },
       { decision, updatedAt: this.date() },

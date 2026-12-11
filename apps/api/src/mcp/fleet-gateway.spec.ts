@@ -34,6 +34,8 @@ const IDENTITY: McpUserIdentity = {
   organizationId: SCOPE,
   tier: "admin",
   effectiveTier: "admin",
+  keyName: "laptop",
+  canApprove: false,
 };
 
 /**
@@ -330,6 +332,21 @@ describe("[TC-PDAUTO-024] the session tools", () => {
       get: mock(async () => ({ id: "d1", action: "screen", status: "done", code: "ok", message: null, activity: null, lines: ["prompt"] })),
       lease: mock(async () => ({ leaseId: "l1", expiresAt: "2026-12-09T01:00:00.000Z", intervenedAt: null })),
       releaseLease: mock(async () => ({ released: true })),
+      setEnabled: mock(async (scope: string, hostId: string, _target: unknown, enabled: boolean, _caller: unknown) => {
+        if (scope !== SCOPE || hostId !== MINE) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+        return { enabled };
+      }),
+      assertTypable: mock(async (scope: string, hostId: string, target: { backend: string; sessionKey: string }) => {
+        if (scope !== SCOPE || hostId !== MINE) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+        if (target.sessionKey !== ref.sessionId) throw new AppException("SESSION_AUTOMATION_OFF", "Automated input is not allowed in this session", 409);
+      }),
+    };
+    const terminal = {
+      client: {
+        createSession: mock(async (_caller: unknown, _hostId: string, name: string) => ({ sessionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", name })),
+        pressKeys: mock(async (_caller: unknown, _hostId: string, _sessionId: string, inputs: readonly string[]) => ({ cols: 132, rows: 40, sent: inputs.length })),
+      },
+      nameOf: async (userId: string) => (userId === IDENTITY.userId ? "Dana" : null),
     };
     const gateway = new ApiFleetGateway({ ...IDENTITY, effectiveTier: tier }, {
       hosts: hosts as never,
@@ -343,8 +360,9 @@ describe("[TC-PDAUTO-024] the session tools", () => {
       scopeLabel: "my fleet",
       audit,
       sessions: dispatcher as never,
+      terminal: terminal as never,
     });
-    return { gateway, audit, dispatcher };
+    return { gateway, audit, dispatcher, terminal };
   }
 
   it("refuses a host outside the scope as not found", async () => {
@@ -397,6 +415,49 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     const { gateway } = withSessions("operate");
     expect((await gateway.dispatchStatus("d1")).lines).toEqual(["prompt"]);
   });
+
+  it("[TC-PDMCP-078] throws the pane menu's switch through the same service, in scope, for operate and up", async () => {
+    await expect(withSessions("read").gateway.sessionAutomationSet(ref, true)).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
+    const { gateway, dispatcher, audit } = withSessions("operate");
+    expect(await gateway.sessionAutomationSet(ref, true)).toEqual({ enabled: true });
+    expect(dispatcher.setEnabled.mock.calls[0]?.slice(0, 4)).toEqual([SCOPE, MINE, { backend: "native", sessionKey: ref.sessionId }, true]);
+    expect(dispatcher.setEnabled.mock.calls[0]?.[4]).toMatchObject({ id: IDENTITY.userId, via: "mcp" });
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "session_automation_set", metadata: expect.objectContaining({ enabled: true }) }));
+    await expect(gateway.sessionAutomationSet({ ...ref, hostId: THEIRS }, false)).rejects.toMatchObject({ code: "HOST_NOT_FOUND" });
+  });
+
+  it("[TC-PDMCP-078] creates a session as the token's person, in the token's scope", async () => {
+    await expect(withSessions("read").gateway.sessionCreate(MINE, "build")).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
+    const { gateway, terminal, audit } = withSessions("operate");
+    expect(await gateway.sessionCreate(MINE, "build")).toEqual({ hostId: MINE, backend: "native", sessionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", name: "build" });
+    expect(terminal.client.createSession.mock.calls[0]).toEqual([{ userId: IDENTITY.userId, userName: "Dana", scopeId: SCOPE }, MINE, "build"]);
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "session_create", metadata: expect.objectContaining({ name: "build" }) }));
+  });
+
+  it("[TC-PDMCP-079] presses only listed keys, only where a person allowed automated input, and audits how many, not which", async () => {
+    const watching = { name: "main", backend: "native", sessionId: ref.sessionId, attached: 1, windows: 1 };
+    const { gateway, dispatcher, terminal, audit } = withSessions("operate", [watching]);
+    const sent = await gateway.sessionSendKeys(MINE, ref.sessionId, ["1", "enter", "down", "escape"]);
+    expect(sent).toEqual({ hostId: MINE, sessionId: ref.sessionId, sent: 4, cols: 132, rows: 40 });
+    expect(dispatcher.assertTypable.mock.calls[0]).toEqual([SCOPE, MINE, { backend: "native", sessionKey: ref.sessionId }]);
+    // The bytes a terminal sends for each key, in order, and whether somebody is watching.
+    expect(terminal.client.pressKeys.mock.calls[0]?.slice(1)).toEqual([MINE, ref.sessionId, ["1", "\r", "\x1b[B", "\x1b"], true]);
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "session_send_keys", metadata: expect.objectContaining({ keyCount: 4 }) }));
+    expect(JSON.stringify(audit.mock.calls)).not.toContain('"1"');
+
+    // A session nobody allowed is refused before a terminal opens.
+    await expect(gateway.sessionSendKeys(MINE, "cccccccc-cccc-4ccc-8ccc-cccccccccccc", ["y"])).rejects.toMatchObject({ code: "SESSION_AUTOMATION_OFF" });
+    // A key that is not on the list, or one too many, never reaches the session.
+    await expect(gateway.sessionSendKeys(MINE, ref.sessionId, ["ctrl-c" as never])).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    await expect(gateway.sessionSendKeys(MINE, ref.sessionId, Array.from({ length: 17 }, () => "y" as const))).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    await expect(withSessions("read").gateway.sessionSendKeys(MINE, ref.sessionId, ["y"])).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
+    expect(terminal.client.pressKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it("[TC-PDMCP-078] answers TERMINAL_UNAVAILABLE where no terminal was given", async () => {
+    const { gateway } = context();
+    await expect(gateway.sessionCreate(MINE, "build")).rejects.toMatchObject({ code: "TERMINAL_UNAVAILABLE" });
+  });
 });
 
 /**
@@ -436,7 +497,7 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
     ...patch,
   });
 
-  function withWorkflows(tier: McpUserIdentity["effectiveTier"] = "operate", options: { enabled?: boolean; run?: Record<string, unknown> } = {}) {
+  function withWorkflows(tier: McpUserIdentity["effectiveTier"] = "operate", options: { enabled?: boolean; run?: Record<string, unknown>; canApprove?: boolean } = {}) {
     const notFound = () => new AppException("WORKFLOW_NOT_FOUND", "Workflow not found", 404);
     const inScope = (scope: string) => {
       if (scope !== SCOPE) throw notFound();
@@ -455,7 +516,7 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
       }),
       setEnabled: mock(async (scope: string, id: string) => (inScope(scope), { id, name: "Ship", enabled: false })),
       remove: mock(async (scope: string, id: string) => (inScope(scope), { id, name: "Ship" })),
-      runManual: mock(async (scope: string, id: string) => (inScope(scope), { id: "run-1", workflowId: id, status: "pending", revision: 0 })),
+      runManual: mock(async (scope: string, id: string, _actor?: unknown) => (inScope(scope), { id: "run-1", workflowId: id, status: "pending", revision: 0 })),
       listRuns: mock(async (scope: string) => (inScope(scope), [{ id: "run-1", status: "succeeded" }])),
       getRun: mock(async (scope: string) => (inScope(scope), run(options.run))),
       editRun: mock(async (scope: string) => (inScope(scope), { run: run({ revision: 5 }), nodeId: "deploy", fields: ["config.title"] })),
@@ -465,6 +526,12 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
       pauseRun: mock(async () => run()),
       resumeRun: mock(async () => run()),
       pendingApprovals: mock(async () => []),
+      decide: mock(async (scope: string, stepId: string, actor: { viaKey?: { id: string } }, option: string) => {
+        inScope(scope);
+        // As the service refuses it: the run was started through this same key.
+        if (stepId === "s-own" && actor.viaKey?.id === IDENTITY.keyId) throw new AppException("APPROVAL_STARTED_BY_THIS_KEY", "This key started the run", 403);
+        return { stepId, option, runId: "run-1" };
+      }),
     };
     const connections = {
       list: mock(async (scope: string) => (inScope(scope), [
@@ -472,7 +539,7 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
       ])),
     };
     const audit = mock();
-    const gateway = new ApiFleetGateway({ ...IDENTITY, effectiveTier: tier }, {
+    const gateway = new ApiFleetGateway({ ...IDENTITY, effectiveTier: tier, canApprove: options.canApprove ?? false }, {
       hosts: fakeHosts() as never,
       hostServices: {} as never,
       metrics: {} as never,
@@ -499,7 +566,8 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
     await operate.gateway.workflowCreate({ definition: definition() });
     expect(operate.service.create.mock.calls[0]?.[0]).toBe(SCOPE);
     // The person's name, as the page stores it: a constant would name nobody on the workflow for good.
-    expect(operate.service.create.mock.calls[0]?.[1]).toEqual({ id: IDENTITY.userId, name: "Dana", canManage: false });
+    // The key rides along so a run it starts remembers it (TC-PDMCP-077).
+    expect(operate.service.create.mock.calls[0]?.[1]).toEqual({ id: IDENTITY.userId, name: "Dana", canManage: false, viaKey: { id: "tok-1", name: "laptop" } });
 
     const admin = withWorkflows("admin");
     await admin.gateway.workflowCreate({ definition: definition() });
@@ -591,6 +659,33 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
   it("[TC-PDMCP-107] gives a connection's name and origin and nothing else", async () => {
     const { gateway } = withWorkflows("read");
     expect(await gateway.httpConnections()).toEqual([{ name: "ci", origin: "https://ci.example.test" }]);
+  });
+
+  it("[TC-PDMCP-077] decides only with a key allowed to approve, as the key, and never on a run the key started", async () => {
+    // Not allowed: refused before the service is asked, and the attempt is on the trail.
+    const plain = withWorkflows("admin");
+    await expect(plain.gateway.workflowApprovalDecide("s-gate", "ship")).rejects.toMatchObject({ code: "APPROVAL_KEY_NOT_ALLOWED", statusCode: 403 });
+    expect(plain.service.decide).not.toHaveBeenCalled();
+    expect(plain.audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "workflow_approval_decide", metadata: expect.objectContaining({ refused: "APPROVAL_KEY_NOT_ALLOWED" }) }));
+
+    // A read token has no business deciding, allowed or not.
+    await expect(withWorkflows("read", { canApprove: true }).gateway.workflowApprovalDecide("s-gate", "ship")).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
+
+    const { gateway, service, audit } = withWorkflows("operate", { canApprove: true });
+    expect(await gateway.workflowApprovalDecide("s-gate", "ship")).toEqual({ stepId: "s-gate", option: "ship", runId: "run-1" });
+    // The page's call, in this token's scope, as its person, naming the key it came through.
+    expect(service.decide.mock.calls[0]?.slice(0, 2)).toEqual([SCOPE, "s-gate"]);
+    expect(service.decide.mock.calls[0]?.[2]).toMatchObject({ id: IDENTITY.userId, name: "Dana", canManage: false, viaKey: { id: "tok-1", name: "laptop" } });
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "workflow_approval_decide", target: { type: "workflow-run", id: "run-1" } }));
+
+    await expect(gateway.workflowApprovalDecide("s-own", "ship")).rejects.toMatchObject({ code: "APPROVAL_STARTED_BY_THIS_KEY" });
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ refused: "APPROVAL_STARTED_BY_THIS_KEY" }) }));
+  });
+
+  it("[TC-PDMCP-077] starts a run naming the key, so the run can refuse it later", async () => {
+    const { gateway, service } = withWorkflows();
+    await gateway.workflowRunStart(WORKFLOW, {});
+    expect(service.runManual.mock.calls[0]?.[2]).toMatchObject({ viaKey: { id: IDENTITY.keyId } });
   });
 
   it("[TC-PDMCP-104] answers WORKFLOWS_UNAVAILABLE on a server without the workflow module", async () => {

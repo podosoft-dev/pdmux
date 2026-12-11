@@ -285,6 +285,8 @@ export interface FleetIdentity {
   availableTools: string[];
   /** Named so a model asks for a stronger token rather than inventing a workaround. */
   unavailableTools: { name: string; needsTier: PdmuxTier }[];
+  /** Whether a fleet administrator allowed this credential to decide approvals. */
+  canApprove: boolean;
   /** Read once. The first entry is the ssh rule, because it decides behaviour. */
   notes: string[];
 }
@@ -413,13 +415,138 @@ export interface WorkflowApprovalBrief {
 }
 
 /**
- * Why no tool decides an approval, and why the tools that could go around one refuse.
- * One sentence in one place: the tool results and the API's refusals both carry it.
+ * Who may decide an approval through this surface, and why the tools that could go around
+ * one refuse. One sentence in one place: the tool results and the API's refusals both carry it.
  */
 export const APPROVAL_GATE_NOTE =
-  "An approval is a person's gate on what an AI runs. A credential an AI holds cannot answer it, skip it, or edit or rewire the " +
-  "workflow so that runs no longer pass it: the gate can be gone around without deciding, so each of those is refused here. " +
-  "Tell the person where to decide (decideAt) and wait; read the run again with workflow_run_get.";
+  "An approval is a person's gate on what an AI runs. Only a key a fleet administrator allowed to approve can decide one " +
+  "(workflow_approval_decide), and never on a run that same key started. No credential can skip an approval, or edit or rewire " +
+  "the workflow so that runs no longer pass it: the gate can be gone around without deciding, so each of those is refused here. " +
+  "Without such a key, tell the person where to decide (decideAt) and wait; read the run again with workflow_run_get.";
+
+/** What an approval decision answers. */
+export interface WorkflowDecisionResult {
+  stepId: string;
+  option: string;
+  runId: string;
+}
+
+/** The application's on/off switches, as the admin Settings page shows them. */
+export interface AppFlagsReport {
+  flags: Record<string, boolean>;
+  /** The switches app_flags_set may change. */
+  settable: string[];
+  /** The switches it may not, and why. */
+  locked: { name: string; why: string }[];
+}
+
+/**
+ * A named HTTP connection as the admin tools answer it.
+ *
+ * ⚠ HEADER NAMES, NEVER VALUES. The values are secrets a person sets in the dashboard (or a
+ * tool sets over REST from a vault); this surface neither takes nor returns one.
+ */
+export interface HttpConnectionBrief {
+  id: string;
+  name: string;
+  baseUrl: string;
+  origin: string;
+  methods: string[];
+  headerNames: string[];
+  internal: boolean;
+}
+
+export interface HttpConnectionCreateInput {
+  name: string;
+  baseUrl: string;
+  methods: string[];
+  internal?: boolean;
+}
+
+/** Omitted fields keep what is saved. */
+export interface HttpConnectionUpdateInput {
+  baseUrl?: string;
+  methods?: string[];
+  internal?: boolean;
+  /**
+   * The header names to keep, each with the value already saved under it. Omitted: keep every
+   * header as it is. A name with no saved value is refused (CONNECTION_HEADER_VALUE_REQUIRED):
+   * a person sets the value first.
+   */
+  headerNames?: string[];
+}
+
+/** A notification target, with which secrets are stored but never what they are. */
+export interface NotifyTargetBrief {
+  id: string;
+  name: string;
+  channel: string;
+  enabled: boolean;
+  /** Non-secret settings. */
+  settings: Record<string, string>;
+  /** Each secret setting of the channel, and whether a value is stored for it. */
+  secrets: Record<string, boolean>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NotifyChannelBrief {
+  type: string;
+  fields: { key: string; kind: string; required: boolean; secret: boolean }[];
+}
+
+export interface NotifyRuleBrief {
+  id: string;
+  event: string;
+  targetId: string;
+  minSeverity: string;
+  throttleSeconds: number;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NotifyTargetInput {
+  name?: string;
+  channel?: string;
+  enabled?: boolean;
+  /** Non-secret settings only; a secret setting is refused (NOTIFY_SECRET_NOT_ACCEPTED). */
+  settings?: Record<string, string | null>;
+}
+
+export interface NotifyRuleInput {
+  event?: string;
+  targetId?: string;
+  minSeverity?: "info" | "warning" | "critical";
+  throttleSeconds?: number;
+  enabled?: boolean;
+}
+
+/** The keys session_send_keys can press, and nothing else. */
+export const SESSION_KEYS = [
+  "enter", "escape", "tab", "space", "backspace", "up", "down", "left", "right", "y", "n",
+  "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+] as const;
+export type SessionKey = (typeof SESSION_KEYS)[number];
+/** At most this many keys per call. */
+export const SESSION_KEYS_MAX = 16;
+
+/** A native session session_create made. */
+export interface SessionCreated {
+  hostId: string;
+  backend: "native";
+  sessionId: string;
+  name: string;
+}
+
+/** What session_send_keys typed, and at which screen size. */
+export interface SessionKeysSent {
+  hostId: string;
+  sessionId: string;
+  sent: number;
+  cols: number;
+  rows: number;
+}
 
 export interface PdmuxFleetGateway {
   listHosts(filter: { onlineOnly?: boolean; tag?: string; query?: string }): Promise<HostBrief[]>;
@@ -501,10 +628,46 @@ export interface PdmuxFleetGateway {
   workflowStepRetry(runId: string, stepId: string, revision: number): Promise<unknown>;
   workflowStepSkip(runId: string, stepId: string, revision: number): Promise<unknown>;
   workflowRunEdit(runId: string, edit: WorkflowRunEditInput): Promise<unknown>;
-  /** Approvals this token's person could decide in the dashboard. Nothing here decides one. */
+  /** Approvals this token's person could decide in the dashboard. */
   workflowApprovals(): Promise<WorkflowApprovalBrief[]>;
+  /**
+   * Decides one approval, as the dashboard's buttons do. Refused unless the credential is one a
+   * fleet administrator allowed to approve (APPROVAL_KEY_NOT_ALLOWED), and on a run that same
+   * credential started (APPROVAL_STARTED_BY_THIS_KEY).
+   */
+  workflowApprovalDecide(stepId: string, option: string): Promise<WorkflowDecisionResult>;
   /** The programs a workflow can start (built-in and configured), and which are installed where. */
   aiPrograms(hostId?: string): Promise<unknown>;
   /** Each connection's name and origin. Its headers never leave the server. */
   httpConnections(): Promise<{ name: string; origin: string }[]>;
+
+  /*
+   * What the admin Settings page and the settings screens change. Each calls the service the
+   * REST route calls; server-wide ones also need the token's person to be a server administrator.
+   */
+  appFlags(): Promise<AppFlagsReport>;
+  appFlagsSet(update: Record<string, boolean>): Promise<AppFlagsReport>;
+  httpConnectionCreate(input: HttpConnectionCreateInput): Promise<HttpConnectionBrief>;
+  httpConnectionUpdate(name: string, input: HttpConnectionUpdateInput): Promise<HttpConnectionBrief>;
+  /** Read-only, like every plan here. */
+  httpConnectionDeletePlan(name: string): Promise<DestroyPlan>;
+  httpConnectionDelete(name: string): Promise<{ id: string; name: string }>;
+  notifyTargets(): Promise<{ targets: NotifyTargetBrief[]; channels: NotifyChannelBrief[] }>;
+  notifyTargetCreate(input: NotifyTargetInput): Promise<NotifyTargetBrief>;
+  notifyTargetUpdate(targetId: string, input: NotifyTargetInput): Promise<NotifyTargetBrief>;
+  /** Read-only, like every plan here. */
+  notifyTargetDeletePlan(targetId: string): Promise<DestroyPlan>;
+  notifyTargetDelete(targetId: string): Promise<{ id: string }>;
+  notifyRules(): Promise<NotifyRuleBrief[]>;
+  notifyRuleCreate(input: NotifyRuleInput): Promise<NotifyRuleBrief>;
+  notifyRuleUpdate(ruleId: string, input: NotifyRuleInput): Promise<NotifyRuleBrief>;
+  notifyRuleDelete(ruleId: string): Promise<{ id: string }>;
+
+  /*
+   * Sessions as the pane menu and a terminal reach them.
+   */
+  sessionAutomationSet(ref: SessionRef, enabled: boolean): Promise<{ enabled: boolean }>;
+  sessionCreate(hostId: string, name: string): Promise<SessionCreated>;
+  /** Types as a person would, through a terminal: a lease on the session sees it as a person stepping in. */
+  sessionSendKeys(hostId: string, sessionId: string, keys: SessionKey[]): Promise<SessionKeysSent>;
 }

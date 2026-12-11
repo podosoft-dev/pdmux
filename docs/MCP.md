@@ -145,6 +145,10 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `vm_power` | `stop`/`reset` always; the others when they cut someone off | a forced change loses unsaved work in the guest (and needs an **admin** token). `shutdown`/`reboot` end the machine's sessions, `hibernate` cuts open terminals until it is woken — a model cannot see who is working on a machine, so those are described first. A change that cuts nobody off runs at once, and `start` never asks |
 | `vm_create` | no | it adds a machine and a host; `vm_delete` takes them back. Admin only, and asks for a label instead of inventing one |
 | `workflow_delete` | always | the workflow goes with every version and every run's history; one with open runs is refused (`WORKFLOW_RUNNING`), and the plan counts them |
+| `http_connection_delete` | always | its saved header values go with it and only a person can set them again; a workflow step that names it then fails |
+| `notify_targets_delete` | always | its rules go with it, and so do its stored secrets (a bot token, a webhook URL), which only a person can set again. The plan counts both |
+| `notify_rules_delete` | no | a rule holds no secret, and `notify_rules_create` puts it back |
+| `app_flags_set` | no | reversible by calling again; the one switch that is not (`mcpEnabled`) is refused (§12) |
 | `host_update` | no | reversible by calling again, including `enabled: false` |
 | `run_command` | no | arbitrary, so it cannot be pre-classified — and a confirmation on every call is a rubber stamp the model learns to pass |
 
@@ -276,6 +280,8 @@ already answers "was this used".
 
 The `session_*` tools that put work into a terminal ([`AUTOMATION.md`](AUTOMATION.md) §6)
 record the dispatch id, target and the **length** of the text, never the text.
+`session_send_keys` records **how many** keys, never which: `y` or a digit is the answer to
+a question, and that is as private as a prompt.
 
 `run_command`'s arguments are not recorded — only the binary and how many arguments there
 were. A command line is the likeliest place on this surface for a secret, and an audit
@@ -286,7 +292,12 @@ version and how many nodes it has, a run start its **input keys** and not their 
 run edit the setting names it changed (`fields`) and not what they became. Prompts live in
 all three. A refusal by the approval guards is recorded as well, as
 `refused: "APPROVAL_NEEDS_PERSON"` — an agent that keeps trying to get past a gate is the
-line an operator wants most after a delete.
+line an operator wants most after a delete. A decision records the step and the option,
+and a refused one its code (`APPROVAL_KEY_NOT_ALLOWED`, `APPROVAL_STARTED_BY_THIS_KEY`).
+
+The settings tools (§12) record names, never secrets: a switch's name and value, a
+connection's origin and how many headers it has, the names of a target's settings that
+changed.
 
 ---
 
@@ -299,8 +310,9 @@ the page. The audit (§10) is what records that a change came through a token. A
 workflows, runs, pending approvals, the AI programs a workflow can start (the catalog and
 each host's installed list) and the HTTP connections a step can name. An operate token
 also saves, turns on and off, deletes (confirm-gated, §5), starts, cancels, pauses,
-resumes, retries and skips, and edits a step still ahead in one run. A host key has none
-of it: a workflow belongs to the organization, and a host key reaches one machine.
+resumes, retries and skips, and edits a step still ahead in one run. It answers an
+approval only when it is allowed to (below). A host key has none of it: a workflow
+belongs to the organization, and a host key reaches one machine.
 
 Failures come back as answers, not exceptions (§6). A document the parser refuses returns
 `WORKFLOW_INVALID` with `details.issues`, each with its path and node. A run that moved on
@@ -312,21 +324,39 @@ editor's zone is the browser's and always valid, while one a model typed is neit
 falling back would move every run by the zone's offset. A connection is its name and
 origin; its headers are its secrets and no tool reads or sets them.
 
-### No tool decides an approval
+### Only a key allowed to approve decides, and never on its own run
 
-An approval is a person's gate on what an AI runs. A credential an AI holds answering
-one would be the AI opening its own gate, so there is no decide tool at any tier — not an
-admin one, and no opt-in. `workflow_approvals_list` returns what each approval asks, its
-options and `decideAt` (the run's page), together with a sentence saying why the token
-cannot answer. `workflow_run_start` on a workflow that asks before each start leaves the
-run `pending` exactly as the dashboard's button does. The answer then adds
-`waitingForPerson: true` and the same `decideAt`, so a model tells the person instead of
-polling a run that cannot move.
+An approval is a person's gate on what an AI runs. A credential an AI holds answering one
+is the AI opening its own gate, so `workflow_approval_decide` refuses every key that a fleet
+administrator has not allowed to approve (`APPROVAL_KEY_NOT_ALLOWED`, 403). The rule is
+checked twice: the tool refuses before it reaches the gateway, and the gateway refuses
+again against the identity, so a server built without the first check still holds.
+
+⚠ **The account tokens on Coding CLI access (`/access`) are never allowed.** The permission
+belongs to a key a fleet administrator issues for that purpose; until a key carries it,
+the tool exists and refuses. It is listed for an operate key all the same, because a tool
+that appears only for some keys of the same tier would tell a model nothing about why.
+
+An allowed key still may not answer **a run it started** (`APPROVAL_STARTED_BY_THIS_KEY`,
+403). Each run records the key that started it (`startedViaKeyId`). Without this, one key
+both starts work and waves it through, and the approval is a formality between the key and
+itself. A person or another allowed key answers instead.
+
+A decision records the key with the person: `decision.via = { kind: "mcp", keyId, keyName }`.
+The run's page shows it ("Answered … by Dana with the key …"), because the person is who
+answered and the key is how a reader tells them from their automation.
+
+Without an allowed key, `workflow_approvals_list` returns what each approval asks, its
+options and `decideAt` (the run's page), together with a sentence saying who can answer.
+`workflow_run_start` on a workflow that asks before each start leaves the run `pending`
+exactly as the dashboard's button does. The answer then adds `waitingForPerson: true` and
+the same `decideAt`, so a model tells the person instead of polling a run that cannot move.
 
 ### ⚠ The gate can be gone around without deciding
 
-Taking the decide tool away closes one door. These others stay open unless they are
-closed too:
+Holding the decide tool back closes one door. These others stay open unless they are
+closed too, and they stay closed for an allowed key as well: being allowed to answer is
+not being allowed to remove the question.
 
 - **skip** — an approval that times out stops the run, and skipping the stopped step lets
   the run go on as though somebody had answered;
@@ -395,3 +425,45 @@ stricter rule on one surface. Narrowing who may widen it is a product decision f
 surfaces at once.
 
 Webhook rotation (it shows a token and a signing secret once) is not on this surface.
+
+---
+
+## 12. Settings: what an admin key changes, and what it never sees
+
+An admin token changes what the settings screens change, through the service each route
+calls: the application's switches (`app_flags_get`, `app_flags_set`), the HTTP connections
+workflows call (`http_connection_create`, `_update`, `_delete`), and where notifications go
+(`notify_targets_*`, `notify_rules_*`).
+
+⚠ **The admin tier is not a server administrator.** The owner of a personal fleet holds the
+admin tier in it. The switches and the notification routes are a server administrator's in
+REST, so here they also need the token's person to be one (`ADMIN_REQUIRED`, 403). Reading
+the switches is not: any signed-in person reads them on the capabilities route. HTTP
+connections belong to the fleet, so the admin tier is enough, as on the page.
+
+**`mcpEnabled` cannot be turned off from here** (`MCP_FLAG_LOCKED`). A key that turns MCP off
+loses the surface it would need to turn it back on, and so does every other key. A person
+turns it off on the Settings page (§9). The authentication settings PodoKit keeps beside the
+switches are not this tool's: they are not reported, and setting one is refused
+(`APP_FLAG_UNKNOWN`), the whole call with it.
+
+**No tool takes or returns a secret.** A connection's header values, a bot token, a webhook URL
+are set by a person, or over REST by something that reads them from a vault. A model holding
+one would put it in its transcript, and from there it reaches whatever the transcript
+reaches. So:
+
+- a connection is edited by header **name**. A name the edit keeps keeps its saved value, a
+  name it leaves out is removed, and a new name has no value to keep, so the service refuses
+  it (`CONNECTION_HEADER_VALUE_REQUIRED`);
+- a target's secret settings are **refused, not dropped** (`NOTIFY_SECRET_NOT_ACCEPTED`): a
+  model that sent one learns it did not land. Removing one is touching one, so `null` is
+  refused too. A key that is a secret in any channel is refused in all of them;
+- `notify_targets_list` reports which secrets a target has stored as `true`, never what they
+  are, and lists each channel's settings with the secret ones marked.
+
+## 13. Sessions a person would open
+
+`session_create`, `session_send_keys` and `session_automation_set` do what a person does in a
+pane: open a new named terminal, press a few keys, flip the pane menu's switch. The reasoning
+and the limits are in [`AUTOMATION.md`](AUTOMATION.md) §6.1, beside the dispatch tools they
+differ from.

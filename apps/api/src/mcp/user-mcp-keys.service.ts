@@ -57,6 +57,16 @@ export interface McpUserIdentity {
   tier: McpTier;
   /** ⚠ What the tools gate on: the minimum of the above and current authority. */
   effectiveTier: McpTier;
+  /** The name its person gave the credential; a decision made through it is recorded with it. */
+  keyName: string;
+  /**
+   * Whether a fleet administrator allowed this credential to decide workflow approvals.
+   *
+   * ⚠ ALWAYS FALSE FOR A `pdmux_usr_` TOKEN. Its person mints it for themselves, and a
+   * permission a credential's own holder grants is not a gate. A credential a fleet
+   * administrator marks as allowed to approve sets it true.
+   */
+  canApprove: boolean;
 }
 
 function expiringSoon(expiresAt: Date): boolean {
@@ -188,6 +198,8 @@ export class UserMcpKeysService {
       organizationId: row.organizationId,
       tier: row.tier,
       effectiveTier: minTier(row.tier, ceiling),
+      keyName: row.label,
+      canApprove: false,
     };
   }
 

@@ -197,6 +197,13 @@ export class WorkflowRun {
   @Column({ type: "varchar", length: 255, nullable: true })
   startedByName!: string | null;
 
+  /**
+   * The MCP key whose call started this run; null when a person or a trigger started it.
+   * A key allowed to approve is refused on a run it started (`WorkflowsService.decide`).
+   */
+  @Column({ type: "varchar", length: 64, nullable: true })
+  startedViaKeyId!: string | null;
+
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;
 
@@ -208,6 +215,13 @@ export class WorkflowRun {
 
   @UpdateDateColumn({ type: "timestamptz" })
   updatedAt!: Date;
+}
+
+/** The credential an approval was decided through, when it was not a person's own session. */
+export interface WorkflowDecisionVia {
+  kind: "mcp";
+  keyId: string;
+  keyName: string;
 }
 
 export type WorkflowStepStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled" | "needs-attention";
@@ -289,9 +303,12 @@ export class WorkflowStep {
   @Column({ type: "uuid", nullable: true })
   dispatchId!: string | null;
 
-  /** An approval's answer, written by the person; the step reads it on its next look. */
+  /**
+   * An approval's answer; the step reads it on its next look. `via` names the MCP key when a
+   * key decided rather than a person on the page (or a notification button).
+   */
   @Column({ type: "jsonb", nullable: true })
-  decision!: { option: string; byId: string; byName: string; at: string } | null;
+  decision!: { option: string; byId: string; byName: string; at: string; via?: WorkflowDecisionVia } | null;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;

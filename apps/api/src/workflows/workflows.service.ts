@@ -20,6 +20,11 @@ export interface WorkflowActor {
   id: string;
   name: string;
   canManage: boolean;
+  /**
+   * The MCP key the request came through; absent for a person on the page. A run started
+   * this way remembers the key, and that key is refused on the run's approvals.
+   */
+  viaKey?: { id: string; name: string };
 }
 
 export interface WorkflowRepositories {
@@ -314,7 +319,15 @@ export class WorkflowsService {
     const { definition } = await this.current(workflow);
     const inputs = resolveInputs(definition.inputs, given);
     if (!inputs.ok) throw invalid(inputs.issues);
-    const { run } = await this.engine.createRun({ workflow, trigger: "manual", inputs: inputs.values, triggerData: null, deliveryId: null, startedBy: { id: actor.id, name: actor.name } });
+    const { run } = await this.engine.createRun({
+      workflow,
+      trigger: "manual",
+      inputs: inputs.values,
+      triggerData: null,
+      deliveryId: null,
+      startedBy: { id: actor.id, name: actor.name },
+      startedViaKeyId: actor.viaKey?.id ?? null,
+    });
     return runView(run, new Map([[workflow.id, workflow.name]]));
   }
 
@@ -420,11 +433,30 @@ export class WorkflowsService {
     });
   }
 
+  /**
+   * An approval's answer, from the page, a notification button or an MCP key.
+   *
+   * ⚠ A KEY NEVER ANSWERS FOR A RUN IT STARTED. Whether the key may approve at all is the MCP
+   * gateway's question (it holds the key's permission); this one needs the run, so it is here,
+   * where every caller that names a key passes through it.
+   */
   async decide(organizationId: string, stepId: string, actor: WorkflowActor, option: string): Promise<{ stepId: string; option: string; runId: string }> {
     const step = await this.repos.steps.findOne({ where: { id: stepId, organizationId }, relations: { run: true } });
     if (!step?.run || step.wakeKind !== "approval") throw new AppException("APPROVAL_NOT_FOUND", "Approval not found", 404);
     if (step.run.ownerId !== actor.id && !actor.canManage) throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner or a fleet administrator can do this", 403);
-    await this.engine.decide(step, option, actor);
+    if (actor.viaKey && step.run.startedViaKeyId === actor.viaKey.id) {
+      throw new AppException(
+        "APPROVAL_STARTED_BY_THIS_KEY",
+        "This key started the run, so it cannot answer the run's approvals: a person or another key allowed to approve decides",
+        403,
+        { runId: step.run.id },
+      );
+    }
+    await this.engine.decide(step, option, {
+      id: actor.id,
+      name: actor.name,
+      ...(actor.viaKey ? { via: { kind: "mcp" as const, keyId: actor.viaKey.id, keyName: actor.viaKey.name.slice(0, 255) } } : {}),
+    });
     return { stepId, option, runId: step.run.id };
   }
 

@@ -10,7 +10,14 @@ import { HostServicesService } from "../hosts/host-services.service";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { HostsService } from "../hosts/hosts.service";
 import { MetricsService } from "../metrics/metrics.service";
-import { ApiFleetGateway, type FleetSessionTools, type FleetVmTools, type FleetWorkflowTools } from "./fleet-gateway";
+import {
+  ApiFleetGateway,
+  type FleetAdminTools,
+  type FleetSessionTools,
+  type FleetTerminalTools,
+  type FleetVmTools,
+  type FleetWorkflowTools,
+} from "./fleet-gateway";
 import { ApiHostGateway } from "./host-gateway";
 import { recordAudit } from "../audit/audit-events";
 import { clientAddressOf } from "../core/client-address";
@@ -112,6 +119,20 @@ export class McpController {
     this.sessionTools = tools;
   }
 
+  private terminalTools: FleetTerminalTools | null = null;
+
+  /** The headless terminal, for session_create and session_send_keys. Set once by the composition root. */
+  setTerminalTools(tools: FleetTerminalTools): void {
+    this.terminalTools = tools;
+  }
+
+  private adminTools: FleetAdminTools | null = null;
+
+  /** Connections, switches and notifications, for the admin settings tools. Set once by the composition root. */
+  setAdminTools(tools: FleetAdminTools): void {
+    this.adminTools = tools;
+  }
+
   async handle(request: Request): Promise<Response> {
     this.assertOrigin(request);
 
@@ -211,11 +232,14 @@ export class McpController {
           vm: this.vmTools,
           sessions: this.sessionTools,
           workflows: this.workflowTools,
+          admin: this.adminTools,
+          terminal: this.terminalTools,
         }),
         scopeLabel: identity.organizationId.startsWith("personal:") ? "your machines" : identity.organizationId,
         origin: publicOrigin(request),
         // ⚠ EFFECTIVE, never the stored tier — a demoted owner's token weakens here.
         tier: identity.effectiveTier,
+        canApprove: identity.canApprove,
       });
     }
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
@@ -276,6 +300,7 @@ export class McpController {
       metadata: {
         via: "mcp",
         tokenId: identity.keyId,
+        keyName: identity.keyName,
         tier: identity.tier,
         effectiveTier: identity.effectiveTier,
         ...entry.metadata,
