@@ -79,15 +79,13 @@ func (a *Agent) handleExec(ctx context.Context, command protocol.AgentExec) {
 		TimeoutMs: command.TimeoutMs,
 		Dir:       cwd,
 		MaxOutput: execOutputMax,
+		KeepTail:  true,
 	})
 
 	result := protocol.NewExecResult()
 	result.CommandID = command.CommandID
 	result.ExitCode = outcome.Code
-	result.Stdout, result.Truncated = clipOutput(outcome.Stdout)
-	stderr, stderrCut := clipOutput(outcome.Stderr)
-	result.Stderr = stderr
-	result.Truncated = result.Truncated || stderrCut
+	fillOutput(&result, outcome)
 	result.TimedOut = outcome.TimedOut
 	if outcome.NotFound {
 		// A fact about the host, not a failure of ours: the caller should install it
@@ -116,10 +114,20 @@ func (a *Agent) sendExecRefusal(command protocol.AgentExec, code string, message
 	a.client.Send(&protocol.ExecResultFrame{Result: result})
 }
 
-// clipOutput cuts one stream to the contract's cap and says whether it had to.
+// fillOutput puts both streams in the result and says whether either is cut.
 //
-// Cut at the END rather than the start: a caller reading a failure wants the
-// command's first complaint, and the tail is what a runaway producer fills.
+// ⚠ FROM THE CUT COUNTS, NOT FROM THE LENGTH. `sys.Run` already holds a stream to the cap,
+// so a length check here never saw one longer than it, and called a cut log whole.
+func fillOutput(result *protocol.ExecResult, outcome sys.Result) {
+	stdout, stdoutClipped := clipOutput(outcome.Stdout)
+	stderr, stderrClipped := clipOutput(outcome.Stderr)
+	result.Stdout, result.Stderr = stdout, stderr
+	result.Truncated = outcome.StdoutCut > 0 || outcome.StderrCut > 0 || stdoutClipped || stderrClipped
+}
+
+// clipOutput holds one stream to the contract's cap and says whether it had to. `sys.Run`
+// keeps the start and the end within the cap already (KeepTail); this is the frame's
+// guarantee should that ever change.
 func clipOutput(text string) (string, bool) {
 	if len(text) <= execOutputMax {
 		return text, false

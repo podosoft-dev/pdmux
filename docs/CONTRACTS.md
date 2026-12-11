@@ -385,7 +385,14 @@ frame gives up interactivity in exchange for an answer.
 | `exitCode` | the verdict. `-1` means it died or never started |
 | `timedOut` | **we stopped it** — different from it failing |
 | `code` | why it was refused before running (`COMMAND_NOT_FOUND`, `EXEC_BUSY`). `null` if it actually ran |
-| `truncated` | output was cut at 64 KiB (`EXEC_OUTPUT_MAX`) |
+| `truncated` | a stream was longer than `EXEC_OUTPUT_MAX` (64,000 bytes) and was cut |
+
+A stream longer than the cap keeps **its start and its end**: the first part, a line
+`… N bytes cut …`, and the last part, within the cap. The start holds a command's first
+complaint and the end its verdict (a test suite's summary, a hook's `failed to push`), so
+neither is the one to drop. Older agents kept only the start, and their `truncated`
+stayed `false` even when they cut, because the stream reached the check already held to the
+cap.
 
 The output cap is **deliberately different** from the agent's internal cap (32 MiB): the latter is
 a number about output the agent consumes itself, this one is about output put on a WebSocket and

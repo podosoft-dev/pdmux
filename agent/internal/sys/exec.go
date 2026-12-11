@@ -14,9 +14,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"time"
+	"unicode/utf8"
 )
 
 // DefaultMaxOutput caps what one command may hand back. A runaway producer must not
@@ -33,6 +35,10 @@ type Result struct {
 	// "this host does not have git/tmux", which is a fact to report, not a failure.
 	NotFound bool
 	TimedOut bool
+	// StdoutCut and StderrCut count the bytes a stream lost to MaxOutput: its end, or
+	// with KeepTail its middle. Zero means the stream is whole.
+	StdoutCut int64
+	StderrCut int64
 }
 
 // Options mirrors the TypeScript signature. TimeoutMs has no default on purpose:
@@ -45,10 +51,21 @@ type Options struct {
 	Env []string
 	// MaxOutput overrides DefaultMaxOutput. Zero means the default.
 	MaxOutput int
+	// KeepTail keeps the start and the end of a stream longer than MaxOutput, with a
+	// line saying how much was cut between them, instead of its first MaxOutput bytes.
+	// A long build or test run puts its verdict last; a stream cut at the end loses it.
+	KeepTail bool
 	// Stdin is the command's standard input; nil gives it none. Text that must
 	// not appear in the process table goes here rather than in args, which any
 	// local user can read.
 	Stdin io.Reader
+}
+
+// outputBuffer is where one stream of a child process goes.
+type outputBuffer interface {
+	io.Writer
+	// Text is what the caller gets, and cut how many bytes of the stream it lacks.
+	Text() (text string, cut int64)
 }
 
 // cappedBuffer stops writing once it holds Limit bytes. It never returns an error for
@@ -57,19 +74,95 @@ type Options struct {
 type cappedBuffer struct {
 	buf   bytes.Buffer
 	Limit int
+	cut   int64
 }
 
 func (c *cappedBuffer) Write(p []byte) (int, error) {
 	room := c.Limit - c.buf.Len()
 	if room <= 0 {
+		c.cut += int64(len(p))
 		return len(p), nil
 	}
 	if len(p) > room {
 		c.buf.Write(p[:room])
+		c.cut += int64(len(p) - room)
 		return len(p), nil
 	}
 	c.buf.Write(p)
 	return len(p), nil
+}
+
+func (c *cappedBuffer) Text() (string, int64) { return c.buf.String(), c.cut }
+
+// cutMarkerRoom is what headTailBuffer sets aside for the line between the two ends.
+const cutMarkerRoom = 64
+
+// headTailBuffer keeps the first and the last bytes of a stream in bounded memory.
+// Its text is never longer than Limit: the whole stream when it fits, otherwise its
+// start, a line saying how many bytes were cut, and its end.
+//
+// ⚠ BOTH ENDS, NOT ONE. The start holds a command's first complaint and the end its
+// verdict (a test suite's summary, a hook's "failed to push"). Keeping only the start
+// lost a pre-push hook's verdict at 100 KiB of output, and the run said only "exit 1".
+type headTailBuffer struct {
+	Limit int
+	head  []byte
+	tail  []byte
+	total int64
+}
+
+func (b *headTailBuffer) headSize() int { return (b.Limit - cutMarkerRoom) / 2 }
+
+func (b *headTailBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	b.total += int64(n)
+	if room := b.headSize() - len(b.head); room > 0 {
+		if len(p) <= room {
+			b.head = append(b.head, p...)
+			return n, nil
+		}
+		b.head = append(b.head, p[:room]...)
+		p = p[room:]
+	}
+	// The tail keeps what a stream that still fits would need; trimming only once it is
+	// twice that keeps the copying amortised.
+	keep := b.Limit - b.headSize()
+	b.tail = append(b.tail, p...)
+	if len(b.tail) > 2*keep {
+		b.tail = append(b.tail[:0], b.tail[len(b.tail)-keep:]...)
+	}
+	return n, nil
+}
+
+func (b *headTailBuffer) Text() (string, int64) {
+	if b.total <= int64(b.Limit) {
+		return string(b.head) + string(b.tail), 0
+	}
+	head := b.head
+	// A cut can fall inside a character: drop its pieces rather than hand on bytes that
+	// are not text.
+	if i := lastRuneStart(head); i >= 0 && !utf8.FullRune(head[i:]) {
+		head = head[:i]
+	}
+	tail := b.tail
+	if size := b.Limit - cutMarkerRoom - b.headSize(); len(tail) > size {
+		tail = tail[len(tail)-size:]
+	}
+	for len(tail) > 0 && !utf8.RuneStart(tail[0]) {
+		tail = tail[1:]
+	}
+	cut := b.total - int64(len(head)) - int64(len(tail))
+	return string(head) + fmt.Sprintf("\n… %d bytes cut …\n", cut) + string(tail), cut
+}
+
+// lastRuneStart is the index of the last byte that starts a character, or -1.
+func lastRuneStart(b []byte) int {
+	for i := len(b) - 1; i >= 0 && i >= len(b)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(b[i]) {
+			return i
+		}
+	}
+	return -1
 }
 
 // Run executes file with args and never returns an error for the process's own
@@ -96,13 +189,14 @@ func Run(ctx context.Context, file string, args []string, options Options) Resul
 	// switches to SIGTERM has to argue with this comment first.
 	cmd.Cancel = func() error { return cmd.Process.Kill() }
 
-	stdout := &cappedBuffer{Limit: limit}
-	stderr := &cappedBuffer{Limit: limit}
+	stdout, stderr := newOutputBuffer(limit, options.KeepTail), newOutputBuffer(limit, options.KeepTail)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 
 	err := cmd.Run()
-	result := Result{Code: 0, Stdout: stdout.buf.String(), Stderr: stderr.buf.String()}
+	result := Result{Code: 0}
+	result.Stdout, result.StdoutCut = stdout.Text()
+	result.Stderr, result.StderrCut = stderr.Text()
 	if err == nil {
 		return result
 	}
@@ -126,6 +220,13 @@ func Run(ctx context.Context, file string, args []string, options Options) Resul
 		result.NotFound = true
 	}
 	return result
+}
+
+func newOutputBuffer(limit int, keepTail bool) outputBuffer {
+	if keepTail && limit > 2*cutMarkerRoom {
+		return &headTailBuffer{Limit: limit}
+	}
+	return &cappedBuffer{Limit: limit}
 }
 
 // Which reports whether a binary is on PATH. Callers use it for the diagnostics that

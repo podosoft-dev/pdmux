@@ -30,6 +30,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/collect"
 	"github.com/podosoft-dev/pdmux/agent/internal/git"
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
+	agentnet "github.com/podosoft-dev/pdmux/agent/internal/net"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	"github.com/podosoft-dev/pdmux/agent/internal/state"
 	"github.com/podosoft-dev/pdmux/agent/internal/term"
@@ -219,6 +220,9 @@ func start(t *testing.T, mutate func(*Options)) *harness {
 		if err != nil {
 			return
 		}
+		// ⚠ The library reads 32 KiB by default and closes on more. An exec result holds up to
+		// two 64,000-byte streams, which the API takes; a stand-in that cannot is no stand-in.
+		conn.SetReadLimit(agentnet.ReadLimit)
 		s := &session{t: t, conn: conn}
 		go s.read(context.Background())
 		accepted <- s
@@ -1266,6 +1270,35 @@ func TestExec(t *testing.T) {
 		}
 		if got.TimedOut || got.Truncated || got.Code != nil {
 			t.Fatalf("result = %+v, want a plain completed run", got)
+		}
+	})
+
+	t.Run("[TC-PDMCP-111] keeps the start and the end of a long output, and says it was cut", func(t *testing.T) {
+		h := start(t, nil)
+		h.welcome(nil)
+		waitUntil(t, "the welcome to be adopted", func() bool { return h.agent.HostID() == testHostID })
+
+		// ~590 KB of numbered lines, then a verdict, as a test suite or a hook prints one.
+		command := protocol.NewAgentExec()
+		command.CommandID = "00000000-0000-4000-8000-00000000000b"
+		command.Command = "sh"
+		command.Args = []string{"-c", "i=0; while [ $i -lt 100000 ]; do echo line $i; i=$((i+1)); done; echo VERDICT failed; exit 1"}
+		command.TimeoutMs = 20_000
+		h.session.send(&protocol.ExecFrame{Exec: command})
+
+		waitUntil(t, "the result to come back", func() bool { return len(framesOf[*protocol.ExecResultFrame](h)) == 1 })
+		got := framesOf[*protocol.ExecResultFrame](h)[0].Result
+		if !strings.HasPrefix(got.Stdout, "line 0\nline 1\n") {
+			t.Fatalf("stdout starts %q, want the first lines", got.Stdout[:min(40, len(got.Stdout))])
+		}
+		if !strings.HasSuffix(got.Stdout, "line 99999\nVERDICT failed\n") {
+			t.Fatalf("stdout ends %q, want the verdict", got.Stdout[max(0, len(got.Stdout)-60):])
+		}
+		if !strings.Contains(got.Stdout, " bytes cut ") || len(got.Stdout) > execOutputMax {
+			t.Fatalf("stdout is %d bytes with cut line %v, want at most %d and a line saying what was cut", len(got.Stdout), strings.Contains(got.Stdout, " bytes cut "), execOutputMax)
+		}
+		if !got.Truncated || got.ExitCode != 1 {
+			t.Fatalf("truncated = %v, exitCode = %d, want a cut output and the command's own exit", got.Truncated, got.ExitCode)
 		}
 	})
 

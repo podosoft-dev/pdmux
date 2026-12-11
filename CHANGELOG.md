@@ -92,6 +92,11 @@
 
 ## 0.18.0
 
+- A long command's output keeps its end as well as its start. `run_command` and the
+  `host.exec` step used to get the first 64,000 bytes of a stream, so a test run's or a
+  hook's verdict, printed last, was lost; the agent now keeps the start and the end with
+  a line saying how many bytes were cut between them. `truncated` is now true when a
+  stream was cut: before, it stayed false.
 - Workflows, off until an administrator turns on `workflowsEnabled` in settings
   (session steps also need `automationEnabled`). A workflow is a graph drawn on a
   canvas: a start (a manual form, a schedule, a webhook or a pdmux event), session steps
