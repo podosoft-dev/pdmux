@@ -805,11 +805,20 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return this.workflows.service.definition(this.scope, workflowId, version);
   }
 
+  /**
+   * ⚠ A KEY THAT MAY NOT APPROVE SAVES A WORKFLOW TURNED OFF. The gate on an existing workflow
+   * holds (workflowUpdate), but a key could save a copy without it and turn the person's off:
+   * the same runs, and nobody asked. Measured on 2026-12-11, in good faith — a rewrite the gate
+   * refused went in as a new workflow. Turning one on lets runs start with nobody there, which
+   * is the decision the workflow:approve scope stands for, so it needs that scope
+   * (workflowSetEnabled). A person turns it on from the workflows page.
+   */
   async workflowCreate(input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown> {
     const { definition, schedule } = withSchedule(input.definition, input.schedule);
-    const created = await this.workflows.service.create(this.scope, await this.workflowActor(), definition);
-    this.deps.audit({ tool: "workflow_create", target: { type: "workflow", id: created.id, label: created.name }, metadata: { version: created.currentVersion, nodes: created.definition.nodes.length } });
-    return { workflow: created, ...(schedule ? { schedule } : {}) };
+    const enabled = this.identity.canApprove;
+    const created = await this.workflows.service.create(this.scope, await this.workflowActor(), definition, { enabled });
+    this.deps.audit({ tool: "workflow_create", target: { type: "workflow", id: created.id, label: created.name }, metadata: { version: created.currentVersion, nodes: created.definition.nodes.length, enabled } });
+    return { workflow: created, ...(schedule ? { schedule } : {}), ...(enabled ? {} : { note: ENABLE_NOTE }) };
   }
 
   /**
@@ -837,6 +846,10 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async workflowSetEnabled(workflowId: string, enabled: boolean): Promise<unknown> {
+    if (enabled && !this.identity.canApprove) {
+      this.deps.audit({ tool: "workflow_set_enabled", target: { type: "workflow", id: workflowId }, metadata: { enabled, refused: "APPROVAL_KEY_NOT_ALLOWED" } });
+      throw new AppException("APPROVAL_KEY_NOT_ALLOWED", `This key may not turn a workflow on. ${ENABLE_NOTE}`, 403);
+    }
     const updated = await this.workflows.service.setEnabled(this.scope, workflowId, await this.workflowActor(), enabled);
     this.deps.audit({ tool: "workflow_set_enabled", target: { type: "workflow", id: updated.id, label: updated.name }, metadata: { enabled } });
     return { workflow: updated };
@@ -1279,6 +1292,9 @@ function outcomeOf(row: SessionDispatch): DispatchOutcome {
 }
 
 const APPROVAL_NOTE = APPROVAL_GATE_NOTE;
+const ENABLE_NOTE =
+  "Turning a workflow on lets its schedule or webhook start runs with nobody there, so through MCP it needs a key a server administrator " +
+  "gave the workflow:approve scope. Without one, a workflow is saved turned off: tell the person to turn it on from the workflows page. Turning one off needs no scope.";
 
 function settableFlags(): string[] {
   return Object.keys(APP_FLAG_DEFAULTS).filter((name) => !Object.hasOwn(LOCKED_FLAGS, name));

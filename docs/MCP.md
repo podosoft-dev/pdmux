@@ -339,7 +339,7 @@ who saved a version, who started or changed a run) are therefore that person's n
 the page. The audit (§10) is what records that a change came through a token. A read token lists and reads
 workflows, runs, pending approvals, the AI programs a workflow can start (the catalog and
 each host's installed list) and the HTTP connections a step can name. An operate token
-also saves, turns on and off, deletes (confirm-gated, §5), starts, cancels, pauses,
+also saves, turns off (and, with the approve scope, on: below), deletes (confirm-gated, §5), starts, cancels, pauses,
 resumes, retries and skips, and edits a step still ahead in one run. It answers an
 approval only when it is allowed to (below). A host key has none of it: a workflow
 belongs to the organization, and a host key reaches one machine.
@@ -436,11 +436,34 @@ the revisions agree, the definition it checked is the one the edit changes.
 
 Retry stays open: trying an approval again asks the person again.
 
+### Turning a workflow on is the approve scope's
+
+The checks above hold a gate where it stands. A key could still leave it standing and go
+around the workflow instead: save a copy without the gate, and turn the person's original
+off. The same runs then start on the same schedule, and nobody is asked. That happened on
+2026-12-11, in good faith: a rewrite that moved an approval's edges was refused as an
+update and went in as a new workflow, with the old one turned off.
+
+A workflow that is on starts runs with nobody there (its schedule, its webhook). Deciding
+that it may is the decision the `workflow:approve` scope stands for, so through MCP:
+
+- `workflow_create` from a key without the scope saves the workflow **turned off**, and the
+  answer adds a note to ask the person to turn it on from the workflows page. The admin
+  tier is not the scope: an admin key without it is held the same way;
+- `workflow_set_enabled` with `enabled: true` from such a key is refused with
+  `APPROVAL_KEY_NOT_ALLOWED` (403) and audited. Turning one off needs no scope;
+- a key with the scope saves workflows on and turns them on. It may already answer the
+  gates of runs it did not start, so this gives it nothing more.
+
+A copy saved off cannot run on its own, so turning the original off no longer swaps one for
+the other without a person noticing: the person turns the copy on, on the page that shows
+both.
+
 **What this does not claim.** An operate token can already put work into a terminal
-(`session_send`, `run_command`), and it can create a new workflow with no approval in
-it, just as its person can on the page. The guards do not make AI-run work gated. They
-make sure **a gate a person put in place still holds while that person believes it
-does**. The same goes for editing a step the gate guarded after the person approved: the
+(`session_send`, `run_command`), and it can save a new workflow with no approval in it,
+just as its person can on the page; without the approve scope it is saved off. The guards
+do not make AI-run work gated. They make sure **a gate a person put in place still holds
+while that person believes it does**. The same goes for editing a step the gate guarded after the person approved: the
 gate still stands where it was, and changing what runs after it is a change to the
 workflow, which REST allows the token's person too.
 

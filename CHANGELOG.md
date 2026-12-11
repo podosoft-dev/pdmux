@@ -13,6 +13,9 @@
   Replacing a connection without saying its kind keeps the kind, as a header listed
   without a value keeps its value, so a script written before kinds cannot turn a tracker
   back into a plain connection.
+- Turning a workflow on over MCP needs the `workflow:approve` scope. A key without it saves
+  a new workflow turned off, for a person to turn on, and cannot turn one on. Before, a key
+  could save a copy of a workflow without its approval and turn the original off.
 - More of the dashboard can be driven over MCP with a fleet token. An admin token
   reads and sets the application's switches (never `mcpEnabled`), defines HTTP
   connections by header name, and manages notification targets and rules; the

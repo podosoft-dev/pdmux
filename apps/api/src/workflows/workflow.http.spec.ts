@@ -119,6 +119,28 @@ async function hook(f: Fixture, signature: boolean): Promise<{ path: string; sec
   return { path: url.replace(/^\/api/, ""), secret };
 }
 
+describe("[TC-PDMCP-110] a workflow saved turned off starts nothing until a person turns it on", () => {
+  it("is stored off, its webhook starts no run, and turning it on lets the next delivery through", async () => {
+    const f = await fixture();
+    const owner = { id: "owner", name: "Owner", canManage: true };
+    const workflow = await f.service.create(ORG, owner, {
+      schema: WORKFLOW_SCHEMA,
+      name: "Saved off",
+      inputs: [],
+      nodes: [{ id: "start", type: "trigger.webhook", config: { signature: false }, position: at }, { id: "later", type: "delay", config: { ms: 1_000 }, position: at }],
+      edges: [{ id: "e1", from: "start", to: "later", when: "success" }],
+    }, { enabled: false });
+    expect(workflow.enabled).toBe(false);
+    const { url } = await f.service.rotateWebhook(ORG, workflow.id, owner);
+    const path = url.replace(/^\/api/, "");
+    const refused = await f.handle(path, "{}", { "x-github-delivery": "d-off" });
+    expect(refused.status).toBe(409);
+    expect(await f.db.getRepository(WorkflowRun).count()).toBe(0);
+    await f.service.setEnabled(ORG, workflow.id, owner, true);
+    expect((await f.handle(path, "{}", { "x-github-delivery": "d-on" })).status).toBe(202);
+  });
+});
+
 describe("[TC-PDFLOW-021] a webhook is answered at once and a redelivery makes no second run", () => {
   it("answers 202 with the run id, and the same delivery id returns that run", async () => {
     const f = await fixture();

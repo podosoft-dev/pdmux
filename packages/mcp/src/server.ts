@@ -1246,7 +1246,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     "workflow_create",
     {
       description:
-        "Save a new workflow, owned by this token's person. A refused document returns its issues. Allowing a CLI that asks before nothing (allowBypass) or a webhook that starts without approval needs an admin token, as in the dashboard.",
+        "Save a new workflow, owned by this token's person. A refused document returns its issues. Allowing a CLI that asks before nothing (allowBypass) or a webhook that starts without approval needs an admin token, as in the dashboard. A key without the workflow:approve scope saves it turned off, and a person turns it on.",
       inputSchema: { definition: DEFINITION, schedule: SCHEDULE },
     },
     ({ definition, schedule }) => call(() => gateway.workflowCreate({ definition, ...(schedule ? { schedule } : {}) })),
@@ -1263,7 +1263,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_set_enabled",
     {
-      description: "Turn a workflow on or off. Off stops its schedule and triggers; runs already started go on. Reversible by calling again.",
+      description: "Turn a workflow on or off. Off stops its schedule and triggers; runs already started go on. Reversible by calling again. Turning one on needs the workflow:approve scope (APPROVAL_KEY_NOT_ALLOWED without it); turning one off does not.",
       inputSchema: { workflowId: WORKFLOW_ID, enabled: z.boolean() },
     },
     ({ workflowId, enabled }) => call(() => gateway.workflowSetEnabled(workflowId, enabled)),

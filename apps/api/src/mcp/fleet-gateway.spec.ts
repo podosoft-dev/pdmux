@@ -508,7 +508,7 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
       get: mock(async (scope: string, id: string) => (inScope(scope), { id, name: "Ship" })),
       versions: mock(async (scope: string) => (inScope(scope), [{ version: 3 }])),
       definition: mock(async (scope: string, _id: string, _version?: number) => (inScope(scope), definition())),
-      create: mock(async (scope: string, _actor: unknown, raw: Record<string, unknown>) => (inScope(scope), { id: WORKFLOW, name: "Ship", currentVersion: 1, definition: raw })),
+      create: mock(async (scope: string, _actor: unknown, raw: Record<string, unknown>, _options?: { enabled?: boolean }) => (inScope(scope), { id: WORKFLOW, name: "Ship", currentVersion: 1, definition: raw })),
       update: mock(async (scope: string, id: string, _actor: unknown, raw: Record<string, unknown>) => {
         inScope(scope);
         // As the real one refuses a document: with its issues.
@@ -611,6 +611,35 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
     await gateway.workflowUpdate(WORKFLOW, { definition: renamed });
     await expect(gateway.workflowUpdate(WORKFLOW, { definition: { name: "broken" } })).rejects.toMatchObject({ code: "WORKFLOW_INVALID", details: { issues: [expect.objectContaining({ path: "nodes" })] } });
     expect(service.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("[TC-PDMCP-110] a key that may not approve saves a workflow turned off and cannot turn one on", async () => {
+    // ⚠ Without this, a copy of a gated workflow minus its gate, with the original turned off,
+    // runs exactly what the gate stood in front of (workflowUpdate refuses only the edit in place).
+    const plain = withWorkflows("operate");
+    const saved = (await plain.gateway.workflowCreate({ definition: definition() })) as { note?: string };
+    expect(plain.service.create.mock.calls[0]?.[3]).toEqual({ enabled: false });
+    expect(saved.note).toContain("workflows page");
+    expect(plain.audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "workflow_create", metadata: expect.objectContaining({ enabled: false }) }));
+    await expect(plain.gateway.workflowSetEnabled(WORKFLOW, true)).rejects.toMatchObject({ code: "APPROVAL_KEY_NOT_ALLOWED" });
+    expect(plain.service.setEnabled).not.toHaveBeenCalled();
+    expect(plain.audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "workflow_set_enabled", metadata: { enabled: true, refused: "APPROVAL_KEY_NOT_ALLOWED" } }));
+    // Off is always safe: it stops runs from starting.
+    await plain.gateway.workflowSetEnabled(WORKFLOW, false);
+    expect(plain.service.setEnabled).toHaveBeenCalledTimes(1);
+
+    // The admin tier is not the approve scope: an admin key without it is held the same way.
+    const admin = withWorkflows("admin");
+    await admin.gateway.workflowCreate({ definition: definition() });
+    expect(admin.service.create.mock.calls[0]?.[3]).toEqual({ enabled: false });
+
+    // A key an administrator allowed to approve may already decide this workflow's gates, so it turns one on.
+    const approver = withWorkflows("operate", { canApprove: true });
+    const on = (await approver.gateway.workflowCreate({ definition: definition() })) as { note?: string };
+    expect(approver.service.create.mock.calls[0]?.[3]).toEqual({ enabled: true });
+    expect(on.note).toBeUndefined();
+    await approver.gateway.workflowSetEnabled(WORKFLOW, true);
+    expect(approver.service.setEnabled).toHaveBeenCalledTimes(1);
   });
 
   it("[TC-PDMCP-106] never skips an approval step, and still retries one (that asks the person again)", async () => {

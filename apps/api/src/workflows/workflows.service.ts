@@ -218,7 +218,8 @@ export class WorkflowsService {
   }
 
   /** Saves a new workflow from a definition; `import` is the same, audited apart. */
-  async create(organizationId: string, actor: WorkflowActor, raw: unknown): Promise<WorkflowDetail> {
+  /** Saves a new workflow, on unless `options.enabled` says otherwise (MCP saves one off for a key that may not approve). */
+  async create(organizationId: string, actor: WorkflowActor, raw: unknown, options: { enabled?: boolean } = {}): Promise<WorkflowDetail> {
     const definition = this.check(raw, actor);
     await this.checkPrograms(organizationId, definition);
     const trigger = triggerOf(definition);
@@ -229,7 +230,7 @@ export class WorkflowsService {
       ownerName: actor.name.slice(0, 255),
       name: definition.name,
       description: definition.description ?? null,
-      enabled: true,
+      enabled: options.enabled ?? true,
       triggerType: trigger?.type ?? "trigger.manual",
       currentVersion: 1,
       webhookTokenHash: null,
