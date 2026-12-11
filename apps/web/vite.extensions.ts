@@ -137,12 +137,31 @@ const devAllowedHosts = (process.env.DEV_ALLOWED_HOSTS ?? fileEnv.DEV_ALLOWED_HO
   .filter((host) => host !== "");
 
 export const appViteConfig: UserConfig | UserConfigFnObject = {
-  // Keep toolbelt's SSR no-op helpers in one real utility chunk. Separate empty
-  // re-import chunks can collide in Bun's second bundling pass (oven-sh/bun#37576).
-  // Client chunking and the adapter's normal code splitting remain enabled.
-  environments: { ssr: { build: { rolldownOptions: { output: {
-    codeSplitting: { groups: [{ name: "ssr-toolbelt", test: /node_modules\/svelte-toolbelt\// }] },
-  } } } } },
+  environments: {
+    // Keep toolbelt's SSR no-op helpers in one real utility chunk. Separate empty
+    // re-import chunks can collide in Bun's second bundling pass (oven-sh/bun#37576).
+    // Client chunking and the adapter's normal code splitting remain enabled.
+    ssr: { build: { rolldownOptions: { output: {
+      codeSplitting: { groups: [{ name: "ssr-toolbelt", test: /node_modules\/svelte-toolbelt\// }] },
+    } } } },
+    /**
+     * ⚠ RUN MODULES IN SOURCE ORDER, WHATEVER CHUNK THEY LAND IN.
+     *
+     * Rolldown merges modules into shared chunks, and the merge can tie chunks into an
+     * import cycle that the source does not have (the core package cannot import the app).
+     * SvelteKit then starts the app with concurrent dynamic imports, so which chunk of the
+     * cycle runs first depends on which file arrives first. When a chunk runs before one it
+     * reads at the top level, it reads `undefined`: the AI program list
+     * (`lib/workflows/programs.ts`) mapped over core's `BUILTIN_PROGRAM_HINTS` before core's
+     * chunk had run, and every page of a review build showed error 500 on iPhone (WebKit)
+     * while Chromium happened to load the files in the other order. Which build has such a
+     * chunk depends on how unrelated code moves the chunk boundaries, so it is turned off
+     * for the whole client rather than worked around at one module. The cost is the init
+     * helpers Rolldown wraps modules in: 2026-12-11 the client JS grew 4.2% (881 KB to
+     * 918 KB gzipped, same 209 files). [TC-PDWEB-072]
+     */
+    client: { build: { rolldownOptions: { output: { strictExecutionOrder: true } } } },
+  },
   ...(desktopBuild ? { resolve: { alias: {
     "#lib/dashboard/components/shell-user-menu.svelte": fileURLToPath(new URL("./src/lib/desktop/user-menu.svelte", import.meta.url)),
     "#lib/components/impersonation-banner.svelte": fileURLToPath(new URL("./src/lib/desktop/empty.svelte", import.meta.url)),

@@ -43,6 +43,10 @@
 - An MCP call no longer makes the web server look up a session and the site settings
   first. The API checks the key itself, and a rate-limited session lookup turned into
   a 503 for the MCP client.
+- The web client runs its modules in source order whichever chunk they land in. A build
+  could tie its chunks into an import cycle, and a browser that loaded them in the other
+  order read a value before it was set: every page of such a build showed error 500 in
+  Safari on iPhone, while Chrome drew it. The client grew 4.2% (gzipped) for it.
 
 ## 0.18.0
 
