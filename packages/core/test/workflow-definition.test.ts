@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
+import { edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
 
 const at = { x: 0, y: 0 };
 
@@ -184,5 +184,34 @@ describe('event triggers and HTTP requests', () => {
 		let deep: unknown = 'leaf';
 		for (let level = 0; level < 20; level++) deep = { level: deep };
 		expect(codes(request({ connection: 'tracker', method: 'POST', path: '/x', body: deep }))).toEqual(['FIELD_INVALID nodes[1].config.body']);
+	});
+	it('[TC-PDFLOW-033] issue.find takes the next match and branches found or none; issue.update changes one in a step', () => {
+		const find = (config: Record<string, unknown>) => flow({ type: 'trigger.manual', config: {} }, [{ id: 'find', type: 'issue.find', config }]);
+		const queue = flow({ type: 'trigger.manual', config: {} }, [
+			{ id: 'find', type: 'issue.find', config: { connection: 'github', project: 'acme/app', labels: ['ready', 'good first issue'], author: 'octo', order: 'oldest' } },
+			{ id: 'claim', type: 'issue.update', config: { connection: 'github', issue: '{{ nodes.find.output.key }}', addLabels: ['working'], removeLabels: ['ready'] } },
+			{ id: 'done', type: 'issue.update', config: { connection: 'github', issue: '{{ nodes.find.output.key }}', status: 'closed', comment: 'Fixed in {{ nodes.claim.output.key }}.\n\n```\nok\n```' } },
+		]);
+		expect(parseWorkflow(queue).ok).toBe(true);
+		expect(edgeConditions({ type: 'issue.find', config: {} })).toEqual(['success', 'failure', 'found', 'none']);
+		expect(parseWorkflow(find({ connection: 'jira', project: 'OPS', labels: ['auto'], jql: 'priority = High' })).ok).toBe(true);
+		// The connection decides where it goes; a URL is not a connection name.
+		expect(codes(find({ connection: 'https://api.github.com' }))).toEqual(['FIELD_INVALID nodes[1].config.connection']);
+		expect(codes(find({ connection: 'github', project: 'not a repo' }))).toEqual(['FIELD_INVALID nodes[1].config.project']);
+		// A comma would split GitHub's label filter; a quote would have to be escaped in JQL.
+		expect(codes(find({ connection: 'github', labels: ['a,b'] }))).toEqual(['FIELD_INVALID nodes[1].config.labels[0]']);
+		expect(codes(find({ connection: 'github', labels: ['say "hi"'] }))).toEqual(['FIELD_INVALID nodes[1].config.labels[0]']);
+		expect(codes(find({ connection: 'github', labels: [' padded '] }))).toEqual(['FIELD_INVALID nodes[1].config.labels[0]']);
+		expect(codes(find({ connection: 'jira', jql: 'project = OPS ORDER BY created DESC' }))).toEqual(['ISSUE_QUERY_ORDER nodes[1].config.jql']);
+		// JQL is text the author wrote, never a template a webhook fills in.
+		expect(parseWorkflow(find({ connection: 'jira', jql: 'summary ~ "{{ trigger.body.x }}"' })).ok).toBe(true);
+
+		const update = (config: Record<string, unknown>) => flow({ type: 'trigger.manual', config: {} }, [{ id: 'up', type: 'issue.update', config }]);
+		expect(codes(update({ connection: 'github', issue: 'acme/app#1' }))).toEqual(['ISSUE_UPDATE_EMPTY nodes[1].config']);
+		expect(codes(update({ connection: 'github', issue: 'acme/app#1', addLabels: ['x'], removeLabels: ['x'] }))).toEqual(['ISSUE_LABEL_CONFLICT nodes[1].config.removeLabels']);
+		expect(codes(update({ connection: 'github', status: 'closed' }))).toEqual(['FIELD_REQUIRED nodes[1].config.issue']);
+		expect(codes(update({ connection: 'github', issue: 'acme/app#1', status: 'Done\nnow' }))).toEqual(['FIELD_INVALID nodes[1].config.status']);
+		expect(codes(update({ connection: 'github', issue: '{{ nodes.later.output.key }}', status: 'closed' }))).toEqual(['TEMPLATE_UNKNOWN_NODE nodes[1].config.issue']);
+		expect(codes(update({ connection: 'github', issue: 'acme/app#1', comment: 'x'.repeat(16_001) }))).toEqual(['FIELD_INVALID nodes[1].config.comment']);
 	});
 });

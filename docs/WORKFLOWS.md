@@ -88,6 +88,8 @@ fills in a form for it.
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
 | `delay` | waits `ms` | `waitedMs` |
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
+| `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`; branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author` |
+| `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `status` (`from`, `to`), `comment` (`id`, `url`) |
 
 Session nodes work on the session of the nearest `session.pick` before them, or the one named in
 `config.session`. A prompt is never part of a start: it goes in only after the CLI said it is
@@ -195,6 +197,49 @@ the method, a path and a body.
   becomes `needs-attention` (`HTTP_UNCONFIRMED`).
 - **Who may.** The node needs `operate`, like `host.exec`. Defining connections needs a fleet
   administrator; every member can list them by name and address.
+
+### 3.4 Issue trackers
+
+A connection has a **kind**: `http` (any API, §3.3), `github` or `jira`. A GitHub or Jira
+connection is still a connection — the same pinned address, encrypted headers, private-address
+rule and limits — and it also serves the two issue steps, which speak that tracker's API so a
+workflow does not spell out paths, query strings and request bodies. One workflow can then run
+against either tracker by changing only the connection.
+
+- **GitHub.** Base URL `https://api.github.com` (or a GitHub Enterprise `/api/v3` address);
+  methods `GET`, `POST`, `PATCH`, `DELETE`; header `Authorization: Bearer <token>` with a token
+  that may read and write issues. `project` is `owner/repo` and an issue key is `owner/repo#12`.
+  Pull requests, which GitHub lists as issues, are skipped. `status` is `open`, `closed` or
+  `closed:not_planned`. Removing a label the issue does not have is not an error.
+- **Jira.** Choose **Cloud** (REST API v3, comments in Atlassian Document Format) or
+  **Data Center** (REST API v2, comments in wiki markup); methods `GET`, `POST`, `PUT`.
+  Jira Cloud takes `Authorization: Basic <base64 of email:api-token>`; Data Center takes
+  `Authorization: Bearer <personal access token>`. A scoped Cloud API token must go through
+  Atlassian's gateway, `https://api.atlassian.com/ex/jira/<cloudId>`: give the site address
+  (`https://<site>.atlassian.net`) as well, so issue links point where people open them.
+  `project` is a project key and an issue key is `PROJ-12`. The search adds the labels, the
+  reporter (`author`, an account id) and `statusCategory != Done` to the node's `jql`, which may
+  not hold its own `ORDER BY` (`ISSUE_QUERY_ORDER`; `order` sets it). A label cannot hold a space.
+  `status` is the name of a transition or of the status it leads to; an issue already in that
+  status is left alone, and a status no transition reaches fails with `ISSUE_TRANSITION_NOT_FOUND`.
+- **Order of an update.** Labels, then the status, then the comment, because the comment is the
+  only change that is not safe to repeat. An update that changes nothing is refused when the
+  workflow is saved (`ISSUE_UPDATE_EMPTY`), and so is a label both added and removed
+  (`ISSUE_LABEL_CONFLICT`).
+- **Failures.** 401 and 403 are `ISSUE_TRACKER_DENIED` and 404 is `ISSUE_NOT_FOUND`; neither is
+  retried. 408, 425, 429 and 5xx are `ISSUE_TRACKER_UNAVAILABLE` and follow the node's `retry`.
+  An answer lost past its deadline makes the step `needs-attention` (`ISSUE_UNCONFIRMED`), as for
+  `http.request`.
+- **Recorded.** Each step writes a `workflow.issue` audit entry with the tracker, the operation
+  and the outcome's code; issue text is never copied into the audit log.
+- **Who may.** As for `http.request`: the steps need `operate`, and defining the connection needs a
+  fleet administrator. MCP clients set the kind with `http_connection_create` and
+  `http_connection_update` ([MCP.md](MCP.md)).
+
+The gallery has an **issue queue** for each tracker: every 30 minutes it takes the oldest open
+issue labelled `pdmux-auto`, moves it to `pdmux-working`, asks a person, hands it to a coding CLI,
+asks again, and leaves the issue `pdmux-done` (closed, or moved to Done) or `pdmux-blocked` with a
+comment. Skipping puts the labels back.
 
 ## 4. Choosing a session
 
@@ -435,7 +480,7 @@ answers held in the API process.
 |---|---|
 | `/workflows` — list | every workflow, its trigger, switch, last run and the day's counts; the template gallery and import |
 | `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
-| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes |
+| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections |
 | Settings → AI programs | the built-in and the organization's programs, what each can be asked for, and add, change and delete for administrators ([AUTOMATION.md](AUTOMATION.md) §2.1) |
 | Settings → Connections | the organization's HTTP connections: name, base URL, methods, header names; add, change and delete for administrators. A saved header value is never shown |
 | `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first |

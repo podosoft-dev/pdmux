@@ -7,7 +7,17 @@
    * the saved headers by name with an empty value, which means "keep it"; typing a value
    * replaces it. The form checks what the server checks (`httpConnectionProblems`).
    */
-  import { httpConnectionProblems, WORKFLOW_HTTP_METHODS } from "@pdmux/core";
+  import {
+    HTTP_CONNECTION_KINDS,
+    httpConnectionProblems,
+    isIssueTrackerKind,
+    ISSUE_TRACKER_DEFAULT_BASE_URL,
+    ISSUE_TRACKER_METHODS,
+    JIRA_DEPLOYMENTS,
+    WORKFLOW_HTTP_METHODS,
+    type HttpConnectionKind,
+    type JiraDeployment,
+  } from "@pdmux/core";
   import GlobeIcon from "@lucide/svelte/icons/globe";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import XIcon from "@lucide/svelte/icons/x";
@@ -18,6 +28,7 @@
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
+  import * as Select from "#lib/components/ui/select/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { errorCode } from "#lib/dashboard/api.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -48,6 +59,9 @@
     methods: string[];
     headers: HeaderDraft[];
     internal: boolean;
+    kind: HttpConnectionKind;
+    deployment: JiraDeployment;
+    siteUrl: string;
   }
   let draft = $state<Draft>(blank());
   let saving = $state(false);
@@ -56,13 +70,45 @@
   let content = $state<HTMLElement | null>(null);
 
   function blank(): Draft {
-    return { name: "", baseUrl: "https://", methods: ["GET", "POST"], headers: [{ name: "Authorization", value: "", saved: false }], internal: false };
+    return { name: "", baseUrl: "https://", methods: ["GET", "POST"], headers: [{ name: "Authorization", value: "", saved: false }], internal: false, kind: "http", deployment: "cloud", siteUrl: "" };
   }
+
+  /**
+   * A new kind brings what it needs: every method its steps use, and its usual address when
+   * the field still holds nothing of the person's own (empty, or the last kind's default).
+   */
+  function chooseKind(kind: HttpConnectionKind): void {
+    const previous = draft.kind;
+    draft.kind = kind;
+    if (!isIssueTrackerKind(kind)) return;
+    // The last tracker's own set is not the person's choice: it goes with that tracker.
+    const previousSet = isIssueTrackerKind(previous) ? [...ISSUE_TRACKER_METHODS[previous]].sort().join() : null;
+    const kept = previousSet !== null && [...draft.methods].sort().join() === previousSet ? [] : draft.methods;
+    draft.methods = [...new Set([...kept, ...ISSUE_TRACKER_METHODS[kind]])];
+    const untouched = draft.baseUrl.trim() === "" || draft.baseUrl.trim() === "https://" || (isIssueTrackerKind(previous) && draft.baseUrl === ISSUE_TRACKER_DEFAULT_BASE_URL[previous]);
+    if (untouched) draft.baseUrl = ISSUE_TRACKER_DEFAULT_BASE_URL[kind];
+  }
+
+  /** What goes in the Authorization header for this kind, in words. */
+  const authHint = $derived.by((): string => {
+    if (draft.kind === "github") return copy.dialog.authGithub;
+    if (draft.kind === "jira") return draft.deployment === "datacenter" ? copy.dialog.authJiraDatacenter : copy.dialog.authJiraCloud;
+    return "";
+  });
 
   $effect(() => {
     if (open) {
       draft = row
-        ? { name: row.name, baseUrl: row.baseUrl, methods: [...row.methods], headers: row.headerNames.map((name) => ({ name, value: "", saved: true })), internal: row.internal }
+        ? {
+            name: row.name,
+            baseUrl: row.baseUrl,
+            methods: [...row.methods],
+            headers: row.headerNames.map((name) => ({ name, value: "", saved: true })),
+            internal: row.internal,
+            kind: row.kind,
+            deployment: row.deployment ?? "cloud",
+            siteUrl: row.siteUrl ?? "",
+          }
         : blank();
       failure = null;
       touched = false;
@@ -77,6 +123,10 @@
       .filter((header) => header.name.trim() !== "")
       .map((header) => ({ name: header.name.trim(), ...(header.saved && header.value === "" ? {} : { value: header.value }) })),
     internal: draft.internal,
+    kind: draft.kind,
+    // Jira's settings go only with a Jira connection: the server refuses them on any other.
+    deployment: draft.kind === "jira" ? draft.deployment : null,
+    siteUrl: draft.kind === "jira" && draft.siteUrl.trim() !== "" ? draft.siteUrl.trim() : null,
   }));
   const savedNames = $derived(row?.headerNames ?? []);
   const problems = $derived(httpConnectionProblems(body, savedNames));
@@ -128,6 +178,28 @@
         {#if problemOf("name")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("name")}</p>{/if}
         <p class="text-muted-foreground text-xs">{copy.dialog.nameHint}</p>
       </div>
+      <div class="grid content-start gap-1.5" data-testid="http-connection-field-kind">
+        <Label for="http-connection-kind">{copy.dialog.kind}</Label>
+        <Select.Root type="single" value={draft.kind} onValueChange={(value) => chooseKind(value as HttpConnectionKind)}>
+          <Select.Trigger id="http-connection-kind" class="w-full" data-testid="http-connection-kind">{copy.kinds[draft.kind]}</Select.Trigger>
+          <Select.Content>
+            {#each HTTP_CONNECTION_KINDS as kind (kind)}<Select.Item value={kind} data-testid={`http-connection-kind-${kind}`}>{copy.kinds[kind]}</Select.Item>{/each}
+          </Select.Content>
+        </Select.Root>
+        <p class="text-muted-foreground text-xs">{copy.dialog.kindHint}</p>
+      </div>
+      {#if draft.kind === "jira"}
+        <div class="grid content-start gap-1.5" data-testid="http-connection-field-deployment">
+          <Label for="http-connection-deployment">{copy.dialog.deployment}</Label>
+          <Select.Root type="single" value={draft.deployment} onValueChange={(value) => { draft.deployment = value as JiraDeployment; }}>
+            <Select.Trigger id="http-connection-deployment" class="w-full" data-testid="http-connection-deployment">{copy.deployments[draft.deployment]}</Select.Trigger>
+            <Select.Content>
+              {#each JIRA_DEPLOYMENTS as deployment (deployment)}<Select.Item value={deployment}>{copy.deployments[deployment]}</Select.Item>{/each}
+            </Select.Content>
+          </Select.Root>
+          {#if problemOf("deployment")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("deployment")}</p>{/if}
+        </div>
+      {/if}
       <div class="grid content-start gap-1.5" data-testid="http-connection-field-baseUrl">
         <Label for="http-connection-url">{copy.dialog.baseUrl}</Label>
         <Input id="http-connection-url" class="font-mono text-sm" value={draft.baseUrl} inputmode="url" aria-invalid={problemOf("baseUrl") !== null}
@@ -135,6 +207,15 @@
         {#if problemOf("baseUrl")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("baseUrl")}</p>{/if}
         <p class="text-muted-foreground text-xs">{copy.dialog.baseUrlHint}</p>
       </div>
+      {#if draft.kind === "jira"}
+        <div class="grid content-start gap-1.5" data-testid="http-connection-field-siteUrl">
+          <Label for="http-connection-site">{copy.dialog.siteUrl}</Label>
+          <Input id="http-connection-site" class="font-mono text-sm" value={draft.siteUrl} inputmode="url" placeholder="https://your-site.atlassian.net" aria-invalid={problemOf("siteUrl") !== null}
+            oninput={(event) => { draft.siteUrl = event.currentTarget.value; }} />
+          {#if problemOf("siteUrl")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("siteUrl")}</p>{/if}
+          <p class="text-muted-foreground text-xs">{copy.dialog.siteUrlHint}</p>
+        </div>
+      {/if}
       <fieldset class="grid gap-2" data-testid="http-connection-field-methods">
         <legend class="text-sm font-medium">{copy.dialog.methods}</legend>
         <div class="flex flex-wrap gap-x-4 gap-y-2">
@@ -149,6 +230,7 @@
       <fieldset class="grid gap-2" data-testid="http-connection-field-headers">
         <legend class="text-sm font-medium">{copy.dialog.headers}</legend>
         <p class="text-muted-foreground text-xs">{copy.dialog.headersHint}</p>
+        {#if authHint}<p class="text-muted-foreground text-xs" data-testid="http-connection-auth-hint">{authHint}</p>{/if}
         {#each draft.headers as header, index (index)}
           <div class="flex items-center gap-2" data-testid="http-connection-header-row">
             <Input class="w-40 shrink-0 font-mono text-xs" aria-label={copy.dialog.headerName} value={header.name} disabled={header.saved}

@@ -39,6 +39,18 @@ export class HttpConnection {
   @Column({ type: "boolean", default: false })
   internal!: boolean;
 
+  /** `http`, `github` or `jira`: whether the `issue.*` nodes may use it, and which API they speak. `AddHttpConnectionKind1792670000000`. */
+  @Column({ type: "varchar", length: 16, default: "http" })
+  kind!: string;
+
+  /** Jira only: `cloud` or `datacenter`. */
+  @Column({ type: "varchar", length: 16, nullable: true })
+  deployment!: string | null;
+
+  /** Jira only: the site a person opens, for issue links, when the base URL is not it. */
+  @Column({ type: "varchar", length: 2048, nullable: true })
+  siteUrl!: string | null;
+
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;
 

@@ -9,6 +9,7 @@
  *
  * One validator for the settings form and the server, as for AI programs.
  */
+import { HTTP_CONNECTION_KINDS, ISSUE_TRACKER_METHODS, isIssueTrackerKind, JIRA_DEPLOYMENTS, type HttpConnectionKind, type JiraDeployment } from './issue-tracker.js';
 import { CONNECTION_NAME_PATTERN, WORKFLOW_HTTP_METHODS } from './workflow-definition.js';
 
 export const HTTP_CONNECTION_LIMITS = { connections: 32, baseUrl: 2_048, headers: 16, headerName: 64, headerValue: 4_096 } as const;
@@ -34,10 +35,20 @@ export interface HttpConnectionInput {
 	headers: readonly HttpConnectionHeaderInput[];
 	/** May reach private and loopback addresses. Only a fleet administrator sets it. */
 	internal: boolean;
+	/** What it reaches: `http` (the default) for `http.request` only, or an issue tracker the `issue.*` nodes speak to. */
+	kind?: HttpConnectionKind;
+	/** Jira only: Cloud (REST v3) or Data Center (REST v2). */
+	deployment?: JiraDeployment | null;
+	/**
+	 * Jira only, optional: the site a person opens, for issue links. Needed when the base
+	 * URL is Atlassian's API gateway (`https://api.atlassian.com/ex/jira/<cloud id>`), which
+	 * a scoped API token has to use; with the site itself as the base URL it is the same.
+	 */
+	siteUrl?: string | null;
 }
 
 export interface HttpConnectionProblem {
-	field: 'name' | 'baseUrl' | 'methods' | 'headers';
+	field: 'name' | 'baseUrl' | 'methods' | 'headers' | 'kind' | 'deployment' | 'siteUrl';
 	code: string;
 }
 
@@ -78,6 +89,7 @@ export function httpConnectionProblems(input: HttpConnectionInput, saved: readon
 	if (methods.size === 0 || methods.size !== input.methods.length || [...methods].some((method) => !(WORKFLOW_HTTP_METHODS as readonly string[]).includes(method))) {
 		problems.push({ field: 'methods', code: 'CONNECTION_METHODS_INVALID' });
 	}
+	problems.push(...trackerProblems(input));
 	const names = new Set<string>();
 	const keep = new Set(saved.map((name) => name.toLowerCase()));
 	if (input.headers.length > HTTP_CONNECTION_LIMITS.headers) problems.push({ field: 'headers', code: 'CONNECTION_HEADERS_INVALID' });
@@ -94,6 +106,38 @@ export function httpConnectionProblems(input: HttpConnectionInput, saved: readon
 	}
 	// One problem per field and code is enough to point at it.
 	return problems.filter((problem, index) => problems.findIndex((other) => other.field === problem.field && other.code === problem.code) === index);
+}
+
+/**
+ * What a connection's kind asks of the rest of it. A tracker connection must allow every
+ * method its tracker's nodes use: one that does not fails half-way through a step
+ * (labels changed, status not). Settings of another kind are refused rather than kept,
+ * so a connection never carries a value nothing reads.
+ */
+function trackerProblems(input: HttpConnectionInput): HttpConnectionProblem[] {
+	const kind = input.kind ?? 'http';
+	if (!(HTTP_CONNECTION_KINDS as readonly string[]).includes(kind)) return [{ field: 'kind', code: 'CONNECTION_KIND_INVALID' }];
+	const problems: HttpConnectionProblem[] = [];
+	if (isIssueTrackerKind(kind) && ISSUE_TRACKER_METHODS[kind].some((method) => !input.methods.includes(method))) {
+		problems.push({ field: 'methods', code: 'CONNECTION_METHODS_TRACKER' });
+	}
+	const deployment = input.deployment ?? null;
+	const siteUrl = input.siteUrl ?? null;
+	if (kind === 'jira') {
+		if (deployment === null || !(JIRA_DEPLOYMENTS as readonly string[]).includes(deployment)) problems.push({ field: 'deployment', code: 'CONNECTION_DEPLOYMENT_REQUIRED' });
+		if (siteUrl !== null && !webPage(siteUrl)) problems.push({ field: 'siteUrl', code: 'CONNECTION_SITE_URL_INVALID' });
+	} else {
+		if (deployment !== null) problems.push({ field: 'deployment', code: 'CONNECTION_SETTING_UNUSED' });
+		if (siteUrl !== null) problems.push({ field: 'siteUrl', code: 'CONNECTION_SETTING_UNUSED' });
+	}
+	return problems;
+}
+
+/** Whether `value` is an https page origin a link may start with: no credentials, query or fragment. */
+function webPage(value: string): boolean {
+	if (value.length > HTTP_CONNECTION_LIMITS.baseUrl) return false;
+	const target = connectionTarget(value);
+	return target !== null && target.origin.startsWith('https:');
 }
 
 export type ConnectionUrlResult = { ok: true; url: URL } | { ok: false; code: 'HTTP_PATH_INVALID' | 'HTTP_ORIGIN_MISMATCH'; message: string };

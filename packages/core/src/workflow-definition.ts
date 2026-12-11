@@ -10,6 +10,15 @@
  * field this one does not know must say so: silently dropping `allowBypass: false` or an
  * edge condition changes what the workflow does.
  */
+import {
+	ISSUE_AUTHOR_PATTERN,
+	ISSUE_COMMENT_MAX,
+	ISSUE_FIND_ORDERS,
+	ISSUE_LABEL_LIMITS,
+	ISSUE_LABEL_PATTERN,
+	ISSUE_PROJECT_PATTERN,
+	ISSUE_STATUS_PATTERN,
+} from './issue-tracker.js';
 import { templatePaths } from './workflow-template.js';
 
 export const WORKFLOW_SCHEMA = 'pdmux.workflow/v1';
@@ -279,6 +288,41 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			method: { kind: 'enum', required: true, values: WORKFLOW_HTTP_METHODS },
 			path: { kind: 'template', required: true, maxLength: 2_048, pattern: HTTP_PATH_PATTERN },
 			body: { kind: 'json', maxLength: 16_384 },
+		},
+	},
+	// ⚠ NO URL HERE EITHER. The connection names the tracker (`kind`) and holds its
+	// credentials; the server speaks that tracker's API (issue-tracker.ts).
+	'issue.find': {
+		trigger: false,
+		session: false,
+		fields: {
+			connection: { kind: 'string', required: true, maxLength: 48, pattern: CONNECTION_NAME_PATTERN },
+			/** GitHub: `owner/repo`, required. Jira: a project key, optional. */
+			project: { kind: 'string', maxLength: 141, pattern: ISSUE_PROJECT_PATTERN },
+			/** An issue must carry every one. */
+			labels: { kind: 'strings', maxLength: ISSUE_LABEL_LIMITS.labels, pattern: ISSUE_LABEL_PATTERN },
+			/** GitHub: the login that opened it. Jira: the reporter's account id. */
+			author: { kind: 'string', maxLength: 128, pattern: ISSUE_AUTHOR_PATTERN },
+			/** Jira only: JQL joined to the rest with AND. Plain text, not a template: a value a webhook sent never becomes query syntax. */
+			jql: { kind: 'string', maxLength: 2_000 },
+			order: { kind: 'enum', values: ISSUE_FIND_ORDERS },
+		},
+		// `success` is followed either way; `found` and `none` tell the two apart.
+		branches: () => ['found', 'none'],
+	},
+	'issue.update': {
+		trigger: false,
+		session: false,
+		fields: {
+			connection: { kind: 'string', required: true, maxLength: 48, pattern: CONNECTION_NAME_PATTERN },
+			/** The key `issue.find` gave: `owner/repo#123` or `ABC-123`. */
+			issue: { kind: 'template', required: true, maxLength: 300 },
+			addLabels: { kind: 'strings', maxLength: ISSUE_LABEL_LIMITS.labels, pattern: ISSUE_LABEL_PATTERN },
+			removeLabels: { kind: 'strings', maxLength: ISSUE_LABEL_LIMITS.labels, pattern: ISSUE_LABEL_PATTERN },
+			/** GitHub: `open`, `closed` or `closed:not_planned`. Jira: a transition's name or the status it leads to. */
+			status: { kind: 'string', maxLength: 100, pattern: ISSUE_STATUS_PATTERN },
+			/** Markdown for GitHub; for Jira, paragraphs and ``` blocks become the tracker's own. */
+			comment: { kind: 'template', maxLength: ISSUE_COMMENT_MAX },
 		},
 	},
 };
@@ -763,7 +807,21 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (node.type === 'http.request' && node.config.body !== undefined && !httpMethodHasBody(node.config.method)) {
 			issues.add(`${path}.body`, 'HTTP_BODY_NOT_ALLOWED', `${String(node.config.method)} sends no body`, at);
 		}
+		if (node.type === 'issue.update') issueUpdateIssues(node.config, path, at, issues);
+		if (node.type === 'issue.find' && typeof node.config.jql === 'string' && /\border\s+by\b/i.test(node.config.jql)) {
+			issues.add(`${path}.jql`, 'ISSUE_QUERY_ORDER', 'The node orders the matches itself (order); leave ORDER BY out of the JQL', at);
+		}
 	});
+}
+
+/** What is wrong with an `issue.update` as a whole: it changes nothing, or adds and removes one label. */
+function issueUpdateIssues(config: Record<string, unknown>, path: string, at: { nodeId: string }, issues: Issues): void {
+	const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+	const added = list(config.addLabels);
+	const removed = new Set(list(config.removeLabels));
+	const changes = typeof config.comment === 'string' || typeof config.status === 'string' || added.length > 0 || removed.size > 0;
+	if (!changes) issues.add(path, 'ISSUE_UPDATE_EMPTY', 'Say what to change: a comment, labels or a status', at);
+	if (added.some((label) => removed.has(label))) issues.add(`${path}.removeLabels`, 'ISSUE_LABEL_CONFLICT', 'A label is both added and removed', at);
 }
 
 /** The template texts a field holds, by its kind. */

@@ -11,7 +11,7 @@ import type { Messages } from "#lib/i18n/messages.js";
 import { autoLayout } from "./graph";
 import { storedScheduleConfig } from "./time";
 
-export const WORKFLOW_TEMPLATE_IDS = ["blank", "issueToSession", "alertInvestigation", "scheduledCheck", "approveThenCommand"] as const;
+export const WORKFLOW_TEMPLATE_IDS = ["blank", "githubIssues", "jiraIssues", "issueToSession", "alertInvestigation", "scheduledCheck", "approveThenCommand"] as const;
 export type WorkflowTemplateId = (typeof WORKFLOW_TEMPLATE_IDS)[number];
 
 type Copy = Messages["workflows"]["templates"];
@@ -30,11 +30,66 @@ function build(name: string, nodes: WorkflowNode[], edges: WorkflowDefinition["e
   return autoLayout({ schema: WORKFLOW_SCHEMA, name, inputs: [], nodes, edges, ...rest });
 }
 
+/** The labels an issue queue moves an issue through. The same for both trackers: Jira's may not hold a space. */
+const QUEUE_LABELS = { queued: "pdmux-auto", working: "pdmux-working", done: "pdmux-done", blocked: "pdmux-blocked" } as const;
+
+/**
+ * A queue of issues worked one at a time: take the oldest labelled one, claim it, ask a
+ * person, hand it to a coding CLI, ask again, and leave the outcome on the issue. The two
+ * trackers differ only in the connection, how a project is named and what "done" is.
+ */
+function issueQueue(copy: Copy, tracker: { name: string; connection: string; project: string; doneStatus: string }): WorkflowDefinition {
+  const key = "{{ nodes.find.output.key }}";
+  const words = copy.issueQueue;
+  const connection = tracker.connection;
+  const nodes = [
+    node("schedule", "trigger.schedule", storedScheduleConfig({ kind: "minutes", every: 30, start: 0 })),
+    node("find", "issue.find", { connection, project: tracker.project, labels: [QUEUE_LABELS.queued], order: "oldest" }),
+    node("claim", "issue.update", { connection, issue: key, addLabels: [QUEUE_LABELS.working], removeLabels: [QUEUE_LABELS.queued] }),
+    node("gate", "approval", {
+      title: `${key} {{ nodes.find.output.title }}`,
+      message: "{{ nodes.find.output.url }}",
+      options: [{ id: "start", label: words.start }, { id: "skip", label: words.skip }],
+    }),
+    node("unclaim", "issue.update", { connection, issue: key, addLabels: [QUEUE_LABELS.queued], removeLabels: [QUEUE_LABELS.working] }),
+    node("pick", "session.pick", { want: "shell", program: "claude" }),
+    node("launch", "agent.start", { program: "claude", permissionMode: "default" }),
+    node("ask", "agent.prompt", { text: words.prompt }),
+    node("wait", "agent.wait", {}, { timeoutMs: 3_600_000 }),
+    node("review", "approval", { title: `${key} ${words.reviewTitle}`, options: [{ id: "done", label: words.done }, { id: "blocked", label: words.blocked }] }),
+    node("finish", "issue.update", { connection, issue: key, addLabels: [QUEUE_LABELS.done], removeLabels: [QUEUE_LABELS.working], status: tracker.doneStatus, comment: words.doneComment }),
+    node("hold", "issue.update", { connection, issue: key, addLabels: [QUEUE_LABELS.blocked], removeLabels: [QUEUE_LABELS.working], comment: words.blockedComment }),
+    node("release", "lease.release"),
+  ];
+  const edge = (id: string, from: string, to: string, when: string): WorkflowDefinition["edges"][number] => ({ id, from, to, when });
+  const edges = [
+    edge("e1", "schedule", "find", "success"),
+    edge("e2", "find", "claim", "found"),
+    edge("e3", "claim", "gate", "success"),
+    edge("e4", "gate", "pick", "start"),
+    edge("e5", "gate", "unclaim", "skip"),
+    edge("e6", "pick", "launch", "success"),
+    edge("e7", "launch", "ask", "success"),
+    edge("e8", "ask", "wait", "success"),
+    edge("e9", "wait", "review", "idle"),
+    edge("e10", "wait", "review", "waiting"),
+    edge("e11", "review", "finish", "done"),
+    edge("e12", "review", "hold", "blocked"),
+    edge("e13", "finish", "release", "success"),
+    edge("e14", "hold", "release", "success"),
+  ];
+  return build(tracker.name, nodes, edges, { concurrency: { maxRuns: 1 } });
+}
+
 /** The definition a template starts from, worded in the reader's language. */
 export function workflowTemplate(id: WorkflowTemplateId, copy: Copy): WorkflowDefinition {
   switch (id) {
     case "blank":
       return build(copy.blank.name, [node("start", "trigger.manual")], []);
+    case "githubIssues":
+      return issueQueue(copy, { name: copy.githubIssues.name, connection: "github", project: "owner/repo", doneStatus: "closed" });
+    case "jiraIssues":
+      return issueQueue(copy, { name: copy.jiraIssues.name, connection: "jira", project: "PROJ", doneStatus: "Done" });
     case "issueToSession": {
       // A webhook's run waits for a person before it starts (WORKFLOWS.md §6): an issue
       // body is somebody else's text going into a coding CLI.

@@ -1707,6 +1707,26 @@
         "reject": "Reject",
         "rejectedTitle": "The command was not run",
         "reasonLabel": "Reason"
+      },
+      "githubIssues": {
+        "name": "GitHub issue queue",
+        "title": "GitHub issues → AI session",
+        "description": "Every 30 minutes takes the oldest open issue labelled pdmux-auto, asks before starting, hands it to a coding CLI, and labels, comments on and closes it."
+      },
+      "jiraIssues": {
+        "name": "Jira issue queue",
+        "title": "Jira issues → AI session",
+        "description": "The same queue for Jira: the oldest open issue labelled pdmux-auto, moved to Done when a person says so."
+      },
+      "issueQueue": {
+        "start": "Start",
+        "skip": "Skip",
+        "prompt": "Work on this issue and stop when it is done.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}",
+        "reviewTitle": "is the work done?",
+        "done": "Done",
+        "blocked": "Blocked",
+        "doneComment": "Done by the pdmux issue workflow.",
+        "blockedComment": "The pdmux issue workflow stopped here. A person decides what happens next."
       }
     },
     "importDialog": {
@@ -1748,7 +1768,8 @@
         "session": "Sessions",
         "agent": "Coding CLI",
         "host": "Host",
-        "flow": "Flow"
+        "flow": "Flow",
+        "issues": "Issues"
       },
       "insertHere": "Insert a node here",
       "deleteEdge": "Delete connection",
@@ -1823,7 +1844,8 @@
       "jsonPlaceholder": "{\"title\": \"{{ inputs.title }}\"}",
       "jsonInvalid": "This is not JSON yet; the last valid body is kept.",
       "jsonHint": "Templates go inside strings. A string that is only {{ … }} keeps the value's type.",
-      "programAny": "Any program"
+      "programAny": "Any program",
+      "connectionTracker": "Only GitHub and Jira connections can be used here."
     },
     "fields": {
       "cron": "Schedule (cron)",
@@ -1865,7 +1887,17 @@
       "connection": "Connection",
       "method": "Method",
       "path": "Path",
-      "body": "Body (JSON)"
+      "body": "Body (JSON)",
+      "project": "Repository or project",
+      "labels": "Labels",
+      "author": "Opened by",
+      "jql": "More JQL (Jira)",
+      "order": "Order",
+      "issue": "Issue",
+      "addLabels": "Add labels",
+      "removeLabels": "Remove labels",
+      "status": "Status",
+      "comment": "Comment"
     },
     "values": {
       "want": {
@@ -1906,6 +1938,10 @@
         "info": "Any",
         "warning": "Warning or worse",
         "critical": "Critical only"
+      },
+      "order": {
+        "oldest": "Oldest first",
+        "newest": "Newest first"
       }
     },
     "conditions": {
@@ -1914,7 +1950,9 @@
       "idle": "When idle",
       "waiting": "When it asks",
       "true": "If true",
-      "false": "If false"
+      "false": "If false",
+      "found": "When found",
+      "none": "When there is none"
     },
     "nodeTypes": {
       "trigger.manual": {
@@ -1980,6 +2018,14 @@
       "http.request": {
         "label": "HTTP request",
         "description": "Calls another system through a connection an administrator defined. The connection fixes the address and the keys; the node chooses the path and the body."
+      },
+      "issue.find": {
+        "label": "Find issue",
+        "description": "Takes the next open GitHub or Jira issue that matches, through a tracker connection. Continues when found or when there is none."
+      },
+      "issue.update": {
+        "label": "Update issue",
+        "description": "Adds and removes labels, changes the status and leaves a comment on one issue, in that order."
       }
     },
     "issues": {
@@ -2011,7 +2057,10 @@
       "PROGRAM_EFFORT_UNSUPPORTED": "This program has no effort setting; leave it at the program default.",
       "PROGRAM_PERMISSION_UNSUPPORTED": "This program has no such permission mode.",
       "EVENT_PROGRAM_UNSUPPORTED": "This event is not about a program; remove the program.",
-      "HTTP_BODY_NOT_ALLOWED": "A GET request sends no body."
+      "HTTP_BODY_NOT_ALLOWED": "A GET request sends no body.",
+      "ISSUE_UPDATE_EMPTY": "Say what to change: a comment, labels or a status.",
+      "ISSUE_LABEL_CONFLICT": "A label is both added and removed.",
+      "ISSUE_QUERY_ORDER": "Leave ORDER BY out; the order field sets it."
     },
     "settings": {
       "general": "General",
@@ -2503,7 +2552,7 @@
   },
   "httpConnections": {
     "title": "Connections",
-    "description": "Where a workflow's HTTP request may go. A connection fixes the base URL, the methods and the secret headers; a workflow names the connection and supplies only a path. Header values are never shown again after they are saved.",
+    "description": "Where a workflow's steps may reach. A connection fixes the base URL, the methods and the secret headers; a workflow names the connection and supplies only a path. A GitHub or Jira connection also lets the issue steps find and update issues. Header values are never shown again after they are saved.",
     "add": "Add connection",
     "columns": {
       "name": "Name",
@@ -2535,7 +2584,12 @@
       "CONNECTION_NAME_TAKEN": "A connection with this name already exists.",
       "CONNECTION_NAME_IMMUTABLE": "A connection keeps its name.",
       "CONNECTION_LIMIT": "This fleet has as many connections as it may have.",
-      "other": "Could not save the connection."
+      "other": "Could not save the connection.",
+      "CONNECTION_KIND_INVALID": "Choose what the connection reaches.",
+      "CONNECTION_METHODS_TRACKER": "Allow every method the issue steps use for this tracker.",
+      "CONNECTION_DEPLOYMENT_REQUIRED": "Choose Jira Cloud or Jira Data Center.",
+      "CONNECTION_SITE_URL_INVALID": "An https address without a user, a query or a fragment.",
+      "CONNECTION_SETTING_UNUSED": "This setting is only for a Jira connection."
     },
     "dialog": {
       "titleNew": "Add connection",
@@ -2558,7 +2612,24 @@
       "internalHint": "Off, a request to a loopback, private or link-local address is refused, whatever the name resolves to. Turn it on only for a service on your own network.",
       "cancel": "Cancel",
       "save": "Save",
-      "saving": "Saving…"
+      "saving": "Saving…",
+      "kind": "Reaches",
+      "kindHint": "GitHub and Jira connections also work with the issue steps, which find, label, comment on and close issues.",
+      "deployment": "Jira type",
+      "siteUrl": "Site address (optional)",
+      "siteUrlHint": "The address people open, for issue links. Needed only when the base URL is Atlassian's API gateway (https://api.atlassian.com/ex/jira/…), which a scoped API token uses.",
+      "authGithub": "GitHub: an Authorization header with the value Bearer and a token that may read and write issues.",
+      "authJiraCloud": "Jira Cloud: an Authorization header with the value Basic and the base64 of your-email:api-token.",
+      "authJiraDatacenter": "Jira Data Center: an Authorization header with the value Bearer and a personal access token."
+    },
+    "kinds": {
+      "http": "HTTP API",
+      "github": "GitHub",
+      "jira": "Jira"
+    },
+    "deployments": {
+      "cloud": "Jira Cloud",
+      "datacenter": "Jira Data Center"
     }
   }
 }

@@ -3,7 +3,7 @@
  * settings tab edits. The server never sends a header's value back, so neither does
  * anything here; a row says which headers are set, by name.
  */
-import type { HttpConnectionInput } from "@pdmux/core";
+import type { HttpConnectionInput, HttpConnectionKind, JiraDeployment } from "@pdmux/core";
 import { api } from "#lib/api.js";
 
 export interface HttpConnectionRow {
@@ -14,6 +14,9 @@ export interface HttpConnectionRow {
   methods: string[];
   headerNames: string[];
   internal: boolean;
+  kind: HttpConnectionKind;
+  deployment: JiraDeployment | null;
+  siteUrl: string | null;
   createdAt: string;
   updatedAt: string;
 }

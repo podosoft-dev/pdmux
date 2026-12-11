@@ -39,6 +39,7 @@ import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
+import { issueTrackerClient, TrackerFailure, type IssueChange, type IssueQuery } from "../issue-trackers";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeSubject, ObservedNotice } from "../notifications/notice-subject";
 import type { McpTier } from "../mcp/mcp-tier";
@@ -274,7 +275,7 @@ export function requiredTier(node: Pick<WorkflowNode, "type" | "config">): McpTi
   if (node.type === "agent.start" && node.config.permissionMode === "bypass") return "admin";
   if (node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release" || node.type === "host.exec") return "operate";
   // A request carries the connection's credentials to another system: acting, not reading.
-  if (node.type === "http.request") return "operate";
+  if (node.type === "http.request" || node.type.startsWith("issue.")) return "operate";
   return "read";
 }
 
@@ -1191,6 +1192,9 @@ export class WorkflowEngine {
         return this.delay(node, step);
       case "http.request":
         return this.httpRequest(run, node, step);
+      case "issue.find":
+      case "issue.update":
+        return this.issueStep(run, node, step);
       default:
         return fail("UNKNOWN_NODE_TYPE", `This server cannot run ${node.type}`);
     }
@@ -1676,6 +1680,121 @@ export class WorkflowEngine {
     if (status >= 300 && status < 400) return fail("HTTP_REDIRECT_NOT_FOLLOWED", `The server answered ${status}; redirects are not followed`, "never", output);
     const retryable = status === 408 || status === 425 || status === 429 || status >= 500;
     return fail("HTTP_STATUS", `The server answered ${status}`, retryable ? "policy" : "never", output);
+  }
+
+  /**
+   * Finds or changes an issue through a tracker connection (`issue-trackers/`). Like a
+   * request, it is not awaited here: a Jira status change is three calls, and the step job
+   * would hold the worker for all of them. The answer is written onto the step and wakes it.
+   *
+   * ⚠ EVERYTHING A STEP CHANGES IS SAFE TO REPEAT EXCEPT THE COMMENT, so the comment goes
+   * last: a retry after a failed relabel or transition posts it once.
+   */
+  private async issueStep(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+    if (step.dispatchId) return this.awaitIssue(node, step);
+    const { connections, http } = this.deps;
+    if (!connections || !http) return fail("HTTP_UNAVAILABLE", "This server does not send workflow requests");
+    const name = String(node.config.connection ?? "");
+    const connection = await connections.resolve(run.organizationId, name);
+    if (!connection) return fail("CONNECTION_NOT_FOUND", `No connection is named ${name}`);
+    const timeoutMs = Math.min(HTTP_TIMEOUT_MAX_MS, Math.max(1_000, node.timeoutMs ?? HTTP_TIMEOUT_MS));
+    const client = issueTrackerClient(connection, http, timeoutMs);
+    if (!client) return fail("CONNECTION_NOT_TRACKER", `The connection ${name} is not a GitHub or Jira connection`);
+    const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+    const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+    let operation: () => Promise<Record<string, unknown>>;
+    let key: string | null = null;
+    if (node.type === "issue.find") {
+      const query: IssueQuery = {
+        project: text(node.config.project),
+        labels: strings(node.config.labels),
+        author: text(node.config.author),
+        jql: text(node.config.jql),
+        order: node.config.order === "newest" ? "newest" : "oldest",
+      };
+      operation = async () => {
+        const issue = await client.find(query);
+        return issue ? { found: true, ...issue } : { found: false };
+      };
+    } else {
+      const issue = await this.render(run, String(node.config.issue ?? ""));
+      if (!issue.ok) return issue.result;
+      key = issue.value.trim();
+      const comment = typeof node.config.comment === "string" ? await this.render(run, node.config.comment) : null;
+      if (comment && !comment.ok) return comment.result;
+      const change: IssueChange = {
+        addLabels: strings(node.config.addLabels),
+        removeLabels: strings(node.config.removeLabels),
+        status: text(node.config.status),
+        comment: comment?.ok ? comment.value : null,
+      };
+      const target = key;
+      operation = async () => ({ ...(await client.update(target, change)) });
+    }
+    const requestId = randomUUID();
+    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, updatedAt: this.date() });
+    if (!recorded.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
+    const request = { connection: connection.name, tracker: connection.kind, operation: node.type === "issue.find" ? "find" : "update", ...(key ? { key } : {}) };
+    void operation()
+      .then((output) => ({ output }), (error: unknown) => ({ error }))
+      .then((outcome) => this.finishIssue(run, step.id, requestId, connection, request, outcome))
+      .catch((error: unknown) => this.logger.warn(`Record issue result failed step=${step.id}: ${String(error)}`));
+    // A Jira status change is up to three calls and a comment a fourth: room for each.
+    return { kind: "wait", wakeKind: "http", wakeKey: requestId, deadlineAt: this.date(timeoutMs * 5 + HTTP_GRACE_MS) };
+  }
+
+  private async finishIssue(
+    run: WorkflowRun,
+    stepId: string,
+    requestId: string,
+    connection: ResolvedConnection,
+    request: Record<string, unknown>,
+    outcome: { output: Record<string, unknown> } | { error: unknown },
+  ): Promise<void> {
+    let result: Record<string, unknown>;
+    if ("output" in outcome) {
+      result = { output: outcome.output };
+    } else if (outcome.error instanceof TrackerFailure) {
+      result = { code: outcome.error.code, message: outcome.error.message.slice(0, 512), retry: outcome.error.retry, status: outcome.error.status };
+    } else {
+      result = { code: "ISSUE_TRACKER_FAILED", message: (outcome.error instanceof Error ? outcome.error.message : String(outcome.error)).slice(0, 512), retry: "policy", status: null };
+    }
+    await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: { request, result }, updatedAt: this.date() });
+    // ⚠ IDS AND CODES ONLY, as for a request: the issue's words are the tracker's to keep.
+    this.deps.audit({
+      action: "workflow.issue",
+      actorId: run.ownerId,
+      actorName: run.ownerName,
+      targetType: "http-connection",
+      targetId: connection.id,
+      metadata: {
+        runId: run.id,
+        workflowId: run.workflowId,
+        stepId,
+        tracker: connection.kind,
+        operation: request.operation,
+        code: typeof result.code === "string" ? result.code : null,
+      },
+    });
+    await this.wake(stepId);
+  }
+
+  private awaitIssue(node: WorkflowNode, step: WorkflowStep): StepResult {
+    const request = isRecord(step.output?.request) ? step.output.request : {};
+    const result = isRecord(step.output?.result) ? step.output.result : null;
+    if (!result) {
+      // ⚠ NO ANSWER IS NOT A FAILURE: the tracker may have changed the issue. A person looks.
+      if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) {
+        return { kind: "attention", code: "ISSUE_UNCONFIRMED", message: "No answer was recorded; the tracker may or may not have changed the issue" };
+      }
+      return { kind: "wait", wakeKind: "http", wakeKey: step.dispatchId, deadlineAt: step.deadlineAt };
+    }
+    if (typeof result.code === "string") {
+      return fail(result.code, String(result.message ?? result.code), result.retry === "policy" ? "policy" : "never", { ...request, code: result.code, status: result.status ?? null });
+    }
+    const output = isRecord(result.output) ? result.output : {};
+    if (node.type === "issue.find") return done("succeeded", { branch: output.found === true ? "found" : "none", output });
+    return done("succeeded", { output });
   }
 
   private async approval(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {

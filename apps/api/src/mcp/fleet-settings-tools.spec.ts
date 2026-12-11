@@ -155,7 +155,7 @@ describe("[TC-PDMCP-075] HTTP connections, by header name", () => {
     expect(created).toMatchObject({ name: "tracker", baseUrl: "https://tracker.example/api", origin: "https://tracker.example", headerNames: [], internal: false });
     expect((await connections.list(SCOPE)).map((row) => row.name)).toEqual(["tracker"]);
     expect(await connections.list("org-b")).toEqual([]);
-    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "http_connection_create", metadata: { origin: "https://tracker.example", internal: false, headerCount: 0 } }));
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "http_connection_create", metadata: { origin: "https://tracker.example", internal: false, headerCount: 0, kind: "http" } }));
     // The service's own rules answer with their own codes.
     expect((await refusal(gateway.httpConnectionCreate({ name: "plain", baseUrl: "http://tracker.example", methods: ["GET"] }))).code).toBe("CONNECTION_INVALID");
   });
@@ -191,6 +191,19 @@ describe("[TC-PDMCP-075] HTTP connections, by header name", () => {
     expect(await connections.list(SCOPE)).toHaveLength(1);
     expect(await gateway.httpConnectionDelete("tracker")).toMatchObject({ name: "tracker" });
     expect(await connections.list(SCOPE)).toEqual([]);
+  });
+
+  it("[TC-PDMCP-109] defines a GitHub or Jira tracker connection, and a change of kind drops the old kind's settings", async () => {
+    const { gateway, connections } = setup();
+    const jira = await gateway.httpConnectionCreate({ name: "jira", baseUrl: "https://api.atlassian.com/ex/jira/c-1", methods: ["GET", "POST", "PUT"], kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net" });
+    expect(jira).toMatchObject({ kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net", headerNames: [] });
+    // Jira without a deployment, or GitHub without DELETE, is what the settings form refuses too.
+    expect((await refusal(gateway.httpConnectionCreate({ name: "j2", baseUrl: "https://acme.atlassian.net", methods: ["GET", "POST", "PUT"], kind: "jira" }))).details).toMatchObject({ problems: [{ field: "deployment", code: "CONNECTION_DEPLOYMENT_REQUIRED" }] });
+    expect((await refusal(gateway.httpConnectionCreate({ name: "gh", baseUrl: "https://api.github.com", methods: ["GET", "POST", "PATCH"], kind: "github" }))).details).toMatchObject({ problems: [{ field: "methods", code: "CONNECTION_METHODS_TRACKER" }] });
+    // Same connection, another tracker: the Jira settings go with the old kind instead of being refused.
+    const github = await gateway.httpConnectionUpdate("jira", { baseUrl: "https://api.github.com", methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github" });
+    expect(github).toMatchObject({ kind: "github", deployment: null, siteUrl: null });
+    expect((await connections.resolve(SCOPE, "jira"))?.kind).toBe("github");
   });
 
   it("[TC-PDMCP-075] is the admin tier's, as the route is a fleet administrator's", async () => {

@@ -1,4 +1,4 @@
-import { connectionTarget, HTTP_CONNECTION_LIMITS, httpConnectionProblems, type ConnectionTarget, type HttpConnectionInput } from "@pdmux/core";
+import { connectionTarget, HTTP_CONNECTION_LIMITS, httpConnectionProblems, type ConnectionTarget, type HttpConnectionInput, type HttpConnectionKind, type JiraDeployment } from "@pdmux/core";
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
 import type { Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
@@ -19,6 +19,9 @@ export interface HttpConnectionView {
   methods: string[];
   headerNames: string[];
   internal: boolean;
+  kind: HttpConnectionKind;
+  deployment: JiraDeployment | null;
+  siteUrl: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -31,6 +34,9 @@ export interface ResolvedConnection {
   methods: string[];
   headers: Record<string, string>;
   internal: boolean;
+  kind: HttpConnectionKind;
+  deployment: JiraDeployment | null;
+  siteUrl: string | null;
 }
 
 function inputOf(dto: HttpConnectionDto): HttpConnectionInput {
@@ -40,7 +46,25 @@ function inputOf(dto: HttpConnectionDto): HttpConnectionInput {
     methods: dto.methods,
     headers: (dto.headers ?? []).map((header) => ({ name: header.name, ...(header.value !== undefined ? { value: header.value } : {}) })),
     internal: dto.internal === true,
+    kind: (dto.kind ?? "http") as HttpConnectionKind,
+    deployment: (dto.deployment ?? null) as JiraDeployment | null,
+    siteUrl: dto.siteUrl ? dto.siteUrl : null,
   };
+}
+
+/** A stored kind as the code knows it; anything else is read as a plain connection. */
+function kindOf(row: HttpConnection): HttpConnectionKind {
+  return row.kind === "github" || row.kind === "jira" ? row.kind : "http";
+}
+
+/** A checked site URL as it is stored: origin and path, no trailing slash. */
+function siteUrlOf(value: string | null | undefined): string | null {
+  const target = value ? connectionTarget(value) : null;
+  return target ? `${target.origin}${target.basePath}` : null;
+}
+
+function deploymentOf(row: HttpConnection): JiraDeployment | null {
+  return row.deployment === "cloud" || row.deployment === "datacenter" ? row.deployment : null;
 }
 
 function headersOf(secret: string | null): Record<string, string> {
@@ -81,6 +105,9 @@ export class HttpConnectionsService {
       headerNames: input.headers.map((header) => header.name),
       headerSecret: input.headers.length > 0 ? encryptSecret(JSON.stringify(headers)) : null,
       internal: input.internal,
+      kind: input.kind ?? "http",
+      deployment: input.deployment ?? null,
+      siteUrl: siteUrlOf(input.siteUrl),
     }));
     return this.view(saved);
   }
@@ -106,6 +133,11 @@ export class HttpConnectionsService {
     row.headerNames = input.headers.map((header) => header.name);
     row.headerSecret = input.headers.length > 0 ? encryptSecret(JSON.stringify(headers)) : null;
     row.internal = input.internal;
+    // A kind can change (a plain connection to the tracker it always pointed at): the
+    // checks above held it to what the new kind asks.
+    row.kind = input.kind ?? "http";
+    row.deployment = input.deployment ?? null;
+    row.siteUrl = siteUrlOf(input.siteUrl);
     return this.view(await this.connections.save(row));
   }
 
@@ -121,7 +153,17 @@ export class HttpConnectionsService {
     if (!row) return null;
     const target = connectionTarget(row.baseUrl);
     if (!target) return null;
-    return { id: row.id, name: row.name, target, methods: row.methods, headers: headersOf(row.headerSecret), internal: row.internal };
+    return {
+      id: row.id,
+      name: row.name,
+      target,
+      methods: row.methods,
+      headers: headersOf(row.headerSecret),
+      internal: row.internal,
+      kind: kindOf(row),
+      deployment: deploymentOf(row),
+      siteUrl: row.siteUrl,
+    };
   }
 
   private async get(organizationId: string, id: string): Promise<HttpConnection> {
@@ -147,6 +189,9 @@ export class HttpConnectionsService {
       methods: row.methods,
       headerNames: row.headerNames,
       internal: row.internal,
+      kind: kindOf(row),
+      deployment: deploymentOf(row),
+      siteUrl: row.siteUrl,
       createdAt: iso(row.createdAt),
       updatedAt: iso(row.updatedAt),
     };

@@ -1,5 +1,6 @@
 import { Transform, Type } from "class-transformer";
-import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, MaxLength, ValidateNested } from "class-validator";
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, MaxLength, ValidateIf, ValidateNested } from "class-validator";
+import { HTTP_CONNECTION_KINDS, JIRA_DEPLOYMENTS } from "@pdmux/core";
 
 const trim = ({ value }: { value: unknown }): unknown => (typeof value === "string" ? value.trim() : value);
 
@@ -20,4 +21,8 @@ export class HttpConnectionDto {
   @IsArray() @ArrayMaxSize(8) @IsString({ each: true }) methods!: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(16) @ValidateNested({ each: true }) @Type(() => HttpConnectionHeaderDto) headers?: HttpConnectionHeaderDto[];
   @IsOptional() @IsBoolean() internal?: boolean;
+  /** Absent: `http`. */
+  @IsOptional() @IsIn(HTTP_CONNECTION_KINDS) kind?: string;
+  @IsOptional() @ValidateIf((_, value) => value !== null) @IsIn(JIRA_DEPLOYMENTS) deployment?: string | null;
+  @IsOptional() @ValidateIf((_, value) => value !== null) @Transform(trim) @IsString() @MaxLength(2048) siteUrl?: string | null;
 }

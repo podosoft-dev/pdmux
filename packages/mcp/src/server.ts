@@ -961,12 +961,15 @@ function registerAdminTools(server: McpServer, gateway: PdmuxFleetGateway): void
     "http_connection_create",
     {
       description:
-        "Define a named HTTP connection an http.request step can call: its base URL, the methods it allows, and whether it may reach private addresses (internal). It starts with no headers: header values are secrets a person adds on the settings screen, so this tool takes none. The name cannot change later.",
+        "Define a named HTTP connection an http.request step can call: its base URL, the methods it allows, and whether it may reach private addresses (internal). With kind github or jira it is also an issue tracker connection, which issue.find and issue.update steps name. It starts with no headers: header values are secrets a person adds on the settings screen (GitHub: Authorization: Bearer <token>; Jira Cloud: Authorization: Basic base64(email:api-token); Jira Data Center: Authorization: Bearer <personal access token>), so this tool takes none. The name cannot change later.",
       inputSchema: {
         name: z.string().min(1).max(48).describe("How workflows name it; lowercase letters, digits and -"),
-        baseUrl: z.string().min(1).max(2048).describe("https:// (http:// only when internal), no query or credentials"),
+        baseUrl: z.string().min(1).max(2048).describe("https:// (http:// only when internal), no query or credentials. GitHub: https://api.github.com; Jira Cloud: https://<site>.atlassian.net"),
         methods: z.array(z.string().max(8)).min(1).max(8).describe("Such as GET, POST"),
         internal: z.boolean().optional().describe("May reach private and loopback addresses"),
+        kind: z.enum(["http", "github", "jira"]).optional().describe("http (default): for http.request only. github or jira: also for issue.find and issue.update, which speak that tracker's API. A tracker needs every method its steps use: GitHub GET, POST, PATCH, DELETE; Jira GET, POST, PUT"),
+        deployment: z.enum(["cloud", "datacenter"]).nullable().optional().describe("Jira only, required there: Cloud (REST v3) or Data Center (REST v2)"),
+        siteUrl: z.string().max(2048).nullable().optional().describe("Jira only, optional: the https site people open (for issue links) when baseUrl is Atlassian's API gateway https://api.atlassian.com/ex/jira/<cloud id>, which a scoped API token needs"),
       },
     },
     (input) => call(() => gateway.httpConnectionCreate(input)),
@@ -975,12 +978,15 @@ function registerAdminTools(server: McpServer, gateway: PdmuxFleetGateway): void
     "http_connection_update",
     {
       description:
-        "Change a connection's base URL, methods or internal switch, or drop headers it sends. Omitted fields stay as they are. headerNames lists the headers to keep, each with the value already saved; a name with no saved value is refused (CONNECTION_HEADER_VALUE_REQUIRED), because only a person sets a header's value.",
+        "Change a connection's base URL, methods, internal switch or tracker kind, or drop headers it sends. Omitted fields stay as they are. headerNames lists the headers to keep, each with the value already saved; a name with no saved value is refused (CONNECTION_HEADER_VALUE_REQUIRED), because only a person sets a header's value.",
       inputSchema: {
         name: z.string().min(1).max(48).describe("The connection's name, from http_connections_list"),
         baseUrl: z.string().min(1).max(2048).optional(),
         methods: z.array(z.string().max(8)).min(1).max(8).optional(),
         internal: z.boolean().optional(),
+        kind: z.enum(["http", "github", "jira"]).optional().describe("http (default): for http.request only. github or jira: also for issue.find and issue.update, which speak that tracker's API. A tracker needs every method its steps use: GitHub GET, POST, PATCH, DELETE; Jira GET, POST, PUT"),
+        deployment: z.enum(["cloud", "datacenter"]).nullable().optional().describe("Jira only, required there: Cloud (REST v3) or Data Center (REST v2)"),
+        siteUrl: z.string().max(2048).nullable().optional().describe("Jira only, optional: the https site people open (for issue links) when baseUrl is Atlassian's API gateway https://api.atlassian.com/ex/jira/<cloud id>, which a scoped API token needs"),
         headerNames: z.array(z.string().min(1).max(64)).max(16).optional().describe("Header names to keep; omit to keep them all"),
       },
     },
@@ -1139,7 +1145,7 @@ const SCHEDULE = z
 const DEFINITION = z
   .record(z.string(), z.unknown())
   .describe(
-    "The whole workflow document (schema, name, inputs, nodes, edges …). Read an existing one with workflow_export for the shape. A refused document comes back with details.issues, each naming its path and node: fix those and call again.",
+    "The whole workflow document (schema, name, inputs, nodes, edges …). Read an existing one with workflow_export for the shape. A refused document comes back with details.issues, each naming its path and node: fix those and call again. To work a queue of GitHub or Jira issues, name a github or jira connection (http_connections_list) in issue.find (project, labels, author, jql for Jira, order; edges when found or none; output key, title, body, url, labels) and issue.update (issue such as {{ nodes.find.output.key }}, addLabels, removeLabels, status, comment, applied in that order) instead of http.request.",
   );
 
 /**
@@ -1228,7 +1234,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "http_connections_list",
     {
-      description: "The HTTP connections an http.request step can name: each one's name and origin. Read-only. Their header values stay on the server: no tool reads or sets one.",
+      description: "The HTTP connections a workflow step can name: each one's name, origin and kind. Any can serve http.request; the github and jira ones also serve issue.find and issue.update. Read-only. Their header values stay on the server: no tool reads or sets one.",
       inputSchema: {},
     },
     () => call(() => gateway.httpConnections()),

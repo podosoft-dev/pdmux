@@ -536,7 +536,7 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
     };
     const connections = {
       list: mock(async (scope: string) => (inScope(scope), [
-        { id: "c1", name: "ci", baseUrl: "https://ci.example.test/api", origin: "https://ci.example.test", methods: ["POST"], headerNames: ["Authorization"], internal: false },
+        { id: "c1", name: "ci", baseUrl: "https://ci.example.test/api", origin: "https://ci.example.test", methods: ["POST"], headerNames: ["Authorization"], internal: false, kind: "http", deployment: null, siteUrl: null },
       ])),
     };
     const audit = mock();
@@ -659,7 +659,7 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
 
   it("[TC-PDMCP-107] gives a connection's name and origin and nothing else", async () => {
     const { gateway } = withWorkflows("read");
-    expect(await gateway.httpConnections()).toEqual([{ name: "ci", origin: "https://ci.example.test" }]);
+    expect(await gateway.httpConnections()).toEqual([{ name: "ci", origin: "https://ci.example.test", kind: "http" }]);
   });
 
   it("[TC-PDMCP-077] decides only with a key allowed to approve, as the key, and never on a run the key started", async () => {

@@ -546,3 +546,107 @@ test("[TC-PDFLOW-030] a connection is defined in settings without showing its se
     await request.delete(`/api/workflows/${id}`);
   }
 });
+
+/** Nothing in the dialog runs past its right edge, and the kind select is as wide as the name field. */
+async function dialogFits(dialog: Locator): Promise<void> {
+  const geometry = await dialog.evaluate((element) => {
+    const form = element.querySelector("form")!;
+    const name = element.querySelector("#http-connection-name")!.getBoundingClientRect();
+    const kind = element.querySelector("#http-connection-kind")!.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    return { scroll: form.scrollWidth, client: form.clientWidth, name: [name.left, name.width], kind: [kind.left, kind.width], right: box.right, viewport: window.innerWidth };
+  });
+  expect(geometry.scroll).toBeLessThanOrEqual(geometry.client + 1);
+  expect(Math.abs(geometry.kind[0]! - geometry.name[0]!)).toBeLessThanOrEqual(1);
+  expect(Math.abs(geometry.kind[1]! - geometry.name[1]!)).toBeLessThanOrEqual(1);
+  expect(geometry.right).toBeLessThanOrEqual(geometry.viewport);
+}
+
+test("[TC-PDFLOW-037] a GitHub or Jira connection is chosen by kind, and an issue step offers only those", async ({ page, request }, testInfo) => {
+  test.setTimeout(120_000);
+  const stamp = Date.now().toString(36);
+  const tracker = `gh-${stamp}`;
+  const plain = `api-${stamp}`;
+  const madePlain = await request.post("/api/http-connections", { data: { name: plain, baseUrl: "https://tracker.example", methods: ["GET"], headers: [] } });
+  expect(madePlain.ok(), await madePlain.text()).toBe(true);
+  const id = await createWorkflow(request, `issues-${stamp}`, [{ id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } }], []);
+  try {
+    await ready(page, "/workflows?preferences=httpConnections");
+    await page.getByTestId("http-connection-add").click();
+    const dialog = page.getByTestId("http-connection-dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.locator("#http-connection-name").fill(tracker);
+    await expect(dialog.getByTestId("http-connection-field-deployment")).toHaveCount(0);
+
+    // Jira: its usual address, every method its steps use, Cloud or Data Center, and how to write the key.
+    await choose(page, page.getByTestId("http-connection-kind"), "Jira");
+    await expect(dialog.locator("#http-connection-url")).toHaveValue("https://your-site.atlassian.net");
+    for (const method of ["GET", "POST", "PUT"]) await expect(page.getByTestId(`http-connection-method-${method}`)).toBeChecked();
+    await expect(dialog.getByTestId("http-connection-field-deployment")).toBeVisible();
+    await expect(dialog.getByTestId("http-connection-field-siteUrl")).toBeVisible();
+    await expect(dialog.getByTestId("http-connection-auth-hint")).toContainText("Basic");
+    await choose(page, page.getByTestId("http-connection-deployment"), "Jira Data Center");
+    await expect(dialog.getByTestId("http-connection-auth-hint")).toContainText("personal access token");
+    await dialogFits(dialog);
+    await page.screenshot({ path: testInfo.outputPath("tracker-jira-1280.png") });
+
+    // GitHub: the address the person never typed follows the kind; Jira's own settings go away.
+    await choose(page, page.getByTestId("http-connection-kind"), "GitHub");
+    await expect(dialog.locator("#http-connection-url")).toHaveValue("https://api.github.com");
+    for (const method of ["GET", "POST", "PATCH", "DELETE"]) await expect(page.getByTestId(`http-connection-method-${method}`)).toBeChecked();
+    // Jira's PUT went with Jira: the person never chose it.
+    await expect(page.getByTestId("http-connection-method-PUT")).not.toBeChecked();
+    await expect(dialog.getByTestId("http-connection-field-deployment")).toHaveCount(0);
+    await expect(dialog.getByTestId("http-connection-field-siteUrl")).toHaveCount(0);
+    await dialog.getByLabel("Value of Authorization").fill(`Bearer e2e-${stamp}`);
+    const created = page.waitForRequest((sent) => sent.method() === "POST" && sent.url().endsWith("/api/http-connections"));
+    await page.getByTestId("http-connection-save").click();
+    expect((await created).postDataJSON()).toMatchObject({ kind: "github", deployment: null, siteUrl: null });
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId(`http-connection-kind-${tracker}`)).toHaveText("GitHub");
+    await expect(page.getByTestId(`http-connection-kind-${plain}`)).toHaveCount(0);
+
+    // A phone: the same dialog, one column, nothing past the edge.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByTestId(`http-connection-edit-${tracker}`).click();
+    await expect(dialog).toBeVisible();
+    await expect(page.getByTestId("http-connection-kind")).toHaveText("GitHub");
+    await dialogFits(dialog);
+    await page.screenshot({ path: testInfo.outputPath("tracker-github-390.png") });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // The step offers the tracker and not the plain API, and asks for something to change.
+    await ready(page, `/workflows/${id}`);
+    await node(page, "trigger.manual").click();
+    await closeSheet(page);
+    await addNode(page, "issue.update");
+    await page.getByTestId("workflow-field-connection").click();
+    await expect(page.getByRole("option", { name: new RegExp(`^${tracker}`) })).toBeVisible();
+    await expect(page.getByRole("option", { name: new RegExp(`^${plain}`) })).toHaveCount(0);
+    await page.getByRole("option", { name: new RegExp(`^${tracker}`) }).click();
+    await page.locator('[data-testid="workflow-field"][data-field="issue"] input').fill("octo/repo#1");
+    await expect(node(page, "issue.update")).not.toHaveAttribute("data-problems", "0");
+    const added = page.locator('[data-testid="workflow-field"][data-field="addLabels"] input');
+    await added.fill("pdmux-done");
+    await added.press("Tab");
+    await page.locator('[data-testid="workflow-field"][data-field="status"] input').fill("closed");
+    await page.screenshot({ path: testInfo.outputPath("issue-update-sheet-1280.png") });
+    await closeSheet(page);
+    await expect(node(page, "issue.update").getByTestId("workflow-node-detail")).toHaveText("+pdmux-done → closed");
+    await expect(page.getByTestId("workflow-problems")).toHaveAttribute("data-count", "0");
+    await page.getByTestId("workflow-save").click();
+    await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
+    expect((await detail(request, id)).definition.nodes.find((entry) => entry.type === "issue.update")!.config).toEqual({
+      connection: tracker,
+      issue: "octo/repo#1",
+      addLabels: ["pdmux-done"],
+      status: "closed",
+    });
+  } finally {
+    const listed = (await (await request.get("/api/http-connections")).json()) as { connections: { id: string; name: string }[] };
+    for (const entry of listed.connections.filter((candidate) => candidate.name === tracker || candidate.name === plain)) await request.delete(`/api/http-connections/${entry.id}`);
+    await request.delete(`/api/workflows/${id}`);
+  }
+});

@@ -1707,6 +1707,26 @@
         "reject": "거절",
         "rejectedTitle": "명령을 실행하지 않았습니다",
         "reasonLabel": "사유"
+      },
+      "githubIssues": {
+        "name": "GitHub 이슈 큐",
+        "title": "GitHub 이슈 → AI 세션",
+        "description": "30분마다 pdmux-auto 라벨이 붙은 가장 오래된 열린 이슈를 가져옵니다. 시작 전에 묻고, 코딩 CLI 에 맡기고, 라벨과 댓글을 단 뒤 닫습니다."
+      },
+      "jiraIssues": {
+        "name": "Jira 이슈 큐",
+        "title": "Jira 이슈 → AI 세션",
+        "description": "Jira 용 같은 큐입니다. pdmux-auto 라벨이 붙은 가장 오래된 열린 이슈를 맡기고, 사람이 끝났다고 하면 Done 으로 옮깁니다."
+      },
+      "issueQueue": {
+        "start": "시작",
+        "skip": "건너뛰기",
+        "prompt": "이 이슈를 처리하고 끝나면 멈추세요.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}",
+        "reviewTitle": "작업이 끝났나요?",
+        "done": "끝남",
+        "blocked": "막힘",
+        "doneComment": "pdmux 이슈 워크플로가 처리했습니다.",
+        "blockedComment": "pdmux 이슈 워크플로가 여기서 멈췄습니다. 다음은 사람이 정합니다."
       }
     },
     "importDialog": {
@@ -1748,7 +1768,8 @@
         "session": "세션",
         "agent": "코딩 CLI",
         "host": "호스트",
-        "flow": "흐름"
+        "flow": "흐름",
+        "issues": "이슈"
       },
       "insertHere": "여기에 노드 넣기",
       "deleteEdge": "연결 삭제",
@@ -1823,7 +1844,8 @@
       "jsonPlaceholder": "{\"title\": \"{{ inputs.title }}\"}",
       "jsonInvalid": "아직 JSON 이 아닙니다. 마지막으로 올바른 본문을 유지합니다.",
       "jsonHint": "자리 표시는 문자열 안에 씁니다. {{ … }} 하나뿐인 문자열은 값의 형식(숫자, 객체)을 그대로 씁니다.",
-      "programAny": "모든 프로그램"
+      "programAny": "모든 프로그램",
+      "connectionTracker": "여기서는 GitHub 연결과 Jira 연결만 쓸 수 있습니다."
     },
     "fields": {
       "cron": "일정(cron)",
@@ -1865,7 +1887,17 @@
       "connection": "연결",
       "method": "메서드",
       "path": "경로",
-      "body": "본문(JSON)"
+      "body": "본문(JSON)",
+      "project": "저장소 또는 프로젝트",
+      "labels": "라벨",
+      "author": "작성자",
+      "jql": "추가 JQL (Jira)",
+      "order": "순서",
+      "issue": "이슈",
+      "addLabels": "붙일 라벨",
+      "removeLabels": "뗄 라벨",
+      "status": "상태",
+      "comment": "댓글"
     },
     "values": {
       "want": {
@@ -1906,6 +1938,10 @@
         "info": "모든 수준",
         "warning": "경고 이상",
         "critical": "심각만"
+      },
+      "order": {
+        "oldest": "오래된 것부터",
+        "newest": "새것부터"
       }
     },
     "conditions": {
@@ -1914,7 +1950,9 @@
       "idle": "유휴 상태가 되면",
       "waiting": "입력을 기다리면",
       "true": "참이면",
-      "false": "거짓이면"
+      "false": "거짓이면",
+      "found": "찾으면",
+      "none": "없으면"
     },
     "nodeTypes": {
       "trigger.manual": {
@@ -1980,6 +2018,14 @@
       "http.request": {
         "label": "HTTP 요청",
         "description": "관리자가 정의한 연결로 다른 시스템을 호출합니다. 주소와 키는 연결이 정하고, 노드는 경로와 본문만 정합니다."
+      },
+      "issue.find": {
+        "label": "이슈 찾기",
+        "description": "트래커 연결로 조건에 맞는 다음 GitHub 또는 Jira 이슈를 가져옵니다. 찾았을 때와 없을 때로 나뉩니다."
+      },
+      "issue.update": {
+        "label": "이슈 바꾸기",
+        "description": "이슈 하나에 라벨을 붙이고 떼고, 상태를 바꾸고, 댓글을 남깁니다. 이 순서로 합니다."
       }
     },
     "issues": {
@@ -2011,7 +2057,10 @@
       "PROGRAM_EFFORT_UNSUPPORTED": "이 프로그램은 노력 수준을 지정할 수 없습니다. 프로그램 기본값으로 두세요.",
       "PROGRAM_PERMISSION_UNSUPPORTED": "이 프로그램에는 그런 권한 모드가 없습니다.",
       "EVENT_PROGRAM_UNSUPPORTED": "이 이벤트에는 프로그램이 없습니다. 프로그램을 지우세요.",
-      "HTTP_BODY_NOT_ALLOWED": "GET 요청은 본문을 보내지 않습니다."
+      "HTTP_BODY_NOT_ALLOWED": "GET 요청은 본문을 보내지 않습니다.",
+      "ISSUE_UPDATE_EMPTY": "바꿀 것을 정하세요. 댓글, 라벨, 상태 중 하나는 있어야 합니다.",
+      "ISSUE_LABEL_CONFLICT": "같은 라벨을 붙이면서 떼고 있습니다.",
+      "ISSUE_QUERY_ORDER": "ORDER BY 는 빼세요. 순서는 「순서」 칸이 정합니다."
     },
     "settings": {
       "general": "일반",
@@ -2503,7 +2552,7 @@
   },
   "httpConnections": {
     "title": "연결",
-    "description": "워크플로의 HTTP 요청이 갈 수 있는 곳입니다. 연결이 기본 URL, 메서드, 비밀 헤더를 정하고, 워크플로는 연결 이름과 경로만 정합니다. 헤더 값은 저장한 뒤 다시 표시되지 않습니다.",
+    "description": "워크플로 단계가 갈 수 있는 곳입니다. 연결이 기본 URL, 메서드, 비밀 헤더를 정하고, 워크플로는 연결 이름과 경로만 정합니다. GitHub 또는 Jira 연결은 이슈 단계에서 이슈를 찾고 바꾸는 데에도 씁니다. 헤더 값은 저장한 뒤 다시 표시되지 않습니다.",
     "add": "연결 추가",
     "columns": {
       "name": "이름",
@@ -2535,7 +2584,12 @@
       "CONNECTION_NAME_TAKEN": "같은 이름의 연결이 이미 있습니다.",
       "CONNECTION_NAME_IMMUTABLE": "연결의 이름은 바꿀 수 없습니다.",
       "CONNECTION_LIMIT": "이 플릿이 가질 수 있는 연결 수를 다 썼습니다.",
-      "other": "연결을 저장하지 못했습니다."
+      "other": "연결을 저장하지 못했습니다.",
+      "CONNECTION_KIND_INVALID": "연결할 곳을 고르세요.",
+      "CONNECTION_METHODS_TRACKER": "이 트래커의 이슈 단계가 쓰는 메서드를 모두 허용하세요.",
+      "CONNECTION_DEPLOYMENT_REQUIRED": "Jira Cloud 또는 Jira Data Center 를 고르세요.",
+      "CONNECTION_SITE_URL_INVALID": "사용자 정보, 쿼리, 프래그먼트가 없는 https 주소여야 합니다.",
+      "CONNECTION_SETTING_UNUSED": "Jira 연결에만 쓰는 설정입니다."
     },
     "dialog": {
       "titleNew": "연결 추가",
@@ -2558,7 +2612,24 @@
       "internalHint": "끄면 이름이 어떤 주소를 가리키든 루프백, 사설, 링크 로컬 주소로 가는 요청을 거절합니다. 내 네트워크 안의 서비스에만 켜세요.",
       "cancel": "취소",
       "save": "저장",
-      "saving": "저장 중…"
+      "saving": "저장 중…",
+      "kind": "연결할 곳",
+      "kindHint": "GitHub 와 Jira 연결은 이슈 단계에서도 씁니다. 이슈 단계는 이슈를 찾고, 라벨과 댓글을 달고, 닫습니다.",
+      "deployment": "Jira 종류",
+      "siteUrl": "사이트 주소 (선택)",
+      "siteUrlHint": "사람이 여는 주소로, 이슈 링크에 씁니다. 기본 URL 이 Atlassian API 게이트웨이(https://api.atlassian.com/ex/jira/…)일 때만 필요합니다. 범위를 둔 API 토큰은 이 게이트웨이를 씁니다.",
+      "authGithub": "GitHub: Authorization 헤더에 Bearer 와 이슈를 읽고 쓸 수 있는 토큰을 넣습니다.",
+      "authJiraCloud": "Jira Cloud: Authorization 헤더에 Basic 과 「이메일:API 토큰」을 base64 로 바꾼 값을 넣습니다.",
+      "authJiraDatacenter": "Jira Data Center: Authorization 헤더에 Bearer 와 개인 접근 토큰을 넣습니다."
+    },
+    "kinds": {
+      "http": "HTTP API",
+      "github": "GitHub",
+      "jira": "Jira"
+    },
+    "deployments": {
+      "cloud": "Jira Cloud",
+      "datacenter": "Jira Data Center"
     }
   }
 }

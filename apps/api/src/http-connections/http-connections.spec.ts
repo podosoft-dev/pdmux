@@ -74,6 +74,25 @@ describe("[TC-PDFLOW-030] HTTP connections are defined once and their secrets ne
   });
 });
 
+describe("[TC-PDFLOW-032] a connection says which tracker it reaches", () => {
+  it("keeps the kind, the Jira deployment and site, and gives them to the engine with the secrets", async () => {
+    const repository = new FakeRepository<HttpConnection>();
+    const connections = new HttpConnectionsService(repository.asRepository());
+    const plain = await connections.create(ORG, input());
+    expect(plain).toMatchObject({ kind: "http", deployment: null, siteUrl: null });
+    const jira = await connections.create(ORG, input({ name: "jira", baseUrl: "https://api.atlassian.com/ex/jira/c-1", methods: ["GET", "POST", "PUT"], kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net/" }));
+    expect(jira).toMatchObject({ kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net" });
+    expect(await connections.resolve(ORG, "jira")).toMatchObject({ kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net", headers: { Authorization: "Bearer s3cret" } });
+    // A tracker needs every method its nodes use; settings of another kind are refused, not kept.
+    expect(await codeOf(connections.create(ORG, input({ name: "gh", baseUrl: "https://api.github.com", kind: "github" })))).toBe("CONNECTION_INVALID");
+    expect(await codeOf(connections.create(ORG, input({ name: "gh", deployment: "cloud" })))).toBe("CONNECTION_INVALID");
+    // A plain connection becomes the tracker it always pointed at, keeping its saved header.
+    const github = await connections.update(ORG, plain.id, input({ baseUrl: "https://api.github.com", methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github", headers: [{ name: "Authorization" }] }));
+    expect(github).toMatchObject({ kind: "github", deployment: null, siteUrl: null });
+    expect((await connections.resolve(ORG, "tracker"))?.headers).toEqual({ Authorization: "Bearer s3cret" });
+  });
+});
+
 describe("[TC-PDFLOW-030] a request reaches only the public internet, unless its connection is internal", () => {
   const servers: Array<{ stop: (closeActive?: boolean) => void }> = [];
   afterEach(() => {

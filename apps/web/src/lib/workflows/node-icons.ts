@@ -14,6 +14,8 @@ import TerminalIcon from "@lucide/svelte/icons/terminal";
 import TimerIcon from "@lucide/svelte/icons/timer";
 import UserCheckIcon from "@lucide/svelte/icons/user-check";
 import WebhookIcon from "@lucide/svelte/icons/webhook";
+import SearchCheckIcon from "@lucide/svelte/icons/search-check";
+import TicketCheckIcon from "@lucide/svelte/icons/ticket-check";
 import ZapIcon from "@lucide/svelte/icons/zap";
 
 /** One lucide icon per node type, for the graph, the palette, the sheet and the list's trigger column. */
@@ -36,6 +38,8 @@ export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   condition: GitBranchIcon,
   delay: TimerIcon,
   "http.request": GlobeIcon,
+  "issue.find": SearchCheckIcon,
+  "issue.update": TicketCheckIcon,
 };
 
 export function nodeIcon(type: string): NodeIcon {

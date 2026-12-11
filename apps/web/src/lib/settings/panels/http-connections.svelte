@@ -100,6 +100,7 @@
         <Table.Cell class="font-medium" data-testid={`http-connection-row-${connection.name}`}>
           <div class="flex min-w-0 items-center gap-2">
             <code class="truncate font-mono text-sm">{connection.name}</code>
+            {#if connection.kind !== "http"}<Badge variant="secondary" data-testid={`http-connection-kind-${connection.name}`}>{copy.kinds[connection.kind]}</Badge>{/if}
             {#if connection.internal}<Badge variant="outline" data-testid={`http-connection-internal-${connection.name}`}>{copy.internal}</Badge>{/if}
           </div>
         </Table.Cell>

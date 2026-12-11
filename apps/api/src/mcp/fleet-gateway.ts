@@ -1015,9 +1015,9 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   /** ⚠ NAME AND ORIGIN ONLY. A connection's headers are its secrets, and they stay on the server. */
-  async httpConnections(): Promise<{ name: string; origin: string }[]> {
+  async httpConnections(): Promise<{ name: string; origin: string; kind: string }[]> {
     const rows = await this.workflows.connections.list(this.scope);
-    return rows.map((row) => ({ name: row.name, origin: row.origin }));
+    return rows.map((row) => ({ name: row.name, origin: row.origin, kind: row.kind }));
   }
 
   // ---------------------------------------------------------------- settings
@@ -1076,7 +1076,16 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   async httpConnectionCreate(input: HttpConnectionCreateInput): Promise<HttpConnectionBrief> {
     this.assertTier("admin", "define an HTTP connection");
     // No headers: their values are secrets, and a person adds them on the settings screen.
-    const body = { name: input.name, baseUrl: input.baseUrl, methods: input.methods, internal: input.internal ?? false, headers: [] };
+    const body = {
+      name: input.name,
+      baseUrl: input.baseUrl,
+      methods: input.methods,
+      internal: input.internal ?? false,
+      headers: [],
+      kind: input.kind ?? "http",
+      deployment: input.deployment ?? null,
+      siteUrl: input.siteUrl ?? null,
+    };
     const view = await this.admin.connections.create(this.scope, dto(HttpConnectionDto, body));
     this.deps.audit({ tool: "http_connection_create", target: { type: "http-connection", id: view.id, label: view.name }, metadata: connectionAudit(view) });
     return connectionBrief(view);
@@ -1098,6 +1107,10 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       methods: input.methods ?? current.methods,
       internal: input.internal ?? current.internal,
       headers: kept.map((header) => ({ name: header })),
+      kind: input.kind ?? current.kind,
+      // A connection that stops being Jira drops its Jira settings rather than being refused for them.
+      deployment: input.deployment !== undefined ? input.deployment : (input.kind ?? current.kind) === "jira" ? current.deployment : null,
+      siteUrl: input.siteUrl !== undefined ? input.siteUrl : (input.kind ?? current.kind) === "jira" ? current.siteUrl : null,
     };
     const view = await this.admin.connections.update(this.scope, current.id, dto(HttpConnectionDto, body));
     this.deps.audit({ tool: "http_connection_update", target: { type: "http-connection", id: view.id, label: view.name }, metadata: connectionAudit(view) });
@@ -1288,11 +1301,14 @@ function connectionBrief(view: HttpConnectionView): HttpConnectionBrief {
     methods: view.methods,
     headerNames: view.headerNames,
     internal: view.internal,
+    kind: view.kind,
+    deployment: view.deployment,
+    siteUrl: view.siteUrl,
   };
 }
 
 function connectionAudit(view: HttpConnectionView): Record<string, unknown> {
-  return { origin: view.origin, internal: view.internal, headerCount: view.headerNames.length };
+  return { origin: view.origin, internal: view.internal, headerCount: view.headerNames.length, kind: view.kind };
 }
 
 /**

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Workflows can work with GitHub and Jira issues. A connection now has a kind: an HTTP
+  API, GitHub, or Jira (Cloud or Data Center). The new `issue.find` step takes the next
+  open issue that matches a project, labels and an author (and JQL on Jira), branching on
+  `found` or `none`; `issue.update` adds and removes labels, changes the status (a
+  transition on Jira) and leaves a comment, in that order. The connection dialog fills in
+  each tracker's address and methods and says how to write its Authorization header, and
+  the issue steps offer only tracker connections. The template gallery has a GitHub and a
+  Jira issue queue. MCP clients set the kind on `http_connection_create` and `_update`.
 - More of the dashboard can be driven over MCP with a fleet token. An admin token
   reads and sets the application's switches (never `mcpEnabled`), defines HTTP
   connections by header name, and manages notification targets and rules; the

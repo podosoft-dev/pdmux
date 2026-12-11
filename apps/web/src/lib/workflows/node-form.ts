@@ -42,7 +42,9 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   if (name === "model" && type === "agent.start") return "model";
   if (name === "effort" && type === "agent.start") return "effort";
   if (name === "permissionMode" && type === "agent.start") return "permission";
-  if (name === "connection" && type === "http.request") return "connection";
+  if (name === "connection" && (type === "http.request" || type.startsWith("issue."))) return "connection";
+  // A label never holds a comma (`ISSUE_LABEL_PATTERN`), so a comma list is the natural way to type several.
+  if (type.startsWith("issue.") && (name === "labels" || name === "addLabels" || name === "removeLabels")) return "tags";
   // A path is one line however long it may be; a text area would invite a line break the path refuses.
   if (name === "path" && type === "http.request") return "text";
   if (name === "hostIds") return "hosts";
@@ -253,14 +255,24 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
     }
     case "http.request":
       return [text(config.method), `${text(config.connection)}${text(config.path)}`].filter(Boolean).join(" ");
+    case "issue.find":
+      return [text(config.connection), text(config.project), labelList(config.labels)].filter(Boolean).join(" · ");
+    case "issue.update":
+      return [labelList(config.addLabels, "+"), labelList(config.removeLabels, "−"), text(config.status) ? `→ ${text(config.status)}` : ""].filter(Boolean).join(" ");
     default:
       return "";
   }
 }
 
+/** Labels as a node's card shows them: `+done −working`. */
+function labelList(value: unknown, mark = ""): string {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").map((label) => `${mark}${label}`).join(" ") : "";
+}
+
 /** The palette's groups, by what a node acts on. */
-export function paletteGroup(type: string): "triggers" | "session" | "agent" | "host" | "flow" {
+export function paletteGroup(type: string): "triggers" | "session" | "agent" | "host" | "issues" | "flow" {
   if (type.startsWith("trigger.")) return "triggers";
+  if (type.startsWith("issue.")) return "issues";
   if (type.startsWith("agent.")) return "agent";
   if (type === "session.pick" || type === "session.screen" || type === "lease.release") return "session";
   if (type === "host.exec") return "host";

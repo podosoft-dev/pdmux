@@ -13,7 +13,7 @@
   let { triggers = true, onPick }: { triggers?: boolean; onPick: (type: string) => void } = $props();
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
-  const GROUPS = ["triggers", "session", "agent", "host", "flow"] as const;
+  const GROUPS = ["triggers", "session", "agent", "host", "issues", "flow"] as const;
   const groups = $derived(
     GROUPS.filter((group) => triggers || group !== "triggers").map((group) => ({
       group,

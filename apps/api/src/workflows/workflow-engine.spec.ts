@@ -25,7 +25,7 @@ import type { ResolvedConnection } from "../http-connections/http-connections.se
 import type { ObservedNotice } from "../notifications/notice-subject";
 import { PdmuxNotices, type PdmuxNotice } from "../notifications/pdmux-notices";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
-import { EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
+import { EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, requiredTier, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
 
@@ -1420,7 +1420,7 @@ function receiver(respond: (request: Request) => Response | Promise<Response> = 
 
 function connection(name: string, url: string, overrides: Partial<ResolvedConnection> = {}): ResolvedConnection {
   const parsed = new URL(url);
-  return { id: randomUUID(), name, target: { origin: parsed.origin, basePath: parsed.pathname.replace(/\/+$/, "") }, methods: ["GET", "POST"], headers: { authorization: "Bearer s3cret" }, internal: true, ...overrides };
+  return { id: randomUUID(), name, target: { origin: parsed.origin, basePath: parsed.pathname.replace(/\/+$/, "") }, methods: ["GET", "POST"], headers: { authorization: "Bearer s3cret" }, internal: true, kind: "http", deployment: null, siteUrl: null, ...overrides };
 }
 
 async function httpHarness(connections: ResolvedConnection[], sender?: EgressSender, resolver?: AddressResolver): Promise<Harness> {
@@ -1560,5 +1560,94 @@ describe("[TC-PDFLOW-030] http.request goes through a named connection and nowhe
     expect(sends).toEqual(["https://tracker.example/x"]);
     expect((await h.run(runId)).status).toBe("needs-attention");
     expect((await h.steps(runId)).get("call")).toMatchObject({ status: "needs-attention", code: "HTTP_UNCONFIRMED" });
+  });
+});
+
+describe("[TC-PDFLOW-036] issue steps speak to a tracker through its connection", () => {
+  const github = (overrides: Partial<ResolvedConnection> = {}): ResolvedConnection =>
+    connection("github", "https://api.github.com", { methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github", internal: false, ...overrides });
+  const ISSUE = { number: 5, title: "Crash on save", body: "Steps", html_url: "https://github.com/acme/app/issues/5", labels: [{ name: "ready" }], state: "open", user: { login: "octo" } };
+  const LIST = "/repos/acme/app/issues?state=open&labels=ready&sort=created&direction=asc&per_page=30&page=1";
+  const queue = (extra: Json = {}): Json =>
+    definition(
+      [
+        { id: "find", type: "issue.find", config: { connection: "github", project: "acme/app", labels: ["ready"] } },
+        { id: "claim", type: "issue.update", config: { connection: "github", issue: "{{ nodes.find.output.key }}", addLabels: ["working"], removeLabels: ["ready"], comment: "Taking {{ nodes.find.output.title }}" }, ...extra },
+        { id: "idle", type: "notify", config: { title: "Nothing to do" } },
+      ],
+      [["start", "find"], ["find", "claim", "found"], ["find", "idle", "none"]],
+    );
+
+  it("finds the next issue, branches on it, and changes it in one step; the audit keeps ids and codes", async () => {
+    const sent: string[] = [];
+    const bodies: unknown[] = [];
+    let open: unknown[] = [ISSUE];
+    const h = await httpHarness([github()], async (request) => {
+      sent.push(`${request.method} ${request.url.pathname}${request.url.search}`);
+      if (request.body) bodies.push(JSON.parse(request.body) as unknown);
+      const json = request.method === "GET" ? open : request.url.pathname.endsWith("/comments") ? { id: 9, html_url: "https://github.com/acme/app/issues/5#issuecomment-9" } : [];
+      return { status: request.method === "POST" && request.url.pathname.endsWith("/comments") ? 201 : 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify(json)), truncated: false, address: "203.0.113.1" };
+    });
+    const { runId } = await started(h, queue());
+    await settleHttp(h);
+    await settleHttp(h);
+    const steps = await h.steps(runId);
+    expect(steps.get("find")).toMatchObject({ status: "succeeded", branch: "found", output: { found: true, key: "acme/app#5", title: "Crash on save", url: "https://github.com/acme/app/issues/5" } });
+    expect(steps.get("idle")).toBeUndefined();
+    expect(sent).toEqual([`GET ${LIST}`, "POST /repos/acme/app/issues/5/labels", "DELETE /repos/acme/app/issues/5/labels/ready", "POST /repos/acme/app/issues/5/comments"]);
+    expect(bodies).toEqual([{ labels: ["working"] }, { body: "Taking Crash on save" }]);
+    expect(steps.get("claim")).toMatchObject({ status: "succeeded", output: { key: "acme/app#5", added: ["working"], removed: ["ready"], comment: { id: "9" } } });
+    expect((await h.run(runId)).status).toBe("succeeded");
+    const audits = h.audits.filter((entry) => entry.action === "workflow.issue");
+    expect(audits.map((entry) => entry.metadata)).toEqual([
+      { runId, workflowId: expect.any(String), stepId: expect.any(String), tracker: "github", operation: "find", code: null },
+      { runId, workflowId: expect.any(String), stepId: expect.any(String), tracker: "github", operation: "update", code: null },
+    ]);
+    expect(JSON.stringify(h.audits)).not.toContain("Crash on save");
+    expect(JSON.stringify(h.audits)).not.toContain("s3cret");
+
+    // An empty queue takes the `none` branch and changes nothing.
+    open = [];
+    sent.length = 0;
+    const empty = await started(h, queue());
+    await settleHttp(h);
+    const quiet = await h.steps(empty.runId);
+    expect(quiet.get("find")).toMatchObject({ status: "succeeded", branch: "none", output: { found: false } });
+    expect(quiet.get("claim")).toBeUndefined();
+    expect(sent).toEqual([`GET ${LIST}`]);
+  });
+
+  it("refuses a plain connection, does not retry a refusal, and retries a busy tracker by the node's policy", async () => {
+    const plain = await httpHarness([connection("github", "https://api.github.com", { methods: ["GET", "POST", "PATCH", "DELETE"] })], async () => {
+      throw new Error("nothing is sent through a plain connection");
+    });
+    const refused = await started(plain, queue());
+    await plain.drain();
+    expect((await plain.steps(refused.runId)).get("find")?.code).toBe("CONNECTION_NOT_TRACKER");
+
+    let calls = 0;
+    const answers = [401, 503, 200];
+    const h = await httpHarness([github()], async () => {
+      const status = answers[Math.min(calls, answers.length - 1)] ?? 200;
+      calls += 1;
+      return { status, headers: { "content-type": "application/json" }, body: Buffer.from(status === 200 ? "[]" : '{"message":"Bad credentials"}'), truncated: false, address: "203.0.113.1" };
+    });
+    const denied = await started(h, definition([{ id: "find", type: "issue.find", retry: { attempts: 3, delayMs: 1_000 }, config: { connection: "github", project: "acme/app" } }], [["start", "find"]]));
+    await settleHttp(h);
+    await h.pass(2_000);
+    await settleHttp(h);
+    expect(calls).toBe(1);
+    expect((await h.steps(denied.runId)).get("find")).toMatchObject({ status: "failed", code: "ISSUE_TRACKER_DENIED", output: { connection: "github", tracker: "github", operation: "find", code: "ISSUE_TRACKER_DENIED", status: 401 } });
+    const busy = await started(h, definition([{ id: "find", type: "issue.find", retry: { attempts: 1, delayMs: 1_000 }, config: { connection: "github", project: "acme/app" } }], [["start", "find"]]));
+    await settleHttp(h);
+    await h.pass(2_000);
+    await settleHttp(h);
+    expect(calls).toBe(3);
+    expect((await h.steps(busy.runId)).get("find")).toMatchObject({ status: "succeeded", attempt: 1, branch: "none" });
+  }, 20_000);
+
+  it("is an operator's act, as a request is", () => {
+    expect(requiredTier({ type: "issue.find", config: {} })).toBe("operate");
+    expect(requiredTier({ type: "issue.update", config: {} })).toBe("operate");
   });
 });

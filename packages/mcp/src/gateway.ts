@@ -454,6 +454,10 @@ export interface HttpConnectionBrief {
   methods: string[];
   headerNames: string[];
   internal: boolean;
+  /** `http`, or the issue tracker (`github`, `jira`) the issue.find and issue.update steps speak to. */
+  kind: string;
+  deployment: string | null;
+  siteUrl: string | null;
 }
 
 export interface HttpConnectionCreateInput {
@@ -461,6 +465,9 @@ export interface HttpConnectionCreateInput {
   baseUrl: string;
   methods: string[];
   internal?: boolean;
+  kind?: string;
+  deployment?: string | null;
+  siteUrl?: string | null;
 }
 
 /** Omitted fields keep what is saved. */
@@ -468,6 +475,9 @@ export interface HttpConnectionUpdateInput {
   baseUrl?: string;
   methods?: string[];
   internal?: boolean;
+  kind?: string;
+  deployment?: string | null;
+  siteUrl?: string | null;
   /**
    * The header names to keep, each with the value already saved under it. Omitted: keep every
    * header as it is. A name with no saved value is refused (CONNECTION_HEADER_VALUE_REQUIRED):
@@ -638,8 +648,8 @@ export interface PdmuxFleetGateway {
   workflowApprovalDecide(stepId: string, option: string): Promise<WorkflowDecisionResult>;
   /** The programs a workflow can start (built-in and configured), and which are installed where. */
   aiPrograms(hostId?: string): Promise<unknown>;
-  /** Each connection's name and origin. Its headers never leave the server. */
-  httpConnections(): Promise<{ name: string; origin: string }[]>;
+  /** Each connection's name, origin and kind. Its headers never leave the server. */
+  httpConnections(): Promise<{ name: string; origin: string; kind: string }[]>;
 
   /*
    * What the admin Settings page and the settings screens change. Each calls the service the

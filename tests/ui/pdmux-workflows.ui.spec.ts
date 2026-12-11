@@ -41,12 +41,14 @@ test("[TC-PDFLOW-013] the list makes a workflow from a template, and runs, switc
     await expect(page.getByTestId("workflows-title")).toBeVisible();
     await expect(page.getByTestId("workflows-disabled")).toHaveCount(0);
 
-    // Five templates; the blank one opens in the editor.
+    // Seven templates; the blank one opens in the editor.
     await page.getByTestId("workflow-new").click();
     const gallery = page.getByTestId("workflow-gallery");
-    await expect(gallery.getByTestId("workflow-template")).toHaveCount(5);
+    await expect(gallery.getByTestId("workflow-template")).toHaveCount(7);
     expect(await gallery.getByTestId("workflow-template").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-template")))).toEqual([
       "blank",
+      "githubIssues",
+      "jiraIssues",
       "issueToSession",
       "alertInvestigation",
       "scheduledCheck",

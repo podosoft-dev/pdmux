@@ -15,7 +15,8 @@ import {
   removeNodes,
   setEdgeCondition,
 } from "../src/lib/workflows/graph";
-import { configWith, nodeFields, nodeSummary, programChoices, sessionChoices, withField } from "../src/lib/workflows/node-form";
+import { configWith, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, withField } from "../src/lib/workflows/node-form";
+import { NODE_ICONS } from "../src/lib/workflows/node-icons";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
 import { storedScheduleConfig } from "../src/lib/workflows/time";
 
@@ -211,4 +212,67 @@ describe("[TC-PDFLOW-030] the HTTP request in the editor", () => {
       expect(catalog.workflows.runView.waitingFor.http).toBeTruthy();
     }
   });
+});
+
+describe("[TC-PDFLOW-037] the issue steps in the editor", () => {
+  it("both steps pick a tracker connection, take labels as a list and sit in their own palette group", () => {
+    const find = Object.fromEntries(nodeFields("issue.find").map((spec) => [spec.name, spec.widget]));
+    expect(find).toMatchObject({ connection: "connection", project: "text", labels: "tags", order: "select" });
+    const update = Object.fromEntries(nodeFields("issue.update").map((spec) => [spec.name, spec.widget]));
+    expect(update).toMatchObject({ connection: "connection", addLabels: "tags", removeLabels: "tags", comment: "textarea" });
+    for (const type of ["issue.find", "issue.update"]) {
+      expect(paletteGroup(type)).toBe("issues");
+      expect(NODE_ICONS[type]).toBeDefined();
+    }
+  });
+
+  it("a card says which tracker and labels, and an update with nothing to do is a problem", () => {
+    const definition = addNode(base(), "issue.update", { position: at, after: "release" }).definition;
+    const node = definition.nodes.at(-1)!;
+    const parsed = parseWorkflow({ ...definition, nodes: definition.nodes.map((entry) => (entry.id === node.id ? { ...entry, config: { connection: "github", issue: "o/r#1" } } : entry)) });
+    expect(parsed.ok ? [] : parsed.issues.map((issue) => issue.code)).toContain("ISSUE_UPDATE_EMPTY");
+    expect(nodeSummary({ ...node, config: { connection: "github", issue: "o/r#1", addLabels: ["done"], removeLabels: ["working"], status: "closed" } }, english.workflows, "en")).toBe("+done −working → closed");
+    expect(nodeSummary({ ...node, type: "issue.find", config: { connection: "jira", project: "OPS", labels: ["auto"] } }, english.workflows, "en")).toBe("jira · OPS · auto");
+  });
+
+  it("every new word exists in both languages", () => {
+    for (const catalog of [english, korean]) {
+      const words = catalog.workflows;
+      for (const type of ["issue.find", "issue.update"]) expect((words.nodeTypes as Record<string, { label: string }>)[type]?.label, type).toBeTruthy();
+      for (const field of ["project", "labels", "author", "jql", "order", "issue", "addLabels", "removeLabels", "status", "comment"]) expect((words.fields as Record<string, string>)[field], field).toBeTruthy();
+      for (const code of ["ISSUE_UPDATE_EMPTY", "ISSUE_LABEL_CONFLICT", "ISSUE_QUERY_ORDER"]) expect((words.issues as Record<string, string>)[code], code).toBeTruthy();
+      expect(words.conditions.found && words.conditions.none).toBeTruthy();
+      expect(words.editor.groups.issues).toBeTruthy();
+      const connections = catalog.httpConnections;
+      for (const code of ["CONNECTION_KIND_INVALID", "CONNECTION_METHODS_TRACKER", "CONNECTION_DEPLOYMENT_REQUIRED", "CONNECTION_SITE_URL_INVALID", "CONNECTION_SETTING_UNUSED"]) expect((connections.errors as Record<string, string>)[code], code).toBeTruthy();
+      expect([connections.kinds.github, connections.kinds.jira, connections.deployments.cloud, connections.deployments.datacenter].every(Boolean)).toBe(true);
+    }
+  });
+});
+
+describe("[TC-PDFLOW-038] the issue queue templates", () => {
+  for (const id of ["githubIssues", "jiraIssues"] as const) {
+    it(`${id}: one issue at a time, claimed before the question and given back on skip`, () => {
+      const definition = workflowTemplate(id, english.workflows.templates);
+      expect(definition.concurrency).toEqual({ maxRuns: 1 });
+      const next = (from: string, when: string): string | undefined => definition.edges.find((edge) => edge.from === from && edge.when === when)?.to;
+      expect(next("find", "found")).toBe("claim");
+      // No issue, nothing claimed: the run ends at the find.
+      expect(next("find", "none")).toBeUndefined();
+      expect(next("claim", "success")).toBe("gate");
+      expect(next("gate", "skip")).toBe("unclaim");
+      const config = (nodeId: string): Record<string, unknown> => definition.nodes.find((node) => node.id === nodeId)!.config;
+      // Skip puts back exactly what the claim moved.
+      expect(config("unclaim").addLabels).toEqual(config("claim").removeLabels);
+      expect(config("unclaim").removeLabels).toEqual(config("claim").addLabels);
+      // Both endings let go of the working label and leave a word on the issue.
+      for (const end of ["finish", "hold"]) {
+        expect(config(end).removeLabels).toEqual(["pdmux-working"]);
+        expect(config(end).comment).toBeTruthy();
+        expect(next(end, "success")).toBe("release");
+      }
+      const connections = new Set(definition.nodes.filter((node) => node.type.startsWith("issue.")).map((node) => node.config.connection));
+      expect([...connections]).toEqual([id === "githubIssues" ? "github" : "jira"]);
+    });
+  }
 });

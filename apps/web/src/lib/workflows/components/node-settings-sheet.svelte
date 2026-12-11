@@ -316,9 +316,12 @@
       </Select.Content>
     </Select.Root>
   {:else if spec.widget === "connection"}
-    {@const connections = editor.connections ?? []}
+    <!-- An issue step speaks a tracker's API, so only a GitHub or Jira connection can serve it. -->
+    {@const trackerOnly = node?.type.startsWith("issue.") === true}
+    {@const connections = (editor.connections ?? []).filter((connection) => !trackerOnly || connection.kind !== "http")}
     {@const chosen = text(value)}
     {@const known = connections.find((connection) => connection.name === chosen)}
+    {@const plain = trackerOnly && !known && (editor.connections ?? []).some((connection) => connection.name === chosen)}
     <Select.Root type="single" value={chosen || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
       <Select.Trigger {id} class="w-full" data-testid="workflow-field-connection">{chosen || copy.sheet.connectionChoose}</Select.Trigger>
       <Select.Content>
@@ -326,7 +329,7 @@
           <Select.Item value={connection.name} label={connection.name}>
             <span class="flex min-w-0 flex-col">
               <span class="truncate">{connection.name}</span>
-              <span class="text-muted-foreground truncate text-xs">{connection.baseUrl}</span>
+              <span class="text-muted-foreground truncate text-xs">{connection.kind !== "http" ? `${i18n.t.httpConnections.kinds[connection.kind]} · ` : ""}{connection.baseUrl}</span>
             </span>
           </Select.Item>
         {/each}
@@ -335,10 +338,12 @@
     </Select.Root>
     {#if known}
       <p class="text-muted-foreground truncate text-xs" data-testid="workflow-connection-target">{fmt(copy.sheet.connectionTarget, { url: known.baseUrl, methods: known.methods.join(", ") })}</p>
+    {:else if plain}
+      <p class="text-destructive text-xs" data-testid="workflow-connection-not-tracker">{copy.sheet.connectionTracker}</p>
     {:else if chosen && editor.connections}
       <p class="text-destructive text-xs" data-testid="workflow-connection-missing">{fmt(copy.sheet.connectionMissing, { name: chosen })}</p>
     {:else if editor.connections && connections.length === 0}
-      <p class="text-muted-foreground text-xs" data-testid="workflow-connection-none">{copy.sheet.connectionNone}</p>
+      <p class="text-muted-foreground text-xs" data-testid="workflow-connection-none">{trackerOnly ? copy.sheet.connectionTracker : copy.sheet.connectionNone}</p>
     {/if}
     {#if canManage && settings}
       <Button variant="ghost" size="sm" class="w-fit" onclick={() => settings.show("httpConnections")} data-testid="workflow-connection-settings">

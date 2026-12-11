@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectionRequestUrl, connectionTarget, httpConnectionProblems, type HttpConnectionInput } from '../src/index.js';
+import { connectionRequestUrl, connectionTarget, httpConnectionProblems, ISSUE_TRACKER_METHODS, parseIssueKey, type HttpConnectionInput } from '../src/index.js';
 
 const base: HttpConnectionInput = { name: 'tracker', baseUrl: 'https://tracker.example/api/v2/', methods: ['GET', 'POST'], headers: [{ name: 'Authorization', value: 'Bearer x' }], internal: false };
 const codes = (input: Partial<HttpConnectionInput>, saved: string[] = []): string[] => httpConnectionProblems({ ...base, ...input }, saved).map((problem) => `${problem.field} ${problem.code}`);
@@ -50,5 +50,28 @@ describe('HTTP connections', () => {
 		expect(rooted.ok && rooted.url.href).toBe('http://10.0.0.5:8080/hook');
 		// The last check holds whatever the earlier ones miss: a URL that resolves elsewhere is refused.
 		expect(connectionRequestUrl({ origin: 'https://tracker.example', basePath: '//elsewhere.example' }, '/x')).toMatchObject({ ok: false, code: 'HTTP_ORIGIN_MISMATCH' });
+	});
+
+	it('[TC-PDFLOW-032] a tracker connection says which tracker it reaches and allows every method its nodes use', () => {
+		const github: Partial<HttpConnectionInput> = { kind: 'github', baseUrl: 'https://api.github.com', methods: [...ISSUE_TRACKER_METHODS.github] };
+		expect(codes(github)).toEqual([]);
+		// Without DELETE a label could be added and never taken off again.
+		expect(codes({ ...github, methods: ['GET', 'POST', 'PATCH'] })).toEqual(['methods CONNECTION_METHODS_TRACKER']);
+		expect(codes({ ...github, deployment: 'cloud' })).toEqual(['deployment CONNECTION_SETTING_UNUSED']);
+		const jira: Partial<HttpConnectionInput> = { kind: 'jira', baseUrl: 'https://acme.atlassian.net', methods: [...ISSUE_TRACKER_METHODS.jira], deployment: 'cloud' };
+		expect(codes(jira)).toEqual([]);
+		expect(codes({ ...jira, deployment: null })).toEqual(['deployment CONNECTION_DEPLOYMENT_REQUIRED']);
+		// A scoped token goes through Atlassian's gateway, so the site a person opens is said apart.
+		expect(codes({ ...jira, baseUrl: 'https://api.atlassian.com/ex/jira/0b9d1c2e-0000-4000-8000-000000000000', siteUrl: 'https://acme.atlassian.net' })).toEqual([]);
+		expect(codes({ ...jira, siteUrl: 'http://acme.atlassian.net' })).toEqual(['siteUrl CONNECTION_SITE_URL_INVALID']);
+		expect(codes({ ...jira, siteUrl: 'javascript:alert(1)' })).toEqual(['siteUrl CONNECTION_SITE_URL_INVALID']);
+		expect(codes({ kind: 'gitlab' as HttpConnectionInput['kind'] })).toEqual(['kind CONNECTION_KIND_INVALID']);
+		// A plain connection is what it was: kind absent is `http`.
+		expect(codes({ kind: 'http' })).toEqual([]);
+
+		expect(parseIssueKey('github', 'acme/app#42')).toEqual({ kind: 'github', owner: 'acme', repo: 'app', number: 42 });
+		expect(parseIssueKey('jira', 'OPS-7')).toEqual({ kind: 'jira', key: 'OPS-7' });
+		for (const key of ['acme/app#0', 'acme/../x#1', 'acme/app', 'OPS-7']) expect(parseIssueKey('github', key)).toBeNull();
+		for (const key of ['ops-7', 'OPS-0', 'OPS', 'acme/app#1']) expect(parseIssueKey('jira', key)).toBeNull();
 	});
 });
