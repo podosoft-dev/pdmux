@@ -97,8 +97,14 @@ ready, as its own request, so it never appears on a command line.
 `host.exec`, held to the same rules as a person's command, and `http.request`, held to the
 connections an administrator defined.
 
-`notify` has no delivery channel yet. Until one is wired in, the step is `skipped` with
-`NOTIFIER_UNAVAILABLE` and the run continues.
+`notify` raises the `workflow.notify` event through PodoKit's notifier, and the targets and rules
+an administrator configured on the Settings page decide who receives it. The event carries the
+filled-in `title` and `message` (the title again when the message is empty), as the author wrote
+them in every language, a link to the run's page, and a severity from `level`: `info`, `warning`,
+or `critical` for `error`. The step succeeds once the event is handed to the notifier; a delivery
+that fails afterwards is logged and does not fail the run. Only an engine started without a
+notifier (`workflow.module.ts` always gives it one) skips the step with `NOTIFIER_UNAVAILABLE`,
+and the run continues.
 
 ### 3.1 Schedules in the editor
 
