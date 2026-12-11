@@ -11,7 +11,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { nodeTitle, typeLabel } from "../node-form";
-  import { formatElapsed, stepElapsedMs, type RunSession } from "../run-model";
+  import { decisionText, formatElapsed, stepElapsedMs, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
   import SessionActions from "./session-actions.svelte";
   import StepStatus from "./step-status.svelte";
@@ -62,7 +62,7 @@
         {#if step.attempt > 1}<p>{fmt(copy.runView.attempt, { attempt: step.attempt })}</p>{/if}
         {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatFlowDateTime(step.startedAt, i18n.locale) })}</p>{/if}
         {#if step.waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[step.waitingFor] ?? step.waitingFor}</p>{/if}
-        {#if step.decision}<p>{fmt(copy.runView.decision, { option: step.decision.option, name: step.decision.byName })}</p>{/if}
+        {#if step.decision}<p class="break-words" data-testid="workflow-step-decision" data-via={step.decision.via?.kind ?? "person"}>{decisionText(step.decision, copy.runView)}</p>{/if}
       </div>
       {#if step.message}
         <p class={["text-[0.8125rem] break-words", step.status === "failed" || step.status === "needs-attention" ? "text-destructive" : ""]} data-testid="workflow-step-message">

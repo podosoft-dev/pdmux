@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- More of the dashboard can be driven over MCP with a fleet token. An admin token
+  reads and sets the application's switches (never `mcpEnabled`), defines HTTP
+  connections by header name, and manages notification targets and rules; the
+  switches and notifications also need a server administrator, as on their pages.
+  No tool takes or returns a secret: header values, bot tokens and webhook URLs
+  stay with a person. An operate token can create a named session, allow or stop
+  automated input into one, and press a few keys (y, n, digits, enter, arrows) in a
+  native session, which counts as a person typing and keeps the screen's size.
+- An approval can be answered over MCP by a key a fleet administrator allowed to
+  approve, never on a run that key started. The run's page names the key with the
+  person who answered.
+
 ## 0.18.0
 
 - Workflows, off until an administrator turns on `workflowsEnabled` in settings

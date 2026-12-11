@@ -225,3 +225,18 @@ export function approvalOfStep(step: WorkflowStepView, run: Pick<WorkflowRunView
     deadlineAt: step.deadlineAt,
   };
 }
+
+export interface DecisionCopy {
+  decision: string;
+  decisionViaKey: string;
+}
+
+/**
+ * Who answered an approval, and through which key when it came over MCP. A key answers for
+ * the person who made it, so the person is named first and the key after: "by whom" is the
+ * answer a reader looks for, "with what" is how they tell a person from their automation.
+ */
+export function decisionText(decision: NonNullable<WorkflowStepView["decision"]>, copy: DecisionCopy): string {
+  if (decision.via) return fmt(copy.decisionViaKey, { option: decision.option, name: decision.byName, key: decision.via.keyName });
+  return fmt(copy.decision, { option: decision.option, name: decision.byName });
+}

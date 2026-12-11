@@ -136,6 +136,12 @@ test("[TC-PDFLOW-015] a run's screen shows each node's step and time, answers it
     await expect(page.getByTestId("workflow-run-page")).toHaveAttribute("data-status", "succeeded", { timeout: 20_000 });
     expect((await node(page, "held")).status).toBe("succeeded");
     expect((await node(page, "wait")).status).toBeNull();
+    // The answered step says who answered; a person on this page answers as themselves, with no key.
+    await page.locator('[data-testid="workflow-node"][data-node-id="ask"]').click();
+    const decision = page.getByTestId("workflow-step-decision");
+    await expect(decision).toHaveAttribute("data-via", "person");
+    await expect(decision).toHaveText(/^Answered “hold” by .+$/);
+    await expect(decision).not.toContainText("key");
 
     // The status tab lists a run in progress with the step it is on, answerable there.
     const third = await run(request, workflowId);

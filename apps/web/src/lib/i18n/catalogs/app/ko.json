@@ -2137,6 +2137,7 @@
       "attempt": "{attempt}번째 시도",
       "output": "출력",
       "decision": "{name} 님이 「{option}」(으)로 답함",
+      "decisionViaKey": "{name} 님이 「{option}」(으)로 답함 (키: {key})",
       "waitingFor": {
         "session": "CLI 를 기다리는 중",
         "pick": "빈 세션을 기다리는 중",

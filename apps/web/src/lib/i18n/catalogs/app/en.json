@@ -2137,6 +2137,7 @@
       "attempt": "Attempt {attempt}",
       "output": "Output",
       "decision": "Answered “{option}” by {name}",
+      "decisionViaKey": "Answered “{option}” by {name} with the key “{key}”",
       "waitingFor": {
         "session": "Waiting for the CLI",
         "pick": "Waiting for a free session",

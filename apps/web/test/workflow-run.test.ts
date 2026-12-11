@@ -9,6 +9,7 @@ import { indexIssues } from "../src/lib/workflows/graph";
 import {
   approvalOfStep,
   currentSteps,
+  decisionText,
   findSessionPane,
   formatElapsed,
   nodeStates,
@@ -174,6 +175,23 @@ describe("[TC-PDFLOW-015] a run screen is told when workflows move", () => {
     source.send('{"type":"heartbeat"}');
     expect(workflows).toHaveBeenCalledTimes(3);
     events.stop();
+  });
+});
+
+describe("[TC-PDFLOW-031] an answer says who gave it, and through which key when a key did", () => {
+  const byPerson = { option: "Looks good", byName: "Dana", at: iso(9) };
+  const byKey = { ...byPerson, via: { kind: "mcp" as const, keyId: "key-1", keyName: "release bot" } };
+
+  it("names the person, and the key after them when the answer came over MCP", () => {
+    expect(decisionText(byPerson, english.workflows.runView)).toBe("Answered “Looks good” by Dana");
+    expect(decisionText(byKey, english.workflows.runView)).toBe("Answered “Looks good” by Dana with the key “release bot”");
+    expect(decisionText(byKey, korean.workflows.runView)).toBe("Dana 님이 「Looks good」(으)로 답함 (키: release bot)");
+  });
+
+  it("fills every placeholder in both languages", () => {
+    for (const catalog of [english, korean]) {
+      expect(decisionText(byKey, catalog.workflows.runView)).not.toMatch(/\{\w+\}/);
+    }
   });
 });
 

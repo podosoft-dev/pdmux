@@ -59,12 +59,20 @@ export interface WorkflowStepView {
   hostId: string | null;
   waitingFor: string | null;
   deadlineAt: string | null;
-  decision: { option: string; byName: string; at: string } | null;
+  /** `via` names the MCP key a person allowed to approve answered with; absent when they answered here. */
+  decision: { option: string; byName: string; at: string; via?: WorkflowDecisionVia } | null;
   /** The engine has taken it; a step that has can no longer be changed. */
   started: boolean;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+}
+
+/** The key an answer came through: its id and the name its person gave it, never the key itself. */
+export interface WorkflowDecisionVia {
+  kind: "mcp";
+  keyId: string;
+  keyName: string;
 }
 
 export type WorkflowStepStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled" | "needs-attention";
