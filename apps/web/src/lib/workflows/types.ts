@@ -59,7 +59,7 @@ export interface WorkflowStepView {
   hostId: string | null;
   waitingFor: string | null;
   deadlineAt: string | null;
-  /** `via` names the MCP key a person allowed to approve answered with; absent when they answered here. */
+  /** `via` names the MCP key allowed to approve that answered; absent when a person answered here. */
   decision: { option: string; byName: string; at: string; via?: WorkflowDecisionVia } | null;
   /** The engine has taken it; a step that has can no longer be changed. */
   started: boolean;

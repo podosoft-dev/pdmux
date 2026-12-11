@@ -19,7 +19,7 @@ async function failure(promise: Promise<unknown>): Promise<string> {
 }
 
 function identity(tier: "read" | "operate" | "admin"): McpUserIdentity {
-  return { keyId: "tok-1", userId: "user-1", organizationId: ORG, tier, effectiveTier: tier, keyName: "laptop", canApprove: false };
+  return { keyId: "tok-1", userId: "user-1", organizationId: ORG, tier, effectiveTier: tier, keyName: "laptop", canApprove: false, credential: "mcp-token" };
 }
 
 /** The gateway with only what the vm_* methods use; the rest of it is `fleet-gateway.spec.ts`'s. */

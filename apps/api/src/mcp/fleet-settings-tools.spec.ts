@@ -31,6 +31,7 @@ const IDENTITY: McpUserIdentity = {
   effectiveTier: "admin",
   keyName: "laptop",
   canApprove: false,
+  credential: "mcp-token",
 };
 
 function targetView(patch: Record<string, unknown> = {}) {

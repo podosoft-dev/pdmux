@@ -2274,6 +2274,9 @@
       "usage.threshold": "When usage crosses its alert line",
       "host.offline": "When a host goes offline",
       "workflow.run.failed": "When another workflow's run fails"
+    },
+    "scopes": {
+      "approve": "Decide workflow approvals"
     }
   },
   "notifyEvents": {

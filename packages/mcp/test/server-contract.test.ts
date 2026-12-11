@@ -903,8 +903,8 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
 describe("[TC-PDMCP-106] only a key allowed to approve decides an approval", () => {
   /**
    * ⚠ THIS USED TO SAY "NO TOOL DECIDES". The rule is now that every operation a person does on
-   * the page can be automated, deciding included — by a key a fleet administrator allowed to
-   * approve, never on a run that key started. The second half is the API's (it needs the run);
+   * the page can be automated, deciding included — by a key allowed to approve (the
+   * `workflow:approve` scope), never on a run that key started. The second half is the API's (it needs the run);
    * the first is held twice: here, before the gateway is reached, and in the gateway.
    */
   it("[TC-PDMCP-106] refuses to decide without canApprove, at any tier, and never reaches the gateway", async () => {

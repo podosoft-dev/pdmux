@@ -60,13 +60,19 @@ export interface McpUserIdentity {
   /** The name its person gave the credential; a decision made through it is recorded with it. */
   keyName: string;
   /**
-   * Whether a fleet administrator allowed this credential to decide workflow approvals.
+   * Whether this credential may decide workflow approvals: a PodoKit API key whose person gave
+   * it the `workflow:approve` scope on the account page (`podokit-key-identity.ts`).
    *
-   * ⚠ ALWAYS FALSE FOR A `pdmux_usr_` TOKEN. Its person mints it for themselves, and a
-   * permission a credential's own holder grants is not a gate. A credential a fleet
-   * administrator marks as allowed to approve sets it true.
+   * ⚠ ALWAYS FALSE FOR A `pdmux_usr_` TOKEN. It carries no such grant, and tokens made before
+   * deciding existed must not gain it silently. The scope is a choice made signed in, never by
+   * a key (a key cannot make a key), and even then the key is refused on a run it started.
    */
   canApprove: boolean;
+  /**
+   * Which credential this is: a `pdmux_usr_` token, or a PodoKit personal API key
+   * (`podokit-key-identity.ts`). The audit trail records it beside the key id.
+   */
+  credential: "mcp-token" | "api-key";
 }
 
 function expiringSoon(expiresAt: Date): boolean {
@@ -200,6 +206,7 @@ export class UserMcpKeysService {
       effectiveTier: minTier(row.tier, ceiling),
       keyName: row.label,
       canApprove: false,
+      credential: "mcp-token",
     };
   }
 

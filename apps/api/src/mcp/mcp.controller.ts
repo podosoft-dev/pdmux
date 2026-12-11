@@ -300,6 +300,7 @@ export class McpController {
       metadata: {
         via: "mcp",
         tokenId: identity.keyId,
+        credential: identity.credential,
         keyName: identity.keyName,
         tier: identity.tier,
         effectiveTier: identity.effectiveTier,

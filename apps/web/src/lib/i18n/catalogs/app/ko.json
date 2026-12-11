@@ -2274,6 +2274,9 @@
       "usage.threshold": "사용량이 알림 기준을 넘으면",
       "host.offline": "호스트가 오프라인이 되면",
       "workflow.run.failed": "다른 워크플로 실행이 실패하면"
+    },
+    "scopes": {
+      "approve": "워크플로 승인에 답하기"
     }
   },
   "notifyEvents": {

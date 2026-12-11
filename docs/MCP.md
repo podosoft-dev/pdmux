@@ -1,7 +1,7 @@
 # MCP — driving pdmux from an AI CLI
 
 `<origin>/mcp` speaks the Model Context Protocol over Streamable HTTP. This document is
-the reasoning behind it: what the two credentials are, what each can reach, and — the
+the reasoning behind it: what the credentials are, what each can reach, and — the
 parts most worth writing down — which guarantees changed shape when fleet-wide access
 arrived, and what replaced them.
 
@@ -10,26 +10,55 @@ model reads them. This is the part a person needs.
 
 ---
 
-## 1. Two credentials, because there are two blast radii
+## 1. Credentials: two blast radii
 
-| | host key | account token |
-|---|---|---|
-| prefix | `pdmux_mcp_` | `pdmux_usr_` |
-| issued on | a host's detail page | **Coding CLI access** (`/access`) |
-| reaches | that one machine | every host in your scope |
-| levels | read / read+write | read / operate / admin |
-| expiry | 30–365 days, required | 7–365 days, required |
-| a leak costs you | one machine | the fleet |
+| | host key | personal API key (recommended) | account token |
+|---|---|---|---|
+| prefix | `pdmux_mcp_` | `pdk_` | `pdmux_usr_` |
+| issued on | a host's detail page | **Account ▸ API keys** | **Coding CLI access** (`/access`) |
+| reaches | that one machine | every host in your scope | every host in your scope |
+| levels | read / read+write | read / write / admin → MCP read / operate / admin | read / operate / admin |
+| decides approvals | no | with the `workflow:approve` scope (§11) | no |
+| expiry | 30–365 days, required | up to 365 days, or none | 7–365 days, required |
+| a leak costs you | one machine | the fleet | the fleet |
 
-They are separate tables, and the prefixes are deliberately not extensions of one
-another: `pdmux_mcpu_` would have satisfied the older shape check and been looked up in
-the wrong table, and a later "fix" for that would have quietly erased the distinction.
-Authentication dispatches on the prefix **before any query**, so a presented credential
-costs one indexed read and an unrecognised string costs none.
+A host key and an account credential are separate tables, and the prefixes are
+deliberately not extensions of one another: `pdmux_mcpu_` would have satisfied the older
+shape check and been looked up in the wrong table, and a later "fix" for that would have
+quietly erased the distinction. Authentication dispatches on the prefix **before any
+query**, so a presented credential costs one indexed read and an unrecognised string costs
+none.
 
-### Neither can create another credential
+### The personal API key is the account credential to use
 
-No tool, in either mode, at any tier, mints a credential. This is the invariant with the
+A personal API key is the credential PodoKit gives every account. The same key works on the
+REST API (`X-API-Key`) and here (`Authorization: Bearer pdk_…`), and it is the only account
+credential that can be allowed to answer approvals. At `/mcp` it is read exactly like an
+account token (`apps/api/src/mcp/podokit-key-identity.ts`):
+
+- **Tier.** `read` is MCP `read`, `write` is `operate`, `admin` is `admin`. The ceiling of
+  §4 then caps it, recomputed on every call, so a key made by somebody who has since been
+  demoted reaches only what they can do now.
+- **Scope.** The organization the key was made in, or the person's own machines when it was
+  made outside one. `mcpUserTokens` (§9) applies to it as to a token.
+- **Approvals.** The key decides approvals only when its person gave it the
+  `workflow:approve` scope ("Decide workflow approvals") when making it (§11).
+- **Refusals.** An unknown, revoked, expired or disabled key, a key of a banned or pending
+  account, and a key whose person left its organization are all the same 401. PodoKit's
+  REST routes tell the last three apart (403 `API_KEY_FORBIDDEN`); this endpoint does not,
+  for the reason in §4: the difference tells whoever holds a leaked key what changed.
+
+Personal API keys are a server feature switch (`apiKey`, Admin ▸ Settings). With it off, a
+key is refused here too. ⚠ A key made before key tiers existed has no tier and is refused
+everywhere; make a new one. The desktop app has no account page and does not accept keys.
+
+`pdmux_usr_` tokens keep working unchanged and need no migration. They cannot be allowed to
+approve.
+
+### None can create another credential
+
+No tool, in either mode, at any tier, mints a credential. A personal API key cannot make or
+revoke a key on the REST API either: PodoKit requires a session a person signed in to. This is the invariant with the
 sharpest consequence: a credential that could issue credentials turns one leak into a
 foothold that revoking the original does not close.
 
@@ -258,7 +287,7 @@ Two switches, because there are two questions.
   key for ever. It fails **open** on a read error: a database blip must not read as
   every CLI in the fleet being broken.
 - **`mcpUserTokens`** (fleet Settings) — does *this fleet* accept fleet-wide
-  credentials? Per scope, ships **off**, for the reason `staleHostRetentionDays` already
+  credentials, account tokens and personal API keys alike? Per scope, ships **off**, for the reason `staleHostRetentionDays` already
   wrote down: a capability with a much larger blast radius must not arrive switched on
   in fleets nobody consulted. Host keys are unaffected either way.
 
@@ -270,8 +299,9 @@ when it is turned back on.
 ## 10. What is recorded
 
 Every **mutating** tool call writes an audit entry: the tool, the target, and
-`{ via: "mcp", tokenId, tier, effectiveTier, confirmed }` — `confirmed` is what separates
-"a person agreed" from "a token did it". The dry-run branch is recorded too, because
+`{ via: "mcp", tokenId, credential, tier, effectiveTier, confirmed }` — `credential` is
+`mcp-token` or `api-key`, and `confirmed` is what separates "a person agreed" from "a token
+did it". The dry-run branch is recorded too, because
 "somebody's agent tried to delete a host" is the line an operator most wants.
 
 Reads are **not** audited. A model polling `host_detail` every two seconds during an
@@ -327,15 +357,22 @@ origin; its headers are its secrets and no tool reads or sets them.
 ### Only a key allowed to approve decides, and never on its own run
 
 An approval is a person's gate on what an AI runs. A credential an AI holds answering one
-is the AI opening its own gate, so `workflow_approval_decide` refuses every key that a fleet
-administrator has not allowed to approve (`APPROVAL_KEY_NOT_ALLOWED`, 403). The rule is
-checked twice: the tool refuses before it reaches the gateway, and the gateway refuses
-again against the identity, so a server built without the first check still holds.
+is the AI opening its own gate, so `workflow_approval_decide` refuses every key that is not
+allowed to approve (`APPROVAL_KEY_NOT_ALLOWED`, 403). The rule is checked twice: the tool
+refuses before it reaches the gateway, and the gateway refuses again against the identity,
+so a server built without the first check still holds.
 
-⚠ **The account tokens on Coding CLI access (`/access`) are never allowed.** The permission
-belongs to a key a fleet administrator issues for that purpose; until a key carries it,
-the tool exists and refuses. It is listed for an operate key all the same, because a tool
-that appears only for some keys of the same tier would tell a model nothing about why.
+A key is allowed when it is a personal API key whose person gave it the `workflow:approve`
+scope on the account page. The scope is chosen while making the key, in a session a person
+signed in to, and a key can neither make a key nor change its own scopes. Any account may
+give it (it is not `adminOnly`), because the decision it allows is one that account could
+make on the run's page. Making a separate key for deciding, and giving it to something other
+than what starts the runs, is the point of it.
+
+⚠ **The account tokens on Coding CLI access (`/access`) are never allowed.** They have no
+scopes, and tokens made before deciding existed must not gain it. The tool is listed for an
+operate credential all the same, because a tool that appears only for some keys of the same
+tier would tell a model nothing about why.
 
 An allowed key still may not answer **a run it started** (`APPROVAL_STARTED_BY_THIS_KEY`,
 403). Each run records the key that started it (`startedViaKeyId`). Without this, one key

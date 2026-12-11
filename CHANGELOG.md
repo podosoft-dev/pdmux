@@ -10,9 +10,15 @@
   stay with a person. An operate token can create a named session, allow or stop
   automated input into one, and press a few keys (y, n, digits, enter, arrows) in a
   native session, which counts as a person typing and keeps the screen's size.
-- An approval can be answered over MCP by a key a fleet administrator allowed to
-  approve, never on a run that key started. The run's page names the key with the
-  person who answered.
+- An approval can be answered over MCP by a key allowed to approve, never on a run
+  that key started. The run's page names the key with the person who answered.
+- `/mcp` accepts a personal API key from Account ▸ API keys (`Authorization: Bearer
+  pdk_…`), the recommended account credential. Its read, write and admin tiers become
+  MCP read, operate and admin, capped by what its person can do now, and the fleet's
+  `mcpUserTokens` switch covers it. The new `workflow:approve` scope ("Decide workflow
+  approvals") is what allows a key to answer approvals. Coding CLI access tokens
+  (`pdmux_usr_`) keep working unchanged. Updates PodoKit to 1.12, whose keys made before
+  tiers existed must be made again.
 
 ## 0.18.0
 

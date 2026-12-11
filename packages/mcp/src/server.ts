@@ -57,8 +57,9 @@ export type PdmuxMcpServerOptions =
       /** ⚠ The EFFECTIVE tier — what current authority allows, not what was granted. */
       tier: PdmuxTier;
       /**
-       * Whether a fleet administrator allowed this credential to decide approvals. Absent is
-       * false: a `pdmux_usr_` token cannot, and workflow_approval_decide refuses for it.
+       * Whether this credential may decide approvals: a PodoKit API key given the
+       * `workflow:approve` scope. Absent is false: a `pdmux_usr_` token cannot, and
+       * workflow_approval_decide refuses for it.
        */
       canApprove?: boolean;
     };
@@ -1149,9 +1150,9 @@ const DEFINITION = z
  * run it started. An approval is a person's gate on what an AI runs. Every operation a person
  * does on the page is meant to be automatable, and deciding is one; what keeps the gate a
  * gate is that the credential deciding is not the one that asked to go through it. So the
- * permission is the key's (`canApprove`, granted by a fleet administrator, never by the key's
- * own holder), and the run remembers which key started it (`startedViaKeyId`) so that key is
- * refused on it. A `pdmux_usr_` token never carries the permission, so for it nothing changed.
+ * permission is the key's (`canApprove`: the `workflow:approve` scope its person gave it on the
+ * account page, signed in, since a key never makes a key), and the run remembers which key
+ * started it (`startedViaKeyId`) so that key is refused on it. A `pdmux_usr_` token never carries the permission, so for it nothing changed.
  *
  * ⚠ DECIDING IS NOT THE ONLY WAY THROUGH, AND THE OTHER WAYS STAY SHUT FOR EVERY KEY.
  * Skipping a timed-out approval, editing or deleting an approval step still ahead, or saving a
@@ -1207,7 +1208,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_approvals_list",
     {
-      description: "Approvals waiting on a person: what each asks and its options. Read-only. Only a key a fleet administrator allowed to approve decides one (workflow_approval_decide, never on a run it started); otherwise tell the person where (decideAt) and wait.",
+      description: "Approvals waiting on a person: what each asks and its options. Read-only. Only a key allowed to approve (the workflow:approve scope) decides one (workflow_approval_decide, never on a run it started); otherwise tell the person where (decideAt) and wait.",
       inputSchema: {},
     },
     () =>
@@ -1329,7 +1330,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     "workflow_approval_decide",
     {
       description:
-        `Answer an approval with one of its options, as the dashboard's buttons do. Only with a key a fleet administrator allowed to approve${canApprove ? "" : " (this one is not: it is refused with APPROVAL_KEY_NOT_ALLOWED)"}, and never on a run this same key started (APPROVAL_STARTED_BY_THIS_KEY). The decision records which key made it. Take stepId and the option id from workflow_approvals_list.`,
+        `Answer an approval with one of its options, as the dashboard's buttons do. Only with a key allowed to approve, a PodoKit API key given the workflow:approve scope${canApprove ? "" : " (this one is not: it is refused with APPROVAL_KEY_NOT_ALLOWED)"}, and never on a run this same key started (APPROVAL_STARTED_BY_THIS_KEY). The decision records which key made it. Take stepId and the option id from workflow_approvals_list.`,
       inputSchema: {
         stepId: z.string().min(1).max(64).describe("The approval's stepId from workflow_approvals_list"),
         option: z.string().min(1).max(64).describe("One of the approval's option ids"),

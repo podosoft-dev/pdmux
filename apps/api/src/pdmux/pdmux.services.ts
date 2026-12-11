@@ -78,6 +78,7 @@ import { HostMcpKeysService } from "../mcp/host-mcp-keys.service";
 import { AgentKitController } from "../mcp/agent-kit.controller";
 import { McpController } from "../mcp/mcp.controller";
 import { McpAuthService } from "../mcp/mcp-auth.service";
+import { PodokitKeyIdentities } from "../mcp/podokit-key-identity";
 import { McpAuthorityService } from "../mcp/mcp-authority.service";
 import { UserMcpKey } from "../mcp/user-mcp-key.entity";
 import { UserMcpKeysService } from "../mcp/user-mcp-keys.service";
@@ -288,7 +289,8 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const authority = new McpAuthorityService(dataSource);
   const hostMcpKeys = new HostMcpKeysService(dataSource.getRepository(HostMcpKey), hosts);
   const userMcpKeys = new UserMcpKeysService(dataSource.getRepository(UserMcpKey), authority);
-  const mcpAuth = new McpAuthService(hostMcpKeys, userMcpKeys);
+  // The desktop shell turns personal API keys off and has no account page to make one.
+  const mcpAuth = new McpAuthService(hostMcpKeys, userMcpKeys, isDesktopRuntime() ? null : new PodokitKeyIdentities(authority));
   const mcp = new McpController(
     mcpAuth,
     hosts,

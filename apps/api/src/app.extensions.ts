@@ -2,8 +2,9 @@ import { desktopModule } from "./desktop/desktop.module";
 import { initializeDesktopRuntime } from "./desktop/local-auth";
 import { SETTINGS } from "./auth/auth.module";
 import { RATE_LIMIT_ROUTES } from "@podosoft/podokit-runtime";
-import type { PodokitModule, ServiceRegistry } from "./core/services";
+import { API_KEY_SCOPES, type PodokitModule, type ServiceRegistry } from "./core/services";
 import { FILE_TRANSFER_BUDGET } from "./file-transfers/file-transfer-budget";
+import { registerPdmuxKeyScopes } from "./mcp/podokit-key-identity";
 import { pdmuxModule } from "./pdmux/pdmux.module";
 import { vmModule } from "./vm/vm.module";
 import { workflowModule } from "./workflows/workflow.module";
@@ -18,6 +19,8 @@ export function configureServices(services: ServiceRegistry): void {
     await services.resolve(SETTINGS).setMany({ require2fa: false });
   }));
   services.tryResolve(RATE_LIMIT_ROUTES)?.register(FILE_TRANSFER_BUDGET);
+  const keyScopes = services.tryResolve(API_KEY_SCOPES);
+  if (keyScopes) registerPdmuxKeyScopes(keyScopes);
 }
 
 export const extensionModules: PodokitModule[] = [pdmuxModule, desktopModule, vmModule, workflowModule];
