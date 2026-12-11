@@ -2,6 +2,55 @@
 
 ## Unreleased
 
+## 0.18.0
+
+- Workflows, off until an administrator turns on `workflowsEnabled` in settings
+  (session steps also need `automationEnabled`). A workflow is a graph drawn on a
+  canvas: a start (a manual form, a schedule, a webhook or a pdmux event), session steps
+  (pick a free session, start an AI CLI with a chosen program, model and effort,
+  send it a prompt, wait for it), host commands, approvals, notices, conditions,
+  HTTP requests to a stored connection, and delays. Runs move on the job queue and
+  hold slots per session, host and account, so two runs never type into one
+  session. The list starts from a template gallery. A run is drawn on its graph
+  with each step's state; a person can pause, resume or cancel it, retry or skip a
+  step, and change a step that has not run yet. Approvals wait in an inbox in the
+  header, and a run with outside input asks before it starts. The desktop app
+  does not run workflows.
+- The dashboard says what each session is doing: an empty shell, another
+  program, an AI CLI working, waiting for you, or a draft you are typing. It reads
+  Claude Code, Codex and opencode hooks when they are installed
+  (`pdmux-agent hooks install --provider <name>`) and the screen otherwise. Pane
+  titles, the host column and the session manager show it.
+- A session can be allowed to take input from workflows and MCP tools (pane
+  menu). The agent types only when the foreground program and the screen are what
+  the request expected and nobody typed since, and a host can refuse all of it
+  with `"dispatch": false` in its agent config.
+- Notifications: pdmux events (a session waiting for you, usage thresholds,
+  workflow runs) go to email, webhook, Telegram, Slack, Discord, ntfy, Teams or
+  Pushover through PodoKit's notifier, in the recipient's language.
+- The agent reports which AI CLIs a host has installed. Settings manage AI
+  programs (how each CLI starts, its models and effort levels) and a label per
+  provider account, which usage rows now carry.
+- Claude usage: the agent can wrap Claude Code's status line to read its budget
+  (`pdmux-agent hooks install --provider claude`), and the dashboard says how to
+  turn it on.
+- MCP: workflow tools for fleet tokens, to read workflows, runs, approvals, AI
+  programs and HTTP connections and to change them (deleting asks for
+  confirmation). No tool decides an approval, and a change that removes, rewires
+  or skips one is refused with `APPROVAL_NEEDS_PERSON`. Session tools type into
+  sessions that allow it.
+- An overview page is the new home; the terminal grid moved to `/terminals`.
+  The host column is rebuilt on the shadcn Sidebar with flat rows, a host panel
+  that gives way to the list, and a menu in two columns when the labels fit. The
+  theme moved into the account menu, pages, menus and table headers have icons,
+  and counts that need a person are amber.
+- The web app keeps the language an account chose, and that language wins over
+  the shared appearance record. The Korean copy is rewritten in plain words.
+- An iOS terminal client (`apps/ios`).
+- A deleted host now leaves other open dashboards at once, and desktop
+  maintenance runs soon after start instead of an hour later.
+- Agent 0.1.43.
+
 ## 0.17.33
 
 - The gateway no longer drops the web server for 10 seconds after one failed
