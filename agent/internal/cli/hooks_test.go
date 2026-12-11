@@ -43,7 +43,13 @@ func TestHooksInstall(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		// WriteFile applies the umask, so the fixture would be 0600 under
+		// `umask 077` and the assertion below would test the umask, not the
+		// install keeping the mode (#49).
 		if err := os.WriteFile(file, []byte(original), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(file, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if out, code := runHooks(t, home, agent, "install", "--provider", "claude"); code != 0 || !strings.Contains(out, "installed") {
