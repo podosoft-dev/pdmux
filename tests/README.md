@@ -221,6 +221,18 @@ database settings from `.env.docker` and name that stack's container:
 (set -a && . ./.env.docker && set +a && E2E_POSTGRES_CONTAINER=pdmux-dev-postgres-1 bun run e2e:reset)
 ```
 
+It deletes every account except `admin@example.com` and `user@example.com`,
+and hosts labelled `e2e-*` or `pdmux-e2e*`. Before deleting, it looks for
+accounts that still reach another host, in one of their organizations or their
+personal scope. If any do, it names how many, deletes nothing, and exits 1.
+Three switches control this:
+
+- `E2E_KEEP_EMAILS=lab@example.com,me@example.com` keeps more accounts.
+- `bun run e2e:reset -- --dry-run` lists the accounts it would delete and the
+  refusal it would make, and changes nothing.
+- `bun run e2e:reset -- --force` deletes them anyway, for a stack nobody else
+  uses.
+
 ## Rate limits
 
 A whole run sends more requests than the example limits in `.env.docker.example`
