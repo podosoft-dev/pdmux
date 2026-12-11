@@ -2,7 +2,7 @@ import { describe, expect, it, mock } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { AppException } from "@podosoft/podokit-contracts";
-import type { ApiKeyIdentity } from "../auth/api-keys";
+import { checkedApiKeyRequest, type ApiKeyIdentity } from "../auth/api-keys";
 import { ApiKeyScopeRegistry } from "../core/services";
 import type { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import type { AgentExecService } from "../agents/agent-exec.service";
@@ -35,9 +35,11 @@ function key(overrides: Partial<ApiKeyIdentity> = {}): ApiKeyIdentity {
 function identities(
   verify: PodokitKeyVerifier,
   ceiling: McpTier | null = "admin",
-): { identities: PodokitKeyIdentities; ceilingFor: ReturnType<typeof mock> } {
+  serverAdmin: () => boolean = () => true,
+): { identities: PodokitKeyIdentities; ceilingFor: ReturnType<typeof mock>; isServerAdmin: ReturnType<typeof mock> } {
   const ceilingFor = mock(async (_userId: string, _scopeId: string): Promise<McpTier | null> => ceiling);
-  return { identities: new PodokitKeyIdentities({ ceilingFor }, verify), ceilingFor };
+  const isServerAdmin = mock(async (_userId: string): Promise<boolean> => serverAdmin());
+  return { identities: new PodokitKeyIdentities({ ceilingFor, isServerAdmin }, verify), ceilingFor, isServerAdmin };
 }
 
 describe("[TC-PDMCP-080] a PodoKit API key reaches MCP at its tier, capped by its person's authority now", () => {
@@ -129,8 +131,8 @@ describe("[TC-PDMCP-081] every refused key is the same 401", () => {
   });
 });
 
-describe("[TC-PDMCP-083] only a key given the workflow:approve scope answers approvals", () => {
-  it("sets canApprove from the key's scopes and nothing else", async () => {
+describe("[TC-PDMCP-083] only a key a server administrator gave the workflow:approve scope answers approvals", () => {
+  it("sets canApprove from the scope of an administrator's key and nothing else", async () => {
     const cases: Array<[string[], ApiKeyIdentity["tier"], boolean]> = [
       [[], "admin", false],
       [["other:scope"], "write", false],
@@ -142,10 +144,29 @@ describe("[TC-PDMCP-083] only a key given the workflow:approve scope answers app
     }
   });
 
-  it("registers the scope the account page offers, with its label", () => {
+  it("stops counting the scope the moment its person is no longer a server administrator", async () => {
+    let admin = true;
+    const { identities: keys, isServerAdmin } = identities(async () => key({ scopes: [WORKFLOW_APPROVE_SCOPE] }), "admin", () => admin);
+    expect(await keys.authenticate(KEY)).toMatchObject({ canApprove: true });
+    admin = false;
+    // The key still works at its tier; it only stops deciding.
+    expect(await keys.authenticate(KEY)).toMatchObject({ canApprove: false, effectiveTier: "operate" });
+    admin = true;
+    expect(await keys.authenticate(KEY)).toMatchObject({ canApprove: true });
+    expect(isServerAdmin).toHaveBeenCalledWith("user-1");
+    // A key without the scope never costs the read.
+    const plain = identities(async () => key());
+    await plain.identities.authenticate(KEY);
+    expect(plain.isServerAdmin).not.toHaveBeenCalled();
+  });
+
+  it("is a scope only an administrator can give, which PodoKit enforces when the key is made", () => {
     const registry = new ApiKeyScopeRegistry();
     registerPdmuxKeyScopes(registry);
-    expect(registry.list()).toEqual([{ id: "workflow:approve", labelKey: "workflows.scopes.approve", adminOnly: false }]);
+    expect(registry.list()).toEqual([{ id: "workflow:approve", labelKey: "workflows.scopes.approve", adminOnly: true }]);
+    const request = { name: "approver", tier: "write" as const, scopes: [WORKFLOW_APPROVE_SCOPE] };
+    expect(() => checkedApiKeyRequest(request, registry, false)).toThrow(expect.objectContaining({ code: "ADMIN_REQUIRED", statusCode: 403 }));
+    expect(checkedApiKeyRequest(request, registry, true)).toEqual([WORKFLOW_APPROVE_SCOPE]);
   });
 });
 

@@ -18,7 +18,7 @@ model reads them. This is the part a person needs.
 | issued on | a host's detail page | **Account ▸ API keys** | **Coding CLI access** (`/access`) |
 | reaches | that one machine | every host in your scope | every host in your scope |
 | levels | read / read+write | read / write / admin → MCP read / operate / admin | read / operate / admin |
-| decides approvals | no | with the `workflow:approve` scope (§11) | no |
+| decides approvals | no | when a server administrator gave it `workflow:approve` (§11) | no |
 | expiry | 30–365 days, required | up to 365 days, or none | 7–365 days, required |
 | a leak costs you | one machine | the fleet | the fleet |
 
@@ -41,8 +41,8 @@ account token (`apps/api/src/mcp/podokit-key-identity.ts`):
   demoted reaches only what they can do now.
 - **Scope.** The organization the key was made in, or the person's own machines when it was
   made outside one. `mcpUserTokens` (§9) applies to it as to a token.
-- **Approvals.** The key decides approvals only when its person gave it the
-  `workflow:approve` scope ("Decide workflow approvals") when making it (§11).
+- **Approvals.** The key decides approvals only when a server administrator gave it the
+  `workflow:approve` scope ("Decide workflow approvals") and is still one (§11).
 - **Refusals.** An unknown, revoked, expired or disabled key, a key of a banned or pending
   account, and a key whose person left its organization are all the same 401. PodoKit's
   REST routes tell the last three apart (403 `API_KEY_FORBIDDEN`); this endpoint does not,
@@ -362,15 +362,22 @@ allowed to approve (`APPROVAL_KEY_NOT_ALLOWED`, 403). The rule is checked twice:
 refuses before it reaches the gateway, and the gateway refuses again against the identity,
 so a server built without the first check still holds.
 
-A key is allowed when it is a personal API key whose person gave it the `workflow:approve`
-scope on the account page. The scope is chosen while making the key, in a session a person
-signed in to, and a key can neither make a key nor change its own scopes. Any account may
-give it (it is not `adminOnly`), because the decision it allows is one that account could
-make on the run's page. Making a separate key for deciding, and giving it to something other
+A key is allowed when a server administrator gave it the `workflow:approve` scope on the
+account page. The scope is `adminOnly`: PodoKit refuses it to anyone else when the key is
+made (`ADMIN_REQUIRED`), and a key can neither make a key nor change its own scopes. The
+role is read again on every call (`podokit-key-identity.ts`), as the tier ceiling of §4 is,
+so the key of an administrator who has since been demoted stops deciding at once and keeps
+the rest of its tier. Making a separate key for deciding, and giving it to something other
 than what starts the runs, is the point of it.
 
-⚠ **The account tokens on Coding CLI access (`/access`) are never allowed.** They have no
-scopes, and tokens made before deciding existed must not gain it. The tool is listed for an
+⚠ **A personal-fleet owner who is not a server administrator cannot approve with a key.**
+They still decide on the run's page, as before. This is the narrow start on purpose: a
+permission a credential's own holder grants is not a gate, and an administrator's grant is
+the one there is today. It can be widened later, for example to fleet administrators, without
+changing how a key presents it.
+
+⚠ **The account tokens on Coding CLI access (`/access`) are never allowed.** Their person
+mints them for themselves, and they have no scopes to carry an administrator's grant. The tool is listed for an
 operate credential all the same, because a tool that appears only for some keys of the same
 tier would tell a model nothing about why.
 

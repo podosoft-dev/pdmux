@@ -13,7 +13,10 @@ import type { McpUserIdentity } from "./user-mcp-keys.service";
  * PodoKit renders them.
  */
 
-/** The scope a person gives a key on the account page to let it answer workflow approvals. */
+/**
+ * The scope that lets a key answer workflow approvals. Only a server administrator can give it
+ * (`adminOnly`), and it counts only while the key's person still is one.
+ */
 export const WORKFLOW_APPROVE_SCOPE = "workflow:approve";
 
 /**
@@ -30,12 +33,12 @@ export function looksLikePodokitKey(plaintext: string): boolean {
 
 /** The app scopes pdmux offers on the account page, and the label each is shown with. */
 export function registerPdmuxKeyScopes(registry: ApiKeyScopeRegistry): void {
-  registry.register({ id: WORKFLOW_APPROVE_SCOPE, labelKey: "workflows.scopes.approve", adminOnly: false });
+  registry.register({ id: WORKFLOW_APPROVE_SCOPE, labelKey: "workflows.scopes.approve", adminOnly: true });
 }
 
 export class PodokitKeyIdentities {
   constructor(
-    private readonly authority: Pick<McpAuthorityService, "ceilingFor">,
+    private readonly authority: Pick<McpAuthorityService, "ceilingFor" | "isServerAdmin">,
     private readonly verify: PodokitKeyVerifier = verifyApiKey,
   ) {}
 
@@ -72,9 +75,21 @@ export class PodokitKeyIdentities {
       tier,
       effectiveTier: minTier(tier, ceiling),
       keyName: key.name ?? key.keyId,
-      // A person gave the key this scope on the account page, signed in: a key never makes a key.
-      canApprove: key.scopes.includes(WORKFLOW_APPROVE_SCOPE),
+      canApprove: await this.canApprove(key),
       credential: "api-key",
     };
+  }
+
+  /**
+   * ⚠ THE SCOPE IS NOT ENOUGH: ITS GIVER MUST STILL BE A SERVER ADMINISTRATOR. PodoKit refuses
+   * the scope to anyone else when the key is made, but the key outlives that moment, and
+   * `verifyApiKey` hands back the stored scopes without the role. So the role is read again on
+   * every call, as `AuthService.requireScope()` does on REST and as the tier ceiling does here:
+   * a key of somebody who has since been demoted stops deciding at once, and decides again if
+   * they are made an administrator again.
+   */
+  private async canApprove(key: ApiKeyIdentity): Promise<boolean> {
+    if (!key.scopes.includes(WORKFLOW_APPROVE_SCOPE)) return false;
+    return this.authority.isServerAdmin(key.userId);
   }
 }

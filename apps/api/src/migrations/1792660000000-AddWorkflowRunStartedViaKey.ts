@@ -6,8 +6,8 @@ import type { MigrationInterface, QueryRunner } from "typeorm";
  * - `startedViaKeyId`: the id of the key whose MCP call started the run. Null — every existing
  *   row, and every run a person or a trigger started — means no key did.
  *
- * A key allowed to approve (the `workflow:approve` scope) may decide approvals over MCP, but
- * never on a run it started itself: that would be the same credential asking to go through a
+ * A key a server administrator gave the `workflow:approve` scope may decide approvals over MCP,
+ * but never on a run it started itself: that would be the same credential asking to go through a
  * gate and opening it. This column is how the refusal knows. Who decided, and through which key, is in
  * the step's `decision` (jsonb), which needs no change.
  *

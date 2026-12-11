@@ -285,7 +285,7 @@ export interface FleetIdentity {
   availableTools: string[];
   /** Named so a model asks for a stronger token rather than inventing a workaround. */
   unavailableTools: { name: string; needsTier: PdmuxTier }[];
-  /** Whether this credential may decide approvals: a PodoKit API key with the `workflow:approve` scope. */
+  /** Whether this credential may decide approvals: a key a server administrator gave the `workflow:approve` scope. */
   canApprove: boolean;
   /** Read once. The first entry is the ssh rule, because it decides behaviour. */
   notes: string[];
@@ -419,8 +419,8 @@ export interface WorkflowApprovalBrief {
  * one refuse. One sentence in one place: the tool results and the API's refusals both carry it.
  */
 export const APPROVAL_GATE_NOTE =
-  "An approval is a person's gate on what an AI runs. Only a key allowed to approve (a PodoKit API key with the workflow:approve scope) " +
-  "can decide one (workflow_approval_decide), and never on a run that same key started. No credential can skip an approval, or edit or rewire " +
+  "An approval is a person's gate on what an AI runs. Only a key a server administrator gave the workflow:approve scope " +
+  "can decide one (workflow_approval_decide), and never on a run the same key started. No credential can skip an approval, or edit or rewire " +
   "the workflow so that runs no longer pass it: the gate can be gone around without deciding, so each of those is refused here. " +
   "Without such a key, tell the person where to decide (decideAt) and wait; read the run again with workflow_run_get.";
 
