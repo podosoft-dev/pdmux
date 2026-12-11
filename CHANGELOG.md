@@ -10,6 +10,9 @@
   each tracker's address and methods and says how to write its Authorization header, and
   the issue steps offer only tracker connections. The template gallery has a GitHub and a
   Jira issue queue. MCP clients set the kind on `http_connection_create` and `_update`.
+  Replacing a connection without saying its kind keeps the kind, as a header listed
+  without a value keeps its value, so a script written before kinds cannot turn a tracker
+  back into a plain connection.
 - More of the dashboard can be driven over MCP with a fleet token. An admin token
   reads and sets the application's switches (never `mcpEnabled`), defines HTTP
   connections by header name, and manages notification targets and rules; the

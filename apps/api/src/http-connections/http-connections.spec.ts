@@ -91,6 +91,23 @@ describe("[TC-PDFLOW-032] a connection says which tracker it reaches", () => {
     expect(github).toMatchObject({ kind: "github", deployment: null, siteUrl: null });
     expect((await connections.resolve(ORG, "tracker"))?.headers).toEqual({ Authorization: "Bearer s3cret" });
   });
+
+  it("keeps the kind, deployment and site when a replacement leaves them out", async () => {
+    // A client from before kinds (a script that sets one header) sends the rest back as it read
+    // it, without `kind`. Measured: that turned a Jira connection into a plain one.
+    const repository = new FakeRepository<HttpConnection>();
+    const connections = new HttpConnectionsService(repository.asRepository());
+    const fields = { baseUrl: "https://api.atlassian.com/ex/jira/c-1", methods: ["GET", "POST", "PUT"] };
+    const jira = await connections.create(ORG, input({ name: "jira", ...fields, kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net" }));
+    const kept = await connections.update(ORG, jira.id, input({ name: "jira", ...fields, headers: [{ name: "Authorization", value: "Basic bmV3" }] }));
+    expect(kept).toMatchObject({ kind: "jira", deployment: "cloud", siteUrl: "https://acme.atlassian.net" });
+    expect(await connections.resolve(ORG, "jira")).toMatchObject({ kind: "jira", headers: { Authorization: "Basic bmV3" } });
+    // A tracker's rules still hold for what is kept: Jira without PUT is refused, not saved as it.
+    expect(await codeOf(connections.update(ORG, jira.id, input({ name: "jira", ...fields, methods: ["GET", "POST"] })))).toBe("CONNECTION_INVALID");
+    // Saying the kind still changes it, and drops the other kind's settings.
+    const plain = await connections.update(ORG, jira.id, input({ name: "jira", ...fields, kind: "http" }));
+    expect(plain).toMatchObject({ kind: "http", deployment: null, siteUrl: null });
+  });
 });
 
 describe("[TC-PDFLOW-030] a request reaches only the public internet, unless its connection is internal", () => {

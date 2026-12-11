@@ -52,6 +52,25 @@ function inputOf(dto: HttpConnectionDto): HttpConnectionInput {
   };
 }
 
+/**
+ * A replacement as the update applies it. ⚠ A REQUEST WITHOUT `kind` KEEPS THE STORED ONE,
+ * with its deployment and site, as a header listed without a value keeps its value. A client
+ * written before connections had a kind sends the whole connection back without one, to change
+ * a header, and would otherwise turn a tracker into a plain connection that no issue step can
+ * use. MCP's `http_connection_update` keeps them the same way (`fleet-gateway.ts`).
+ */
+function updateInputOf(dto: HttpConnectionDto, row: HttpConnection): HttpConnectionInput {
+  const input = inputOf(dto);
+  if (dto.kind !== undefined) return input;
+  const kind = kindOf(row);
+  return {
+    ...input,
+    kind,
+    deployment: dto.deployment !== undefined ? input.deployment : kind === "jira" ? deploymentOf(row) : null,
+    siteUrl: dto.siteUrl !== undefined ? input.siteUrl : kind === "jira" ? row.siteUrl : null,
+  };
+}
+
 /** A stored kind as the code knows it; anything else is read as a plain connection. */
 function kindOf(row: HttpConnection): HttpConnectionKind {
   return row.kind === "github" || row.kind === "jira" ? row.kind : "http";
@@ -119,7 +138,7 @@ export class HttpConnectionsService {
    */
   async update(organizationId: string, id: string, dto: HttpConnectionDto): Promise<HttpConnectionView> {
     const row = await this.get(organizationId, id);
-    const input = inputOf(dto);
+    const input = updateInputOf(dto, row);
     const target = this.checked(input, row.headerNames);
     if (input.name !== row.name) {
       // The name is what workflows call it by; renaming one would strand them.
