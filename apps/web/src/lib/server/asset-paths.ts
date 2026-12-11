@@ -10,4 +10,8 @@
  */
 export const APP_ASSET_PATHS: readonly string[] = [
   "/agent",
+  // The MCP endpoint proxies to the API, which authenticates the bearer key itself. Without
+  // this entry every MCP call made two lookups first, and a 429 on the session lookup came
+  // back to the MCP client as a 503.
+  "/mcp",
 ];

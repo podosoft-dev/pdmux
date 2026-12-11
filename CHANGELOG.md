@@ -26,6 +26,9 @@
   still holds the session's input. Before, `session_screen` answered `SESSION_LEASED`,
   so an approval asking someone to answer the AI could not be decided over MCP with the
   question in view.
+- An MCP call no longer makes the web server look up a session and the site settings
+  first. The API checks the key itself, and a rate-limited session lookup turned into
+  a 503 for the MCP client.
 
 ## 0.18.0
 
