@@ -398,7 +398,7 @@
 
 {#snippet sessionBody(session: ManagedSession)}
   {@const tone = session.activity?.tone ?? null}
-  <span class="min-w-0 flex-1 truncate">{session.name}</span>
+  <span class="min-w-0 flex-1 truncate" title={session.name}>{session.name}</span>
   {#if tone && SPOKEN.has(tone)}
     <Badge
       variant={tone === "attention" ? "default" : "outline"}
@@ -440,7 +440,7 @@
         {#snippet child({ props })}
           <Sidebar.MenuButton {...props} class={ROW} data-pdmux-fold data-pdmux-item="host" aria-label={[host.name, reachLabel(state), waitingHere > 0 ? fmt(copy.needsYou, { count: waitingHere }) : "", host.update?.label ?? "", host.power?.label ?? ""].filter(Boolean).join(" · ")}>
             <ReachDot {state} label={reachLabel(state)} class="size-4" />
-            <span class="min-w-0 flex-1 truncate" data-pdmux-name>{host.name}</span>
+            <span class="min-w-0 flex-1 truncate" data-pdmux-name title={host.name}>{host.name}</span>
             {#if waitingHere > 0}
               <AttentionCount count={waitingHere} data-pdmux-needs={waitingHere} />
             {/if}

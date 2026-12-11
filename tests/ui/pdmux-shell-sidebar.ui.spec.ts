@@ -110,12 +110,18 @@ test.describe("[TC-PDWEB-065] the column is the app's shadcn Sidebar", () => {
     await expect(down.getByTestId("reach-dot")).not.toHaveAttribute("data-reach", "online");
     await expect(build.locator("[data-pdmux-needs]")).toHaveText("1");
     await expect(build.locator("[data-pdmux-fold]")).toHaveAccessibleName(/column-build/);
+    // A name the column truncates is whole on hover. The cards carried a title; the first
+    // Sidebar rows dropped it, and only the desktop release smoke (TC-PDDESKTOP-017) noticed.
+    await expect(build.locator("[data-pdmux-name]")).toHaveAttribute("title", "column-build");
 
     await expand(page, BUILD.id as string);
     const sessions = build.locator("[data-pdmux-item='session']");
     await expect(sessions).toHaveCount(3);
     expect(await sessions.evaluateAll((nodes) => nodes.map((node) => node.tagName))).toEqual(["BUTTON", "BUTTON", "BUTTON"]);
     await expect(sessions.filter({ hasText: "col-waiting" }).locator("[data-tone]")).toHaveAttribute("data-tone", "attention");
+    // Each session's own name, whatever order the column sorts them in.
+    expect(await sessions.evaluateAll((nodes) => nodes.map((node) => [node.querySelector("span.truncate")?.textContent?.trim(), node.querySelector("span.truncate")?.getAttribute("title")])))
+      .toEqual(expect.arrayContaining([["col-waiting", "col-waiting"], ["col-busy", "col-busy"], ["col-shell", "col-shell"]]));
 
     await sessions.filter({ hasText: "col-waiting" }).click();
     await expect(page).toHaveURL((url) => url.pathname === "/terminals");
