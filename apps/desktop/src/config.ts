@@ -36,6 +36,19 @@ export const DEFAULT_DESKTOP_CONFIG: LocalDesktopConfig = {
   backupRetention: 5,
 };
 
+/**
+ * The window's first screen.
+ *
+ * A local profile opens on the terminal workspace: `/` became the overview dashboard
+ * (2026-12-10), the grid moved to `/terminals`, and the server it starts is this release's own.
+ * A remote server is whatever version somebody deployed, and one from before that move has no
+ * `/terminals`, so the window would open on a 404. Remote mode opens the address as configured
+ * and the server chooses its own first screen.
+ */
+export function desktopStartUrl(appUrl: string, mode: DesktopConfig["mode"]): string {
+  return mode === "remote" ? new URL(appUrl).href : new URL("/terminals", appUrl).href;
+}
+
 export function parseDesktopConfig(value: unknown): DesktopConfig {
   if (value === undefined || value === null) return { ...DEFAULT_DESKTOP_CONFIG };
   return z.discriminatedUnion("mode", [localConfig, remoteConfig]).parse(value);

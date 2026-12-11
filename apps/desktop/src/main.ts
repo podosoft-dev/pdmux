@@ -18,7 +18,7 @@ import { mkdirSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { userDataDirectory } from "./user-data.js";
 import { BackupService } from "./backup.js";
-import { loadDesktopConfig, type DesktopConfig } from "./config.js";
+import { desktopStartUrl, loadDesktopConfig, type DesktopConfig } from "./config.js";
 import { desktopMessages } from "./i18n.js";
 import { logError } from "./log.js";
 import { certificateMatches, isAllowedAppNavigation, isAllowedExternalUrl, isAllowedFontPermission } from "./security.js";
@@ -40,15 +40,6 @@ let pendingDeepLink: string | undefined;
 let quitting = false;
 let restartAttempts = 0;
 let runtimeStop: Promise<void> | undefined;
-
-/**
- * The window's first screen: the terminal workspace. `/` became the overview dashboard
- * (2026-12-10) and the grid moved to `/terminals`; the desktop app is opened to work in its
- * terminals, and its smoke flows start there, so it keeps opening on them.
- */
-function startUrl(appUrl: string): string {
-  return new URL("/terminals", appUrl).href;
-}
 
 function stopRuntime(): Promise<void> {
   if (runtimeStop) return runtimeStop;
@@ -204,7 +195,7 @@ async function initialize(): Promise<void> {
           await localAgent?.start();
           fileTransfers?.setAppUrl(webUrl);
           await cloud?.setAppUrl(webUrl);
-          return mainWindow?.loadURL(startUrl(webUrl));
+          return mainWindow?.loadURL(desktopStartUrl(webUrl, "local"));
         }).catch((error: unknown) => {
           logError("Restart desktop runtime", error);
         });
@@ -291,7 +282,7 @@ async function initialize(): Promise<void> {
     { type: "separator" },
     { label: messages.quit, click: () => { quitting = true; app.quit(); } },
   ]));
-  await window.loadURL(localAgent?.status().phase === "failed" ? new URL("/connection", appUrl).href : startUrl(appUrl));
+  await window.loadURL(localAgent?.status().phase === "failed" ? new URL("/connection", appUrl).href : desktopStartUrl(appUrl, config.mode));
   void updater.check().catch((error: unknown) => logError("Check desktop update", error));
 }
 

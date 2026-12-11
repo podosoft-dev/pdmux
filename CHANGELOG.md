@@ -44,6 +44,8 @@
   that gives way to the list, and a menu in two columns when the labels fit. The
   theme moved into the account menu, pages, menus and table headers have icons,
   and counts that need a person are amber.
+  The desktop app opens on the grid; in remote mode it opens the configured address, so a
+  server older than this release does not start the window on a missing page.
 - The web app keeps the language an account chose, and that language wins over
   the shared appearance record. The Korean copy is rewritten in plain words.
 - An iOS terminal client (`apps/ios`).

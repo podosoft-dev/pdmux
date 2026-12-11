@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { DEFAULT_DESKTOP_CONFIG, parseDesktopConfig } from "./config.js";
+import { DEFAULT_DESKTOP_CONFIG, desktopStartUrl, parseDesktopConfig } from "./config.js";
 import { desktopMessages } from "./i18n.js";
 
 describe("[TC-PDDESKTOP-004] desktop configuration", () => {
@@ -25,6 +25,14 @@ describe("[TC-PDDESKTOP-004] desktop configuration", () => {
       certificatePins: ["AA".repeat(32)],
       closeToTray: true,
     });
+  });
+
+  it("opens the local workspace on its terminals and a remote server where it is configured", () => {
+    // The bundled server is this release's, so its grid is at `/terminals`. A remote server may
+    // predate that route; opening it there would start the window on a 404.
+    expect(desktopStartUrl("http://127.0.0.1:40297", "local")).toBe("http://127.0.0.1:40297/terminals");
+    expect(desktopStartUrl("https://example.com", "remote")).toBe("https://example.com/");
+    expect(desktopStartUrl("https://example.com/pdmux", "remote")).toBe("https://example.com/pdmux");
   });
 
   it("rejects plaintext remotes, missing pins, and unknown keys", () => {

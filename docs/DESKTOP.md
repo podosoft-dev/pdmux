@@ -205,6 +205,10 @@ bytes before comparison. The configured hostname and one of the pins must both m
 the application origin; other HTTPS links open in the operating-system browser, while plaintext and
 custom-scheme navigation is denied. Changing a certificate requires updating the pin deliberately.
 
+The window opens the configured address and the server chooses its first screen. A local profile
+opens on `/terminals` instead, because its bundled server is the same release; a remote server may
+be older and have no such route.
+
 ## Building installers
 
 Installers are built on their native GitHub-hosted operating systems by
