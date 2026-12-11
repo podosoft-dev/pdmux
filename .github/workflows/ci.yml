@@ -109,8 +109,8 @@ jobs:
       # hostname would be an information disclosure, so the check is a gate.
       - name: generalization audit
         run: bun run audit:generic
-      - name: generalization audit tests
-        run: bun run test:audit
+      - name: tools tests
+        run: bun run test:tools
 
   migration-images:
     name: migration image (${{ matrix.arch }})

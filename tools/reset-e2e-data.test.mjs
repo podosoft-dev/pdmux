@@ -24,7 +24,7 @@ function run(argv, { env = {}, inUse = [] } = {}) {
   return { code, db, output: lines.join("\n") };
 }
 
-it("[TC-PDE2E-RESET-001] adds E2E_KEEP_EMAILS to the keep list", () => {
+it("[TC-PDADMIN-054] adds E2E_KEEP_EMAILS to the keep list", () => {
   expect(keepEmails({ E2E_KEEP_EMAILS: " lab@example.com, ,o'brien@example.com " })).toEqual([
     "admin@example.com",
     "user@example.com",
@@ -39,7 +39,7 @@ it("[TC-PDE2E-RESET-001] adds E2E_KEEP_EMAILS to the keep list", () => {
   }
 });
 
-it("[TC-PDE2E-RESET-002] refuses and deletes nothing when an account still reaches a kept host", () => {
+it("[TC-PDADMIN-055] refuses and deletes nothing when an account still reaches a kept host", () => {
   const { code, db, output } = run([], { inUse: ["lab@example.com"] });
   expect(code).not.toBe(0);
   expect(db.deletes()).toEqual([]);
@@ -48,13 +48,13 @@ it("[TC-PDE2E-RESET-002] refuses and deletes nothing when an account still reach
   expect(output).toContain("--force");
 });
 
-it("[TC-PDE2E-RESET-003] --force deletes even accounts that reach a kept host", () => {
+it("[TC-PDADMIN-056] --force deletes even accounts that reach a kept host", () => {
   const { code, db } = run(["--force"], { inUse: ["lab@example.com"] });
   expect(code).toBe(0);
   expect(db.deletes().some((sql) => sql.startsWith('DELETE FROM "user"'))).toBe(true);
 });
 
-it("[TC-PDE2E-RESET-004] --dry-run lists the accounts and the refusal without deleting", () => {
+it("[TC-PDADMIN-057] --dry-run lists the accounts and the refusal without deleting", () => {
   const { code, db, output } = run(["--dry-run"], { inUse: ["lab@example.com"] });
   expect(code).not.toBe(0);
   expect(db.deletes()).toEqual([]);
@@ -62,7 +62,7 @@ it("[TC-PDE2E-RESET-004] --dry-run lists the accounts and the refusal without de
   expect(output).toContain("would refuse");
 });
 
-it("[TC-PDE2E-RESET-005] looks for kept hosts in the account's organizations and personal scope", () => {
+it("[TC-PDADMIN-058] looks for kept hosts in the account's organizations and personal scope", () => {
   const sql = inUseAccountsSql(["admin@example.com"]);
   expect(sql).toContain("member");
   expect(sql).toContain("'personal:' || u.id");
