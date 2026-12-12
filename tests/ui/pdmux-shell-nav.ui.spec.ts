@@ -166,8 +166,14 @@ test("[TC-PDWEB-061] page titles, workflow tabs, trigger kinds and run states sh
     });
     expect(created.status(), await created.text()).toBe(201);
     id = ((await created.json()) as { id: string }).id;
-    const started = await request.post(`/api/workflows/${id}/runs`, { data: { inputs: {} } });
-    expect(started.status(), await started.text()).toBe(202);
+    // The API reads the workflows switch through a 3-second cache: retry a start it refuses.
+    let started = await request.post(`/api/workflows/${id}/runs`, { data: { inputs: {} } });
+    await expect
+      .poll(async () => {
+        if (started.status() === 403) started = await request.post(`/api/workflows/${id}/runs`, { data: { inputs: {} } });
+        return started.status();
+      }, { timeout: 10_000 })
+      .toBe(202);
     const runId = ((await started.json()) as { run: { id: string } }).run.id;
     await expect
       .poll(async () => ((await (await request.get(`/api/workflows/runs/${runId}`)).json()) as { run: { status: string } }).run.status, { timeout: 20_000 })
