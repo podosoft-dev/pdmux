@@ -2006,7 +2006,7 @@
       },
       "notify": {
         "label": "알림",
-        "description": "소유자에게 알립니다."
+        "description": "알림 규칙이 정한 곳으로 알림을 보냅니다."
       },
       "condition": {
         "label": "조건",

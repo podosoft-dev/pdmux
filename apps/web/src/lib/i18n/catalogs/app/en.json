@@ -2006,7 +2006,7 @@
       },
       "notify": {
         "label": "Notify",
-        "description": "Tells the owner something."
+        "description": "Sends a notification wherever the notification rules send it."
       },
       "condition": {
         "label": "Condition",

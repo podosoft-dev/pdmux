@@ -84,7 +84,7 @@ fills in a form for it.
 | `lease.release` | gives the session back | `released` |
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command` | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch | `decision`, `decidedBy` |
-| `notify` | tells the owner (`title`, `message`, `level`) | `title` |
+| `notify` | sends a notification (`title`, `message`, `level`) wherever the notification rules send the `workflow.notify` event (below) | `title` |
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
 | `delay` | waits `ms` | `waitedMs` |
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
