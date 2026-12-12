@@ -3,7 +3,7 @@
  *
  * An author writes an approval once (`title`, `message`, each option's `label`) and may add
  * the same words in other languages: `localized: { ko: { title, message } }` on the node and
- * `labels: { ko: "보류" }` on an option. The engine keeps both in the waiting step's output,
+ * `labels: { ko: "…" }` on an option. The engine keeps both in the waiting step's output,
  * and every place that shows the approval (its card, a notification, the run's record, a late
  * answer's refusal) picks the words here, so a reader never sees one language on the card and
  * another in the chat.
