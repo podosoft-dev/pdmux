@@ -184,7 +184,8 @@ test("[TC-PDWEB-061] page titles, workflow tabs, trigger kinds and run states sh
 
     // The editor: its title and its three tabs.
     await ready(page, `/workflows/${id}`);
-    await expect(page.getByTestId("workflow-editor-title").locator("svg[data-label-icon='page']")).toHaveAttribute("aria-hidden", "true");
+    // Page titles carry no icon (docs/DESIGN.md); the tabs keep theirs.
+    await expect(page.getByTestId("workflow-editor-title").locator("svg[data-label-icon='page']")).toHaveCount(0);
     for (const word of ["Editor", "Runs", "Settings"]) {
       await expectIconBeside(page.getByRole("tab", { name: word, exact: true }), word);
     }

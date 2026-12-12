@@ -1780,7 +1780,6 @@
       "deleteNode": "Delete node",
       "problems": "Problems",
       "problemCount": "{count} problems",
-      "noProblems": "No problems",
       "unsaved": "Unsaved changes",
       "leaveTitle": "Leave without saving?",
       "leaveWarning": "Your changes to this workflow are not saved and will be lost.",
@@ -1792,7 +1791,14 @@
       "nodeProblems": "{count} problems on this node",
       "runsLink": "Open the run list",
       "zoomIn": "Zoom in",
-      "zoomOut": "Zoom out"
+      "zoomOut": "Zoom out",
+      "tools": "Graph tools",
+      "viewTools": "View",
+      "zoomLevel": "Zoom level",
+      "more": "More",
+      "stateOn": "On",
+      "stateOff": "Off",
+      "readOnlyChip": "Read only"
     },
     "sheet": {
       "name": "Name",

@@ -1780,7 +1780,6 @@
       "deleteNode": "노드 삭제",
       "problems": "문제",
       "problemCount": "문제 {count}개",
-      "noProblems": "문제 없음",
       "unsaved": "저장 안 됨",
       "leaveTitle": "저장하지 않고 나갈까요?",
       "leaveWarning": "이 워크플로의 변경이 저장되지 않았고 사라집니다.",
@@ -1792,7 +1791,14 @@
       "nodeProblems": "이 노드의 문제 {count}개",
       "runsLink": "실행 목록 열기",
       "zoomIn": "확대",
-      "zoomOut": "축소"
+      "zoomOut": "축소",
+      "tools": "그래프 도구",
+      "viewTools": "보기",
+      "zoomLevel": "확대 비율",
+      "more": "더 보기",
+      "stateOn": "켜짐",
+      "stateOff": "꺼짐",
+      "readOnlyChip": "읽기 전용"
     },
     "sheet": {
       "name": "이름",

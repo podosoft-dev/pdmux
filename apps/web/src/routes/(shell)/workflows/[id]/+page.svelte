@@ -1,5 +1,4 @@
 <script lang="ts">
-  import LabelIcon from "#lib/components/label-icon.svelte";
   /**
    * One workflow: the graph editor, its runs and its settings.
    *
@@ -8,27 +7,34 @@
    * the API runs on save — judges it on every change. Save sends the draft as the next
    * version and is off while the parser has anything to say, so a save the server would
    * refuse is not offered.
+   *
+   * ⚠ ONE ROW ABOVE THE GRAPH (2026-12 redesign). Back, title, state, the tabs, the notices
+   * as chips and the actions share one 48px header; the graph's own tools float inside it.
+   * Four stacked rows once started the canvas at 137px (217px on a phone).
    */
   import { beforeNavigate, goto, invalidate } from "$app/navigation";
   import { page } from "$app/state";
   import { untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
+  import { SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
   import { toast } from "svelte-sonner";
-  import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import HistoryIcon from "@lucide/svelte/icons/history";
   import PenLineIcon from "@lucide/svelte/icons/pen-line";
   import SettingsIcon from "@lucide/svelte/icons/settings";
-  import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import BracesIcon from "@lucide/svelte/icons/braces";
+  import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
+  import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
+  import TagIcon from "@lucide/svelte/icons/tag";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
-  import LayoutGridIcon from "@lucide/svelte/icons/layout-grid";
+  import WandSparklesIcon from "@lucide/svelte/icons/wand-sparkles";
   import PlayIcon from "@lucide/svelte/icons/play";
   import PlusIcon from "@lucide/svelte/icons/plus";
-  import SaveIcon from "@lucide/svelte/icons/save";
   import type { WorkflowDefinition } from "@pdmux/core";
-  import * as Alert from "#lib/components/ui/alert/index.js";
-  import { Badge } from "#lib/components/ui/badge/index.js";
   import WorkflowListColumn from "#lib/workflows/components/workflow-list-column.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
+  import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import StatusChip from "#lib/components/status-chip.svelte";
   import * as Popover from "#lib/components/ui/popover/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
@@ -65,8 +71,10 @@
     });
   });
 
+  /** The shell's phone layout: the header wraps and the node panel docks under the graph. */
+  const phone = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`, untrack(() => data.phoneHint));
   const editable = $derived(detail.ownerId === data.user.id || data.canManage);
-  const problemsLabel = $derived(editor.issues.length > 0 ? fmt(copy.editor.problemCount, { count: editor.issues.length }) : copy.editor.noProblems);
+  const problemsLabel = $derived(fmt(copy.editor.problemCount, { count: editor.issues.length }));
   // `?tab=runs` comes back from a run's screen to the list it was opened from.
   const requestedTab = untrack(() => page.url.searchParams.get("tab"));
   let tab = $state(requestedTab === "runs" || requestedTab === "settings" ? requestedTab : "editor");
@@ -199,141 +207,165 @@
 <svelte:head><title>{detail.name} · {copy.title} · PDMux</title></svelte:head>
 <svelte:window onkeydown={keydown} />
 
-<!-- Scrolls rather than clips when a short screen cannot fit the graph's minimum height. -->
+<!--
+  The tabs wrap the whole page so their list can sit in the header. Below the shell's phone
+  width the header wraps: the first row keeps back, title and actions (44px), the tabs take
+  a row of their own (36px), and the canvas starts at 80px.
+-->
 <div class="flex h-full min-h-0" data-pdmux-region="page">
 <WorkflowListColumn current={detail.id} reloadKey={runsKey + listKey} />
-<div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4" data-testid="workflow-editor-page">
-  <!--
-    Below `sm` the title has the first row to itself and the badges share the second with
-    the actions, which drop their words there: on one row at 320px the title was squeezed
-    to its first letter.
-  -->
-  <div class="flex shrink-0 flex-wrap items-center gap-2">
-    <div class="flex min-w-0 basis-full items-center gap-2 sm:max-w-[55%] sm:basis-auto">
-      <Button href="/workflows" variant="outline" size="sm" class="size-11 shrink-0 p-0 sm:h-7 sm:w-auto sm:px-2.5 pointer-coarse:h-11" aria-label={copy.editor.back} data-testid="workflow-back">
-        <ArrowLeftIcon class="size-4" aria-hidden="true" /><span class="hidden sm:inline">{copy.editor.back}</span>
-      </Button>
-      <h1 class="flex min-w-0 items-center gap-2 text-lg font-semibold sm:text-xl" data-testid="workflow-editor-title"><LabelIcon icon={WorkflowIcon} size="page" class="size-5" /><span class="min-w-0 truncate">{editor.draft.name || detail.name}</span></h1>
+<Tabs.Root bind:value={tab} class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-0" data-testid="workflow-editor-page">
+  <header
+    class="flex shrink-0 flex-wrap items-center gap-x-1 border-b pl-1 min-[900px]:h-12 min-[900px]:flex-nowrap min-[900px]:gap-x-2 min-[900px]:pr-3 min-[900px]:pl-2"
+    data-testid="workflow-editor-header"
+  >
+    <Button href="/workflows" variant="ghost" size="icon" class="size-11 shrink-0 min-[900px]:size-8" aria-label={copy.editor.back} title={copy.editor.back} data-testid="workflow-back">
+      <ChevronLeftIcon class="size-5 min-[900px]:size-4" aria-hidden="true" />
+    </Button>
+    <h1 class="h-11 min-w-0 flex-1 truncate text-base leading-[2.75rem] font-semibold min-[900px]:h-auto min-[900px]:flex-initial min-[900px]:leading-normal" title={editor.draft.name || detail.name} data-testid="workflow-editor-title">{editor.draft.name || detail.name}</h1>
+    <span class="sr-only" data-testid="workflow-version">{fmt(copy.editor.version, { version: detail.currentVersion })}</span>
+    <StatusChip kind={detail.enabled ? "success" : "idle"} class="hidden min-[900px]:inline-flex"><span data-testid="workflow-enabled-chip">{detail.enabled ? copy.editor.stateOn : copy.editor.stateOff}</span></StatusChip>
+    <div class="order-last flex h-[35px] w-full items-stretch border-t px-3 min-[900px]:order-none min-[900px]:ml-3 min-[900px]:h-12 min-[900px]:w-auto min-[900px]:border-0 min-[900px]:px-0">
+      <Tabs.List class="h-full gap-5 rounded-none bg-transparent p-0">
+        {@render tabTrigger("editor", PenLineIcon, copy.editor.tabs.editor, false)}
+        {@render tabTrigger("runs", HistoryIcon, copy.editor.tabs.runs, false)}
+        {@render tabTrigger("settings", SettingsIcon, copy.editor.tabs.settings, editor.index.general.length > 0)}
+      </Tabs.List>
     </div>
-    <div class="flex min-w-0 items-center gap-2">
-      <Badge variant="secondary" class="shrink-0" data-testid="workflow-version">{fmt(copy.editor.version, { version: detail.currentVersion })}</Badge>
-      {#if editor.dirty}<Badge variant="outline" class="shrink-0" data-testid="workflow-dirty">{copy.editor.unsaved}</Badge>{/if}
-    </div>
-    <div class="ml-auto flex shrink-0 items-center gap-2">
+    {#if !phone.current}
+      <div class="flex min-w-0 items-center gap-1.5">
+        {@render notices()}
+      </div>
+    {/if}
+    <div class="ml-auto flex shrink-0 items-center gap-1 min-[900px]:gap-2">
       {#if editable}
-        <Button variant="outline" size="sm" class="pointer-coarse:h-11" disabled={editor.dirty} title={editor.dirty ? copy.editor.saveFirst : undefined} aria-label={copy.editor.testRun} onclick={() => (runOpen = true)} data-testid="workflow-test-run">
-          <PlayIcon class="size-4" aria-hidden="true" /><span class="hidden sm:inline">{copy.editor.testRun}</span>
+        <Button variant="outline" class="max-[899px]:hidden" disabled={editor.dirty} title={editor.dirty ? copy.editor.saveFirst : undefined} onclick={() => (runOpen = true)} data-testid="workflow-test-run">
+          <PlayIcon class="size-4" aria-hidden="true" />{copy.editor.testRun}
         </Button>
-        <Button size="sm" class="pointer-coarse:h-11" disabled={saving || !editor.dirty || editor.issues.length > 0} onclick={save} data-testid="workflow-save">
-          <SaveIcon class="size-4" aria-hidden="true" />{saving ? copy.editor.saving : copy.editor.save}
+        <Button class="pointer-coarse:h-9" disabled={saving || !editor.dirty || editor.issues.length > 0} onclick={save} data-testid="workflow-save">
+          {saving ? copy.editor.saving : copy.editor.save}
         </Button>
       {/if}
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger>
+          {#snippet child({ props })}
+            <Button {...props} variant="ghost" size="icon" class="size-11 min-[900px]:size-8" aria-label={copy.editor.more} title={copy.editor.more} data-testid="workflow-more">
+              <EllipsisIcon class="size-4" aria-hidden="true" />
+            </Button>
+          {/snippet}
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="end" class="min-w-48">
+          <DropdownMenu.Label class="text-muted-foreground flex items-center gap-2 text-xs font-normal"><PopupIcon icon={TagIcon} /><span>{fmt(copy.editor.version, { version: detail.currentVersion })}</span></DropdownMenu.Label>
+          <DropdownMenu.Separator />
+          {#if editable}
+            <DropdownMenu.Item class="min-[900px]:hidden" disabled={editor.dirty} onSelect={() => (runOpen = true)} data-testid="workflow-test-run-menu"><PopupIcon icon={PlayIcon} />{copy.editor.testRun}</DropdownMenu.Item>
+          {/if}
+          <DropdownMenu.Item onSelect={() => (jsonOpen = true)} data-testid="workflow-json-open"><PopupIcon icon={BracesIcon} />{copy.editor.json}</DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
     </div>
-  </div>
+  </header>
 
-  {#if !editable}
-    <Alert.Root class="shrink-0" data-testid="workflow-readonly"><Alert.Description>{copy.editor.readOnly}</Alert.Description></Alert.Root>
-  {/if}
+  <!-- A phone has no room for the notices in the header's first row; they sit over the canvas instead. -->
+  <Tabs.Content value="editor" class="relative flex min-h-0 flex-1 flex-col min-[900px]:flex-row">
+    <div class="relative min-h-0 min-w-0 flex-1" data-testid="workflow-canvas-frame">
+      <WorkflowCanvas
+        definition={editor.draft}
+        issues={editor.index}
+        {editable}
+        {fitKey}
+        tools={editable ? canvasTools : undefined}
+        onNodeClick={select}
+        onPaneClick={() => (editor.selected = null)}
+        onConnect={(from, to) => change(connect(editor.draft, from, to))}
+        onMove={(positions) => change(moveNodes(editor.draft, positions))}
+        onDelete={remove}
+        onInsert={insert}
+        onEdgeCondition={(edgeId, when) => change(setEdgeCondition(editor.draft, edgeId, when))}
+      />
+      {#if phone.current}
+        <div class="pointer-events-none absolute top-2 right-2 flex flex-wrap justify-end gap-1.5 [&>*]:pointer-events-auto">
+          {@render notices()}
+        </div>
+      {/if}
+    </div>
+  </Tabs.Content>
 
-  <Tabs.Root bind:value={tab} class="flex min-h-0 flex-1 flex-col">
-    <Tabs.List class="shrink-0">
-      <Tabs.Trigger value="editor" data-testid="workflow-tab-editor"><PenLineIcon aria-hidden="true" />{copy.editor.tabs.editor}</Tabs.Trigger>
-      <Tabs.Trigger value="runs" data-testid="workflow-tab-runs"><HistoryIcon aria-hidden="true" />{copy.editor.tabs.runs}</Tabs.Trigger>
-      <Tabs.Trigger value="settings" data-testid="workflow-tab-settings">
-        <SettingsIcon aria-hidden="true" />{copy.editor.tabs.settings}
-        {#if editor.index.general.length > 0}<CircleAlertIcon class="text-destructive size-3.5" aria-hidden="true" />{/if}
-      </Tabs.Trigger>
-    </Tabs.List>
+  <Tabs.Content value="runs" class="min-h-0 flex-1 overflow-y-auto p-4">
+    <WorkflowRuns workflowId={detail.id} reloadKey={runsKey} />
+  </Tabs.Content>
 
-    <Tabs.Content value="editor" class="flex min-h-0 flex-1 flex-col gap-2">
-      <div class="flex shrink-0 flex-wrap items-center gap-2" data-testid="workflow-toolbar">
-        {#if editable}
-          <Popover.Root bind:open={paletteOpen}>
-            <Popover.Trigger>
-              {#snippet child({ props })}
-                <Button {...props} size="sm" variant="outline" class="pointer-coarse:h-11" data-testid="workflow-add-node"><PlusIcon class="size-4" aria-hidden="true" />{copy.editor.addNode}</Button>
-              {/snippet}
-            </Popover.Trigger>
-            <Popover.Content align="start" class="w-72 p-1 max-h-[min(60dvh,var(--bits-popover-content-available-height))] overflow-y-auto" data-testid="workflow-add-node-menu">
-              <NodePalette onPick={add} />
-            </Popover.Content>
-          </Popover.Root>
-          <Button size="sm" variant="outline" class="pointer-coarse:h-11" aria-label={copy.editor.tidy} title={copy.editor.tidy} onclick={tidy} data-testid="workflow-tidy"><LayoutGridIcon class="size-4" aria-hidden="true" /><span class="hidden sm:inline">{copy.editor.tidy}</span></Button>
-        {/if}
-        <Button size="sm" variant="outline" class="pointer-coarse:h-11" aria-label={copy.editor.json} title={copy.editor.json} onclick={() => (jsonOpen = true)} data-testid="workflow-json-open"><BracesIcon class="size-4" aria-hidden="true" /><span class="hidden sm:inline">{copy.editor.json}</span></Button>
-        <Popover.Root bind:open={problemsOpen}>
-          <Popover.Trigger>
-            {#snippet child({ props })}
+  <Tabs.Content value="settings" class="min-h-0 flex-1 overflow-y-auto p-4">
+    <WorkflowSettings {editor} {detail} hosts={data.hosts} {editable} onEnabledChange={setEnabled} />
+  </Tabs.Content>
+</Tabs.Root>
+</div>
+
+{#snippet tabTrigger(value: string, Icon: typeof PenLineIcon, label: string, flagged: boolean)}
+  <Tabs.Trigger
+    {value}
+    class="text-muted-foreground data-[state=active]:text-foreground data-[state=active]:border-foreground h-full flex-none rounded-none border-0 border-b-2 border-transparent px-0 text-ui data-[state=active]:bg-transparent data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent"
+    data-testid={`workflow-tab-${value}`}
+  >
+    <Icon aria-hidden="true" />{label}
+    {#if flagged}<CircleAlertIcon class="text-status-danger size-3.5" aria-hidden="true" />{/if}
+  </Tabs.Trigger>
+{/snippet}
+
+<!-- Notices are states, not actions: chips, never a row of their own (2026-12 redesign). -->
+{#snippet notices()}
+  {#if editor.issues.length > 0}
+    <Popover.Root bind:open={problemsOpen}>
+      <Popover.Trigger>
+        {#snippet child({ props })}
+          <button {...props} class="rounded-md focus-visible:ring-ring/50 outline-none focus-visible:ring-3 pointer-coarse:min-h-11" aria-label={problemsLabel} data-testid="workflow-problems" data-count={editor.issues.length}>
+            <StatusChip kind="danger" icon={CircleAlertIcon}>{problemsLabel}</StatusChip>
+          </button>
+        {/snippet}
+      </Popover.Trigger>
+      <Popover.Content align="start" class="max-h-[min(20rem,var(--bits-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto p-2" data-testid="workflow-problems-list">
+        <ul class="grid gap-1">
+          {#each editor.issues as issue, index (index)}
+            <li>
               <Button
-                {...props}
+                variant="ghost"
                 size="sm"
-                variant={editor.issues.length > 0 ? "destructive" : "ghost"}
-                class="pointer-coarse:h-11"
-                aria-label={problemsLabel}
-                data-testid="workflow-problems"
-                data-count={editor.issues.length}
+                class="h-auto w-full justify-start py-1 text-left font-normal whitespace-normal"
+                onclick={() => {
+                  problemsOpen = false;
+                  if (issue.nodeId) select(issue.nodeId);
+                  else if (!issue.edgeId) tab = "settings";
+                }}
               >
-                <CircleAlertIcon class="size-4" aria-hidden="true" /><span class="tabular-nums sm:hidden">{editor.issues.length}</span><span class="hidden sm:inline">{problemsLabel}</span>
+                <span class="grid gap-0.5">
+                  <span class="text-muted-foreground font-mono text-2xs">{issue.nodeId ?? issue.edgeId ?? issue.path}</span>
+                  <span class="text-xs">{issueText(issue, copy)}</span>
+                </span>
               </Button>
-            {/snippet}
-          </Popover.Trigger>
-          <Popover.Content align="start" class="max-h-[min(20rem,var(--bits-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto p-2" data-testid="workflow-problems-list">
-            {#if editor.issues.length === 0}
-              <p class="text-muted-foreground text-sm">{copy.editor.noProblems}</p>
-            {:else}
-              <ul class="grid gap-1">
-                {#each editor.issues as issue, index (index)}
-                  <li>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      class="h-auto w-full justify-start py-1 text-left font-normal whitespace-normal"
-                      onclick={() => {
-                        problemsOpen = false;
-                        if (issue.nodeId) select(issue.nodeId);
-                        else if (!issue.edgeId) tab = "settings";
-                      }}
-                    >
-                      <span class="grid gap-0.5">
-                        <span class="text-muted-foreground font-mono text-[0.6875rem]">{issue.nodeId ?? issue.edgeId ?? issue.path}</span>
-                        <span class="text-xs">{issueText(issue, copy)}</span>
-                      </span>
-                    </Button>
-                  </li>
-                {/each}
-              </ul>
-            {/if}
-          </Popover.Content>
-        </Popover.Root>
-      </div>
-      <div class="bg-background min-h-80 flex-1 overflow-hidden rounded-md border" data-testid="workflow-canvas-frame">
-        <WorkflowCanvas
-          definition={editor.draft}
-          issues={editor.index}
-          {editable}
-          {fitKey}
-          onNodeClick={select}
-          onPaneClick={() => (editor.selected = null)}
-          onConnect={(from, to) => change(connect(editor.draft, from, to))}
-          onMove={(positions) => change(moveNodes(editor.draft, positions))}
-          onDelete={remove}
-          onInsert={insert}
-          onEdgeCondition={(edgeId, when) => change(setEdgeCondition(editor.draft, edgeId, when))}
-        />
-      </div>
-    </Tabs.Content>
+            </li>
+          {/each}
+        </ul>
+      </Popover.Content>
+    </Popover.Root>
+  {/if}
+  {#if editor.dirty}<StatusChip kind="warning"><span data-testid="workflow-dirty">{copy.editor.unsaved}</span></StatusChip>{/if}
+  {#if !editable}<span title={copy.editor.readOnly} data-testid="workflow-readonly"><StatusChip kind="idle">{copy.editor.readOnlyChip}</StatusChip></span>{/if}
+{/snippet}
 
-    <Tabs.Content value="runs" class="min-h-0 flex-1 overflow-y-auto">
-      <WorkflowRuns workflowId={detail.id} reloadKey={runsKey} />
-    </Tabs.Content>
-
-    <Tabs.Content value="settings" class="min-h-0 flex-1 overflow-y-auto">
-      <WorkflowSettings {editor} {detail} hosts={data.hosts} {editable} onEnabledChange={setEnabled} />
-    </Tabs.Content>
-  </Tabs.Root>
-</div>
-
-</div>
+<!-- The graph's own tools: a floating card at the canvas's top-left. -->
+{#snippet canvasTools()}
+  <Popover.Root bind:open={paletteOpen}>
+    <Popover.Trigger>
+      {#snippet child({ props })}
+        <Button {...props} variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.editor.addNode} title={copy.editor.addNode} data-testid="workflow-add-node"><PlusIcon class="size-4" aria-hidden="true" /></Button>
+      {/snippet}
+    </Popover.Trigger>
+    <Popover.Content align="start" class="w-72 p-1 max-h-[min(60dvh,var(--bits-popover-content-available-height))] overflow-y-auto" data-testid="workflow-add-node-menu">
+      <NodePalette onPick={add} />
+    </Popover.Content>
+  </Popover.Root>
+  <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.editor.tidy} title={copy.editor.tidy} onclick={tidy} data-testid="workflow-tidy"><WandSparklesIcon class="size-4" aria-hidden="true" /></Button>
+{/snippet}
 
 <NodeSettingsSheet bind:open={sheetOpen} {editor} nodeId={editor.selected} hosts={data.hosts} {editable} canManage={data.canManage} onDeleteNode={(id) => remove([id], [])} />
 <JsonDialog bind:open={jsonOpen} definition={editor.draft} {editable} onApply={change} />

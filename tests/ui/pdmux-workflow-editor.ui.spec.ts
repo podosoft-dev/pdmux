@@ -97,7 +97,7 @@ test("[TC-PDFLOW-014] the canvas editor builds a graph, shows the parser's probl
     await page.locator('[data-testid="workflow-field"][data-field="model"] input').fill("opus");
     await closeSheet(page);
     await expect(node(page, "agent.start")).toHaveAttribute("data-problems", "0");
-    await expect(page.getByTestId("workflow-problems")).toHaveAttribute("data-count", "0");
+    await expect(page.getByTestId("workflow-problems")).toHaveCount(0);
     await expect(page.locator('[data-testid="workflow-edge"]')).toHaveCount(2);
 
     // "+" on the first connection puts a node between its two ends.
@@ -123,9 +123,10 @@ test("[TC-PDFLOW-014] the canvas editor builds a graph, shows the parser's probl
     await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 5 });
     await page.mouse.move(to.x, to.y, { steps: 5 });
     await page.mouse.up();
-    await expect(page.getByTestId("workflow-problems")).toHaveAttribute("data-count", "0");
+    await expect(page.getByTestId("workflow-problems")).toHaveCount(0);
 
     // The JSON view shows the same draft.
+    await page.getByTestId("workflow-more").click();
     await page.getByTestId("workflow-json-open").click();
     await expect(page.getByTestId("workflow-json-text")).toHaveValue(/"agent\.start"/);
     await page.keyboard.press("Escape");
@@ -329,7 +330,7 @@ test("[TC-PDFLOW-027] AI programs are added, changed and removed in settings, an
     await expect(page.getByTestId("workflow-field-model")).toHaveAttribute("placeholder", "Empty: Lab CLI 2's default model");
     await expect(page.getByTestId("workflow-field-effort")).toBeDisabled();
     await closeSheet(page);
-    await expect(page.getByTestId("workflow-problems")).toHaveAttribute("data-count", "0");
+    await expect(page.getByTestId("workflow-problems")).toHaveCount(0);
     await page.getByTestId("workflow-save").click();
     await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
 
@@ -346,7 +347,7 @@ test("[TC-PDFLOW-027] AI programs are added, changed and removed in settings, an
     await page.getByTestId("workflow-field-program").click();
     await page.locator('[data-testid="workflow-program-option"][data-program="claude"]').click();
     await closeSheet(page);
-    await expect(page.getByTestId("workflow-problems")).toHaveAttribute("data-count", "0");
+    await expect(page.getByTestId("workflow-problems")).toHaveCount(0);
   } finally {
     const listed = (await (await request.get("/api/ai-programs")).json()) as { programs: { id: string; spec: { id: string } }[] };
     for (const entry of listed.programs.filter((candidate) => candidate.spec.id === programId)) await request.delete(`/api/ai-programs/${entry.id}`);
@@ -446,7 +447,7 @@ test("[TC-PDFLOW-029] an event start is chosen with its filters and reads as a s
     await expect(page.locator('[data-testid="workflow-field"][data-field="program"]')).toHaveCount(0);
     await closeSheet(page);
     await expect(node(page, "trigger.event").getByTestId("workflow-node-detail")).toHaveText("When a host goes offline · Warning or worse");
-    await expect(page.getByTestId("workflow-problems")).toHaveAttribute("data-count", "0");
+    await expect(page.getByTestId("workflow-problems")).toHaveCount(0);
     await page.getByTestId("workflow-save").click();
     await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
     const saved = (await detail(request, id)).definition;
@@ -531,7 +532,7 @@ test("[TC-PDFLOW-030] a connection is defined in settings without showing its se
     await choose(page, page.locator('[data-testid="workflow-field"][data-field="method"]').getByTestId("workflow-field-select"), "POST");
     await closeSheet(page);
     await expect(node(page, "http.request").getByTestId("workflow-node-detail")).toHaveText(`POST ${name}/issues`);
-    await expect(page.getByTestId("workflow-problems")).toHaveAttribute("data-count", "0");
+    await expect(page.getByTestId("workflow-problems")).toHaveCount(0);
     await page.getByTestId("workflow-save").click();
     await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
     expect((await detail(request, id)).definition.nodes.find((entry) => entry.type === "http.request")!.config).toEqual({
@@ -635,7 +636,7 @@ test("[TC-PDFLOW-037] a GitHub or Jira connection is chosen by kind, and an issu
     await page.screenshot({ path: testInfo.outputPath("issue-update-sheet-1280.png") });
     await closeSheet(page);
     await expect(node(page, "issue.update").getByTestId("workflow-node-detail")).toHaveText("+pdmux-done → closed");
-    await expect(page.getByTestId("workflow-problems")).toHaveAttribute("data-count", "0");
+    await expect(page.getByTestId("workflow-problems")).toHaveCount(0);
     await page.getByTestId("workflow-save").click();
     await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
     expect((await detail(request, id)).definition.nodes.find((entry) => entry.type === "issue.update")!.config).toEqual({

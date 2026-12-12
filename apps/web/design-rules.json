@@ -56,10 +56,6 @@
     "src/routes/(shell)/workflows/+page.svelte": {
       "text-[0.6875rem]": 1
     },
-    "src/routes/(shell)/workflows/[id]/+page.svelte": {
-      "text-lg": 1,
-      "text-[0.6875rem]": 1
-    },
     "src/routes/(shell)/workflows/runs/[runId]/+page.svelte": {
       "text-lg": 1
     },

@@ -12,8 +12,8 @@
    * Read-only when `editable` is false, with `statuses` colouring the cards — the run
    * screen draws a run with this same component.
    */
-  import { untrack } from "svelte";
-  import { Background, SvelteFlow, SvelteFlowProvider, type Connection } from "@xyflow/svelte";
+  import { untrack, type Snippet } from "svelte";
+  import { Background, Panel, SvelteFlow, SvelteFlowProvider, type Connection } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { mode } from "mode-watcher";
   import type { WorkflowDefinition } from "@pdmux/core";
@@ -31,6 +31,8 @@
     editable = false,
     statuses,
     fitKey = 0,
+    reveal = null,
+    tools,
     onNodeClick,
     onPaneClick,
     onConnect,
@@ -44,6 +46,10 @@
     editable?: boolean;
     statuses?: ReadonlyMap<string, NodeRunMark>;
     fitKey?: number;
+    /** A node to pan into view, asked again whenever `key` changes. */
+    reveal?: { id: string; key: number } | null;
+    /** The editor's tools, floated in a card at the canvas's top-left. */
+    tools?: Snippet;
     onNodeClick?: (id: string) => void;
     onPaneClick?: () => void;
     onConnect?: (from: string, to: string) => void;
@@ -103,7 +109,7 @@
   role="group"
   aria-label={i18n.t.workflows.editor.canvas}
   data-testid="workflow-canvas"
-  style="--xy-background-color: var(--color-background); --xy-edge-stroke: var(--color-muted-foreground); --xy-edge-stroke-selected: var(--color-primary); --xy-connectionline-stroke: var(--color-primary); --xy-handle-border-color: var(--color-background); --xy-attribution-background-color: transparent; --xy-background-pattern-color: var(--color-border);"
+  style="--xy-background-color: var(--color-surface-recess); --xy-edge-stroke: var(--color-muted-foreground); --xy-edge-stroke-selected: var(--color-primary); --xy-connectionline-stroke: var(--color-primary); --xy-handle-border-color: var(--color-background); --xy-attribution-background-color: transparent; --xy-background-pattern-color: var(--color-border);"
 >
   <SvelteFlowProvider>
     <SvelteFlow
@@ -112,7 +118,7 @@
       {nodeTypes}
       {edgeTypes}
       fitView
-      fitViewOptions={{ padding: "24px", maxZoom: 1 }}
+      fitViewOptions={{ padding: { top: "60px", bottom: "64px", left: "24px", right: "24px" }, maxZoom: 1 }}
       minZoom={0.2}
       maxZoom={1.5}
       forceColorMode={mode.current === "dark" ? "dark" : "light"}
@@ -129,7 +135,14 @@
       isValidConnection={(connection) => connection.source !== connection.target}
     >
       <Background gap={16} />
-      <CanvasControls {fitKey} {initialized} />
+      {#if tools}
+        <Panel position="top-left" class="!m-2">
+          <div class="bg-card flex items-center gap-0.5 rounded-lg border p-0.5 shadow-xs" role="toolbar" aria-label={i18n.t.workflows.editor.tools} data-testid="workflow-canvas-tools">
+            {@render tools()}
+          </div>
+        </Panel>
+      {/if}
+      <CanvasControls {fitKey} {initialized} {reveal} />
     </SvelteFlow>
   </SvelteFlowProvider>
 </div>
