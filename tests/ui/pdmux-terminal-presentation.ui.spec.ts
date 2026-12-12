@@ -1,4 +1,4 @@
-import { devices, type Locator } from "@playwright/test";
+import { devices, type Locator, type Page } from "@playwright/test";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test, expect } from "../helpers/pdmux-test";
 import { hydrated, ready } from "../helpers/hydration";
+import { openSidebar } from "../helpers/shell";
 import { readLayout, writeLayout } from "../helpers/pdmux-layout";
 import { parseAgentVersion } from "../../apps/desktop/src/staging";
 
@@ -50,6 +51,19 @@ test("[TC-PDUI-237] [TC-PDUI-236] [TC-PDTERM-022] personal names and colored tag
     expect(result.surface!.width).toBeGreaterThan(100);
     expect(result.documentWidth).toBeLessThanOrEqual(result.viewport.width + 1);
     return result;
+  }
+  /** On a phone the pane's head is the page's terminal head; measure that one. */
+  async function phoneGeometry(phone: Page, pane: Locator): Promise<void> {
+    const result = await phone.evaluate(selector => {
+      const rect = (query: string, root: ParentNode = document) => root.querySelector(query)?.getBoundingClientRect().toJSON();
+      const pane = document.querySelector(selector)!;
+      return { name: rect("[data-testid='phone-session-name']"), actions: rect("[data-testid='phone-pane-actions']"), surface: rect("[data-pdmux-surface]", pane), viewport: innerWidth, documentWidth: document.documentElement.scrollWidth };
+    }, await pane.evaluate(element => `[data-pdmux-pane="${element.getAttribute("data-pdmux-pane")}"]`));
+    expect(result.name!.width).toBeGreaterThan(45);
+    expect(result.name!.right).toBeLessThanOrEqual(result.actions!.x + 1);
+    expect(result.surface!.height).toBeGreaterThan(70);
+    expect(result.surface!.width).toBeGreaterThan(100);
+    expect(result.documentWidth).toBeLessThanOrEqual(result.viewport + 1);
   }
   const editors: unknown[] = [];
   async function editorGeometry(dialog: Locator): Promise<void> {
@@ -237,11 +251,25 @@ finally:
       await expect(popup.locator(".pdmux-pane-alias")).toHaveText("\uacb0\uc81c API \uc791\uc5c5");
       expect(sessions()[0]!.pid).toBe(original.pid);
     } finally { await popup.close(); }
-    await pane.locator("[data-pdmux-pane-more]").click();
-    await page.locator("[data-pdmux-manage-sessions]").click();
-    const manager = page.getByTestId("session-manager-dialog");
-    await manager.getByRole("textbox", { name: "Host or session", exact: true }).fill(fixtureHostName);
-    await manager.getByRole("button", { name: "Search", exact: true }).click();
+    // The session manager is gone (2026-12 redesign): sessions are renamed and ended from the
+    // list column's rows, inline, through the same handlers a phone's session sheet uses.
+    await openSidebar(page);
+    const fixtureHost = page.locator(`[data-pdmux-host='${hostId}']`);
+    if ((await fixtureHost.getAttribute("data-pdmux-collapsed")) === "true") await fixtureHost.locator("[data-pdmux-fold]").click();
+    const listRow = (name: string) => page.locator(`[data-pdmux-sessions='${hostId}'] [data-pdmux-session='${name}']`);
+    const listMenu = async (name: string, item: "rename" | "terminate"): Promise<void> => {
+      await listRow(name).hover();
+      await page.locator(`[data-pdmux-sessions='${hostId}'] [data-pdmux-session-menu='${name}']`).click();
+      await page.getByTestId("session-menu").getByTestId(`session-menu-${item}`).click();
+    };
+    const renameInList = async (name: string, next: string): Promise<void> => {
+      await listMenu(name, "rename");
+      const input = page.locator(`[data-pdmux-sessions='${hostId}']`).getByTestId("session-list-rename-input");
+      await expect(input).toBeFocused();
+      await input.fill(next);
+      await input.press("Enter");
+      await expect(listRow(next)).toBeVisible({ timeout: 15_000 });
+    };
     if (legacy) {
       const legacyWindow = await context.newPage();
       try {
@@ -250,21 +278,15 @@ finally:
         await ready(legacyWindow, `/terminal?${new URLSearchParams({ host: hostId, kind: "attach", backend: "tmux", tmuxId: legacy.id, session: "legacy-one" })}`);
         await expect(legacyWindow.locator(".pdmux-pane-caption")).toContainText("legacy-one");
         await page.bringToFront();
-        await manager.locator(`[data-host-id="${hostId}"][data-session-id="${legacy.id}"]`).click({ timeout: 5_000 });
-        await manager.getByTestId("session-manager-rename").click({ timeout: 5_000 });
-        await page.locator("#terminal-session-name").fill("legacy-renamed");
-        await page.getByTestId("session-rename-save").click();
-        await expect(page.getByTestId("session-rename-dialog")).not.toBeVisible();
+        await expect(listRow("legacy-one")).toBeVisible({ timeout: 15_000 });
+        await renameInList("legacy-one", "legacy-renamed");
         await expect(legacyWindow.locator(".pdmux-pane-caption")).toContainText("legacy-renamed", { timeout: 15_000 });
         expect(Number(tmux("display-message", "-p", "-t", `${legacy.id}:`, "#{pane_pid}"))).toBe(legacy.pid);
         await legacyWindow.reload();
         await expect(legacyWindow.locator(".pdmux-pane-caption")).toContainText("legacy-renamed");
         expect(tmux("list-sessions", "-F", "#{session_name}").split("\n").sort()).toEqual(["legacy-renamed", "legacy-unused"]);
       } finally { await legacyWindow.close(); }
-      const unusedId = tmux("display-message", "-p", "-t", "=legacy-unused:", "#{session_id}");
-      const unusedRow = manager.locator(`[data-host-id="${hostId}"][data-session-id="${unusedId}"]`);
-      await unusedRow.click();
-      await manager.getByTestId("session-manager-terminate").click();
+      await listMenu("legacy-unused", "terminate");
       const confirmation = page.getByTestId("session-terminate-confirm");
       await expect(confirmation.getByTestId("session-terminate-target")).toContainText("legacy-unused");
       await page.screenshot({ path: test.info().outputPath("tmux-terminate-confirm.png") });
@@ -274,15 +296,9 @@ finally:
       expect(Number(tmux("display-message", "-p", "-t", `${legacy.id}:`, "#{pane_pid}"))).toBe(legacy.pid);
     }
 
-    await manager.locator(`[data-session-id="${original.id}"]`).click();
-    await expect(manager.getByTestId("session-manager-rename")).toBeEnabled();
-    await page.screenshot({ path: test.info().outputPath("session-manager-desktop.png") });
-    await manager.getByTestId("session-manager-rename").click();
-    await page.locator("#terminal-session-name").fill("manager-work");
-    await page.getByTestId("session-rename-save").click();
-    await expect(page.getByTestId("session-rename-dialog")).not.toBeVisible();
-    await expect(manager.locator(`[data-session-id="${original.id}"]`)).toContainText("manager-work");
-    await manager.getByRole("button", { name: "Close", exact: true }).first().click();
+    await page.screenshot({ path: test.info().outputPath("session-list-desktop.png") });
+    await renameInList("detached-work", "manager-work");
+    await expect(pane.locator(".pdmux-pane-caption")).toContainText("manager-work", { timeout: 15_000 });
     expect(sessions()[0]!.pid).toBe(original.pid);
     const persisted = await readLayout(request);
     const mobile = await browser.newContext({ ...devices["Pixel 7"], viewport: { width: 320, height: 740 }, storageState: await context.storageState() });
@@ -293,9 +309,11 @@ finally:
       await expect(phone.locator(".pdmux-pane-tag")).toHaveText("\uc6b4\uc601");
       await expect(phone.locator(".pdmux-pane-tag")).toHaveCSS("color", "rgb(253, 224, 71)");
       const phonePane = phone.locator(`[data-pdmux-pane="${slot.id}"]`);
-      await geometry(phonePane);
-      await expect(phonePane.locator(".pdmux-pane-caption")).toContainText("manager-work");
-      await phonePane.locator("[data-pdmux-pane-more]").click();
+      // A phone draws the pane's actions in its header, not on the pane.
+      const phoneMore = phone.getByTestId("phone-pane-actions").locator("[data-pdmux-pane-more]");
+      await phoneGeometry(phone, phonePane);
+      await expect(phone.getByTestId("phone-session-name")).toHaveText("manager-work");
+      await phoneMore.click();
       await phone.locator("[data-pdmux-rename-session]").click();
       const phoneRename = phone.getByTestId("session-rename-dialog");
       const phoneRenameBounds = await phoneRename.boundingBox();
@@ -307,7 +325,7 @@ finally:
       await expect(phoneRename).not.toBeVisible();
       await expect(pane.locator(".pdmux-pane-caption")).toContainText("mobile-work", { timeout: 15_000 });
       expect(sessions()).toMatchObject([{ id: original.id, pid: original.pid, name: "mobile-work" }]);
-      await phonePane.locator("[data-pdmux-pane-more]").click();
+      await phoneMore.click();
       await phone.locator("[data-pdmux-edit-presentation]").click();
       const mobileDialog = phone.getByTestId("terminal-presentation-dialog");
       const mobileBounds = await mobileDialog.boundingBox();
@@ -320,7 +338,7 @@ finally:
       await mobileDialog.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(phonePane.locator(".pdmux-pane-alias")).toHaveText("\uacb0\uc81c API \uc791\uc5c5");
       await expect(phonePane.locator(".pdmux-pane-tag")).toHaveCSS("color", "rgb(253, 224, 71)");
-      await phonePane.locator("[data-pdmux-pane-more]").click();
+      await phoneMore.click();
       await phone.locator("[data-pdmux-edit-presentation]").click();
       await expect(mobileDialog.getByLabel("Text color", { exact: true })).toHaveValue("#fde047");
       await mobileDialog.getByTestId("terminal-tag-text-auto").click();
@@ -333,7 +351,7 @@ finally:
       await phone.getByTestId("shell-tab-terminal").click();
       await expect(phonePane.locator(".pdmux-pane-tag")).toHaveCSS("color", "rgb(0, 0, 0)");
       await phone.screenshot({ path: test.info().outputPath("mobile-automatic-text.png") });
-      await phonePane.locator("[data-pdmux-pane-more]").click();
+      await phoneMore.click();
       await phone.locator("[data-pdmux-edit-presentation]").click();
       await expect(mobileDialog.getByTestId("terminal-tag-text-auto")).toBeDisabled();
       await mobileDialog.getByLabel("Background", { exact: true }).fill("#e11d48");
@@ -355,38 +373,35 @@ finally:
       }, { hostId });
       await expect.poll(() => sessions().length).toBe(2);
       const unused = sessions().find(item => item.name === "cleanup-unused")!;
-      await phonePane.locator("[data-pdmux-pane-more]").click();
-      await phone.locator("[data-pdmux-manage-sessions]").click();
-      const phoneManager = phone.getByTestId("session-manager-dialog");
-      await phoneManager.getByRole("textbox", { name: "Host or session", exact: true }).fill(fixtureHostName);
-      await phoneManager.getByRole("button", { name: "Search", exact: true }).click();
-      const unusedRow = phoneManager.locator(`[data-session-id="${unused.id}"]`);
-      await expect(unusedRow).toBeVisible({ timeout: 15_000 });
-      await unusedRow.click();
-      const managerBounds = await phoneManager.boundingBox();
-      expect(managerBounds!.x).toBeGreaterThanOrEqual(0);
-      expect(managerBounds!.x + managerBounds!.width).toBeLessThanOrEqual(321);
-      const overflow = await phoneManager.evaluate(element => ({ scroll: element.scrollWidth, client: element.clientWidth }));
+      // A phone manages sessions from its session sheet: each row has the list's menu.
+      await phone.getByTestId("phone-session-button").click();
+      const sheet = phone.getByTestId("phone-session-sheet");
+      const unusedTrigger = sheet.locator("[data-pdmux-session-menu='cleanup-unused']");
+      await expect(unusedTrigger).toBeVisible({ timeout: 15_000 });
+      const sheetBounds = await sheet.boundingBox();
+      expect(sheetBounds!.x).toBeGreaterThanOrEqual(0);
+      expect(sheetBounds!.x + sheetBounds!.width).toBeLessThanOrEqual(321);
+      const overflow = await sheet.evaluate(element => ({ scroll: element.scrollWidth, client: element.clientWidth }));
       expect(overflow.scroll).toBeLessThanOrEqual(overflow.client + 1);
-      const rowBounds = await unusedRow.boundingBox();
-      expect(rowBounds!.width).toBeGreaterThan(managerBounds!.width * 0.65);
+      const rowBounds = await sheet.locator("li").filter({ has: phone.locator("[data-pdmux-session-menu='cleanup-unused']") }).boundingBox();
+      expect(rowBounds!.width).toBeGreaterThan(sheetBounds!.width * 0.65);
       expect(rowBounds!.height).toBeLessThan(150);
-      const tableOverflow = await phoneManager.locator("[data-slot=table-container]").evaluate(element => ({ scroll: element.scrollWidth, client: element.clientWidth }));
-      expect(tableOverflow.scroll).toBeLessThanOrEqual(tableOverflow.client + 1);
-      await expect(phoneManager.getByTestId("session-manager-terminate")).toBeEnabled();
-      await phone.screenshot({ path: test.info().outputPath("session-manager-mobile.png") });
-      await phoneManager.getByTestId("session-manager-terminate").click();
+      await unusedTrigger.click();
+      await phone.screenshot({ path: test.info().outputPath("session-sheet-menu-mobile.png") });
+      await phone.getByTestId("session-menu").getByTestId("session-menu-terminate").click();
       const confirm = phone.getByTestId("session-terminate-confirm");
       await expect(confirm.getByTestId("session-terminate-target")).toContainText("cleanup-unused");
       await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
       expect(sessions()).toHaveLength(2);
-      await phoneManager.getByTestId("session-manager-terminate").click();
+      await phone.getByTestId("phone-session-button").click();
+      await sheet.locator("[data-pdmux-session-menu='cleanup-unused']").click();
+      await phone.getByTestId("session-menu").getByTestId("session-menu-terminate").click();
       await confirm.getByTestId("session-terminate-confirm-confirm").click();
       await expect(confirm).not.toBeVisible();
       await expect.poll(() => sessions().length).toBe(1);
-      await expect(unusedRow).not.toBeVisible({ timeout: 15_000 });
       expect(sessions()[0]).toMatchObject({ id: original.id, pid: original.pid, name: "mobile-work" });
-      await phoneManager.getByRole("button", { name: "Close", exact: true }).first().click();
+      await phone.getByTestId("phone-session-button").click();
+      await expect(sheet.locator("[data-pdmux-session-menu='cleanup-unused']")).toHaveCount(0, { timeout: 15_000 });
     } finally { await mobile.close(); }
     if (!persisted) throw new Error("Saved personal layout disappeared");
     const presentation = (persisted.payload.slots as Record<string, unknown>[])[0]!;
