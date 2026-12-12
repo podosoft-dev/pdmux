@@ -32,7 +32,7 @@
     "@pdmux/mcp": "workspace:*",
     "@pdmux/protocol": "workspace:*",
     "@podosoft/podokit-auth": "^0.6.0",
-    "@podosoft/podokit-contracts": "^0.8.0-rc.apikey.0",
+    "@podosoft/podokit-contracts": "^0.8.0",
     "@podosoft/podokit-runtime": "^0.6.0",
     "better-auth": "^1.7.26",
     "bullmq": "^5.57.0",
