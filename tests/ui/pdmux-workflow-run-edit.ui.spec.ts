@@ -40,8 +40,15 @@ async function readRun(request: APIRequestContext, runId: string): Promise<RunVi
 }
 
 async function start(request: APIRequestContext, workflowId: string): Promise<string> {
-  const response = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
-  expect(response.status(), await response.text()).toBe(202);
+  // The API reads the workflows switch through a 3-second cache, so a start right after the
+  // switch is turned on can be refused with WORKFLOWS_DISABLED: try until it is not.
+  let response = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+  await expect
+    .poll(async () => {
+      if (response.status() === 403) response = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+      return response.status();
+    }, { timeout: 10_000 })
+    .toBe(202);
   return ((await response.json()) as { run: { id: string } }).run.id;
 }
 

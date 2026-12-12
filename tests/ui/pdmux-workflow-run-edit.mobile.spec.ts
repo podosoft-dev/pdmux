@@ -57,7 +57,14 @@ test("[TC-PDFLOW-017] on a 320px phone in Korean, a step ahead is changed with e
     const created = await request.post("/api/workflows", { data: { definition: definition(`run-edit-phone-${Date.now()}`) } });
     expect(created.status(), await created.text()).toBe(201);
     workflowId = ((await created.json()) as { id: string }).id;
-    const started = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+    // The API reads the workflows switch through a 3-second cache: retry a start it refuses.
+    let started = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+    await expect
+      .poll(async () => {
+        if (started.status() === 403) started = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+        return started.status();
+      }, { timeout: 10_000 })
+      .toBe(202);
     runId = ((await started.json()) as { run: { id: string } }).run.id;
     await expect.poll(async () => (await readRun(request, runId)).steps.find((step) => step.nodeId === "ask")?.status, { timeout: 20_000 }).toBe("waiting");
 
