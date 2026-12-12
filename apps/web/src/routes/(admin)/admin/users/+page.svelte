@@ -521,7 +521,7 @@
         <div class="flex flex-col gap-1"><Label for="c-password">{i18n.t.users.password}</Label><Input id="c-password" type="password" bind:value={form.password} required /></div>
         <div class="flex flex-col gap-1"><Label for="c-confirm">{i18n.t.users.confirmPassword}</Label><Input id="c-confirm" type="password" bind:value={form.confirm} required /></div>
       {/if}
-      {#if createError}<p class="text-destructive text-sm">{createError}</p>{/if}
+      {#if createError}<p class="text-status-danger text-sm">{createError}</p>{/if}
       <div class="flex flex-col gap-1">
         <Label for="c-role">{i18n.t.users.role}</Label>
         <Select.Root type="single" bind:value={form.role}>
@@ -602,7 +602,7 @@
             <form class="flex flex-col gap-3" onsubmit={setPassword}>
               <div class="flex flex-col gap-1"><Label for="m-pw">{i18n.t.users.newPassword}</Label><Input id="m-pw" type="password" bind:value={mNewPassword} required /></div>
               <div class="flex flex-col gap-1"><Label for="m-pw2">{i18n.t.users.confirmNewPassword}</Label><Input id="m-pw2" type="password" bind:value={mConfirmPassword} required /></div>
-              {#if mPwError}<p class="text-destructive text-sm">{mPwError}</p>{/if}
+              {#if mPwError}<p class="text-status-danger text-sm">{mPwError}</p>{/if}
               <Button type="submit" class="w-fit" disabled={busy}>{i18n.t.users.setPassword}</Button>
             </form>
             <div class="border-t pt-4">

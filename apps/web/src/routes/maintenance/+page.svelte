@@ -19,7 +19,7 @@
   </header>
   <main class="flex flex-1 flex-col items-center justify-center gap-6 px-4 text-center">
     <div class="flex flex-col gap-3">
-      <h1 class="flex items-center justify-center gap-2 text-3xl font-semibold"><LabelIcon icon={WrenchIcon} size="page" />{i18n.t.maintenance.title}</h1>
+      <h1 class="flex items-center justify-center gap-2 text-xl font-semibold"><LabelIcon icon={WrenchIcon} size="page" />{i18n.t.maintenance.title}</h1>
       <p class="text-muted-foreground max-w-md">{i18n.t.maintenance.subtitle}</p>
       <p class="text-muted-foreground text-sm">{i18n.t.maintenance.adminHint}</p>
     </div>
