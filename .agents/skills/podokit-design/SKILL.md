@@ -40,6 +40,8 @@ The full guide is `docs/DESIGN.md`. Work through this list for every UI change.
 - Show an internal code, role key or enum value where a person reads; use the
   translated word, and the same word in the menu and the page title.
 - Use `text-lg`, `text-2xl` and larger, `text-[15px]`, or `font-bold`.
+- Colour text with `text-destructive`: error text is `text-status-danger`, a delete
+  action is `variant="destructive"`.
 - Put a second filled primary button on a screen. Other actions are `outline`,
   `secondary` or `ghost`; the filled `destructive` button lives only in the
   confirm dialog.

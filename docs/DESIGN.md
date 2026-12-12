@@ -41,7 +41,9 @@ every preset, light and dark.
 | `--destructive` | `bg-destructive` | The background of a delete button only |
 
 Never write a raw colour (`#3b82f6`, `rgb(…)`, `bg-[#…]`) or a Tailwind palette
-class (`text-red-600`, `bg-emerald-100`) in a component. If a colour is missing,
+class (`text-red-600`, `bg-emerald-100`) in a component. Error text is
+`text-status-danger`, never `text-destructive`: a failed, blocked or invalid
+state is a status, and a delete action is the component's `variant="destructive"`. If a colour is missing,
 add a token in `apps/web/src/app.extensions.css` and use that.
 
 ## Status
@@ -293,7 +295,13 @@ Run them with `bun run --cwd apps/web test`.
 - writes a raw colour into its styling (`bg-[#123456]`, `style="color: #f00"`, a
   colour in a `<style>` block);
 - uses a type size outside the scale (`text-lg`, `text-2xl`, `text-[15px]`);
-- uses a weight of 700 or more (`font-bold`).
+- uses a weight of 700 or more (`font-bold`);
+- colours text with `text-destructive` (also `hover:text-destructive/80`): use
+  `text-status-danger` for a failed, blocked or invalid state, and the
+  component's `variant="destructive"` for a delete action. `bg-destructive`
+  stays allowed.
+
+Each failure says what to use instead.
 
 Which files it covers is yours to decide, in `apps/web/design-rules.json`:
 

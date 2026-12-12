@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { countByMatch, findDesignViolations, globToRegExp } from "./design-rules";
+import { countByMatch, DESIGN_RULE_ADVICE, findDesignViolations, globToRegExp } from "./design-rules";
 
 // The design-rules check (docs/DESIGN.md "Design-rules check").
 //
@@ -75,7 +75,7 @@ describe("design rules", () => {
       const seen: Record<string, number> = {};
       for (const v of violations) {
         seen[v.match] = (seen[v.match] ?? 0) + 1;
-        if ((seen[v.match] ?? 0) > (allowed[v.match] ?? 0)) fresh.push(`${path}:${v.line} ${v.rule} "${v.match}"`);
+        if ((seen[v.match] ?? 0) > (allowed[v.match] ?? 0)) fresh.push(`${path}:${v.line} ${v.rule} "${v.match}": ${DESIGN_RULE_ADVICE[v.rule]}`);
       }
     }
 
@@ -85,7 +85,7 @@ describe("design rules", () => {
     }
     expect(
       fresh,
-      "Use a design token or the type scale instead (docs/DESIGN.md), or record the current state with DESIGN_RULES_UPDATE_BASELINE=1",
+      "Fix each as its line says (docs/DESIGN.md), or record the current state with DESIGN_RULES_UPDATE_BASELINE=1",
     ).toEqual([]);
   });
 });

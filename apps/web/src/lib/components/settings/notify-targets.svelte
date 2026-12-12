@@ -293,9 +293,9 @@
                 {@const status = editing.interactive}
                 <p class="text-xs" data-testid="notify-interactive-status">
                   {#if !status.available}
-                    <span class="text-destructive">{t.interactiveNeedsJobs}</span>
+                    <span class="text-status-danger">{t.interactiveNeedsJobs}</span>
                   {:else if status.lastError}
-                    <span class="text-destructive">{fmt(t.interactiveError, { error: status.lastError })}</span>
+                    <span class="text-status-danger">{fmt(t.interactiveError, { error: status.lastError })}</span>
                   {:else if status.lastPolledAt}
                     {fmt(t.interactiveActive, { time: formatDateTime(status.lastPolledAt) })}
                   {:else}

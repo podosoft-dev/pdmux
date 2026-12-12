@@ -1094,7 +1094,7 @@
       {:else if section === "danger"}
         <Card.Root class="border-destructive/50">
           <Card.Header>
-            <Card.Title class="text-destructive flex items-center gap-2"><LabelIcon icon={TriangleAlertIcon} size="section" class="text-destructive" />{i18n.t.account.dangerTitle}</Card.Title>
+            <Card.Title class="text-status-danger flex items-center gap-2"><LabelIcon icon={TriangleAlertIcon} size="section" class="text-status-danger" />{i18n.t.account.dangerTitle}</Card.Title>
             <p class="text-muted-foreground mt-1 text-sm">{i18n.t.account.dangerDesc}</p>
           </Card.Header>
           <Card.Content>

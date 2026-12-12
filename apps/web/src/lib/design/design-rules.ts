@@ -1,11 +1,22 @@
 // Design rules a component can be checked against without a browser (see
 // docs/DESIGN.md "Design-rules check"). Colour comes from tokens and type from
 // the six-size scale, so the source must not name a Tailwind palette colour,
-// write a raw colour into its styling, use a type size outside the scale, or a
-// weight above 600. design-rules.test.ts applies these to the paths listed in
-// the app-owned `apps/web/design-rules.json`.
+// write a raw colour into its styling, use a type size outside the scale, a
+// weight above 600, or `text-destructive` (the destructive colour is a delete
+// button's background, not text). design-rules.test.ts applies these to the
+// paths listed in the app-owned `apps/web/design-rules.json`.
 
-export type DesignRule = "palette-colour" | "raw-colour" | "type-size" | "font-weight";
+export type DesignRule = "palette-colour" | "raw-colour" | "type-size" | "font-weight" | "destructive-text";
+
+/** What to use instead, by rule: printed with every violation. */
+export const DESIGN_RULE_ADVICE: Record<DesignRule, string> = {
+  "palette-colour": "use a design token (text-muted-foreground, bg-surface, text-status-*)",
+  "raw-colour": "use a design token instead of a raw colour",
+  "type-size": "use the type scale (text-2xs, text-xs, text-ui, text-sm, text-base, text-xl)",
+  "font-weight": "use font-normal, font-medium or font-semibold (titles only)",
+  "destructive-text":
+    'use text-status-danger for a failed, blocked or invalid state, or the component\'s variant="destructive" for a delete action',
+};
 
 export interface DesignViolation {
   rule: DesignRule;
@@ -28,6 +39,8 @@ const PATTERNS: { rule: DesignRule; pattern: RegExp }[] = [
   { rule: "type-size", pattern: /(?<![\w-])text-(?:lg|[2-9]xl)(?![\w-])/g },
   { rule: "type-size", pattern: /(?<![\w-])text-\[\d+(?:\.\d+)?(?:px|rem|em)\]/g },
   { rule: "font-weight", pattern: /(?<![\w-])font-(?:bold|extrabold|black|\[[7-9]00\])(?![\w-])/g },
+  // With a state prefix (hover:) or an opacity (/80). bg-destructive stays allowed.
+  { rule: "destructive-text", pattern: /(?<![\w-])(?:[\w-]+:)*text-destructive(?:\/\d+)?(?![\w-])/g },
 ];
 
 // A raw colour written into styling: a `style` attribute or a <style> block.
