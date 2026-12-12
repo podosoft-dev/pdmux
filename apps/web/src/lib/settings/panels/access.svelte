@@ -220,13 +220,13 @@
     </Card.Header>
     <Card.Content class="grid gap-3">
       <pre
-        class="bg-muted overflow-x-auto rounded-md p-3 text-xs"
+        class="bg-muted rounded-md p-3 text-xs break-all whitespace-pre-wrap"
         data-testid="mcp-token-endpoint">{endpoint}</pre>
 
       <!-- Neither block contains the secret: a config block is the thing most likely
            to be committed, so it carries the variable name and nothing else. -->
-      <pre class="bg-muted overflow-x-auto rounded-md p-3 text-xs" data-testid="mcp-token-config">{codexConfig}</pre>
-      <pre class="bg-muted overflow-x-auto rounded-md p-3 text-xs" data-testid="mcp-token-config-claude">{claudeConfig}</pre>
+      <pre class="bg-muted rounded-md p-3 text-xs break-all whitespace-pre-wrap" data-testid="mcp-token-config">{codexConfig}</pre>
+      <pre class="bg-muted rounded-md p-3 text-xs break-all whitespace-pre-wrap" data-testid="mcp-token-config-claude">{claudeConfig}</pre>
       <div>
         <Button variant="outline" size="sm" onclick={() => copy(codexConfig, "config")}>
           {copied === "config" ? i18n.t.dash.tokens.copied : i18n.t.dash.mcpTokens.copyConfig}
@@ -243,13 +243,13 @@
       <form class="grid gap-4" onsubmit={mint} data-testid="mcp-token-form">
         <div class="grid gap-3 sm:grid-cols-3">
           <div class="flex flex-col gap-1.5">
-            <Label for="token-label">{i18n.t.dash.mcpTokens.labelField}</Label>
+            <div class="flex items-center sm:min-h-6 sm:pointer-coarse:min-h-11"><Label for="token-label">{i18n.t.dash.mcpTokens.labelField}</Label></div>
             <Input id="token-label" bind:value={label} maxlength={64} placeholder="my laptop" required />
           </div>
           <div class="flex flex-col gap-1.5">
-            <Label for="token-expiry">{i18n.t.dash.mcpTokens.expiryField}</Label>
+            <div class="flex items-center sm:min-h-6 sm:pointer-coarse:min-h-11"><Label for="token-expiry">{i18n.t.dash.mcpTokens.expiryField}</Label></div>
             <Select.Root type="single" bind:value={expiryDays}>
-              <Select.Trigger id="token-expiry" data-testid="mcp-token-expiry">
+              <Select.Trigger id="token-expiry" class="w-full" data-testid="mcp-token-expiry">
                 {fmt(i18n.t.dash.mcpTokens.days, { days: expiryDays })}
               </Select.Trigger>
               <Select.Content>
@@ -260,7 +260,7 @@
             </Select.Root>
           </div>
           <div class="flex flex-col gap-1.5">
-            <div class="flex items-center gap-1">
+            <div class="flex items-center gap-1 sm:min-h-6 sm:pointer-coarse:min-h-11">
               <Label for="token-tier">{i18n.t.dash.mcpTokens.tierField}</Label>
               <InfoHint label={i18n.t.dash.mcpTokens.tierField}>
                 <div class="grid gap-1" data-testid="mcp-tier-detail">
@@ -276,7 +276,7 @@
                  than absent, so the permission model stays legible from inside the
                  list. What a closed select cannot show is said below it. -->
             <Select.Root type="single" bind:value={tier}>
-              <Select.Trigger id="token-tier" data-testid="mcp-token-tier">
+              <Select.Trigger id="token-tier" class="w-full" data-testid="mcp-token-tier">
                 {i18n.t.dash.mcpTokens.tier[tier].name}
               </Select.Trigger>
               <Select.Content>
