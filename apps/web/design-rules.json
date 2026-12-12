@@ -1,14 +1,70 @@
 {
   "include": [
-    "src/routes/(admin)/**/*.svelte",
-    "src/lib/components/**/*.svelte"
+    "src/**/*.svelte",
+    "src/**/*.ts"
   ],
   "exclude": [
-    "src/lib/components/ui/**"
+    "src/lib/components/ui/**",
+    "src/**/*.test.ts",
+    "src/**/*.spec.ts",
+    "src/lib/design/**"
   ],
   "tiers": [
     "managed",
-    "assembled"
+    "assembled",
+    "owned"
   ],
-  "baseline": {}
+  "baseline": {
+    "src/lib/dashboard/components/attention-count.svelte": {
+      "text-[0.6875rem]": 1
+    },
+    "src/lib/dashboard/components/file-transfer-panel.svelte": {
+      "text-[0.6875rem]": 1
+    },
+    "src/lib/dashboard/components/host-ai-programs-card.svelte": {
+      "text-[0.6875rem]": 1
+    },
+    "src/lib/dashboard/components/page-heading.svelte": {
+      "text-2xl": 1
+    },
+    "src/lib/dashboard/overview/kpi-card.svelte": {
+      "text-2xl": 1
+    },
+    "src/lib/dashboard/overview/overview-dashboard.svelte": {
+      "text-2xl": 1
+    },
+    "src/lib/workflows/components/approval-card.svelte": {
+      "text-[0.8125rem]": 1
+    },
+    "src/lib/workflows/components/run-step-detail.svelte": {
+      "text-[0.8125rem]": 1,
+      "text-[0.6875rem]": 1
+    },
+    "src/lib/workflows/components/run-timeline.svelte": {
+      "text-[0.6875rem]": 4
+    },
+    "src/lib/workflows/components/workflow-edge.svelte": {
+      "text-[0.6875rem]": 2
+    },
+    "src/lib/workflows/components/workflow-node.svelte": {
+      "text-[0.8125rem]": 1,
+      "text-[0.6875rem]": 1
+    },
+    "src/routes/(admin)/admin/agent-auth/+page.svelte": {
+      "text-2xl": 1
+    },
+    "src/routes/(shell)/workflows/+page.svelte": {
+      "text-[0.6875rem]": 1
+    },
+    "src/routes/(shell)/workflows/[id]/+page.svelte": {
+      "text-lg": 1,
+      "text-[0.6875rem]": 1
+    },
+    "src/routes/(shell)/workflows/runs/[runId]/+page.svelte": {
+      "text-lg": 1
+    },
+    "src/routes/maintenance/+page.svelte": {
+      "text-3xl": 1
+    }
+  }
 }
