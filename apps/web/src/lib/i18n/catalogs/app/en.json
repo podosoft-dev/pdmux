@@ -2360,7 +2360,8 @@
       "empty": "No workflows yet.",
       "off": "Off",
       "lastRun": "Last run: {status}",
-      "noRuns": "No runs"
+      "noRuns": "No runs",
+      "toggle": "Show or hide the workflow list"
     }
   },
   "notifyEvents": {

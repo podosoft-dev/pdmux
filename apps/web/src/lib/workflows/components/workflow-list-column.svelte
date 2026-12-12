@@ -4,11 +4,12 @@
    * column, for workflows. A row is a name and how its last run went, nothing more; the table on
    * `/workflows` holds the rest (trigger, switch, the day's counts).
    *
-   * Drawn from 1200px only. Below it the editor's graph needs the width, and the back button
+   * Drawn from 1200px only, and folded by `ListToggle` with the terminal page's list. Below it the editor's graph needs the width, and the back button
    * leads to the list.
    */
   import { page } from "$app/state";
   import { onMount } from "svelte";
+  import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { statusIcon } from "../status-icons";
   import { workflowsApi } from "../api.js";
@@ -18,6 +19,8 @@
   let { current, reloadKey = 0 }: { current: string; reloadKey?: number } = $props();
 
   const i18n = getI18n();
+  // Folded with the terminal page's list: one saved choice for "the list beside the work".
+  const shell = useShellState();
   const copy = $derived(i18n.t.workflows);
   let rows = $state<WorkflowSummary[] | null>(null);
   let failed = $state(false);
@@ -45,7 +48,7 @@
 </script>
 
 <aside
-  class="bg-sidebar text-sidebar-foreground border-line-soft hidden w-[232px] shrink-0 flex-col border-e min-[1200px]:flex"
+  class={["bg-sidebar text-sidebar-foreground border-line-soft hidden w-[232px] shrink-0 flex-col border-e", shell.layout.sidebarOpen && "min-[1200px]:flex"]}
   aria-label={copy.listColumn.label}
   data-testid="workflow-list-column"
 >

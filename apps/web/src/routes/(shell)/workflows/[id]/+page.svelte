@@ -30,6 +30,7 @@
   import PlayIcon from "@lucide/svelte/icons/play";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import type { WorkflowDefinition } from "@pdmux/core";
+  import ListToggle from "#lib/workflows/components/list-toggle.svelte";
   import WorkflowListColumn from "#lib/workflows/components/workflow-list-column.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
@@ -249,6 +250,7 @@
     class="flex shrink-0 flex-wrap items-center gap-x-1 border-b pl-1 min-[900px]:h-12 min-[900px]:flex-nowrap min-[900px]:gap-x-2 min-[900px]:pr-3 min-[900px]:pl-2"
     data-testid="workflow-editor-header"
   >
+    <ListToggle />
     <Button href="/workflows" variant="ghost" size="icon" class="size-11 shrink-0 min-[900px]:size-8" aria-label={copy.editor.back} title={copy.editor.back} data-testid="workflow-back">
       <ChevronLeftIcon class="size-5 min-[900px]:size-4" aria-hidden="true" />
     </Button>
