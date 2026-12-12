@@ -22,7 +22,8 @@
   import GitCommitVerticalIcon from "@lucide/svelte/icons/git-commit-vertical";
   import FileDiffIcon from "@lucide/svelte/icons/file-diff";
   import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
-  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { siteDateFormat } from "#lib/site-time.js";
   import { codeMessage } from "../wording";
   import type { GitDock } from "../git-dock.svelte";
   import { dockEmptyReason } from "../git-roots";
@@ -277,7 +278,7 @@
    * second line, which pushes the sha out of its own column — measured at the
    * default 420px width.
    */
-  const rowDate = new Intl.DateTimeFormat(i18n.locale, {
+  const rowDate = siteDateFormat(i18n.locale, {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -292,12 +293,12 @@
    * is one tap away in the detail panel, while the subject is what a person is reading.
    */
   const narrow = new IsMobile(SHELL_STACK_MAX_WIDTH);
-  const rowDateShort = new Intl.DateTimeFormat(i18n.locale, { month: "2-digit", day: "2-digit" });
+  const rowDateShort = siteDateFormat(i18n.locale, { month: "2-digit", day: "2-digit" });
   const formatDate = (epochSeconds: number): string =>
     (narrow.current ? rowDateShort : rowDate).format(new Date(epochSeconds * 1000));
   /** The detail panel has the room for a full timestamp, and wants the seconds. */
   const formatDetailDate = (epochSeconds: number): string =>
-    new Date(epochSeconds * 1000).toLocaleString(i18n.locale);
+    formatDateTime(new Date(epochSeconds * 1000));
 
   /**
    * The dock's state outlives this component — the shell keeps one instance so

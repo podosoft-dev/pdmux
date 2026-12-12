@@ -1,5 +1,8 @@
 import type { ProgramCaps } from "@pdmux/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("$app/state", () => ({ page: { data: { locale: "en" } } }));
+import { site } from "../src/lib/site.svelte";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import { nodeFields, nodeSummary } from "../src/lib/workflows/node-form";
@@ -68,8 +71,8 @@ describe("[TC-PDFLOW-026] schedules and times are in the browser's zone, stored 
     expect(scheduleSummary({ cron: "0 11 1 * *", timezone: "America/New_York" }, en, "en")).toMatch(/^Monthly on day 2 at 1:00 AM$/);
   });
 
-  it("run times print in the browser's zone with no zone label", () => {
-    browserIn("Asia/Seoul");
+  it("run times print in the site's zone with no zone label", () => {
+    site.init({ timezone: "Asia/Seoul" });
     const text = formatFlowDateTime("2026-12-10T00:00:00Z", "en");
     expect(text).toContain("9:00:00 AM");
     expect(text).not.toMatch(/UTC|GMT/);

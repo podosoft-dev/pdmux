@@ -25,6 +25,7 @@
   import { toast } from "svelte-sonner";
   import { filesApi } from "../api";
   import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { siteDateFormat } from "#lib/site-time.js";
   import type { FilesDock, FileDeleteTarget, FileDeleteResult } from "../files-dock.svelte";
   import type { HostView } from "../types";
   import ConfirmDialog from "./confirm-dialog.svelte";
@@ -185,7 +186,7 @@
    * `commit-dock` learned what happens when a timestamp does not fit — it wrapped
    * inside a fixed-height row and covered the row beneath it.
    */
-  const listingStamp = new Intl.DateTimeFormat(i18n.locale, {
+  const listingStamp = siteDateFormat(i18n.locale, {
     year: "2-digit",
     month: "2-digit",
     day: "2-digit",
