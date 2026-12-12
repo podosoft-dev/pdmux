@@ -194,28 +194,6 @@ test.describe.serial("pdmux dashboard", () => {
     }
   });
 
-  test("[TC-PDUI-123] dragging the splitter resizes the host column", async ({ page }) => {
-    await ready(page, "/terminals");
-    const shell = page.locator("[data-testid='dashboard-shell']");
-    const handle = page.locator(".pdmux-handle").first();
-    const before = await shell.evaluate((el: HTMLElement) => el.style.getPropertyValue("--pdmux-left"));
-
-    const box = await handle.boundingBox();
-    expect(box).not.toBeNull();
-    if (!box) return;
-    // Pointer capture is what keeps a drag alive over a terminal surface, so the
-    // gesture is driven as real pointer moves rather than a synthetic event.
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2, { steps: 8 });
-    await page.mouse.up();
-
-    await expect
-      .poll(async () => shell.evaluate((el: HTMLElement) => el.style.getPropertyValue("--pdmux-left")))
-      .not.toBe(before);
-    await expectViewportBound(page);
-  });
-
   test("[TC-PDUI-124] the layout survives a reload", async ({ page, request }) => {
     await ready(page, "/terminals");
     await page.locator("[data-testid='mode-split9']").click();
@@ -560,7 +538,8 @@ test.describe.serial("pdmux dashboard", () => {
       expect(shown.foot, `the rail's foot, column ${state}`).toEqual(["Language", "Settings", "Account menu"]);
       expect(shown.users, `one account trigger, column ${state}`).toBe(1);
       expect(shown.columnTools, `the column repeats the account tools, column ${state}`).toBe(0);
-      expect(shown.toolbar, `the toolbar holds more than the inbox, column ${state}`).toEqual(["workflow-inbox"]);
+      // The inbox exists only while the server's workflows flag is on; nothing else may be there.
+      expect(shown.toolbar.filter((id) => id !== "workflow-inbox"), `the toolbar holds more than the inbox, column ${state}`).toEqual([]);
     }
     await openSidebar(page);
   });

@@ -642,6 +642,16 @@ export function movePage(layout: TerminalLayout, delta: number): TerminalLayout 
  */
 export const SHELL_STACK_MAX_WIDTH = 900;
 
+/**
+ * The width from which the shell's side columns (the session list and the docks) sit beside the
+ * terminals, in px. Between `SHELL_STACK_MAX_WIDTH` and this they open OVER the terminals, so
+ * opening one never narrows a pane: at 900px a 232px list beside four panes left each about 300px.
+ *
+ * ⚠ The same number lives in `@pdmux/ui`'s stylesheet as `max-width: 1199px`; a package contract
+ * test compares the two (TC-PDUI-171).
+ */
+export const SHELL_OVERLAY_MAX_WIDTH = 1200;
+
 /** Which cell a single-pane screen shows. See `anchorIndex`. */
 export const soloIndex = anchorIndex;
 

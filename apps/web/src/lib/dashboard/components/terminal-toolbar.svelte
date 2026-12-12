@@ -30,6 +30,7 @@
     onMode,
     onPage,
     onToggleSidebar,
+    listOpen,
     onToggleDock,
     onToggleFiles,
     onAdd,
@@ -45,6 +46,8 @@
     onMode: (mode: GridMode) => void;
     onPage: (delta: number) => void;
     onToggleSidebar: () => void;
+    /** Whether the session list is on screen, floating or beside the terminals (`ShellState.listOpen`). */
+    listOpen: boolean;
     onToggleDock: () => void;
     onToggleFiles: () => void;
     onAdd: (anchor: HTMLElement) => void;
@@ -83,10 +86,10 @@
           {#snippet child({ props })}
             <Button
               {...props}
-              variant={layout.sidebarOpen ? "secondary" : "outline"}
+              variant={listOpen ? "secondary" : "outline"}
               size="icon"
               aria-label={i18n.t.dash.sidebarToggle}
-              aria-pressed={layout.sidebarOpen}
+              aria-pressed={listOpen}
               data-testid="toggle-sidebar"
               onclick={onToggleSidebar}
             >

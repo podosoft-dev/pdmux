@@ -138,4 +138,15 @@ describe('[TC-PDUI-171] the stylesheet and the code agree about the stack breakp
 		// max-width queries sit on the other side of the same line.
 		for (const px of narrow) expect(px).toBe(SHELL_STACK_MAX_WIDTH - 1);
 	});
+
+	it('pins the overlay range to SHELL_STACK_MAX_WIDTH and SHELL_OVERLAY_MAX_WIDTH', async () => {
+		const { SHELL_STACK_MAX_WIDTH, SHELL_OVERLAY_MAX_WIDTH } = await import('@pdmux/core');
+		const css = read(join(srcDir, 'styles.css')).replace(/\/\*[\s\S]*?\*\//g, '');
+		const ranges = [...css.matchAll(/@media \(min-width: (\d+)px\) and \(max-width: (\d+)px\)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+		expect(ranges.length).toBeGreaterThan(0);
+		for (const [from, to] of ranges) {
+			expect(from).toBe(SHELL_STACK_MAX_WIDTH);
+			expect(to).toBe(SHELL_OVERLAY_MAX_WIDTH - 1);
+		}
+	});
 });

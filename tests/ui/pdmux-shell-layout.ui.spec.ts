@@ -1,0 +1,135 @@
+import type { APIRequestContext, Page } from "@playwright/test";
+import { test, expect } from "../helpers/pdmux-test";
+import { ready } from "../helpers/hydration";
+import { readLayout, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
+
+/**
+ * Where the shell's columns go at each desktop width (2026-12 redesign, B), measured as the share
+ * of the window the terminal cells get.
+ *
+ * Measured before (2026-12-12, phase 1, four empty cells): 1440×900 with the 300px column open
+ * gave the cells 67%; at 900×640 opening the column narrowed every cell by 150px, and the dock by
+ * another 210px.
+ */
+
+let saved: SavedLayout | null = null;
+test.beforeEach(async ({ request }) => {
+  saved = await readLayout(request);
+});
+test.afterEach(async ({ page, request }) => {
+  await page.close();
+  await writeLayout(request, saved);
+});
+
+/** Four cells and whatever columns the test asks for, written before the page renders. */
+async function openGrid(page: Page, request: APIRequestContext, layout: Record<string, unknown>): Promise<void> {
+  await writeLayout(request, {
+    name: saved?.name ?? "default",
+    isDefault: true,
+    payload: { ...(saved?.payload ?? {}), mode: "split4", page: 0, slots: [], zoomId: null, sidebarOpen: false, dockOpen: false, filesOpen: false, ...layout },
+  });
+  await ready(page, "/terminals");
+  await expect(page.locator("[data-pdmux-grid] [data-pdmux-cell]")).toHaveCount(4);
+}
+
+interface Cells {
+  /** The cells' area over the window's. */
+  ratio: number;
+  widths: number[];
+  list: { x: number; width: number; visible: boolean };
+  dock: { x: number; width: number; visible: boolean };
+}
+
+async function cells(page: Page): Promise<Cells> {
+  return page.evaluate(() => {
+    const boxes = [...document.querySelectorAll("[data-pdmux-grid] [data-pdmux-cell]")].map((cell) => cell.getBoundingClientRect());
+    const area = boxes.reduce((sum, box) => sum + box.width * box.height, 0);
+    const shown = (selector: string): { x: number; width: number; visible: boolean } => {
+      const element = document.querySelector(selector);
+      const box = element?.getBoundingClientRect();
+      const style = element ? getComputedStyle(element) : null;
+      return { x: box?.x ?? 0, width: box?.width ?? 0, visible: Boolean(box && box.width > 0 && style?.visibility !== "hidden" && style?.display !== "none") };
+    };
+    return {
+      ratio: area / (innerWidth * innerHeight),
+      widths: boxes.map((box) => Math.round(box.width)),
+      list: shown("[data-pdmux-sidebar]"),
+      dock: shown("[data-pdmux-region='dock']"),
+    };
+  });
+}
+
+test.describe("[TC-PDWEB-078] at 1200px and wider the list sits beside the terminals", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("the list is 232px with no splitter; the cells keep 80% closed and 68% open", async ({ page, request }) => {
+    await openGrid(page, request, { sidebarOpen: false, sidebarWidth: 480 });
+    const closed = await cells(page);
+    expect(closed.list.visible).toBe(false);
+    expect(closed.ratio, "the cells' share with the list closed").toBeGreaterThanOrEqual(0.8);
+
+    await page.getByTestId("toggle-sidebar").click();
+    await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-sidebar", "open");
+    const open = await cells(page);
+    // A saved width from the splitter's days is read and ignored.
+    expect(open.list.width).toBe(232);
+    expect(open.list.x).toBe(56);
+    expect(open.ratio, "the cells' share with the list open").toBeGreaterThanOrEqual(0.68);
+    await expect(page.locator("[data-pdmux-handle][data-pdmux-edge='leading']")).toHaveCount(0);
+    // Beside, not over: the first cell starts where the list ends.
+    const first = await page.locator("[data-pdmux-grid] [data-pdmux-cell]").first().boundingBox();
+    expect(first!.x).toBeGreaterThanOrEqual(open.list.x + open.list.width);
+    await page.screenshot({ path: test.info().outputPath("1440-list-open.png") });
+  });
+
+  test("other places have no list column", async ({ page, request }) => {
+    await openGrid(page, request, { sidebarOpen: true });
+    await page.getByTestId("shell-nav-dashboard").click();
+    await expect(page).toHaveURL(/\/$/);
+    expect((await cells(page)).list.visible, "the list stays beside the home page").toBe(false);
+  });
+});
+
+test.describe("[TC-PDWEB-079] from 900 to 1199px the list and the dock open over the terminals", () => {
+  test.use({ viewport: { width: 900, height: 640 } });
+
+  test("the list starts closed though the wide window saved it open, and opening it or the dock moves no cell", async ({ page, request }) => {
+    await openGrid(page, request, { sidebarOpen: true });
+    const before = await cells(page);
+    expect(before.list.visible, "the saved open list covers the terminals on arrival").toBe(false);
+    expect(before.ratio, "the cells' share with nothing open").toBeGreaterThanOrEqual(0.8);
+
+    await page.getByTestId("toggle-sidebar").click();
+    await expect(page.getByTestId("toggle-sidebar")).toHaveAttribute("aria-pressed", "true");
+    const floating = await cells(page);
+    expect(floating.list.visible).toBe(true);
+    expect(floating.list.x).toBe(56);
+    expect(floating.list.width).toBe(232);
+    expect(floating.widths, "opening the list changed a cell's width").toEqual(before.widths);
+    await page.screenshot({ path: test.info().outputPath("900-list-float.png") });
+
+    // It closes on Escape, and the saved layout still says open for a wide window.
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("toggle-sidebar")).toHaveAttribute("aria-pressed", "false");
+    expect((await cells(page)).list.visible).toBe(false);
+    // …and on a press outside it.
+    await page.getByTestId("toggle-sidebar").click();
+    expect((await cells(page)).list.visible).toBe(true);
+    await page.locator("[data-pdmux-grid] [data-pdmux-cell]").last().click({ position: { x: 20, y: 60 } });
+    expect((await cells(page)).list.visible).toBe(false);
+
+    await page.getByTestId("toggle-dock").click();
+    await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-dock", "open");
+    const docked = await cells(page);
+    expect(docked.dock.visible).toBe(true);
+    expect(docked.widths, "opening the dock changed a cell's width").toEqual(before.widths);
+    expect(Math.round(docked.dock.x + docked.dock.width)).toBe(900);
+    // The dock floats under the toolbar, so the button that closes it stays reachable.
+    const toggle = await page.getByTestId("toggle-dock").boundingBox();
+    const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("[data-testid='toggle-dock']") !== null, { x: toggle!.x + toggle!.width / 2, y: toggle!.y + toggle!.height / 2 });
+    expect(hit, "the dock covers its own toggle").toBe(true);
+    await page.screenshot({ path: test.info().outputPath("900-dock-float.png") });
+    await page.getByTestId("toggle-dock").click();
+    await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-dock", "closed");
+  });
+});

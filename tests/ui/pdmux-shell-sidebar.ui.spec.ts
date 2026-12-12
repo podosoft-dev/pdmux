@@ -43,7 +43,7 @@ test.describe("[TC-PDWEB-065] the column is the app's shadcn Sidebar", () => {
   });
 
   test("every entry is one line at one type size, from one left edge", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await openSidebar(page);
     await expand(page, BUILD.id as string);
     // Hovered on purpose: the managed active-state correction let a hovered row take the
@@ -84,7 +84,7 @@ test.describe("[TC-PDWEB-065] the column is the app's shadcn Sidebar", () => {
   });
 
   test("the hosts label carries the count and the add action, and no row follows the last host", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await openSidebar(page);
     const label = page.getByTestId("shell-hosts-label");
     await expect(label).toContainText("2");
@@ -98,7 +98,7 @@ test.describe("[TC-PDWEB-065] the column is the app's shadcn Sidebar", () => {
   });
 
   test("a row says its state by shape and what waits; its sessions open on the grid", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await openSidebar(page);
     const build = page.locator(`[data-pdmux-sidebar] [data-pdmux-host='${BUILD.id}']`);
     const down = page.locator(`[data-pdmux-sidebar] [data-pdmux-host='${DOWN.id}']`);
@@ -125,7 +125,7 @@ test.describe("[TC-PDWEB-065] the column is the app's shadcn Sidebar", () => {
   });
 
   test("the ⋯ menu moves a host and leads to its settings", async ({ page }) => {
-    await ready(page, "/");
+    await ready(page, "/terminals");
     await openSidebar(page);
     const order = (): Promise<(string | null)[]> =>
       page.locator("[data-pdmux-sidebar] [data-pdmux-host]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-pdmux-host")));
@@ -142,6 +142,7 @@ test.describe("[TC-PDWEB-065] the column is the app's shadcn Sidebar", () => {
     await build.locator("[data-pdmux-host-menu]").click();
     await page.getByTestId("host-menu-settings").click();
     await expect(page.getByTestId("settings-dialog")).toBeVisible();
-    await expect(page).toHaveURL((url) => url.pathname === "/");
+    // The dialog opens over the page it was asked from.
+    await expect(page).toHaveURL((url) => url.pathname === "/terminals");
   });
 });

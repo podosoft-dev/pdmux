@@ -51,7 +51,6 @@
     toggleDock,
     toggleDockRefs,
     toggleFiles,
-    toggleSidebar,
     toggleZoom,
     adoptNativeSession,
     renameSlotSessions,
@@ -442,7 +441,8 @@
     feedError={shell.feed.error}
     onMode={(mode: GridMode) => shell.apply(cycleMode(layout, mode))}
     onPage={paged}
-    onToggleSidebar={() => shell.apply(toggleSidebar(layout))}
+    listOpen={shell.listOpen}
+    onToggleSidebar={() => shell.toggleList()}
     onToggleDock={() => shell.apply(toggleDock(layout))}
     onToggleFiles={() => shell.apply(toggleFiles(layout))}
     onAdd={(element: HTMLElement) => openPicker(null, element)}

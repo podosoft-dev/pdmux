@@ -420,6 +420,67 @@
 	}
 }
 
+/* --- shell: the overlay range (900 to 1199px) ------------------------------ */
+
+/*
+ * Between the phone layout and a wide desktop the side columns (the app's list and the dock)
+ * open OVER the terminals instead of beside them: at 900px a list and four panes side by side
+ * left each pane about 300px, and opening either column narrowed every pane. Here the terminal
+ * track keeps the whole width and each column floats from its edge with a shadow.
+ *
+ * The list is shown only while the app says it floats (`data-list-float='open'`), not by the
+ * saved `data-sidebar`: the saved state belongs to wide windows, and the list starts closed
+ * here. The app learns the range from `SHELL_OVERLAY_MAX_WIDTH` in `@pdmux/core`; a package
+ * contract test pins this query to it (TC-PDUI-171).
+ *
+ * The splitters go: a column that floats over the terminals is not sharing a width with them.
+ */
+@media (min-width: 900px) and (max-width: 1199px) {
+	.pdmux-shell,
+	.pdmux-shell[data-dock='open'],
+	.pdmux-shell[data-sidebar='hidden'],
+	.pdmux-shell[data-sidebar='hidden'][data-dock='open'] {
+		position: relative;
+		grid-template-columns: var(--pdmux-rail, 0px) 0 0 minmax(0, 1fr) 0 0;
+	}
+
+	.pdmux-shell > [data-pdmux-sidebar],
+	.pdmux-shell > [data-pdmux-region='dock'] {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		grid-column: 1 / -1;
+		z-index: 30;
+		box-shadow: var(--pdmux-shadow-lg);
+	}
+
+	.pdmux-shell > [data-pdmux-sidebar] {
+		left: var(--pdmux-rail, 0px);
+		width: var(--pdmux-left, 232px);
+		visibility: visible;
+	}
+
+	.pdmux-shell:not([data-list-float='open']) > [data-pdmux-sidebar] {
+		display: none;
+	}
+
+	/* Under the app's toolbar (`--pdmux-dock-top`), so the button that closes it stays in reach. */
+	.pdmux-shell > [data-pdmux-region='dock'] {
+		top: var(--pdmux-dock-top, 0px);
+		right: 0;
+		width: min(var(--pdmux-right, 420px), calc(100% - var(--pdmux-rail, 0px) - 120px));
+		background: var(--pdmux-bg);
+	}
+
+	.pdmux-shell:not([data-dock='open']) > [data-pdmux-region='dock'] {
+		display: none;
+	}
+
+	.pdmux-shell > [data-pdmux-handle] {
+		display: none;
+	}
+}
+
 /* --- composer (phones) ---------------------------------------------------- */
 
 /* A normal input, deliberately: this is the one place on the screen where the platform's

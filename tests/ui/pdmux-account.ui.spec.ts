@@ -18,16 +18,18 @@ import { ready } from "../helpers/hydration";
 test.describe("pdmux account", () => {
   test("[TC-PDUI-139] the account screen renders inside the shell", async ({ page }) => {
     await ready(page, "/account");
-    const sidebar = page.locator("[data-pdmux-sidebar]");
+    const rail = page.getByTestId("shell-rail");
     const panel = page.locator("[data-testid='account-panel']");
     await expect(page.locator("[data-testid='dashboard-shell']")).toBeVisible();
-    await expectOnScreen(sidebar, "host sidebar on /account");
+    // The rail stays; the session list is the terminal page's (2026-12 redesign, B).
+    await expectOnScreen(rail, "rail on /account");
+    await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-sidebar", "hidden");
     await expectOnScreen(panel, "account panel");
     // PodoKit's account screen itself, reused whole.
     await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
 
     const edges = await page.evaluate(() => {
-      const left = document.querySelector("[data-pdmux-sidebar]")?.getBoundingClientRect();
+      const left = document.querySelector("[data-testid='shell-rail']")?.getBoundingClientRect();
       const right = document.querySelector("[data-testid='account-panel']")?.getBoundingClientRect();
       return {
         sidebarRight: Math.round(left?.right ?? -1),
@@ -35,7 +37,7 @@ test.describe("pdmux account", () => {
         overflow: getComputedStyle(document.querySelector("[data-testid='account-panel']") as Element).overflowY,
       };
     });
-    expect(edges.panelLeft, "the account forms must start right of the sidebar").toBeGreaterThanOrEqual(
+    expect(edges.panelLeft, "the account forms must start right of the rail").toBeGreaterThanOrEqual(
       edges.sidebarRight,
     );
     // A long form must scroll in its own column, never lengthen the page.
@@ -84,8 +86,8 @@ test.describe("pdmux account (member)", () => {
     await page.locator("[data-testid='shell-user-account']").click();
     await expect(page).toHaveURL((url) => url.pathname === "/account");
     await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
-    // A member gets the same shell: the fleet they work on stays on the left.
-    await expectOnScreen(page.locator("[data-pdmux-sidebar]"), "host sidebar for a member");
+    // A member gets the same shell: the rail stays on the left.
+    await expectOnScreen(page.getByTestId("shell-rail"), "rail for a member");
     await expectViewportBound(page);
   });
 });

@@ -28,7 +28,7 @@ async function openColumn(page: import("@playwright/test").Page, request: import
   // The layout is read by the server while it renders, so it is seeded through the API.
   await writeLayout(request, { name: saved?.name ?? "default", isDefault: true, payload: { ...(saved?.payload ?? {}), sidebarOpen: true, ...layout } });
   await mockColumnFleet(page);
-  await ready(page, "/");
+  await ready(page, "/terminals");
   await showFirstHost(page, false);
 }
 

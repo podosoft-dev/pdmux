@@ -45,6 +45,9 @@ async function setSidebar(page: Page, state: SidebarState): Promise<void> {
  * invisible and every click on them times out. The toggle is on the dashboard only.
  */
 export async function openSidebar(page: Page): Promise<void> {
+  // Only the terminal page has the list and its button (2026-12 redesign, B); every other place
+  // has no column at desktop widths, and the rail that navigates is always on screen.
+  if ((await page.locator("[data-testid='toggle-sidebar']").count()) === 0) return;
   await setSidebar(page, "open");
 }
 

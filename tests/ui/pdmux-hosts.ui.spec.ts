@@ -1051,9 +1051,9 @@ test.describe("pdmux shell navigation", () => {
       await page.getByTestId("settings-close").click();
       await expect(page.getByTestId("settings-dialog")).toBeHidden();
       await expect(page).toHaveURL((url) => url.pathname === "/");
-      // `/` is the overview since 2026-12-10, a page like any other, so its column shows;
-      // only the terminal grid collapses it, and the grid still remembers that it did.
-      await expect(shell).toHaveAttribute("data-sidebar", "open");
+      // `/` is the overview since 2026-12-10 and has no list column at all (2026-12 redesign,
+      // B); the terminal grid still remembers that its list was collapsed.
+      await expect(shell).toHaveAttribute("data-sidebar", "hidden");
       await page.getByTestId("shell-nav-terminals").click();
       await expect(page).toHaveURL((url) => url.pathname === "/terminals");
       await expect(shell, "the terminals forgot the collapsed column").toHaveAttribute("data-sidebar", "hidden");

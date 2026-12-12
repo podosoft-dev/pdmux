@@ -29,6 +29,7 @@ import {
   orderHosts,
   toggleCardCollapsed,
   toggleCardWidget,
+  toggleSidebar,
 } from "@pdmux/core";
 import { hostsApi, prefsApi } from "./api";
 
@@ -122,6 +123,16 @@ export class ShellState {
   readonly providers: readonly string[];
 
   sessionsOpen = $state(false);
+  /**
+   * True between `SHELL_STACK_MAX_WIDTH` and `SHELL_OVERLAY_MAX_WIDTH`, where the list and the
+   * docks open over the terminals. The layout writes it from a media query.
+   */
+  overlay = $state(false);
+  /**
+   * Whether the list floats open in the overlay range. Not saved: the saved `sidebarOpen` is a
+   * wide window's choice, and a narrow window starts with its terminals uncovered.
+   */
+  listFloating = $state(false);
   layout = $state<TerminalLayout>(defaultLayout());
   relayStatus = $state<RelayStatus>("idle");
   /** Each host's own transport state, for its panes — see `TerminalRelay.onHostStatus`. */
@@ -282,6 +293,17 @@ export class ShellState {
   /** The host panel's fold, kept with the layout so it survives a reload like the column's width. */
   toggleHostPanel(): void {
     this.apply({ ...this.layout, hostPanelOpen: !this.layout.hostPanelOpen });
+  }
+
+  /** Whether the session list is on screen at a desktop width: floating, or beside the terminals. */
+  get listOpen(): boolean {
+    return this.overlay ? this.listFloating : this.layout.sidebarOpen;
+  }
+
+  /** The toolbar's list button: floats the list in the overlay range, otherwise the saved column. */
+  toggleList(): void {
+    if (this.overlay) this.listFloating = !this.listFloating;
+    else this.apply(toggleSidebar(this.layout));
   }
 
   revealPane(index: number): void {

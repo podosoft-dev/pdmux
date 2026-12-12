@@ -85,7 +85,8 @@ test.describe("[TC-PDWEB-074] one font family and readable status colours, light
       await mockAppearance(page, { theme, locale: "en" });
       await mockAttention(page, 1, theme);
       await page.setViewportSize({ width: 1280, height: 900 });
-      await ready(page, "/");
+      // The host rows (and their badge) are in the terminal page's list.
+      await ready(page, "/terminals");
       await openSidebar(page);
       await expect(page.locator("html")).toHaveClass(theme === "dark" ? /\bdark\b/ : /^(?!.*\bdark\b)/);
 

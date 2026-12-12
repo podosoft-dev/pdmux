@@ -17,14 +17,14 @@
   import { MediaQuery } from "svelte/reactivity";
   import { beforeNavigate, goto, replaceState } from "$app/navigation";
   import { page } from "$app/state";
-  import { ShellViewTabs, SplitHandle } from "@pdmux/ui";
+  import { ShellViewTabs } from "@pdmux/ui";
   import {
     cardCollapsed,
     cardPrefs,
     countActivity,
     freshMetrics,
+    SHELL_OVERLAY_MAX_WIDTH,
     SHELL_STACK_MAX_WIDTH,
-    setSidebarWidth,
     renameSlotSessions,
   } from "@pdmux/core";
   import LanguageSwitch from "#lib/components/language-switch.svelte";
@@ -255,6 +255,32 @@
    * on a phone: drawn twice they would double every test id and tab stop.
    */
   const columnChrome = $derived(stacked.current);
+  /**
+   * 900 to 1199px: the list and the docks open OVER the terminals (`styles.css`, the overlay
+   * range), so a pane keeps its width whatever opens. The list there floats from the toolbar's
+   * button and starts closed; the saved `sidebarOpen` is a wide window's.
+   */
+  const overlay = new MediaQuery(`(min-width: ${SHELL_STACK_MAX_WIDTH}px) and (max-width: ${SHELL_OVERLAY_MAX_WIDTH - 1}px)`, false);
+  $effect(() => {
+    shell.overlay = overlay.current;
+    if (!overlay.current) shell.listFloating = false;
+  });
+  /**
+   * The list is the terminal page's: at desktop widths the other places have no column (Home and
+   * Hosts list their own things; Workflows draws its own list). A phone keeps its servers view.
+   */
+  const listShown = $derived(onTerminals && shell.listOpen);
+  /** A floating list closes on Escape and on a press outside it and its button. */
+  function closeFloating(event: PointerEvent | KeyboardEvent): void {
+    if (!shell.listFloating) return;
+    if (event instanceof KeyboardEvent) {
+      if (event.key === "Escape") shell.listFloating = false;
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("[data-pdmux-sidebar], [data-testid='toggle-sidebar'], [data-slot='dropdown-menu-content'], [role='dialog']")) return;
+    shell.listFloating = false;
+  }
   const tabs = $derived([
     { id: "hosts", label: i18n.t.dash.tabs.hosts, iconKind: "servers" as const },
     { id: "terminal", label: i18n.t.dash.tabs.terminal, iconKind: "terminal" as const },
@@ -355,18 +381,13 @@
   let addOpen = $state(false);
 
 
-  // --- sidebar splitter -----------------------------------------------------
-  // The handle reports a delta from where the gesture STARTED, so the width it is
-  // applied to has to be the width the gesture started from — adding it to the current
-  // width would compound every pointer move into a runaway column.
-  let sidebarBase: number | null = null;
-
-  function dragSidebar(delta: number, commit: boolean): void {
-    sidebarBase ??= layout.sidebarWidth;
-    const next = setSidebarWidth(layout, sidebarBase + delta);
-    if (commit) sidebarBase = null;
-    shell.apply(next);
-  }
+  /**
+   * The list's width, fixed (2026-12 redesign, B). It was a splitter and a saved width from 180 to
+   * 720px; the saved `sidebarWidth` is still read with the layout and ignored here.
+   */
+  const LIST_WIDTH = 232;
+  /** The terminal toolbar's row; a dock floating over the terminals starts under it. */
+  const TOOLBAR_HEIGHT = 40;
 
   onMount(() => {
     shell.start();
@@ -377,6 +398,8 @@
     shell.stop();
   });
 </script>
+
+<svelte:window onpointerdown={closeFloating} onkeydown={closeFloating} />
 
 <div
   class="flex h-dvh min-h-0 flex-col"
@@ -392,11 +415,12 @@
   bind:this={shellElement}
   class="pdmux pdmux-shell min-h-0 flex-1"
   data-testid="dashboard-shell"
-  data-sidebar={layout.sidebarOpen || !onTerminals ? "open" : "hidden"}
+  data-sidebar={listShown ? "open" : "hidden"}
+  data-list-float={onTerminals && shell.overlay && shell.listFloating ? "open" : "closed"}
   data-dock={dockOpen ? "open" : "closed"}
   data-view={view}
   data-keyboard={keyboard.open ? "open" : "closed"}
-  style="height:auto;--pdmux-rail:56px;--pdmux-left:{layout.sidebarWidth}px;--pdmux-right:{layout.dockWidth}px"
+  style="height:auto;--pdmux-rail:56px;--pdmux-left:{LIST_WIDTH}px;--pdmux-dock-top:{TOOLBAR_HEIGHT}px;--pdmux-right:{layout.dockWidth}px"
 >
   <!-- The rail is a desktop's; a phone moves between places with the tab bar and the column. -->
   {#if !stacked.current}
@@ -416,8 +440,6 @@
     onMove={(from: number, to: number) => shell.moveCard(from, to)}
     footer={sidebarFoot}
   />
-
-  <SplitHandle {t} onDrag={(delta) => dragSidebar(delta, false)} onCommit={(delta) => dragSidebar(delta, true)} />
 
   {@render children()}
 
