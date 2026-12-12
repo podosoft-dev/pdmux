@@ -285,14 +285,19 @@
       <Button type="submit" disabled={loading}>{loading ? i18n.t.auth.signingIn : i18n.t.auth.signIn}</Button>
     </form>
     {#if socialProviders.length > 0 || magicLinkEnabled || emailOtpEnabled || passkeyEnabled}
-      <div class="mt-4 flex flex-col gap-3 border-t pt-4">
+      <div class="mt-4 flex items-center gap-3" data-testid="login-alternatives-divider" role="separator">
+        <span class="bg-border h-px flex-1"></span>
+        <span class="text-muted-foreground text-xs">{i18n.t.auth.otherMethods}</span>
+        <span class="bg-border h-px flex-1"></span>
+      </div>
+      <div class="mt-4 flex flex-col gap-2">
         {#each socialProviders as provider (provider)}
-          <Button type="button" variant="outline" class="w-full" onclick={() => signInSocial(provider)}>
+          <Button type="button" variant="outline" class="border-line-soft text-muted-foreground hover:text-foreground w-full font-normal" onclick={() => signInSocial(provider)}>
             {fmt(i18n.t.auth.continueWith, { provider: providerLabel(provider) })}
           </Button>
         {/each}
         {#if passkeyEnabled}
-          <Button type="button" variant="outline" class="w-full" disabled={passkeyLoading} onclick={signInWithPasskey}>
+          <Button type="button" variant="outline" class="border-line-soft text-muted-foreground hover:text-foreground w-full font-normal" disabled={passkeyLoading} onclick={signInWithPasskey}>
             {passkeyLoading ? i18n.t.auth.signingIn : i18n.t.auth.passkeyButton}
           </Button>
         {/if}
@@ -300,7 +305,7 @@
           {#if magicSent}
             <p class="text-muted-foreground text-sm" data-testid="magic-link-sent">{i18n.t.auth.magicLinkSent}</p>
           {:else}
-            <Button type="button" variant="outline" class="w-full" disabled={magicLoading} onclick={sendMagicLink}>
+            <Button type="button" variant="outline" class="border-line-soft text-muted-foreground hover:text-foreground w-full font-normal" disabled={magicLoading} onclick={sendMagicLink}>
               {magicLoading ? i18n.t.auth.sending : i18n.t.auth.magicLinkButton}
             </Button>
           {/if}
@@ -315,7 +320,7 @@
               </Button>
             </div>
           {:else}
-            <Button type="button" variant="outline" class="w-full" disabled={otpLoading} onclick={sendOtp}>
+            <Button type="button" variant="outline" class="border-line-soft text-muted-foreground hover:text-foreground w-full font-normal" disabled={otpLoading} onclick={sendOtp}>
               {otpLoading ? i18n.t.auth.sending : i18n.t.auth.otpButton}
             </Button>
           {/if}

@@ -1,4 +1,7 @@
 {
+  "auth": {
+    "otherMethods": "또는"
+  },
   "mobileConnect": {
     "title": "iOS용 PDMux 연결",
     "description": "이 기기의 PDMux 앱에서 이 계정을 사용하도록 허용합니다.",
