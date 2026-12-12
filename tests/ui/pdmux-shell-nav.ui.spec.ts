@@ -1,5 +1,6 @@
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
+import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
 import { ready } from "../helpers/hydration";
 import { mockAppearance } from "../helpers/appearance";
 import { QUIET, WAITING } from "../helpers/attention";
@@ -11,8 +12,9 @@ import { mockHost } from "../helpers/fleet";
  * put moving between places and reading the fleet into the same 300px. These hold the ways in on
  * screen, the icons beside their words, and the rail's parts out of each other's way.
  *
- * ⚠ The `@exclusive` tests turn the server-wide `workflowsEnabled` flag and put back what
- * they found.
+ * The shell's view of the server-wide `workflowsEnabled` switch is mocked both ways
+ * (`mockWorkflowsSwitch`); other work shares this stack. Only TC-PDWEB-061, which starts a real
+ * run and so needs the API's switch, turns it (`@exclusive`) and puts back what it found.
  */
 
 const ENTRIES = ["dashboard", "terminals", "workflows", "hosts"] as const;
@@ -33,19 +35,10 @@ async function expectIconBeside(control: Locator, word: string): Promise<void> {
   await expect(control).toContainText(word);
 }
 
-async function flag(request: APIRequestContext, on: boolean): Promise<void> {
-  expect((await request.put("/api/account/settings", { data: { workflowsEnabled: on } })).ok()).toBe(true);
-}
-
-async function flagWas(request: APIRequestContext): Promise<boolean> {
-  const capabilities = (await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
-  return capabilities.appFlags?.workflowsEnabled ?? false;
-}
-
-test("[TC-PDWEB-060] the rail is on screen and each entry leads where it says", { tag: "@exclusive" }, async ({ page, request }) => {
-  const was = await flagWas(request);
-  await flag(request, true);
-  try {
+test("[TC-PDWEB-060] the rail is on screen and each entry leads where it says", async ({ page }) => {
+  // Workflows on, as this page sees it: the server-wide switch is read, never written.
+  await mockWorkflowsSwitch(page, true);
+  {
   await ready(page, "/terminals");
   const nav = page.getByRole("navigation", { name: "Main menu" });
   await expect(nav).toBeVisible();
@@ -79,27 +72,25 @@ test("[TC-PDWEB-060] the rail is on screen and each entry leads where it says", 
   await page.getByTestId("shell-brand-home").click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByTestId("shell-nav-dashboard")).toHaveAttribute("aria-current", "page");
-  } finally {
-    await flag(request, was);
   }
 });
 
-test("[TC-PDWEB-060] Home counts what waits for a person, and the inbox leads to the list", { tag: "@exclusive" }, async ({ page, request }) => {
+test("[TC-PDWEB-060] Home counts what waits for a person, and the inbox leads to the list", async ({ page }) => {
   test.setTimeout(60_000);
-  const was = await flagWas(request);
-  try {
+  {
     // One host with one session waiting for an answer, one quiet host.
     await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [WAITING, QUIET] }) : route.fallback()));
     // Switched off, workflows are not a place (2026-12 review): no entry, no inbox, and Home
     // counts the waiting session alone.
-    await flag(request, false);
+    await mockWorkflowsSwitch(page, false);
     await ready(page, "/terminals");
     await expect(page.getByTestId("shell-nav-terminals")).toBeVisible();
     await expect(page.getByTestId("shell-nav-workflows")).toHaveCount(0);
     await expect(page.getByTestId("workflow-inbox")).toHaveCount(0);
     await expect(page.getByTestId("shell-nav-count").locator("[aria-hidden='true']")).toHaveText("1");
 
-    await flag(request, true);
+    // The later route wins: from here the page sees the switch on.
+    await mockWorkflowsSwitch(page, true);
     const now = new Date().toISOString();
     const approvals = [1, 2, 3].map((n) => ({
       stepId: `00000000-0000-4000-8000-00000000000${n}`,
@@ -142,10 +133,17 @@ test("[TC-PDWEB-060] Home counts what waits for a person, and the inbox leads to
     await expect(page).toHaveURL(/\/workflows$/);
     await expect(panel).toHaveCount(0);
     await expect(page.getByTestId("shell-nav-workflows")).toHaveAttribute("aria-current", "page");
-  } finally {
-    await request.put("/api/account/settings", { data: { workflowsEnabled: was } });
   }
 });
+
+async function flag(request: APIRequestContext, on: boolean): Promise<void> {
+  expect((await request.put("/api/account/settings", { data: { workflowsEnabled: on } })).ok()).toBe(true);
+}
+
+async function flagWas(request: APIRequestContext): Promise<boolean> {
+  const capabilities = (await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
+  return capabilities.appFlags?.workflowsEnabled ?? false;
+}
 
 test("[TC-PDWEB-061] page titles, workflow tabs, trigger kinds and run states show an icon beside their words", { tag: "@exclusive" }, async ({ page, request }) => {
   test.setTimeout(90_000);

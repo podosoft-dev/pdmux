@@ -1,0 +1,43 @@
+import type { Page } from "@playwright/test";
+
+/**
+ * Show the shell as if the server's `workflowsEnabled` switch were `on`, without writing it.
+ *
+ * The switch is server-wide and other work runs against the same stack, so a spec that turns it
+ * must not depend on (or change) what it is. The shell reads it in its server load, which
+ * Playwright cannot intercept, so this rewrites the load's result on its way to the page: in the
+ * document's embedded data (a literal `workflowsEnabled:false`) and in a client navigation's
+ * `__data.json` (devalue: the key points at an index, which may be shared, so a new value is
+ * appended and the key repointed). The server itself is never asked to change anything.
+ */
+export async function mockWorkflowsSwitch(page: Page, on: boolean): Promise<void> {
+  await page.route(
+    (url) => !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/_app/") && !url.pathname.startsWith("/@") && (url.pathname.endsWith("__data.json") || !/\.[a-z0-9]+$/i.test(url.pathname)),
+    async (route) => {
+      const request = route.request();
+      const data = request.url().includes("__data.json");
+      if (!data && request.resourceType() !== "document") return route.fallback();
+      const response = await route.fetch();
+      const body = await response.text();
+      let rewritten = body;
+      if (data) {
+        try {
+          const parsed = JSON.parse(body) as { nodes?: ({ type?: string; data?: unknown[] } | null)[] };
+          for (const node of parsed.nodes ?? []) {
+            const values = node?.data;
+            const root = values?.[0];
+            if (!values || !root || typeof root !== "object" || !("workflowsEnabled" in root)) continue;
+            values.push(on);
+            (root as Record<string, number>).workflowsEnabled = values.length - 1;
+          }
+          rewritten = JSON.stringify(parsed);
+        } catch {
+          // Not devalue JSON (an error page): pass it on unchanged.
+        }
+      } else {
+        rewritten = body.replace(/workflowsEnabled:(true|false)/g, `workflowsEnabled:${on}`);
+      }
+      await route.fulfill({ response, body: rewritten });
+    },
+  );
+}

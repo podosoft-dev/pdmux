@@ -2,6 +2,7 @@ import { devices, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { mockAppearance } from "../helpers/appearance";
+import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
 
 /**
  * The phone's servers tab shows the same column as the desktop: the product, the primary menu,
@@ -49,25 +50,27 @@ async function hostsTab(page: Page, baseURL: string | undefined): Promise<void> 
   await expect(page.getByTestId("shell-hosts")).toBeVisible();
 }
 
-test("[TC-PDWEB-060] on a phone the tab bar holds the places, and the Hosts tab is the hosts", async ({ page, baseURL }) => {
-  await hostsTab(page, baseURL);
-  // Home, Terminals, Workflows (when on) and Hosts; the column's menu is not drawn under them.
-  const ids = await tabIds(page);
-  expect(ids.filter((id) => id !== "workflows")).toEqual(["home", "terminal", "hosts"]);
-  await expect(page.getByTestId("shell-nav")).toHaveCount(0);
-  await expect(page.getByTestId("shell-tab-hosts")).toHaveAttribute("aria-current", "page");
-  await expectTabsClear(page);
-  if (ids.includes("workflows")) {
-    await page.getByTestId("shell-tab-workflows").tap();
-    await expect(page).toHaveURL(/\/workflows$/);
-    await expect(page.getByTestId("workflows-title")).toBeVisible();
-    await expect(page.getByTestId("shell-tab-workflows")).toHaveAttribute("aria-current", "page");
-  }
-  await page.getByTestId("shell-tab-home").tap();
-  await expect(page).toHaveURL((url) => url.pathname === "/");
-  await expect(page.getByTestId("shell-tab-home")).toHaveAttribute("aria-current", "page");
-  await expectTabsClear(page);
-});
+for (const on of [false, true]) {
+  test(`[TC-PDWEB-060] on a phone the tab bar holds the places (workflows ${on ? "on" : "off"}), and the Hosts tab is the hosts`, async ({ page, baseURL }) => {
+    await mockWorkflowsSwitch(page, on);
+    await hostsTab(page, baseURL);
+    // Home, Terminals, Workflows (only when on) and Hosts; no menu of places under them.
+    expect(await tabIds(page)).toEqual(on ? ["home", "terminal", "workflows", "hosts"] : ["home", "terminal", "hosts"]);
+    await expect(page.getByTestId("shell-nav")).toHaveCount(0);
+    await expect(page.getByTestId("shell-tab-hosts")).toHaveAttribute("aria-current", "page");
+    await expectTabsClear(page);
+    if (on) {
+      await page.getByTestId("shell-tab-workflows").tap();
+      await expect(page).toHaveURL(/\/workflows$/);
+      await expect(page.getByTestId("workflows-title")).toBeVisible();
+      await expect(page.getByTestId("shell-tab-workflows")).toHaveAttribute("aria-current", "page");
+    }
+    await page.getByTestId("shell-tab-home").tap();
+    await expect(page).toHaveURL((url) => url.pathname === "/");
+    await expect(page.getByTestId("shell-tab-home")).toHaveAttribute("aria-current", "page");
+    await expectTabsClear(page);
+  });
+}
 
 test("[TC-PDWEB-062] at 320 the column's hosts and user row fit above the tabs", async ({ page, baseURL }) => {
   await hostsTab(page, baseURL);

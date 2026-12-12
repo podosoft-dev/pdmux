@@ -1,6 +1,7 @@
 import { devices, type Page } from "@playwright/test";
 import { expect, test, workerSession } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
+import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
 import { readLayout, seedSoloPane, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
 
 /**
@@ -41,6 +42,8 @@ async function bodyRatio(page: Page): Promise<number> {
 
 test("[TC-PDWEB-089] a phone's tabs are the places, the terminal header holds Git and Files, and the terminal takes the screen", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  // Workflows switched off: three places (the four-tab case is the next test).
+  await mockWorkflowsSwitch(page, false);
   await ready(page, "/terminals");
   const shell = page.getByTestId("dashboard-shell");
   await expect(shell).toHaveAttribute("data-view", "terminal");
@@ -52,7 +55,7 @@ test("[TC-PDWEB-089] a phone's tabs are the places, the terminal header holds Gi
       return { id: (node as HTMLElement).dataset.testid, height: box.height, bottom: box.bottom };
     }),
   );
-  expect(tabs.map((tab) => tab.id).filter((id) => id !== "shell-tab-workflows")).toEqual(["shell-tab-home", "shell-tab-terminal", "shell-tab-hosts"]);
+  expect(tabs.map((tab) => tab.id)).toEqual(["shell-tab-home", "shell-tab-terminal", "shell-tab-hosts"]);
   for (const tab of tabs) {
     expect(tab.height, `${tab.id} is under 52px`).toBeGreaterThanOrEqual(52);
     expect(tab.bottom).toBeLessThanOrEqual(844 + 0.5);
@@ -104,4 +107,26 @@ test("[TC-PDWEB-089] a phone's tabs are the places, the terminal header holds Gi
   // The smallest common phone.
   await page.setViewportSize({ width: 320, height: 568 });
   await expect.poll(() => bodyRatio(page), { message: "the terminal's body at 320×568" }).toBeGreaterThanOrEqual(0.65);
+});
+
+test("[TC-PDWEB-089] with workflows switched on the bar has four places, each a fingertip at 320", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await mockWorkflowsSwitch(page, true);
+  await ready(page, "/terminals");
+  const tabs = await page.locator("[data-testid='shell-tabs'] [data-testid^='shell-tab-']:not([data-testid='shell-tab-count'])").evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const box = node.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return { id: (node as HTMLElement).dataset.testid, width: box.width, height: box.height, clear: hit !== null && node.contains(hit) };
+    }),
+  );
+  expect(tabs.map((tab) => tab.id)).toEqual(["shell-tab-home", "shell-tab-terminal", "shell-tab-workflows", "shell-tab-hosts"]);
+  for (const tab of tabs) {
+    expect(tab.height, `${tab.id} is under 52px`).toBeGreaterThanOrEqual(52);
+    expect(tab.width, `${tab.id} is under 44px wide`).toBeGreaterThanOrEqual(44);
+    expect(tab.clear, `${tab.id} is covered`).toBe(true);
+  }
+  await page.getByTestId("shell-tab-workflows").click();
+  await expect(page).toHaveURL(/\/workflows$/);
+  await expect(page.getByTestId("shell-tab-workflows")).toHaveAttribute("aria-current", "page");
 });
