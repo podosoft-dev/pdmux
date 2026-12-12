@@ -10,12 +10,12 @@ import { describe, expect, it } from "vitest";
 import type { GridCell } from "@pdmux/core";
 import type { UpdateStatus } from "@pdmux/protocol";
 import {
+  failureReasons,
   bulkEligible,
   cardUpdate,
   bulkSelectable,
   bulkTarget,
   canaryNeeded,
-  failureCodes,
   groupFailures,
   offersUpdate,
   paneSlots,
@@ -180,9 +180,6 @@ describe("fleet failures", () => {
     ]);
   });
 
-  it("renders the codes as stable identifiers, not prose", () => {
-    expect(failureCodes(failed)).toBe("VERIFY_FAILED ×2, SHA_MISMATCH ×1");
-  });
 });
 
 describe("[TC-PDWEB-014] the last-update line only reports what the version cannot", () => {
@@ -573,5 +570,24 @@ describe("[TC-PDWEB-028] cardUpdate", () => {
     const unreadable = host({ agentVersionState: "unknown", agentVersion: null });
     expect(updateSkip(unreadable)).toBe("unknown");
     expect(cardUpdate(unreadable)).not.toBeNull();
+  });
+});
+
+describe("failureReasons", () => {
+  const reasons = { VERIFY_FAILED: "could not connect", SHA_MISMATCH: "checksum", BUSY: "busy", NOT_NEWER: "not newer", unknown: "unknown reason" };
+  const fail = (code: string) => ({ hostId: code, code, message: "" });
+
+  it("[TC-PDWEB-101] says each reason once with its count, never the code, and folds past three", () => {
+    const { lines, more } = failureReasons(
+      [fail("VERIFY_FAILED"), fail("VERIFY_FAILED"), fail("SHA_MISMATCH"), fail("BUSY"), fail("NOT_NEWER"), fail("ODD_NEW_CODE")],
+      reasons,
+    );
+    expect(lines).toEqual([
+      { reason: "could not connect", count: 2 },
+      { reason: "busy", count: 1 },
+      { reason: "not newer", count: 1 },
+    ]);
+    expect(more).toBe(2);
+    expect(failureReasons([fail("ODD_NEW_CODE")], reasons).lines).toEqual([{ reason: "unknown reason", count: 1 }]);
   });
 });

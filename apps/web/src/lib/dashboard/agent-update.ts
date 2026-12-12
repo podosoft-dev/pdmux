@@ -412,9 +412,21 @@ export function updateReason(code: string, reasons: Readonly<Record<string, stri
   return Object.hasOwn(reasons, code) ? (reasons[code] ?? reasons.unknown ?? "") : (reasons.unknown ?? "");
 }
 
-/** `VERIFY_FAILED ×2, SHA_MISMATCH ×1` — codes are identifiers, so they are not translated. */
-export function failureCodes(failed: readonly FleetUpdateFailure[]): string {
-  return groupFailures(failed)
-    .map((group) => `${group.code} ×${group.count}`)
-    .join(", ");
+/** How many reason lines a batch's failure toast shows before it says "and N more". */
+export const FAILURE_LINES = 3;
+
+/**
+ * A failed batch's reasons for a person: one sentence per distinct code with its host count, most
+ * common first, at most `FAILURE_LINES`, and how many reasons were left out. Never the codes —
+ * they are grouping keys (`groupFailures`), and `VERIFY_FAILED ×2` read as a toast said nothing.
+ */
+export function failureReasons(
+  failed: readonly FleetUpdateFailure[],
+  reasons: Readonly<Record<string, string>>,
+): { lines: { reason: string; count: number }[]; more: number } {
+  const groups = groupFailures(failed);
+  return {
+    lines: groups.slice(0, FAILURE_LINES).map((group) => ({ reason: updateReason(group.code, reasons), count: group.count })),
+    more: Math.max(0, groups.length - FAILURE_LINES),
+  };
 }

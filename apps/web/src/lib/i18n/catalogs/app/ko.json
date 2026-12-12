@@ -588,7 +588,7 @@
       "bulkSelectRow": "{label} 선택",
       "bulkStarted": "{count}개 호스트를 {version} 으로 업데이트하고 있습니다",
       "bulkStopped": "반복된 실패로 배포가 중단됐습니다. {count}개 호스트는 시도하지 않았습니다.",
-      "bulkFailed": "{count}개 호스트가 {version} 에 도달하지 못했습니다: {codes}",
+      "bulkFailed": "호스트 {count}개가 {version}에 도달하지 못했습니다.",
       "skip": {
         "disabled": "비활성",
         "offline": "오프라인",
@@ -639,7 +639,10 @@
         "ROLLBACK_FAILED": "이전 버전으로 되돌리지 못했습니다. 호스트를 확인하세요.",
         "NOT_SUPPORTED": "이 에이전트는 스스로 업데이트할 수 없습니다.",
         "unknown": "에이전트가 이 화면이 모르는 이유로 업데이트를 멈췄습니다."
-      }
+      },
+      "bulkSeeHosts": "호스트별로 보기",
+      "bulkReasonLine": "{reason} ({count}개)",
+      "bulkMoreReasons": "그 밖의 이유 {count}가지가 더 있습니다."
     },
     "breadcrumbLabel": "이동 경로",
     "clickAction": {

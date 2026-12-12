@@ -568,6 +568,52 @@ test.describe.serial("pdmux hosts", () => {
     await expect(row("mock-busy")).toContainText("40");
   });
 
+  test("[TC-PDWEB-101] a batch that failed says why in sentences, never in codes", async ({ page }) => {
+    /**
+     * REVIEWED (2026-12): the toast read "3 hosts failed to reach 1.5.0: VERIFY_FAILED ×2,
+     * SHA_MISMATCH ×1". A code is a grouping key; the person reads one sentence per reason,
+     * with how many hosts gave it.
+     */
+    const hosts = [mockHost("mock-r1"), mockHost("mock-r2"), mockHost("mock-r3")];
+    // A host already on the target: a batch needs its canary before it may start (TC-PDUI-191).
+    const canary = mockHost("mock-canary", { agentVersion: "1.5.0", agentVersionState: "current" });
+    await page.route("**/api/hosts", (route) => route.fulfill({ json: [...hosts, canary] }));
+    await page.route("**/api/fleet/agent/update", (route) =>
+      route.fulfill({
+        json: {
+          version: "1.5.0",
+          requested: 3,
+          started: [],
+          failed: [
+            { hostId: hosts[0]!.id, code: "VERIFY_FAILED", message: "" },
+            { hostId: hosts[1]!.id, code: "VERIFY_FAILED", message: "" },
+            { hostId: hosts[2]!.id, code: "SHA_MISMATCH", message: "" },
+          ],
+          notAttempted: [],
+          stopped: false,
+          summary: "",
+        },
+      }),
+    );
+    await ready(page, "/hosts");
+    await expect(page.getByRole("row").filter({ hasText: "mock-r3" })).toBeVisible();
+    await page.locator("[data-testid='host-select-all']").click();
+    await page.locator("[data-testid='bulk-update']").click();
+    await page.locator("[data-testid='bulk-update-confirm']").click();
+
+    const toast = page.locator("[data-sonner-toast]").filter({ hasText: /1\.5\.0/ });
+    await expect(toast).toBeVisible();
+    const lines = toast.locator("[data-pdmux-reason-line]");
+    await expect(lines).toHaveCount(2);
+    await expect(lines.nth(0)).toContainText(/could not connect|연결하지 못해/);
+    await expect(lines.nth(0)).toContainText("2");
+    await expect(lines.nth(1)).toContainText(/checksum|체크섬/);
+    await expect(lines.nth(1)).toContainText("1");
+    const text = await page.locator("body").innerText();
+    expect(text).not.toContain("VERIFY_FAILED");
+    expect(text).not.toContain("SHA_MISMATCH");
+  });
+
   test("[TC-PDUI-187] a batch names every host it will move, and every one it will not", async ({ page }) => {
     /**
      * REPORTED: the checkboxes did nothing. They were gated on "could this host be

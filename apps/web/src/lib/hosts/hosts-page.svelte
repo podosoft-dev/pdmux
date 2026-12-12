@@ -34,7 +34,7 @@
   import * as Table from "#lib/components/ui/table/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { agentUpdateApi, hostsApi } from "#lib/dashboard/api.js";
-  import { failureCodes, paneSlots, selectAllState, updateInFlight } from "#lib/dashboard/agent-update.js";
+  import { failureReasons, paneSlots, selectAllState, updateInFlight } from "#lib/dashboard/agent-update.js";
   import AgentUpdateDialog from "#lib/dashboard/components/agent-update-dialog.svelte";
   import AgentVersionCell from "#lib/dashboard/components/agent-version-cell.svelte";
   import BulkUpdateDialog from "#lib/dashboard/components/bulk-update-dialog.svelte";
@@ -49,6 +49,8 @@
   import type { SettingsShellData } from "#lib/settings/types.js";
   import { useHostEditor } from "./host-editor.svelte.js";
   import { MediaQuery } from "svelte/reactivity";
+  import { goto } from "$app/navigation";
+  import UpdateFailureLines from "./update-failure-lines.svelte";
   import { chipCounts, fleetOrder, loadKind, matchesChip, matchesSearch, removalNote, shownChips, standing, topUsage, updateOffered, type HostChip } from "./host-filters.js";
 
   let { data }: { data: SettingsShellData } = $props();
@@ -199,13 +201,18 @@
         version,
       );
       if (outcome.failed.length > 0) {
-        toast.error(
-          fmt(i18n.t.dash.agent.bulkFailed, {
-            count: outcome.failed.length,
-            version: outcome.version,
-            codes: failureCodes(outcome.failed),
-          }),
-        );
+        const { lines, more } = failureReasons(outcome.failed, i18n.t.dash.agent.reason);
+        toast.error(fmt(i18n.t.dash.agent.bulkFailed, { count: outcome.failed.length, version: outcome.version }), {
+          description: UpdateFailureLines,
+          componentProps: {
+            lines: [
+              ...lines.map((line) => fmt(i18n.t.dash.agent.bulkReasonLine, { reason: line.reason, count: line.count })),
+              ...(more > 0 ? [fmt(i18n.t.dash.agent.bulkMoreReasons, { count: more })] : []),
+            ],
+          },
+          // Each host's row says its own reason (the agent column).
+          action: { label: i18n.t.dash.agent.bulkSeeHosts, onClick: () => void goto("/hosts") },
+        });
       }
       if (outcome.stopped) {
         toast.error(fmt(i18n.t.dash.agent.bulkStopped, { count: outcome.notAttempted.length }));

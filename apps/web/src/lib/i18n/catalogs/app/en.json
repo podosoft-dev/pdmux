@@ -588,7 +588,7 @@
       "bulkSelectRow": "Select {label}",
       "bulkStarted": "{count} hosts are updating to {version}",
       "bulkStopped": "The rollout stopped after repeated failures. {count} hosts were not attempted.",
-      "bulkFailed": "{count} hosts failed to reach {version}: {codes}",
+      "bulkFailed": "{count} hosts did not reach {version}.",
       "skip": {
         "disabled": "disabled",
         "offline": "offline",
@@ -639,7 +639,10 @@
         "ROLLBACK_FAILED": "Going back to the old version failed. Check the host.",
         "NOT_SUPPORTED": "This agent cannot update itself.",
         "unknown": "The agent stopped the update for a reason this page does not know."
-      }
+      },
+      "bulkSeeHosts": "See each host",
+      "bulkReasonLine": "{reason} ({count})",
+      "bulkMoreReasons": "And {count} more reasons."
     },
     "breadcrumbLabel": "Breadcrumb",
     "clickAction": {
