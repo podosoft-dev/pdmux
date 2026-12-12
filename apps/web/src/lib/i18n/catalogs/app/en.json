@@ -2520,6 +2520,9 @@
       "noReadings": "No readings",
       "usage": "AI usage",
       "noUsage": "No AI usage reported"
+    },
+    "phone": {
+      "hosts": "{online} of {total} hosts connected"
     }
   },
   "aiPrograms": {

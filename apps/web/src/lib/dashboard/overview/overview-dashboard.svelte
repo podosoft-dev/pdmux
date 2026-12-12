@@ -27,6 +27,11 @@
   import HostsCard from "./hosts-card.svelte";
   import KpiCard from "./kpi-card.svelte";
   import NeedsYouCard from "./needs-you-card.svelte";
+  import PhoneHome from "./phone-home.svelte";
+  import { goto } from "$app/navigation";
+  import { TERMINALS_PATH } from "../shell-paths";
+  import { selectView } from "../mobile-view.svelte";
+  import { sessionPhase } from "../session-phase";
   import { hostKpi, needsYou, overviewSessions, recentRuns, runKpi, terminalKpi } from "./overview-model";
   import TerminalsCard from "./terminals-card.svelte";
   import WorkflowsCard from "./workflows-card.svelte";
@@ -86,6 +91,16 @@
   }
 </script>
 
+{#if stacked.current}
+  <PhoneHome
+    {items}
+    sessions={allSessions.filter((session) => sessionPhase(session.activity) !== "needs")}
+    hosts={{ online: hosts.online, total: hosts.total }}
+    onOpenSession={open}
+    onOpenTerminals={() => void goto(TERMINALS_PATH)}
+    onOpenHosts={async () => { await goto(TERMINALS_PATH); selectView(shell, "hosts"); }}
+  />
+{:else}
 <div class="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-6" data-testid="overview-dashboard" data-pdmux-region="page">
   <h1 class="flex min-w-0 items-center gap-2 text-2xl font-semibold" data-testid="overview-title">
     <LayoutDashboardIcon class="text-muted-foreground size-6 shrink-0" aria-hidden="true" />{copy.title}
@@ -150,4 +165,4 @@
     <div class="min-w-0 xl:col-span-2"><HostsCard {rows} {now} windowSec={shell.feed.windowSec} /></div>
   </div>
 </div>
-
+{/if}

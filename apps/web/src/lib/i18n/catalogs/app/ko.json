@@ -2520,6 +2520,9 @@
       "noReadings": "측정값 없음",
       "usage": "AI 사용량",
       "noUsage": "보고된 AI 사용량 없음"
+    },
+    "phone": {
+      "hosts": "호스트 {total}대 가운데 {online}대 연결됨"
     }
   },
   "aiPrograms": {
