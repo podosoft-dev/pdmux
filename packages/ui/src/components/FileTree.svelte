@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	/**
 	 * A list of paths as the directories they live in.
 	 *
@@ -88,7 +90,9 @@
 						aria-expanded={!isClosed(node.path)}
 						onclick={() => onToggleDir?.(node.path)}
 					>
-						<span class="pdmux-tree-caret" aria-hidden="true">{isClosed(node.path) ? '▸' : '▾'}</span>
+						<span class="pdmux-tree-caret" aria-hidden="true"
+							>{#if isClosed(node.path)}<ChevronRightIcon />{:else}<ChevronDownIcon />{/if}</span
+						>
 						<span class="pdmux-tree-label">{node.label}/</span>
 					</button>
 				{:else}

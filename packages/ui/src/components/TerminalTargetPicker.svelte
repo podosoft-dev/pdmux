@@ -1,4 +1,7 @@
 <script lang="ts">
+	import PlusIcon from '@lucide/svelte/icons/plus';
+	import TerminalIcon from '@lucide/svelte/icons/terminal';
+	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	/**
 	 * Choose what a cell points at: an existing session, a new one, or a bare shell.
 	 *
@@ -183,7 +186,7 @@
 			disabled={!host || !valid || !hasMux}
 			title={hasMux ? undefined : tr('pdmux.picker.noMux', 'This host has no terminal multiplexer installed')}
 			onclick={() => host && valid && hasMux && apply({ hostId: host.id, kind: 'new', session: proposed, ...(host.nativeSessions ? { backend: 'native' } : {}) })}
-			>＋ {tr('pdmux.picker.newSession', 'New session')}</button
+			><span class="pdmux-icon-label"><PlusIcon aria-hidden="true" />{tr('pdmux.picker.newSession', 'New session')}</span></button
 		>
 		<input
 			type="text"
@@ -203,8 +206,8 @@
 		disabled={!host}
 		onclick={() => host && apply({ hostId: host.id, kind: 'shell', session: null })}
 	>
-		<span>▸ {tr('pdmux.picker.shell', 'Plain shell (no multiplexer)')}</span>
-		<span class="pdmux-meta">⚠ {tr('pdmux.picker.shellWarning', 'ends with the connection')}</span>
+		<span class="pdmux-icon-label"><TerminalIcon aria-hidden="true" />{tr('pdmux.picker.shell', 'Plain shell (no multiplexer)')}</span>
+		<span class="pdmux-meta pdmux-icon-label"><TriangleAlertIcon aria-hidden="true" />{tr('pdmux.picker.shellWarning', 'ends with the connection')}</span>
 	</button>
 
 	<button class="pdmux-btn" type="button" data-pdmux-action="cancel" onclick={() => onCancel?.()}

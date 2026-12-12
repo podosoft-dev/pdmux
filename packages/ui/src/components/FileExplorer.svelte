@@ -1,4 +1,5 @@
 <script lang="ts">
+	import XIcon from '@lucide/svelte/icons/x';
 	/**
 	 * A host's files, under the account the agent runs as.
 	 *
@@ -556,7 +557,7 @@
 						data-testid="file-preview-close"
 						title={tr('pdmux.files.close', 'Close')}
 						aria-label={tr('pdmux.files.close', 'Close')}
-						onclick={() => onClosePreview?.()}>✕</button
+						onclick={() => onClosePreview?.()}><XIcon aria-hidden="true" /></button
 					>
 				</div>
 				<div class="pdmux-files-preview-body" data-pdmux-preview-kind={previewContent ? 'custom' : image ? 'image' : 'text'}>

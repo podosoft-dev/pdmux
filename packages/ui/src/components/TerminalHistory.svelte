@@ -1,4 +1,8 @@
 <script lang="ts">
+	import ChevronUpIcon from '@lucide/svelte/icons/chevron-up';
+	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+	import CopyIcon from '@lucide/svelte/icons/copy';
+	import XIcon from '@lucide/svelte/icons/x';
 	/**
 	 * A pane's output, as plain selectable text.
 	 *
@@ -159,7 +163,7 @@
 			data-testid="terminal-history-copy"
 			title={tr('pdmux.history.copy', 'Copy all')}
 			aria-label={tr('pdmux.history.copy', 'Copy all')}
-			onclick={() => onCopy?.(text)}>⧉</button
+			onclick={() => onCopy?.(text)}><CopyIcon aria-hidden="true" /></button
 		>
 		<button
 			class="pdmux-ico"
@@ -167,7 +171,7 @@
 			data-testid="terminal-history-close"
 			title={tr('pdmux.history.close', 'Close')}
 			aria-label={tr('pdmux.history.close', 'Close')}
-			onclick={() => onClose?.()}>✕</button
+			onclick={() => onClose?.()}><XIcon aria-hidden="true" /></button
 		>
 	</div>
 
@@ -264,7 +268,10 @@
 							? tr('pdmux.history.foldLine', 'Fold this line')
 							: tr('pdmux.history.unfoldLine', 'Show the whole line')}
 						onclick={() => toggleFold(index)}
-					></button>{/if}{/each}</pre>
+						>{#if unfolded.has(index)}<ChevronUpIcon aria-hidden="true" />{:else}<EllipsisIcon
+								aria-hidden="true"
+							/>{/if}</button
+					>{/if}{/each}</pre>
 	</div>
 
 	<!--

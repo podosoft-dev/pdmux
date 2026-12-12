@@ -1801,6 +1801,31 @@ button.pdmux-card-pane:focus-visible {
 	cursor: default;
 }
 
+/* Lucide icons where glyph characters used to be. A glyph follows the font, so it never sat at
+   the size or weight of the icons around it. 14px in rows and lists, 16px on the touch keys. */
+.pdmux-ico > svg,
+.pdmux-icon-label > svg,
+.pdmux-pane-restored-dismiss > svg {
+	flex: none;
+	width: 14px;
+	height: 14px;
+	vertical-align: middle;
+}
+
+.pdmux-icon-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+}
+
+.pdmux-key > svg,
+.pdmux-composer-put > svg {
+	width: 16px;
+	height: 16px;
+	vertical-align: middle;
+}
+
 /* --- terminal grid -------------------------------------------------------- */
 
 .pdmux-panel {
@@ -1930,6 +1955,8 @@ button.pdmux-card-pane:focus-visible {
 
 .pdmux-pane-restored-dismiss {
 	flex: none;
+	display: inline-flex;
+	align-items: center;
 	padding: 0 4px;
 	border: 0;
 	background: transparent;
@@ -3542,8 +3569,8 @@ button.pdmux-card-pane:focus-visible {
 }
 
 /*
- * The fold toggle carries NO text of its own — the glyph comes from `content`, which is
- * not part of `textContent`. A label here would end up inside the block that has to
+ * The fold toggle carries NO text of its own — it draws a Lucide icon (an SVG has no
+ * `textContent`). A label or a glyph here would end up inside the block that has to
  * stay byte-identical to the output, and would be copied along with it.
  */
 .pdmux-history-fold {
@@ -3560,12 +3587,10 @@ button.pdmux-card-pane:focus-visible {
 	user-select: none;
 }
 
-.pdmux-history-fold::after {
-	content: '⋯';
-}
-
-.pdmux-history-fold[aria-expanded='true']::after {
-	content: '⌃';
+.pdmux-history-fold > svg {
+	width: 12px;
+	height: 12px;
+	vertical-align: middle;
 }
 
 .pdmux-history-fold:hover {
@@ -3825,8 +3850,14 @@ button.pdmux-card-pane:focus-visible {
 }
 .pdmux .pdmux-tree-caret {
 	flex: none;
+	align-self: center;
+	display: inline-flex;
 	width: 0.75rem;
-	font-size: var(--pdmux-text-2xs);
+}
+
+.pdmux .pdmux-tree-caret > svg {
+	width: 12px;
+	height: 12px;
 }
 
 /* One file's contents: a number column and a code column, side by side.

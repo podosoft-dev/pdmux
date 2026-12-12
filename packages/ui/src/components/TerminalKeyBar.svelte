@@ -33,6 +33,17 @@
 	 * nothing, so everything above the fold was simply unreachable.
 	 */
 	import { HELPER_KEY_SETS, type HelperKeyId, type HelperKeySet } from '@pdmux/core';
+	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
+	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
+	import ArrowLeftToLineIcon from '@lucide/svelte/icons/arrow-left-to-line';
+	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
+	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
+	import ChevronsDownIcon from '@lucide/svelte/icons/chevrons-down';
+	import ChevronsUpIcon from '@lucide/svelte/icons/chevrons-up';
+	import CommandIcon from '@lucide/svelte/icons/command';
+	import CornerDownLeftIcon from '@lucide/svelte/icons/corner-down-left';
+	import DeleteIcon from '@lucide/svelte/icons/delete';
+	import type { Component } from 'svelte';
 	import { type Translate, translator } from '../i18n.js';
 
 	let {
@@ -65,20 +76,25 @@
 	const set = $derived(sets[page % Math.max(1, sets.length)] ?? sets[0]);
 	const keys = $derived(set?.keys ?? []);
 
-	const GLYPH: Partial<Record<HelperKeyId, string>> = {
+	/** Keys whose face is a symbol draw a Lucide icon, never a glyph character: a glyph follows
+	 *  the font, so it sat at a different size and weight from every icon around it. */
+	const ICON: Partial<Record<HelperKeyId, Component>> = {
+		up: ArrowUpIcon,
+		down: ArrowDownIcon,
+		left: ArrowLeftIcon,
+		right: ArrowRightIcon,
+		enter: CornerDownLeftIcon,
+		shiftTab: ArrowLeftToLineIcon,
+		backspace: DeleteIcon,
+	};
+
+	/** Keys whose face is a word. ⚠ `pgup`/`pgdn` as WORDS: the two scroll buttons at the end
+	 *  of this same row are chevrons, and a key that looks like the control beside it but does
+	 *  something else is worse than either alone. */
+	const WORD: Partial<Record<HelperKeyId, string>> = {
 		esc: 'esc',
 		tab: 'tab',
 		ctrl: 'ctrl',
-		up: '↑',
-		down: '↓',
-		left: '←',
-		right: '→',
-		enter: '⏎',
-		// ⚠ `pgup`/`pgdn` as WORDS, not ⇞/⇟: those two glyphs are the scroll buttons at the
-		// end of this same row, and a key that looks identical to the control beside it but
-		// does something else is worse than either alone.
-		shiftTab: '⇧⇥',
-		backspace: '⌫',
 		delete: 'del',
 		home: 'home',
 		end: 'end',
@@ -161,7 +177,7 @@
 		data-testid="terminal-keys-cycle"
 		aria-label={tr('pdmux.keys.cycle', 'Next keys')}
 		tabindex="-1"
-		onpointerdown={(event) => hold(event, turn)}>⌘</button
+		onpointerdown={(event) => hold(event, turn)}><CommandIcon aria-hidden="true" /></button
 	>
 
 	{#each keys as key (key)}
@@ -173,7 +189,8 @@
 			aria-label={tr(`pdmux.keys.${key}`, LABEL[key] ?? key)}
 			aria-pressed={key === 'ctrl' ? ctrl : undefined}
 			tabindex="-1"
-			onpointerdown={(event) => press(event, key)}>{GLYPH[key] ?? key}</button
+			onpointerdown={(event) => press(event, key)}
+			>{#if ICON[key]}{@const Icon = ICON[key]}<Icon aria-hidden="true" />{:else}{WORD[key] ?? key}{/if}</button
 		>
 	{/each}
 
@@ -192,7 +209,7 @@
 			data-testid="terminal-scroll-up"
 			aria-label={tr('pdmux.keys.scrollUp', 'Scroll up')}
 			tabindex="-1"
-			onpointerdown={(event) => hold(event, () => onScroll?.(-1))}>⇞</button
+			onpointerdown={(event) => hold(event, () => onScroll?.(-1))}><ChevronsUpIcon aria-hidden="true" /></button
 		>
 		<button
 			class="pdmux-key"
@@ -201,7 +218,7 @@
 			data-testid="terminal-scroll-down"
 			aria-label={tr('pdmux.keys.scrollDown', 'Scroll down')}
 			tabindex="-1"
-			onpointerdown={(event) => hold(event, () => onScroll?.(1))}>⇟</button
+			onpointerdown={(event) => hold(event, () => onScroll?.(1))}><ChevronsDownIcon aria-hidden="true" /></button
 		>
 	{/if}
 </div>

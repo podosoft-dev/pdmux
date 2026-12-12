@@ -114,3 +114,34 @@ describe('[TC-PDUI-258] the package stylesheet paints only with token aliases an
 		expect(found).toEqual([]);
 	});
 });
+
+/**
+ * Glyph characters drawn as icons. They follow the font, so each sat at its own size and weight
+ * beside the Lucide icons around it, and some fonts do not have them at all. Text that uses an
+ * arrow as punctuation (`old → new`, `↑2` ahead of upstream, the minus of `−3`) is not an icon,
+ * and neither is `×` as a multiplication (`wheel×3`, directly before a number).
+ */
+const GLYPHS = /[✕✓✔▸▾▴◂⇞⇟⧉↦＋⌘⏎⌫⇥⋯⌃]|×(?![\d$])/;
+
+describe('[TC-PDUI-259] the package draws icons with Lucide, not glyph characters', () => {
+	const dir = join(import.meta.dirname, '../src/components');
+
+	it('has no glyph icon in component markup or strings', () => {
+		const found: string[] = [];
+		for (const file of readdirSync(dir).filter((name) => name.endsWith('.svelte'))) {
+			const source = readFileSync(join(dir, file), 'utf8')
+				.replace(/\/\*[\s\S]*?\*\//g, '')
+				.replace(/<!--[\s\S]*?-->/g, '')
+				.replace(/^\s*\/\/.*$/gm, '');
+			source.split('\n').forEach((line, index) => {
+				if (GLYPHS.test(line)) found.push(`${file}:${index + 1}: ${line.trim()}`);
+			});
+		}
+		expect(found).toEqual([]);
+	});
+
+	it('has no glyph drawn by a stylesheet `content`', () => {
+		const contents = [...css.matchAll(/content:\s*(['"])(.*?)\1/g)].map((match) => match[2] ?? '');
+		expect(contents.filter((text) => GLYPHS.test(text))).toEqual([]);
+	});
+});

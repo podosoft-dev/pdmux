@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CornerDownRightIcon from '@lucide/svelte/icons/corner-down-right';
 	/**
 	 * A real input field to compose in, for phones.
 	 *
@@ -92,7 +93,7 @@
 			onpointerdown={(event) => {
 				event.preventDefault();
 				send(false);
-			}}>↦</button
+			}}><CornerDownRightIcon aria-hidden="true" /></button
 		>
 		<button class="pdmux-composer-send" type="submit" data-testid="terminal-composer-send"
 			>{tr('pdmux.composer.send', 'Send')}</button

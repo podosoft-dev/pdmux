@@ -1079,7 +1079,7 @@
 	{#if restoredNotice}
 		<p class="pdmux-pane-restored" data-pdmux-restored role="status">
 			<span>{tr('pdmux.pane.restoredReboot', "The host restarted, so session '{name}' was reopened. Programs that were running before were not restored.").replace('{name}', targetName)}</span>
-			<button type="button" class="pdmux-pane-restored-dismiss" aria-label={tr('pdmux.pane.restoredDismiss', 'Dismiss')} data-pdmux-restored-dismiss onclick={() => (restoredNotice = false)}>×</button>
+			<button type="button" class="pdmux-pane-restored-dismiss" aria-label={tr('pdmux.pane.restoredDismiss', 'Dismiss')} data-pdmux-restored-dismiss onclick={() => (restoredNotice = false)}><XIcon aria-hidden="true" /></button>
 		</p>
 	{/if}
 	<!-- The pane body classifies the press; see `paneDown`. It listens rather than covers,
