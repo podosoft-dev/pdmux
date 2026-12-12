@@ -13,6 +13,7 @@ import {
   NotifyService,
   STALE_DELIVERY_MS,
   eventMatches,
+  refuseAction,
   type AuditNote,
   type NotifyActionHandler,
 } from "./notify-service";
@@ -323,8 +324,10 @@ describe("actions", () => {
 
   test("links open a confirmation page, and the first choice answers the notification", async () => {
     const ran: unknown[] = [];
-    handlers.set("refund", { run: ({ payload }) => {
+    const vias: string[] = [];
+    handlers.set("refund", { run: ({ payload, via }) => {
       ran.push(payload);
+      vias.push(via);
       return "Refunded";
     } });
     const notifier = service();
@@ -339,6 +342,7 @@ describe("actions", () => {
     expect(await notifier.describeAction(approveToken)).toMatchObject({ title: "Refund order 42?", label: "Approve", state: "ready" });
     expect(await notifier.performAction(approveToken, "user-1")).toMatchObject({ state: "used", chosen: "Approve", result: "Refunded" });
     expect(ran).toEqual([{ order: 42, approve: true }]);
+    expect(vias).toEqual(["link"]);
     await expect(notifier.performAction(rejectToken, "user-2")).rejects.toMatchObject({ code: "ACTION_USED" });
     expect(await notifier.describeAction(rejectToken)).toMatchObject({ state: "used", chosen: "Approve", result: "Refunded" });
     expect(audits.at(-1)).toMatchObject({ action: "notifier.action", actorId: "user-1", targetLabel: "Approve" });
@@ -375,6 +379,28 @@ describe("actions", () => {
     await expect(notifier.performAction(token, "user-1")).rejects.toMatchObject({ code: "ACTION_FAILED" });
     fail = false;
     expect(await notifier.performAction(token, "user-1")).toMatchObject({ result: "Refunded" });
+  });
+
+  test("a handler refuses in its own words, and the claim is released", async () => {
+    let settled = true;
+    handlers.set("refund", {
+      run: () => {
+        if (settled) throw refuseAction("Already refunded by Bob");
+        return "Refunded";
+      },
+    });
+    const notifier = service();
+    const [approve] = await actionLinks(notifier);
+    const token = approve?.split("/").pop() as string;
+    await expect(notifier.performAction(token, "user-1")).rejects.toMatchObject({
+      code: "ACTION_REFUSED",
+      statusCode: 409,
+      details: { reply: "Already refunded by Bob" },
+    });
+    expect((await notifier.describeAction(token)).state).toBe("ready");
+    settled = false;
+    expect(await notifier.performAction(token, "user-1")).toMatchObject({ result: "Refunded" });
+    expect(refuseAction("x".repeat(300), "ORDER_CLOSED").details).toEqual({ reply: `${"x".repeat(199)}…` });
   });
 
   test("an expired link cannot be used", async () => {

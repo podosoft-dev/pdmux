@@ -20,7 +20,7 @@
     chosen: string | null;
     result: string | null;
   };
-  type Failure = "invalid" | "expired" | "used" | "forbidden" | "unavailable" | "failed";
+  type Failure = "invalid" | "expired" | "used" | "forbidden" | "unavailable" | "refused" | "failed";
 
   const i18n = getI18n();
   const t = $derived(i18n.t.notifyAction);
@@ -30,9 +30,19 @@
   let busy = $state(false);
   // Whether the answer was given here, rather than by someone else or earlier.
   let answeredHere = $state(false);
+  // What the app said when it refused the action (`refuseAction` on the API), in its own words.
+  let refusal = $state<string | null>(null);
+
+  function replyOf(error: ApiError): string | null {
+    const details: unknown = error.details;
+    if (typeof details !== "object" || details === null || !("reply" in details)) return null;
+    return typeof details.reply === "string" && details.reply ? details.reply : null;
+  }
 
   function failureOf(error: unknown): Failure {
     if (!(error instanceof ApiError)) return "failed";
+    refusal = replyOf(error);
+    if (refusal) return "refused";
     if (error.code === "ACTION_NOT_FOUND" || error.statusCode === 404 || error.code === "VALIDATION_ERROR") return "invalid";
     if (error.code === "ACTION_EXPIRED") return "expired";
     if (error.code === "ACTION_USED") return "used";
@@ -71,7 +81,8 @@
   }
 
   function message(): string {
-    if (failure && failure !== "used" && failure !== "failed") return t[failure];
+    if (failure === "refused" && refusal) return refusal;
+    if (failure && failure !== "used" && failure !== "failed" && failure !== "refused") return t[failure];
     if (!view) return failure === "failed" ? t.failed : t.loading;
     if (view.state === "expired") return t.expired;
     if (view.state === "used") {

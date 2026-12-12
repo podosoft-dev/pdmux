@@ -7,7 +7,8 @@
     "previous": "Previous",
     "next": "Next",
     "previousPage": "Go to previous page",
-    "nextPage": "Go to next page"
+    "nextPage": "Go to next page",
+    "page": "Page {page}"
   },
   "landing": {
     "title": "Welcome",

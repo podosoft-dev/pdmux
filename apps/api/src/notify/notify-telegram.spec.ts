@@ -6,7 +6,7 @@ import { InitNotifyTargets1792200000000 } from "../migrations/1792200000000-Init
 import { NotifyTelegramButtons1792300000000 } from "../migrations/1792300000000-NotifyTelegramButtons";
 import { NotifyActionLocales1792400000000 } from "../migrations/1792400000000-NotifyActionLocales";
 import { TARGET_CHANNELS, type Outgoing } from "./notify-channels";
-import { CALLBACK_PREFIX, NotifyService, type NotifyActionHandler } from "./notify-service";
+import { CALLBACK_PREFIX, NotifyService, refuseAction, type NotifyActionHandler } from "./notify-service";
 import { LINK_CODE_TTL_SECONDS, TELEGRAM_LEASE_MS, TelegramUpdates, type TelegramUpdate } from "./notify-telegram";
 
 // A stand-in for the Telegram Bot API: it records every call and serves scripted
@@ -89,6 +89,7 @@ let sql: SQL;
 let now: number;
 let handlers: Map<string, NotifyActionHandler>;
 let ran: string[];
+let vias: string[];
 let withJobs: boolean;
 /** What the second target of sendRefundQuestion (a recording "webhook") received. */
 let recorded: Outgoing[];
@@ -136,6 +137,7 @@ beforeEach(async () => {
   now = Date.now();
   handlers = new Map();
   ran = [];
+  vias = [];
   withJobs = true;
   recorded = [];
   sentKeyboard = undefined;
@@ -144,8 +146,9 @@ beforeEach(async () => {
   fake.holdMs = 0;
   fake.conflicts = 0;
   handlers.set("refund", {
-    run: async ({ label, userId }) => {
+    run: async ({ label, userId, via }) => {
       ran.push(`${label}:${userId}`);
+      vias.push(via);
       await Bun.sleep(10);
       return label === "Approve" ? "Refunded" : "Kept";
     },
@@ -299,6 +302,19 @@ describe("buttons", () => {
     expect(calls("editMessageText")).toHaveLength(0);
   });
 
+  test("a handler's refusal reaches the person in its words and leaves the buttons", async () => {
+    handlers.set("refund", { run: () => { throw refuseAction("Already refunded by Bob"); } });
+    const notifier = service();
+    const updates = reader(notifier);
+    const { callbacks } = await sendRefundQuestion(notifier);
+    await link(updates, "user-1", 101);
+    await updates.handle(BOT_TOKEN, press(callbacks[0] as string, 101));
+    expect(calls("answerCallbackQuery").at(-1)?.body).toMatchObject({ text: "Already refunded by Bob", show_alert: true });
+    expect(calls("editMessageText")).toHaveLength(0);
+    const [row] = await sql<{ usedAt: string | null }[]>`SELECT "usedAt" FROM "notify_actions" WHERE "label" = 'Approve'`;
+    expect(row?.usedAt).toBeNull();
+  });
+
   test("a press decides as the linked user, edits the message, and the web link then shows it used", async () => {
     const notifier = service();
     const updates = reader(notifier);
@@ -307,6 +323,8 @@ describe("buttons", () => {
     expect(calls("sendMessage").at(-1)?.body.text).toContain("linked to Alice");
     await updates.handle(BOT_TOKEN, press(callbacks[0] as string, 101));
     expect(ran).toEqual(["Approve:user-1"]);
+    // The handler is told the answer came from Telegram, to record it with the decision.
+    expect(vias).toEqual(["telegram"]);
     expect(calls("answerCallbackQuery").at(-1)?.body).toMatchObject({ text: "Refunded" });
     const edit = calls("editMessageText").at(-1)?.body as { text: string; reply_markup?: { inline_keyboard: unknown[][] } };
     expect(edit.text).toEndWith("\n\nDecided: Approve by Alice");

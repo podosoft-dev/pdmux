@@ -1,7 +1,7 @@
 import { cors } from "@elysia/cors";
 import { openapi } from "@elysia/openapi";
 import { AppException, type ErrorEnvelope } from "@podosoft/podokit-contracts";
-import { Elysia, InvertedStatusMap } from "elysia";
+import { Elysia, InvertedStatusMap, ValidationError } from "elysia";
 import { configureServices, extensionModules } from "./app.extensions";
 import { validateEnv, type AppEnv } from "./config/env.validation";
 import { assertSelectedProvidersInstalled } from "./config/provider-selection";
@@ -176,6 +176,33 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Request failed";
 }
 
+/** A ValueError's path (`/items/0/name`) or a standard schema issue's (`["items", 0, "name"]`) as `items.0.name`. */
+function fieldOf(path: unknown): string {
+  if (typeof path === "string") return path.replace(/^\//, "").replaceAll("/", ".");
+  if (Array.isArray(path)) {
+    return path.map((part: unknown) => (typeof part === "object" && part !== null && "key" in part ? String(part.key) : String(part))).join(".");
+  }
+  return "";
+}
+
+/**
+ * What was wrong with a request a schema refused: where (`body`, `query`, ...),
+ * which field and which rule, never the value sent. In production Elysia's own
+ * message is `{ type, on, found }`, the whole request as sent and no field, so a
+ * client saw its body come back and could not tell what to change; outside
+ * production it is a JSON document holding the same values. A schema's own
+ * `error` text wins when it is a string.
+ */
+function validationMessage(error: unknown): string {
+  if (!(error instanceof ValidationError)) return "Invalid request";
+  if (typeof error.customError === "string" && error.customError) return error.customError;
+  const issue: unknown = error.valueError;
+  const rule = typeof issue === "object" && issue !== null && "message" in issue && typeof issue.message === "string" ? issue.message : "";
+  const field = typeof issue === "object" && issue !== null && "path" in issue ? fieldOf(issue.path) : "";
+  const where = field ? `${error.type} field "${field}"` : error.type;
+  return rule ? `Invalid ${where}: ${rule}` : `Invalid ${where}`;
+}
+
 /** `Conflict` -> `CONFLICT`, for a status a handler threw with Elysia's status(). */
 function statusCodeName(status: number): string {
   const phrase = (InvertedStatusMap as Readonly<Record<number, string | undefined>>)[status];
@@ -185,7 +212,7 @@ function statusCodeName(status: number): string {
 /** The client's mistakes that Elysia or the database report; undefined for a server failure. */
 function clientError(code: unknown, error: unknown): PublicError | undefined {
   if (code === "NOT_FOUND") return { statusCode: 404, code: "NOT_FOUND", message: messageOf(error) };
-  if (code === "VALIDATION") return { statusCode: 400, code: "VALIDATION_ERROR", message: messageOf(error) };
+  if (code === "VALIDATION") return { statusCode: 400, code: "VALIDATION_ERROR", message: validationMessage(error) };
   if (typeof code === "string" && Object.hasOwn(UNREADABLE_REQUEST_MESSAGES, code)) {
     return { statusCode: 400, code: "VALIDATION_ERROR", message: UNREADABLE_REQUEST_MESSAGES[code] ?? "Request failed" };
   }

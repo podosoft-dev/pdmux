@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A request the API refuses names the field and the rule it broke, such as
+  `Invalid body field "name": Expected string length less or equal to 32`, instead of
+  echoing the request body back, from PodoKit.
+- Table page buttons are named in the reader's language, not always "Page 2", from PodoKit.
 - An MCP tool no longer answers with the database's own error. A run id that is not a
   UUID made `workflow_run_get` return `22P02: invalid input syntax for type uuid`, where
   the REST route answers 400. A value the database cannot read is now

@@ -229,6 +229,33 @@ describe("errors of a request the client got wrong", () => {
     expect(result.text).not.toContain("JSON");
   });
 
+  it("names the field and the rule a body broke, and never echoes what was sent", async () => {
+    const app = appWithErrors().post("/keys", ({ body }) => body, {
+      body: t.Object({ name: t.String({ maxLength: 8 }), password: t.String() }),
+    });
+    const response = await app.handle(new Request("http://localhost/keys", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "a-name-too-long", password: "hunter2-secret" }),
+    }));
+    const result = await failed(response);
+    expect(result).toMatchObject({
+      status: 400,
+      code: "VALIDATION_ERROR",
+      message: 'Invalid body field "name": Expected string length less or equal to 8',
+    });
+    expect(result.text).not.toContain("hunter2-secret");
+    expect(result.text).not.toContain("a-name-too-long");
+  });
+
+  it("keeps a schema's own error text", async () => {
+    const app = appWithErrors().get("/page", ({ query }) => query, {
+      query: t.Object({ size: t.Numeric({ maximum: 100, error: "size must be at most 100" }) }),
+    });
+    expect(await failed(await app.handle(new Request("http://localhost/page?size=500"))))
+      .toMatchObject({ status: 400, code: "VALIDATION_ERROR", message: "size must be at most 100" });
+  });
+
   it("answers a forged signed cookie with 400", async () => {
     const app = appWithErrors().get("/cookie", ({ cookie: { session } }) => session.value, {
       cookie: t.Cookie({ session: t.String() }, { secrets: "secret", sign: ["session"] }),

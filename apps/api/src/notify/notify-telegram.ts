@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { SQL } from "bun";
 import { AppException } from "@podosoft/podokit-contracts";
 import { DEFAULT_TELEGRAM_API_URL } from "./notify-channels";
-import { CALLBACK_PREFIX, hashToken, type AuditNote, type NotifyLogger, type NotifyService } from "./notify-service";
+import { actionReplyOf, CALLBACK_PREFIX, hashToken, type AuditNote, type NotifyLogger, type NotifyService } from "./notify-service";
 import { notifyStrings, type NotifyStrings } from "./notify-locale";
 
 // Telegram buttons that decide in the chat. One process at a time reads a bot's
@@ -415,6 +415,8 @@ export class TelegramUpdates {
       await this.closeMessage(token, query, chat.decided(view.chosen ?? view.label, user.name));
     } catch (error) {
       if (!(error instanceof AppException)) throw error;
+      const reply = actionReplyOf(error);
+      if (reply) return answer(reply, true);
       await this.refused(token, query, callbackId, error.code, answer, { chat, presser, chatLocale });
     }
   }

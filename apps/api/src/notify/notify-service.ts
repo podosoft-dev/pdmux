@@ -164,13 +164,42 @@ export type ActionView = {
   result: string | null;
 };
 
-export type NotifyActionContext = { userId: string; payload: unknown; label: string };
+export type NotifyActionContext = {
+  userId: string;
+  payload: unknown;
+  label: string;
+  /** Where the person answered: the signed link page, or a button in a Telegram chat. */
+  via: "link" | "telegram";
+};
 
 export interface NotifyActionHandler {
   /** Whether this person may take the action. Defaults to any signed-in person. */
   authorize?(context: NotifyActionContext): boolean | Promise<boolean>;
-  /** Do it. The returned text is shown to the person. Make it safe to run again after a failure. */
+  /**
+   * Do it. The returned text is shown to the person. Make it safe to run again after a failure.
+   * When it cannot be done, such as when it was already settled some other way, throw
+   * `refuseAction(text)`: the person reads `text` and the notification stays unanswered.
+   */
   run(context: NotifyActionContext): string | void | Promise<string | void>;
+}
+
+const REPLY_LIMIT = 200;
+
+/**
+ * A handler's refusal with words for the person who pressed, in the language the handler
+ * chose: the link page and the Telegram chat show `reply` instead of a generic failure.
+ */
+export function refuseAction(reply: string, code = "ACTION_REFUSED", statusCode = 409): AppException {
+  const text = truncate(reply, REPLY_LIMIT);
+  return new AppException(code, text, statusCode, { reply: text });
+}
+
+/** The words a handler refused with, when it used `refuseAction`. */
+export function actionReplyOf(error: unknown): string | null {
+  if (!(error instanceof AppException)) return null;
+  const details: unknown = error.details;
+  if (typeof details !== "object" || details === null || !("reply" in details)) return null;
+  return typeof details.reply === "string" && details.reply ? details.reply : null;
 }
 
 export type AuditNote = {
@@ -611,7 +640,7 @@ export class NotifyService {
     if (state === "expired") throw new AppException("ACTION_EXPIRED", "This link has expired", 410);
     const handler = this.handlers.get(row.handler);
     if (!handler) throw new AppException("ACTION_UNAVAILABLE", "This action is not available on this server", 503);
-    const context: NotifyActionContext = { userId, payload: json<unknown>(row.payload, null), label: row.label };
+    const context: NotifyActionContext = { userId, payload: json<unknown>(row.payload, null), label: row.label, via };
     if (handler.authorize && !(await handler.authorize(context))) {
       throw new AppException("ACTION_FORBIDDEN", "You may not take this action", 403);
     }

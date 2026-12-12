@@ -2,7 +2,7 @@
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import * as Pagination from "#lib/components/ui/pagination/index.js";
-  import { getI18n } from "#lib/i18n/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
 
   // Shared table footer: a count label plus shadcn-svelte pagination. The pager
   // is always shown (even for a single page or an empty list) so the footer stays
@@ -11,6 +11,8 @@
   //
   // The shadcn-svelte primitives fall back to fixed English text and labels, so
   // this wrapper passes the translated ones instead of editing `ui/pagination`.
+  // A page button's `aria-label` ("Page 2") is set by bits-ui after ours, so its
+  // translated name comes from `aria-labelledby`, which takes precedence.
   type Props = {
     count: number;
     perPage?: number;
@@ -21,6 +23,7 @@
   let { count, perPage = 5, page = $bindable(1), label, onPageChange }: Props = $props();
 
   const i18n = getI18n();
+  const uid = $props.id();
 </script>
 
 <div class="flex items-center justify-between gap-2">
@@ -47,7 +50,10 @@
             <Pagination.Item><Pagination.Ellipsis /></Pagination.Item>
           {:else}
             <Pagination.Item>
-              <Pagination.Link page={p} isActive={currentPage === p.value}>{p.value}</Pagination.Link>
+              <Pagination.Link page={p} isActive={currentPage === p.value} aria-labelledby={`${uid}-page-${p.value}`}>
+                <span id={`${uid}-page-${p.value}`} class="sr-only">{fmt(i18n.t.pagination.page, { page: p.value })}</span>
+                <span aria-hidden="true">{p.value}</span>
+              </Pagination.Link>
             </Pagination.Item>
           {/if}
         {/each}
