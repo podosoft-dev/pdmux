@@ -45,7 +45,7 @@ func TestOutputBuffers(t *testing.T) {
 
 	t.Run("[TC-PDMCP-111] a cut inside a character leaves text, not pieces of one", func(t *testing.T) {
 		b := &headTailBuffer{Limit: 300}
-		_, _ = b.Write([]byte(strings.Repeat("한", 400)))
+		_, _ = b.Write([]byte(strings.Repeat("\u20ac", 400))) // three bytes each, like most CJK text
 		text, cut := b.Text()
 		if cut == 0 || !utf8.ValidString(text) {
 			t.Fatalf("cut = %d, valid = %v, want a cut that is still UTF-8", cut, utf8.ValidString(text))
