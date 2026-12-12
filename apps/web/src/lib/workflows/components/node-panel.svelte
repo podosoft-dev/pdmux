@@ -53,6 +53,7 @@
   import ModelPicker from "./model-picker.svelte";
   import ProgramPicker from "./program-picker.svelte";
   import ScheduleEditor from "./schedule-editor.svelte";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
 
   let {
     editor,
@@ -102,6 +103,12 @@
     return OWN_FIELDS.has(field) || fields.some((spec) => spec.name === field);
   }
   const fields = $derived(node ? nodeFields(node.type, node.config) : []);
+  /**
+   * The template variables are explained once per panel, behind an info button on the first
+   * field that takes them. As a sentence under every such field they repeated twice in one
+   * screen of an approval and ran to the panel's edge (2026-12 review).
+   */
+  const variablesAt = $derived(fields.find((spec) => spec.field.kind === "template" || spec.field.kind === "templates")?.name);
   const settings = useSettings();
   /** What a body field's text area holds: the JSON as typed, which may not parse yet. */
   let jsonText = $state<{ key: string; text: string } | null>(null);
@@ -256,9 +263,7 @@
 
 {#snippet hint(spec: FieldSpec)}
   {@const constraint = constraintText(spec.field, copy)}
-  {#if spec.field.kind === "template" || spec.field.kind === "templates"}
-    <p class="text-muted-foreground text-xs">{copy.sheet.templateHint}</p>
-  {:else if constraint && TYPED_WIDGETS.has(spec.widget)}
+  {#if constraint && TYPED_WIDGETS.has(spec.widget)}
     <p class="text-muted-foreground text-xs">{constraint}</p>
   {/if}
 {/snippet}
@@ -524,6 +529,12 @@
             {#if spec.widget === "localized"}
               <!-- A heading, not a label: the boxes below each have their own. -->
               <p class="text-sm leading-none font-medium">{fieldLabel(spec.name)}</p>
+            {:else if spec.widget !== "schedule" && spec.name === variablesAt}
+              <div class="flex min-h-4 items-center gap-1">
+                <Label for={`node-${node.id}-${spec.name}`}>{fieldLabel(spec.name)}{spec.field.required ? " *" : ""}</Label>
+                <!-- Pulled into the label's line, so a 24px (44px on touch) button does not grow the row. -->
+                <span class="-my-3 inline-flex pointer-coarse:-my-5"><InfoHint label={copy.sheet.variables} text={copy.sheet.templateHint} /></span>
+              </div>
             {:else if spec.widget !== "schedule"}<Label for={`node-${node.id}-${spec.name}`}>{fieldLabel(spec.name)}{spec.field.required ? " *" : ""}</Label>{/if}
             {@render control(node, spec)}
             {#each issues as message, index (index)}<p class="text-destructive text-xs" data-testid="workflow-field-problem">{message}</p>{/each}

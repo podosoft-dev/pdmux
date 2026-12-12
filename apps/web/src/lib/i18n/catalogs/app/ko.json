@@ -1827,7 +1827,7 @@
       "constraintNumber": "{min}~{max} 사이의 정수",
       "constraintText": "최대 {max}자",
       "constraintChoice": "목록에 있는 값 중 하나",
-      "templateHint": "{{ inputs.이름 }}, {{ trigger.body.필드 }}, {{ trigger.event.필드 }}, {{ nodes.ID.output.필드 }} 를 쓸 수 있습니다.",
+      "templateHint": "글을 넣는 칸에는 실행의 값을 쓸 수 있습니다:\n{{ inputs.name }} — 입력\n{{ trigger.body.field }} — 웹훅 본문\n{{ trigger.event.field }} — 이벤트\n{{ nodes.ID.output.field }} — 앞 단계의 결과",
       "programPlaceholder": "프로그램 선택",
       "programSearch": "검색하거나 새 프로그램 ID 입력",
       "programDefine": "“{program}”을(를) 새 프로그램으로 정의…",
@@ -1859,7 +1859,8 @@
       "connectionTracker": "여기서는 GitHub 연결과 Jira 연결만 쓸 수 있습니다.",
       "cancel": "취소",
       "apply": "적용",
-      "close": "닫기"
+      "close": "닫기",
+      "variables": "쓸 수 있는 값"
     },
     "fields": {
       "cron": "일정(cron)",
