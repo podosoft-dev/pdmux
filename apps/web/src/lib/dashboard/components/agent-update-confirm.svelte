@@ -92,7 +92,7 @@
 </p>
 
 {#if armed}
-  <p class="text-destructive text-sm" data-testid="agent-update-second">
+  <p class="text-status-danger text-sm" data-testid="agent-update-second">
     {fmt(i18n.t.dash.agent.shellWarning, { shell: plan.shellPanes })}
   </p>
 {/if}

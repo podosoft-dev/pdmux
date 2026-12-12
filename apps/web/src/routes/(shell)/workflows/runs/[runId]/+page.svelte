@@ -298,7 +298,7 @@
             <PlayIcon class="size-4" aria-hidden="true" /><span class="max-[899px]:sr-only">{copy.runView.resume}</span>
           </Button>
         {/if}
-        <Button variant="outline" size="sm" class="text-destructive pointer-coarse:h-11 max-[899px]:w-11 max-[899px]:px-0" title={copy.runView.cancel} onclick={() => (cancelOpen = true)} data-testid="workflow-run-cancel">
+        <Button variant="destructive" size="sm" class="pointer-coarse:h-11 max-[899px]:w-11 max-[899px]:px-0" title={copy.runView.cancel} onclick={() => (cancelOpen = true)} data-testid="workflow-run-cancel">
           <CircleStopIcon class="size-4" aria-hidden="true" /><span class="max-[899px]:sr-only">{copy.runView.cancel}</span>
         </Button>
       </div>
@@ -320,7 +320,7 @@
         <p class="text-muted-foreground shrink-0 text-sm" data-testid="workflow-run-paused">{copy.runView.pausedNotice}</p>
       {/if}
       {#if (run.message || run.code) && !active}
-        <p class={["shrink-0 text-sm", run.status === "failed" ? "text-destructive" : "text-muted-foreground"]} data-testid="workflow-run-message">
+        <p class={["shrink-0 text-sm", run.status === "failed" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-run-message">
           {runFailure.text}{#if runFailure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{runFailure.detail}</span>{/if}
         </p>
       {/if}
@@ -354,7 +354,7 @@
                 <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void insert("after")} data-testid="workflow-step-insert-after">
                   <ArrowDownToLineIcon class="size-4" aria-hidden="true" />{copy.runView.insertAfter}
                 </Button>
-                <Button size="sm" variant="outline" class="text-destructive pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); deleteOpen = true; }} data-testid="workflow-step-delete">
+                <Button size="sm" variant="destructive" class="pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); deleteOpen = true; }} data-testid="workflow-step-delete">
                   <TrashIcon class="size-4" aria-hidden="true" />{copy.runView.deleteStep}
                 </Button>
               {/if}

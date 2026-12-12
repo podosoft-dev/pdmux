@@ -331,12 +331,12 @@
         <DropdownMenu.Separator />
         {/if}
         {#if actions.terminate}
-          <DropdownMenu.Item class="text-destructive focus:text-destructive" onSelect={actions.terminate} data-pdmux-terminate>
+          <DropdownMenu.Item variant="destructive" onSelect={actions.terminate} data-pdmux-terminate>
             <SquareIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.terminate}
           </DropdownMenu.Item>
         {/if}
         {#if !standalone}
-        <DropdownMenu.Item class="text-destructive focus:text-destructive" onSelect={actions.close} data-pdmux-close>
+        <DropdownMenu.Item variant="destructive" onSelect={actions.close} data-pdmux-close>
           <XIcon class="mr-2 size-4" />
           {i18n.t.pdmux.pane.close}
         </DropdownMenu.Item>

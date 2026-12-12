@@ -87,7 +87,7 @@
         {#if phase === "busy" || sending}
           <LoaderCircleIcon class="size-4 animate-spin" />
         {:else if phase === "error"}
-          <TriangleAlertIcon class="size-4 text-destructive" />
+          <TriangleAlertIcon class="size-4 text-status-danger" />
         {:else if phase === "asleep"}
           <MoonIcon class="size-4 text-muted-foreground" />
         {:else if phase === "off" || phase === "missing"}
@@ -106,7 +106,7 @@
     {#if progress}
       <p class="text-muted-foreground px-2 py-1.5 text-xs" data-testid="vm-power-progress">{progress}</p>
     {:else if errorParts}
-      <p class="text-destructive px-2 py-1.5 text-xs" data-testid="vm-power-error">{errorParts.text}{#if errorParts.detail} <span class="text-muted-foreground font-mono text-2xs select-text">{errorParts.detail}</span>{/if}</p>
+      <p class="text-status-danger px-2 py-1.5 text-xs" data-testid="vm-power-error">{errorParts.text}{#if errorParts.detail} <span class="text-muted-foreground font-mono text-2xs select-text">{errorParts.detail}</span>{/if}</p>
     {/if}
     {#if items.length > 0}
       <DropdownMenu.Separator />
@@ -118,7 +118,7 @@
       {@const Icon = ICONS[item.label]}
       <DropdownMenu.Item
         disabled={sending}
-        class={item.kind === "danger" ? "text-destructive focus:text-destructive" : ""}
+        variant={item.kind === "danger" ? "destructive" : "default"}
         data-pdmux-vm-action={item.action}
         data-pdmux-vm-kind={item.kind}
         onSelect={() => power?.choose(host, item)}

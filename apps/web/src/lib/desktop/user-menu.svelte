@@ -89,7 +89,7 @@
 <Dialog.Root open={loginOpen} onOpenChange={open => { if (!open) void closeLogin(); }}>
   <Dialog.Content class="sm:max-w-lg" onInteractOutside={event => event.preventDefault()} onEscapeKeydown={event => { if (busy) event.preventDefault(); }} data-testid="desktop-login-dialog">
     <Dialog.Header><Dialog.Title>{i18n.t.desktop.profile.browserTitle}</Dialog.Title><Dialog.Description>{i18n.t.desktop.profile.browserHelp}</Dialog.Description></Dialog.Header>
-    {#if failed}<p class="text-destructive text-sm" role="alert">{i18n.t.desktop.failed}</p>{/if}
+    {#if failed}<p class="text-status-danger text-sm" role="alert">{i18n.t.desktop.failed}</p>{/if}
     <div class="grid gap-2"><Label for="profile-auth-code">{i18n.t.desktop.code}</Label><Input id="profile-auth-code" bind:value={code} autocomplete="off" disabled={busy} /></div>
     <Dialog.Footer><Button variant="outline" disabled={busy} onclick={closeLogin}>{i18n.t.settingsDialog.cancel}</Button>{#if failed}<Button disabled={busy} onclick={signIn}>{i18n.t.desktop.profile.openBrowser}</Button>{:else}<Button disabled={busy || code.length < 32} onclick={() => run(async () => { await desktopConnection()?.authenticate(code); })}>{i18n.t.desktop.complete}</Button>{/if}</Dialog.Footer>
   </Dialog.Content>

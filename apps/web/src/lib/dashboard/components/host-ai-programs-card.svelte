@@ -133,7 +133,7 @@
               <div class="text-muted-foreground flex flex-wrap items-center gap-x-2 text-xs">
                 <span class="truncate" data-testid="host-ai-program-version">{status(row)}</span>
                 {#if row.found?.models?.length}
-                  <Badge variant="secondary" class="text-[0.6875rem]">{fmt(i18n.t.dash.aiPrograms.models, { count: row.found.models.length })}</Badge>
+                  <Badge variant="secondary" class="text-2xs">{fmt(i18n.t.dash.aiPrograms.models, { count: row.found.models.length })}</Badge>
                 {/if}
               </div>
             </div>

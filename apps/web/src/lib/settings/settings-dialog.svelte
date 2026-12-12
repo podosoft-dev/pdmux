@@ -181,7 +181,7 @@
           </div>
           {#if !settings.subpage}
           <footer class="border-line-soft flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-5 py-3 max-[899px]:px-4 max-[899px]:pb-[calc(0.75rem+env(safe-area-inset-bottom))]" data-testid="settings-footer" data-pdmux-popup-footer data-pdmux-settings-footer={current?.draft ? "draft" : "immediate"}>
-            {#if saveFailed}<p class="text-destructive w-full text-ui" role="alert">{i18n.t.settingsDialog.failed}</p>{/if}
+            {#if saveFailed}<p class="text-status-danger w-full text-ui" role="alert">{i18n.t.settingsDialog.failed}</p>{/if}
             {#if current?.draft}
               <Button variant="outline" class={FOOTER_BUTTON} onclick={() => settings.close()} disabled={settings.busy} data-testid="settings-cancel" data-pdmux-popup-button="cancel">{i18n.t.settingsDialog.cancel}</Button>
               <Button class={FOOTER_BUTTON} onclick={() => void save()} disabled={!settings.dirty || !settings.valid || settings.busy} data-testid="settings-save" data-pdmux-popup-button="primary">{settings.busy ? i18n.t.settingsDialog.saving : i18n.t.settingsDialog.save}</Button>

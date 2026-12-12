@@ -328,7 +328,7 @@
   {/if}
 
   {#if error}
-    <p class="text-destructive text-sm" data-testid="agent-key-error">{error}</p>
+    <p class="text-status-danger text-sm" data-testid="agent-key-error">{error}</p>
   {/if}
 
   <!--

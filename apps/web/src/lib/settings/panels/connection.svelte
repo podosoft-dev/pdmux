@@ -77,7 +77,7 @@
           <div class="grid max-w-xl gap-2"><Label for="desktop-code">{i18n.t.desktop.code}</Label><Input id="desktop-code" bind:value={code} autocomplete="off" /></div>
           <Button variant="outline" disabled={busy || code.length < 32} onclick={() => change(authenticate)}>{i18n.t.desktop.complete}</Button>
         {/if}
-        {#if failed || data.status.error}<p class="text-destructive text-sm" role="alert">{i18n.t.desktop.failed}</p>{/if}
+        {#if failed || data.status.error}<p class="text-status-danger text-sm" role="alert">{i18n.t.desktop.failed}</p>{/if}
       </Card.Content>
     </Card.Root>
     <Card.Root class="shrink-0">

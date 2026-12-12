@@ -69,7 +69,7 @@
                 {...props}
                 variant={(data?.problems ?? 0) > 0 ? "destructive" : "outline"}
                 size="xs"
-                class="bg-background h-6 rounded-full text-[0.6875rem] pointer-coarse:h-9"
+                class="bg-background h-6 rounded-full text-2xs pointer-coarse:h-9"
                 aria-label={fmt(copy.editor.edgeMenu, { from: source, to: target })}
                 data-testid="workflow-edge-condition"
               >{data?.label ?? when}</Button>
@@ -83,11 +83,11 @@
               {/each}
             </DropdownMenu.RadioGroup>
             <DropdownMenu.Separator />
-            <DropdownMenu.Item class="text-destructive" onSelect={() => actions.removeEdge(id)} data-testid="workflow-edge-delete"><PopupIcon icon={Trash2Icon} />{copy.editor.deleteEdge}</DropdownMenu.Item>
+            <DropdownMenu.Item variant="destructive" onSelect={() => actions.removeEdge(id)} data-testid="workflow-edge-delete"><PopupIcon icon={Trash2Icon} />{copy.editor.deleteEdge}</DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       {:else}
-        <span class="bg-background rounded-full border px-2 py-0.5 text-[0.6875rem]" data-testid="workflow-edge-label">{data?.label ?? when}</span>
+        <span class="bg-background rounded-full border px-2 py-0.5 text-2xs" data-testid="workflow-edge-label">{data?.label ?? when}</span>
       {/if}
     {/if}
     {#if actions.editable}

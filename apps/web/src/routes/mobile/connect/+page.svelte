@@ -43,7 +43,7 @@
     <Card.Content class="space-y-4">
       <p>{data.userName}</p>
       <Button disabled={busy} onclick={approve}>{i18n.t.mobileConnect.approve}</Button>
-      {#if failed}<p class="text-destructive" role="alert">{i18n.t.mobileConnect.failed}</p>{/if}
+      {#if failed}<p class="text-status-danger" role="alert">{i18n.t.mobileConnect.failed}</p>{/if}
     </Card.Content>
   </Card.Root>
 </div>

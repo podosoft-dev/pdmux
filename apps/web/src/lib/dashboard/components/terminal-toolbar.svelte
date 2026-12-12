@@ -221,10 +221,10 @@
     <span class="min-w-0 flex-1"></span>
 
     {#if feedError}
-      <span class={["text-destructive", compact ? "" : "min-w-0 truncate"]} title={i18n.t.dash.feedError} data-testid="feed-error">{i18n.t.dash.feedError}</span>
+      <span class={["text-status-danger", compact ? "" : "min-w-0 truncate"]} title={i18n.t.dash.feedError} data-testid="feed-error">{i18n.t.dash.feedError}</span>
     {/if}
     {#if relayStatus === "reconnecting"}
-      <span class={["text-destructive", compact ? "" : "min-w-0 truncate"]} title={i18n.t.dash.terminal.reconnecting} data-testid="relay-status">{i18n.t.dash.terminal.reconnecting}</span>
+      <span class={["text-status-danger", compact ? "" : "min-w-0 truncate"]} title={i18n.t.dash.terminal.reconnecting} data-testid="relay-status">{i18n.t.dash.terminal.reconnecting}</span>
     {/if}
 
     {#if !compact}

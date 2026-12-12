@@ -375,9 +375,9 @@
     <!-- ⚠ DESTRUCTIVE, AND IT LOOKS IT. It is also the only control here that
          cannot act without a second, explicit yes. -->
     <Button
-      variant="ghost"
+      variant="destructive"
       size="sm"
-      class="text-destructive hover:text-destructive h-7 px-2"
+      class="h-7 px-2"
       disabled={selectedCount === 0}
       title={i18n.t.dash.files.delete}
       aria-label={i18n.t.dash.files.delete}
@@ -529,7 +529,7 @@
   {#snippet details()}
     {#if deleteResult}
       <p role="status">{fmt(i18n.t.dash.files.deleteResult, { done: String(deleteResult.removed.length), failed: String(deleteResult.failed.length), pending: String(deleteResult.pending.length) })}</p>
-      {#each deleteResult.failed as entry}<p class="break-all text-destructive">{entry.name}: {entry.error}</p>{/each}
+      {#each deleteResult.failed as entry}<p class="break-all text-status-danger">{entry.name}: {entry.error}</p>{/each}
     {/if}
     {#each deleteTarget?.entries ?? [] as entry}<p class="break-all">{entry.name}{entry.dir ? "/" : ""}</p>{/each}
   {/snippet}

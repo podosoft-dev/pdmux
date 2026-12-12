@@ -25,7 +25,7 @@
   <Card.Root class="w-full"><Card.Header><Card.Title>{i18n.t.desktop.title}</Card.Title><Card.Description>{i18n.t.desktop.sharing}</Card.Description></Card.Header>
     <Card.Content class="space-y-4"><p>{data.userName}</p><Button disabled={busy} onclick={approve}>{i18n.t.desktop.complete}</Button>
       {#if code}<p class="text-muted-foreground text-sm">{i18n.t.desktop.code}</p><code class="block break-all rounded-md border p-3 select-all">{code}</code>{/if}
-      {#if failed}<p class="text-destructive" role="alert">{i18n.t.desktop.failed}</p>{/if}
+      {#if failed}<p class="text-status-danger" role="alert">{i18n.t.desktop.failed}</p>{/if}
     </Card.Content>
   </Card.Root>
 </div>

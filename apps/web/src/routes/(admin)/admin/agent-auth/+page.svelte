@@ -123,7 +123,7 @@
 
 <div class="flex flex-col gap-4">
   <div class="flex flex-col gap-1">
-    <h1 class="text-2xl font-semibold">{i18n.t.agentAuth.title}</h1>
+    <h1 class="text-xl font-semibold">{i18n.t.agentAuth.title}</h1>
     <p class="text-muted-foreground text-sm">{i18n.t.agentAuth.intro}</p>
   </div>
 

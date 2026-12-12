@@ -190,7 +190,7 @@
     <p class="pdmux-meta">{i18n.t.dash.terminal.missingTarget}</p>
   {:else}
     {#if relayStatus === "reconnecting"}
-      <p class="text-destructive text-xs" data-testid="relay-status">{i18n.t.dash.terminal.reconnecting}</p>
+      <p class="text-status-danger text-xs" data-testid="relay-status">{i18n.t.dash.terminal.reconnecting}</p>
     {/if}
     <TerminalGrid
     createSurface={desktopTerminalSurface}

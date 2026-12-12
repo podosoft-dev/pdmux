@@ -160,7 +160,7 @@
     <Label for={`ai-program-${key}`}>{(copy.dialog as Record<string, string>)[key] ?? key}</Label>
     <Input id={`ai-program-${key}`} class={mono ? "font-mono text-sm" : ""} value={String(draft[key])} {disabled} aria-invalid={problem !== null}
       oninput={(event) => { (draft as Record<string, unknown>)[key] = event.currentTarget.value; }} />
-    {#if problem}<p class="text-destructive text-xs" data-testid="ai-program-problem">{problem}</p>{/if}
+    {#if problem}<p class="text-status-danger text-xs" data-testid="ai-program-problem">{problem}</p>{/if}
     {#if hint}<p class="text-muted-foreground text-xs">{(copy.dialog as Record<string, string>)[hint]}</p>{/if}
   </div>
 {/snippet}
@@ -200,13 +200,13 @@
 
 {#snippet formBody()}
     <form id="ai-program-form" class="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4" onsubmit={save}>
-      {#if failure}<p class="border-destructive/40 bg-destructive/5 text-destructive rounded-md border p-2 text-sm" role="alert" data-testid="ai-program-failure">{failure}</p>{/if}
+      {#if failure}<p class="border-status-danger/40 bg-status-danger/5 text-status-danger rounded-md border p-2 text-sm" role="alert" data-testid="ai-program-failure">{failure}</p>{/if}
       <div class="grid gap-4 sm:grid-cols-2">
         <div class="grid content-start gap-1.5" data-testid="ai-program-field-id">
           <Label for="ai-program-id">{copy.dialog.id}</Label>
           <Input id="ai-program-id" class="font-mono text-sm" value={draft.id} disabled={rowId !== null || builtin} aria-invalid={problemOf("id") !== null}
             oninput={(event) => { draft.id = event.currentTarget.value; }} />
-          {#if problemOf("id")}<p class="text-destructive text-xs" data-testid="ai-program-problem">{problemOf("id")}</p>{/if}
+          {#if problemOf("id")}<p class="text-status-danger text-xs" data-testid="ai-program-problem">{problemOf("id")}</p>{/if}
           <p class="text-muted-foreground text-xs">{copy.dialog.idHint}</p>
         </div>
         {@render field("label", null, false)}

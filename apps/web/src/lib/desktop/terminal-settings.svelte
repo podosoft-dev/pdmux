@@ -103,7 +103,7 @@
   <Card.Root><Card.Header><Card.Title>{text.preview}</Card.Title></Card.Header><Card.Content><pre class="rounded-md p-4 break-words whitespace-pre-wrap" style:background={palette.background} style:color={palette.foreground} style:font-family={fontFamily} style:font-size={`${draft.fontSize}px`} style:line-height={draft.lineHeight} data-testid="terminal-preview"><span style:color={palette.green}>user@computer</span> <span style:color={palette.blue}>~/project</span> $ echo PDMux
 {text.previewSample}
 <span style:color={palette.red}>Red</span> <span style:color={palette.green}>Green</span> <span style:color={palette.yellow}>Yellow</span> <span style:color={palette.blue}>Blue</span> <span style:color={palette.magenta}>Magenta</span> <span style:color={palette.cyan}>Cyan</span></pre></Card.Content></Card.Root>
-  {#if error}<p class="text-destructive text-sm" role="alert">{error}</p>{/if}
+  {#if error}<p class="text-status-danger text-sm" role="alert">{error}</p>{/if}
   {#if saved}<p class="text-muted-foreground text-sm" role="status">{text.saved}</p>{/if}
   <div class="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={!ready || pending} onclick={() => { draft = { ...DEFAULT_TERMINAL_PREFERENCES }; saved = false; }}>{text.reset}</Button>{#if !settings}<Button type="submit" disabled={!ready || pending} data-testid="terminal-settings-save">{text.save}</Button>{/if}</div>
 </form>

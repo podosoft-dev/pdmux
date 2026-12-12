@@ -108,7 +108,7 @@
               <Input id={`run-${input.key}`} type={input.type === "number" ? "number" : "text"} value={String(values[input.key] ?? "")} oninput={(event) => (values[input.key] = event.currentTarget.value)} />
             {/if}
             {#if problems[input.key]}
-              <p class="text-destructive text-xs" data-testid="workflow-run-problem">{(copy.issues as Record<string, string>)[problems[input.key] ?? ""] ?? copy.issues.other}</p>
+              <p class="text-status-danger text-xs" data-testid="workflow-run-problem">{(copy.issues as Record<string, string>)[problems[input.key] ?? ""] ?? copy.issues.other}</p>
             {/if}
           </div>
         {/each}

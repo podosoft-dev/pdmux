@@ -96,8 +96,8 @@
       <footer class="border-line-soft flex shrink-0 items-center gap-2 border-t px-5 py-3 max-[899px]:pb-[calc(0.75rem+env(safe-area-inset-bottom))]" data-pdmux-popup-footer>
         {#if remove}
           <Button
-            variant="ghost"
-            class="text-destructive hover:text-destructive -ms-2.5 max-[899px]:h-11"
+            variant="destructive"
+            class="-ms-2.5 max-[899px]:h-11"
             disabled={busy || remove.disabled}
             onclick={remove.onSelect}
             data-testid={remove.testId}

@@ -95,14 +95,14 @@
 
 {#snippet failureCode(code: string)}
   <!-- The generic sentence cannot say what failed; the code is what a report needs (#30). -->
-  {#if !(code in reasons)}<p class="text-muted-foreground font-mono text-[0.6875rem] break-all" data-testid="transfer-error-code">{fmt(messages.errorCode, { code })}</p>{/if}
+  {#if !(code in reasons)}<p class="text-muted-foreground font-mono text-2xs break-all" data-testid="transfer-error-code">{fmt(messages.errorCode, { code })}</p>{/if}
 {/snippet}
 
 {#if transfers.jobs.length || transfers.preparing || transfers.error || legacyUpload}
   <section class="h-9 shrink-0 border-t text-xs" data-testid="file-transfer-panel" aria-label={messages.title}>
     <Button variant="ghost" class="h-9 w-full min-w-0 justify-between gap-2 rounded-none px-2 text-xs" onclick={openDetails} data-testid="transfers-summary" aria-haspopup="dialog">
       <span class="flex shrink-0 items-center gap-1"><ArrowDownUpIcon class="size-3.5" />{messages.title}</span>
-      <span class="truncate" class:text-destructive={attention > 0} role="status">{active || attention ? fmt(messages.summary, { active: String(active), attention: String(attention) }) : fmt(messages.historySummary, { count: String(history.length) })}</span>
+      <span class="truncate" class:text-status-danger={attention > 0} role="status">{active || attention ? fmt(messages.summary, { active: String(active), attention: String(attention) }) : fmt(messages.historySummary, { count: String(history.length) })}</span>
     </Button>
   </section>
 {/if}
@@ -114,7 +114,7 @@
       <Tabs.List class="shrink-0 grid w-full grid-cols-2"><Tabs.Trigger id={`${panelId}-current`} aria-controls={panelId} value="current" class="min-w-0 px-1 text-xs sm:text-sm"><span class="truncate" title={messages.current}>{messages.current}</span><span class="shrink-0">({active + attention})</span></Tabs.Trigger><Tabs.Trigger id={`${panelId}-history`} aria-controls={panelId} value="history" class="min-w-0 px-1 text-xs sm:text-sm">{messages.history} ({history.length})</Tabs.Trigger></Tabs.List>
       <div class="min-h-0 flex-1 overflow-y-auto" id={panelId} role="tabpanel" tabindex="0" aria-labelledby={`${panelId}-${view}`} data-testid="transfer-list">
         {#if view === "current"}
-        {#if transfers.error}<div class="px-2 py-1" role="alert"><p class="text-destructive break-words">{reason(transfers.error)}</p>{@render failureCode(transfers.error)}</div>{/if}
+        {#if transfers.error}<div class="px-2 py-1" role="alert"><p class="text-status-danger break-words">{reason(transfers.error)}</p>{@render failureCode(transfers.error)}</div>{/if}
         {#if transfers.preparing}
           {@const preparation = transfers.preparing}
           <div class="space-y-1 px-2 py-1" data-testid="transfer-preparation">
@@ -128,7 +128,7 @@
           <div class="space-y-1 px-2 py-2" data-testid="files-progress">
             <p class="truncate">{legacyUpload.name}</p>
             <Progress value={legacyUpload.total ? legacyUpload.sent / legacyUpload.total * 100 : null} aria-label={messages.uploading} />
-            {#if legacyUpload.error}<p class="text-destructive break-words" data-testid="files-upload-error">{legacyUpload.error}</p>{/if}
+            {#if legacyUpload.error}<p class="text-status-danger break-words" data-testid="files-upload-error">{legacyUpload.error}</p>{/if}
           </div>
         {/if}
         {/if}
@@ -155,7 +155,7 @@
                     <span>{humanSize(job.bytes)} / {humanSize(job.totalBytes)}</span>
                     <span>{fmt(messages.count, { done: String(job.completedEntries), total: String(job.totalEntries) })}</span>
                   </p>
-                  {#if job.errorCode}<p class="text-destructive break-words">{reason(job.errorCode)}</p>{@render failureCode(job.errorCode)}{/if}
+                  {#if job.errorCode}<p class="text-status-danger break-words">{reason(job.errorCode)}</p>{@render failureCode(job.errorCode)}{/if}
                   {#if job.exclusions.length}
                     <p>{messages.excluded}</p>
                     <pre class="max-h-20 overflow-auto whitespace-pre-wrap break-all">{job.exclusions.join("\n")}</pre>

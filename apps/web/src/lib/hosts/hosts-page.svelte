@@ -375,7 +375,7 @@
       <span class="text-ui font-medium" data-testid="bulk-count">{fmt(i18n.t.dash.agent.selected, { count: selected.length })}</span>
       <div class="ms-auto flex flex-wrap items-center gap-2">
         <Button size="sm" variant="ghost" onclick={() => (selectedIds = [])} data-testid="bulk-clear">{i18n.t.dash.agent.bulkClear}</Button>
-        <Button size="sm" variant="outline" class="text-destructive hover:text-destructive" disabled={bulkBusy} onclick={() => (bulkDeleteOpen = true)} data-testid="bulk-delete">{i18n.t.dash.agent.bulkDelete}</Button>
+        <Button size="sm" variant="destructive" disabled={bulkBusy} onclick={() => (bulkDeleteOpen = true)} data-testid="bulk-delete">{i18n.t.dash.agent.bulkDelete}</Button>
         <Button size="sm" variant="outline" disabled={bulkBusy} onclick={() => (bulkUpdateOpen = true)} data-testid="bulk-update">{i18n.t.dash.agent.update}</Button>
       </div>
     </div>
@@ -494,7 +494,7 @@
               <DropdownMenu.Item onSelect={() => void move(host, -1)}><ArrowUpIcon aria-hidden="true" />{i18n.t.dash.hosts.moveUp}</DropdownMenu.Item>
               <DropdownMenu.Item onSelect={() => void move(host, 1)}><ArrowDownIcon aria-hidden="true" />{i18n.t.dash.hosts.moveDown}</DropdownMenu.Item>
               <DropdownMenu.Separator />
-              <DropdownMenu.Item class="text-destructive focus:text-destructive" onSelect={() => askDelete(host)} data-testid={`host-delete-${host.label}`}><Trash2Icon aria-hidden="true" />{i18n.t.dash.hosts.delete}</DropdownMenu.Item>
+              <DropdownMenu.Item variant="destructive" onSelect={() => askDelete(host)} data-testid={`host-delete-${host.label}`}><Trash2Icon aria-hidden="true" />{i18n.t.dash.hosts.delete}</DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Root>
         {/if}

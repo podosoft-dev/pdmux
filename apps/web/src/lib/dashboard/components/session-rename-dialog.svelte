@@ -54,7 +54,7 @@
         <Input id="terminal-session-name" bind:value={name} maxlength={32} disabled={busy} autocomplete="off" autocapitalize="none" spellcheck={false} aria-describedby="terminal-session-name-hint" />
         <p id="terminal-session-name-hint" class="text-muted-foreground text-sm">{i18n.t.sessionRename.hint}</p>
       </div>
-      {#if error}<p role="alert" class="text-destructive text-sm">{error}</p>{/if}
+      {#if error}<p role="alert" class="text-status-danger text-sm">{error}</p>{/if}
       <Dialog.Footer>
         <Button type="button" variant="outline" disabled={busy} onclick={() => open = false}>{i18n.t.dash.form.cancel}</Button>
         <Button type="submit" disabled={!valid || busy} data-testid="session-rename-save">{busy ? i18n.t.sessionRename.saving : i18n.t.dash.form.save}</Button>

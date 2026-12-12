@@ -399,7 +399,7 @@
   <Card.Root class="border-destructive/50 shrink-0" data-testid="fleet-group-sweep">
     <Card.Header>
       <Card.Title class="flex items-center gap-2">
-        <TriangleAlertIcon class="text-destructive size-4" aria-hidden="true" />
+        <TriangleAlertIcon class="text-status-danger size-4" aria-hidden="true" />
         {i18n.t.dash.fleet.group.sweep.title}
         <InfoHint label={i18n.t.dash.fleet.group.sweep.title} text={i18n.t.dash.fleet.group.sweep.blurb} />
       </Card.Title>
@@ -464,7 +464,7 @@
       <!-- Beside the field, before the request. The API would answer 400 for the same
            value, but a toast that says "something went wrong" three fields away from
            the one that is wrong is not a message about this field. -->
-      <p class="text-destructive text-xs" data-testid={`fleet-error-${key}`}>{errorText(key, reason)}</p>
+      <p class="text-status-danger text-xs" data-testid={`fleet-error-${key}`}>{errorText(key, reason)}</p>
     {/if}
   </div>
 {/snippet}

@@ -55,4 +55,4 @@
     data-testid="session-list-rename-input"
   />
 </form>
-<p id="session-rename-note-{session.key}" class={[noteClass, actions.renameError ? "text-destructive" : "sr-only"]} role={actions.renameError ? "alert" : undefined}>{actions.renameError || copy.renameHint}</p>
+<p id="session-rename-note-{session.key}" class={[noteClass, actions.renameError ? "text-status-danger" : "sr-only"]} role={actions.renameError ? "alert" : undefined}>{actions.renameError || copy.renameHint}</p>

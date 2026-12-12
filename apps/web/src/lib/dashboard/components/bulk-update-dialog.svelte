@@ -145,7 +145,7 @@
     </div>
 
     {#if canary}
-      <p class="text-destructive text-sm" data-testid="bulk-update-canary">
+      <p class="text-status-danger text-sm" data-testid="bulk-update-canary">
         {i18n.t.dash.agent.noCanary}
       </p>
     {/if}
@@ -157,7 +157,7 @@
     {/if}
 
     {#if armed}
-      <p class="text-destructive text-sm" data-testid="bulk-update-second">
+      <p class="text-status-danger text-sm" data-testid="bulk-update-second">
         {fmt(i18n.t.dash.agent.shellWarning, { shell: panes.shellPanes })}
       </p>
     {/if}

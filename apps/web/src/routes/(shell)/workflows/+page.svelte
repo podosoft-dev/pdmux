@@ -282,7 +282,7 @@
                       <DropdownMenu.Item onSelect={() => exportOne(workflow)} data-testid="workflow-action-export"><PopupIcon icon={DownloadIcon} />{copy.actions.export}</DropdownMenu.Item>
                       {#if mayChange(workflow)}
                         <DropdownMenu.Separator />
-                        <DropdownMenu.Item class="text-destructive" onSelect={() => { deleting = workflow; deleteOpen = true; }} data-testid="workflow-action-delete"><PopupIcon icon={Trash2Icon} />{copy.actions.delete}</DropdownMenu.Item>
+                        <DropdownMenu.Item variant="destructive" onSelect={() => { deleting = workflow; deleteOpen = true; }} data-testid="workflow-action-delete"><PopupIcon icon={Trash2Icon} />{copy.actions.delete}</DropdownMenu.Item>
                       {/if}
                     </DropdownMenu.Content>
                   </DropdownMenu.Root>

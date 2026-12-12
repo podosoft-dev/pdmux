@@ -196,7 +196,7 @@
   <div bind:this={listElement} class="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable] [scrollbar-width:thin]" data-testid="session-list-body" data-sidebar="content">
     {#if connection !== "online"}
       <!-- The rows below are the last answer, not a current one; this says why. -->
-      <p class="border-destructive text-destructive my-1 rounded-md border px-2.5 py-1.5 text-xs" role="status" aria-live="polite" data-pdmux-sidebar-notice={connection}>
+      <p class="border-status-danger text-status-danger my-1 rounded-md border px-2.5 py-1.5 text-xs" role="status" aria-live="polite" data-pdmux-sidebar-notice={connection}>
         {t("pdmux.sidebar.connectionLost", "Server connection lost — status unknown")}
       </p>
     {/if}
@@ -419,7 +419,7 @@
             {#each items as item (item.action)}
               {@const PowerGlyph = POWER_ICONS[item.label] ?? PowerIcon}
               <DropdownMenu.Item
-                class={item.kind === "danger" ? "text-destructive focus:text-destructive" : ""}
+                variant={item.kind === "danger" ? "destructive" : "default"}
                 onSelect={() => power.choose(view as HostView, item)}
                 data-pdmux-vm-action={item.action}
               >

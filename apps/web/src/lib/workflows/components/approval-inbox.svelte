@@ -53,7 +53,7 @@
     >
       <p class="px-1 text-sm font-medium">{copy.inbox}</p>
       {#if approvals.state === "failed"}
-        <p class="text-destructive px-1 text-xs" data-testid="workflow-inbox-failed">{copy.failed}</p>
+        <p class="text-status-danger px-1 text-xs" data-testid="workflow-inbox-failed">{copy.failed}</p>
       {/if}
       {#if count === 0 && approvals.state === "ok"}
         <div class="text-muted-foreground flex flex-col items-center gap-2 px-1 py-3 text-center text-sm" data-testid="workflow-inbox-empty">

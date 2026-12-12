@@ -17,5 +17,5 @@
 <div class="grid gap-4 p-4 sm:p-6">
   <Card.Root><Card.Header><Card.Title>{i18n.t.desktop.checkUpdates}</Card.Title></Card.Header><Card.Content><Button variant="outline" disabled={pending} onclick={() => run("check-updates")} data-testid="desktop-menu-updates">{i18n.t.desktop.checkUpdates}</Button></Card.Content></Card.Root>
   <Card.Root><Card.Header><Card.Title class="flex items-center gap-1">{i18n.t.desktop.preferences.localData}<InfoHint label={i18n.t.desktop.preferences.localData} text={i18n.t.desktop.preferences.dataHelp} /></Card.Title></Card.Header><Card.Content><Button variant="outline" disabled={pending} onclick={() => run("open-data")} data-testid="desktop-settings-data">{i18n.t.desktop.openData}</Button></Card.Content></Card.Root>
-  {#if failed}<p class="text-destructive text-sm" role="alert">{i18n.t.desktop.actionFailed}</p>{/if}
+  {#if failed}<p class="text-status-danger text-sm" role="alert">{i18n.t.desktop.actionFailed}</p>{/if}
 </div>

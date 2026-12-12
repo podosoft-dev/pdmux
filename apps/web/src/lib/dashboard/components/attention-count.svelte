@@ -18,6 +18,6 @@
 
 <!-- px-1, not the Badge's px-2: one 11px digit plus padding stays inside min-w-5, so it is a
      circle, not an egg. -->
-<Badge class={cn("h-5 min-w-5 gap-0 px-1 text-[0.6875rem] leading-none font-semibold tabular-nums", ATTENTION_FILL, className)} data-attention-count={count} {...rest}>
+<Badge class={cn("h-5 min-w-5 gap-0 px-1 text-2xs leading-none font-semibold tabular-nums", ATTENTION_FILL, className)} data-attention-count={count} {...rest}>
   {#if label}<span aria-hidden="true">{figure}</span><span class="sr-only">{label}</span>{:else}{figure}{/if}
 </Badge>

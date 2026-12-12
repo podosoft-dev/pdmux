@@ -314,7 +314,7 @@
             {#if provider.caFingerprint}
               <p class="text-muted-foreground truncate font-mono text-xs" title={provider.caFingerprint}>{i18n.t.vm.settings.form.fingerprint}: {provider.caFingerprint}</p>
             {/if}
-            <p class={`text-xs ${provider.lastErrorCode ? "text-destructive" : "text-muted-foreground"}`} data-testid="vm-provider-status">{status(provider)}</p>
+            <p class={`text-xs ${provider.lastErrorCode ? "text-status-danger" : "text-muted-foreground"}`} data-testid="vm-provider-status">{status(provider)}</p>
           </div>
           {#if canManage}
             <div class="flex shrink-0 gap-2">
@@ -324,8 +324,7 @@
               <Button size="sm" variant="outline" onclick={() => openEdit(provider)} data-testid="vm-provider-edit">{i18n.t.vm.settings.edit}</Button>
               <Button
                 size="sm"
-                variant="ghost"
-                class="text-destructive"
+                variant="destructive"
                 disabled={provider.machineCount > 0}
                 title={provider.machineCount > 0 ? fmt(i18n.t.vm.settings.inUse, { count: provider.machineCount }) : undefined}
                 onclick={() => { removing = provider; removeOpen = true; }}

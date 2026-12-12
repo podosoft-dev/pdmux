@@ -73,7 +73,7 @@
     <p class="text-foreground text-sm" data-testid="vm-veil-message">{message}</p>
     <p class="text-muted-foreground text-xs">{vm.name} · {i18n.t.vm.state[vm.state]}</p>
     {#if errorParts}
-      <p class="text-destructive text-xs" data-testid="vm-veil-error">{errorParts.text}{#if errorParts.detail} <span class="text-muted-foreground font-mono text-2xs select-text">{errorParts.detail}</span>{/if}</p>
+      <p class="text-status-danger text-xs" data-testid="vm-veil-error">{errorParts.text}{#if errorParts.detail} <span class="text-muted-foreground font-mono text-2xs select-text">{errorParts.detail}</span>{/if}</p>
     {/if}
     {#if primary && host}
       <Button

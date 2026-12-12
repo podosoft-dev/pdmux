@@ -387,9 +387,9 @@
     {#if known}
       <p class="text-muted-foreground truncate text-xs" data-testid="workflow-connection-target">{fmt(copy.sheet.connectionTarget, { url: known.baseUrl, methods: known.methods.join(", ") })}</p>
     {:else if plain}
-      <p class="text-destructive text-xs" data-testid="workflow-connection-not-tracker">{copy.sheet.connectionTracker}</p>
+      <p class="text-status-danger text-xs" data-testid="workflow-connection-not-tracker">{copy.sheet.connectionTracker}</p>
     {:else if chosen && editor.connections}
-      <p class="text-destructive text-xs" data-testid="workflow-connection-missing">{fmt(copy.sheet.connectionMissing, { name: chosen })}</p>
+      <p class="text-status-danger text-xs" data-testid="workflow-connection-missing">{fmt(copy.sheet.connectionMissing, { name: chosen })}</p>
     {:else if editor.connections && connections.length === 0}
       <p class="text-muted-foreground text-xs" data-testid="workflow-connection-none">{trackerOnly ? copy.sheet.connectionTracker : copy.sheet.connectionNone}</p>
     {/if}
@@ -402,7 +402,7 @@
     {@const json = jsonOf(current, spec.name)}
     <Textarea {id} rows={6} class="font-mono text-xs" value={json.text} placeholder={copy.sheet.jsonPlaceholder} disabled={!editable} aria-invalid={json.invalid}
       oninput={(event) => setJson(current, spec.name, event.currentTarget.value)} data-testid="workflow-field-json" />
-    {#if json.invalid}<p class="text-destructive text-xs" data-testid="workflow-json-invalid">{copy.sheet.jsonInvalid}</p>{/if}
+    {#if json.invalid}<p class="text-status-danger text-xs" data-testid="workflow-json-invalid">{copy.sheet.jsonInvalid}</p>{/if}
     <p class="text-muted-foreground text-xs">{copy.sheet.jsonHint}</p>
   {:else if spec.widget === "options"}
     {@const rows = optionsOf(value)}
@@ -502,7 +502,7 @@
         </div>
         {#if notice}<p class="text-muted-foreground text-xs" data-testid="workflow-node-panel-notice">{notice}</p>{/if}
         {#if nodeProblems.length > 0}
-          <ul class="border-destructive/40 bg-destructive/5 text-destructive grid gap-1 rounded-md border p-2 text-xs" data-testid="workflow-node-panel-problems">
+          <ul class="border-status-danger/40 bg-status-danger/5 text-status-danger grid gap-1 rounded-md border p-2 text-xs" data-testid="workflow-node-panel-problems">
             {#each nodeProblems as issue, index (index)}<li>{issueText(issue, copy)}</li>{/each}
           </ul>
         {/if}
@@ -520,7 +520,7 @@
         <div class="grid gap-1.5">
           <Label for="node-name">{copy.sheet.name}</Label>
           <Input id="node-name" value={node.name ?? ""} placeholder={copy.sheet.namePlaceholder} disabled={!editable} oninput={(event) => setOwn("name", event.currentTarget.value)} data-testid="workflow-node-name" />
-          {#each fieldProblems("name") as message, index (index)}<p class="text-destructive text-xs">{message}</p>{/each}
+          {#each fieldProblems("name") as message, index (index)}<p class="text-status-danger text-xs">{message}</p>{/each}
         </div>
         {#each fields as spec (spec.name)}
           {@const issues = fieldProblems(spec.name)}
@@ -537,7 +537,7 @@
               </div>
             {:else if spec.widget !== "schedule"}<Label for={`node-${node.id}-${spec.name}`}>{fieldLabel(spec.name)}{spec.field.required ? " *" : ""}</Label>{/if}
             {@render control(node, spec)}
-            {#each issues as message, index (index)}<p class="text-destructive text-xs" data-testid="workflow-field-problem">{message}</p>{/each}
+            {#each issues as message, index (index)}<p class="text-status-danger text-xs" data-testid="workflow-field-problem">{message}</p>{/each}
             {@render hint(spec)}
           </div>
         {/each}
@@ -547,7 +547,7 @@
             <div class="grid gap-1.5">
               <Label for="node-timeout">{copy.fields.timeoutMs}</Label>
               <Input id="node-timeout" type="number" inputmode="numeric" value={node.timeoutMs === undefined ? "" : String(node.timeoutMs)} disabled={!editable} oninput={(event) => setOwn("timeoutMs", numberOf(event.currentTarget.value))} />
-              {#each fieldProblems("timeoutMs") as message, index (index)}<p class="text-destructive text-xs">{message}</p>{/each}
+              {#each fieldProblems("timeoutMs") as message, index (index)}<p class="text-status-danger text-xs">{message}</p>{/each}
             </div>
             <div class="grid grid-cols-2 gap-2">
               <div class="grid gap-1.5">
@@ -559,7 +559,7 @@
                 <Input id="node-retry-delay" type="number" inputmode="numeric" value={node.retry ? String(node.retry.delayMs) : ""} disabled={!editable || !node.retry} oninput={(event) => setRetry("delayMs", event.currentTarget.value)} />
               </div>
             </div>
-            {#each fieldProblems("retry") as message, index (index)}<p class="text-destructive text-xs">{message}</p>{/each}
+            {#each fieldProblems("retry") as message, index (index)}<p class="text-status-danger text-xs">{message}</p>{/each}
             <div class="grid gap-1.5">
               <Label for="node-on-error">{copy.fields.onError}</Label>
               <Select.Root type="single" value={node.onError ?? UNSET} disabled={!editable} onValueChange={(next) => setOwn("onError", next === UNSET ? undefined : next)}>

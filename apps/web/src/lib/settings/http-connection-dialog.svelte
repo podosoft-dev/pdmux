@@ -204,12 +204,12 @@
 
 {#snippet formBody()}
     <form id="http-connection-form" class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4" onsubmit={save}>
-      {#if failure}<p class="border-destructive/40 bg-destructive/5 text-destructive rounded-md border p-2 text-sm" role="alert" data-testid="http-connection-failure">{failure}</p>{/if}
+      {#if failure}<p class="border-status-danger/40 bg-status-danger/5 text-status-danger rounded-md border p-2 text-sm" role="alert" data-testid="http-connection-failure">{failure}</p>{/if}
       <div class="grid content-start gap-1.5" data-testid="http-connection-field-name">
         <Label for="http-connection-name">{copy.dialog.name}</Label>
         <Input id="http-connection-name" class="font-mono text-sm" value={draft.name} disabled={row !== null} aria-invalid={problemOf("name") !== null}
           oninput={(event) => { draft.name = event.currentTarget.value; }} />
-        {#if problemOf("name")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("name")}</p>{/if}
+        {#if problemOf("name")}<p class="text-status-danger text-xs" data-testid="http-connection-problem">{problemOf("name")}</p>{/if}
         <p class="text-muted-foreground text-xs">{copy.dialog.nameHint}</p>
       </div>
       <div class="grid content-start gap-1.5" data-testid="http-connection-field-kind">
@@ -231,14 +231,14 @@
               {#each JIRA_DEPLOYMENTS as deployment (deployment)}<Select.Item value={deployment}>{copy.deployments[deployment]}</Select.Item>{/each}
             </Select.Content>
           </Select.Root>
-          {#if problemOf("deployment")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("deployment")}</p>{/if}
+          {#if problemOf("deployment")}<p class="text-status-danger text-xs" data-testid="http-connection-problem">{problemOf("deployment")}</p>{/if}
         </div>
       {/if}
       <div class="grid content-start gap-1.5" data-testid="http-connection-field-baseUrl">
         <Label for="http-connection-url">{copy.dialog.baseUrl}</Label>
         <Input id="http-connection-url" class="font-mono text-sm" value={draft.baseUrl} inputmode="url" aria-invalid={problemOf("baseUrl") !== null}
           oninput={(event) => { draft.baseUrl = event.currentTarget.value; }} />
-        {#if problemOf("baseUrl")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("baseUrl")}</p>{/if}
+        {#if problemOf("baseUrl")}<p class="text-status-danger text-xs" data-testid="http-connection-problem">{problemOf("baseUrl")}</p>{/if}
         <p class="text-muted-foreground text-xs">{copy.dialog.baseUrlHint}</p>
       </div>
       {#if draft.kind === "jira"}
@@ -246,7 +246,7 @@
           <Label for="http-connection-site">{copy.dialog.siteUrl}</Label>
           <Input id="http-connection-site" class="font-mono text-sm" value={draft.siteUrl} inputmode="url" placeholder="https://your-site.atlassian.net" aria-invalid={problemOf("siteUrl") !== null}
             oninput={(event) => { draft.siteUrl = event.currentTarget.value; }} />
-          {#if problemOf("siteUrl")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("siteUrl")}</p>{/if}
+          {#if problemOf("siteUrl")}<p class="text-status-danger text-xs" data-testid="http-connection-problem">{problemOf("siteUrl")}</p>{/if}
           <p class="text-muted-foreground text-xs">{copy.dialog.siteUrlHint}</p>
         </div>
       {/if}
@@ -259,7 +259,7 @@
             </Label>
           {/each}
         </div>
-        {#if problemOf("methods")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("methods")}</p>{/if}
+        {#if problemOf("methods")}<p class="text-status-danger text-xs" data-testid="http-connection-problem">{problemOf("methods")}</p>{/if}
       </fieldset>
       <fieldset class="grid gap-2" data-testid="http-connection-field-headers">
         <legend class="text-sm font-medium">{copy.dialog.headers}</legend>
@@ -281,7 +281,7 @@
         <Button variant="outline" size="sm" class="w-fit" onclick={() => { draft.headers = [...draft.headers, { name: "", value: "", saved: false }]; }} data-testid="http-connection-add-header">
           <PlusIcon class="size-4" aria-hidden="true" />{copy.dialog.addHeader}
         </Button>
-        {#if problemOf("headers")}<p class="text-destructive text-xs" data-testid="http-connection-problem">{problemOf("headers")}</p>{/if}
+        {#if problemOf("headers")}<p class="text-status-danger text-xs" data-testid="http-connection-problem">{problemOf("headers")}</p>{/if}
       </fieldset>
       <div class="grid gap-1.5 border-t pt-4">
         <Label class="flex items-center gap-2 font-normal">

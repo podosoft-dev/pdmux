@@ -405,7 +405,7 @@
   </header>
 
   {#if refreshMessage}
-    <p role="status" class="text-destructive shrink-0 px-2 py-1 text-xs" data-testid="dock-refresh-error">
+    <p role="status" class="text-status-danger shrink-0 px-2 py-1 text-xs" data-testid="dock-refresh-error">
       {refreshMessage}
     </p>
   {/if}
@@ -417,7 +417,7 @@
   {/if}
 
   {#if dock.error}
-    <p class="text-destructive px-2 py-1 text-xs" data-testid="dock-error">
+    <p class="text-status-danger px-2 py-1 text-xs" data-testid="dock-error">
       {dock.error === "GIT_REPO_NOT_FOUND" ? i18n.t.dash.git.repoMissing : i18n.t.dash.git.loadFailed}
     </p>
   {:else if dock.hostId && dock.reposLoaded && !dock.repos.length}
@@ -441,7 +441,7 @@
     </div>
   {/if}
   {#if repo?.error}
-    <p class="text-destructive px-2 py-1 text-xs">{fmt(i18n.t.dash.git.error, { message: repo.error })}</p>
+    <p class="text-status-danger px-2 py-1 text-xs">{fmt(i18n.t.dash.git.error, { message: repo.error })}</p>
   {/if}
 
   {#if repo}
@@ -462,7 +462,7 @@
         <div class="shrink-0 border-t px-2 py-1.5 text-xs" data-testid="dock-remote-panel">
         <p class="text-muted-foreground font-medium">{i18n.t.dash.git.remoteTitle}</p>
         {#if repo?.remoteError}
-          <p class="text-destructive" data-testid="dock-remote-error">
+          <p class="text-status-danger" data-testid="dock-remote-error">
             {i18n.t.dash.git.remoteFailed} — {repo.remoteError}
           </p>
         {:else if !repo?.remoteCheckedAt}

@@ -782,7 +782,7 @@
     {/if}
     <!-- A failed update is a sentence of its own, under the facts, not glued to their end. -->
     {#if failure}
-      <p class="text-destructive flex items-start gap-1.5 text-ui" role="status" data-testid="host-update-failure">
+      <p class="text-status-danger flex items-start gap-1.5 text-ui" role="status" data-testid="host-update-failure">
         <TriangleAlertIcon class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         <span>
           {failure.word}:
@@ -1088,7 +1088,7 @@
     <Card.Root class="border-destructive/50 shrink-0" data-testid="host-danger">
       <Card.Header>
         <Card.Title class="flex items-center gap-2">
-          <TriangleAlertIcon class="text-destructive size-4" aria-hidden="true" />
+          <TriangleAlertIcon class="text-status-danger size-4" aria-hidden="true" />
           {i18n.t.dash.hosts.dangerTitle}
         </Card.Title>
         <Card.Description>{i18n.t.dash.hosts.dangerIntro}</Card.Description>
@@ -1509,7 +1509,7 @@
     <!-- What does NOT happen. This is the part an operator is actually unsure of. -->
     <p class="text-muted-foreground text-xs" data-testid="host-move-keeps">{i18n.t.dash.hosts.moveKeeps}</p>
     {#if moveError}
-      <p class="text-destructive text-sm" data-testid="host-move-error">{moveError}</p>
+      <p class="text-status-danger text-sm" data-testid="host-move-error">{moveError}</p>
     {/if}
     <Dialog.Footer>
       <Button variant="outline" onclick={() => (moveOpen = false)}>{i18n.t.dash.tokens.close}</Button>

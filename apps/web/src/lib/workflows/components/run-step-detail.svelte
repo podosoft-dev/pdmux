@@ -67,7 +67,7 @@
         {#if step.decision}<p class="break-words" data-testid="workflow-step-decision" data-via={step.decision.via?.kind ?? "person"}>{decisionText(step.decision, copy.runView, step.output, i18n.locale, copy.approval)}</p>{/if}
       </div>
       {#if step.message || step.code}
-        <p class={["text-[0.8125rem] break-words", step.status === "failed" || step.status === "needs-attention" ? "text-destructive" : ""]} data-testid="workflow-step-message">
+        <p class={["text-ui break-words", step.status === "failed" || step.status === "needs-attention" ? "text-status-danger" : ""]} data-testid="workflow-step-message">
           {failure.text}{#if failure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{failure.detail}</span>{/if}
         </p>
       {/if}
@@ -80,7 +80,7 @@
               {#if row.block}
                 <div class="grid min-w-0 gap-0.5">
                   <dt class="text-muted-foreground font-mono">{row.key}</dt>
-                  <dd><pre class="bg-muted max-h-40 overflow-auto rounded-sm p-2 font-mono text-[0.6875rem] whitespace-pre-wrap break-all">{row.text}</pre></dd>
+                  <dd><pre class="bg-muted max-h-40 overflow-auto rounded-sm p-2 font-mono text-2xs whitespace-pre-wrap break-all">{row.text}</pre></dd>
                 </div>
               {:else}
                 <div class="flex min-w-0 gap-2">

@@ -127,7 +127,7 @@
   {#if loading}
     <p class="text-muted-foreground text-sm">…</p>
   {:else if failed}
-    <p class="text-destructive text-sm" role="alert">{copy.loadFailed}</p>
+    <p class="text-status-danger text-sm" role="alert">{copy.loadFailed}</p>
   {:else}
     <DataTable {columns} rows={catalog} getKey={(caps) => caps.id} empty="" bind:sort bind:page perPage={0} ariaLabel={copy.title}>
       {#snippet row(caps, context)}

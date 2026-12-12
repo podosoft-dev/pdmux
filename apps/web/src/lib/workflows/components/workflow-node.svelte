@@ -48,10 +48,10 @@
   {#if !data.trigger}<Handle type="target" position={Position.Top} class="!bg-muted-foreground !size-2.5" />{/if}
   <div class="flex min-w-0 items-center gap-2">
     <Icon class="text-muted-foreground size-4 shrink-0" />
-    <span class="min-w-0 flex-1 truncate text-[0.8125rem] font-medium" title={data.title}>{data.title}</span>
+    <span class="min-w-0 flex-1 truncate text-ui font-medium" title={data.title}>{data.title}</span>
     {#if data.changed}
       <!-- Not a control: a label that a person changed this step in the run. -->
-      <span class="text-muted-foreground inline-flex shrink-0 items-center gap-0.5 text-[0.6875rem]" title={i18n.t.workflows.runView.changedMark} data-testid="workflow-node-changed">
+      <span class="text-muted-foreground inline-flex shrink-0 items-center gap-0.5 text-2xs" title={i18n.t.workflows.runView.changedMark} data-testid="workflow-node-changed">
         <UserPenIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{i18n.t.workflows.runView.changed}</span><span class="sr-only">{i18n.t.workflows.runView.changedMark}</span>
       </span>
     {/if}

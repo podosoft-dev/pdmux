@@ -132,7 +132,7 @@
 </script>
 
 {#snippet problemList(messages: string[])}
-  {#each messages as message, index (index)}<p class="text-destructive text-xs" data-testid="workflow-settings-problem">{message}</p>{/each}
+  {#each messages as message, index (index)}<p class="text-status-danger text-xs" data-testid="workflow-settings-problem">{message}</p>{/each}
 {/snippet}
 
 <div class="grid max-w-3xl gap-6 pb-6" data-testid="workflow-settings">

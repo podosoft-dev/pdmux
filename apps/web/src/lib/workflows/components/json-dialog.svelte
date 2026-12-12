@@ -69,7 +69,7 @@
       data-testid="workflow-json-text"
     />
     {#if problems.length > 0}
-      <ul class="text-destructive grid max-h-32 gap-0.5 overflow-y-auto text-xs" data-testid="workflow-json-problem">
+      <ul class="text-status-danger grid max-h-32 gap-0.5 overflow-y-auto text-xs" data-testid="workflow-json-problem">
         {#each problems as problem, index (index)}<li>{problem}</li>{/each}
       </ul>
     {/if}

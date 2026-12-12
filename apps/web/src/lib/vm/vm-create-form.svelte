@@ -162,7 +162,7 @@
         </Select.Content>
       </Select.Root>
     {:else if catalog}
-      <p class="text-destructive text-sm" data-testid="vm-create-no-template">{i18n.t.vm.create.noTemplate}</p>
+      <p class="text-status-danger text-sm" data-testid="vm-create-no-template">{i18n.t.vm.create.noTemplate}</p>
     {/if}
   </div>
   <div class="grid grid-cols-3 gap-3">

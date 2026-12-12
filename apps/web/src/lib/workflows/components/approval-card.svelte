@@ -63,7 +63,7 @@
       {approval.kind === "start" ? `${copy.approval.start} · ` : ""}{shown.title}
     </p>
     {#if shown.message}
-      <p class={["text-muted-foreground text-[0.8125rem] break-words whitespace-pre-line", compact && "line-clamp-3"]} data-testid="workflow-approval-message">{shown.message}</p>
+      <p class={["text-muted-foreground text-ui break-words whitespace-pre-line", compact && "line-clamp-3"]} data-testid="workflow-approval-message">{shown.message}</p>
     {/if}
     {#if approval.deadlineAt}
       <p class="text-muted-foreground text-xs">{fmt(copy.approval.expires, { time: formatFlowDateTime(approval.deadlineAt, i18n.locale) })}</p>

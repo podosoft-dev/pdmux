@@ -68,7 +68,7 @@
   <div class="flex items-center justify-end">
     <Button variant="outline" size="sm" disabled={loading} onclick={load}><RefreshCwIcon class="size-4" aria-hidden="true" />{copy.runs.refresh}</Button>
   </div>
-  {#if problem}<p class="text-destructive text-sm">{problem}</p>{/if}
+  {#if problem}<p class="text-status-danger text-sm">{problem}</p>{/if}
   <DataTable {columns} rows={runs} getKey={(row) => row.id} empty={copy.runs.empty} ariaLabel={copy.editor.tabs.runs} perPage={25}>
     {#snippet row(run, context)}
       <Table.Cell><a href={`/workflows/runs/${run.id}`} class="rounded-md" data-testid="workflow-run-link" data-run-id={run.id}><RunStatus status={run.status} /></a></Table.Cell>

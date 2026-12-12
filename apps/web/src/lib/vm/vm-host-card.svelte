@@ -150,7 +150,7 @@
           <p class="text-muted-foreground text-sm" data-testid="host-vm-progress">{progress}</p>
         {:else if vm.error}
           {@const parts = power?.explain(vm.error.code) ?? { text: i18n.t.vm.error.generic, detail: vm.error.code }}
-          <p class="text-destructive text-sm" data-testid="host-vm-error">{parts.text}{#if parts.detail} <span class="text-muted-foreground font-mono text-2xs select-text">{parts.detail}</span>{/if}</p>
+          <p class="text-status-danger text-sm" data-testid="host-vm-error">{parts.text}{#if parts.detail} <span class="text-muted-foreground font-mono text-2xs select-text">{parts.detail}</span>{/if}</p>
         {/if}
         {#if items.length > 0}
           <div class="flex flex-wrap gap-2" data-testid="host-vm-actions">
@@ -183,7 +183,7 @@
               </Button>
             {/if}
             {#if vm.available.delete}
-              <Button size="sm" variant="ghost" class="text-destructive" data-testid="host-vm-delete" onclick={() => (deleteOpen = true)}>
+              <Button size="sm" variant="destructive" data-testid="host-vm-delete" onclick={() => (deleteOpen = true)}>
                 {i18n.t.vm.remove.action}
               </Button>
             {/if}

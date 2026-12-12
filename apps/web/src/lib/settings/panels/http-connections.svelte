@@ -103,7 +103,7 @@
   {#if loading}
     <p class="text-muted-foreground text-sm">…</p>
   {:else if failed}
-    <p class="text-destructive text-sm" role="alert">{copy.loadFailed}</p>
+    <p class="text-status-danger text-sm" role="alert">{copy.loadFailed}</p>
   {:else}
     <DataTable {columns} {rows} getKey={(row) => row.id} empty={copy.empty} bind:sort bind:page perPage={0} ariaLabel={copy.title}>
       {#snippet row(connection, context)}

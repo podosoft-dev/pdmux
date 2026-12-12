@@ -36,7 +36,7 @@
   {#key detail.host.id}<HostDetail data={detail} />{/key}
 {:else}
   <div class="p-6" data-pdmux-region="page" data-testid="host-page">
-    <p class={failed ? "text-destructive text-ui" : "text-muted-foreground text-ui"} role={failed ? "alert" : "status"}>
+    <p class={failed ? "text-status-danger text-ui" : "text-muted-foreground text-ui"} role={failed ? "alert" : "status"}>
       {failed ? i18n.t.settingsDialog.loadFailed : i18n.t.settingsDialog.loading}
     </p>
   </div>

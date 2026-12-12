@@ -85,7 +85,7 @@
     {/if}
     {#if renamable}
       <DropdownMenu.Separator />
-      <DropdownMenu.Item class="text-destructive focus:text-destructive pointer-coarse:min-h-11" onSelect={() => act("terminate", () => actions.terminate(session))} data-testid="session-menu-terminate">
+      <DropdownMenu.Item variant="destructive" class="pointer-coarse:min-h-11" onSelect={() => act("terminate", () => actions.terminate(session))} data-testid="session-menu-terminate">
         <XIcon aria-hidden="true" />{i18n.t.pdmux.pane.terminate}
       </DropdownMenu.Item>
     {/if}

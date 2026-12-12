@@ -74,10 +74,10 @@
               data-action={change.action}
               data-node-id={change.newNodeId ?? change.nodeId ?? ""}
             >
-              <span class="text-muted-foreground shrink-0 font-mono text-[0.6875rem] tabular-nums">{clock(change.at)}</span>
+              <span class="text-muted-foreground shrink-0 font-mono text-2xs tabular-nums">{clock(change.at)}</span>
               <!-- Wraps rather than truncates: who changed which step is the whole line. -->
               <span class="min-w-0 flex-1 text-xs break-words" data-testid="workflow-timeline-change-text">{changeText(change, titleOf, copy)}</span>
-              <span class="text-muted-foreground inline-flex shrink-0 items-center gap-0.5 text-[0.6875rem]" title={copy.runView.changedMark}>
+              <span class="text-muted-foreground inline-flex shrink-0 items-center gap-0.5 text-2xs" title={copy.runView.changedMark}>
                 <UserPenIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{copy.runView.changed}</span><span class="sr-only">{copy.runView.changedMark}</span>
               </span>
             </Button>
@@ -96,9 +96,9 @@
             data-node-id={step.nodeId}
             data-status={step.status}
           >
-            <span class="text-muted-foreground shrink-0 font-mono text-[0.6875rem] tabular-nums">{clock(step.createdAt)}</span>
+            <span class="text-muted-foreground shrink-0 font-mono text-2xs tabular-nums">{clock(step.createdAt)}</span>
             <span class="min-w-0 flex-1 truncate text-xs">{node ? nodeTitle(node, copy) : typeLabel(step.nodeType, copy)}{step.message ? ` · ${step.message}` : ""}</span>
-            {#if elapsed !== null}<span class="text-muted-foreground shrink-0 text-[0.6875rem] tabular-nums">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
+            {#if elapsed !== null}<span class="text-muted-foreground shrink-0 text-2xs tabular-nums">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
             <StepStatus status={step.status} />
           </Button>
         </li>
