@@ -3,6 +3,7 @@ import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { mockAppearance } from "../helpers/appearance";
 import { QUIET, WAITING } from "../helpers/attention";
+import { mockHost } from "../helpers/fleet";
 
 /**
  * The shell's rail (2026-12 redesign, B): the four places of the product down the left edge, the
@@ -15,6 +16,8 @@ import { QUIET, WAITING } from "../helpers/attention";
  */
 
 const ENTRIES = ["dashboard", "terminals", "workflows", "hosts"] as const;
+/** A host that stopped answering: it needs a person on the home page, so on the rail too. */
+const GONE = mockHost("nav-gone", { sortOrder: 2, online: false, connected: false, agentVersion: "1.5.0", agentVersionState: "current", lastSeenAt: new Date(Date.now() - 3_600_000).toISOString() });
 
 type Rect = { x: number; y: number; width: number; height: number; right: number; bottom: number };
 
@@ -39,7 +42,10 @@ async function flagWas(request: APIRequestContext): Promise<boolean> {
   return capabilities.appFlags?.workflowsEnabled ?? false;
 }
 
-test("[TC-PDWEB-060] the rail is on screen and each entry leads where it says", async ({ page }) => {
+test("[TC-PDWEB-060] the rail is on screen and each entry leads where it says", { tag: "@exclusive" }, async ({ page, request }) => {
+  const was = await flagWas(request);
+  await flag(request, true);
+  try {
   await ready(page, "/terminals");
   const nav = page.getByRole("navigation", { name: "Main menu" });
   await expect(nav).toBeVisible();
@@ -73,6 +79,9 @@ test("[TC-PDWEB-060] the rail is on screen and each entry leads where it says", 
   await page.getByTestId("shell-brand-home").click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByTestId("shell-nav-dashboard")).toHaveAttribute("aria-current", "page");
+  } finally {
+    await flag(request, was);
+  }
 });
 
 test("[TC-PDWEB-060] Home counts what waits for a person, and the inbox leads to the list", { tag: "@exclusive" }, async ({ page, request }) => {
@@ -81,11 +90,12 @@ test("[TC-PDWEB-060] Home counts what waits for a person, and the inbox leads to
   try {
     // One host with one session waiting for an answer, one quiet host.
     await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [WAITING, QUIET] }) : route.fallback()));
-    // Switched off, the server still has the list (it is built and edited there), so the
-    // entry stays; only the inbox goes, and Home counts the waiting session alone.
+    // Switched off, workflows are not a place (2026-12 review): no entry, no inbox, and Home
+    // counts the waiting session alone.
     await flag(request, false);
     await ready(page, "/terminals");
-    await expect(page.getByTestId("shell-nav-workflows")).toBeVisible();
+    await expect(page.getByTestId("shell-nav-terminals")).toBeVisible();
+    await expect(page.getByTestId("shell-nav-workflows")).toHaveCount(0);
     await expect(page.getByTestId("workflow-inbox")).toHaveCount(0);
     await expect(page.getByTestId("shell-nav-count").locator("[aria-hidden='true']")).toHaveText("1");
 
@@ -226,7 +236,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 900, height: 640 }]) 
     expect(probe.rail.height).toBe(size.height);
     // Nothing of the page starts under the rail (at 900 the list is closed and floats when opened).
     expect(probe.main!.x).toBeGreaterThanOrEqual(56 - 0.5);
-    expect(probe.entries).toHaveLength(ENTRIES.length);
+    // Workflows is there only when the server has them switched on (TC-PDWEB-060).
+    expect([ENTRIES.length - 1, ENTRIES.length]).toContain(probe.entries.length);
     const all = [...probe.entries, ...probe.foot];
     for (const [index, box] of all.entries()) {
       expect(box.x).toBeGreaterThanOrEqual(probe.rail.x);
@@ -248,3 +259,14 @@ for (const size of [{ width: 1440, height: 900 }, { width: 900, height: 640 }]) 
     expect(probe.foot.at(-1)!.bottom).toBeGreaterThan(size.height - 60);
   });
 }
+
+test("[TC-PDWEB-087] the rail's Home badge is the home page's needs-you count", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [WAITING, QUIET, GONE] }) : route.fallback()));
+  await ready(page, "/");
+  const home = page.getByTestId("overview-needs-count");
+  // The waiting session and the gone host. Measured before (2026-12 review): the rail counted
+  // approvals and waiting sessions only, so it said 1 here, and nothing at all beside home's 25.
+  await expect(home).toHaveText("2");
+  await expect(page.getByTestId("shell-nav-dashboard").getByTestId("shell-nav-count").locator("[aria-hidden='true']")).toHaveText("2");
+});

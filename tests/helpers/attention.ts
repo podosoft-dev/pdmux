@@ -10,11 +10,14 @@ import { mockHost } from "./fleet";
 const now = (): number => Math.floor(Date.now() / 1000);
 
 /** A host with one session waiting for an answer: the host row's count and a line on the card. */
+// Both on the newest agent: an update on offer also needs a person, and would add to every count.
 export const WAITING = mockHost("attn-build", {
   sortOrder: 0,
+  agentVersion: "1.5.0",
+  agentVersionState: "current",
   sessions: [{ name: "attn-waiting", backend: "native", sessionId: "00000000-0000-4000-8000-0000000000d1", attached: 0, windows: 1, activity: { state: "waiting", source: "hook", profile: "claude", since: now() - 600 } }],
 });
-export const QUIET = mockHost("attn-web", { sortOrder: 1 });
+export const QUIET = mockHost("attn-web", { sortOrder: 1, agentVersion: "1.5.0", agentVersionState: "current" });
 
 function approvals(count: number): unknown[] {
   const at = new Date().toISOString();

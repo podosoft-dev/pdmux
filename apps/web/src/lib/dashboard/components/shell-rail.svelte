@@ -29,6 +29,8 @@
   import type { DesktopStatusView } from "#lib/desktop.js";
   import type { SessionUser } from "../../../app.d.ts";
   import { useHostRows } from "../host-rows.svelte.js";
+  import { needsYouCount } from "../overview/overview-model.js";
+  import { useShellState } from "../shell-state.svelte.js";
   import { DASHBOARD_PATH, TERMINALS_PATH } from "../shell-paths.js";
   import AttentionCount from "./attention-count.svelte";
   import ShellUserMenu from "./shell-user-menu.svelte";
@@ -42,7 +44,7 @@
     user: SessionUser;
     canManage: boolean;
     desktopStatus: DesktopStatusView;
-    /** False in the desktop shell, whose local API has no workflow list. */
+    /** False in the desktop shell, whose local API has no workflow list, and when the server switched workflows off. */
     workflows: boolean;
   } = $props();
 
@@ -51,12 +53,11 @@
   const settings = useSettings();
   const approvals = useWorkflowApprovals();
   const rows = useHostRows();
+  const shell = useShellState();
   const path = $derived(page.url.pathname);
 
-  /** Sessions that need an answer on every host, plus the approvals in the inbox. */
-  const waiting = $derived(
-    (approvals?.items.length ?? 0) + rows().reduce((sum, row) => sum + (row.activity?.attention ?? 0), 0),
-  );
+  /** What needs a person, counted as the home page counts it. */
+  const waiting = $derived(needsYouCount(rows(), approvals?.items ?? [], shell.feed.now));
 
   type Entry = { id: "dashboard" | "terminals" | "workflows" | "hosts"; label: string; icon: LucideIcon; href: string; current: boolean; count?: number };
   const entries = $derived.by((): Entry[] => [

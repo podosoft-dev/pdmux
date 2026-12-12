@@ -74,6 +74,16 @@ export function needsYou(rows: readonly ShellHostRow[], approvals: readonly Work
   return items;
 }
 
+/**
+ * How many things need a person: the one number the rail's Home badge, the phone's Home tab and
+ * the home page's "needs you" all show. It is `needsYou()`'s length, so the three cannot disagree
+ * (2026-12 review: the home page said 25 while the rail counted only approvals and waiting
+ * sessions and drew nothing).
+ */
+export function needsYouCount(rows: readonly ShellHostRow[], approvals: readonly WorkflowApprovalView[], now: number): number {
+  return needsYou(rows, approvals, overviewSessions(rows, "", now)).length;
+}
+
 const ACTIVE: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
 const DAY_MS = 24 * 60 * 60 * 1000;
 

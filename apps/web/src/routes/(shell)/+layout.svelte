@@ -138,6 +138,8 @@
    * the server's `workflowsEnabled` is off, or this is the desktop shell, whose local API
    * does not load the workflow module (the same rule as the menu entry).
    */
+  /** Workflows are a place only where runs can start: not the desktop's local API, not when switched off. */
+  const workflowsShown = $derived(!data.desktopStatus.local && data.workflowsEnabled);
   const approvals = untrack(() => (data.workflowsEnabled && !data.desktopStatus.local ? new WorkflowApprovals(shell.feed) : null));
   provideWorkflowApprovals(approvals);
 
@@ -425,13 +427,13 @@
 >
   <!-- The rail is a desktop's; a phone moves between places with the tab bar and the column. -->
   {#if !stacked.current}
-    <ShellRail user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} workflows={!data.desktopStatus.local} />
+    <ShellRail user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} workflows={workflowsShown} />
   {/if}
   {#if stacked.current}
   <ShellSidebar
     rows={cards}
     chrome={columnChrome}
-    workflows={!data.desktopStatus.local}
+    workflows={workflowsShown}
     connection={shell.feed.connection.state}
     canManage={data.canManage}
     power={vmPower}

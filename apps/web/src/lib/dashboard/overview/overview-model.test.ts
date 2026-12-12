@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { WorkflowApprovalView, WorkflowRunView } from "#lib/workflows/types.js";
 import type { ShellHostRow } from "../host-rows.svelte";
 import type { HostView } from "../types";
-import { hostKpi, needsYou, overviewSessions, recentRuns, runDurationMs, runKpi, terminalKpi } from "./overview-model";
+import { hostKpi, needsYou, needsYouCount, overviewSessions, recentRuns, runDurationMs, runKpi, terminalKpi } from "./overview-model";
 
 const NOW = 1_800_000_000_000;
 const seconds = (ms: number): number => Math.floor(ms / 1000);
@@ -57,6 +57,12 @@ describe("[TC-PDWEB-063] the overview dashboard's numbers", () => {
     const session = items[1];
     expect(session?.kind === "session" && session.age?.value).toBe(10);
     expect(items[3]).toMatchObject({ kind: "update", urgent: true, label: "Incompatible — update to 1.2.0" });
+  });
+
+  it("[TC-PDWEB-087] gives the rail and the phone's tab the same number as the list", () => {
+    const approval = { stepId: "s1", runId: "r1", workflowName: "Deploy", title: "Ship it?" } as WorkflowApprovalView;
+    expect(needsYouCount(rows, [approval], NOW)).toBe(4);
+    expect(needsYouCount(rows, [], NOW)).toBe(needsYou(rows, [], overviewSessions(rows, "", NOW)).length);
   });
 
   it("summarises runs: active ones, and the last day by outcome", () => {
