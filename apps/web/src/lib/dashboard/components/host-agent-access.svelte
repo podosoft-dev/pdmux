@@ -321,7 +321,7 @@
           </Select.Content>
         </Select.Root>
       </div>
-      <Button type="submit" size="sm" disabled={minting} data-testid="agent-key-create">
+      <Button type="submit" variant="outline" size="sm" disabled={minting} data-testid="agent-key-create">
         {i18n.t.dash.mcp.mint}
       </Button>
     </form>

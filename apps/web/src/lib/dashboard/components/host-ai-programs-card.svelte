@@ -157,7 +157,7 @@
       </ul>
       {#if canManage}
         <div class="flex justify-end">
-          <Button type="submit" size="sm" disabled={!dirty || saving} data-testid="host-ai-accounts-save">{i18n.t.dash.aiPrograms.save}</Button>
+          <Button type="submit" variant="outline" size="sm" disabled={!dirty || saving} data-testid="host-ai-accounts-save">{i18n.t.dash.aiPrograms.save}</Button>
         </div>
       {/if}
     </form>

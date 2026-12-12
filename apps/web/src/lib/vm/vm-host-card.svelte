@@ -220,7 +220,7 @@
           </div>
         </div>
         <div>
-          <Button size="sm" disabled={linking || !providerId || !node || !/^\d+$/.test(vmid)} data-testid="host-vm-link-submit" onclick={link}>
+          <Button variant="outline" size="sm" disabled={linking || !providerId || !node || !/^\d+$/.test(vmid)} data-testid="host-vm-link-submit" onclick={link}>
             {i18n.t.vm.section.linkSubmit}
           </Button>
         </div>

@@ -205,7 +205,7 @@
     <Card.Title class="flex items-center gap-1">{i18n.t.dash.gitRoots.title}<InfoHint label={i18n.t.dash.gitRoots.title} text={i18n.t.dash.gitRoots.subtitle} /></Card.Title>
     {#if canManage}
       <Card.Action>
-        <Button onclick={openCreate} data-testid="git-root-add">
+        <Button variant="outline" onclick={openCreate} data-testid="git-root-add">
           <PlusIcon class="size-4" />{i18n.t.dash.gitRoots.add}
         </Button>
       </Card.Action>

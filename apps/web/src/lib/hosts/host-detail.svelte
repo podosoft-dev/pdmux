@@ -770,13 +770,11 @@
        history and the AI usage (this card), the agent version (the facts line above), the power
        state (the VM card below). The column keeps two bars per host. -->
   {#if never}
-    <!-- Four dashes said nothing; one sentence and the way forward say what is missing. -->
+    <!-- Four dashes said nothing; one sentence says what is missing. -->
+    <!-- The sentence only: the header's Install command is the way forward, once per screen. -->
     <Card.Root class="shrink-0" data-testid="host-no-agent">
-      <Card.Content class="flex flex-wrap items-center justify-between gap-3">
+      <Card.Content>
         <p class="text-muted-foreground text-ui">{i18n.t.hostsPage.noAgent}</p>
-        {#if data.canManage}
-          <Button variant="outline" onclick={() => editor?.install(host.id)} data-testid="host-no-agent-install">{i18n.t.dash.enroll.menu}</Button>
-        {/if}
       </Card.Content>
     </Card.Root>
   {:else}
@@ -790,7 +788,7 @@
       <Card.Title class="flex items-center gap-1">{i18n.t.dash.services.title}<InfoHint label={i18n.t.dash.services.title} text={i18n.t.dash.services.subtitle} /></Card.Title>
       {#if data.canManage}
         <Card.Action>
-          <Button onclick={openServiceCreate} data-testid="service-add">
+          <Button variant="outline" onclick={openServiceCreate} data-testid="service-add">
             <PlusIcon class="size-4" />{i18n.t.dash.services.add}
           </Button>
         </Card.Action>
@@ -915,6 +913,7 @@
       {#if data.canManage}
         <Card.Action>
           <Button
+            variant="outline"
             onclick={() => {
               mintName = host.label;
               mintOpen = true;
