@@ -57,3 +57,21 @@ export function sessionListGroups<Row>(
     }),
   };
 }
+
+/** Where the never-connected row leads: the hosts page with that filter chosen. */
+export const NEVER_CONNECTED_HREF = "/hosts?show=never";
+
+/**
+ * Split the host groups into those the list draws and the never-connected ones it folds into one
+ * row at its end (2026-12 review, j). Only a host with no sessions folds: one that never connected
+ * cannot have any, and a disconnected host that has sessions keeps its row.
+ */
+export function foldNeverConnected<Group extends { sessions: readonly unknown[] }>(
+  groups: readonly Group[],
+  neverConnected: (group: Group) => boolean,
+): { shown: Group[]; folded: Group[] } {
+  const shown: Group[] = [];
+  const folded: Group[] = [];
+  for (const group of groups) (neverConnected(group) && group.sessions.length === 0 ? folded : shown).push(group);
+  return { shown, folded };
+}

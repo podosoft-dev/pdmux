@@ -2460,6 +2460,9 @@
       "renameHint": "Enter saves, Esc cancels",
       "disconnected": "disconnected {age}",
       "neverConnected": "never connected",
+      "neverFoldOne": "1 host never connected",
+      "neverFold": "{count} hosts never connected",
+      "neverFoldHint": "Show them on the hosts page",
       "days": "{n}d",
       "goToPane": "Go to pane {n}",
       "openInPane": "Open in a pane"

@@ -22,6 +22,8 @@
   import SessionPhaseMark from "./session-phase-mark.svelte";
   import SessionRenameForm from "./session-rename-form.svelte";
   import SessionRowMenu from "./session-row-menu.svelte";
+  import NeverConnectedFold from "./never-connected-fold.svelte";
+  import { standing } from "#lib/hosts/host-filters.js";
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
   import { SessionRowActions } from "./session-row-actions.svelte.js";
   import { useShellState } from "../shell-state.svelte.js";
@@ -53,6 +55,8 @@
   const shell = useShellState();
   const rowActions = new SessionRowActions(shell, () => i18n.t.sessionRename, () => true);
   const phase = $derived<SessionPhase>(sessionPhase(current?.activity));
+  // Hosts that never connected have no sessions to list: one row at the end says how many (j).
+  const neverConnected = $derived(shell.feed.hosts.filter((host) => standing(host) === "never").length);
 
   function toggle(target: "git" | "files"): void {
     onView(view === target ? "terminal" : target);
@@ -169,6 +173,9 @@
           {/if}
         </li>
       {/each}
+      {#if neverConnected > 0}
+        <li><NeverConnectedFold count={neverConnected} class="h-14 gap-3 px-4 text-ui" /></li>
+      {/if}
     </ul>
   </Sheet.Content>
 </Sheet.Root>

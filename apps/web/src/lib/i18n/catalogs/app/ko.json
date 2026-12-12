@@ -2460,6 +2460,9 @@
       "renameHint": "Enter로 저장, Esc로 취소",
       "disconnected": "연결 끊김 {age}",
       "neverConnected": "연결된 적 없음",
+      "neverFoldOne": "연결된 적 없는 호스트 1개",
+      "neverFold": "연결된 적 없는 호스트 {count}개",
+      "neverFoldHint": "호스트 화면에서 보기",
       "days": "{n}일",
       "goToPane": "{n}번 칸으로 가기",
       "openInPane": "칸에 열기"

@@ -27,6 +27,7 @@
   import { toast } from "svelte-sonner";
   import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
   import PageHeader from "#lib/components/page-header.svelte";
+  import { page as appPage } from "$app/state";
   import StatusChip from "#lib/components/status-chip.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Checkbox } from "#lib/components/ui/checkbox/index.js";
@@ -51,7 +52,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { goto } from "$app/navigation";
   import UpdateFailureLines from "./update-failure-lines.svelte";
-  import { chipCounts, fleetOrder, loadKind, matchesChip, matchesSearch, removalNote, shownChips, standing, topUsage, updateOffered, type HostChip } from "./host-filters.js";
+  import { HOST_CHIPS, chipCounts, fleetOrder, loadKind, matchesChip, matchesSearch, removalNote, shownChips, standing, topUsage, updateOffered, type HostChip } from "./host-filters.js";
 
   let { data }: { data: SettingsShellData } = $props();
   const i18n = getI18n();
@@ -63,7 +64,9 @@
   let sort = $state<SortState | null>(null);
   let page = $state(1);
   let search = $state("");
-  let chip = $state<HostChip>("all");
+  // `?show=never` chooses a chip on arrival (the session list's never-connected row leads here).
+  const shown = appPage.url.searchParams.get("show");
+  let chip = $state<HostChip>(HOST_CHIPS.includes(shown as HostChip) ? (shown as HostChip) : "all");
 
   /** `0` when the fleet never opted in — and when the loader could not ask. */
   const staleRetentionDays = $derived(data.fleet.staleHostRetentionDays ?? 0);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ActivityView, TerminalSlot } from "@pdmux/core";
-import { sessionListGroups } from "../src/lib/dashboard/session-list";
+import { foldNeverConnected, sessionListGroups } from "../src/lib/dashboard/session-list";
 import type { ManagedSession } from "../src/lib/dashboard/session-manager";
 
 function session(hostId: string, name: string, tone: ActivityView["tone"] | null = null, ageMs = 0): ManagedSession {
@@ -38,5 +38,20 @@ describe("[TC-PDWEB-080] the list column's groups", () => {
       const groups = sessionListGroups(rows, (row) => row.id, sessions, layout);
       expect([...groups.attention, ...groups.hosts.flatMap((h) => h.sessions)].some((s) => s.selected)).toBe(false);
     }
+  });
+});
+
+describe("foldNeverConnected", () => {
+  const group = (id: string, never: boolean, sessions: number) => ({ id, never, sessions: Array.from({ length: sessions }, () => ({})) });
+  it("folds the never-connected hosts with no sessions and keeps the order of the rest", () => {
+    const groups = [group("a", true, 0), group("b", false, 2), group("c", true, 0), group("d", false, 0)];
+    const { shown, folded } = foldNeverConnected(groups, (item) => item.never);
+    expect(shown.map((item) => item.id)).toEqual(["b", "d"]);
+    expect(folded.map((item) => item.id)).toEqual(["a", "c"]);
+  });
+  it("keeps a host with sessions on its own row whatever it reports", () => {
+    const { shown, folded } = foldNeverConnected([group("a", true, 1)], (item) => item.never);
+    expect(shown).toHaveLength(1);
+    expect(folded).toHaveLength(0);
   });
 });

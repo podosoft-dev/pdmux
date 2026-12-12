@@ -50,7 +50,9 @@
   import { useShellState } from "../shell-state.svelte.js";
   import { revealSession } from "../reveal-session.js";
   import { managedSessions, type SessionStatusFilter } from "../session-manager.js";
-  import { sessionListGroups, type ListedSession } from "../session-list.js";
+  import { foldNeverConnected, sessionListGroups, type ListedSession } from "../session-list.js";
+  import { standing } from "#lib/hosts/host-filters.js";
+  import NeverConnectedFold from "./never-connected-fold.svelte";
   import { canRename } from "../session-rename.js";
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
   import SessionRenameForm from "./session-rename-form.svelte";
@@ -107,6 +109,8 @@
     ),
   );
   const filtering = $derived(search.trim() !== "" || status !== "");
+  // Hosts that never connected are one row at the end, not a row each (2026-12 review, j).
+  const hostGroups = $derived(foldNeverConnected(groups.hosts, (group) => standing(group.row.view) === "never"));
 
   const reachLabel = (state: "online" | "offline" | "unknown"): string =>
     state === "offline" ? t("pdmux.host.stopped", "stopped") : state === "unknown" ? t("pdmux.host.unknown", "unknown") : t("pdmux.host.online", "online");
@@ -215,10 +219,14 @@
       <p class="text-muted-foreground px-2 py-1.5 text-sm" data-pdmux-empty="hosts">{t("pdmux.sidebar.empty", "No hosts registered yet.")}</p>
     {/if}
     <ul class="flex flex-col pt-1" aria-label={copy.hosts} data-testid="shell-hosts">
-      {#each groups.hosts as group, index (group.hostId)}
-        {@render hostGroup(group.row, group.sessions, index)}
+      {#each hostGroups.shown as group (group.hostId)}
+        <!-- The index is the host's place in the user's order, which the move items change. -->
+        {@render hostGroup(group.row, group.sessions, rows.indexOf(group.row))}
       {/each}
     </ul>
+    {#if hostGroups.folded.length > 0}
+      <NeverConnectedFold count={hostGroups.folded.length} class="mt-1 h-7.5 gap-1.5 ps-5 pe-2 text-2xs pointer-coarse:h-11" />
+    {/if}
   </div>
 </aside>
 
