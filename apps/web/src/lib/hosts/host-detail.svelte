@@ -69,6 +69,7 @@
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import HostAiProgramsCard from "#lib/dashboard/components/host-ai-programs-card.svelte";
   import HostGitRootsCard from "#lib/dashboard/components/host-git-roots-card.svelte";
+  import { hostStandingWords } from "./standing-words.js";
   import { hostAddress, hostState, serviceUrl } from "#lib/dashboard/map.js";
   import { causeMessage, agentUpdateMessage } from "#lib/dashboard/wording.js";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
@@ -106,13 +107,7 @@
    * already folds in the disabled case, which is why there are three dots and
    * not two.
    */
-  const stateLabel = $derived(
-    hostState(host) === "online"
-      ? i18n.t.dash.hosts.online
-      : hostState(host) === "offline"
-        ? i18n.t.dash.hosts.offline
-        : i18n.t.dash.hosts.disabled,
-  );
+  const stateLabel = $derived(hostStandingWords(host, shell.feed.now, i18n.t));
   // A host that never connected is not "last seen a long time ago" — it has no
   // last time at all, and a date formatter would print the epoch for it.
   const lastSeenText = $derived(
@@ -735,7 +730,7 @@
   <div class="flex flex-col gap-1" data-testid="host-header">
     <PageHeader title={host.label} back={{ href: "/hosts", label: i18n.t.dash.hosts.title }}>
       {#snippet status()}
-        <StatusChip kind={stateKind}><span data-testid="host-state">{never ? i18n.t.dash.hosts.neverConnected : stateLabel}</span></StatusChip>
+        <StatusChip kind={stateKind}><span data-testid="host-state">{stateLabel}</span></StatusChip>
       {/snippet}
       {#snippet actions()}
         {#if data.canManage}

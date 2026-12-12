@@ -19,7 +19,7 @@
   import ReachDot from "../components/reach-dot.svelte";
   import NeverConnectedFold from "../components/never-connected-fold.svelte";
   import { fleetOrder, standing } from "#lib/hosts/host-filters.js";
-  import { disconnectedWords } from "../disconnected";
+  import { hostStandingWords } from "#lib/hosts/standing-words.js";
   import { barTone, pctWords } from "../load-bar";
   import type { ShellHostRow } from "../host-rows.svelte";
   import { uiTranslate } from "../ui-i18n";
@@ -29,11 +29,9 @@
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.overview.home);
-  const list = $derived(i18n.t.shellNav.list);
   const t = $derived(uiTranslate(i18n.t));
   const phone = $derived(variant === "rows");
-  const reachLabel = (state: "online" | "offline" | "unknown"): string =>
-    state === "offline" ? t("pdmux.host.stopped", "stopped") : state === "unknown" ? t("pdmux.host.unknown", "unknown") : t("pdmux.host.online", "online");
+  const standingWords = (row: ShellHostRow): string => hostStandingWords(row.view, now, i18n.t);
 
   const byHost = $derived(new Map(issues.map((issue) => [issue.hostId, issue])));
   const never = $derived(rows.filter((row) => standing(row.view) === "never").length);
@@ -46,8 +44,6 @@
       .filter((row): row is ShellHostRow => Boolean(row));
     return phone ? ordered.filter((row) => byHost.has(row.host.id)) : ordered.slice(0, limit);
   });
-  const gone = (row: ShellHostRow): string =>
-    disconnectedWords(row.view.lastSeenAt, now, { disconnected: list.disconnected, never: list.neverConnected, days: list.days, hours: i18n.t.pdmux.pane.activity.hours, minutes: i18n.t.pdmux.pane.activity.minutes });
   const ROW = $derived(phone ? "flex min-h-14 items-center gap-3 px-4 py-2" : "flex min-h-9 items-center gap-2 px-2 py-1 pointer-coarse:min-h-11");
 </script>
 
@@ -57,17 +53,17 @@
     {@const sessions = row.view.sessions?.length ?? 0}
     <li class="flex items-center" data-pdmux-home-host={row.host.name} data-pdmux-issue={issue?.kind ?? "none"}>
       <a href={`/hosts/${encodeURIComponent(row.host.id)}`} class={["hover:bg-state-hover focus-visible:ring-ring/50 min-w-0 flex-1 rounded-md outline-none focus-visible:ring-2", ROW]} data-testid="home-host-link">
-        <ReachDot state={row.host.state ?? "unknown"} label={reachLabel(row.host.state ?? "unknown")} class="size-3.5 shrink-0" />
+        <ReachDot state={row.host.state ?? "unknown"} label={standingWords(row)} class="size-3.5 shrink-0" />
         <span class="min-w-0 flex-1">
           <span class={["block truncate", phone ? "text-sm font-medium" : "text-ui font-medium", row.host.state === "offline" ? "text-muted-foreground" : ""]}>{row.host.name}</span>
           {#if phone && issue}
-            <span class="text-muted-foreground block truncate text-xs">{issue.kind === "offline" ? gone(row) : issue.label}</span>
+            <span class="text-muted-foreground block truncate text-xs">{issue.kind === "offline" ? standingWords(row) : issue.label}</span>
           {/if}
         </span>
         {#if issue?.kind === "update"}
           {#if !phone}<Badge variant="outline" class={issue.urgent ? "text-status-danger" : "text-status-info"} title={issue.label}>{copy.updateAvailable}</Badge>{/if}
         {:else if issue?.kind === "offline"}
-          {#if !phone}<span class="text-muted-foreground shrink-0 text-xs">{gone(row)}</span>{/if}
+          {#if !phone}<span class="text-muted-foreground shrink-0 text-xs">{standingWords(row)}</span>{/if}
         {:else}
           {#if row.host.state === "online"}
             <!-- The load at a glance, as the column's two bars draw it; the history is the host page's.

@@ -53,6 +53,7 @@
   import { goto } from "$app/navigation";
   import UpdateFailureLines from "./update-failure-lines.svelte";
   import UpdateFailureChip from "#lib/dashboard/components/update-failure-chip.svelte";
+  import { hostStandingWords } from "./standing-words.js";
   import { HOST_CHIPS, chipCounts, fleetOrder, loadKind, matchesChip, matchesSearch, removalNote, shownChips, standing, topUsage, updateOffered, type HostChip } from "./host-filters.js";
 
   let { data }: { data: SettingsShellData } = $props();
@@ -117,13 +118,8 @@
     { key: "actions", label: "", class: "w-10" },
   ]);
 
-  /** "connected", "disconnected 43d" or "never connected": the state column, in words. */
-  function standingWords(host: HostView): string {
-    const where = standing(host);
-    if (where === "connected") return copy.connected;
-    if (!host.enabled) return i18n.t.dash.hosts.disabled;
-    return disconnectedWords(host);
-  }
+  /** The state column and the dot's label: one word per state, from `hostStandingWords`. */
+  const standingWords = (host: HostView): string => hostStandingWords(host, shell.feed.now, i18n.t);
 
   /** Pull the fleet again so the table AND the column show the change. */
   async function reload(): Promise<void> {
@@ -134,14 +130,6 @@
 
   const message = (cause: unknown): string => causeMessage(cause, i18n.t);
   const pct = (value: number | null | undefined): string => (value == null ? "—" : `${Math.round(value)}%`);
-  function disconnectedWords(host: HostView): string {
-    const gone = disconnectedFor(host.lastSeenAt, shell.feed.now);
-    if (!gone) return i18n.t.shellNav.list.neverConnected;
-    const unit = gone.unit === "day" ? i18n.t.shellNav.list.days : gone.unit === "hour" ? i18n.t.pdmux.pane.activity.hours : i18n.t.pdmux.pane.activity.minutes;
-    return fmt(i18n.t.shellNav.list.disconnected, { age: fmt(unit, { n: gone.value }) });
-  }
-  const reachLabel = (state: "online" | "offline" | "unknown"): string =>
-    state === "online" ? i18n.t.dash.hosts.online : state === "offline" ? i18n.t.dash.hosts.offline : i18n.t.dash.hosts.disabled;
 
   // --- selection ------------------------------------------------------------
   /**
@@ -415,7 +403,7 @@
            other cells blank. Colour is kept for what needs somebody to act (2026-12 review). -->
       <Table.Cell class="max-w-0 min-[900px]:max-w-none {marked}" data-pdmux-host-row={host.id} data-pdmux-standing={where} aria-selected={editing === host.id ? "true" : undefined}>
         <div class="flex min-w-0 items-center gap-2">
-          <ReachDot {state} label={reachLabel(state)} class="size-3.5 shrink-0" />
+          <ReachDot {state} label={standingWords(host)} class="size-3.5 shrink-0" />
           <a class={["min-w-0 truncate hover:underline", where === "never" ? "text-muted-foreground" : "font-medium"]} href={`/hosts/${host.id}`} data-testid={`host-open-${host.label}`}>{host.label}</a>
           {#if !host.enabled}<StatusChip>{i18n.t.dash.hosts.disabled}</StatusChip>{/if}
           {#if where === "connected" && live}
@@ -522,8 +510,10 @@
 />
 
 {#snippet bars(cpu: number | null | undefined, mem: number | null | undefined, width: string)}
+  {#if typeof cpu === "number" || typeof mem === "number"}
   <span class="grid {width} grid-cols-[2.25rem_1fr_2.25rem] items-center gap-x-1.5 text-2xs tabular-nums" data-pdmux-host-load>
-    {#each [["CPU", cpu], ["MEM", mem]] as [name, value] (name)}
+    <!-- A value the host has not reported yet is not drawn: no meter and no dash (home does the same). -->
+    {#each [["CPU", cpu], ["MEM", mem]].filter(([, reading]) => typeof reading === "number") as [name, value] (name)}
       {@const num = typeof value === "number" ? value : null}
       <span class="text-muted-foreground">{name}</span>
       <span class="bg-track block h-1 overflow-hidden rounded-full" aria-hidden="true">
@@ -532,6 +522,7 @@
       <span class="text-end">{pct(num)}</span>
     {/each}
   </span>
+  {/if}
 {/snippet}
 
 {#snippet selectAllHead()}

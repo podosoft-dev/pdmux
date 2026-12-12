@@ -52,6 +52,7 @@
   import { managedSessions, type SessionStatusFilter } from "../session-manager.js";
   import { foldNeverConnected, sessionListGroups, type ListedSession } from "../session-list.js";
   import { standing } from "#lib/hosts/host-filters.js";
+  import { hostStandingWords } from "#lib/hosts/standing-words.js";
   import NeverConnectedFold from "./never-connected-fold.svelte";
   import { canRename } from "../session-rename.js";
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
@@ -112,8 +113,7 @@
   // Hosts that never connected are one row at the end, not a row each (2026-12 review, j).
   const hostGroups = $derived(foldNeverConnected(groups.hosts, (group) => standing(group.row.view) === "never"));
 
-  const reachLabel = (state: "online" | "offline" | "unknown"): string =>
-    state === "offline" ? t("pdmux.host.stopped", "stopped") : state === "unknown" ? t("pdmux.host.unknown", "unknown") : t("pdmux.host.online", "online");
+  const standingWords = (view: HostView): string => hostStandingWords(view, shell.feed.now, i18n.t);
 
   function age(value: RelativeAge | undefined): string {
     if (!value?.known) return "";
@@ -325,7 +325,7 @@
         type="button"
         class="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md ps-0 pe-1 text-start outline-none focus-visible:ring-2"
         aria-expanded={!row.collapsed}
-        aria-label={[host.name, reachLabel(state), waitingHere > 0 ? fmt(copy.needsYou, { count: waitingHere }) : "", host.update?.label ?? "", host.power?.label ?? ""].filter(Boolean).join(" · ")}
+        aria-label={[host.name, standingWords(view), waitingHere > 0 ? fmt(copy.needsYou, { count: waitingHere }) : "", host.update?.label ?? "", host.power?.label ?? ""].filter(Boolean).join(" · ")}
         onclick={() => {
           onToggleCollapse(host.id);
         }}
@@ -333,7 +333,7 @@
         data-pdmux-item="host"
       >
         <ChevronDownIcon class={["text-muted-foreground size-3.5 shrink-0 transition-transform", row.collapsed ? "-rotate-90" : ""]} aria-hidden="true" />
-        <ReachDot {state} label={reachLabel(state)} class="size-3.5" />
+        <ReachDot {state} label={standingWords(view)} class="size-3.5" />
         <span class={["min-w-0 flex-auto truncate text-ui font-medium", state === "online" ? "text-foreground" : "text-muted-foreground"]} data-pdmux-name title={host.name}>{host.name}</span>
         {#if state === "offline"}
           {@const gone = disconnectedFor(view.lastSeenAt, shell.feed.now)}

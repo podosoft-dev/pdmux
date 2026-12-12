@@ -23,7 +23,7 @@ export function updateOffered(host: HostView): boolean {
 
 /** Where a host stands, in the order the table lists them. */
 export type HostStanding = "connected" | "disconnected" | "never";
-export function standing(host: HostView): HostStanding {
+export function standing(host: Pick<HostView, "lastSeenAt" | "enabled" | "online">): HostStanding {
   if (host.lastSeenAt === null) return "never";
   return host.enabled && host.online ? "connected" : "disconnected";
 }

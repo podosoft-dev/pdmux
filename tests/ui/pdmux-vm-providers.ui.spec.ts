@@ -62,7 +62,7 @@ test("[TC-PDVM-027] settings list the fleet's providers, add one, keep the secre
 
   // A failed test is shown on the row, in words.
   await card.getByTestId("vm-provider-test").click();
-  await expect(card.getByTestId("vm-provider-status")).toHaveClass(/text-destructive/);
+  await expect(card.getByTestId("vm-provider-status")).toHaveClass(/text-status-danger/);
 
   // Editing: the secret field is empty and stays out of the request when left so.
   await card.getByTestId("vm-provider-edit").click();
