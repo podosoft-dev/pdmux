@@ -21,6 +21,7 @@
   import VmHostCard from "#lib/vm/vm-host-card.svelte";
   import HostUsageCard from "#lib/dashboard/components/host-usage-card.svelte";
   import PageHeader from "#lib/components/page-header.svelte";
+  import StatusChip from "#lib/components/status-chip.svelte";
   import { useHostEditor } from "./host-editor.svelte.js";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   /**
@@ -60,7 +61,8 @@
   import { discoveredPorts, filterPorts, suggestServiceLabel, type DiscoveredPort } from "@pdmux/core";
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
   import { agentUpdateApi, cloudflareApi, errorCode, gitApi, hostsApi, servicesApi, tokensApi } from "#lib/dashboard/api.js";
-  import { offersUpdate, paneSlots, updateInFlight } from "#lib/dashboard/agent-update.js";
+  import { paneSlots, updateInFlight } from "#lib/dashboard/agent-update.js";
+  import { updateOffered } from "./host-filters.js";
   import AgentUpdateDialog from "#lib/dashboard/components/agent-update-dialog.svelte";
   import AgentVersionCell from "#lib/dashboard/components/agent-version-cell.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
@@ -110,17 +112,22 @@
         ? i18n.t.dash.hosts.offline
         : i18n.t.dash.hosts.disabled,
   );
-  const stateDot = $derived(
-    hostState(host) === "online"
-      ? "bg-status-success"
-      : hostState(host) === "offline"
-        ? "bg-status-danger"
-        : "bg-muted-foreground",
-  );
   // A host that never connected is not "last seen a long time ago" — it has no
   // last time at all, and a date formatter would print the epoch for it.
   const lastSeenText = $derived(
     host.lastSeenAt ? formatDateTime(host.lastSeenAt) : i18n.t.dash.hosts.neverSeen,
+  );
+  /** No agent has ever connected from this host. */
+  const never = $derived(host.lastSeenAt === null);
+  const hasAgent = $derived(!never && Boolean(host.agentVersion));
+  /** Muted unless it needs somebody: a host that was connected and stopped answering. */
+  const stateKind = $derived(hostState(host) === "online" ? "success" : hostState(host) === "offline" && !never ? "warning" : "idle");
+  const facts = $derived(
+    [
+      never ? null : { key: "seen", text: lastSeenText },
+      hostAddress(host) ? { key: "address", text: hostAddress(host) ?? "" } : null,
+      host.os ? { key: "os", text: `${host.os}${host.arch ? `/${host.arch}` : ""}` } : null,
+    ].filter((fact): fact is { key: string; text: string } => fact !== null),
   );
 
   /**
@@ -707,12 +714,17 @@
 
   <div class="flex flex-col gap-1" data-testid="host-header">
     <PageHeader title={host.label} back={{ href: "/hosts", label: i18n.t.dash.hosts.title }}>
+      {#snippet status()}
+        <StatusChip kind={stateKind}><span data-testid="host-state">{never ? i18n.t.dash.hosts.neverConnected : stateLabel}</span></StatusChip>
+      {/snippet}
       {#snippet actions()}
         {#if data.canManage}
-          <Button variant="outline" onclick={() => editor?.install(host.id)} data-testid="host-install">{i18n.t.dash.enroll.menu}</Button>
+          <!-- A host with no agent yet needs the install command, so it is the primary action. -->
+          <Button variant={never ? "default" : "outline"} onclick={() => editor?.install(host.id)} data-testid="host-install">{i18n.t.dash.enroll.menu}</Button>
           <!-- `ahead` is absent by design: that host runs a build newer than anything
-               published, and "update" there is a downgrade nobody asked for. -->
-          {#if offersUpdate(host.agentVersionState)}
+               published, and "update" there is a downgrade nobody asked for. An update needs an
+               agent that has connected (`updateOffered`). -->
+          {#if updateOffered(host)}
             <Button
               variant={host.agentVersionState === "incompatible" ? "destructive" : "default"}
               disabled={updateInFlight(host.lastUpdate)}
@@ -730,24 +742,20 @@
       from values the page already has; `hostState` is the derivation the column uses, so the two
       cannot disagree.
     -->
-    <div class="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-ui" data-testid="host-facts">
-      <span class="flex items-center gap-1.5">
-        <span class={`size-2 rounded-full ${stateDot}`} aria-hidden="true"></span>
-        {stateLabel}
-      </span>
-      <span aria-hidden="true">·</span>
-      <span data-testid="host-last-seen">{lastSeenText}</span>
-      {#if hostAddress(host)}
-        <span aria-hidden="true">·</span>
-        <span class="truncate">{hostAddress(host)}</span>
-      {/if}
-      {#if host.os}
-        <span aria-hidden="true">·</span>
-        <span>{host.os}{host.arch ? `/${host.arch}` : ""}</span>
-      {/if}
-      <span aria-hidden="true">·</span>
-      <AgentVersionCell {host} />
-    </div>
+    <!-- Only the facts there are: the state is the header's chip, and an empty fact is left out
+         rather than drawn as a dash (`ui-changes.md`, hide what has no data). -->
+    {#if facts.length > 0 || hasAgent}
+      <div class="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-ui" data-testid="host-facts">
+        {#each facts as fact, index (fact.key)}
+          {#if index > 0}<span aria-hidden="true">·</span>{/if}
+          <span class="truncate" data-testid={fact.key === "seen" ? "host-last-seen" : undefined}>{fact.text}</span>
+        {/each}
+        {#if hasAgent}
+          {#if facts.length > 0}<span aria-hidden="true">·</span>{/if}
+          <AgentVersionCell {host} />
+        {/if}
+      </div>
+    {/if}
   </div>
 
   <!--
@@ -761,7 +769,19 @@
   <!-- Everything the terminal column's foot panel showed lives here: the machine's load with its
        history and the AI usage (this card), the agent version (the facts line above), the power
        state (the VM card below). The column keeps two bars per host. -->
-  <HostUsageCard hostId={host.id} />
+  {#if never}
+    <!-- Four dashes said nothing; one sentence and the way forward say what is missing. -->
+    <Card.Root class="shrink-0" data-testid="host-no-agent">
+      <Card.Content class="flex flex-wrap items-center justify-between gap-3">
+        <p class="text-muted-foreground text-ui">{i18n.t.hostsPage.noAgent}</p>
+        {#if data.canManage}
+          <Button variant="outline" onclick={() => editor?.install(host.id)} data-testid="host-no-agent-install">{i18n.t.dash.enroll.menu}</Button>
+        {/if}
+      </Card.Content>
+    </Card.Root>
+  {:else}
+    <HostUsageCard hostId={host.id} />
+  {/if}
 
   <VmHostCard {host} canManage={data.canManage} now={shell.feed.now} onChanged={() => shell.feed.refresh()} onDeleted={() => goto("/hosts")} />
 
