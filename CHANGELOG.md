@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The workflow canvas reads top to bottom. *Tidy up* stands the main path in one column
+  and steps every branch out to its right, each in a lane of its own, where it used to
+  balance the cards around each other so a long workflow drifted diagonally and its
+  failure lines crossed it. Lines run at right angles and turn in the gaps between rows,
+  a failure line is dashed, and a branch's label sits where it leaves its card. A
+  workflow too tall to read whole opens at 75% from its top instead of shrunk to fit.
+  The dagre dependency is gone.
 - A workflow run that only looked is not announced. A run says it started when it first
   does something (changes an issue, runs a command, asks a person, any request but a
   `GET`), and says it succeeded only if it did. A schedule that polls an empty issue

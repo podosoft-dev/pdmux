@@ -16,6 +16,7 @@ import {
   setEdgeCondition,
 } from "../src/lib/workflows/graph";
 import { configWith, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, withField } from "../src/lib/workflows/node-form";
+import { COLUMN_GAP, edgePrimacy, mainPath, NODE_WIDTH, ROW_GAP, routeEdges, routePoints, type EdgeRoute } from "../src/lib/workflows/layout";
 import { NODE_ICONS } from "../src/lib/workflows/node-icons";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
 import { storedScheduleConfig } from "../src/lib/workflows/time";
@@ -275,4 +276,115 @@ describe("[TC-PDFLOW-038] the issue queue templates", () => {
       expect([...connections]).toEqual([id === "githubIssues" ? "github" : "jira"]);
     });
   }
+});
+
+describe("[TC-PDFLOW-039] the tidy-up stands the main path in one column and branches to its right", () => {
+  const pitch = { x: NODE_WIDTH + COLUMN_GAP, y: NODE_HEIGHT + ROW_GAP };
+  const flow = (nodes: Array<[string, string, Record<string, unknown>?]>, links: Array<[string, string, string?]>): WorkflowDefinition => ({
+    schema: WORKFLOW_SCHEMA,
+    name: "t",
+    inputs: [],
+    nodes: nodes.map(([id, type, config]) => ({ id, type, config: config ?? {}, position: at })),
+    edges: links.map(([from, to, when], index) => ({ id: `e${index + 1}`, from, to, when: when ?? "success" })),
+  });
+  // The issue workflow a person found unreadable: a gate, a detour while the AI asks, eight ways into "blocked".
+  const issues = (): WorkflowDefinition => flow(
+    [
+      ["trigger", "trigger.schedule", { cron: "*/30 * * * *" }], ["find", "issue.find"], ["claim", "issue.update"],
+      ["gate", "approval", { options: [{ id: "start", label: "Start" }, { id: "skip", label: "Skip" }] }], ["skip", "issue.update"],
+      ["pick", "session.pick"], ["prep", "host.exec"], ["start", "agent.start"], ["prompt", "agent.prompt"], ["wait", "agent.wait"],
+      ["asked", "approval", { options: [{ id: "continue", label: "Continue" }, { id: "stop", label: "Stop" }] }], ["ask_screen", "session.screen"],
+      ["verify", "host.exec"], ["screen", "session.screen"], ["review", "approval", { options: [{ id: "push", label: "Push" }, { id: "discard", label: "Discard" }] }],
+      ["push", "host.exec"], ["done", "issue.update"], ["blocked", "issue.update"], ["checkfail", "issue.update"], ["quit", "agent.prompt"], ["release", "lease.release"],
+    ],
+    [
+      ["trigger", "find"], ["find", "claim", "found"], ["claim", "gate"], ["gate", "skip", "skip"], ["gate", "pick", "start"], ["pick", "prep"], ["prep", "start"],
+      ["start", "prompt"], ["prompt", "wait"], ["wait", "verify", "idle"], ["wait", "asked", "waiting"], ["wait", "ask_screen", "waiting"], ["asked", "verify", "continue"],
+      ["verify", "screen"], ["verify", "checkfail", "failure"], ["screen", "review"], ["review", "push", "push"], ["push", "done"], ["review", "blocked", "discard"],
+      ["asked", "blocked", "stop"], ["push", "blocked", "failure"], ["wait", "blocked", "failure"], ["prep", "blocked", "failure"], ["start", "blocked", "failure"],
+      ["prompt", "blocked", "failure"], ["screen", "blocked", "failure"], ["done", "quit"], ["blocked", "quit"], ["checkfail", "quit"], ["quit", "release"],
+    ],
+  );
+  const placed = (definition: WorkflowDefinition): Map<string, { x: number; y: number }> => new Map(definition.nodes.map((node) => [node.id, node.position] as const));
+  /** Every route's segments that pass through a card other than the edge's own two. */
+  const crossings = (definition: WorkflowDefinition): string[] => {
+    const routes = routeEdges(definition);
+    const at = placed(definition);
+    const found: string[] = [];
+    for (const edge of definition.edges) {
+      const route = routes.get(edge.id);
+      const from = at.get(edge.from)!;
+      const to = at.get(edge.to)!;
+      if (!route) {
+        found.push(`${edge.from}->${edge.to} has no route`);
+        continue;
+      }
+      const points = routePoints(route, { x: from.x + NODE_WIDTH / 2, y: from.y + NODE_HEIGHT }, { x: to.x + NODE_WIDTH / 2, y: to.y });
+      for (const [id, card] of at) {
+        if (id === edge.from || id === edge.to) continue;
+        const hit = points.some((point, i) => i > 0
+          && Math.min(point.x, points[i - 1]!.x) < card.x + NODE_WIDTH && Math.max(point.x, points[i - 1]!.x) > card.x
+          && Math.min(point.y, points[i - 1]!.y) < card.y + NODE_HEIGHT && Math.max(point.y, points[i - 1]!.y) > card.y);
+        if (hit) found.push(`${edge.from}->${edge.to} through ${id}`);
+      }
+    }
+    return found;
+  };
+
+  it("finds the main path by success, the first branch and the longest way", () => {
+    expect(mainPath(issues())).toEqual(["trigger", "find", "claim", "gate", "pick", "prep", "start", "prompt", "wait", "verify", "screen", "review", "push", "done", "quit", "release"]);
+    expect(edgePrimacy({ when: "failure" }, undefined)).toBe(0);
+    expect(edgePrimacy({ when: "found" }, { id: "f", type: "issue.find", config: {}, position: at })).toBeGreaterThan(edgePrimacy({ when: "none" }, { id: "f", type: "issue.find", config: {}, position: at }));
+  });
+
+  it("stands the main path in column 0, one row after another, and every other card to its right", () => {
+    const definition = autoLayout(issues());
+    const at = placed(definition);
+    const main = mainPath(definition);
+    for (const [index, id] of main.entries()) {
+      expect(at.get(id)!.x, id).toBe(0);
+      if (index > 0) expect(at.get(id)!.y, id).toBeGreaterThan(at.get(main[index - 1]!)!.y);
+    }
+    for (const id of ["skip", "asked", "ask_screen", "checkfail", "blocked"]) expect(at.get(id)!.x, id).toBeGreaterThan(0);
+    // The card eight branches end in is next to the main path; its lane is its own.
+    expect(at.get("blocked")!.x).toBe(pitch.x);
+    // The detour while the AI asks sits beside the row the main path leaves free for it.
+    expect(at.get("asked")!.y).toBe(at.get("wait")!.y + pitch.y);
+    expect(at.get("verify")!.y).toBe(at.get("wait")!.y + 2 * pitch.y);
+    expect(crossings(definition)).toEqual([]);
+  });
+
+  it("runs every line at right angles, turning only in the gaps, and goes around a card in the way", () => {
+    const definition = autoLayout(issues());
+    const routes = routeEdges(definition);
+    const route = (from: string, to: string): EdgeRoute | undefined => routes.get(definition.edges.find((edge) => edge.from === from && edge.to === to)!.id);
+    expect(route("prep", "start")).toEqual({ kind: "straight" });
+    // A branch steps out in the gap below its card.
+    const out = route("gate", "skip");
+    expect(out).toMatchObject({ kind: "step" });
+    const gate = placed(definition).get("gate")!;
+    expect(out?.kind === "step" ? out.y : 0).toBe(gate.y + NODE_HEIGHT + ROW_GAP / 2);
+    // A card a person dragged into the lane of "blocked" is gone around, on the right.
+    const moved = { ...definition, nodes: definition.nodes.map((node) => (node.id === "ask_screen" ? { ...node, position: { x: pitch.x, y: placed(definition).get("review")!.y } } : node)) };
+    expect(crossings(moved)).toEqual([]);
+    expect(route("prep", "blocked")).toMatchObject({ kind: "step" });
+    const around = routeEdges(moved).get(moved.edges.find((edge) => edge.from === "prep" && edge.to === "blocked")!.id);
+    expect(around).toMatchObject({ kind: "detour" });
+  });
+
+  it("lays out a draft with a cycle or a card connected to nothing", () => {
+    const cyclic = autoLayout(flow([["start", "trigger.manual"], ["a", "host.exec"], ["b", "host.exec"], ["lone", "notify"]], [["start", "a"], ["a", "b"], ["b", "a"]]));
+    const at = placed(cyclic);
+    expect(at.get("a")!.y).toBeLessThan(at.get("b")!.y);
+    expect(new Set(cyclic.nodes.map((node) => `${node.position.x},${node.position.y}`)).size).toBe(4);
+  });
+
+  it("places every template's main path in one column with no line through a card", () => {
+    for (const templateId of WORKFLOW_TEMPLATE_IDS) {
+      const definition = workflowTemplate(templateId, english.workflows.templates);
+      const main = mainPath(definition);
+      for (const id of main) expect(placed(definition).get(id)!.x, `${templateId}: ${id}`).toBe(0);
+      expect(crossings(definition), templateId).toEqual([]);
+    }
+  });
 });

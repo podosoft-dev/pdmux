@@ -10,17 +10,16 @@
  * Every function is pure: same definition in, new definition out, so each is tested
  * without a browser.
  */
-import { Graph, layout } from "@dagrejs/dagre";
 import { edgeConditions, isTriggerType, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowEdge, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
+import { COLUMN_GAP, layoutPositions, NODE_HEIGHT, NODE_WIDTH, ROW_GAP } from "./layout";
 import { storedScheduleConfig } from "./time";
 
 export type Point = { x: number; y: number };
 
-/** The card the canvas draws. Layout and insertion place nodes by it. */
-export const NODE_WIDTH = 224;
-export const NODE_HEIGHT = 64;
-const RANK_GAP = 56;
-const SIBLING_GAP = 40;
+export { NODE_HEIGHT, NODE_WIDTH };
+/** Insertion keeps the tidy-up's spacing, so a new card lands where the tidy-up would put it. */
+const RANK_GAP = ROW_GAP;
+const SIBLING_GAP = COLUMN_GAP;
 
 /** Node types in the order the palette lists them, triggers first. */
 export const NODE_TYPE_ORDER: readonly string[] = Object.keys(WORKFLOW_NODE_TYPES).sort((left, right) => {
@@ -210,23 +209,12 @@ export function changeTrigger(definition: WorkflowDefinition, id: string, type: 
   };
 }
 
-/** Top-to-bottom layered layout; returns the definition with every position replaced. */
+/**
+ * The tidy-up: the main path straight down, branches to the right (layout.ts). Returns
+ * the definition with every position replaced.
+ */
 export function autoLayout(definition: WorkflowDefinition): WorkflowDefinition {
-  const graph = new Graph();
-  graph.setGraph({ rankdir: "TB", nodesep: SIBLING_GAP, ranksep: RANK_GAP, marginx: 0, marginy: 0 });
-  graph.setDefaultEdgeLabel(() => ({}));
-  for (const node of definition.nodes) graph.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT });
-  for (const edge of definition.edges) {
-    if (graph.hasNode(edge.from) && graph.hasNode(edge.to)) graph.setEdge(edge.from, edge.to);
-  }
-  layout(graph);
-  const positions = new Map<string, Point>();
-  for (const node of definition.nodes) {
-    const laid = graph.node(node.id) as { x: number; y: number } | undefined;
-    // dagre reports centres; the canvas places nodes by their top-left corner.
-    if (laid) positions.set(node.id, { x: laid.x - NODE_WIDTH / 2, y: laid.y - NODE_HEIGHT / 2 });
-  }
-  return moveNodes(definition, positions);
+  return moveNodes(definition, layoutPositions(definition));
 }
 
 /** Two cards closer than a card's size overlap on screen. */

@@ -245,7 +245,7 @@ export const appViteConfig: UserConfig | UserConfigFnObject = {
    * first scan does not reach either: opening the editor re-optimized and reloaded the
    * page mid-navigation (observed 2026-12-09).
    */
-  optimizeDeps: { include: ["zod", "@xyflow/svelte", "@dagrejs/dagre"], exclude: ["@pdmux/core", "@pdmux/ui", "@pdmux/protocol"] },
+  optimizeDeps: { include: ["zod", "@xyflow/svelte"], exclude: ["@pdmux/core", "@pdmux/ui", "@pdmux/protocol"] },
   // The dev container's host, port, and allowed hosts come from vite.config.ts.
   server: inDocker
     ? {}

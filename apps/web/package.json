@@ -16,7 +16,6 @@
   },
   "dependencies": {
     "@better-auth/electron": "1.7.28",
-    "@dagrejs/dagre": "3.1.4",
     "@internationalized/date": "^3.12.2",
     "@lucide/svelte": "^1.23.0",
     "@pdmux/core": "workspace:*",

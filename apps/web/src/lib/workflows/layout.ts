@@ -1,0 +1,314 @@
+/**
+ * Where the tidy-up puts each card, and which way each connection runs between them.
+ *
+ * ⚠ THE MAIN PATH IS ONE STRAIGHT COLUMN AND EVERY BRANCH STEPS OUT TO THE RIGHT. A
+ * general graph layout (dagre, before 2026-12-12) balanced the cards around their
+ * neighbours, so a 21-step issue workflow drifted diagonally down the canvas, and the
+ * eight `failure` lines into one "blocked" card fanned across it. People asked for a
+ * layout they can read, "especially the branches". So the layout first decides which
+ * path is the main one (`mainPath`), stands it in column 0, and gives every other card a
+ * column of its own lane to the right, where the lines into it run without crossing a card.
+ *
+ * Lines run at right angles and turn only in the gaps between rows (`routeEdges`), so a
+ * branch leaves its card, turns right in the gap below it, and goes down its own lane.
+ * Every function is pure and judged on positions alone, without a browser.
+ */
+import { edgeConditions, isTriggerType, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
+
+/** The card the canvas draws. Layout and insertion place nodes by it. */
+export const NODE_WIDTH = 224;
+export const NODE_HEIGHT = 64;
+/** Between rows: a condition's label and the "+" sit here, and lines turn here. */
+export const ROW_GAP = 64;
+/** Between columns: the lanes lines run down. */
+export const COLUMN_GAP = 64;
+
+type Point = { x: number; y: number };
+type Rect = { x: number; y: number; width: number; height: number };
+
+/** The conditions a node branches on, beyond plain success and failure, in its spec's order. */
+function branchesOf(node: WorkflowNode | undefined): string[] {
+  if (!node) return [];
+  return edgeConditions(node).filter((when) => when !== "success" && when !== "failure");
+}
+
+/**
+ * How strongly an edge carries on the main path. Failure never does; plain success does;
+ * of a node's own branches the first one does (an approval's first answer, `found`,
+ * `true`, `idle`), because that is how every node and template states its go-ahead.
+ */
+export function edgePrimacy(edge: Pick<WorkflowEdge, "when">, source: WorkflowNode | undefined): number {
+  if (edge.when === "failure") return 0;
+  if (edge.when === "success") return 3;
+  return branchesOf(source).indexOf(edge.when) === 0 ? 3 : 1;
+}
+
+interface Forward {
+  /** Edges that run forward; an edge closing a cycle (a draft can have one) is left out. */
+  edges: WorkflowEdge[];
+  outOf: Map<string, WorkflowEdge[]>;
+  into: Map<string, WorkflowEdge[]>;
+}
+
+function forwardEdges(definition: WorkflowDefinition): Forward {
+  const ids = new Set(definition.nodes.map((node) => node.id));
+  const all = definition.edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to) && edge.from !== edge.to);
+  const outAll = new Map<string, WorkflowEdge[]>();
+  for (const edge of all) outAll.set(edge.from, [...(outAll.get(edge.from) ?? []), edge]);
+  // Depth-first from the trigger, then from anything not reached: an edge into a node
+  // still on the stack closes a cycle.
+  const state = new Map<string, "open" | "done">();
+  const back = new Set<string>();
+  const roots = [...definition.nodes].sort((left, right) => Number(isTriggerType(right.type)) - Number(isTriggerType(left.type)));
+  for (const root of roots) {
+    if (state.has(root.id)) continue;
+    const stack: Array<{ id: string; next: number }> = [{ id: root.id, next: 0 }];
+    state.set(root.id, "open");
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1]!;
+      const out = outAll.get(top.id) ?? [];
+      const edge = out[top.next];
+      if (!edge) {
+        state.set(top.id, "done");
+        stack.pop();
+        continue;
+      }
+      top.next += 1;
+      const seen = state.get(edge.to);
+      if (seen === "open") back.add(edge.id);
+      else if (!seen) {
+        state.set(edge.to, "open");
+        stack.push({ id: edge.to, next: 0 });
+      }
+    }
+  }
+  const edges = all.filter((edge) => !back.has(edge.id));
+  const outOf = new Map<string, WorkflowEdge[]>();
+  const into = new Map<string, WorkflowEdge[]>();
+  for (const edge of edges) {
+    outOf.set(edge.from, [...(outOf.get(edge.from) ?? []), edge]);
+    into.set(edge.to, [...(into.get(edge.to) ?? []), edge]);
+  }
+  return { edges, outOf, into };
+}
+
+/** Each node's row: one below the lowest of the nodes that lead to it (longest path). */
+function ranksOf(definition: WorkflowDefinition, forward: Forward): Map<string, number> {
+  const rank = new Map<string, number>();
+  const waiting = new Map(definition.nodes.map((node) => [node.id, forward.into.get(node.id)?.length ?? 0] as const));
+  const ready = definition.nodes.filter((node) => waiting.get(node.id) === 0).map((node) => node.id);
+  for (const id of ready) rank.set(id, 0);
+  while (ready.length > 0) {
+    const id = ready.shift()!;
+    for (const edge of forward.outOf.get(id) ?? []) {
+      rank.set(edge.to, Math.max(rank.get(edge.to) ?? 0, (rank.get(id) ?? 0) + 1));
+      const left = (waiting.get(edge.to) ?? 1) - 1;
+      waiting.set(edge.to, left);
+      if (left === 0) ready.push(edge.to);
+    }
+  }
+  return rank;
+}
+
+/** How many steps the longest path from each node still has. */
+function depthsOf(definition: WorkflowDefinition, forward: Forward, rank: ReadonlyMap<string, number>): Map<string, number> {
+  const depth = new Map<string, number>();
+  const byRank = [...definition.nodes].sort((left, right) => (rank.get(right.id) ?? 0) - (rank.get(left.id) ?? 0));
+  for (const node of byRank) {
+    const next = (forward.outOf.get(node.id) ?? []).map((edge) => (depth.get(edge.to) ?? 0) + 1);
+    depth.set(node.id, Math.max(0, ...next));
+  }
+  return depth;
+}
+
+/**
+ * The main path: from the trigger, each step follows its strongest edge (`edgePrimacy`),
+ * then the one that leads furthest, then the one written first.
+ */
+export function mainPath(definition: WorkflowDefinition): string[] {
+  const forward = forwardEdges(definition);
+  const rank = ranksOf(definition, forward);
+  const depth = depthsOf(definition, forward, rank);
+  const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
+  const start = definition.nodes.find((node) => isTriggerType(node.type)) ?? definition.nodes.find((node) => !forward.into.has(node.id));
+  if (!start) return [];
+  const path = [start.id];
+  const on = new Set(path);
+  for (let current = start.id; ; ) {
+    const options = (forward.outOf.get(current) ?? []).filter((edge) => !on.has(edge.to));
+    let best: WorkflowEdge | undefined;
+    for (const edge of options) {
+      if (!best) {
+        best = edge;
+        continue;
+      }
+      const source = byId.get(current);
+      const score = edgePrimacy(edge, source) - edgePrimacy(best, source);
+      if (score > 0 || (score === 0 && (depth.get(edge.to) ?? 0) > (depth.get(best.to) ?? 0))) best = edge;
+    }
+    if (!best) return path;
+    path.push(best.to);
+    on.add(best.to);
+    current = best.to;
+  }
+}
+
+/**
+ * Every node's place: the main path down column 0, each other node in the first column
+ * to the right whose lane is free from the row its first line arrives from down to its
+ * own row (and on to where it rejoins the main path). The longest lanes are placed first,
+ * so a card many branches end in (a "blocked" step) sits next to the main path.
+ */
+export function layoutPositions(definition: WorkflowDefinition): Map<string, Point> {
+  const forward = forwardEdges(definition);
+  const rank = ranksOf(definition, forward);
+  const spine = mainPath(definition);
+  const onSpine = new Set(spine);
+  const column = new Map<string, number>(spine.map((id) => [id, 0] as const));
+  const order = new Map(definition.nodes.map((node, index) => [node.id, index] as const));
+
+  // Rows each node keeps clear in its column: from below its first source to its own row,
+  // and down to just above a main-path node it leads back to.
+  const lane = (id: string): { from: number; to: number } => {
+    const own = rank.get(id) ?? 0;
+    const sources = (forward.into.get(id) ?? []).map((edge) => rank.get(edge.from) ?? 0);
+    const rejoins = (forward.outOf.get(id) ?? []).filter((edge) => onSpine.has(edge.to)).map((edge) => (rank.get(edge.to) ?? 0) - 1);
+    return { from: sources.length > 0 ? Math.min(...sources) + 1 : own, to: Math.max(own, ...rejoins) };
+  };
+  const taken = new Map<number, Array<{ from: number; to: number }>>();
+  const free = (col: number, rows: { from: number; to: number }): boolean =>
+    (taken.get(col) ?? []).every((used) => rows.to < used.from || rows.from > used.to);
+
+  const rest = definition.nodes.filter((node) => !onSpine.has(node.id)).map((node) => ({ id: node.id, rows: lane(node.id) }));
+  rest.sort((left, right) =>
+    (right.rows.to - right.rows.from) - (left.rows.to - left.rows.from)
+    || (rank.get(left.id) ?? 0) - (rank.get(right.id) ?? 0)
+    || (order.get(left.id) ?? 0) - (order.get(right.id) ?? 0));
+  for (const { id, rows } of rest) {
+    // Under a side node that leads to it, when that lane is free: a side chain stays a column.
+    const beside = (forward.into.get(id) ?? []).map((edge) => column.get(edge.from)).filter((col): col is number => col !== undefined && col > 0);
+    let chosen = beside.find((col) => free(col, rows));
+    for (let col = 1; chosen === undefined; col++) if (free(col, rows)) chosen = col;
+    column.set(id, chosen);
+    taken.set(chosen, [...(taken.get(chosen) ?? []), rows]);
+  }
+
+  const positions = new Map<string, Point>();
+  for (const node of definition.nodes) {
+    positions.set(node.id, { x: (column.get(node.id) ?? 0) * (NODE_WIDTH + COLUMN_GAP), y: (rank.get(node.id) ?? 0) * (NODE_HEIGHT + ROW_GAP) });
+  }
+  return positions;
+}
+
+/**
+ * How a line runs from the bottom of its source card to the top of its target card.
+ * `straight` is one vertical; `step` runs down, across at `y` and down again; `detour`
+ * goes around cards in its way through a lane at `x`. A line going up or sideways has
+ * no route and the canvas draws its usual curve.
+ */
+export type EdgeRoute =
+  | { kind: "straight" }
+  | { kind: "step"; y: number }
+  | { kind: "detour"; y1: number; x: number; y2: number };
+
+/** The corners a route makes between `from` and `to`. */
+export function routePoints(route: EdgeRoute, from: Point, to: Point): Point[] {
+  if (route.kind === "straight") return [from, to];
+  if (route.kind === "step") return [from, { x: from.x, y: route.y }, { x: to.x, y: route.y }, to];
+  return [from, { x: from.x, y: route.y1 }, { x: route.x, y: route.y1 }, { x: route.x, y: route.y2 }, { x: to.x, y: route.y2 }, to];
+}
+
+/** Whether an axis-aligned segment passes through `rect`. */
+function crosses(a: Point, b: Point, rect: Rect): boolean {
+  const left = Math.min(a.x, b.x);
+  const right = Math.max(a.x, b.x);
+  const top = Math.min(a.y, b.y);
+  const bottom = Math.max(a.y, b.y);
+  return left < rect.x + rect.width && right > rect.x && top < rect.y + rect.height && bottom > rect.y;
+}
+
+function collisions(points: Point[], obstacles: readonly Rect[]): number {
+  let count = 0;
+  for (const rect of obstacles) {
+    for (let i = 1; i < points.length; i++) {
+      if (crosses(points[i - 1]!, points[i]!, rect)) {
+        count += 1;
+        break;
+      }
+    }
+  }
+  return count;
+}
+
+const rectOf = (node: WorkflowNode): Rect => ({ x: node.position.x, y: node.position.y, width: NODE_WIDTH, height: NODE_HEIGHT });
+/** The least drop a line needs to turn: anything shorter is drawn as the library's curve. */
+const MIN_DROP = 16;
+
+/**
+ * A route for every edge that runs downward, from where the cards are now (a person may
+ * have moved them): the first of straight, a step turning below the source, a step turning
+ * above the target, or a detour, that passes through no other card; else the one passing
+ * through the fewest.
+ */
+export function routeEdges(definition: WorkflowDefinition): Map<string, EdgeRoute> {
+  const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
+  const rects = new Map(definition.nodes.map((node) => [node.id, rectOf(node)] as const));
+  const routes = new Map<string, EdgeRoute>();
+  for (const edge of definition.edges) {
+    const source = byId.get(edge.from);
+    const target = byId.get(edge.to);
+    if (!source || !target || source === target) continue;
+    const from = { x: source.position.x + NODE_WIDTH / 2, y: source.position.y + NODE_HEIGHT };
+    const to = { x: target.position.x + NODE_WIDTH / 2, y: target.position.y };
+    const drop = to.y - from.y;
+    if (drop < MIN_DROP) continue;
+    const obstacles = [...rects.entries()].filter(([id]) => id !== source.id && id !== target.id).map(([, rect]) => rect);
+    const below = from.y + Math.min(ROW_GAP / 2, drop / 2);
+    const above = to.y - Math.min(ROW_GAP / 2, drop / 2);
+    const candidates: EdgeRoute[] = [];
+    if (Math.abs(to.x - from.x) < 1) candidates.push({ kind: "straight" });
+    else if (to.x > from.x) candidates.push({ kind: "step", y: below }, { kind: "step", y: above });
+    else candidates.push({ kind: "step", y: above }, { kind: "step", y: below });
+    // Around everything between the two rows, on the right.
+    const between = obstacles.filter((rect) => rect.y < to.y && rect.y + rect.height > from.y);
+    const lane = Math.max(from.x, to.x, ...between.map((rect) => rect.x + rect.width)) + COLUMN_GAP / 2;
+    candidates.push({ kind: "detour", y1: below, x: lane, y2: above });
+    let best = candidates[0]!;
+    let fewest = Number.POSITIVE_INFINITY;
+    for (const candidate of candidates) {
+      const count = collisions(routePoints(candidate, from, to), obstacles);
+      if (count < fewest) {
+        best = candidate;
+        fewest = count;
+      }
+      if (count === 0) break;
+    }
+    routes.set(edge.id, best);
+  }
+  return routes;
+}
+
+/**
+ * An SVG path through `points` with rounded corners, and where its label goes: the middle
+ * of its first run across (where a branch steps out of its card), else of its one line.
+ */
+export function roundedPath(points: readonly Point[], radius = 8): { path: string; label: Point } {
+  const first = points[0];
+  if (!first) return { path: "", label: { x: 0, y: 0 } };
+  let path = `M ${first.x} ${first.y}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const before = points[i - 1]!;
+    const corner = points[i]!;
+    const after = points[i + 1]!;
+    const r = Math.min(radius, Math.hypot(corner.x - before.x, corner.y - before.y) / 2, Math.hypot(after.x - corner.x, after.y - corner.y) / 2);
+    const into = { x: corner.x - Math.sign(corner.x - before.x) * r, y: corner.y - Math.sign(corner.y - before.y) * r };
+    const out = { x: corner.x + Math.sign(after.x - corner.x) * r, y: corner.y + Math.sign(after.y - corner.y) * r };
+    path += ` L ${into.x} ${into.y} Q ${corner.x} ${corner.y} ${out.x} ${out.y}`;
+  }
+  const last = points[points.length - 1]!;
+  path += ` L ${last.x} ${last.y}`;
+  const across = points.findIndex((point, i) => i > 0 && point.y === points[i - 1]!.y && point.x !== points[i - 1]!.x);
+  const a = across > 0 ? points[across - 1]! : first;
+  const b = across > 0 ? points[across]! : last;
+  return { path, label: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+}

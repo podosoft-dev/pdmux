@@ -58,6 +58,7 @@
   const edgeTypes = { workflow: WorkflowEdge };
 
   let nodes = $state.raw<WorkflowFlowNode[]>([]);
+  let initialized = $state(false);
   let edges = $state.raw<WorkflowFlowEdge[]>([]);
 
   $effect(() => {
@@ -124,10 +125,11 @@
       ondelete={deleted}
       onnodeclick={({ node }) => onNodeClick?.(node.id)}
       onpaneclick={() => onPaneClick?.()}
+      oninit={() => (initialized = true)}
       isValidConnection={(connection) => connection.source !== connection.target}
     >
       <Background gap={16} />
-      <CanvasControls {fitKey} />
+      <CanvasControls {fitKey} {initialized} />
     </SvelteFlow>
   </SvelteFlowProvider>
 </div>

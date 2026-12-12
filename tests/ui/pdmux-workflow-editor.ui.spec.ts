@@ -650,3 +650,146 @@ test("[TC-PDFLOW-037] a GitHub or Jira connection is chosen by kind, and an issu
     await request.delete(`/api/workflows/${id}`);
   }
 });
+
+/**
+ * The shape of the issue workflow a person found unreadable (2026-12-12): sixteen steps on
+ * the main path, a detour while the AI asks something, and eight ways into one "blocked"
+ * step. Its cards start in columns of five, the way a script once placed them.
+ */
+function issueWorkflow(): { nodes: unknown[]; edges: unknown[] } {
+  const key = "{{ nodes.find.output.key }}";
+  const steps: Array<[string, string, Record<string, unknown>]> = [
+    ["trigger", "trigger.manual", {}],
+    ["find", "issue.find", { connection: "github", project: "octo/repo", labels: ["pdmux-auto"] }],
+    ["claim", "issue.update", { connection: "github", issue: key, addLabels: ["pdmux-working"] }],
+    ["gate", "approval", { title: "Start?", options: [{ id: "start", label: "Start" }, { id: "skip", label: "Skip" }] }],
+    ["skip", "issue.update", { connection: "github", issue: key, addLabels: ["pdmux-blocked"] }],
+    ["pick", "session.pick", { want: "shell", program: "claude" }],
+    ["prep", "host.exec", { command: "true" }],
+    ["start", "agent.start", { program: "claude" }],
+    ["prompt", "agent.prompt", { text: "Fix it" }],
+    ["wait", "agent.wait", {}],
+    ["asked", "approval", { title: "The AI asks", options: [{ id: "continue", label: "Continue" }, { id: "stop", label: "Stop" }] }],
+    ["ask_screen", "session.screen", {}],
+    ["verify", "host.exec", { command: "true" }],
+    ["screen", "session.screen", {}],
+    ["review", "approval", { title: "Push?", options: [{ id: "push", label: "Push" }, { id: "discard", label: "Discard" }] }],
+    ["push", "host.exec", { command: "true" }],
+    ["done", "issue.update", { connection: "github", issue: key, addLabels: ["pdmux-done"] }],
+    ["blocked", "issue.update", { connection: "github", issue: key, addLabels: ["pdmux-blocked"] }],
+    ["checkfail", "issue.update", { connection: "github", issue: key, addLabels: ["pdmux-blocked"] }],
+    ["quit", "agent.prompt", { text: "/exit" }],
+    ["release", "lease.release", {}],
+  ];
+  const nodes = steps.map(([id, type, config], index) => ({ id, type, config, position: { x: Math.floor(index / 5) * 264, y: (index % 5) * 104 } }));
+  const links: Array<[string, string, string]> = [
+    ["trigger", "find", "success"], ["find", "claim", "found"], ["claim", "gate", "success"], ["gate", "skip", "skip"], ["gate", "pick", "start"],
+    ["pick", "prep", "success"], ["prep", "start", "success"], ["start", "prompt", "success"], ["prompt", "wait", "success"],
+    ["wait", "verify", "idle"], ["wait", "asked", "waiting"], ["wait", "ask_screen", "waiting"], ["asked", "verify", "continue"],
+    ["verify", "screen", "success"], ["verify", "checkfail", "failure"], ["screen", "review", "success"], ["review", "push", "push"],
+    ["push", "done", "success"], ["review", "blocked", "discard"], ["asked", "blocked", "stop"], ["push", "blocked", "failure"],
+    ["wait", "blocked", "failure"], ["prep", "blocked", "failure"], ["start", "blocked", "failure"], ["prompt", "blocked", "failure"],
+    ["screen", "blocked", "failure"], ["done", "quit", "success"], ["blocked", "quit", "success"], ["checkfail", "quit", "success"], ["quit", "release", "success"],
+  ];
+  return { nodes, edges: links.map(([from, to, when], index) => ({ id: `e${index + 1}`, from, to, when })) };
+}
+
+/** Where every card is on screen, and every point of every line that passes through a card other than its own two. */
+async function canvasGeometry(page: Page): Promise<{ cards: Record<string, { x: number; y: number; width: number; height: number }>; crossings: string[]; curves: number }> {
+  return page.evaluate(() => {
+    const cards: Record<string, { x: number; y: number; width: number; height: number }> = {};
+    for (const element of document.querySelectorAll<HTMLElement>(".svelte-flow__node")) {
+      const box = element.getBoundingClientRect();
+      cards[element.dataset.id ?? ""] = { x: box.x, y: box.y, width: box.width, height: box.height };
+    }
+    const crossings: string[] = [];
+    for (const edge of document.querySelectorAll<SVGGElement>(".svelte-flow__edge")) {
+      const path = edge.querySelector<SVGPathElement>("path.svelte-flow__edge-path");
+      const id = edge.dataset.id ?? "";
+      const label = document.querySelector<HTMLElement>(`[data-testid="workflow-edge"][data-edge-id="${id}"]`);
+      const matrix = path?.getScreenCTM();
+      if (!path || !matrix) continue;
+      const length = path.getTotalLength();
+      const source = label?.dataset.source ?? "";
+      const target = label?.dataset.target ?? "";
+      for (let at = 0; at <= length; at += 4) {
+        const point = new DOMPoint(path.getPointAtLength(at).x, path.getPointAtLength(at).y).matrixTransform(matrix);
+        for (const [cardId, box] of Object.entries(cards)) {
+          if (cardId === source || cardId === target) continue;
+          if (point.x > box.x + 2 && point.x < box.x + box.width - 2 && point.y > box.y + 2 && point.y < box.y + box.height - 2) {
+            crossings.push(`${source}->${target} through ${cardId}`);
+            break;
+          }
+        }
+      }
+    }
+    const curves = document.querySelectorAll('[data-testid="workflow-edge"][data-route="curve"]').length;
+    return { cards, crossings: [...new Set(crossings)], curves };
+  });
+}
+
+test("[TC-PDFLOW-039] tidying up stands the main path in one column, steps branches out to the right, and runs no line through a card", async ({ page, request }, testInfo) => {
+  test.setTimeout(90_000);
+  const { nodes, edges } = issueWorkflow();
+  const id = await createWorkflow(request, `layout-${Date.now().toString(36)}`, nodes, edges);
+  try {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await ready(page, `/workflows/${id}`);
+    await expect(page.getByTestId("workflow-node")).toHaveCount(21);
+    await page.screenshot({ path: testInfo.outputPath("layout-before-1280.png") });
+
+    await page.getByTestId("workflow-tidy").click();
+    await expect(page.getByTestId("workflow-save")).toBeEnabled();
+    // The fit after a tidy-up animates for 200 ms.
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: testInfo.outputPath("layout-after-1280.png") });
+    const { cards, crossings, curves } = await canvasGeometry(page);
+
+    const main = ["trigger", "find", "claim", "gate", "pick", "prep", "start", "prompt", "wait", "verify", "screen", "review", "push", "done", "quit", "release"];
+    const column = cards.trigger!.x;
+    for (const [index, nodeId] of main.entries()) {
+      expect(Math.abs(cards[nodeId]!.x - column), `${nodeId} is not in the main path's column`).toBeLessThanOrEqual(1);
+      if (index > 0) expect(cards[nodeId]!.y, `${nodeId} is not below ${main[index - 1]}`).toBeGreaterThan(cards[main[index - 1]!]!.y);
+    }
+    for (const side of ["skip", "asked", "ask_screen", "checkfail", "blocked"]) {
+      expect(cards[side]!.x, `${side} is not to the right of the main path`).toBeGreaterThan(column + cards.trigger!.width);
+    }
+    // The card eight branches end in sits next to the main path, not across the canvas.
+    expect(cards.blocked!.x - column).toBeLessThan(cards.trigger!.width * 1.5);
+    expect(crossings, "a line runs through a card").toEqual([]);
+    expect(curves, "a line fell back to a curve").toBe(0);
+    // Failures are dashed; the main path is not.
+    const dashes = await page.evaluate(() => [...document.querySelectorAll<SVGGElement>(".svelte-flow__edge")].map((edge) => ({
+      when: document.querySelector<HTMLElement>(`[data-testid="workflow-edge"][data-edge-id="${edge.dataset.id}"]`)?.dataset.when ?? "",
+      dash: getComputedStyle(edge.querySelector("path.svelte-flow__edge-path")!).strokeDasharray,
+    })));
+    expect(dashes.filter((entry) => entry.when === "failure").every((entry) => entry.dash !== "none")).toBe(true);
+    expect(dashes.filter((entry) => entry.when !== "failure").every((entry) => entry.dash === "none")).toBe(true);
+
+    // Opened again, it is drawn at a size a person can read, from its top, not shrunk to fit.
+    await page.getByTestId("workflow-save").click();
+    await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
+    const readable = async (name: string): Promise<void> => {
+      await ready(page, `/workflows/${id}`);
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: testInfo.outputPath(name) });
+      const frame = (await page.getByTestId("workflow-canvas").boundingBox())!;
+      const opened = await canvasGeometry(page);
+      expect(opened.cards.trigger!.width, "the first view is too small to read").toBeGreaterThanOrEqual(224 * 0.75 - 1);
+      expect(opened.cards.trigger!.y - frame.y, "the first view does not start at the top").toBeLessThan(48);
+      expect(opened.cards.trigger!.x, "the main path is off the left edge").toBeGreaterThanOrEqual(frame.x);
+      expect(opened.crossings).toEqual([]);
+    };
+    await readable("layout-opened-1280.png");
+
+    // A phone: the same, the main path from the left edge; the fit button still shows all of it.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await readable("layout-opened-390.png");
+    await page.getByTestId("workflow-fit").click();
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: testInfo.outputPath("layout-fit-390.png") });
+    expect((await canvasGeometry(page)).crossings).toEqual([]);
+  } finally {
+    await request.delete(`/api/workflows/${id}`);
+  }
+});

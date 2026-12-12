@@ -9,6 +9,7 @@ import type { Edge, Node } from "@xyflow/svelte";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { IssueIndex } from "./graph";
 import { NODE_HEIGHT, NODE_WIDTH } from "./graph";
+import { routeEdges, type EdgeRoute } from "./layout";
 import { edgeConditionLabel, nodeSummary, nodeTitle, typeLabel } from "./node-form";
 
 export type WorkflowNodeData = {
@@ -42,6 +43,8 @@ export type WorkflowEdgeData = {
   /** Every condition the source can produce, in words, for the condition menu. */
   conditions: Array<{ id: string; label: string }>;
   problems: number;
+  /** How the line runs at right angles between the cards where they are; absent, the library's curve. */
+  route?: EdgeRoute;
 };
 
 export type WorkflowFlowNode = Node<WorkflowNodeData, "workflow">;
@@ -91,8 +94,10 @@ export function toFlowNodes(
 export function toFlowEdges(definition: WorkflowDefinition, issues: IssueIndex, copy: Copy, previous: readonly WorkflowFlowEdge[] = []): WorkflowFlowEdge[] {
   const before = new Map(previous.map((edge) => [edge.id, edge] as const));
   const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
+  const routes = routeEdges(definition);
   return definition.edges.map((edge) => {
     const source = byId.get(edge.from);
+    const route = routes.get(edge.id);
     return {
       id: edge.id,
       type: "workflow",
@@ -104,6 +109,7 @@ export function toFlowEdges(definition: WorkflowDefinition, issues: IssueIndex, 
         label: edgeConditionLabel(source, edge.when, copy),
         conditions: (source ? edgeConditions(source) : [edge.when]).map((id) => ({ id, label: edgeConditionLabel(source, id, copy) })),
         problems: issues.byEdge.get(edge.id)?.length ?? 0,
+        ...(route ? { route } : {}),
       },
     };
   });
