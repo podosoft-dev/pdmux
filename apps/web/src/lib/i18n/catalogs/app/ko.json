@@ -2410,7 +2410,12 @@
       "pane": "{n}번 칸에 열림",
       "usage": "CPU {cpu}, 메모리 {mem}",
       "sessionMenu": "{session} 작업",
-      "renameHint": "Enter로 저장, Esc로 취소"
+      "renameHint": "Enter로 저장, Esc로 취소",
+      "disconnected": "연결 끊김 {age}",
+      "neverConnected": "연결된 적 없음",
+      "days": "{n}일",
+      "goToPane": "{n}번 칸으로 가기",
+      "openInPane": "칸에 열기"
     }
   },
   "overview": {

@@ -1632,17 +1632,22 @@ test.describe("agent updates on the sidebar", () => {
     return { updates };
   }
 
-  test("[TC-PDUI-202] marks only the hosts that have somewhere to go", async ({ page }) => {
+  test("[TC-PDUI-202] offers an update only where there is somewhere to go, from the host's menu", async ({ page }) => {
     await withHosts(page, [OUTDATED, CURRENT]);
     await page.goto("/terminals");
 
-    await expect(page.locator(`[data-pdmux-host="${OUTDATED.id}"] [data-pdmux-update]`)).toHaveAttribute(
-      "data-pdmux-update",
-      "offer",
-    );
-    // Nothing newer exists, so there is nothing to say — and a row that rendered
-    // anyway would be the deleted busy/idle chip returning.
-    await expect(page.locator(`[data-pdmux-host="${CURRENT.id}"] [data-pdmux-update]`)).toHaveCount(0);
+    // The offer is not drawn on the row (2026-12 review: it cost the name its letters); the
+    // home page's "needs you" and the host's ⋯ menu carry it.
+    await expect(page.locator(`[data-pdmux-host="${OUTDATED.id}"]`)).toBeVisible();
+    await expect(page.locator(`[data-pdmux-sidebar] [data-pdmux-update]`)).toHaveCount(0);
+    for (const [host, offered] of [[OUTDATED, 1], [CURRENT, 0]] as const) {
+      await page.locator(`[data-pdmux-host="${host.id}"]`).hover();
+      await page.locator(`[data-pdmux-host="${host.id}"] [data-pdmux-host-menu]`).click();
+      await expect(page.getByTestId("host-menu")).toBeVisible();
+      // Nothing newer exists for CURRENT, so there is nothing to offer.
+      await expect(page.getByTestId("host-menu-update")).toHaveCount(offered);
+      await page.keyboard.press("Escape");
+    }
   });
 
   test("[TC-PDUI-202] confirms before it acts", async ({ page }) => {

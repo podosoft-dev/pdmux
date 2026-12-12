@@ -117,7 +117,13 @@ test.describe("[TC-PDWEB-081] the list column holds the sessions", () => {
     expect(new Set(probe.rowHeights)).toEqual(new Set([30]));
     expect(new Set(probe.headHeights)).toEqual(new Set([28]));
     // BUILD and QUIET report load; DOWN is offline and draws no bars.
-    expect(probe.bars).toEqual([[28, 4], [28, 4], [28, 4], [28, 4]]);
+    // Bars are at most 28×4 and narrow before a host's name loses a letter (TC-PDWEB-086).
+    expect(probe.bars).toHaveLength(4);
+    for (const [w, h] of probe.bars) {
+      expect(w).toBeGreaterThan(0);
+      expect(w).toBeLessThanOrEqual(28);
+      expect(h).toBe(4);
+    }
   });
 
   test("search narrows to the matching sessions; the host's ⋯ shows on hover", async ({ page }) => {
@@ -243,7 +249,7 @@ test.describe("[TC-PDWEB-083] a session row's actions", () => {
     await page.screenshot({ path: test.info().outputPath("row-hover.png"), clip: { x: 56, y: 0, width: 232, height: 300 } });
 
     await menu.click();
-    await expect(page.getByTestId("session-menu").getByRole("menuitem")).toHaveText([/Rename session/, /Open in a new window/, /Terminate session/]);
+    await expect(page.getByTestId("session-menu").getByRole("menuitem")).toHaveText([/Rename session/, /Open in a pane/, /Show output/, /Open in a new window/, /Terminate session/]);
     await page.getByTestId("session-menu-rename").click();
     const input = page.getByTestId("session-list-rename-input");
     await expect(input).toBeFocused();
@@ -283,5 +289,165 @@ test.describe("[TC-PDWEB-083] a session row's actions", () => {
     await expect(page.getByRole("dialog")).toContainText("col-shell");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toBeHidden();
+  });
+});
+
+/** The states the list draws, a gone host, a host that never came, and a long host to scroll. */
+const STATES = mockHost("column-states", {
+  sortOrder: 0,
+  resource: LOAD,
+  sessions: [
+    { name: "st-waiting", backend: "native", sessionId: "00000000-0000-4000-8000-0000000000d1", attached: 0, windows: 1, activity: { state: "waiting", source: "hook", profile: "claude", since: now() - 300 } },
+    { name: "st-working", backend: "native", sessionId: "00000000-0000-4000-8000-0000000000d2", attached: 0, windows: 1, activity: { state: "busy", source: "hook", profile: "codex", since: now() - 720 } },
+    { name: "st-done", backend: "native", sessionId: "00000000-0000-4000-8000-0000000000d3", attached: 0, windows: 1, activity: { state: "idle", source: "hook", profile: "claude", since: now() - 300 } },
+    { name: "st-shell", backend: "native", sessionId: "00000000-0000-4000-8000-0000000000d4", attached: 0, windows: 1, activity: { state: "shell", source: "screen" } },
+  ],
+});
+const GONE = mockHost("column-gone", { sortOrder: 1, online: false, connected: false, lastSeenAt: new Date(Date.now() - 2 * 3_600_000 - 60_000).toISOString() });
+const NEVER = mockHost("column-never", { sortOrder: 2, online: false, connected: false, lastSeenAt: null });
+const LONG = mockHost("column-long", {
+  sortOrder: 3,
+  resource: LOAD,
+  sessions: Array.from({ length: 36 }, (_, i) => ({
+    name: `long-${String(i).padStart(2, "0")}`,
+    backend: "native",
+    sessionId: `00000000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`,
+    attached: 0,
+    windows: 1,
+    activity: { state: "shell", source: "screen" },
+  })),
+});
+
+test.describe("[TC-PDWEB-085] the list's states, gone hosts, selection and row menu", () => {
+  let saved: SavedLayout | null = null;
+  test.beforeEach(async ({ page, request }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    saved = await readLayout(request);
+    await writeLayout(request, { name: saved?.name ?? "default", isDefault: true, payload: { ...(saved?.payload ?? {}), ...emptyGrid() } });
+    await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [STATES, GONE, NEVER, LONG] satisfies MockHost[] }) : route.fallback()));
+    await page.route("**/api/prefs/layouts/**", (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ json: {} })));
+  });
+  test.afterEach(async ({ page, request }) => {
+    await page.close();
+    await writeLayout(request, saved);
+  });
+
+  test("working, waiting and done read at the row's end; a gone host is muted and says since when", async ({ page }) => {
+    await ready(page, "/terminals");
+    await openSidebar(page);
+    await expand(page, STATES.id as string);
+    const list = page.locator("[data-pdmux-sidebar]");
+    await expect(list.locator("[data-pdmux-session='st-working']")).toBeVisible();
+    await list.screenshot({ path: test.info().outputPath("list-states.png") });
+    const probe = await page.evaluate(({ gone, never, states }) => {
+      const list = document.querySelector("[data-pdmux-sidebar]")!;
+      const row = (name: string) => list.querySelector(`[data-pdmux-session='${name}']`)!;
+      const host = (id: string) => list.querySelector(`[data-pdmux-host='${id}']`)!;
+      const colour = (el: Element | null) => (el ? getComputedStyle(el).color : "");
+      const probe = document.createElement("span");
+      probe.className = "text-status-danger";
+      list.append(probe);
+      const danger = getComputedStyle(probe).color;
+      probe.remove();
+      return {
+        firstGroup: list.querySelector("[data-testid='session-list-body'] > section")?.getAttribute("data-testid"),
+        tones: Object.fromEntries(["st-working", "st-done", "st-shell"].map((name) => [name, row(name).querySelector("[data-tone]")?.getAttribute("data-tone") ?? null])),
+        markEnd: ["st-working", "st-done"].map((name) => Math.round(row(name).getBoundingClientRect().right - row(name).querySelector("[data-tone]")!.getBoundingClientRect().right)),
+        goneRing: colour(host(gone).querySelector("[data-testid='reach-dot']")),
+        goneName: colour(host(gone).querySelector("[data-pdmux-name]")),
+        onlineName: colour(host(states).querySelector("[data-pdmux-name]")),
+        danger,
+        goneText: host(gone).querySelector("[data-pdmux-disconnected]")?.textContent?.trim(),
+        neverText: host(never).querySelector("[data-pdmux-disconnected]")?.textContent?.trim(),
+        listRight: Math.round(list.getBoundingClientRect().right),
+        mainLeft: Math.round(document.querySelector("[data-pdmux-region='terminal']")!.getBoundingClientRect().left),
+      };
+    }, { gone: GONE.id as string, never: NEVER.id as string, states: STATES.id as string });
+    expect(probe.firstGroup).toBe("session-list-attention");
+    await expect(page.getByTestId("session-list-attention").locator("[data-pdmux-session='st-waiting']")).toBeVisible();
+    expect(probe.tones).toEqual({ "st-working": "working", "st-done": "ready", "st-shell": null });
+    for (const gap of probe.markEnd) expect(gap, "the state is not at the row's end").toBeLessThanOrEqual(12);
+    // Measured before (2026-12-12): every offline ring was the danger colour.
+    expect(probe.goneRing).not.toBe(probe.danger);
+    expect(probe.goneRing).toBe(probe.goneName);
+    expect(probe.onlineName).not.toBe(probe.goneName);
+    expect(probe.goneText).toBe("disconnected 2h");
+    expect(probe.neverText).toBe("never connected");
+    // One 1px line between the list and the content, no 6px gutter (measured before: 288 → 294).
+    expect(probe.mainLeft - probe.listRight).toBe(0);
+  });
+
+  test("the focused pane's row scrolls into view; the row menu reaches the pane, the output and a window", async ({ page }) => {
+    await ready(page, "/terminals");
+    await openSidebar(page);
+    await expand(page, STATES.id as string);
+    await expand(page, LONG.id as string);
+    const list = page.locator("[data-pdmux-sidebar]");
+    const body = page.getByTestId("session-list-body");
+    // Two sessions on the grid: one at the top of the list, one far down.
+    await list.locator("[data-pdmux-session='long-35']").click();
+    await list.locator("[data-pdmux-session='st-working']").click();
+    await expect(list.locator("[data-pdmux-pane-number]")).toHaveCount(2);
+    await body.evaluate((el) => (el.scrollTop = 0));
+    const far = list.locator("[data-pdmux-session='long-35']");
+    const inView = async (): Promise<boolean> =>
+      far.evaluate((row) => {
+        const box = row.getBoundingClientRect();
+        const view = row.closest("[data-testid='session-list-body']")!.getBoundingClientRect();
+        return box.top >= view.top - 0.5 && box.bottom <= view.bottom + 0.5;
+      });
+    expect(await inView(), "the far row starts out of view").toBe(false);
+    // Focus moves to its pane from the grid: the list follows.
+    await page.locator("[data-pdmux-pane]").first().locator(".pdmux-pane-head").click({ position: { x: 4, y: 14 } });
+    await expect(far).toHaveAttribute("data-pdmux-selected", "true");
+    await expect.poll(inView, { message: "the selected row stays out of view" }).toBe(true);
+
+    // The row menu, in its order; a session on the grid goes to its pane.
+    const row = list.locator("[data-pdmux-session='st-working']").locator("xpath=..");
+    await row.hover();
+    await row.locator("[data-pdmux-session-menu]").click();
+    const menu = page.getByTestId("session-menu");
+    const items = await menu.locator("[role='menuitem'], [role='separator']").evaluateAll((nodes) =>
+      nodes.map((node) => (node.getAttribute("role") === "separator" ? "|" : (node as HTMLElement).dataset.testid ?? "")),
+    );
+    expect(items).toEqual(["session-menu-rename", "session-menu-open", "session-menu-output", "session-menu-window", "|", "session-menu-terminate"]);
+    await expect(menu.getByTestId("session-menu-open")).toHaveText(/Go to pane 2/);
+    await page.keyboard.press("Escape");
+    const shell = list.locator("[data-pdmux-session='st-shell']").locator("xpath=..");
+    await shell.hover();
+    await shell.locator("[data-pdmux-session-menu]").click();
+    await expect(menu.getByTestId("session-menu-open")).toHaveText(/Open in a pane/);
+    await page.keyboard.press("Escape");
+  });
+});
+
+test.describe("[TC-PDWEB-086] a host's name wins over its row's decorations", () => {
+  test("a 14-character name with load and an update on offer is whole at the default width", async ({ page, request }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const saved = await readLayout(request);
+    // 14 characters, the review site's host that was cut to 10.
+    const NAMED = mockHost("review-pod-k14", { sortOrder: 0, resource: { ...LOAD, cpuPct: 80, memPct: 60 }, agentVersionState: "outdated", sessions: [] });
+    await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [NAMED] satisfies MockHost[] }) : route.fallback()));
+    await page.route("**/api/prefs/layouts/**", (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ json: {} })));
+    try {
+      await ready(page, "/terminals");
+      await openSidebar(page);
+      const row = page.locator(`[data-pdmux-sidebar] [data-pdmux-host='${NAMED.id}']`);
+      await expect(row).toBeVisible();
+      await row.screenshot({ path: test.info().outputPath("host-row.png") });
+      const probe = await row.evaluate((el) => {
+        const name = el.querySelector<HTMLElement>("[data-pdmux-name]")!;
+        const load = el.querySelector<HTMLElement>("[data-pdmux-load]");
+        return { text: name.textContent, cut: name.scrollWidth > name.clientWidth + 0.5, load: load ? Math.round(load.getBoundingClientRect().width) : null, update: el.querySelectorAll("[data-pdmux-update]").length };
+      });
+      expect(probe.text).toHaveLength(14);
+      // Measured before (2026-12-12, 232px column): the name kept 10 letters beside an update mark.
+      expect(probe.cut, "the host name is truncated").toBe(false);
+      expect(probe.update).toBe(0);
+      expect(probe.load).toBeLessThanOrEqual(28);
+    } finally {
+      await page.close();
+      await writeLayout(request, saved);
+    }
   });
 });

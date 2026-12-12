@@ -28,6 +28,9 @@
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import ListFilterIcon from "@lucide/svelte/icons/list-filter";
+  import LocateIcon from "@lucide/svelte/icons/locate";
+  import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
+  import SquarePlusIcon from "@lucide/svelte/icons/square-plus";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import MoonIcon from "@lucide/svelte/icons/moon";
   import PencilIcon from "@lucide/svelte/icons/pencil";
@@ -58,6 +61,9 @@
   import { canRename, renameSession } from "../session-rename.js";
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
   import ReachDot from "./reach-dot.svelte";
+  import { disconnectedFor } from "../disconnected.js";
+  import { sessionCell } from "../reveal-session.js";
+  import { tick } from "svelte";
   import AttentionCount from "./attention-count.svelte";
 
   let {
@@ -165,6 +171,36 @@
     }
   }
 
+  /**
+   * The output sheet is the pane's own (`TerminalPane`'s history), so there is one viewer: bring
+   * the session into a pane, then press that pane's output button once it is drawn.
+   */
+  async function showOutput(session: ListedSession): Promise<void> {
+    await revealSession(shell, session.slot, false);
+    const slotId = shell.layout.slots[sessionCell(shell.layout.slots, session.slot)]?.id;
+    if (!slotId) return;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      await tick();
+      const button = document.querySelector<HTMLButtonElement>(`[data-pdmux-pane='${CSS.escape(slotId)}'] [data-pdmux-history]`);
+      if (button) return button.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
+  // The focused pane's row is the one selected row; keep it in view on arrival and whenever focus
+  // moves ("nearest": a row already on screen does not move).
+  let listElement = $state<HTMLElement | null>(null);
+  const selectedKey = $derived(
+    [...groups.attention, ...groups.hosts.flatMap((group) => group.sessions)].find((session) => session.selected)?.key ?? null,
+  );
+  $effect(() => {
+    if (!selectedKey || !listElement) return;
+    const key = selectedKey;
+    void tick().then(() => {
+      listElement?.querySelector<HTMLElement>(`[data-pdmux-session-key='${CSS.escape(key)}']`)?.scrollIntoView({ block: "nearest" });
+    });
+  });
+
   function hostMenuTrigger(hostId: string): HTMLElement | null {
     return document.querySelector<HTMLElement>(`[data-pdmux-host='${CSS.escape(hostId)}'] [data-pdmux-host-menu]`);
   }
@@ -217,7 +253,7 @@
     {/if}
   </div>
 
-  <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable] [scrollbar-width:thin]" data-testid="session-list-body" data-sidebar="content">
+  <div bind:this={listElement} class="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable] [scrollbar-width:thin]" data-testid="session-list-body" data-sidebar="content">
     {#if connection !== "online"}
       <!-- The rows below are the last answer, not a current one; this says why. -->
       <p class="border-destructive text-destructive my-1 rounded-md border px-2.5 py-1.5 text-xs" role="status" aria-live="polite" data-pdmux-sidebar-notice={connection}>
@@ -328,6 +364,7 @@
           }
         }}
         data-pdmux-session={session.name}
+        data-pdmux-session-key={session.key}
         data-pdmux-item="session"
         data-pdmux-selected={session.selected ? "true" : "false"}
       >
@@ -370,6 +407,16 @@
                 <PencilIcon aria-hidden="true" />{i18n.t.sessionRename.title}<DropdownMenu.Shortcut>F2</DropdownMenu.Shortcut>
               </DropdownMenu.Item>
             {/if}
+            <DropdownMenu.Item onSelect={() => void revealSession(shell, session.slot, false)} data-testid="session-menu-open">
+              {#if session.pane}
+                <LocateIcon aria-hidden="true" />{fmt(copy.list.goToPane, { n: session.pane })}
+              {:else}
+                <SquarePlusIcon aria-hidden="true" />{copy.list.openInPane}
+              {/if}
+            </DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => void showOutput(session)} data-testid="session-menu-output">
+              <ScrollTextIcon aria-hidden="true" />{i18n.t.pdmux.pane.history}
+            </DropdownMenu.Item>
             <DropdownMenu.Item onSelect={() => window.open(terminalWindowUrl(session.slot), "_blank", "noopener")} data-testid="session-menu-window">
               <ExternalLinkIcon aria-hidden="true" />{i18n.t.pdmux.pane.detach}
             </DropdownMenu.Item>
@@ -422,13 +469,22 @@
       >
         <ChevronDownIcon class={["text-muted-foreground size-3.5 shrink-0 transition-transform", row.collapsed ? "-rotate-90" : ""]} aria-hidden="true" />
         <ReachDot {state} label={reachLabel(state)} class="size-3.5" />
-        <span class="text-muted-foreground min-w-0 flex-1 truncate text-ui font-medium" data-pdmux-name title={host.name}>{host.name}</span>
+        <span class={["min-w-0 flex-auto truncate text-ui font-medium", state === "online" ? "text-foreground" : "text-muted-foreground"]} data-pdmux-name title={host.name}>{host.name}</span>
+        {#if state === "offline"}
+          {@const gone = disconnectedFor(view.lastSeenAt, shell.feed.now)}
+          <!-- Quiet words where an online host has its load bars: how long, not a colour. -->
+          <span class="text-muted-foreground shrink-0 text-2xs whitespace-nowrap" data-pdmux-disconnected={gone ? "since" : "never"}>
+            {gone ? fmt(copy.list.disconnected, { age: fmt(gone.unit === "day" ? copy.list.days : gone.unit === "hour" ? i18n.t.pdmux.pane.activity.hours : i18n.t.pdmux.pane.activity.minutes, { n: gone.value }) }) : copy.list.neverConnected}
+          </span>
+        {/if}
         {#if waitingHere > 0}
           <AttentionCount count={waitingHere} data-pdmux-needs={waitingHere} />
         {/if}
-        {#if host.update}
+        {#if host.update?.kind === "busy"}
+          <!-- Only an update in flight is the row's: an offer is the home page's "needs you", the
+               host's ⋯ menu and its page, and on the row it cost the name four letters (2026-12 review). -->
           <span class="inline-flex shrink-0 [&>svg]:size-3.5" title={host.update.label} data-pdmux-update={host.update.kind}>
-            <CircleArrowUpIcon class={host.update.kind === "urgent" ? "text-status-danger" : host.update.kind === "busy" ? "text-muted-foreground motion-safe:animate-pulse" : "text-status-info"} aria-hidden="true" />
+            <CircleArrowUpIcon class="text-muted-foreground motion-safe:animate-pulse" aria-hidden="true" />
           </span>
         {/if}
         {#if host.power}
@@ -444,10 +500,12 @@
         {/if}
         {#if state === "online" && (cpu != null || mem != null)}
           <!-- Two 28×4 bars: the load, at a glance. The numbers are the host page's and the title's. -->
-          <span class="flex shrink-0 flex-col gap-0.5" title={fmt(copy.list.usage, { cpu: pctWords(cpu), mem: pctWords(mem) })} data-pdmux-load>
+          <!-- The bars give way first: their shrink weight (100 × 28px) outruns the name's (1 × its
+               width), so the name keeps its letters until the bars are gone. -->
+          <span class="flex w-7 min-w-0 shrink-[100] flex-col gap-0.5 overflow-hidden" title={fmt(copy.list.usage, { cpu: pctWords(cpu), mem: pctWords(mem) })} data-pdmux-load>
             <span class="sr-only">{fmt(copy.list.usage, { cpu: pctWords(cpu), mem: pctWords(mem) })}</span>
             {#each [cpu, mem] as pct, bar (bar)}
-              <span class="bg-track block h-1 w-7 overflow-hidden rounded-full" aria-hidden="true">
+              <span class="bg-track block h-1 w-full overflow-hidden rounded-full" aria-hidden="true">
                 <span class={["block h-full rounded-full", barTone(pct)]} style={`width:${Math.max(0, Math.min(100, pct ?? 0))}%`}></span>
               </span>
             {/each}

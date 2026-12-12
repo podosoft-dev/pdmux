@@ -2410,7 +2410,12 @@
       "pane": "In pane {n}",
       "usage": "CPU {cpu}, memory {mem}",
       "sessionMenu": "Actions for {session}",
-      "renameHint": "Enter saves, Esc cancels"
+      "renameHint": "Enter saves, Esc cancels",
+      "disconnected": "disconnected {age}",
+      "neverConnected": "never connected",
+      "days": "{n}d",
+      "goToPane": "Go to pane {n}",
+      "openInPane": "Open in a pane"
     }
   },
   "overview": {
