@@ -41,8 +41,7 @@ try {
     assert.ok(actual.hosts.some(host => host.id === expected.hostId));
     assert.ok(actual.prefs.layouts.some(row => row.payload.slots.some(slot => slot?.session === "preserved-session")));
     assert.equal(await application.evaluate(({ app }) => app.getName()), "PDMux");
-    await page.locator('[data-testid="shell-user"]').click();
-    await page.locator('[data-testid="shell-user-settings"]').click();
+    await page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').first().click();
     await page.locator('[data-testid="settings-tab-connection"]').click();
     await page.locator('[data-testid="desktop-connection"]').waitFor();
   }

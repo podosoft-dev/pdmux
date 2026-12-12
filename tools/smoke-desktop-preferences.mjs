@@ -35,8 +35,7 @@ try {
   const original = engines.flatMap(fixtureNativeSessions);
   const result = await verifySettingsDialog(page, directory, { desktop: true });
   for (const session of original) assert.equal(engines.flatMap(fixtureNativeSessions).find(row => row.id === session.id)?.pid, session.pid, "[TC-PDDESKTOP-025] modal settings preserves native shell PIDs");
-  await page.getByTestId("shell-user").click();
-  await page.getByTestId("shell-user-settings").click();
+  await page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').first().click();
   await page.getByTestId("settings-tab-terminal").click();
   await page.getByTestId("terminal-font-size").fill("18");
   await page.getByTestId("settings-ok").click();
@@ -92,7 +91,7 @@ try {
   await page.getByTestId("shell-user-identity").waitFor();
   assert.ok((await page.getByTestId("shell-user-identity").innerText()).includes("member@example.test"));
   assert.equal(await page.getByTestId("shell-user-admin").count(), 0);
-  assert.deepEqual(await page.getByTestId("shell-user-menu").getByRole("menuitem").allTextContents(), ["Settings", "Account", "Sign out"]);
+  assert.deepEqual(await page.getByTestId("shell-user-menu").getByRole("menuitem").allTextContents(), ["Account", "Sign out"]);
   await page.screenshot({ path: join(directory, "member-menu.png"), scale: "css" });
   await page.keyboard.press("Escape"); cloudUser = { ...cloudUser, name: "Server Admin", role: "admin" };
   await page.waitForTimeout(3_200); await page.getByTestId("shell-user").click();

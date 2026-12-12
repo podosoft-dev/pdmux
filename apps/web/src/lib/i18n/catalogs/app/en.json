@@ -2399,6 +2399,9 @@
       "title": "Host info",
       "hint": "Pick a host to see its usage here.",
       "machine": "Machine"
+    },
+    "rail": {
+      "home": "Home"
     }
   },
   "overview": {

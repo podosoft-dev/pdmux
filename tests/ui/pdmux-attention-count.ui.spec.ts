@@ -12,21 +12,28 @@ import { HEIGHT, SURFACES, expectAttention, expectShape, mockAttention, paintOf,
  * a circle for one digit, and the status word that points at the same thing shares the hue.
  */
 
+/**
+ * The rail's Home count, the host row's and the toolbar's inbox are on the terminal page; the
+ * card is on home. Home counts the approvals plus the one waiting session (`WAITING`).
+ */
 async function open(page: Page, count: number, theme: "light" | "dark"): Promise<void> {
   await mockAttention(page, count, theme);
-  await ready(page, "/");
+  await ready(page, "/terminals");
   await openSidebar(page);
   await expect(page.getByTestId("workflow-inbox")).toHaveAttribute("data-count", String(count));
-  await expect(page.locator(SURFACES.card)).toBeVisible();
 }
 
 async function paints(page: Page): Promise<Record<"nav" | "host" | "inbox" | "card", Paint>> {
-  return {
-    nav: expectAttention("the Workflows count", await paintOf(page, SURFACES.nav), HEIGHT.nav),
-    host: expectAttention("the host row's count", await paintOf(page, SURFACES.host)),
-    inbox: expectAttention("the inbox count", await paintOf(page, SURFACES.inbox)),
-    card: expectAttention("the card's count", await paintOf(page, SURFACES.card)),
-  };
+  const nav = expectAttention("the Home count", await paintOf(page, SURFACES.nav), HEIGHT.nav);
+  const host = expectAttention("the host row's count", await paintOf(page, SURFACES.host));
+  const inbox = expectAttention("the inbox count", await paintOf(page, SURFACES.inbox));
+  await openHome(page);
+  return { nav, host, inbox, card: expectAttention("the card's count", await paintOf(page, SURFACES.card)) };
+}
+
+async function openHome(page: Page): Promise<void> {
+  await page.getByTestId("shell-nav-dashboard").click();
+  await expect(page.locator(SURFACES.card)).toBeVisible();
 }
 
 test.describe("[TC-PDWEB-068] a count that asks you to act is one attention badge", () => {
@@ -45,12 +52,13 @@ test.describe("[TC-PDWEB-068] a count that asks you to act is one attention badg
           expect(pill?.bg).toBe(drawn.nav.bg);
           expect(pill!.ratio).toBeGreaterThanOrEqual(4.5);
 
-          // The words a screen reader gets are what they were: the column's count says itself,
-          // the inbox's is the button's name, the card's is its label.
-          await expect(page.getByTestId("shell-nav-count")).toContainText("1 approvals waiting");
+          // The words a screen reader gets: Home's count says itself (the approval and the waiting
+          // session), the inbox's is the button's name, the card's is its label.
+          await expect(page.getByTestId("shell-nav-count")).toContainText("2 waiting for you");
+          await expect(page.locator(SURFACES.card)).toHaveAttribute("aria-label", /\d/);
+          await page.getByTestId("shell-nav-terminals").click();
           await expect(page.getByTestId("workflow-inbox-count")).toHaveAttribute("aria-hidden", "true");
           await expect(page.getByTestId("workflow-inbox")).toHaveAccessibleName("1 approvals waiting");
-          await expect(page.locator(SURFACES.card)).toHaveAttribute("aria-label", /\d/);
         } finally {
           await restore();
         }
@@ -63,17 +71,26 @@ test.describe("[TC-PDWEB-068] a count that asks you to act is one attention badg
     try {
       await page.setViewportSize({ width: 1280, height: 900 });
       await open(page, 12, "light");
-      for (const [name, selector] of [["nav", SURFACES.nav], ["inbox", SURFACES.inbox], ["card", SURFACES.card]] as const) {
-        const paint = expectAttention(name, await paintOf(page, selector), HEIGHT[name]);
-        expect(paint.figure.length, name).toBe(2);
-        expectShape(name, paint);
-      }
+      const twelve = async (): Promise<void> => {
+        for (const [name, selector] of [["nav", SURFACES.nav], ["inbox", SURFACES.inbox]] as const) {
+          const paint = expectAttention(name, await paintOf(page, selector), HEIGHT[name]);
+          expect(paint.figure.length, name).toBe(2);
+          expectShape(name, paint);
+        }
+        await openHome(page);
+        const card = expectAttention("card", await paintOf(page, SURFACES.card), HEIGHT.card);
+        expect(card.figure.length, "card").toBe(2);
+        expectShape("card", card);
+      };
+      await twelve();
 
       await page.unrouteAll({ behavior: "ignoreErrors" });
       await open(page, 120, "light");
-      for (const selector of [SURFACES.nav, SURFACES.inbox, SURFACES.card]) {
+      for (const selector of [SURFACES.nav, SURFACES.inbox]) {
         expect((await paintOf(page, selector))?.figure).toBe("99+");
       }
+      await openHome(page);
+      expect((await paintOf(page, SURFACES.card))?.figure).toBe("99+");
     } finally {
       await restore();
     }

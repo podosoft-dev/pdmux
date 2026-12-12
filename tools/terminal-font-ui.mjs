@@ -7,8 +7,7 @@ import ko from "../apps/web/src/lib/i18n/catalogs/app/ko.json" with { type: "jso
 /** [TC-PDDESKTOP-025] Measure controls and the font Chromium actually paints. */
 export async function verifyTerminalFonts(page, directory, { terminal = false, loadFonts = false } = {}) {
   await mkdir(directory, { recursive: true });
-  await page.getByTestId("shell-user").click();
-  await page.getByTestId("shell-user-settings").click();
+  await page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').first().click();
   await page.getByTestId("settings-tab-terminal").click();
   await page.waitForFunction(() => !document.querySelector('[data-testid="terminal-font"]').disabled);
   if (loadFonts) await page.getByTestId("terminal-fonts-load").click();
@@ -64,7 +63,7 @@ export async function verifyTerminalFonts(page, directory, { terminal = false, l
   } finally {
     // Restore preferences through the same UI; never write a user's profile file.
     if (!await page.getByTestId("settings-dialog").isVisible()) {
-      await page.getByTestId("shell-user").click(); await page.getByTestId("shell-user-settings").click();
+      await page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').first().click();
     }
     await page.getByTestId("settings-tab-terminal").click();
     await page.getByTestId("terminal-font").click();

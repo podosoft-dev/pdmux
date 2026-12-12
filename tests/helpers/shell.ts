@@ -53,7 +53,7 @@ export async function collapseSidebar(page: Page): Promise<void> {
   await setSidebar(page, "hidden");
 }
 
-/** Secondary product navigation is inside the profile menu. */
+/** The account menu: the rail's avatar at desktop widths, the column's footer row on a phone. */
 export async function openUserMenu(page: Page): Promise<void> {
   const menu = page.locator("[data-testid='shell-user-menu']");
   if (await menu.isVisible()) return;
@@ -62,13 +62,18 @@ export async function openUserMenu(page: Page): Promise<void> {
 
 
 /**
- * Opens the shared modal without navigating away from the terminal grid, from the column's menu
- * (the footer row's account menu no longer repeats it, TC-PDWEB-070).
+ * Opens the shared modal without navigating away from the terminal grid: the rail's gear at desktop
+ * widths, the column's menu on a phone (the account menu holds no navigation, TC-PDWEB-070).
  */
 export async function openSettings(page: Page, tab: string): Promise<void> {
   if (!await page.getByTestId("settings-dialog").isVisible()) {
-    await openSidebar(page);
-    await page.getByTestId("shell-nav-settings").click();
+    const gear = page.getByTestId("shell-rail-settings");
+    if (await gear.isVisible()) {
+      await gear.click();
+    } else {
+      await openSidebar(page);
+      await page.getByTestId("shell-nav-settings").click();
+    }
   }
   await page.getByTestId(`settings-tab-${tab}`).click();
   await page.getByTestId(`settings-content-${tab}`).waitFor();

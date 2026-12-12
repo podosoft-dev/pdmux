@@ -1,23 +1,18 @@
 <script lang="ts">
   /**
-   * Who is signed in, and the menu of where else to go.
+   * Who is signed in, and what belongs to the person: the theme, the account, the console,
+   * signing out and which pdmux this is.
    *
-   * TWO TRIGGERS, ONE MENU. In the host column's footer it is a row — avatar, name, address —
-   * the shape shadcn's Sidebar (NavUser), Coolify and Notion give the signed-in user (2026-12-10:
-   * the column was redesigned on review). While that column is hidden on a desktop dashboard the
-   * toolbar carries the 32px avatar instead (0.17.21), so the menu is one click away either way.
+   * TWO TRIGGERS, ONE MENU. At desktop widths it is the avatar at the foot of the rail and opens to
+   * its right. On a phone it is the row in the column's footer (avatar, name and address, the shape
+   * of shadcn's NavUser) and opens upwards.
    *
-   * ⚠ THE ROW ONCE COST ~52px of a column that held nothing but host cards, which is why it
-   * became an avatar. The column now opens with a menu and a sticky footer, so the row sits in
-   * that footer and does not push a card down.
-   *
-   * ONE PLACE PER ACTION (2026-12-10, the fourth sidebar review). The footer row's menu holds
-   * what nothing next to it offers: the app theme, the account, the console, signing out. It does
-   * not repeat the identity (the row shows it) or the Settings/Sessions/Workflows entries (the
-   * column's menu is right above). The toolbar's avatar is used while that column is hidden, so its
-   * menu keeps both. The theme moved in here from a footer button; the language stays a one-tap
-   * globe beside the row, because someone who lands in a language they cannot read finds a globe
-   * without reading a menu.
+   * ⚠ NO NAVIGATION IN HERE (2026-12 redesign, B). The menu used to repeat Settings, Sessions and
+   * Workflows while the column's menu was hidden. The rail is always on screen now and holds the
+   * places and the settings gear, so the menu keeps only what nothing beside it offers. The desktop
+   * shell's menu (`lib/desktop/user-menu.svelte`, swapped in by a build alias) has the same parts.
+   * The language stays a one-tap globe beside the trigger: someone who lands in a language they
+   * cannot read finds a globe without reading a menu.
    *
    * WHY IT IS NOT PodoKit's `sidebar-user-menu.svelte`: that component is built from
    * shadcn's `Sidebar.*` primitives, which read a `Sidebar.Provider` context this shell
@@ -32,17 +27,11 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import ProfileIdentity from "./profile-identity.svelte";
   import UserAvatar from "#lib/components/user-avatar.svelte";
-  import { setMode, userPrefersMode } from "mode-watcher";
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
   import LogOutIcon from "@lucide/svelte/icons/log-out";
-  import MonitorIcon from "@lucide/svelte/icons/monitor";
-  import MoonIcon from "@lucide/svelte/icons/moon";
-  import SunIcon from "@lucide/svelte/icons/sun";
   import ShieldIcon from "@lucide/svelte/icons/shield";
   import UserIcon from "@lucide/svelte/icons/user";
-  import ShellNavigationMenu from "./shell-navigation-menu.svelte";
-  import PopupIcon from "#lib/components/popup-icon.svelte";
-  import type { LucideIcon } from "@lucide/svelte";
+  import ShellUserTheme from "./shell-user-theme.svelte";
   import { api } from "#lib/api.js";
   import { getI18n } from "#lib/i18n/index.js";
   import { APP_VERSION } from "#lib/version.js";
@@ -50,17 +39,16 @@
 
   let {
     user,
-    variant = "avatar",
+    variant = "rail",
   }: {
     user: SessionUser;
     canManage: boolean;
     desktopStatus?: import("#lib/desktop.js").DesktopStatusView;
     /**
-     * `row`: the footer of the host column (avatar, name and address, the shadcn Sidebar's user
-     * row), opening upwards. `avatar`: the dashboard toolbar's 32px trigger, used while that
-     * column is hidden.
+     * `row`: the phone column's footer (avatar, name and address), opening upwards. `rail`: the
+     * 32px avatar at the foot of the desktop rail, opening to its right.
      */
-    variant?: "avatar" | "row";
+    variant?: "row" | "rail";
   } = $props();
 
   const i18n = getI18n();
@@ -75,20 +63,6 @@
    */
   const isAdmin = $derived(user.role === "admin");
   const row = $derived(variant === "row");
-
-  type Theme = "light" | "dark" | "system";
-  const THEMES = [
-    { value: "light", icon: SunIcon },
-    { value: "dark", icon: MoonIcon },
-    { value: "system", icon: MonitorIcon },
-  ] as const satisfies readonly { value: Theme; icon: LucideIcon }[];
-  /**
-   * The same store the managed theme switch writes: `setMode` keeps the choice in this browser
-   * and `appearance-sync.svelte` carries it to the user's other devices.
-   */
-  function chooseTheme(value: string): void {
-    if (value === "light" || value === "dark" || value === "system") setMode(value);
-  }
 
   /** A finger needs 44px; a pointer keeps shadcn's row. */
   const ITEM = "pointer-coarse:min-h-11";
@@ -141,34 +115,22 @@
     {/snippet}
   </DropdownMenu.Trigger>
   <!-- From the footer row it opens upwards and as wide as the row, like shadcn's NavUser; from
-       the toolbar's avatar it hangs below and aligns to its end, inside the window. -->
+       the rail's avatar it opens to the right, its end on the avatar, inside the window. -->
   <DropdownMenu.Content
     align={row ? "start" : "end"}
-    side={row ? "top" : "bottom"}
+    side={row ? "top" : "right"}
     class={row ? "w-(--bits-dropdown-menu-anchor-width) min-w-56" : "w-56"}
     data-testid="shell-user-menu"
   >
     {#if !row}
       <!-- The identity the avatar gave up. It is a `Label`, not an `Item`: it answers a
-           question, nothing here is clickable. The footer row shows it already. -->
+           question, nothing here is clickable. The phone's footer row shows it already. -->
       <DropdownMenu.Label class="flex items-center gap-2 py-1.5 font-normal" data-testid="shell-user-identity">
         <ProfileIdentity {user} />
       </DropdownMenu.Label>
       <DropdownMenu.Separator />
-      <ShellNavigationMenu />
-      <DropdownMenu.Separator />
     {/if}
-    <DropdownMenu.Group data-testid="shell-user-theme">
-      <DropdownMenu.Label class="text-muted-foreground py-1 text-xs font-normal">{i18n.t.desktop.preferences.appTheme}</DropdownMenu.Label>
-      <DropdownMenu.RadioGroup value={userPrefersMode.current ?? "system"} onValueChange={chooseTheme}>
-        {#each THEMES as theme (theme.value)}
-          <DropdownMenu.RadioItem value={theme.value} class={ITEM} data-testid={`shell-user-theme-${theme.value}`}>
-            <!-- `mr-2`, as the items below: every label in this menu starts at one x. -->
-            <PopupIcon icon={theme.icon} class="mr-2" /> {i18n.t.theme[theme.value]}
-          </DropdownMenu.RadioItem>
-        {/each}
-      </DropdownMenu.RadioGroup>
-    </DropdownMenu.Group>
+    <ShellUserTheme itemClass={ITEM} />
     <DropdownMenu.Separator />
     <DropdownMenu.Item class={ITEM} onSelect={() => goto("/account")} data-testid="shell-user-account">
       <UserIcon class="mr-2 size-4" /> {i18n.t.nav.account}

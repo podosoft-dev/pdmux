@@ -1,22 +1,20 @@
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
-import { mockHost } from "../helpers/fleet";
-import { openSidebar } from "../helpers/shell";
 import { mockAppearance } from "../helpers/appearance";
+import { QUIET, WAITING } from "../helpers/attention";
 
 /**
- * The shell's primary menu (2026-12-10 redesign): the product and its inbox at the top of the
- * host column, a menu of icon + word entries, the host list under a label, and the signed-in
- * person pinned at the bottom. A reviewer could not find the workflow list from the main
- * screen; these hold the ways in visible, the icons beside their words, and the column's
- * parts out of each other's way.
+ * The shell's rail (2026-12 redesign, B): the four places of the product down the left edge, the
+ * language, settings and the person at its foot. It replaced the column's six-entry menu, which
+ * put moving between places and reading the fleet into the same 300px. These hold the ways in on
+ * screen, the icons beside their words, and the rail's parts out of each other's way.
  *
  * ⚠ The `@exclusive` tests turn the server-wide `workflowsEnabled` flag and put back what
  * they found.
  */
 
-const ENTRIES = ["dashboard", "terminals", "workflows", "sessions", "hosts", "settings"] as const;
+const ENTRIES = ["dashboard", "terminals", "workflows", "hosts"] as const;
 
 type Rect = { x: number; y: number; width: number; height: number; right: number; bottom: number };
 
@@ -41,36 +39,30 @@ async function flagWas(request: APIRequestContext): Promise<boolean> {
   return capabilities.appFlags?.workflowsEnabled ?? false;
 }
 
-test("[TC-PDWEB-060] the primary menu is on screen and each entry leads where it says", async ({ page }) => {
+test("[TC-PDWEB-060] the rail is on screen and each entry leads where it says", async ({ page }) => {
   await ready(page, "/terminals");
-  await openSidebar(page);
   const nav = page.getByRole("navigation", { name: "Main menu" });
   await expect(nav).toBeVisible();
   expect(await entryIds(page)).toEqual(ENTRIES.map((id) => `shell-nav-${id}`));
-  for (const [id, word] of [["dashboard", "Dashboard"], ["terminals", "Terminals"], ["workflows", "Workflows"], ["sessions", "Sessions"], ["hosts", "Hosts"], ["settings", "Settings"]] as const) {
+  for (const [id, word] of [["dashboard", "Home"], ["terminals", "Terminals"], ["workflows", "Workflows"], ["hosts", "Hosts"]] as const) {
     await expectIconBeside(page.getByTestId(`shell-nav-${id}`), word);
   }
-  // The grid is `/terminals` (2026-12-10), so the menu marks its own entry, not the dashboard.
   await expect(page.getByTestId("shell-nav-terminals")).toHaveAttribute("aria-current", "page");
   await expect(page.locator("[data-testid='shell-nav'] [aria-current='page']")).toHaveCount(1);
 
-  // Sessions and Settings open their dialogs over the terminals; nothing navigates.
-  await page.getByTestId("shell-nav-sessions").click();
-  await expect(page.getByTestId("session-manager-dialog")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("session-manager-dialog")).toHaveCount(0);
-  await page.getByTestId("shell-nav-settings").click();
+  // Settings is the rail's gear: the dialog opens over the terminals; nothing navigates.
+  await page.getByTestId("shell-rail-settings").click();
   await expect(page.getByTestId("settings-dialog")).toBeVisible();
   await page.getByTestId("settings-close").click();
   await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
 
-  // Hosts is a link (it can open in a tab); the shell turns it into the settings dialog's tab.
+  // Hosts is a link (it can open in a tab); until hosts are a page the shell opens the settings tab.
   await expect(page.getByTestId("shell-nav-hosts")).toHaveAttribute("href", "/hosts");
   await page.getByTestId("shell-nav-hosts").click();
   await expect(page.getByTestId("settings-content-hosts")).toBeVisible();
   await page.getByTestId("settings-close").click();
 
-  // Workflows is the list, and the menu says where you are.
+  // Workflows is the list, and the rail says where you are.
   await page.getByTestId("shell-nav-workflows").click();
   await expect(page).toHaveURL(/\/workflows$/);
   await expect(page.getByTestId("workflows-title")).toBeVisible();
@@ -83,18 +75,19 @@ test("[TC-PDWEB-060] the primary menu is on screen and each entry leads where it
   await expect(page.getByTestId("shell-nav-dashboard")).toHaveAttribute("aria-current", "page");
 });
 
-test("[TC-PDWEB-060] the Workflows entry counts what the inbox counts, and the inbox leads to the list", { tag: "@exclusive" }, async ({ page, request }) => {
+test("[TC-PDWEB-060] Home counts what waits for a person, and the inbox leads to the list", { tag: "@exclusive" }, async ({ page, request }) => {
   test.setTimeout(60_000);
   const was = await flagWas(request);
   try {
+    // One host with one session waiting for an answer, one quiet host.
+    await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [WAITING, QUIET] }) : route.fallback()));
     // Switched off, the server still has the list (it is built and edited there), so the
-    // entry stays; only the inbox and its number go.
+    // entry stays; only the inbox goes, and Home counts the waiting session alone.
     await flag(request, false);
     await ready(page, "/terminals");
-    await openSidebar(page);
     await expect(page.getByTestId("shell-nav-workflows")).toBeVisible();
     await expect(page.getByTestId("workflow-inbox")).toHaveCount(0);
-    await expect(page.getByTestId("shell-nav-count")).toHaveCount(0);
+    await expect(page.getByTestId("shell-nav-count").locator("[aria-hidden='true']")).toHaveText("1");
 
     await flag(request, true);
     const now = new Date().toISOString();
@@ -119,12 +112,14 @@ test("[TC-PDWEB-060] the Workflows entry counts what the inbox counts, and the i
     const inbox = page.getByTestId("workflow-inbox");
     await expect(inbox).toHaveAttribute("data-count", "3");
     await expect(page.getByTestId("workflow-inbox-count")).toHaveText("3");
-    // The figure is drawn and the words are spoken; the element holds both.
-    await expect(page.getByTestId("shell-nav-count").locator("[aria-hidden='true']")).toHaveText("3");
-    await expect(page.getByTestId("shell-nav-count")).toContainText("3 approvals waiting");
+    // Home counts everything that waits for a person: the three approvals and the waiting
+    // session. The figure is drawn and the words are spoken.
+    await expect(page.getByTestId("shell-nav-dashboard").getByTestId("shell-nav-count")).toHaveCount(1);
+    await expect(page.getByTestId("shell-nav-count").locator("[aria-hidden='true']")).toHaveText("4");
+    await expect(page.getByTestId("shell-nav-count")).toContainText("4 waiting for you");
+    await expect(page.getByTestId("shell-nav-workflows").getByTestId("shell-nav-count")).toHaveCount(0);
 
-    // The inbox sits at the column's top-left now, so its panel opens from its start edge
-    // and stays inside the window.
+    // The inbox is in the terminal toolbar; its panel stays inside the window.
     await inbox.click();
     const panel = page.getByTestId("workflow-inbox-panel");
     await expect(panel.getByTestId("workflow-approval")).toHaveCount(3);
@@ -194,91 +189,60 @@ test("[TC-PDWEB-061] page titles, workflow tabs, trigger kinds and run states sh
   }
 });
 
-/** What the column holds, measured where a person sees it. */
-async function column(page: Page): Promise<Record<string, Rect | null> & { cards: Rect[]; userRowHit: boolean; lastName: string }> {
-  return page.evaluate(() => {
-    const rect = (el: Element | null): Rect | null => {
-      if (!el) return null;
-      const box = el.getBoundingClientRect();
-      return { x: box.x, y: box.y, width: box.width, height: box.height, right: box.right, bottom: box.bottom };
-    };
-    const sidebar = document.querySelector("[data-pdmux-sidebar]")!;
-    const user = document.querySelector("[data-testid='shell-sidebar-user']");
-    const userBox = user?.getBoundingClientRect();
-    const hit = userBox ? document.elementFromPoint(userBox.x + userBox.width / 2, userBox.y + userBox.height / 2) : null;
-    const cards = [...sidebar.querySelectorAll("[data-pdmux-host]")];
-    return {
-      sidebar: rect(sidebar),
-      head: rect(document.querySelector("[data-testid='shell-sidebar-head']")),
-      brand: rect(document.querySelector("[data-testid='shell-brand']")),
-      nav: rect(document.querySelector("[data-testid='shell-nav']")),
-      label: rect(document.querySelector("[data-testid='shell-hosts-label']")),
-      add: rect(document.querySelector("[data-pdmux-add-host]")),
-      foot: rect(document.querySelector("[data-pdmux-sidebar-foot]")),
-      user: rect(user),
-      cards: cards.map((card) => rect(card)!),
-      userRowHit: Boolean(hit && user?.contains(hit)),
-      lastName: cards.at(-1)?.querySelector("[data-pdmux-name]")?.textContent ?? "",
-    };
-  }) as Promise<Record<string, Rect | null> & { cards: Rect[]; userRowHit: boolean; lastName: string }>;
-}
-
-for (const size of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }]) {
-  test(`[TC-PDWEB-062] the column's head, menu, hosts and user row keep apart at ${size.width}, with a fleet that overflows`, async ({ page, baseURL }) => {
+for (const size of [{ width: 1440, height: 900 }, { width: 900, height: 640 }]) {
+  test(`[TC-PDWEB-077] the rail is 56px, its entries and its foot keep apart at ${size.width}x${size.height}`, async ({ page, baseURL }) => {
     await page.setViewportSize(size);
+    // Korean words are the wider set on these 11px labels.
     await page.context().addCookies([{ name: "locale", value: "ko", url: baseURL ?? "http://localhost:5001" }]);
-    // The account's shared appearance record would replace the cookie's language (helpers/appearance.ts).
     await mockAppearance(page, null);
-    // Fourteen hosts: more than either window holds, so the footer has rows under it.
-    const fleet = Array.from({ length: 14 }, (_, index) => mockHost(`nav-fleet-${String(index).padStart(2, "0")}`, { sortOrder: index }));
-    await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: fleet }) : route.fallback()));
     await ready(page, "/terminals");
-    await openSidebar(page);
-    await expect(page.locator("[data-pdmux-sidebar] [data-pdmux-host]")).toHaveCount(14);
-    await page.locator("[data-pdmux-sidebar]").screenshot({ path: test.info().outputPath(`column-${size.width}-top.png`) });
-
-    const top = await column(page);
-    const sidebar = top.sidebar!;
-    // Head → label → first row, in that order and not on top of one another.
-    expect(top.head!.y).toBeGreaterThanOrEqual(sidebar.y);
-    expect(top.brand!.bottom).toBeLessThanOrEqual(top.nav!.y + 0.5);
-    expect(top.nav!.bottom).toBeLessThanOrEqual(top.label!.y + 0.5);
-    expect(top.label!.bottom).toBeLessThanOrEqual(top.cards[0]!.y + 0.5);
-    for (const part of [top.head!, top.nav!, top.label!, top.foot!, top.user!]) {
-      expect(part.x).toBeGreaterThanOrEqual(sidebar.x - 0.5);
-      expect(part.right).toBeLessThanOrEqual(sidebar.right + 0.5);
-    }
-    const entries = await page.locator("[data-testid='shell-nav'] li > *").evaluateAll((nodes) =>
-      nodes.map((node) => node.getBoundingClientRect()).map((box) => ({ x: box.x, right: box.right, y: box.y, bottom: box.bottom, height: box.height })),
-    );
-    expect(entries).toHaveLength(ENTRIES.length);
-    // Two columns since 2026-12-10 (TC-PDWEB-069), so "apart" is no entry overlapping another.
-    for (const [index, entry] of entries.entries()) {
-      expect(entry.height).toBeGreaterThanOrEqual(32);
-      for (const other of entries.slice(index + 1)) {
-        const across = Math.min(entry.right, other.right) - Math.max(entry.x, other.x);
-        const down = Math.min(entry.bottom, other.bottom) - Math.max(entry.y, other.y);
-        expect(across > 0.5 && down > 0.5, "two menu entries overlap").toBe(false);
+    const rail = page.getByTestId("shell-rail");
+    await expect(rail).toBeVisible();
+    await rail.screenshot({ path: test.info().outputPath(`rail-${size.width}.png`) });
+    const probe = await page.evaluate(() => {
+      const rect = (el: Element | null): Rect | null => {
+        if (!el) return null;
+        const box = el.getBoundingClientRect();
+        return { x: box.x, y: box.y, width: box.width, height: box.height, right: box.right, bottom: box.bottom };
+      };
+      const rail = document.querySelector("[data-testid='shell-rail']")!;
+      const entries = [...rail.querySelectorAll("[data-testid='shell-nav'] a")];
+      const foot = [...rail.querySelectorAll("[data-testid='shell-rail-foot'] button")];
+      return {
+        rail: rect(rail)!,
+        entries: entries.map((entry) => rect(entry)!),
+        labels: entries.map((entry) => {
+          const label = entry.querySelector("[data-pdmux-nav-label]") as HTMLElement;
+          return { box: rect(label)!, cut: label.scrollWidth > label.clientWidth + 0.5 };
+        }),
+        foot: foot.map((button) => rect(button)!),
+        sidebar: rect(document.querySelector("[data-pdmux-sidebar]")),
+      };
+    });
+    expect(probe.rail.x).toBe(0);
+    expect(probe.rail.width).toBe(56);
+    expect(probe.rail.height).toBe(size.height);
+    // The column begins where the rail ends.
+    expect(probe.sidebar!.x).toBeGreaterThanOrEqual(56 - 0.5);
+    expect(probe.entries).toHaveLength(ENTRIES.length);
+    const all = [...probe.entries, ...probe.foot];
+    for (const [index, box] of all.entries()) {
+      expect(box.x).toBeGreaterThanOrEqual(probe.rail.x);
+      expect(box.right).toBeLessThanOrEqual(probe.rail.right + 0.5);
+      expect(box.bottom).toBeLessThanOrEqual(size.height + 0.5);
+      for (const other of all.slice(index + 1)) {
+        const down = Math.min(box.bottom, other.bottom) - Math.max(box.y, other.y);
+        expect(down > 0.5, "two rail controls overlap").toBe(false);
       }
     }
-    // The user row is pinned to the bottom and is what a click there reaches.
-    expect(Math.abs(top.foot!.bottom - sidebar.bottom)).toBeLessThanOrEqual(1);
-    expect(top.user!.y).toBeGreaterThanOrEqual(top.foot!.y);
-    expect(top.user!.bottom).toBeLessThanOrEqual(top.foot!.bottom + 0.5);
-    expect(top.userRowHit, "rows scrolling under the footer cover the user row").toBe(true);
-
-    // Scrolled to the end: still pinned, and the last row and the add row end above it.
-    // The head, the menu and the footer stay put: shadcn's content region is what scrolls.
-    await page.locator("[data-pdmux-sidebar] [data-sidebar='content']").evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
-    await page.waitForTimeout(150);
-    await page.locator("[data-pdmux-sidebar]").screenshot({ path: test.info().outputPath(`column-${size.width}-end.png`) });
-    const end = await column(page);
-    expect(end.lastName).toBe("nav-fleet-13");
-    expect(Math.abs(end.foot!.bottom - end.sidebar!.bottom)).toBeLessThanOrEqual(1);
-    expect(end.cards.at(-1)!.bottom, "the footer covers the last host").toBeLessThanOrEqual(end.foot!.y + 0.5);
-    // "Add host" is the hosts label's own `+`, not a row after the last host.
-    expect(top.add!.y, "the add action left the hosts label").toBeGreaterThanOrEqual(top.label!.y - 0.5);
-    expect(top.add!.bottom).toBeLessThanOrEqual(top.label!.bottom + 0.5);
-    expect(end.userRowHit).toBe(true);
+    for (const entry of probe.entries) expect(entry.height).toBe(48);
+    for (const label of probe.labels) {
+      expect(label.cut, "a rail label is cut").toBe(false);
+      expect(label.box.x).toBeGreaterThanOrEqual(probe.rail.x);
+      expect(label.box.right).toBeLessThanOrEqual(probe.rail.right);
+    }
+    // The foot is at the bottom: settings, language and the person.
+    expect(probe.foot.length).toBeGreaterThanOrEqual(3);
+    expect(probe.foot.at(-1)!.bottom).toBeGreaterThan(size.height - 60);
   });
 }

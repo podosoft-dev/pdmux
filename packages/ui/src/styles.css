@@ -275,6 +275,7 @@
 /* Exactly one region is on screen. The others keep their DOM, their sockets and their
    scrollback — this is a `display` switch, not an unmount, because a `shell` target dies
    with its pane and an attached session loses its scrollback. */
+.pdmux-shell > [data-pdmux-rail],
 .pdmux-shell > [data-pdmux-sidebar],
 .pdmux-shell > [data-pdmux-region='terminal'],
 .pdmux-shell > [data-pdmux-region='dock'],
@@ -314,7 +315,7 @@
  */
 @media (min-width: 900px) {
 	.pdmux-shell {
-		grid-template-columns: var(--pdmux-left, 300px) 6px minmax(0, 1fr) 0 0;
+		grid-template-columns: var(--pdmux-rail, 0px) var(--pdmux-left, 300px) 6px minmax(0, 1fr) 0 0;
 		grid-template-rows: minmax(0, 1fr);
 	}
 
@@ -337,18 +338,18 @@
 	 */
 	.pdmux-shell[data-dock='open'] {
 		grid-template-columns:
-			var(--pdmux-left, 300px) 6px minmax(0, 1fr) 6px
-			clamp(0px, calc(100% - var(--pdmux-left, 300px) - 312px), var(--pdmux-right, 420px));
+			var(--pdmux-rail, 0px) var(--pdmux-left, 300px) 6px minmax(0, 1fr) 6px
+			clamp(0px, calc(100% - var(--pdmux-rail, 0px) - var(--pdmux-left, 300px) - 312px), var(--pdmux-right, 420px));
 	}
 
 	.pdmux-shell[data-sidebar='hidden'] {
-		grid-template-columns: 0 0 minmax(0, 1fr) 0 0;
+		grid-template-columns: var(--pdmux-rail, 0px) 0 0 minmax(0, 1fr) 0 0;
 	}
 
 	.pdmux-shell[data-sidebar='hidden'][data-dock='open'] {
 		grid-template-columns:
-			0 0 minmax(0, 1fr) 6px
-			clamp(0px, calc(100% - 306px), var(--pdmux-right, 420px));
+			var(--pdmux-rail, 0px) 0 0 minmax(0, 1fr) 6px
+			clamp(0px, calc(100% - var(--pdmux-rail, 0px) - 306px), var(--pdmux-right, 420px));
 	}
 
 	/* ⚠ This reset must come BEFORE the per-child columns below, or the shorthand wipes
@@ -358,25 +359,31 @@
 		grid-area: 1 / auto;
 	}
 
-	.pdmux-shell > [data-pdmux-sidebar] {
+	/* The app's navigation rail, when it draws one: the first track, `--pdmux-rail` wide. A shell
+	   without a rail leaves the variable unset and the track is 0. */
+	.pdmux-shell > [data-pdmux-rail] {
 		grid-column: 1;
 	}
 
-	.pdmux-shell > [data-pdmux-handle][data-pdmux-edge='leading'] {
+	.pdmux-shell > [data-pdmux-sidebar] {
 		grid-column: 2;
+	}
+
+	.pdmux-shell > [data-pdmux-handle][data-pdmux-edge='leading'] {
+		grid-column: 3;
 	}
 
 	.pdmux-shell > [data-pdmux-region='terminal'],
 	.pdmux-shell > [data-pdmux-region='page'] {
-		grid-column: 3;
-	}
-
-	.pdmux-shell > [data-pdmux-handle][data-pdmux-edge='trailing'] {
 		grid-column: 4;
 	}
 
-	.pdmux-shell > [data-pdmux-region='dock'] {
+	.pdmux-shell > [data-pdmux-handle][data-pdmux-edge='trailing'] {
 		grid-column: 5;
+	}
+
+	.pdmux-shell > [data-pdmux-region='dock'] {
+		grid-column: 6;
 	}
 
 	.pdmux-shell > [data-pdmux-handle] {
@@ -384,6 +391,7 @@
 	}
 
 	/* `data-view` is a phone concept: every region is on screen here. */
+	.pdmux-shell > [data-pdmux-rail],
 	.pdmux-shell > [data-pdmux-sidebar],
 	.pdmux-shell > [data-pdmux-region='terminal'],
 	.pdmux-shell > [data-pdmux-region='dock'],

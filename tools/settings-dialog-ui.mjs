@@ -15,8 +15,11 @@ export async function verifySettingsDialog(page, directory, { desktop = false } 
     await page.getByTestId("shell-user").click();
     const menu = page.getByTestId("shell-user-menu");
     await menu.waitFor();
-    for (const id of ["nav-hosts", "nav-settings", "nav-access", "desktop-menu-backup", "desktop-menu-data", "desktop-menu-updates"]) assert.equal(await menu.getByTestId(id).count(), 0);
-    await page.getByTestId("shell-user-settings").click();
+    // The account menu holds no navigation since the 2026-12 redesign: settings is the rail's gear.
+    for (const id of ["nav-hosts", "nav-settings", "nav-access", "desktop-menu-backup", "desktop-menu-data", "desktop-menu-updates", "shell-user-settings", "shell-user-sessions"]) assert.equal(await menu.getByTestId(id).count(), 0);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    await page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').first().click();
     await page.getByTestId("settings-dialog").waitFor();
     assert.equal(new URL(page.url()).pathname, start.path);
   }

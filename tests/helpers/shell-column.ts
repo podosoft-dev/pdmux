@@ -210,31 +210,35 @@ export async function probeMenu(page: Page): Promise<MenuProbe> {
         checked: el.getAttribute("aria-checked") === "true",
       })),
       labels: [...menu.querySelectorAll("[data-slot='dropdown-menu-label']")].map((el) => ({ text: el.textContent?.trim() ?? "", ratio: ratio(el) })),
-      foot: [...document.querySelectorAll("[data-pdmux-sidebar-foot] button, [data-pdmux-sidebar-foot] a")].map((el) => el.getAttribute("aria-label") ?? ""),
+      foot: [...document.querySelectorAll("[data-pdmux-sidebar-foot] button, [data-pdmux-sidebar-foot] a, [data-testid='shell-rail-foot'] button, [data-testid='shell-rail-foot'] a")].map((el) => el.getAttribute("aria-label") ?? ""),
     };
   });
 }
 
 /** The words TC-PDWEB-070 reads, per language. */
 export const MENU_COPY = {
-  en: { foot: ["Account menu", "Language"], themes: ["Light", "Dark", "System"], column: ["Settings", "Manage sessions", "Workflows"] },
-  ko: { foot: ["계정 메뉴", "언어"], themes: ["라이트", "다크", "시스템"], column: ["설정", "세션 관리", "워크플로"] },
+  en: { foot: ["Account menu", "Language"], rail: ["Language", "Settings", "Account menu"], themes: ["Light", "Dark", "System"], column: ["Settings", "Manage sessions", "Workflows"] },
+  ko: { foot: ["계정 메뉴", "언어"], rail: ["언어", "설정", "계정 메뉴"], themes: ["라이트", "다크", "시스템"], column: ["설정", "세션 관리", "워크플로"] },
 } as const;
 
 /**
- * TC-PDWEB-070's claims about the footer row's menu, the same on both screens: nothing in it
- * repeats the footer or the column (no identity block, no Settings/Sessions/Workflows), the theme
- * is a three-way choice in it, every label starts at one x, and it is readable.
+ * TC-PDWEB-070's claims about the account menu, the same on both screens: no navigation in it (no
+ * Settings/Sessions/Workflows), the theme is a three-way choice in it, every label starts at one x,
+ * and it is readable. From the phone's footer row it does not repeat the identity the row shows;
+ * from the rail's avatar (`place: "rail"`) it carries that identity, since the avatar shows none.
  */
-export function expectMenu(probe: MenuProbe, itemMin: number, copy: (typeof MENU_COPY)[keyof typeof MENU_COPY]): void {
+export function expectMenu(probe: MenuProbe, itemMin: number, copy: (typeof MENU_COPY)[keyof typeof MENU_COPY], place: "row" | "rail" = "row"): void {
   expect(probe.inside, "the account menu leaves the window").toBe(true);
-  expect(probe.foot, "the footer holds the account menu and the language, nothing else").toEqual([...copy.foot]);
+  if (place === "rail") expect(probe.foot, "the rail's foot holds the language, the settings and the account menu").toEqual([...copy.rail]);
+  else expect(probe.foot, "the footer holds the account menu and the language, nothing else").toEqual([...copy.foot]);
   const texts = probe.items.map((item) => item.text);
   expect(texts.slice(0, 3)).toEqual([...copy.themes]);
   expect(probe.items.slice(0, 3).every((item) => item.role === "menuitemradio"), "the theme is not a radio group").toBe(true);
   expect(probe.items.filter((item) => item.checked), "one theme is chosen").toHaveLength(1);
   for (const repeated of copy.column) expect(texts, `the menu repeats the column's "${repeated}"`).not.toContain(repeated);
-  expect(probe.labels.filter((label) => label.text.includes("@")), "the menu repeats the footer's identity").toEqual([]);
+  const identity = probe.labels.filter((label) => label.text.includes("@"));
+  if (place === "rail") expect(identity, "the avatar's menu does not say who is signed in").toHaveLength(1);
+  else expect(identity, "the menu repeats the footer's identity").toEqual([]);
   const lefts = new Set(probe.items.map((item) => Math.round(item.textLeft)));
   expect(lefts.size, "the menu's labels start at more than one x").toBe(1);
   for (const item of probe.items) {

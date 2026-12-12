@@ -13,12 +13,12 @@
   import LogInIcon from "@lucide/svelte/icons/log-in";
   import LogOutIcon from "@lucide/svelte/icons/log-out";
   import ShieldIcon from "@lucide/svelte/icons/shield";
-  import ShellNavigationMenu from "#lib/dashboard/components/shell-navigation-menu.svelte";
+  import ShellUserTheme from "#lib/dashboard/components/shell-user-theme.svelte";
   import { desktopConnection, type DesktopStatusView } from "#lib/desktop.js";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import { getI18n } from "#lib/i18n/index.js";
   import { APP_VERSION } from "#lib/version.js";
-  let { desktopStatus }: { desktopStatus: DesktopStatusView; user?: unknown; canManage?: boolean } = $props();
+  let { desktopStatus, variant = "rail" }: { desktopStatus: DesktopStatusView; user?: unknown; canManage?: boolean; variant?: "row" | "rail" } = $props();
   const i18n = getI18n();
   const shell = useShellState();
   let status = $state(untrack(() => desktopStatus));
@@ -71,11 +71,14 @@
 
 <DropdownMenu.Root>
   <DropdownMenu.Trigger>{#snippet child({ props })}<Button {...props} variant="ghost" size="icon" class="rounded-full" title={user?.name ?? i18n.t.desktop.profile.signedOut} aria-label={i18n.t.dash.userMenu} data-testid="shell-user">{#if user}<UserAvatar {user} class="size-6" />{:else}<span class="bg-muted flex size-6 items-center justify-center rounded-full"><UserIcon class="size-4" /></span>{/if}</Button>{/snippet}</DropdownMenu.Trigger>
-  <DropdownMenu.Content align="end" side="bottom" class="w-64" data-testid="shell-user-menu">
+  <DropdownMenu.Content align="end" side={variant === "rail" ? "right" : "top"} class="w-64" data-testid="shell-user-menu">
     {#if user}<DropdownMenu.Label class="flex items-center gap-2 py-1.5 font-normal" data-testid="shell-user-identity"><ProfileIdentity {user} /></DropdownMenu.Label>
     {:else}<DropdownMenu.Label class="text-muted-foreground font-normal">{i18n.t.desktop.profile.signedOut}</DropdownMenu.Label><DropdownMenu.Item disabled={busy} onSelect={signIn} data-testid="shell-user-signin"><LogInIcon class="mr-2 size-4" />{i18n.t.desktop.profile.signIn}</DropdownMenu.Item>{/if}
     <DropdownMenu.Separator />
-    <ShellNavigationMenu workflows={false} />
+    <!-- The web menu's parts in the web menu's order (`shell-user-menu.svelte`): no navigation, the
+         rail beside it has the places and the settings gear. -->
+    <ShellUserTheme />
+    <DropdownMenu.Separator />
     {#if user}
       <DropdownMenu.Item disabled={busy} onSelect={() => openAccount("account")} data-testid="shell-user-account"><UserIcon class="mr-2 size-4" />{i18n.t.nav.account}</DropdownMenu.Item>
       {#if admin}<DropdownMenu.Item disabled={busy} onSelect={() => openAccount("admin")} data-testid="shell-user-admin"><ShieldIcon class="mr-2 size-4" />{i18n.t.dash.adminConsole}</DropdownMenu.Item>{/if}

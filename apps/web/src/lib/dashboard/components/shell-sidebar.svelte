@@ -76,9 +76,9 @@
     footer,
   }: {
     rows: readonly ShellHostRow[];
-    /** False while the column is collapsed beside the terminals: the rows stay, the rest moves. */
+    /** True on a phone only: the column's head, menu and foot; at desktop widths the rail has them. */
     chrome: boolean;
-    /** False in the desktop shell, whose local API has no workflow list (`shell-navigation-menu.svelte`). */
+    /** False in the desktop shell, whose local API has no workflow list (docs/WORKFLOWS.md §1). */
     workflows: boolean;
     connection: "online" | "reconnecting" | "offline";
     canManage: boolean;
@@ -324,7 +324,6 @@
       {/if}
 
       <Sidebar.Group class="pe-(--pdmux-inset)" data-testid="shell-hosts">
-        {#if chrome}
         <Sidebar.GroupLabel class="gap-1.5" data-testid="shell-hosts-label">
           <h2>{copy.hosts}</h2>
           <span class="tabular-nums" aria-hidden="true" data-testid="shell-hosts-count">{rows.length}</span>
@@ -341,7 +340,6 @@
           >
             <PlusIcon aria-hidden="true" />
           </Sidebar.GroupAction>
-        {/if}
         {/if}
         <Sidebar.GroupContent>
           {#if connection !== "online"}
@@ -363,9 +361,7 @@
       </Sidebar.Group>
     </Sidebar.Content>
 
-    {#if chrome}
-      <HostPanel row={selectedRow} open={shell.layout.hostPanelOpen} {t} onToggle={() => shell.toggleHostPanel()} {onUpdateAgent} />
-    {/if}
+    <HostPanel row={selectedRow} open={shell.layout.hostPanelOpen} {t} onToggle={() => shell.toggleHostPanel()} {onUpdateAgent} />
 
     {#if footer && chrome}
       <Sidebar.Footer class="border-sidebar-border border-t" data-pdmux-sidebar-foot>{@render footer()}</Sidebar.Footer>

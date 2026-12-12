@@ -63,8 +63,6 @@
   import FilesDockPanel from "#lib/dashboard/components/files-dock.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import TerminalToolbar from "#lib/dashboard/components/terminal-toolbar.svelte";
-  import LanguageSwitch from "#lib/components/language-switch.svelte";
-  import ShellUserMenu from "#lib/dashboard/components/shell-user-menu.svelte";
   import SessionTerminateDialog from "#lib/dashboard/components/session-terminate-dialog.svelte";
   import TerminalPaneActions from "#lib/dashboard/components/terminal-pane-actions.svelte";
   import TerminalPaneWarning from "#lib/dashboard/components/terminal-pane-warning.svelte";
@@ -412,14 +410,10 @@
 
 {#snippet paneWarning()}<TerminalPaneWarning />{/snippet}
 
-<!-- The inbox and the account tools live in the host column (its brand row and footer). Hiding
-     the column must not hide them, so while it is hidden they sit at the end of the toolbar
-     instead — the 0.17.21 arrangement (TC-PDUI-184). The theme is in the account menu, as it is
-     from the column's footer (2026-12-10). -->
-{#snippet accountTools()}
+<!-- The approvals inbox. On a phone it sits in the column's head (the "servers" view); at desktop
+     widths the rail holds the language and the account, and the inbox stays here. -->
+{#snippet inboxTool()}
   <ApprovalInbox />
-  <LanguageSwitch />
-  <ShellUserMenu user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} />
 {/snippet}
 
 {#snippet paneActions(actions: TerminalPaneActionContext)}
@@ -453,7 +447,7 @@
     onToggleFiles={() => shell.apply(toggleFiles(layout))}
     onAdd={(element: HTMLElement) => openPicker(null, element)}
     compact={stacked.current}
-    trailing={layout.sidebarOpen ? undefined : accountTools}
+    trailing={stacked.current ? undefined : inboxTool}
   />
   <TerminalGrid
     createSurface={desktopTerminalSurface}

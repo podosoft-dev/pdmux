@@ -36,6 +36,7 @@
   import HostFormDialog from "#lib/dashboard/components/host-form-dialog.svelte";
   import ShellUserMenu from "#lib/dashboard/components/shell-user-menu.svelte";
   import ShellSidebar from "#lib/dashboard/components/shell-sidebar.svelte";
+  import ShellRail from "#lib/dashboard/components/shell-rail.svelte";
   import { dismissOnOutside } from "#lib/dashboard/popover-dismiss.svelte.ts";
   import { selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
   import { TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
@@ -233,8 +234,8 @@
   provideHostRows(() => cards);
 
   // --- navigation -----------------------------------------------------------
-  // The column opens with the product's primary menu (`ShellSidebarHead`) and ends with the
-  // signed-in user, language and theme (`sidebarFoot`); the avatar menu keeps every entry too.
+  // At desktop widths the rail (`ShellRail`) holds the places, the language, the settings and the
+  // signed-in user; on a phone the column's head and footer hold them (`sidebarFoot`).
   // The terminal grid (`/terminals`, 2026-12-10; it was `/`) is the one route with regions of
   // its own; every other route, the overview dashboard included, is a page in the main area.
   const onTerminals = $derived(page.url.pathname === TERMINALS_PATH);
@@ -249,11 +250,11 @@
   /** Same breakpoint as the dashboard page: below it one region is shown at a time. */
   const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`, untrack(() => data.phoneHint));
   /**
-   * The column's head and foot exist once. While a desktop dashboard hides the column, the
-   * terminal toolbar carries the inbox and the account tools (`+page.svelte`), and keeping a
-   * hidden second copy here would double every test id and tab stop.
+   * The column's head, menu and foot are the phone's way around (its "servers" view). At desktop
+   * widths the rail carries the menu, the language and the account, so the column draws them only
+   * on a phone: drawn twice they would double every test id and tab stop.
    */
-  const columnShown = $derived(layout.sidebarOpen || !onTerminals || stacked.current);
+  const columnChrome = $derived(stacked.current);
   const tabs = $derived([
     { id: "hosts", label: i18n.t.dash.tabs.hosts, iconKind: "servers" as const },
     { id: "terminal", label: i18n.t.dash.tabs.terminal, iconKind: "terminal" as const },
@@ -395,13 +396,15 @@
   data-dock={dockOpen ? "open" : "closed"}
   data-view={view}
   data-keyboard={keyboard.open ? "open" : "closed"}
-  style="height:auto;--pdmux-left:{layout.sidebarWidth}px;--pdmux-right:{layout.dockWidth}px"
+  style="height:auto;--pdmux-rail:56px;--pdmux-left:{layout.sidebarWidth}px;--pdmux-right:{layout.dockWidth}px"
 >
-  <!-- While the column is hidden on a desktop terminal grid, its menu, the inbox and the account
-       tools move to the terminal toolbar (`terminals/+page.svelte`); only the host rows stay. -->
+  <!-- The rail is a desktop's; a phone moves between places with the tab bar and the column. -->
+  {#if !stacked.current}
+    <ShellRail user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} workflows={!data.desktopStatus.local} />
+  {/if}
   <ShellSidebar
     rows={cards}
-    chrome={columnShown}
+    chrome={columnChrome}
     workflows={!data.desktopStatus.local}
     connection={shell.feed.connection.state}
     canManage={data.canManage}

@@ -37,7 +37,7 @@ if (process.argv.includes("--web")) {
         else await context.addInitScript(() => Object.defineProperty(window, "queryLocalFonts", { value: undefined, configurable: true }));
         const page = await context.newPage(); await page.goto(new URL("/terminals", baseURL).href);
         await page.locator('html[data-hydrated="true"]').waitFor();
-        await page.getByTestId("shell-user").click(); await page.getByTestId("shell-user-settings").click(); await page.getByTestId("settings-tab-terminal").click();
+        await page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').first().click(); await page.getByTestId("settings-tab-terminal").click();
         if (supported) await page.getByTestId("terminal-fonts-load").click();
         const status = page.getByTestId("terminal-fonts-status");
         await page.waitForFunction(() => Boolean(document.querySelector('[data-testid="terminal-fonts-status"]')?.textContent));

@@ -26,8 +26,7 @@ try {
  setTimeout(releaseModules,300);
  await delayed;
  await page.unroute("**/_app/immutable/**/*.js");
- await page.locator('[data-testid="shell-user"]').click();
- await page.locator('[data-testid="shell-user-settings"]').click();
+ await page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').first().click();
     await page.locator('[data-testid="settings-tab-connection"]').click();
  await page.getByTestId("desktop-connection").waitFor();
  await page.locator('[data-testid="desktop-local-host"]').waitFor({timeout:10_000});
