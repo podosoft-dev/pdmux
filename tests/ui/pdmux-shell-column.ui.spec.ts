@@ -1,7 +1,7 @@
 import { test, expect } from "../helpers/pdmux-test";
 import { hydrated, ready } from "../helpers/hydration";
 import { readLayout, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
-import { MENU_COPY, expectMenu, mockAppearance, mockColumnFleet, probeMenu, showFirstHost } from "../helpers/shell-column";
+import { MENU_COPY, expectMenu, mockAppearance, mockColumnFleet, probeMenu } from "../helpers/shell-column";
 
 /**
  * The account menu on a desktop, opened from the rail's avatar. The column's menu and footer that
@@ -29,7 +29,6 @@ async function openColumn(page: import("@playwright/test").Page, request: import
   await writeLayout(request, { name: saved?.name ?? "default", isDefault: true, payload: { ...(saved?.payload ?? {}), sidebarOpen: true, ...layout } });
   await mockColumnFleet(page);
   await ready(page, "/terminals");
-  await showFirstHost(page, false);
 }
 
 test.describe("[TC-PDWEB-070] the account menu on a desktop", () => {

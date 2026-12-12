@@ -20,6 +20,7 @@
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import ServerIcon from "@lucide/svelte/icons/server";
   import VmHostCard from "#lib/vm/vm-host-card.svelte";
+  import HostUsageCard from "#lib/dashboard/components/host-usage-card.svelte";
   import PageHeading from "#lib/dashboard/components/page-heading.svelte";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   /**
@@ -771,6 +772,8 @@
     Measured on the fleet settings screen: scrollHeight 434 against clientHeight
     160, one field of four reachable.
   -->
+  <HostUsageCard hostId={host.id} />
+
   <VmHostCard {host} canManage={data.canManage} now={shell.feed.now} onChanged={() => shell.feed.refresh()} onDeleted={() => goto("/hosts")} />
 
   <Card.Root class="shrink-0" data-testid="host-services">

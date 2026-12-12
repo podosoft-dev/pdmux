@@ -3,30 +3,39 @@ import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { mockHost, type MockHost } from "../helpers/fleet";
 import { openSidebar } from "../helpers/shell";
+import { readLayout, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
 
 /**
- * The shell's column is built from the app's shadcn Sidebar (2026-12-10 review).
+ * The terminal page's list column at desktop widths (2026-12 redesign, B): the sessions are the
+ * rows, the ones that need a person come first, and a host is a 28px head with two load bars.
  *
- * It used to stack host cards — a name, a second line, metric widgets, a cog, numbered pane
- * chips — at their own sizes beside a menu at another. Now every entry is one shadcn menu row:
- * one line, one type size, the same left edge. What a host needs (its sessions, its actions)
- * hangs off that row as a sub-list and a `⋯` menu rather than more lines inside it.
+ * Measured before (2026-12-12, 1440×900): the column was a host tree with the sessions folded
+ * under each host and a 208px host panel at its foot; with four panes on the grid the tree marked
+ * no session at all, so nothing said which session typing reached.
  */
 
 const now = (): number => Math.floor(Date.now() / 1000);
+/** Load the list draws as two bars. */
+const LOAD = { cpuPct: 36, memPct: 92, diskPct: 40, memUsedBytes: null, memTotalBytes: null, diskUsedBytes: null, diskTotalBytes: null, swapPct: null, swapUsedBytes: null, swapTotalBytes: null };
 const BUILD = mockHost("column-build", {
   sortOrder: 0,
+  resource: LOAD,
   sessions: [
     { name: "col-waiting", backend: "native", sessionId: "00000000-0000-4000-8000-0000000000c1", attached: 0, windows: 1, activity: { state: "waiting", source: "hook", profile: "claude", since: now() - 600 } },
     { name: "col-busy", backend: "native", sessionId: "00000000-0000-4000-8000-0000000000c2", attached: 0, windows: 1, activity: { state: "busy", source: "hook", profile: "codex", since: now() - 120 } },
     { name: "col-shell", backend: "native", sessionId: "00000000-0000-4000-8000-0000000000c3", attached: 0, windows: 1, activity: { state: "shell", source: "screen" } },
   ],
 });
+const QUIET = mockHost("column-quiet", {
+  sortOrder: 2,
+  resource: LOAD,
+  sessions: [{ name: "col-logs", backend: "native", sessionId: "00000000-0000-4000-8000-0000000000c4", attached: 0, windows: 1, activity: { state: "shell", source: "screen" } }],
+});
 const DOWN = mockHost("column-down", { sortOrder: 1, online: false, connected: false, lastSeenAt: new Date(Date.now() - 3_600_000).toISOString() });
 
 /** The mocked hosts are not this account's, so nothing the column does to them is saved. */
 async function withFleet(page: Page): Promise<void> {
-  await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [BUILD, DOWN] satisfies MockHost[] }) : route.fallback()));
+  await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [BUILD, DOWN, QUIET] satisfies MockHost[] }) : route.fallback()));
   await page.route("**/api/prefs/layouts/**", (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ json: {} })));
 }
 
@@ -36,65 +45,102 @@ async function expand(page: Page, hostId: string): Promise<void> {
   await expect(row).toHaveAttribute("data-pdmux-collapsed", "false");
 }
 
-test.describe("[TC-PDWEB-065] the column is the app's shadcn Sidebar", () => {
-  test.beforeEach(async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
+/**
+ * An empty four-cell grid. The cells are filled by clicking the list: a saved cell on a mocked host
+ * would be dropped when the server reads the layout, because that host is not in its fleet.
+ */
+function emptyGrid(): Record<string, unknown> {
+  return { mode: "split4", page: 0, zoomId: null, sidebarOpen: true, slots: [], focusId: null };
+}
+
+test.describe("[TC-PDWEB-081] the list column holds the sessions", () => {
+  let saved: SavedLayout | null = null;
+  test.beforeEach(async ({ page, request }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    saved = await readLayout(request);
+    await writeLayout(request, { name: saved?.name ?? "default", isDefault: true, payload: { ...(saved?.payload ?? {}), ...emptyGrid() } });
     await withFleet(page);
   });
+  test.afterEach(async ({ page, request }) => {
+    await page.close();
+    await writeLayout(request, saved);
+  });
 
-  test("every entry is one line at one type size, from one left edge", async ({ page }) => {
+  test("the waiting session comes first, every line starts at the name's x, and one row is selected", async ({ page }) => {
     await ready(page, "/terminals");
     await openSidebar(page);
     await expand(page, BUILD.id as string);
-    // Hovered on purpose: the managed active-state correction let a hovered row take the
-    // active weight, so the name grew under the pointer.
-    await page.locator(`[data-pdmux-host='${BUILD.id}'] [data-pdmux-fold]`).hover();
+    await expand(page, QUIET.id as string);
+    const list = page.locator("[data-pdmux-sidebar]");
+    await expect(list.locator("[data-pdmux-session]")).toHaveCount(4);
+    // Two sessions on the grid; the second click leaves its pane focused.
+    await list.locator("[data-pdmux-session='col-busy']").click();
+    await list.locator("[data-pdmux-session='col-waiting']").click();
+    await expect(list.locator("[data-pdmux-pane-number]")).toHaveCount(2);
+    await list.screenshot({ path: test.info().outputPath("session-list.png") });
 
-    const items = await page.locator("[data-pdmux-sidebar] [data-pdmux-item]").evaluateAll((nodes) =>
-      nodes
-        .filter((node) => node.getClientRects().length > 0)
-        .map((node) => {
-          const style = getComputedStyle(node);
-          const box = node.getBoundingClientRect();
-          const text = node.querySelector("span.truncate, [data-pdmux-name]") ?? node;
-          const textStyle = getComputedStyle(text);
-          return {
-            kind: (node as HTMLElement).dataset.pdmuxItem,
-            current: node.getAttribute("aria-current") === "page",
-            size: style.fontSize,
-            weight: style.fontWeight,
-            textSize: textStyle.fontSize,
-            lines: Math.round(text.getBoundingClientRect().height / parseFloat(textStyle.lineHeight)),
-            left: Math.round(box.left),
-            height: Math.round(box.height),
-          };
-        }),
-    );
-    // The menu moved to the rail at desktop widths (2026-12 redesign, B, TC-PDWEB-060).
-    expect(new Set(items.map((item) => item.kind))).toEqual(new Set(["host", "session"]));
-    expect(new Set(items.flatMap((item) => [item.size, item.textSize])), "an entry is set in its own type size").toEqual(new Set(["14px"]));
-    expect(items.filter((item) => item.weight !== (item.current ? "500" : "400")), "only the current entry is medium").toEqual([]);
-    expect(items.filter((item) => item.lines !== 1), "an entry wraps to a second line").toEqual([]);
-    // Hosts share an edge; sessions are indented under the host they belong to.
-    const hostLefts = new Set(items.filter((item) => item.kind === "host").map((item) => item.left));
-    expect(hostLefts.size).toBe(1);
-    expect(items.filter((item) => item.kind !== "session" && item.height !== 32), "a row is not shadcn's 32px").toEqual([]);
-    // No second line and no metrics: nothing the cards used to carry is left in a row.
-    await expect(page.locator("[data-pdmux-sidebar] :is(.pdmux-card, [data-pdmux-widget], .pdmux-cog)")).toHaveCount(0);
+    const probe = await page.evaluate(() => {
+      const list = document.querySelector("[data-pdmux-sidebar]")!;
+      const box = (el: Element | null) => el?.getBoundingClientRect() ?? null;
+      const textX = (el: Element | null): number => {
+        if (!el) return -1;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return Math.round(range.getBoundingClientRect().left);
+      };
+      const sessions = [...list.querySelectorAll("[data-pdmux-session]")];
+      return {
+        order: sessions.map((row) => row.getAttribute("data-pdmux-session")),
+        firstGroup: list.querySelector("[data-testid='session-list-body'] > section")?.getAttribute("data-testid") ?? null,
+        selected: sessions.filter((row) => row.getAttribute("data-pdmux-selected") === "true").map((row) => row.getAttribute("data-pdmux-session")),
+        panes: Object.fromEntries(sessions.map((row) => [row.getAttribute("data-pdmux-session"), row.querySelector("[data-pdmux-pane-number]")?.getAttribute("data-pdmux-pane-number") ?? null])),
+        nameX: sessions.map((row) => textX(row.querySelector("[data-pdmux-session-name]"))),
+        metaX: sessions.map((row) => textX(row.querySelector("[data-pdmux-session-meta]"))).filter((x) => x >= 0),
+        hostX: [...list.querySelectorAll("[data-pdmux-host] [data-pdmux-name]")].map((name) => textX(name)),
+        rowHeights: sessions.slice(1).map((row) => Math.round(box(row)!.height)),
+        headHeights: [...list.querySelectorAll("[data-pdmux-fold]")].map((head) => Math.round(box(head)!.height)),
+        bars: [...list.querySelectorAll("[data-pdmux-load] > span[aria-hidden]")].map((bar) => [Math.round(box(bar)!.width), Math.round(box(bar)!.height)]),
+        width: Math.round(box(list)!.width),
+      };
+    });
+    expect(probe.width).toBe(232);
+    expect(probe.firstGroup, "the waiting sessions are not the first group").toBe("session-list-attention");
+    expect(probe.order[0]).toBe("col-waiting");
+    // Once: the waiting session left its host's group.
+    expect(probe.order.filter((name) => name === "col-waiting")).toHaveLength(1);
+    expect(probe.selected, "the selection is not the focused pane's session alone").toEqual(["col-waiting"]);
+    expect(probe.panes).toMatchObject({ "col-busy": "1", "col-waiting": "2", "col-shell": null });
+    const x = probe.nameX[0]!;
+    for (const [name, at] of [...probe.nameX.map((v, i) => [`session ${probe.order[i]}`, v] as const), ...probe.metaX.map((v) => ["second line", v] as const), ...probe.hostX.map((v) => ["host name", v] as const)]) {
+      expect(Math.abs(at - x), `${name} starts at ${at}, the names at ${x}`).toBeLessThanOrEqual(1);
+    }
+    expect(new Set(probe.rowHeights)).toEqual(new Set([30]));
+    expect(new Set(probe.headHeights)).toEqual(new Set([28]));
+    // BUILD and QUIET report load; DOWN is offline and draws no bars.
+    expect(probe.bars).toEqual([[28, 4], [28, 4], [28, 4], [28, 4]]);
   });
 
-  test("the hosts label carries the count and the add action, and no row follows the last host", async ({ page }) => {
+  test("search narrows to the matching sessions; the host's ⋯ shows on hover", async ({ page }) => {
     await ready(page, "/terminals");
     await openSidebar(page);
-    const label = page.getByTestId("shell-hosts-label");
-    await expect(label).toContainText("2");
-    const add = page.locator("[data-pdmux-sidebar] [data-pdmux-add-host]");
-    await expect(add).toHaveCount(1);
-    const [labelBox, addBox] = [(await label.boundingBox())!, (await add.boundingBox())!];
-    expect(addBox.y + addBox.height / 2).toBeGreaterThan(labelBox.y);
-    expect(addBox.y + addBox.height / 2).toBeLessThan(labelBox.y + labelBox.height);
-    const last = await page.locator("[data-pdmux-sidebar] [data-sidebar='group-content'] > ul > *").last().getAttribute("data-pdmux-host");
-    expect(last, "something follows the last host row").toBe(DOWN.id);
+    const list = page.locator("[data-pdmux-sidebar]");
+    const menu = list.locator(`[data-pdmux-host='${BUILD.id}'] [data-pdmux-host-menu]`);
+    expect(await menu.evaluate((el) => getComputedStyle(el).opacity)).toBe("0");
+    await list.locator(`[data-pdmux-host='${BUILD.id}'] [data-pdmux-fold]`).hover();
+    await expect.poll(() => menu.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+
+    await page.getByTestId("session-list-search").fill("logs");
+    await expect(list.locator("[data-pdmux-session]")).toHaveCount(1);
+    await expect(list.locator("[data-pdmux-session='col-logs']")).toBeVisible();
+    await page.getByTestId("session-list-search").fill("");
+    await expect(list.locator("[data-pdmux-session='col-waiting']")).toBeVisible();
+  });
+});
+
+test.describe("[TC-PDWEB-065] a host in the list column", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await withFleet(page);
   });
 
   test("a row says its state by shape and what waits; its sessions open on the grid", async ({ page }) => {
@@ -111,15 +157,16 @@ test.describe("[TC-PDWEB-065] the column is the app's shadcn Sidebar", () => {
     await expect(build.locator("[data-pdmux-name]")).toHaveAttribute("title", "column-build");
 
     await expand(page, BUILD.id as string);
+    // The waiting session is in the top group; the host keeps the other two.
     const sessions = build.locator("[data-pdmux-item='session']");
-    await expect(sessions).toHaveCount(3);
-    expect(await sessions.evaluateAll((nodes) => nodes.map((node) => node.tagName))).toEqual(["BUTTON", "BUTTON", "BUTTON"]);
-    await expect(sessions.filter({ hasText: "col-waiting" }).locator("[data-tone]")).toHaveAttribute("data-tone", "attention");
+    await expect(sessions).toHaveCount(2);
+    const all = page.locator("[data-pdmux-sidebar] [data-pdmux-item='session']");
+    expect(await all.evaluateAll((nodes) => nodes.map((node) => node.tagName))).toEqual(["BUTTON", "BUTTON", "BUTTON"]);
     // Each session's own name, whatever order the column sorts them in.
-    expect(await sessions.evaluateAll((nodes) => nodes.map((node) => [node.querySelector("span.truncate")?.textContent?.trim(), node.querySelector("span.truncate")?.getAttribute("title")])))
-      .toEqual(expect.arrayContaining([["col-waiting", "col-waiting"], ["col-busy", "col-busy"], ["col-shell", "col-shell"]]));
+    expect(await sessions.evaluateAll((nodes) => nodes.map((node) => [node.querySelector("[data-pdmux-session-name]")?.textContent?.trim(), node.querySelector("[data-pdmux-session-name]")?.getAttribute("title")])))
+      .toEqual(expect.arrayContaining([["col-busy", "col-busy"], ["col-shell", "col-shell"]]));
 
-    await sessions.filter({ hasText: "col-waiting" }).click();
+    await all.filter({ hasText: "col-waiting" }).click();
     await expect(page).toHaveURL((url) => url.pathname === "/terminals");
     await expect(page.locator("[data-pdmux-pane]:not([hidden])").filter({ hasText: "col-waiting" })).toHaveCount(1);
   });
@@ -129,14 +176,14 @@ test.describe("[TC-PDWEB-065] the column is the app's shadcn Sidebar", () => {
     await openSidebar(page);
     const order = (): Promise<(string | null)[]> =>
       page.locator("[data-pdmux-sidebar] [data-pdmux-host]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-pdmux-host")));
-    expect(await order()).toEqual([BUILD.id, DOWN.id]);
+    expect(await order()).toEqual([BUILD.id, DOWN.id, QUIET.id]);
 
     const build = page.locator(`[data-pdmux-sidebar] [data-pdmux-host='${BUILD.id}']`);
     await build.hover();
     await build.locator("[data-pdmux-host-menu]").click();
     await expect(page.getByTestId("host-menu-up")).toHaveAttribute("data-disabled", "");
     await page.getByTestId("host-menu-down").click();
-    await expect.poll(order).toEqual([DOWN.id, BUILD.id]);
+    await expect.poll(order).toEqual([DOWN.id, BUILD.id, QUIET.id]);
 
     await build.hover();
     await build.locator("[data-pdmux-host-menu]").click();
@@ -144,5 +191,21 @@ test.describe("[TC-PDWEB-065] the column is the app's shadcn Sidebar", () => {
     await expect(page.getByTestId("settings-dialog")).toBeVisible();
     // The dialog opens over the page it was asked from.
     await expect(page).toHaveURL((url) => url.pathname === "/terminals");
+  });
+});
+
+test.describe("[TC-PDWEB-082] the host page holds the numbers behind the list's bars", () => {
+  test("a host's page shows its four readings", async ({ page }) => {
+    // A real host: the page reads the host from the API, which a mocked fleet does not reach.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ready(page, "/terminals");
+    const hosts = (await (await page.request.get("/api/hosts")).json()) as { id: string }[];
+    test.skip(hosts.length === 0, "no host on this stack");
+    await page.goto(`/hosts/${hosts[0]!.id}`);
+    const readings = page.getByTestId("settings-dialog").getByTestId("host-usage-resources").locator(":scope > li");
+    await expect(readings).toHaveCount(4);
+    const heights = await readings.evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().height)));
+    expect(heights.every((height) => height > 0), `a reading is ${heights.join("/")}px tall`).toBe(true);
+    await expect(readings.first()).toContainText("CPU");
   });
 });

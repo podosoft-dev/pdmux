@@ -2402,6 +2402,11 @@
     },
     "rail": {
       "home": "홈"
+    },
+    "list": {
+      "label": "세션",
+      "pane": "{n}번 칸에 열림",
+      "usage": "CPU {cpu}, 메모리 {mem}"
     }
   },
   "overview": {

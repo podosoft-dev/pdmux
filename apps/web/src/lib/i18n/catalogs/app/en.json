@@ -2402,6 +2402,11 @@
     },
     "rail": {
       "home": "Home"
+    },
+    "list": {
+      "label": "Sessions",
+      "pane": "In pane {n}",
+      "usage": "CPU {cpu}, memory {mem}"
     }
   },
   "overview": {

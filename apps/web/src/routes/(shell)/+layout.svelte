@@ -36,6 +36,7 @@
   import HostFormDialog from "#lib/dashboard/components/host-form-dialog.svelte";
   import ShellUserMenu from "#lib/dashboard/components/shell-user-menu.svelte";
   import ShellSidebar from "#lib/dashboard/components/shell-sidebar.svelte";
+  import ShellSessionList from "#lib/dashboard/components/shell-session-list.svelte";
   import ShellRail from "#lib/dashboard/components/shell-rail.svelte";
   import { dismissOnOutside } from "#lib/dashboard/popover-dismiss.svelte.ts";
   import { selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
@@ -426,6 +427,7 @@
   {#if !stacked.current}
     <ShellRail user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} workflows={!data.desktopStatus.local} />
   {/if}
+  {#if stacked.current}
   <ShellSidebar
     rows={cards}
     chrome={columnChrome}
@@ -440,6 +442,21 @@
     onMove={(from: number, to: number) => shell.moveCard(from, to)}
     footer={sidebarFoot}
   />
+  {:else}
+  <!-- At desktop widths the column lists the sessions (2026-12 redesign, B); the phone keeps the
+       host tree in its servers view until its own redesign. -->
+  <ShellSessionList
+    rows={cards}
+    connection={shell.feed.connection.state}
+    canManage={data.canManage}
+    power={vmPower}
+    {t}
+    onAddHost={data.canManage ? () => (addOpen = true) : undefined}
+    onUpdateAgent={openUpdate}
+    onToggleCollapse={(hostId: string) => shell.toggleCollapsed(hostId)}
+    onMove={(from: number, to: number) => shell.moveCard(from, to)}
+  />
+  {/if}
 
   {@render children()}
 

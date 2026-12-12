@@ -5,7 +5,6 @@
    * content components (`ResourceRow`, `UsageGaugeRow`) — the same drawing, not a second one.
    */
   import ServerIcon from "@lucide/svelte/icons/server";
-  import { HOT_PCT, SWAP_HOT_PCT } from "@pdmux/core";
   import { ResourceRow } from "@pdmux/ui";
   import UsageRow from "../components/usage-row.svelte";
   import { Badge } from "#lib/components/ui/badge/index.js";
@@ -13,6 +12,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import ReachDot from "../components/reach-dot.svelte";
   import type { ShellHostRow } from "../host-rows.svelte";
+  import { hostMetrics } from "../host-metrics";
   import { uiTranslate } from "../ui-i18n";
 
   let { rows, now, windowSec }: { rows: readonly ShellHostRow[]; now: number; windowSec: number } = $props();
@@ -26,15 +26,7 @@
   const reachLabel = (state: "online" | "offline" | "unknown"): string =>
     state === "offline" ? t("pdmux.host.stopped", "stopped") : state === "unknown" ? t("pdmux.host.unknown", "unknown") : t("pdmux.host.online", "online");
 
-  function metrics(row: ShellHostRow): { key: "cpu" | "mem" | "swap" | "disk"; label: string; pct: number | null | undefined; hint: string; hot: number }[] {
-    const r = row.resources;
-    return [
-      { key: "cpu", label: "CPU", pct: r.cpuPct, hint: "", hot: HOT_PCT },
-      { key: "mem", label: "MEM", pct: r.memPct, hint: r.memHint ?? "", hot: HOT_PCT },
-      { key: "swap", label: "SWAP", pct: r.swapPct, hint: r.swapHint ?? "", hot: SWAP_HOT_PCT },
-      { key: "disk", label: "DISK", pct: r.diskPct, hint: r.diskHint ?? "", hot: HOT_PCT },
-    ];
-  }
+  const metrics = hostMetrics;
 </script>
 
 <Card.Root class="gap-3" data-testid="overview-hosts">
