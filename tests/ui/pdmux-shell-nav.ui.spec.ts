@@ -216,14 +216,14 @@ for (const size of [{ width: 1440, height: 900 }, { width: 900, height: 640 }]) 
           return { box: rect(label)!, cut: label.scrollWidth > label.clientWidth + 0.5 };
         }),
         foot: foot.map((button) => rect(button)!),
-        sidebar: rect(document.querySelector("[data-pdmux-sidebar]")),
+        main: rect(document.querySelector("[data-pdmux-region='terminal']")),
       };
     });
     expect(probe.rail.x).toBe(0);
     expect(probe.rail.width).toBe(56);
     expect(probe.rail.height).toBe(size.height);
-    // The column begins where the rail ends.
-    expect(probe.sidebar!.x).toBeGreaterThanOrEqual(56 - 0.5);
+    // Nothing of the page starts under the rail (at 900 the list is closed and floats when opened).
+    expect(probe.main!.x).toBeGreaterThanOrEqual(56 - 0.5);
     expect(probe.entries).toHaveLength(ENTRIES.length);
     const all = [...probe.entries, ...probe.foot];
     for (const [index, box] of all.entries()) {

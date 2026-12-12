@@ -784,7 +784,8 @@ test.describe.serial("pdmux dashboard", () => {
     await expect(sidebar).toBeHidden();
     const geometry = await page.evaluate(() => {
       const grid = document.querySelector("[data-pdmux-grid]")?.getBoundingClientRect();
-      const probeX = 24;
+      // Past the rail (56px), which is not the column and stays.
+      const probeX = (document.querySelector("[data-testid='shell-rail']")?.getBoundingClientRect().right ?? 0) + 24;
       const probeY = Math.round((grid?.top ?? 0) + (grid?.height ?? 0) / 2);
       const hit = document.elementFromPoint(probeX, probeY);
       return {
