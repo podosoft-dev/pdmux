@@ -760,7 +760,7 @@
       "filterSeen": "마지막 접속",
       "seenRecent": "7일 이내",
       "seenStale": "30일 이상 없음",
-      "neverConnected": "접속한 적 없음",
+      "neverConnected": "연결된 적 없음",
       "removalDue": "삭제 예정",
       "removalIn": "{days}일 후 삭제",
       "addShort": "추가",
@@ -773,7 +773,7 @@
       "moveExternalAccess": "다른 계정으로 옮기기 전에 이 호스트의 외부 연결을 제거하세요.",
       "dangerTitle": "호스트",
       "dangerIntro": "호스트를 삭제하면 연결 토큰과 이력도 삭제됩니다. 삭제는 되돌릴 수 없습니다.",
-      "neverSeen": "접속한 적 없음"
+      "neverSeen": "연결된 적 없음"
     },
     "hostsLink": "호스트",
     "fleet": {
@@ -2881,7 +2881,7 @@
       "all": "전체",
       "online": "연결됨",
       "update": "업데이트 가능",
-      "never": "연결한 적 없음"
+      "never": "연결된 적 없음"
     },
     "filterLabel": "보기",
     "columns": {
