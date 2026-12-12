@@ -25,8 +25,11 @@ test.describe("pdmux account", () => {
     await expectOnScreen(rail, "rail on /account");
     await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-sidebar", "hidden");
     await expectOnScreen(panel, "account panel");
-    // PodoKit's account screen itself, reused whole.
-    await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+    // PodoKit's account screen itself, reused whole, titled by its shared page header
+    // only: the one page header everywhere, no second heading and nothing hidden.
+    await expect(page.getByRole("heading", { name: "Account" })).toHaveCount(1);
+    await expect(page.locator("main [data-slot='page-header']")).toHaveCount(1);
+    await expect(page.locator("main [data-slot='page-header'] h1")).toHaveText("Account");
 
     const edges = await page.evaluate(() => {
       const left = document.querySelector("[data-testid='shell-rail']")?.getBoundingClientRect();
@@ -44,9 +47,11 @@ test.describe("pdmux account", () => {
     expect(edges.overflow).toBe("auto");
     await expectViewportBound(page);
 
-    // The standalone chrome is gone: the page header owns the return action.
+    // The standalone chrome is gone, and so is a back button on the page: the way back is
+    // the shell's (the rail here, the tabs on a phone).
     await expect(page.getByRole("button", { name: "Home" })).toHaveCount(0);
-    await page.locator("[data-testid='open-dashboard']").click();
+    await expect(page.locator("[data-testid='open-dashboard']")).toHaveCount(0);
+    await page.getByTestId("shell-rail").getByTestId("shell-nav-dashboard").click();
     await expect(page).toHaveURL((url) => url.pathname === "/");
     await expect(page.getByTestId("overview-dashboard")).toBeVisible();
   });

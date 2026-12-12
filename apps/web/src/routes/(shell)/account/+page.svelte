@@ -10,17 +10,17 @@
    * duplicated.
    *
    * The screen itself is PodoKit's `account-page.svelte` (managed): it is reused whole,
-   * never edited or forked, so every auth feature it grows arrives here for free.
+   * never edited or forked, so every auth feature it grows arrives here for free. That
+   * includes its title: the shared page header (`data-slot="page-header"`) is the one page
+   * header everywhere, so this page adds no heading of its own and hides nothing. The way
+   * back is the shell's (the column's menu, the phone's tabs), not a button on the page.
    */
   import AccountPage from "#lib/components/account-page.svelte";
   import { getI18n } from "#lib/i18n/index.js";
   import type { PageData } from "./$types";
-  import UserIcon from "@lucide/svelte/icons/user";
-  import PageHeading from "#lib/dashboard/components/page-heading.svelte";
 
   let { data }: { data: PageData } = $props();
   const i18n = getI18n();
-
 
   /**
    * The shell redirects anonymous visitors, so a session is guaranteed here — but the
@@ -34,12 +34,8 @@
 
 <!-- The shell owns the viewport, so this column owns its own scrolling (ARCHITECTURE §7). -->
 <div class="flex min-h-0 flex-col gap-4 overflow-y-auto p-6" data-testid="account-panel" data-pdmux-region="page">
-  <PageHeading icon={UserIcon} title={i18n.t.account.title} />
-  <!-- The forms read better at a measure than stretched across a wide column. The managed
-       page's own header is hidden: the heading above already names it, with the shell's back
-       button. Matched by its slot, not its markup, which PodoKit changed once already (an
-       `h1` until 1.13, the shared page header since). -->
-  <div class="w-full max-w-5xl [&_[data-slot=page-header]]:hidden">
+  <!-- The forms read better at a measure than stretched across a wide column. -->
+  <div class="w-full max-w-5xl">
     {#if account}<AccountPage data={account} />{/if}
   </div>
 </div>

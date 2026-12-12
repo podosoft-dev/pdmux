@@ -190,11 +190,6 @@ test("[TC-PDWEB-061] page titles, workflow tabs, trigger kinds and run states sh
     for (const word of ["Editor", "Runs", "Settings"]) {
       await expectIconBeside(page.getByRole("tab", { name: word, exact: true }), word);
     }
-
-    // A page drawn by `PageHeading` elsewhere: the account page.
-    await ready(page, "/account");
-    const account = page.getByRole("heading", { level: 1, name: "Account", exact: true });
-    await expect(account.locator("svg[data-label-icon='page']")).toHaveAttribute("aria-hidden", "true");
   } finally {
     if (id) await request.delete(`/api/workflows/${id}`);
     await request.put("/api/account/settings", { data: { workflowsEnabled: was } });
