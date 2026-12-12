@@ -228,7 +228,7 @@
       "VM_PROVIDER_IN_USE": "이 제공자에 연결된 VM 이 남아 있습니다",
       "VM_PROVIDER_NAME_TAKEN": "같은 이름의 제공자가 이미 있습니다",
       "VM_PROVIDER_CA_INVALID": "CA 인증서를 PEM 인증서로 읽을 수 없습니다",
-      "generic": "VM 작업에 실패했습니다({code})"
+      "generic": "VM 작업에 실패했습니다."
     },
     "badge": "VM",
     "cardError": "VM 오류",
@@ -2212,6 +2212,7 @@
       "activeCount": "{count}개 진행 중"
     },
     "runView": {
+      "noReason": "이유가 전달되지 않았습니다.",
       "title": "실행",
       "back": "워크플로로 돌아가기",
       "canvas": "실행 그래프",

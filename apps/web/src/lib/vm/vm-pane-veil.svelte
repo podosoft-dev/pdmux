@@ -58,7 +58,7 @@
       default: return vm.state === "running" ? i18n.t.vm.veil.waiting : i18n.t.pdmux.pane.unreachable;
     }
   });
-  const errorText = $derived(vm?.error && !vm.operation ? power?.describe(null, vm.error.code) ?? vm.error.code : null);
+  const errorParts = $derived(vm?.error && !vm.operation ? (power?.explain(vm.error.code) ?? { text: i18n.t.vm.error.generic, detail: vm.error.code }) : null);
 </script>
 
 <div class="flex max-w-xs flex-col items-center gap-2" data-testid="vm-veil" data-pdmux-vm-phase={phase ?? "none"}>
@@ -72,8 +72,8 @@
     {/if}
     <p class="text-foreground text-sm" data-testid="vm-veil-message">{message}</p>
     <p class="text-muted-foreground text-xs">{vm.name} · {i18n.t.vm.state[vm.state]}</p>
-    {#if errorText}
-      <p class="text-destructive text-xs" data-testid="vm-veil-error">{errorText}</p>
+    {#if errorParts}
+      <p class="text-destructive text-xs" data-testid="vm-veil-error">{errorParts.text}{#if errorParts.detail} <span class="text-muted-foreground font-mono text-2xs select-text">{errorParts.detail}</span>{/if}</p>
     {/if}
     {#if primary && host}
       <Button

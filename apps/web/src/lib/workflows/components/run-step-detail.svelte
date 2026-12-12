@@ -64,9 +64,9 @@
         {#if step.waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[step.waitingFor] ?? step.waitingFor}</p>{/if}
         {#if step.decision}<p class="break-words" data-testid="workflow-step-decision" data-via={step.decision.via?.kind ?? "person"}>{decisionText(step.decision, copy.runView, step.output, i18n.locale, copy.approval)}</p>{/if}
       </div>
-      {#if step.message}
+      {#if step.message || step.code}
         <p class={["text-[0.8125rem] break-words", step.status === "failed" || step.status === "needs-attention" ? "text-destructive" : ""]} data-testid="workflow-step-message">
-          {#if step.code}<span class="font-mono text-xs">{step.code}</span> · {/if}{step.message}
+          {step.message || copy.runView.noReason}{#if step.code} <span class="text-muted-foreground font-mono text-2xs select-text">{step.code}</span>{/if}
         </p>
       {/if}
       {#if session}<SessionActions {session} />{/if}

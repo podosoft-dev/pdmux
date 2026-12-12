@@ -91,7 +91,16 @@ export class VmPowerController {
       return fmt(t.vm.error.VM_OPERATION_IN_PROGRESS, { name });
     }
     if (code === "VM_TASK_TIMEOUT" && this.options.canManage()) return t.vm.error.VM_TASK_TIMEOUT_ADMIN;
-    return known[code] ?? fmt(t.vm.error.generic, { code });
+    return known[code] ?? t.vm.error.generic;
+  }
+
+  /**
+   * The sentence, and the code as a detail only when the sentence is the generic one: a known
+   * code is already said in words, an unknown one is what support will ask for.
+   */
+  explain(code: string): { text: string; detail: string | null } {
+    const known = this.options.messages().vm.error as Record<string, string>;
+    return { text: this.describe(null, code), detail: code in known ? null : code };
   }
 }
 

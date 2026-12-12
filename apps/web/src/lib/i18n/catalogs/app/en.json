@@ -228,7 +228,7 @@
       "VM_PROVIDER_IN_USE": "Machines are still linked to this provider",
       "VM_PROVIDER_NAME_TAKEN": "A provider with this name already exists",
       "VM_PROVIDER_CA_INVALID": "The CA certificate is not a readable PEM certificate",
-      "generic": "The machine change failed ({code})"
+      "generic": "The machine change failed."
     },
     "badge": "VM",
     "cardError": "VM error",
@@ -2212,6 +2212,7 @@
       "activeCount": "{count} in progress"
     },
     "runView": {
+      "noReason": "No reason was given.",
       "title": "Run",
       "back": "Back to the workflow",
       "canvas": "Run graph",

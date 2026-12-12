@@ -65,7 +65,7 @@
     const step = operation.step ? (i18n.t.vm.step as Record<string, string>)[operation.step] : undefined;
     return step ? fmt(i18n.t.vm.progressStep, { ...values, step }) : fmt(i18n.t.vm.progress, values);
   });
-  const errorText = $derived(vm.error && !vm.operation ? power?.describe(null, vm.error.code) ?? vm.error.code : null);
+  const errorParts = $derived(vm.error && !vm.operation ? (power?.explain(vm.error.code) ?? { text: i18n.t.vm.error.generic, detail: vm.error.code }) : null);
   const label = $derived(`${fmt(i18n.t.vm.menuFor, { name: vm.name })} · ${i18n.t.vm.state[vm.state]}`);
   const firstDanger = $derived(items.findIndex((item) => item.kind === "danger"));
 </script>
@@ -105,8 +105,8 @@
     </DropdownMenu.Label>
     {#if progress}
       <p class="text-muted-foreground px-2 py-1.5 text-xs" data-testid="vm-power-progress">{progress}</p>
-    {:else if errorText}
-      <p class="text-destructive px-2 py-1.5 text-xs" data-testid="vm-power-error">{errorText}</p>
+    {:else if errorParts}
+      <p class="text-destructive px-2 py-1.5 text-xs" data-testid="vm-power-error">{errorParts.text}{#if errorParts.detail} <span class="text-muted-foreground font-mono text-2xs select-text">{errorParts.detail}</span>{/if}</p>
     {/if}
     {#if items.length > 0}
       <DropdownMenu.Separator />

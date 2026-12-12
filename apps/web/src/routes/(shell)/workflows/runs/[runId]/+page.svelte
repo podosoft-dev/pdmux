@@ -317,9 +317,9 @@
       {#if run.status === "paused"}
         <p class="text-muted-foreground shrink-0 text-sm" data-testid="workflow-run-paused">{copy.runView.pausedNotice}</p>
       {/if}
-      {#if run.message && !active}
+      {#if (run.message || run.code) && !active}
         <p class={["shrink-0 text-sm", run.status === "failed" ? "text-destructive" : "text-muted-foreground"]} data-testid="workflow-run-message">
-          {#if run.code}<span class="font-mono text-xs">{run.code}</span> · {/if}{run.message}
+          {run.message || copy.runView.noReason}{#if run.code} <span class="text-muted-foreground font-mono text-2xs select-text">{run.code}</span>{/if}
         </p>
       {/if}
 
