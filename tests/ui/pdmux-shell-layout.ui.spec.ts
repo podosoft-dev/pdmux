@@ -1,4 +1,4 @@
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect, workerSession } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { readLayout, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
@@ -294,6 +294,136 @@ test.describe("[TC-PDUI-264] the terminals are one dark slab with 28px heads", (
         const overlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
         expect(overlap, `${a.id} overlaps ${b.id}`).toBeLessThanOrEqual(0.5);
       }
+    }
+    // The name keeps priority: the host gives way first, then the state's words; the name shows
+    // at least eight characters or all of it. Measured before (2026-12-12): 「p…」.
+    const name = await head.locator(".pdmux-pane-target").evaluate((element) => ({
+      text: element.textContent ?? "",
+      shown: element.clientWidth,
+      full: element.scrollWidth,
+    }));
+    const visible = name.full <= name.shown + 1 ? name.text.length : Math.floor((name.shown / name.full) * name.text.length);
+    expect(visible, `only ${visible} characters of ${name.text} show`).toBeGreaterThanOrEqual(Math.min(8, name.text.length));
+    await expect(head.locator(".pdmux-pane-host")).toBeHidden();
+  });
+});
+
+/** Two live panes side by side, the first focused; returns their locators. */
+async function twoPanes(page: Page, request: APIRequestContext): Promise<{ focused: Locator; other: Locator } | null> {
+  const hostId = await onlineHostId(request);
+  if (!hostId) return null;
+  const slot = (id: string) => ({ id, hostId, kind: "attach", backend: "tmux", session: workerSession() });
+  await openGrid(page, request, { slots: [slot("head-1"), slot("head-2")], focusId: "head-1" });
+  const focused = page.locator("[data-pdmux-pane='head-1']");
+  const other = page.locator("[data-pdmux-pane='head-2']");
+  await expect(focused).toBeVisible();
+  await expect(other).toBeVisible();
+  return { focused, other };
+}
+
+test.describe("[TC-PDUI-265] a pane head reads number, kind, session, host", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("the session's name leads at 500 in the foreground; the host follows muted; no #", async ({ page, request }) => {
+    await mockAppearance(page, { theme: "light", locale: "en" });
+    const panes = await twoPanes(page, request);
+    test.skip(!panes, "no online host to attach to");
+    const head = panes!.other.locator(".pdmux-pane-head");
+    const probe = await head.evaluate((element) => {
+      const box = (selector: string) => element.querySelector(selector)?.getBoundingClientRect().left ?? -1;
+      const style = (selector: string) => getComputedStyle(element.querySelector(selector)!);
+      return {
+        number: element.querySelector("[data-pdmux-pane-number]")?.textContent?.trim(),
+        label: element.querySelector(".pdmux-pane-label")?.textContent ?? "",
+        x: [box("[data-pdmux-pane-number]"), box(".pdmux-pane-title-icon"), box(".pdmux-pane-target"), box(".pdmux-pane-host")],
+        nameWeight: style(".pdmux-pane-target").fontWeight,
+        nameColour: style(".pdmux-pane-target").color,
+        hostColour: style(".pdmux-pane-host").color,
+        headColour: getComputedStyle(element).color,
+      };
+    });
+    expect(probe.number).toBe("2");
+    expect(probe.label).not.toContain("#");
+    for (let i = 1; i < probe.x.length; i += 1) expect(probe.x[i], `part ${i} is out of order`).toBeGreaterThan(probe.x[i - 1]!);
+    expect(probe.nameWeight).toBe("500");
+    expect(probe.nameColour, "the name is not the head's foreground").toBe(probe.headColour);
+    expect(probe.hostColour, "the host is as loud as the name").not.toBe(probe.nameColour);
+    // No "input target" mark: the focused head's tone says it.
+    await expect(page.locator("[data-pdmux-pane-state='focused']")).toHaveCount(0);
+  });
+});
+
+test.describe("[TC-PDUI-266] a pane's actions show on hover, keyboard focus or in the focused pane", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("output, zoom and the menu; everything else is in the menu", async ({ page, request }) => {
+    await mockAppearance(page, { theme: "light", locale: "en" });
+    const panes = await twoPanes(page, request);
+    test.skip(!panes, "no online host to attach to");
+    const { focused, other } = panes!;
+    await page.mouse.move(0, 0);
+    await expect(focused.locator("[data-pdmux-history]")).toBeVisible();
+    await expect(other.locator("[data-testid='pane-actions']"), "an idle pane draws its buttons").toBeHidden();
+    await other.locator(".pdmux-pane-head").hover();
+    const shown = await other.locator("[data-testid='pane-actions'] button").evaluateAll((buttons) =>
+      buttons.filter((button) => button.getClientRects().length > 0).map((button) => Object.keys((button as HTMLElement).dataset).find((key) => key.startsWith("pdmux")) ?? ""),
+    );
+    expect(shown).toEqual(["pdmuxHistory", "pdmuxZoom", "pdmuxPaneMore"]);
+    await other.locator("[data-pdmux-pane-more]").click();
+    const menu = page.getByTestId("pane-actions-menu");
+    await expect(menu.locator("[data-pdmux-retarget]")).toBeVisible();
+    await expect(menu.locator("[data-pdmux-scrollback]")).toBeVisible();
+    // The menu it opened keeps them drawn.
+    await menu.hover();
+    await expect(other.locator("[data-pdmux-pane-more]")).toBeVisible();
+    await page.keyboard.press("Escape");
+  });
+});
+
+test.describe("[TC-PDUI-267] the head and the terminal are one surface in the terminal's colours", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("the head wears the terminal theme, the focused head one step lighter, the rule from the same mix", async ({ page, request }) => {
+    await mockAppearance(page, { theme: "light", locale: "en" });
+    await page.addInitScript(() => localStorage.setItem("mode-watcher-mode", "light"));
+    const panes = await twoPanes(page, request);
+    test.skip(!panes, "no online host to attach to");
+    const colours = async (): Promise<{ head: string; focusedHead: string; body: string; rule: string; dark: boolean }> =>
+      page.evaluate(() => {
+        const grid = document.querySelector<HTMLElement>("[data-pdmux-grid]")!;
+        const bg = (element: Element | null) => (element ? getComputedStyle(element).backgroundColor : "");
+        return {
+          head: bg(document.querySelector("[data-pdmux-pane='head-2'] > .pdmux-pane-head")),
+          focusedHead: bg(document.querySelector("[data-pdmux-pane='head-1'] > .pdmux-pane-head")),
+          body: bg(document.querySelector("[data-pdmux-pane='head-2'] .xterm-viewport")),
+          rule: bg(grid),
+          dark: grid.classList.contains("dark"),
+        };
+      });
+    await expect(panes!.other.locator(".xterm-viewport")).toHaveCount(1);
+    const dark = await colours();
+    // Measured before (2026-12-12): the body #2b2b2b under a #09090b head.
+    expect(dark.head, "the head is not the terminal's background").toBe(dark.body);
+    expect(dark.focusedHead).not.toBe(dark.head);
+    expect(dark.rule).not.toBe(dark.head);
+    expect(dark.dark).toBe(true);
+
+    // The light terminal theme turns the whole slab light, controls included.
+    const user = (await (await request.get("/api/auth/get-session")).json()) as { user: { id: string } };
+    await page.evaluate((id) => {
+      const key = `pdmux:terminal-preferences:${id}`;
+      const saved = JSON.parse(localStorage.getItem(key) ?? "null") ?? {};
+      localStorage.setItem(key, JSON.stringify({ fontFamily: "monospace", fontSize: 13, lineHeight: 1, cursorStyle: "auto", cursorBlink: true, ...saved, theme: "light" }));
+    }, user.user.id);
+    try {
+      await page.reload();
+      await expect(panes!.other.locator(".xterm-viewport")).toHaveCount(1);
+      await expect.poll(async () => (await colours()).dark).toBe(false);
+      const light = await colours();
+      expect(light.head).toBe(light.body);
+      expect(light.head).not.toBe(dark.head);
+    } finally {
+      await page.evaluate((id) => localStorage.removeItem(`pdmux:terminal-preferences:${id}`), user.user.id);
     }
   });
 });

@@ -173,6 +173,8 @@ test.describe("pdmux terminal", () => {
     // Destructive actions live behind More, away from the target/output/zoom controls.
     const more = pane.locator("[data-pdmux-pane-more]");
     const chooseClose = async (): Promise<void> => {
+      // The desktop slab draws a pane's buttons on hover or focus.
+      await pane.hover();
       await more.click();
       await page.locator("[data-testid='pane-actions-menu'] [data-pdmux-close]").click();
     };
@@ -263,17 +265,19 @@ test.describe("pdmux terminal", () => {
     // "pane 1 is focused, pane 0 is not" only means something if focus actually moved.
     await focusPane(panes.nth(0));
     await expect(panes.nth(0)).toHaveAttribute("data-pdmux-focused", "true");
-    await expect(panes.nth(0).locator("[data-pdmux-pane-state='focused']")).toBeVisible();
+    // On the desktop slab the focused head's lighter tone says it; there is no "input target" mark.
+    await expect(panes.nth(0).locator("[data-pdmux-pane-state='focused']")).toHaveCount(0);
 
     const target = panes.nth(1);
     await focusPane(target);
     await expect(target).toHaveAttribute("data-pdmux-focused", "true");
     await expect(target).toHaveAttribute("data-pdmux-zoomed", "false");
     await expect(panes.nth(0)).toHaveAttribute("data-pdmux-focused", "false");
-    await expect(target.locator("[data-pdmux-retarget]")).toBeVisible();
     await expect(target.locator("[data-pdmux-history]")).toBeVisible();
     await expect(target.locator("[data-pdmux-zoom]")).toBeVisible();
     await target.locator("[data-pdmux-pane-more]").click();
+    // The head keeps output, zoom and the menu; changing the target is in the menu.
+    await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-retarget]")).toBeVisible();
     await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-detach]")).toBeVisible();
     await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-close]")).toBeVisible();
     await page.keyboard.press("Escape");
@@ -291,7 +295,8 @@ test.describe("pdmux terminal", () => {
       const nodes = [...document.querySelectorAll("[data-pdmux-pane]:not([hidden])")] as HTMLElement[];
       const read = (el: HTMLElement) => {
         const style = getComputedStyle(el);
-        return `${style.borderTopColor}|${style.outlineWidth}|${style.outlineColor}`;
+        const head = getComputedStyle(el.querySelector(".pdmux-pane-head")!);
+        return `${style.borderTopColor}|${style.outlineWidth}|${style.outlineColor}|${head.backgroundColor}`;
       };
       const focused = nodes.find((n) => n.dataset.pdmuxFocused === "true");
       const other = nodes.find((n) => n.dataset.pdmuxFocused !== "true");
@@ -569,7 +574,9 @@ test.describe("pdmux terminal", () => {
     // then "add terminal" has no cell to fill and quietly does nothing. The layout
     // captured above is put back at the end, so borrowing a cell costs the user nothing.
     const firstPane = await ensureGridPane(page, host);
-    await firstPane.locator("[data-pdmux-retarget]").click();
+    await firstPane.hover();
+    await firstPane.locator("[data-pdmux-pane-more]").click();
+    await page.locator("[data-testid='pane-actions-menu'] [data-pdmux-retarget]").click();
     const picker = page.locator("[data-pdmux-popover='target-picker']");
     await expect(picker).toBeVisible();
     await picker.locator(`[data-pdmux-host='${host.id}']`).click();

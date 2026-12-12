@@ -2078,26 +2078,37 @@ button.pdmux-card-pane:focus-visible {
 }
 
 /*
- * The slab (2026-12 redesign, B): the dashboard's grid at desktop widths is one dark surface.
- * Cells sit flush with a 1px rule between them, so the space between cards is terminal again;
- * every head is 28px, the height of its 28px controls. Dark in either theme because the grid
- * carries the `dark` class (TerminalGrid `slab`), which is also what turns the app's controls
- * in a head dark. Measured before (1440×900, four cells, list closed): 8px gaps, 1px borders and
- * 8px corners around each card and a 30px head.
+ * The slab (2026-12 redesign, B): the dashboard's grid at desktop widths is one surface in the
+ * TERMINAL's colours. Cells sit flush with a 1px rule between them, so the space between cards is
+ * terminal again; every head is 28px, the height of its 28px controls.
+ *
+ * ONE PALETTE: `--pdmux-slab-bg`/`--pdmux-slab-fg` are the xterm theme's background and foreground
+ * (TerminalGrid `slab`), and every colour below is mixed from those two. Measured before
+ * (2026-12-12, pdmux theme): the body was #2b2b2b and the head #09090b, a second dark from the
+ * page's palette, so head and terminal read as two things. The pane is `.pdmux` and re-declares
+ * the package's tokens, hence the overrides sit on the pane itself.
  */
 .pdmux-grid[data-pdmux-slab] {
+	--pdmux-slab-surface: var(--pdmux-slab-bg, var(--pdmux-term-bg));
+	--pdmux-slab-ink: var(--pdmux-slab-fg, var(--pdmux-term-fg));
 	gap: 1px;
-	background: var(--pdmux-line);
+	background: color-mix(in oklab, var(--pdmux-slab-ink) 14%, var(--pdmux-slab-surface));
 }
 
 .pdmux-grid[data-pdmux-slab] > .pdmux-pane {
+	--pdmux-term-bg: var(--pdmux-slab-surface);
+	--pdmux-bg: var(--pdmux-slab-surface);
+	--pdmux-card: var(--pdmux-slab-surface);
+	--pdmux-fg: var(--pdmux-slab-ink);
+	/* 68% of the way to the ink: 4.5:1 or better on every built-in terminal theme. */
+	--pdmux-muted: color-mix(in oklab, var(--pdmux-slab-ink) 68%, var(--pdmux-slab-surface));
+	--pdmux-line: color-mix(in oklab, var(--pdmux-slab-ink) 14%, var(--pdmux-slab-surface));
+	--pdmux-hover: color-mix(in oklab, var(--pdmux-slab-ink) 10%, var(--pdmux-slab-surface));
 	border: 0;
 	border-radius: 0;
-	background: var(--pdmux-term-bg);
-}
-
-.pdmux-grid[data-pdmux-slab] > .pdmux-pane-empty {
-	background: var(--pdmux-bg);
+	outline: 0;
+	background: var(--pdmux-slab-surface);
+	color: var(--pdmux-slab-ink);
 }
 
 .pdmux-grid[data-pdmux-slab] > .pdmux-pane > .pdmux-pane-head {
@@ -2105,6 +2116,87 @@ button.pdmux-card-pane:focus-visible {
 	height: 28px;
 	flex: none;
 	padding: 0 2px 0 8px;
+	font-size: var(--pdmux-text-xs);
+	background: var(--pdmux-slab-surface);
+}
+
+/* Focus is the head one step lighter than the terminal; no outline, no accent. */
+.pdmux-grid[data-pdmux-slab] > .pdmux-pane.pdmux-focused > .pdmux-pane-head {
+	background: color-mix(in oklab, var(--pdmux-slab-ink) 10%, var(--pdmux-slab-surface));
+}
+
+.pdmux-grid[data-pdmux-slab] > .pdmux-pane[data-pdmux-attention='true'] > .pdmux-pane-head {
+	background: color-mix(in oklab, var(--pdmux-warning) 16%, var(--pdmux-slab-surface));
+}
+
+.pdmux-grid[data-pdmux-slab] .pdmux-pane-label {
+	gap: 6px;
+}
+
+/* The pane's number: the chip the list's row wears, so the list's number points here. */
+.pdmux-pane-number {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	min-width: 16px;
+	height: 16px;
+	padding: 0 2px;
+	border: 1px solid var(--pdmux-line);
+	border-radius: var(--pdmux-radius-sm);
+	color: var(--pdmux-muted);
+	font-size: var(--pdmux-text-2xs);
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+}
+
+/* The session's name leads and keeps its room: the host gives way first (it hides below 420px),
+   then the state's words (below 360px, the rule further down), and only then the name. Its floor
+   is eight characters or all of it. */
+.pdmux-grid[data-pdmux-slab] .pdmux-pane-target {
+	flex: 0 1 auto;
+	min-width: 0;
+	color: var(--pdmux-fg);
+	font-weight: 500;
+}
+
+.pdmux-grid[data-pdmux-slab] .pdmux-pane-host {
+	color: var(--pdmux-muted);
+	font-weight: 400;
+}
+
+@container (max-width: 420px) {
+	.pdmux-grid[data-pdmux-slab] .pdmux-pane-host {
+		display: none;
+	}
+}
+
+/* State marks are quiet: an icon and a word, no outline, no fill. */
+.pdmux-grid[data-pdmux-slab] .pdmux-pane-activity,
+.pdmux-grid[data-pdmux-slab] .pdmux-pane-state {
+	border-color: transparent;
+	background: transparent;
+	padding-inline: 2px;
+	font-weight: 400;
+	animation: none;
+}
+
+/* The pane's actions show where a pointer or the keyboard is, and in the focused pane; a menu they
+   opened keeps them; a finger has no hover, so on touch they always show. */
+.pdmux-grid[data-pdmux-slab] > .pdmux-pane .pdmux-pane-acts {
+	display: none;
+}
+
+.pdmux-grid[data-pdmux-slab] > .pdmux-pane:is(:hover, :focus-within, .pdmux-focused) .pdmux-pane-acts,
+.pdmux-grid[data-pdmux-slab] > .pdmux-pane .pdmux-pane-acts:has([data-state='open']) {
+	display: flex;
+}
+
+@media (pointer: coarse) {
+	.pdmux-grid[data-pdmux-slab] > .pdmux-pane .pdmux-pane-acts {
+		display: flex;
+	}
 }
 
 .pdmux-pane.pdmux-dragging {

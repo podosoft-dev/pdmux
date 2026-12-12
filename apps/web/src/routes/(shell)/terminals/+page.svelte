@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { desktopTerminalSurface } from "#lib/desktop/terminal-preferences.svelte.js";
+  import { desktopTerminalSurface, terminalPreferences } from "#lib/desktop/terminal-preferences.svelte.js";
   /**
    * The dashboard's own half of the shell: terminals and the commit graph.
    *
@@ -20,7 +20,7 @@
   import "@xterm/xterm/css/xterm.css";
   import { onMount, untrack } from "svelte";
   import { page as appPage } from "$app/state";
-  import { SplitHandle, TerminalGrid, TerminalTargetPicker } from "@pdmux/ui";
+  import { SplitHandle, TerminalGrid, TerminalTargetPicker, terminalPalette } from "@pdmux/ui";
   import type { FsDirView, PickerTarget, TerminalPaneActionContext } from "@pdmux/ui";
   import { MediaQuery } from "svelte/reactivity";
   import {
@@ -121,6 +121,12 @@
   // live media query is what may change afterwards, and re-seeding from a loader re-run
   // would fight it.
   const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`, untrack(() => data.phoneHint));
+  /** The desktop slab wears the terminal theme the user chose: one surface, head and terminal. */
+  const slabTheme = $derived.by(() => {
+    const theme = terminalPreferences.value.theme;
+    const palette = terminalPalette(theme);
+    return { background: palette.background ?? "#2b2b2b", foreground: palette.foreground ?? "#d2d2d2", dark: theme !== "light" };
+  });
   const coarse = new MediaQuery("pointer: coarse");
   /**
    * Whether the commit panel is mounted in the dock region. On a desktop that is the dock
@@ -419,6 +425,7 @@
   <TerminalPaneActions
     {actions}
     compact={stacked.current}
+    slim={!stacked.current}
     host={hostById.get(actions.slot.hostId)}
     canManage={data.canManage}
     now={shell.feed.now}
@@ -452,7 +459,7 @@
   <TerminalGrid
     createSurface={desktopTerminalSurface}
     layout={viewLayout}
-    slab={!stacked.current}
+    slab={stacked.current ? false : slabTheme}
     onScreen={!stacked.current || shell.view === "terminal"}
     keyBar={coarse.current}
     hosts={grid}

@@ -97,11 +97,14 @@
 		/** Every pane is cut off from the server; see `TerminalPane`'s `connectionLost`. */
 		connectionLost?: boolean;
 		/**
-		 * Draw the grid as one dark slab: cells flush, 1px rules between them, 28px heads. The
-		 * subtree takes the `dark` class, so the app's controls in a head (shadcn) and this
-		 * package's palette both read their dark values whatever the page's theme.
+		 * Draw the grid as one slab in the terminal's own colours: cells flush, 1px rules between
+		 * them, 28px heads. `background` and `foreground` are the terminal theme's (the xterm
+		 * theme the user chose); every head, rule and muted word is mixed from those two, so the
+		 * head and the terminal under it are one surface. `dark` puts the `dark` class on the
+		 * subtree, so the app's controls in a head (shadcn) read their dark values on a dark
+		 * terminal whatever the page's theme.
 		 */
-		slab?: boolean;
+		slab?: false | { background: string; foreground: string; dark: boolean };
 		/** The same per host, when the app can tell hosts apart; it wins over `connectionLost`. */
 		connectionLostFor?: (hostId: string) => boolean;
 		/** Passed straight to the pane — `null` means the ask failed. See `TerminalPane`. */
@@ -270,9 +273,9 @@
 
 <div
 	class="pdmux pdmux-grid"
-	class:dark={slab}
+	class:dark={slab && slab.dark}
 	bind:this={root}
-	style="--pdmux-cols:{columns}"
+	style="--pdmux-cols:{columns}{slab ? `;--pdmux-slab-bg:${slab.background};--pdmux-slab-fg:${slab.foreground}` : ''}"
 	data-pdmux-grid
 	data-pdmux-slab={slab ? '' : undefined}
 	data-pdmux-mode={layout.mode}
@@ -297,6 +300,7 @@
 			stackAnchor={stackAnchor === null || cellIndexOf(slot.id) === stackAnchor}
 			{onScreen}
 			{keyBar}
+			slab={Boolean(slab)}
 			{solo}
 			order={Math.max(0, windowPosition(slot.id))}
 			dragging={dragFrom === cellIndexOf(slot.id)}

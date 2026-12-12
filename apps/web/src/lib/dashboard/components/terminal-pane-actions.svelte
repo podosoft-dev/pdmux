@@ -36,6 +36,7 @@
   let {
     actions,
     compact = false,
+    slim = false,
     host,
     canManage = false,
     now = Date.now(),
@@ -46,6 +47,11 @@
   }: {
     actions: TerminalPaneActionContext;
     compact?: boolean;
+    /**
+     * The desktop slab's head: output, zoom and the menu only. Change target and scroll mode
+     * move into the menu, which keeps every action the head had one press further away.
+     */
+    slim?: boolean;
     /** The pane's host — only consulted for its machine, when a provider manages one. */
     host?: HostView;
     canManage?: boolean;
@@ -57,6 +63,7 @@
   } = $props();
 
   const i18n = getI18n();
+  let moreButton = $state<HTMLElement | null>(null);
   const buttonClass = $derived(compact ? "size-11" : "size-7");
 
   // Only a session pdmux can name — a native UUID or a tmux id — can be allowed.
@@ -125,7 +132,7 @@
         <Tooltip.Content side="bottom">{automationLabel}</Tooltip.Content>
       </Tooltip.Root>
     {/if}
-    {#if !standalone}
+    {#if !standalone && !slim}
     <Tooltip.Root>
       <Tooltip.Trigger>
         {#snippet child({ props })}
@@ -146,7 +153,7 @@
     </Tooltip.Root>
     {/if}
 
-    {#if !compact && actions.canScrollback}
+    {#if !compact && !slim && actions.canScrollback}
       <Tooltip.Root>
         <Tooltip.Trigger>
           {#snippet child({ props })}
@@ -220,6 +227,7 @@
         {#snippet child({ props })}
           <Button
             {...props}
+            bind:ref={moreButton}
             variant="ghost"
             size="icon-sm"
             class={buttonClass}
@@ -234,6 +242,20 @@
       <!-- ⚠ CAPPED TO THE SPACE THERE IS: with the automation rows this menu is ~475px, more
            than a bottom pane has above it, and uncapped it ran off the top of the window. -->
       <DropdownMenu.Content align="end" class="w-52 max-h-(--bits-dropdown-menu-content-available-height)" data-testid="pane-actions-menu">
+        {#if slim && !standalone}
+          <!-- The picker opens where the head's button was: on the menu's own trigger. -->
+          <DropdownMenu.Item onSelect={() => { if (moreButton) actions.retarget(moreButton); }} data-pdmux-retarget>
+            <ReplaceIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.retarget}
+          </DropdownMenu.Item>
+        {/if}
+        {#if slim && actions.canScrollback}
+          <DropdownMenu.CheckboxItem checked={actions.scrollMode} onCheckedChange={() => actions.toggleScrollback()} data-pdmux-scrollback>
+            <ChevronsUpDownIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.scrollback}
+          </DropdownMenu.CheckboxItem>
+        {/if}
+        {#if slim && (!standalone || actions.canScrollback)}
+          <DropdownMenu.Separator />
+        {/if}
         {#if onRenameSession && (actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell"}
           <DropdownMenu.Item onSelect={() => onRenameSession?.(actions.slot)} data-pdmux-rename-session>
             <PencilIcon class="mr-2 size-4" />{i18n.t.sessionRename.title}

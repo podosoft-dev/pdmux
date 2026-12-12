@@ -38,6 +38,8 @@ test("[TC-PDUI-237] [TC-PDUI-236] [TC-PDTERM-022] personal names and colored tag
     return JSON.parse(execFileSync(binary, ["session", "list", "--root", nativeRoot, "--json"], { encoding: "utf8", windowsHide: true }));
   }
   async function geometry(pane: Locator) {
+    // The desktop slab draws a pane's buttons on hover or focus; measure them drawn.
+    if (!(await pane.locator(".pdmux-pane-acts").isVisible())) await pane.locator(".pdmux-pane-head").hover();
     const result = await pane.evaluate(element => {
       const rect = (selector: string) => element.querySelector(selector)?.getBoundingClientRect().toJSON();
       return { pane: element.getBoundingClientRect().toJSON(), header: rect(".pdmux-pane-head"), caption: rect(".pdmux-pane-caption"), actions: rect(".pdmux-pane-acts"), surface: rect("[data-pdmux-surface]"), viewport: { width: innerWidth, height: innerHeight }, documentWidth: document.documentElement.scrollWidth };

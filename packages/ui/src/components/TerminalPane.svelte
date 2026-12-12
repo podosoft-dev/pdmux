@@ -39,6 +39,7 @@
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import XIcon from '@lucide/svelte/icons/x';
 	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
+	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 	import FocusIcon from '@lucide/svelte/icons/focus';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import ActivityIcon from './ActivityIcon.svelte';
@@ -88,6 +89,12 @@
 		onScreen?: boolean;
 		/** Show the soft-keyboard helper row under the terminal. */
 		keyBar?: boolean;
+		/**
+		 * The pane is a cell of the desktop slab (TerminalGrid `slab`): its head reads
+		 * `[number] [kind] session · host`, the session's name first, and drops the
+		 * "input target" mark — the focused head's lighter tone says it.
+		 */
+		slab?: boolean;
 		/**
 		 * True when the grid is showing exactly ONE cell — a phone's stacked shell, `tab`
 		 * mode, a zoom. Then this pane IS the pane the user is looking at, which is what
@@ -215,6 +222,7 @@
 		stackAnchor = true,
 		onScreen = true,
 		keyBar = false,
+		slab = false,
 		solo = false,
 		order = 0,
 		dragging = false,
@@ -908,11 +916,18 @@
 		<span class="pdmux-pane-heading">
 			<span class="pdmux-pane-caption">
 			<span class="pdmux-pane-label" title={identityLabel}>
+				{#if slab}
+					<!-- The same number the list's row shows, so that number has something to point at. -->
+					<span class="pdmux-pane-number" data-pdmux-pane-number>{index + 1}</span>
+					{#if activityView?.ai}<SparklesIcon class="pdmux-pane-title-icon" aria-hidden="true" />{:else}<SquareTerminalIcon class="pdmux-pane-title-icon" aria-hidden="true" />{/if}
+					<span class="pdmux-pane-target">{targetName}</span><span class="pdmux-pane-host">{hostName}</span>
+				{:else}
 				<SquareTerminalIcon class="pdmux-pane-title-icon" aria-hidden="true" />
 				<span class="pdmux-pane-index">#{index + 1}</span>
 				<span class="pdmux-pane-host">{hostName}</span><span class="pdmux-pane-separator" aria-hidden="true"
 					>·</span
 				><span class="pdmux-pane-target">{targetName}</span>
+				{/if}
 				{#if ephemeral}
 				{#if warning}{@render warning()}{:else}<span
 					class="pdmux-pane-ephemeral"
@@ -956,7 +971,7 @@
 					<MinimizeIcon aria-hidden="true" />
 					<span class="pdmux-pane-state-label">{tr('pdmux.pane.zoomed', 'Zoomed')}</span>
 				</span>
-			{:else if focused}
+			{:else if focused && !slab}
 				<span
 					class="pdmux-pane-state"
 					data-pdmux-pane-state="focused"

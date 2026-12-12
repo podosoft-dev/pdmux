@@ -160,7 +160,10 @@ try {
     await web.keyboard.press("Escape");
     await api(web, `/api/hosts/${remote.id}/collect`, "POST", { what: "heartbeat" });
     await until(() => api(desktop, "/api/hosts"), hosts => hosts.find(host => host.id === mirrored.id)?.sessions.filter(session => session.name === "shared-size").length === 2, "same-name native and tmux sessions advertised together");
-    await desktop.locator("[data-pdmux-retarget]").click();
+    // The desktop slab keeps "change target" in the pane's menu, beside output and zoom.
+    await desktop.locator("[data-pdmux-pane]").first().hover();
+    await desktop.locator("[data-pdmux-pane-more]").first().click();
+    await desktop.locator('[data-testid="pane-actions-menu"] [data-pdmux-retarget]').click();
     const picker = desktop.locator('[data-pdmux-popover="target-picker"]');
     await until(() => picker.locator('[data-pdmux-session="shared-size"]').count(), count => count === 2, "picker keeps both engines with the same name");
     assert.equal(await picker.locator('[data-pdmux-session="shared-size"][data-pdmux-backend="native"]').count(), 1);
