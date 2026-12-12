@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A workflow run that only looked is not announced. A run says it started when it first
+  does something (changes an issue, runs a command, asks a person, any request but a
+  `GET`), and says it succeeded only if it did. A schedule that polls an empty issue
+  queue every 30 minutes used to send "started" and "succeeded" to its chat every time.
+  Failures are announced as before, so a check that cannot reach its tracker still says so.
 - Workflows can work with GitHub and Jira issues. A connection now has a kind: an HTTP
   API, GitHub, or Jira (Cloud or Data Center). The new `issue.find` step takes the next
   open issue that matches a project, labels and an author (and JQL on Jira), branching on

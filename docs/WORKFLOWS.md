@@ -469,7 +469,7 @@ until something reports it:
 | `accountOf(host, program)` — the account a CLI uses | no account slot is held |
 | `coresOf(host)` — the CPU count | the load gate uses CPU percent |
 | `notifier` — where a `notify` goes | `notify` is skipped. With PodoKit's notifier it is the `workflow.notify` event |
-| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons |
+| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, a `GET` request, `condition`, `delay`) sends no started or succeeded notice; failures are always sent |
 
 **One API replica.** Like session dispatch, the engine relies on the agent sockets and command
 answers held in the API process.
@@ -480,7 +480,7 @@ answers held in the API process.
 |---|---|
 | `/workflows` — list | every workflow, its trigger, switch, last run and the day's counts; the template gallery and import |
 | `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
-| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections |
+| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections. |
 | Settings → AI programs | the built-in and the organization's programs, what each can be asked for, and add, change and delete for administrators ([AUTOMATION.md](AUTOMATION.md) §2.1) |
 | Settings → Connections | the organization's HTTP connections: name, base URL, methods, header names; add, change and delete for administrators. A saved header value is never shown |
 | `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first |

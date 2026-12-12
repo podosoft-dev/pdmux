@@ -544,7 +544,7 @@ every event with its default severity; the names are a contract with saved rules
 | `session.restarted` | when a session name returns under a new engine id |
 | `usage.threshold` | once per usage window and reset, at `PDMUX_NOTIFY_USAGE_PCT` used (default 90, 0 = off) |
 | `host.offline` | once per outage, after `PDMUX_NOTIFY_OFFLINE_AFTER_SEC` of silence (default 300, at least 60) |
-| `workflow.run.*`, `workflow.step.failed` | run started, succeeded, failed, cancelled, needs attention; a failed step |
+| `workflow.run.*`, `workflow.step.failed` | run started, succeeded, failed, cancelled, needs attention; a failed step. A run that only looked (`issue.find`, a `GET`, `condition`, `delay`) sends no started or succeeded, so a schedule polling an empty queue is silent until it finds something or fails |
 | `workflow.approval.requested` / `.decided` | an approval waits; somebody decided it |
 | `workflow.notify` | a workflow's notify step, with the level its author chose |
 

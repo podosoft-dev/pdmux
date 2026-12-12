@@ -55,6 +55,7 @@ import type {
   WorkflowVersion,
   WorkflowWakeKind,
 } from "./workflow.entity";
+import { nodeActs, stepActs } from "./run-acts";
 
 /** A run's arrival: a webhook delivery, a schedule's firing, a manual start. Deduplicated by delivery id. */
 export const FLOW_START_JOB = "pdmux.flow.start";
@@ -637,9 +638,12 @@ export class WorkflowEngine {
       { status: "running", revision: run.revision + 1, ownerTier: tier, startedAt: this.date(), updatedAt: this.date() },
     );
     if (!moved.affected) return;
-    this.event((events) => events.run(run, "running", null));
     const trigger = triggerOf(definition);
-    if (trigger && !(await this.repos.steps.findOne({ where: { runId: run.id, nodeId: trigger.id } }))) {
+    const opened = trigger ? await this.repos.steps.findOne({ where: { runId: run.id, nodeId: trigger.id } }) : null;
+    // A start a person approved has already asked somebody, so it is announced now. Any
+    // other run is announced by `advance` when it first acts (run-acts.ts).
+    if (opened?.decision) this.event((events) => events.run(run, "running", null));
+    if (trigger && !opened) {
       // The body stays on the run, where templates read it; a step's output is shown on screens.
       await this.insertStep(run, trigger, { status: "succeeded", startedAt: this.date(), finishedAt: this.date(), output: { type: run.trigger } });
     }
@@ -749,10 +753,17 @@ export class WorkflowEngine {
       await this.finishRun(run, "failed", step?.code ?? "STEP_FAILED", `${failed}: ${step?.message ?? "failed"}`);
       return;
     }
+    // ⚠ A RUN IS ANNOUNCED WHEN IT FIRST ACTS, NOT WHEN IT STARTS. A schedule that looks
+    // at an empty queue and stops sends nothing (run-acts.ts); a failure still does.
+    let acted = steps.some((step) => stepActs(step, definition));
     for (const nodeId of frontier.ready) {
       const node = definition.nodes.find((candidate) => candidate.id === nodeId);
       if (!node) continue;
       const created = await this.insertStep(run, node, { status: "queued" });
+      if (created && !acted && nodeActs(node)) {
+        acted = true;
+        this.event((events) => events.run(run, "running", null));
+      }
       if (created) await this.wake(created);
     }
     if (frontier.complete) await this.finishRun(run, "succeeded", null, null);
@@ -2035,7 +2046,8 @@ export class WorkflowEngine {
       targetId: run.workflowId,
       metadata: { runId: run.id, code },
     });
-    this.event((events) => events.run(run, status, code));
+    // A run that only looked was never announced, so its success is not news either.
+    if (status !== "succeeded" || (await this.acted(run, steps))) this.event((events) => events.run(run, status, code));
     this.changed(run.organizationId);
     await this.refreshWatch();
     await this.wakeQueuedRuns(run);
@@ -2054,6 +2066,16 @@ export class WorkflowEngine {
   }
 
   // ---------------------------------------------------------------- waking
+
+  /** Whether any of a run's steps acted; a definition that cannot be read counts as acted. */
+  private async acted(run: WorkflowRun, steps: WorkflowStep[]): Promise<boolean> {
+    try {
+      const { definition } = await this.runDefinition(run);
+      return steps.some((step) => stepActs(step, definition));
+    } catch {
+      return true;
+    }
+  }
 
   private async insertStep(run: Pick<WorkflowRun, "id" | "organizationId">, node: WorkflowNode, fields: Partial<WorkflowStep>): Promise<string | null> {
     const id = randomUUID();

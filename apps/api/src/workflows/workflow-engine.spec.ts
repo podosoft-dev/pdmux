@@ -27,6 +27,7 @@ import { PdmuxNotices, type PdmuxNotice } from "../notifications/pdmux-notices";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
 import { EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, requiredTier, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { nodeActs, stepActs } from "./run-acts";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
 
 const ORG = "personal:owner";
@@ -189,20 +190,22 @@ function viewOf(host: FakeHost, dispatch: FakeDispatch): HostView {
   } as unknown as HostView;
 }
 
+/** The notices a harness's engine sends, as the notifier would get them. */
+function noticesFor(h: Harness): { sent: PdmuxNotice[]; notices: WorkflowNotices } {
+  const sent: PdmuxNotice[] = [];
+  const notices = new WorkflowNotices({ emit: async (notice) => { sent.push(notice); } }, {
+    workflows: h.db.getRepository(Workflow),
+    steps: h.db.getRepository(WorkflowStep),
+    authority: { ceilingFor: async (userId) => h.state.tiers.get(userId) ?? null },
+    decide: (step, option, by) => h.engine.decide(step, option, by),
+    userName: async (userId) => (userId === "owner" ? "Owner" : null),
+    now: () => h.clock.now,
+  });
+  h.engine.setPorts({ notifier: notices, events: notices });
+  return { sent, notices };
+}
+
 describe("[TC-PDNOTIFY-004] run, step and approval transitions become workflow events", () => {
-  function noticesFor(h: Harness): { sent: PdmuxNotice[]; notices: WorkflowNotices } {
-    const sent: PdmuxNotice[] = [];
-    const notices = new WorkflowNotices({ emit: async (notice) => { sent.push(notice); } }, {
-      workflows: h.db.getRepository(Workflow),
-      steps: h.db.getRepository(WorkflowStep),
-      authority: { ceilingFor: async (userId) => h.state.tiers.get(userId) ?? null },
-      decide: (step, option, by) => h.engine.decide(step, option, by),
-      userName: async (userId) => (userId === "owner" ? "Owner" : null),
-      now: () => h.clock.now,
-    });
-    h.engine.setPorts({ notifier: notices, events: notices });
-    return { sent, notices };
-  }
   const settle = (): Promise<void> => Bun.sleep(20);
 
   it("announces start, approval, decision, the notify node and the end, and an approval button decides as its owner", async () => {
@@ -1649,5 +1652,112 @@ describe("[TC-PDFLOW-036] issue steps speak to a tracker through its connection"
   it("is an operator's act, as a request is", () => {
     expect(requiredTier({ type: "issue.find", config: {} })).toBe("operate");
     expect(requiredTier({ type: "issue.update", config: {} })).toBe("operate");
+  });
+});
+
+describe("[TC-PDNOTIFY-010] a run that only looked is not announced", () => {
+  const settle = (): Promise<void> => Bun.sleep(20);
+  const tracker = (overrides: Partial<ResolvedConnection> = {}): ResolvedConnection =>
+    connection("github", "https://api.github.com", { methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github", internal: false, ...overrides });
+  const ISSUE = { number: 5, title: "Crash on save", body: "Steps", html_url: "https://github.com/acme/app/issues/5", labels: [{ name: "ready" }], state: "open", user: { login: "octo" } };
+  // The shape of the issue workflow that asked for this: look every 30 minutes, act only on a find.
+  const queue = (): Json =>
+    definition(
+      [
+        { id: "find", type: "issue.find", config: { connection: "github", project: "acme/app", labels: ["ready"] } },
+        { id: "claim", type: "issue.update", config: { connection: "github", issue: "{{ nodes.find.output.key }}", addLabels: ["working"], removeLabels: ["ready"] } },
+      ],
+      [["start", "find"], ["find", "claim", "found"]],
+    );
+  const eventsOf = (sent: PdmuxNotice[], runId: string): string[] =>
+    sent.filter((notice) => notice.path === `/workflows/runs/${runId}`).map((notice) => notice.event);
+
+  it("sends nothing for an empty queue, and announces a found issue once, when it is claimed", async () => {
+    let open: unknown[] = [];
+    const h = await httpHarness([tracker()], async (request) => {
+      const json = request.method === "GET" ? open : [];
+      return { status: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify(json)), truncated: false, address: "203.0.113.1" };
+    });
+    const { sent } = noticesFor(h);
+    const empty = await started(h, queue());
+    await settleHttp(h);
+    await settle();
+    expect((await h.run(empty.runId)).status).toBe("succeeded");
+    expect((await h.steps(empty.runId)).get("find")).toMatchObject({ branch: "none" });
+    expect(eventsOf(sent, empty.runId), "a run that changed nothing was announced").toEqual([]);
+
+    open = [ISSUE];
+    const found = await started(h, queue());
+    await settleHttp(h);
+    await settleHttp(h);
+    await settle();
+    expect((await h.run(found.runId)).status).toBe("succeeded");
+    expect(eventsOf(sent, found.runId)).toEqual(["workflow.run.started", "workflow.run.succeeded"]);
+  });
+
+  it("says a run that only looked failed, without saying it started", async () => {
+    const h = await httpHarness([tracker({ kind: "http" })], async () => {
+      throw new Error("nothing is sent through a plain connection");
+    });
+    const { sent } = noticesFor(h);
+    const { runId } = await started(h, queue());
+    await h.drain();
+    await settle();
+    expect((await h.run(runId)).status).toBe("failed");
+    expect(eventsOf(sent, runId)).toEqual(["workflow.step.failed", "workflow.run.failed"]);
+  });
+
+  it("takes a GET and a condition as looking, and any other method as acting", async () => {
+    const h = await httpHarness([connection("api", "https://api.example")], async () =>
+      ({ status: 200, headers: { "content-type": "application/json" }, body: Buffer.from("{}"), truncated: false, address: "203.0.113.1" }));
+    const { sent } = noticesFor(h);
+    const look = (method: string): Json => definition(
+      [
+        { id: "call", type: "http.request", config: { connection: "api", method, path: "/status" } },
+        { id: "check", type: "condition", config: { left: "{{ nodes.call.output.status }}", op: "eq", right: "200" } },
+      ],
+      [["start", "call"], ["call", "check"]],
+    );
+    const get = await started(h, look("GET"));
+    await settleHttp(h);
+    await settle();
+    expect((await h.run(get.runId)).status).toBe("succeeded");
+    expect(eventsOf(sent, get.runId)).toEqual([]);
+
+    const post = await started(h, look("POST"));
+    await settleHttp(h);
+    await settle();
+    expect((await h.run(post.runId)).status).toBe("succeeded");
+    expect(eventsOf(sent, post.runId)).toEqual(["workflow.run.started", "workflow.run.succeeded"]);
+  });
+
+  it("announces a start a person approved, even when the run then only looks", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const hook = definition([{ id: "later", type: "delay", config: { ms: 1_000 } }], [["start", "later"]]);
+    (hook.nodes as Json[])[0] = { id: "start", type: "trigger.webhook", config: {}, position: at };
+    const workflow = await h.service.create(ORG, OWNER, hook);
+    const { token } = await h.service.rotateWebhook(ORG, workflow.id, OWNER);
+    const { run } = await h.service.receiveWebhook(token, new Headers(), "{}", async () => true);
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, approval?.stepId ?? "", OWNER, "approve");
+    await h.drain();
+    await h.pass(1_000);
+    await settle();
+    expect((await h.run(run.id)).status).toBe("succeeded");
+    expect(eventsOf(sent, run.id)).toEqual(["workflow.approval.requested", "workflow.approval.decided", "workflow.run.started", "workflow.run.succeeded"]);
+  });
+
+  it("acts for every node type it does not know to only look", () => {
+    expect(nodeActs({ type: "trigger.schedule", config: {} })).toBe(false);
+    for (const type of ["condition", "delay", "issue.find"]) expect(nodeActs({ type, config: {} }), type).toBe(false);
+    expect(nodeActs({ type: "http.request", config: { method: "GET" } })).toBe(false);
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) expect(nodeActs({ type: "http.request", config: { method } }), method).toBe(true);
+    for (const type of ["issue.update", "host.exec", "approval", "notify", "session.pick", "agent.start", "agent.prompt", "agent.wait", "session.screen", "lease.release", "some.future"]) {
+      expect(nodeActs({ type, config: {} }), type).toBe(true);
+    }
+    const nodes = [{ id: "look", type: "condition", config: {}, position: at }];
+    expect(stepActs({ nodeId: "look", decision: null }, { nodes })).toBe(false);
+    expect(stepActs({ nodeId: "gone", decision: null }, { nodes })).toBe(true);
   });
 });
