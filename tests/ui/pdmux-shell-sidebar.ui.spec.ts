@@ -373,6 +373,10 @@ test.describe("[TC-PDWEB-085] the list's states, gone hosts, selection and row m
     expect(probe.onlineName).not.toBe(probe.goneName);
     expect(probe.goneText).toBe("disconnected 2h");
     expect(probe.neverText).toBe("never connected");
+    // An open gone host is one row: no "no sessions" line under the head that says it is gone
+    // (2026-12 review, d). Measured before: the line was there.
+    await expand(page, GONE.id as string);
+    await expect(list.locator(`[data-pdmux-sessions='${String(GONE.id)}'] [data-pdmux-empty='sessions']`)).toHaveCount(0);
     // One 1px line between the list and the content, no 6px gutter (measured before: 288 → 294).
     expect(probe.mainLeft - probe.listRight).toBe(0);
   });

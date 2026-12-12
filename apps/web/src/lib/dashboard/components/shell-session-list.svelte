@@ -584,7 +584,9 @@
         {#each sessions as session (session.key)}
           <li>{@render sessionRow(session, false)}</li>
         {:else}
-          {#if !filtering}
+          <!-- An offline host's head already says it is gone; "no sessions" under it would be a
+               second row saying nothing it can know (2026-12 review, d). -->
+          {#if !filtering && state !== "offline"}
             <li class="text-muted-foreground flex h-7.5 items-center ps-10.5 text-2xs" data-pdmux-empty="sessions">{copy.noSessions}</li>
           {/if}
         {/each}
