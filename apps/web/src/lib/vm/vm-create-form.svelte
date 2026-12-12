@@ -27,10 +27,19 @@
     providers,
     onCreated,
     onCancel,
+    formId,
+    ready = $bindable(false),
   }: {
     providers: VmProviderView[];
     onCreated: (created: CreatedVm) => Promise<void> | void;
     onCancel: () => void;
+    /**
+     * Set by a container that draws the buttons itself (the hosts edit panel's footer submits
+     * this form by id): the form then has no buttons of its own. One place for buttons.
+     */
+    formId?: string;
+    /** Whether the form can be submitted now — for the container's own button. */
+    ready?: boolean;
   } = $props();
 
   const i18n = getI18n();
@@ -47,6 +56,9 @@
   let memoryGb = $state("");
   let diskGb = $state("");
   let saving = $state(false);
+  $effect(() => {
+    ready = canSave && !saving;
+  });
 
   const provider = $derived(providers.find((entry) => entry.id === providerId) ?? null);
   const templates = $derived(catalog?.templates ?? []);
@@ -114,7 +126,7 @@
   }
 </script>
 
-<form onsubmit={submit} class="flex flex-col gap-3" data-testid="vm-create">
+<form id={formId} onsubmit={submit} class="flex flex-col gap-3" data-testid="vm-create">
   <p class="text-muted-foreground text-sm">{i18n.t.vm.create.hint}</p>
   <div class="flex flex-col gap-1.5">
     <Label for="vm-create-label">{i18n.t.dash.hosts.label}</Label>
@@ -167,8 +179,10 @@
       <Input id="vm-create-disk" inputmode="numeric" bind:value={diskGb} data-testid="vm-create-disk" />
     </div>
   </div>
-  <Dialog.Footer>
-    <Button type="button" variant="outline" onclick={onCancel}>{i18n.t.dash.form.cancel}</Button>
-    <Button type="submit" disabled={!canSave || saving} data-testid="vm-create-submit">{i18n.t.vm.create.submit}</Button>
-  </Dialog.Footer>
+  {#if !formId}
+    <Dialog.Footer>
+      <Button type="button" variant="outline" onclick={onCancel}>{i18n.t.dash.form.cancel}</Button>
+      <Button type="submit" disabled={!canSave || saving} data-testid="vm-create-submit">{i18n.t.vm.create.submit}</Button>
+    </Dialog.Footer>
+  {/if}
 </form>

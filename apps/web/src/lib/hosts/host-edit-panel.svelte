@@ -179,8 +179,12 @@
         ? i18n.t.dash.hosts.editTitle
         : i18n.t.dash.hosts.addTitle,
   );
+  const VM_FORM_ID = "vm-create-form";
+  let vmReady = $state(false);
   const primary = $derived.by(() => {
-    if (step === "install" || mode === "vm") return undefined;
+    if (step === "install") return undefined;
+    // The VM form has no buttons of its own here: the panel's footer submits it.
+    if (mode === "vm" && adding) return { label: i18n.t.vm.create.submit, form: VM_FORM_ID, disabled: !vmReady, testId: "vm-create-submit" };
     return { label: editing ? i18n.t.dash.form.save : i18n.t.dash.form.create, form: FORM_ID, disabled: saving, testId: "host-save" };
   });
 </script>
@@ -224,6 +228,8 @@
     {#if mode === "vm" && adding}
       <VmCreateForm
         {providers}
+        formId={VM_FORM_ID}
+        bind:ready={vmReady}
         onCreated={async () => {
           editor.close();
           await refresh();
