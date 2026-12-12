@@ -1374,10 +1374,12 @@
         "unavailable": "여기서 미리 볼 수 없는 파일입니다. 다운로드해서 열어 주세요.",
         "truncated": "파일의 앞부분만 표시합니다."
       },
-      "deleteResult": "{done}개 삭제 · {failed}개 실패 · {pending}개 미처리"
+      "deleteResult": "{done}개 삭제 · {failed}개 실패 · {pending}개 미처리",
+      "short": "파일"
     },
     "backToDashboard": "대시보드로 돌아가기",
-    "helpFor": "{topic} 도움말"
+    "helpFor": "{topic} 도움말",
+    "dockShort": "Git"
   },
   "settings": {
     "mcpEnabled": "MCP (Model Context Protocol)",

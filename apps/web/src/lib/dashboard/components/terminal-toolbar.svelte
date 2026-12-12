@@ -75,9 +75,14 @@
 </script>
 
 <Tooltip.Provider delayDuration={300}>
+  <!-- ⚠ ONE 40px ROW AT EVERY DESKTOP WIDTH (2026-12 redesign, B). It used to wrap: at 1280 with
+       the column and the dock open it took two rows, and the second held one icon. Nothing here
+       may wrap; the panel labels drop to icons when the row is narrow (container query), and the
+       status words truncate. -->
   <div
-    class="flex min-w-0 flex-wrap items-center gap-1.5 text-xs"
-    class:min-h-11={compact}
+    class={compact
+      ? "flex min-h-11 min-w-0 flex-wrap items-center gap-1.5 text-xs"
+      : "@container/toolbar border-line-soft flex h-10 min-w-0 shrink-0 flex-nowrap items-center gap-1 overflow-hidden border-b px-2 text-xs"}
     data-testid="terminal-toolbar"
   >
     {#if !compact}
@@ -86,8 +91,9 @@
           {#snippet child({ props })}
             <Button
               {...props}
-              variant={listOpen ? "secondary" : "outline"}
-              size="icon"
+              variant={listOpen ? "secondary" : "ghost"}
+              size="icon-sm"
+              class="size-8"
               aria-label={i18n.t.dash.sidebarToggle}
               aria-pressed={listOpen}
               data-testid="toggle-sidebar"
@@ -103,7 +109,7 @@
       <ToggleGroup.Root
         type="single"
         bind:value={getSelectedMode, selectMode}
-        variant="outline"
+        class="shrink-0"
         aria-label={i18n.t.dash.mode.label}
       >
         {#each modes as mode (mode)}
@@ -135,13 +141,13 @@
       </ToggleGroup.Root>
     {/if}
 
-    <div class="flex items-center gap-1">
+    <div class="flex shrink-0 items-center gap-0.5">
       <Tooltip.Root>
         <Tooltip.Trigger>
           {#snippet child({ props })}
             <Button
               {...props}
-              variant="outline"
+              variant={compact ? "outline" : "ghost"}
               size="icon"
               class={compact ? "size-11" : "size-8"}
               aria-label={i18n.t.dash.prevPage}
@@ -155,7 +161,7 @@
         </Tooltip.Trigger>
         <Tooltip.Content>{i18n.t.dash.prevPage}</Tooltip.Content>
       </Tooltip.Root>
-      <span class="text-muted-foreground min-w-14 text-center tabular-nums" data-testid="page-indicator">
+      <span class={["text-muted-foreground text-center tabular-nums", compact ? "min-w-14" : "min-w-8"]} data-testid="page-indicator">
         {fmt(i18n.t.dash.page, { page: page + 1, total: pages })}
       </span>
       <Tooltip.Root>
@@ -163,7 +169,7 @@
           {#snippet child({ props })}
             <Button
               {...props}
-              variant="outline"
+              variant={compact ? "outline" : "ghost"}
               size="icon"
               class={compact ? "size-11" : "size-8"}
               aria-label={i18n.t.dash.nextPage}
@@ -179,25 +185,46 @@
       </Tooltip.Root>
     </div>
 
-    <Button
-      size={compact ? "lg" : "default"}
-      class={compact ? "h-11 min-w-11 px-3" : "h-8 px-3"}
-      aria-label={i18n.t.dash.addTerminal}
-      data-testid="add-terminal"
-      onclick={(event: MouseEvent) => onAdd(event.currentTarget as HTMLElement)}
-    >
-      <SquareTerminalIcon class="size-4" />
-      <PlusIcon class="size-4" />
-      <span class="max-[359px]:hidden">{i18n.t.dash.addTerminal}</span>
-    </Button>
+    {#if compact}
+      <Button
+        size="lg"
+        class="h-11 min-w-11 px-3"
+        aria-label={i18n.t.dash.addTerminal}
+        data-testid="add-terminal"
+        onclick={(event: MouseEvent) => onAdd(event.currentTarget as HTMLElement)}
+      >
+        <SquareTerminalIcon class="size-4" />
+        <PlusIcon class="size-4" />
+        <span class="max-[359px]:hidden">{i18n.t.dash.addTerminal}</span>
+      </Button>
+    {:else}
+      <Tooltip.Root>
+        <Tooltip.Trigger>
+          {#snippet child({ props })}
+            <Button
+              {...props}
+              variant="ghost"
+              size="icon-sm"
+              class="size-8"
+              aria-label={i18n.t.dash.addTerminal}
+              data-testid="add-terminal"
+              onclick={(event: MouseEvent) => onAdd(event.currentTarget as HTMLElement)}
+            >
+              <PlusIcon class="size-4" />
+            </Button>
+          {/snippet}
+        </Tooltip.Trigger>
+        <Tooltip.Content>{i18n.t.dash.addTerminal}</Tooltip.Content>
+      </Tooltip.Root>
+    {/if}
 
-    <span class="flex-1"></span>
+    <span class="min-w-0 flex-1"></span>
 
     {#if feedError}
-      <span class="text-destructive" data-testid="feed-error">{i18n.t.dash.feedError}</span>
+      <span class={["text-destructive", compact ? "" : "min-w-0 truncate"]} title={i18n.t.dash.feedError} data-testid="feed-error">{i18n.t.dash.feedError}</span>
     {/if}
     {#if relayStatus === "reconnecting"}
-      <span class="text-destructive" data-testid="relay-status">{i18n.t.dash.terminal.reconnecting}</span>
+      <span class={["text-destructive", compact ? "" : "min-w-0 truncate"]} title={i18n.t.dash.terminal.reconnecting} data-testid="relay-status">{i18n.t.dash.terminal.reconnecting}</span>
     {/if}
 
     {#if !compact}
@@ -206,14 +233,16 @@
           {#snippet child({ props })}
             <Button
               {...props}
-              variant={layout.dockOpen ? "secondary" : "outline"}
-              size="icon"
+              variant={layout.dockOpen ? "secondary" : "ghost"}
+              size="sm"
+              class="h-8 shrink-0 gap-1.5 px-2"
               aria-label={i18n.t.dash.dockToggle}
               aria-pressed={layout.dockOpen}
               data-testid="toggle-dock"
               onclick={onToggleDock}
             >
               <GitBranchIcon class="size-4" />
+              <span class="hidden @min-[34rem]/toolbar:inline" aria-hidden="true">{i18n.t.dash.dockShort}</span>
             </Button>
           {/snippet}
         </Tooltip.Trigger>
@@ -224,14 +253,16 @@
           {#snippet child({ props })}
             <Button
               {...props}
-              variant={layout.filesOpen ? "secondary" : "outline"}
-              size="icon"
+              variant={layout.filesOpen ? "secondary" : "ghost"}
+              size="sm"
+              class="h-8 shrink-0 gap-1.5 px-2"
               aria-label={i18n.t.dash.files.toggle}
               aria-pressed={layout.filesOpen}
               data-testid="toggle-files"
               onclick={onToggleFiles}
             >
               <FolderTreeIcon class="size-4" />
+              <span class="hidden @min-[34rem]/toolbar:inline" aria-hidden="true">{i18n.t.dash.files.short}</span>
             </Button>
           {/snippet}
         </Tooltip.Trigger>
@@ -240,7 +271,7 @@
       {#if trailing}
         <!-- A rule and a gap set the account tools apart from the panel toggles, and the
              trailing margin keeps the profile off the window edge. -->
-        <div class="ms-1.5 me-1 flex items-center gap-0.5 border-s ps-1.5" data-testid="toolbar-account">
+        <div class="ms-1 me-1 flex shrink-0 items-center gap-0.5 border-s ps-1" data-testid="toolbar-account">
           {@render trailing()}
         </div>
       {/if}

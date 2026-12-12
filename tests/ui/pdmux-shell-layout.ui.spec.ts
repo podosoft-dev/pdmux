@@ -133,3 +133,44 @@ test.describe("[TC-PDWEB-079] from 900 to 1199px the list and the dock open over
     await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-dock", "closed");
   });
 });
+
+test.describe("[TC-PDUI-263] the terminal toolbar is one 40px row at every desktop width", () => {
+  const cases = [
+    { width: 900, height: 640, layout: {}, locale: "ko" },
+    { width: 1200, height: 800, layout: { sidebarOpen: true, dockOpen: true }, locale: "ko" },
+    { width: 1200, height: 800, layout: { sidebarOpen: true, dockOpen: true }, locale: "en" },
+    { width: 1440, height: 900, layout: { sidebarOpen: true, dockOpen: true, filesOpen: true }, locale: "en" },
+  ] as const;
+  for (const { width, height, layout, locale } of cases) {
+    test(`${width}x${height}, ${Object.keys(layout).join(" and ") || "nothing"} open, in ${locale}`, async ({ page, request, baseURL }) => {
+      /**
+       * Measured before (2026-12-12): at 1280 with the column and the dock open the toolbar wrapped
+       * to two rows (32 + 32px with a 6px gap), and the second row held a single icon.
+       */
+      await page.setViewportSize({ width, height });
+      await page.context().addCookies([{ name: "locale", value: locale, url: baseURL ?? "http://localhost:5001" }]);
+      await openGrid(page, request, layout);
+      const toolbar = page.getByTestId("terminal-toolbar");
+      await toolbar.screenshot({ path: test.info().outputPath(`toolbar-${width}-${locale}.png`) });
+      const probe = await toolbar.evaluate((bar) => {
+        const box = bar.getBoundingClientRect();
+        const controls = [...bar.querySelectorAll<HTMLElement>("button, [data-testid='page-indicator']")]
+          .filter((control) => control.getClientRects().length > 0)
+          .map((control) => {
+            const rect = control.getBoundingClientRect();
+            return { id: control.dataset.testid ?? control.getAttribute("aria-label") ?? "", top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
+          });
+        return { height: box.height, top: box.top, bottom: box.bottom, left: box.left, right: box.right, controls, overflow: bar.scrollWidth > bar.clientWidth + 0.5 };
+      });
+      expect(probe.height).toBe(40);
+      expect(probe.overflow, "the toolbar's controls run past its end").toBe(false);
+      for (const control of probe.controls) {
+        expect(control.top >= probe.top - 0.5 && control.bottom <= probe.bottom + 0.5, `${control.id} is off the row`).toBe(true);
+        expect(control.right <= probe.right + 0.5, `${control.id} is past the toolbar's end`).toBe(true);
+      }
+      // The panel toggles and the add button are there at every width.
+      const ids = probe.controls.map((control) => control.id);
+      for (const id of ["toggle-sidebar", "add-terminal", "toggle-dock", "toggle-files"]) expect(ids).toContain(id);
+    });
+  }
+});

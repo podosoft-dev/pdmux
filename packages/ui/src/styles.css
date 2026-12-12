@@ -390,6 +390,19 @@
 		display: block;
 	}
 
+	/* The terminal toolbar is the region's top edge, full width with its own rule; the cells keep
+	   their margin below it (2026-12 redesign, B). Measured before: 10px above a 32px toolbar and
+	   6px under it, 48px of chrome where 40 now carries the same controls in one row. */
+	.pdmux-shell > [data-pdmux-region='terminal'] {
+		padding: 0;
+		gap: 0;
+	}
+
+	/* A margin, not padding: the grid's own box stays the cells' box (a zoomed pane fills it). */
+	.pdmux-shell > [data-pdmux-region='terminal'] > .pdmux-grid {
+		margin: 8px 12px 12px;
+	}
+
 	/* `data-view` is a phone concept: every region is on screen here. */
 	.pdmux-shell > [data-pdmux-rail],
 	.pdmux-shell > [data-pdmux-sidebar],

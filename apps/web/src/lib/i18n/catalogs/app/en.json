@@ -1374,10 +1374,12 @@
         "unavailable": "This file cannot be previewed here. Download it to open it.",
         "truncated": "Only the beginning of this file is shown."
       },
-      "deleteResult": "{done} deleted · {failed} failed · {pending} not attempted"
+      "deleteResult": "{done} deleted · {failed} failed · {pending} not attempted",
+      "short": "Files"
     },
     "backToDashboard": "Back to dashboard",
-    "helpFor": "Help: {topic}"
+    "helpFor": "Help: {topic}",
+    "dockShort": "Git"
   },
   "settings": {
     "mcpEnabled": "MCP (Model Context Protocol)",
