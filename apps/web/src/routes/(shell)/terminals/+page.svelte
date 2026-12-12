@@ -463,7 +463,6 @@
     host={hostById.get(actions.slot.hostId)}
     canManage={data.canManage}
     now={shell.feed.now}
-    onManageSessions={() => shell.sessionsOpen = true}
     onRenameSession={(slot) => { renaming = slot; renameOpen = true; }}
     onEditPresentation={(slot) => { editingSlotId = slot.id; presentationOpen = true; }}
   />

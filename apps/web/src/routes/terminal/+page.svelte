@@ -17,7 +17,6 @@
   import TerminalPaneActions from "#lib/dashboard/components/terminal-pane-actions.svelte";
   import TerminalPaneWarning from "#lib/dashboard/components/terminal-pane-warning.svelte";
   import SessionTerminateDialog from "#lib/dashboard/components/session-terminate-dialog.svelte";
-  import SessionManagerDialog from "#lib/dashboard/components/session-manager-dialog.svelte";
   import SessionRenameDialog from "#lib/dashboard/components/session-rename-dialog.svelte";
   import TerminalPresentationDialog from "#lib/dashboard/components/terminal-presentation-dialog.svelte";
   import { TerminalGrid } from "@pdmux/ui";
@@ -49,7 +48,6 @@
   let terminateOpen = $state(false);
   let presentationOpen = $state(false);
   let renameOpen = $state(false);
-  let sessionsOpen = $state(false);
   let renaming = $state<TerminalSlot | null>(null);
   let relayStatus = $state<RelayStatus>("idle");
   // The same two signals as the dashboard: is the server there, and is this host's socket.
@@ -171,10 +169,9 @@
 
 {#snippet paneWarning()}<TerminalPaneWarning />{/snippet}
 
-{#snippet paneActions(actions: TerminalPaneActionContext)}<TerminalPaneActions {actions} standalone host={host ?? undefined} {canManage} {now} onManageSessions={() => sessionsOpen = true} onRenameSession={(slot) => { renaming = slot; renameOpen = true; }} onEditPresentation={() => presentationOpen = true} />{/snippet}
+{#snippet paneActions(actions: TerminalPaneActionContext)}<TerminalPaneActions {actions} standalone host={host ?? undefined} {canManage} {now} onRenameSession={(slot) => { renaming = slot; renameOpen = true; }} onEditPresentation={() => presentationOpen = true} />{/snippet}
 {#snippet paneVeil(_actions: TerminalPaneActionContext)}<VmPaneVeil host={host ?? undefined} {canManage} {now} />{/snippet}
 <SessionTerminateDialog bind:open={terminateOpen} slot={terminating} />
-<SessionManagerDialog bind:open={sessionsOpen} onChanged={(renamed) => { if (renamed) renamedHere(renamed); return readHost(); }} />
 <SessionRenameDialog bind:open={renameOpen} slot={renaming} onRenamed={(renamed) => { renamedHere(renamed); return readHost(); }} />
 <TerminalPresentationDialog bind:open={presentationOpen} value={layout.slots[0]} onSave={(value) => {
   layout = setSlotPresentation(layout, "detached", value);

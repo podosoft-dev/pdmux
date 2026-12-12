@@ -4,7 +4,6 @@
   import ReplaceIcon from "@lucide/svelte/icons/replace";
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
   import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
-  import TerminalIcon from "@lucide/svelte/icons/terminal";
   import MaximizeIcon from "@lucide/svelte/icons/maximize-2";
   import MinimizeIcon from "@lucide/svelte/icons/minimize-2";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
@@ -44,7 +43,6 @@
     standalone = false,
     onEditPresentation,
     onRenameSession,
-    onManageSessions,
   }: {
     actions: TerminalPaneActionContext;
     compact?: boolean;
@@ -58,7 +56,6 @@
     canManage?: boolean;
     now?: number;
     standalone?: boolean;
-    onManageSessions?: () => void;
     onRenameSession?: (slot: TerminalPaneActionContext["slot"]) => void;
     onEditPresentation?: (slot: TerminalPaneActionContext["slot"]) => void;
   } = $props();
@@ -229,7 +226,7 @@
       </Tooltip.Root>
     {/if}
 
-    {#if compact || !standalone || actions.viewport || actions.terminate || onEditPresentation || onRenameSession || onManageSessions}
+    {#if compact || !standalone || actions.viewport || actions.terminate || onEditPresentation || onRenameSession}
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
         {#snippet child({ props })}
@@ -272,11 +269,6 @@
         {#if onRenameSession && (actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell"}
           <DropdownMenu.Item onSelect={() => onRenameSession?.(actions.slot)} data-pdmux-rename-session>
             <PencilIcon class="mr-2 size-4" />{i18n.t.sessionRename.title}
-          </DropdownMenu.Item>
-        {/if}
-        {#if onManageSessions}
-          <DropdownMenu.Item onSelect={onManageSessions} data-pdmux-manage-sessions>
-            <TerminalIcon class="mr-2 size-4" />{i18n.t.sessionManager.title}
           </DropdownMenu.Item>
         {/if}
         {#if onEditPresentation}
