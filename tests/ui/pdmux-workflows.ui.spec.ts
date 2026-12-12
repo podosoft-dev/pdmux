@@ -137,3 +137,72 @@ test("[TC-PDFLOW-013] the list makes a workflow from a template, and runs, switc
     await request.put("/api/account/settings", { data: { workflowsEnabled: flagWas } });
   }
 });
+
+test.describe("[TC-PDWEB-088] the workflows stay listed beside the editor and a run", () => {
+  const summary = (id: string, name: string, enabled: boolean, status: string | null) => ({
+    id,
+    name,
+    description: null,
+    enabled,
+    triggerType: "trigger.manual",
+    currentVersion: 1,
+    ownerId: "o",
+    ownerName: "e2e",
+    lastRun: status ? { id: `${id}-run`, status, createdAt: new Date().toISOString() } : null,
+    last24h: { succeeded: 0, failed: 0 },
+    updatedAt: new Date().toISOString(),
+  });
+
+  test("a 232px column of names and last-run states, the open one selected; gone below 1200px", async ({ page, request }) => {
+    // Unique and as long as a real name: a millisecond stamp made the name 22 characters.
+    const name = `e-col-${Date.now().toString(36).slice(-5)}`;
+    const created = await request.post("/api/workflows", {
+      data: { definition: { schema: "pdmux.workflow/v1", name, inputs: [], nodes: [{ id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } }], edges: [] } },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    const id = ((await created.json()) as { id: string }).id;
+    try {
+      const list = [
+        summary(id, name, true, null),
+        summary("00000000-0000-4000-8000-00000000f001", "a-waiting", true, "needs-attention"),
+        summary("00000000-0000-4000-8000-00000000f002", "b-running", true, "running"),
+        summary("00000000-0000-4000-8000-00000000f003", "c-done", true, "succeeded"),
+        summary("00000000-0000-4000-8000-00000000f004", "d-off", false, "failed"),
+      ];
+      await page.route("**/api/workflows", (route) => (route.request().method() === "GET" ? route.fulfill({ json: { workflows: list } }) : route.fallback()));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await ready(page, `/workflows/${id}`);
+      const column = page.getByTestId("workflow-list-column");
+      await expect(column.locator("[data-pdmux-workflow]")).toHaveCount(5);
+      await page.screenshot({ path: test.info().outputPath("editor-column.png") });
+      const probe = await page.evaluate(() => {
+        const column = document.querySelector("[data-testid='workflow-list-column']")!;
+        const editor = document.querySelector("[data-testid='workflow-editor-page']")!;
+        const rows = [...column.querySelectorAll<HTMLElement>("[data-pdmux-workflow]")];
+        return {
+          width: Math.round(column.getBoundingClientRect().width),
+          gap: Math.round(editor.getBoundingClientRect().left - column.getBoundingClientRect().right),
+          selected: rows.filter((row) => row.dataset.selected === "true").map((row) => row.textContent?.trim().split(/\s/)[0]),
+          states: rows.map((row) => row.querySelector("[data-pdmux-workflow-state]")?.getAttribute("data-pdmux-workflow-state")),
+          heights: [...new Set(rows.map((row) => Math.round(row.getBoundingClientRect().height)))],
+          cut: rows.some((row) => {
+            const name = row.querySelector<HTMLElement>("span")!;
+            return name.scrollWidth > name.clientWidth + 0.5;
+          }),
+        };
+      });
+      expect(probe.width).toBe(232);
+      expect(probe.gap).toBe(0);
+      expect(probe.selected).toEqual([name]);
+      expect(probe.states).toEqual(["needs-attention", "running", "succeeded", "off", "never"]);
+      expect(probe.heights).toEqual([30]);
+      expect(probe.cut).toBe(false);
+
+      // A row leads to that workflow; the column stays.
+      await page.setViewportSize({ width: 1100, height: 800 });
+      await expect(column).toBeHidden();
+    } finally {
+      await request.delete(`/api/workflows/${id}`);
+    }
+  });
+});

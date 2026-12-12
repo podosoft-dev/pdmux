@@ -2346,6 +2346,13 @@
     },
     "scopes": {
       "approve": "워크플로 승인에 답하기"
+    },
+    "listColumn": {
+      "label": "워크플로",
+      "all": "모든 워크플로",
+      "empty": "아직 워크플로가 없습니다.",
+      "off": "꺼짐",
+      "lastRun": "마지막 실행: {status}"
     }
   },
   "notifyEvents": {

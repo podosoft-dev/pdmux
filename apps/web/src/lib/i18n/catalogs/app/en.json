@@ -2346,6 +2346,13 @@
     },
     "scopes": {
       "approve": "Decide workflow approvals"
+    },
+    "listColumn": {
+      "label": "Workflows",
+      "all": "All workflows",
+      "empty": "No workflows yet.",
+      "off": "Off",
+      "lastRun": "Last run: {status}"
     }
   },
   "notifyEvents": {

@@ -34,6 +34,7 @@
   import type { WorkflowDefinition } from "@pdmux/core";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Badge } from "#lib/components/ui/badge/index.js";
+  import WorkflowListColumn from "#lib/workflows/components/workflow-list-column.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
@@ -245,7 +246,9 @@
 
 <svelte:head><title>{run.workflowName ?? copy.runView.title} · {copy.runView.title} · PDMux</title></svelte:head>
 
-<div class="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3 sm:p-4" data-testid="workflow-run-page" data-pdmux-region="page" data-run-id={run.id} data-status={run.status}>
+<div class="flex h-full min-h-0" data-pdmux-region="page">
+<WorkflowListColumn current={run.workflowId} />
+<div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4" data-testid="workflow-run-page" data-run-id={run.id} data-status={run.status}>
   <div class="flex shrink-0 flex-wrap items-center gap-2">
     <div class="flex min-w-0 basis-full items-center gap-2 sm:max-w-[60%] sm:basis-auto">
       <Button href={`/workflows/${run.workflowId}?tab=runs`} variant="outline" size="sm" class="size-11 shrink-0 p-0 sm:h-7 sm:w-auto sm:px-2.5 pointer-coarse:h-11" aria-label={copy.runView.back} data-testid="workflow-run-back">
@@ -347,6 +350,7 @@
       </section>
     </aside>
   </div>
+</div>
 </div>
 
 <ConfirmDialog

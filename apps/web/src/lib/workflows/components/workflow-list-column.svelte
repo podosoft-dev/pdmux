@@ -1,0 +1,88 @@
+<script lang="ts">
+  /**
+   * The workflows beside the editor and a run (2026-12 redesign, B): the terminal page's list
+   * column, for workflows. A row is a name and how its last run went, nothing more; the table on
+   * `/workflows` holds the rest (trigger, switch, the day's counts).
+   *
+   * Drawn from 1200px only. Below it the editor's graph needs the width, and the back button
+   * leads to the list.
+   */
+  import { page } from "$app/state";
+  import { onMount } from "svelte";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { statusIcon } from "../status-icons";
+  import { workflowsApi } from "../api.js";
+  import type { WorkflowSummary } from "../types.js";
+  import { runStatusLabel } from "../wording";
+
+  let { current, reloadKey = 0 }: { current: string; reloadKey?: number } = $props();
+
+  const i18n = getI18n();
+  const copy = $derived(i18n.t.workflows);
+  let rows = $state<WorkflowSummary[] | null>(null);
+  let failed = $state(false);
+
+  async function read(): Promise<void> {
+    try {
+      rows = (await workflowsApi.list()).toSorted((a, b) => a.name.localeCompare(b.name));
+      failed = false;
+    } catch {
+      failed = true;
+    }
+  }
+  onMount(() => void read());
+  $effect(() => {
+    // A save or a run on this page changes its row; re-read when the page says so.
+    if (reloadKey > 0) void read();
+  });
+
+  /** A quiet tone for the state: red only for what went wrong, the attention hue for what asks. */
+  function tone(status: string | null): string {
+    if (status === "failed") return "text-status-danger";
+    if (status === "needs-attention" || status === "pending") return "text-status-warning";
+    return "text-muted-foreground";
+  }
+</script>
+
+<aside
+  class="bg-sidebar text-sidebar-foreground border-line-soft hidden w-[232px] shrink-0 flex-col border-e min-[1200px]:flex"
+  aria-label={copy.listColumn.label}
+  data-testid="workflow-list-column"
+>
+  <a href="/workflows" class="text-muted-foreground hover:text-foreground flex h-10 shrink-0 items-center px-3 text-xs font-medium" data-testid="workflow-list-column-all">
+    {copy.listColumn.all}
+  </a>
+  <ul class="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-width:thin]">
+    {#if failed}
+      <li class="text-muted-foreground px-2 py-1.5 text-xs">{copy.loadFailed}</li>
+    {:else if rows && rows.length === 0}
+      <li class="text-muted-foreground px-2 py-1.5 text-xs">{copy.listColumn.empty}</li>
+    {/if}
+    {#each rows ?? [] as row (row.id)}
+      {@const status = row.lastRun?.status ?? null}
+      {@const Icon = statusIcon(status ?? "")}
+      {@const selected = row.id === current}
+      <li>
+        <a
+          href={`/workflows/${row.id}`}
+          class={["flex h-[30px] min-w-0 items-center gap-2 rounded-md px-2 text-ui", selected ? "bg-state-selected" : "hover:bg-state-hover"]}
+          aria-current={selected ? "page" : undefined}
+          data-pdmux-workflow={row.id}
+          data-selected={selected}
+          data-sveltekit-preload-data="off"
+        >
+          <span class={["min-w-0 flex-auto truncate", row.enabled ? "text-foreground font-medium" : "text-muted-foreground"]} title={row.name}>{row.name}</span>
+          {#if !row.enabled}
+            <span class="text-muted-foreground shrink-0 text-2xs" data-pdmux-workflow-state="off">{copy.listColumn.off}</span>
+          {:else if status}
+            <span class={["flex shrink-0 items-center gap-1 text-2xs whitespace-nowrap", tone(status)]} data-pdmux-workflow-state={status} title={fmt(copy.listColumn.lastRun, { status: runStatusLabel(status, copy) })}>
+              <Icon class={["size-3.5", status === "running" ? "motion-safe:animate-spin" : ""]} aria-hidden="true" />{runStatusLabel(status, copy)}
+            </span>
+          {:else}
+            <span class="text-muted-foreground shrink-0 text-2xs" data-pdmux-workflow-state="never">{copy.never}</span>
+          {/if}
+        </a>
+      </li>
+    {/each}
+  </ul>
+</aside>

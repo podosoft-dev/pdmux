@@ -27,6 +27,7 @@
   import type { WorkflowDefinition } from "@pdmux/core";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import { Badge } from "#lib/components/ui/badge/index.js";
+  import WorkflowListColumn from "#lib/workflows/components/workflow-list-column.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Popover from "#lib/components/ui/popover/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
@@ -146,6 +147,7 @@
       editor.commit(saved.definition);
       toast.success(fmt(copy.editor.saved, { version: saved.currentVersion }), toastPlace);
       await Promise.all([invalidate("app:workflow"), invalidate("app:workflows")]);
+      listKey++;
     } catch (cause) {
       toast.error(workflowError(cause, copy), toastPlace);
     } finally {
@@ -190,13 +192,17 @@
     leaving = false;
     return true;
   }
+  /** Moves when this page changed a workflow, so the list beside it reads again. */
+  let listKey = $state(0);
 </script>
 
 <svelte:head><title>{detail.name} · {copy.title} · PDMux</title></svelte:head>
 <svelte:window onkeydown={keydown} />
 
 <!-- Scrolls rather than clips when a short screen cannot fit the graph's minimum height. -->
-<div class="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3 sm:p-4" data-testid="workflow-editor-page" data-pdmux-region="page">
+<div class="flex h-full min-h-0" data-pdmux-region="page">
+<WorkflowListColumn current={detail.id} reloadKey={runsKey + listKey} />
+<div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4" data-testid="workflow-editor-page">
   <!--
     Below `sm` the title has the first row to itself and the badges share the second with
     the actions, which drop their words there: on one row at 320px the title was squeezed
@@ -325,6 +331,8 @@
       <WorkflowSettings {editor} {detail} hosts={data.hosts} {editable} onEnabledChange={setEnabled} />
     </Tabs.Content>
   </Tabs.Root>
+</div>
+
 </div>
 
 <NodeSettingsSheet bind:open={sheetOpen} {editor} nodeId={editor.selected} hosts={data.hosts} {editable} canManage={data.canManage} onDeleteNode={(id) => remove([id], [])} />
