@@ -433,13 +433,21 @@ was missing was **its position on screen**. So the UI tests in this repository m
 For the same reason splitter drags use `setPointerCapture` — document-level listeners lose events the
 moment the pointer enters an iframe or canvas, and the drag freezes (measured).
 
-And that shell is **a layout, not a page**. The layout of the `(shell)` route group owns the card
-column and the splitters, while `/` (terminals and the commit graph) and `/hosts` (host management)
-draw their own content in the remaining track. When the sidebar was content of the dashboard **page**,
+And that shell is **a layout, not a page**. The layout of the `(shell)` route group owns the navigation
+chrome, while each route (home `/`, terminals `/terminals`, workflows, `/hosts`) draws its own content in
+the remaining track. When the sidebar was content of the dashboard **page**,
 opening host management made the fleet vanish, and coming back re-seeded cards, polling and column
-widths from server values. Shared state is passed through Svelte context — a module singleton is
+widths from server values.
+
+Since the 2026-12 redesign the chrome is an **icon rail** (home, terminals, workflows, hosts at the top;
+language, settings and the account at the bottom; 56 px) and a **list column** (232 px, fixed) whose
+content depends on the section: sessions grouped under their hosts on terminals, workflows on workflows,
+and no column at all on home and hosts. The old single sidebar (menu grid, host cards, the pinned host
+metrics panel, the account row), its resize handle and the session-manager dialog are gone. On a phone
+the rail is not drawn; the same four places are bottom tabs (three when workflows are off), and Git and
+Files are switches in the terminal screen's header. Shared state is passed through Svelte context — a module singleton is
 shared across requests under SSR, so another user's fleet bleeds into the first paint. There is one
-cost and it is not hidden: the terminal grid is still owned by the dashboard page, so leaving for
+cost and it is not hidden: the terminal grid is still owned by the terminals page, so leaving for
 `/hosts` unmounts the panes. Because the default target is a multiplexer session, the work survives
 and reattaches to the same session on return.
 
@@ -455,13 +463,18 @@ perfectly in the DOM.
 Two rules pinned it:
 
 1. **Every child is placed by role** (`data-pdmux-region` / `data-pdmux-sidebar` /
-   `data-pdmux-handle`), and where an unknown child goes is **an area cell, not a new row**. The
+   `data-pdmux-handle`, and `data-pdmux-rail` for the app's rail), and where an unknown child goes is **an area cell, not a new row**. The
    track count stops depending on the child count.
 2. **Mobile is the base and desktop is a `min-width` override.** The other way round becomes a
    specificity fight — `[data-sidebar='hidden'][data-dock='open']` (0,3,0) beat the media block
    (0,2,0), so the desktop's five columns survived on a 390 px screen
    (`0px 0px 0px 6px 420px`). `@media` does not raise specificity. Leaving no rule below that could
    win is better than winning.
+
+*Since the 2026-12 redesign* the desktop template has six tracks: rail (`--pdmux-rail`, 0 when the app
+draws none), list column (`--pdmux-left`), the leading gap, the content, a handle and the dock. The
+list column is placed by `data-pdmux-sidebar`; the app's list column carries it, and the package's
+`HostSidebar` is not what fills it any more.
 
 Within one file, **an override of equal weight must come after the rule it targets** — putting it
 before silently displaced the refs panel width and the date column rule (which only measurement
