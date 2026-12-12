@@ -41,8 +41,15 @@ const definition = (name: string): Record<string, unknown> => ({
 });
 
 async function run(request: APIRequestContext, workflowId: string): Promise<string> {
-  const response = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
-  expect(response.status(), await response.text()).toBe(202);
+  // The API reads the workflows switch through a 3-second cache, so a start right after the
+  // switch is turned on can be refused with WORKFLOWS_DISABLED: try until it is not.
+  let response = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+  await expect
+    .poll(async () => {
+      if (response.status() === 403) response = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+      return response.status();
+    }, { timeout: 10_000 })
+    .toBe(202);
   return ((await response.json()) as { run: { id: string } }).run.id;
 }
 
@@ -107,12 +114,16 @@ test("[TC-PDFLOW-015] a run's screen shows each node's step and time, answers it
     await expect(page.getByTestId("workflow-step-waiting")).toHaveText("Waiting for an answer");
     await expect(page.getByTestId("workflow-timeline-entry")).toHaveCount(2);
 
-    // The same question is in the header's inbox, and on the status tab.
-    const inbox = page.getByTestId("workflow-inbox");
+    // The same question is in the inbox. Since the 2026-12 redesign the inbox is on the terminal
+    // page's toolbar (and home lists the question), not on the run's page: look in another tab,
+    // so this page stays open for the live check below.
+    const other = await page.context().newPage();
+    await ready(other, "/terminals");
+    const inbox = other.getByTestId("workflow-inbox");
     await expect.poll(async () => Number(await inbox.getAttribute("data-count"))).toBeGreaterThanOrEqual(1);
     await inbox.click();
-    await expect(page.locator(`[data-testid="workflow-inbox-panel"] [data-testid="workflow-approval"][data-run-id="${first}"]`)).toBeVisible();
-    await page.keyboard.press("Escape");
+    await expect(other.locator(`[data-testid="workflow-inbox-panel"] [data-testid="workflow-approval"][data-run-id="${first}"]`)).toBeVisible();
+    await other.close();
 
     // Live: answered elsewhere (here, over the API), the open page follows without a reload.
     const marker = await page.evaluate(() => ((window as Window & { __runMarker?: number }).__runMarker = Math.random()));
@@ -140,7 +151,8 @@ test("[TC-PDFLOW-015] a run's screen shows each node's step and time, answers it
     await page.locator('[data-testid="workflow-node"][data-node-id="ask"]').click();
     const decision = page.getByTestId("workflow-step-decision");
     await expect(decision).toHaveAttribute("data-via", "person");
-    await expect(decision).toHaveText(/^Answered “hold” by .+$/);
+    // The answer reads as its option's label, as everywhere else an answer is shown, not its id.
+    await expect(decision).toHaveText(/^Answered “Hold” by .+$/);
     await expect(decision).not.toContainText("key");
 
     // The status tab lists a run in progress with the step it is on, answerable there.

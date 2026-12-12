@@ -23,7 +23,8 @@ const { defaultBrowserType: _engine, ...iphone } = devices["iPhone 13"];
 void _engine;
 test.use({ ...iphone, viewport: { width: 320, height: 640 }, locale: "ko-KR" });
 
-const TABS = ["hosts", "terminal", "git", "files"] as const;
+// Home, terminals, workflows (switched on here) and hosts (2026-12 redesign).
+const TABS = ["home", "terminal", "workflows", "hosts"] as const;
 
 const definition = (name: string): Record<string, unknown> => ({
   schema: "pdmux.workflow/v1",
@@ -41,8 +42,15 @@ const definition = (name: string): Record<string, unknown> => ({
 });
 
 async function startWaiting(request: APIRequestContext, workflowId: string): Promise<string> {
-  const response = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
-  expect(response.status(), await response.text()).toBe(202);
+  // The API reads the workflows switch through a 3-second cache, so a start right after the
+  // switch is turned on can be refused with WORKFLOWS_DISABLED: try until it is not.
+  let response = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+  await expect
+    .poll(async () => {
+      if (response.status() === 403) response = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+      return response.status();
+    }, { timeout: 10_000 })
+    .toBe(202);
   const runId = ((await response.json()) as { run: { id: string } }).run.id;
   await expect.poll(async () => {
     const run = ((await (await request.get(`/api/workflows/runs/${runId}`)).json()) as { run: { steps: Array<{ nodeId: string; status: string }> } }).run;
@@ -88,12 +96,11 @@ test("[TC-PDFLOW-016] on a phone, approvals are answered from the inbox and the 
     // The account's shared appearance record would replace the cookie's language (helpers/appearance.ts).
     await mockAppearance(page, null);
 
-    // From the dashboard: the servers tab carries the header, and its inbox the question.
+    // From home: its header carries the inbox, and the inbox the question.
     const first = await startWaiting(request, workflowId);
-    await ready(page, "/terminals");
+    await ready(page, "/");
     await expectTabsClear(page);
-    await page.getByTestId("shell-tab-hosts").tap();
-    const inbox = page.getByTestId("workflow-inbox");
+    const inbox = page.getByTestId("phone-home-head").getByTestId("workflow-inbox");
     await expect(inbox).toBeVisible();
     await inbox.tap();
     const panel = page.getByTestId("workflow-inbox-panel");
