@@ -172,6 +172,13 @@ test.describe("[TC-PDWEB-088] the workflows stay listed beside the editor and a 
       await page.route("**/api/workflows", (route) => (route.request().method() === "GET" ? route.fulfill({ json: { workflows: list } }) : route.fallback()));
       await page.setViewportSize({ width: 1440, height: 900 });
       await ready(page, `/workflows/${id}`);
+      // The column folds with the account's saved list setting, which another spec may have left
+      // folded: open it from the header first.
+      const toggle = page.getByTestId("workflow-list-toggle");
+      await expect(async () => {
+        if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+        await expect(toggle).toHaveAttribute("aria-pressed", "true", { timeout: 1000 });
+      }).toPass({ timeout: 10_000 });
       const column = page.getByTestId("workflow-list-column");
       await expect(column.locator("[data-pdmux-workflow]")).toHaveCount(5);
       await page.screenshot({ path: test.info().outputPath("editor-column.png") });
