@@ -27,7 +27,7 @@
     if (!uri) return;
     let active = true;
     import("qrcode")
-      .then(({ toDataURL }) => toDataURL(uri, { margin: 1, width: 176 }))
+      .then(({ toDataURL }) => toDataURL(uri, { margin: 4, width: 176 }))
       .then((url) => {
         if (active && setup?.totpURI === uri) qrDataUrl = url;
       })
@@ -48,7 +48,7 @@
       error = e.code === "INVALID_PASSWORD" ? i18n.t.setup2fa.wrongPassword : i18n.t.setup2fa.enableFailed;
       return;
     }
-    if (data?.method !== "totp") {
+    if (!data || !("totpURI" in data) || !data.totpURI || !Array.isArray(data.backupCodes)) {
       error = i18n.t.setup2fa.enableFailed;
       return;
     }
@@ -105,7 +105,7 @@
         <div class="flex flex-col gap-1">
           <Label>{i18n.t.setup2fa.step1}</Label>
           {#if qrDataUrl}
-            <img src={qrDataUrl} alt="TOTP QR code" width="176" height="176" class="rounded border bg-white p-2" />
+            <img src={qrDataUrl} alt="TOTP QR code" width="176" height="176" class="rounded border" />
           {/if}
           <code class="bg-muted overflow-x-auto rounded px-2 py-1 text-xs">{setup.totpURI}</code>
         </div>

@@ -1,6 +1,7 @@
 <script lang="ts">
-  import LabelIcon from "#lib/components/label-icon.svelte";
+  import PageHeader from "#lib/components/page-header.svelte";
   import Building2Icon from "@lucide/svelte/icons/building-2";
+  import PlusIcon from "@lucide/svelte/icons/plus";
   import CalendarIcon from "@lucide/svelte/icons/calendar";
   import TagIcon from "@lucide/svelte/icons/tag";
   import TypeIcon from "@lucide/svelte/icons/type";
@@ -167,13 +168,11 @@
 </script>
 
 <div class="flex flex-col gap-6">
-  <div class="flex items-center justify-between gap-2">
-    <div>
-      <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={Building2Icon} size="page" />{i18n.t.organizations.title}</h1>
-      <p class="text-muted-foreground text-sm">{i18n.t.organizations.subtitle}</p>
-    </div>
-    <Button onclick={() => (createOpen = true)}>{i18n.t.organizations.create}</Button>
-  </div>
+  <PageHeader title={i18n.t.organizations.title} description={i18n.t.organizations.subtitle}>
+    {#snippet actions()}
+      <Button onclick={() => (createOpen = true)}><PlusIcon />{i18n.t.organizations.create}</Button>
+    {/snippet}
+  </PageHeader>
 
   <DataTable
     {columns}

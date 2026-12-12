@@ -1,13 +1,12 @@
 <script lang="ts">
-  import LabelIcon from "#lib/components/label-icon.svelte";
-  import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
+  import PageHeader from "#lib/components/page-header.svelte";
   import CalendarIcon from "@lucide/svelte/icons/calendar";
   import GlobeIcon from "@lucide/svelte/icons/globe";
   import TargetIcon from "@lucide/svelte/icons/target";
   import UserIcon from "@lucide/svelte/icons/user";
   import ZapIcon from "@lucide/svelte/icons/zap";
   import { onMount } from "svelte";
-  import { Badge } from "#lib/components/ui/badge/index.js";
+  import { auditActionLabel } from "#lib/admin/audit-actions.js";
   import * as Table from "#lib/components/ui/table/index.js";
   import DataTable, { type DataTableColumn, type SortState, DEFAULT_PAGE_SIZE } from "#lib/components/data-table.svelte";
   import TableToolbar, { type ToolbarFilter, type ToolbarSearchField } from "#lib/components/table-toolbar.svelte";
@@ -44,18 +43,19 @@
   // The server pages by time with a cursor, so time is the only sortable column.
   const columns = $derived<DataTableColumn<AuditLogEntry>[]>([
     { key: "createdAt", label: i18n.t.audit.when, icon: CalendarIcon, sortable: true, class: "whitespace-nowrap" },
-    { key: "actor", label: i18n.t.audit.actor, icon: UserIcon },
+    { key: "actor", label: i18n.t.audit.actor, icon: UserIcon, hideBelow: "sm" },
     { key: "action", label: i18n.t.audit.action, icon: ZapIcon },
-    { key: "target", label: i18n.t.audit.target, icon: TargetIcon },
-    { key: "ip", label: i18n.t.audit.ip, icon: GlobeIcon },
+    { key: "target", label: i18n.t.audit.target, icon: TargetIcon, hideBelow: "md" },
+    { key: "ip", label: i18n.t.audit.ip, icon: GlobeIcon, hideBelow: "md" },
   ]);
 
+  const actionLabel = (code: string): string => auditActionLabel(code, i18n.t.auditActions);
   const actionOptions = $derived([...new Set([...actions, ...(applied.action ? [applied.action] : [])])].sort());
   const filters = $derived<ToolbarFilter[]>([
     {
       key: "action",
       label: i18n.t.audit.action,
-      options: [{ value: "", label: i18n.t.toolbar.all }, ...actionOptions.map((a) => ({ value: a, label: a }))],
+      options: [{ value: "", label: i18n.t.toolbar.all }, ...actionOptions.map((a) => ({ value: a, label: actionLabel(a) }))],
     },
   ]);
 
@@ -125,7 +125,7 @@
 </script>
 
 <div class="flex flex-col gap-4">
-  <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={ScrollTextIcon} size="page" />{i18n.t.audit.title}</h1>
+  <PageHeader title={i18n.t.audit.title} />
 
   <TableToolbar
     {filters}
@@ -165,7 +165,22 @@
           <span class="text-muted-foreground">—</span>
         {/if}
       </Table.Cell>
-      <Table.Cell><Badge variant="secondary" class="font-mono text-xs">{e.action}</Badge></Table.Cell>
+      <Table.Cell>
+        <!-- The translated name first; the code stays as quiet text so it can
+             still be matched against logs and the API. -->
+        <div class="flex flex-col" title={e.action}>
+          <span>{actionLabel(e.action)}</span>
+          {#if actionLabel(e.action) !== e.action}
+            <span data-testid="audit-action-code" class="text-muted-foreground font-mono text-2xs">{e.action}</span>
+          {/if}
+        </div>
+        <!-- The columns a phone hides, repeated in the row. -->
+        <dl data-testid="row-details" class="text-muted-foreground text-xs md:hidden">
+          <div class="flex gap-1 sm:hidden"><dt class="shrink-0">{i18n.t.audit.actor}</dt><dd>{e.actorName ?? e.actorEmail ?? "—"}</dd></div>
+          <div class="flex gap-1"><dt class="shrink-0">{i18n.t.audit.target}</dt><dd>{e.targetLabel ?? "—"}</dd></div>
+          <div class="flex gap-1"><dt class="shrink-0">{i18n.t.audit.ip}</dt><dd>{e.ip ?? "—"}</dd></div>
+        </dl>
+      </Table.Cell>
       <Table.Cell class="max-w-xs truncate">{e.targetLabel ?? "—"}</Table.Cell>
       <Table.Cell class="text-muted-foreground">{e.ip ?? "—"}</Table.Cell>
     {/snippet}

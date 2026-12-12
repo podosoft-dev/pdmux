@@ -1,6 +1,6 @@
 <script lang="ts">
+  import PageHeader from "#lib/components/page-header.svelte";
   import LabelIcon from "#lib/components/label-icon.svelte";
-  import SettingsIcon from "@lucide/svelte/icons/settings";
   import SlidersHorizontalIcon from "@lucide/svelte/icons/sliders-horizontal";
   import PaletteIcon from "@lucide/svelte/icons/palette";
   import LockKeyholeIcon from "@lucide/svelte/icons/lock-keyhole";
@@ -301,12 +301,9 @@
 {/snippet}
 
 <div class="flex flex-col gap-6">
-  <div>
-    <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={SettingsIcon} size="page" />{i18n.t.settings.title}</h1>
-    <p class="text-muted-foreground text-sm">{i18n.t.settings.subtitle}</p>
-  </div>
-
   <Tabs.Root value="general">
+    <PageHeader title={i18n.t.settings.title} description={i18n.t.settings.subtitle}>
+      {#snippet tabs()}
     <Tabs.List class="h-auto max-w-full flex-wrap justify-start">
       <Tabs.Trigger value="general"><LabelIcon icon={SlidersHorizontalIcon} />{i18n.t.general.tab}</Tabs.Trigger>
       <Tabs.Trigger value="appearance"><LabelIcon icon={PaletteIcon} />{i18n.t.general.appearanceTitle}</Tabs.Trigger>
@@ -315,6 +312,8 @@
         <Tabs.Trigger value={s.value}>{#if s.icon}<LabelIcon icon={s.icon} />{/if}{s.label(i18n.t)}</Tabs.Trigger>
       {/each}
     </Tabs.List>
+      {/snippet}
+    </PageHeader>
 
     <Tabs.Content value="general" class="mt-6">
       <GeneralSettings />
@@ -328,7 +327,7 @@
       {#each sections as section (section.title)}
         <section class="flex flex-col gap-3">
           <div>
-            <h2 class="flex items-center gap-2 text-lg font-semibold"><LabelIcon icon={section.icon} size="section" />{section.title}</h2>
+            <h2 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={section.icon} size="section" />{section.title}</h2>
             <p class="text-muted-foreground text-sm">{section.subtitle}</p>
           </div>
           <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

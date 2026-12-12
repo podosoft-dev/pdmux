@@ -3,6 +3,7 @@
   import BrushIcon from "@lucide/svelte/icons/brush";
   import InfoIcon from "@lucide/svelte/icons/info";
   import WrenchIcon from "@lucide/svelte/icons/wrench";
+  import UploadIcon from "@lucide/svelte/icons/upload";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { Languages } from "@lucide/svelte";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -53,6 +54,8 @@
   });
 
   let saving = $state(false);
+  let faviconInput = $state<HTMLInputElement | null>(null);
+  let faviconFileName = $state<string | null>(null);
   async function save(): Promise<void> {
     saving = true;
     try {
@@ -80,6 +83,7 @@
     const input = e.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
+    faviconFileName = file.name;
     if (file.size > 1024 * 1024) {
       toast.error(t.iconTooBig);
       input.value = "";
@@ -122,13 +126,26 @@
         <div class="flex items-center gap-3">
           <img src={faviconSrc} alt="favicon" class="bg-muted size-12 rounded-md border p-1" />
           <div class="flex flex-col gap-1.5">
+            <!-- The browser's own file control names its button and empty state in the
+                 browser's language, not the app's: hide it and drive it from a button. -->
             <input
+              id="favicon-file"
               type="file"
               accept={ICON_TYPES}
               disabled={uploading}
               onchange={uploadFavicon}
-              class="text-sm file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-sm"
+              class="sr-only"
+              aria-label={t.favicon}
+              bind:this={faviconInput}
             />
+            <div class="flex min-w-0 items-center gap-2">
+              <Button type="button" variant="outline" size="sm" disabled={uploading} onclick={() => faviconInput?.click()}>
+                <UploadIcon />{t.faviconChoose}
+              </Button>
+              <span class="text-muted-foreground truncate text-xs" data-testid="favicon-file-name">
+                {uploading ? t.faviconUploading : (faviconFileName ?? t.faviconNoFile)}
+              </span>
+            </div>
             <p class="text-muted-foreground text-xs">{t.faviconHint}</p>
           </div>
         </div>

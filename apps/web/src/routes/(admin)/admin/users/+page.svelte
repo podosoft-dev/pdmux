@@ -1,6 +1,7 @@
 <script lang="ts">
+  import StatusChip from "#lib/components/status-chip.svelte";
+  import PageHeader from "#lib/components/page-header.svelte";
   import LabelIcon from "#lib/components/label-icon.svelte";
-  import UsersIcon from "@lucide/svelte/icons/users";
   import HourglassIcon from "@lucide/svelte/icons/hourglass";
   import BanIcon from "@lucide/svelte/icons/ban";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
@@ -32,6 +33,7 @@
   import TypeIcon from "@lucide/svelte/icons/type";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
+  import { roleLabel as roleName } from "#lib/admin/roles.js";
   import { listAdminSessions, revokeAdminSession, type AdminSession } from "#lib/admin/sessions.js";
   import { DEFAULT_USER_SORT, adminUsersQuery, listAdminUsers } from "#lib/admin/users.js";
   import { getI18n, fmt, formatDateTime } from "#lib/i18n/index.js";
@@ -47,8 +49,7 @@
   const socialProviders = $derived(data.capabilities.providers ?? []);
   // Assignable roles come from the server (access-control); label the known ones.
   const roleNames = $derived(data.capabilities.roles ?? ["admin", "user"]);
-  const roleLabel = (r: string): string =>
-    ({ admin: i18n.t.users.roleAdmin, user: i18n.t.users.roleUser, moderator: i18n.t.users.roleModerator }) [r] ?? r;
+  const roleLabel = (r: string): string => roleName(r, i18n.t.users);
 
   type Row = {
     id: string;
@@ -429,10 +430,11 @@
 </script>
 
 <div class="flex flex-col gap-4">
-  <div class="flex items-center justify-between gap-2">
-    <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={UsersIcon} size="page" />{i18n.t.users.title}</h1>
-    <Button onclick={() => { createError = ""; createOpen = true; }}><PlusIcon class="size-4" />{i18n.t.users.addUser}</Button>
-  </div>
+  <PageHeader title={i18n.t.users.title}>
+    {#snippet actions()}
+      <Button onclick={() => { createError = ""; createOpen = true; }}><PlusIcon />{i18n.t.users.addUser}</Button>
+    {/snippet}
+  </PageHeader>
   <TableToolbar
     {filters}
     bind:filterValues
@@ -463,18 +465,18 @@
     {#snippet row(user, { cellClass })}
       <Table.Cell class={cn(cellClass("name"), "font-medium")}>{user.name}</Table.Cell>
       <Table.Cell class={cn(cellClass("email"), "text-muted-foreground")}>{user.email}</Table.Cell>
-      <Table.Cell class={cellClass("role")}><Badge variant={user.role === "admin" ? "default" : "secondary"}>{user.role ?? "user"}</Badge></Table.Cell>
+      <Table.Cell class={cellClass("role")}><StatusChip>{roleLabel(user.role ?? "user")}</StatusChip></Table.Cell>
       <Table.Cell class={cellClass("status")}>
         <div class="flex flex-wrap gap-1">
           {#if user.signupApproved === false}
-            <Badge variant="secondary"><LabelIcon icon={HourglassIcon} />{i18n.t.users.pendingApproval}</Badge>
+            <StatusChip kind="warning" icon={HourglassIcon}>{i18n.t.users.pendingApproval}</StatusChip>
           {:else if user.banned}
-            <Badge variant="destructive"><LabelIcon icon={BanIcon} />{i18n.t.users.banned}</Badge>
+            <StatusChip kind="danger" icon={BanIcon}>{i18n.t.users.banned}</StatusChip>
           {:else}
-            <Badge variant="outline"><LabelIcon icon={CircleCheckIcon} />{i18n.t.users.active}</Badge>
+            <StatusChip kind="success" icon={CircleCheckIcon}>{i18n.t.users.active}</StatusChip>
           {/if}
           {#if emailVerificationEnabled}
-            {#if user.emailVerified}<Badge variant="outline" class="text-status-success"><LabelIcon icon={MailCheckIcon} />{i18n.t.users.verified}</Badge>{:else}<Badge variant="secondary"><LabelIcon icon={MailWarningIcon} />{i18n.t.users.unverified}</Badge>{/if}
+            {#if user.emailVerified}<StatusChip kind="success" icon={MailCheckIcon}>{i18n.t.users.verified}</StatusChip>{:else}<StatusChip kind="warning" icon={MailWarningIcon}>{i18n.t.users.unverified}</StatusChip>{/if}
           {/if}
         </div>
       </Table.Cell>
@@ -572,10 +574,10 @@
                 </Select.Content>
               </Select.Root>
             </div>
-            {#if mUser?.banned}<Badge variant="destructive" class="w-fit"><LabelIcon icon={BanIcon} />{i18n.t.users.banned}</Badge>{/if}
+            {#if mUser?.banned}<StatusChip kind="danger" icon={BanIcon}>{i18n.t.users.banned}</StatusChip>{/if}
             {#if mUser?.signupApproved === false}
               <div class="flex items-center gap-2">
-                <Badge variant="secondary"><LabelIcon icon={HourglassIcon} />{i18n.t.users.pendingApproval}</Badge>
+                <StatusChip kind="warning" icon={HourglassIcon}>{i18n.t.users.pendingApproval}</StatusChip>
                 <Button type="button" variant="outline" size="sm" disabled={busy} onclick={() => { if (mUser) void approve(mUser); }}>
                   {i18n.t.users.approve}
                 </Button>
@@ -584,9 +586,9 @@
             <!-- Shown even with email verification off: a verified email is also what lets a
                  social sign-in with that address link to this account. -->
             <div class="flex flex-wrap items-center gap-2" data-testid="manage-email-verification">
-              {#if mUser?.emailVerified}<Badge variant="outline" class="text-status-success"><LabelIcon icon={MailCheckIcon} />{i18n.t.users.verified}</Badge>
+              {#if mUser?.emailVerified}<StatusChip kind="success" icon={MailCheckIcon}>{i18n.t.users.verified}</StatusChip>
               {:else}
-                <Badge variant="secondary"><LabelIcon icon={MailWarningIcon} />{i18n.t.users.unverified}</Badge>
+                <StatusChip kind="warning" icon={MailWarningIcon}>{i18n.t.users.unverified}</StatusChip>
                 {#if emailVerificationEnabled}
                   <Button type="button" variant="outline" size="sm" disabled={busy} onclick={resendVerification}>{i18n.t.users.sendVerification}</Button>
                 {/if}
