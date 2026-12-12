@@ -2403,7 +2403,8 @@
       "retry": "Try again"
     },
     "search": "Find a workflow",
-    "noMatch": "No workflow matches."
+    "noMatch": "No workflow matches.",
+    "canvasLoading": "Drawing the graph…"
   },
   "notifyEvents": {
     "tab": "pdmux events",

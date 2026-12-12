@@ -12,7 +12,7 @@
    * Read-only when `editable` is false, with `statuses` colouring the cards — the run
    * screen draws a run with this same component.
    */
-  import { untrack, type Snippet } from "svelte";
+  import { onMount, untrack, type Snippet } from "svelte";
   import { Background, Panel, SvelteFlow, SvelteFlowProvider, type Connection } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { mode } from "mode-watcher";
@@ -101,6 +101,13 @@
     if (!editable) return;
     onDelete?.(gone.map((node) => node.id), cut.map((edge) => edge.id));
   }
+  /**
+   * Svelte Flow draws its nodes only in the browser: the server's page had an empty pane with
+   * its zoom card at 100%, which read as a graph with nothing in it (a run's 320px card, 2026-12).
+   * Until the browser takes over, the frame says the graph is being drawn.
+   */
+  let drawn = $state(false);
+  onMount(() => (drawn = true));
 </script>
 
 <!--
@@ -114,6 +121,9 @@
   data-testid="workflow-canvas"
   style="--xy-background-color: var(--color-surface-recess); --xy-edge-stroke: var(--color-muted-foreground); --xy-edge-stroke-selected: var(--color-primary); --xy-connectionline-stroke: var(--color-primary); --xy-handle-border-color: var(--color-background); --xy-attribution-background-color: transparent; --xy-background-pattern-color: var(--color-border);"
 >
+  {#if !drawn}
+    <p class="text-muted-foreground flex h-full items-center justify-center text-xs" data-testid="workflow-canvas-loading">{i18n.t.workflows.canvasLoading}</p>
+  {:else}
   <SvelteFlowProvider>
     <SvelteFlow
       bind:nodes
@@ -148,4 +158,5 @@
       <CanvasControls {fitKey} {initialized} {reveal} {zoomCard} />
     </SvelteFlow>
   </SvelteFlowProvider>
+  {/if}
 </div>

@@ -2403,7 +2403,8 @@
       "retry": "다시 시도"
     },
     "search": "워크플로 찾기",
-    "noMatch": "맞는 워크플로가 없습니다."
+    "noMatch": "맞는 워크플로가 없습니다.",
+    "canvasLoading": "그래프를 그리는 중…"
   },
   "notifyEvents": {
     "tab": "pdmux 이벤트",
