@@ -22,6 +22,7 @@
    * are reused, and the trigger is rebuilt from the same dropdown primitive with the
    * same routes and the same message keys.
    */
+  import { RAIL_GAP } from "../rail.js";
   import { goto } from "$app/navigation";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -115,10 +116,12 @@
     {/snippet}
   </DropdownMenu.Trigger>
   <!-- From the footer row it opens upwards and as wide as the row, like shadcn's NavUser; from
-       the rail's avatar it opens to the right, its end on the avatar, inside the window. -->
+       the rail's avatar it opens to the right of the RAIL (not of the avatar, which sits 12px inside
+       it), its end on the avatar, inside the window. -->
   <DropdownMenu.Content
     align={row ? "start" : "end"}
     side={row ? "top" : "right"}
+    sideOffset={row ? 4 : RAIL_GAP}
     class={row ? "w-(--bits-dropdown-menu-anchor-width) min-w-56" : "w-56"}
     data-testid="shell-user-menu"
   >

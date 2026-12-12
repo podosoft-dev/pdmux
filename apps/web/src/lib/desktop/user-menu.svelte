@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { RAIL_GAP } from "#lib/dashboard/rail.js";
   import { onMount, untrack } from "svelte";
   import { invalidateAll } from "$app/navigation";
   import { toast } from "svelte-sonner";
@@ -71,7 +72,7 @@
 
 <DropdownMenu.Root>
   <DropdownMenu.Trigger>{#snippet child({ props })}<Button {...props} variant="ghost" size="icon" class="rounded-full" title={user?.name ?? i18n.t.desktop.profile.signedOut} aria-label={i18n.t.dash.userMenu} data-testid="shell-user">{#if user}<UserAvatar {user} class="size-6" />{:else}<span class="bg-muted flex size-6 items-center justify-center rounded-full"><UserIcon class="size-4" /></span>{/if}</Button>{/snippet}</DropdownMenu.Trigger>
-  <DropdownMenu.Content align="end" side={variant === "rail" ? "right" : "top"} class="w-64" data-testid="shell-user-menu">
+  <DropdownMenu.Content align="end" side={variant === "rail" ? "right" : "top"} sideOffset={variant === "rail" ? RAIL_GAP : 4} class="w-64" data-testid="shell-user-menu">
     {#if user}<DropdownMenu.Label class="flex items-center gap-2 py-1.5 font-normal" data-testid="shell-user-identity"><ProfileIdentity {user} /></DropdownMenu.Label>
     {:else}<DropdownMenu.Label class="text-muted-foreground font-normal">{i18n.t.desktop.profile.signedOut}</DropdownMenu.Label><DropdownMenu.Item disabled={busy} onSelect={signIn} data-testid="shell-user-signin"><LogInIcon class="mr-2 size-4" />{i18n.t.desktop.profile.signIn}</DropdownMenu.Item>{/if}
     <DropdownMenu.Separator />
