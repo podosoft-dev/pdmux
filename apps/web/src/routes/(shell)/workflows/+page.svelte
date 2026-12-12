@@ -257,7 +257,7 @@
                       <span class="text-muted-foreground text-xs">{formatFlowDateTime(workflow.lastRun.createdAt, i18n.locale)}</span>
                     </span>
                   {:else}
-                    <span class="text-muted-foreground">{copy.never}</span>
+                    <span class="text-muted-foreground">{copy.listColumn.noRuns}</span>
                   {/if}
                 </Table.Cell>
                 <Table.Cell class="text-muted-foreground tabular-nums {context.cellClass('last24h')}" data-testid="workflow-row-24h">
