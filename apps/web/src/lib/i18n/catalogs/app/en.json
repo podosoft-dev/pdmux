@@ -1517,6 +1517,7 @@
         "auto": "Program default"
       },
       "cursorBlink": "Blink cursor",
+      "cursorBlinkAuto": "The program sets the cursor, so blinking follows it. Pick a style to set blinking here.",
       "preview": "Preview",
       "scope": "Saved on this computer. Applies to new and open terminal views, including server terminals.",
       "save": "Save",

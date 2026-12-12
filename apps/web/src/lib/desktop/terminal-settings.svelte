@@ -85,7 +85,7 @@
         </Select.Root>
         {#if font === "custom"}<Input aria-label={text.customFont} bind:value={draft.fontFamily} maxlength={120} disabled={!ready || pending} data-testid="terminal-custom-font" />{/if}
         {#if fontAccess}<Button type="button" variant="outline" size="sm" class="w-fit max-w-full whitespace-normal" disabled={fontsPending || pending} onclick={() => void readFonts()} data-testid="terminal-fonts-load">{fontsPending ? text.fontsLoading : fontsLoaded ? text.fontsRefresh : text.fontsLoad}</Button>{/if}
-        <p class="text-muted-foreground text-xs" role="status" data-testid="terminal-fonts-status">{fontStatus}</p>
+        {#if fontStatus}<p class="text-muted-foreground text-xs" role="status" data-testid="terminal-fonts-status">{fontStatus}</p>{/if}
       </div>
       <div class="grid content-start gap-2"><div class="flex min-h-6 items-center pointer-coarse:min-h-11"><Label for="terminal-size">{text.fontSize}</Label></div><Input id="terminal-size" type="number" min={8} max={32} step={1} bind:value={draft.fontSize} disabled={!ready || pending} data-testid="terminal-font-size" /></div>
       <div class="grid content-start gap-2">
@@ -97,10 +97,10 @@
         <Label for="terminal-cursor">{text.cursor}</Label>
         <Select.Root type="single" value={draft.cursorStyle} onValueChange={value => { if (value === "auto" || value === "block" || value === "bar" || value === "underline") { draft.cursorStyle = value; saved = false; } }}><Select.Trigger class="w-full min-w-0" id="terminal-cursor" disabled={!ready || pending} data-testid="terminal-cursor"><span class="truncate">{text.cursors[draft.cursorStyle]}</span></Select.Trigger><Select.Content>{#each ["auto", "block", "bar", "underline"] as style}<Select.Item value={style}>{text.cursors[style as TerminalPreferences["cursorStyle"]]}</Select.Item>{/each}</Select.Content></Select.Root>
       </div>
-      <div class="flex items-center gap-2"><Checkbox.Root id="terminal-cursor-blink" checked={draft.cursorBlink} onCheckedChange={value => { draft.cursorBlink = value; saved = false; }} disabled={!ready || pending || draft.cursorStyle === "auto"} data-testid="terminal-cursor-blink" /><Label for="terminal-cursor-blink">{text.cursorBlink}</Label></div>
+      <div class="flex items-center gap-2"><Checkbox.Root id="terminal-cursor-blink" checked={draft.cursorBlink} onCheckedChange={value => { draft.cursorBlink = value; saved = false; }} disabled={!ready || pending || draft.cursorStyle === "auto"} data-testid="terminal-cursor-blink" /><div class="grid gap-0.5"><Label for="terminal-cursor-blink">{text.cursorBlink}</Label>{#if draft.cursorStyle === "auto"}<p class="text-muted-foreground text-xs" data-testid="terminal-cursor-blink-note">{text.cursorBlinkAuto}</p>{/if}</div></div>
     </Card.Content>
   </Card.Root>
-  <Card.Root><Card.Header><Card.Title>{text.preview}</Card.Title></Card.Header><Card.Content><pre class="overflow-x-auto rounded-md p-4" style:background={palette.background} style:color={palette.foreground} style:font-family={fontFamily} style:font-size={`${draft.fontSize}px`} style:line-height={draft.lineHeight} data-testid="terminal-preview"><span style:color={palette.green}>user@computer</span> <span style:color={palette.blue}>~/project</span> $ echo PDMux
+  <Card.Root><Card.Header><Card.Title>{text.preview}</Card.Title></Card.Header><Card.Content><pre class="rounded-md p-4 break-words whitespace-pre-wrap" style:background={palette.background} style:color={palette.foreground} style:font-family={fontFamily} style:font-size={`${draft.fontSize}px`} style:line-height={draft.lineHeight} data-testid="terminal-preview"><span style:color={palette.green}>user@computer</span> <span style:color={palette.blue}>~/project</span> $ echo PDMux
 {text.previewSample}
 <span style:color={palette.red}>Red</span> <span style:color={palette.green}>Green</span> <span style:color={palette.yellow}>Yellow</span> <span style:color={palette.blue}>Blue</span> <span style:color={palette.magenta}>Magenta</span> <span style:color={palette.cyan}>Cyan</span></pre></Card.Content></Card.Root>
   {#if error}<p class="text-destructive text-sm" role="alert">{error}</p>{/if}
