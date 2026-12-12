@@ -1575,10 +1575,17 @@ async function httpHarness(connections: ResolvedConnection[], sender?: EgressSen
   });
 }
 
-/** Waits for a request's answer to be written and its wake queued, then runs what follows. */
+/**
+ * Waits for a request's answer to be written and its wake queued, then runs what follows.
+ * A stub that answers at once is often handled inside the drain that started the run, so
+ * when no step is waiting on an answer there is nothing to wait for. Polling the full 1.5 s
+ * then put the issue specs at 4.7 s of a 5 s budget, and a busy machine failed them.
+ */
 async function settleHttp(h: Harness): Promise<void> {
+  const steps = h.db.getRepository(WorkflowStep);
   for (let tries = 0; tries < 300; tries++) {
     if (h.jobs.some((job) => job.name === FLOW_STEP_JOB && job.dueAt <= h.clock.now)) break;
+    if ((await steps.countBy({ status: "waiting", wakeKind: "http" })) === 0) break;
     await Bun.sleep(5);
   }
   await h.drain();
