@@ -48,7 +48,7 @@
     if (!response.ok) throw new Error("DESKTOP_SYNC_FAILED"); conflict = null;
   }
 </script>
-<div class="flex h-full min-h-0 flex-col gap-5 overflow-y-auto p-6" data-pdmux-region="page" data-testid="desktop-connection">
+<div class="flex h-full min-h-0 flex-col gap-5 overflow-y-auto p-6 [scrollbar-width:thin]" data-pdmux-region="page" data-testid="desktop-connection">
   <PageHeading icon={CloudIcon} title={i18n.t.desktop.title} help={i18n.t.desktop.localDescription} />
   <LocalHostCard />
   {#if data.status.local}
