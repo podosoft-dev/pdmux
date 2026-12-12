@@ -654,6 +654,7 @@
 		class="pdmux pdmux-shell"
 		data-harness-layout={JSON.stringify(layout)}
 		data-sidebar={layout.sidebarOpen ? 'open' : 'hidden'}
+		data-list-float={layout.sidebarOpen ? 'open' : 'closed'}
 		data-dock="open"
 		style="--pdmux-left:{layout.sidebarWidth}px;--pdmux-right:{layout.dockWidth}px"
 	>
@@ -677,7 +678,9 @@
 		/>
 		<output hidden data-harness-order={order.join(',')} data-harness-pane={openedPane ?? ''}></output>
 		<SplitHandle onCommit={(delta) => (layout = setSidebarWidth(layout, layout.sidebarWidth + delta))} />
-		<div class="pdmux pdmux-panel">
+		<!-- Roles by name, as the app's shell marks them: an unmarked child is auto-placed, and
+		     since the rail track (0px here) came first that put the terminals in it. -->
+		<div class="pdmux pdmux-panel" data-pdmux-region="terminal">
 			<TerminalGrid
 				{layout}
 				{hosts}
@@ -693,7 +696,7 @@
 			/>
 		</div>
 		<SplitHandle invert />
-		<div class="pdmux pdmux-graph">
+		<div class="pdmux pdmux-graph" data-pdmux-region="dock">
 			<GitGraph
 				{commits}
 				refs={[{ name: 'main', kind: 'local', sha: commits[0]?.sha }]}
