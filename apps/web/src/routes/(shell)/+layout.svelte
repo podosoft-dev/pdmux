@@ -330,7 +330,6 @@
     observer.observe(bar);
     return () => observer.disconnect();
   });
-  const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight));
 
   async function chooseView(id: string): Promise<void> {
     // The tab bar is only rendered on a narrow screen, where a non-dashboard route
@@ -377,6 +376,8 @@
    * the shell, so the layout behind them is exactly where it was when they close.
    */
   const hostEditor = provideHostEditor();
+  // An open settings dialog or edit panel keeps the toasts above its footer (`toast-offset.ts`).
+  const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight, Boolean(hostEditor.mode)));
 
 
   /**

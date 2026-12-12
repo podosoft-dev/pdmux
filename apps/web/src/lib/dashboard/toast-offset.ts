@@ -2,9 +2,18 @@ import type { ToasterProps } from "svelte-sonner";
 
 type Offset = ToasterProps["offset"];
 
+/**
+ * The settings dialog's height, as `settings-dialog.svelte` draws it (`h-[min(40rem,…)]`); a spec
+ * reads the component to keep the two equal. ⚠ IT WAS 52rem HERE AFTER THE DIALOG BECAME 40rem
+ * (2026-12 redesign), and a failed save's toast sat on Save and Cancel at 1440×900.
+ */
+export const SETTINGS_DIALOG_HEIGHT = "40rem";
+
 /** The settings dialog's footer buttons, which a toast must not cover while it is open. */
-const SETTINGS_OFFSET: Offset = { bottom: "calc(max(1rem, (100dvh - 52rem) / 2) + 5rem)" };
+const SETTINGS_OFFSET: Offset = { bottom: `calc(max(1rem, (100dvh - ${SETTINGS_DIALOG_HEIGHT}) / 2) + 5rem)` };
 const SETTINGS_MOBILE_OFFSET: Offset = { bottom: "6rem" };
+/** The edit panel's footer, at the screen's bottom edge on the right (a bottom sheet on a phone). */
+const PANEL_OFFSET: Offset = { bottom: "5rem" };
 
 /**
  * Where the shell's toasts sit, as the two offsets sonner takes.
@@ -17,10 +26,13 @@ const SETTINGS_MOBILE_OFFSET: Offset = { bottom: "6rem" };
  * gap is kept above the bar, and both offsets carry it because the bar is still shown
  * between sonner's 600px and the shell's stacking breakpoint.
  *
- * Zero means no bar: sonner's defaults, so desktop placement does not move.
+ * Zero means no bar: sonner's defaults, so desktop placement does not move. An open settings
+ * dialog or edit panel lifts the toasts above its footer instead: Save, Cancel and Close stay
+ * clickable while a toast is up.
  */
-export function toastOffsets(settingsOpen: boolean, tabBar: number): { offset: Offset; mobileOffset: Offset } {
+export function toastOffsets(settingsOpen: boolean, tabBar: number, panelOpen = false): { offset: Offset; mobileOffset: Offset } {
   if (settingsOpen) return { offset: SETTINGS_OFFSET, mobileOffset: SETTINGS_MOBILE_OFFSET };
+  if (panelOpen) return { offset: PANEL_OFFSET, mobileOffset: SETTINGS_MOBILE_OFFSET };
   if (tabBar <= 0) return { offset: undefined, mobileOffset: undefined };
   return { offset: { bottom: `calc(${tabBar}px + 1.5rem)` }, mobileOffset: { bottom: `calc(${tabBar}px + 1rem)` } };
 }

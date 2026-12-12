@@ -220,6 +220,37 @@ test.describe("popups", () => {
     }
     // Hosts are not a tab any more.
     await expect(page.getByTestId("settings-tab-hosts")).toHaveCount(0);
+
+    // ⚠ A TOAST NEVER COVERS THE FOOTER (2026-12 smoke): the toaster's lift was sized for the old
+    // 52rem dialog, so at 1440×900 a failed save's toast sat on Save and Cancel. A failed save is
+    // exactly when the person needs those buttons. The save is mocked: nothing is written.
+    await page.route("**/api/fleet/settings", (route) =>
+      route.request().method() === "PUT"
+        ? route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "mocked failure" } } })
+        : route.fallback(),
+    );
+    for (const [width, height] of [[1440, 900], [900, 640]] as const) {
+      await page.setViewportSize({ width, height });
+      await ready(page, "/terminals?preferences=fleet");
+      const field = page.getByTestId("fleet-field-heartbeatSec");
+      await field.fill(String(Number(await field.inputValue()) === 31 ? 32 : 31));
+      await footer.getByTestId("settings-save").click();
+      const toast = page.locator("[data-sonner-toast][data-visible='true']").first();
+      await expect(toast).toBeVisible();
+      await expect(page.getByTestId("settings-dialog")).toBeVisible();
+      await page.waitForTimeout(500);
+      const over = await page.evaluate(() => {
+        const toasts = [...document.querySelectorAll("[data-sonner-toast][data-visible='true']")].map((node) => node.getBoundingClientRect());
+        const buttons = [...document.querySelectorAll("[data-testid='settings-footer'] button, [data-testid='settings-close']")];
+        return buttons
+          .filter((button) => {
+            const b = button.getBoundingClientRect();
+            return toasts.some((t) => t.left < b.right && t.right > b.left && t.top < b.bottom && t.bottom > b.top);
+          })
+          .map((button) => button.getAttribute("data-testid"));
+      });
+      expect(over, `a toast covers the dialog's buttons at ${width}x${height}`).toEqual([]);
+    }
   });
 
   test("[TC-PDWEB-096] the account menu is one list: theme, account, console, sign out, version", async ({ page }) => {

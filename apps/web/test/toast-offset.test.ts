@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { toastOffsets } from "../src/lib/dashboard/toast-offset";
+import { readFileSync } from "node:fs";
+import { SETTINGS_DIALOG_HEIGHT, toastOffsets } from "../src/lib/dashboard/toast-offset";
 
 /**
  * Where the shell's toasts sit. The phone geometry — a toast clear of the four tabs — is
@@ -20,5 +21,12 @@ describe("toastOffsets", () => {
   it("keeps the settings dialog's footer clear while it is open", () => {
     expect(toastOffsets(true, 49)).toEqual(toastOffsets(true, 0));
     expect(toastOffsets(true, 0).mobileOffset).toEqual({ bottom: "6rem" });
+  });
+
+  it("[TC-PDWEB-094] lifts the toasts by the dialog's real height, and above an open edit panel", () => {
+    const dialog = readFileSync(new URL("../src/lib/settings/settings-dialog.svelte", import.meta.url), "utf8");
+    expect(dialog).toContain(`h-[min(${SETTINGS_DIALOG_HEIGHT},`);
+    expect(toastOffsets(false, 0, true).offset).toEqual({ bottom: "5rem" });
+    expect(toastOffsets(false, 49, true).mobileOffset).toEqual({ bottom: "6rem" });
   });
 });
