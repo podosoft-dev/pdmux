@@ -18,8 +18,8 @@ describe("TablePagination", () => {
     expect(body).toContain('aria-label="페이지 이동"');
     expect(body).toContain('aria-label="이전 페이지로 이동"');
     expect(body).toContain('aria-label="다음 페이지로 이동"');
-    expect(body).toContain("<span>이전</span>");
-    expect(body).toContain("<span>다음</span>");
+    expect(body).toContain('<span class="max-sm:hidden">이전</span>');
+    expect(body).toContain('<span class="max-sm:hidden">다음</span>');
     expect(body).not.toMatch(/Previous|Next|Go to (previous|next) page|aria-label="pagination"/);
     // The wrapper replaces the fallback content, so it must keep the chevrons.
     expect(body).toContain("lucide-chevron-left");
@@ -31,7 +31,7 @@ describe("TablePagination", () => {
 
     expect(body).toContain('aria-label="Go to previous page"');
     expect(body).toContain('aria-label="Go to next page"');
-    expect(body).toContain("<span>Previous</span>");
-    expect(body).toContain("<span>Next</span>");
+    expect(body).toContain('<span class="max-sm:hidden">Previous</span>');
+    expect(body).toContain('<span class="max-sm:hidden">Next</span>');
   });
 });

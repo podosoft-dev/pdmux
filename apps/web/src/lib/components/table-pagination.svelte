@@ -26,7 +26,10 @@
   const uid = $props.id();
 </script>
 
-<div class="flex items-center justify-between gap-2">
+<!-- ⚠ At 320 px the label, the words and three page buttons were 330 px in a 286 px
+     table, so the whole table scrolled sideways. A phone shows the arrows only (the
+     buttons keep their names) and the pager moves below the label if it must. -->
+<div class="flex flex-wrap items-center justify-between gap-2">
   {#if label}
     <span class="text-muted-foreground text-ui shrink-0 whitespace-nowrap">{label}</span>
   {/if}
@@ -42,7 +45,7 @@
         <Pagination.Item>
           <Pagination.PrevButton aria-label={i18n.t.pagination.previousPage}>
             <ChevronLeftIcon class="size-4" />
-            <span>{i18n.t.pagination.previous}</span>
+            <span class="max-sm:hidden">{i18n.t.pagination.previous}</span>
           </Pagination.PrevButton>
         </Pagination.Item>
         {#each pages as p (p.key)}
@@ -59,7 +62,7 @@
         {/each}
         <Pagination.Item>
           <Pagination.NextButton aria-label={i18n.t.pagination.nextPage}>
-            <span>{i18n.t.pagination.next}</span>
+            <span class="max-sm:hidden">{i18n.t.pagination.next}</span>
             <ChevronRightIcon class="size-4" />
           </Pagination.NextButton>
         </Pagination.Item>

@@ -83,6 +83,9 @@
     columns: DataTableColumn<Row>[];
     rows: Row[];
     row: Snippet<[Row, DataTableRowContext]>; // renders the <Table.Cell>s for one row
+    // What a phone hides with `hideBelow`, repeated for the row (usually a
+    // <RowDetails>). Drawn below the row across its full width, below `md` only.
+    details?: Snippet<[Row]>;
     getKey?: (row: Row, index: number) => string | number;
     empty?: string;
     ariaLabel?: string;
@@ -99,6 +102,7 @@
     columns,
     rows,
     row,
+    details,
     getKey = (_r, i) => i,
     empty = "No data.",
     ariaLabel,
@@ -194,7 +198,15 @@
       {#each view as r, i (getKey(r, i))}
         <!-- On a phone a cell wraps, anywhere if it must (a long address), so a
              row never scrolls sideways; wider screens keep one line per cell. -->
-        <Table.Row class={cn("text-ui h-11 [&>td]:py-1 max-md:[&>td]:whitespace-normal max-md:[&>td]:wrap-anywhere", rowHideClass)}>{@render row(r, rowContext)}</Table.Row>
+        <Table.Row class={cn("text-ui h-11 [&>td]:py-1 max-md:[&>td]:whitespace-normal max-md:[&>td]:wrap-anywhere", details && "max-md:border-b-0", rowHideClass)}>{@render row(r, rowContext)}</Table.Row>
+        {#if details}
+          <!-- ⚠ A row of its own, not a list inside the first cell: a phone gives that
+               cell a third of the screen, which cut a date and time ("Expires 12/1…").
+               Spanning every column, a value gets the row's full width. -->
+          <Table.Row data-slot="row-details-row" class="hover:bg-transparent md:hidden">
+            <Table.Cell colspan={columns.length} class="pt-0 pb-2">{@render details(r)}</Table.Cell>
+          </Table.Row>
+        {/if}
       {:else}
         <Table.Row>
           <Table.Cell colspan={columns.length} class="text-muted-foreground text-ui py-8 text-center">{empty}</Table.Cell>

@@ -160,13 +160,17 @@ Rules for all of them:
 - A table never scrolls sideways on a phone. It shows its two or three most
   useful columns; give the others `hideBelow` (`"sm"`, `"md"`, `"lg"`, `"xl"`),
   and `DataTable` hides them in the head and in every row. Repeat what a phone
-  hides inside the row with `#lib/components/row-details.svelte` (with
-  `admin-dashboard`) or in its menu, so nothing is out of reach.
-- A repeated value is one line: a date, a time, an address or a number never
-  breaks inside itself. `RowDetails` puts each item on its own line and cuts a
-  value that does not fit with an ellipsis (the whole value is its tooltip); mark
-  free text, such as a description, with `text: true` so it wraps instead. Show a
-  date without seconds there: `formatDateTime(value, { short: true })`.
+  hides with `#lib/components/row-details.svelte` (with `admin-dashboard`) in
+  `DataTable`'s `details` snippet, or in the row's menu, so nothing is out of
+  reach. The details are a line of their own below the row, across every
+  column: inside one cell they get a third of the screen and a date is cut.
+- A repeated value is one line and whole: a date, a time, an address or a
+  number never breaks inside itself and is never cut, at 390px or at 320px.
+  `RowDetails` puts each item on its own line. Mark free text, such as a name or
+  a description, with `text: true`: it may end with an ellipsis (the whole text
+  is its tooltip). Show a date without seconds on a phone:
+  `formatDateTime(value, { short: true })`.
+- The pager under a table shows only its arrows on a phone.
 - The row's own cells wrap on a phone, anywhere if they must, so a long address
   in the first column cannot widen the table.
 

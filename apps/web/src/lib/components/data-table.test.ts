@@ -25,6 +25,24 @@ describe("DataTable", () => {
     expect(getDataTableRowClass(columns)).toBe("max-md:[&>td:nth-child(2)]:hidden");
   });
 
+  it("draws a row's details below it across every column, on a phone only", () => {
+    const columns: DataTableColumn<Row>[] = [
+      { key: "name", label: "Name" },
+      { key: "ip", label: "IP", hideBelow: "md" },
+    ];
+    const details = createRawSnippet<[Row]>((item) => ({ render: () => `<dl>${item().name} details</dl>` }));
+
+    const { body } = render(DataTable<Row>, { props: { columns, rows: [{ name: "Ada" }], row, details, perPage: 0 } });
+
+    const rows = body.match(/<tbody[\s\S]*<\/tbody>/)?.[0].match(/<tr\b[\s\S]*?<\/tr>/g) ?? [];
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain("max-md:border-b-0");
+    expect(rows[1]).toContain('data-slot="row-details-row"');
+    expect(rows[1]).toContain("md:hidden");
+    expect(rows[1]).toMatch(/<td\b[^>]*colspan="2"/);
+    expect(rows[1]).toContain("Ada details");
+  });
+
   it("renders a column's header snippet in place of its label and sort button", () => {
     const head = createRawSnippet(() => ({ render: () => '<input type="checkbox" aria-label="Select all rows">' }));
     const columns: DataTableColumn<Row>[] = [

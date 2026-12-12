@@ -43,8 +43,8 @@ chips, tokens), follow the podokit-design skill.
   hides that column in the head and, by position, in every row (`cellClass`
   still works). Never repeat the responsive class by hand. A table never
   scrolls sideways on a phone: keep two or three columns at 390px and repeat
-  the hidden values in the row (`md:hidden`, `data-testid="row-details"`) or
-  its menu.
+  the hidden values with `<RowDetails>` in the `details` snippet (a line below
+  the row across every column, `data-testid="row-details"`) or in its menu.
 - Header icons: give every data column an `icon` (a Lucide component), drawn
   14 px and muted before the label the way Notion marks a property's type.
   It is hidden from assistive technology, so the label stays the header's
