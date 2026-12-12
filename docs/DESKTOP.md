@@ -61,15 +61,19 @@ origin, to connect one HTTPS server/account/workspace at a time. Authentication 
 platforms where a deep link cannot reopen the app. Cloud credentials are kept out of the renderer
 and protected with the OS credential store. Without a secure store, the session is memory-only.
 
-Open **Settings** from the avatar menu to manage the app in one modal. The left vertical tabs
-select General, Terminal, Hosts, Host common settings, Coding CLI access, Server connection, and Advanced;
-the selected content appears on the right. Close the modal to return to the existing dashboard.
-The browser edition uses the same settings entry and modal. See the
-[feature profile](#desktop-feature-profile-and-the-first-local-terminal) for save/cancel behavior.
+Open **Settings** with the gear at the bottom of the rail (on a phone, from the account menu in the
+head of the home tab) to manage the app in one window. Since the 2026-12 redesign the window holds
+settings only: the left vertical tabs select General, Terminal, Fleet settings (host defaults), Coding CLI
+access, AI programs, Connections, and, in the desktop app, Server connection and Advanced; the selected
+content appears on the right. Hosts are not a tab any more: they are the **Hosts** page of the shell
+(`/hosts`, with an edit panel beside it on wide screens), and the old `?preferences=hosts` link leads to
+that page. Close the window to return to the existing screen. The browser edition uses the same settings
+entry and window. See the [feature profile](#desktop-feature-profile-and-the-first-local-terminal) for
+save/cancel behavior.
 
-**Host common settings** separates **Local settings** from **Server settings**. Local settings
-configure hosts owned by the desktop and exclude server integrations. The server tab becomes
-available after login and reads and writes the selected server workspace directly, with the
+**Fleet settings** separates **Local settings** from **Server settings**. Local settings
+configure hosts owned by the desktop and exclude server integrations. The server settings become
+available after login and read and write the selected server workspace directly, with the
 server's existing permissions. Changing one target does not overwrite the other's configuration.
 Disconnecting disables server settings while local settings remain available. The browser edition
 continues to configure its own server fleet.
@@ -515,18 +519,19 @@ are still excluded from the desktop bundle. Signing out clears the cloud identit
 and connection while retaining local work.
 
 Web and desktop both open Settings as a modal, with tabs on the left and content
-on the right. The dashboard and its terminal relays remain mounted behind it.
-Old host, fleet settings, CLI access, and desktop preferences links open the same
-modal. Save applies edited preferences without closing; OK applies them and closes;
-Cancel, Escape, and the close button discard unsaved drafts. The footer remains
+on the right (a full-screen tab list on a phone). The dashboard and its terminal relays remain mounted
+behind it. Old fleet settings, CLI access, and desktop preferences links open the same
+modal; a host link opens the Hosts page instead. Tabs whose fields are a draft (Terminal and
+Fleet settings) show Cancel and Save: Save applies the drafts and closes, and Cancel, Escape, and the
+close button discard them. Tabs whose changes apply as they are made (General, which holds the language and the theme, tokens, AI programs, connections,
+Server connection, Advanced) say so and have Close only. The footer remains
 visible while the content scrolls. Host/token creation and other explicit operations
 keep their own confirmation dialogs. Switching server accounts or workspaces
 discards drafts for the previous server. Read failures and fleet permissions block
 saving, including when shipped defaults were used as a fallback.
 
 Terminal appearance uses the desktop's private preferences file or per-account
-browser storage. Application language and theme also participate in the modal's
-save/cancel flow. Server connection and Advanced are desktop-only tabs; update
+browser storage. Application language and theme apply as they are picked, with no save step (General tab). Server connection and Advanced are desktop-only tabs; update
 checks and the diagnostic data-folder action live in Advanced. There is no manual
 backup entry. Native actions accept requests only from the main application frame
 and origin.
