@@ -10,6 +10,7 @@
   import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
   import PlusIcon from "@lucide/svelte/icons/plus";
+  import XIcon from "@lucide/svelte/icons/x";
   import SparklesIcon from "@lucide/svelte/icons/sparkles";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -95,7 +96,9 @@
 </header>
 
 <Sheet.Root bind:open>
-  <Sheet.Content side="bottom" class="max-h-[80dvh] gap-0 p-0" data-testid="phone-session-sheet">
+  <!-- The primitive's close is a 16px mark in the corner, under the add button: a 44px close of
+       our own ends the header instead (and the scrim and Escape still close). -->
+  <Sheet.Content side="bottom" showCloseButton={false} class="max-h-[80dvh] gap-0 p-0" data-testid="phone-session-sheet">
     <Sheet.Header class="flex-row items-center gap-1 border-b px-4 py-2">
       <Sheet.Title class="flex-1 text-base">{copy.phone.sessionsTitle}</Sheet.Title>
       {@render toggles("sheet")}
@@ -111,6 +114,9 @@
         }}
       >
         <PlusIcon class="size-5" aria-hidden="true" />
+      </Button>
+      <Button variant="ghost" size="icon" class="size-11" aria-label={i18n.t.pdmux.history.close} data-testid="phone-session-close" onclick={() => (open = false)}>
+        <XIcon class="size-5" aria-hidden="true" />
       </Button>
     </Sheet.Header>
     <ul class="min-h-0 flex-1 overflow-y-auto py-1 pb-[env(safe-area-inset-bottom)]" data-testid="phone-session-list">
