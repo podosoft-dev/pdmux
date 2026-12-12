@@ -65,12 +65,35 @@ async function runSettingsDialogChecks(page, directory, { desktop = false } = {}
   }
   await open();
   const frame = page.getByTestId("settings-dialog");
+  /** Opens a tab. On a phone an open tab hides the list, so this goes back to the list first. */
+  async function openTab(name) {
+    const back = page.getByTestId("settings-back");
+    if (await back.isVisible()) await back.click();
+    await page.getByTestId(`settings-tab-${name}`).click();
+  }
   async function geometry() {
+    // ⚠ ON A PHONE THE DIALOG IS FULL SCREEN, LIST THEN CONTENT (2026-12 redesign): the tab list is
+    // a page of its own and a tab's content replaces it. There is no left column to measure there,
+    // so the list is checked to span the screen, and the content is measured once a tab is open.
+    const phone = await page.evaluate(() => innerWidth < 900);
+    if (phone && (await frame.getAttribute("data-pdmux-settings-view")) === "list") {
+      const list = await frame.locator('[role="tablist"]').first().boundingBox();
+      const width = await page.evaluate(() => innerWidth);
+      assert.ok(list && list.width >= width - 64, "The phone's tab list spans the screen");
+      await page.getByTestId("settings-tab-general").click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="settings-dialog"]')?.getAttribute("data-pdmux-settings-view") === "tab");
+    }
     const result = await frame.evaluate(node => {
       const rect = selector => node.querySelector(selector)?.getBoundingClientRect().toJSON();
       return { bounds: node.getBoundingClientRect().toJSON(), nav: rect('[role="tablist"]'), body: rect('[data-testid^="settings-content-"][data-state="active"]'), footer: rect('[data-testid="settings-footer"]'), close: rect('[data-testid="settings-close"]'), buttons: [...node.querySelectorAll('[data-testid="settings-footer"] button')].map(button => button.getBoundingClientRect().toJSON()), viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio }, documentWidth: document.documentElement.scrollWidth };
     });
-    assert.ok(result.nav && result.body && result.nav.right <= result.body.x && result.body.width >= 190 && result.body.height > 150, "Left tabs leave usable content");
+    if (phone) {
+      // The open tab owns the screen: its content is the full width, and the list is not drawn.
+      assert.ok(result.body && result.body.width >= result.viewport.width - 64 && result.body.height > 150, "A phone's tab content takes the screen");
+      assert.ok(!result.nav || result.nav.width === 0, "A phone's tab list is not beside the content");
+    } else {
+      assert.ok(result.nav && result.body && result.nav.right <= result.body.x && result.body.width >= 190 && result.body.height > 150, "Left tabs leave usable content");
+    }
     assert.ok(result.bounds.x >= 0 && result.bounds.y >= 0 && result.bounds.right <= result.viewport.width + 1 && result.bounds.bottom <= result.viewport.height + 1);
     assert.ok(result.footer.bottom <= result.bounds.bottom + 1 && result.buttons.every(button => button.x >= result.bounds.x && button.right <= result.bounds.right && button.bottom <= result.bounds.bottom), "Footer actions fit inside the dialog");
     assert.equal(await frame.getByTestId("open-dashboard").count(), 0);
@@ -86,7 +109,7 @@ async function runSettingsDialogChecks(page, directory, { desktop = false } = {}
     await assert.rejects(geometry, /Footer actions fit/);
   } finally { await footer.evaluate((node, value) => { if (value === null) node.removeAttribute("style"); else node.setAttribute("style", value); }, previousStyle); }
 
-  await page.getByTestId("settings-tab-terminal").click();
+  await openTab("terminal");
   const size = page.getByTestId("terminal-font-size");
   await size.waitFor();
   await page.waitForFunction(() => !document.querySelector('[data-testid="terminal-font-size"]').disabled);
@@ -100,21 +123,21 @@ async function runSettingsDialogChecks(page, directory, { desktop = false } = {}
   const changed = initial === "18" ? "19" : "18";
   await size.fill(changed);
   assert.equal(await page.getByTestId("settings-save").isEnabled(), true);
-  await page.getByTestId("settings-tab-general").click();
-  await page.getByTestId("settings-tab-terminal").click();
+  await openTab("general");
+  await openTab("terminal");
   assert.equal(await size.inputValue(), changed, "Switching tabs preserves unsaved input");
   await size.fill("99");
   assert.equal(await page.getByTestId("settings-save").isDisabled(), true);
   assert.equal(await page.getByTestId("settings-ok").count(), 0, "Save is the only primary action (2026-12 redesign)");
   await page.getByTestId("settings-cancel").click();
   await frame.waitFor({ state: "hidden" });
-  await open(); await page.getByTestId("settings-tab-terminal").click();
+  await open(); await openTab("terminal");
   assert.equal(await size.inputValue(), initial, "Cancel discards unsaved changes");
   await page.screenshot({ path: join(directory, "terminal-draft.png"), scale: "css" });
   await size.fill(changed); await page.getByTestId("settings-save").click();
   // Save writes every draft and closes the window (2026-12 redesign; there is no separate OK).
   await frame.waitFor({ state: "hidden" });
-  await open(); await page.getByTestId("settings-tab-terminal").click();
+  await open(); await openTab("terminal");
   assert.equal(await size.inputValue(), changed, "Saved changes survive reopening");
   await size.fill(initial); await page.getByTestId("settings-save").click();
   await frame.waitFor({ state: "hidden" });
@@ -143,7 +166,7 @@ async function runSettingsDialogChecks(page, directory, { desktop = false } = {}
   await page.getByTestId("settings-done").click(); await frame.waitFor({ state: "hidden" }); await open();
 
   // Mock only PUTs so a footer regression cannot change the shared development fleet.
-  await page.getByTestId("settings-tab-fleet").click();
+  await openTab("fleet");
   await page.getByTestId("fleet-field-heartbeatSec").waitFor();
   const fleet = await page.evaluate(async () => (await fetch("/api/fleet/settings")).json());
   const writes = [];
@@ -159,7 +182,7 @@ async function runSettingsDialogChecks(page, directory, { desktop = false } = {}
     await page.getByTestId("settings-save").click();
     await frame.waitFor({ state: "hidden" });
     assert.deepEqual(writes, [{ heartbeatSec: fleet.heartbeatSec === 31 ? 32 : 31 }]);
-    await open(); await page.getByTestId("settings-tab-fleet").click();
+    await open(); await openTab("fleet");
     await page.getByTestId("fleet-field-heartbeatSec").waitFor();
     // Arming deletion still requires the original typed confirmation; canceling it
     // must unblock the parent footer without applying anything.
@@ -177,8 +200,9 @@ async function runSettingsDialogChecks(page, directory, { desktop = false } = {}
     await page.getByTestId("settings-cancel").click();
   } finally { await page.unroute("**/api/fleet/settings", mockSave); }
   await open();
-  for (const tab of ["general", "fleet", "access", ...(desktop ? ["connection", "advanced"] : []), "terminal"]) {
-    await page.getByTestId(`settings-tab-${tab}`).click();
+  for (const name of ["general", "fleet", "access", ...(desktop ? ["connection", "advanced"] : []), "terminal"]) {
+    const tab = name;
+    await openTab(tab);
     const panel = page.getByTestId(`settings-content-${tab}`);
     await panel.waitFor();
     const content = { general: "desktop-general-settings", fleet: "fleet-settings-panel", access: "mcp-tokens", connection: "desktop-connection", advanced: "desktop-settings-data", terminal: "terminal-settings-form" }[tab];
