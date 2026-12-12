@@ -177,7 +177,7 @@
   }
 
   async function save(): Promise<void> {
-    if (saving || !editor.dirty || editor.issues.length > 0) return;
+    if (!canSave) return;
     saving = true;
     try {
       const saved = await workflowsApi.save(detail.id, editor.draft);
@@ -231,6 +231,7 @@
     leaving = false;
     return true;
   }
+  const canSave = $derived(!saving && editor.dirty && editor.issues.length === 0);
   /** Moves when this page changed a workflow, so the list beside it reads again. */
   let listKey = $state(0);
 </script>
@@ -274,8 +275,11 @@
         <Button variant="outline" class="max-[899px]:hidden" disabled={editor.dirty} title={editor.dirty ? copy.editor.saveFirst : undefined} onclick={() => (runOpen = true)} data-testid="workflow-test-run">
           <PlayIcon class="size-4" aria-hidden="true" />{copy.editor.testRun}
         </Button>
-        <!-- With the node panel open, Apply is the screen's one filled button. -->
-        <Button variant={panelNode ? "outline" : "default"} class="pointer-coarse:h-9" disabled={saving || !editor.dirty || editor.issues.length > 0} onclick={save} data-testid="workflow-save">
+        <!--
+          Save is the page's one filled button, and only when there is something to save: idle it
+          always wears the same disabled outline. With the node panel open, Apply is the filled one.
+        -->
+        <Button variant={canSave && !panelNode ? "default" : "outline"} class="pointer-coarse:h-9" disabled={!canSave} onclick={save} data-testid="workflow-save">
           {saving ? copy.editor.saving : copy.editor.save}
         </Button>
       {/if}

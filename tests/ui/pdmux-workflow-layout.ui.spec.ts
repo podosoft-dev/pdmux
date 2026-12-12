@@ -307,6 +307,12 @@ test("[TC-PDFLOW-046] cancel and Escape put the node back as it was, apply keeps
     const name = page.getByTestId("workflow-node-name");
     const card = (nodeId: string) => page.locator(`[data-testid="workflow-node"][data-node-id="${nodeId}"]`);
 
+    // Idle, Save wears one disabled look, panel open or not; filled only with something to save.
+    const save = page.getByTestId("workflow-save");
+    const filled = async (): Promise<boolean> => (await save.getAttribute("class"))!.split(/\s+/).includes("bg-primary");
+    expect(await filled(), "an idle Save is filled").toBe(false);
+    await expect(save).toBeDisabled();
+
     // Focus goes to the panel's heading, so a phone keyboard does not jump up.
     await openPanel(page, "a");
     await expect(page.getByTestId("workflow-node-panel-title")).toBeFocused();
@@ -335,6 +341,7 @@ test("[TC-PDFLOW-046] cancel and Escape put the node back as it was, apply keeps
     await expect(page.getByTestId("workflow-node-panel")).toHaveCount(0);
     await expect(card("a")).toContainText("Kept by apply");
     await expect(page.getByTestId("workflow-dirty")).toBeVisible();
+    expect(await filled(), "Save with something to save is not filled").toBe(true);
 
     // Another card while the panel is open: the first change is kept, the panel moves, and
     // Cancel there takes back only what was typed there.
