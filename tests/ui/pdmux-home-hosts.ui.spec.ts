@@ -51,6 +51,10 @@ test("[TC-PDWEB-103] home lists connected hosts first and folds the never-connec
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toHaveAttribute("data-pdmux-home-host", String(LIVE.label));
   await expect(rows.nth(1)).toHaveAttribute("data-pdmux-home-host", String(GONE.label));
+  // A connected host with no reading yet: no meter and no dash, the name and session count stay.
+  await expect(rows.nth(0).locator("[data-pdmux-home-load]")).toHaveCount(0);
+  await expect(rows.nth(0)).not.toContainText("—");
+  await expect(rows.nth(0)).toContainText("0 sessions");
   // The row is the link to its host.
   await expect(rows.nth(1).getByTestId("home-host-link")).toHaveAttribute("href", `/hosts/${String(GONE.id)}`);
   await page.screenshot({ path: test.info().outputPath("home-hosts-1440.png") });

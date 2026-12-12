@@ -70,8 +70,9 @@
           {#if !phone}<span class="text-muted-foreground shrink-0 text-xs">{gone(row)}</span>{/if}
         {:else}
           {#if row.host.state === "online"}
-            {#each [{ label: "CPU", pct: row.resources.cpuPct }, { label: "MEM", pct: row.resources.memPct }] as bar (bar.label)}
-              <!-- The load at a glance, as the column's two bars draw it; the history is the host page's. -->
+            <!-- The load at a glance, as the column's two bars draw it; the history is the host page's.
+                 A value the host has not reported yet is not drawn: no meter and no dash. -->
+            {#each [{ label: "CPU", pct: row.resources.cpuPct }, { label: "MEM", pct: row.resources.memPct }].filter((bar) => typeof bar.pct === "number") as bar (bar.label)}
               <span class="text-muted-foreground hidden shrink-0 items-center gap-1.5 text-xs tabular-nums sm:flex" data-pdmux-home-load={bar.label}>
                 {bar.label}
                 <span class="bg-track block h-1 w-9 overflow-hidden rounded-full" aria-hidden="true">
