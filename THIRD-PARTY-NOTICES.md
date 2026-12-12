@@ -59,3 +59,16 @@ to it.
 Everything installed from npm keeps the licence declared in its own package. This
 file covers only material that was **copied into this repository**, where a
 `node_modules` entry would not exist to declare it.
+
+## Pretendard — the interface font (SIL OFL 1.1)
+
+| | |
+|---|---|
+| Where | the npm package `pretendard` 1.3.9, pinned in `apps/web/package.json`; its variable dynamic-subset files are bundled into the web build (and so into the desktop app) |
+| Upstream | https://github.com/orioncactus/pretendard |
+| Licence | [SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/) |
+| Credit | Copyright (c) 2021 Kil Hyung-jin, with Reserved Font Name Pretendard |
+
+The font files are used as published: not modified, renamed or sold on their own. The
+licence text travels with them in the package and in the header of the stylesheet the
+build bundles (`pretendardvariable-dynamic-subset.css`).
