@@ -19,6 +19,7 @@ export { default as MetricSparkline } from './components/MetricSparkline.svelte'
 export { default as ServiceLauncher } from './components/ServiceLauncher.svelte';
 export { default as CardSettingsPopover } from './components/CardSettingsPopover.svelte';
 export { default as SplitHandle } from './components/SplitHandle.svelte';
+/** @deprecated The pdmux app no longer draws it (2026-12); kept for installers who do. */
 export { default as ShellViewTabs } from './components/ShellViewTabs.svelte';
 export { default as TerminalGrid } from './components/TerminalGrid.svelte';
 export { default as TerminalPane } from './components/TerminalPane.svelte';

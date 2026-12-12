@@ -1,5 +1,9 @@
 <script lang="ts">
 	/**
+	 * @deprecated pdmux's own phone shell no longer draws this bar (2026-12 redesign): its four
+	 * places are the app's bottom tabs, and Git and Files are toggles in the terminal's header.
+	 * The export and its styles stay for anyone who installed `@pdmux/ui` and draws it.
+	 *
 	 * The bottom bar a phone navigates the shell with.
 	 *
 	 * WHY IT EXISTS: the desktop shell puts the fleet, the terminals and the commit graph
