@@ -439,6 +439,28 @@ test.describe("pdmux terminal on a phone", () => {
     // 16px or the phone zooms the whole shell when this is focused.
     expect(await composer.evaluate((el) => Math.round(parseFloat(getComputedStyle(el).fontSize)))).toBeGreaterThanOrEqual(16);
 
+    /**
+     * Flush on the page, edge to edge, one soft line above the input and the keys, and no frame:
+     * the focused pane's outline used to draw a dark 1px line inset around both rows (2026-12
+     * review, h), and the key row drew a second line of its own.
+     */
+    const frame = await page.evaluate(() => {
+      const area = document.querySelector<HTMLElement>("[data-pdmux-composer]")!;
+      const keys = document.querySelector<HTMLElement>("[data-pdmux-keys]")!;
+      const pane = area.closest<HTMLElement>("[data-pdmux-pane]")!;
+      const box = area.getBoundingClientRect();
+      const style = (el: HTMLElement): CSSStyleDeclaration => getComputedStyle(el);
+      return {
+        left: Math.round(box.left),
+        right: Math.round(innerWidth - box.right),
+        paneOutline: style(pane).outlineStyle === "none" ? 0 : parseFloat(style(pane).outlineWidth),
+        paneBorder: [style(pane).borderLeftWidth, style(pane).borderRightWidth, style(pane).borderBottomWidth].map(parseFloat),
+        lines: [area, keys].map((el) => parseFloat(style(el).borderTopWidth)),
+        sides: [area, keys].flatMap((el) => [style(el).borderLeftWidth, style(el).borderRightWidth].map(parseFloat)),
+      };
+    });
+    expect(frame, "the composer is drawn inside a frame").toEqual({ left: 0, right: 0, paneOutline: 0, paneBorder: [0, 0, 0], lines: [1, 0], sides: [0, 0, 0, 0] });
+
     const sentInputs = async (): Promise<string[]> =>
       page.evaluate(() => {
         const frames = (window as unknown as { __pdmuxSent?: string[] }).__pdmuxSent ?? [];

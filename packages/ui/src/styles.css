@@ -583,6 +583,12 @@
 	background: var(--pdmux-card);
 }
 
+/* Under the composer the two rows are one input area: one line above both, not one each. */
+.pdmux-composer + .pdmux-keys {
+	border-top: 0;
+	padding-top: 0;
+}
+
 .pdmux-key {
 	flex: 1;
 	min-width: 0;
@@ -2287,6 +2293,15 @@ button.pdmux-card-pane:focus-visible {
 .pdmux-pane.pdmux-drop {
 	outline: 2px solid var(--pdmux-accent);
 	outline-offset: -2px;
+}
+
+/* A phone shows one pane, so there is no "which pane gets the keys" to mark: the focus outline
+   only drew a dark frame inset around the composer and the key row (2026-12 review, h). The
+   input sits flush on the page with one soft line above it. */
+@media (max-width: 899px) {
+	.pdmux-pane.pdmux-focused {
+		outline: none;
+	}
 }
 
 .pdmux-pane-heading {
