@@ -28,7 +28,7 @@
 
 <div class="flex items-center justify-between gap-2">
   {#if label}
-    <span class="text-muted-foreground shrink-0 text-sm whitespace-nowrap">{label}</span>
+    <span class="text-muted-foreground text-ui shrink-0 whitespace-nowrap">{label}</span>
   {/if}
   <Pagination.Root
     count={Math.max(count, 1)}

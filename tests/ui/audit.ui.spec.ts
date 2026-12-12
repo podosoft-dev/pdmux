@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { ADMIN } from "../helpers/accounts";
 import { ready } from "../helpers/hydration";
+import { usesSharedDesign } from "../helpers/admin-design";
 
 // admin storageState (project default). The Audit log page is gated by the
 // audit-log module; skip when it isn't installed in the generated app.
@@ -20,10 +21,17 @@ test("admin filters the audit log on the server", async ({ page }) => {
   await ready(page, "/admin/audit");
   const table = page.getByRole("table", { name: "Audit log" });
   test.skip((await page.getByRole("link", { name: "Audit log" }).count()) === 0, "audit-log module not installed");
-  await expect(table.getByText("auth.login").first()).toBeVisible();
+  // A ported page names the action and keeps its code as quiet secondary text;
+  // an owned page from before the shared design shows the code alone.
+  const ported = await usesSharedDesign(page);
+  const signedIn = ported ? "Signed in" : "auth.login";
+  await expect(table.getByText(signedIn, { exact: true }).first()).toBeVisible();
+  if (ported) {
+    await expect(table.getByTestId("audit-action-code").filter({ hasText: "auth.login" }).first()).toBeVisible();
+  }
 
-  await page.locator('button[data-slot="select-trigger"]').first().click(); // Action filter
-  await page.getByRole("option", { name: "auth.login", exact: true }).click();
+  await page.locator('[data-slot="table-toolbar"] [role="group"] button[data-slot="select-trigger"]').first().click(); // Action filter
+  await page.getByRole("option", { name: signedIn, exact: true }).click();
   await page.locator("#toolbar-search").fill(ADMIN.email);
   const filtered = page.waitForResponse((response) =>
     response.url().includes("/api/audit-logs?") &&
@@ -34,8 +42,13 @@ test("admin filters the audit log on the server", async ({ page }) => {
   expect((await filtered).ok()).toBeTruthy();
 
   const actions = table.locator("tbody tr td:nth-child(3)");
-  await expect(actions.first()).toHaveText("auth.login");
-  for (const text of await actions.allInnerTexts()) expect(text).toBe("auth.login");
+  if (ported) {
+    await expect(actions.first()).toContainText("Signed in");
+    for (const code of await actions.getByTestId("audit-action-code").allInnerTexts()) expect(code).toBe("auth.login");
+    expect(await actions.getByTestId("audit-action-code").count()).toBe(await actions.count());
+  } else {
+    for (const text of await actions.allInnerTexts()) expect(text).toBe("auth.login");
+  }
   await expect(table.getByText(ADMIN.email).first()).toBeVisible();
 });
 
@@ -53,6 +66,8 @@ test("admin pages through the audit log", async ({ page }) => {
   );
   await next.click();
   expect((await pageTwo).ok()).toBeTruthy();
-  await expect(table.locator('[aria-current="page"]')).toHaveText("2");
+  // The page button holds its translated name ("Page 2") in a visually hidden span,
+  // so check the accessible name rather than the text content.
+  await expect(table.locator('[aria-current="page"]')).toHaveAccessibleName(/\b2\b/);
   expect(await table.locator("tbody tr").first().innerText()).not.toBe(firstPage);
 });

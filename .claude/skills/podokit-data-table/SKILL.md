@@ -8,7 +8,8 @@ description: Use when building ANY list or table view in this project (users, se
 **Every** list/table in this project must use `#lib/components/data-table.svelte`
 (`DataTable`) — it provides sortable headers and a footer pagination, consistently.
 Do **not** assemble `Table.Root` / `Table.Header` / `Table.Body` by hand, and don't
-put pagination outside the table.
+put pagination outside the table. For the page around it (page header, status
+chips, tokens), follow the podokit-design skill.
 
 ```svelte
 <script lang="ts">
@@ -38,9 +39,12 @@ put pagination outside the table.
 - **Server data** (huge lists): use `manualSort` + `manualPagination` + `total`
   + `onChange` (re-fetch with `sortBy`/`sortDirection`/`page`).
 - Nested/derived sort keys: give the column a `value` accessor.
-- Responsive columns: set `hideBelow` to `sm`, `md`, `lg`, or `xl`, then apply
-  `cellClass(columnKey)` to the matching `Table.Cell`. Never repeat the
-  responsive class by hand; the shared class keeps headers and cells aligned.
+- Responsive columns: set `hideBelow` to `sm`, `md`, `lg`, or `xl`; `DataTable`
+  hides that column in the head and, by position, in every row (`cellClass`
+  still works). Never repeat the responsive class by hand. A table never
+  scrolls sideways on a phone: keep two or three columns at 390px and repeat
+  the hidden values in the row (`md:hidden`, `data-testid="row-details"`) or
+  its menu.
 - Header icons: give every data column an `icon` (a Lucide component), drawn
   14 px and muted before the label the way Notion marks a property's type.
   It is hidden from assistive technology, so the label stays the header's

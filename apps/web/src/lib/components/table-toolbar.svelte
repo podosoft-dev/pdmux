@@ -54,44 +54,63 @@
   );
 </script>
 
-<div class="flex flex-col gap-3 rounded-md border p-3">
-  {#if filters.length}
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <span class="text-muted-foreground w-14 shrink-0 text-sm font-medium">{filterHeading}</span>
-      {#each filters as f (f.key)}
-        <div class="flex items-center gap-2">
-          <Label class="text-sm">{f.label}</Label>
+<!-- One quiet row above the table: the search group first, the filters after
+     it, wrapping only when the row does not fit. On a phone the search group
+     takes the first row and each filter its own, all from the same left edge;
+     on touch every control is 44px tall. Without filters or search the toolbar
+     renders nothing. -->
+{#if filters.length || searchFields.length}
+  <div data-slot="table-toolbar" class="flex flex-wrap items-center gap-2">
+    {#if searchFields.length}
+      <form
+        role="search"
+        aria-label={searchHeading}
+        class="flex w-full items-center gap-2 sm:w-auto"
+        onsubmit={(e) => { e.preventDefault(); onSearch(); }}
+      >
+        {#if searchFields.length > 1}
+          <Select.Root type="single" bind:value={searchField}>
+            <Select.Trigger class="w-28 shrink-0 pointer-coarse:data-[size=default]:h-11">{searchFieldLabel}</Select.Trigger>
+            <Select.Content>
+              {#each searchFields as f (f.value)}
+                <Select.Item value={f.value}><PopupIcon icon={Search} /> {f.label}</Select.Item>
+              {/each}
+            </Select.Content>
+          </Select.Root>
+        {:else}
+          <Label class="sr-only" for="toolbar-search">{searchFields[0].label}</Label>
+        {/if}
+        <div class="relative min-w-0 flex-1 sm:w-80 sm:flex-none">
+          <Search aria-hidden="true" class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
+          <Input
+            id="toolbar-search"
+            bind:value={search}
+            placeholder={searchPlaceholder ?? searchFieldLabel}
+            class="pl-8 pointer-coarse:h-11"
+          />
+        </div>
+        <!-- Outline: the page's one filled button is its main action, not the search. -->
+        <Button type="submit" variant="outline" class="shrink-0 pointer-coarse:h-11">{searchButton}</Button>
+      </form>
+    {/if}
+    {#if filters.length}
+      <div role="group" aria-label={filterHeading} class="contents">
+        {#each filters as f (f.key)}
           <Select.Root type="single" bind:value={filterValues[f.key]}>
-            <Select.Trigger class="w-36">{filterTrigger(f)}</Select.Trigger>
+            <!-- The filter's name stays in the control, so its accessible name
+                 reads "Role All" without a separate label. -->
+            <Select.Trigger class="w-full sm:w-auto sm:min-w-36 pointer-coarse:data-[size=default]:h-11">
+              <span class="text-muted-foreground">{f.label}</span>
+              <span class="text-foreground flex-1 text-left">{filterTrigger(f)}</span>
+            </Select.Trigger>
             <Select.Content>
               {#each f.options as o (o.value)}
                 <Select.Item value={o.value}><PopupIcon icon={ListFilter} /> {o.label}</Select.Item>
               {/each}
             </Select.Content>
           </Select.Root>
-        </div>
-      {/each}
-    </div>
-  {/if}
-  {#if searchFields.length}
-    <form class="flex flex-wrap items-center gap-2" onsubmit={(e) => { e.preventDefault(); onSearch(); }}>
-      <span class="text-muted-foreground w-14 shrink-0 text-sm font-medium">{searchHeading}</span>
-      {#if searchFields.length > 1}
-        <Select.Root type="single" bind:value={searchField}>
-          <Select.Trigger class="w-32">{searchFieldLabel}</Select.Trigger>
-          <Select.Content>
-            {#each searchFields as f (f.value)}
-              <Select.Item value={f.value}><PopupIcon icon={Search} /> {f.label}</Select.Item>
-            {/each}
-          </Select.Content>
-        </Select.Root>
-      {:else}
-        <Label class="text-sm" for="toolbar-search">{searchFields[0].label}</Label>
-      {/if}
-      <!-- The minimum width makes a narrow row wrap the input to its own line
-           instead of squeezing it next to the field select. -->
-      <Input id="toolbar-search" bind:value={search} placeholder={searchPlaceholder} class="min-w-48 max-w-xs flex-1" />
-      <Button type="submit">{searchButton}</Button>
-    </form>
-  {/if}
-</div>
+        {/each}
+      </div>
+    {/if}
+  </div>
+{/if}

@@ -339,7 +339,7 @@
 
 {#snippet previewPanel(vars: string, dark: boolean)}
   <div class="border-border overflow-hidden rounded-xl border">
-    <div class="bg-background text-foreground grid min-h-72 grid-cols-[5.5rem_1fr] sm:grid-cols-[9rem_1fr] {dark ? 'dark' : ''}" style={vars}>
+    <div data-theme-scope class="bg-background text-foreground grid min-h-72 grid-cols-[5.5rem_1fr] sm:grid-cols-[9rem_1fr] {dark ? 'dark' : ''}" style={vars}>
       <aside class="bg-sidebar text-sidebar-foreground border-sidebar-border flex flex-col gap-4 border-r p-3">
         <div class="flex items-center gap-2 text-xs font-semibold">
           <span class="bg-primary size-5 rounded-md"></span>
@@ -364,7 +364,7 @@
           <div class="flex flex-wrap items-center gap-2">
             <span class="bg-primary text-primary-foreground rounded-md px-3 py-2 text-xs font-medium">{t.previewPrimary}</span>
             <span class="border-border rounded-md border px-3 py-2 text-xs">{t.previewOutline}</span>
-            <span class="bg-secondary text-secondary-foreground rounded-full px-2 py-1 text-[11px]">{t.previewBadge}</span>
+            <span class="bg-secondary text-secondary-foreground rounded-full px-2 py-1 text-2xs">{t.previewBadge}</span>
           </div>
         </div>
       </div>

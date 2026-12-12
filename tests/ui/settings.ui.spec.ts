@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ready } from "../helpers/hydration";
+import { usesSharedDesign } from "../helpers/admin-design";
 import { paths } from "../helpers/paths";
 
 // admin storageState (project default)
@@ -27,7 +28,16 @@ test("settings has General and Authentication tabs", async ({ page }) => {
 test("general settings: shows the favicon uploader", async ({ page }) => {
   await ready(page, "/admin/settings");
   await expect(page.getByText("Browser icon (favicon)")).toBeVisible();
-  await expect(page.locator('input[type="file"]')).toBeVisible();
+  if (!(await usesSharedDesign(page))) {
+    // An owned settings page from before the shared design uses the browser's picker.
+    await expect(page.locator('input[type="file"]')).toBeVisible();
+    return;
+  }
+  // The app names the picker in its own language, not the browser's.
+  await expect(page.getByRole("button", { name: "Choose file" })).toBeVisible();
+  await expect(page.getByTestId("favicon-file-name")).toHaveText("No file chosen");
+  await expect(page.locator('input[type="file"]')).toBeAttached();
+  await expect(page.locator('input[type="file"]')).toHaveClass(/sr-only/);
 });
 
 test("general settings: edit the site name, save, and apply live", { tag: "@exclusive" }, async ({ page }) => {
@@ -54,10 +64,11 @@ test("settings lists the auth features under the Authentication tab", async ({ p
   await expect(page.getByText("Enabled", { exact: true }).first()).toBeVisible();
 });
 
-test("sidebar: back-to-home link returns to the landing page", async ({ page }) => {
+test("header: back-to-home link returns to the landing page", async ({ page }) => {
   await ready(page, "/admin/settings");
-  // the home link lives in the sidebar footer, above the user menu
-  await page.getByRole("link", { name: "Back to home" }).click();
+  // the home link lives at the right end of the admin header
+  await expect(page.getByTestId("admin-back-to-app")).toHaveAccessibleName("Back to home");
+  await page.getByTestId("admin-back-to-app").click();
   await expect(page).toHaveURL(/\/$/);
   // The landing page is app-owned; tests/helpers/app-paths.ts says what shows it rendered.
   await expect(paths.homeReady(page)).toBeVisible();
@@ -130,7 +141,7 @@ test("inactive browser sessions are signed out automatically @smoke", { tag: "@e
 
     try {
       await ready(page, "/admin");
-      await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
     } finally {
       // Keep the loaded page policy at five minutes while restoring the shared
       // DB policy before the isolated session is revoked.

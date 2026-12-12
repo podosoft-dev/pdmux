@@ -1,0 +1,14 @@
+{
+  "include": [
+    "src/routes/(admin)/**/*.svelte",
+    "src/lib/components/**/*.svelte"
+  ],
+  "exclude": [
+    "src/lib/components/ui/**"
+  ],
+  "tiers": [
+    "managed",
+    "assembled"
+  ],
+  "baseline": {}
+}

@@ -1,6 +1,7 @@
 <script lang="ts">
+  import PageHeader from "#lib/components/page-header.svelte";
+  import StatusChip from "#lib/components/status-chip.svelte";
   import LabelIcon from "#lib/components/label-icon.svelte";
-  import UserIcon from "@lucide/svelte/icons/user";
   import IdCardIcon from "@lucide/svelte/icons/id-card";
   import ShieldIcon from "@lucide/svelte/icons/shield";
   import Link2Icon from "@lucide/svelte/icons/link-2";
@@ -51,6 +52,7 @@
   } from "#lib/api-keys.js";
   import { KeysetPages } from "#lib/admin/sessions.js";
   import { getI18n, fmt, formatDateTime } from "#lib/i18n/index.js";
+  import { roleLabel } from "#lib/admin/roles.js";
   import { untrack } from "svelte";
   import type { LucideIcon } from "@lucide/svelte";
   import type { SessionUser } from "../../app.d.ts";
@@ -325,7 +327,7 @@
     if (!uri) return;
     let active = true;
     import("qrcode")
-      .then(({ toDataURL }) => toDataURL(uri, { margin: 1, width: 176 }))
+      .then(({ toDataURL }) => toDataURL(uri, { margin: 4, width: 176 }))
       .then((url) => {
         if (active && setup?.totpURI === uri) qrDataUrl = url;
       })
@@ -658,7 +660,7 @@
   {#if data.showImpersonationBanner}
     <ImpersonationBanner email={data.user.email} class="rounded-md" />
   {/if}
-  <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={UserIcon} size="page" />{i18n.t.account.title}</h1>
+  <PageHeader title={i18n.t.account.title} />
 
   <div class="flex flex-col gap-6 lg:flex-row">
     <nav class="flex shrink-0 flex-wrap gap-1 lg:w-48 lg:flex-col">
@@ -746,9 +748,9 @@
                 <div class="flex items-center gap-2">
                   <Input id="email" type="email" bind:value={newEmail} required />
                   {#if caps.emailVerification}
-                    <Badge variant={data.user.emailVerified ? "outline" : "secondary"} class={data.user.emailVerified ? "text-green-600 dark:text-green-400" : ""}>
-                      <LabelIcon icon={data.user.emailVerified ? MailCheckIcon : MailWarningIcon} />{data.user.emailVerified ? i18n.t.account.verified : i18n.t.account.unverified}
-                    </Badge>
+                    <StatusChip kind={data.user.emailVerified ? "success" : "warning"} icon={data.user.emailVerified ? MailCheckIcon : MailWarningIcon}>
+                      {data.user.emailVerified ? i18n.t.account.verified : i18n.t.account.unverified}
+                    </StatusChip>
                   {/if}
                 </div>
                 <div class="flex flex-wrap gap-2">
@@ -766,7 +768,7 @@
               </div>
               <div class="flex flex-col gap-2">
                 <Label>{i18n.t.account.role}</Label>
-                <div class="text-muted-foreground text-sm capitalize">{data.user.role ?? "user"}</div>
+                <div class="text-muted-foreground text-sm">{roleLabel(data.user.role ?? "user", i18n.t.users)}</div>
               </div>
               <Button type="submit" class="w-fit" disabled={savingProfile || !nameChanged}>{i18n.t.account.save}</Button>
             </form>
@@ -775,7 +777,7 @@
                 <div class="flex items-center gap-2">
                   <Label for="phone">{i18n.t.account.phone}</Label>
                   {#if data.user.phoneNumberVerified}
-                    <Badge variant="outline" class="text-green-600 dark:text-green-400"><LabelIcon icon={CircleCheckIcon} />{i18n.t.account.verified}</Badge>
+                    <StatusChip kind="success" icon={CircleCheckIcon}>{i18n.t.account.verified}</StatusChip>
                   {/if}
                 </div>
                 <Input id="phone" type="tel" bind:value={phone} autocomplete="tel" />
@@ -824,7 +826,7 @@
                   <Card.Title class="flex items-center gap-2"><LabelIcon icon={ShieldCheckIcon} size="section" />{i18n.t.account.twoFactorTitle}</Card.Title>
                   <p class="text-muted-foreground mt-1 text-sm">{i18n.t.account.twoFactorDesc}</p>
                 </div>
-                <Badge variant={twoFaOn ? "default" : "secondary"}><LabelIcon icon={twoFaOn ? CircleCheckIcon : CircleMinusIcon} />{twoFaOn ? i18n.t.account.twoFactorOn : i18n.t.account.twoFactorOff}</Badge>
+                <StatusChip kind={twoFaOn ? "success" : "idle"} icon={twoFaOn ? CircleCheckIcon : CircleMinusIcon}>{twoFaOn ? i18n.t.account.twoFactorOn : i18n.t.account.twoFactorOff}</StatusChip>
               </Card.Header>
               <Card.Content class="flex max-w-md flex-col gap-4">
                 {#if twoFaOn}
@@ -850,7 +852,7 @@
                 {:else if setup}
                   <p class="text-muted-foreground text-sm">{i18n.t.account.scanHint}</p>
                   {#if qrDataUrl}
-                    <img src={qrDataUrl} alt="TOTP QR code" width="176" height="176" class="rounded border bg-white p-2" />
+                    <img src={qrDataUrl} alt="TOTP QR code" width="176" height="176" class="rounded border" />
                   {/if}
                   <div class="flex flex-col gap-1">
                     <Label>{i18n.t.account.setupKey}</Label>
@@ -927,7 +929,7 @@
               <div class="flex items-center justify-between gap-4 rounded-md border p-3">
                 <div class="flex items-center gap-2">
                   <span class="font-medium capitalize">{provider}</span>
-                  <Badge variant={isLinked ? "outline" : "secondary"}><LabelIcon icon={isLinked ? CircleCheckIcon : CircleMinusIcon} />{isLinked ? i18n.t.account.connected : i18n.t.account.notConnected}</Badge>
+                  <StatusChip kind={isLinked ? "success" : "idle"} icon={isLinked ? CircleCheckIcon : CircleMinusIcon}>{isLinked ? i18n.t.account.connected : i18n.t.account.notConnected}</StatusChip>
                 </div>
                 {#if isLinked}
                   <Button variant="outline" size="sm" onclick={() => disconnect(provider)}>{i18n.t.account.disconnect}</Button>
@@ -991,7 +993,7 @@
                 <Table.Cell class="max-w-xs truncate" title={s.userAgent ?? ""}>{deviceLabel(s.userAgent) ?? s.userAgent ?? i18n.t.sessions.unknown}</Table.Cell>
                 <Table.Cell class="text-muted-foreground">{s.ipAddress ?? "—"}</Table.Cell>
                 <Table.Cell class="text-muted-foreground">{formatDateTime(s.createdAt)}</Table.Cell>
-                <Table.Cell>{#if s.current}<Badge><LabelIcon icon={CircleDotIcon} />{i18n.t.sessions.current}</Badge>{/if}</Table.Cell>
+                <Table.Cell>{#if s.current}<StatusChip kind="info" icon={CircleDotIcon}>{i18n.t.sessions.current}</StatusChip>{/if}</Table.Cell>
                 <Table.Cell>
                   <Button variant="ghost" size="sm" disabled={busy || s.current} onclick={() => revoke(s.id)}>{i18n.t.sessions.revoke}</Button>
                 </Table.Cell>

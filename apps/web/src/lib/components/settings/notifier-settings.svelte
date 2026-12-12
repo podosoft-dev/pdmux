@@ -132,7 +132,7 @@
 
 <section class="flex flex-col gap-4" data-testid="notifier-settings">
   <div>
-    <h2 class="flex items-center gap-2 text-lg font-semibold"><LabelIcon icon={BellIcon} size="section" />{t.title}</h2>
+    <h2 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={BellIcon} size="section" />{t.title}</h2>
     <p class="text-muted-foreground text-sm">{t.subtitle}</p>
   </div>
 

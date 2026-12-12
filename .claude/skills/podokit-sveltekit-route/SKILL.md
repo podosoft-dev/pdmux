@@ -17,6 +17,7 @@ description: Use when adding or changing a SvelteKit page/route in apps/web — 
    classes (`bg-background`, `text-foreground`); responsive (`sm:`/`md:`/`lg:`).
    For any list/table, use the shared `DataTable` (see the podokit-data-table
    skill, added with the admin-dashboard module).
+   Follow the podokit-design skill (`docs/DESIGN.md`) for tokens, the page header and status chips.
 5. **i18n**: no hardcoded user-facing strings — add keys to
    `apps/web/src/lib/i18n/messages.ts` for **every** locale.
 6. **Public pages** (with the admin-dashboard module): every page outside the

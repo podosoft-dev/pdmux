@@ -7,7 +7,14 @@
   import { adminNavEntries } from "#lib/admin/nav.js";
   import type { SessionUser } from "../../app.d.ts";
 
-  let { user, capabilities }: { user: SessionUser; capabilities?: { auditLog?: boolean; organization?: boolean } } = $props();
+  // `backLink` draws the back-to-home link in the footer. The admin layout
+  // PodoKit generates now draws it in its header and passes false; a layout an
+  // app has not brought up to date leaves it on, so the link never disappears.
+  let {
+    user,
+    capabilities,
+    backLink = true,
+  }: { user: SessionUser; capabilities?: { auditLog?: boolean; organization?: boolean }; backLink?: boolean } = $props();
   const i18n = getI18n();
 
   const visible = $derived(adminNavEntries(capabilities, user.role));
@@ -17,7 +24,7 @@
   <Sidebar.Header>
     <div
       data-testid="sidebar-brand"
-      class="flex items-center gap-2 overflow-hidden px-2 py-1 font-semibold whitespace-nowrap group-data-[collapsible=icon]:hidden"
+      class="flex h-10 items-center gap-2 overflow-hidden px-2 text-sm font-semibold whitespace-nowrap group-data-[collapsible=icon]:hidden"
     >
       {i18n.t.common.appName}
     </div>
@@ -41,18 +48,20 @@
     </Sidebar.Group>
   </Sidebar.Content>
   <Sidebar.Footer>
-    <Sidebar.Menu>
-      <Sidebar.MenuItem>
-        <Sidebar.MenuButton tooltipContent={i18n.t.nav.home}>
-          {#snippet child({ props })}
-            <a href="/" {...props}>
-              <HouseIcon />
-              <span>{i18n.t.nav.home}</span>
-            </a>
-          {/snippet}
-        </Sidebar.MenuButton>
-      </Sidebar.MenuItem>
-    </Sidebar.Menu>
+    {#if backLink}
+      <Sidebar.Menu>
+        <Sidebar.MenuItem>
+          <Sidebar.MenuButton tooltipContent={i18n.t.nav.home}>
+            {#snippet child({ props })}
+              <a href="/" data-testid="admin-back-to-app" {...props}>
+                <HouseIcon />
+                <span>{i18n.t.nav.home}</span>
+              </a>
+            {/snippet}
+          </Sidebar.MenuButton>
+        </Sidebar.MenuItem>
+      </Sidebar.Menu>
+    {/if}
     <SidebarUserMenu {user} />
   </Sidebar.Footer>
 </Sidebar.Root>

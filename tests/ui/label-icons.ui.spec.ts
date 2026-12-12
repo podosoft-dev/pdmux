@@ -20,15 +20,6 @@ async function expectNameIsText(target: Locator): Promise<void> {
   await expect(target).toHaveAccessibleName(text);
 }
 
-test("admin and account pages put an icon before their title", async ({ page }) => {
-  for (const path of ["/admin", "/admin/users", "/admin/sessions", "/admin/settings", "/account"]) {
-    await ready(page, path);
-    const title = page.getByRole("heading", { level: 1 });
-    await expectLabelIcon(title, "page", 24);
-    await expectNameIsText(title);
-  }
-});
-
 test("every admin menu entry and settings tab shows an icon", async ({ page }) => {
   await ready(page, "/admin/settings");
   const entries = page.locator('[data-slot="sidebar-content"]').getByRole("link");

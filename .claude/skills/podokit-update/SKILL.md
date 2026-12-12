@@ -22,7 +22,10 @@ podo restore <path>  # rewrite a managed file from the template; re-manages an e
 Rules to respect:
 - **owned** files (routes, your components, `AGENTS.md`, shadcn `ui/**`) are never
   touched by `update`. When their template changes, the plan lists them as
-  `review`; compare with `podo diff <path>` and copy what the app needs.
+  `review`; compare with `podo diff <path>` and copy what the app needs. A lock
+  from before template hashes were recorded cannot tell a template change from
+  an app edit, so every owned file that differs is listed as `review` with the
+  note "differs from this version's template".
 - **assembled** files are recomputed from the module set — keep edits **outside**
   the `// podokit:begin…end` fences.
 - Run `podo update` (dry-run) first and read the plan before `--apply`. Commit or

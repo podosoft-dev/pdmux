@@ -1,0 +1,4 @@
+interface:
+  display_name: "PodoKit Design"
+  short_description: "Apply the design principles to any UI change"
+  default_prompt: "Use $podokit-design to build or review this screen with the PodoKit design tokens, components, and checks."

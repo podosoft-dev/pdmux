@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { ADMIN } from "../helpers/accounts";
 import { expectObjectLength } from "../helpers/object-response";
+import { objectStorageProblem } from "../helpers/object-storage";
 
 const base = process.env.E2E_BASE_URL ?? "http://localhost:5001";
 const origin = { origin: base };
@@ -32,6 +33,8 @@ test("profile image upload requires authentication", async ({ playwright }) => {
 
 test("profile image upload, replacement, public read, and removal", { tag: "@exclusive" }, async ({ playwright }) => {
   const admin = await adminContext(playwright);
+  const storage = await objectStorageProblem(admin);
+  test.skip(storage !== null, storage ?? "");
   await admin.delete("/api/account/profile-image");
 
   const first = await admin.post("/api/account/profile-image", {

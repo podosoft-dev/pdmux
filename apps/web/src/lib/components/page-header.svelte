@@ -1,0 +1,54 @@
+<script lang="ts">
+  // The one page header (docs/DESIGN.md "Page header"):
+  //   [back] Title status ………… actions
+  //   tabs, directly underneath
+  // A top-level page has no back button. Put at most one filled (default
+  // variant) button in `actions`: it is the page's main action.
+  import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
+  import type { Snippet } from "svelte";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import { cn } from "#lib/utils.js";
+
+  let {
+    title,
+    description,
+    back,
+    status,
+    actions,
+    tabs,
+    class: className,
+  }: {
+    title: string;
+    description?: string;
+    /** A link to the parent page; leave it out on a top-level page. */
+    back?: { href: string; label: string };
+    status?: Snippet;
+    actions?: Snippet;
+    tabs?: Snippet;
+    class?: string;
+  } = $props();
+</script>
+
+<header data-slot="page-header" class={cn("flex flex-col gap-3", className)}>
+  <div class="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2">
+    {#if back}
+      <Button variant="ghost" href={back.href} class="text-ui -ml-2.5">
+        <ArrowLeftIcon />{back.label}
+      </Button>
+      <span aria-hidden="true" class="bg-border h-4 w-px"></span>
+    {/if}
+    <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+      <div class="flex min-w-0 items-center gap-2">
+        <h1 class="truncate text-xl font-semibold">{title}</h1>
+        {@render status?.()}
+      </div>
+      {#if description}
+        <p class="text-muted-foreground text-ui">{description}</p>
+      {/if}
+    </div>
+    {#if actions}
+      <div class="flex shrink-0 flex-wrap items-center gap-2">{@render actions()}</div>
+    {/if}
+  </div>
+  {@render tabs?.()}
+</header>

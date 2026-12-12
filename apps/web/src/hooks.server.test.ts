@@ -10,9 +10,19 @@ type SessionResult = {
   error: { status: number } | null;
 };
 
+type SessionOptions = { fetchOptions?: { onError?: (context: { response: Response }) => void } };
+
+/** A session lookup the API refused with 429, as the better-auth client reports it. */
+function limitedSession(headers: Record<string, string>) {
+  return async (options?: SessionOptions): Promise<SessionResult> => {
+    options?.fetchOptions?.onError?.({ response: new Response(null, { status: 429, headers }) });
+    return { data: null, error: { status: 429 } };
+  };
+}
+
 const client = vi.hoisted(() => ({
   get: vi.fn<(path: string) => Promise<unknown>>(),
-  getSession: vi.fn<() => Promise<SessionResult>>(),
+  getSession: vi.fn<(options?: SessionOptions) => Promise<SessionResult>>(),
 }));
 
 // Stands in for the application's own hook in the app-owned app-hooks.ts.
@@ -186,6 +196,57 @@ describe("handle", () => {
     client.getSession.mockResolvedValue({ data: null, error: { status: 500 } });
 
     await expect(handle({ event: requestEvent("/account"), resolve })).rejects.toMatchObject({ status: 503 });
+  });
+
+  // The rate-limit module sends Retry-After, Better Auth's own limiter
+  // X-Retry-After, and a limiter may send neither.
+  it.each([
+    [{ "retry-after": "17" }, "17"],
+    [{ "x-retry-after": "7" }, "7"],
+    [{}, "1"],
+  ])("answers a rate-limited session lookup (%o) with 429, not an outage", async (headers, wait) => {
+    client.get.mockResolvedValue({ locale: null });
+    client.getSession.mockImplementation(limitedSession(headers));
+    const event = requestEvent("/account");
+    Object.assign(event, { request: new Request("http://localhost/account", { headers: { accept: "text/html" } }) });
+
+    const response = await handle({ event, resolve });
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe(wait);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    // The app's fallback page (src/error.html), like the other hook failures.
+    const html = await response.text();
+    expect(html).toContain('<meta name="viewport"');
+    expect(html).toContain('<meta name="color-scheme" content="light dark"');
+    expect(html).toContain("429");
+    expect(html).toContain(`Too many requests. Try again in ${wait} ${wait === "1" ? "second" : "seconds"}.`);
+    expect(html).not.toContain("%sveltekit.");
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("answers rate-limited site settings on page data with a 429 JSON error", async () => {
+    client.get.mockRejectedValue(new ApiError("RATE_LIMIT_EXCEEDED", "Too many requests.", 429, undefined, 9));
+    client.getSession.mockResolvedValue(signedIn);
+    const event = requestEvent("/account");
+    Object.assign(event, { isDataRequest: true, request: new Request("http://localhost/account/__data.json") });
+
+    const response = await handle({ event, resolve });
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("9");
+    expect(await response.json()).toMatchObject({ message: "Too many requests" });
+  });
+
+  it("keeps rendering a public page while the lookups are limited", async () => {
+    client.get.mockResolvedValue({ locale: null });
+    client.getSession.mockImplementation(limitedSession({ "retry-after": "5" }));
+    const event = requestEvent("/login");
+
+    const response = await handle({ event, resolve });
+
+    expect(response.status).toBe(200);
+    expect(resolve).toHaveBeenCalledTimes(1);
   });
 
   it("skips runtime lookups for API proxy requests", async () => {

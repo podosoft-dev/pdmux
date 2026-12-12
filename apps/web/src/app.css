@@ -62,6 +62,49 @@
   --sidebar-ring: oklch(0.552 0.016 285.938);
 }
 
+/* Design tokens shared by every screen (see docs/DESIGN.md).
+ * Surfaces, lines and states are mixed from the theme's two ends, so they follow
+ * any preset or runtime site theme. They are declared again on `.dark` and on a
+ * `[data-theme-scope]` container (a theme preview) so the mixes resolve against
+ * the colours set on that element, not the ones inherited from :root. */
+:root,
+.dark,
+[data-theme-scope] {
+  --surface: color-mix(in oklab, var(--foreground) 3%, var(--background));
+  --surface-recess: color-mix(in oklab, var(--foreground) 6%, var(--background));
+  --line-soft: color-mix(in oklab, var(--foreground) 7%, var(--background));
+  --state-hover: color-mix(in oklab, var(--foreground) 6%, transparent);
+  --state-selected: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --track: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --status-idle: var(--muted-foreground);
+}
+
+/* Status colours: one set for every screen. Each reaches 4.5:1 as text on
+ * --background and --card in every preset; a chip mixes --status-soft of it
+ * into --background. --attention is the one solid badge that calls a person. */
+:root,
+[data-theme-scope] {
+  --scrim: color-mix(in oklab, black 28%, transparent);
+  --status-success: #166534;
+  --status-warning: #92400e;
+  --status-danger: #991b1b;
+  --status-info: #1e40af;
+  --status-soft: 10%;
+  --attention: #b45309;
+  --attention-foreground: #ffffff;
+}
+
+.dark {
+  --scrim: color-mix(in oklab, black 46%, transparent);
+  --status-success: #4ade80;
+  --status-warning: #fbbf24;
+  --status-danger: #fca5a5;
+  --status-info: #93c5fd;
+  --status-soft: 16%;
+  --attention: #fbbf24;
+  --attention-foreground: #1c1917;
+}
+
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -93,6 +136,26 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-surface: var(--surface);
+  --color-surface-recess: var(--surface-recess);
+  --color-line-soft: var(--line-soft);
+  --color-state-hover: var(--state-hover);
+  --color-state-selected: var(--state-selected);
+  --color-track: var(--track);
+  --color-scrim: var(--scrim);
+  --color-status-success: var(--status-success);
+  --color-status-warning: var(--status-warning);
+  --color-status-danger: var(--status-danger);
+  --color-status-info: var(--status-info);
+  --color-status-idle: var(--status-idle);
+  --color-attention: var(--attention);
+  --color-attention-foreground: var(--attention-foreground);
+  /* Type scale: six sizes. text-2xs (11px) and text-ui (13px) join Tailwind's
+   * text-xs (12px), text-sm (14px), text-base (16px) and text-xl (20px). */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: calc(1 / 0.6875);
+  --text-ui: 0.8125rem;
+  --text-ui--line-height: calc(1.25 / 0.8125);
 }
 
 @layer base {

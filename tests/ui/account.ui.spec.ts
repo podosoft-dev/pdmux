@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { ready } from "../helpers/hydration";
+import { objectStorageProblem } from "../helpers/object-storage";
 import { ADMIN, userState } from "../helpers/accounts";
 import { paths } from "../helpers/paths";
 
@@ -34,6 +35,8 @@ test("protected app routes do not inherit the admin shell @smoke", async ({ page
 });
 
 test("account displays profile image limits and updates every avatar", { tag: "@exclusive" }, async ({ page }) => {
+  const storage = await objectStorageProblem(page.request);
+  test.skip(storage !== null, storage ?? "");
   await ready(page, "/account");
   await page.request.delete("/api/account/profile-image");
   await ready(page, "/account");

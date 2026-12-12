@@ -6,7 +6,7 @@ import { paths } from "../helpers/paths";
 // admin storageState (project default)
 test("overview shows the signed-in admin @smoke", async ({ page }) => {
   await page.goto("/admin");
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
   // email appears in the sidebar user menu too — scope to the main content.
   await expect(page.getByRole("main").getByText(ADMIN.email)).toBeVisible();
 });

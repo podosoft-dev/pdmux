@@ -34,7 +34,7 @@
 
 <section class="flex flex-col gap-3">
   <div>
-    <h2 class="flex items-center gap-2 text-lg font-semibold"><LabelIcon icon={ToggleRightIcon} size="section" />{i18n.t.settings.appFlags.title}</h2>
+    <h2 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={ToggleRightIcon} size="section" />{i18n.t.settings.appFlags.title}</h2>
     <p class="text-muted-foreground text-sm">{i18n.t.settings.appFlags.subtitle}</p>
   </div>
   <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -53,7 +53,7 @@
         <p class="text-muted-foreground flex-1 text-sm">{card.description}</p>
         <div class="mt-auto flex items-center gap-2 pt-1">
           <Badge variant={card.on ? "secondary" : "outline"} class="max-w-full gap-1.5">
-            <span class={`size-1.5 shrink-0 rounded-full ${card.on ? "bg-green-500" : "bg-muted-foreground/40"}`}></span>
+            <span class={`size-1.5 shrink-0 rounded-full ${card.on ? "bg-status-success" : "bg-muted-foreground/40"}`}></span>
             <span class="truncate">
               {card.available
                 ? card.on ? i18n.t.settings.enabled : i18n.t.settings.disabled

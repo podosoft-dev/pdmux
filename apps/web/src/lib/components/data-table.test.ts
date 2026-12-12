@@ -2,7 +2,7 @@ import { createRawSnippet } from "svelte";
 import { render } from "svelte/server";
 import { describe, expect, it } from "vitest";
 import TypeIcon from "@lucide/svelte/icons/type";
-import DataTable, { type DataTableColumn, type DataTableRowContext } from "./data-table.svelte";
+import DataTable, { getDataTableRowClass, type DataTableColumn, type DataTableRowContext } from "./data-table.svelte";
 
 type Row = { name: string };
 
@@ -11,6 +11,20 @@ const row = createRawSnippet<[Row, DataTableRowContext]>((item) => ({
 }));
 
 describe("DataTable", () => {
+  it("hides the body cells of a hideBelow column by its position", () => {
+    const columns: DataTableColumn<Row>[] = [
+      { key: "name", label: "Name" },
+      { key: "ip", label: "IP", hideBelow: "md" },
+    ];
+
+    const { body } = render(DataTable<Row>, { props: { columns, rows: [{ name: "Ada" }], row, perPage: 0 } });
+
+    const bodyRow = body.match(/<tbody[\s\S]*?<tr\b[^>]*?class="([^"]*)"/)?.[1] ?? "";
+    expect(bodyRow).toContain("max-md:[&amp;>td:nth-child(2)]:hidden");
+    expect(bodyRow).not.toContain("nth-child(1)");
+    expect(getDataTableRowClass(columns)).toBe("max-md:[&>td:nth-child(2)]:hidden");
+  });
+
   it("renders a column's header snippet in place of its label and sort button", () => {
     const head = createRawSnippet(() => ({ render: () => '<input type="checkbox" aria-label="Select all rows">' }));
     const columns: DataTableColumn<Row>[] = [
