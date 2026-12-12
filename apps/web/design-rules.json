@@ -24,9 +24,6 @@
     "src/lib/dashboard/components/host-ai-programs-card.svelte": {
       "text-[0.6875rem]": 1
     },
-    "src/lib/dashboard/components/page-heading.svelte": {
-      "text-2xl": 1
-    },
     "src/lib/dashboard/overview/kpi-card.svelte": {
       "text-2xl": 1
     },

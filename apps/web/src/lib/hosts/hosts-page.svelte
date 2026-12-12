@@ -1,0 +1,494 @@
+<script lang="ts">
+  /**
+   * The hosts page (2026-12 redesign, contract §7): the fleet as a table, and Add.
+   *
+   * ⚠ IT WAS A TAB OF THE SETTINGS DIALOG, and the host itself a page inside that tab, with the
+   * add form, the install command, the update confirm and the delete confirm all opening on top
+   * of it — popups on a popup. Now it is a page of the shell; Add, Edit and the install command
+   * open the one edit panel (`HostEditor`), and a confirm is the only thing that opens over it.
+   *
+   * IT READS THE SHELL'S FEED, not a list of its own. Two copies of the fleet on one screen is a
+   * bug waiting to happen, and refreshing the shared feed after a mutation updates everything.
+   *
+   * Reordering sends the WHOLE order rather than the moved pair — that makes the call idempotent,
+   * so a dropped click leaves the list consistent instead of shuffled.
+   */
+  import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
+  import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
+  import DownloadIcon from "@lucide/svelte/icons/download";
+  import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
+  import PencilIcon from "@lucide/svelte/icons/pencil";
+  import PlusIcon from "@lucide/svelte/icons/plus";
+  import PowerIcon from "@lucide/svelte/icons/power";
+  import SearchIcon from "@lucide/svelte/icons/search";
+  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
+  import Trash2Icon from "@lucide/svelte/icons/trash-2";
+  import { providerLabel } from "@pdmux/core";
+  import { toast } from "svelte-sonner";
+  import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
+  import PageHeader from "#lib/components/page-header.svelte";
+  import StatusChip from "#lib/components/status-chip.svelte";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import { Checkbox } from "#lib/components/ui/checkbox/index.js";
+  import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
+  import * as Table from "#lib/components/ui/table/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { agentUpdateApi, hostsApi } from "#lib/dashboard/api.js";
+  import { failureCodes, offersUpdate, paneSlots, selectAllState, updateInFlight } from "#lib/dashboard/agent-update.js";
+  import AgentUpdateDialog from "#lib/dashboard/components/agent-update-dialog.svelte";
+  import AgentVersionCell from "#lib/dashboard/components/agent-version-cell.svelte";
+  import BulkUpdateDialog from "#lib/dashboard/components/bulk-update-dialog.svelte";
+  import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
+  import ReachDot from "#lib/dashboard/components/reach-dot.svelte";
+  import { disconnectedFor } from "#lib/dashboard/disconnected.js";
+  import { useHostRows } from "#lib/dashboard/host-rows.svelte.js";
+  import { hostAddress, hostState } from "#lib/dashboard/map.js";
+  import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
+  import { causeMessage, codeMessage, agentUpdateMessage } from "#lib/dashboard/wording.js";
+  import type { HostView } from "#lib/dashboard/types.js";
+  import type { SettingsShellData } from "#lib/settings/types.js";
+  import { useHostEditor } from "./host-editor.svelte.js";
+  import { chipCounts, loadKind, matchesChip, matchesSearch, removalNote, shownChips, topUsage, type HostChip } from "./host-filters.js";
+
+  let { data }: { data: SettingsShellData } = $props();
+  const i18n = getI18n();
+  const copy = $derived(i18n.t.hostsPage);
+  const shell = useShellState();
+  const hostRows = useHostRows();
+  const editor = useHostEditor();
+
+  let sort = $state<SortState | null>(null);
+  let page = $state(1);
+  let search = $state("");
+  let chip = $state<HostChip>("all");
+
+  /** `0` when the fleet never opted in — and when the loader could not ask. */
+  const staleRetentionDays = $derived(data.fleet.staleHostRetentionDays ?? 0);
+  const counts = $derived(chipCounts(shell.feed.hosts));
+  const chips = $derived(shownChips(counts, chip));
+  const rows = $derived(shell.feed.hosts.filter((host) => matchesChip(host, chip) && matchesSearch(host, search)));
+  /** The column's rows carry the live load and AI usage, so the table reads the same numbers. */
+  const rowById = $derived(new Map(hostRows().map((row) => [row.host.id, row])));
+
+  /**
+   * Below 900px (the shell's one breakpoint) a row is the name, a second line with the address,
+   * OS and agent, and the menu — the other columns come back at the width the shell stops stacking.
+   */
+  const NARROW_HIDDEN = "max-[899px]:hidden";
+  const columns = $derived<DataTableColumn<HostView>[]>([
+    ...(data.canManage ? [{ key: "select", label: i18n.t.dash.agent.selectAll, head: selectAllHead, class: `w-8 ${NARROW_HIDDEN}` }] : []),
+    { key: "label", label: copy.columns.name, sortable: true },
+    { key: "address", label: copy.columns.addressOs, sortable: true, class: NARROW_HIDDEN, value: (host) => hostAddress(host) ?? "" },
+    // Sorted by the VERDICT, not the number: grouping every outdated host together is what an
+    // operator looks for, and `0.9.0` vs `0.10.0` sorts as text in a way nobody means.
+    { key: "agentVersion", label: i18n.t.dash.hosts.agentVersion, sortable: true, class: NARROW_HIDDEN, value: (host) => host.agentVersionState },
+    { key: "load", label: copy.columns.load, class: NARROW_HIDDEN },
+    { key: "usage", label: copy.columns.usage, class: NARROW_HIDDEN },
+    { key: "sessions", label: copy.columns.sessions, sortable: true, class: `w-16 text-right ${NARROW_HIDDEN}`, value: (host) => host.sessions?.length ?? 0 },
+    { key: "actions", label: "", class: "w-10" },
+  ]);
+
+  /** Pull the fleet again so the table AND the column show the change. */
+  async function reload(): Promise<void> {
+    await shell.feed.refresh();
+    // The feed keeps the last good list on screen and records the code instead of throwing.
+    if (shell.feed.error) toast.error(codeMessage(shell.feed.error, i18n.t));
+  }
+
+  const message = (cause: unknown): string => causeMessage(cause, i18n.t);
+  const pct = (value: number | null | undefined): string => (value == null ? "—" : `${Math.round(value)}%`);
+  function disconnectedWords(host: HostView): string {
+    const gone = disconnectedFor(host.lastSeenAt, shell.feed.now);
+    if (!gone) return i18n.t.shellNav.list.neverConnected;
+    const unit = gone.unit === "day" ? i18n.t.shellNav.list.days : gone.unit === "hour" ? i18n.t.pdmux.pane.activity.hours : i18n.t.pdmux.pane.activity.minutes;
+    return fmt(i18n.t.shellNav.list.disconnected, { age: fmt(unit, { n: gone.value }) });
+  }
+  const reachLabel = (state: "online" | "offline" | "unknown"): string =>
+    state === "online" ? i18n.t.dash.hosts.online : state === "offline" ? i18n.t.dash.hosts.offline : i18n.t.dash.hosts.disabled;
+
+  // --- selection ------------------------------------------------------------
+  /**
+   * Selection is GENERAL, not "selected for update": every row ticks, and each ACTION decides what
+   * it can do with the selection and says so in its own confirm. Select-all acts on the rows in
+   * front of the operator (the chip and the search), never on hosts filtered out of sight.
+   */
+  let selectedIds = $state<string[]>([]);
+  const selected = $derived(rows.filter((host) => selectedIds.includes(host.id)));
+  const allBox = $derived(selectAllState(rows, selectedIds));
+  let bulkBusy = $state(false);
+
+  function toggleSelected(host: HostView, on: boolean): void {
+    selectedIds = on ? [...new Set([...selectedIds, host.id])] : selectedIds.filter((id) => id !== host.id);
+  }
+  function toggleAll(on: boolean): void {
+    selectedIds = on ? rows.map((host) => host.id) : [];
+  }
+
+  // --- agent update ---------------------------------------------------------
+  /** Panes this browser has open, so the confirmation can count what it costs. */
+  const openPanes = $derived(paneSlots(shell.layout.slots));
+
+  let updateOpen = $state(false);
+  let updating = $state<HostView | null>(null);
+
+  function askUpdate(host: HostView): void {
+    updating = host;
+    updateOpen = true;
+  }
+
+  /** Update failures name the host's own condition; the map lives in `wording.ts`. */
+  const updateMessage = (cause: unknown): string => agentUpdateMessage(cause, i18n.t);
+
+  async function runUpdate(host: HostView): Promise<void> {
+    try {
+      await agentUpdateApi.host(host.id, { version: host.latestAgentVersion });
+      await reload();
+    } catch (cause: unknown) {
+      toast.error(updateMessage(cause));
+    }
+  }
+
+  // --- bulk update ----------------------------------------------------------
+  let bulkUpdateOpen = $state(false);
+
+  /**
+   * Report the OUTCOME, not "it worked".
+   *
+   * The endpoint stops after two refusals, so a batch can end with hosts started,
+   * hosts refused and hosts never attempted all at once. Grouping the failures by
+   * code is the finding: the same code on several hosts says the release is bad,
+   * one code per host says the hosts are.
+   */
+  async function runBulkUpdate(hosts: HostView[], version: string): Promise<void> {
+    if (hosts.length === 0 || bulkBusy) return;
+    bulkBusy = true;
+    try {
+      const outcome = await agentUpdateApi.fleet(
+        hosts.map((host) => host.id),
+        version,
+      );
+      if (outcome.failed.length > 0) {
+        toast.error(
+          fmt(i18n.t.dash.agent.bulkFailed, {
+            count: outcome.failed.length,
+            version: outcome.version,
+            codes: failureCodes(outcome.failed),
+          }),
+        );
+      }
+      if (outcome.stopped) {
+        toast.error(fmt(i18n.t.dash.agent.bulkStopped, { count: outcome.notAttempted.length }));
+      }
+      selectedIds = [];
+      await reload();
+    } catch (cause: unknown) {
+      toast.error(updateMessage(cause));
+    } finally {
+      bulkBusy = false;
+    }
+  }
+
+  // --- bulk delete ----------------------------------------------------------
+  let bulkDeleteOpen = $state(false);
+
+  /**
+   * Delete the selection, ONE AT A TIME, and report what actually happened.
+   *
+   * SEQUENTIAL, NOT `Promise.all`. Deleting a host is not one row going away — the
+   * server takes its services, tokens, enrollment code and collected history with it,
+   * and firing a dozen of those cascades at once is load nobody asked for on a
+   * database that is also serving somebody's live dashboard. Serial is also the only
+   * order in which a partial result means anything.
+   *
+   * ⚠ A FAILURE DOES NOT STOP THE REST, and that is the deliberate half. The operator
+   * asked for these hosts to go; one that refuses is a fact to report, not a reason
+   * to leave the other ten in a state nobody chose. There is no server call that does
+   * this as one unit, so the honest thing is to finish and say plainly how many did
+   * not make it.
+   */
+  async function runBulkDelete(): Promise<void> {
+    const doomed = selected;
+    if (doomed.length === 0 || bulkBusy) return;
+    bulkBusy = true;
+    let removed = 0;
+    const failed: string[] = [];
+    try {
+      for (const host of doomed) {
+        try {
+          await hostsApi.remove(host.id);
+          removed += 1;
+        } catch {
+          failed.push(host.label);
+        }
+      }
+      if (removed > 0) toast.success(fmt(i18n.t.dash.agent.bulkDeleted, { count: removed }));
+      // Named, not counted: "3 could not be deleted" sends somebody hunting through
+      // the table for which three.
+      if (failed.length > 0) {
+        toast.error(`${fmt(i18n.t.dash.agent.bulkDeleteFailed, { count: failed.length })}: ${failed.join(", ")}`);
+      }
+      selectedIds = [];
+      await reload();
+    } finally {
+      bulkBusy = false;
+    }
+  }
+
+  // --- enable / reorder / delete -------------------------------------------
+  async function setEnabled(host: HostView, enabled: boolean): Promise<void> {
+    try {
+      await hostsApi.setEnabled(host.id, enabled);
+      await reload();
+    } catch (cause: unknown) {
+      toast.error(message(cause));
+    }
+  }
+
+  async function move(host: HostView, delta: number): Promise<void> {
+    const ordered = [...shell.feed.hosts].sort((a, b) => a.sortOrder - b.sortOrder);
+    const from = ordered.findIndex((row) => row.id === host.id);
+    const to = from + delta;
+    if (from < 0 || to < 0 || to >= ordered.length) return;
+    const moved = ordered[from];
+    const target = ordered[to];
+    if (!moved || !target) return;
+    ordered[from] = target;
+    ordered[to] = moved;
+    try {
+      await hostsApi.reorder(ordered.map((row) => row.id));
+    } catch (cause: unknown) {
+      toast.error(message(cause));
+    }
+    await reload();
+  }
+
+  let deleteOpen = $state(false);
+  let deleting = $state<HostView | null>(null);
+
+  function askDelete(host: HostView): void {
+    deleting = host;
+    deleteOpen = true;
+  }
+
+  async function confirmDelete(): Promise<void> {
+    const host = deleting;
+    if (!host) return;
+    try {
+      // Through the shell, not `hostsApi` directly: it refreshes the fleet AND drops
+      // any pane still pointed at the host, which is the half a screen cannot do for
+      // itself. Same call the card's own Delete makes.
+      await shell.removeHost(host.id);
+    } catch (cause: unknown) {
+      toast.error(message(cause));
+    }
+  }
+</script>
+
+<!-- The shell owns the viewport, so this page owns its own scrolling (ARCHITECTURE §7). -->
+<div class="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4 min-[900px]:p-6" data-testid="hosts-panel" data-pdmux-region="page">
+  <PageHeader title={i18n.t.dash.hosts.title}>
+    {#snippet actions()}
+      {#if data.canManage && editor}
+        <Button onclick={() => editor.add()} data-testid="host-add"><PlusIcon />{i18n.t.dash.hosts.add}</Button>
+      {/if}
+    {/snippet}
+  </PageHeader>
+
+  <div class="flex flex-wrap items-center gap-2" data-testid="hosts-toolbar">
+    <label class="bg-surface-recess focus-within:ring-ring/50 flex h-8 w-full items-center gap-1.5 rounded-md px-2.5 focus-within:ring-2 min-[900px]:w-60 pointer-coarse:h-11">
+      <SearchIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+      <input
+        class="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-ui outline-none"
+        type="search"
+        placeholder={copy.search}
+        aria-label={copy.search}
+        bind:value={search}
+        oninput={() => (page = 1)}
+        data-testid="hosts-search"
+      />
+    </label>
+    <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label={copy.filterLabel} data-testid="hosts-chips">
+      {#each chips as value (value)}
+        <Button
+          variant={chip === value ? "secondary" : "outline"}
+          size="sm"
+          class="rounded-full pointer-coarse:h-11"
+          aria-pressed={chip === value}
+          onclick={() => {
+            chip = value;
+            page = 1;
+          }}
+          data-testid={`hosts-chip-${value}`}
+        >
+          {copy.chips[value]} <span class="text-muted-foreground tabular-nums">{counts[value]}</span>
+        </Button>
+      {/each}
+    </div>
+  </div>
+
+  <!-- The actions for a selection, and NOTHING when there is none. A batch is not a phone
+       gesture: hidden at the same 900px the tick-boxes are. -->
+  {#if data.canManage && selected.length > 0}
+    <div class="border-line-soft flex flex-wrap items-center gap-3 rounded-md border p-3 {NARROW_HIDDEN}" data-testid="bulk-bar">
+      <span class="text-ui font-medium" data-testid="bulk-count">{fmt(i18n.t.dash.agent.selected, { count: selected.length })}</span>
+      <div class="ms-auto flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="ghost" onclick={() => (selectedIds = [])} data-testid="bulk-clear">{i18n.t.dash.agent.bulkClear}</Button>
+        <Button size="sm" variant="outline" class="text-destructive hover:text-destructive" disabled={bulkBusy} onclick={() => (bulkDeleteOpen = true)} data-testid="bulk-delete">{i18n.t.dash.agent.bulkDelete}</Button>
+        <Button size="sm" variant="outline" disabled={bulkBusy} onclick={() => (bulkUpdateOpen = true)} data-testid="bulk-update">{i18n.t.dash.agent.update}</Button>
+      </div>
+    </div>
+  {/if}
+
+  <DataTable
+    {columns}
+    {rows}
+    getKey={(host) => host.id}
+    empty={shell.feed.hosts.length === 0 ? i18n.t.dash.hosts.empty : copy.noMatch}
+    bind:sort
+    bind:page
+    perPage={0}
+    label={i18n.t.dash.hosts.title}
+  >
+    {#snippet row(host)}
+      {@const state = hostState(host)}
+      {@const live = rowById.get(host.id)}
+      {@const usage = live ? topUsage(live.agents) : null}
+      {#if data.canManage}
+        <Table.Cell class="w-8 {NARROW_HIDDEN}">
+          <!-- Never disabled: this box means "I picked this host", not "this host can be updated". -->
+          <Checkbox
+            checked={selectedIds.includes(host.id)}
+            aria-label={fmt(i18n.t.dash.agent.bulkSelectRow, { label: host.label })}
+            onCheckedChange={(on: boolean) => toggleSelected(host, on)}
+            data-testid={`host-select-${host.label}`}
+          />
+        </Table.Cell>
+      {/if}
+      <Table.Cell class="max-w-0 min-[900px]:max-w-none">
+        <div class="flex min-w-0 items-center gap-2">
+          <ReachDot {state} label={reachLabel(state)} class="size-3.5 shrink-0" />
+          <a class="min-w-0 truncate font-medium hover:underline" href={`/hosts/${host.id}`} data-testid={`host-open-${host.label}`}>{host.label}</a>
+          {#if !host.enabled}<StatusChip>{i18n.t.dash.hosts.disabled}</StatusChip>{/if}
+        </div>
+        <!-- The phone's second line: what the hidden columns say, starting at the name's x. -->
+        <p class="text-muted-foreground truncate ps-5.5 text-xs min-[900px]:hidden" data-pdmux-host-meta>
+          {[hostAddress(host), host.os, host.agentVersion].filter(Boolean).join(" · ") || "—"}
+        </p>
+      </Table.Cell>
+      <!-- `hostAddress`, not the raw column: a loopback address is every machine's name for itself. -->
+      <Table.Cell class="text-muted-foreground {NARROW_HIDDEN}">{[hostAddress(host), host.os].filter(Boolean).join(" · ") || "—"}</Table.Cell>
+      <Table.Cell class={NARROW_HIDDEN}><AgentVersionCell {host} /></Table.Cell>
+      <Table.Cell class={NARROW_HIDDEN} data-testid={`host-load-${host.label}`}>
+        {#if host.lastSeenAt === null}
+          <!-- A host that never connected is its own state: the installer may never have run. -->
+          <StatusChip kind="warning"><span data-testid={`host-never-${host.label}`}>{i18n.t.dash.hosts.neverConnected}</span></StatusChip>
+        {:else if state === "online" && live}
+          <div class="grid w-32 grid-cols-[2.25rem_1fr_2.25rem] items-center gap-x-1.5 text-2xs tabular-nums" data-pdmux-host-load>
+            {#each [["CPU", live.resources.cpuPct], ["MEM", live.resources.memPct]] as [name, value] (name)}
+              {@const num = typeof value === "number" ? value : null}
+              <span class="text-muted-foreground">{name}</span>
+              <span class="bg-track block h-1 overflow-hidden rounded-full" aria-hidden="true">
+                <span class={["block h-full rounded-full", num == null ? "" : num >= 90 ? "bg-status-danger" : num >= 75 ? "bg-status-warning" : "bg-muted-foreground"]} style={`width:${Math.max(0, Math.min(100, num ?? 0))}%`}></span>
+              </span>
+              <span class="text-end">{pct(num)}</span>
+            {/each}
+          </div>
+        {:else}
+          {@const note = removalNote(host.lastSeenAt, staleRetentionDays, Date.now())}
+          <span class="text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs">
+            <span>{state === "unknown" ? i18n.t.dash.hosts.disabled : disconnectedWords(host)}</span>
+            {#if note}
+              <StatusChip kind={note.kind === "due" ? "danger" : "warning"}>
+                <span data-testid={`host-removal-${host.label}`}>{note.kind === "due" ? i18n.t.dash.hosts.removalDue : fmt(i18n.t.dash.hosts.removalIn, { days: note.days })}</span>
+              </StatusChip>
+            {/if}
+          </span>
+        {/if}
+      </Table.Cell>
+      <Table.Cell class={NARROW_HIDDEN}>
+        {#if usage}
+          <StatusChip kind={loadKind(usage.usedPct)}>{providerLabel(usage.provider)} {Math.round(usage.usedPct)}%</StatusChip>
+        {:else}
+          <span class="text-muted-foreground">—</span>
+        {/if}
+      </Table.Cell>
+      <Table.Cell class="text-right tabular-nums {NARROW_HIDDEN}">{state === "online" ? (host.sessions?.length ?? 0) : "—"}</Table.Cell>
+      <Table.Cell class="w-10 text-right">
+        {#if data.canManage}
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger>
+              {#snippet child({ props })}
+                <Button {...props} variant="ghost" size="icon-sm" class="pointer-coarse:size-11" aria-label={fmt(copy.menu, { host: host.label })} data-testid={`host-menu-${host.label}`}>
+                  <EllipsisIcon class="size-4" aria-hidden="true" />
+                </Button>
+              {/snippet}
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content align="end" class="w-52">
+              <DropdownMenu.Item onSelect={() => editor?.edit(host.id)} data-testid={`host-edit-${host.label}`}><PencilIcon aria-hidden="true" />{i18n.t.dash.hosts.edit}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => editor?.install(host.id)} data-testid={`host-install-${host.label}`}><SquareTerminalIcon aria-hidden="true" />{i18n.t.dash.enroll.menu}</DropdownMenu.Item>
+              <!-- `ahead` gets no update: that host is a developer on a local build. -->
+              {#if offersUpdate(host.agentVersionState)}
+                <DropdownMenu.Item disabled={updateInFlight(host.lastUpdate)} onSelect={() => askUpdate(host)} data-testid={`host-update-${host.label}`}><DownloadIcon aria-hidden="true" />{i18n.t.dash.agent.update}</DropdownMenu.Item>
+              {/if}
+              <DropdownMenu.Item onSelect={() => void setEnabled(host, !host.enabled)}><PowerIcon aria-hidden="true" />{host.enabled ? i18n.t.dash.hosts.disable : i18n.t.dash.hosts.enable}</DropdownMenu.Item>
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item onSelect={() => void move(host, -1)}><ArrowUpIcon aria-hidden="true" />{i18n.t.dash.hosts.moveUp}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => void move(host, 1)}><ArrowDownIcon aria-hidden="true" />{i18n.t.dash.hosts.moveDown}</DropdownMenu.Item>
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item class="text-destructive focus:text-destructive" onSelect={() => askDelete(host)} data-testid={`host-delete-${host.label}`}><Trash2Icon aria-hidden="true" />{i18n.t.dash.hosts.delete}</DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Root>
+        {/if}
+      </Table.Cell>
+    {/snippet}
+  </DataTable>
+</div>
+
+<AgentUpdateDialog bind:open={updateOpen} host={updating} slots={openPanes} onConfirm={runUpdate} />
+
+<!-- `fleet` is the WHOLE feed, not `rows`: the canary may be a host a search has hidden. -->
+<BulkUpdateDialog bind:open={bulkUpdateOpen} hosts={selected} fleet={shell.feed.hosts} slots={openPanes} onConfirm={runBulkUpdate} />
+
+<!-- For a batch the thing you can be wrong about is HOW MANY, so the count is what gets retyped,
+     and the list above it is what makes that number checkable. -->
+<ConfirmDialog
+  bind:open={bulkDeleteOpen}
+  title={fmt(i18n.t.dash.agent.bulkDeleteTitle, { count: selected.length })}
+  warning={fmt(i18n.t.dash.agent.bulkDeleteWarning, { count: selected.length })}
+  label={String(selected.length)}
+  confirmLabel={i18n.t.dash.agent.bulkDelete}
+  testId="bulk-delete-confirm"
+  details={bulkDeleteList}
+  onConfirm={runBulkDelete}
+/>
+
+{#snippet selectAllHead()}
+  <Checkbox
+    checked={allBox.checked}
+    indeterminate={allBox.indeterminate}
+    aria-label={i18n.t.dash.agent.selectAll}
+    onCheckedChange={(on: boolean) => toggleAll(on)}
+    data-testid="host-select-all"
+  />
+{/snippet}
+
+{#snippet bulkDeleteList()}
+  <ul class="space-y-0.5" data-testid="bulk-delete-list">
+    {#each selected as host (host.id)}
+      <li class="flex items-center justify-between gap-3">
+        <span class="truncate font-medium">{host.label}</span>
+        <span class="text-muted-foreground shrink-0">{hostAddress(host) ?? "—"}</span>
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
+<ConfirmDialog
+  bind:open={deleteOpen}
+  title={i18n.t.dash.hosts.deleteTitle}
+  warning={fmt(i18n.t.dash.hosts.deleteWarning, { label: deleting?.label ?? "" })}
+  label={deleting?.label ?? ""}
+  confirmLabel={i18n.t.dash.hosts.delete}
+  testId="host-delete"
+  onConfirm={confirmDelete}
+/>

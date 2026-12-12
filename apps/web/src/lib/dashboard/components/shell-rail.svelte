@@ -66,7 +66,7 @@
     ...(workflows
       ? [{ id: "workflows" as const, label: copy.workflows, icon: WorkflowIcon, href: "/workflows", current: path === "/workflows" || path.startsWith("/workflows/") }]
       : []),
-    // A link, so it opens in a tab; until hosts are a page the shell turns it into the settings tab.
+    // The hosts page (it was a tab of the settings dialog until the 2026-12 redesign).
     { id: "hosts", label: copy.hosts, icon: ServerIcon, href: "/hosts", current: path === "/hosts" || path.startsWith("/hosts/") },
   ]);
   const countWords = (count: number): string => fmt(copy.needsYou, { count });

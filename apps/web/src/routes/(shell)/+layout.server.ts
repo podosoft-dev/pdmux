@@ -3,6 +3,7 @@ import { redirect } from "@sveltejs/kit";
 import type { LayoutServerLoad } from "./$types";
 import { requireBackendAvailable } from "#lib/server/guards.js";
 import { looksLikePhone } from "#lib/server/phone-hint.js";
+import { hostsAddress } from "#lib/settings/settings-state.svelte.js";
 import { FLEET_SETTING_FALLBACK } from "#lib/dashboard/fleet-settings.js";
 import type { FleetScopeView, FleetSettingsView, HostView, PrefsView } from "#lib/dashboard/types.js";
 
@@ -50,6 +51,9 @@ async function readJson<T>(fetcher: typeof fetch, path: string, fallback: T): Pr
 export const load: LayoutServerLoad = async ({ locals, url, fetch, request }) => {
   requireBackendAvailable(locals);
   if (!locals.user) redirect(303, `/login?redirect=${encodeURIComponent(url.pathname)}`);
+  // Hosts were a settings tab; an old link to the tab goes to the hosts page (contract §7).
+  const hostsPage = hostsAddress(url);
+  if (hostsPage) redirect(303, hostsPage);
 
   // This product shell owns `/account`, so it does not pass through PodoKit's
   // `(app)` layout where the enrolment redirect normally lives. Keep the API guard

@@ -61,6 +61,7 @@
   import { sessionPhase } from "../session-phase.js";
   import { tick } from "svelte";
   import AttentionCount from "./attention-count.svelte";
+  import { useHostEditor } from "#lib/hosts/host-editor.svelte.js";
 
   let {
     rows,
@@ -89,6 +90,7 @@
   const copy = $derived(i18n.t.shellNav);
   const manager = $derived(i18n.t.sessionManager);
   const shell = useShellState();
+  const hostEditor = useHostEditor();
 
   let search = $state("");
   let status = $state<SessionStatusFilter>("");
@@ -387,6 +389,12 @@
           <DropdownMenu.Item onSelect={() => void goto(`/hosts/${host.id}`)} data-testid="host-menu-settings">
             <SettingsIcon aria-hidden="true" />{copy.hostSettings}
           </DropdownMenu.Item>
+          {#if canManage && hostEditor}
+            <!-- The same edit panel the hosts page opens (contract §6 rule 4). -->
+            <DropdownMenu.Item onSelect={() => hostEditor.edit(host.id)} data-testid="host-menu-edit">
+              <PencilIcon aria-hidden="true" />{i18n.t.dash.hosts.editTitle}
+            </DropdownMenu.Item>
+          {/if}
           {#if canManage && host.update && host.update.kind !== "busy"}
             <DropdownMenu.Item
               onSelect={() => {

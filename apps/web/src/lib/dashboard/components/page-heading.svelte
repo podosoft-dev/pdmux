@@ -12,6 +12,10 @@
    */
   let { title, help, testId, icon: Icon, children }: { title: string; help?: string; testId?: string; icon?: LucideIcon; children?: Snippet } = $props();
   const settings = useSettings();
+  /**
+   * Inside the settings window the window's own head names the tab (2026-12 redesign), so the
+   * heading stays for screen readers and the help and actions stay on screen.
+   */
   const embedded = $derived(settings?.open ?? false);
 </script>
 
@@ -19,11 +23,11 @@
   <div class="flex min-w-0 items-center gap-3">
     {#if !embedded}<DashboardBack />{/if}
     <div class="flex min-w-0 items-center gap-1">
-      <svelte:element this={embedded ? "h2" : "h1"} class="flex min-w-0 items-center gap-2 text-2xl font-semibold" data-testid={testId}>
+      <svelte:element this={embedded ? "h2" : "h1"} class={["flex min-w-0 items-center gap-2 text-xl font-semibold", embedded ? "sr-only" : ""]} data-testid={testId}>
         {#if Icon}<LabelIcon icon={Icon} size="page" />{/if}
         <span class="min-w-0 break-words">{title}</span>
       </svelte:element>
-      {#if help}<InfoHint label={title} text={help} />{/if}
+      {#if help}{#if embedded}<p class="text-muted-foreground text-ui">{help}</p>{:else}<InfoHint label={title} text={help} />{/if}{/if}
     </div>
   </div>
   {#if children}{@render children()}{/if}

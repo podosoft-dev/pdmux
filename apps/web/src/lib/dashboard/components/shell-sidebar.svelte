@@ -130,8 +130,7 @@
       ? [{ id: "workflows" as const, label: copy.workflows, icon: WorkflowIcon, href: "/workflows", current: path === "/workflows" || path.startsWith("/workflows/"), count: waiting }]
       : []),
     { id: "sessions", label: copy.sessions, icon: TerminalIcon, onSelect: () => (shell.sessionsOpen = true) },
-    // A link, so it can be opened in a new tab; the shell turns it into the settings dialog's
-    // hosts tab (`settingsLocation`) instead of navigating away from the terminals.
+    // The hosts page (2026-12 redesign; it was a settings tab).
     { id: "hosts", label: copy.hosts, icon: ServerIcon, href: "/hosts" },
     { id: "settings", label: copy.settings, icon: SettingsIcon, onSelect: () => settings?.show() },
   ]);

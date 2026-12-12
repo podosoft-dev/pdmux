@@ -18,10 +18,10 @@
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import BanIcon from "@lucide/svelte/icons/ban";
   import PopupIcon from "#lib/components/popup-icon.svelte";
-  import ServerIcon from "@lucide/svelte/icons/server";
   import VmHostCard from "#lib/vm/vm-host-card.svelte";
   import HostUsageCard from "#lib/dashboard/components/host-usage-card.svelte";
-  import PageHeading from "#lib/dashboard/components/page-heading.svelte";
+  import PageHeader from "#lib/components/page-header.svelte";
+  import { useHostEditor } from "./host-editor.svelte.js";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   /**
    * One host: the ports it exposes and the tokens its agent uses.
@@ -64,10 +64,8 @@
   import AgentUpdateDialog from "#lib/dashboard/components/agent-update-dialog.svelte";
   import AgentVersionCell from "#lib/dashboard/components/agent-version-cell.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
-  import HostFormDialog from "#lib/dashboard/components/host-form-dialog.svelte";
   import HostAiProgramsCard from "#lib/dashboard/components/host-ai-programs-card.svelte";
   import HostGitRootsCard from "#lib/dashboard/components/host-git-roots-card.svelte";
-  import HostInstallDialog from "#lib/dashboard/components/host-install-dialog.svelte";
   import { hostAddress, hostState, serviceUrl } from "#lib/dashboard/map.js";
   import { causeMessage, agentUpdateMessage } from "#lib/dashboard/wording.js";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
@@ -82,10 +80,11 @@
     ServiceExposureView,
   } from "#lib/dashboard/types.js";
 
-  import type { HostSettingsData } from "../types.js";
+  import type { HostSettingsData } from "#lib/settings/types.js";
   let { data }: { data: HostSettingsData } = $props();
   const i18n = getI18n();
   const shell = useShellState();
+  const editor = useHostEditor();
 
   /**
    * The loader's row is the FIRST paint; the shell's feed is every one after it.
@@ -616,7 +615,6 @@
   }
 
   // --- enrollment + agent update -------------------------------------------
-  let installOpen = $state(false);
   let updateOpen = $state(false);
   const openPanes = $derived(paneSlots(shell.layout.slots));
 
@@ -648,7 +646,6 @@
   let moveError = $state<string | null>(null);
   let moving = $state(false);
 
-  let editOpen = $state(false);
   let removeOpen = $state(false);
 
   /**
@@ -705,63 +702,52 @@
 </script>
 
 
-<!-- The shell owns the viewport, so this column owns its own scrolling (ARCHITECTURE §7). -->
-<div class="flex h-full min-h-0 flex-col gap-6 overflow-y-auto p-6" data-testid="hosts-panel" data-pdmux-region="page">
+<!-- The shell owns the viewport, so this page owns its own scrolling (ARCHITECTURE §7). -->
+<div class="flex h-full min-h-0 flex-col gap-6 overflow-y-auto p-4 min-[900px]:p-6" data-testid="host-page" data-pdmux-region="page">
 
-  <div class="flex flex-wrap items-start justify-between gap-3">
-    <div class="min-w-0">
-      <PageHeading icon={ServerIcon} title={host.label} testId="host-title" />
-      <!--
-        ⚠ THE STATE OF THE HOST WAS NOT ON THE PAGE NAMED AFTER IT. Online,
-        last seen and os/arch lived only on the sidebar card, so answering "is
-        this thing even up?" meant looking away from the page you had opened to
-        ask — and on a phone the card may not be on screen at all.
-
-        One wrapping line, all of it from values the page already has: no extra
-        request, and `hostState` is the same derivation the card uses so the two
-        cannot disagree.
-      -->
-      <div
-        class="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-sm"
-        data-testid="host-facts"
-      >
-        <span class="flex items-center gap-1.5">
-          <span class={`size-2 rounded-full ${stateDot}`} aria-hidden="true"></span>
-          {stateLabel}
-        </span>
-        <span aria-hidden="true">·</span>
-        <span data-testid="host-last-seen">{lastSeenText}</span>
-        {#if hostAddress(host)}
-          <span aria-hidden="true">·</span>
-          <span class="truncate">{hostAddress(host)}</span>
-        {/if}
-        {#if host.os}
-          <span aria-hidden="true">·</span>
-          <span>{host.os}{host.arch ? `/${host.arch}` : ""}</span>
-        {/if}
-        <span aria-hidden="true">·</span>
-        <AgentVersionCell {host} />
-      </div>
-    </div>
-      <div class="flex flex-wrap items-center gap-2">
+  <div class="flex flex-col gap-1" data-testid="host-header">
+    <PageHeader title={host.label} back={{ href: "/hosts", label: i18n.t.dash.hosts.title }}>
+      {#snippet actions()}
         {#if data.canManage}
-        <Button variant="outline" onclick={() => (installOpen = true)} data-testid="host-install">
-          {i18n.t.dash.enroll.menu}
-        </Button>
-        <!-- `ahead` is absent by design: that host runs a build newer than anything
-             published, and "update" there is a downgrade nobody asked for. -->
-        {#if offersUpdate(host.agentVersionState)}
-          <Button
-            variant={host.agentVersionState === "incompatible" ? "destructive" : "default"}
-            disabled={updateInFlight(host.lastUpdate)}
-            onclick={() => (updateOpen = true)}
-            data-testid="host-update"
-          >
-            {i18n.t.dash.agent.update}
-          </Button>
+          <Button variant="outline" onclick={() => editor?.install(host.id)} data-testid="host-install">{i18n.t.dash.enroll.menu}</Button>
+          <!-- `ahead` is absent by design: that host runs a build newer than anything
+               published, and "update" there is a downgrade nobody asked for. -->
+          {#if offersUpdate(host.agentVersionState)}
+            <Button
+              variant={host.agentVersionState === "incompatible" ? "destructive" : "default"}
+              disabled={updateInFlight(host.lastUpdate)}
+              onclick={() => (updateOpen = true)}
+              data-testid="host-update"
+            >
+              {i18n.t.dash.agent.update}
+            </Button>
+          {/if}
         {/if}
-        {/if}
-      </div>
+      {/snippet}
+    </PageHeader>
+    <!--
+      ⚠ THE STATE OF THE HOST WAS NOT ON THE PAGE NAMED AFTER IT. One wrapping line, all of it
+      from values the page already has; `hostState` is the derivation the column uses, so the two
+      cannot disagree.
+    -->
+    <div class="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-ui" data-testid="host-facts">
+      <span class="flex items-center gap-1.5">
+        <span class={`size-2 rounded-full ${stateDot}`} aria-hidden="true"></span>
+        {stateLabel}
+      </span>
+      <span aria-hidden="true">·</span>
+      <span data-testid="host-last-seen">{lastSeenText}</span>
+      {#if hostAddress(host)}
+        <span aria-hidden="true">·</span>
+        <span class="truncate">{hostAddress(host)}</span>
+      {/if}
+      {#if host.os}
+        <span aria-hidden="true">·</span>
+        <span>{host.os}{host.arch ? `/${host.arch}` : ""}</span>
+      {/if}
+      <span aria-hidden="true">·</span>
+      <AgentVersionCell {host} />
+    </div>
   </div>
 
   <!--
@@ -772,6 +758,9 @@
     Measured on the fleet settings screen: scrollHeight 434 against clientHeight
     160, one field of four reachable.
   -->
+  <!-- Everything the terminal column's foot panel showed lives here: the machine's load with its
+       history and the AI usage (this card), the agent version (the facts line above), the power
+       state (the VM card below). The column keeps two bars per host. -->
   <HostUsageCard hostId={host.id} />
 
   <VmHostCard {host} canManage={data.canManage} now={shell.feed.now} onChanged={() => shell.feed.refresh()} onDeleted={() => goto("/hosts")} />
@@ -1053,7 +1042,7 @@
       </Card.Header>
       <Card.Content class="flex flex-col gap-4">
       <div class="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" data-testid="host-edit" onclick={() => (editOpen = true)}>
+        <Button variant="outline" size="sm" data-testid="host-edit" onclick={() => editor?.edit(host.id)}>
           {i18n.t.dash.hosts.edit}
         </Button>
         <!-- Reversible by pressing it again, so it needs no gate — but it does drop the
@@ -1421,13 +1410,8 @@
   </Dialog.Content>
 </Dialog.Root>
 
-<HostInstallDialog bind:open={installOpen} {host} fallbackLabel={host.label} />
-
 <AgentUpdateDialog bind:open={updateOpen} {host} slots={openPanes} onConfirm={runUpdate} />
 
-<!-- The same component the host list uses, so "edit a host" means one form
-     everywhere rather than a second one that drifts. -->
-<HostFormDialog bind:open={editOpen} {host} />
 
 <ConfirmDialog
   bind:open={removeOpen}

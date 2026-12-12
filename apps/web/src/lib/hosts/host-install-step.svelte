@@ -2,6 +2,10 @@
   /**
    * Hand over the one-line installer for a host, and then watch that host arrive.
    *
+   * ⚠ A STEP OF THE HOST EDIT PANEL, NOT A DIALOG (2026-12 redesign, contract §6 rule 4). It was a
+   * second dialog that opened as the add form closed; now "create" moves the same panel to this
+   * step, and the row menu's "install command" opens the panel here. Nothing opens over anything.
+   *
    * WHY IT OPENS THE MOMENT A HOST IS CREATED: a row in a table is not a machine.
    * The step that makes it one is running a command on the box, and the previous
    * flow closed the form and left the operator on a list with no hint that anything
@@ -26,11 +30,11 @@
    * already knows. The one interval this component owns is a 1s clock for the
    * countdown, which talks to nobody.
    */
-  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
-  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import CopyIcon from "@lucide/svelte/icons/copy";
+  import CheckIcon from "@lucide/svelte/icons/check";
+  import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Collapsible from "#lib/components/ui/collapsible/index.js";
-  import * as Dialog from "#lib/components/ui/dialog/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import { untrack } from "svelte";
@@ -41,7 +45,8 @@
   import type { CreatedHostEnrollment, HostView } from "#lib/dashboard/types.js";
 
   let {
-    open = $bindable(false),
+    /** True while the step is on screen: it takes its code and ticks its clock only then. */
+    active = false,
     /** The LIVE row from the shell's feed — that is what makes the status line move. */
     host,
     /** Label to show before the feed has the row (a host created a moment ago). */
@@ -51,11 +56,14 @@
      * opened by a registration. `null` everywhere else, and then the dialog mints.
      */
     seed = null,
+    onCode,
   }: {
-    open?: boolean;
+    active?: boolean;
     host: HostView | null;
     fallbackLabel?: string;
     seed?: CreatedHostEnrollment | null;
+    /** Told about every code this step takes, so a reopened panel shows it instead of minting. */
+    onCode?: (hostId: string, enrollment: CreatedHostEnrollment) => void;
   } = $props();
 
   const i18n = getI18n();
@@ -155,6 +163,7 @@
     try {
       minted = await enrollmentsApi.create(id);
       mintedFor = id;
+      onCode?.(id, minted);
       now = Date.now();
     } catch (cause: unknown) {
       // The host EXISTS — it was created before this call. A toast that vanishes
@@ -170,7 +179,7 @@
 
   /** Take a code on the first open for a host; never silently replace a live one. */
   $effect(() => {
-    const id = open ? hostId : null;
+    const id = active ? hostId : null;
     const handed = seed;
     untrack(() => {
       if (id === null) return;
@@ -182,6 +191,7 @@
         // the one the operator may already be pasting.
         minted = handed;
         mintedFor = id;
+        onCode?.(id, handed);
         mintError = null;
         now = Date.now();
         return;
@@ -191,7 +201,7 @@
   });
 
   $effect(() => {
-    if (!open) return;
+    if (!active) return;
     const timer = setInterval(() => (now = Date.now()), 1000);
     return () => clearInterval(timer);
   });
@@ -212,12 +222,11 @@
   }
 </script>
 
-<Dialog.Root bind:open>
-  <Dialog.Content class="max-h-[85dvh] overflow-y-auto sm:max-w-2xl" data-testid="enroll-dialog">
-    <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={SquareTerminalIcon} />{fmt(i18n.t.dash.enroll.title, { label })}</Dialog.Title>
-      <Dialog.Description>{i18n.t.dash.enroll.subtitle}</Dialog.Description>
-    </Dialog.Header>
+<div class="flex flex-col gap-4" data-testid="enroll-step">
+    <p class="text-ui flex items-baseline gap-3 border-b border-line-soft pb-3">
+      <span class="text-muted-foreground">{i18n.t.dash.hosts.label}</span>
+      <span class="min-w-0 truncate font-medium" data-testid="enroll-label">{label}</span>
+    </p>
 
     {#if mintError}
       <div class="border-destructive/40 bg-destructive/5 flex flex-col gap-2 rounded-md border p-3">
@@ -234,7 +243,7 @@
         {fmt(i18n.t.dash.enroll.arrived, { version: host?.agentVersion ?? "" })}
       </p>
     {:else}
-      <p class="text-sm">{i18n.t.dash.enroll.runHint}</p>
+      <p class="text-ui font-medium">{i18n.t.dash.enroll.runHint}</p>
 
       <!-- The host's OS, not the browser's. It changes the digest tool below and what
            the installer ends up registering; the install line itself is the same. -->
@@ -245,15 +254,27 @@
         </Tabs.List>
       </Tabs.Root>
 
-      <pre
-        class="bg-muted overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
-        data-testid="enroll-command">{minting ? i18n.t.dash.enroll.minting : command}</pre>
+      <!-- The command and its copy button are one block, as in a code sample: the copy is where the eye already is. -->
+      <div class="bg-surface-recess relative rounded-md">
+        <pre
+          class="overflow-x-auto p-3 pe-11 font-mono text-xs break-all whitespace-pre-wrap"
+          data-testid="enroll-command">{minting ? i18n.t.dash.enroll.minting : command}</pre>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          class="absolute end-1.5 top-1.5 pointer-coarse:size-11"
+          disabled={!command}
+          aria-label={copied === "command" ? i18n.t.dash.tokens.copied : i18n.t.dash.enroll.copyCommand}
+          title={copied === "command" ? i18n.t.dash.tokens.copied : i18n.t.dash.enroll.copyCommand}
+          onclick={() => copy(command, "command")}
+          data-testid="enroll-command-copy"
+        >
+          {#if copied === "command"}<CheckIcon class="size-4" aria-hidden="true" />{:else}<CopyIcon class="size-4" aria-hidden="true" />{/if}
+        </Button>
+      </div>
       <p class="text-muted-foreground text-xs" data-testid="enroll-service-note">{serviceNote}</p>
 
       <div class="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" disabled={!command} onclick={() => copy(command, "command")} data-testid="enroll-command-copy">
-          {copied === "command" ? i18n.t.dash.tokens.copied : i18n.t.dash.enroll.copyCommand}
-        </Button>
         <Button variant="outline" size="sm" disabled={minting} onclick={regenerate} data-testid="enroll-regenerate">
           {i18n.t.dash.enroll.regenerate}
         </Button>
@@ -271,7 +292,7 @@
       <div class="flex flex-col gap-1.5">
         <span class="text-muted-foreground text-xs">{i18n.t.dash.enroll.codeOnly}</span>
         <div class="flex items-center gap-2">
-          <code class="bg-muted flex-1 overflow-x-auto rounded-md px-3 py-2 font-mono text-xs" data-testid="enroll-code"
+          <code class="bg-surface-recess flex-1 overflow-x-auto rounded-md px-3 py-2 font-mono text-xs" data-testid="enroll-code"
             >{code ?? "—"}</code
           >
           <Button variant="outline" size="sm" disabled={!code} onclick={() => copy(code ?? "", "code")} data-testid="enroll-code-copy">
@@ -280,8 +301,9 @@
         </div>
       </div>
 
-      <p class="text-muted-foreground text-sm" data-testid="enroll-status">
-        {host?.online ? i18n.t.dash.enroll.onlineNoVersion : i18n.t.dash.enroll.waiting}
+      <p class="text-muted-foreground flex items-start gap-2 text-ui" data-testid="enroll-status">
+        <LoaderCircleIcon class="text-status-info mt-0.5 size-4 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+        <span>{host?.online ? i18n.t.dash.enroll.onlineNoVersion : i18n.t.dash.enroll.waiting}</span>
       </p>
     {/if}
 
@@ -299,21 +321,21 @@
           <span class="text-xs font-medium">{i18n.t.dash.enroll.userTitle}</span>
           <p class="text-muted-foreground text-xs" data-testid="enroll-user-hint">{userHint}</p>
           <pre
-            class="bg-muted overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
+            class="bg-surface-recess overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
             data-testid="enroll-advanced-user">{userCommand}</pre>
         </div>
         <div class="flex flex-col gap-1">
           <span class="text-xs font-medium">{i18n.t.dash.enroll.serverTitle}</span>
           <p class="text-muted-foreground text-xs">{i18n.t.dash.enroll.serverHint}</p>
           <pre
-            class="bg-muted overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
+            class="bg-surface-recess overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
             data-testid="enroll-advanced-server">{serverCommand}</pre>
         </div>
         <div class="flex flex-col gap-1">
           <span class="text-xs font-medium">{i18n.t.dash.enroll.verifyTitle}</span>
           <p class="text-muted-foreground text-xs">{i18n.t.dash.enroll.verifyHint}</p>
           <pre
-            class="bg-muted overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
+            class="bg-surface-recess overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
             data-testid="enroll-advanced-verify">{verifyCommand}</pre>
         </div>
         <div class="flex flex-col gap-1">
@@ -336,8 +358,4 @@
       </Collapsible.Content>
     </Collapsible.Root>
 
-    <Dialog.Footer>
-      <Button onclick={() => (open = false)} data-testid="enroll-close">{i18n.t.dash.tokens.close}</Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+</div>

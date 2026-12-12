@@ -12,9 +12,8 @@
    * said — older than the field, or its first look still on the way — and the rows
    * must not claim the CLIs are missing.
    *
-   * Inside the settings dialog the labels are one more draft of it: its Save and OK
-   * write them, Cancel and Escape drop them, like every other field there. The card's
-   * own button is only for a page with no dialog around it.
+   * The card saves with its own button: the host page is a page of the shell (2026-12 redesign),
+   * not a tab of the settings dialog, so there is no dialog draft to join.
    */
   import InfoHint from "./info-hint.svelte";
   import { Badge } from "#lib/components/ui/badge/index.js";
@@ -23,8 +22,7 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
   import { toast } from "svelte-sonner";
-  import { onMount, untrack } from "svelte";
-  import { useSettings } from "#lib/settings/settings-state.svelte.js";
+  import { untrack } from "svelte";
   import { ACCOUNT_LABEL_MAX, AI_PROGRAM_IDS, aiProgramName, normalizeAccountLabels } from "@pdmux/core";
   import type { AiProgram, AiPrograms } from "@pdmux/protocol";
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
@@ -47,7 +45,6 @@
   } = $props();
 
   const i18n = getI18n();
-  const settings = useSettings();
 
   interface ProgramRow {
     id: string;
@@ -100,8 +97,7 @@
       const saved = await hostsApi.update(hostId, { accountLabels: labels });
       dirty = false;
       draft = { ...normalizeAccountLabels(saved.accountLabels ?? labels) };
-      // The dialog says "saved" itself; a second voice would repeat it.
-      if (!settings) toast.success(i18n.t.dash.aiPrograms.saved);
+      toast.success(i18n.t.dash.aiPrograms.saved);
       onSaved?.(saved);
       return true;
     } catch (error) {
@@ -112,18 +108,6 @@
     }
   }
 
-  onMount(() =>
-    settings?.register(`host-ai-accounts:${hostId}`, {
-      get dirty() { return dirty; },
-      get valid() { return true; },
-      get busy() { return saving; },
-      reset() {
-        dirty = false;
-        draft = { ...accountLabels };
-      },
-      save,
-    }),
-  );
 </script>
 
 <Card.Root class="shrink-0" data-testid="host-ai-programs">
@@ -138,8 +122,7 @@
       class="space-y-3"
       onsubmit={(event) => {
         event.preventDefault();
-        // Enter in a field means what the dialog's Save means, where there is one.
-        void (settings ? settings.save() : save());
+        void save();
       }}
     >
       <ul class="divide-y">
@@ -172,7 +155,7 @@
           </li>
         {/each}
       </ul>
-      {#if canManage && !settings}
+      {#if canManage}
         <div class="flex justify-end">
           <Button type="submit" size="sm" disabled={!dirty || saving} data-testid="host-ai-accounts-save">{i18n.t.dash.aiPrograms.save}</Button>
         </div>

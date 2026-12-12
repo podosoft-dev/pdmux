@@ -32,12 +32,12 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { Toaster } from "#lib/components/ui/sonner/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
-  import HostFormDialog from "#lib/dashboard/components/host-form-dialog.svelte";
+  import HostEditPanel from "#lib/hosts/host-edit-panel.svelte";
+  import { provideHostEditor } from "#lib/hosts/host-editor.svelte.js";
   import ShellUserMenu from "#lib/dashboard/components/shell-user-menu.svelte";
   import ShellSidebar from "#lib/dashboard/components/shell-sidebar.svelte";
   import ShellSessionList from "#lib/dashboard/components/shell-session-list.svelte";
   import ShellRail from "#lib/dashboard/components/shell-rail.svelte";
-  import { dismissOnOutside } from "#lib/dashboard/popover-dismiss.svelte.ts";
   import { selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
   import { DASHBOARD_PATH, TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
   import PhoneTabs, { type PhoneTab } from "#lib/dashboard/components/phone-tabs.svelte";
@@ -58,7 +58,7 @@
   import { relayMessages } from "#lib/dashboard/wording.js";
   import { agentUpdateApi } from "#lib/dashboard/api.js";
   import { agentUpdateMessage } from "#lib/dashboard/wording.js";
-  import AgentUpdateConfirm from "#lib/dashboard/components/agent-update-confirm.svelte";
+  import AgentUpdateDialog from "#lib/dashboard/components/agent-update-dialog.svelte";
   import type { HostUpdateMark } from "@pdmux/ui";
   import { uiTranslate } from "#lib/dashboard/ui-i18n.js";
   import type { HostView } from "#lib/dashboard/types.js";
@@ -99,7 +99,7 @@
       replaceState(url, page.state);
     }
     if (location.target) settingsDialog.target = location.target;
-    settingsDialog.show(location.tab, location.host ?? null);
+    settingsDialog.show(location.tab);
   });
   $effect(() => {
     if (!page.url.searchParams.has("preferences")) return;
@@ -107,7 +107,7 @@
     if (!location) return;
     untrack(() => {
       if (location.target) settingsDialog.target = location.target;
-      settingsDialog.show(location.tab, location.host ?? null);
+      settingsDialog.show(location.tab);
       const url = new URL(page.url.href);
       for (const key of ["preferences", "host", "scope"]) url.searchParams.delete(key);
       replaceState(url, page.state);
@@ -348,30 +348,24 @@
     selectView(shell, id as ShellView);
   }
 
-  // --- agent update popover -------------------------------------------------
-  // Same seam as the ⚙ above: the card emits (hostId, anchor) and the app owns the
-  // panel, because `@pdmux/ui` cannot import shadcn and must not learn to.
-  let updating = $state<{ hostId: string; anchor: { x: number; y: number } } | null>(null);
+  // --- agent update -------------------------------------------------------
+  // The card emits a host id and the app owns the confirm, because `@pdmux/ui` cannot import
+  // shadcn and must not learn to. The anchor the card passes is no longer needed (the confirm is
+  // centred), but the callback keeps its shape for the package.
+  let updating = $state<{ hostId: string } | null>(null);
   const updatingHost = $derived(shell.feed.hosts.find((host) => host.id === updating?.hostId) ?? null);
 
-  function openUpdate(hostId: string, element: HTMLElement): void {
-    const rect = element.getBoundingClientRect();
-    updating = { hostId, anchor: { x: rect.left, y: rect.bottom } };
+  function openUpdate(hostId: string): void {
+    updating = { hostId };
   }
-
-  dismissOnOutside(
-    () => updating !== null,
-    () => (updating = null),
-  );
 
   async function runUpdate(host: HostView): Promise<void> {
     try {
-      // ⚠ PIN THE VERSION THE POPOVER SHOWED. Omitting it lets the server resolve the
+      // ⚠ PIN THE VERSION THE CONFIRMATION SHOWED. Omitting it lets the server resolve the
       // latest at the moment the request lands, so a release published between opening
       // the confirmation and pressing it deploys a binary nobody agreed to — a
       // confirmation that does not bind what it confirms. `/hosts` already pins.
       await agentUpdateApi.host(host.id, { version: host.latestAgentVersion });
-      updating = null;
       // The same GET /hosts the sidebar already reads carries every phase after this,
       // so there is nothing to poll separately.
       await shell.feed.refresh();
@@ -391,7 +385,7 @@
    * decided the machine was gone. Neither dialog needs a page: they are mounted by
    * the shell, so the layout behind them is exactly where it was when they close.
    */
-  let addOpen = $state(false);
+  const hostEditor = provideHostEditor();
 
 
   /**
@@ -449,7 +443,7 @@
     canManage={data.canManage}
     power={vmPower}
     {t}
-    onAddHost={data.canManage ? () => (addOpen = true) : undefined}
+    onAddHost={data.canManage ? () => hostEditor.add() : undefined}
     onUpdateAgent={openUpdate}
     onToggleCollapse={(hostId: string) => shell.toggleCollapsed(hostId)}
     onMove={(from: number, to: number) => shell.moveCard(from, to)}
@@ -464,7 +458,7 @@
     canManage={data.canManage}
     power={vmPower}
     {t}
-    onAddHost={data.canManage ? () => (addOpen = true) : undefined}
+    onAddHost={data.canManage ? () => hostEditor.add() : undefined}
     onUpdateAgent={openUpdate}
     onToggleCollapse={(hostId: string) => shell.toggleCollapsed(hostId)}
     onMove={(from: number, to: number) => shell.moveCard(from, to)}
@@ -493,37 +487,19 @@
 <SettingsDialog data={data} />
 <SessionManagerDialog bind:open={shell.sessionsOpen} onChanged={(renamed) => { if (renamed) { const next = renameSlotSessions(shell.layout, renamed.hostId, renamed, renamed.name); if (next !== shell.layout) shell.apply(next); } return shell.feed.refresh(); }} />
 
-{#if updating && updatingHost}
-  <!--
-    ⚠ `onclick`, NOT `onclickcapture`. `dismissOnOutside` listens on the document, so
-    the panel has to stop its own clicks from reaching it — but stopping them in the
-    CAPTURE phase stops them before they reach the button inside, and the button then
-    does nothing at all. Measured: the popover opened, showed the right version, and
-    the confirm button was inert. Bubble phase lets the target handle it first and
-    stops it on the way out, which is what was wanted.
-  -->
-  <div
-    class="bg-popover text-popover-foreground fixed z-50 w-72 space-y-3 rounded-md border p-3 shadow-md"
-    style={`left:${Math.min(updating.anchor.x, (typeof window === "undefined" ? 1024 : window.innerWidth) - 300)}px;top:${updating.anchor.y + 4}px`}
-    data-testid="agent-update-popover"
-    role="dialog"
-    tabindex="-1"
-    aria-label={fmt(i18n.t.dash.agent.updateTitle, { label: updatingHost.label })}
-    onclick={(event) => event.stopPropagation()}
-    onkeydown={(event) => {
-      if (event.key === "Escape") updating = null;
-    }}
-  >
-    <p class="text-sm font-medium">{updatingHost.label}</p>
-    <AgentUpdateConfirm host={updatingHost} slots={paneSlots(shell.layout.slots)} onCancel={() => (updating = null)} onConfirm={runUpdate} />
-  </div>
-{/if}
+<!-- One confirm for every agent update (design contract §6 rule 4): the host menu used to open a
+     popover of its own here, a third frame around the same body. -->
+<AgentUpdateDialog
+  bind:open={() => updating !== null && updatingHost !== null, (next) => { if (!next) updating = null; }}
+  host={updatingHost}
+  slots={paneSlots(shell.layout.slots)}
+  onConfirm={runUpdate}
+/>
 
-<!-- Mounted by the shell, so adding and removing never move the screen underneath.
-     The same form the host list uses (there is one add path), and the same typing
-     gate its row menu uses: deleting a host is irreversible and takes the tokens with
-     it, so proving you are looking at the card you think you are is the whole point. -->
-<HostFormDialog bind:open={addOpen} />
+<!-- The one host edit panel (contract §6 rule 4), mounted by the shell so adding and removing
+     never move the screen underneath. The hosts page, the host page and the list column's host
+     menu all open it through `HostEditor`. A host deleted from its own page leaves that page. -->
+<HostEditPanel editor={hostEditor} onDeleted={(id) => { if (page.url.pathname === `/hosts/${id}`) void goto("/hosts"); }} />
 
 <VmPowerConfirm power={vmPower} panesOn={(hostId: string) => shell.layout.slots.filter((slot) => slot?.hostId === hostId).length} />
 <Toaster offset={toastPlacement.offset} mobileOffset={toastPlacement.mobileOffset} />
