@@ -41,6 +41,12 @@ const DEVELOPER_WORDS: Array<[string, RegExp]> = [
   ["홀드", /홀드/],
 ];
 
+/**
+ * Counters: a host is counted with 대, as the home summary and the hosts count do; 개 on the same
+ * noun beside them read as two ways of counting one thing (2026-12 review).
+ */
+const COUNTER_WORDS: Array<[string, RegExp]> = [["호스트 N개", /호스트 ?(\{\w+\}|\d+) ?개/]];
+
 const managed = new Set(
   Object.entries((JSON.parse(readFileSync(join(ROOT, ".podokit/files.lock"), "utf8")) as { files: Record<string, { tier: string }> }).files)
     .filter(([, entry]) => entry.tier === "managed")
@@ -92,7 +98,7 @@ function entriesOf(path: string): [string, string][] {
 
 function glossaryProblems(entries: [string, string][]): string[] {
   return entries.flatMap(([key, text]) => {
-    const words = [...HARD_WORDS.filter((word) => text.includes(word)), ...DEVELOPER_WORDS.filter(([, pattern]) => pattern.test(text)).map(([word]) => word)];
+    const words = [...HARD_WORDS.filter((word) => text.includes(word)), ...[...DEVELOPER_WORDS, ...COUNTER_WORDS].filter(([, pattern]) => pattern.test(text)).map(([word]) => word)];
     if (JOINED_WITH_DOT.test(text) || text === "·") words.unshift("·");
     return words.length > 0 ? [`${key}: ${words.join(", ")} in "${text}"`] : [];
   });
@@ -114,12 +120,13 @@ describe("[TC-PDWEB-071] pdmux's Korean copy follows the plain-Korean glossary",
   });
 
   it("flags a dot-joined word and a hard word, and lets a spaced separator through", () => {
-    expect(glossaryProblems([["a", "서비스·토큰"], ["b", "바로 반영됩니다"], ["c", "·"], ["d", "vCPU {cores} · 메모리 {memory} GB"], ["e", "끌어오기 요청 만들기"], ["f", "나머지 파일"], ["g", "머지할까요?"]])).toEqual([
+    expect(glossaryProblems([["a", "서비스·토큰"], ["b", "바로 반영됩니다"], ["c", "·"], ["d", "vCPU {cores} · 메모리 {memory} GB"], ["e", "끌어오기 요청 만들기"], ["f", "나머지 파일"], ["g", "머지할까요?"], ["h", "연결된 적 없는 호스트 {count}개"], ["i", "호스트당 {max}개까지"]])).toEqual([
       'a: · in "서비스·토큰"',
       'b: 반영 in "바로 반영됩니다"',
       'c: · in "·"',
       'e: 끌어오기 요청 in "끌어오기 요청 만들기"',
       'g: 머지 in "머지할까요?"',
+      'h: 호스트 N개 in "연결된 적 없는 호스트 {count}개"',
     ]);
   });
 
