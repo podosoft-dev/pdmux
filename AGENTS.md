@@ -230,8 +230,18 @@ checks twice on one commit, and keep this public repository's jobs on GitHub-hos
 - Prefer **shadcn-svelte components** over raw HTML (`<button>`, `<input>`, `<select>`, …).
 - **Do not edit `src/lib/components/ui/**`** (the shadcn primitives). Customize in a separate wrapper.
 - Use `#lib/components/popup-icon.svelte` with an appropriate Lucide icon beside the translated label in popup actions, choice rows, and dialog titles. Keep the text as the accessible name of the control.
-- Use `#lib/components/label-icon.svelte` before page titles (`size="page"`), card and section titles (`size="section"`), and inside tabs, navigation buttons, status badges, and alerts (default `inline`). Use the same icon for the same concept everywhere, and keep the words as the accessible name.
+- Use `#lib/components/label-icon.svelte` before card and section titles (`size="section"`), and inside tabs, navigation buttons, and alerts (default `inline`). Page titles carry no icon (see Design principles). Use the same icon for the same concept everywhere, and keep the words as the accessible name.
 - Tailwind v4 (CSS-first, no `tailwind.config`). Use semantic classes: `bg-background`, `text-foreground`, `border-border`. Dark mode via `mode-watcher`. Responsive (`sm:`/`md:`/`lg:`).
+
+### Design principles (web)
+The full guide is [`docs/DESIGN.md`](docs/DESIGN.md); read it before UI work, and use the `podokit-design` skill. The rules that are not negotiable:
+- **Colour only from tokens**: `bg-background`, `bg-card`, `bg-surface`, `bg-surface-recess`, `border-line-soft`, `bg-state-hover`, `bg-state-selected`, `bg-track`, `bg-scrim`, `text-foreground`, `text-muted-foreground`. **Never** a Tailwind palette class (`text-red-600`) or a raw colour (`#3b82f6`, `bg-[#…]`) in a component.
+- **States** use `#lib/components/status-chip.svelte` (`success`, `warning`, `danger`, `info`, `idle`; tokens `--status-*`). A count that asks a person to act is the one `bg-attention text-attention-foreground` badge.
+- **Type**: six sizes only — `text-2xs` 11, `text-xs` 12, `text-ui` 13 (default), `text-sm` 14, `text-base` 16, `text-xl` 20 (page title). Weights 400/500, titles 600, never `font-bold`.
+- **One filled primary button per screen.** Every page starts with `#lib/components/page-header.svelte`; tabs go directly under it.
+- **Popups**: menu, confirm (400px), edit panel (right, 480px), settings window. No table in a popup, no popup on a popup (except a confirm), Cancel before the action, a scrim that darkens and never blurs.
+- **Lucide icons only** (no `✕`, `▸`, `✓` characters); touch targets at least 44px; all text at least 4.5:1 in light and dark.
+- `bun run --cwd apps/web test` runs the contrast tests and the design-rules check; `apps/web/design-rules.json` sets its scope and baseline (`DESIGN_RULES_UPDATE_BASELINE=1` rewrites the baseline).
 
 ### i18n & errors
 - **Every user-facing string goes through i18n** (`src/lib/i18n/messages.ts`) — no hardcoded text. Add keys to **all** locales at once.

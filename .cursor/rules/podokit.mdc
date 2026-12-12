@@ -8,4 +8,7 @@ at the repository root. Follow them: web runs on :5001 and api on :5002; use
 shadcn-svelte components and the shared `DataTable`/`TableToolbar` for lists;
 Svelte 5 runes only; branch on the error `code`, not the message; keep strings in
 i18n; and respect the `.podokit/` file-ownership tiers (never hand-edit
-`// podokit:` fenced regions or `src/lib/components/ui/**`).
+`// podokit:` fenced regions or `src/lib/components/ui/**`). For UI work, follow
+the design principles in [`docs/DESIGN.md`](../../docs/DESIGN.md): colour tokens
+only, the six-size type scale, the shared page header and status chip, one
+filled primary button per screen.
