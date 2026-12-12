@@ -29,3 +29,12 @@ export function disconnectedWords(lastSeenAt: string | null | undefined, now: nu
   const template = gone.unit === "day" ? copy.days : gone.unit === "hour" ? copy.hours : copy.minutes;
   return copy.disconnected.replace("{age}", template.replace("{n}", String(gone.value)));
 }
+
+/** "5m ago": how long since a moment (an approval asked, a run started), in the same units. */
+export function agoWords(at: string | null | undefined, now: number, copy: Omit<DisconnectedCopy, "disconnected" | "never"> & { ago: string; justNow: string }): string {
+  const since = disconnectedFor(at, now);
+  if (!since) return "";
+  if (since.unit === "minute" && now - Date.parse(at ?? "") < 60_000) return copy.justNow;
+  const template = since.unit === "day" ? copy.days : since.unit === "hour" ? copy.hours : copy.minutes;
+  return copy.ago.replace("{age}", template.replace("{n}", String(since.value)));
+}

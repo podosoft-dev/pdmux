@@ -2518,6 +2518,29 @@
     },
     "phone": {
       "hosts": "{online} of {total} hosts connected"
+    },
+    "home": {
+      "needsTitle": "Waiting for you",
+      "needsEmpty": "Nothing is waiting for you.",
+      "needsUnknown": "Could not read what is waiting for you, so this list may be incomplete.",
+      "approvalsUnknown": "Could not read the approvals, so some may be missing.",
+      "retry": "Retry",
+      "openInTerminal": "Open in terminal",
+      "viewRun": "View run",
+      "more": "More answers",
+      "sessions": "Sessions",
+      "sessionsEmpty": "No sessions yet.",
+      "openTerminals": "Open terminals",
+      "hosts": "Hosts",
+      "hostsSummary": "{online} of {total} connected",
+      "viewHosts": "View hosts",
+      "updateAvailable": "Update available",
+      "update": "Update",
+      "sessionCount": "{n} sessions",
+      "runs": "Recent runs",
+      "viewWorkflows": "View workflows",
+      "approvalAge": "{age} ago",
+      "summary": "{hosts} hosts · {sessions} sessions · {running} runs going"
     }
   },
   "aiPrograms": {

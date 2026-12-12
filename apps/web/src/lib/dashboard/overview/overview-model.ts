@@ -6,7 +6,7 @@
  * Inputs are what the shell already holds — the host rows the column draws, the pending
  * approvals and the recent runs — so the dashboard can never disagree with the column.
  */
-import type { RelativeAge } from "@pdmux/core";
+import { sessionPhase, type RelativeAge } from "@pdmux/core";
 import type { WorkflowApprovalView, WorkflowRunStatus, WorkflowRunView } from "#lib/workflows/types.js";
 import type { ShellHostRow } from "../host-rows.svelte";
 import { managedSessions, type ManagedSession, type SessionStatusFilter } from "../session-manager";
@@ -26,18 +26,6 @@ export function hostKpi(rows: readonly ShellHostRow[]): HostKpi {
   };
 }
 
-export interface TerminalKpi {
-  total: number;
-  working: number;
-  attention: number;
-  free: number;
-}
-
-export function terminalKpi(sessions: readonly ManagedSession[]): TerminalKpi {
-  const tone = (wanted: string): number => sessions.filter((session) => session.activity?.tone === wanted).length;
-  return { total: sessions.length, working: tone("working"), attention: tone("attention"), free: tone("free") };
-}
-
 /** Every session the fleet reports, most urgent first (the session manager's order), then by host and name. */
 export function overviewSessions(rows: readonly ShellHostRow[], status: SessionStatusFilter, now: number): ManagedSession[] {
   return managedSessions(rows.map((row) => row.view), "", status, now).sort(
@@ -45,43 +33,74 @@ export function overviewSessions(rows: readonly ShellHostRow[], status: SessionS
   );
 }
 
+/**
+ * What is blocked on a person (2026-12 review, correction e): a workflow waiting for an answer and
+ * a program waiting for input — nothing else. A host that stopped answering or an agent to update
+ * is not blocked on anyone; those are `hostIssues`, a quiet section of their own. Counting them here
+ * sat the badge at 3 forever on a server with three updatable hosts.
+ */
 export type NeedsYouItem =
   | { kind: "approval"; key: string; approval: WorkflowApprovalView }
-  | { kind: "session"; key: string; session: ManagedSession; age: RelativeAge | null }
-  | { kind: "offline"; key: string; hostId: string; hostName: string; lastSeenAt: string | null }
-  | { kind: "update"; key: string; hostId: string; hostName: string; label: string; urgent: boolean };
+  | { kind: "session"; key: string; session: ManagedSession; age: RelativeAge | null };
 
-/**
- * What is waiting for a person, in the order it costs to leave it: a workflow blocked on an
- * answer, a program blocked on input, a host that stopped answering, an agent to update.
- * A busy update is not here: somebody already acted on it.
- */
-export function needsYou(rows: readonly ShellHostRow[], approvals: readonly WorkflowApprovalView[], sessions: readonly ManagedSession[]): NeedsYouItem[] {
+export function needsYou(approvals: readonly WorkflowApprovalView[], sessions: readonly ManagedSession[]): NeedsYouItem[] {
   const items: NeedsYouItem[] = approvals.map((approval) => ({ kind: "approval", key: `approval:${approval.stepId}`, approval }));
   for (const session of sessions) {
-    if (session.activity?.tone !== "attention") continue;
-    items.push({ kind: "session", key: `session:${session.key}`, session, age: session.activity.age.known ? session.activity.age : null });
-  }
-  for (const row of rows) {
-    if (row.host.state === "offline") items.push({ kind: "offline", key: `offline:${row.host.id}`, hostId: row.host.id, hostName: row.host.name, lastSeenAt: row.view.lastSeenAt });
-  }
-  for (const row of rows) {
-    const update = row.host.update;
-    if (update && update.kind !== "busy") {
-      items.push({ kind: "update", key: `update:${row.host.id}`, hostId: row.host.id, hostName: row.host.name, label: update.label, urgent: update.kind === "urgent" });
-    }
+    if (sessionPhase(session.activity) !== "needs") continue;
+    items.push({ kind: "session", key: `session:${session.key}`, session, age: session.activity?.age.known ? session.activity.age : null });
   }
   return items;
 }
 
 /**
- * How many things need a person: the one number the rail's Home badge, the phone's Home tab and
- * the home page's "needs you" all show. It is `needsYou()`'s length, so the three cannot disagree
- * (2026-12 review: the home page said 25 while the rail counted only approvals and waiting
- * sessions and drew nothing).
+ * How many things are blocked on a person: the one number the rail's Home badge, the phone's Home
+ * tab and the home page's "needs you" all show. It is `needsYou()`'s length, so the three cannot
+ * disagree (2026-12 review: the home page said 25 while the rail counted something else).
  */
 export function needsYouCount(rows: readonly ShellHostRow[], approvals: readonly WorkflowApprovalView[], now: number): number {
-  return needsYou(rows, approvals, overviewSessions(rows, "", now)).length;
+  return needsYou(approvals, overviewSessions(rows, "", now)).length;
+}
+
+/** A host that wants looking at, with what is wrong. A busy update is not one: somebody acted. */
+export type HostIssue =
+  | { kind: "offline"; key: string; hostId: string; hostName: string; lastSeenAt: string | null }
+  | { kind: "update"; key: string; hostId: string; hostName: string; label: string; urgent: boolean };
+
+export function hostIssues(rows: readonly ShellHostRow[]): HostIssue[] {
+  const issues: HostIssue[] = [];
+  for (const row of rows) {
+    if (row.host.state === "offline") issues.push({ kind: "offline", key: `offline:${row.host.id}`, hostId: row.host.id, hostName: row.host.name, lastSeenAt: row.view.lastSeenAt });
+  }
+  for (const row of rows) {
+    const update = row.host.update;
+    if (update && update.kind !== "busy") {
+      issues.push({ kind: "update", key: `update:${row.host.id}`, hostId: row.host.id, hostName: row.host.name, label: update.label, urgent: update.kind === "urgent" });
+    }
+  }
+  return issues;
+}
+
+/**
+ * The home page's sessions by phase, past the ones that need a person (those are `needsYou`):
+ * working and done most recent first (the least time in the state), idle by host and name.
+ */
+export interface SessionGroups {
+  working: ManagedSession[];
+  done: ManagedSession[];
+  idle: ManagedSession[];
+}
+
+const sinceMs = (session: ManagedSession): number => (session.activity?.age.known ? session.activity.age.ageMs : Number.POSITIVE_INFINITY);
+
+export function sessionGroups(sessions: readonly ManagedSession[]): SessionGroups {
+  const groups: SessionGroups = { working: [], done: [], idle: [] };
+  for (const session of sessions) {
+    const phase = sessionPhase(session.activity);
+    if (phase !== "needs") groups[phase].push(session);
+  }
+  groups.working.sort((a, b) => sinceMs(a) - sinceMs(b));
+  groups.done.sort((a, b) => sinceMs(a) - sinceMs(b));
+  return groups;
 }
 
 const ACTIVE: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
@@ -114,11 +133,4 @@ export function recentRuns(runs: readonly WorkflowRunView[], count: number): Wor
   const active = runs.filter((run) => ACTIVE.includes(run.status));
   const done = runs.filter((run) => !ACTIVE.includes(run.status));
   return [...active, ...done].slice(0, count);
-}
-
-/** How long a run took, or has taken so far; null before it starts. */
-export function runDurationMs(run: WorkflowRunView, now: number): number | null {
-  if (!run.startedAt) return null;
-  const end = run.finishedAt ? Date.parse(run.finishedAt) : now;
-  return Math.max(0, end - Date.parse(run.startedAt));
 }

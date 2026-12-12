@@ -68,8 +68,8 @@ export const SURFACES = {
   nav: "[data-testid='shell-nav-count']",
   host: "[data-pdmux-needs]",
   inbox: "[data-testid='workflow-inbox-count']",
-  card: "[data-testid='overview-needs'] [data-slot='card-action'] [data-slot='badge']",
-  pill: "[data-testid='overview-session-status'][data-tone='attention']",
+  // Home's "waiting for you" count (2026-12 redesign; the dashboard table and its pill are gone).
+  card: "[data-testid='overview-needs-count']",
 } as const;
 
 export interface Paint {
@@ -142,7 +142,7 @@ export async function paintOf(page: Page, selector: string): Promise<Paint | nul
  * How tall each count is drawn. 20px in a row of its own; the menu's sits on its entry's icon
  * (2026-12-10, so a "99+" never decides the menu's columns), at the 16px least.
  */
-export const HEIGHT: Record<keyof typeof SURFACES, number> = { nav: 16, host: 20, inbox: 20, card: 20, pill: 20 };
+export const HEIGHT: Record<keyof typeof SURFACES, number> = { nav: 16, host: 20, inbox: 20, card: 20 };
 
 /** One badge: the attention hue (not the primary colour), at least 4.5:1, 11 to 12px semibold figures. */
 export function expectAttention(name: string, paint: Paint | null, height = 20): Paint {

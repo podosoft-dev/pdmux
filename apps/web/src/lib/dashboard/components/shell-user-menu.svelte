@@ -33,6 +33,8 @@
   import ShieldIcon from "@lucide/svelte/icons/shield";
   import UserIcon from "@lucide/svelte/icons/user";
   import ShellUserTheme from "./shell-user-theme.svelte";
+  import SettingsIcon from "@lucide/svelte/icons/settings";
+  import { useSettings } from "#lib/settings/settings-state.svelte.js";
   import { api } from "#lib/api.js";
   import { getI18n } from "#lib/i18n/index.js";
   import { APP_VERSION } from "#lib/version.js";
@@ -47,9 +49,11 @@
     desktopStatus?: import("#lib/desktop.js").DesktopStatusView;
     /**
      * `row`: the phone column's footer (avatar, name and address), opening upwards. `rail`: the
-     * 32px avatar at the foot of the desktop rail, opening to its right.
+     * 32px avatar at the foot of the desktop rail, opening to its right. `head`: the phone home's
+     * top right (2026-12 review): a 44px avatar opening downwards, and the menu also holds the
+     * settings the rail's gear gives elsewhere.
      */
-    variant?: "row" | "rail";
+    variant?: "row" | "rail" | "head";
   } = $props();
 
   const i18n = getI18n();
@@ -64,6 +68,8 @@
    */
   const isAdmin = $derived(user.role === "admin");
   const row = $derived(variant === "row");
+  const head = $derived(variant === "head");
+  const settings = useSettings();
 
   /** A finger needs 44px; a pointer keeps shadcn's row. */
   const ITEM = "pointer-coarse:min-h-11";
@@ -105,7 +111,7 @@
           {...props}
           variant="ghost"
           size="icon"
-          class="rounded-full"
+          class={["rounded-full", head && "size-11"]}
           title={user.name}
           aria-label={i18n.t.dash.userMenu}
           data-testid="shell-user"
@@ -120,8 +126,8 @@
        it), its end on the avatar, inside the window. -->
   <DropdownMenu.Content
     align={row ? "start" : "end"}
-    side={row ? "top" : "right"}
-    sideOffset={row ? 4 : RAIL_GAP}
+    side={row ? "top" : head ? "bottom" : "right"}
+    sideOffset={row || head ? 4 : RAIL_GAP}
     class={row ? "w-(--bits-dropdown-menu-anchor-width) min-w-56" : "w-56"}
     data-testid="shell-user-menu"
   >
@@ -135,6 +141,11 @@
     {/if}
     <ShellUserTheme itemClass={ITEM} />
     <DropdownMenu.Separator />
+    {#if head && settings}
+      <DropdownMenu.Item class={ITEM} onSelect={() => settings.show()} data-testid="shell-user-settings">
+        <SettingsIcon class="mr-2 size-4" /> {i18n.t.shellNav.settings}
+      </DropdownMenu.Item>
+    {/if}
     <DropdownMenu.Item class={ITEM} onSelect={() => goto("/account")} data-testid="shell-user-account">
       <UserIcon class="mr-2 size-4" /> {i18n.t.nav.account}
     </DropdownMenu.Item>

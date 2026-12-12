@@ -2,7 +2,8 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { openSidebar } from "../helpers/shell";
-import { HEIGHT, SURFACES, expectAttention, expectShape, mockAttention, paintOf, workflowsOn, type Paint } from "../helpers/attention";
+import { HEIGHT, SURFACES, expectAttention, expectShape, mockAttention, paintOf, type Paint } from "../helpers/attention";
+import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
 
 /**
  * A count that asks the person to act is one badge (2026-12-10 review). The Workflows count
@@ -17,6 +18,8 @@ import { HEIGHT, SURFACES, expectAttention, expectShape, mockAttention, paintOf,
  * card is on home. Home counts the approvals plus the one waiting session (`WAITING`).
  */
 async function open(page: Page, count: number, theme: "light" | "dark"): Promise<void> {
+  // The inbox and its counts exist only with workflows on: the switch is mocked, never written.
+  await mockWorkflowsSwitch(page, true);
   await mockAttention(page, count, theme);
   await ready(page, "/terminals");
   await openSidebar(page);
@@ -39,19 +42,13 @@ async function openHome(page: Page): Promise<void> {
 test.describe("[TC-PDWEB-068] a count that asks you to act is one attention badge", () => {
   for (const width of [1440, 1280]) {
     for (const theme of ["light", "dark"] as const) {
-      test(`at ${width} in ${theme}: the column, the inbox and the card draw the same readable circle`, { tag: "@exclusive" }, async ({ page, request }) => {
-        const restore = await workflowsOn(request);
-        try {
+      test(`at ${width} in ${theme}: the column, the inbox and the card draw the same readable circle`, async ({ page }) => {
+        {
           await page.setViewportSize({ width, height: 900 });
           await open(page, 1, theme);
           const drawn = await paints(page);
           for (const [name, paint] of Object.entries(drawn)) expectShape(name, paint);
           expect(new Set(Object.values(drawn).map((paint) => paint.bg)), "one hue for every count").toEqual(new Set([drawn.nav.bg]));
-          // The status word for the same state wears the same hue.
-          const pill = await paintOf(page, SURFACES.pill);
-          expect(pill?.bg).toBe(drawn.nav.bg);
-          expect(pill!.ratio).toBeGreaterThanOrEqual(4.5);
-
           // The words a screen reader gets: Home's count says itself (the approval and the waiting
           // session), the inbox's is the button's name, the card's is its label.
           await expect(page.getByTestId("shell-nav-count")).toContainText("2 waiting for you");
@@ -59,16 +56,13 @@ test.describe("[TC-PDWEB-068] a count that asks you to act is one attention badg
           await page.getByTestId("shell-nav-terminals").click();
           await expect(page.getByTestId("workflow-inbox-count")).toHaveAttribute("aria-hidden", "true");
           await expect(page.getByTestId("workflow-inbox")).toHaveAccessibleName("1 approvals waiting");
-        } finally {
-          await restore();
         }
       });
     }
   }
 
-  test("two digits make a pill, and past 99 the count says 99+", { tag: "@exclusive" }, async ({ page, request }) => {
-    const restore = await workflowsOn(request);
-    try {
+  test("two digits make a pill, and past 99 the count says 99+", async ({ page }) => {
+    {
       await page.setViewportSize({ width: 1280, height: 900 });
       await open(page, 12, "light");
       const twelve = async (): Promise<void> => {
@@ -91,8 +85,6 @@ test.describe("[TC-PDWEB-068] a count that asks you to act is one attention badg
       }
       await openHome(page);
       expect((await paintOf(page, SURFACES.card))?.figure).toBe("99+");
-    } finally {
-      await restore();
     }
   });
 });

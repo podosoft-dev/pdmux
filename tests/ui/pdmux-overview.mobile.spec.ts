@@ -2,6 +2,8 @@ import { devices } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { mockHost } from "../helpers/fleet";
+import { mockApprovals } from "../helpers/attention";
+import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
 
 /** The overview dashboard and the moved grid on a phone: mobile UA, touch, coarse pointer. */
 const { defaultBrowserType: _engine, ...iphone } = devices["iPhone 13"];
@@ -22,37 +24,66 @@ const FLEET = [
   }),
 ];
 
+const GONE = mockHost("overview-phone-gone", { sortOrder: 1, online: false, connected: false, lastSeenAt: new Date(Date.now() - 2 * 3_600_000).toISOString() });
+
 /**
- * The phone's home is one list grouped by where things stand (2026-12 redesign, B): needs you,
- * working, done, idle (folded into one line), then one line for the hosts. Each row is a
- * fingertip tall, the list scrolls above the tab bar, and a row opens its session.
+ * The phone's home (2026-12 redesign): the PC home's lists as rows — waiting for you (with an
+ * approval's answers inline), working, done, idle (folded into one line), then the hosts section
+ * with only the hosts that want looking at. Each row is a fingertip tall, the list scrolls above
+ * the tab bar, and a row opens its session.
  */
-test("[TC-PDWEB-063][TC-PDWEB-064][TC-PDUI-269] a phone's home groups by state, fits, and leads to the terminals", async ({ page }) => {
-  await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: FLEET }) : route.fallback()));
+test("[TC-PDWEB-063][TC-PDWEB-064][TC-PDUI-269][TC-PDWEB-110] a phone's home groups by state, fits, and leads to the terminals", async ({ page }) => {
+  await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [...FLEET, GONE] }) : route.fallback()));
+  await mockWorkflowsSwitch(page, true);
+  await mockApprovals(page, 1);
   await ready(page, "/");
   expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
   const home = page.getByTestId("phone-home");
   await expect(home).toBeVisible();
-  // The desktop overview's cards are not drawn on a phone.
+  // The PC home's cards are not drawn on a phone.
   await expect(page.getByTestId("overview-dashboard")).toHaveCount(0);
 
-  const groups = home.locator("[data-pdmux-phone-group]");
-  await expect(groups).toHaveCount(4);
-  expect(await groups.evaluateAll((sections) => sections.map((section) => (section as HTMLElement).dataset.pdmuxPhoneGroup))).toEqual(["needs", "working", "done", "idle"]);
-  await expect(home.locator("[data-pdmux-phone-group='needs'] [data-pdmux-phone-row]")).toHaveText([/ov-phone-wait/]);
-  await expect(home.locator("[data-pdmux-phone-group='working'] [data-pdmux-phone-row]")).toHaveText([/ov-phone-busy/]);
-  await expect(home.locator("[data-pdmux-phone-group='done'] [data-pdmux-phone-row]")).toHaveText([/ov-phone-done/]);
+  const groups = home.locator("[data-pdmux-home-group]");
+  await expect(groups).toHaveCount(5);
+  expect(await groups.evaluateAll((sections) => sections.map((section) => (section as HTMLElement).dataset.pdmuxHomeGroup))).toEqual(["needs", "working", "done", "idle", "hosts"]);
+  await expect(home.locator("[data-pdmux-home-group='needs'] [data-pdmux-home-item]")).toHaveCount(2);
+  await expect(home.locator("[data-pdmux-home-item='session']")).toContainText("ov-phone-wait");
+  await expect(home.locator("[data-pdmux-home-group='working'] [data-pdmux-home-session]")).toHaveText([/ov-phone-busy/]);
+  await expect(home.locator("[data-pdmux-home-group='done'] [data-pdmux-home-session]")).toHaveText([/ov-phone-done/]);
   // Idle sessions ask nothing: one line naming them all.
-  await expect(home.locator("[data-pdmux-phone-group='idle'] [data-pdmux-phone-row]")).toHaveText([/^\s*ov-phone-(logs|shell), ov-phone-(logs|shell)\s*$/]);
-  // The group's count is the one the Home tab carries for what needs a person.
-  await expect(home.locator("[data-pdmux-phone-group-label='needs']")).toContainText("1");
-  // The badge carries its number and, for a screen reader, the words: "1" then "1 waiting for you".
-  await expect(page.getByTestId("shell-tab-count")).toHaveText(/^1(1 |$)/);
-  await expect(home.getByTestId("phone-home-hosts")).toContainText("1");
+  await expect(home.locator("[data-pdmux-home-group='idle'] [data-pdmux-home-session]")).toHaveText([/^\s*ov-phone-(logs|shell), ov-phone-(logs|shell)\s*$/]);
+  // The waiting count is the one the Home tab carries: the approval and the waiting session.
+  await expect(page.getByTestId("overview-needs-count")).toHaveText(/^2/);
+  await expect(page.getByTestId("shell-tab-count")).toHaveText(/^2(2 |$)/);
+  // The gone host is in the hosts section only, saying what is wrong, with its one action.
+  const gone = home.locator("[data-pdmux-home-host='overview-phone-gone']");
+  await expect(gone).toHaveAttribute("data-pdmux-issue", "offline");
+  await expect(gone).toContainText(/2h|2시간/);
+  await expect(gone.getByTestId("home-host-action")).toHaveAttribute("href", `/hosts/${String(GONE.id)}`);
+  await expect(home.locator("[data-pdmux-home-group='needs'] [data-pdmux-home-host]")).toHaveCount(0);
+
+  // The approval's answers are on the row, a fingertip each.
+  const answers = home.getByTestId("home-approval-option");
+  await expect(answers).toHaveCount(1);
+
+  // The header: the inbox (workflows on), the language and the account, 44px each, at the top right.
+  const head = await page.getByTestId("phone-home-head").evaluate((header) =>
+    [...header.querySelectorAll<HTMLElement>("button")].map((button) => {
+      const box = button.getBoundingClientRect();
+      return { id: button.dataset.testid ?? button.getAttribute("aria-label"), w: box.width, h: box.height, right: box.right };
+    }),
+  );
+  expect(head.map((control) => control.id)).toEqual(["workflow-inbox", expect.any(String), "shell-user"]);
+  for (const control of head) expect(Math.min(control.w, control.h), `${control.id} under 44px`).toBeGreaterThanOrEqual(44);
+  expect(head.at(-1)!.right).toBeGreaterThan(320 - 12);
+  await page.getByTestId("phone-home-head").getByTestId("shell-user").click();
+  await expect(page.getByTestId("shell-user-settings")).toBeVisible();
+  await expect(page.getByTestId("shell-user-signout")).toBeVisible();
+  await page.keyboard.press("Escape");
 
   const geometry = await home.evaluate((main) => {
     const tabs = document.querySelector("[data-pdmux-region='tabs']") as HTMLElement | null;
-    const rows = [...main.querySelectorAll<HTMLElement>("[data-pdmux-phone-row]")].map((row) => ({
+    const rows = [...main.querySelectorAll<HTMLElement>("[data-pdmux-home-session], [data-pdmux-home-host], [data-pdmux-home-item] button, [data-pdmux-home-item] a")].map((row) => ({
       height: row.getBoundingClientRect().height,
       cut: [...row.querySelectorAll<HTMLElement>(".truncate")].some((text) => text.scrollWidth > text.clientWidth + 1),
     }));
@@ -73,7 +104,7 @@ test("[TC-PDWEB-063][TC-PDWEB-064][TC-PDUI-269] a phone's home groups by state, 
   expect(geometry.cut, "a row's words are cut at 320").toBe(0);
 
   // A row opens its session on the terminal tab; the tab bar leads there too.
-  await home.locator("[data-pdmux-phone-group='working'] [data-pdmux-phone-row]").click();
+  await home.locator("[data-pdmux-home-group='working'] [data-pdmux-home-session]").click();
   await expect(page).toHaveURL((url) => url.pathname === "/terminals");
   await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-view", "terminal");
   await page.getByTestId("shell-tab-home").click();

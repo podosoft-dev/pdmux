@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
-import { mockHost, mockMetricHistory, type MockHost } from "../helpers/fleet";
+import { mockHost, type MockHost } from "../helpers/fleet";
+import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
 import { openSidebar } from "../helpers/shell";
 import { readLayout, seedSoloPane, writeLayout } from "../helpers/pdmux-layout";
 
@@ -119,84 +120,149 @@ async function roundTrip(page: Page, terminal: boolean): Promise<void> {
   }
 }
 
-test.describe("[TC-PDWEB-063] the overview dashboard", () => {
-  test("counts the fleet, lists what needs a person and every session, and opens one on the grid", async ({ page }) => {
+const approval = (id: string, title: string, options: string[]) => ({
+  stepId: `00000000-0000-4000-8000-${id.padStart(12, "0")}`,
+  runId: `00000000-0000-4000-8000-${id.padStart(12, "5")}`,
+  workflowId: "00000000-0000-4000-8000-000000000300",
+  workflowName: "Pre-deploy check",
+  nodeId: "ask",
+  kind: "step",
+  title,
+  message: "Applies main's three changes.",
+  options: options.map((label) => ({ id: label.toLowerCase(), label })),
+  ownerName: "e2e",
+  createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+  deadlineAt: null,
+});
+
+/** Mocked approvals (`null`: the read fails); the answers given are recorded, nothing is decided. */
+async function withApprovals(page: Page, list: unknown[] | null): Promise<string[]> {
+  const answered: string[] = [];
+  await page.route("**/api/workflows/approvals", (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    // An answered approval is gone from the next read, as on the server.
+    const left = list?.filter((item) => !answered.some((answer) => answer.startsWith(`${(item as { stepId: string }).stepId}:`)));
+    return left ? route.fulfill({ json: { approvals: left } }) : route.fulfill({ status: 500, json: { success: false, error: { code: "INTERNAL", message: "x", statusCode: 500 } } });
+  });
+  await page.route("**/api/workflows/approvals/*", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    answered.push(`${route.request().url().split("/").pop()}:${(route.request().postDataJSON() as { option: string }).option}`);
+    return route.fulfill({ json: { stepId: "s", option: "o", runId: "r" } });
+  });
+  await page.route("**/api/workflows/runs**", (route) => (route.request().method() === "GET" ? route.fulfill({ json: { runs: [] } }) : route.fallback()));
+  return answered;
+}
+
+test.describe("[TC-PDWEB-063] home", () => {
+  test("[TC-PDWEB-108] reads waiting, then running, then hosts; numbers stay quiet; a session opens on the grid", async ({ page }) => {
     await withFleet(page);
-    await page.setViewportSize({ width: 1280, height: 900 });
+    await mockWorkflowsSwitch(page, true);
+    await withApprovals(page, [approval("1", "Start the deploy?", ["Continue", "Stop"])]);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await ready(page, "/");
     const dashboard = page.getByTestId("overview-dashboard");
-    await expect(dashboard.getByTestId("overview-host").filter({ hasText: "overview-down" })).toBeVisible();
+    await expect(dashboard.locator("[data-pdmux-home-item]")).toHaveCount(2);
+    await page.screenshot({ path: test.info().outputPath("home-1440.png") });
 
-    // KPI row: one line of four (or two, without workflows) at 1280, each a number with its parts.
-    await expect(page.getByTestId("overview-kpi-hosts-value")).toHaveText("1/2");
-    await expect(page.getByTestId("overview-kpi-terminals-value")).toHaveText("3");
-    await expect(page.getByTestId("overview-kpi-terminals")).toContainText("1 need you");
-    const kpiTops = await page.locator("[data-testid^='overview-kpi-']:not([data-testid$='-value'])").evaluateAll((cards) => cards.map((card) => Math.round(card.getBoundingClientRect().top)));
-    expect(new Set(kpiTops).size, "the KPI cards do not share a row at 1280").toBe(1);
+    // The managed page header, no way "back to the dashboard", and no number cards.
+    await expect(dashboard.locator("[data-slot='page-header'] h1")).toBeVisible();
+    await expect(dashboard.locator("[data-slot='page-header'] a")).toHaveCount(0);
+    await expect(dashboard.locator("[data-testid^='overview-kpi']")).toHaveCount(0);
 
-    // Needs you: the waiting session and the host that stopped answering, each with its action.
-    const needs = page.getByTestId("overview-needs");
-    await expect(needs.locator("[data-testid='overview-needs-item'][data-kind='session']")).toContainText("ov-waiting");
-    await expect(needs.locator("[data-testid='overview-needs-item'][data-kind='offline']")).toContainText("overview-down");
-    await expect(needs.locator("[data-kind='offline'] a")).toHaveAttribute("href", `/hosts/${String(DOWN.id)}`);
-
-    // The session table: every session, the waiting one first, a status word with an icon.
-    const table = page.getByTestId("overview-terminals");
-    const names = table.getByTestId("overview-session-open");
-    await expect(names).toHaveText(["ov-waiting", "ov-busy", "ov-shell"]);
-    const status = table.getByTestId("overview-session-status").first();
-    await expect(status).toHaveAttribute("data-tone", "attention");
-    await expect(status.locator("svg")).toHaveCount(1);
-    await table.getByTestId("overview-terminals-filter-free").click();
-    await expect(names).toHaveText(["ov-shell"]);
-    await table.getByTestId("overview-terminals-filter-all").click();
-
-    // Every card inside the main area: nothing wider than the screen, nothing clipped.
-    const overflow = await page.evaluate(() => {
-      const main = document.querySelector("[data-testid='overview-dashboard']") as HTMLElement;
-      const box = main.getBoundingClientRect();
-      const cards = [...main.querySelectorAll("[data-slot='card']")].map((card) => card.getBoundingClientRect());
-      return { page: document.documentElement.scrollWidth - innerWidth, main: main.scrollWidth - main.clientWidth, outside: cards.filter((card) => card.left < box.left - 0.5 || card.right > box.right + 0.5).length };
+    const probe = await dashboard.evaluate((main) => {
+      const top = (selector: string) => main.querySelector(selector)!.getBoundingClientRect().top;
+      const size = (el: Element | null) => (el ? parseFloat(getComputedStyle(el).fontSize) : 0);
+      const firstWaiting = main.querySelector("[data-pdmux-home-item] [data-pdmux-home-title]");
+      const numbers = [...main.querySelectorAll<HTMLElement>("*")].filter((el) => el.children.length === 0 && /\d/.test(el.textContent ?? "") && el.getClientRects().length);
+      return {
+        order: [top("[data-testid='overview-needs']"), top("[data-testid='overview-terminals']"), top("[data-testid='overview-hosts']")],
+        hostsLeft: main.querySelector("[data-testid='overview-hosts']")!.getBoundingClientRect().left,
+        sessionsLeft: main.querySelector("[data-testid='overview-terminals']")!.getBoundingClientRect().left,
+        firstWaiting: size(firstWaiting),
+        biggestNumber: Math.max(...numbers.map((el) => size(el))),
+        overflow: document.documentElement.scrollWidth - innerWidth,
+      };
     });
-    expect(overflow).toEqual({ page: 0, main: 0, outside: 0 });
+    // Waiting first; sessions and hosts below it, side by side.
+    expect(probe.order[0]).toBeLessThan(probe.order[1]!);
+    expect(probe.order[1]).toBe(probe.order[2]);
+    expect(probe.hostsLeft).toBeGreaterThan(probe.sessionsLeft);
+    // The number cards this replaced put the fleet's counts above everything waiting (2026-12 review).
+    expect(probe.biggestNumber, "a number is louder than the first waiting item").toBeLessThanOrEqual(probe.firstWaiting);
+    expect(probe.overflow).toBe(0);
 
-    // A session's name opens it on the grid. The mocked host is not this account's, so the
-    // layout that would now hold it is not saved.
+    // Running: working, then done, then idle, each row with its phase.
+    const sessions = page.getByTestId("overview-terminals");
+    expect(await sessions.locator("[data-pdmux-home-group]").evaluateAll((groups) => groups.map((group) => (group as HTMLElement).dataset.pdmuxHomeGroup))).toEqual(["working", "idle"]);
+    await expect(sessions.locator("[data-pdmux-home-session]")).toHaveText([/ov-busy/, /ov-shell/]);
+
+    // The gone host: in the hosts section saying what is wrong, with one action; in no count.
+    const gone = page.locator("[data-pdmux-home-host='overview-down']");
+    await expect(gone).toHaveAttribute("data-pdmux-issue", "offline");
+    await expect(gone.getByTestId("home-host-action")).toHaveAttribute("href", `/hosts/${String(DOWN.id)}`);
+    await expect(page.getByTestId("overview-needs-count")).toHaveText("2");
+    await expect(page.locator("[data-pdmux-home-host='overview-build'] [data-pdmux-home-load]")).toHaveCount(2);
+
+    // A waiting session opens on the grid. The mocked host is not this account's, so the layout
+    // that would now hold it is not saved.
     await page.route("**/api/prefs/layouts/**", (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ json: {} })));
-    await names.first().click();
+    await page.getByTestId("home-session-open").click();
     await expect(page).toHaveURL((url) => url.pathname === "/terminals");
-    await expect(page.locator("[data-pdmux-grid]")).toBeVisible();
     await expect(page.locator("[data-pdmux-pane]:not([hidden])").filter({ hasText: "ov-waiting" })).toHaveCount(1);
   });
 
-  test("names each host's state by shape and shows its machine and usage", async ({ page }) => {
+  test("[TC-PDWEB-109] an approval is answered on home through the approval card's steps; two answers shown, the rest behind more", async ({ page }) => {
     await withFleet(page);
+    await mockWorkflowsSwitch(page, true);
+    const answered = await withApprovals(page, [approval("2", "Which branch?", ["main", "release", "hotfix"])]);
+    await page.setViewportSize({ width: 1280, height: 900 });
     await ready(page, "/");
-    const hosts = page.getByTestId("overview-host");
-    await expect(hosts).toHaveCount(2);
-    const shapes = await hosts.evaluateAll((items) =>
-      items.map((item) => {
-        const circle = item.querySelector("[data-testid='reach-dot'] circle") as SVGCircleElement;
-        return { state: item.getAttribute("data-state"), fill: getComputedStyle(circle).fill, dash: getComputedStyle(circle).strokeDasharray };
-      }),
-    );
-    expect(shapes[0]).toMatchObject({ state: "online", dash: "none" });
-    expect(shapes[0]?.fill).not.toBe("none");
-    expect(shapes[1]).toMatchObject({ state: "offline", fill: "none", dash: "none" });
-    await expect(hosts.first().getByTestId("overview-host-resources").locator("li")).toHaveCount(4);
-    await expect(hosts.first().getByTestId("overview-host-open")).toHaveAttribute("href", `/hosts/${String(BUILD.id)}`);
+    const item = page.locator("[data-pdmux-home-item='approval']");
+    await expect(item.getByTestId("home-approval-option")).toHaveText(["main", "release"]);
+    await item.getByTestId("home-approval-more").click();
+    await expect(page.locator("[role='menuitem'][data-option='hotfix']")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await item.getByTestId("home-approval-option").first().click();
+    await expect.poll(() => answered).toEqual(["00000000-0000-4000-8000-000000000002:main"]);
+    // Answered: the item leaves at once, as on the approval card.
+    await expect(item).toHaveCount(0);
   });
 
-  test("draws each host's machine history as a line", async ({ page, request }) => {
-    // The feed asks for the history of the hosts the server rendered, so the mock borrows
-    // the id of a host this account has.
-    const real = (await (await request.get("/api/hosts")).json()) as { id: string }[];
-    test.skip(real.length === 0, "needs one host in this account's fleet");
-    await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [{ ...BUILD, id: real[0]!.id }] }) : route.fallback()));
-    await mockMetricHistory(page);
+  test("[TC-PDWEB-111] says nothing is waiting only when it read that; a failed read says so with Retry", async ({ page }) => {
+    await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [DOWN] }) : route.fallback()));
+    await mockWorkflowsSwitch(page, true);
+    await withApprovals(page, null);
     await ready(page, "/");
-    // The feed's clock is milliseconds and the rows plot seconds: passed through, every sample
-    // read as decades old and no line was drawn.
-    await expect(page.getByTestId("overview-host-resources").first().locator("[data-pdmux-metric='CPU'] svg path").first()).toBeAttached();
+    const needs = page.getByTestId("overview-needs");
+    await expect(needs.locator("[data-pdmux-home-state='failed']")).toBeVisible();
+    await expect(needs.locator("[data-pdmux-home-state='failed'] button")).toBeVisible();
+    // "Nothing is waiting" is a claim: not made while the approvals could not be read.
+    await expect(needs.locator("[data-pdmux-home-state='empty']")).toHaveCount(0);
+
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [DOWN] }) : route.fallback()));
+    await mockWorkflowsSwitch(page, true);
+    await withApprovals(page, []);
+    await ready(page, "/");
+    await expect(needs.locator("[data-pdmux-home-state='empty']")).toBeVisible();
+  });
+
+  test("[TC-PDWEB-112] a session's state is one word in the pane head, its list row and home", async ({ page }) => {
+    await withFleet(page);
+    await mockWorkflowsSwitch(page, false);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ready(page, "/");
+    const onHome = (await page.locator("[data-pdmux-home-session='ov-busy'] [data-pdmux-phase-word]").textContent())?.trim();
+    expect(onHome).toBeTruthy();
+    await page.route("**/api/prefs/layouts/**", (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ json: {} })));
+    await page.locator("[data-pdmux-home-session='ov-busy']").click();
+    await expect(page).toHaveURL((url) => url.pathname === "/terminals");
+    const pane = page.locator("[data-pdmux-pane]:not([hidden])").filter({ hasText: "ov-busy" });
+    await expect(pane.locator(".pdmux-pane-activity-word")).toHaveText(onHome!);
+    await openSidebar(page);
+    const host = page.locator(`[data-pdmux-sidebar] [data-pdmux-host='${String(BUILD.id)}']`);
+    if ((await host.getAttribute("data-pdmux-collapsed")) === "true") await host.locator("[data-pdmux-fold]").click();
+    // Four phases, four words, chosen in one place (2026-12 review, b).
+    await expect(page.locator("[data-pdmux-sidebar] [data-pdmux-session='ov-busy'] [data-pdmux-phase-word]")).toHaveText(onHome!);
   });
 });

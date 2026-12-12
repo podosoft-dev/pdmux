@@ -59,18 +59,14 @@ async function open(page: Page, path: string): Promise<void> {
 
 test.describe("[TC-PDWEB-066] pdmux's tables carry a header icon per concept", () => {
   for (const width of [1440, 1280]) {
-    test(`the workflow list and the overview's sessions at ${width}`, async ({ page }) => {
+    // The home page's session table is gone (2026-12 redesign): its sessions are a list now.
+    test(`the workflow list at ${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await open(page, "/workflows");
       const workflows = page.locator("table").first();
       await expect(workflows.locator("thead th").first()).toBeVisible();
       const actions = (await workflows.locator("thead th").last().textContent())?.trim() ?? null;
       await expectIconHeaders(workflows, actions);
-
-      await open(page, "/");
-      const sessions = page.getByTestId("overview-terminals").locator("table");
-      await expect(sessions.locator("thead th").first()).toBeVisible();
-      await expectIconHeaders(sessions, null);
     });
   }
 

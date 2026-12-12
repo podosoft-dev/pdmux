@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { WorkflowApprovalView, WorkflowRunView } from "#lib/workflows/types.js";
 import type { ShellHostRow } from "../host-rows.svelte";
 import type { HostView } from "../types";
-import { hostKpi, needsYou, needsYouCount, overviewSessions, recentRuns, runDurationMs, runKpi, terminalKpi } from "./overview-model";
+import { hostIssues, hostKpi, needsYou, needsYouCount, sessionGroups, overviewSessions, recentRuns, runKpi } from "./overview-model";
 
 const NOW = 1_800_000_000_000;
 const seconds = (ms: number): number => Math.floor(ms / 1000);
@@ -44,25 +44,34 @@ describe("[TC-PDWEB-063] the overview dashboard's numbers", () => {
 
   it("counts sessions by what they are doing, and an offline host's last report as nothing", () => {
     const sessions = overviewSessions(rows, "", NOW);
-    expect(terminalKpi(sessions)).toEqual({ total: 4, working: 1, attention: 1, free: 1 });
     // Most urgent first, the unreadable (offline) one last.
     expect(sessions.map((session) => session.name)).toEqual(["agent", "train", "spare", "old"]);
     expect(overviewSessions(rows, "attention", NOW).map((session) => session.name)).toEqual(["agent"]);
   });
 
-  it("lists what waits for a person, approvals first and a running update not at all", () => {
-    const approval = { stepId: "s1", runId: "r1", workflowName: "Deploy", title: "Ship it?" } as WorkflowApprovalView;
-    const items = needsYou(rows, [approval], overviewSessions(rows, "", NOW));
-    expect(items.map((item) => item.key)).toEqual(["approval:s1", `session:build:tmux:agent`, "offline:gpu", "update:ci"]);
-    const session = items[1];
-    expect(session?.kind === "session" && session.age?.value).toBe(10);
-    expect(items[3]).toMatchObject({ kind: "update", urgent: true, label: "Incompatible — update to 1.2.0" });
+  it("[TC-PDWEB-105] lists only what is blocked on a person: approvals first, then waiting sessions", () => {
+    const approval = { stepId: "s1", runId: "r1", workflowName: "Deploy" } as never;
+    const items = needsYou([approval], overviewSessions(rows, "", NOW));
+    // The offline host and the agent update are not blocked on anyone (2026-12 review, e).
+    expect(items.map((item) => item.key)).toEqual(["approval:s1", `session:build:tmux:agent`]);
+    expect(needsYouCount(rows, [approval], NOW)).toBe(2);
+    expect(needsYouCount(rows, [], NOW)).toBe(needsYou([], overviewSessions(rows, "", NOW)).length);
   });
 
-  it("[TC-PDWEB-087] gives the rail and the phone's tab the same number as the list", () => {
-    const approval = { stepId: "s1", runId: "r1", workflowName: "Deploy", title: "Ship it?" } as WorkflowApprovalView;
-    expect(needsYouCount(rows, [approval], NOW)).toBe(4);
-    expect(needsYouCount(rows, [], NOW)).toBe(needsYou(rows, [], overviewSessions(rows, "", NOW)).length);
+  it("[TC-PDWEB-105] keeps hosts that want looking at apart, and a running update out", () => {
+    const issues = hostIssues(rows);
+    expect(issues.map((issue) => issue.key)).toEqual(["offline:gpu", "update:ci"]);
+    expect(issues[1]).toMatchObject({ kind: "update", urgent: true, label: "Incompatible — update to 1.2.0" });
+  });
+
+  it("[TC-PDWEB-106] groups the rest by phase, the most recent first", () => {
+    const groups = sessionGroups(overviewSessions(rows, "", NOW));
+    expect(Object.fromEntries(Object.entries(groups).map(([phase, list]) => [phase, list.length]))).toMatchObject({ working: expect.any(Number), done: expect.any(Number), idle: expect.any(Number) });
+    for (const list of [groups.working, groups.done]) {
+      const ages = list.map((session) => session.activity?.age.ageMs ?? 0);
+      expect(ages).toEqual([...ages].sort((a, b) => a - b));
+    }
+    expect([...groups.working, ...groups.done, ...groups.idle].some((session) => session.activity?.tone === "attention")).toBe(false);
   });
 
   it("summarises runs: active ones, and the last day by outcome", () => {
@@ -71,7 +80,5 @@ describe("[TC-PDWEB-063] the overview dashboard's numbers", () => {
     // A full page that is all inside the day may hide more: say so instead of a firm number.
     expect(runKpi(runs.slice(0, 3), NOW, 3).truncated).toBe(true);
     expect(recentRuns([runs[1]!, runs[0]!, runs[2]!], 2).map((r) => r.id)).toEqual(["a", "b"]);
-    expect(runDurationMs(runs[0]!, NOW)).toBe(5 * 60_000);
-    expect(runDurationMs(runs[1]!, NOW)).toBe(60_000);
   });
 });

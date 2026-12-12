@@ -1,69 +1,88 @@
 <script lang="ts">
   /**
-   * The overview dashboard (`/`, 2026-12-10): the fleet in numbers, what is waiting for a
-   * person, every session, the workflow runs and each host's machine. The terminal grid that
-   * used to be `/` is `/terminals`, one entry below this one in the column.
+   * Home (`/`, 2026-12 redesign, phase 5). Read top to bottom it answers three questions in the
+   * order they cost to leave: what is waiting for me (`needsYou`: approvals with their answers
+   * inline, programs waiting for input), what is running (`sessionGroups`: working, done, idle),
+   * and are my hosts and runs healthy (`hostIssues` and the recent runs). The four number cards
+   * it used to open with are one quiet line under the title: no number is louder than the first
+   * thing waiting.
    *
-   * Everything here is something the shell already holds — the host rows the column draws,
-   * the pending approvals, the fleet feed's clock — plus one read of the recent runs that the
-   * fleet event stream refreshes (`onWorkflowsChanged`). No polling loop of its own.
+   * A phone gets the same lists as rows (`phone-home.svelte`); the lists are the same components.
+   * Everything here is something the shell already holds — the host rows, the pending approvals,
+   * the feed's clock — plus one read of the recent runs that the event stream refreshes.
    */
   import { onMount, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import HistoryIcon from "@lucide/svelte/icons/history";
-  import LayoutDashboardIcon from "@lucide/svelte/icons/layout-dashboard";
-  import ServerIcon from "@lucide/svelte/icons/server";
+  import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
-  import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import { SHELL_STACK_MAX_WIDTH, type TerminalSlot } from "@pdmux/core";
+  import PageHeader from "#lib/components/page-header.svelte";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import * as Card from "#lib/components/ui/card/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "#lib/workflows/api.js";
   import { useWorkflowApprovals } from "#lib/workflows/approvals.svelte.js";
   import type { WorkflowRunView } from "#lib/workflows/types.js";
+  import type { SessionUser } from "../../../app.d.ts";
+  import type { DesktopStatusView } from "#lib/desktop.js";
+  import AttentionCount from "../components/attention-count.svelte";
   import { useHostRows } from "../host-rows.svelte";
   import { revealSession } from "../reveal-session";
-  import type { SessionStatusFilter } from "../session-manager";
   import { useShellState } from "../shell-state.svelte";
-  import HostsCard from "./hosts-card.svelte";
-  import KpiCard from "./kpi-card.svelte";
-  import NeedsYouCard from "./needs-you-card.svelte";
-  import PhoneHome from "./phone-home.svelte";
   import { goto } from "$app/navigation";
   import { TERMINALS_PATH } from "../shell-paths";
-  import { selectView } from "../mobile-view.svelte";
-  import { sessionPhase } from "../session-phase";
-  import { hostKpi, needsYou, overviewSessions, recentRuns, runKpi, terminalKpi } from "./overview-model";
-  import TerminalsCard from "./terminals-card.svelte";
+  import HomeHosts from "./home-hosts.svelte";
+  import HomeNeeds from "./home-needs.svelte";
+  import HomeSessions from "./home-sessions.svelte";
+  import HomeState from "./home-state.svelte";
+  import PhoneHome from "./phone-home.svelte";
+  import { hostIssues, hostKpi, needsYou, overviewSessions, recentRuns, runKpi, sessionGroups } from "./overview-model";
   import WorkflowsCard from "./workflows-card.svelte";
 
   /**
-   * `absent`: this shell has no workflows at all (the desktop's local API) — no card, no
-   * number. `off`: the server has them and an administrator switched them off — say so.
+   * `absent`: this shell has no workflows at all (the desktop's local API) — no runs, no inbox.
+   * `off`: the server has them and they are switched off — the same, said by their absence.
    */
-  let { workflows }: { workflows: "on" | "off" | "absent" } = $props();
+  let {
+    workflows,
+    user,
+    canManage,
+    desktopStatus,
+  }: { workflows: "on" | "off" | "absent"; user: SessionUser; canManage: boolean; desktopStatus?: DesktopStatusView } = $props();
 
   const RUN_LIMIT = 100;
   const i18n = getI18n();
-  const copy = $derived(i18n.t.overview);
+  const copy = $derived(i18n.t.overview.home);
   const shell = useShellState();
   const hostRows = useHostRows();
   const approvals = useWorkflowApprovals();
   const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`);
 
-  let status = $state<SessionStatusFilter>("");
   let runs = $state<WorkflowRunView[]>([]);
   let runState = $state<"loading" | "ok" | "failed">("loading");
 
   const rows = $derived(hostRows());
   const now = $derived(shell.feed.now);
   const allSessions = $derived(overviewSessions(rows, "", now));
-  const shown = $derived(status ? allSessions.filter((session) => session.activity?.tone === status) : allSessions);
+  const pending = $derived(workflows === "on" ? (approvals?.items ?? []) : []);
+  const items = $derived(needsYou(pending, allSessions));
+  const groups = $derived(sessionGroups(allSessions));
+  const issues = $derived(hostIssues(rows));
   const hosts = $derived(hostKpi(rows));
-  const terminals = $derived(terminalKpi(allSessions));
-  const pending = $derived(approvals?.items ?? []);
-  const items = $derived(needsYou(rows, pending, allSessions));
   const runSummary = $derived(runKpi(runs, now, RUN_LIMIT));
-  const atLeast = (n: number, truncated: boolean): string => (truncated ? fmt(copy.kpi.atLeast, { n }) : String(n));
+
+  /**
+   * What the page may say about the waiting list. "Nothing is waiting" is a claim: it needs the
+   * hosts read and, with workflows on, the approvals read too. A failed read keeps what is on
+   * screen and says it may be incomplete; a first read still going is placeholder bars.
+   */
+  const hostsRead = $derived(shell.feed.error === null);
+  const approvalsState = $derived(workflows === "on" ? (approvals?.state ?? "ok") : "ok");
+  const needsState = $derived.by((): "loading" | "failed" | "ok" => {
+    if (approvalsState === "loading" && items.length === 0) return "loading";
+    if (!hostsRead || approvalsState === "failed") return "failed";
+    return "ok";
+  });
 
   let reading = false;
   async function readRuns(): Promise<void> {
@@ -89,81 +108,87 @@
   function open(slot: TerminalSlot): void {
     void revealSession(shell, slot, stacked.current);
   }
+  const answered = (stepId: string): void => approvals?.answered(stepId);
+  const retry = (): void => {
+    void shell.feed.refresh();
+    void approvals?.load();
+  };
+  const summary = $derived(
+    fmt(copy.summary, { hosts: hosts.total, sessions: allSessions.length, running: workflows === "on" ? runSummary.active : 0 }),
+  );
 </script>
+
+{#snippet needsBody(variant: "cards" | "rows")}
+  <HomeState state={needsState} empty={items.length === 0} emptyText={copy.needsEmpty} failedText={copy.needsUnknown} onRetry={retry} rows={variant === "rows" ? 2 : 1}>
+    <HomeNeeds {items} {variant} {now} onOpenSession={open} onAnswered={answered} />
+  </HomeState>
+{/snippet}
 
 {#if stacked.current}
   <PhoneHome
     {items}
-    sessions={allSessions.filter((session) => sessionPhase(session.activity) !== "needs")}
-    hosts={{ online: hosts.online, total: hosts.total }}
+    {groups}
+    {rows}
+    {issues}
     {now}
+    {user}
+    {canManage}
+    {desktopStatus}
+    workflows={workflows === "on"}
+    hostsRead={hostsRead}
+    {needsBody}
     onOpenSession={open}
     onOpenTerminals={() => void goto(TERMINALS_PATH)}
-    onOpenHosts={async () => { await goto(TERMINALS_PATH); selectView(shell, "hosts"); }}
   />
 {:else}
-<div class="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-6" data-testid="overview-dashboard" data-pdmux-region="page">
-  <h1 class="flex min-w-0 items-center gap-2 text-2xl font-semibold" data-testid="overview-title">
-    <LayoutDashboardIcon class="text-muted-foreground size-6 shrink-0" aria-hidden="true" />{copy.title}
-  </h1>
+  <div class="flex min-h-0 flex-col gap-6 overflow-y-auto p-4 sm:p-6" data-testid="overview-dashboard" data-pdmux-region="page">
+    <PageHeader title={i18n.t.shellNav.rail.home} description={summary} />
 
-  <section aria-label={copy.kpi.label} class="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="overview-kpis">
-    <KpiCard
-      id="hosts"
-      icon={ServerIcon}
-      label={copy.kpi.hosts}
-      value={`${hosts.online}/${hosts.total}`}
-      parts={[{ text: fmt(copy.kpi.hostsOnline, { n: hosts.online }) }, ...(hosts.offline ? [{ text: fmt(copy.kpi.hostsOffline, { n: hosts.offline }), tone: "bad" as const }] : [])]}
-    />
-    <KpiCard
-      id="terminals"
-      icon={SquareTerminalIcon}
-      label={copy.kpi.terminals}
-      value={String(terminals.total)}
-      parts={[
-        { text: fmt(copy.kpi.working, { n: terminals.working }) },
-        { text: fmt(copy.kpi.attention, { n: terminals.attention }), ...(terminals.attention ? { tone: "attention" as const } : {}) },
-        { text: fmt(copy.kpi.free, { n: terminals.free }) },
-      ]}
-    />
-    {#if workflows !== "absent"}
-      <KpiCard
-        id="workflows"
-        icon={WorkflowIcon}
-        label={copy.kpi.workflows}
-        href="/workflows"
-        value={workflows === "on" ? String(runSummary.active) : "—"}
-        parts={workflows === "on"
-          ? [{ text: fmt(copy.kpi.running, { n: runSummary.active }) }, { text: fmt(copy.kpi.approvals, { n: pending.length }), ...(pending.length ? { tone: "attention" as const } : {}) }]
-          : []}
-        note={workflows === "off" ? copy.kpi.off : ""}
-      />
-      <KpiCard
-        id="runs"
-        icon={HistoryIcon}
-        label={copy.kpi.runs}
-        value={workflows === "on" ? atLeast(runSummary.day.total, runSummary.truncated) : "—"}
-        parts={workflows === "on"
-          ? [
-              { text: fmt(copy.kpi.succeeded, { n: runSummary.day.succeeded }), tone: "good" as const },
-              { text: fmt(copy.kpi.failed, { n: runSummary.day.failed }), ...(runSummary.day.failed ? { tone: "bad" as const } : {}) },
-            ]
-          : []}
-        note={workflows === "off" ? copy.kpi.off : ""}
-      />
-    {/if}
-  </section>
+    <section class="grid gap-3" aria-labelledby="home-needs-title" data-testid="overview-needs" data-pdmux-home-group="needs">
+      <h2 id="home-needs-title" class="flex items-center gap-2 text-sm font-medium">
+        {copy.needsTitle}
+        {#if items.length}<AttentionCount count={items.length} aria-label={fmt(i18n.t.overview.needs.count, { n: items.length })} data-testid="overview-needs-count" />{/if}
+      </h2>
+      {@render needsBody("cards")}
+    </section>
 
-  <!--
-    Two columns from 1280px: the two short lists side by side, then the two wide ones across
-    both. The session table has five columns and the host tiles their own grid; at half of a
-    1280px main area the table clipped its last column.
-  -->
-  <div class="grid min-w-0 items-start gap-4 xl:grid-cols-2" data-testid="overview-grid">
-    <div class="min-w-0 {workflows === 'on' ? '' : 'xl:col-span-2'}"><NeedsYouCard {items} onOpenSession={open} /></div>
-    {#if workflows === "on"}<div class="min-w-0"><WorkflowsCard runs={recentRuns(runs, 6)} state={runState} {now} /></div>{/if}
-    <div class="min-w-0 xl:col-span-2"><TerminalsCard sessions={shown} bind:status onOpen={open} /></div>
-    <div class="min-w-0 xl:col-span-2"><HostsCard {rows} {now} windowSec={shell.feed.windowSec} /></div>
+    <div class="grid min-w-0 items-start gap-4 lg:grid-cols-2" data-testid="overview-grid">
+      <Card.Root class="gap-0 py-0" data-testid="overview-terminals">
+        <Card.Header class="border-line-soft items-center border-b px-4 py-3 [.border-b]:pb-3">
+          <Card.Title class="text-sm font-medium">{copy.sessions}</Card.Title>
+          <Card.Action>
+            <Button href={TERMINALS_PATH} variant="ghost" size="sm" class="text-muted-foreground h-7 gap-1 pointer-coarse:h-11">{copy.openTerminals}<ChevronRightIcon class="size-3.5" aria-hidden="true" /></Button>
+          </Card.Action>
+        </Card.Header>
+        <Card.Content class="px-2 py-2">
+          <HomeState state={hostsRead ? "ok" : "failed"} empty={allSessions.length === 0} emptyText={copy.sessionsEmpty} emptyIcon={SquareTerminalIcon} failedText={copy.needsUnknown} onRetry={retry}>
+            <HomeSessions {groups} variant="card" onOpenSession={open} onOpenTerminals={() => void goto(TERMINALS_PATH)} />
+          </HomeState>
+        </Card.Content>
+      </Card.Root>
+
+      <div class="grid min-w-0 gap-4">
+        <Card.Root class="gap-0 py-0" data-testid="overview-hosts">
+          <Card.Header class="border-line-soft items-center border-b px-4 py-3 [.border-b]:pb-3">
+            <Card.Title class="flex items-baseline gap-2 text-sm font-medium">
+              {copy.hosts}
+              <span class="text-muted-foreground text-xs font-normal tabular-nums" data-testid="overview-hosts-count">{fmt(copy.hostsSummary, { online: hosts.online, total: hosts.total })}</span>
+            </Card.Title>
+            <Card.Action>
+              <Button href="/hosts" variant="ghost" size="sm" class="text-muted-foreground h-7 gap-1 pointer-coarse:h-11">{copy.viewHosts}<ChevronRightIcon class="size-3.5" aria-hidden="true" /></Button>
+            </Card.Action>
+          </Card.Header>
+          <Card.Content class="px-2 py-2">
+            <HomeState state={hostsRead || rows.length ? "ok" : "failed"} empty={rows.length === 0} emptyText={i18n.t.overview.hosts.empty} failedText={copy.needsUnknown} onRetry={retry}>
+              <HomeHosts {rows} {issues} {now} variant="card" />
+            </HomeState>
+          </Card.Content>
+        </Card.Root>
+
+        {#if workflows === "on"}
+          <WorkflowsCard runs={recentRuns(runs, 5)} state={runState} {now} />
+        {/if}
+      </div>
+    </div>
   </div>
-</div>
 {/if}

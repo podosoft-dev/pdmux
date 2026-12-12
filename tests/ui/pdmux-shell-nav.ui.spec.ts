@@ -263,8 +263,9 @@ test("[TC-PDWEB-087] the rail's Home badge is the home page's needs-you count", 
   await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [WAITING, QUIET, GONE] }) : route.fallback()));
   await ready(page, "/");
   const home = page.getByTestId("overview-needs-count");
-  // The waiting session and the gone host. Measured before (2026-12 review): the rail counted
-  // approvals and waiting sessions only, so it said 1 here, and nothing at all beside home's 25.
-  await expect(home).toHaveText("2");
-  await expect(page.getByTestId("shell-nav-dashboard").getByTestId("shell-nav-count").locator("[aria-hidden='true']")).toHaveText("2");
+  // The waiting session only. The gone host is not blocked on anyone (2026-12 review, e): it is in
+  // home's hosts section, and in no count. Measured before: both counts said 2.
+  await expect(home).toHaveText("1");
+  await expect(page.getByTestId("shell-nav-dashboard").getByTestId("shell-nav-count").locator("[aria-hidden='true']")).toHaveText("1");
+  await expect(page.locator(`[data-pdmux-home-host='${String(GONE.label)}']`)).toHaveAttribute("data-pdmux-issue", "offline");
 });

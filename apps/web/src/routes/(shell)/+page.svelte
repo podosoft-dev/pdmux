@@ -9,6 +9,6 @@
   const workflows = $derived(data.desktopStatus.local ? "absent" : data.workflowsEnabled ? "on" : "off");
 </script>
 
-<svelte:head><title>{i18n.t.overview.title} · PDMux</title></svelte:head>
+<svelte:head><title>{i18n.t.shellNav.rail.home} · PDMux</title></svelte:head>
 
-<OverviewDashboard {workflows} />
+<OverviewDashboard {workflows} user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} />

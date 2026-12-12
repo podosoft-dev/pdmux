@@ -56,6 +56,7 @@
   import SessionRowMenu from "./session-row-menu.svelte";
   import { SessionRowActions } from "./session-row-actions.svelte.js";
   import ReachDot from "./reach-dot.svelte";
+  import { barTone, pctWords } from "../load-bar";
   import { disconnectedFor, disconnectedWords } from "../disconnected.js";
   import { sessionPhase } from "../session-phase.js";
   import { tick } from "svelte";
@@ -113,15 +114,6 @@
     return fmt(value.unit === "hour" ? i18n.t.pdmux.pane.activity.hours : i18n.t.pdmux.pane.activity.minutes, { n: value.value });
   }
 
-
-  /** A load bar's fill: the status colour once it is hot, the foreground's muted tone otherwise. */
-  function barTone(pct: number | null | undefined): string {
-    if (pct == null) return "bg-transparent";
-    if (pct >= 90) return "bg-status-danger";
-    if (pct >= 75) return "bg-status-warning";
-    return "bg-muted-foreground";
-  }
-  const pctWords = (pct: number | null | undefined): string => (pct == null ? "—" : `${Math.round(pct)}%`);
 
   const POWER_ICONS: Partial<Record<PowerItem["label"], LucideIcon>> = { hibernate: MoonIcon };
 

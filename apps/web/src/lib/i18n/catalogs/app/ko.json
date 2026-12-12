@@ -2518,6 +2518,29 @@
     },
     "phone": {
       "hosts": "호스트 {total}대 가운데 {online}대 연결됨"
+    },
+    "home": {
+      "needsTitle": "나를 기다리는 것",
+      "needsEmpty": "기다리는 것이 없습니다.",
+      "needsUnknown": "기다리는 것을 읽지 못했습니다. 이 목록은 빠진 것이 있을 수 있습니다.",
+      "approvalsUnknown": "승인 대기를 읽지 못했습니다. 빠진 것이 있을 수 있습니다.",
+      "retry": "다시 시도",
+      "openInTerminal": "터미널에서 열기",
+      "viewRun": "실행 보기",
+      "more": "다른 답",
+      "sessions": "세션",
+      "sessionsEmpty": "아직 세션이 없습니다.",
+      "openTerminals": "터미널 열기",
+      "hosts": "호스트",
+      "hostsSummary": "{total}대 가운데 {online}대 연결됨",
+      "viewHosts": "호스트 보기",
+      "updateAvailable": "업데이트 가능",
+      "update": "업데이트",
+      "sessionCount": "세션 {n}",
+      "runs": "최근 실행",
+      "viewWorkflows": "워크플로 보기",
+      "approvalAge": "{age} 전",
+      "summary": "호스트 {hosts}대, 세션 {sessions}개, 실행 중 {running}개"
     }
   },
   "aiPrograms": {
