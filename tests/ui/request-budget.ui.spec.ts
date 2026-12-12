@@ -37,7 +37,7 @@ test("client navigation keeps the server checks without resending messages", asy
   const sidebar = page.locator('[data-sidebar="sidebar"]');
   const stops: Array<[link: string, path: string, heading: string]> = [
     ["Users", "/admin/users", "Users"],
-    ["Sessions", "/admin/sessions", "User sessions"],
+    ["Sessions", "/admin/sessions", "Sessions"],
     ["Settings", "/admin/settings", "Settings"],
     ["Overview", "/admin", "Overview"],
   ];
@@ -73,7 +73,9 @@ test("a page load costs three runtime lookups and an /api request none", { tag: 
   // One lookup of the measurement itself.
   expect(before - afterPage - 1).toBe(3);
 
-  expect((await page.request.get("/api/auth/list-sessions")).ok()).toBeTruthy();
+  // Any signed-in read the web app only proxies. Not /list-sessions: it needs a fresh
+  // sign-in, and a run that reuses an older one (`--no-deps`) gets 403 SESSION_NOT_FRESH.
+  expect((await page.request.get("/api/auth/list-accounts")).ok()).toBeTruthy();
   const afterApi = (await remaining())!;
   expect(afterPage - afterApi - 1).toBe(0);
 });

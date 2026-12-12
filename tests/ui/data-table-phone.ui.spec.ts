@@ -46,6 +46,18 @@ test.describe("tables on a phone", () => {
       expect(visible.head).toBeGreaterThanOrEqual(2);
       if (path !== "/admin/users") {
         await expect(frame.locator('tbody tr:first-child [data-testid="row-details"]')).toBeVisible();
+        // A repeated value is one line: a date, an address or a number never breaks inside
+        // itself ("12/19/202" / "6,"). Only free text may wrap.
+        const broken = await frame.evaluate((el) =>
+          [...el.querySelectorAll('[data-testid="row-details"] dd:not([data-free-text])')]
+            .filter((dd) => (dd as HTMLElement).offsetWidth > 0)
+            .flatMap((dd) => {
+              const line = parseFloat(getComputedStyle(dd).lineHeight);
+              const height = dd.getBoundingClientRect().height;
+              return height > line * 1.5 ? [`"${dd.textContent?.trim()}" is ${Math.round(height)}px tall, one line is ${line}px`] : [];
+            }),
+        );
+        expect(broken, `${path}: a repeated value wraps`).toEqual([]);
       }
     });
   }

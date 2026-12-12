@@ -757,7 +757,7 @@
     "staleAction": "다시 로그인"
   },
   "adminSessions": {
-    "title": "사용자 세션",
+    "title": "세션",
     "user": "사용자",
     "device": "기기",
     "ip": "IP",

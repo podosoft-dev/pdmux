@@ -757,7 +757,7 @@
     "staleAction": "Sign in again"
   },
   "adminSessions": {
-    "title": "User sessions",
+    "title": "Sessions",
     "user": "User",
     "device": "Device",
     "ip": "IP",

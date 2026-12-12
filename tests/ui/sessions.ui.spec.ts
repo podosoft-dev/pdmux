@@ -25,7 +25,7 @@ test("sessions page loads one server page without per-user requests or tokens", 
   const body = (await response.json()) as { items: Array<Record<string, unknown>>; total: number };
   expect(body.items.length).toBeLessThanOrEqual(15);
   for (const item of body.items) expect(item).not.toHaveProperty("token");
-  await expect(page.getByRole("table", { name: "User sessions" }).getByRole("row").nth(1)).toBeVisible();
+  await expect(page.getByRole("table", { name: "Sessions" }).getByRole("row").nth(1)).toBeVisible();
   expect(requested.filter(isSessionList)).toHaveLength(1);
   expect(requested.filter((url) => url.includes("/api/auth/admin/list-user-sessions"))).toEqual([]);
   expect(requested.filter((url) => url.includes("/api/auth/admin/list-users"))).toEqual([]);
@@ -33,7 +33,7 @@ test("sessions page loads one server page without per-user requests or tokens", 
 
 test("admin sees user sessions across users", async ({ page }) => {
   await ready(page, "/admin/sessions");
-  await expect(page.getByRole("heading", { name: "User sessions" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sessions", level: 1 })).toBeVisible();
   // Search by exact address — robust to pagination as sessions accumulate (the
   // admin account alone can fill the first page). This is the across-users view.
   const searched = page.waitForResponse(

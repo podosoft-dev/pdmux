@@ -185,5 +185,16 @@
   font-weight: 400;
 }
 
+/* Popup overlays darken the page and never blur it (docs/DESIGN.md, "Popups").
+ * shadcn-svelte's overlays (dialog, sheet, alert-dialog, drawer, ...) draw `bg-black/10`
+ * with `backdrop-blur-xs`, and `ui/**` stays a pristine mirror of upstream, so the rule
+ * lives here: every `*-overlay` slot gets the scrim token and no backdrop filter. This
+ * rule is outside any layer, so it wins over the utilities on the element. */
+[data-slot$="-overlay"] {
+  background-color: var(--scrim);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* Application styles: @source paths, theme overrides, and base styles. */
 @import "./app.extensions.css";

@@ -138,7 +138,11 @@ Rules for all of them:
 - Never put a list or table in a popup; give it a page.
 - Never open a popup over a popup. The one exception is a confirm.
 - Buttons: Cancel first, then the main action; a delete goes at the far left.
-- The page behind is darkened with `--scrim`, never blurred.
+- The page behind is darkened with `--scrim`, never blurred. The managed
+  `app.css` sets this for every shadcn overlay (`[data-slot$="-overlay"]`:
+  dialog, sheet, alert dialog, drawer), so an overlay added with the shadcn CLI
+  follows it without edits to `ui/**`; `tests/ui/overlays.ui.spec.ts` (with
+  `admin-dashboard`) checks a dialog and a sheet.
 - On a phone, a popup is a sheet from the bottom or a full screen.
 - A settings window shows Cancel and Save only on tabs that have something to
   save. A tab whose changes apply at once says so and offers only Close.
@@ -156,9 +160,15 @@ Rules for all of them:
 - A table never scrolls sideways on a phone. It shows its two or three most
   useful columns; give the others `hideBelow` (`"sm"`, `"md"`, `"lg"`, `"xl"`),
   and `DataTable` hides them in the head and in every row. Repeat what a phone
-  hides inside the row (a `dl` with `md:hidden`, `data-testid="row-details"`) or
-  in its menu, so nothing is out of reach. Cells wrap on a phone, anywhere if
-  they must, so a long address cannot widen the table.
+  hides inside the row with `#lib/components/row-details.svelte` (with
+  `admin-dashboard`) or in its menu, so nothing is out of reach.
+- A repeated value is one line: a date, a time, an address or a number never
+  breaks inside itself. `RowDetails` puts each item on its own line and cuts a
+  value that does not fit with an ellipsis (the whole value is its tooltip); mark
+  free text, such as a description, with `text: true` so it wraps instead. Show a
+  date without seconds there: `formatDateTime(value, { short: true })`.
+- The row's own cells wrap on a phone, anywhere if they must, so a long address
+  in the first column cannot widen the table.
 
 ## Empty, loading and error
 
@@ -221,11 +231,26 @@ visible shape may be smaller (36px) if the pressable area is 44px.
 
 ## Words
 
-- The same thing has the same name everywhere: a menu entry and the title of
-  the page it opens use the same word.
+- The same thing has the same name everywhere: a menu entry, the breadcrumb and
+  the title of the page it opens use the same word, in every locale ("Sessions",
+  not "Sessions" in the menu and "User sessions" on the page). With
+  `admin-dashboard`, `lib/admin/nav-titles.test.ts` checks PodoKit's pages in
+  every locale, and `tests/ui/admin-nav-titles.ui.spec.ts` walks the admin menu,
+  your own entries included, and compares each entry with the page it opens.
 - Plain words. Say what happened and what to do next, not how the system works.
 - No internal codes on screen: no error codes, enum keys, role keys or IDs where
   a person reads. Map them to translated words.
+- That includes the audit log. PodoKit names its own actions; name the actions
+  your app records in your catalogue, `apps/web/src/lib/i18n/catalogs/app/<code>.json`,
+  under `auditActions`, with the dots of the code as underscores, in every
+  locale:
+
+  ```json
+  { "auditActions": { "invoice_paid": "Paid an invoice" } }
+  ```
+
+  The app catalogue merges after the modules', so the page finds your name before
+  it falls back to showing the code.
 - Every string is in every locale, added in the same change.
 
 ## Contrast
@@ -312,3 +337,11 @@ After `podo update` has added `docs/DESIGN.md`:
    contrast tests check it.
 8. Review each changed screen at desktop width and at 390px, in light and dark,
    with real data in it.
+9. Find the owned pages that hide, restyle or select PodoKit's markup from the
+   outside, for example a page that wraps a managed component and hides its
+   title with `[&>div>h1]:hidden`. That markup is not a promise: when an update
+   changes it (the account page's `h1` became the shared page header), the rule
+   stops matching and nothing fails. Target the documented hooks instead
+   (`data-slot="page-header"`, `data-slot="status-chip"`,
+   `data-testid="row-details"`), and look at those pages again after every
+   update.

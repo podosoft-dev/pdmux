@@ -70,7 +70,8 @@ function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function mergeCatalog(target: JsonObject, source: JsonObject): JsonObject {
+/** Merge `source` over `target`, object by object: a later catalogue adds keys to a namespace or replaces them. */
+export function mergeCatalog(target: JsonObject, source: JsonObject): JsonObject {
   const result: JsonObject = { ...target };
   for (const [key, value] of Object.entries(source)) {
     const previous = result[key];
@@ -84,14 +85,21 @@ function catalogCode(path: string): string | null {
   return match?.[1] ?? null;
 }
 
+/**
+ * The order one locale's catalogues merge in: the modules' first, the app-owned
+ * `catalogs/app/<code>.json` last, so the app's words win (its names for its own audit
+ * actions under `auditActions`, or a replacement for a module's word).
+ */
+export function catalogOrder(paths: string[]): string[] {
+  return [...paths].sort((left, right) => {
+    const leftApp = left.includes("/app/") ? 1 : 0;
+    const rightApp = right.includes("/app/") ? 1 : 0;
+    return leftApp - rightApp || left.localeCompare(right);
+  });
+}
+
 async function loadCatalog(code: string): Promise<JsonObject> {
-  const paths = Object.keys(catalogFiles)
-    .filter((path) => catalogCode(path) === code)
-    .sort((left, right) => {
-      const leftApp = left.includes("/app/") ? 1 : 0;
-      const rightApp = right.includes("/app/") ? 1 : 0;
-      return leftApp - rightApp || left.localeCompare(right);
-    });
+  const paths = catalogOrder(Object.keys(catalogFiles).filter((path) => catalogCode(path) === code));
   let catalog: JsonObject = {};
   for (const path of paths) {
     const loader = catalogFiles[path];

@@ -32,15 +32,17 @@ export function fmt(template: string, values: Record<string, string | number>): 
   );
 }
 
-export function formatDateTime(value: string | Date): string {
+export function formatDateTime(value: string | Date, options?: { short?: boolean }): string {
   const date = new Date(value);
+  // `short`: the date and the time without seconds, for a value repeated in a phone row.
+  const style: Intl.DateTimeFormatOptions = options?.short ? { dateStyle: "short", timeStyle: "short" } : {};
   const timeZone = site.value.timezone || undefined;
   if (timeZone) {
     try {
-      return date.toLocaleString(undefined, { timeZone });
+      return date.toLocaleString(undefined, { ...style, timeZone });
     } catch {
       // Fall through to the browser timezone when an administrator entered an invalid value.
     }
   }
-  return date.toLocaleString();
+  return date.toLocaleString(undefined, style);
 }
