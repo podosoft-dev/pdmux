@@ -1,3 +1,4 @@
+import { e2eWorker } from "../helpers/pdmux-accounts";
 import { expect, test, type Page } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { mockHost, type MockHost } from "../helpers/fleet";
@@ -222,14 +223,29 @@ test.describe("popups", () => {
    * ⚠ SIGNS THE WORKER OUT. Better Auth refuses sign-out from an origin it does not trust,
    * so this runs on the integration stack, not on a worktree's own dev port.
    */
-  test("[TC-PDWEB-097] signing out from the account menu lands on the sign-in page", async ({ page, baseURL }) => {
+  test("[TC-PDWEB-097] signing out from the account menu lands on the sign-in page", async ({ browser, baseURL }) => {
     // A worktree's web dev server (ports 5101 and up) is not an origin Better Auth trusts.
     test.skip(/:51\d\d$/.test(new URL(baseURL ?? "http://localhost").host), "sign-out is refused on a worktree's dev port");
-    await page.setViewportSize({ width: 1440, height: 900 });
+    // A session of its own: signing out the worker's shared session sent every later test in
+    // this worker to the sign-in page.
+    const account = e2eWorker(test.info().parallelIndex);
+    // An empty state: `browser.newContext` in a test takes the project's `use`, the worker's
+    // cookies included, and a multi-session sign-out ends every session the browser holds.
+    const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 }, storageState: { cookies: [], origins: [] } });
+    const origin = { origin: new URL(baseURL ?? "http://localhost:5001").origin };
+    const signedIn = await context.request.post("/api/auth/sign-in/email", { data: { email: account.email, password: account.password }, headers: origin });
+    expect(signedIn.ok(), await signedIn.text()).toBe(true);
+    const session = (await (await context.request.get("/api/auth/get-session")).json()) as { session?: { activeOrganizationId?: string | null } } | null;
+    if (!session?.session?.activeOrganizationId) {
+      const owner = (await (await context.request.get("/api/auth/organization/list")).json()) as { id: string }[];
+      if (owner[0]) await context.request.post("/api/auth/organization/set-active", { data: { organizationId: owner[0].id }, headers: origin });
+    }
+    const page = await context.newPage();
     await ready(page, "/terminals");
     await page.locator("[data-testid='shell-user']:visible").first().click();
     await page.getByTestId("shell-user-signout").click();
     await expect(page).toHaveURL((url) => url.pathname === "/login");
+    await context.close();
   });
 });
 
