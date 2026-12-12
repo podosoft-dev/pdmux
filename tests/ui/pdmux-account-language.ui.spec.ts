@@ -43,8 +43,8 @@ test("[TC-PDNOTIFY-008] the settings dialog saves the language to the account, a
 
   await openSettings(page, "general");
   await page.getByTestId("settings-language").click();
+  // The General tab applies at once (2026-12 redesign): no Save.
   await page.getByRole("option", { name: "한국어" }).click();
-  await page.getByTestId("settings-save").click();
   await expect(page.locator("html")).toHaveAttribute("lang", "ko");
   expect(await (await page.request.get("/api/account/locale")).json()).toEqual({ locale: "ko" });
 
@@ -62,7 +62,6 @@ test("[TC-PDNOTIFY-008] the settings dialog saves the language to the account, a
   await openSettings(page, "general");
   await page.getByTestId("settings-language").click();
   await page.getByRole("option", { name: "English" }).click();
-  await page.getByTestId("settings-save").click();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   expect(await (await page.request.get("/api/account/locale")).json()).toEqual({ locale: "en" });
 });

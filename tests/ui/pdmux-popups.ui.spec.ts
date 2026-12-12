@@ -107,7 +107,7 @@ test.describe("popups", () => {
     expect(confirm!.buttons).toEqual(["cancel", "primary"]);
   });
 
-  test("[TC-PDWEB-095] the edit panel is 480px at the right, with no blur and no scrim on a wide screen", async ({ page }) => {
+  test("[TC-PDWEB-095] the edit panel is 480px at the right, with no blur; on a wide screen it docks beside the page", async ({ page }) => {
     await fleet(page);
     for (const [width, scrim] of [[1440, false], [1100, true]] as const) {
       await page.setViewportSize({ width, height: 900 });
@@ -127,6 +127,18 @@ test.describe("popups", () => {
       expect(overlay!.blur === "none" || overlay!.blur === "", `the overlay blurs: ${overlay!.blur}`).toBe(true);
       const transparent = /rgba\(0, 0, 0, 0\)|transparent/.test(overlay!.background);
       expect(transparent, `scrim at ${width}: ${overlay!.background}`).toBe(!scrim);
+      if (!scrim) {
+        // No scrim means the panel DOCKS: the page narrows beside it, so no table cell is under
+        // it, and the row being edited is on screen and marked.
+        const under = await page.evaluate((left) =>
+          [...document.querySelectorAll("[data-testid='hosts-panel'] td, [data-testid='hosts-panel'] th")]
+            .filter((cell) => cell.getClientRects().length > 0 && cell.getBoundingClientRect().right > left + 1).length,
+        sheet.x);
+        expect(under, "table cells are under the docked panel").toBe(0);
+        const edited = page.locator(`[data-pdmux-host-row='${String(BUILD.id)}']`);
+        await expect(edited).toHaveAttribute("aria-selected", "true");
+        await expect(edited).toBeInViewport();
+      }
       await page.keyboard.press("Escape");
     }
   });
@@ -169,16 +181,17 @@ test.describe("popups", () => {
 
   test("[TC-PDWEB-094] a tab that applies at once has no save button; a draft tab has cancel and save, no OK", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await ready(page, "/terminals?preferences=general");
+    await ready(page, "/terminals?preferences=terminal");
     const footer = page.getByTestId("settings-footer");
-    for (const tab of ["general", "terminal", "fleet"]) {
+    for (const tab of ["terminal", "fleet"]) {
       await page.getByTestId(`settings-tab-${tab}`).click();
       await expect(footer).toHaveAttribute("data-pdmux-settings-footer", "draft");
       await expect(footer.getByTestId("settings-save")).toBeVisible();
       await expect(footer.getByTestId("settings-cancel")).toBeVisible();
       await expect(page.getByTestId("settings-ok")).toHaveCount(0);
     }
-    for (const tab of ["access", "aiPrograms", "httpConnections"]) {
+    // Language and theme change the screen at once, so General has no draft either.
+    for (const tab of ["general", "access", "aiPrograms", "httpConnections"]) {
       await page.getByTestId(`settings-tab-${tab}`).click();
       await expect(footer).toHaveAttribute("data-pdmux-settings-footer", "immediate");
       await expect(footer.getByTestId("settings-save")).toHaveCount(0);

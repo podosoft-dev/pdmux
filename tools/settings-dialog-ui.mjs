@@ -81,35 +81,26 @@ export async function verifySettingsDialog(page, directory, { desktop = false } 
   assert.equal(await page.evaluate(() => document.querySelector("[data-pdmux-grid]")?.__settingsProbe), "preserved", "Settings never remounts the dashboard");
   assert.equal(await page.getByTestId("dashboard-shell").getAttribute("data-sidebar"), start.sidebar);
   await open();
-  // General appearance is a draft too: selecting a theme must not apply it early.
+  // General applies at once (2026-12 redesign): no Save, a note, and Close only.
+  assert.equal(await page.getByTestId("settings-save").count(), 0, "General has no Save");
+  await page.getByTestId("settings-immediate").waitFor();
   const theme = page.getByTestId("settings-theme");
   const originalTheme = (await theme.innerText()).trim();
   const wasDark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
   await theme.click();
   await page.getByRole("option").nth(wasDark ? 0 : 1).click();
-  assert.equal(await page.evaluate(() => document.documentElement.classList.contains("dark")), wasDark);
-  await page.getByTestId("settings-cancel").click(); await open();
-  assert.equal((await theme.innerText()).trim(), originalTheme);
-  await theme.click(); await page.getByRole("option").nth(wasDark ? 0 : 1).click();
-  await page.getByTestId("settings-save").click();
   await page.waitForFunction(wasDark => document.documentElement.classList.contains("dark") !== wasDark, wasDark);
-  await frame.waitFor({ state: "hidden" }); await open();
+  assert.equal(await frame.isVisible(), true, "Picking a theme keeps the window open");
   await theme.click(); await page.getByRole("option", { name: originalTheme, exact: true }).click();
-  await page.getByTestId("settings-save").click(); await frame.waitFor({ state: "hidden" }); await open();
 
   const language = page.getByTestId("settings-language");
   const originalLanguage = (await language.innerText()).trim();
   const originalLang = await page.evaluate(() => document.documentElement.lang);
   await language.click(); await page.getByRole("option").nth(originalLang === "ko" ? 0 : 1).click();
-  assert.equal(await page.evaluate(() => document.documentElement.lang), originalLang);
-  await page.getByTestId("settings-cancel").click(); await open();
-  assert.equal((await language.innerText()).trim(), originalLanguage);
-  await language.click(); await page.getByRole("option").nth(originalLang === "ko" ? 0 : 1).click();
-  await page.getByTestId("settings-save").click();
   await page.waitForFunction(original => document.documentElement.lang !== original, originalLang);
-  await frame.waitFor({ state: "hidden" }); await open();
   await language.click(); await page.getByRole("option", { name: originalLanguage, exact: true }).click();
-  await page.getByTestId("settings-save").click(); await frame.waitFor({ state: "hidden" }); await open();
+  await page.waitForFunction(original => document.documentElement.lang === original, originalLang);
+  await page.getByTestId("settings-done").click(); await frame.waitFor({ state: "hidden" }); await open();
 
   // Mock only PUTs so a footer regression cannot change the shared development fleet.
   await page.getByTestId("settings-tab-fleet").click();
@@ -186,7 +177,7 @@ export async function verifySettingsDialog(page, directory, { desktop = false } 
   await page.waitForURL(url => url.pathname === start.path);
   await page.evaluate(() => document.querySelector('[data-testid="legacy-settings-probe"]')?.remove());
   assert.equal(await page.getByTestId("dashboard-shell").getAttribute("data-view"), start.view, "Saving settings preserves the mobile region");
-  const result = { result: "passed", desktop, runtime: await page.evaluate(() => ({ userAgent: navigator.userAgent, platform: navigator.platform, dpr: devicePixelRatio })), origin: origin.startsWith("http://127.0.0.1") ? "isolated-local-runtime" : "local-development", cancelDiscards: true, saveSavesAndCloses: true, dashboardPreserved: true, mobileRegionPreserved: true, clippingNegativeControlRejected: true, measurements };
+  const result = { result: "passed", desktop, runtime: await page.evaluate(() => ({ userAgent: navigator.userAgent, platform: navigator.platform, dpr: devicePixelRatio })), origin: origin.startsWith("http://127.0.0.1") ? "isolated-local-runtime" : "local-development", cancelDiscards: true, saveSavesAndCloses: true, generalAppliesAtOnce: true, dashboardPreserved: true, mobileRegionPreserved: true, clippingNegativeControlRejected: true, measurements };
   await writeFile(join(directory, "result.json"), JSON.stringify(result, null, 2));
   return result;
 }
