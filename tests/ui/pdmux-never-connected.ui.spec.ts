@@ -9,7 +9,7 @@ import { mockHost, type MockHost } from "../helpers/fleet";
  * and leads to the hosts page with the never-connected filter chosen. A disconnected host that has
  * sessions keeps its own row.
  *
- * TC number pending (requested from the coordinator).
+ * [TC-PDWEB-102]
  */
 const session = (name: string, id: string) => ({ name, backend: "native", sessionId: `00000000-0000-4000-8000-${id.padStart(12, "0")}`, attached: 0, windows: 1 });
 const NEVER = ["fold-new-a", "fold-new-b", "fold-new-c", "fold-new-d"].map((label, index) =>
@@ -29,7 +29,7 @@ async function expectHostsPage(page: Page): Promise<void> {
   await expect(page.getByTestId("hosts-panel").locator("tbody tr")).toHaveCount(NEVER.length);
 }
 
-test("never-connected hosts are one row at the end of the list column", async ({ page }) => {
+test("[TC-PDWEB-102] never-connected hosts are one row at the end of the list column", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await fleet(page);
   await ready(page, "/terminals");
@@ -74,7 +74,7 @@ test("never-connected hosts are one row at the end of the list column", async ({
   await expectHostsPage(page);
 });
 
-test("never-connected hosts are one row at the end of the phone's session sheet", async ({ browser, baseURL }) => {
+test("[TC-PDWEB-102] never-connected hosts are one row at the end of the phone's session sheet", async ({ browser, baseURL }) => {
   const context = await browser.newContext({ ...devices["Pixel 7"], baseURL, viewport: { width: 390, height: 844 } });
   try {
     const page = await context.newPage();
