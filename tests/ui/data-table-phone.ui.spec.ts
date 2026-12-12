@@ -48,6 +48,19 @@ test.describe("tables on a phone", () => {
       });
       expect(visible.row).toBe(visible.head);
       expect(visible.head).toBeGreaterThanOrEqual(2);
+      if (path === "/admin/audit") {
+        // The time column is a value too: the row lets cells wrap, the time must not.
+        const times = await frame.evaluate((el) =>
+          [...el.querySelectorAll("tbody td:first-child > span")]
+            .filter((span) => (span as HTMLElement).offsetWidth > 0)
+            .flatMap((span) => {
+              const line = parseFloat(getComputedStyle(span).lineHeight);
+              const height = span.getBoundingClientRect().height;
+              return height > line * 1.5 ? [`"${span.textContent?.trim()}" is ${Math.round(height)}px tall`] : [];
+            }),
+        );
+        expect(times, `${path} at ${width}px: a time wraps`).toEqual([]);
+      }
       if (path !== "/admin/users") {
         await expect(frame.locator('tbody [data-testid="row-details"]').first()).toBeVisible();
         // A repeated value (a date, an address, a number) is whole and on one line: it

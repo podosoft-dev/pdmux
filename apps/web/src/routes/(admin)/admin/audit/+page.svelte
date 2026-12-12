@@ -157,9 +157,10 @@
     onChange={onTableChange}
   >
     {#snippet row(e)}
-      <!-- A phone has room for the short form only; either form stays on one line. -->
+      <!-- A phone has room for the short form only; either form stays on one line (the
+           span's nowrap: the row lets its cells wrap below md). -->
       <Table.Cell class="text-muted-foreground whitespace-nowrap">
-        <span class="md:hidden">{formatDateTime(e.createdAt, { short: true })}</span>
+        <span class="whitespace-nowrap md:hidden">{formatDateTime(e.createdAt, { short: true })}</span>
         <span class="max-md:hidden">{formatDateTime(e.createdAt)}</span>
       </Table.Cell>
       <Table.Cell>

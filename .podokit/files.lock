@@ -148,7 +148,7 @@
     },
     "AGENTS.md": {
       "tier": "owned",
-      "outHash": "sha256:ccfe7ddc9ef61d6438ba683327076fc733f7610454ec6cf6f9ae62ae9acc77fe",
+      "outHash": "sha256:6a3a123206ab48106693b33341874f60736be0741b48b476207271b177b6dfc2",
       "templateHash": "sha256:0e8b6ee281aaeee6d5c107967e73936ce42786d61bdd41b7aa80cac484c67e78"
     },
     "CLAUDE.md": {
@@ -2573,8 +2573,8 @@
     },
     "apps/web/src/routes/(admin)/admin/audit/+page.svelte": {
       "tier": "owned",
-      "outHash": "sha256:e6c98a95cc8721e7a209bede981968b9228e9125077c53b2ea2eac9c4bae3d4e",
-      "templateHash": "sha256:aca6d4c13dd9fc10ccab9a5ba6971e265f6df6ed8eb64b3cfef2d3ab9ebdca48"
+      "outHash": "sha256:e3a9608b9c40bc52f4aab6eb7319499b4dc39e515bc472ded0cea47f33b2b533",
+      "templateHash": "sha256:e3a9608b9c40bc52f4aab6eb7319499b4dc39e515bc472ded0cea47f33b2b533"
     },
     "apps/web/src/routes/(admin)/admin/organizations/+page.server.ts": {
       "tier": "managed",
@@ -2591,7 +2591,7 @@
     },
     "apps/web/src/routes/(admin)/admin/sessions/+page.svelte": {
       "tier": "owned",
-      "outHash": "sha256:7212532d110fb306525fca0b94c661adc07706b09573b3981e8fde211916e89d",
+      "outHash": "sha256:3f28d27be54700c371efdd304cd566b3bfd531424719fb1f5b47b1247ea5c509",
       "templateHash": "sha256:3f28d27be54700c371efdd304cd566b3bfd531424719fb1f5b47b1247ea5c509"
     },
     "apps/web/src/routes/(admin)/admin/settings/+page.server.ts": {
@@ -2704,7 +2704,7 @@
     },
     "apps/web/src/routes/(shell)/account/+page.svelte": {
       "tier": "owned",
-      "outHash": "sha256:1f5e07c913353b8be4377f0279f7d2df4aeae0c82816e2d9cb07f14dd300932f"
+      "outHash": "sha256:5510e2c80809e7ad9bb250eb150b465665c478e1328d672bc6c70b22f29c9656"
     },
     "apps/web/src/routes/(shell)/connection/+page.server.ts": {
       "tier": "owned",
@@ -3213,7 +3213,7 @@
     },
     "tests/ui/data-table-phone.ui.spec.ts": {
       "tier": "managed",
-      "outHash": "sha256:562a2b7f9bb88e44c561925a98bda2ff1a4e1b22ef2811d9190a793160e0914f"
+      "outHash": "sha256:cb7f644ae8bd87c325153680acab86376af7e9339029d006ce033300a442d1c2"
     },
     "tests/ui/data-table.ui.spec.ts": {
       "tier": "managed",
