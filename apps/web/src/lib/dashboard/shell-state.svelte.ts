@@ -122,7 +122,6 @@ export class ShellState {
   /** Usage providers the fleet reports; the cards render a row per provider. */
   readonly providers: readonly string[];
 
-  sessionsOpen = $state(false);
   /**
    * True between `SHELL_STACK_MAX_WIDTH` and `SHELL_OVERLAY_MAX_WIDTH`, where the list and the
    * docks open over the terminals. The layout writes it from a media query.

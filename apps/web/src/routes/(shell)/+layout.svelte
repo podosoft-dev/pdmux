@@ -24,7 +24,6 @@
     freshMetrics,
     SHELL_OVERLAY_MAX_WIDTH,
     SHELL_STACK_MAX_WIDTH,
-    renameSlotSessions,
   } from "@pdmux/core";
   import LanguageSwitch from "#lib/components/language-switch.svelte";
   import ImpersonationBanner from "#lib/components/impersonation-banner.svelte";
@@ -67,7 +66,6 @@
   import { cardPowerKind, elapsedSeconds } from "#lib/vm/power.js";
   import type { HostPowerMark } from "@pdmux/ui";
   import type { LayoutData } from "./$types";
-  import SessionManagerDialog from "#lib/dashboard/components/session-manager-dialog.svelte";
   import SettingsDialog from "#lib/settings/settings-dialog.svelte";
   import { WorkflowApprovals, provideWorkflowApprovals } from "#lib/workflows/approvals.svelte.js";
   import { provideSettings, settingsLocation } from "#lib/settings/settings-state.svelte.js";
@@ -486,7 +484,6 @@
 {/snippet}
 
 <SettingsDialog data={data} />
-<SessionManagerDialog bind:open={shell.sessionsOpen} onChanged={(renamed) => { if (renamed) { const next = renameSlotSessions(shell.layout, renamed.hostId, renamed, renamed.name); if (next !== shell.layout) shell.apply(next); } return shell.feed.refresh(); }} />
 
 <!-- One confirm for every agent update (design contract §6 rule 4): the host menu used to open a
      popover of its own here, a third frame around the same body. -->

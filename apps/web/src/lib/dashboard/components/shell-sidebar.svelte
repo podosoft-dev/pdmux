@@ -31,7 +31,6 @@
   import ServerIcon from "@lucide/svelte/icons/server";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
-  import TerminalIcon from "@lucide/svelte/icons/terminal";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import { SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
@@ -114,7 +113,7 @@
   const selectedRow = $derived(rows.find((row) => row.host.id === selectedId) ?? null);
 
   type Entry = {
-    id: "dashboard" | "terminals" | "workflows" | "sessions" | "hosts" | "settings";
+    id: "dashboard" | "terminals" | "workflows" | "hosts" | "settings";
     label: string;
     icon: LucideIcon;
     href?: string;
@@ -129,7 +128,6 @@
     ...(workflows
       ? [{ id: "workflows" as const, label: copy.workflows, icon: WorkflowIcon, href: "/workflows", current: path === "/workflows" || path.startsWith("/workflows/"), count: waiting }]
       : []),
-    { id: "sessions", label: copy.sessions, icon: TerminalIcon, onSelect: () => (shell.sessionsOpen = true) },
     // The hosts page (2026-12 redesign; it was a settings tab).
     { id: "hosts", label: copy.hosts, icon: ServerIcon, href: "/hosts" },
     { id: "settings", label: copy.settings, icon: SettingsIcon, onSelect: () => settings?.show() },
