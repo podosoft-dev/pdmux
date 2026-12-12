@@ -70,11 +70,10 @@ test.describe("[TC-PDWEB-066] pdmux's tables carry a header icon per concept", (
     });
   }
 
-  test("the hosts, access, AI program and HTTP connection tables in settings", async ({ page }) => {
+  test("the hosts page, and the access, AI program and HTTP connection tables in settings", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
-    await open(page, "/terminals");
-    await openSettings(page, "hosts");
-    const hosts = page.getByTestId("settings-content-hosts").locator("table").first();
+    await open(page, "/hosts");
+    const hosts = page.getByTestId("hosts-panel").locator("table").first();
     await expect(hosts.locator("thead th").nth(1)).toBeVisible();
     await expectIconHeaders(hosts, null);
 

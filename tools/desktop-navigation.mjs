@@ -8,8 +8,20 @@ export async function verifyDesktopNavigation(page, directory, connected = false
   const origin = new URL(page.url()).origin;
   const prefix = connected ? "connected" : "local";
   const hosts = await page.evaluate(async () => (await fetch("/api/hosts")).json());
-  const routes = ["/connection", "/hosts", "/settings", "/access", ...hosts.slice(0, 1).map(host => `/hosts/${host.id}`)];
+  const routes = ["/connection", "/settings", "/access"];
   const measurements = [];
+  // Hosts are pages of the shell since the 2026-12 redesign, not tabs of the settings dialog.
+  for (const route of ["/hosts", ...hosts.slice(0, 1).map(host => `/hosts/${host.id}`)]) {
+    await page.goto(origin + route);
+    await page.locator('html[data-hydrated="true"]').waitFor();
+    await page.getByTestId(route === "/hosts" ? "hosts-panel" : "host-page").waitFor();
+    assert.equal(await page.getByTestId("settings-dialog").count(), 0, "[TC-PDDESKTOP-019] hosts are a page, not a dialog");
+    assert.equal(new URL(page.url()).pathname, route);
+    const width = await page.evaluate(() => ({ documentWidth: document.documentElement.scrollWidth, viewportWidth: innerWidth }));
+    assert.ok(width.documentWidth <= width.viewportWidth + 1, "[TC-PDDESKTOP-019] no horizontal overflow");
+    measurements.push({ route, ...width });
+    await page.screenshot({ path: join(directory, `${prefix}-${route.slice(1).replaceAll("/", "-")}.png`) });
+  }
   for (const route of routes) {
     await page.goto(origin + route);
     await page.locator('html[data-hydrated="true"]').waitFor();
@@ -48,6 +60,10 @@ export async function verifyDesktopNavigation(page, directory, connected = false
     let saved = page.waitForResponse(response => response.url().endsWith("/api/fleet/settings") && response.request().method() === "PUT");
     await page.locator('[data-testid="settings-save"]').click();
     assert.equal((await saved).status(), 200);
+    // Save writes and closes the window (2026-12 redesign); open it again for the server side.
+    await page.getByTestId("settings-dialog").waitFor({ state: "hidden" });
+    await page.goto(origin + "/settings");
+    await page.locator('html[data-hydrated="true"]').waitFor();
     await page.locator('[data-testid="settings-target-server"]:visible').click();
     await page.locator('[data-testid="settings-target-server"][data-state="active"]:visible').waitFor();
     await page.locator('[data-testid="cloudflare-integration"]:visible').waitFor();
@@ -56,9 +72,13 @@ export async function verifyDesktopNavigation(page, directory, connected = false
     saved = page.waitForResponse(response => response.url().endsWith("/api/desktop/server/fleet/settings") && response.request().method() === "PUT");
     await page.locator('[data-testid="settings-save"]').click();
     assert.equal((await saved).status(), 200);
+    await page.getByTestId("settings-dialog").waitFor({ state: "hidden" });
     const settings = await page.evaluate(async () => Promise.all(["/api/fleet/settings", "/api/desktop/server/fleet/settings"].map(async path => (await fetch(path)).json())));
     assert.equal(settings[0].heartbeatSec, 19, "[TC-PDDESKTOP-020] preserve the local setting");
     assert.equal(settings[1].heartbeatSec, 37, "[TC-PDDESKTOP-020] save the server setting on its backend");
+    await page.goto(origin + "/settings");
+    await page.locator('html[data-hydrated="true"]').waitFor();
+    await page.locator('[data-testid="settings-target-server"]:visible').click();
     await page.screenshot({ path: join(directory, "connected-server-settings.png") });
     await page.locator('[data-testid="settings-target-local"]:visible').click();
     await page.locator('[data-testid="settings-target-local"][data-state="active"]:visible').waitFor();

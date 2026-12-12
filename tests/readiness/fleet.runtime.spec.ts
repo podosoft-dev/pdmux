@@ -67,12 +67,12 @@ test.describe.serial("isolated fleet readiness", () => {
     await open(page, runtime, "/settings");
     await page.getByTestId("fleet-field-heartbeatSec").fill("2");
     // Settings open in the shared dialog, whose footer owns Save; the fleet form
-    // renders its own button only outside that dialog.
+    // renders its own button only outside that dialog. Save writes and closes.
     const save = page.getByTestId("settings-save");
     const saved = page.waitForResponse(response => response.request().method() === "PUT" && new URL(response.url()).pathname === "/api/fleet/settings");
     await save.click();
     expect((await saved).ok()).toBe(true);
-    await expect(save).toBeDisabled();
+    await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
     expect((await json<{ heartbeatSec: number }>(await runtime.owner.get("/api/fleet/settings"))).heartbeatSec).toBe(2);
     // The real agent changes heartbeat cadence on config frames; observing two
     // distinct server timestamps proves the setting reached the running process.
@@ -246,13 +246,12 @@ test.describe.serial("isolated fleet readiness", () => {
           await expect(page.getByText(own.label, { exact: true }).first()).toBeVisible();
           await expect(page.getByText(foreign.label, { exact: true })).toHaveCount(0);
           expect((await account.get(`/api/hosts/${foreign.id}`)).status()).toBe(404);
-          // A direct host URL opens that host in the settings dialog; the dialog's
-          // read of a foreign host must be refused and show nothing of it.
+          // A direct host URL opens that host's page; its read of a foreign host
+          // must be refused and show nothing of it.
           const refused = page.waitForResponse(response => new URL(response.url()).pathname === `/api/hosts/${foreign.id}`);
           await open(page, runtime, `/hosts/${foreign.id}`);
           expect((await refused).status()).toBe(404);
-          await expect(page.getByTestId("settings-hosts-back")).toBeVisible();
-          await expect(page.getByTestId("settings-dialog").getByRole("alert")).toBeVisible();
+          await expect(page.getByTestId("host-page").getByRole("alert")).toBeVisible();
           await expect(page.getByText(foreign.label, { exact: true })).toHaveCount(0);
           await page.screenshot({ path: test.info().outputPath(`organization-${index}.png`) });
         } finally { await context.close(); }

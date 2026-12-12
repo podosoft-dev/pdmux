@@ -51,9 +51,8 @@ export async function verifyTerminalFonts(page, directory, { terminal = false, l
   await page.screenshot({ path: join(directory, "d2coding.png"), scale: "css" });
   let terminalFonts;
   try {
+    // Save writes and closes the window (2026-12 redesign).
     await page.getByTestId("settings-save").click();
-    await page.waitForFunction(() => document.querySelector('[data-testid="settings-save"]').disabled);
-    await page.getByTestId("settings-close").click();
     await page.getByTestId("settings-dialog").waitFor({ state: "hidden" });
     if (terminal) {
       await page.locator(".xterm-rows").first().waitFor();
@@ -69,7 +68,7 @@ export async function verifyTerminalFonts(page, directory, { terminal = false, l
     await page.getByTestId("terminal-font").click();
     await page.getByRole("option", { name: original.trim(), exact: true }).click();
     if (custom !== null) await page.getByTestId("terminal-custom-font").fill(custom);
-    await page.getByTestId("settings-ok").click();
+    await page.getByTestId("settings-save").click();
     await cdp.detach();
   }
   const result = { result: "passed", controls, previewFonts, terminalFonts, preferencesRestored: true };

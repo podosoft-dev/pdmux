@@ -91,22 +91,22 @@ test.describe.serial("host AI programs card", () => {
     }
   });
 
-  test("[TC-PDAUTO-019] saves account labels with the dialog and drops them on cancel", async ({ page, request, baseURL }) => {
+  test("[TC-PDAUTO-019] saves account labels with the card's button and drops unsaved ones", async ({ page, request, baseURL }) => {
     const agent = await hostWithAgent(request, baseURL!, LOOK);
     try {
       await openHost(page, agent.hostId);
       const card = page.getByTestId("host-ai-programs");
-      // The dialog owns Save; the card has no second button inside it.
-      await expect(card.getByTestId("host-ai-accounts-save")).toHaveCount(0);
+      // The host is a page now (2026-12 redesign), not a tab of the settings dialog, so
+      // the card owns its Save; there is no window footer to hand it to.
+      await expect(card.getByTestId("host-ai-accounts-save")).toBeDisabled();
       await row(page, "claude").getByTestId("host-ai-account").fill(" work ");
       const saved = page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().endsWith(`/api/hosts/${agent.hostId}`));
-      await page.getByTestId("settings-save").click();
+      await card.getByTestId("host-ai-accounts-save").click();
       expect((await saved).ok()).toBeTruthy();
       const stored = (await (await request.get(`/api/hosts/${agent.hostId}`)).json()) as { accountLabels: Record<string, string> };
       expect(stored.accountLabels).toEqual({ claude: "work" });
 
       await row(page, "codex").getByTestId("host-ai-account").fill("discard-me");
-      await page.getByTestId("settings-cancel").click();
       await openHost(page, agent.hostId);
       await expect(row(page, "claude").getByTestId("host-ai-account")).toHaveValue("work");
       await expect(row(page, "codex").getByTestId("host-ai-account")).toHaveValue("");

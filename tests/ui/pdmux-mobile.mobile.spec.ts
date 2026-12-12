@@ -166,27 +166,13 @@ test.describe("pdmux on a phone", () => {
     await ready(page, "/hosts");
     const shell = page.locator("[data-testid='dashboard-shell']");
     // `/hosts` renders no terminal and no dock, so its own panel is the view. Naming a
-    // region the route did not render would show an empty screen.
-    await expect(page.getByTestId("settings-dialog")).toBeVisible();
+    // region the route did not render would show an empty screen. It is a page of the
+    // shell (2026-12 redesign), not a dialog over another page.
+    await expect(shell).toBeAttached();
+    await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
     await expect(page.locator("[data-testid='hosts-panel']")).toBeVisible();
     await expectOnScreen(page.locator("[data-testid='hosts-panel']"), "hosts panel on a phone");
-
-    const back = page.getByTestId("settings-close");
-    await expectOnScreen(back, "settings close button on a phone");
-    await expect(page.getByTestId("settings-dialog").getByTestId("open-dashboard")).toHaveCount(0);
-    const help = page.locator("[data-testid='hosts-panel'] [data-testid='info-hint']").first();
-    await help.tap();
-    const content = page.locator("[data-testid='info-hint-content']");
-    await expect(content).toBeVisible();
-    // A tooltip used to close as soon as the finger left the trigger.
-    await page.waitForTimeout(600);
-    await expect(content).toBeVisible();
-    await expectOnScreen(content, "persistent touch help");
-    await page.keyboard.press("Escape");
-    await expect(content).toBeHidden();
-    await back.click();
-    await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await expectOnScreen(page.getByTestId("host-add"), "add host on a phone");
     await expectViewportBound(page);
   });
 

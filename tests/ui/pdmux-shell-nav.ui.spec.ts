@@ -55,11 +55,13 @@ test("[TC-PDWEB-060] the rail is on screen and each entry leads where it says", 
   await page.getByTestId("settings-close").click();
   await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
 
-  // Hosts is a link (it can open in a tab); until hosts are a page the shell opens the settings tab.
+  // Hosts is a page of the shell (2026-12 redesign; it was a settings tab).
   await expect(page.getByTestId("shell-nav-hosts")).toHaveAttribute("href", "/hosts");
   await page.getByTestId("shell-nav-hosts").click();
-  await expect(page.getByTestId("settings-content-hosts")).toBeVisible();
-  await page.getByTestId("settings-close").click();
+  await expect(page).toHaveURL((url) => url.pathname === "/hosts");
+  await expect(page.getByTestId("hosts-panel")).toBeVisible();
+  await expect(page.getByTestId("shell-nav-hosts")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
 
   // Workflows is the list, and the rail says where you are.
   await page.getByTestId("shell-nav-workflows").click();

@@ -624,8 +624,8 @@ test.describe("pdmux terminal", () => {
 
     // Modal settings keeps the existing terminal grid and relay mounted.
     await openSidebar(page);
-    await openSettings(page, "hosts");
-    await expect(page.locator("[data-testid='hosts-panel']")).toBeVisible();
+    await openSettings(page, "general");
+    await expect(page.getByTestId("settings-content-general")).toBeVisible();
     await expect(page.locator("[data-pdmux-grid]")).toHaveCount(1);
 
     // Closing settings reveals the same shell and scrollback.

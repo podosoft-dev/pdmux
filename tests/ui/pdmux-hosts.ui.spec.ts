@@ -2,7 +2,7 @@ import { expect, test } from "../helpers/pdmux-test";
 import { expectOnScreen, expectViewportBound } from "../helpers/geometry";
 import { ready } from "../helpers/hydration";
 import { clickUntil } from "../helpers/pdmux-hydration";
-import { collapseSidebar, openSidebar, openUserMenu, openSettings } from "../helpers/shell";
+import { collapseSidebar, openSidebar } from "../helpers/shell";
 import { userState } from "../helpers/accounts";
 import { mockHost, mockUpdate, type MockHost } from "../helpers/fleet";
 
@@ -58,12 +58,12 @@ test.describe.serial("pdmux hosts", () => {
     await page.locator("[data-testid='host-address']").fill("10.9.9.9");
     await page.locator("[data-testid='host-save']").click();
 
-    // Creating a host now opens the install dialog over the table (TC-PDUI-161):
-    // a row is not a machine until something runs on the box. Dismiss it before
-    // reading the list underneath.
-    await expect(page.locator("[data-testid='enroll-dialog']")).toBeVisible();
-    await page.locator("[data-testid='enroll-close']").click();
-    await expect(page.locator("[data-testid='enroll-dialog']")).toHaveCount(0);
+    // Creating a host moves the edit panel on to its install step (TC-PDUI-161): a row
+    // is not a machine until something runs on the box. Close the panel before reading
+    // the list underneath.
+    await expect(page.locator("[data-testid='enroll-step']")).toBeVisible();
+    await page.locator("[data-testid='host-form-close']").click();
+    await expect(page.locator("[data-testid='host-form']")).toHaveCount(0);
 
     const row = page.getByRole("row").filter({ hasText: label });
     await expect(row).toBeVisible();
@@ -72,9 +72,8 @@ test.describe.serial("pdmux hosts", () => {
 
   test("[TC-PDUI-131] mints a token and shows the install command once", async ({ page }) => {
     await ready(page, "/hosts");
-    // The dialog opens over the overview, which names the same host on its own card.
-    await page.getByTestId("settings-dialog").getByRole("link", { name: label }).click();
-    await expect(page.locator("[data-testid='host-title']")).toHaveText(label);
+    await page.getByTestId(`host-open-${label}`).click();
+    await expect(page.locator("[data-testid='host-header'] h1")).toHaveText(label);
 
     await clickUntil(page, "[data-testid='token-mint']", page.locator("[data-testid='token-name']"));
     await page.locator("[data-testid='token-name']").fill("e2e-token");
@@ -95,8 +94,7 @@ test.describe.serial("pdmux hosts", () => {
 
   test("[TC-PDUI-132] registers a service and links to it", async ({ page }) => {
     await ready(page, "/hosts");
-    // The dialog opens over the overview, which names the same host on its own card.
-    await page.getByTestId("settings-dialog").getByRole("link", { name: label }).click();
+    await page.getByTestId(`host-open-${label}`).click();
     await clickUntil(page, "[data-testid='service-add']", page.locator("[data-testid='service-label']"));
     await page.locator("[data-testid='service-label']").fill("api");
     await page.locator("[data-testid='service-port']").fill("5002");
@@ -111,9 +109,8 @@ test.describe.serial("pdmux hosts", () => {
 
   test("[TC-PDUI-200] folds the setup material without hiding what the page is for", async ({ page }) => {
     await ready(page, "/hosts");
-    // The dialog opens over the overview, which names the same host on its own card.
-    await page.getByTestId("settings-dialog").getByRole("link", { name: label }).click();
-    await expect(page.locator("[data-testid='host-title']")).toHaveText(label);
+    await page.getByTestId(`host-open-${label}`).click();
+    await expect(page.locator("[data-testid='host-header'] h1")).toHaveText(label);
 
     // The connection block is 57% of this page and is read once when a CLI is
     // attached. Collapsed, its card is a heading and a summary.
@@ -137,8 +134,7 @@ test.describe.serial("pdmux hosts", () => {
 
   test("[TC-PDUI-201] says what the host is doing without leaving the page", async ({ page }) => {
     await ready(page, "/hosts");
-    // The dialog opens over the overview, which names the same host on its own card.
-    await page.getByTestId("settings-dialog").getByRole("link", { name: label }).click();
+    await page.getByTestId(`host-open-${label}`).click();
 
     // Online/offline, last seen and os/arch used to live only on the sidebar card,
     // so the page named after the host could not answer "is it up?" — and on a
@@ -170,43 +166,20 @@ test.describe.serial("pdmux hosts", () => {
     await expect(page.getByRole("row").filter({ hasText: label })).toHaveCount(0);
   });
 
-  test("[TC-PDUI-134] the host list opens over the dashboard, on screen, and the page still does not scroll", async ({
+  test("[TC-PDUI-134] the host list is a page of the shell, on screen, and the page still does not scroll", async ({
     page,
   }) => {
     /**
-     * ⚠ THE LIST NO LONGER SITS BESIDE THE CARDS. `/hosts` used to be a page whose list
-     * took the terminal grid's track; since the settings dialog it opens the Hosts tab
-     * of that dialog over the dashboard, which stays mounted underneath. So the old
-     * "a pointer at the sidebar's centre reaches it" is now false by design — the modal
-     * covers it. What still has to hold: the list is on screen inside the dialog, it
-     * scrolls itself, and the page behind it does not.
+     * ⚠ HOSTS ARE A PAGE AGAIN (2026-12 redesign). For a while `/hosts` opened a tab of
+     * the settings dialog over the dashboard; the dialog then opened four more dialogs
+     * over itself. Now the list takes the page's place inside the shell, at its own
+     * address, and the frame around it (rail, column) stays.
      */
-    await ready(page, "/terminals");
-    await openSidebar(page);
     await ready(page, "/hosts");
-    const dialog = page.getByTestId("settings-dialog");
-    const panel = page.getByTestId("settings-content-hosts").locator("[data-testid='hosts-panel']");
-    await expect(dialog).toBeVisible();
-    await expect(page.getByTestId("settings-hosts-back")).toHaveCount(0);
-    await expect(page.locator("[data-testid='dashboard-shell']")).toBeAttached();
-    await expect(page).toHaveURL((url) => url.pathname === "/" && !url.searchParams.has("preferences"));
+    const panel = page.locator("[data-testid='hosts-panel']");
+    await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
+    await expect(page).toHaveURL((url) => url.pathname === "/hosts");
     await expectOnScreen(panel, "host list panel");
-
-    const edges = await page.evaluate(() => {
-      const outer = document.querySelector("[data-testid='settings-dialog']")?.getBoundingClientRect();
-      const inner = document.querySelector("[data-testid='settings-content-hosts'] [data-testid='hosts-panel']")?.getBoundingClientRect();
-      return outer && inner
-        ? { left: inner.left - outer.left, right: outer.right - inner.right, top: inner.top - outer.top, bottom: outer.bottom - inner.bottom }
-        : null;
-    });
-    expect(edges, "the list or the dialog is missing").not.toBeNull();
-    for (const [side, gap] of Object.entries(edges ?? {})) {
-      expect(gap, `the host list overflows the dialog's ${side} edge`).toBeGreaterThanOrEqual(-1);
-    }
-
-    // The list scrolls inside the dialog; the document never does.
-    const overflow = await panel.evaluate((el) => getComputedStyle(el).overflowY);
-    expect(overflow).toBe("auto");
     await expectViewportBound(page);
   });
 
@@ -216,22 +189,21 @@ test.describe.serial("pdmux hosts", () => {
     // assuming it — a collapsed column makes every assertion below fail for the wrong
     // reason.
     await openSidebar(page);
-    const sidebar = page.locator("[data-pdmux-sidebar]");
-    await expect(sidebar).toBeVisible();
+    const rail = page.getByTestId("shell-rail");
+    await expect(rail).toBeVisible();
     // Mark the live element: a client-side navigation inside the shell must not
     // re-create it. A document load or a re-mounted layout loses the property, which
     // is precisely the regression this guards (the sidebar used to be page content).
-    await sidebar.evaluate((el: Marked, mark: number) => (el.__pdmuxMark = mark), MARK);
+    await rail.evaluate((el: Marked, mark: number) => (el.__pdmuxMark = mark), MARK);
 
-    await openSettings(page, "hosts");
-    await expect(page.getByTestId("settings-dialog")).toBeVisible();
-    expect(await sidebar.evaluate((el: Marked) => el.__pdmuxMark ?? null)).toBe(MARK);
+    await page.getByTestId("shell-nav-hosts").click();
+    await expect(page).toHaveURL((url) => url.pathname === "/hosts");
+    await expect(page.locator("[data-testid='hosts-panel']")).toBeVisible();
+    expect(await rail.evaluate((el: Marked) => el.__pdmuxMark ?? null)).toBe(MARK);
 
-    // The persistent Dashboard button returns to the terminals.
-    await page.getByTestId("settings-close").click();
-    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await page.getByTestId("shell-nav-terminals").click();
     await expect(page).toHaveURL((url) => url.pathname === "/terminals");
-    expect(await sidebar.evaluate((el: Marked) => el.__pdmuxMark ?? null)).toBe(MARK);
+    expect(await rail.evaluate((el: Marked) => el.__pdmuxMark ?? null)).toBe(MARK);
   });
 
   test("[TC-PDUI-161] registering a host hands over the one-line installer in one call, and regenerate replaces it", async ({
@@ -281,10 +253,12 @@ test.describe.serial("pdmux hosts", () => {
     await page.locator("[data-testid='host-label']").fill(enrollLabel);
     await page.locator("[data-testid='host-save']").click();
 
-    // The dialog opens FROM create. The previous flow closed the form and left the
-    // operator on a list with no sign that a command still had to be run on the box.
-    const dialog = page.locator("[data-testid='enroll-dialog']");
+    // The install step follows create IN THE SAME PANEL. The previous flow closed the
+    // form and left the operator on a list with no sign that a command still had to be
+    // run on the box, and the one before that opened a second dialog over the first.
+    const dialog = page.locator("[data-testid='enroll-step']");
     await expect(dialog).toBeVisible();
+    await expect(page.locator("[data-pdmux-popup]")).toHaveCount(1);
 
     const command = page.locator("[data-testid='enroll-command']");
     await expect(command).toContainText("/install.sh | sh -s -- --code pdmxe_");
@@ -321,7 +295,7 @@ test.describe.serial("pdmux hosts", () => {
     expect(second).not.toBe(first);
     await expect(command).toContainText(second);
 
-    await page.locator("[data-testid='enroll-close']").click();
+    await page.locator("[data-testid='host-form-close']").click();
     await expect(dialog).toHaveCount(0);
 
     // Exactly ONE mint, and it is the regenerate — creation made none. The separate
@@ -370,7 +344,7 @@ test.describe.serial("pdmux hosts", () => {
     await ready(page, "/hosts");
     await clickUntil(page, "[data-testid='host-menu-mock-os']", page.locator("[data-testid='host-install-mock-os']"));
     await page.locator("[data-testid='host-install-mock-os']").click();
-    await expect(page.locator("[data-testid='enroll-dialog']")).toBeVisible();
+    await expect(page.locator("[data-testid='enroll-step']")).toBeVisible();
 
     const verify = page.locator("[data-testid='enroll-advanced-verify']");
     const note = page.locator("[data-testid='enroll-service-note']");
@@ -493,8 +467,8 @@ test.describe.serial("pdmux hosts", () => {
     await expect(all).toBeVisible();
     // The other headers still render: a sortable one keeps its button, a plain one its
     // text. The `head` branch must not have swallowed them.
-    await expect(page.getByTestId("hosts-panel").locator("thead").getByRole("button", { name: /Label|이름|라벨/ })).toBeVisible();
-    await expect(page.getByTestId("hosts-panel").locator("thead")).toContainText(/Services|서비스/);
+    await expect(page.getByTestId("hosts-panel").locator("thead").getByRole("button", { name: /Name|이름/ })).toBeVisible();
+    await expect(page.getByTestId("hosts-panel").locator("thead")).toContainText(/AI usage|AI 사용량/);
 
     // Empty selection is NOT "all selected" — `every()` on an empty set says otherwise,
     // which is how this control ends up ticked over a table it has not been used on.
@@ -1045,16 +1019,11 @@ test.describe("pdmux shell navigation", () => {
     const shell = page.locator("[data-testid='dashboard-shell']");
 
     try {
+      // Hosts are a page of the shell (2026-12 redesign); the rail is the way back.
       await ready(page, "/hosts");
-      const back = page.getByTestId("settings-close");
-      await expectOnScreen(back, "the settings close button");
-      await page.getByTestId("settings-close").click();
-      await expect(page.getByTestId("settings-dialog")).toBeHidden();
-      await expect(page).toHaveURL((url) => url.pathname === "/");
-      // `/` is the overview since 2026-12-10 and has no list column at all (2026-12 redesign,
-      // B); the terminal grid still remembers that its list was collapsed.
-      await expect(shell).toHaveAttribute("data-sidebar", "hidden");
-      await page.getByTestId("shell-nav-terminals").click();
+      const back = page.getByTestId("shell-nav-terminals");
+      await expectOnScreen(back, "the rail's terminals entry");
+      await back.click();
       await expect(page).toHaveURL((url) => url.pathname === "/terminals");
       await expect(shell, "the terminals forgot the collapsed column").toHaveAttribute("data-sidebar", "hidden");
     } finally {

@@ -38,7 +38,7 @@ try {
   await page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').first().click();
   await page.getByTestId("settings-tab-terminal").click();
   await page.getByTestId("terminal-font-size").fill("18");
-  await page.getByTestId("settings-ok").click();
+  await page.getByTestId("settings-save").click();
   await page.getByTestId("settings-dialog").waitFor({ state: "hidden" });
   assert.equal((await page.evaluate(() => window.pdmuxDesktop.preferences.read())).fontSize, 18);
   await page.waitForFunction(() => getComputedStyle(document.querySelector(".xterm-rows")).fontSize === "18px");

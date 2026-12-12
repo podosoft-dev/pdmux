@@ -78,6 +78,9 @@ export async function openSettings(page: Page, tab: string): Promise<void> {
       await page.getByTestId("shell-nav-settings").click();
     }
   }
+  // On a phone the window shows one tab at a time; go back to its tab list first.
+  const back = page.getByTestId("settings-back");
+  if (await back.isVisible()) await back.click();
   await page.getByTestId(`settings-tab-${tab}`).click();
   await page.getByTestId(`settings-content-${tab}`).waitFor();
 }

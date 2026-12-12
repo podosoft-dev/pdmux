@@ -568,9 +568,9 @@ test.describe.serial("pdmux dashboard", () => {
     }
 
     await menu.getByTestId("host-menu-settings").click();
-    await expect(page.getByTestId("settings-dialog")).toBeVisible();
-    await expect(page.getByTestId("settings-hosts-back")).toBeVisible();
-    await expect(page).toHaveURL((url) => url.pathname === "/terminals");
+    // The host's own page (2026-12 redesign), reached in the shell without a document load.
+    await expect(page).toHaveURL((url) => url.pathname.startsWith("/hosts/"));
+    await expect(page.getByTestId("host-page")).toBeVisible();
     expect(await page.evaluate(() => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).name)).toMatch(/\/terminals$/);
     for (const action of ["host-edit", "host-install", "host-toggle-enabled", "host-move-open", "host-remove"]) {
       await expect(page.locator(`[data-testid='${action}']`), `${action} is not on the host page`).toBeVisible();
@@ -1002,11 +1002,11 @@ test.describe.serial("pdmux shell fleet controls", () => {
     // A row is not a machine. The step that makes it one is a command on the box, and
     // the code for it arrives WITH the host — so adding from the sidebar has to end on
     // the same installer the host list hands over, not on a bare new card.
-    const dialog = page.locator("[data-testid='enroll-dialog']");
+    const dialog = page.locator("[data-testid='enroll-step']");
     await expect(dialog).toBeVisible();
     await expect(page.locator("[data-testid='enroll-command']")).toContainText("/install.sh | sh -s -- --code pdmxe_");
     await expect(page.locator("[data-testid='enroll-code']")).toContainText("pdmxe_");
-    await page.locator("[data-testid='enroll-close']").click();
+    await page.locator("[data-testid='host-form-close']").click();
     await expect(dialog).toHaveCount(0);
 
     // The card is in the column, and the shell around it was never re-created.
@@ -1056,7 +1056,7 @@ test.describe.serial("pdmux shell fleet controls", () => {
     await card.hover();
     await clickUntil(page, `[data-pdmux-host='${hostId}'] [data-pdmux-host-menu]`, page.getByTestId("host-menu-settings"));
     await page.getByTestId("host-menu-settings").click();
-    await expect(page.getByTestId("settings-hosts-back")).toBeVisible();
+    await expect(page.getByTestId("host-page")).toBeVisible();
     await clickUntil(page, "[data-testid='host-remove']", page.locator("[data-testid='host-delete-input']"));
 
     // The typing gate the host list already uses: this cannot be undone and it takes
@@ -1068,10 +1068,10 @@ test.describe.serial("pdmux shell fleet controls", () => {
     await expect(confirm).toBeEnabled();
     await confirm.click();
 
-    // Deleting from the host's own panel leaves it naming a row that is gone, so the
-    // dialog goes back to the host list.
-    await expect(page.getByTestId("settings-hosts-back")).toHaveCount(0);
-    await expect(page.getByTestId("settings-content-hosts")).toBeVisible();
+    // Deleting from the host's own page leaves it naming a row that is gone, so it goes
+    // back to the host list.
+    await expect(page).toHaveURL((url) => url.pathname === "/hosts");
+    await expect(page.getByTestId("hosts-panel")).toBeVisible();
 
     /**
      * ⚠ THE SAVE IS ASSERTED BEFORE ANY RELOAD, and the order is the point. Pruning the

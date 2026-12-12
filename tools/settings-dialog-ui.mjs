@@ -65,19 +65,18 @@ export async function verifySettingsDialog(page, directory, { desktop = false } 
   assert.equal(await size.inputValue(), changed, "Switching tabs preserves unsaved input");
   await size.fill("99");
   assert.equal(await page.getByTestId("settings-save").isDisabled(), true);
-  assert.equal(await page.getByTestId("settings-ok").isDisabled(), true);
+  assert.equal(await page.getByTestId("settings-ok").count(), 0, "Save is the only primary action (2026-12 redesign)");
   await page.getByTestId("settings-cancel").click();
   await frame.waitFor({ state: "hidden" });
   await open(); await page.getByTestId("settings-tab-terminal").click();
   assert.equal(await size.inputValue(), initial, "Cancel discards unsaved changes");
+  await page.screenshot({ path: join(directory, "terminal-draft.png"), scale: "css" });
   await size.fill(changed); await page.getByTestId("settings-save").click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="settings-save"]').disabled);
-  assert.equal(await frame.isVisible(), true, "Save keeps settings open");
-  await page.screenshot({ path: join(directory, "terminal-saved.png"), scale: "css" });
-  await page.getByTestId("settings-close").click();
+  // Save writes every draft and closes the window (2026-12 redesign; there is no separate OK).
+  await frame.waitFor({ state: "hidden" });
   await open(); await page.getByTestId("settings-tab-terminal").click();
   assert.equal(await size.inputValue(), changed, "Saved changes survive reopening");
-  await size.fill(initial); await page.getByTestId("settings-ok").click();
+  await size.fill(initial); await page.getByTestId("settings-save").click();
   await frame.waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => document.querySelector("[data-pdmux-grid]")?.__settingsProbe), "preserved", "Settings never remounts the dashboard");
   assert.equal(await page.getByTestId("dashboard-shell").getAttribute("data-sidebar"), start.sidebar);
@@ -94,8 +93,9 @@ export async function verifySettingsDialog(page, directory, { desktop = false } 
   await theme.click(); await page.getByRole("option").nth(wasDark ? 0 : 1).click();
   await page.getByTestId("settings-save").click();
   await page.waitForFunction(wasDark => document.documentElement.classList.contains("dark") !== wasDark, wasDark);
+  await frame.waitFor({ state: "hidden" }); await open();
   await theme.click(); await page.getByRole("option", { name: originalTheme, exact: true }).click();
-  await page.getByTestId("settings-ok").click(); await frame.waitFor({ state: "hidden" }); await open();
+  await page.getByTestId("settings-save").click(); await frame.waitFor({ state: "hidden" }); await open();
 
   const language = page.getByTestId("settings-language");
   const originalLanguage = (await language.innerText()).trim();
@@ -106,10 +106,10 @@ export async function verifySettingsDialog(page, directory, { desktop = false } 
   assert.equal((await language.innerText()).trim(), originalLanguage);
   await language.click(); await page.getByRole("option").nth(originalLang === "ko" ? 0 : 1).click();
   await page.getByTestId("settings-save").click();
-  await page.waitForFunction(original => document.documentElement.lang !== original && !document.querySelector('[data-testid="settings-close"]').disabled, originalLang);
-  assert.equal(await frame.isVisible(), true);
+  await page.waitForFunction(original => document.documentElement.lang !== original, originalLang);
+  await frame.waitFor({ state: "hidden" }); await open();
   await language.click(); await page.getByRole("option", { name: originalLanguage, exact: true }).click();
-  await page.getByTestId("settings-ok").click(); await frame.waitFor({ state: "hidden" }); await open();
+  await page.getByTestId("settings-save").click(); await frame.waitFor({ state: "hidden" }); await open();
 
   // Mock only PUTs so a footer regression cannot change the shared development fleet.
   await page.getByTestId("settings-tab-fleet").click();
@@ -126,8 +126,10 @@ export async function verifySettingsDialog(page, directory, { desktop = false } 
     const heartbeat = page.getByTestId("fleet-field-heartbeatSec");
     await heartbeat.fill(String(fleet.heartbeatSec === 31 ? 32 : 31));
     await page.getByTestId("settings-save").click();
-    await page.waitForFunction(() => document.querySelector('[data-testid="settings-save"]').disabled && !document.querySelector('[data-testid="settings-close"]').disabled);
+    await frame.waitFor({ state: "hidden" });
     assert.deepEqual(writes, [{ heartbeatSec: fleet.heartbeatSec === 31 ? 32 : 31 }]);
+    await open(); await page.getByTestId("settings-tab-fleet").click();
+    await page.getByTestId("fleet-field-heartbeatSec").waitFor();
     // Arming deletion still requires the original typed confirmation; canceling it
     // must unblock the parent footer without applying anything.
     if (fleet.staleHostRetentionDays === 0) {
@@ -144,11 +146,11 @@ export async function verifySettingsDialog(page, directory, { desktop = false } 
     await page.getByTestId("settings-cancel").click();
   } finally { await page.unroute("**/api/fleet/settings", mockSave); }
   await open();
-  for (const tab of ["general", "hosts", "fleet", "access", ...(desktop ? ["connection", "advanced"] : []), "terminal"]) {
+  for (const tab of ["general", "fleet", "access", ...(desktop ? ["connection", "advanced"] : []), "terminal"]) {
     await page.getByTestId(`settings-tab-${tab}`).click();
     const panel = page.getByTestId(`settings-content-${tab}`);
     await panel.waitFor();
-    const content = { general: "desktop-general-settings", hosts: "hosts-panel", fleet: "fleet-settings-panel", access: "mcp-tokens", connection: "desktop-connection", advanced: "desktop-settings-data", terminal: "terminal-settings-form" }[tab];
+    const content = { general: "desktop-general-settings", fleet: "fleet-settings-panel", access: "mcp-tokens", connection: "desktop-connection", advanced: "desktop-settings-data", terminal: "terminal-settings-form" }[tab];
     await panel.getByTestId(content).waitFor();
     if (tab === "fleet" && desktop) {
       assert.equal(await panel.getByTestId("settings-target-server").isDisabled(), true);
@@ -162,22 +164,6 @@ export async function verifySettingsDialog(page, directory, { desktop = false } 
       const bounds = await providers.boundingBox();
       assert.ok(bounds && bounds.width > 150 && bounds.height > 50, "VM providers remain usable inside modal settings");
     }
-    if (tab === "hosts") {
-      await page.getByTestId("host-add").click();
-      await page.getByTestId("host-form").waitFor();
-      await page.getByTestId("host-form").locator('[data-slot="dialog-close"]').click();
-      await page.getByTestId("host-form").waitFor({ state: "hidden" });
-      assert.equal(await frame.isVisible(), true, "Closing a nested dialog keeps settings open");
-      const hostLink = panel.locator('a[data-testid^="host-open-"]').first();
-      if (await hostLink.count()) {
-        await hostLink.click(); await page.getByTestId("host-title").waitFor();
-        assert.equal(new URL(page.url()).pathname, start.path, "Host details stay inside settings");
-        assert.equal(await frame.getByTestId("open-dashboard").count(), 0);
-        await page.screenshot({ path: join(directory, "host-details.png"), scale: "css" });
-        await page.getByTestId("settings-hosts-back").click();
-        await page.getByTestId("hosts-panel").waitFor();
-      }
-    }
     for (const toast of await page.locator('[data-sonner-toast][data-visible="true"]').all()) {
       const box = await toast.boundingBox();
       const buttons = await frame.locator('[data-testid="settings-footer"] button').all();
@@ -190,16 +176,17 @@ export async function verifySettingsDialog(page, directory, { desktop = false } 
     await page.screenshot({ path: join(directory, `${tab}.png`), scale: "css" });
   }
   await page.getByTestId("settings-close").click();
-  // Old in-product links take the same path without a document or route replacement.
-  await page.evaluate(() => { const link = document.createElement("a"); link.href = "/hosts"; link.dataset.testid = "legacy-settings-probe"; link.textContent = "Hosts"; document.body.append(link); });
+  // An old settings address for hosts lands on the hosts page (2026-12 redesign) inside the shell.
+  await page.evaluate(() => { const link = document.createElement("a"); link.href = "/?preferences=hosts"; link.dataset.testid = "legacy-settings-probe"; link.textContent = "Hosts"; document.body.append(link); });
   await page.getByTestId("legacy-settings-probe").click();
   await page.getByTestId("hosts-panel").waitFor();
-  assert.equal(new URL(page.url()).pathname, start.path);
-  assert.equal(await page.evaluate(() => document.querySelector("[data-pdmux-grid]")?.__settingsProbe), "preserved");
-  await page.getByTestId("settings-close").click();
-  await page.evaluate(() => document.querySelector('[data-testid="legacy-settings-probe"]').remove());
+  assert.equal(new URL(page.url()).pathname, "/hosts");
+  assert.equal(await page.getByTestId("settings-dialog").count(), 0);
+  await page.goBack();
+  await page.waitForURL(url => url.pathname === start.path);
+  await page.evaluate(() => document.querySelector('[data-testid="legacy-settings-probe"]')?.remove());
   assert.equal(await page.getByTestId("dashboard-shell").getAttribute("data-view"), start.view, "Saving settings preserves the mobile region");
-  const result = { result: "passed", desktop, runtime: await page.evaluate(() => ({ userAgent: navigator.userAgent, platform: navigator.platform, dpr: devicePixelRatio })), origin: origin.startsWith("http://127.0.0.1") ? "isolated-local-runtime" : "local-development", cancelDiscards: true, saveKeepsOpen: true, okSavesAndCloses: true, dashboardPreserved: true, mobileRegionPreserved: true, clippingNegativeControlRejected: true, measurements };
+  const result = { result: "passed", desktop, runtime: await page.evaluate(() => ({ userAgent: navigator.userAgent, platform: navigator.platform, dpr: devicePixelRatio })), origin: origin.startsWith("http://127.0.0.1") ? "isolated-local-runtime" : "local-development", cancelDiscards: true, saveSavesAndCloses: true, dashboardPreserved: true, mobileRegionPreserved: true, clippingNegativeControlRejected: true, measurements };
   await writeFile(join(directory, "result.json"), JSON.stringify(result, null, 2));
   return result;
 }

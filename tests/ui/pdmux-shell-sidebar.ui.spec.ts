@@ -194,9 +194,9 @@ test.describe("[TC-PDWEB-065] a host in the list column", () => {
     await build.hover();
     await build.locator("[data-pdmux-host-menu]").click();
     await page.getByTestId("host-menu-settings").click();
-    await expect(page.getByTestId("settings-dialog")).toBeVisible();
-    // The dialog opens over the page it was asked from.
-    await expect(page).toHaveURL((url) => url.pathname === "/terminals");
+    // The host's page (2026-12 redesign; it was a dialog over the page it was asked from).
+    await expect(page).toHaveURL((url) => url.pathname === `/hosts/${BUILD.id}`);
+    await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
   });
 });
 
@@ -208,7 +208,7 @@ test.describe("[TC-PDWEB-082] the host page holds the numbers behind the list's 
     const hosts = (await (await page.request.get("/api/hosts")).json()) as { id: string }[];
     test.skip(hosts.length === 0, "no host on this stack");
     await page.goto(`/hosts/${hosts[0]!.id}`);
-    const readings = page.getByTestId("settings-dialog").getByTestId("host-usage-resources").locator(":scope > li");
+    const readings = page.getByTestId("host-page").getByTestId("host-usage-resources").locator(":scope > li");
     await expect(readings).toHaveCount(4);
     const heights = await readings.evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().height)));
     expect(heights.every((height) => height > 0), `a reading is ${heights.join("/")}px tall`).toBe(true);
