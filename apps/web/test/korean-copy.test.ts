@@ -26,6 +26,20 @@ const CATALOGS = join(WEB, "src/lib/i18n/catalogs");
 
 const JOINED_WITH_DOT = /\S·\S/;
 const HARD_WORDS = ["증적", "반영", "대조", "롤백", "폴백", "프로바이더"];
+/**
+ * Developer words as Korean developers say them (the glossary's developer terms, 2026-12-12): a
+ * pull request is "PR", not GitHub's official translation; a merge is the Korean word, not the
+ * loanword; a workflow drops the final "u", as GitHub's Korean pages write it; an answer is never
+ * the English loanword for skip or hold.
+ */
+const DEVELOPER_WORDS: Array<[string, RegExp]> = [
+  ["끌어오기 요청", /끌어오기 요청/],
+  // Not inside "나머지" (the rest), which merely contains the same two syllables.
+  ["머지", /(?<!나)머지/],
+  ["워크플로우", /워크플로우/],
+  ["스킵", /스킵/],
+  ["홀드", /홀드/],
+];
 
 const managed = new Set(
   Object.entries((JSON.parse(readFileSync(join(ROOT, ".podokit/files.lock"), "utf8")) as { files: Record<string, { tier: string }> }).files)
@@ -78,7 +92,7 @@ function entriesOf(path: string): [string, string][] {
 
 function glossaryProblems(entries: [string, string][]): string[] {
   return entries.flatMap(([key, text]) => {
-    const words = HARD_WORDS.filter((word) => text.includes(word));
+    const words = [...HARD_WORDS.filter((word) => text.includes(word)), ...DEVELOPER_WORDS.filter(([, pattern]) => pattern.test(text)).map(([word]) => word)];
     if (JOINED_WITH_DOT.test(text) || text === "·") words.unshift("·");
     return words.length > 0 ? [`${key}: ${words.join(", ")} in "${text}"`] : [];
   });
@@ -100,10 +114,12 @@ describe("[TC-PDWEB-071] pdmux's Korean copy follows the plain-Korean glossary",
   });
 
   it("flags a dot-joined word and a hard word, and lets a spaced separator through", () => {
-    expect(glossaryProblems([["a", "서비스·토큰"], ["b", "바로 반영됩니다"], ["c", "·"], ["d", "vCPU {cores} · 메모리 {memory} GB"]])).toEqual([
+    expect(glossaryProblems([["a", "서비스·토큰"], ["b", "바로 반영됩니다"], ["c", "·"], ["d", "vCPU {cores} · 메모리 {memory} GB"], ["e", "끌어오기 요청 만들기"], ["f", "나머지 파일"], ["g", "머지할까요?"]])).toEqual([
       'a: · in "서비스·토큰"',
       'b: 반영 in "바로 반영됩니다"',
       'c: · in "·"',
+      'e: 끌어오기 요청 in "끌어오기 요청 만들기"',
+      'g: 머지 in "머지할까요?"',
     ]);
   });
 
