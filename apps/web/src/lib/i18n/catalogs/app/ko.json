@@ -2430,7 +2430,8 @@
       "git": "Git",
       "files": "파일",
       "current": "{host}의 {session}",
-      "noSession": "아직 터미널이 없습니다"
+      "noSession": "아직 터미널이 없습니다",
+      "show": "열기"
     }
   },
   "overview": {

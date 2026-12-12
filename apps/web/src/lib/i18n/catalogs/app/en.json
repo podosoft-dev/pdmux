@@ -2430,7 +2430,8 @@
       "git": "Git",
       "files": "Files",
       "current": "{session} on {host}",
-      "noSession": "No terminal yet"
+      "noSession": "No terminal yet",
+      "show": "Open"
     }
   },
   "overview": {

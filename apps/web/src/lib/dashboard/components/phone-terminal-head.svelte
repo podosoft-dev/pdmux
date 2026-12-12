@@ -20,6 +20,11 @@
   import type { ListedSession } from "../session-list.js";
   import { sessionPhase, type SessionPhase } from "../session-phase.js";
   import SessionPhaseMark from "./session-phase-mark.svelte";
+  import SessionRenameForm from "./session-rename-form.svelte";
+  import SessionRowMenu from "./session-row-menu.svelte";
+  import SessionTerminateDialog from "./session-terminate-dialog.svelte";
+  import { SessionRowActions } from "./session-row-actions.svelte.js";
+  import { useShellState } from "../shell-state.svelte.js";
 
   let {
     current,
@@ -45,6 +50,8 @@
   const i18n = getI18n();
   const copy = $derived(i18n.t.shellNav);
   let open = $state(false);
+  const shell = useShellState();
+  const rowActions = new SessionRowActions(shell, () => i18n.t.sessionRename, () => true);
   const phase = $derived<SessionPhase>(sessionPhase(current?.activity));
 
   function toggle(target: "git" | "files"): void {
@@ -130,26 +137,40 @@
     <ul class="min-h-0 flex-1 overflow-y-auto py-1 pb-[env(safe-area-inset-bottom)]" data-testid="phone-session-list">
       {#each sessions as session (session.key)}
         {@const rowPhase = sessionPhase(session.activity)}
-        <li>
-          <button
-            type="button"
-            class={["flex h-14 w-full min-w-0 items-center gap-3 px-4 text-start", session.selected ? "bg-state-selected" : "active:bg-state-hover"]}
-            aria-current={session.selected ? "true" : undefined}
-            data-pdmux-phone-session={session.name}
-            onclick={() => {
-              open = false;
-              onPick(session);
-            }}
-          >
-            {#if session.activity?.ai}<SparklesIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{:else}<SquareTerminalIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{/if}
-            <span class="flex min-w-0 flex-1 flex-col">
-              <span class={["truncate text-ui font-medium", session.online ? "text-foreground" : "text-muted-foreground"]}>{session.name}</span>
-              <span class="text-muted-foreground truncate text-xs">{session.hostName}{session.pane ? ` · ${fmt(copy.list.pane, { n: session.pane })}` : ""}</span>
-            </span>
-            {#if rowPhase !== "idle"}<SessionPhaseMark phase={rowPhase} age={session.activity?.age} />{/if}
-          </button>
+        {@const Icon = session.activity?.ai ? SparklesIcon : SquareTerminalIcon}
+        <li class={["flex min-w-0 items-center pe-1", session.selected ? "bg-state-selected" : ""]}>
+          {#if rowActions.renaming === session.key}
+            <div class="min-w-0 flex-1">
+              <SessionRenameForm {session} actions={rowActions} icon={Icon} class="flex h-14 items-center gap-3 px-4" noteClass="px-4 pb-2 text-xs" inputClass="h-11 text-base" />
+            </div>
+          {:else}
+            <button
+              type="button"
+              class={["flex h-14 min-w-0 flex-1 items-center gap-3 ps-4 pe-2 text-start", session.selected ? "" : "active:bg-state-hover"]}
+              aria-current={session.selected ? "true" : undefined}
+              data-pdmux-phone-session={session.name}
+              onclick={() => {
+                open = false;
+                onPick(session);
+              }}
+            >
+              <Icon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+              <span class="flex min-w-0 flex-1 flex-col">
+                <span class={["truncate text-ui font-medium", session.online ? "text-foreground" : "text-muted-foreground"]}>{session.name}</span>
+                <span class="text-muted-foreground truncate text-xs">{session.hostName}{session.pane ? ` · ${fmt(copy.list.pane, { n: session.pane })}` : ""}</span>
+              </span>
+              {#if rowPhase !== "idle"}<SessionPhaseMark phase={rowPhase} age={session.activity?.age} />{/if}
+            </button>
+            {#if session.online}
+              <!-- The desktop row's menu (2026-12 review, g): with the session manager gone, this
+                   sheet is where a phone renames, reads and ends a session. -->
+              <SessionRowMenu {session} actions={rowActions} phone onBeforeAction={(kind) => { if (kind !== "rename") open = false; }} />
+            {/if}
+          {/if}
         </li>
       {/each}
     </ul>
   </Sheet.Content>
 </Sheet.Root>
+
+<SessionTerminateDialog bind:open={rowActions.terminateOpen} slot={rowActions.terminating?.slot ?? null} hostName={rowActions.terminating?.hostName} onTerminated={() => shell.feed.refresh()} />

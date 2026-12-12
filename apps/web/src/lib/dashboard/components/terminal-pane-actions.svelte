@@ -32,6 +32,7 @@
   import { getI18n } from "#lib/i18n/index.js";
   import type { HostView } from "#lib/dashboard/types.js";
   import VmPowerMenu from "#lib/vm/vm-power-menu.svelte";
+  import { registerPaneOutput } from "../pane-output.js";
 
   let {
     actions,
@@ -63,6 +64,9 @@
   } = $props();
 
   const i18n = getI18n();
+  // A session's row asks for this pane's output by slot (`pane-output.ts`): on a phone the output
+  // is a menu item here, not a button a row could find.
+  $effect(() => registerPaneOutput(actions.slot.id, actions.showOutput));
   let moreButton = $state<HTMLElement | null>(null);
   const buttonClass = $derived(compact ? "size-11" : "size-7");
 

@@ -172,3 +172,48 @@ test("[TC-PDWEB-089] the header gives its width to the session's name before the
   if (!narrow.whole) expect(narrow.host, "the host stays while the name is cut").toBe(false);
   expect(narrow.phaseText).toBe("");
 });
+
+test("[TC-PDWEB-113] the session sheet's rows have the list's menu: rename in place and terminate are a fingertip away", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkflowsSwitch(page, false);
+  await ready(page, "/terminals");
+  await expect(page.getByTestId("phone-session-name")).toHaveText(workerSession());
+  await page.getByTestId("phone-session-button").click();
+  const sheet = page.getByTestId("phone-session-sheet");
+  // The row of the session on screen (another host may have a session of the same name).
+  const row = sheet.locator("li").filter({ has: page.locator("[aria-current='true']") });
+  const trigger = row.locator(`[data-pdmux-session-menu='${workerSession()}']`);
+  // Before (2026-12 review, g): a sheet row only switched sessions; managing one took the
+  // session manager, which is gone.
+  await expect(trigger).toBeVisible();
+  const box = (await trigger.boundingBox())!;
+  expect(Math.min(box.width, box.height), "the row's menu is under 44px").toBeGreaterThanOrEqual(44);
+
+  await trigger.click();
+  const menu = page.getByTestId("session-menu");
+  for (const id of ["session-menu-rename", "session-menu-output", "session-menu-terminate"]) {
+    const item = menu.getByTestId(id);
+    await expect(item, `${id} is not in the sheet's menu`).toBeVisible();
+    expect((await item.boundingBox())!.height, `${id} is under 44px`).toBeGreaterThanOrEqual(44);
+  }
+  await page.screenshot({ path: test.info().outputPath("sheet-menu.png") });
+
+  // Rename happens in the row, in the sheet; Escape leaves the name as it was.
+  await menu.getByTestId("session-menu-rename").click();
+  const input = sheet.getByTestId("session-list-rename-input");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(workerSession());
+  await input.press("Escape");
+  await expect(row.locator(`[data-pdmux-phone-session='${workerSession()}']`)).toBeVisible();
+
+  // Terminate asks first; cancelling ends nothing.
+  await trigger.click();
+  await page.getByTestId("session-menu").getByTestId("session-menu-terminate").click();
+  const confirm = page.getByTestId("session-terminate-confirm");
+  await expect(confirm).toBeVisible();
+  await expect(confirm.getByTestId("session-terminate-target")).toContainText(workerSession());
+  // Cancel comes before the action.
+  await confirm.getByRole("button", { name: /^(Cancel|취소)$/ }).click();
+  await expect(confirm).toBeHidden();
+  await expect(page.getByTestId("phone-session-name")).toHaveText(workerSession());
+});
