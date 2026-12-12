@@ -25,7 +25,6 @@
     SHELL_OVERLAY_MAX_WIDTH,
     SHELL_STACK_MAX_WIDTH,
   } from "@pdmux/core";
-  import LanguageSwitch from "#lib/components/language-switch.svelte";
   import ImpersonationBanner from "#lib/components/impersonation-banner.svelte";
   import { toast } from "svelte-sonner";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -33,8 +32,6 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import HostEditPanel from "#lib/hosts/host-edit-panel.svelte";
   import { provideHostEditor } from "#lib/hosts/host-editor.svelte.js";
-  import ShellUserMenu from "#lib/dashboard/components/shell-user-menu.svelte";
-  import ShellSidebar from "#lib/dashboard/components/shell-sidebar.svelte";
   import ShellSessionList from "#lib/dashboard/components/shell-session-list.svelte";
   import ShellRail from "#lib/dashboard/components/shell-rail.svelte";
   import { selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
@@ -237,7 +234,7 @@
 
   // --- navigation -----------------------------------------------------------
   // At desktop widths the rail (`ShellRail`) holds the places, the language, the settings and the
-  // signed-in user; on a phone the column's head and footer hold them (`sidebarFoot`).
+  // signed-in user; on a phone the tab bar holds the places and home's header the rest.
   // The terminal grid (`/terminals`, 2026-12-10; it was `/`) is the one route with regions of
   // its own; every other route, the overview dashboard included, is a page in the main area.
   const onTerminals = $derived(page.url.pathname === TERMINALS_PATH);
@@ -251,12 +248,6 @@
   const view = $derived(onTerminals ? shell.view : "page");
   /** Same breakpoint as the dashboard page: below it one region is shown at a time. */
   const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`, untrack(() => data.phoneHint));
-  /**
-   * The column's head, menu and foot are the phone's way around (its "servers" view). At desktop
-   * widths the rail carries the menu, the language and the account, so the column draws them only
-   * on a phone: drawn twice they would double every test id and tab stop.
-   */
-  const columnChrome = $derived(stacked.current);
   /**
    * 900 to 1199px: the list and the docks open OVER the terminals (`styles.css`, the overlay
    * range), so a pane keeps its width whatever opens. The list there floats from the toolbar's
@@ -287,7 +278,7 @@
   const phoneTab = $derived.by((): PhoneTab | null => {
     const path = page.url.pathname;
     if (path === DASHBOARD_PATH) return "home";
-    if (onTerminals) return shell.view === "hosts" ? "hosts" : "terminal";
+    if (onTerminals) return "terminal";
     if (path === "/workflows" || path.startsWith("/workflows/")) return "workflows";
     if (path === "/hosts" || path.startsWith("/hosts/")) return "hosts";
     return null;
@@ -297,7 +288,9 @@
   async function choosePhoneTab(tab: PhoneTab): Promise<void> {
     if (tab === "home") return void (await goto(DASHBOARD_PATH));
     if (tab === "workflows") return void (await goto("/workflows"));
-    await chooseView(tab === "hosts" ? "hosts" : "terminal");
+    // The hosts tab is the hosts page; the phone's own rows are drawn there (2026-12 redesign).
+    if (tab === "hosts") return void (await goto("/hosts"));
+    await chooseView("terminal");
   }
   /**
    * A Back press restores a history entry; this is the half of the loop that turns that into
@@ -431,26 +424,8 @@
   <!-- The rail is a desktop's; a phone moves between places with the tab bar and the column. -->
   {#if !stacked.current}
     <ShellRail user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} workflows={workflowsShown} />
-  {/if}
-  {#if stacked.current}
-  <ShellSidebar
-    rows={cards}
-    chrome={columnChrome}
-    places={false}
-    workflows={workflowsShown}
-    connection={shell.feed.connection.state}
-    canManage={data.canManage}
-    power={vmPower}
-    {t}
-    onAddHost={data.canManage ? () => hostEditor.add() : undefined}
-    onUpdateAgent={openUpdate}
-    onToggleCollapse={(hostId: string) => shell.toggleCollapsed(hostId)}
-    onMove={(from: number, to: number) => shell.moveCard(from, to)}
-    footer={sidebarFoot}
-  />
-  {:else}
-  <!-- At desktop widths the column lists the sessions (2026-12 redesign, B); the phone keeps the
-       host tree in its servers view until its own redesign. -->
+    <!-- At desktop widths the column lists the sessions (2026-12 redesign, B). A phone has no
+         column: the session sheet picks and manages sessions, and the hosts tab is `/hosts`. -->
   <ShellSessionList
     rows={cards}
     connection={shell.feed.connection.state}
@@ -472,16 +447,6 @@
   </main>
 </div>
 
-<!-- Who is signed in (the row opens the account menu, which holds the theme) and the language,
-     which stays one tap away: someone who lands in a language they cannot read finds a globe
-     without reading a menu. The managed switch is 36px, so under a finger it gets the 44px the
-     column's rows have. -->
-{#snippet sidebarFoot()}
-  <div class="flex min-w-0 items-center gap-0.5 pointer-coarse:[&>button:last-child]:size-11" data-testid="shell-sidebar-user">
-    <ShellUserMenu user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} variant="row" />
-    <LanguageSwitch />
-  </div>
-{/snippet}
 
 <SettingsDialog data={data} />
 

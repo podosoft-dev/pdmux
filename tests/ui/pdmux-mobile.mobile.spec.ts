@@ -45,7 +45,7 @@ async function forceShellState(page: Page, sidebar: string, dock: string): Promi
   );
 }
 
-/** The boxes of the four switchable regions, in one pass. */
+/** The boxes of the three switchable regions, in one pass (the hosts are a page since 2026-12). */
 async function regionBoxes(page: Page): Promise<Record<string, { w: number; h: number }>> {
   return page.evaluate(() => {
     const read = (selector: string) => {
@@ -53,7 +53,6 @@ async function regionBoxes(page: Page): Promise<Record<string, { w: number; h: n
       return { w: Math.round(rect?.width ?? 0), h: Math.round(rect?.height ?? 0) };
     };
     return {
-      hosts: read("[data-pdmux-sidebar]"),
       terminal: read("[data-pdmux-region='terminal']"),
       git: read("[data-pdmux-dock-panel='git']"),
       files: read("[data-pdmux-dock-panel='files']"),
@@ -114,7 +113,7 @@ test.describe("pdmux on a phone", () => {
     // the terminal header as toggles (2026-12 redesign).
     expect([3, 4]).toContain(await tabs.locator("svg").count());
 
-    for (const view of ["hosts", "terminal", "git", "files"] as const) {
+    for (const view of ["terminal", "git", "files"] as const) {
       await showPhoneView(page, view);
 
       // Exactly one region is on screen. Three regions sharing a phone is the state that
@@ -126,11 +125,11 @@ test.describe("pdmux on a phone", () => {
       // …and it gets the screen minus the bar (and the terminal header, over the terminal's
       // regions), not a slice of it.
       const bar = await tabs.boundingBox();
-      const head = view === "hosts" ? null : await page.getByTestId("phone-terminal-head").boundingBox();
+      const head = await page.getByTestId("phone-terminal-head").boundingBox();
       const shell = page.viewportSize();
       expect(boxes[view]?.h ?? 0).toBeGreaterThan((shell?.height ?? 0) - (bar?.height ?? 0) - (head?.height ?? 0) - 4);
       // Git and Files are the terminal's: its tab stays current and the header's toggle is pressed.
-      await expect(page.locator(`[data-testid='shell-tab-${view === "hosts" ? "hosts" : "terminal"}']`)).toHaveAttribute("aria-current", "page");
+      await expect(page.locator("[data-testid='shell-tab-terminal']")).toHaveAttribute("aria-current", "page");
       if (view === "git" || view === "files") await expect(page.getByTestId(`phone-toggle-${view}`)).toHaveAttribute("aria-pressed", "true");
       await expectViewportBound(page);
     }
@@ -142,23 +141,21 @@ test.describe("pdmux on a phone", () => {
 
     // A tab bar with no history entries makes Back leave the app — on Android that is the
     // system gesture, so it would throw away the page and every terminal on it.
-    await showPhoneView(page, "hosts");
     await showPhoneView(page, "terminal");
     await showPhoneView(page, "git");
     await showPhoneView(page, "files");
+    await showPhoneView(page, "git");
 
     await page.goBack();
+    await expect(shell).toHaveAttribute("data-view", "files");
+    await page.goBack();
     await expect(shell).toHaveAttribute("data-view", "git");
-    await page.goBack();
-    await expect(shell).toHaveAttribute("data-view", "terminal");
-    await page.goBack();
-    await expect(shell).toHaveAttribute("data-view", "hosts");
     await page.goBack();
     await expect(shell).toHaveAttribute("data-view", "terminal");
 
     // Forward works too — the entries are real history, not a replay.
     await page.goForward();
-    await expect(shell).toHaveAttribute("data-view", "hosts");
+    await expect(shell).toHaveAttribute("data-view", "git");
     await expectViewportBound(page);
   });
 
@@ -402,16 +399,24 @@ test.describe("pdmux on a phone", () => {
     }
   });
 
+  /** The session sheet: since 2026-12 a phone's way to pick and manage sessions (no host column). */
+  async function openSheet(page: Page): Promise<import("@playwright/test").Locator> {
+    await page.getByTestId("phone-session-button").click();
+    const sheet = page.getByTestId("phone-session-sheet");
+    await expect(sheet).toBeVisible();
+    return sheet;
+  }
+
   test("[TC-PDUI-159] a popover fits the screen it opens on", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await ready(page, "/terminals");
-    await page.locator("[data-testid='shell-tab-hosts']").click();
+    const sheet = await openSheet(page);
 
-    // The host row's `⋯` menu: it opens to the side on a desktop, and a 320px screen has no side.
-    const trigger = page.locator("[data-pdmux-host-menu]").first();
+    // A session row's `⋯` menu: it opens to the side on a desktop, and a 320px screen has no side.
+    const trigger = sheet.locator("[data-pdmux-session-menu]").first();
     if ((await trigger.count()) === 0) return;
     await trigger.click();
-    const menu = page.getByTestId("host-menu");
+    const menu = page.getByTestId("session-menu");
     await expect(menu).toBeVisible();
     const fit = await menu.evaluate((element) => {
       const box = element.getBoundingClientRect();
@@ -422,33 +427,27 @@ test.describe("pdmux on a phone", () => {
     await expectViewportBound(page);
   });
 
-  test("[TC-PDUI-167] a host row and its ⋯ are fingertip targets, shown without a hover", async ({ page }) => {
+  test("[TC-PDUI-167] a session row and its ⋯ are fingertip targets, shown without a hover", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await ready(page, "/terminals");
-    await page.locator("[data-testid='shell-tab-hosts']").click();
-    const row = page.locator("[data-pdmux-sidebar] [data-pdmux-host]").first();
-    await expect(row, "no host row to measure").toBeVisible();
-    const trigger = row.locator("[data-pdmux-host-menu]");
+    const sheet = await openSheet(page);
+    const rows = sheet.locator("li").filter({ has: page.locator("[data-pdmux-session-menu]") });
+    await expect(rows.first(), "no session row to measure").toBeVisible();
+    const row = rows.first();
+    // The sheet opens scrolled to the session on screen; bring the measured row into view.
+    await row.scrollIntoViewIfNeeded();
+    const trigger = row.locator("[data-pdmux-session-menu]");
     // A finger has no hover, so the `⋯` cannot wait for one.
     await expect(trigger).toHaveCSS("opacity", "1");
     const box = (await trigger.boundingBox())!;
-    const button = (await row.locator("[data-pdmux-fold]").boundingBox())!;
+    const button = (await row.locator("[data-pdmux-phone-session]").boundingBox())!;
     expect(Math.min(box.width, box.height), "the ⋯ is smaller than a fingertip").toBeGreaterThanOrEqual(44);
     expect(button.height, "the row is shorter than a fingertip").toBeGreaterThanOrEqual(44);
-    // A tap near the bottom of this row belongs to this row. shadcn's `after:-inset-2` hit
-    // extension made the next row's `⋯` (later in the document, so on top) reach 8px up into it.
-    if ((await page.locator("[data-pdmux-sidebar] [data-pdmux-host]").count()) > 1) {
-      // Folded, so the next row sits right under this one (its sessions would otherwise).
-      const wasOpen = (await row.getAttribute("data-pdmux-collapsed")) === "false";
-      if (wasOpen) await row.locator("[data-pdmux-fold]").click();
-      await expect(row).toHaveAttribute("data-pdmux-collapsed", "true");
-      const owner = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest("[data-pdmux-host]")?.getAttribute("data-pdmux-host") ?? null, [box.x + box.width / 2, button.y + button.height - 3]);
-      expect(owner, "the next row's ⋯ takes taps meant for this row").toBe(await row.getAttribute("data-pdmux-host"));
-      if (wasOpen) await row.locator("[data-pdmux-fold]").click();
-    }
-    const sessions = row.locator("[data-pdmux-item='session']");
-    for (const height of await sessions.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height))) {
-      expect(height, "a session row is shorter than a fingertip").toBeGreaterThanOrEqual(44);
+    // A tap near the bottom of this row belongs to this row, not to the next row's `⋯`.
+    if ((await rows.count()) > 1) {
+      const name = await row.locator("[data-pdmux-phone-session]").getAttribute("data-pdmux-phone-session");
+      const owner = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest("li")?.querySelector("[data-pdmux-phone-session]")?.getAttribute("data-pdmux-phone-session") ?? null, [box.x + box.width / 2, button.y + button.height - 3]);
+      expect(owner, "the next row's ⋯ takes taps meant for this row").toBe(name);
     }
   });
 

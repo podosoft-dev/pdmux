@@ -2404,13 +2404,11 @@
   "shellNav": {
     "label": "Main menu",
     "home": "Go to the dashboard",
-    "dashboard": "Dashboard",
     "terminals": "Terminals",
     "workflows": "Workflows",
     "sessions": "Sessions",
     "hosts": "Hosts",
     "settings": "Settings",
-    "hostCount": "{count} hosts",
     "addHost": "Add host",
     "hostMenu": "Actions for {host}",
     "hostSettings": "Open host",
@@ -2421,11 +2419,6 @@
     "needsYou": "{count} waiting for you",
     "sessionsOf": "Sessions on {host}",
     "noSessions": "No sessions",
-    "hostPanel": {
-      "title": "Host info",
-      "hint": "Pick a host to see its usage here.",
-      "machine": "Machine"
-    },
     "rail": {
       "home": "Home"
     },

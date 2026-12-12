@@ -65,8 +65,8 @@ export async function openUserMenu(page: Page): Promise<void> {
 
 
 /**
- * Opens the shared modal without navigating away from the terminal grid: the rail's gear at desktop
- * widths, the column's menu on a phone (the account menu holds no navigation, TC-PDWEB-070).
+ * Opens the shared modal: the rail's gear at desktop widths. A phone has no rail and no column
+ * (2026-12 redesign), so there it is the account menu at the top right of home.
  */
 export async function openSettings(page: Page, tab: string): Promise<void> {
   if (!await page.getByTestId("settings-dialog").isVisible()) {
@@ -74,8 +74,9 @@ export async function openSettings(page: Page, tab: string): Promise<void> {
     if (await gear.isVisible()) {
       await gear.click();
     } else {
-      await openSidebar(page);
-      await page.getByTestId("shell-nav-settings").click();
+      if (new URL(page.url()).pathname !== "/") await page.getByTestId("shell-tab-home").click();
+      await clickUntil(page, "[data-testid='phone-home-head'] [data-testid='shell-user']", page.getByTestId("shell-user-menu"));
+      await page.getByTestId("shell-user-settings").click();
     }
   }
   // On a phone the window shows one tab at a time; go back to its tab list first.
@@ -87,15 +88,14 @@ export async function openSettings(page: Page, tab: string): Promise<void> {
 
 /**
  * A phone's region (2026-12 redesign): the bottom tabs hold the places (home, terminals,
- * workflows, hosts), and Git and Files are toggles in the terminal's header. A toggle pressed
+ * workflows, and hosts, which is the `/hosts` page), and Git and Files are toggles in the terminal's header. A toggle pressed
  * again returns to the terminal, so this taps it only when the region is not already shown.
  */
-export async function showPhoneView(page: Page, view: "hosts" | "terminal" | "git" | "files"): Promise<void> {
+export async function showPhoneView(page: Page, view: "terminal" | "git" | "files"): Promise<void> {
   const shell = page.locator("[data-testid='dashboard-shell']");
-  if (view === "hosts" || view === "terminal") {
-    await page.locator(`[data-testid='shell-tab-${view}']`).click();
+  if (view === "terminal") {
+    await page.locator("[data-testid='shell-tab-terminal']").click();
   } else if ((await shell.getAttribute("data-view")) !== view) {
-    if ((await shell.getAttribute("data-view")) === "hosts") await page.locator("[data-testid='shell-tab-terminal']").click();
     await page.locator(`[data-testid='phone-toggle-${view}']`).click();
   }
   await expect(shell).toHaveAttribute("data-view", view);

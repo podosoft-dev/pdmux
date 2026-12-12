@@ -26,6 +26,7 @@
     busy = false,
     itemClass = "",
     signedOut,
+    extra,
     onAccount,
     onAdmin,
     onSignOut,
@@ -39,6 +40,8 @@
     itemClass?: string;
     /** What the menu offers when nobody is signed in (the desktop app's sign-in). */
     signedOut?: Snippet;
+    /** Items of the shell's own, first among the person's (the phone home's settings). */
+    extra?: Snippet;
     onAccount: () => void;
     onAdmin: () => void;
     onSignOut: () => void;
@@ -62,6 +65,7 @@
 <ShellUserTheme {itemClass} />
 <DropdownMenu.Separator />
 {#if user}
+  {@render extra?.()}
   <DropdownMenu.Item class={itemClass} disabled={busy} onSelect={onAccount} data-testid="shell-user-account">
     <UserIcon class="mr-2 size-4" /> {i18n.t.nav.account}
   </DropdownMenu.Item>

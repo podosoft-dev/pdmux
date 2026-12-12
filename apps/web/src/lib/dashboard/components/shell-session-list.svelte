@@ -7,8 +7,8 @@
    * and its sessions as a sub-list under a fold, and a panel at the foot held the selected host's
    * numbers; finding a session meant knowing its host first. Here the sessions are the rows, the
    * host is a 28px head with two bars (CPU and memory), and everything else about a host is one
-   * click away on its page (`⋯`, then settings). The phone keeps the tree in its servers view
-   * (`shell-sidebar.svelte`) until its own redesign.
+   * click away on its page (`⋯`, then settings). A phone has no column: its hosts tab opens
+   * `/hosts`, and its sessions are in the session sheet.
    *
    * ⚠ EVERY LINE OF A ROW STARTS AT THE NAME'S x (`ui-changes.md`, one left edge per row). The
    * second line of a waiting session, the host head's name and the session names share that x;
@@ -320,7 +320,6 @@
         aria-label={[host.name, reachLabel(state), waitingHere > 0 ? fmt(copy.needsYou, { count: waitingHere }) : "", host.update?.label ?? "", host.power?.label ?? ""].filter(Boolean).join(" · ")}
         onclick={() => {
           onToggleCollapse(host.id);
-          shell.pickHost(host.id);
         }}
         data-pdmux-fold
         data-pdmux-item="host"

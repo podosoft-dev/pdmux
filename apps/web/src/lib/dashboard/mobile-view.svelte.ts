@@ -22,7 +22,7 @@ import { page } from "$app/state";
 import { TERMINALS_PATH } from "./shell-paths";
 import type { ShellState, ShellView } from "./shell-state.svelte";
 
-const VIEWS: readonly ShellView[] = ["hosts", "terminal", "git", "files", "page"];
+const VIEWS: readonly ShellView[] = ["terminal", "git", "files", "page"];
 
 /** History state we own. Anything else in `page.state` belongs to another feature. */
 interface ViewState {
