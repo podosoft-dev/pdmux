@@ -2929,6 +2929,7 @@
     "noMatch": "No host matches.",
     "menu": "Actions for {host}",
     "connected": "connected",
-    "noAgent": "No agent has connected from this host yet, so there are no readings to show."
+    "noAgent": "No agent has connected from this host yet, so there are no readings to show.",
+    "noReadingsOffline": "No readings while this host is disconnected."
   }
 }

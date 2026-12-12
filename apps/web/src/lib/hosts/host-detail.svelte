@@ -62,6 +62,7 @@
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
   import { agentUpdateApi, cloudflareApi, errorCode, gitApi, hostsApi, servicesApi, tokensApi } from "#lib/dashboard/api.js";
   import { paneSlots, updateFailure, updateInFlight } from "#lib/dashboard/agent-update.js";
+  import { disconnectedWords } from "#lib/dashboard/disconnected.js";
   import { updateOffered } from "./host-filters.js";
   import AgentUpdateDialog from "#lib/dashboard/components/agent-update-dialog.svelte";
   import AgentVersionCell from "#lib/dashboard/components/agent-version-cell.svelte";
@@ -124,12 +125,29 @@
   const hasAgent = $derived(!never && Boolean(host.agentVersion));
   /** Muted unless it needs somebody: a host that was connected and stopped answering. */
   const stateKind = $derived(hostState(host) === "online" ? "success" : hostState(host) === "offline" && !never ? "warning" : "idle");
+  /**
+   * ⚠ NO BARE DATE (2026-12 review): for a connected host it was just "now", and nothing said
+   * what it was. A connected host shows no time (the chip says connected); a disconnected one says
+   * how long, in the list's words, with the full date as the title; a never-connected one has none.
+   */
   const facts = $derived(
     [
-      never ? null : { key: "seen", text: lastSeenText },
+      never || host.online
+        ? null
+        : {
+            key: "seen",
+            text: disconnectedWords(host.lastSeenAt, shell.feed.now, {
+              disconnected: i18n.t.shellNav.list.disconnected,
+              never: i18n.t.shellNav.list.neverConnected,
+              days: i18n.t.shellNav.list.days,
+              hours: i18n.t.pdmux.pane.activity.hours,
+              minutes: i18n.t.pdmux.pane.activity.minutes,
+            }),
+            title: lastSeenText,
+          },
       hostAddress(host) ? { key: "address", text: hostAddress(host) ?? "" } : null,
       host.os ? { key: "os", text: `${host.os}${host.arch ? `/${host.arch}` : ""}` } : null,
-    ].filter((fact): fact is { key: string; text: string } => fact !== null),
+    ].filter((fact): fact is { key: string; text: string; title?: string } => fact !== null),
   );
 
   /**
@@ -753,7 +771,7 @@
       <div class="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-ui" data-testid="host-facts">
         {#each facts as fact, index (fact.key)}
           <span class="flex min-w-0 items-center gap-2">
-            <span class="truncate" data-testid={fact.key === "seen" ? "host-last-seen" : undefined}>{fact.text}</span>
+            <span class="truncate" title={fact.title} data-testid={fact.key === "seen" ? "host-last-seen" : undefined}>{fact.text}</span>
             {#if index < facts.length - 1 || hasAgent}<span aria-hidden="true">·</span>{/if}
           </span>
         {/each}

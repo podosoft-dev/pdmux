@@ -1,6 +1,7 @@
 import { e2eWorker } from "../helpers/pdmux-accounts";
 import { expect, test, type Page } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
+import { openSidebar } from "../helpers/shell";
 import { mockHost, mockUpdate, type MockHost } from "../helpers/fleet";
 
 /**
@@ -416,6 +417,45 @@ test.describe("hosts page", () => {
     }
   });
 
+  test("[TC-PDWEB-104] the host page says how long a host has been gone, and draws no empty readings", async ({ page }) => {
+    /**
+     * REVIEWED (2026-12): the facts line began with a bare date that, for a connected host, was
+     * just "now"; and a disconnected host's resource card was four rows of dashes and two
+     * "no budget reported". A connected host shows no time (its chip says connected); a
+     * disconnected one says how long, in the list's words, with the date as the title; and a card
+     * with no readings is one muted line, keeping its place and title.
+     */
+    const live = mockHost("popups-live2", { agentVersion: "1.5.0", agentVersionState: "current" });
+    const gone = mockHost("popups-gone", {
+      agentVersion: "1.5.0",
+      agentVersionState: "current",
+      online: false,
+      connected: false,
+      lastSeenAt: new Date(Date.now() - 2 * 3_600_000 - 60_000).toISOString(),
+      usage: [],
+    });
+    await page.route("**/api/hosts", (route) =>
+      route.request().method() === "GET" ? route.fulfill({ json: [live, gone] satisfies MockHost[] }) : route.fallback(),
+    );
+    for (const host of [live, gone]) await hostPage(page, host);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    await ready(page, `/hosts/${String(live.id)}`);
+    await expect(page.getByTestId("host-facts")).toBeVisible();
+    await expect(page.getByTestId("host-last-seen")).toHaveCount(0);
+    await expect(page.getByTestId("host-facts")).not.toContainText(/\d{1,2}:\d{2}/);
+
+    await ready(page, `/hosts/${String(gone.id)}`);
+    const seen = page.getByTestId("host-last-seen");
+    await expect(seen).toContainText(/disconnected 2h|연결 끊김 2시간/);
+    await expect(seen).toHaveAttribute("title", /\d/);
+    const card = page.getByTestId("host-usage");
+    await expect(card).toBeVisible();
+    await expect(card).not.toContainText("—");
+    await expect(card.getByTestId("host-usage-resources")).toHaveCount(0);
+    await expect(card.getByTestId("host-usage-empty")).toBeVisible();
+  });
+
   test("[TC-PDWEB-099] an update refusal reads as a sentence, at both widths", async ({ page }) => {
     /**
      * REVIEWED (2026-12): the host page printed the agent's refusal code `NO_RESTART_SOURCE` as
@@ -476,6 +516,8 @@ test.describe("hosts page", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await fleet(page);
     await ready(page, "/terminals");
+    // The worker's saved layout may have the column collapsed (another spec's state): open it.
+    await openSidebar(page);
     const row = page.locator(`[data-pdmux-sidebar] [data-pdmux-host='${String(BUILD.id)}']`);
     await expect(row).toBeVisible();
     await row.hover();

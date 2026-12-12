@@ -23,6 +23,12 @@
   const row = $derived(rows().find((candidate) => candidate.host.id === hostId) ?? null);
   /** The package's rows plot epoch SECONDS (the metrics API's unit); `now` is the feed's milliseconds. */
   const nowSec = $derived(Math.floor(shell.feed.now / 1000));
+  /**
+   * ⚠ NO ROWS OF DASHES (2026-12 review): a disconnected host's card was four "—" and two
+   * "no budget reported". With no reading at all the body is one muted line; the card keeps its
+   * place and title so the page does not jump when the host connects.
+   */
+  const empty = $derived(row !== null && hostMetrics(row).every((metric) => metric.pct === null || metric.pct === undefined));
   const windowLabels = $derived({ session: i18n.t.dash.usageWindow.session, weekly: i18n.t.dash.usageWindow.weekly, monthly: i18n.t.dash.usageWindow.monthly });
 </script>
 
@@ -32,6 +38,9 @@
       <Card.Title class="flex items-center gap-2"><ActivityIcon class="size-4" aria-hidden="true" />{copy.caption}</Card.Title>
     </Card.Header>
     <Card.Content class="flex flex-col gap-3">
+      {#if empty && row}
+        <p class="text-muted-foreground text-sm" data-testid="host-usage-empty">{row.view.online ? copy.noReadings : i18n.t.hostsPage.noReadingsOffline}</p>
+      {:else}
       <ul class="pdmux pdmux-widget [--pdmux-card-label-w:3.5rem]" data-testid="host-usage-resources">
         {#each hostMetrics(row) as metric (metric.key)}
           <ResourceRow label={metric.label} pct={metric.pct} samples={row.history?.[metric.key] ?? []} now={nowSec} windowSec={shell.feed.windowSec} hint={metric.hint} hotPct={metric.hot} {t} />
@@ -45,6 +54,7 @@
         </ul>
       {:else}
         <p class="text-muted-foreground text-sm">{copy.noUsage}</p>
+      {/if}
       {/if}
     </Card.Content>
   </Card.Root>
