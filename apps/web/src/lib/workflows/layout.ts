@@ -288,9 +288,17 @@ export function routeEdges(definition: WorkflowDefinition): Map<string, EdgeRout
   return routes;
 }
 
+/** How far before its turn toward the target a label sits on a run across. */
+const LABEL_INSET = 72;
+
 /**
- * An SVG path through `points` with rounded corners, and where its label goes: the middle
- * of its first run across (where a branch steps out of its card), else of its one line.
+ * An SVG path through `points` with rounded corners, and where its label goes: on its first
+ * run across, just before the line turns toward its target, else the middle of its one line.
+ *
+ * ⚠ NOT THE MIDDLE OF THE RUN. Branches of one card share the start of that run (two
+ * `waiting` lines, an approval's Continue and Stop), so a label in the middle of each sat on
+ * the other's line and named neither. Just before its own turn, a label names the line that
+ * leaves the run there.
  */
 export function roundedPath(points: readonly Point[], radius = 8): { path: string; label: Point } {
   const first = points[0];
@@ -310,5 +318,7 @@ export function roundedPath(points: readonly Point[], radius = 8): { path: strin
   const across = points.findIndex((point, i) => i > 0 && point.y === points[i - 1]!.y && point.x !== points[i - 1]!.x);
   const a = across > 0 ? points[across - 1]! : first;
   const b = across > 0 ? points[across]! : last;
-  return { path, label: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+  if (across <= 0) return { path, label: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+  const run = b.x - a.x;
+  return { path, label: { x: b.x - Math.sign(run) * Math.min(Math.abs(run) / 2, LABEL_INSET), y: b.y } };
 }

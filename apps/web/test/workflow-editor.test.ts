@@ -16,7 +16,7 @@ import {
   setEdgeCondition,
 } from "../src/lib/workflows/graph";
 import { configWith, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, withField } from "../src/lib/workflows/node-form";
-import { COLUMN_GAP, edgePrimacy, mainPath, NODE_WIDTH, ROW_GAP, routeEdges, routePoints, type EdgeRoute } from "../src/lib/workflows/layout";
+import { COLUMN_GAP, edgePrimacy, mainPath, NODE_WIDTH, ROW_GAP, roundedPath, routeEdges, routePoints, type EdgeRoute } from "../src/lib/workflows/layout";
 import { NODE_ICONS } from "../src/lib/workflows/node-icons";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
 import { storedScheduleConfig } from "../src/lib/workflows/time";
@@ -386,5 +386,20 @@ describe("[TC-PDFLOW-039] the tidy-up stands the main path in one column and bra
       for (const id of main) expect(placed(definition).get(id)!.x, `${templateId}: ${id}`).toBe(0);
       expect(crossings(definition), templateId).toEqual([]);
     }
+  });
+});
+
+describe("[TC-PDFLOW-039] a branch's label names the line that turns there", () => {
+  it("sits just before its own turn, so two branches on one run each label their own", () => {
+    const from = { x: 0, y: 0 };
+    const near = roundedPath(routePoints({ kind: "step", y: 32 }, from, { x: 288, y: 128 }));
+    const far = roundedPath(routePoints({ kind: "step", y: 32 }, from, { x: 864, y: 128 }));
+    expect(near.label).toEqual({ x: 288 - 72, y: 32 });
+    expect(far.label).toEqual({ x: 864 - 72, y: 32 });
+    // Going left, before the turn on the left.
+    expect(roundedPath(routePoints({ kind: "step", y: 32 }, { x: 576, y: 0 }, { x: 0, y: 128 })).label).toEqual({ x: 72, y: 32 });
+    // A short run: its middle. A straight line: its middle.
+    expect(roundedPath(routePoints({ kind: "step", y: 32 }, from, { x: 100, y: 128 })).label).toEqual({ x: 50, y: 32 });
+    expect(roundedPath(routePoints({ kind: "straight" }, from, { x: 0, y: 128 })).label).toEqual({ x: 0, y: 64 });
   });
 });

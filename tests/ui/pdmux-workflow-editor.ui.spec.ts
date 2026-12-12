@@ -695,7 +695,9 @@ function issueWorkflow(): { nodes: unknown[]; edges: unknown[] } {
 }
 
 /** Where every card is on screen, and every point of every line that passes through a card other than its own two. */
-async function canvasGeometry(page: Page): Promise<{ cards: Record<string, { x: number; y: number; width: number; height: number }>; crossings: string[]; curves: number }> {
+type EdgeLabelBox = { source: string; target: string; when: string; x: number; y: number };
+
+async function canvasGeometry(page: Page): Promise<{ cards: Record<string, { x: number; y: number; width: number; height: number }>; crossings: string[]; curves: number; labels: EdgeLabelBox[] }> {
   return page.evaluate(() => {
     const cards: Record<string, { x: number; y: number; width: number; height: number }> = {};
     for (const element of document.querySelectorAll<HTMLElement>(".svelte-flow__node")) {
@@ -724,7 +726,11 @@ async function canvasGeometry(page: Page): Promise<{ cards: Record<string, { x: 
       }
     }
     const curves = document.querySelectorAll('[data-testid="workflow-edge"][data-route="curve"]').length;
-    return { cards, crossings: [...new Set(crossings)], curves };
+    const labels = [...document.querySelectorAll<HTMLElement>('[data-testid="workflow-edge"]')].map((element) => {
+      const box = element.getBoundingClientRect();
+      return { source: element.dataset.source ?? "", target: element.dataset.target ?? "", when: element.dataset.when ?? "", x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    });
+    return { cards, crossings: [...new Set(crossings)], curves, labels };
   });
 }
 
@@ -743,7 +749,7 @@ test("[TC-PDFLOW-039] tidying up stands the main path in one column, steps branc
     // The fit after a tidy-up animates for 200 ms.
     await page.waitForTimeout(600);
     await page.screenshot({ path: testInfo.outputPath("layout-after-1280.png") });
-    const { cards, crossings, curves } = await canvasGeometry(page);
+    const { cards, crossings, curves, labels } = await canvasGeometry(page);
 
     const main = ["trigger", "find", "claim", "gate", "pick", "prep", "start", "prompt", "wait", "verify", "screen", "review", "push", "done", "quit", "release"];
     const column = cards.trigger!.x;
@@ -758,6 +764,23 @@ test("[TC-PDFLOW-039] tidying up stands the main path in one column, steps branc
     expect(cards.blocked!.x - column).toBeLessThan(cards.trigger!.width * 1.5);
     expect(crossings, "a line runs through a card").toEqual([]);
     expect(curves, "a line fell back to a curve").toBe(0);
+    // A branch's label names its own line. Where branches of one card share a run across, it
+    // sits past every nearer branch's turn: "Continue" once sat exactly where "Stop" turned down.
+    const centre = (nodeId: string): number => cards[nodeId]!.x + cards[nodeId]!.width / 2;
+    const across = labels.filter((label) => label.when !== "success" && Math.abs(label.x - centre(label.source)) > 2);
+    expect(across.length, "no branch label on a run across").toBeGreaterThanOrEqual(5);
+    for (const label of across) {
+      const side = Math.sign(centre(label.target) - centre(label.source));
+      const own = Math.abs(centre(label.target) - centre(label.source));
+      const along = (label.x - centre(label.source)) * side;
+      expect(along, `${label.source}'s ${label.when} label is not on its way to ${label.target}`).toBeGreaterThan(0);
+      expect(along).toBeLessThan(own);
+      for (const other of across) {
+        if (other === label || other.source !== label.source || Math.abs(other.y - label.y) > 2) continue;
+        const turn = (centre(other.target) - centre(label.source)) * side;
+        if (turn > 0 && turn < own) expect(along, `${label.source}'s ${label.when} label sits where its ${other.when} line turns`).toBeGreaterThan(turn + 8);
+      }
+    }
     // Failures are dashed; the main path is not.
     const dashes = await page.evaluate(() => [...document.querySelectorAll<SVGGElement>(".svelte-flow__edge")].map((edge) => ({
       when: document.querySelector<HTMLElement>(`[data-testid="workflow-edge"][data-edge-id="${edge.dataset.id}"]`)?.dataset.when ?? "",
