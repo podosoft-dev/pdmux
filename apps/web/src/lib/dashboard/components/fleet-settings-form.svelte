@@ -27,6 +27,7 @@
    */
   import VmProvidersCard from "#lib/vm/vm-providers-card.svelte";
   import { onMount, untrack } from "svelte";
+  import { MORE_ASIDE, watchMoreAside } from "#lib/dashboard/more-below.js";
   import { useSettings } from "#lib/settings/settings-state.svelte.js";
   import { invalidateAll, replaceState } from "$app/navigation";
   import { page } from "$app/state";
@@ -68,6 +69,8 @@
     hosts: HostView[];
   } = $props();
   const settings = useSettings();
+  let tabStrip = $state<HTMLElement | null>(null);
+  $effect(() => (tabStrip ? watchMoreAside(tabStrip) : undefined));
   const i18n = getI18n();
   /**
    * What the server last said, and what is being typed over it.
@@ -251,7 +254,14 @@
   {/if}
 
   <Tabs.Root value={tab} onValueChange={chooseTab} class="flex flex-none flex-col gap-4" data-testid="fleet-tabs">
-    <Tabs.List class="h-auto flex-wrap justify-start" aria-label={i18n.t.dash.fleet.title}>
+    <!-- One line that scrolls sideways, its end faded while more is to the right: wrapped onto two
+         or three lines it pushed the settings off a phone's first screen (2026-12 review). -->
+    <Tabs.List
+      bind:ref={tabStrip}
+      class="h-auto max-w-full justify-start overflow-x-auto [scrollbar-width:none] {MORE_ASIDE} [&>*]:shrink-0"
+      aria-label={i18n.t.dash.fleet.title}
+      data-testid="fleet-tab-strip"
+    >
       {#each tabs as id (id)}
         <Tabs.Trigger value={id} class="h-8 flex-none" data-testid={`fleet-tab-${id}`}>
           {i18n.t.dash.fleet.tabs[id]}
