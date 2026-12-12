@@ -286,9 +286,9 @@
     </form>
     {#if socialProviders.length > 0 || magicLinkEnabled || emailOtpEnabled || passkeyEnabled}
       <div class="mt-4 flex items-center gap-3" data-testid="login-alternatives-divider" role="separator">
-        <span class="bg-border h-px flex-1"></span>
+        <span class="bg-foreground/15 h-px flex-1"></span>
         <span class="text-muted-foreground text-xs">{i18n.t.auth.otherMethods}</span>
-        <span class="bg-border h-px flex-1"></span>
+        <span class="bg-foreground/15 h-px flex-1"></span>
       </div>
       <div class="mt-4 flex flex-col gap-2">
         {#each socialProviders as provider (provider)}
