@@ -41,7 +41,7 @@
   import WorkflowRuns from "#lib/workflows/components/workflow-runs.svelte";
   import WorkflowSettings from "#lib/workflows/components/workflow-settings.svelte";
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
-  import { addNode, autoLayout, connect, insertBetween, layoutIfCrowded, moveNodes, positionAfter, removeEdges, removeNodes, setEdgeCondition, type Point } from "#lib/workflows/graph.js";
+  import { addNode, autoLayout, connect, insertBetween, layoutIfCrowded, moveNodes, positionAfter, removeEdges, removeNodes, setEdgeCondition, type NodeWords, type Point } from "#lib/workflows/graph.js";
   import { issueText } from "#lib/workflows/node-form.js";
   import type { WorkflowDetail } from "#lib/workflows/types.js";
   import { workflowError } from "#lib/workflows/wording.js";
@@ -99,18 +99,23 @@
     sheetOpen = true;
   }
 
+  /** A new approval's answers, in the language the person is editing in. */
+  function newNodeWords(): NodeWords {
+    return { approve: copy.sheet.defaultApprove, reject: copy.sheet.defaultReject };
+  }
+
   function add(type: string): void {
     paletteOpen = false;
     const after = editor.selected && editor.node(editor.selected) ? editor.selected : undefined;
     const last = editor.draft.nodes.at(-1);
     const position: Point = after ? positionAfter(editor.draft, after) : { x: last ? last.position.x + 64 : 0, y: last ? last.position.y + 96 : 0 };
-    const { definition, id } = addNode(editor.draft, type, { position, ...(after ? { after } : {}) });
+    const { definition, id } = addNode(editor.draft, type, { position, words: newNodeWords(), ...(after ? { after } : {}) });
     change(layoutIfCrowded(definition));
     select(id);
   }
 
   function insert(edgeId: string, type: string): void {
-    const result = insertBetween(editor.draft, edgeId, type);
+    const result = insertBetween(editor.draft, edgeId, type, newNodeWords());
     if (!result) return;
     change(result.definition);
     select(result.id);

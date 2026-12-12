@@ -191,7 +191,7 @@ function viewOf(host: FakeHost, dispatch: FakeDispatch): HostView {
 }
 
 /** The notices a harness's engine sends, as the notifier would get them. */
-function noticesFor(h: Harness): { sent: PdmuxNotice[]; notices: WorkflowNotices } {
+function noticesFor(h: Harness, locales: Record<string, string> = {}): { sent: PdmuxNotice[]; notices: WorkflowNotices } {
   const sent: PdmuxNotice[] = [];
   const notices = new WorkflowNotices({ emit: async (notice) => { sent.push(notice); } }, {
     workflows: h.db.getRepository(Workflow),
@@ -199,6 +199,7 @@ function noticesFor(h: Harness): { sent: PdmuxNotice[]; notices: WorkflowNotices
     authority: { ceilingFor: async (userId) => h.state.tiers.get(userId) ?? null },
     decide: (step, option, by) => h.engine.decide(step, option, by),
     userName: async (userId) => (userId === "owner" ? "Owner" : null),
+    userLocale: async (userId) => locales[userId] ?? null,
     now: () => h.clock.now,
   });
   h.engine.setPorts({ notifier: notices, events: notices });
@@ -281,6 +282,60 @@ describe("[TC-PDNOTIFY-004] run, step and approval transitions become workflow e
     expect((await h.run(runId)).status).toBe("succeeded");
     await expect(handler.run(press)).rejects.toMatchObject({ details: { reply: "Owner already answered Ship" } });
     expect((await h.steps(runId)).get("ask")?.decision).toMatchObject({ option: "go", via: { kind: "mcp" } });
+  });
+
+  it("[TC-PDFLOW-042] says an approval in each reader's language: its words, its buttons, the answer and a late press", async () => {
+    const h = await harness();
+    const { sent, notices } = noticesFor(h, { owner: "ko-KR" });
+    const { runId } = await started(h, definition(
+      [
+        { id: "cmd", type: "host.exec", config: { hostId: HOST, command: "make" } },
+        {
+          id: "ask",
+          type: "approval",
+          config: {
+            title: "Ship {{ nodes.cmd.output.stdout }}?",
+            message: "Checks passed",
+            localized: { ko: { title: "{{ nodes.cmd.output.stdout }} 내보낼까요?", message: "검사를 통과했습니다" } },
+            options: [{ id: "go", label: "Ship it", labels: { ko: "내보내기" } }, { id: "stop", label: "Hold", labels: { ko: "보류" } }],
+          },
+        },
+      ],
+      [["start", "cmd"], ["cmd", "ask"]],
+    ));
+    await h.answer(0, { exitCode: 0, stdout: "v2" });
+    await settle();
+    // The translated words are rendered like the words they translate.
+    expect((await h.steps(runId)).get("ask")?.output).toMatchObject({ title: "Ship v2?", localized: { ko: { title: "v2 내보낼까요?", message: "검사를 통과했습니다" } } });
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    expect(approval?.localized).toEqual({ ko: { title: "v2 내보낼까요?", message: "검사를 통과했습니다" } });
+    expect(approval?.options[0]).toEqual({ id: "go", label: "Ship it", labels: { ko: "내보내기" } });
+
+    const request = sent.find((notice) => notice.event === "workflow.approval.requested");
+    expect(request?.actions?.map((action) => [action.label, action.labels])).toEqual([
+      ["Ship it", { en: "Ship it", ko: "내보내기" }],
+      ["Hold", { en: "Hold", ko: "보류" }],
+    ]);
+    expect(request?.title).toContain("Ship v2?");
+    expect(request?.localized.ko.title).toContain("v2 내보낼까요?");
+    expect(request?.localized.ko.message).toContain("내보내기 / 보류");
+
+    // The person who pressed reads Korean; the record and the English notice keep the author's words.
+    const handler = notices.actionHandler();
+    const press = { userId: "owner", payload: request?.actions?.[0]?.payload, label: "Ship it", via: "telegram" as const };
+    expect(await handler.run(press)).toBe("「내보내기」(으)로 답했습니다.");
+    await settle();
+    const decided = sent.find((notice) => notice.event === "workflow.approval.decided");
+    expect(decided?.message).toContain("Ship it");
+    expect(decided?.localized.ko.message).toContain("내보내기");
+    await expect(handler.run({ ...press, payload: request?.actions?.[1]?.payload })).rejects.toMatchObject({
+      details: { reply: "Owner 님이 이미 「내보내기」(으)로 답했습니다." },
+    });
+    // A late answer on the page or through a key carries the labels, so that screen names it in its reader's language.
+    await expect(h.service.decide(ORG, approval?.stepId ?? "", OWNER, "stop")).rejects.toMatchObject({
+      code: "APPROVAL_DECIDED",
+      details: { decision: { option: "go", label: "Ship it", labels: { ko: "내보내기" } } },
+    });
   });
 
   it("announces a failed step and the run it failed", async () => {

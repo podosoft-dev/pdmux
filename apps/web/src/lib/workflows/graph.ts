@@ -58,12 +58,19 @@ export function newEdgeId(definition: Pick<WorkflowDefinition, "edges">): string
  * nothing else. A required text stays absent so the node shows "required" until a
  * person fills it in — a placeholder value would save and then do the wrong thing.
  */
-export function defaultConfig(type: string): Record<string, unknown> {
+/** The words a new node starts with in the editor's language: an approval's two answers. */
+export interface NodeWords {
+  approve: string;
+  reject: string;
+}
+
+export function defaultConfig(type: string, words?: NodeWords): Record<string, unknown> {
   switch (type) {
     case "session.pick":
       return { want: "shell" };
     case "approval":
-      return { options: [{ id: "approve", label: "Approve" }, { id: "reject", label: "Reject" }] };
+      // Without the editor's words (a test, a script) an answer reads as its id, which is still true.
+      return { options: [{ id: "approve", label: words?.approve ?? "approve" }, { id: "reject", label: words?.reject ?? "reject" }] };
     case "condition":
       return { op: "eq" };
     case "delay":
@@ -96,11 +103,13 @@ export interface AddNodeOptions {
   position: Point;
   /** Connect the new node after this one. */
   after?: string;
+  /** The words a new node starts with, in the editor's language. */
+  words?: NodeWords;
 }
 
 export function addNode(definition: WorkflowDefinition, type: string, options: AddNodeOptions): { definition: WorkflowDefinition; id: string } {
   const id = newNodeId(definition, type);
-  const node: WorkflowNode = { id, type, config: defaultConfig(type), position: { x: Math.round(options.position.x), y: Math.round(options.position.y) } };
+  const node: WorkflowNode = { id, type, config: defaultConfig(type, options.words), position: { x: Math.round(options.position.x), y: Math.round(options.position.y) } };
   let next: WorkflowDefinition = { ...definition, nodes: [...definition.nodes, node] };
   const parent = options.after ? definition.nodes.find((candidate) => candidate.id === options.after) : undefined;
   if (parent && !isTriggerType(type)) next = connect(next, parent.id, id);
@@ -128,7 +137,7 @@ export function connect(definition: WorkflowDefinition, from: string, to: string
  * Puts a new node on an edge: `from -(when)-> new -(success)-> to`. The edge keeps its
  * condition on the first half, so an approval's "reject" branch still leads where it did.
  */
-export function insertBetween(definition: WorkflowDefinition, edgeId: string, type: string): { definition: WorkflowDefinition; id: string } | null {
+export function insertBetween(definition: WorkflowDefinition, edgeId: string, type: string, words?: NodeWords): { definition: WorkflowDefinition; id: string } | null {
   const edge = definition.edges.find((candidate) => candidate.id === edgeId);
   if (!edge || isTriggerType(type)) return null;
   const from = definition.nodes.find((node) => node.id === edge.from);
@@ -137,7 +146,7 @@ export function insertBetween(definition: WorkflowDefinition, edgeId: string, ty
   const id = newNodeId(definition, type);
   // The new node takes the target's place and everything from the target on moves down
   // a rank, so a layout somebody arranged by hand stays as they left it.
-  const node: WorkflowNode = { id, type, config: defaultConfig(type), position: { ...to.position } };
+  const node: WorkflowNode = { id, type, config: defaultConfig(type, words), position: { ...to.position } };
   const shifted = shiftDown(definition, to.id, NODE_HEIGHT + RANK_GAP);
   const kept = shifted.edges.filter((candidate) => candidate.id !== edgeId);
   const first: WorkflowEdge = { id: edge.id, from: edge.from, to: id, when: edge.when };

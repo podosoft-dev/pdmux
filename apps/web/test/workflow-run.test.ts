@@ -9,6 +9,7 @@ import { toFlowEdges, toFlowNodes } from "../src/lib/workflows/canvas-model";
 import { indexIssues } from "../src/lib/workflows/graph";
 import {
   approvalOfStep,
+  approvalShown,
   currentSteps,
   decisionText,
   findSessionPane,
@@ -231,5 +232,72 @@ describe("[TC-PDFLOW-014] Korean edge and state words read as sentences", () => 
     expect(korean.workflows.conditions.idle).toBe("유휴 상태가 되면");
     expect(korean.workflows.conditions.waiting).toBe("입력을 기다리면");
     expect(korean.workflows.values.want.idle).not.toContain("쉬");
+  });
+});
+
+describe("[TC-PDFLOW-042] an approval in the reader's language", () => {
+  const step = {
+    id: "s1",
+    nodeId: "ask",
+    status: "waiting",
+    waitingFor: "approval",
+    decision: null,
+    createdAt: "2026-12-12T00:00:00.000Z",
+    deadlineAt: null,
+    output: {
+      title: "Ship v2?",
+      message: "Checks passed",
+      localized: { ko: { title: "v2 내보낼까요?", message: "검사를 통과했습니다" } },
+      options: [{ id: "go", label: "Ship it", labels: { ko: "내보내기" } }, { id: "stop", label: "Hold" }],
+    },
+  } as unknown as WorkflowStepView;
+  const run = { id: "r1", workflowId: "w1", workflowName: "Deploy" };
+
+  it("draws the card in Korean where the author wrote Korean, and in the author's words where not", () => {
+    const approval = approvalOfStep(step, run);
+    expect(approval).not.toBeNull();
+    if (!approval) return;
+    expect(approvalShown(approval, "ko", korean.workflows.approval)).toEqual({
+      title: "v2 내보낼까요?",
+      message: "검사를 통과했습니다",
+      options: [{ id: "go", label: "내보내기" }, { id: "stop", label: "Hold" }],
+    });
+    expect(approvalShown(approval, "en", english.workflows.approval)).toEqual({
+      title: "Ship v2?",
+      message: "Checks passed",
+      options: [{ id: "go", label: "Ship it" }, { id: "stop", label: "Hold" }],
+    });
+  });
+
+  it("says pdmux's own start approval in the reader's language, not the engine's English", () => {
+    const start = {
+      kind: "start" as const,
+      title: "Start Deploy?",
+      message: "A webhook wants to start this workflow.",
+      trigger: "webhook",
+      workflowName: "Deploy",
+      options: [{ id: "approve", label: "Start" }, { id: "reject", label: "Do not start" }],
+    };
+    expect(approvalShown(start, "ko", korean.workflows.approval)).toEqual({
+      title: "Deploy 워크플로를 시작할까요?",
+      message: "웹훅이 이 워크플로를 시작하려고 합니다.",
+      options: [{ id: "approve", label: "시작" }, { id: "reject", label: "시작하지 않음" }],
+    });
+    // A start approval recorded before the engine kept its trigger still says what it asked.
+    const { trigger: _trigger, ...older } = start;
+    void _trigger;
+    expect(approvalShown(older, "ko", korean.workflows.approval).message).toBe("A webhook wants to start this workflow.");
+  });
+
+  it("names the answer in the reader's language in the run's record and in a late answer's refusal", () => {
+    const decided = { option: "go", byName: "Dana", at: "2026-12-12T00:01:00.000Z" };
+    expect(decisionText(decided, korean.workflows.runView, step.output, "ko-KR", korean.workflows.approval)).toBe("Dana 님이 「내보내기」(으)로 답함");
+    expect(decisionText(decided, english.workflows.runView, step.output, "en", english.workflows.approval)).toBe("Answered “Ship it” by Dana");
+    const late = new ApiError("APPROVAL_DECIDED", "Already answered", 409, {
+      decision: { option: "go", label: "Ship it", labels: { ko: "내보내기" }, byName: "Dana", at: decided.at },
+    });
+    expect(answeredBy(late, "ko")).toEqual({ name: "Dana", option: "내보내기" });
+    expect(workflowError(late, korean.workflows, "ko")).toBe("Dana 님이 이미 「내보내기」(으)로 답했습니다.");
+    expect(answeredBy(late, "en")).toEqual({ name: "Dana", option: "Ship it" });
   });
 });

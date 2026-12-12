@@ -13,7 +13,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { workflowsApi } from "../api";
-  import type { PendingApproval } from "../run-model";
+  import { approvalShown, type PendingApproval } from "../run-model";
   import { answeredBy, workflowError } from "../wording";
 
   let {
@@ -33,6 +33,8 @@
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
+  // The author's words in the reader's language when they wrote them, pdmux's on a start approval.
+  const shown = $derived(approvalShown(approval, i18n.locale, copy.approval));
   let busy = $state<string | null>(null);
 
   async function answer(option: { id: string; label: string }): Promise<void> {
@@ -43,7 +45,7 @@
       toast.success(fmt(copy.approval.answered, { option: option.label }));
       onAnswered?.(approval.stepId);
     } catch (cause) {
-      toast.error(workflowError(cause, copy));
+      toast.error(workflowError(cause, copy, i18n.locale));
       // Somebody else answered first: the card has nothing left to ask.
       if (answeredBy(cause)) onAnswered?.(approval.stepId);
     } finally {
@@ -58,17 +60,17 @@
       <p class="text-muted-foreground truncate text-xs" data-testid="workflow-approval-workflow">{approval.workflowName}</p>
     {/if}
     <p class="text-sm font-medium break-words" data-testid="workflow-approval-title">
-      {approval.kind === "start" ? `${copy.approval.start} · ` : ""}{approval.title}
+      {approval.kind === "start" ? `${copy.approval.start} · ` : ""}{shown.title}
     </p>
-    {#if approval.message}
-      <p class={["text-muted-foreground text-[0.8125rem] break-words whitespace-pre-line", compact && "line-clamp-3"]} data-testid="workflow-approval-message">{approval.message}</p>
+    {#if shown.message}
+      <p class={["text-muted-foreground text-[0.8125rem] break-words whitespace-pre-line", compact && "line-clamp-3"]} data-testid="workflow-approval-message">{shown.message}</p>
     {/if}
     {#if approval.deadlineAt}
       <p class="text-muted-foreground text-xs">{fmt(copy.approval.expires, { time: formatFlowDateTime(approval.deadlineAt, i18n.locale) })}</p>
     {/if}
   </div>
   <div class="flex flex-wrap items-center gap-2" role="group" aria-label={copy.approval.options}>
-    {#each approval.options as option, index (option.id)}
+    {#each shown.options as option, index (option.id)}
       <Button
         size="sm"
         variant={index === 0 ? "default" : "outline"}

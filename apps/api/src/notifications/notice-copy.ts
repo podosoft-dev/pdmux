@@ -157,8 +157,8 @@ export function noticeText(build: (copy: NoticeCopy, locale: NoticeLocale) => No
 }
 
 /** One string in every language, for an action button's `labels`. */
-export function noticeLabels(pick: (copy: NoticeCopy) => string): Record<NoticeLocale, string> {
-  return Object.fromEntries(NOTICE_LOCALES.map((locale) => [locale, pick(NOTICE_COPY[locale])])) as Record<NoticeLocale, string>;
+export function noticeLabels(pick: (copy: NoticeCopy, locale: NoticeLocale) => string): Record<NoticeLocale, string> {
+  return Object.fromEntries(NOTICE_LOCALES.map((locale) => [locale, pick(NOTICE_COPY[locale], locale)])) as Record<NoticeLocale, string>;
 }
 
 /** The language pdmux has for a language tag ("ko-KR" is Korean), English otherwise. */

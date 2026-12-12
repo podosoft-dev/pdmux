@@ -21,11 +21,13 @@
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { LOCALES, localeNames } from "#lib/i18n/messages.js";
   import { useSettings } from "#lib/settings/settings-state.svelte.js";
   import type { WorkflowEditor } from "../editor-state.svelte";
   import { changeTrigger, issueField, NODE_TYPE_ORDER, replaceNode } from "../graph";
   import { nodeIcon } from "../node-icons";
   import {
+    approvalLanguages,
     configWith,
     constraintText,
     issueText,
@@ -34,10 +36,13 @@
     programChoices,
     sessionChoices,
     tagsOf,
+    translationOf,
     typeLabel,
     withField,
+    withTranslation,
     type FieldSpec,
     type ScopedHost,
+    type TranslationPart,
   } from "../node-form";
   import { catalogOf, modelChoices } from "../programs";
   import ModelPicker from "./model-picker.svelte";
@@ -175,13 +180,30 @@
     return typeof value === "string" ? value : "";
   }
 
-  type OptionRow = { id: string; label: string };
+  // `labels` rides along untouched: renaming an option keeps what it says in other languages.
+  type OptionRow = { id: string; label: string; labels?: unknown };
   function optionsOf(value: unknown): OptionRow[] {
     if (!Array.isArray(value)) return [];
     return value.map((option) => {
       const record = option !== null && typeof option === "object" ? (option as Record<string, unknown>) : {};
-      return { id: text(record.id), label: text(record.label) };
+      return { id: text(record.id), label: text(record.label), ...(record.labels !== undefined ? { labels: record.labels } : {}) };
     });
+  }
+
+  const TITLE: TranslationPart = { kind: "words", name: "title" };
+  const MESSAGE: TranslationPart = { kind: "words", name: "message" };
+  function optionPart(id: string): TranslationPart {
+    return { kind: "option", id };
+  }
+
+  function setTranslation(language: string, part: TranslationPart, value: string): void {
+    if (!node || !editable) return;
+    update({ ...node, config: withTranslation(node.config, language, part, value) });
+  }
+
+  /** A language's own name as its catalog writes it, or its code for one the app has no catalog for. */
+  function languageName(language: string): string {
+    return localeNames[language] ?? language;
   }
 
   function setOption(index: number, part: "id" | "label", value: string): void {
@@ -196,7 +218,7 @@
     const taken = new Set(rows.map((row) => row.id));
     let n = rows.length + 1;
     while (taken.has(`option${n}`)) n++;
-    setField("options", [...rows, { id: `option${n}`, label: `Option ${n}` }]);
+    setField("options", [...rows, { id: `option${n}`, label: fmt(copy.sheet.optionDefault, { n }) }]);
   }
 
   function removeOption(index: number): void {
@@ -374,6 +396,41 @@
         <Button variant="outline" size="sm" class="w-fit" onclick={addOption}><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addOption}</Button>
       {/if}
     </div>
+  {:else if spec.widget === "localized"}
+    <!--
+      The approval's words in other languages: what a reader of that language sees on the card, in
+      the notification and in the run's record. An empty box shows the words above.
+    -->
+    {@const rows = optionsOf(current.config.options)}
+    <div class="grid gap-3" data-testid="workflow-field-localized">
+      <p class="text-muted-foreground text-xs">{copy.sheet.languagesHint}</p>
+      {#each approvalLanguages(current.config, LOCALES) as language (language)}
+        {@const group = `${id}-${language}`}
+        <div class="grid gap-2 rounded-md border p-3" role="group" aria-labelledby={group} data-testid="workflow-language" data-language={language}>
+          <p id={group} class="text-sm font-medium">{languageName(language)}</p>
+          <div class="grid gap-1.5">
+            <Label for={`${group}-title`} class="text-muted-foreground text-xs">{fieldLabel("title")}</Label>
+            <Input id={`${group}-title`} value={translationOf(current.config, language, TITLE)} placeholder={text(current.config.title)} disabled={!editable}
+              oninput={(event) => setTranslation(language, TITLE, event.currentTarget.value)} data-testid="workflow-language-title" />
+          </div>
+          <div class="grid gap-1.5">
+            <Label for={`${group}-message`} class="text-muted-foreground text-xs">{fieldLabel("message")}</Label>
+            <Textarea id={`${group}-message`} rows={2} value={translationOf(current.config, language, MESSAGE)} placeholder={text(current.config.message)} disabled={!editable}
+              oninput={(event) => setTranslation(language, MESSAGE, event.currentTarget.value)} data-testid="workflow-language-message" />
+          </div>
+          {#if rows.length > 0}
+            <div class="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5">
+              {#each rows as row, index (index)}
+                {@const option = optionPart(row.id)}
+                <Label for={`${group}-option-${index}`} class="text-muted-foreground truncate text-xs" title={row.label || row.id}>{row.label || row.id}</Label>
+                <Input id={`${group}-option-${index}`} value={translationOf(current.config, language, option)} placeholder={row.label} disabled={!editable}
+                  oninput={(event) => setTranslation(language, option, event.currentTarget.value)} data-testid="workflow-language-option" data-option={row.id} />
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/each}
+    </div>
   {/if}
 {/snippet}
 
@@ -427,7 +484,10 @@
           {@const issues = fieldProblems(spec.name)}
           <div class="grid gap-1.5" data-testid="workflow-field" data-field={spec.name} data-invalid={issues.length > 0}>
             <!-- The schedule editor labels its own controls; a second label above "Repeats" read as a stutter. -->
-            {#if spec.widget !== "schedule"}<Label for={`node-${node.id}-${spec.name}`}>{fieldLabel(spec.name)}{spec.field.required ? " *" : ""}</Label>{/if}
+            {#if spec.widget === "localized"}
+              <!-- A heading, not a label: the boxes below each have their own. -->
+              <p class="text-sm leading-none font-medium">{fieldLabel(spec.name)}</p>
+            {:else if spec.widget !== "schedule"}<Label for={`node-${node.id}-${spec.name}`}>{fieldLabel(spec.name)}{spec.field.required ? " *" : ""}</Label>{/if}
             {@render control(node, spec)}
             {#each issues as message, index (index)}<p class="text-destructive text-xs" data-testid="workflow-field-problem">{message}</p>{/each}
             {@render hint(spec)}

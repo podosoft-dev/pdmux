@@ -15,7 +15,7 @@ import {
   removeNodes,
   setEdgeCondition,
 } from "../src/lib/workflows/graph";
-import { configWith, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, withField } from "../src/lib/workflows/node-form";
+import { approvalLanguages, configWith, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
 import { COLUMN_GAP, edgePrimacy, mainPath, NODE_WIDTH, ROW_GAP, roundedPath, routeEdges, routePoints, type EdgeRoute } from "../src/lib/workflows/layout";
 import { NODE_ICONS } from "../src/lib/workflows/node-icons";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
@@ -401,5 +401,44 @@ describe("[TC-PDFLOW-039] a branch's label names the line that turns there", () 
     // A short run: its middle. A straight line: its middle.
     expect(roundedPath(routePoints({ kind: "step", y: 32 }, from, { x: 100, y: 128 })).label).toEqual({ x: 50, y: 32 });
     expect(roundedPath(routePoints({ kind: "straight" }, from, { x: 0, y: 128 })).label).toEqual({ x: 0, y: 64 });
+  });
+});
+
+describe("[TC-PDFLOW-042] an approval's other languages in the editor", () => {
+  const base = { title: "Ship?", options: [{ id: "go", label: "Ship it" }, { id: "stop", label: "Hold" }] };
+
+  it("starts a new approval with answers in the editor's language", () => {
+    const empty = { schema: WORKFLOW_SCHEMA, name: "x", nodes: [], edges: [] } as unknown as WorkflowDefinition;
+    const words = { approve: korean.workflows.sheet.defaultApprove, reject: korean.workflows.sheet.defaultReject };
+    const { definition, id } = addNode(empty, "approval", { position: { x: 0, y: 0 }, words });
+    expect(definition.nodes.find((node) => node.id === id)?.config.options).toEqual([{ id: "approve", label: "승인" }, { id: "reject", label: "거부" }]);
+  });
+
+  it("writes and clears words per language, so a cleared box falls back instead of saving nothing", () => {
+    let config: Record<string, unknown> = base;
+    config = withTranslation(config, "ko", { kind: "words", name: "title" }, "내보낼까요?");
+    config = withTranslation(config, "ko", { kind: "option", id: "go" }, "내보내기");
+    config = withTranslation(config, "ko", { kind: "option", id: "stop" }, "보류");
+    expect(config).toEqual({
+      title: "Ship?",
+      localized: { ko: { title: "내보낼까요?" } },
+      options: [{ id: "go", label: "Ship it", labels: { ko: "내보내기" } }, { id: "stop", label: "Hold", labels: { ko: "보류" } }],
+    });
+    expect(translationOf(config, "ko", { kind: "option", id: "go" })).toBe("내보내기");
+    expect(parseWorkflow({ schema: WORKFLOW_SCHEMA, name: "x", nodes: [
+      { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+      { id: "ask", type: "approval", config, position: { x: 0, y: 0 } },
+    ], edges: [{ id: "e1", from: "start", to: "ask", when: "success" }] }).ok).toBe(true);
+
+    config = withTranslation(config, "ko", { kind: "words", name: "title" }, "");
+    config = withTranslation(config, "ko", { kind: "option", id: "stop" }, "");
+    expect(config.localized).toBeUndefined();
+    expect(config.options).toEqual([{ id: "go", label: "Ship it", labels: { ko: "내보내기" } }, { id: "stop", label: "Hold" }]);
+  });
+
+  it("offers the app's languages and keeps any other the approval was written in", () => {
+    expect(approvalLanguages(base, ["en", "ko"])).toEqual(["en", "ko"]);
+    expect(approvalLanguages({ ...base, localized: { ja: { title: "出荷?" } } }, ["en", "ko"])).toEqual(["en", "ko", "ja"]);
+    expect(approvalLanguages({ options: [{ id: "go", label: "Go", labels: { de: "Los" } }] }, ["en"])).toEqual(["en", "de"]);
   });
 });

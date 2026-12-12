@@ -1,11 +1,11 @@
-import type { NotifySeverity } from "@pdmux/core";
+import { approvalOptionLabel, approvalWords, type NotifySeverity } from "@pdmux/core";
 import type { Repository } from "typeorm";
 import type { McpTier } from "../mcp/mcp-tier";
 import { refuseAction, type NotifyActionHandler } from "../notify/notify-service";
 import { AppException } from "../common/app-exception";
 import type { WorkflowEvents, WorkflowNotice, WorkflowNotifier } from "../workflows/workflow-engine";
 import type { Workflow, WorkflowDecisionVia, WorkflowRun, WorkflowRunStatus, WorkflowStep } from "../workflows/workflow.entity";
-import { fill, NOTICE_COPY, noticeLabels, noticeLocale, noticeText, type NoticeCopy } from "./notice-copy";
+import { fill, NOTICE_COPY, noticeLabels, noticeLocale, noticeText, type NoticeCopy, type NoticeLocale } from "./notice-copy";
 import type { NoticeAction, PdmuxNotices } from "./pdmux-notices";
 
 /** The notifier action an approval's buttons run. */
@@ -21,6 +21,7 @@ const LEVEL_SEVERITY: Record<WorkflowNotice["level"], NotifySeverity> = { info: 
 interface ApprovalOption {
   id: string;
   label: string;
+  labels?: Record<string, unknown>;
 }
 
 export interface WorkflowNoticeDependencies {
@@ -41,10 +42,10 @@ export interface WorkflowNoticeDependencies {
 /**
  * An approval's answer in `copy`'s language. The engine's own start approval (a webhook
  * run waiting to begin) has pdmux's words; any other approval's answers are what its
- * author typed, the same in every language.
+ * author typed, in this language when the author wrote it (`labels`), else as typed.
  */
-function optionLabel(output: Record<string, unknown> | null | undefined, option: ApprovalOption, copy: NoticeCopy): string {
-  if (output?.start !== true) return option.label;
+function optionLabel(output: Record<string, unknown> | null | undefined, option: ApprovalOption, copy: NoticeCopy, locale: NoticeLocale): string {
+  if (output?.start !== true) return approvalOptionLabel(option, locale);
   if (option.id === "approve") return copy.workflow.approval.start.approve;
   if (option.id === "reject") return copy.workflow.approval.start.reject;
   return option.label;
@@ -65,8 +66,9 @@ function optionsOf(output: Record<string, unknown> | null | undefined): Approval
   const options = Array.isArray(output?.options) ? output.options : [];
   return options.flatMap((option: unknown) => {
     if (typeof option !== "object" || option === null) return [];
-    const { id, label } = option as { id?: unknown; label?: unknown };
-    return typeof id === "string" && typeof label === "string" ? [{ id, label }] : [];
+    const { id, label, labels } = option as { id?: unknown; label?: unknown; labels?: unknown };
+    if (typeof id !== "string" || typeof label !== "string") return [];
+    return [typeof labels === "object" && labels !== null && !Array.isArray(labels) ? { id, label, labels: labels as Record<string, unknown> } : { id, label }];
   });
 }
 
@@ -130,12 +132,11 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
   approval(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null): void {
     void this.withName(run, (name) => {
       const options = optionsOf(output);
-      const authored = typeof output?.title === "string" && output.title ? output.title : null;
       const actions = options.length > 0 && options.length <= MAX_ACTIONS
         ? options.map((option): NoticeAction => ({
           handler: WORKFLOW_DECIDE_ACTION,
-          label: optionLabel(output, option, NOTICE_COPY.en),
-          labels: noticeLabels((copy) => optionLabel(output, option, copy)),
+          label: optionLabel(output, option, NOTICE_COPY.en, "en"),
+          labels: noticeLabels((copy, locale) => optionLabel(output, option, copy, locale)),
           payload: { stepId: step.id, option: option.id },
           ...(styleOf(option) ? { style: styleOf(option) } : {}),
         }))
@@ -143,11 +144,11 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
       const left = step.deadlineAt ? Math.floor((step.deadlineAt.getTime() - this.now()) / 1000) : MAX_ACTION_TTL_SECONDS;
       return this.notices.emit({
         event: "workflow.approval.requested",
-        ...noticeText((copy) => {
+        ...noticeText((copy, locale) => {
           const { approval } = copy.workflow;
           // The engine's start approval stores English words of its own; say them in this language.
-          const title = output?.start === true ? approval.start.title : (authored ?? approval.defaultTitle);
-          const answers = options.map((option) => optionLabel(output, option, copy)).join(" / ");
+          const title = output?.start === true ? approval.start.title : (approvalWords(output, locale).title ?? approval.defaultTitle);
+          const answers = options.map((option) => optionLabel(output, option, copy, locale)).join(" / ");
           const values = { workflow: name, title, options: answers };
           return {
             title: fill(approval.requested.title, values),
@@ -168,8 +169,8 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
       const chosen = optionsOf(step.output).find((candidate) => candidate.id === option);
       return this.notices.emit({
         event: "workflow.approval.decided",
-        ...noticeText((copy) => {
-          const values = { workflow: name, person: by.name, option: chosen ? optionLabel(step.output, chosen, copy) : option };
+        ...noticeText((copy, locale) => {
+          const values = { workflow: name, person: by.name, option: chosen ? optionLabel(step.output, chosen, copy, locale) : option };
           return { title: fill(copy.workflow.approval.decided.title, values), message: fill(copy.workflow.approval.decided.message, values) };
         }),
         path: `/workflows/runs/${run.id}`,
@@ -194,7 +195,8 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
       },
       // The answer goes back to the person who pressed, in their language.
       run: async ({ userId, payload, via }) => {
-        const copy = NOTICE_COPY[noticeLocale(await this.localeOf(userId))];
+        const locale = noticeLocale(await this.localeOf(userId));
+        const copy = NOTICE_COPY[locale];
         const { approval } = copy.workflow;
         const target = await this.approvalOf(payload);
         if (!target) return approval.ended;
@@ -208,17 +210,17 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
           // Answered on the run's page, through a key or with another notification's button: say who
           // and what, and leave this notification's buttons unanswered rather than claim a choice.
           const first = decisionOf(error);
-          if (first) throw this.answered(target.step, first, copy);
+          if (first) throw this.answered(target.step, first, copy, locale);
           throw error;
         }
-        return fill(approval.chose, { option: optionLabel(target.step.output, chosen, copy) });
+        return fill(approval.chose, { option: optionLabel(target.step.output, chosen, copy, locale) });
       },
     };
   }
 
-  private answered(step: WorkflowStep, decision: { option: string; byName: string }, copy: NoticeCopy): AppException {
+  private answered(step: WorkflowStep, decision: { option: string; byName: string }, copy: NoticeCopy, locale: NoticeLocale): AppException {
     const option = optionsOf(step.output).find((candidate) => candidate.id === decision.option);
-    const label = option ? optionLabel(step.output, option, copy) : decision.option;
+    const label = option ? optionLabel(step.output, option, copy, locale) : decision.option;
     return refuseAction(fill(copy.workflow.approval.answered, { person: decision.byName, option: label }), "APPROVAL_DECIDED");
   }
 

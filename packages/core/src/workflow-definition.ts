@@ -91,7 +91,12 @@ export type WorkflowFieldKind =
 	| 'options'
 	| 'sessionRef'
 	/** Any JSON value whose strings are templates; `maxLength` bounds its serialized size. */
-	| 'json';
+	| 'json'
+	/**
+	 * The node's other template fields in more languages, by language code: `{ ko: { title, message } }`.
+	 * `values` names the fields it translates and each keeps its own limits; `maxLength` bounds the languages.
+	 */
+	| 'localized';
 
 export interface WorkflowField {
 	kind: WorkflowFieldKind;
@@ -121,6 +126,11 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const INPUT_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const OPTION_ID_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
+/** A language an author writes words in: the two- or three-letter code of a locale tag ("ko" of "ko-KR"). */
+export const WORKFLOW_LANGUAGE_PATTERN = /^[a-z]{2,3}$/;
+/** Most languages one approval is written in. */
+export const WORKFLOW_LANGUAGE_LIMIT = 8;
+const OPTION_LABEL_LIMIT = 80;
 const CRON_PATTERN = /^\S+(\s+\S+){4,5}$/;
 const TIMEZONE_PATTERN = /^[A-Za-z_+\-/0-9]{1,64}$/;
 const TAG_PATTERN = /^[^\s]{1,64}$/;
@@ -250,6 +260,7 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			title: { kind: 'template', required: true, maxLength: 200 },
 			message: { kind: 'template', maxLength: 4_000 },
 			options: { kind: 'options', required: true, maxLength: 8 },
+			localized: { kind: 'localized', values: ['title', 'message'], maxLength: WORKFLOW_LANGUAGE_LIMIT },
 		},
 		branches: (config) => optionIds(config.options),
 	},
@@ -451,7 +462,15 @@ function checkTemplate(text: string, path: string, issues: Issues, at: { nodeId?
 	if (!parsed.ok) issues.add(path, 'TEMPLATE_SYNTAX', parsed.message, at);
 }
 
-function parseField(name: string, field: WorkflowField, value: unknown, path: string, issues: Issues, at: { nodeId: string }): void {
+function parseField(
+	name: string,
+	field: WorkflowField,
+	value: unknown,
+	path: string,
+	issues: Issues,
+	at: { nodeId: string },
+	siblings: Record<string, WorkflowField> = {},
+): void {
 	const fieldPath = `${path}.${name}`;
 	if (value === undefined) {
 		if (field.required) issues.add(fieldPath, 'FIELD_REQUIRED', `${name} is required`, at);
@@ -522,7 +541,7 @@ function parseField(name: string, field: WorkflowField, value: unknown, path: st
 					issues.add(optionPath, 'FIELD_INVALID', 'An option is { id, label }', at);
 					return;
 				}
-				unknownKeys(option, ['id', 'label'], optionPath, issues, at);
+				unknownKeys(option, ['id', 'label', 'labels'], optionPath, issues, at);
 				if (typeof option.id !== 'string' || !OPTION_ID_PATTERN.test(option.id) || (BASE_CONDITIONS as readonly string[]).includes(option.id)) {
 					issues.add(`${optionPath}.id`, 'FIELD_INVALID', 'An option id is lowercase letters, digits, - and _, and not success or failure', at);
 				} else if (seen.has(option.id)) {
@@ -530,11 +549,57 @@ function parseField(name: string, field: WorkflowField, value: unknown, path: st
 				} else {
 					seen.add(option.id);
 				}
-				if (typeof option.label !== 'string' || option.label.length === 0 || option.label.length > 80) {
-					issues.add(`${optionPath}.label`, 'FIELD_INVALID', 'An option label is 1 to 80 characters', at);
+				if (typeof option.label !== 'string' || option.label.length === 0 || option.label.length > OPTION_LABEL_LIMIT) {
+					issues.add(`${optionPath}.label`, 'FIELD_INVALID', `An option label is 1 to ${OPTION_LABEL_LIMIT} characters`, at);
 				}
+				if (option.labels !== undefined) optionLabelsIssues(option.labels, `${optionPath}.labels`, issues, at);
 			});
 			return;
+		}
+		case 'localized': {
+			if (!isRecord(value) || Object.keys(value).length > max) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} maps at most ${max} languages to their words`, at);
+				return;
+			}
+			const targets = field.values ?? [];
+			for (const [language, words] of Object.entries(value)) {
+				const languagePath = `${fieldPath}.${language}`;
+				if (!WORKFLOW_LANGUAGE_PATTERN.test(language)) {
+					issues.add(languagePath, 'FIELD_INVALID', 'A language is a two- or three-letter code such as ko', at);
+					continue;
+				}
+				if (!isRecord(words)) {
+					issues.add(languagePath, 'FIELD_INVALID', `${name}.${language} is { ${targets.join(', ')} }`, at);
+					continue;
+				}
+				unknownKeys(words, targets, languagePath, issues, at);
+				for (const target of targets) {
+					const text = words[target];
+					if (text === undefined) continue;
+					const limit = siblings[target]?.maxLength ?? 4_000;
+					if (typeof text !== 'string' || text.length === 0 || text.length > limit) {
+						issues.add(`${languagePath}.${target}`, 'FIELD_INVALID', `${target} must be text of 1 to ${limit} characters`, at);
+					} else {
+						checkTemplate(text, `${languagePath}.${target}`, issues, at);
+					}
+				}
+			}
+			return;
+		}
+	}
+}
+
+/** An option's labels in more languages, by language code: `{ ko: "…" }`. */
+function optionLabelsIssues(labels: unknown, path: string, issues: Issues, at: { nodeId: string }): void {
+	if (!isRecord(labels) || Object.keys(labels).length > WORKFLOW_LANGUAGE_LIMIT) {
+		issues.add(path, 'FIELD_INVALID', `An option's labels map at most ${WORKFLOW_LANGUAGE_LIMIT} languages to a label`, at);
+		return;
+	}
+	for (const [language, label] of Object.entries(labels)) {
+		if (!WORKFLOW_LANGUAGE_PATTERN.test(language)) {
+			issues.add(`${path}.${language}`, 'FIELD_INVALID', 'A language is a two- or three-letter code such as ko', at);
+		} else if (typeof label !== 'string' || label.length === 0 || label.length > OPTION_LABEL_LIMIT) {
+			issues.add(`${path}.${language}`, 'FIELD_INVALID', `An option label is 1 to ${OPTION_LABEL_LIMIT} characters`, at);
 		}
 	}
 }
@@ -621,7 +686,7 @@ function parseNode(value: unknown, index: number, issues: Issues): WorkflowNode 
 		return null;
 	}
 	unknownKeys(config, Object.keys(spec.fields), `${path}.config`, issues, at);
-	for (const [name, field] of Object.entries(spec.fields)) parseField(name, field, config[name], `${path}.config`, issues, at);
+	for (const [name, field] of Object.entries(spec.fields)) parseField(name, field, config[name], `${path}.config`, issues, at, spec.fields);
 	const position = value.position;
 	if (!isRecord(position) || !finiteNumber(position.x) || !finiteNumber(position.y)) {
 		issues.add(`${path}.position`, 'FIELD_INVALID', 'position is { x, y }', at);
@@ -829,6 +894,9 @@ function templateTexts(field: WorkflowField, value: unknown): string[] {
 	if (field.kind === 'template') return typeof value === 'string' ? [value] : [];
 	if (field.kind === 'templates') return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 	if (field.kind === 'json') return jsonStrings(value);
+	if (field.kind === 'localized' && isRecord(value)) {
+		return Object.values(value).flatMap((words) => (isRecord(words) ? Object.values(words).filter((text): text is string => typeof text === 'string') : []));
+	}
 	return [];
 }
 

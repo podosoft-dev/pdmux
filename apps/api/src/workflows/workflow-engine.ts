@@ -422,9 +422,11 @@ export function approvalDecided(step: Pick<WorkflowStep, "decision" | "output">)
   const options = Array.isArray(step.output?.options) ? (step.output.options as unknown[]) : [];
   const chosen = options.find((candidate) => isRecord(candidate) && candidate.id === decision.option);
   const label = isRecord(chosen) && typeof chosen.label === "string" && chosen.label ? chosen.label : decision.option;
+  // The label in the author's other languages too, so each screen names the answer in its reader's.
+  const labels = isRecord(chosen) && isRecord(chosen.labels) ? chosen.labels : null;
   const via = decision.via?.kind === "mcp" ? { kind: "mcp" as const, keyName: decision.via.keyName } : decision.via;
   return new AppException("APPROVAL_DECIDED", `Already answered "${label}" by ${decision.byName}`, 409, {
-    decision: { option: decision.option, label, byName: decision.byName, at: decision.at, ...(via ? { via } : {}) },
+    decision: { option: decision.option, label, ...(labels ? { labels } : {}), byName: decision.byName, at: decision.at, ...(via ? { via } : {}) },
   });
 }
 
@@ -608,6 +610,8 @@ export class WorkflowEngine {
           message: `A ${input.trigger} wants to start this workflow.`,
           options: [{ id: "approve", label: "Start" }, { id: "reject", label: "Do not start" }],
           start: true,
+          // What asked, so each screen says it in its reader's language rather than this English.
+          trigger: input.trigger,
         },
       });
       const step = await this.repos.steps.findOne({ where: { runId: id, nodeId: trigger.id } });
@@ -1842,7 +1846,40 @@ export class WorkflowEngine {
     const message = typeof node.config.message === "string" ? await this.render(run, node.config.message) : { ok: true as const, value: "" };
     if (!message.ok) return message.result;
     const options = Array.isArray(node.config.options) ? node.config.options : [];
-    return { kind: "wait", wakeKind: "approval", wakeKey: run.organizationId, deadlineAt: deadline, output: { title: title.value, message: message.value, options } };
+    const localized = await this.localizedWords(run, node.config.localized);
+    if (!localized.ok) return localized.result;
+    return {
+      kind: "wait",
+      wakeKind: "approval",
+      wakeKey: run.organizationId,
+      deadlineAt: deadline,
+      output: { title: title.value, message: message.value, options, ...(localized.value ? { localized: localized.value } : {}) },
+    };
+  }
+
+  /**
+   * The approval's words in the author's other languages, rendered like the words they translate,
+   * so each reader's card and notification shows them (`approvalWords` of `@pdmux/core`).
+   */
+  private async localizedWords(
+    run: WorkflowRun,
+    raw: unknown,
+  ): Promise<{ ok: true; value: Record<string, { title?: string; message?: string }> | null } | { ok: false; result: StepResult }> {
+    if (!isRecord(raw)) return { ok: true, value: null };
+    const value: Record<string, { title?: string; message?: string }> = {};
+    for (const [language, words] of Object.entries(raw)) {
+      if (!isRecord(words)) continue;
+      const rendered: { title?: string; message?: string } = {};
+      for (const part of ["title", "message"] as const) {
+        const text = words[part];
+        if (typeof text !== "string") continue;
+        const result = await this.render(run, text);
+        if (!result.ok) return result;
+        rendered[part] = result.value;
+      }
+      value[language] = rendered;
+    }
+    return { ok: true, value: Object.keys(value).length > 0 ? value : null };
   }
 
   private async notify(run: WorkflowRun, node: WorkflowNode): Promise<StepResult> {

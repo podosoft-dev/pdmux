@@ -124,7 +124,12 @@ export interface ApprovalView {
   kind: "start" | "step";
   title: string;
   message: string;
-  options: Array<{ id: string; label: string }>;
+  /** Each option's `label`, and its `labels` by language when the author wrote them. */
+  options: Array<{ id: string; label: string; labels?: Record<string, string> }>;
+  /** The title and message in the author's other languages (`approvalWords` of `@pdmux/core`). */
+  localized?: Record<string, { title?: string; message?: string }>;
+  /** On a start approval, what wants to start the run (`webhook`, `event`, …). */
+  trigger?: string;
   ownerName: string;
   createdAt: string;
   deadlineAt: string | null;
@@ -416,7 +421,8 @@ export class WorkflowsService {
     const names = await this.names(mine.flatMap((step) => (step.run ? [step.run.workflowId] : [])));
     return mine.map((step) => {
       const run = step.run as WorkflowRun;
-      const options = Array.isArray(step.output?.options) ? (step.output.options as Array<{ id: string; label: string }>) : [];
+      const options = Array.isArray(step.output?.options) ? (step.output.options as ApprovalView["options"]) : [];
+      const localized = step.output?.localized;
       return {
         stepId: step.id,
         runId: run.id,
@@ -427,6 +433,8 @@ export class WorkflowsService {
         title: typeof step.output?.title === "string" ? step.output.title : step.nodeId,
         message: typeof step.output?.message === "string" ? step.output.message : "",
         options,
+        ...(localized && typeof localized === "object" ? { localized: localized as ApprovalView["localized"] } : {}),
+        ...(typeof step.output?.trigger === "string" ? { trigger: step.output.trigger } : {}),
         ownerName: run.ownerName,
         createdAt: step.createdAt.toISOString(),
         deadlineAt: step.deadlineAt?.toISOString() ?? null,

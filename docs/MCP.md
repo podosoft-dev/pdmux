@@ -402,8 +402,8 @@ notification's button records `{ kind: "telegram" }` or `{ kind: "link" }` the s
 given on the run's pages has no `via`.
 
 The first answer wins. A later one, from any of these paths, is refused with
-`APPROVAL_DECIDED` (409) and `details.decision` (`option`, `label`, `byName`, `at`, and `via`
-with a key's name but never its id), so the caller learns who answered and what, rather than
+`APPROVAL_DECIDED` (409) and `details.decision` (`option`, `label`, the option's `labels` by
+language when its author wrote them, `byName`, `at`, and `via` with a key's name but never its id), so the caller learns who answered and what, rather than
 that the approval is gone. Only someone who could have answered is told.
 
 Without an allowed key, `workflow_approvals_list` returns what each approval asks, its

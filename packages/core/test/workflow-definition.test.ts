@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
+import { approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
 
 const at = { x: 0, y: 0 };
 
@@ -51,6 +51,49 @@ describe('workflow definition', () => {
 		const definition = (parsed as { definition: WorkflowDefinition }).definition;
 		const ask = definition.nodes.find((node) => node.id === 'ask');
 		expect(ask && sessionNodeOf(definition, ask)).toBe('pick');
+	});
+
+	it('[TC-PDFLOW-042] an approval is written in more languages: words per language on the node, labels per language on an option', () => {
+		const merge = (d: { nodes: Record<string, unknown>[] }): Record<string, unknown> => d.nodes.find((node) => node.id === 'merge') as Record<string, unknown>;
+		const written = mutate((d) => {
+			const config = merge(d).config as Record<string, unknown>;
+			config.localized = { ko: { title: '병합할까요?', message: '종료 코드 {{ nodes.tests.output.exitCode }}' } };
+			config.options = [{ id: 'yes', label: 'Merge', labels: { ko: '병합' } }, { id: 'no', label: 'Drop', labels: { ko: '버리기' } }];
+		});
+		expect(issuesOf(written)).toEqual([]);
+
+		const wrong = issuesOf(mutate((d) => {
+			const config = merge(d).config as Record<string, unknown>;
+			config.localized = { 'ko-KR': { title: 'x' }, en: { subject: 'x' }, ja: { message: '{{ nodes.later.output }}' } };
+			config.options = [{ id: 'yes', label: 'Merge', labels: { ko: '' } }, { id: 'no', label: 'Drop', labels: 'drop' }];
+		})).map((issue) => `${issue.path} ${issue.code}`);
+		expect(wrong).toEqual(expect.arrayContaining([
+			'nodes[6].config.localized.ko-KR FIELD_INVALID',
+			'nodes[6].config.localized.en.subject UNKNOWN_FIELD',
+			'nodes[6].config.options[0].labels.ko FIELD_INVALID',
+			'nodes[6].config.options[1].labels FIELD_INVALID',
+			// A translated template names nodes by the same rule as the words it translates.
+			'nodes[6].config.localized TEMPLATE_UNKNOWN_NODE',
+		]));
+	});
+
+	it('[TC-PDFLOW-042] a reader gets the words in their language, else the ones the approval was written with', () => {
+		const output = {
+			title: 'Ship?',
+			message: 'Checks passed',
+			localized: { ko: { title: '내보낼까요?' } },
+			options: [{ id: 'go', label: 'Ship it', labels: { ko: '내보내기' } }, { id: 'stop', label: 'Hold' }],
+		};
+		expect(workflowLanguage('ko-KR')).toBe('ko');
+		expect(workflowLanguage('x')).toBe('');
+		expect(approvalWords(output, 'ko-KR')).toEqual({ title: '내보낼까요?', message: 'Checks passed' });
+		expect(approvalWords(output, 'en')).toEqual({ title: 'Ship?', message: 'Checks passed' });
+		expect(approvalWords(output, null)).toEqual({ title: 'Ship?', message: 'Checks passed' });
+		expect(approvalOptionLabel(output.options[0], 'ko')).toBe('내보내기');
+		expect(approvalOptionLabel(output.options[0], 'en')).toBe('Ship it');
+		// No Korean label: the author's own words, not nothing.
+		expect(approvalOptionLabel(output.options[1], 'ko')).toBe('Hold');
+		expect(approvalOptionLabel({ id: 'bare' }, 'ko')).toBe('bare');
 	});
 
 	it('[TC-PDFLOW-001] a cycle is refused on every node it passes through', () => {

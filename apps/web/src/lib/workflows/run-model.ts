@@ -5,9 +5,9 @@
  * Pure, so the rules are unit-tested without a browser; the run view, the status cards
  * and the approval inbox all read a run through these and never decide it twice.
  */
-import { sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
+import { approvalOptionLabel, approvalWords, sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
-import type { WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
+import type { ApprovalOption, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
 
 /** Runs that have not finished: the status tab lists these. */
 export const ACTIVE_RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
@@ -192,7 +192,9 @@ export interface PendingApproval {
   kind: "start" | "step";
   title: string;
   message: string;
-  options: Array<{ id: string; label: string }>;
+  options: ApprovalOption[];
+  localized?: Record<string, { title?: string; message?: string }>;
+  trigger?: string;
   createdAt: string;
   deadlineAt: string | null;
 }
@@ -208,10 +210,13 @@ export function approvalOfStep(step: WorkflowStepView, run: Pick<WorkflowRunView
   const options = Array.isArray(output.options)
     ? output.options.flatMap((option: unknown) => {
         if (typeof option !== "object" || option === null) return [];
-        const { id, label } = option as { id?: unknown; label?: unknown };
-        return typeof id === "string" ? [{ id, label: typeof label === "string" && label.length > 0 ? label : id }] : [];
+        const { id, label, labels } = option as { id?: unknown; label?: unknown; labels?: unknown };
+        if (typeof id !== "string") return [];
+        const base = { id, label: typeof label === "string" && label.length > 0 ? label : id };
+        return [labels !== null && typeof labels === "object" ? { ...base, labels: labels as Record<string, string> } : base];
       })
     : [];
+  const localized = output.localized !== null && typeof output.localized === "object" ? (output.localized as PendingApproval["localized"]) : undefined;
   return {
     stepId: step.id,
     runId: run.id,
@@ -221,20 +226,62 @@ export function approvalOfStep(step: WorkflowStepView, run: Pick<WorkflowRunView
     title: typeof output.title === "string" ? output.title : step.nodeId,
     message: typeof output.message === "string" ? output.message : "",
     options,
+    ...(localized ? { localized } : {}),
+    ...(typeof output.trigger === "string" ? { trigger: output.trigger } : {}),
     createdAt: step.createdAt,
     deadlineAt: step.deadlineAt,
   };
 }
 
+/** The words pdmux says for its own start approval, which stores English words of the engine's. */
+export interface StartApprovalCopy {
+  startApprove: string;
+  startReject: string;
+  startTitle: string;
+  startBy: Record<string, string>;
+}
+
 /**
- * The label the person chose, from the options the approval asked with (its output). A decision
- * stores the option's id, which is the branch's name and not something the person read.
+ * What a reader of `locale` reads on an option: pdmux's words on the engine's start approval, else
+ * the author's label in that language when they wrote one, else the label as written.
  */
-function optionLabelOf(output: WorkflowStepView["output"], option: string): string {
+export function optionText(option: { id: string; label?: unknown; labels?: unknown }, locale: string, start: boolean, copy: StartApprovalCopy): string {
+  if (start && option.id === "approve") return copy.startApprove;
+  if (start && option.id === "reject") return copy.startReject;
+  return approvalOptionLabel(option, locale);
+}
+
+/** An approval's title, message and answers as a reader of `locale` reads them. */
+export function approvalShown(
+  approval: Pick<PendingApproval, "kind" | "title" | "message" | "options" | "localized" | "trigger" | "workflowName">,
+  locale: string,
+  copy: StartApprovalCopy,
+): { title: string; message: string; options: Array<{ id: string; label: string }> } {
+  const options = approval.options.map((option) => ({ id: option.id, label: optionText(option, locale, approval.kind === "start", copy) }));
+  if (approval.kind === "start") {
+    // A start approval written before the engine kept its trigger keeps the words it was asked with.
+    const by = approval.trigger ? copy.startBy[approval.trigger] : undefined;
+    return {
+      title: approval.workflowName ? fmt(copy.startTitle, { workflow: approval.workflowName }) : approval.title,
+      message: by ?? approval.message,
+      options,
+    };
+  }
+  const words = approvalWords(approval, locale);
+  return { title: words.title ?? approval.title, message: words.message, options };
+}
+
+/**
+ * The label the person chose, from the options the approval asked with (its output), in the
+ * reader's language. A decision stores the option's id, which is the branch's name and not
+ * something the person read.
+ */
+function optionLabelOf(output: WorkflowStepView["output"], option: string, locale: string, copy: StartApprovalCopy | null): string {
   const options = Array.isArray(output?.options) ? output.options : [];
   for (const candidate of options) {
-    if (typeof candidate !== "object" || candidate === null || !("id" in candidate) || !("label" in candidate)) continue;
-    if (candidate.id === option && typeof candidate.label === "string" && candidate.label) return candidate.label;
+    if (typeof candidate !== "object" || candidate === null || !("id" in candidate) || candidate.id !== option) continue;
+    if (copy) return optionText(candidate as { id: string }, locale, output?.start === true, copy);
+    return approvalOptionLabel(candidate, locale);
   }
   return option;
 }
@@ -256,8 +303,10 @@ export function decisionText(
   decision: NonNullable<WorkflowStepView["decision"]>,
   copy: DecisionCopy,
   output: WorkflowStepView["output"] = null,
+  locale = "",
+  start: StartApprovalCopy | null = null,
 ): string {
-  const words = { option: optionLabelOf(output, decision.option), name: decision.byName };
+  const words = { option: optionLabelOf(output, decision.option, locale, start), name: decision.byName };
   switch (decision.via?.kind) {
     case "mcp":
       return fmt(copy.decisionViaKey, { ...words, key: decision.via.keyName });

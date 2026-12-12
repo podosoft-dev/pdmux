@@ -20,12 +20,13 @@ import {
   type WorkflowField,
   type WorkflowIssue,
   type WorkflowNode,
+  workflowLanguage,
 } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized";
 
 export interface FieldSpec {
   name: string;
@@ -70,6 +71,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
       return "text";
     case "json":
       return "json";
+    case "localized":
+      return "localized";
   }
 }
 
@@ -157,6 +160,63 @@ export function withField(config: Record<string, unknown>, name: string, value: 
   if (empty) delete next[name];
   else next[name] = value;
   return next;
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+/**
+ * The languages an approval's translation boxes are shown for: the app's own, then any other
+ * the approval was already written in (from an import or MCP), so nothing written is hidden.
+ */
+export function approvalLanguages(config: Record<string, unknown>, appLocales: readonly string[]): string[] {
+  const languages = new Set(appLocales.map((locale) => workflowLanguage(locale)).filter(Boolean));
+  for (const language of Object.keys(record(config.localized))) languages.add(language);
+  for (const option of Array.isArray(config.options) ? config.options : []) {
+    for (const language of Object.keys(record(record(option).labels))) languages.add(language);
+  }
+  return [...languages];
+}
+
+/** Which translated words a box holds: the approval's title or message, or one option's label. */
+export type TranslationPart = { kind: "words"; name: "title" | "message" } | { kind: "option"; id: string };
+
+/** What a translation box shows for `language`: empty when the author wrote nothing for it. */
+export function translationOf(config: Record<string, unknown>, language: string, part: TranslationPart): string {
+  if (part.kind === "words") {
+    const text = record(record(config.localized)[language])[part.name];
+    return typeof text === "string" ? text : "";
+  }
+  const option = (Array.isArray(config.options) ? config.options : []).find((candidate) => record(candidate).id === part.id);
+  const label = record(record(option).labels)[language];
+  return typeof label === "string" ? label : "";
+}
+
+/**
+ * A config with one translated word set. An empty box removes the word, and with the last word
+ * of a language its entry, so a cleared box falls back to the words above instead of saving "".
+ */
+export function withTranslation(config: Record<string, unknown>, language: string, part: TranslationPart, value: string): Record<string, unknown> {
+  const text = value.length > 0 ? value : undefined;
+  if (part.kind === "words") {
+    const localized = { ...record(config.localized) };
+    const words = { ...record(localized[language]), [part.name]: text };
+    if (text === undefined) delete words[part.name];
+    if (Object.keys(words).length > 0) localized[language] = words;
+    else delete localized[language];
+    return withField(config, "localized", Object.keys(localized).length > 0 ? localized : undefined);
+  }
+  const options = (Array.isArray(config.options) ? config.options : []).map((option) => {
+    const current = record(option);
+    if (current.id !== part.id) return option;
+    const labels = { ...record(current.labels), [language]: text };
+    if (text === undefined) delete labels[language];
+    const rest = { ...current };
+    delete rest.labels;
+    return Object.keys(labels).length > 0 ? { ...rest, labels } : rest;
+  });
+  return withField(config, "options", options);
 }
 
 /** One item per line; blank lines dropped. */

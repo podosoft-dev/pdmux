@@ -107,6 +107,13 @@ export type WorkflowRunEdit =
   | { action: "delete"; nodeId: string }
   | { action: "insert"; nodeId: string; position: "before" | "after"; node: Omit<WorkflowNode, "id" | "position"> };
 
+/** An answer an approval offers, as its author wrote it. */
+export interface ApprovalOption {
+  id: string;
+  label: string;
+  labels?: Record<string, string>;
+}
+
 /** A question a run is waiting on: `start` asks whether it may begin, `step` is an approval node. */
 export interface WorkflowApprovalView {
   stepId: string;
@@ -117,7 +124,12 @@ export interface WorkflowApprovalView {
   kind: "start" | "step";
   title: string;
   message: string;
-  options: Array<{ id: string; label: string }>;
+  /** Each option's `label`, and its `labels` by language when the author wrote them. */
+  options: ApprovalOption[];
+  /** The title and message in the author's other languages. */
+  localized?: Record<string, { title?: string; message?: string }>;
+  /** On a start approval, what wants to start the run (`webhook`, `event`, …). */
+  trigger?: string;
   ownerName: string;
   createdAt: string;
   deadlineAt: string | null;

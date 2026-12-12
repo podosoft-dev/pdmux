@@ -83,13 +83,23 @@ fills in a form for it.
 | `session.screen` | reads the session's screen | `lines` |
 | `lease.release` | gives the session back | `released` |
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command` | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
-| `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch | `decision`, `decidedBy` |
+| `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below) | `decision`, `decidedBy` |
 | `notify` | sends a notification (`title`, `message`, `level`) wherever the notification rules send the `workflow.notify` event (below) | `title` |
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
 | `delay` | waits `ms` | `waitedMs` |
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
 | `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`; branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author` |
 | `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `status` (`from`, `to`), `comment` (`id`, `url`) |
+
+An approval is read by whoever answers it, in their language. Its author writes the words once
+and may add them in other languages, by language code: `localized` on the node
+(`{ "ko": { "title": "…", "message": "…" } }`, templates like the words they translate) and
+`labels` on an option (`{ "id": "stop", "label": "Hold", "labels": { "ko": "…" } }`). The
+card, the run's record, a notification's buttons and a late answer's refusal each pick the
+reader's language and fall back to the words as written; the editor offers a box per language.
+The branch is the option's `id` whatever language it was answered in. A new approval starts
+with its two answers in the editor's language, and pdmux's own start approval says its words in
+the reader's language.
 
 Session nodes work on the session of the nearest `session.pick` before them, or the one named in
 `config.session`. A prompt is never part of a start: it goes in only after the CLI said it is

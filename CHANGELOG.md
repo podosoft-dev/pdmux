@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- An approval can be written in more languages, and each reader sees their own. `localized`
+  on an approval node holds its title and message by language and `labels` on an option its
+  answer; the editor has a box per language. The approval card, the run's record,
+  notifications with their buttons, and a late answer's refusal pick the reader's language,
+  so a Korean reader no longer meets "Ship it" or "Hold" in a Korean sentence when the author
+  wrote Korean answers. New approvals start with "Approve" and "Reject" in the editor's
+  language, a new option's label too, and pdmux's own start approval (a webhook's run) is
+  said in the reader's language instead of English.
 - A late answer to an approval says who answered first. The run's page, the header inbox,
   MCP and a notification's button share one approval, and the first answer wins; the
   others used to hear `APPROVAL_NOT_FOUND`, or "You may not take this action" in Telegram,

@@ -2,6 +2,7 @@
  * Workflow failures in the reader's language, chosen by `error.code` and never by the
  * server's message (AGENTS.md).
  */
+import { approvalOptionLabel } from "@pdmux/core";
 import { ApiError } from "@podosoft/podokit-api-client";
 import { errorCode } from "#lib/dashboard/api.js";
 import { fmt } from "#lib/i18n/index.js";
@@ -9,8 +10,8 @@ import type { Messages } from "#lib/i18n/messages.js";
 
 type Copy = Messages["workflows"];
 
-export function workflowError(cause: unknown, copy: Copy): string {
-  const answered = answeredBy(cause);
+export function workflowError(cause: unknown, copy: Copy, locale = ""): string {
+  const answered = answeredBy(cause, locale);
   if (answered) return fmt(copy.approval.answeredBy, answered);
   const code = errorCode(cause);
   const known = copy.errors as Record<string, string>;
@@ -21,14 +22,17 @@ export function workflowError(cause: unknown, copy: Copy): string {
  * Who answered an approval first, from an `APPROVAL_DECIDED` refusal: the late answer names
  * them instead of saying only that the approval is gone.
  */
-export function answeredBy(cause: unknown): { name: string; option: string } | null {
+export function answeredBy(cause: unknown, locale = ""): { name: string; option: string } | null {
   if (!(cause instanceof ApiError) || cause.code !== "APPROVAL_DECIDED") return null;
   const details: unknown = cause.details;
   if (typeof details !== "object" || details === null || !("decision" in details)) return null;
   const decision: unknown = details.decision;
   if (typeof decision !== "object" || decision === null || !("byName" in decision) || !("label" in decision)) return null;
   const { byName, label } = decision;
-  return typeof byName === "string" && typeof label === "string" ? { name: byName, option: label } : null;
+  if (typeof byName !== "string" || typeof label !== "string") return null;
+  // The refusal carries the author's labels by language too: name the answer in the reader's.
+  const labels = "labels" in decision ? decision.labels : undefined;
+  return { name: byName, option: approvalOptionLabel({ id: label, label, labels }, locale) };
 }
 
 export function runStatusLabel(status: string, copy: Copy): string {

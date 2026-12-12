@@ -304,6 +304,12 @@ const PATTERN_ALLOW = [
 	// translated buttons, mark and timeline sentence, the strings the catalogue owns.
 	{ file: 'tests/ui/pdmux-workflow-run-edit.mobile.spec.ts', ids: ['korean'] },
 	{ file: 'apps/web/test/workflow-run-changes.test.ts', ids: ['korean'] },
+	// An approval written in more languages: the specs give its words in Korean, as an
+	// author would, and assert that a Korean reader gets them, inside the Korean notice
+	// sentences and beside the catalogue's Korean defaults.
+	{ file: 'packages/core/test/workflow-definition.test.ts', ids: ['korean'] },
+	{ file: 'apps/api/src/workflows/workflow-engine.spec.ts', ids: ['korean'] },
+	{ file: 'apps/web/test/workflow-editor.test.ts', ids: ['korean'] },
 	// PodoKit-managed specs (`podo update` / `podo add notifier`): the Korean is a
 	// multi-byte fixture or the translated string under assertion, and the private
 	// addresses are what the notifier's delivery guard must refuse.
