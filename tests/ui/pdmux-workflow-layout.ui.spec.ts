@@ -384,6 +384,49 @@ test("[TC-PDFLOW-048] the node panel's text stays inside its padding, and the te
   });
 });
 
+test("[TC-PDFLOW-050] the workflow list is a page header over one search field and a table at the page's width", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const stamp = Date.now().toString(36);
+  const names = [`list-alpha-${stamp}`, `list-beta-${stamp}`];
+  const ids: string[] = [];
+  try {
+    for (const name of names) {
+      const created = await request.post("/api/workflows", { data: { definition: { ...tall(name) } } });
+      expect(created.ok(), await created.text()).toBe(true);
+      ids.push(((await created.json()) as { id: string }).id);
+    }
+    await ready(page, "/workflows");
+    await page.screenshot({ path: test.info().outputPath("list-1440.png") });
+    const box = await rects(page, {
+      page: '[data-testid="workflows-page"]',
+      header: '[data-slot="page-header"]',
+      tabs: '[data-testid="workflows-tab-list"]',
+      search: '[data-testid="workflows-search"]',
+      table: '[data-testid="workflows-table"]',
+    });
+    // The title and its tabs are the page's head, the search and the table right under them.
+    expect(box.header!.top - box.page!.top).toBeLessThanOrEqual(16);
+    expect(box.search!.top - box.tabs!.bottom).toBeLessThanOrEqual(80);
+    // The table uses the page's width (it stopped at 1152px, leaving a gutter on a wide screen).
+    expect(box.page!.right - box.table!.right, "the table stops short of the page's edge").toBeLessThanOrEqual(25);
+    expect(box.table!.left - box.page!.left).toBeLessThanOrEqual(25);
+    // Not a filled badge: the count of runs in flight only counts (ui-changes.md).
+    const count = page.getByTestId("workflows-active-count");
+    if (await count.count()) expect((await count.getAttribute("class"))!.split(/\s+/)).not.toContain("bg-primary");
+
+    // One field finds by name.
+    const rows = page.getByTestId("workflow-row-name");
+    await page.getByTestId("workflows-search").fill(`alpha-${stamp}`);
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveText(names[0]!);
+    await page.getByTestId("workflows-search").fill(`no-such-${stamp}`);
+    await expect(rows).toHaveCount(0);
+    await expect(page.getByTestId("workflows-table")).toContainText("No workflow matches.");
+  } finally {
+    for (const id of ids) await request.delete(`/api/workflows/${id}`);
+  }
+});
+
 test.describe("on a phone", () => {
   const { defaultBrowserType: _engine, ...iphone } = devices["iPhone 13"];
   void _engine;

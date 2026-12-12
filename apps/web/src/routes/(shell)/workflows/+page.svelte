@@ -12,7 +12,6 @@
   import TypeIcon from "@lucide/svelte/icons/type";
   import UserIcon from "@lucide/svelte/icons/user";
   import ZapIcon from "@lucide/svelte/icons/zap";
-  import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import { goto, invalidate, replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { untrack } from "svelte";
@@ -36,7 +35,10 @@
   import * as Table from "#lib/components/ui/table/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
-  import PageHeading from "#lib/dashboard/components/page-heading.svelte";
+  import PageHeader from "#lib/components/page-header.svelte";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
+  import { Input } from "#lib/components/ui/input/index.js";
+  import SearchIcon from "@lucide/svelte/icons/search";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { workflowsApi } from "#lib/workflows/api.js";
@@ -82,6 +84,12 @@
   }
 
   const isAdmin = $derived(data.user.role === "admin");
+  /** One search field over the names; the table sorts and pages what it finds. */
+  let query = $state("");
+  const shown = $derived.by(() => {
+    const needle = query.trim().toLocaleLowerCase(i18n.locale);
+    return needle ? data.workflows.filter((row) => row.name.toLocaleLowerCase(i18n.locale).includes(needle)) : data.workflows;
+  });
   /** The API's rule (owner or fleet administrator), mirrored to hide controls that would 403. */
   function mayChange(row: WorkflowSummary): boolean {
     return row.ownerId === data.user.id || data.canManage;
@@ -160,32 +168,52 @@
 
 <svelte:head><title>{copy.title} · PDMux</title></svelte:head>
 
-<!-- The shell owns the viewport, so this column owns its own scrolling (ARCHITECTURE §7). -->
-<div class="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-6" data-testid="workflows-page" data-pdmux-region="page">
-  <PageHeading icon={WorkflowIcon} title={copy.title} help={copy.help} testId="workflows-title">
-    {#if data.state !== "unavailable"}
-      <div class="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" onclick={() => (importOpen = true)} data-testid="workflow-import-open">
-          <UploadIcon class="size-4" aria-hidden="true" />{copy.import}
-        </Button>
-        <Button size="sm" onclick={() => (galleryOpen = true)} data-testid="workflow-new">
-          <PlusIcon class="size-4" aria-hidden="true" />{copy.new}
-        </Button>
-      </div>
-    {/if}
-  </PageHeading>
+<!--
+  The shell owns the viewport, so this page owns its scrolling (ARCHITECTURE §7). The header and
+  its tabs stay put over the scrolling list (2026-12 redesign): the page header, then one search
+  field and the table at the page's width.
+-->
+{#snippet tabTrigger(value: string, Icon: typeof ListIcon, label: string, testId: string)}
+  <Tabs.Trigger
+    {value}
+    class="text-muted-foreground data-[state=active]:text-foreground data-[state=active]:border-foreground h-10 flex-none rounded-none border-0 border-b-2 border-transparent px-0 text-ui data-[state=active]:bg-transparent data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent"
+    data-testid={testId}
+  >
+    <Icon class="size-4" aria-hidden="true" />{label}
+    {#if value === "status" && activeCount}<span data-testid="workflows-active-count" class="bg-muted text-muted-foreground rounded-full px-1.5 text-2xs tabular-nums" aria-label={fmt(copy.board.activeCount, { count: activeCount })}>{activeCount}</span>{/if}
+  </Tabs.Trigger>
+{/snippet}
 
+<div class="flex h-full min-h-0 flex-col" data-testid="workflows-page" data-pdmux-region="page">
+  <Tabs.Root value={view} onValueChange={chooseView} class="flex min-h-0 flex-1 flex-col gap-0">
+    <div class="shrink-0 border-b px-4 pt-3 sm:px-6" data-testid="workflows-title">
+      <PageHeader title={copy.title} class="gap-1">
+        {#snippet status()}<InfoHint label={copy.title} text={copy.help} />{/snippet}
+        {#snippet actions()}
+          {#if data.state !== "unavailable"}
+            <Button variant="outline" size="sm" class="pointer-coarse:h-11" onclick={() => (importOpen = true)} data-testid="workflow-import-open">
+              <UploadIcon class="size-4" aria-hidden="true" />{copy.import}
+            </Button>
+            <Button size="sm" class="pointer-coarse:h-11" onclick={() => (galleryOpen = true)} data-testid="workflow-new">
+              <PlusIcon class="size-4" aria-hidden="true" />{copy.new}
+            </Button>
+          {/if}
+        {/snippet}
+        {#snippet tabs()}
+          {#if data.state !== "unavailable"}
+            <Tabs.List class="h-10 gap-5 rounded-none bg-transparent p-0">
+              {@render tabTrigger("list", ListIcon, copy.tabs.list, "workflows-tab-list")}
+              {@render tabTrigger("status", ActivityIcon, copy.tabs.status, "workflows-tab-status")}
+            </Tabs.List>
+          {/if}
+        {/snippet}
+      </PageHeader>
+    </div>
+
+    <div class="min-h-0 flex-1 overflow-y-auto p-4 sm:px-6">
   {#if data.state === "unavailable"}
     <Alert.Root data-testid="workflows-unavailable"><Alert.Description>{copy.unavailable}</Alert.Description></Alert.Root>
   {:else}
-    <Tabs.Root value={view} onValueChange={chooseView} class="flex min-h-0 flex-col gap-4">
-      <Tabs.List class="shrink-0">
-        <Tabs.Trigger value="list" data-testid="workflows-tab-list"><ListIcon aria-hidden="true" />{copy.tabs.list}</Tabs.Trigger>
-        <Tabs.Trigger value="status" data-testid="workflows-tab-status">
-          <ActivityIcon aria-hidden="true" />{copy.tabs.status}
-          {#if activeCount}<span data-testid="workflows-active-count" class="bg-primary text-primary-foreground rounded-full px-1.5 text-[0.6875rem] tabular-nums" aria-label={fmt(copy.board.activeCount, { count: activeCount })}>{activeCount}</span>{/if}
-        </Tabs.Trigger>
-      </Tabs.List>
       <Tabs.Content value="list" class="flex flex-col gap-4">
         {#if !data.runsEnabled}
           <Alert.Root data-testid="workflows-disabled">
@@ -199,8 +227,12 @@
         {#if data.state === "failed"}
           <Alert.Root variant="destructive" data-testid="workflows-failed"><Alert.Description>{copy.loadFailed}</Alert.Description></Alert.Root>
         {:else}
-          <div class="w-full max-w-6xl" data-testid="workflows-table">
-            <DataTable {columns} rows={data.workflows} getKey={(row) => row.id} empty={copy.empty} ariaLabel={copy.title} perPage={25}>
+          <div class="relative w-full sm:max-w-sm">
+            <SearchIcon class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" aria-hidden="true" />
+            <Input type="search" bind:value={query} placeholder={copy.search} aria-label={copy.search} class="pl-8" data-testid="workflows-search" />
+          </div>
+          <div class="w-full" data-testid="workflows-table">
+            <DataTable {columns} rows={shown} getKey={(row) => row.id} empty={query.trim() && data.workflows.length > 0 ? copy.noMatch : copy.empty} ariaLabel={copy.title} perPage={25}>
               {#snippet row(workflow, context)}
                 <Table.Cell class="max-w-0 min-w-32 font-medium">
                   <a class="block truncate hover:underline" href={`/workflows/${workflow.id}`} data-testid="workflow-row-name" data-workflow-id={workflow.id}>{workflow.name}</a>
@@ -263,8 +295,9 @@
       <Tabs.Content value="status">
         <WorkflowStatusBoard onCount={(count) => (reportedCount = count)} />
       </Tabs.Content>
-    </Tabs.Root>
   {/if}
+    </div>
+  </Tabs.Root>
 </div>
 
 <TemplateGallery bind:open={galleryOpen} />

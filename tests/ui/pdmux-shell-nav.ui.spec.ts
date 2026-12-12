@@ -168,7 +168,8 @@ test("[TC-PDWEB-061] page titles, workflow tabs, trigger kinds and run states sh
     await ready(page, "/workflows");
     const heading = page.getByRole("heading", { level: 1, name: "Workflows", exact: true });
     await expect(heading).toBeVisible();
-    await expect(heading.locator("svg[data-label-icon='page']")).toHaveAttribute("aria-hidden", "true");
+    // Page titles carry no icon (docs/DESIGN.md); the tabs keep theirs.
+    await expect(heading.locator("svg[data-label-icon='page']")).toHaveCount(0);
     // By test id: the Status tab's accessible name also carries the count of runs in flight
     // ("Status 2 running"), which other workflows on a shared stack make non-zero.
     for (const [id, word] of [["workflows-tab-list", "Workflows"], ["workflows-tab-status", "Status"]] as const) {

@@ -2365,7 +2365,9 @@
       "lastRun": "마지막 실행: {status}",
       "noRuns": "실행 없음",
       "toggle": "워크플로 목록 보이기 또는 숨기기"
-    }
+    },
+    "search": "워크플로 찾기",
+    "noMatch": "맞는 워크플로가 없습니다."
   },
   "notifyEvents": {
     "tab": "pdmux 이벤트",

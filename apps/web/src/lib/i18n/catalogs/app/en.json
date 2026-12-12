@@ -2365,7 +2365,9 @@
       "lastRun": "Last run: {status}",
       "noRuns": "No runs",
       "toggle": "Show or hide the workflow list"
-    }
+    },
+    "search": "Find a workflow",
+    "noMatch": "No workflow matches."
   },
   "notifyEvents": {
     "tab": "pdmux events",
