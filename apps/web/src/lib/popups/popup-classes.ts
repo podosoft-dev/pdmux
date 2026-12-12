@@ -20,9 +20,10 @@ export const SCRIM = "bg-scrim supports-backdrop-filter:backdrop-blur-none backd
 /**
  * The edit panel's scrim: from 1200px the panel sits over an area the shell already gives to side
  * panels (the dock's place), so nothing behind it is dimmed; below that it covers content, and the
- * scrim says so.
+ * scrim says so. The 1200px rule is in `app.extensions.css`: PodoKit's managed overlay rule is
+ * outside any layer, so a utility here cannot undo it.
  */
-export const PANEL_SCRIM = `${SCRIM} min-[1200px]:bg-transparent`;
+export const PANEL_SCRIM = SCRIM;
 
 /** The confirm: 400px, centred; a bottom sheet on a phone. */
 export const CONFIRM_CONTENT = [

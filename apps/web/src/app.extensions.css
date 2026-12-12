@@ -47,3 +47,13 @@
 @theme {
   --font-sans: "Pretendard Variable", Pretendard, ui-sans-serif, system-ui, sans-serif;
 }
+
+/* The docked edit panel (`popups/popup-classes.ts`, PANEL_SCRIM): from 1200px it sits beside the
+   page, so nothing behind it is dimmed. PodoKit's managed `app.css` gives every `*-overlay` slot
+   the scrim outside any layer, which beats the utility on the element; this rule names the
+   panel's own overlay, so it wins by specificity and only there. */
+@media (min-width: 1200px) {
+  [data-slot$="-overlay"][data-pdmux-popup-scrim="panel"] {
+    background-color: transparent;
+  }
+}
