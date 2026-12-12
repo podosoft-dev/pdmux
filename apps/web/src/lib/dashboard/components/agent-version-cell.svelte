@@ -62,11 +62,11 @@
     {#if state === "incompatible"}
       <Badge variant="destructive" data-testid={`agent-state-${host.id}`}>{stateLabel}</Badge>
     {:else if state === "outdated"}
-      <Badge variant="outline" class="text-amber-600 dark:text-amber-400" data-testid={`agent-state-${host.id}`}>
+      <Badge variant="outline" class="text-status-warning" data-testid={`agent-state-${host.id}`}>
         {stateLabel}
       </Badge>
     {:else if state === "current"}
-      <Badge variant="outline" class="text-green-600 dark:text-green-400" data-testid={`agent-state-${host.id}`}>
+      <Badge variant="outline" class="text-status-success" data-testid={`agent-state-${host.id}`}>
         {stateLabel}
       </Badge>
     {:else}

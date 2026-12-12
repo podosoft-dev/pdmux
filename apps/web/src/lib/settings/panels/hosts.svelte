@@ -556,7 +556,7 @@
         {#if !host.enabled}
           <Badge variant="secondary">{i18n.t.dash.hosts.disabled}</Badge>
         {:else if host.online}
-          <Badge variant="outline" class="text-green-600 dark:text-green-400">{i18n.t.dash.hosts.online}</Badge>
+          <Badge variant="outline" class="text-status-success">{i18n.t.dash.hosts.online}</Badge>
         {:else}
           <Badge variant="destructive">{i18n.t.dash.hosts.offline}</Badge>
         {/if}
@@ -577,7 +577,7 @@
         {#if host.lastSeenAt === null}
           <Badge
             variant="outline"
-            class="text-amber-600 dark:text-amber-400"
+            class="text-status-warning"
             data-testid={`host-never-${host.label}`}
           >
             {i18n.t.dash.hosts.neverConnected}
@@ -589,7 +589,7 @@
             {#if note}
               <Badge
                 variant={note.kind === "due" ? "destructive" : "outline"}
-                class={note.kind === "due" ? "" : "text-amber-600 dark:text-amber-400"}
+                class={note.kind === "due" ? "" : "text-status-warning"}
                 data-testid={`host-removal-${host.label}`}
               >
                 {note.kind === "due"

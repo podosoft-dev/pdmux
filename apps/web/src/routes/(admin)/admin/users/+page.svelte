@@ -474,7 +474,7 @@
             <Badge variant="outline"><LabelIcon icon={CircleCheckIcon} />{i18n.t.users.active}</Badge>
           {/if}
           {#if emailVerificationEnabled}
-            {#if user.emailVerified}<Badge variant="outline" class="text-green-600 dark:text-green-400"><LabelIcon icon={MailCheckIcon} />{i18n.t.users.verified}</Badge>{:else}<Badge variant="secondary"><LabelIcon icon={MailWarningIcon} />{i18n.t.users.unverified}</Badge>{/if}
+            {#if user.emailVerified}<Badge variant="outline" class="text-status-success"><LabelIcon icon={MailCheckIcon} />{i18n.t.users.verified}</Badge>{:else}<Badge variant="secondary"><LabelIcon icon={MailWarningIcon} />{i18n.t.users.unverified}</Badge>{/if}
           {/if}
         </div>
       </Table.Cell>
@@ -584,7 +584,7 @@
             <!-- Shown even with email verification off: a verified email is also what lets a
                  social sign-in with that address link to this account. -->
             <div class="flex flex-wrap items-center gap-2" data-testid="manage-email-verification">
-              {#if mUser?.emailVerified}<Badge variant="outline" class="text-green-600 dark:text-green-400"><LabelIcon icon={MailCheckIcon} />{i18n.t.users.verified}</Badge>
+              {#if mUser?.emailVerified}<Badge variant="outline" class="text-status-success"><LabelIcon icon={MailCheckIcon} />{i18n.t.users.verified}</Badge>
               {:else}
                 <Badge variant="secondary"><LabelIcon icon={MailWarningIcon} />{i18n.t.users.unverified}</Badge>
                 {#if emailVerificationEnabled}

@@ -112,9 +112,9 @@
   );
   const stateDot = $derived(
     hostState(host) === "online"
-      ? "bg-green-500"
+      ? "bg-status-success"
       : hostState(host) === "offline"
-        ? "bg-destructive"
+        ? "bg-status-danger"
         : "bg-muted-foreground",
   );
   // A host that never connected is not "last seen a long time ago" — it has no
@@ -809,7 +809,7 @@
               {i18n.t.dash.services.off}
             </Badge>
           {:else if service.status === "up"}
-            <Badge variant="outline" class="text-green-600 dark:text-green-400">{i18n.t.dash.services.up}</Badge>
+            <Badge variant="outline" class="text-status-success">{i18n.t.dash.services.up}</Badge>
           {:else if service.status === "down"}
             <Badge variant="destructive">{i18n.t.dash.services.down}</Badge>
           {:else}
@@ -943,7 +943,7 @@
             <!-- Not "revoked": nobody took it away, it ran out — and the fix differs. -->
             <Badge variant="outline" data-testid={`token-expired-${token.name}`}>{tokenStateLabel(token)}</Badge>
           {:else}
-            <Badge variant="outline" class="text-green-600 dark:text-green-400">{tokenStateLabel(token)}</Badge>
+            <Badge variant="outline" class="text-status-success">{tokenStateLabel(token)}</Badge>
           {/if}
         </Table.Cell>
         <!-- Same gate as the service rows: rotate and revoke are fleet-management. -->

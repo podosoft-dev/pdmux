@@ -7,7 +7,7 @@
   type Part = { text: string; tone?: "attention" | "bad" | "good" };
   let { id, icon: Icon, label, value, parts = [], note = "", href }: { id: string; icon: LucideIcon; label: string; value: string; parts?: Part[]; note?: string; href?: string } = $props();
   const toneClass = (tone: Part["tone"]): string =>
-    tone === "attention" ? ATTENTION_TEXT : tone === "bad" ? "text-destructive" : tone === "good" ? "text-green-600 dark:text-green-400" : "";
+    tone === "attention" ? ATTENTION_TEXT : tone === "bad" ? "text-status-danger" : tone === "good" ? "text-status-success" : "";
 </script>
 
 <Card.Root class="gap-2 py-4" data-testid={`overview-kpi-${id}`}>

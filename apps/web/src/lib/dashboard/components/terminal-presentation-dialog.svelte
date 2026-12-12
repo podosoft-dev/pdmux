@@ -10,6 +10,8 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import { getI18n } from "#lib/i18n/index.js";
+  /** A new tag's colour, until the person picks one. Data the user owns, not a state colour. */
+  const NEW_TAG_COLOR = "#2563eb";
 
   let { open = $bindable(false), value, onSave }: {
     open?: boolean;
@@ -49,7 +51,7 @@
       <div class="min-w-0 space-y-2">
         <div class="flex items-center justify-between gap-2">
           <Label>{i18n.t.terminalPresentation.tags}</Label>
-          <Button type="button" variant="outline" size="sm" disabled={tags.length >= TERMINAL_TAGS_MAX} onclick={() => tags = [...tags, { name: "", color: "#2563eb" }]} data-testid="terminal-tag-add">
+          <Button type="button" variant="outline" size="sm" disabled={tags.length >= TERMINAL_TAGS_MAX} onclick={() => tags = [...tags, { name: "", color: NEW_TAG_COLOR }]} data-testid="terminal-tag-add">
             <PlusIcon class="size-4" />{i18n.t.terminalPresentation.addTag}
           </Button>
         </div>

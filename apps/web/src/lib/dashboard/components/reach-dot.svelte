@@ -9,7 +9,7 @@
    * control: no focus, no hover, the state's name as its accessible name.
    */
   let { state, label, class: className = "" }: { state: "online" | "offline" | "unknown"; label: string; class?: string } = $props();
-  const tone = $derived(state === "online" ? "text-green-600 dark:text-green-400" : state === "offline" ? "text-destructive" : "text-muted-foreground");
+  const tone = $derived(state === "online" ? "text-status-success" : state === "offline" ? "text-status-danger" : "text-muted-foreground");
 </script>
 
 <span role="img" aria-label={label} title={label} class="inline-flex size-4 shrink-0 items-center justify-center {tone} {className}" data-reach={state} data-testid="reach-dot">

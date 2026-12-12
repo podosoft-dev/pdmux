@@ -276,7 +276,7 @@
 
 {#snippet statusBadge(on: boolean, label: string)}
   <Badge variant={on ? "secondary" : "outline"} class="max-w-full gap-1.5">
-    <span class={`size-1.5 shrink-0 rounded-full ${on ? "bg-green-500" : "bg-muted-foreground/40"}`}></span><span class="truncate">{label}</span>
+    <span class={`size-1.5 shrink-0 rounded-full ${on ? "bg-status-success" : "bg-muted-foreground/40"}`}></span><span class="truncate">{label}</span>
   </Badge>
 {/snippet}
 

@@ -266,7 +266,7 @@
                 {statusLabel(entry)}
               </Badge>
             {:else if entry.status === "found"}
-              <Badge variant="outline" class="text-green-600 dark:text-green-400">{statusLabel(entry)}</Badge>
+              <Badge variant="outline" class="text-status-success">{statusLabel(entry)}</Badge>
             {:else if entry.status === "pending"}
               <!-- ⚠ NOT `gitRoots.empty`. The agent scans on a timer and a changed
                    root list does not re-arm it, so a path saved a moment ago is
