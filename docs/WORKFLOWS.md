@@ -488,20 +488,20 @@ answers held in the API process.
 
 | Screen | What it shows |
 |---|---|
-| `/workflows` — list | every workflow, its trigger, switch, last run and the day's counts; the template gallery and import |
+| `/workflows` — list | every workflow, its trigger, switch, last run and the day's counts; the template gallery and import (one page header; the runs in progress are its `?tab=status` view) |
 | `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
-| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections. *Tidy up* stands the main path in one column (from the trigger, each step follows plain success or its node's first branch: an approval's first answer, `found`, `true`, `idle`) and puts every other step to its right, in the first column whose lane is free down to it. Lines run at right angles and turn only in the gaps between rows, and a card in the way is gone around; a `failure` line is dashed. A graph too tall to read whole opens at 75% from its top; the fit button shows all of it |
+| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections. *Tidy up* stands the main path in one column (from the trigger, each step follows plain success or its node's first branch: an approval's first answer, `found`, `true`, `idle`) and puts every other step to its right, in the first column whose lane is free down to it. Lines run at right angles and turn only in the gaps between rows, and a card in the way is gone around; a `failure` line is dashed. A graph too tall to read whole opens at 75% from its top; the fit button shows all of it. Since the 2026-12 redesign the editor has one 48 px header row (back, title, state, tabs, notices as chips, actions), the graph's own tools float on the canvas, and a node's settings open in a panel that docks beside the graph (400 px on a wide screen, under it on a phone) instead of covering it; from 1200 px a column of the workflows sits beside the editor |
 | Settings → AI programs | the built-in and the organization's programs, what each can be asked for, and add, change and delete for administrators ([AUTOMATION.md](AUTOMATION.md) §2.1) |
 | Settings → Connections | the organization's HTTP connections: name, base URL, methods, header names; add, change and delete for administrators. A saved header value is never shown |
-| `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first |
-| header inbox | the approvals waiting on this person, answerable in place, on every shell screen |
+| `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first. The page leads with what asks for a person (the questions, the step in focus); the graph is a 320 px card beside them on a wide screen that can be widened, and last in one column on a phone |
+| approval inbox | the approvals waiting on this person, answerable in place: on home they lead the page, the terminals toolbar holds the inbox, and on a phone it is in the head of the home tab |
 
 - **Live without polling.** The screens listen to `workflows.changed` on the shell's one stream and
   re-read REST; a reconnect (`ready`) or `resync` reads again, since a notice sent while the stream
   was down is lost. A clock only advances elapsed times.
 - **A session node reaches its session three ways**, all through the dashboard's own code: *View
   terminal* opens the dashboard's `TerminalGrid` in one cell inside a dialog, on the shell's relay;
-  *Open in dashboard* reveals the cell already showing the session, and otherwise asks before adding
+  *Open in dashboard* goes to the terminals page (`/terminals`) first and reveals the cell already showing the session, and otherwise asks before adding
   it to the first empty cell — the layout is shared by every screen of the account; *New window* is
   the same `/terminal` address a pane's detach opens.
 - **Changing a run happens on the run's screen**, for its owner or a fleet administrator. A step
@@ -512,5 +512,6 @@ answers held in the API process.
   well as the colour. A refusal because the run moved on reads it again.
 - **The inbox is drawn only where runs can start**: `workflowsEnabled` on, and not in the desktop
   shell, whose local API does not load this module.
-- On a phone the inbox hangs from the servers tab's header and stops above the bottom tabs; the
+- On a phone the inbox is in the head of the home tab (the bottom tabs are home, terminals, workflows
+  and hosts) and stops above the bottom tabs; the
   status cards and the run's graph fit 320px.
