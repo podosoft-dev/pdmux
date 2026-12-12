@@ -161,8 +161,10 @@ test("[TC-PDWEB-061] page titles, workflow tabs, trigger kinds and run states sh
     const heading = page.getByRole("heading", { level: 1, name: "Workflows", exact: true });
     await expect(heading).toBeVisible();
     await expect(heading.locator("svg[data-label-icon='page']")).toHaveAttribute("aria-hidden", "true");
-    for (const word of ["Workflows", "Status"]) {
-      await expectIconBeside(page.getByRole("tab", { name: word, exact: true }), word);
+    // By test id: the Status tab's accessible name also carries the count of runs in flight
+    // ("Status 2 running"), which other workflows on a shared stack make non-zero.
+    for (const [id, word] of [["workflows-tab-list", "Workflows"], ["workflows-tab-status", "Status"]] as const) {
+      await expectIconBeside(page.getByTestId(id), word);
     }
 
     const row = page.getByRole("row").filter({ hasText: name });
