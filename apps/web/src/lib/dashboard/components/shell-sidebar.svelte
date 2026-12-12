@@ -74,6 +74,7 @@
     onToggleCollapse,
     onMove,
     footer,
+    places = true,
   }: {
     rows: readonly ShellHostRow[];
     /** True on a phone only: the column's head, menu and foot; at desktop widths the rail has them. */
@@ -90,6 +91,11 @@
     onToggleCollapse: (hostId: string) => void;
     onMove: (from: number, to: number) => void;
     footer?: Snippet;
+    /**
+     * The column's menu of places. False when the phone's tab bar holds them (2026-12 redesign):
+     * the Hosts tab is then the hosts, not a second copy of the tabs above them.
+     */
+    places?: boolean;
   } = $props();
 
   setSidebar({ open: () => true, setOpen: () => {} });
@@ -283,7 +289,7 @@
       class={`gap-0 [scrollbar-gutter:stable] [scrollbar-width:thin] ${MORE_BELOW}`}
       style={`--pdmux-inset:${Math.max(0, 8 - gutter)}px;${listMin ? `flex:1 1 ${listMin}px` : ""}`}
     >
-      {#if chrome}
+      {#if chrome && places}
       <Sidebar.Group class="pe-(--pdmux-inset) pb-0">
         <!--
           ⚠ TWO COLUMNS, ON EVERY SCREEN (2026-12-10, the fourth sidebar review). Six rows of menu

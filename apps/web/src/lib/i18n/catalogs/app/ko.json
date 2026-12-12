@@ -2423,6 +2423,20 @@
       "days": "{n}일",
       "goToPane": "{n}번 칸으로 가기",
       "openInPane": "칸에 열기"
+    },
+    "phase": {
+      "needs": "확인 필요",
+      "working": "작업 중",
+      "done": "끝남",
+      "idle": "쉬는 중"
+    },
+    "phone": {
+      "sessions": "세션 고르기",
+      "sessionsTitle": "세션",
+      "git": "Git",
+      "files": "파일",
+      "current": "{host}의 {session}",
+      "noSession": "아직 터미널이 없습니다"
     }
   },
   "overview": {

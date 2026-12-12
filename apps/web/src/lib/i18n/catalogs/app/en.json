@@ -2423,6 +2423,20 @@
       "days": "{n}d",
       "goToPane": "Go to pane {n}",
       "openInPane": "Open in a pane"
+    },
+    "phase": {
+      "needs": "Needs you",
+      "working": "Working",
+      "done": "Done",
+      "idle": "Idle"
+    },
+    "phone": {
+      "sessions": "Choose a session",
+      "sessionsTitle": "Sessions",
+      "git": "Git",
+      "files": "Files",
+      "current": "{session} on {host}",
+      "noSession": "No terminal yet"
     }
   },
   "overview": {

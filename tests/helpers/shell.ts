@@ -81,3 +81,19 @@ export async function openSettings(page: Page, tab: string): Promise<void> {
   await page.getByTestId(`settings-tab-${tab}`).click();
   await page.getByTestId(`settings-content-${tab}`).waitFor();
 }
+
+/**
+ * A phone's region (2026-12 redesign): the bottom tabs hold the places (home, terminals,
+ * workflows, hosts), and Git and Files are toggles in the terminal's header. A toggle pressed
+ * again returns to the terminal, so this taps it only when the region is not already shown.
+ */
+export async function showPhoneView(page: Page, view: "hosts" | "terminal" | "git" | "files"): Promise<void> {
+  const shell = page.locator("[data-testid='dashboard-shell']");
+  if (view === "hosts" || view === "terminal") {
+    await page.locator(`[data-testid='shell-tab-${view}']`).click();
+  } else if ((await shell.getAttribute("data-view")) !== view) {
+    if ((await shell.getAttribute("data-view")) === "hosts") await page.locator("[data-testid='shell-tab-terminal']").click();
+    await page.locator(`[data-testid='phone-toggle-${view}']`).click();
+  }
+  await expect(shell).toHaveAttribute("data-view", view);
+}

@@ -1,0 +1,141 @@
+<script lang="ts">
+  /**
+   * The phone's terminal header (2026-12 redesign, B): which session is on screen, and the Git and
+   * Files toggles. It replaces the page arrows and the add button: on a phone the grid shows one
+   * pane, so moving between panes is choosing a session, and that happens in the session sheet
+   * this header opens. It stays while Git or Files is the view, so the toggle that opened them is
+   * where it was.
+   */
+  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
+  import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
+  import GitBranchIcon from "@lucide/svelte/icons/git-branch";
+  import PlusIcon from "@lucide/svelte/icons/plus";
+  import SparklesIcon from "@lucide/svelte/icons/sparkles";
+  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import * as Sheet from "#lib/components/ui/sheet/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import type { ShellView } from "../shell-state.svelte.js";
+  import type { ListedSession } from "../session-list.js";
+  import { sessionPhase, type SessionPhase } from "../session-phase.js";
+  import SessionPhaseMark from "./session-phase-mark.svelte";
+
+  let {
+    current,
+    sessions,
+    view,
+    notice = null,
+    onView,
+    onPick,
+    onAdd,
+  }: {
+    /** The session on screen, or null when the grid has none. */
+    current: ListedSession | null;
+    /** Every session, the ones that need a person first. */
+    sessions: readonly ListedSession[];
+    view: ShellView;
+    /** A connection problem to say instead of the session's state. */
+    notice?: string | null;
+    onView: (view: ShellView) => void;
+    onPick: (session: ListedSession) => void;
+    onAdd: (anchor: HTMLElement) => void;
+  } = $props();
+
+  const i18n = getI18n();
+  const copy = $derived(i18n.t.shellNav);
+  let open = $state(false);
+  const phase = $derived<SessionPhase>(sessionPhase(current?.activity));
+
+  function toggle(target: "git" | "files"): void {
+    onView(view === target ? "terminal" : target);
+  }
+</script>
+
+{#snippet toggles(where: "head" | "sheet")}
+  {#each [["git", GitBranchIcon, copy.phone.git], ["files", FolderTreeIcon, copy.phone.files]] as const as [id, Icon, label] (id)}
+    <Button
+      variant="ghost"
+      size="icon"
+      class={["size-11 shrink-0", view === id ? "bg-state-selected text-foreground" : "text-muted-foreground"]}
+      aria-label={label}
+      aria-pressed={view === id}
+      data-testid={`phone-toggle-${id}${where === "sheet" ? "-sheet" : ""}`}
+      onclick={() => {
+        toggle(id);
+        if (where === "sheet") open = false;
+      }}
+    >
+      <Icon class="size-5" aria-hidden="true" />
+    </Button>
+  {/each}
+{/snippet}
+
+<header class="bg-background border-line-soft flex h-11 shrink-0 items-center gap-1 border-b ps-1 pe-1" data-pdmux-region="phone-head" data-testid="phone-terminal-head">
+  <Button
+    variant="ghost"
+    class="h-11 min-w-0 flex-1 justify-start gap-2 px-2 font-normal"
+    aria-label={current ? fmt(copy.phone.current, { session: current.name, host: current.hostName }) + " — " + copy.phone.sessions : copy.phone.sessions}
+    aria-haspopup="dialog"
+    data-testid="phone-session-button"
+    onclick={() => (open = true)}
+  >
+    {#if current?.activity?.ai}<SparklesIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{:else}<SquareTerminalIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{/if}
+    <span class="text-foreground min-w-0 shrink truncate text-sm font-medium" data-testid="phone-session-name">{current?.name ?? copy.phone.noSession}</span>
+    {#if current}<span class="text-muted-foreground min-w-0 shrink-[2] truncate text-xs">{current.hostName}</span>{/if}
+    <ChevronDownIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+    {#if notice}
+      <span class="text-status-danger ms-auto shrink-0 text-xs" data-testid="phone-notice">{notice}</span>
+    {:else if current && phase !== "idle"}
+      <SessionPhaseMark {phase} age={current.activity?.age} class="ms-auto" />
+    {/if}
+  </Button>
+  {@render toggles("head")}
+  <!-- The shown pane's own buttons (output, keys, its menu) land here: `terminals/+page.svelte`. -->
+  <span class="flex shrink-0 items-center" id="pdmux-phone-pane-actions" data-testid="phone-pane-actions"></span>
+</header>
+
+<Sheet.Root bind:open>
+  <Sheet.Content side="bottom" class="max-h-[80dvh] gap-0 p-0" data-testid="phone-session-sheet">
+    <Sheet.Header class="flex-row items-center gap-1 border-b px-4 py-2">
+      <Sheet.Title class="flex-1 text-base">{copy.phone.sessionsTitle}</Sheet.Title>
+      {@render toggles("sheet")}
+      <Button
+        variant="ghost"
+        size="icon"
+        class="size-11"
+        aria-label={i18n.t.dash.addTerminal}
+        data-testid="phone-add-terminal"
+        onclick={(event: MouseEvent) => {
+          open = false;
+          onAdd(event.currentTarget as HTMLElement);
+        }}
+      >
+        <PlusIcon class="size-5" aria-hidden="true" />
+      </Button>
+    </Sheet.Header>
+    <ul class="min-h-0 flex-1 overflow-y-auto py-1 pb-[env(safe-area-inset-bottom)]" data-testid="phone-session-list">
+      {#each sessions as session (session.key)}
+        {@const rowPhase = sessionPhase(session.activity)}
+        <li>
+          <button
+            type="button"
+            class={["flex h-14 w-full min-w-0 items-center gap-3 px-4 text-start", session.selected ? "bg-state-selected" : "active:bg-state-hover"]}
+            aria-current={session.selected ? "true" : undefined}
+            data-pdmux-phone-session={session.name}
+            onclick={() => {
+              open = false;
+              onPick(session);
+            }}
+          >
+            {#if session.activity?.ai}<SparklesIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{:else}<SquareTerminalIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{/if}
+            <span class="flex min-w-0 flex-1 flex-col">
+              <span class={["truncate text-ui font-medium", session.online ? "text-foreground" : "text-muted-foreground"]}>{session.name}</span>
+              <span class="text-muted-foreground truncate text-xs">{session.hostName}{session.pane ? ` · ${fmt(copy.list.pane, { n: session.pane })}` : ""}</span>
+            </span>
+            {#if rowPhase !== "idle"}<SessionPhaseMark phase={rowPhase} age={session.activity?.age} />{/if}
+          </button>
+        </li>
+      {/each}
+    </ul>
+  </Sheet.Content>
+</Sheet.Root>

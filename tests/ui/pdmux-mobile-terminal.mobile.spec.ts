@@ -2,6 +2,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test, workerSession } from "../helpers/pdmux-test";
 import { expectOnScreen, expectViewportBound } from "../helpers/geometry";
 import { ready } from "../helpers/hydration";
+import { showPhoneView } from "../helpers/shell";
 
 /**
  * Typing at a terminal from a phone.
@@ -64,10 +65,9 @@ async function writeLayout(request: APIRequestContext, saved: SavedLayout | null
   });
 }
 
-/** Show a tab and wait for the shell to agree. */
+/** Show a region and wait for the shell to agree (tabs, or the header's Git toggle). */
 async function showTab(page: Page, view: "hosts" | "terminal" | "git"): Promise<void> {
-  await page.locator(`[data-testid='shell-tab-${view}']`).click();
-  await expect(page.locator("[data-testid='dashboard-shell']")).toHaveAttribute("data-view", view);
+  await showPhoneView(page, view);
 }
 
 /**
@@ -102,8 +102,10 @@ async function useOwnSession(page: Page, request: APIRequestContext, host: HostR
   });
   await ready(page, "/terminals");
   await showTab(page, "terminal");
-  const label = page.locator(`.pdmux-pane-label:has-text("${own}")`);
-  await expect(label).toBeVisible({ timeout: 20_000 });
+  // A phone draws no pane head (the terminal header names the session), so the pane's own label
+  // is in the page but hidden: attached and naming this worker's session is the claim.
+  const label = page.locator(`[data-pdmux-pane]:not([hidden]) .pdmux-pane-label:has-text("${own}")`);
+  await expect(label).toBeAttached({ timeout: 20_000 });
 }
 
 
@@ -145,8 +147,12 @@ test.describe("pdmux terminal on a phone", () => {
     );
     expect(cols).toBe(1);
 
-    // Page through a terminal or two, which is what the pager means here…
-    await page.locator("[data-testid='page-next']").click();
+    // Move to another terminal the phone's way (the header's session sheet), which used to be
+    // the pager…
+    await page.getByTestId("phone-session-button").click();
+    const rows = page.locator("[data-pdmux-phone-session]");
+    if (await rows.count()) await rows.last().click();
+    else await page.keyboard.press("Escape");
     await expect(cells).toHaveCount(1);
     await page.reload();
     await ready(page, "/terminals");

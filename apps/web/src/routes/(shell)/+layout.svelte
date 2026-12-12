@@ -17,7 +17,6 @@
   import { MediaQuery } from "svelte/reactivity";
   import { beforeNavigate, goto, replaceState } from "$app/navigation";
   import { page } from "$app/state";
-  import { ShellViewTabs } from "@pdmux/ui";
   import {
     cardCollapsed,
     cardPrefs,
@@ -40,7 +39,9 @@
   import ShellRail from "#lib/dashboard/components/shell-rail.svelte";
   import { dismissOnOutside } from "#lib/dashboard/popover-dismiss.svelte.ts";
   import { selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
-  import { TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
+  import { DASHBOARD_PATH, TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
+  import PhoneTabs, { type PhoneTab } from "#lib/dashboard/components/phone-tabs.svelte";
+  import { needsYouCount } from "#lib/dashboard/overview/overview-model.js";
   import { type ShellHostRow, provideHostRows } from "#lib/dashboard/host-rows.svelte.js";
   import { trackVisualViewport } from "#lib/dashboard/visual-viewport.svelte.ts";
   import { toastOffsets } from "#lib/dashboard/toast-offset.js";
@@ -284,13 +285,22 @@
     if (target?.closest("[data-pdmux-sidebar], [data-testid='toggle-sidebar'], [data-slot='dropdown-menu-content'], [role='dialog']")) return;
     shell.listFloating = false;
   }
-  const tabs = $derived([
-    { id: "hosts", label: i18n.t.dash.tabs.hosts, iconKind: "servers" as const },
-    { id: "terminal", label: i18n.t.dash.tabs.terminal, iconKind: "terminal" as const },
-    { id: "git", label: i18n.t.dash.tabs.git, iconKind: "git" as const },
-    { id: "files", label: i18n.t.dash.tabs.files, iconKind: "files" as const },
-  ]);
-
+  /** The phone's tab on screen: the route's place; on the terminal page, the servers view is Hosts. */
+  const phoneTab = $derived.by((): PhoneTab | null => {
+    const path = page.url.pathname;
+    if (path === DASHBOARD_PATH) return "home";
+    if (onTerminals) return shell.view === "hosts" ? "hosts" : "terminal";
+    if (path === "/workflows" || path.startsWith("/workflows/")) return "workflows";
+    if (path === "/hosts" || path.startsWith("/hosts/")) return "hosts";
+    return null;
+  });
+  /** The phone's Home badge: the home page's "needs you", counted by the same function. */
+  const phoneWaiting = $derived(needsYouCount(cards, approvals?.items ?? [], shell.feed.now));
+  async function choosePhoneTab(tab: PhoneTab): Promise<void> {
+    if (tab === "home") return void (await goto(DASHBOARD_PATH));
+    if (tab === "workflows") return void (await goto("/workflows"));
+    await chooseView(tab === "hosts" ? "hosts" : "terminal");
+  }
   /**
    * A Back press restores a history entry; this is the half of the loop that turns that into
    * a visible tab change.
@@ -433,6 +443,7 @@
   <ShellSidebar
     rows={cards}
     chrome={columnChrome}
+    places={false}
     workflows={workflowsShown}
     connection={shell.feed.connection.state}
     canManage={data.canManage}
@@ -464,7 +475,7 @@
 
   <!-- Last in DOM order and pinned to row 2 by CSS, so what a route renders cannot
        displace it. Hidden entirely at desktop widths. -->
-  <ShellViewTabs {tabs} active={onTerminals ? shell.view : null} {t} onSelect={chooseView} />
+  <PhoneTabs active={phoneTab} workflows={workflowsShown} waiting={phoneWaiting} onSelect={choosePhoneTab} />
   </main>
 </div>
 

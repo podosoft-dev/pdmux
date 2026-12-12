@@ -40,12 +40,13 @@ async function servers(page: import("@playwright/test").Page, request: import("@
 test.describe("[TC-PDWEB-069] the host column in the phone's servers tab", () => {
   for (const [width, height] of [[320, 568], [390, 664]] as const) {
     for (const open of [true, false]) {
-      test(`at ${width}×${height}, panel ${open ? "open" : "folded"}: two columns of whole 44px entries, the first host whole and uncovered`, async ({ page, request, baseURL }) => {
+      // The menu left the phone's column with the 2026-12 redesign: the tab bar (home, terminals,
+      // workflows, hosts) holds the places, and the Hosts tab is the hosts.
+      test(`at ${width}×${height}, panel ${open ? "open" : "folded"}: no menu, the first host whole and uncovered`, async ({ page, request, baseURL }) => {
         await page.setViewportSize({ width, height });
         await servers(page, request, baseURL, open);
         const probe = await probeColumn(page);
-        expectColumn(probe, 2);
-        expect(probe.nav.every((entry) => Math.round(entry.box.height) === 44), "touch entries are not 44px").toBe(true);
+        expectColumn(probe, 0);
         expect(probe.panelHead!.height, "the panel's header is not a fingertip tall").toBeGreaterThanOrEqual(44);
         await page.screenshot({ path: test.info().outputPath(`servers-${width}x${height}-${open ? "open" : "folded"}.png`) });
         if (open) {

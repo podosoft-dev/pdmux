@@ -39,7 +39,8 @@ test.describe.serial("pdmux VM power on a phone", () => {
     const box = await wake.boundingBox();
     expect(box?.height ?? 0, "a finger needs 44px").toBeGreaterThanOrEqual(44);
 
-    const power = pane.locator("[data-pdmux-vm-power]");
+    // A phone draws no pane head: the pane on screen lends its buttons to the terminal header.
+    const power = page.getByTestId("phone-pane-actions").locator("[data-pdmux-vm-power]");
     const trigger = await power.boundingBox();
     expect(trigger?.height ?? 0, "the header control is finger-sized on a phone").toBeGreaterThanOrEqual(44);
     await power.click();

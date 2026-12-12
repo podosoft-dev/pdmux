@@ -247,9 +247,9 @@
 	overscroll-behavior: none;
 	display: grid;
 	background: var(--pdmux-bg);
-	/* One region on screen, plus the tab bar. Both tracks explicit. */
+	/* The terminal's header (when the terminal page draws one), one region, the tab bar. */
 	grid-template-columns: minmax(0, 1fr);
-	grid-template-rows: minmax(0, 1fr) auto;
+	grid-template-rows: auto minmax(0, 1fr) auto;
 }
 
 /* `grid-area`, not `grid-row`: the column has to be pinned too, or a second child starts
@@ -257,11 +257,22 @@
 .pdmux-shell > * {
 	min-width: 0;
 	min-height: 0;
-	grid-area: 1 / 1;
+	grid-area: 2 / 1;
 }
 
 .pdmux-shell > [data-pdmux-region='tabs'] {
-	grid-area: 2 / 1;
+	grid-area: 3 / 1;
+}
+
+/* The phone's terminal header: the session on screen and the Git and Files toggles. It stays
+   while Git or Files is the view, so the toggle that opened them is where it was. */
+.pdmux-shell > [data-pdmux-region='phone-head'] {
+	grid-area: 1 / 1;
+	display: none;
+}
+
+.pdmux-shell:is([data-view='terminal'], [data-view='git'], [data-view='files']) > [data-pdmux-region='phone-head'] {
+	display: flex;
 }
 
 /* A 6px splitter is not a touch target, and a phone has no columns to split. DIRECT
@@ -423,7 +434,8 @@
 		display: flex;
 	}
 
-	.pdmux-shell > [data-pdmux-region='tabs'] {
+	.pdmux-shell > [data-pdmux-region='tabs'],
+	.pdmux-shell > [data-pdmux-region='phone-head'] {
 		display: none;
 	}
 
@@ -613,7 +625,8 @@
 
 .pdmux-tab {
 	flex: 1;
-	min-height: 48px;
+	/* 52px of row, plus the home-bar inset below (2026-12 redesign). */
+	min-height: 52px;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -1962,6 +1975,29 @@ button.pdmux-card-pane:focus-visible {
 	}
 
 	.pdmux-grid > [data-pdmux-stack='rest'] {
+		display: none;
+	}
+}
+
+/* A shell that draws the phone's terminal header (`phone-head`) shows the one pane edge to edge
+   and without its own head: the header names the session and carries the pane's buttons. The
+   head was 44px and the margins 20px, and the terminal had 69% of a 390×844 screen (2026-12). */
+@media (max-width: 899px) {
+	.pdmux-shell:has(> [data-pdmux-region='phone-head']) > [data-pdmux-region='terminal'] {
+		padding: 0;
+	}
+
+	.pdmux-shell:has(> [data-pdmux-region='phone-head']) > [data-pdmux-region='terminal'] > .pdmux-grid {
+		margin: 0;
+		gap: 0;
+	}
+
+	.pdmux-shell:has(> [data-pdmux-region='phone-head']) > [data-pdmux-region='terminal'] > .pdmux-grid > .pdmux-pane {
+		border: 0;
+		border-radius: 0;
+	}
+
+	.pdmux-shell:has(> [data-pdmux-region='phone-head']) > [data-pdmux-region='terminal'] > .pdmux-grid > .pdmux-pane > .pdmux-pane-head {
 		display: none;
 	}
 }

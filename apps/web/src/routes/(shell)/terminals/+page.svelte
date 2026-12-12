@@ -62,6 +62,13 @@
   import FilesDockPanel from "#lib/dashboard/components/files-dock.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import TerminalToolbar from "#lib/dashboard/components/terminal-toolbar.svelte";
+  import PhoneTerminalHead from "#lib/dashboard/components/phone-terminal-head.svelte";
+  import { Portal } from "bits-ui";
+  import { useHostRows } from "#lib/dashboard/host-rows.svelte.js";
+  import { managedSessions } from "#lib/dashboard/session-manager.js";
+  import { sessionListGroups, type ListedSession } from "#lib/dashboard/session-list.js";
+  import { revealSession } from "#lib/dashboard/reveal-session.js";
+  import { selectView } from "#lib/dashboard/mobile-view.svelte.js";
   import SessionTerminateDialog from "#lib/dashboard/components/session-terminate-dialog.svelte";
   import TerminalPaneActions from "#lib/dashboard/components/terminal-pane-actions.svelte";
   import TerminalPaneWarning from "#lib/dashboard/components/terminal-pane-warning.svelte";
@@ -142,6 +149,21 @@
   const soloAt = $derived(cursor ?? soloIndex(layout));
   const viewLayout = $derived(stacked.current ? soloLayout(layout, soloAt) : layout);
   const pages = $derived(pageCount(viewLayout));
+  /**
+   * The phone's sessions: the list column's rows, the ones that need a person first; the one on
+   * screen is the pane the phone shows (its local cursor), not the shared focus.
+   */
+  const hostRows = useHostRows();
+  const phoneSessions = $derived.by((): ListedSession[] => {
+    if (!stacked.current) return [];
+    const rows = hostRows();
+    const groups = sessionListGroups(rows, (row) => row.host.id, managedSessions(rows.map((row) => row.view), "", "", shell.feed.now), layout);
+    const all = [...groups.attention, ...groups.hosts.flatMap((group) => group.sessions)];
+    return all.map((session) => ({ ...session, selected: session.pane === soloAt + 1 }));
+  });
+  const phoneCurrent = $derived(phoneSessions.find((session) => session.selected) ?? null);
+  /** The slot of the pane a phone shows. */
+  const phoneSlotId = $derived(stacked.current ? (layout.slots[soloAt]?.id ?? null) : null);
   /**
    * `?gesture=1` draws the gesture readout over every pane.
    *
@@ -422,10 +444,22 @@
 {/snippet}
 
 {#snippet paneActions(actions: TerminalPaneActionContext)}
+  {#if stacked.current}
+    <!-- A phone draws no pane head (the header says which session is on screen), so the pane on
+         screen lends its buttons to the header; the others draw none. -->
+    {#if actions.slot.id === phoneSlotId}
+      <Portal to="#pdmux-phone-pane-actions">{@render paneActionButtons(actions)}</Portal>
+    {/if}
+  {:else}
+    {@render paneActionButtons(actions)}
+  {/if}
+{/snippet}
+
+{#snippet paneActionButtons(actions: TerminalPaneActionContext)}
   <TerminalPaneActions
     {actions}
     compact={stacked.current}
-    slim={!stacked.current}
+    slim
     host={hostById.get(actions.slot.hostId)}
     canManage={data.canManage}
     now={shell.feed.now}
@@ -439,7 +473,19 @@
   <VmPaneVeil host={hostById.get(actions.slot.hostId)} canManage={data.canManage} now={shell.feed.now} compact={stacked.current} />
 {/snippet}
 
+{#if stacked.current}
+  <PhoneTerminalHead
+    current={phoneCurrent}
+    sessions={phoneSessions}
+    view={shell.view}
+    notice={shell.feed.error ? i18n.t.dash.feedError : shell.relayStatus === "reconnecting" ? i18n.t.dash.terminal.reconnecting : null}
+    onView={(next) => selectView(shell, next)}
+    onPick={(session) => void revealSession(shell, session.slot, true)}
+    onAdd={(element: HTMLElement) => openPicker(null, element)}
+  />
+{/if}
 <div class="pdmux pdmux-panel" data-pdmux-region="terminal">
+  {#if !stacked.current}
   <TerminalToolbar
     {layout}
     {pages}
@@ -454,8 +500,9 @@
     onToggleFiles={() => shell.apply(toggleFiles(layout))}
     onAdd={(element: HTMLElement) => openPicker(null, element)}
     compact={stacked.current}
-    trailing={stacked.current ? undefined : inboxTool}
+    trailing={inboxTool}
   />
+  {/if}
   <TerminalGrid
     createSurface={desktopTerminalSurface}
     layout={viewLayout}

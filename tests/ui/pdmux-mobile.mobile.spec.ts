@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, test, workerSession } from "../helpers/pdmux-test";
 import { expectControlsInside, expectOnScreen, expectViewportBound } from "../helpers/geometry";
 import { ready } from "../helpers/hydration";
+import { showPhoneView } from "../helpers/shell";
 import { readLayout, seedSoloPane, writeLayout } from "../helpers/pdmux-layout";
 
 /**
@@ -109,11 +110,12 @@ test.describe("pdmux on a phone", () => {
     const tabs = page.locator("[data-testid='shell-tabs']");
     await expect(tabs).toBeVisible();
     await expectOnScreen(tabs, "view tabs");
-    await expect(tabs.locator("svg")).toHaveCount(4);
+    // Home, Terminals, (Workflows when the server has them) and Hosts: Git and Files moved into
+    // the terminal header as toggles (2026-12 redesign).
+    expect([3, 4]).toContain(await tabs.locator("svg").count());
 
     for (const view of ["hosts", "terminal", "git", "files"] as const) {
-      await page.locator(`[data-testid='shell-tab-${view}']`).click();
-      await expect(page.locator("[data-testid='dashboard-shell']")).toHaveAttribute("data-view", view);
+      await showPhoneView(page, view);
 
       // Exactly one region is on screen. Three regions sharing a phone is the state that
       // left the terminals 0px tall; one region at a time is the whole point of the bar.
@@ -121,11 +123,15 @@ test.describe("pdmux on a phone", () => {
       const shown = Object.entries(boxes).filter(([, box]) => box.h > 0);
       expect(shown.map(([name]) => name), `showing ${JSON.stringify(boxes)}`).toEqual([view]);
 
-      // …and it gets the screen minus the bar, not a slice of it.
+      // …and it gets the screen minus the bar (and the terminal header, over the terminal's
+      // regions), not a slice of it.
       const bar = await tabs.boundingBox();
+      const head = view === "hosts" ? null : await page.getByTestId("phone-terminal-head").boundingBox();
       const shell = page.viewportSize();
-      expect(boxes[view]?.h ?? 0).toBeGreaterThan((shell?.height ?? 0) - (bar?.height ?? 0) - 4);
-      await expect(page.locator(`[data-testid='shell-tab-${view}']`)).toHaveAttribute("aria-current", "page");
+      expect(boxes[view]?.h ?? 0).toBeGreaterThan((shell?.height ?? 0) - (bar?.height ?? 0) - (head?.height ?? 0) - 4);
+      // Git and Files are the terminal's: its tab stays current and the header's toggle is pressed.
+      await expect(page.locator(`[data-testid='shell-tab-${view === "hosts" ? "hosts" : "terminal"}']`)).toHaveAttribute("aria-current", "page");
+      if (view === "git" || view === "files") await expect(page.getByTestId(`phone-toggle-${view}`)).toHaveAttribute("aria-pressed", "true");
       await expectViewportBound(page);
     }
   });
@@ -136,15 +142,15 @@ test.describe("pdmux on a phone", () => {
 
     // A tab bar with no history entries makes Back leave the app — on Android that is the
     // system gesture, so it would throw away the page and every terminal on it.
-    await page.locator("[data-testid='shell-tab-hosts']").click();
-    await expect(shell).toHaveAttribute("data-view", "hosts");
-    await page.locator("[data-testid='shell-tab-git']").click();
-    await expect(shell).toHaveAttribute("data-view", "git");
-    await page.locator("[data-testid='shell-tab-files']").click();
-    await expect(shell).toHaveAttribute("data-view", "files");
+    await showPhoneView(page, "hosts");
+    await showPhoneView(page, "terminal");
+    await showPhoneView(page, "git");
+    await showPhoneView(page, "files");
 
     await page.goBack();
     await expect(shell).toHaveAttribute("data-view", "git");
+    await page.goBack();
+    await expect(shell).toHaveAttribute("data-view", "terminal");
     await page.goBack();
     await expect(shell).toHaveAttribute("data-view", "hosts");
     await page.goBack();
@@ -186,8 +192,7 @@ test.describe("pdmux on a phone", () => {
 
   test("[TC-PDUI-157] the git tab stacks the repository panel and drops what does not fit", async ({ page }) => {
     await ready(page, "/terminals");
-    await page.locator("[data-testid='shell-tab-git']").click();
-    await expect(page.locator("[data-testid='dashboard-shell']")).toHaveAttribute("data-view", "git");
+    await showPhoneView(page, "git");
 
     const refs = page.locator("[data-pdmux-refs]");
     const list = page.locator(".pdmux-graph-list");
@@ -288,8 +293,7 @@ test.describe("pdmux on a phone", () => {
      * commit within three rows. The row height is now measured and fed to the geometry.
      */
     await ready(page, "/terminals");
-    await page.locator("[data-testid='shell-tab-git']").click();
-    await expect(page.locator("[data-testid='dashboard-shell']")).toHaveAttribute("data-view", "git");
+    await showPhoneView(page, "git");
     const list = page.locator(".pdmux-graph-list");
     await expect(list).toBeVisible();
     const rowCount = await page.locator(".pdmux-graph-row").count();
@@ -358,7 +362,7 @@ test.describe("pdmux on a phone", () => {
       // Measured before this rule: 18x20 and 22x20 icon buttons — under half the 44px a
       // fingertip hits reliably.
       const targets = await page.evaluate(() =>
-        [...document.querySelectorAll<HTMLElement>(".pdmux-ico, .pdmux-btn, .pdmux-chip, [data-pdmux-host-menu], .pdmux-tab, .pdmux-key, [data-testid='terminal-toolbar'] button, [data-testid='pane-actions'] button")]
+        [...document.querySelectorAll<HTMLElement>(".pdmux-ico, .pdmux-btn, .pdmux-chip, [data-pdmux-host-menu], .pdmux-tab, .pdmux-key, [data-testid='phone-terminal-head'] button, [data-testid='pane-actions'] button")]
           .filter((el) => el.getClientRects().length > 0)
           .map((el) => ({
             id: el.dataset.testid ?? el.getAttribute("aria-label") ?? el.className,
@@ -388,16 +392,19 @@ test.describe("pdmux on a phone", () => {
       // with the pane. Split controls and the old click-mode setting are desktop clutter.
       await expect(page.locator("[data-testid^='mode-']")).toHaveCount(0);
       await expect(page.locator("[data-testid='toggle-click-action']")).toHaveCount(0);
-      await expect(page.locator("[data-testid='page-prev']")).toBeVisible();
-      await expect(page.locator("[data-testid='page-next']")).toBeVisible();
-      await expect(page.locator("[data-testid='add-terminal']")).toBeVisible();
-
-      const pane = page.locator("[data-pdmux-pane]:not([hidden])").first();
-      await expect(pane.locator("[data-pdmux-retarget]")).toBeVisible();
-      await expect(pane.locator("[data-pdmux-history]")).toBeVisible();
-      await expect(pane.locator("[data-pdmux-pane-more]")).toBeVisible();
-      await expect(pane.locator("[data-pdmux-zoom]")).toHaveCount(0);
-      await pane.locator("[data-pdmux-pane-more]").click();
+      // The terminal header (2026-12 redesign) replaced the page buttons: the session on screen
+      // opens the sheet of sessions, which also holds the add button; the pane lends the header
+      // its own buttons, and the pane head is not drawn.
+      const head = page.getByTestId("phone-terminal-head");
+      await expect(head.getByTestId("phone-session-button")).toBeVisible();
+      await expect(page.locator("[data-testid='page-prev']")).toHaveCount(0);
+      const own = head.getByTestId("phone-pane-actions");
+      await expect(own.locator("[data-pdmux-history]")).toBeVisible();
+      await expect(own.locator("[data-pdmux-pane-more]")).toBeVisible();
+      await expect(own.locator("[data-pdmux-zoom]")).toHaveCount(0);
+      await expect(page.locator("[data-pdmux-pane]:not([hidden]) .pdmux-pane-head")).toBeHidden();
+      await own.locator("[data-pdmux-pane-more]").click();
+      await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-retarget]")).toBeVisible();
       await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-scrollback-menu]")).toBeVisible();
       await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-detach]")).toBeVisible();
       await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-close]")).toBeVisible();
@@ -494,14 +501,13 @@ test.describe("pdmux on a phone", () => {
     const grid = await shellGrid(page);
     expect(grid.columns.length).toBe(1);
 
-    const toolbar = page.locator("[data-testid='terminal-toolbar']");
-    const toolbarBox = await toolbar.boundingBox();
-    expect(toolbarBox, "the mobile terminal toolbar is not laid out").not.toBeNull();
-    expect((toolbarBox?.x ?? 0) + (toolbarBox?.width ?? 0)).toBeLessThanOrEqual(320);
-    // The accessible name stays complete while the visible label yields at this width.
-    const add = page.locator("[data-testid='add-terminal']");
-    await expect(add).toHaveAttribute("aria-label", /.+/);
-    await expect(add.locator("span")).toBeHidden();
+    // The terminal header is the phone's toolbar: laid out, inside 320px, every control in it
+    // fully on screen (its pane buttons and toggles included).
+    const head = page.getByTestId("phone-terminal-head");
+    const headBox = await head.boundingBox();
+    expect(headBox, "the phone's terminal header is not laid out").not.toBeNull();
+    expect((headBox?.x ?? 0) + (headBox?.width ?? 0)).toBeLessThanOrEqual(320);
+    await expectControlsInside(head, "the phone's terminal header");
     await expectViewportBound(page);
   });
 });

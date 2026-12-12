@@ -131,15 +131,20 @@ export async function probeColumn(page: Page): Promise<ColumnProbe> {
  * host row is whole and is what a press at its centre reaches, and the host panel, open or folded,
  * starts below it.
  */
-export function expectColumn(probe: ColumnProbe, columns: 1 | 2): void {
-  for (const entry of probe.nav) {
-    expect(entry.shownPct, `the menu entry "${entry.label}" is clipped`).toBe(100);
-    expect(entry.cut, `the menu entry "${entry.label}" is cut short`).toBe(false);
+/** `columns` 0: no menu at all — a phone, whose tab bar holds the places (2026-12 redesign). */
+export function expectColumn(probe: ColumnProbe, columns: 0 | 1 | 2): void {
+  if (columns === 0) {
+    expect(probe.nav.map((entry) => entry.label), "a phone's host column still draws the menu").toEqual([]);
+  } else {
+    for (const entry of probe.nav) {
+      expect(entry.shownPct, `the menu entry "${entry.label}" is clipped`).toBe(100);
+      expect(entry.cut, `the menu entry "${entry.label}" is cut short`).toBe(false);
+    }
+    expect(probe.navColumns, "the menu is not drawn in the expected number of columns").toBe(columns);
+    // A grid: entries in one row share a top, entries in one column a left edge.
+    const tops = new Set(probe.nav.map((entry) => Math.round(entry.box.top)));
+    expect(tops.size, "the menu's rows").toBe(Math.ceil(probe.nav.length / columns));
   }
-  expect(probe.navColumns, "the menu is not drawn in the expected number of columns").toBe(columns);
-  // A grid: entries in one row share a top, entries in one column a left edge.
-  const tops = new Set(probe.nav.map((entry) => Math.round(entry.box.top)));
-  expect(tops.size, "the menu's rows").toBe(Math.ceil(probe.nav.length / columns));
 
   const host = probe.firstHost;
   expect(host, "no host row").not.toBeNull();
