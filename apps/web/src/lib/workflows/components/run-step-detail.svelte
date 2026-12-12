@@ -66,7 +66,7 @@
       </div>
       {#if step.message || step.code}
         <p class={["text-[0.8125rem] break-words", step.status === "failed" || step.status === "needs-attention" ? "text-destructive" : ""]} data-testid="workflow-step-message">
-          {step.message || copy.runView.noReason}{#if step.code} <span class="text-muted-foreground font-mono text-2xs select-text">{step.code}</span>{/if}
+          {step.message || copy.runView.noReason}{#if step.code}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{step.code}</span>{/if}
         </p>
       {/if}
       {#if session}<SessionActions {session} />{/if}
