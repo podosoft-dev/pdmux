@@ -462,7 +462,7 @@
               {...props}
               variant="ghost"
               size="icon-sm"
-              class={`size-6 shrink-0 pointer-coarse:size-11 ${REVEAL}`}
+              class={`size-7 shrink-0 pointer-coarse:size-11 ${REVEAL}`}
               aria-label={fmt(copy.hostMenu, { host: host.name })}
               data-pdmux-host-menu
             >

@@ -909,23 +909,27 @@ test.describe.serial("pdmux dashboard", () => {
    * layout and pointer decides size (ARCHITECTURE §7-1), so a desktop regression is
    * invisible to a phone test and vice versa.
    */
-  test("[TC-PDUI-167] a host row's ⋯ is a 32px target that does not grow the row", async ({ page }) => {
+  test("[TC-PDUI-167] a host row's ⋯ is as tall as the row and does not grow it", async ({ page }) => {
     /**
-     * shadcn's `SidebarMenuAction` is a 20px square; on a 32px row that is a small target
-     * beside the whole-row button that folds the host. Here it is the row's height, square,
-     * and the row stays shadcn's 32px. The touch size (44px) is the phone spec's.
+     * shadcn's `SidebarMenuAction` is a 20px square; beside the whole-row button that folds the
+     * host that is a small target. Here it is the row's height, square. The list's host row is
+     * 28px since the 2026-12 redesign (it was shadcn's 32px), and the ⋯ follows it; a 24px ⋯
+     * left 4px of the row that pressed nothing. The touch size (44px) is the phone spec's.
      */
     await ready(page, "/terminals");
     await openSidebar(page);
     const row = page.locator("[data-pdmux-sidebar] [data-pdmux-host]").first();
     await expect(row, "no host row to measure").toBeVisible();
-    await row.hover();
+    // The host's own line: the item also holds its sessions, and hovering those is not hovering the host.
+    const fold = row.locator("[data-pdmux-fold]");
+    await fold.hover();
     const trigger = row.locator("[data-pdmux-host-menu]");
     await expect(trigger).toHaveCSS("opacity", "1");
     const box = (await trigger.boundingBox())!;
-    const button = (await row.locator("[data-pdmux-fold]").boundingBox())!;
-    expect(Math.min(box.width, box.height), "the ⋯ is smaller than a 32px target").toBeGreaterThanOrEqual(32);
-    expect(Math.round(button.height), "the row grew").toBe(32);
+    const button = (await fold.boundingBox())!;
+    expect(Math.round(button.height), "the row grew").toBe(28);
+    expect(Math.round(box.width), "the ⋯ is not square").toBe(Math.round(box.height));
+    expect(Math.round(box.height), "the ⋯ is shorter than the row").toBe(Math.round(button.height));
     expect(box.y).toBeGreaterThanOrEqual(button.y - 0.5);
     expect(box.y + box.height).toBeLessThanOrEqual(button.y + button.height + 0.5);
     await expect(trigger.locator("svg"), "the ⋯ went back to being a text glyph").toHaveCount(1);
@@ -934,7 +938,7 @@ test.describe.serial("pdmux dashboard", () => {
     await expect(trigger).toHaveCSS("opacity", "0");
 
     // The menu is shadcn's, at shadcn's item size like every other menu in the app.
-    await row.hover();
+    await fold.hover();
     await trigger.click();
     await expect(page.getByTestId("host-menu").locator("[role='menuitem']").first()).toBeVisible();
     // On the menu, off the row: the `⋯` that opened it stays drawn.
