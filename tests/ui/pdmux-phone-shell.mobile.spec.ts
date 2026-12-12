@@ -40,7 +40,7 @@ async function bodyRatio(page: Page): Promise<number> {
   return box.height / page.viewportSize()!.height;
 }
 
-test("[TC-PDWEB-089] a phone's tabs are the places, the terminal header holds Git and Files, and the terminal takes the screen", async ({ page }) => {
+test("[TC-PDWEB-089] a phone's tabs are the places and the terminal header holds Git and Files", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // Workflows switched off: three places (the four-tab case is the next test).
   await mockWorkflowsSwitch(page, false);
@@ -73,10 +73,6 @@ test("[TC-PDWEB-089] a phone's tabs are the places, the terminal header holds Gi
   expect(controls.length).toBeGreaterThanOrEqual(4);
   expect(controls.filter((control) => Math.min(control.w, control.h) < 44), "header controls under 44px").toEqual([]);
 
-  // The terminal's share of the screen.
-  const tall = await bodyRatio(page);
-  expect(tall, "the terminal's body at 390×844").toBeGreaterThanOrEqual(0.75);
-
   // Git and Files are toggles: on shows the region under the same header, again returns.
   for (const view of ["git", "files"] as const) {
     const toggle = page.getByTestId(`phone-toggle-${view}`);
@@ -103,10 +99,20 @@ test("[TC-PDWEB-089] a phone's tabs are the places, the terminal header holds Gi
   await expect(sheet).toBeHidden();
   await page.getByTestId("phone-toggle-git").click();
   await expect(shell).toHaveAttribute("data-view", "terminal");
+});
 
+test("[TC-PDUI-269] the phone terminal's body takes 75% of the screen at 390×844 and 65% at 320×568", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkflowsSwitch(page, false);
+  await ready(page, "/terminals");
+  await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-view", "terminal");
+  const tall = await bodyRatio(page);
+  expect(tall, `the terminal's body is ${Math.round(tall * 100)}% of 390×844, under 75%`).toBeGreaterThanOrEqual(0.75);
   // The smallest common phone.
   await page.setViewportSize({ width: 320, height: 568 });
-  await expect.poll(() => bodyRatio(page), { message: "the terminal's body at 320×568" }).toBeGreaterThanOrEqual(0.65);
+  await expect
+    .poll(() => bodyRatio(page), { message: "the terminal's body is under 65% of 320×568" })
+    .toBeGreaterThanOrEqual(0.65);
 });
 
 test("[TC-PDWEB-089] with workflows switched on the bar has four places, each a fingertip at 320", async ({ page }) => {

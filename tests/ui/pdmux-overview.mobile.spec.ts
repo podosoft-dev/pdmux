@@ -32,7 +32,7 @@ const GONE = mockHost("overview-phone-gone", { sortOrder: 1, online: false, conn
  * with only the hosts that want looking at. Each row is a fingertip tall, the list scrolls above
  * the tab bar, and a row opens its session.
  */
-test("[TC-PDWEB-063][TC-PDWEB-064][TC-PDUI-269][TC-PDWEB-110] a phone's home groups by state, fits, and leads to the terminals", async ({ page }) => {
+test("[TC-PDWEB-063][TC-PDWEB-064][TC-PDWEB-110] a phone's home groups by state, fits, and leads to the terminals", async ({ page }) => {
   await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [...FLEET, GONE] }) : route.fallback()));
   await mockWorkflowsSwitch(page, true);
   await mockApprovals(page, 1);
