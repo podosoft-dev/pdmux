@@ -17,8 +17,9 @@
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import type { RelativeAge, TerminalSlot } from "@pdmux/core";
-  import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { ManagedSession } from "../session-manager";
+  import { disconnectedWords } from "../disconnected";
   import { sessionPhase } from "../session-phase";
   import { ATTENTION_TEXT } from "../attention";
   import type { NeedsYouItem } from "./overview-model";
@@ -27,6 +28,7 @@
     items,
     sessions,
     hosts,
+    now,
     onOpenSession,
     onOpenTerminals,
     onOpenHosts,
@@ -34,6 +36,7 @@
     items: NeedsYouItem[];
     sessions: ManagedSession[];
     hosts: { online: number; total: number };
+    now: number;
     onOpenSession: (slot: TerminalSlot) => void;
     onOpenTerminals: () => void;
     onOpenHosts: () => void;
@@ -43,6 +46,7 @@
   const copy = $derived(i18n.t.overview.phone);
   const needs = $derived(i18n.t.overview.needs);
   const phases = $derived(i18n.t.shellNav.phase);
+  const list = $derived(i18n.t.shellNav.list);
 
   // A session that needs a person is already in `items`; the other three groups take the rest.
   const working = $derived(sessions.filter((session) => sessionPhase(session.activity) === "working"));
@@ -108,7 +112,8 @@
             {:else if item.kind === "offline"}
               <a class={ROW} href={`/hosts/${encodeURIComponent(item.hostId)}`} data-pdmux-phone-row="needs">
                 <ServerOffIcon class={`${ICON} text-destructive`} aria-hidden="true" />
-                {@render body(item.hostName, `${needs.offline} · ${item.lastSeenAt ? fmt(needs.lastSeen, { time: formatDateTime(item.lastSeenAt) }) : needs.neverSeen}`)}
+                <!-- The list column's words ("disconnected 2h"), not a timestamp: a phone has no room for one. -->
+                {@render body(item.hostName, disconnectedWords(item.lastSeenAt, now, { disconnected: list.disconnected, never: list.neverConnected, days: list.days, hours: i18n.t.pdmux.pane.activity.hours, minutes: i18n.t.pdmux.pane.activity.minutes }))}
               </a>
             {:else}
               <a class={ROW} href={`/hosts/${encodeURIComponent(item.hostId)}`} data-pdmux-phone-row="needs">

@@ -96,6 +96,7 @@
     {items}
     sessions={allSessions.filter((session) => sessionPhase(session.activity) !== "needs")}
     hosts={{ online: hosts.online, total: hosts.total }}
+    {now}
     onOpenSession={open}
     onOpenTerminals={() => void goto(TERMINALS_PATH)}
     onOpenHosts={async () => { await goto(TERMINALS_PATH); selectView(shell, "hosts"); }}

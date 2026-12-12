@@ -12,3 +12,20 @@ export function disconnectedFor(lastSeenAt: string | null | undefined, now: numb
   if (hours < 48) return { unit: "hour", value: hours };
   return { unit: "day", value: Math.floor(hours / 24) };
 }
+
+/** The catalogue's words for `disconnectedWords`: templates with `{age}` and `{n}`. */
+export interface DisconnectedCopy {
+  disconnected: string;
+  never: string;
+  days: string;
+  hours: string;
+  minutes: string;
+}
+
+/** "disconnected 2h" or "never connected", the same words wherever a host that stopped answering is named. */
+export function disconnectedWords(lastSeenAt: string | null | undefined, now: number, copy: DisconnectedCopy): string {
+  const gone = disconnectedFor(lastSeenAt, now);
+  if (!gone) return copy.never;
+  const template = gone.unit === "day" ? copy.days : gone.unit === "hour" ? copy.hours : copy.minutes;
+  return copy.disconnected.replace("{age}", template.replace("{n}", String(gone.value)));
+}

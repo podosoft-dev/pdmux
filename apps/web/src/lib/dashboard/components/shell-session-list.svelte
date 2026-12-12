@@ -61,7 +61,7 @@
   import { canRename, renameSession } from "../session-rename.js";
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
   import ReachDot from "./reach-dot.svelte";
-  import { disconnectedFor } from "../disconnected.js";
+  import { disconnectedFor, disconnectedWords } from "../disconnected.js";
   import { sessionCell } from "../reveal-session.js";
   import { tick } from "svelte";
   import AttentionCount from "./attention-count.svelte";
@@ -474,7 +474,7 @@
           {@const gone = disconnectedFor(view.lastSeenAt, shell.feed.now)}
           <!-- Quiet words where an online host has its load bars: how long, not a colour. -->
           <span class="text-muted-foreground shrink-0 text-2xs whitespace-nowrap" data-pdmux-disconnected={gone ? "since" : "never"}>
-            {gone ? fmt(copy.list.disconnected, { age: fmt(gone.unit === "day" ? copy.list.days : gone.unit === "hour" ? i18n.t.pdmux.pane.activity.hours : i18n.t.pdmux.pane.activity.minutes, { n: gone.value }) }) : copy.list.neverConnected}
+            {disconnectedWords(view.lastSeenAt, shell.feed.now, { disconnected: copy.list.disconnected, never: copy.list.neverConnected, days: copy.list.days, hours: i18n.t.pdmux.pane.activity.hours, minutes: i18n.t.pdmux.pane.activity.minutes })}
           </span>
         {/if}
         {#if waitingHere > 0}
