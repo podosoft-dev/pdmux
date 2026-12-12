@@ -25,7 +25,8 @@ function tall(name: string): Record<string, unknown> {
     config: index === 0 ? {} : id === "ask" ? { title: "Go on?", options: [{ id: "go", label: "Go" }, { id: "stop", label: "Stop" }] } : { ms: 1_000 },
     position: { x: 0, y: index * 96 },
   }));
-  nodes.push({ id: "side", type: "delay", config: { ms: 1_000 }, position: { x: 300, y: 4 * 96 } });
+  // Far enough right that the docked panel covers it until the view pans.
+  nodes.push({ id: "side", type: "delay", config: { ms: 1_000 }, position: { x: 900, y: 4 * 96 } });
   const edges = main.slice(1).map((id, index) => ({ id: `e${index + 1}`, from: main[index]!, to: id, when: main[index] === "ask" ? "go" : "success" }));
   edges.push({ id: "eside", from: "ask", to: "side", when: "stop" });
   return { schema: "pdmux.workflow/v1", name, inputs: [], nodes, edges };
@@ -109,6 +110,116 @@ test("[TC-PDFLOW-044] the canvas covers at least 88% of the page on a desktop", 
   });
 });
 
+/** Opens the panel on node `id` and waits for the canvas to have narrowed and panned. */
+async function openPanel(page: Page, id: string): Promise<void> {
+  await page.locator(`[data-testid="workflow-node"][data-node-id="${id}"]`).click();
+  await expect(page.getByTestId("workflow-node-panel")).toHaveAttribute("data-node-id", id);
+  await page.waitForTimeout(500);
+}
+
+/** Whether the centre of node `id` is on screen inside the canvas and nothing covers it. */
+async function nodeInView(page: Page, id: string): Promise<{ inside: boolean; hit: boolean }> {
+  return page.evaluate((nodeId) => {
+    const card = document.querySelector(`[data-testid="workflow-node"][data-node-id="${nodeId}"]`)!.getBoundingClientRect();
+    const canvas = document.querySelector('[data-testid="workflow-canvas"]')!.getBoundingClientRect();
+    const x = card.left + card.width / 2;
+    const y = card.top + card.height / 2;
+    const inside = card.left >= canvas.left && card.right <= canvas.right && card.top >= canvas.top && card.bottom <= canvas.bottom;
+    const hit = document.elementFromPoint(x, y)?.closest(`[data-testid="workflow-node"]`)?.getAttribute("data-node-id") === nodeId;
+    return { inside, hit };
+  }, id);
+}
+
+const overlap = (a: Rect, b: Rect): boolean => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+test("[TC-PDFLOW-045] the node panel docks at the right, 400px, beside a canvas that keeps 60% of the page and the chosen card in view", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await withTallWorkflow(request, async (id) => {
+    await ready(page, `/workflows/${id}`);
+    await expect(page.getByTestId("workflow-node")).toHaveCount(11);
+    // The last card of the main path is below the first view; the side branch is right of it.
+    for (const target of ["end", "side"]) {
+      await openPanel(page, target);
+      await page.screenshot({ path: test.info().outputPath(`panel-${target}-1440.png`) });
+      const box = await rects(page, { ...EDITOR, panel: '[data-testid="workflow-node-panel"]' });
+      expect(Math.round(box.panel!.width), "the panel is not 400px").toBe(400);
+      expect(Math.round(box.panel!.right)).toBe(Math.round(box.page!.right));
+      expect(Math.round(box.panel!.top), "the panel does not start under the header").toBe(Math.round(box.canvas!.top));
+      // Docked, not laid over: the canvas narrows to end where the panel starts.
+      expect(Math.abs(box.canvas!.right - box.panel!.left), "the canvas runs under the panel").toBeLessThanOrEqual(1);
+      // 60% with the shell's list column open, 65% with it folded (design contract §7-1).
+      const folded = box.page!.width >= 1440 - 56 - 1;
+      expect(share(box.canvas!, box.page!), "the canvas is too small beside the panel").toBeGreaterThanOrEqual(folded ? 65 : 60);
+      for (const card of [box.tools!, box.zoom!]) expect(overlap(card, box.panel!), "a canvas card is under the panel").toBe(false);
+      expect(await nodeInView(page, target), `${target} is not in view beside the panel`).toEqual({ inside: true, hit: true });
+    }
+    // Not a dialog: nothing darkens or blurs the graph, and it still answers clicks.
+    await expect(page.locator('[data-slot="sheet-overlay"], [data-slot="dialog-overlay"]')).toHaveCount(0);
+    const filter = await page.getByTestId("workflow-canvas").evaluate((element) => getComputedStyle(element.closest("[data-pdmux-region]")!).backdropFilter);
+    expect(filter === "none" || filter === "").toBe(true);
+    await expect(page.getByTestId("workflow-save")).not.toHaveClass(/bg-primary(?!\/)/);
+  });
+});
+
+test("[TC-PDFLOW-046] cancel and Escape put the node back as it was, apply keeps it, and another card applies and moves the panel", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await withTallWorkflow(request, async (id) => {
+    await ready(page, `/workflows/${id}`);
+    await expect(page.getByTestId("workflow-node")).toHaveCount(11);
+    const name = page.getByTestId("workflow-node-name");
+    const card = (nodeId: string) => page.locator(`[data-testid="workflow-node"][data-node-id="${nodeId}"]`);
+
+    // Focus goes to the panel's heading, so a phone keyboard does not jump up.
+    await openPanel(page, "a");
+    await expect(page.getByTestId("workflow-node-panel-title")).toBeFocused();
+
+    // Cancel: what was typed is gone, from the graph too.
+    await name.fill("Typed then cancelled");
+    await expect(card("a")).toContainText("Typed then cancelled");
+    await page.getByTestId("workflow-node-panel-cancel").click();
+    await expect(page.getByTestId("workflow-node-panel")).toHaveCount(0);
+    await expect(card("a")).not.toContainText("Typed then cancelled");
+    await expect(page.getByTestId("workflow-dirty")).toHaveCount(0);
+    // Focus returns to the card the panel was about.
+    await expect(page.locator('.svelte-flow__node[data-id="a"]')).toBeFocused();
+
+    // Escape, from inside a field, is Cancel.
+    await openPanel(page, "a");
+    await name.fill("Typed then escaped");
+    await name.press("Escape");
+    await expect(page.getByTestId("workflow-node-panel")).toHaveCount(0);
+    await expect(card("a")).not.toContainText("Typed then escaped");
+
+    // Apply keeps it, and the draft is unsaved.
+    await openPanel(page, "a");
+    await name.fill("Kept by apply");
+    await page.getByTestId("workflow-node-panel-apply").click();
+    await expect(page.getByTestId("workflow-node-panel")).toHaveCount(0);
+    await expect(card("a")).toContainText("Kept by apply");
+    await expect(page.getByTestId("workflow-dirty")).toBeVisible();
+
+    // Another card while the panel is open: the first change is kept, the panel moves, and
+    // Cancel there takes back only what was typed there.
+    await openPanel(page, "b");
+    await name.fill("Kept by switching");
+    await openPanel(page, "c");
+    await expect(card("b")).toContainText("Kept by switching");
+    await name.fill("Cancelled on c");
+    await page.getByTestId("workflow-node-panel-cancel").click();
+    await expect(card("c")).not.toContainText("Cancelled on c");
+    await expect(card("b")).toContainText("Kept by switching");
+    await expect(card("a")).toContainText("Kept by apply");
+
+    // A change on the graph while the panel is open is not the panel's to take back.
+    await openPanel(page, "d");
+    await page.getByTestId("workflow-tidy").click();
+    await name.fill("Then cancelled");
+    await page.getByTestId("workflow-node-panel-cancel").click();
+    await expect(card("d")).not.toContainText("Then cancelled");
+    await expect(card("a")).toContainText("Kept by apply");
+  });
+});
+
 test.describe("on a phone", () => {
   const { defaultBrowserType: _engine, ...iphone } = devices["iPhone 13"];
   void _engine;
@@ -131,6 +242,29 @@ test.describe("on a phone", () => {
     await withTallWorkflow(request, async (id) => {
       const box = await opened(page, id, "editor-share-390.png");
       expect(share(box.canvas!, box.page!), "the canvas is under 80% of the page").toBeGreaterThanOrEqual(80);
+    });
+  });
+
+  test("[TC-PDFLOW-047] on a phone the node panel docks under the graph, which keeps the chosen card in view above it", async ({ page, request }) => {
+    await withTallWorkflow(request, async (id) => {
+      await ready(page, `/workflows/${id}`);
+      await expect(page.getByTestId("workflow-node")).toHaveCount(11);
+      // "e" starts in view low on the screen; the panel takes that part, and the card must stay in view above it.
+      for (const target of ["e"]) {
+        await openPanel(page, target);
+        await page.screenshot({ path: test.info().outputPath(`panel-${target}-390.png`) });
+        const box = await rects(page, { ...EDITOR, panel: '[data-testid="workflow-node-panel"]', apply: '[data-testid="workflow-node-panel-apply"]' });
+        await expect(page.getByTestId("workflow-node-panel")).toHaveAttribute("data-placement", "bottom");
+        expect(Math.abs(box.panel!.top - box.canvas!.bottom), "the panel is not right under the canvas").toBeLessThanOrEqual(1);
+        expect(Math.round(box.panel!.bottom)).toBe(Math.round(box.page!.bottom));
+        expect(box.canvas!.height, "the graph above the panel is too small to show a card").toBeGreaterThanOrEqual(120);
+        expect(overlap(box.tools!, box.panel!)).toBe(false);
+        expect(await nodeInView(page, target), `${target} is not in view above the panel`).toEqual({ inside: true, hit: true });
+        expect(box.apply!.height).toBeGreaterThanOrEqual(44);
+        expect(box.apply!.bottom).toBeLessThanOrEqual(box.page!.bottom);
+      }
+      await expect(page.locator('[data-slot="sheet-overlay"], [data-slot="dialog-overlay"]')).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     });
   });
 });

@@ -1,23 +1,28 @@
 <script lang="ts">
   /**
-   * A node's settings, in a sheet beside the graph.
+   * A node's settings, in a panel docked beside the graph (2026-12 redesign): on its right on
+   * a wide screen (400px), under it on a phone (62dvh). It is not a dialog — no scrim, no
+   * blur, no focus trap — so the graph stays in view and in reach while a node is edited, and
+   * the page narrows the canvas to make room instead of covering it.
    *
    * The form is generated from the node type's spec (`nodeFields`), and every change goes
    * straight into the draft, which `parseWorkflow` judges at once: the problems shown
    * under a field are the parser's, filed by the path it reported (`issueField`). There
-   * is no "apply" — the draft is what the graph shows and what Save sends.
+   * the draft is what the graph shows and what Save sends. Cancel (and Escape, and the close
+   * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
+   * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
   import { isTriggerType, WORKFLOW_NODE_TYPES, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import XIcon from "@lucide/svelte/icons/x";
+  import { tick } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Checkbox } from "#lib/components/ui/checkbox/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
-  import * as Sheet from "#lib/components/ui/sheet/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -50,29 +55,36 @@
   import ScheduleEditor from "./schedule-editor.svelte";
 
   let {
-    open = $bindable(false),
     editor,
     nodeId,
     hosts,
     editable,
     canManage = false,
+    placement = "side",
     onDeleteNode,
+    onCancel,
+    onApply,
     apply,
     notice,
   }: {
-    open?: boolean;
     editor: WorkflowEditor;
     nodeId: string | null;
     hosts: readonly ScopedHost[];
     editable: boolean;
     /** May define a new AI program from the program field. */
     canManage?: boolean;
+    /** Beside the graph (a wide screen) or under it (a phone). */
+    placement?: "side" | "bottom";
     onDeleteNode: (id: string) => void;
+    /** Cancel, Escape and the close button: the page puts back what the panel changed and closes it. */
+    onCancel: () => void;
+    /** Apply: keep the change and close. */
+    onApply: () => void;
     /**
-     * Where the sheet edits something other than a draft that Save sends — a step of a
-     * running run — the footer's button applies it instead of closing the sheet.
+     * Where the panel edits something other than a draft that Save sends — a step of a
+     * running run — Apply sends it, under this label, and stays open until that succeeds.
      */
-    apply?: { label: string; busy: boolean; onApply: () => void };
+    apply?: { label: string; busy: boolean };
     /** A line above the form saying what the change applies to. */
     notice?: string;
   } = $props();
@@ -99,7 +111,16 @@
   const programOf = (current: WorkflowNode) => catalog.find((program) => program.id === text(current.config.program));
   const triggerTypes = NODE_TYPE_ORDER.filter((type) => isTriggerType(type));
   const UNSET = "__unset__";
-  let content = $state<HTMLElement | null>(null);
+  let heading = $state<HTMLElement | null>(null);
+  let root = $state<HTMLElement | null>(null);
+  /** The heading takes focus whenever the panel opens on a node, or switches to another. */
+  let focused: string | null = null;
+  $effect(() => {
+    const id = node?.id ?? null;
+    if (!id || id === focused || !heading) return;
+    focused = id;
+    void tick().then(() => heading?.focus({ preventScroll: true }));
+  });
   /** Widgets a person types into; a choice from a list needs no length or range hint. */
   const TYPED_WIDGETS = new Set(["text", "textarea", "number", "lines", "tags"]);
 
@@ -434,33 +455,49 @@
   {/if}
 {/snippet}
 
-<Sheet.Root bind:open>
-  <!--
-    Focus goes to the sheet itself, not its first field: on a phone a focused input
-    raises the keyboard over the form the person opened to read.
-  -->
-  <Sheet.Content
-    bind:ref={content}
-    side="right"
-    class="w-full gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md"
-    tabindex={-1}
-    onOpenAutoFocus={(event) => {
-      event.preventDefault();
-      content?.focus();
-    }}
-    data-testid="workflow-node-sheet"
+<!-- Escape cancels while focus is in the panel; a menu or dialog it opened takes its own Escape first. -->
+<svelte:window
+  onkeydown={(event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || !root || !(event.target instanceof Node) || !root.contains(event.target)) return;
+    event.preventDefault();
+    onCancel();
+  }}
+/>
+
+<!--
+  Focus goes to the panel's heading, not its first field: on a phone a focused input raises
+  the keyboard over the form the person opened to read.
+-->
+{#if node}
+  {@const Icon = nodeIcon(node.type)}
+  <aside
+    class={[
+      "bg-background flex min-h-0 shrink-0 flex-col",
+      placement === "side" ? "w-[400px] max-w-[60%] border-l" : "h-[62dvh] max-h-[calc(100%-8rem)] w-full border-t",
+    ]}
+    aria-labelledby="workflow-node-panel-title"
+    data-testid="workflow-node-panel"
+    data-placement={placement}
+    data-node-id={node.id}
+    bind:this={root}
   >
-    {#if node}
-      {@const Icon = nodeIcon(node.type)}
-      <Sheet.Header class="border-b p-4 pr-12">
-        <Sheet.Title class="flex items-center gap-2"><Icon class="text-muted-foreground size-4 shrink-0" />{typeLabel(node.type, copy)}</Sheet.Title>
-        <Sheet.Description>{(copy.nodeTypes as Record<string, { description: string }>)[node.type]?.description ?? ""}</Sheet.Description>
-        <p class="text-muted-foreground font-mono text-xs" data-testid="workflow-node-sheet-id">{copy.sheet.id}: {node.id}</p>
-      </Sheet.Header>
-      <div class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4" data-testid="workflow-node-sheet-body">
-        {#if notice}<p class="text-muted-foreground text-xs" data-testid="workflow-node-sheet-notice">{notice}</p>{/if}
+    <header class="border-line-soft flex h-11 shrink-0 items-center gap-2 border-b pr-1 pl-4 pointer-coarse:h-12">
+      <Icon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+      <h2 bind:this={heading} id="workflow-node-panel-title" tabindex="-1" class="min-w-0 flex-1 truncate text-sm font-medium outline-none" data-testid="workflow-node-panel-title">
+        {typeLabel(node.type, copy)}{#if node.name}: {node.name}{/if}
+      </h2>
+      <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.sheet.close} title={copy.sheet.close} onclick={onCancel} data-testid="workflow-node-panel-close">
+        <XIcon class="size-4" aria-hidden="true" />
+      </Button>
+    </header>
+      <div class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4" data-testid="workflow-node-panel-body">
+        <div class="grid gap-1">
+          <p class="text-muted-foreground text-xs">{(copy.nodeTypes as Record<string, { description: string }>)[node.type]?.description ?? ""}</p>
+          <p class="text-muted-foreground font-mono text-2xs" data-testid="workflow-node-panel-id">{copy.sheet.id}: {node.id}</p>
+        </div>
+        {#if notice}<p class="text-muted-foreground text-xs" data-testid="workflow-node-panel-notice">{notice}</p>{/if}
         {#if nodeProblems.length > 0}
-          <ul class="border-destructive/40 bg-destructive/5 text-destructive grid gap-1 rounded-md border p-2 text-xs" data-testid="workflow-node-sheet-problems">
+          <ul class="border-destructive/40 bg-destructive/5 text-destructive grid gap-1 rounded-md border p-2 text-xs" data-testid="workflow-node-panel-problems">
             {#each nodeProblems as issue, index (index)}<li>{issueText(issue, copy)}</li>{/each}
           </ul>
         {/if}
@@ -526,20 +563,22 @@
           </fieldset>
         {/if}
       </div>
-      <Sheet.Footer class="flex-row justify-between gap-2 border-t p-4">
+      <footer class="flex shrink-0 items-center justify-between gap-2 border-t px-4 py-3 pointer-coarse:py-2">
         {#if editable && !isTriggerType(node.type)}
-          <Button variant="outline" class="text-destructive" onclick={() => { if (node) onDeleteNode(node.id); }} data-testid="workflow-node-delete">
+          <Button variant="ghost" class="text-status-danger hover:text-status-danger -ml-2.5 pointer-coarse:h-11" onclick={() => { if (node) onDeleteNode(node.id); }} data-testid="workflow-node-delete">
             <TrashIcon class="size-4" aria-hidden="true" />{copy.editor.deleteNode}
           </Button>
         {:else}
           <span></span>
         {/if}
-        {#if apply}
-          <Button disabled={apply.busy || problems.length > 0} onclick={apply.onApply} data-testid="workflow-node-sheet-apply">{apply.label}</Button>
-        {:else}
-          <Button onclick={() => (open = false)} data-testid="workflow-node-sheet-done">{copy.sheet.done}</Button>
-        {/if}
-      </Sheet.Footer>
-    {/if}
-  </Sheet.Content>
-</Sheet.Root>
+        <div class="flex items-center gap-2">
+          {#if editable}
+            <Button variant="outline" class="pointer-coarse:h-11" onclick={onCancel} data-testid="workflow-node-panel-cancel">{copy.sheet.cancel}</Button>
+            <Button class="pointer-coarse:h-11" disabled={apply ? apply.busy || problems.length > 0 : false} onclick={onApply} data-testid="workflow-node-panel-apply">{apply?.label ?? copy.sheet.apply}</Button>
+          {:else}
+            <Button variant="outline" class="pointer-coarse:h-11" onclick={onCancel} data-testid="workflow-node-panel-cancel">{copy.sheet.close}</Button>
+          {/if}
+        </div>
+      </footer>
+  </aside>
+{/if}

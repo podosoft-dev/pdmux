@@ -27,11 +27,14 @@
     fitKey = 0,
     initialized = false,
     reveal = null,
+    zoomCard = true,
   }: {
     fitKey?: number;
     initialized?: boolean;
     /** The node to keep in view; a new `key` asks again (after the canvas changed size). */
     reveal?: { id: string; key: number } | null;
+    /** The zoom card; a phone with the node panel open has no room for it. */
+    zoomCard?: boolean;
   } = $props();
   const flow = useSvelteFlow();
   const viewport = useViewport();
@@ -40,20 +43,20 @@
   let seen = 0;
   let revealed = 0;
   let opened = false;
-  let card: HTMLElement | undefined = $state();
+  let anchor: HTMLElement | undefined = $state();
   const READABLE_ZOOM = 0.75;
   const PADDING = 24;
   /** Room a fit leaves above and below the graph for the two floating cards. */
   const FIT_PADDING = { top: "60px", bottom: "64px", left: "24px", right: "24px" } as const;
 
   function pane(): DOMRect | undefined {
-    return card?.closest(".svelte-flow")?.getBoundingClientRect();
+    return anchor?.closest(".svelte-flow")?.getBoundingClientRect();
   }
 
   /** Where a graph wider than the pane starts: right of the top-left tool card. */
   function leftEdge(): number {
     const box = pane();
-    const tools = card?.closest(".svelte-flow")?.querySelector("[data-testid='workflow-canvas-tools']")?.getBoundingClientRect();
+    const tools = anchor?.closest(".svelte-flow")?.querySelector("[data-testid='workflow-canvas-tools']")?.getBoundingClientRect();
     if (!box || !tools) return 64;
     return tools.right - box.left + 16;
   }
@@ -85,7 +88,7 @@
     const height = node.measured.height ?? 0;
     const { x, y } = node.internals.positionAbsolute;
     const card = { left: view.x + x * view.zoom, top: view.y + y * view.zoom, width: width * view.zoom, height: height * view.zoom };
-    const shift = revealOffset(card, { width: box.width, height: box.height }, { left: leftEdge(), top: 16, right: 16, bottom: 64 });
+    const shift = revealOffset(card, { width: box.width, height: box.height }, { left: leftEdge(), top: 16, right: 16, bottom: zoomCard ? 64 : 16 });
     if (shift.x === 0 && shift.y === 0) return;
     await flow.setViewport({ x: view.x + shift.x, y: view.y + shift.y, zoom: view.zoom }, { duration: 200 });
   }
@@ -113,8 +116,9 @@
 </script>
 
 <Panel position="bottom-left" class="!m-2">
+  <span bind:this={anchor} class="hidden" aria-hidden="true"></span>
+  {#if zoomCard}
   <div
-    bind:this={card}
     class="bg-card flex items-center gap-0.5 rounded-lg border p-0.5 shadow-xs"
     role="toolbar"
     aria-label={copy.viewTools}
@@ -132,4 +136,5 @@
       <MaximizeIcon class="size-4" aria-hidden="true" />
     </Button>
   </div>
+  {/if}
 </Panel>

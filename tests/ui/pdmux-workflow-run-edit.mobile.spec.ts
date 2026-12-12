@@ -88,19 +88,19 @@ test("[TC-PDFLOW-017] on a 320px phone in Korean, a step ahead is changed with e
 
     // The editor's sheet fills the phone, and its apply button is on screen and reachable.
     await page.getByTestId("workflow-step-edit").click();
-    const sheet = page.getByTestId("workflow-node-sheet");
-    await expect(sheet.getByTestId("workflow-node-sheet-notice")).toBeVisible();
-    const [panel] = await boxes(page, '[data-testid="workflow-node-sheet"]');
+    const sheet = page.getByTestId("workflow-node-panel");
+    await expect(sheet.getByTestId("workflow-node-panel-notice")).toBeVisible();
+    const [panel] = await boxes(page, '[data-testid="workflow-node-panel"]');
     expect(panel?.width).toBeLessThanOrEqual(320);
     const ms = sheet.locator('[data-testid="workflow-field"][data-field="ms"] input');
     await ms.fill("3000");
     await ms.blur();
-    const [apply] = await boxes(page, '[data-testid="workflow-node-sheet-apply"]');
+    const [apply] = await boxes(page, '[data-testid="workflow-node-panel-apply"]');
     expect(apply?.bottom).toBeLessThanOrEqual(640);
     expect(apply?.right).toBeLessThanOrEqual(320);
     expect(apply?.hit).toBe(true);
     await page.screenshot({ path: test.info().outputPath("run-edit-phone-sheet.png") });
-    await sheet.getByTestId("workflow-node-sheet-apply").click();
+    await sheet.getByTestId("workflow-node-panel-apply").click();
     await expect(sheet).toBeHidden();
 
     // Marked on the card and in the timeline, in Korean.

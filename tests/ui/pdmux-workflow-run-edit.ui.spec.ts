@@ -106,12 +106,12 @@ test("[TC-PDFLOW-017] a person edits, inserts before and deletes steps still ahe
 
     // Edit in the editor's own sheet; it says the change is this run's only.
     await page.getByTestId("workflow-step-edit").click();
-    const sheet = page.getByTestId("workflow-node-sheet");
-    await expect(sheet.getByTestId("workflow-node-sheet-notice")).toBeVisible();
+    const sheet = page.getByTestId("workflow-node-panel");
+    await expect(sheet.getByTestId("workflow-node-panel-notice")).toBeVisible();
     const ms = sheet.locator('[data-testid="workflow-field"][data-field="ms"] input');
     await ms.fill("2000");
     await ms.blur();
-    await sheet.getByTestId("workflow-node-sheet-apply").click();
+    await sheet.getByTestId("workflow-node-panel-apply").click();
     await expect(sheet).toBeHidden();
     await expect(card(page, "note")).toHaveAttribute("data-changed", "true");
     await expect(card(page, "note").getByTestId("workflow-node-changed")).toBeVisible();

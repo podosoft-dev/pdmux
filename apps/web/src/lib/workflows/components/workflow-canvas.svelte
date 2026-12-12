@@ -32,6 +32,7 @@
     statuses,
     fitKey = 0,
     reveal = null,
+    zoomCard = true,
     tools,
     onNodeClick,
     onPaneClick,
@@ -48,6 +49,8 @@
     fitKey?: number;
     /** A node to pan into view, asked again whenever `key` changes. */
     reveal?: { id: string; key: number } | null;
+    /** Whether the zoom card is drawn (it is hidden on a phone while the node panel is open). */
+    zoomCard?: boolean;
     /** The editor's tools, floated in a card at the canvas's top-left. */
     tools?: Snippet;
     onNodeClick?: (id: string) => void;
@@ -142,7 +145,7 @@
           </div>
         </Panel>
       {/if}
-      <CanvasControls {fitKey} {initialized} {reveal} />
+      <CanvasControls {fitKey} {initialized} {reveal} {zoomCard} />
     </SvelteFlow>
   </SvelteFlowProvider>
 </div>

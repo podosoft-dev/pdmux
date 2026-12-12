@@ -30,12 +30,12 @@ async function addNode(page: Page, type: string): Promise<void> {
   const width = await menu.evaluate((element) => ({ scroll: element.scrollWidth, client: element.clientWidth }));
   expect(width.scroll).toBeLessThanOrEqual(width.client + 1);
   await menu.locator(`[data-testid="workflow-palette-item"][data-node-type="${type}"]`).click();
-  await expect(page.getByTestId("workflow-node-sheet")).toBeVisible();
+  await expect(page.getByTestId("workflow-node-panel")).toBeVisible();
 }
 
-async function closeSheet(page: Page): Promise<void> {
-  await page.getByTestId("workflow-node-sheet-done").click();
-  await expect(page.getByTestId("workflow-node-sheet")).toBeHidden();
+async function closePanel(page: Page): Promise<void> {
+  await page.getByTestId("workflow-node-panel-apply").click();
+  await expect(page.getByTestId("workflow-node-panel")).toBeHidden();
 }
 
 async function centre(locator: Locator): Promise<{ x: number; y: number }> {
@@ -67,13 +67,13 @@ test("[TC-PDFLOW-014] the canvas editor builds a graph, shows the parser's probl
     // A node added while another is selected follows it.
     await node(page, "trigger.manual").click();
     await expect(page.getByTestId("workflow-trigger-type")).toBeVisible();
-    await closeSheet(page);
+    await closePanel(page);
     await addNode(page, "session.pick");
-    await closeSheet(page);
+    await closePanel(page);
     await addNode(page, "agent.start");
 
     // The sheet is a real panel, and the parser's problem sits under its field.
-    const sheet = (await page.getByTestId("workflow-node-sheet").boundingBox())!;
+    const sheet = (await page.getByTestId("workflow-node-panel").boundingBox())!;
     expect(sheet.width).toBeGreaterThan(300);
     expect(sheet.height).toBeGreaterThan(400);
     const program = page.locator('[data-testid="workflow-field"][data-field="program"]');
@@ -95,7 +95,7 @@ test("[TC-PDFLOW-014] the canvas editor builds a graph, shows the parser's probl
     await page.getByRole("option", { name: "high", exact: true }).click();
     await expect(page.getByTestId("workflow-field-effort")).toHaveText("high");
     await page.locator('[data-testid="workflow-field"][data-field="model"] input').fill("opus");
-    await closeSheet(page);
+    await closePanel(page);
     await expect(node(page, "agent.start")).toHaveAttribute("data-problems", "0");
     await expect(page.getByTestId("workflow-problems")).toHaveCount(0);
     await expect(page.locator('[data-testid="workflow-edge"]')).toHaveCount(2);
@@ -103,13 +103,13 @@ test("[TC-PDFLOW-014] the canvas editor builds a graph, shows the parser's probl
     // "+" on the first connection puts a node between its two ends.
     await page.locator('[data-testid="workflow-edge"][data-edge-id="e1"] [data-testid="workflow-edge-insert"]').click();
     await page.locator('[data-testid="workflow-edge-insert-menu"] [data-testid="workflow-palette-item"][data-node-type="delay"]').click();
-    await closeSheet(page);
+    await closePanel(page);
     await expect(page.getByTestId("workflow-node")).toHaveCount(4);
     await expect(page.locator('[data-testid="workflow-edge"]')).toHaveCount(3);
 
     // The Delete key removes it; the pick it fed is then unreachable, and says so.
     await node(page, "delay").click();
-    await closeSheet(page);
+    await closePanel(page);
     await page.keyboard.press("Delete");
     await expect(node(page, "delay")).toHaveCount(0);
     await expect(node(page, "session.pick")).not.toHaveAttribute("data-problems", "0");
@@ -169,7 +169,7 @@ test("[TC-PDFLOW-014] the canvas editor builds a graph, shows the parser's probl
 /** Open the sheet of the one node of `type`. */
 async function openNode(page: Page, type: string): Promise<void> {
   await node(page, type).click();
-  await expect(page.getByTestId("workflow-node-sheet")).toBeVisible();
+  await expect(page.getByTestId("workflow-node-panel")).toBeVisible();
 }
 
 async function choose(page: Page, trigger: Locator, option: string): Promise<void> {
@@ -216,13 +216,13 @@ test.describe("schedules in the browser's time zone", () => {
       await expect(page.getByTestId("workflow-schedule-sentence")).toHaveText("Monthly on day 15 at 6:00 PM");
 
       // The geometry of the builder inside the sheet: nothing spills sideways.
-      const body = page.getByTestId("workflow-node-sheet-body");
+      const body = page.getByTestId("workflow-node-panel-body");
       expect(await body.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
       const box = (await schedule.boundingBox())!;
       expect(box.width).toBeGreaterThan(250);
 
       // The card says the same sentence; nothing on it is cron.
-      await closeSheet(page);
+      await closePanel(page);
       await expect(node(page, "trigger.schedule")).toContainText("Monthly on day 15 at 6:00 PM");
       await expect(node(page, "trigger.schedule")).not.toContainText("*");
 
@@ -232,7 +232,7 @@ test.describe("schedules in the browser's time zone", () => {
       await page.getByTestId("workflow-schedule-cron").fill("0,30 9 * * 1,3");
       await page.getByTestId("workflow-schedule-cron").blur();
       await expect(page.getByTestId("workflow-schedule-sentence")).toHaveText("Mon, Wed, 9:00 AM, 9:30 AM");
-      await closeSheet(page);
+      await closePanel(page);
       await page.getByTestId("workflow-save").click();
       await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
       // Seoul's 9:00 and 9:30 on Monday and Wednesday are midnight and 00:30 UTC on the same days.
@@ -252,12 +252,12 @@ test.describe("schedules in the browser's time zone", () => {
       await expect(page.getByTestId("workflow-schedule-kind")).toHaveText("On chosen weekdays");
       await expect(page.getByTestId("workflow-schedule-time")).toHaveValue("08:00");
       await expect(page.getByTestId("workflow-schedule-zone")).toContainText("Asia/Seoul");
-      await expect(page.getByTestId("workflow-node-sheet")).not.toContainText("UTC");
+      await expect(page.getByTestId("workflow-node-panel")).not.toContainText("UTC");
       // Add Wednesday at 07:00 KST: Tuesday and Sunday 22:00 UTC.
       await page.getByTestId("workflow-schedule-days").getByRole("button", { name: "Wed", exact: true }).click();
       await page.getByTestId("workflow-schedule-time").fill("07:00");
       await expect(page.getByTestId("workflow-schedule-sentence")).toHaveText("Every Mon, Wed at 7:00 AM");
-      await closeSheet(page);
+      await closePanel(page);
       await page.getByTestId("workflow-save").click();
       await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
       expect((await detail(request, id)).definition.nodes[0]!.config).toEqual({ cron: "0 22 * * 0,2", timezone: "UTC" });
@@ -329,7 +329,7 @@ test("[TC-PDFLOW-027] AI programs are added, changed and removed in settings, an
     await expect(page.getByTestId("workflow-field-program")).toContainText("Lab CLI 2");
     await expect(page.getByTestId("workflow-field-model")).toHaveAttribute("placeholder", "Empty: Lab CLI 2's default model");
     await expect(page.getByTestId("workflow-field-effort")).toBeDisabled();
-    await closeSheet(page);
+    await closePanel(page);
     await expect(page.getByTestId("workflow-problems")).toHaveCount(0);
     await page.getByTestId("workflow-save").click();
     await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
@@ -346,7 +346,7 @@ test("[TC-PDFLOW-027] AI programs are added, changed and removed in settings, an
     await expect(field.getByTestId("workflow-field-problem")).toHaveText("No AI program with this id is defined.");
     await page.getByTestId("workflow-field-program").click();
     await page.locator('[data-testid="workflow-program-option"][data-program="claude"]').click();
-    await closeSheet(page);
+    await closePanel(page);
     await expect(page.getByTestId("workflow-problems")).toHaveCount(0);
   } finally {
     const listed = (await (await request.get("/api/ai-programs")).json()) as { programs: { id: string; spec: { id: string } }[] };
@@ -398,7 +398,7 @@ test("[TC-PDFLOW-028] empty model, effort and permission mean the program's defa
     await choose(page, page.getByTestId("workflow-field-permission"), "Program default");
     await expect(effort).toHaveAttribute("data-invalid", "false");
     await expect(page.getByTestId("workflow-effort-hint")).toHaveText("opencode has no effort setting.");
-    await closeSheet(page);
+    await closePanel(page);
     await page.getByTestId("workflow-save").click();
     await expect(page.getByTestId("workflow-version")).toHaveText("Version 2");
     // Defaults are saved as absent fields, which is what makes the agent send no flag.
@@ -438,14 +438,14 @@ test("[TC-PDFLOW-029] an event start is chosen with its filters and reads as a s
     await page.getByTestId("workflow-field-program").click();
     await page.locator('[data-testid="workflow-program-option"][data-program="claude"]').click();
     await choose(page, page.locator('[data-testid="workflow-field"][data-field="minSeverity"]').getByTestId("workflow-field-select"), "Warning or worse");
-    await closeSheet(page);
+    await closePanel(page);
     await expect(node(page, "trigger.event").getByTestId("workflow-node-detail")).toHaveText("When a session waits for input · claude · Warning or worse");
 
     // A host event names no program: the filter goes with the event, so nothing hidden is left to refuse.
     await openNode(page, "trigger.event");
     await choose(page, event.getByTestId("workflow-field-select"), "A host went offline");
     await expect(page.locator('[data-testid="workflow-field"][data-field="program"]')).toHaveCount(0);
-    await closeSheet(page);
+    await closePanel(page);
     await expect(node(page, "trigger.event").getByTestId("workflow-node-detail")).toHaveText("When a host goes offline · Warning or worse");
     await expect(page.getByTestId("workflow-problems")).toHaveCount(0);
     await page.getByTestId("workflow-save").click();
@@ -512,7 +512,7 @@ test("[TC-PDFLOW-030] a connection is defined in settings without showing its se
     // A new request node needs a connection and a path; it picks the connection, and the canvas says where it goes.
     await ready(page, `/workflows/${id}`);
     await node(page, "trigger.manual").click();
-    await closeSheet(page);
+    await closePanel(page);
     await addNode(page, "http.request");
     await expect(node(page, "http.request")).toHaveAttribute("data-problems", "2");
     await page.getByTestId("workflow-field-connection").click();
@@ -530,7 +530,7 @@ test("[TC-PDFLOW-030] a connection is defined in settings without showing its se
     await choose(page, page.locator('[data-testid="workflow-field"][data-field="method"]').getByTestId("workflow-field-select"), "GET");
     await expect(page.locator('[data-testid="workflow-field"][data-field="body"]')).toHaveAttribute("data-invalid", "true");
     await choose(page, page.locator('[data-testid="workflow-field"][data-field="method"]').getByTestId("workflow-field-select"), "POST");
-    await closeSheet(page);
+    await closePanel(page);
     await expect(node(page, "http.request").getByTestId("workflow-node-detail")).toHaveText(`POST ${name}/issues`);
     await expect(page.getByTestId("workflow-problems")).toHaveCount(0);
     await page.getByTestId("workflow-save").click();
@@ -621,7 +621,7 @@ test("[TC-PDFLOW-037] a GitHub or Jira connection is chosen by kind, and an issu
     // The step offers the tracker and not the plain API, and asks for something to change.
     await ready(page, `/workflows/${id}`);
     await node(page, "trigger.manual").click();
-    await closeSheet(page);
+    await closePanel(page);
     await addNode(page, "issue.update");
     await page.getByTestId("workflow-field-connection").click();
     await expect(page.getByRole("option", { name: new RegExp(`^${tracker}`) })).toBeVisible();
@@ -634,7 +634,7 @@ test("[TC-PDFLOW-037] a GitHub or Jira connection is chosen by kind, and an issu
     await added.press("Tab");
     await page.locator('[data-testid="workflow-field"][data-field="status"] input').fill("closed");
     await page.screenshot({ path: testInfo.outputPath("issue-update-sheet-1280.png") });
-    await closeSheet(page);
+    await closePanel(page);
     await expect(node(page, "issue.update").getByTestId("workflow-node-detail")).toHaveText("+pdmux-done → closed");
     await expect(page.getByTestId("workflow-problems")).toHaveCount(0);
     await page.getByTestId("workflow-save").click();

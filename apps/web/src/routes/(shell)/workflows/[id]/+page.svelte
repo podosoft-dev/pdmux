@@ -42,7 +42,7 @@
   import { workflowsApi } from "#lib/workflows/api.js";
   import JsonDialog from "#lib/workflows/components/json-dialog.svelte";
   import NodePalette from "#lib/workflows/components/node-palette.svelte";
-  import NodeSettingsSheet from "#lib/workflows/components/node-settings-sheet.svelte";
+  import NodePanel from "#lib/workflows/components/node-panel.svelte";
   import RunDialog from "#lib/workflows/components/run-dialog.svelte";
   import WorkflowCanvas from "#lib/workflows/components/workflow-canvas.svelte";
   import WorkflowRuns from "#lib/workflows/components/workflow-runs.svelte";
@@ -78,7 +78,11 @@
   // `?tab=runs` comes back from a run's screen to the list it was opened from.
   const requestedTab = untrack(() => page.url.searchParams.get("tab"));
   let tab = $state(requestedTab === "runs" || requestedTab === "settings" ? requestedTab : "editor");
-  let sheetOpen = $state(false);
+  /** The node the settings panel is open on, and the draft as it was when it opened there. */
+  let panelNode = $state<string | null>(null);
+  let opened: WorkflowDefinition | null = null;
+  let revealKey = $state(0);
+  const reveal = $derived(panelNode ? { id: panelNode, key: revealKey } : null);
   let paletteOpen = $state(false);
   let problemsOpen = $state(false);
   let jsonOpen = $state(false);
@@ -92,20 +96,44 @@
 
   /**
    * Where this page's toasts go. The shell's toaster sits bottom-right, which is exactly
-   * where the node sheet keeps its footer (delete, done) — a save from the keyboard while
-   * the sheet was open covered those buttons. The shell already lifts its toasts over the
-   * settings dialog's footer; the sheet is this page's own surface, so this page moves its
-   * own toasts to the top while the sheet is open.
+   * where the node panel keeps its footer (delete, cancel, apply) — a save from the keyboard
+   * while the panel was open covered those buttons. The shell already lifts its toasts over
+   * the settings dialog's footer; the panel is this page's own surface, so this page moves
+   * its own toasts to the top while the panel is open.
    */
-  const toastPlace = $derived(sheetOpen ? { position: "top-center" as const } : {});
+  const toastPlace = $derived(panelNode ? { position: "top-center" as const } : {});
 
+  /**
+   * A change made outside the panel: on the graph, by tidy-up, from the JSON view. It is
+   * not the panel's to take back, so the panel's starting point moves with it — Cancel puts
+   * back only what was typed into the panel.
+   */
   function change(next: WorkflowDefinition): void {
-    if (editable) editor.apply(next);
+    if (!editable) return;
+    editor.apply(next);
+    if (panelNode) opened = editor.draft;
   }
 
+  /** Opens the panel on a node. Moving from another node keeps what was typed there (apply). */
   function select(id: string): void {
     editor.selected = id;
-    sheetOpen = true;
+    if (panelNode === id) return;
+    panelNode = id;
+    opened = editor.draft;
+    revealKey++;
+  }
+
+  function closePanel(): void {
+    const id = panelNode;
+    panelNode = null;
+    opened = null;
+    // Back to the card the panel was about, so a keyboard user continues where they were.
+    if (id) requestAnimationFrame(() => document.querySelector<HTMLElement>(`.svelte-flow__node[data-id="${CSS.escape(id)}"]`)?.focus());
+  }
+
+  function cancelPanel(): void {
+    if (opened && editable && opened !== editor.draft) editor.apply(opened);
+    closePanel();
   }
 
   /** A new approval's answers, in the language the person is editing in. */
@@ -135,9 +163,10 @@
     if (nodeIds.length > 0) next = removeNodes(next, nodeIds);
     if (edgeIds.length > 0) next = removeEdges(next, edgeIds);
     change(next);
-    if (editor.selected && nodeIds.includes(editor.selected)) {
-      editor.selected = null;
-      sheetOpen = false;
+    if (editor.selected && nodeIds.includes(editor.selected)) editor.selected = null;
+    if (panelNode && nodeIds.includes(panelNode)) {
+      panelNode = null;
+      opened = null;
     }
   }
 
@@ -153,6 +182,7 @@
       const saved = await workflowsApi.save(detail.id, editor.draft);
       detail = saved;
       editor.commit(saved.definition);
+      if (panelNode) opened = editor.draft;
       toast.success(fmt(copy.editor.saved, { version: saved.currentVersion }), toastPlace);
       await Promise.all([invalidate("app:workflow"), invalidate("app:workflows")]);
       listKey++;
@@ -242,7 +272,8 @@
         <Button variant="outline" class="max-[899px]:hidden" disabled={editor.dirty} title={editor.dirty ? copy.editor.saveFirst : undefined} onclick={() => (runOpen = true)} data-testid="workflow-test-run">
           <PlayIcon class="size-4" aria-hidden="true" />{copy.editor.testRun}
         </Button>
-        <Button class="pointer-coarse:h-9" disabled={saving || !editor.dirty || editor.issues.length > 0} onclick={save} data-testid="workflow-save">
+        <!-- With the node panel open, Apply is the screen's one filled button. -->
+        <Button variant={panelNode ? "outline" : "default"} class="pointer-coarse:h-9" disabled={saving || !editor.dirty || editor.issues.length > 0} onclick={save} data-testid="workflow-save">
           {saving ? copy.editor.saving : copy.editor.save}
         </Button>
       {/if}
@@ -274,6 +305,8 @@
         issues={editor.index}
         {editable}
         {fitKey}
+        {reveal}
+        zoomCard={!(phone.current && panelNode)}
         tools={editable ? canvasTools : undefined}
         onNodeClick={select}
         onPaneClick={() => (editor.selected = null)}
@@ -289,6 +322,19 @@
         </div>
       {/if}
     </div>
+    {#if panelNode}
+      <NodePanel
+        {editor}
+        nodeId={panelNode}
+        hosts={data.hosts}
+        {editable}
+        canManage={data.canManage}
+        placement={phone.current ? "bottom" : "side"}
+        onDeleteNode={(id) => remove([id], [])}
+        onCancel={cancelPanel}
+        onApply={closePanel}
+      />
+    {/if}
   </Tabs.Content>
 
   <Tabs.Content value="runs" class="min-h-0 flex-1 overflow-y-auto p-4">
@@ -367,7 +413,6 @@
   <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.editor.tidy} title={copy.editor.tidy} onclick={tidy} data-testid="workflow-tidy"><WandSparklesIcon class="size-4" aria-hidden="true" /></Button>
 {/snippet}
 
-<NodeSettingsSheet bind:open={sheetOpen} {editor} nodeId={editor.selected} hosts={data.hosts} {editable} canManage={data.canManage} onDeleteNode={(id) => remove([id], [])} />
 <JsonDialog bind:open={jsonOpen} definition={editor.draft} {editable} onApply={change} />
 <RunDialog bind:open={runOpen} workflowId={detail.id} name={detail.name} inputs={detail.definition.inputs} onStarted={() => { runsKey++; tab = "runs"; }} />
 <ConfirmDialog

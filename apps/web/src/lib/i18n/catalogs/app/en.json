@@ -1824,7 +1824,6 @@
       "triggerType": "Trigger type",
       "anyHost": "Any host in scope",
       "unset": "Not set",
-      "done": "Done",
       "constraintNumber": "A whole number from {min} to {max}",
       "constraintText": "Up to {max} characters",
       "constraintChoice": "One of the listed choices",
@@ -1857,7 +1856,10 @@
       "jsonInvalid": "This is not JSON yet; the last valid body is kept.",
       "jsonHint": "Templates go inside strings. A string that is only {{ … }} keeps the value's type.",
       "programAny": "Any program",
-      "connectionTracker": "Only GitHub and Jira connections can be used here."
+      "connectionTracker": "Only GitHub and Jira connections can be used here.",
+      "cancel": "Cancel",
+      "apply": "Apply",
+      "close": "Close"
     },
     "fields": {
       "cron": "Schedule (cron)",

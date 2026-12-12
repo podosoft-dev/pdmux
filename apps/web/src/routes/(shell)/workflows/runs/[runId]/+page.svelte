@@ -19,6 +19,8 @@
    * times of steps still under way.
    */
   import { onDestroy, onMount, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
+  import { SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
   import { toast } from "svelte-sonner";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import HistoryIcon from "@lucide/svelte/icons/history";
@@ -43,7 +45,7 @@
   import { errorCode } from "#lib/dashboard/api.js";
   import { workflowsApi } from "#lib/workflows/api.js";
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
-  import NodeSettingsSheet from "#lib/workflows/components/node-settings-sheet.svelte";
+  import NodePanel from "#lib/workflows/components/node-panel.svelte";
   import { nodeTitle } from "#lib/workflows/node-form.js";
   import { changedNodes, editableNodes, recoverableStep } from "#lib/workflows/run-changes.js";
   import type { NodeRunMark } from "#lib/workflows/canvas-model.js";
@@ -62,6 +64,8 @@
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
   const shell = useShellState();
+  /** The shell's phone layout: one column, and the node panel docks under the page. */
+  const phone = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`, untrack(() => data.phoneHint));
 
   let run = $state<WorkflowRunDetail>(untrack(() => data.run));
   $effect(() => {
@@ -248,7 +252,8 @@
 
 <div class="flex h-full min-h-0" data-pdmux-region="page">
 <WorkflowListColumn current={run.workflowId} />
-<div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4" data-testid="workflow-run-page" data-run-id={run.id} data-status={run.status}>
+<div class={["flex h-full min-h-0 min-w-0 flex-1", phone.current ? "flex-col" : "flex-row"]} data-testid="workflow-run-page" data-run-id={run.id} data-status={run.status}>
+<div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4">
   <div class="flex shrink-0 flex-wrap items-center gap-2">
     <div class="flex min-w-0 basis-full items-center gap-2 sm:max-w-[60%] sm:basis-auto">
       <Button href={`/workflows/${run.workflowId}?tab=runs`} variant="outline" size="sm" class="size-11 shrink-0 p-0 sm:h-7 sm:w-auto sm:px-2.5 pointer-coarse:h-11" aria-label={copy.runView.back} data-testid="workflow-run-back">
@@ -351,6 +356,22 @@
     </aside>
   </div>
 </div>
+{#if editing && sheetOpen}
+  <NodePanel
+    editor={editing.editor}
+    nodeId={editing.nodeId}
+    hosts={data.hosts}
+    editable={true}
+    canManage={data.canManage}
+    placement={phone.current ? "bottom" : "side"}
+    notice={copy.runView.editNotice}
+    onDeleteNode={() => (deleteOpen = true)}
+    onCancel={() => (sheetOpen = false)}
+    onApply={() => void applyEdit()}
+    apply={{ label: copy.runView.applyEdit, busy }}
+  />
+{/if}
+</div>
 </div>
 
 <ConfirmDialog
@@ -392,16 +413,3 @@
   onConfirm={retry}
 />
 
-{#if editing}
-  <NodeSettingsSheet
-    bind:open={sheetOpen}
-    editor={editing.editor}
-    nodeId={editing.nodeId}
-    hosts={data.hosts}
-    editable={true}
-    canManage={data.canManage}
-    notice={copy.runView.editNotice}
-    onDeleteNode={() => (deleteOpen = true)}
-    apply={{ label: copy.runView.applyEdit, busy, onApply: () => void applyEdit() }}
-  />
-{/if}
