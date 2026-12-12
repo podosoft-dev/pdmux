@@ -617,6 +617,28 @@
         "offer": "Update",
         "urgent": "Incompatible",
         "busy": "Updating"
+      },
+      "reason": {
+        "NOT_NEWER": "That version is not newer than the one running.",
+        "SHA_MISMATCH": "The download did not match its checksum.",
+        "SIZE_MISMATCH": "The download was the wrong size.",
+        "ARCH_MISMATCH": "That build is for another kind of processor.",
+        "BUSY": "Another update is already running.",
+        "EXE_NOT_WRITABLE": "The agent cannot replace its own file.",
+        "NO_RESTART_SOURCE": "Nothing would start the agent again after the update, so it did not update. Run it under the service manager.",
+        "RATE_LIMITED": "Too many attempts in a short time. It will try again later.",
+        "BAD_ARTIFACT_PATH": "The download address was not valid.",
+        "REDIRECT_REFUSED": "The download was sent to another server, so the agent refused it.",
+        "DOWNLOAD_FAILED": "The download did not finish.",
+        "VERIFY_FAILED": "The new version could not connect, so the old one stays.",
+        "SWAP_FAILED": "The new file could not be put in place, so the old one stays.",
+        "STATE_UNWRITABLE": "The agent cannot write to its state folder.",
+        "PROBATION_EXPIRED": "The new version was not confirmed in time, so the agent went back to the old one.",
+        "PROBATION_ATTEMPTS": "The new version failed to start too many times, so the agent went back to the old one.",
+        "SWAP_INCOMPLETE": "The switch to the new version did not finish.",
+        "ROLLBACK_FAILED": "Going back to the old version failed. Check the host.",
+        "NOT_SUPPORTED": "This agent cannot update itself.",
+        "unknown": "The agent stopped the update for a reason this page does not know."
       }
     },
     "breadcrumbLabel": "Breadcrumb",

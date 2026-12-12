@@ -791,7 +791,9 @@ test.describe.serial("pdmux hosts", () => {
 
     // The control first: if this line were missing the test below would pass for the
     // wrong reason — a cell that renders no outcome at all.
-    await expect(behind).toContainText("VERIFY_FAILED");
+    // The reason is a sentence from the catalogue, never the agent's code (2026-12 review).
+    await expect(behind).toContainText(/could not connect|연결하지 못해/);
+    await expect(behind).not.toContainText("VERIFY_FAILED");
     await expect(behind.locator("[data-testid^='agent-update-status-']")).toBeVisible();
 
     await expect(caughtUp).not.toContainText("NOT_NEWER");

@@ -404,6 +404,14 @@ export function groupFailures(failed: readonly FleetUpdateFailure[]): FailureGro
     .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
 }
 
+/**
+ * The sentence for an agent's update refusal or failure code (`NO_RESTART_SOURCE` …). A code is a
+ * grouping key, not something to show a person: an unknown one gets the catalogue's `unknown`.
+ */
+export function updateReason(code: string, reasons: Readonly<Record<string, string>>): string {
+  return Object.hasOwn(reasons, code) ? (reasons[code] ?? reasons.unknown ?? "") : (reasons.unknown ?? "");
+}
+
 /** `VERIFY_FAILED ×2, SHA_MISMATCH ×1` — codes are identifiers, so they are not translated. */
 export function failureCodes(failed: readonly FleetUpdateFailure[]): string {
   return groupFailures(failed)

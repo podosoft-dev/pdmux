@@ -25,7 +25,7 @@
    */
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { getI18n } from "#lib/i18n/index.js";
-  import { updateInFlight, updateNotice, updateProgressPct } from "#lib/dashboard/agent-update.js";
+  import { updateInFlight, updateNotice, updateProgressPct, updateReason } from "#lib/dashboard/agent-update.js";
   import type { HostView } from "#lib/dashboard/types.js";
 
   let { host }: { host: HostView } = $props();
@@ -91,10 +91,11 @@
       title={outcome.phase === "restarting" ? i18n.t.dash.agent.probation : undefined}
       data-testid={`agent-update-status-${host.id}`}
     >
+      <!-- The code is a grouping key; the person reads its sentence (`updateReason`). -->
       <!-- ⚠ THE SEPARATORS ARE WRITTEN INLINE ON PURPOSE. Svelte strips the
            newline+indent that used to sit inside these blocks, which rendered as
            `agent.phase.restarting` run into the percentage — the space landed on the wrong side of the dot. -->
-      {i18n.t.dash.agent.phase[outcome.phase]}{#if pct !== null}&nbsp;&middot;&nbsp;{pct}%{/if}{#if outcome.code}&nbsp;&middot;&nbsp;{outcome.code}{/if}
+      {i18n.t.dash.agent.phase[outcome.phase]}{#if pct !== null}&nbsp;&middot;&nbsp;{pct}%{/if}{#if outcome.code}&nbsp;&middot;&nbsp;<span data-pdmux-update-reason={outcome.code}>{updateReason(outcome.code, i18n.t.dash.agent.reason)}</span>{/if}
     </span>
   {/if}
 </div>
