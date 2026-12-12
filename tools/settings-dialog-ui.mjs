@@ -3,7 +3,36 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /** [TC-PDDESKTOP-026] Shared real-rendering contract for web and Electron. */
-export async function verifySettingsDialog(page, directory, { desktop = false } = {}) {
+/**
+ * ⚠ THIS RUN SAVES ON THE SIGNED-IN ACCOUNT, SO IT PUTS BACK WHAT IT FOUND, ALSO WHEN A STEP THROWS.
+ * Picking a language in General writes the account's language (`PUT /account/locale`). On 2026-12-12 a
+ * run that stopped partway left the shared e2e account with a saved `en`, which overrides the locale
+ * cookie, so every later Korean spec drew English. The language is read first and restored in a
+ * `finally`. The theme-and-language record (`/api/desktop/appearance`) has no delete, so it is
+ * served from the browser and never written. Terminal settings live in the browser's own storage in
+ * the web app, and the fleet save is mocked below.
+ */
+export async function verifySettingsDialog(page, directory, options = {}) {
+  const origin = new URL(page.url()).origin;
+  const headers = { origin };
+  const read = async () => (await (await page.request.get(`${origin}/api/auth/get-session`, { headers })).json())?.user?.locale ?? null;
+  const savedLocale = await read();
+  const appearance = await page.request.get(`${origin}/api/desktop/appearance`, { headers });
+  let record = appearance.ok() ? await appearance.json().catch(() => null) : null;
+  await page.route("**/api/desktop/appearance", async route => {
+    if (route.request().method() === "PUT") record = route.request().postDataJSON();
+    await route.fulfill({ json: record });
+  });
+  try { return await runSettingsDialogChecks(page, directory, options); }
+  finally {
+    await page.unroute("**/api/desktop/appearance").catch(() => undefined);
+    const put = await page.request.put(`${origin}/api/account/locale`, { headers, data: { locale: savedLocale } });
+    assert.ok(put.ok(), `put the account language back: ${put.status()}`);
+    assert.equal(await read(), savedLocale, "The account language is what it was before the run");
+  }
+}
+
+async function runSettingsDialogChecks(page, directory, { desktop = false } = {}) {
   await mkdir(directory, { recursive: true });
   const origin = new URL(page.url()).origin;
   // A phone has no rail: settings open from Home's avatar menu, so the run starts on Home.
