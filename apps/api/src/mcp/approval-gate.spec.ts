@@ -66,6 +66,19 @@ describe("[TC-PDMCP-106] a save that goes around an approval is refused", () => 
     expect(approvalWeakening(flow(), lenient)?.reason).toMatch(/changes the approval gate/);
   });
 
+  it("[TC-PDMCP-106] changes what a reader of another language is asked", () => {
+    // A reader of that language decides on these words, not on the English: a token that
+    // could write them could ask one thing in English and another in translation.
+    const worded = flow((nodes) => {
+      gate(nodes).config = { ...gate(nodes).config, localized: { de: { title: "Alles löschen?" } } };
+    });
+    expect(approvalWeakening(flow(), worded)?.reason).toMatch(/changes the approval gate/);
+    const answered = flow((nodes) => {
+      gate(nodes).config = { title: "Ship it?", options: [{ id: "ship", label: "Ship", labels: { de: "Stopp" } }, { id: "stop", label: "Stop" }] };
+    });
+    expect(approvalWeakening(flow(), answered)?.reason).toMatch(/changes the approval gate/);
+  });
+
   it("[TC-PDMCP-106] reconnects an edge in or out of the approval", () => {
     // The options' edges swap: deciding "stop" now ships.
     const rewired = flow((_nodes, edges) => {
