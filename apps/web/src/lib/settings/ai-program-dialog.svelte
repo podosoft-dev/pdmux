@@ -13,6 +13,7 @@
   import { toast } from "svelte-sonner";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
+  import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
@@ -23,12 +24,19 @@
 
   let {
     open = $bindable(false),
+    inline = false,
     initial,
     rowId,
     builtin = false,
     onSaved,
   }: {
     open?: boolean;
+    /**
+     * Drawn in place of the list it edits (the settings window's AI programs and HTTP connections
+     * tabs), with a back button, instead of as a dialog over the window: nothing opens over the
+     * settings window but a confirm (contract §6 rule 4).
+     */
+    inline?: boolean;
     initial: AiProgramSpec;
     /** The stored row being edited; null adds a new one. */
     rowId: string | null;
@@ -157,6 +165,22 @@
   </div>
 {/snippet}
 
+{#if inline}
+  {#if open}
+    <div class="flex h-full min-h-0 flex-col" data-testid="ai-program-dialog" data-pdmux-inline-editor>
+      <div class="border-line-soft flex h-11 shrink-0 items-center gap-1 border-b ps-1 pe-4 text-ui">
+        <Button variant="ghost" size="icon" class="pointer-coarse:size-11" onclick={() => (open = false)} disabled={saving} aria-label={copy.title} data-testid="ai-program-dialog-back"><ChevronLeftIcon class="size-4" aria-hidden="true" /></Button>
+        <span class="text-muted-foreground shrink-0">{copy.title}</span>
+        <span class="text-muted-foreground" aria-hidden="true">/</span>
+        <span class="min-w-0 truncate font-medium">{title}</span>
+      </div>
+      {@render formBody()}
+      <div class="border-line-soft flex shrink-0 items-center justify-end gap-2 border-t px-5 py-3 max-[899px]:[&>*]:h-11 max-[899px]:[&>*]:flex-1" data-pdmux-popup-footer>
+        {@render actions()}
+      </div>
+    </div>
+  {/if}
+{:else}
 <Dialog.Root bind:open>
   <!-- Focus goes to the dialog, not its first field: on a phone a focused input raises the keyboard over the form. -->
   <Dialog.Content bind:ref={content} tabindex={-1} class="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-2xl" data-testid="ai-program-dialog"
@@ -165,6 +189,16 @@
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={BotIcon} />{title}</Dialog.Title>
       <Dialog.Description>{copy.dialog.description}</Dialog.Description>
     </Dialog.Header>
+    {@render formBody()}
+
+    <Dialog.Footer class="mx-0 mb-0 flex-row justify-end gap-2 border-t p-4">
+      {@render actions()}
+    </Dialog.Footer>
+  </Dialog.Content>
+</Dialog.Root>
+{/if}
+
+{#snippet formBody()}
     <form id="ai-program-form" class="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4" onsubmit={save}>
       {#if failure}<p class="border-destructive/40 bg-destructive/5 text-destructive rounded-md border p-2 text-sm" role="alert" data-testid="ai-program-failure">{failure}</p>{/if}
       <div class="grid gap-4 sm:grid-cols-2">
@@ -188,9 +222,9 @@
         </Label>
       </fieldset>
     </form>
-    <Dialog.Footer class="mx-0 mb-0 flex-row justify-end gap-2 border-t p-4">
+{/snippet}
+
+{#snippet actions()}
       <Button variant="outline" onclick={() => (open = false)} disabled={saving}>{copy.dialog.cancel}</Button>
       <Button type="submit" form="ai-program-form" disabled={saving} data-testid="ai-program-save">{saving ? copy.dialog.saving : copy.dialog.save}</Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+{/snippet}

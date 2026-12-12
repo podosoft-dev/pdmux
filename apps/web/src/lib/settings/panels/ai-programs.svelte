@@ -21,10 +21,11 @@
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
   import DataTable, { type SortState } from "#lib/components/data-table.svelte";
-  import PopupIcon from "#lib/components/popup-icon.svelte";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
-  import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import { useSettings } from "../settings-state.svelte.js";
+  import ConfirmFrame from "#lib/popups/confirm-frame.svelte";
+  import ConfirmActions from "#lib/popups/confirm-actions.svelte";
   import * as Table from "#lib/components/ui/table/index.js";
   import PageHeading from "#lib/dashboard/components/page-heading.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -43,6 +44,12 @@
   let page = $state(1);
   let editing = $state<{ row: AiProgramRow | null; spec: ReturnType<typeof blankSpec>; builtin: boolean } | null>(null);
   let dialogOpen = $state(false);
+  const settings = useSettings();
+  // The window's own footer gives way while the editor (with its Cancel and Save) is drawn here.
+  $effect(() => {
+    settings?.setSubpage(Boolean(editing && dialogOpen));
+    return () => settings?.setSubpage(false);
+  });
   let removing = $state<{ row: AiProgramRow; caps: ProgramCaps } | null>(null);
   let busy = $state(false);
 
@@ -107,6 +114,9 @@
   ]);
 </script>
 
+{#if editing && dialogOpen}
+  <AiProgramDialog inline bind:open={dialogOpen} initial={editing.spec} rowId={editing.row?.id ?? null} builtin={editing.builtin} onSaved={() => void load()} />
+{:else}
 <div class="flex min-h-0 flex-col gap-4 p-4 sm:p-6" data-testid="ai-programs">
   <PageHeading icon={BotIcon} title={copy.title} help={copy.description}>
     {#if canManage}
@@ -152,19 +162,23 @@
   {/if}
 </div>
 
-{#if editing}
-  <AiProgramDialog bind:open={dialogOpen} initial={editing.spec} rowId={editing.row?.id ?? null} builtin={editing.builtin} onSaved={() => void load()} />
+
+
 {/if}
 
-<Dialog.Root open={removing !== null} onOpenChange={(next) => { if (!next && !busy) removing = null; }}>
-  <Dialog.Content class="sm:max-w-md" data-testid="ai-program-delete-dialog">
-    <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={removing?.caps.source === "override" ? RotateCcwIcon : Trash2Icon} />{fmt(removing?.caps.source === "override" ? copy.reset : copy.deleteTitle, { program: removing?.caps.label ?? "" })}</Dialog.Title>
-      <Dialog.Description>{removing?.caps.source === "override" ? copy.resetWarning : copy.deleteWarning}</Dialog.Description>
-    </Dialog.Header>
-    <Dialog.Footer class="flex-row justify-end gap-2">
-      <Button variant="outline" onclick={() => (removing = null)} disabled={busy}>{copy.cancel}</Button>
-      <Button variant="destructive" onclick={() => void confirmRemove()} disabled={busy} data-testid="ai-program-delete-confirm">{removing?.caps.source === "override" ? fmt(copy.reset, { program: removing.caps.label }) : copy.confirmDelete}</Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+<ConfirmFrame
+  bind:open={() => removing !== null, (next) => { if (!next && !busy) removing = null; }}
+  title={fmt(removing?.caps.source === "override" ? copy.reset : copy.deleteTitle, { program: removing?.caps.label ?? "" })}
+  description={removing?.caps.source === "override" ? copy.resetWarning : copy.deleteWarning}
+  testId="ai-program-delete-dialog"
+  {busy}
+>
+  <ConfirmActions
+    label={removing?.caps.source === "override" ? fmt(copy.reset, { program: removing.caps.label }) : copy.confirmDelete}
+    {busy}
+    cancelLabel={copy.cancel}
+    testId="ai-program-delete-confirm"
+    onCancel={() => (removing = null)}
+    onConfirm={() => void confirmRemove()}
+  />
+</ConfirmFrame>

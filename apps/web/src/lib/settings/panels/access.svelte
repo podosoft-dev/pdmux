@@ -28,7 +28,6 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
-  import * as Dialog from "#lib/components/ui/dialog/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
@@ -194,6 +193,27 @@
 
   <PageHeading icon={KeyRoundIcon} title={i18n.t.dash.mcpTokens.title} help={i18n.t.dash.mcpTokens.blurb} />
 
+  <!-- The one and only render of the plaintext, IN the page: a dialog here opened over the settings
+       window (contract §6 rule 4). It is dropped on Close and never written anywhere that outlives it. -->
+  {#if revealed}
+  <div class="border-line-soft bg-surface flex shrink-0 flex-col gap-3 rounded-lg border p-4" data-testid="mcp-token-revealed">
+    <div class="flex flex-col gap-1">
+      <p class="flex items-center gap-2 text-sm font-medium" role="status"><PopupIcon icon={KeyRoundIcon} />{i18n.t.dash.mcpTokens.createdTitle}</p>
+      <p class="text-muted-foreground text-xs">{i18n.t.dash.mcpTokens.createdHint}</p>
+    </div>
+    <pre
+      class="bg-surface-recess overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
+      data-testid="mcp-token-plaintext">{revealed?.token ?? ""}</pre>
+    <p class="text-muted-foreground text-xs">{fmt(i18n.t.dash.mcpTokens.createdEnvHint, { envVar: ENV_VAR })}</p>
+    <p class="text-muted-foreground text-xs">{i18n.t.dash.mcpTokens.createdReach}</p>
+    <div class="flex justify-end gap-2">
+      <Button variant="outline" onclick={() => copy(revealed?.token ?? "", "token")} data-testid="mcp-token-copy">
+        {copied === "token" ? i18n.t.dash.tokens.copied : i18n.t.dash.mcpTokens.copyToken}
+      </Button>
+      <Button onclick={() => (revealed = null)} data-testid="mcp-token-close">{i18n.t.dash.tokens.close}</Button>
+    </div>
+  </div>
+  {/if}
   <Card.Root class="shrink-0">
     <Card.Header>
       <Card.Title class="flex items-center gap-1">{i18n.t.dash.mcpTokens.endpointTitle}<InfoHint label={i18n.t.dash.mcpTokens.endpointTitle} text={fmt(i18n.t.dash.mcpTokens.envHint, { envVar: ENV_VAR })} /></Card.Title>
@@ -332,28 +352,4 @@
   </Card.Root>
 </div>
 
-<!-- The one and only render of the plaintext. `revealed` is nulled on close and is
-     never written anywhere that outlives this dialog. -->
-<Dialog.Root
-  open={revealed !== null}
-  onOpenChange={(open) => {
-    if (!open) revealed = null;
-  }}>
-  <Dialog.Content data-testid="mcp-token-revealed">
-    <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={KeyRoundIcon} />{i18n.t.dash.mcpTokens.createdTitle}</Dialog.Title>
-      <Dialog.Description>{i18n.t.dash.mcpTokens.createdHint}</Dialog.Description>
-    </Dialog.Header>
-    <pre
-      class="bg-muted overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
-      data-testid="mcp-token-plaintext">{revealed?.token ?? ""}</pre>
-    <p class="text-muted-foreground text-xs">{fmt(i18n.t.dash.mcpTokens.createdEnvHint, { envVar: ENV_VAR })}</p>
-    <p class="text-muted-foreground text-xs">{i18n.t.dash.mcpTokens.createdReach}</p>
-    <Dialog.Footer>
-      <Button variant="outline" onclick={() => copy(revealed?.token ?? "", "token")} data-testid="mcp-token-copy">
-        {copied === "token" ? i18n.t.dash.tokens.copied : i18n.t.dash.mcpTokens.copyToken}
-      </Button>
-      <Button onclick={() => (revealed = null)} data-testid="mcp-token-close">{i18n.t.dash.tokens.close}</Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+
