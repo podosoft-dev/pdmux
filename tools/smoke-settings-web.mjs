@@ -25,8 +25,8 @@ try {
       try { await page.locator('html[data-hydrated="true"]').waitFor(); }
       catch (error) { await page.screenshot({ path: join(directory, "load-failure.png"), scale: "css" }); console.error(JSON.stringify({ url: page.url(), status: response?.status(), pageErrors })); throw error; }
       if (mobile) {
-        for (const tab of ["hosts", "terminal", "git", "files"]) assert.equal(await page.getByTestId(`shell-tab-${tab}`).isVisible(), true, "Actual mobile navigation is present");
-        await page.getByTestId("shell-tab-hosts").click();
+        for (const tab of ["home", "terminal", "hosts"]) assert.equal(await page.getByTestId(`shell-tab-${tab}`).isVisible(), true, "Actual mobile navigation is present");
+        await page.getByTestId("shell-tab-home").click();
         assert.equal(await page.evaluate(() => navigator.maxTouchPoints > 0 && /Mobile/.test(navigator.userAgent)), true);
       }
       await page.screenshot({ path: join(directory, mobile ? "mobile-dashboard.png" : "web-dashboard.png"), scale: "css" });

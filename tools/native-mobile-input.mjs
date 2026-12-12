@@ -56,7 +56,7 @@ export async function verifyNativeMobileInput(options) {
         if(response.url().includes('/history')) historyResponses.push({request:response.request().postData(),status:response.status(),body:await response.text().catch(()=>null)});
       });
       const name=`mobile-${isChromium?'android':'iphone'}`;
-      // Use the actual dashboard with the phone's three bottom tabs. A detached
+      // Use the actual dashboard with the phone's bottom section tabs (home, terminals, hosts, and workflows when present). A detached
       // terminal lacks that shell and cannot prove this mobile workflow.
       const prefs=await (await context.request.get(`${origin}/api/prefs`)).json();
       const saved=prefs.layouts.find(layout=>layout.isDefault)??prefs.layouts[0];
@@ -71,7 +71,7 @@ export async function verifyNativeMobileInput(options) {
       await page.bringToFront();
       const tabs=page.locator('[data-pdmux-region="tabs"]');
       await tabs.waitFor({state:'visible'});
-      for(const tab of ['hosts','terminal','git']) assert.ok(await page.getByTestId(`shell-tab-${tab}`).isVisible());
+      for(const tab of ['home','terminal','hosts']) assert.ok(await page.getByTestId(`shell-tab-${tab}`).isVisible());
       const deviceState=await page.evaluate(()=>({userAgent:navigator.userAgent,touchPoints:navigator.maxTouchPoints,touchEvents:'ontouchstart' in window,coarse:matchMedia('(pointer: coarse)').matches,viewport:{width:innerWidth,height:innerHeight}}));
       // macOS WebKit exposes emulated touch events/coarse pointer but reports
       // maxTouchPoints=0. Keep that limitation in the evidence instead of faking it.
@@ -84,7 +84,7 @@ export async function verifyNativeMobileInput(options) {
       await until(()=>state.screen,Boolean,`${platform} native session`);
       const surface=page.locator('[data-pdmux-surface]');
       await surface.evaluate(element=>{element.dataset.nativeMobileProbe='preserved';});
-      for(const tab of ['hosts','git','terminal']) await page.getByTestId(`shell-tab-${tab}`).tap();
+      for(const tab of ['hosts','home','terminal']) await page.getByTestId(`shell-tab-${tab}`).tap();
       assert.equal(await surface.getAttribute('data-native-mobile-probe'),'preserved');
       await page.screenshot({path:join(output,`${platform}-dashboard-tabs.png`)});
       const composer=page.getByTestId('terminal-composer-input');

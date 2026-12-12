@@ -7,7 +7,14 @@ import ko from "../apps/web/src/lib/i18n/catalogs/app/ko.json" with { type: "jso
 /** [TC-PDDESKTOP-025] Measure controls and the font Chromium actually paints. */
 export async function verifyTerminalFonts(page, directory, { terminal = false, loadFonts = false } = {}) {
   await mkdir(directory, { recursive: true });
-  await page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').first().click();
+  const gear = page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').first();
+  if (await gear.count()) await gear.click();
+  else {
+    // A phone has no rail: Home's avatar menu carries the settings.
+    await page.getByTestId("shell-tab-home").click();
+    await page.getByTestId("shell-user").click();
+    await page.getByTestId("shell-user-settings").click();
+  }
   await page.getByTestId("settings-tab-terminal").click();
   await page.waitForFunction(() => !document.querySelector('[data-testid="terminal-font"]').disabled);
   if (loadFonts) await page.getByTestId("terminal-fonts-load").click();

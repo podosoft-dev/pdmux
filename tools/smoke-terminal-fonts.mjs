@@ -22,8 +22,8 @@ if (process.argv.includes("--web")) {
         const page = await context.newPage(); await page.goto(new URL("/terminals", baseURL).href);
         await page.locator('html[data-hydrated="true"]').waitFor({ timeout: 60_000 });
         if (mobile) {
-          for (const tab of ["hosts", "terminal", "git", "files"]) assert.equal(await page.getByTestId(`shell-tab-${tab}`).isVisible(), true);
-          await page.getByTestId("shell-tab-hosts").click();
+          for (const tab of ["home", "terminal", "hosts"]) assert.equal(await page.getByTestId(`shell-tab-${tab}`).isVisible(), true);
+          await page.getByTestId("shell-tab-home").click();
         }
         const result = await verifyTerminalFonts(page, join(directory, mobile ? "mobile" : "web"), { loadFonts: true });
         console.log(JSON.stringify({ result: result.result, mobile, controls: result.controls, previewFonts: result.previewFonts }));

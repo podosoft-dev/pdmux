@@ -6,20 +6,31 @@ import { join } from "node:path";
 export async function verifySettingsDialog(page, directory, { desktop = false } = {}) {
   await mkdir(directory, { recursive: true });
   const origin = new URL(page.url()).origin;
+  // A phone has no rail: settings open from Home's avatar menu, so the run starts on Home.
+  const phone = (await page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').count()) === 0;
+  if (phone) { await page.getByTestId("shell-tab-home").click(); await page.waitForURL(url => url.pathname === "/"); }
   const start = await page.evaluate(() => {
-    const grid = document.querySelector("[data-pdmux-grid]");
+    const grid = document.querySelector("[data-testid=\"dashboard-shell\"]");
     if (grid) grid.__settingsProbe = "preserved";
     return { sidebar: document.querySelector('[data-testid="dashboard-shell"]').getAttribute("data-sidebar"), path: location.pathname, view: document.querySelector('[data-testid="dashboard-shell"]').getAttribute("data-view") };
   });
   async function open() {
-    await page.getByTestId("shell-user").click();
-    const menu = page.getByTestId("shell-user-menu");
-    await menu.waitFor();
-    // The account menu holds no navigation since the 2026-12 redesign: settings is the rail's gear.
-    for (const id of ["nav-hosts", "nav-settings", "nav-access", "desktop-menu-backup", "desktop-menu-data", "desktop-menu-updates", "shell-user-settings", "shell-user-sessions"]) assert.equal(await menu.getByTestId(id).count(), 0);
-    await page.keyboard.press("Escape");
-    await menu.waitFor({ state: "hidden" });
-    await page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').first().click();
+    const gear = page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').first();
+    if (await gear.count() === 0) {
+      // A phone has no rail: Home's avatar menu carries the settings the rail's gear gives elsewhere.
+      await page.getByTestId("shell-user").click();
+      await page.getByTestId("shell-user-menu").waitFor();
+      await page.getByTestId("shell-user-settings").click();
+    } else {
+      await page.getByTestId("shell-user").click();
+      const menu = page.getByTestId("shell-user-menu");
+      await menu.waitFor();
+      // The account menu holds no navigation since the 2026-12 redesign: settings is the rail's gear.
+      for (const id of ["nav-hosts", "nav-settings", "nav-access", "desktop-menu-backup", "desktop-menu-data", "desktop-menu-updates", "shell-user-settings", "shell-user-sessions"]) assert.equal(await menu.getByTestId(id).count(), 0);
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "hidden" });
+      await gear.click();
+    }
     await page.getByTestId("settings-dialog").waitFor();
     assert.equal(new URL(page.url()).pathname, start.path);
   }
@@ -78,7 +89,7 @@ export async function verifySettingsDialog(page, directory, { desktop = false } 
   assert.equal(await size.inputValue(), changed, "Saved changes survive reopening");
   await size.fill(initial); await page.getByTestId("settings-save").click();
   await frame.waitFor({ state: "hidden" });
-  assert.equal(await page.evaluate(() => document.querySelector("[data-pdmux-grid]")?.__settingsProbe), "preserved", "Settings never remounts the dashboard");
+  assert.equal(await page.evaluate(() => document.querySelector('[data-testid="dashboard-shell"]')?.__settingsProbe), "preserved", "Settings never remounts the dashboard");
   assert.equal(await page.getByTestId("dashboard-shell").getAttribute("data-sidebar"), start.sidebar);
   await open();
   // General applies at once (2026-12 redesign): no Save, a note, and Close only.
@@ -129,7 +140,7 @@ export async function verifySettingsDialog(page, directory, { desktop = false } 
       await page.getByTestId("settings-save").click();
       const confirmation = page.getByTestId("fleet-sweep-confirm");
       await confirmation.waitFor();
-      await confirmation.locator('[data-slot="dialog-footer"] button').first().click();
+      await confirmation.locator('[data-pdmux-popup-button="cancel"]').click();
       await confirmation.waitFor({ state: "hidden" });
       await page.waitForFunction(() => !document.querySelector('[data-testid="settings-close"]').disabled);
       assert.equal(writes.length, 1, "Canceling destructive confirmation sends no settings write");
