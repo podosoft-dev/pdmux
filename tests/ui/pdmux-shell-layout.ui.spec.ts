@@ -427,3 +427,33 @@ test.describe("[TC-PDUI-267] the head and the terminal are one surface in the te
     }
   });
 });
+
+test.describe("[TC-PDUI-268] an unfocused head keeps its padding, and an empty cell wears the number chip", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("the last thing in a head ends 8px from the pane's edge, unclipped; an empty head says 3, not #3", async ({ page, request }) => {
+    await mockAppearance(page, { theme: "light", locale: "en" });
+    const panes = await twoPanes(page, request);
+    test.skip(!panes, "no online host to attach to");
+    await page.mouse.move(2, 450);
+    const head = panes!.other.locator(".pdmux-pane-head");
+    await head.screenshot({ path: test.info().outputPath("unfocused-head.png") });
+    const probe = await head.evaluate((element) => {
+      const visible = [...element.querySelectorAll<HTMLElement>("*")].filter((node) => {
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && getComputedStyle(node).visibility !== "hidden" && (node.childElementCount === 0 || node.matches("svg"));
+      });
+      const right = Math.max(...visible.map((node) => node.getBoundingClientRect().right));
+      const clipped = visible.filter((node) => node.scrollWidth > node.clientWidth + 0.5 && !node.matches("svg, svg *")).map((node) => node.className.toString());
+      return { gap: Math.round(element.getBoundingClientRect().right - right), clipped };
+    });
+    // Measured before (2026-12 review): the state words ended 2px from the edge.
+    expect(probe.gap, "the head's last item is against the pane's edge").toBeGreaterThanOrEqual(6);
+    expect(probe.clipped).toEqual([]);
+
+    const empty = page.locator("[data-pdmux-grid] .pdmux-pane-empty").first();
+    await expect(empty).toBeVisible();
+    await expect(empty.locator("[data-pdmux-pane-number]")).toHaveText("3");
+    expect(await empty.locator(".pdmux-pane-label").textContent()).not.toContain("#");
+  });
+});

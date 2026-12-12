@@ -23,12 +23,14 @@
 		dropTarget?: boolean;
 		/** See TerminalPane's prop of the same name — one cell shows below the stack breakpoint. */
 		stackAnchor?: boolean;
+		/** The desktop slab's head: the number chip a filled pane wears, no `#`. */
+		slab?: boolean;
 		t?: Translate;
 		onAssign?: (index: number, anchor: HTMLElement) => void;
 		onRemove?: (index: number) => void;
 	}
 
-	let { index, kind, order = 0, dropTarget = false, stackAnchor = true, t, onAssign, onRemove }: Props = $props();
+	let { index, kind, order = 0, dropTarget = false, stackAnchor = true, slab = false, t, onAssign, onRemove }: Props = $props();
 
 	const tr = $derived(translator(t));
 	const removable = $derived(kind === 'hole');
@@ -45,8 +47,13 @@
 	<div class="pdmux-pane-head">
 		<span class="pdmux-pane-heading">
 			<span class="pdmux-pane-label">
-				<SquareDashedIcon class="pdmux-pane-title-icon" aria-hidden="true" />
-				<span class="pdmux-pane-index">#{index + 1}</span>
+				{#if slab}
+					<span class="pdmux-pane-number" data-pdmux-pane-number>{index + 1}</span>
+					<SquareDashedIcon class="pdmux-pane-title-icon" aria-hidden="true" />
+				{:else}
+					<SquareDashedIcon class="pdmux-pane-title-icon" aria-hidden="true" />
+					<span class="pdmux-pane-index">#{index + 1}</span>
+				{/if}
 				<span class="pdmux-pane-target">{tr('pdmux.cell.empty', 'empty')}</span>
 			</span>
 		</span>

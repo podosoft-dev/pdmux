@@ -345,6 +345,7 @@
 				kind={emptyCellKind(layout, index) === 'hole' ? 'hole' : 'padding'}
 				stackAnchor={stackAnchor === null || index === stackAnchor}
 				dropTarget={dropIndex === index && dropIndex !== dragFrom}
+				slab={Boolean(slab)}
 				{t}
 				{onAssign}
 				{onRemove}
