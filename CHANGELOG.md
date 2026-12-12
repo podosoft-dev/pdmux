@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- An MCP tool no longer answers with the database's own error. A run id that is not a
+  UUID made `workflow_run_get` return `22P02: invalid input syntax for type uuid`, where
+  the REST route answers 400. A value the database cannot read is now
+  `VALIDATION_ERROR`, an unreachable database `DATABASE_UNAVAILABLE`, and any other
+  database error `INTERNAL_ERROR` with its message kept in the server log.
 - The workflow canvas reads top to bottom. *Tidy up* stands the main path in one column
   and steps every branch out to its right, each in a lane of its own, where it used to
   balance the cards around each other so a long workflow drifted diagonally and its

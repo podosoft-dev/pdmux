@@ -218,6 +218,15 @@ missing zod-required property produces `InvalidParams`, a transport-level error 
 is exactly what this package's own rule forbids ("failures are RETURNED, not thrown, so a
 model can correct the call itself").
 
+A failure reads `CODE: message`, and it follows the REST error envelope. An application
+error keeps its code, message and details. A value the database cannot read as its
+column's type, such as a run id that is not a UUID, is `VALIDATION_ERROR: Invalid input
+value`, as the same id is 400 on the REST route. A database that cannot be reached is
+`DATABASE_UNAVAILABLE`, and any other database error is `INTERNAL_ERROR: Internal server
+error`: its own words name tables, columns, constraints and values, so they go to the
+server log only. The controller wraps both gateways once (`mcp/tool-errors.ts`), so a
+tool added later gets the same rule.
+
 ---
 
 ## 7. Installing an agent: where pdmux stops

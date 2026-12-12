@@ -23,6 +23,7 @@ import { recordAudit } from "../audit/audit-events";
 import { clientAddressOf } from "../core/client-address";
 import type { McpIdentity } from "./host-mcp-keys.service";
 import { McpAuthService } from "./mcp-auth.service";
+import { withPublicToolErrors } from "./tool-errors";
 import { mcpEnabled } from "./mcp-enabled";
 import type { McpUserIdentity } from "./user-mcp-keys.service";
 
@@ -212,11 +213,12 @@ export class McpController {
       const host = await this.hosts.get(identity.organizationId, identity.hostId);
       server = createPdmuxMcpServer({
         mode: "host",
-        gateway: new ApiHostGateway(identity, {
-          ...shared,
-          audit: (entry) =>
-            this.recordHostToolAudit(request, identity, host.label, entry),
-        }),
+        gateway: withPublicToolErrors(
+          new ApiHostGateway(identity, {
+            ...shared,
+            audit: (entry) => this.recordHostToolAudit(request, identity, host.label, entry),
+          }),
+        ),
         hostLabel: host.label,
         canRun: identity.scopes.includes("write"),
       });
@@ -224,17 +226,19 @@ export class McpController {
       const identity = caller.identity;
       server = createPdmuxMcpServer({
         mode: "fleet",
-        gateway: new ApiFleetGateway(identity, {
-          ...shared,
-          updates: this.updates,
-          scopeLabel: identity.organizationId.startsWith("personal:") ? "your machines" : identity.organizationId,
-          audit: (entry) => this.recordToolAudit(request, identity, entry),
-          vm: this.vmTools,
-          sessions: this.sessionTools,
-          workflows: this.workflowTools,
-          admin: this.adminTools,
-          terminal: this.terminalTools,
-        }),
+        gateway: withPublicToolErrors(
+          new ApiFleetGateway(identity, {
+            ...shared,
+            updates: this.updates,
+            scopeLabel: identity.organizationId.startsWith("personal:") ? "your machines" : identity.organizationId,
+            audit: (entry) => this.recordToolAudit(request, identity, entry),
+            vm: this.vmTools,
+            sessions: this.sessionTools,
+            workflows: this.workflowTools,
+            admin: this.adminTools,
+            terminal: this.terminalTools,
+          }),
+        ),
         scopeLabel: identity.organizationId.startsWith("personal:") ? "your machines" : identity.organizationId,
         origin: publicOrigin(request),
         // ⚠ EFFECTIVE, never the stored tier — a demoted owner's token weakens here.
