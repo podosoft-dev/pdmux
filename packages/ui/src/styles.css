@@ -15,31 +15,24 @@
  */
 
 .pdmux {
-	--pdmux-bg: var(--color-background, #f4f5f7);
-	--pdmux-fg: var(--color-foreground, #1c1f24);
-	--pdmux-card: var(--color-card, #ffffff);
-	--pdmux-line: var(--color-border, #dfe3e8);
-	--pdmux-muted: var(--color-muted-foreground, #6b7280);
-	--pdmux-accent: var(--color-primary, #2563eb);
-	/* What is drawn ON the accent — shadcn's `--primary-foreground`, read the same way. */
-	--pdmux-accent-fg: var(--color-primary-foreground, #ffffff);
-	--pdmux-hot: #dc2626;
-	--pdmux-low: #b91c1c;
 	/*
-	 * Reachability. Deliberately NOT the same reds as `--pdmux-hot`/`--pdmux-low`: those mean
-	 * "this gauge is nearly spent", and a host being unreachable is a different kind of bad.
-	 * All three are re-picked for dark mode below — these would glare on the dark card.
+	 * ⚠ EVERY COLOUR, SIZE AND FAMILY THIS FILE PAINTS WITH IS DECLARED HERE (and in the two dark
+	 * blocks below), AND NOWHERE ELSE. Rules further down read `var(--pdmux-*)` only;
+	 * `test/design-tokens.test.ts` fails on a raw colour literal or a font size outside the scale
+	 * anywhere below these blocks.
 	 *
-	 * ⚠ RE-MEASURED FOR A STROKE. They painted an 8px filled disc and now they paint a 1.3px
-	 * line, where area was doing half the work; the note here used to claim "roughly 4.5:1"
-	 * for the pair and measurement disagreed. Against the white card: green was 3.3:1 and the
-	 * grey 2.5:1 — the grey under the 3:1 WCAG floor for a graphic outright, and the green
-	 * scraping it in the state every healthy host is in. 5.0 / 4.8 / 4.8 now, and the grey is
-	 * still visibly the muted one, which is the whole point of `unknown`.
+	 * Each alias reads the app's design token (the contract shared with PodoKit: `--surface`,
+	 * `--status-success`, `--attention`, …) and falls back to THE SAME FORMULA, so the package
+	 * still renders the intended palette in an app that defines only shadcn's base tokens, or none.
 	 */
-	--pdmux-ok: #15803d;
-	--pdmux-down: #dc2626;
-	--pdmux-idle: #6b7280;
+	--pdmux-bg: var(--color-background, var(--background, #ffffff));
+	--pdmux-fg: var(--color-foreground, var(--foreground, #18181b));
+	--pdmux-card: var(--color-card, var(--card, #ffffff));
+	--pdmux-line: var(--color-border, var(--border, #e4e4e7));
+	--pdmux-muted: var(--color-muted-foreground, var(--muted-foreground, #71717a));
+	--pdmux-accent: var(--color-primary, var(--primary, #18181b));
+	/* What is drawn ON the accent — shadcn's `--primary-foreground`, read the same way. */
+	--pdmux-accent-fg: var(--color-primary-foreground, var(--primary-foreground, #fafafa));
 	/*
 	 * shadcn's vocabulary, read the way the rest of this file reads a theme.
 	 *
@@ -56,27 +49,73 @@
 	 * shadcn's `--accent` is the hover surface, hence the separate `--pdmux-hover`.
 	 */
 	--pdmux-popover: var(--color-popover, var(--popover, #ffffff));
-	--pdmux-popover-fg: var(--color-popover-foreground, var(--popover-foreground, #1c1f24));
-	--pdmux-hover: var(--color-accent, var(--accent, #f3f4f6));
-	--pdmux-hover-fg: var(--color-accent-foreground, var(--accent-foreground, #1c1f24));
-	--pdmux-input: var(--color-input, var(--input, #dfe3e8));
-	--pdmux-ring: var(--color-ring, var(--ring, #9ca3af));
+	--pdmux-popover-fg: var(--color-popover-foreground, var(--popover-foreground, #18181b));
+	--pdmux-hover: var(--color-accent, var(--accent, #f4f4f5));
+	--pdmux-hover-fg: var(--color-accent-foreground, var(--accent-foreground, #18181b));
+	--pdmux-input: var(--color-input, var(--input, #e4e4e7));
+	--pdmux-ring: var(--color-ring, var(--ring, #a1a1aa));
+	/* Surfaces and lines: the theme's two ends, mixed — so every preset gets them. */
+	--pdmux-surface: var(--surface, color-mix(in oklab, var(--pdmux-fg) 3%, var(--pdmux-bg)));
+	--pdmux-surface-recess: var(--surface-recess, color-mix(in oklab, var(--pdmux-fg) 6%, var(--pdmux-bg)));
+	--pdmux-line-soft: var(--line-soft, color-mix(in oklab, var(--pdmux-fg) 7%, var(--pdmux-bg)));
+	--pdmux-state-hover: var(--state-hover, color-mix(in oklab, var(--pdmux-fg) 6%, transparent));
+	--pdmux-state-selected: var(--state-selected, color-mix(in oklab, var(--pdmux-fg) 10%, transparent));
+	--pdmux-track: var(--track, color-mix(in oklab, var(--pdmux-fg) 10%, transparent));
+	--pdmux-scrim: var(--scrim, color-mix(in oklab, black 28%, transparent));
+	--pdmux-shadow-xs: 0 1px 2px 0 color-mix(in oklab, black 5%, transparent);
+	--pdmux-shadow-md: 0 4px 6px -1px color-mix(in oklab, black 10%, transparent), 0 2px 4px -2px color-mix(in oklab, black 10%, transparent);
+	--pdmux-shadow-lg: 0 18px 48px color-mix(in oklab, black 28%, transparent);
+	/*
+	 * Status: ONE set for the app and this package. As text each clears 4.5:1 on the background
+	 * and the card in both modes. `success`, `warning`, `danger`, `info`, `idle` are the only
+	 * words for a state; `--pdmux-attention` is the one solid badge that calls a person.
+	 */
+	--pdmux-success: var(--status-success, #166534);
+	--pdmux-warning: var(--status-warning, #92400e);
+	--pdmux-danger: var(--status-danger, #991b1b);
+	--pdmux-info: var(--status-info, #1e40af);
+	--pdmux-idle: var(--status-idle, var(--pdmux-muted));
+	--pdmux-status-soft: var(--status-soft, 10%);
+	--pdmux-attention: var(--attention, #b45309);
+	--pdmux-attention-fg: var(--attention-foreground, #ffffff);
+	/* A patch's added and removed lines. */
+	--pdmux-diff-add: var(--pdmux-success);
+	--pdmux-diff-del: var(--pdmux-danger);
+	/* Source highlighting and file-kind names. Content colours, like a terminal's ANSI set. */
+	--pdmux-code-keyword: #8250df;
+	--pdmux-code-string: #0a7d3f;
+	--pdmux-code-number: #b1531a;
+	--pdmux-code-title: #0550ae;
+	--pdmux-code-type: #953800;
+	--pdmux-code-attr: #116329;
+	/* The terminal's own background, mirrored from `TERMINAL_THEME.background` in
+	   adapters/terminal-surface.ts (see that comment for where the palette comes from).
+	   Deliberately NOT a semantic token and NOT overridden in dark mode: a terminal is a
+	   terminal in either scheme, and these values only exist to equal what xterm paints. */
+	--pdmux-term-bg: #2b2b2b;
+	--pdmux-term-fg: #d2d2d2;
+	--pdmux-term-note-bg: color-mix(in oklab, black 55%, transparent);
+	--pdmux-term-note-fg: #f1f1f0;
+	/* One scrollbar thumb for the terminal and the commit list (see `.xterm-viewport`). */
+	--pdmux-scrollbar: #b6bdc9;
+	/* Type: the six sizes of the scale, and the app's one family. */
+	--pdmux-font: var(--font-sans, system-ui, sans-serif);
+	--pdmux-text-2xs: 11px;
+	--pdmux-text-xs: 12px;
+	--pdmux-text-ui: 13px;
+	--pdmux-text-sm: 14px;
+	--pdmux-text-base: 16px;
+	--pdmux-text-xl: 20px;
 	/* shadcn's radius scale. `--radius` is the app's one knob; sm/md are derived from it
 	   exactly as `@theme inline` derives `--radius-sm`/`--radius-md`. */
 	--pdmux-radius: var(--radius, 0.625rem);
 	--pdmux-radius-md: calc(var(--pdmux-radius) - 2px);
 	--pdmux-radius-sm: calc(var(--pdmux-radius) - 4px);
-	/* The terminal's own background, mirrored from `TERMINAL_THEME.background` in
-	   adapters/terminal-surface.ts (see that comment for where the palette comes from).
-	   Deliberately NOT a semantic token and NOT overridden in dark mode: a terminal is a
-	   terminal in either scheme, and this value only exists to equal what xterm paints. */
-	--pdmux-term-bg: #2b2b2b;
-	/* A patch's added and removed lines. */
-	--pdmux-diff-add: #15803d;
-	--pdmux-diff-del: #b91c1c;
 	--pdmux-row: 24px;
 	color: var(--pdmux-fg);
-	font: 14px/1.5 system-ui, sans-serif;
+	font-family: var(--pdmux-font);
+	font-size: var(--pdmux-text-sm);
+	line-height: 1.5;
 }
 
 /*
@@ -98,16 +137,32 @@
  *
  * `:where()` keeps both at the specificity of the light block above, (0,1,0), so source
  * order decides — and they come after it.
+ *
+ * Only the literal fallbacks change here: an app that defines the tokens answers for dark
+ * itself through its own `.dark` block.
  */
 .pdmux:where(.dark, .dark *) {
-	--pdmux-bg: var(--color-background, #14171c);
-	--pdmux-fg: var(--color-foreground, #e6e9ef);
-	--pdmux-card: var(--color-card, #1c2029);
-	--pdmux-line: var(--color-border, #2b313c);
-	--pdmux-muted: var(--color-muted-foreground, #9aa3b2);
-	--pdmux-popover: var(--color-popover, var(--popover, #1c2029));
-	--pdmux-popover-fg: var(--color-popover-foreground, var(--popover-foreground, #e6e9ef));
-	--pdmux-hover: var(--color-accent, var(--accent, #262c37));
+	--pdmux-bg: var(--color-background, var(--background, #09090b));
+	--pdmux-fg: var(--color-foreground, var(--foreground, #fafafa));
+	--pdmux-card: var(--color-card, var(--card, #18181b));
+	--pdmux-line: var(--color-border, var(--border, #27272a));
+	--pdmux-muted: var(--color-muted-foreground, var(--muted-foreground, #a1a1aa));
+	--pdmux-accent: var(--color-primary, var(--primary, #e4e4e7));
+	--pdmux-accent-fg: var(--color-primary-foreground, var(--primary-foreground, #18181b));
+	--pdmux-popover: var(--color-popover, var(--popover, #18181b));
+	--pdmux-popover-fg: var(--color-popover-foreground, var(--popover-foreground, #fafafa));
+	--pdmux-hover: var(--color-accent, var(--accent, #27272a));
+	--pdmux-hover-fg: var(--color-accent-foreground, var(--accent-foreground, #fafafa));
+	--pdmux-input: var(--color-input, var(--input, #3f3f46));
+	--pdmux-ring: var(--color-ring, var(--ring, #71717a));
+	--pdmux-scrim: var(--scrim, color-mix(in oklab, black 46%, transparent));
+	--pdmux-success: var(--status-success, #4ade80);
+	--pdmux-warning: var(--status-warning, #fbbf24);
+	--pdmux-danger: var(--status-danger, #fca5a5);
+	--pdmux-info: var(--status-info, #93c5fd);
+	--pdmux-status-soft: var(--status-soft, 16%);
+	--pdmux-attention: var(--attention, #fbbf24);
+	--pdmux-attention-fg: var(--attention-foreground, #1c1917);
 	/* The code palette, lightened for a dark card. Same six roles. */
 	--pdmux-code-keyword: #d2a8ff;
 	--pdmux-code-string: #7ee787;
@@ -115,51 +170,38 @@
 	--pdmux-code-title: #79c0ff;
 	--pdmux-code-type: #ffa198;
 	--pdmux-code-attr: #7ee787;
-	--pdmux-hover-fg: var(--color-accent-foreground, var(--accent-foreground, #e6e9ef));
-	--pdmux-input: var(--color-input, var(--input, #333a47));
-	--pdmux-ring: var(--color-ring, var(--ring, #6b7280));
-	/* Lifted toward the light end: the 600-weight light-mode pair reads as muddy on
-	   `--pdmux-card` at #1c2029, and a stroked glyph has even less area than the 8px dot
-	   this note was first written for. Same reason the grey goes the OPPOSITE way from
-	   its light-mode twin: #6b7280 measures 3.4:1 here, so the dark card gets the pale
-	   one (6.4:1) and the white card gets the dark one. */
-	--pdmux-ok: #4ade80;
-	--pdmux-down: #f87171;
-	--pdmux-idle: #9ca3af;
-	/* blue-500 rather than the light card's blue-600: #2563eb measured 2.71:1 against a
-	   selected dark row, under the 3:1 a checked box's fill needs; this is 3.81:1 there,
-	   4.43:1 on the card, and the white check on it is 3.68:1. */
-	--pdmux-accent: var(--color-primary, #3b82f6);
-	--pdmux-diff-add: #4ade80;
-	--pdmux-diff-del: #f87171;
 }
 
 @media (prefers-color-scheme: dark) {
 	/* The same declarations as the block above, without its notes. */
 	.pdmux:where(:not(.light, .light *)) {
-		--pdmux-bg: var(--color-background, #14171c);
-		--pdmux-fg: var(--color-foreground, #e6e9ef);
-		--pdmux-card: var(--color-card, #1c2029);
-		--pdmux-line: var(--color-border, #2b313c);
-		--pdmux-muted: var(--color-muted-foreground, #9aa3b2);
-		--pdmux-popover: var(--color-popover, var(--popover, #1c2029));
-		--pdmux-popover-fg: var(--color-popover-foreground, var(--popover-foreground, #e6e9ef));
-		--pdmux-hover: var(--color-accent, var(--accent, #262c37));
+		--pdmux-bg: var(--color-background, var(--background, #09090b));
+		--pdmux-fg: var(--color-foreground, var(--foreground, #fafafa));
+		--pdmux-card: var(--color-card, var(--card, #18181b));
+		--pdmux-line: var(--color-border, var(--border, #27272a));
+		--pdmux-muted: var(--color-muted-foreground, var(--muted-foreground, #a1a1aa));
+		--pdmux-accent: var(--color-primary, var(--primary, #e4e4e7));
+		--pdmux-accent-fg: var(--color-primary-foreground, var(--primary-foreground, #18181b));
+		--pdmux-popover: var(--color-popover, var(--popover, #18181b));
+		--pdmux-popover-fg: var(--color-popover-foreground, var(--popover-foreground, #fafafa));
+		--pdmux-hover: var(--color-accent, var(--accent, #27272a));
+		--pdmux-hover-fg: var(--color-accent-foreground, var(--accent-foreground, #fafafa));
+		--pdmux-input: var(--color-input, var(--input, #3f3f46));
+		--pdmux-ring: var(--color-ring, var(--ring, #71717a));
+		--pdmux-scrim: var(--scrim, color-mix(in oklab, black 46%, transparent));
+		--pdmux-success: var(--status-success, #4ade80);
+		--pdmux-warning: var(--status-warning, #fbbf24);
+		--pdmux-danger: var(--status-danger, #fca5a5);
+		--pdmux-info: var(--status-info, #93c5fd);
+		--pdmux-status-soft: var(--status-soft, 16%);
+		--pdmux-attention: var(--attention, #fbbf24);
+		--pdmux-attention-fg: var(--attention-foreground, #1c1917);
 		--pdmux-code-keyword: #d2a8ff;
 		--pdmux-code-string: #7ee787;
 		--pdmux-code-number: #ffa657;
 		--pdmux-code-title: #79c0ff;
 		--pdmux-code-type: #ffa198;
 		--pdmux-code-attr: #7ee787;
-		--pdmux-hover-fg: var(--color-accent-foreground, var(--accent-foreground, #e6e9ef));
-		--pdmux-input: var(--color-input, var(--input, #333a47));
-		--pdmux-ring: var(--color-ring, var(--ring, #6b7280));
-		--pdmux-ok: #4ade80;
-		--pdmux-down: #f87171;
-		--pdmux-idle: #9ca3af;
-		--pdmux-accent: var(--color-primary, #3b82f6);
-		--pdmux-diff-add: #4ade80;
-		--pdmux-diff-del: #f87171;
 	}
 }
 
@@ -397,7 +439,7 @@
 	background: var(--pdmux-bg);
 	color: var(--pdmux-fg);
 	font: inherit;
-	font-size: 16px;
+	font-size: var(--pdmux-text-base);
 }
 
 .pdmux-composer-put,
@@ -410,7 +452,7 @@
 	background: var(--pdmux-bg);
 	color: var(--pdmux-fg);
 	font: inherit;
-	font-size: 13px;
+	font-size: var(--pdmux-text-ui);
 	cursor: pointer;
 	touch-action: manipulation;
 	-webkit-tap-highlight-color: transparent;
@@ -420,7 +462,7 @@
 	background: var(--pdmux-accent);
 	border-color: var(--pdmux-accent);
 	color: var(--pdmux-card);
-	font-weight: 600;
+	font-weight: 500;
 }
 
 /* --- soft-keyboard helper row --------------------------------------------- */
@@ -445,7 +487,7 @@
 	background: var(--pdmux-bg);
 	color: var(--pdmux-fg);
 	font: inherit;
-	font-size: 13px;
+	font-size: var(--pdmux-text-ui);
 	cursor: pointer;
 	touch-action: manipulation;
 	-webkit-tap-highlight-color: transparent;
@@ -488,7 +530,7 @@
 	background: none;
 	color: var(--pdmux-muted);
 	font: inherit;
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 	cursor: pointer;
 	/* No 300ms tap delay, no double-tap zoom on a navigation button. */
 	touch-action: manipulation;
@@ -498,7 +540,7 @@
 .pdmux-tab-icon {
 	width: 16px;
 	height: 16px;
-	font-size: 16px;
+	font-size: var(--pdmux-text-base);
 	line-height: 1;
 }
 
@@ -591,11 +633,11 @@
 .pdmux-sidebar-notice {
 	margin: 4px 0;
 	padding: 6px 10px;
-	border: 1px solid var(--pdmux-down);
+	border: 1px solid var(--pdmux-danger);
 	border-radius: var(--pdmux-radius-sm);
-	color: var(--pdmux-down);
+	color: var(--pdmux-danger);
 	background: var(--pdmux-card);
-	font-size: 0.75rem;
+	font-size: var(--pdmux-text-xs);
 	line-height: 1.4;
 }
 
@@ -647,7 +689,7 @@
 	background: none;
 	border-radius: var(--pdmux-radius-md);
 	padding: 6px var(--pdmux-card-inset) 6px var(--pdmux-card-indent);
-	font-size: 12px;
+	font-size: var(--pdmux-text-xs);
 	transition: background-color 0.12s ease;
 }
 
@@ -673,11 +715,11 @@
 	inset-inline-start: 0;
 	inline-size: 3px;
 	border-radius: 3px;
-	background: var(--pdmux-warning, #a16207);
+	background: var(--pdmux-warning);
 }
 
 .pdmux-card[data-pdmux-accent='down']::before {
-	background: var(--pdmux-down);
+	background: var(--pdmux-danger);
 }
 
 /* The last row of the list: a quiet "+ Add host", muted until it is pointed at — the way a
@@ -702,7 +744,7 @@
 	background: none;
 	color: var(--pdmux-muted);
 	font: inherit;
-	font-size: 0.8125rem;
+	font-size: var(--pdmux-text-ui);
 	text-align: start;
 	cursor: pointer;
 	transition:
@@ -736,7 +778,7 @@
 	min-block-size: 24px;
 	/* shadcn's panel-title scale (ui-changes: titles do not grow bold): a row in a list, not a
 	   page heading. Medium weight is what makes the name the row's anchor. */
-	font-size: 0.875rem;
+	font-size: var(--pdmux-text-sm);
 	font-weight: 500;
 	/* Lets the name shrink instead of pushing the controls out of the row. */
 	min-width: 0;
@@ -758,15 +800,6 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	color: var(--pdmux-fg);
-}
-
-.pdmux-badge {
-	font-size: 12px;
-	font-weight: 600;
-	padding: 2px 8px;
-	border-radius: 999px;
-	color: #fff;
-	background: #9ca3af;
 }
 
 /*
@@ -805,11 +838,11 @@
 }
 
 .pdmux-state-dot[data-pdmux-reach='online'] {
-	color: var(--pdmux-ok);
+	color: var(--pdmux-success);
 }
 
 .pdmux-state-dot[data-pdmux-reach='offline'] {
-	color: var(--pdmux-down);
+	color: var(--pdmux-danger);
 }
 
 /* `unknown` dashes the ring rather than drawing a third shape: not reported as disconnected,
@@ -830,7 +863,7 @@
 	gap: 2px 8px;
 	margin-block-start: 2px;
 	min-inline-size: 0;
-	font-size: 0.6875rem;
+	font-size: var(--pdmux-text-2xs);
 	font-weight: 500;
 	line-height: 18px;
 	font-variant-numeric: tabular-nums;
@@ -876,7 +909,7 @@
 
 .pdmux-card-update[data-pdmux-update='urgent'],
 .pdmux-card-power[data-pdmux-power='error'] {
-	color: var(--pdmux-down, var(--pdmux-fg));
+	color: var(--pdmux-danger);
 }
 
 .pdmux-card-update:is(button):hover {
@@ -1148,7 +1181,7 @@ button.pdmux-card-pane:focus-visible {
 /* The colour and the icon carry it — and the row's accent bar beside it. It was bold too, and
    bold is what pushed a folded row's activity to a third line in English (2026-12-10). */
 .pdmux-card-activity-part[data-pdmux-activity='attention'] {
-	color: var(--pdmux-warning, #a16207);
+	color: var(--pdmux-warning);
 }
 
 .pdmux-card-activity-part[data-pdmux-activity='working'] {
@@ -1193,18 +1226,18 @@ button.pdmux-card-pane:focus-visible {
 
 .pdmux-row b {
 	color: var(--pdmux-fg);
-	font-weight: 600;
+	font-weight: 500;
 	font-variant-numeric: tabular-nums;
 }
 
 .pdmux-row b.pdmux-hot {
-	color: var(--pdmux-hot);
-	font-weight: 700;
+	color: var(--pdmux-danger);
+	font-weight: 500;
 }
 
 .pdmux-row b.pdmux-low {
-	color: var(--pdmux-low);
-	font-weight: 700;
+	color: var(--pdmux-danger);
+	font-weight: 500;
 }
 
 .pdmux-agent-label {
@@ -1329,7 +1362,7 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-gauge .pdmux-fill.pdmux-low {
-	fill: var(--pdmux-low);
+	fill: var(--pdmux-danger);
 }
 
 .pdmux-stale .pdmux-gauge,
@@ -1351,11 +1384,11 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-spark .pdmux-line.pdmux-hot {
-	stroke: var(--pdmux-hot);
+	stroke: var(--pdmux-danger);
 }
 
 .pdmux-spark .pdmux-area.pdmux-hot {
-	fill: var(--pdmux-hot);
+	fill: var(--pdmux-danger);
 	fill-opacity: 0.22;
 }
 
@@ -1378,7 +1411,7 @@ button.pdmux-card-pane:focus-visible {
 	flex: 1 1 auto;
 	min-width: 0;
 	font: inherit;
-	font-size: 12px;
+	font-size: var(--pdmux-text-xs);
 	padding: 4px 6px;
 	border-radius: 6px;
 	border: 1px solid var(--pdmux-line);
@@ -1389,13 +1422,13 @@ button.pdmux-card-pane:focus-visible {
 .pdmux-launcher button {
 	flex: 0 0 auto;
 	font: inherit;
-	font-size: 12px;
+	font-size: var(--pdmux-text-xs);
 	padding: 4px 10px;
 	border-radius: 6px;
 	cursor: pointer;
 	background: var(--pdmux-accent);
 	border: 1px solid var(--pdmux-accent);
-	color: #fff;
+	color: var(--pdmux-accent-fg);
 }
 
 .pdmux-launcher select:disabled,
@@ -1448,9 +1481,8 @@ button.pdmux-card-pane:focus-visible {
 	border-radius: var(--pdmux-radius);
 	box-shadow:
 		inset 0 0 0 1px color-mix(in oklab, var(--pdmux-fg) 10%, transparent),
-		0 4px 6px -1px rgb(0 0 0 / 10%),
-		0 2px 4px -2px rgb(0 0 0 / 10%);
-	font-size: 14px;
+		var(--pdmux-shadow-md);
+	font-size: var(--pdmux-text-sm);
 	/*
 	 * A fade, and DELIBERATELY NOT the menu's zoom.
 	 *
@@ -1481,7 +1513,7 @@ button.pdmux-card-pane:focus-visible {
 
 .pdmux-popover-title {
 	font-weight: 600;
-	font-size: 13px;
+	font-size: var(--pdmux-text-ui);
 }
 
 /*
@@ -1507,7 +1539,7 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-popover-head .pdmux-popover-title {
-	font-size: 14px;
+	font-size: var(--pdmux-text-sm);
 	line-height: 1.35;
 	/* A host label is user input and can be one unbroken 40-character token. */
 	overflow-wrap: anywhere;
@@ -1517,7 +1549,7 @@ button.pdmux-card-pane:focus-visible {
    did. It replaced five reference rows that the host's own page already carries. */
 .pdmux-popover-sub {
 	margin-block-start: 2px;
-	font-size: 12px;
+	font-size: var(--pdmux-text-xs);
 	color: var(--pdmux-muted);
 }
 
@@ -1534,7 +1566,7 @@ button.pdmux-card-pane:focus-visible {
 	column-gap: 12px;
 	row-gap: 5px;
 	padding: 10px 12px;
-	font-size: 12px;
+	font-size: var(--pdmux-text-xs);
 }
 
 /*
@@ -1576,7 +1608,7 @@ button.pdmux-card-pane:focus-visible {
 	min-block-size: 32px;
 	padding: 4px 8px;
 	border-radius: var(--pdmux-radius-sm);
-	font-size: 14px;
+	font-size: var(--pdmux-text-sm);
 	cursor: pointer;
 	transition: background-color 0.12s ease;
 }
@@ -1628,7 +1660,7 @@ button.pdmux-card-pane:focus-visible {
 	border: 1px solid transparent;
 	border-radius: 999px;
 	background: var(--pdmux-input);
-	box-shadow: 0 1px 2px 0 rgb(0 0 0 / 5%);
+	box-shadow: var(--pdmux-shadow-xs);
 	cursor: pointer;
 	transition: background-color 0.15s ease;
 }
@@ -1679,7 +1711,7 @@ button.pdmux-card-pane:focus-visible {
 .pdmux-ico,
 .pdmux-pick-row {
 	font: inherit;
-	font-size: 12px;
+	font-size: var(--pdmux-text-xs);
 	cursor: pointer;
 	background: var(--pdmux-card);
 	color: var(--pdmux-fg);
@@ -1693,7 +1725,7 @@ button.pdmux-card-pane:focus-visible {
 .pdmux-ico[aria-pressed='true'] {
 	background: var(--pdmux-accent);
 	border-color: var(--pdmux-accent);
-	color: #fff;
+	color: var(--pdmux-accent-fg);
 }
 
 .pdmux-pick-row {
@@ -1718,7 +1750,7 @@ button.pdmux-card-pane:focus-visible {
 	gap: 3px;
 	min-width: 0;
 	color: var(--pdmux-muted);
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 	white-space: nowrap;
 }
 
@@ -1735,7 +1767,7 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-pick-activity[data-pdmux-activity='attention'] {
-	color: var(--pdmux-warning, #a16207);
+	color: var(--pdmux-warning);
 }
 
 .pdmux-pick-activity[data-pdmux-activity='working'] {
@@ -1751,12 +1783,12 @@ button.pdmux-card-pane:focus-visible {
 
 .pdmux-picker-sessions-head .pdmux-chip {
 	padding: 1px 7px;
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 }
 
 .pdmux-meta {
 	color: var(--pdmux-muted);
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 }
 
 .pdmux-ico {
@@ -1843,7 +1875,7 @@ button.pdmux-card-pane:focus-visible {
 	align-items: center;
 	gap: 6px;
 	padding: 3px 6px;
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 	background: var(--pdmux-bg);
 	cursor: grab;
 	user-select: none;
@@ -1862,7 +1894,7 @@ button.pdmux-card-pane:focus-visible {
 	flex: none;
 	margin: 0;
 	padding: 3px 8px;
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 	color: var(--pdmux-muted);
 	background: var(--pdmux-hover);
 	border-block-end: 1px solid var(--pdmux-line);
@@ -1883,7 +1915,7 @@ button.pdmux-card-pane:focus-visible {
 	gap: 6px;
 	margin: 0;
 	padding: 3px 8px;
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 	line-height: 1.4;
 	color: var(--pdmux-fg);
 	background: color-mix(in srgb, var(--pdmux-accent) 12%, var(--pdmux-bg));
@@ -1922,13 +1954,13 @@ button.pdmux-card-pane:focus-visible {
 	flex: none;
 	max-width: 100%;
 	padding: 2px 8px;
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 	line-height: 1.4;
 	white-space: normal;
 	text-align: start;
 	background: var(--pdmux-accent);
 	border-color: var(--pdmux-accent);
-	color: #fff;
+	color: var(--pdmux-accent-fg);
 }
 
 .pdmux-pane.pdmux-dragging {
@@ -1960,11 +1992,11 @@ button.pdmux-card-pane:focus-visible {
    that is also waiting still says so. The border stays the focus's: focus is about where
    keys go, and those two must never be confused. */
 .pdmux-pane[data-pdmux-attention='true'] {
-	border-color: color-mix(in srgb, var(--pdmux-warning, #a16207) 70%, var(--pdmux-line));
+	border-color: color-mix(in srgb, var(--pdmux-warning) 70%, var(--pdmux-line));
 }
 
 .pdmux-pane[data-pdmux-attention='true'] > .pdmux-pane-head {
-	background: color-mix(in srgb, var(--pdmux-warning, #a16207) 12%, var(--pdmux-bg));
+	background: color-mix(in srgb, var(--pdmux-warning) 12%, var(--pdmux-bg));
 }
 
 .pdmux-pane.pdmux-focused[data-pdmux-attention='true'] {
@@ -2021,7 +2053,7 @@ button.pdmux-card-pane:focus-visible {
 	min-width: 0;
 }
 
-.pdmux-pane-alias { font-weight: 600; }
+.pdmux-pane-alias { font-weight: 500; }
 
 .pdmux-pane-tag {
 	padding: 1px 5px;
@@ -2051,7 +2083,7 @@ button.pdmux-card-pane:focus-visible {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	font-weight: 600;
+	font-weight: 500;
 }
 
 .pdmux-pane-separator {
@@ -2069,7 +2101,7 @@ button.pdmux-card-pane:focus-visible {
 .pdmux-pane-ephemeral {
 	display: inline-flex;
 	flex: none;
-	color: var(--pdmux-warning, #a16207);
+	color: var(--pdmux-warning);
 }
 
 .pdmux-pane-ephemeral svg {
@@ -2087,8 +2119,8 @@ button.pdmux-card-pane:focus-visible {
 	border: 1px solid color-mix(in srgb, var(--pdmux-accent) 45%, var(--pdmux-line));
 	border-radius: 999px;
 	color: var(--pdmux-accent);
-	font-size: 10px;
-	font-weight: 600;
+	font-size: var(--pdmux-text-2xs);
+	font-weight: 500;
 	line-height: 1;
 }
 
@@ -2122,8 +2154,8 @@ button.pdmux-card-pane:focus-visible {
 	border: 1px solid var(--pdmux-line);
 	border-radius: 999px;
 	color: var(--pdmux-muted);
-	font-size: 10px;
-	font-weight: 600;
+	font-size: var(--pdmux-text-2xs);
+	font-weight: 500;
 	line-height: 1;
 	white-space: nowrap;
 }
@@ -2164,15 +2196,15 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-pane-activity[data-pdmux-activity='attention'] {
-	border-color: color-mix(in srgb, var(--pdmux-warning, #a16207) 60%, var(--pdmux-line));
-	background: color-mix(in srgb, var(--pdmux-warning, #a16207) 12%, transparent);
-	color: var(--pdmux-warning, #a16207);
+	border-color: color-mix(in srgb, var(--pdmux-warning) 60%, var(--pdmux-line));
+	background: color-mix(in srgb, var(--pdmux-warning) 12%, transparent);
+	color: var(--pdmux-warning);
 	animation: pdmux-pane-attention 1.8s ease-in-out infinite;
 }
 
 .pdmux-pane-activity[data-pdmux-activity='ready'] {
-	border-color: color-mix(in srgb, var(--pdmux-ok) 45%, var(--pdmux-line));
-	color: var(--pdmux-ok);
+	border-color: color-mix(in srgb, var(--pdmux-success) 45%, var(--pdmux-line));
+	color: var(--pdmux-success);
 }
 
 .pdmux-pane-activity[data-pdmux-activity='free'] {
@@ -2181,7 +2213,7 @@ button.pdmux-card-pane:focus-visible {
 }
 
 @keyframes pdmux-pane-attention {
-	50% { background: color-mix(in srgb, var(--pdmux-warning, #a16207) 26%, transparent); }
+	50% { background: color-mix(in srgb, var(--pdmux-warning) 26%, transparent); }
 }
 
 @container (max-width: 360px) {
@@ -2266,7 +2298,7 @@ button.pdmux-card-pane:focus-visible {
 	   would be a second vocabulary for one idea. */
 	background: var(--pdmux-idle);
 	color: var(--pdmux-card);
-	font-size: 0.6875rem;
+	font-size: var(--pdmux-text-2xs);
 	line-height: 1.4;
 }
 
@@ -2289,10 +2321,10 @@ button.pdmux-card-pane:focus-visible {
 	text-overflow: ellipsis;
 	padding: 2px 6px;
 	border-radius: var(--pdmux-radius-sm);
-	background: rgb(0 0 0 / 55%);
-	color: #f1f1f0;
+	background: var(--pdmux-term-note-bg);
+	color: var(--pdmux-term-note-fg);
 	font-family: ui-monospace, monospace;
-	font-size: 0.6875rem;
+	font-size: var(--pdmux-text-2xs);
 	line-height: 1.4;
 }
 
@@ -2388,7 +2420,7 @@ button.pdmux-card-pane:focus-visible {
    space no glyph is painted in. */
 .pdmux .xterm-viewport {
 	scrollbar-width: thin;
-	scrollbar-color: #b6bdc9 transparent;
+	scrollbar-color: var(--pdmux-scrollbar) transparent;
 }
 
 .pdmux .xterm-viewport::-webkit-scrollbar {
@@ -2400,7 +2432,7 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux .xterm-viewport::-webkit-scrollbar-thumb {
-	background: #b6bdc9;
+	background: var(--pdmux-scrollbar);
 	border-radius: 6px;
 	border: 2px solid transparent;
 	background-clip: content-box;
@@ -2446,7 +2478,7 @@ button.pdmux-card-pane:focus-visible {
 	background: transparent;
 	color: var(--pdmux-muted);
 	font: inherit;
-	font-size: 12px;
+	font-size: var(--pdmux-text-xs);
 	cursor: pointer;
 	display: flex;
 	flex-direction: column;
@@ -2472,7 +2504,7 @@ button.pdmux-card-pane:focus-visible {
 	display: grid;
 	place-items: center;
 	color: var(--pdmux-muted);
-	font-size: 12px;
+	font-size: var(--pdmux-text-xs);
 	background: var(--pdmux-card);
 }
 
@@ -2492,7 +2524,7 @@ button.pdmux-card-pane:focus-visible {
 	padding: 12px;
 	overflow: auto;
 	color: var(--pdmux-muted);
-	font-size: 0.75rem;
+	font-size: var(--pdmux-text-xs);
 	text-align: center;
 	background: var(--pdmux-card);
 }
@@ -2522,7 +2554,7 @@ button.pdmux-card-pane:focus-visible {
 	border-radius: var(--pdmux-radius-sm);
 	background: var(--pdmux-idle);
 	color: var(--pdmux-card);
-	font-size: 0.75rem;
+	font-size: var(--pdmux-text-xs);
 	line-height: 1.4;
 	text-align: center;
 }
@@ -2580,7 +2612,7 @@ button.pdmux-card-pane:focus-visible {
 .pdmux-pane-updating-title {
 	margin: 0;
 	color: var(--pdmux-fg);
-	font-size: 0.875rem;
+	font-size: var(--pdmux-text-sm);
 	font-weight: 600;
 	line-height: 1.4;
 }
@@ -2588,7 +2620,7 @@ button.pdmux-card-pane:focus-visible {
 .pdmux-pane-updating-text {
 	margin: 0;
 	color: var(--pdmux-muted);
-	font-size: 0.75rem;
+	font-size: var(--pdmux-text-xs);
 	line-height: 1.4;
 }
 
@@ -2659,7 +2691,7 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-graph-list::-webkit-scrollbar-thumb {
-	background: #b6bdc9;
+	background: var(--pdmux-scrollbar);
 	border-radius: 6px;
 	border: 2px solid transparent;
 	background-clip: content-box;
@@ -2692,7 +2724,7 @@ button.pdmux-card-pane:focus-visible {
 	background: none;
 	color: inherit;
 	font: inherit;
-	font-size: 12px;
+	font-size: var(--pdmux-text-xs);
 	text-align: left;
 	cursor: pointer;
 	width: 100%;
@@ -2716,7 +2748,7 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-graph-row[aria-current='true'] .pdmux-graph-subject {
-	font-weight: 600;
+	font-weight: 500;
 }
 
 .pdmux-graph-subject {
@@ -2729,7 +2761,7 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-graph-row.pdmux-wip .pdmux-graph-subject {
-	color: #b45309;
+	color: var(--pdmux-warning);
 	font-style: italic;
 }
 
@@ -2785,7 +2817,7 @@ button.pdmux-card-pane:focus-visible {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 10px;
+	font-size: var(--pdmux-text-2xs);
 	padding: 0 5px;
 	border-radius: 999px;
 	border: 1px solid var(--pdmux-line);
@@ -2796,21 +2828,21 @@ button.pdmux-card-pane:focus-visible {
 .pdmux-graph-chip[data-kind='head'] {
 	flex-shrink: 0;
 	max-width: 100%;
-	background: #16a34a;
-	border-color: #16a34a;
-	color: #fff;
+	background: var(--pdmux-success);
+	border-color: var(--pdmux-success);
+	color: var(--pdmux-bg);
 }
 
 .pdmux-graph-chip[data-kind='local'] {
-	color: #16a34a;
+	color: var(--pdmux-success);
 }
 
 .pdmux-graph-chip[data-kind='remote'] {
-	color: #2563eb;
+	color: var(--pdmux-info);
 }
 
 .pdmux-graph-chip[data-kind='tag'] {
-	color: #ca8a04;
+	color: var(--pdmux-warning);
 }
 
 /* On a wide screen the dock is a column the person sizes, and in its default 420px with
@@ -2881,7 +2913,7 @@ button.pdmux-card-pane:focus-visible {
 	   shows through. */
 	padding: 0 8px 8px;
 	border-top: 1px solid var(--pdmux-line);
-	font-size: 12px;
+	font-size: var(--pdmux-text-xs);
 	scrollbar-gutter: stable;
 }
 
@@ -2936,7 +2968,7 @@ button.pdmux-card-pane:focus-visible {
 .pdmux-detail-retry {
 	margin-top: 6px;
 	font: inherit;
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 	padding: 3px 10px;
 	border-radius: 6px;
 	cursor: pointer;
@@ -2971,7 +3003,7 @@ button.pdmux-card-pane:focus-visible {
 	padding: 4px 6px;
 	overflow-x: auto;
 	font-family: ui-monospace, monospace;
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 }
 
 .pdmux-patch span {
@@ -2980,17 +3012,17 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-patch span[data-kind='add'] {
-	background: rgb(22 163 74 / 13%);
+	background: color-mix(in oklab, var(--pdmux-diff-add) var(--pdmux-status-soft), transparent);
 	color: var(--pdmux-diff-add);
 }
 
 .pdmux-patch span[data-kind='del'] {
-	background: rgb(220 38 38 / 12%);
+	background: color-mix(in oklab, var(--pdmux-diff-del) var(--pdmux-status-soft), transparent);
 	color: var(--pdmux-diff-del);
 }
 
 .pdmux-patch span[data-kind='hunk'] {
-	color: #2563eb;
+	color: var(--pdmux-info);
 	background: var(--pdmux-bg);
 }
 
@@ -3019,7 +3051,7 @@ button.pdmux-card-pane:focus-visible {
 	flex-direction: column;
 	/* Never the page's scrollbar; the panel below owns its own. */
 	overflow: hidden;
-	border-right: 1px solid var(--pdmux-line, rgb(0 0 0 / 10%));
+	border-right: 1px solid var(--pdmux-line);
 }
 .pdmux-refs-column > .pdmux-refs {
 	/* ⚠ THE SCROLL STAYS ON THE PANEL — `[TC-PDUI-136]` measures `overflow-y` on
@@ -3045,7 +3077,7 @@ button.pdmux-card-pane:focus-visible {
 	padding: 8px;
 	border-right: 1px solid var(--pdmux-line);
 	background: var(--pdmux-bg);
-	font-size: 12px;
+	font-size: var(--pdmux-text-xs);
 	scrollbar-gutter: stable;
 	scrollbar-width: thin;
 }
@@ -3075,18 +3107,18 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-refs-branch {
-	font-weight: 600;
+	font-weight: 500;
 }
 
 .pdmux-refs-branch[data-detached='true'] {
-	color: var(--pdmux-hot);
+	color: var(--pdmux-danger);
 }
 
 .pdmux-refs-up {
 	display: flex;
 	gap: 5px;
 	align-items: baseline;
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 	color: var(--pdmux-muted);
 }
 
@@ -3103,14 +3135,14 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-refs-up[data-gone='true'] .pdmux-refs-up-state {
-	color: var(--pdmux-hot);
+	color: var(--pdmux-danger);
 }
 
 /* Ellipsis at the END, not `direction: rtl`: showing a path's tail that way is a bidi
    trick that moves its leading "/" to the other end (measured — `/home/x` rendered as
    `home/x/`). The whole path is in the title attribute instead. */
 .pdmux-refs-path {
-	font-size: 10px;
+	font-size: var(--pdmux-text-2xs);
 	color: var(--pdmux-muted);
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -3119,7 +3151,7 @@ button.pdmux-card-pane:focus-visible {
 
 .pdmux-refs-title {
 	margin: 6px 0 0;
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 	font-weight: 600;
 	color: var(--pdmux-muted);
 }
@@ -3149,31 +3181,31 @@ button.pdmux-card-pane:focus-visible {
 
 /* Same palette as the row chips, so a name means the same thing in both places. */
 .pdmux-ref[data-kind='local'] .pdmux-ref-name {
-	color: #16a34a;
+	color: var(--pdmux-success);
 }
 
 .pdmux-ref[data-kind='remote'] .pdmux-ref-name {
-	color: #2563eb;
+	color: var(--pdmux-info);
 }
 
 .pdmux-ref[data-kind='tag'] .pdmux-ref-name {
-	color: #ca8a04;
+	color: var(--pdmux-warning);
 }
 
 .pdmux-ref-div {
 	flex: none;
-	color: #b45309;
+	color: var(--pdmux-warning);
 	font-variant-numeric: tabular-nums;
 }
 
 /* Louder than a divergence count on purpose: the branch is here, its upstream is not. */
 .pdmux-ref-gone {
 	flex: none;
-	font-size: 10px;
+	font-size: var(--pdmux-text-2xs);
 	padding: 0 4px;
 	border-radius: 999px;
-	background: var(--pdmux-hot);
-	color: #fff;
+	background: var(--pdmux-danger);
+	color: var(--pdmux-bg);
 }
 
 .pdmux-ref-sha {
@@ -3184,7 +3216,7 @@ button.pdmux-card-pane:focus-visible {
 
 .pdmux-refs-note {
 	margin: 2px 0 0;
-	font-size: 10px;
+	font-size: var(--pdmux-text-2xs);
 	color: var(--pdmux-muted);
 }
 
@@ -3379,7 +3411,7 @@ button.pdmux-card-pane:focus-visible {
 	.pdmux-pane-head {
 		min-height: 44px;
 		padding-block: 0;
-		font-size: 13px;
+		font-size: var(--pdmux-text-ui);
 	}
 
 	.pdmux-pane-head .pdmux-ico {
@@ -3398,7 +3430,7 @@ button.pdmux-card-pane:focus-visible {
  * panel, and that is the whole point (see `TerminalKeyBar`).
  */
 .pdmux-key-cycle {
-	font-weight: 600;
+	font-weight: 500;
 }
 
 /*
@@ -3426,7 +3458,7 @@ button.pdmux-card-pane:focus-visible {
 	position: fixed;
 	inset: 0;
 	z-index: 60;
-	background: rgb(0 0 0 / 45%);
+	background: var(--pdmux-scrim);
 }
 
 /*
@@ -3449,7 +3481,7 @@ button.pdmux-card-pane:focus-visible {
 	border-radius: var(--pdmux-radius-md);
 	background: var(--pdmux-popover);
 	color: var(--pdmux-popover-fg);
-	box-shadow: 0 18px 48px rgb(0 0 0 / 28%);
+	box-shadow: var(--pdmux-shadow-lg);
 }
 
 .pdmux-history .pdmux-popover-head {
@@ -3475,8 +3507,8 @@ button.pdmux-card-pane:focus-visible {
 	padding: 8px;
 	border-radius: var(--pdmux-radius-sm);
 	background: var(--pdmux-term-bg);
-	color: #d2d2d2;
-	font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	color: var(--pdmux-term-fg);
+	font: var(--pdmux-text-xs)/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	scrollbar-width: thin;
 }
 
@@ -3583,7 +3615,7 @@ button.pdmux-card-pane:focus-visible {
 .pdmux .pdmux-detail-head h3 {
 	margin: 0;
 	/* shadcn's `text-sm font-medium`: a panel title, not a page heading. */
-	font-size: 0.875rem;
+	font-size: var(--pdmux-text-sm);
 	font-weight: 500;
 	line-height: 1.35;
 }
@@ -3619,7 +3651,7 @@ button.pdmux-card-pane:focus-visible {
 	gap: 0.375rem;
 	margin: 0 0 0.375rem;
 	/* shadcn's small muted label: uppercase is reserved for it and nothing else here. */
-	font-size: 0.6875rem;
+	font-size: var(--pdmux-text-2xs);
 	font-weight: 500;
 	letter-spacing: 0.04em;
 	text-transform: uppercase;
@@ -3635,7 +3667,7 @@ button.pdmux-card-pane:focus-visible {
 	border-radius: var(--pdmux-radius-sm);
 	background: var(--pdmux-hover);
 	color: var(--pdmux-fg);
-	font-size: 0.6875rem;
+	font-size: var(--pdmux-text-2xs);
 	font-weight: 500;
 	letter-spacing: 0;
 }
@@ -3650,13 +3682,13 @@ button.pdmux-card-pane:focus-visible {
 	border: 1px solid var(--pdmux-line);
 	border-radius: var(--pdmux-radius-sm);
 	background: var(--pdmux-hover);
-	font-size: 0.6875rem;
+	font-size: var(--pdmux-text-2xs);
 	line-height: 1.5;
 }
 /* A sha is data, so it is monospace wherever it appears. */
 .pdmux .pdmux-sha {
 	font-family: ui-monospace, monospace;
-	font-size: 0.75rem;
+	font-size: var(--pdmux-text-xs);
 	margin-right: 0.25rem;
 }
 /* The commit message. Wraps: a body paragraph is prose, unlike a patch. */
@@ -3667,7 +3699,7 @@ button.pdmux-card-pane:focus-visible {
 	background: none;
 	border: 0;
 	padding: 0;
-	font-size: 0.8125rem;
+	font-size: var(--pdmux-text-ui);
 }
 /* Folded to its first lines. `-webkit-line-clamp` is the one that fades nothing and
    is supported everywhere this ships; the count comes from the component so the
@@ -3687,7 +3719,7 @@ button.pdmux-card-pane:focus-visible {
 	padding: 0;
 	margin: 0 0 0.5rem;
 	font: inherit;
-	font-size: 0.75rem;
+	font-size: var(--pdmux-text-xs);
 	color: var(--pdmux-accent);
 	cursor: pointer;
 }
@@ -3700,14 +3732,14 @@ button.pdmux-card-pane:focus-visible {
 	grid-template-columns: max-content minmax(0, 1fr);
 	gap: 0.25rem 0.75rem;
 	align-items: baseline;
-	font-size: 0.8125rem;
+	font-size: var(--pdmux-text-ui);
 	margin: 0;
 }
 /* The label column reads as a label: shadcn's muted foreground, one step down in
    size, never bold. The value carries the emphasis because the value is the news. */
 .pdmux .pdmux-facts dt {
 	color: var(--pdmux-muted);
-	font-size: 0.75rem;
+	font-size: var(--pdmux-text-xs);
 	white-space: nowrap;
 }
 .pdmux .pdmux-facts dd {
@@ -3718,13 +3750,13 @@ button.pdmux-card-pane:focus-visible {
 	list-style: none;
 	margin: 0;
 	padding-left: calc(var(--pdmux-tree-depth, 0) > 0 ? 0.75rem : 0);
-	font-size: 0.8125rem;
+	font-size: var(--pdmux-text-ui);
 }
 .pdmux .pdmux-tree .pdmux-tree {
 	padding-left: 0.75rem;
 }
 .pdmux .pdmux-tree-dir > .pdmux-tree-label {
-	color: var(--pdmux-muted, rgb(0 0 0 / 60%));
+	color: var(--pdmux-muted);
 }
 /* The row is now a button in a list item, so the item stacks (row, then its patch)
    and the button is the flex line. */
@@ -3748,15 +3780,15 @@ button.pdmux-card-pane:focus-visible {
 	gap: 0.5rem;
 }
 .pdmux .pdmux-file-row:hover {
-	background: var(--pdmux-hover, rgb(0 0 0 / 5%));
+	background: var(--pdmux-hover);
 }
 /* ⚠ NOT COLOUR ALONE — the chosen row is the one whose patch is open, and a reader
    who cannot separate the hues still has to be able to find it. The accent bar on
    the leading edge is the part that survives that. */
 .pdmux .pdmux-file-row[aria-current='true'] {
-	background: var(--pdmux-hover, rgb(0 0 0 / 7%));
-	box-shadow: inset 2px 0 0 var(--pdmux-accent, #3b82f6);
-	font-weight: 600;
+	background: var(--pdmux-hover);
+	box-shadow: inset 2px 0 0 var(--pdmux-accent);
+	font-weight: 500;
 }
 .pdmux .pdmux-file-row .pdmux-tree-label {
 	flex: 1 1 auto;
@@ -3784,7 +3816,7 @@ button.pdmux-card-pane:focus-visible {
 	margin: 0;
 	width: 100%;
 	font: inherit;
-	color: var(--pdmux-muted, rgb(0 0 0 / 60%));
+	color: var(--pdmux-muted);
 	text-align: left;
 	cursor: pointer;
 	display: flex;
@@ -3794,7 +3826,7 @@ button.pdmux-card-pane:focus-visible {
 .pdmux .pdmux-tree-caret {
 	flex: none;
 	width: 0.75rem;
-	font-size: 0.7rem;
+	font-size: var(--pdmux-text-2xs);
 }
 
 /* One file's contents: a number column and a code column, side by side.
@@ -3839,7 +3871,7 @@ button.pdmux-card-pane:focus-visible {
 	margin: 0;
 	white-space: pre;
 	font-family: ui-monospace, monospace;
-	font-size: 12px;
+	font-size: var(--pdmux-text-xs);
 	line-height: 1.5;
 	background: none;
 	border: 0;
@@ -3876,41 +3908,41 @@ button.pdmux-card-pane:focus-visible {
 .pdmux .hljs-literal,
 .pdmux .hljs-doctag,
 .pdmux .hljs-meta .hljs-keyword {
-	color: var(--pdmux-code-keyword, #8250df);
+	color: var(--pdmux-code-keyword);
 }
 .pdmux .hljs-string,
 .pdmux .hljs-regexp,
 .pdmux .hljs-addition,
 .pdmux .hljs-attribute {
-	color: var(--pdmux-code-string, #0a7d3f);
+	color: var(--pdmux-code-string);
 }
 .pdmux .hljs-number,
 .pdmux .hljs-symbol,
 .pdmux .hljs-bullet,
 .pdmux .hljs-variable,
 .pdmux .hljs-template-variable {
-	color: var(--pdmux-code-number, #b1531a);
+	color: var(--pdmux-code-number);
 }
 .pdmux .hljs-title,
 .pdmux .hljs-section,
 .pdmux .hljs-name,
 .pdmux .hljs-selector-id,
 .pdmux .hljs-selector-class {
-	color: var(--pdmux-code-title, #0550ae);
+	color: var(--pdmux-code-title);
 }
 .pdmux .hljs-type,
 .pdmux .hljs-built_in,
 .pdmux .hljs-class .hljs-title,
 .pdmux .hljs-params {
-	color: var(--pdmux-code-type, #953800);
+	color: var(--pdmux-code-type);
 }
 .pdmux .hljs-attr,
 .pdmux .hljs-property,
 .pdmux .hljs-meta {
-	color: var(--pdmux-code-attr, #116329);
+	color: var(--pdmux-code-attr);
 }
 .pdmux .hljs-deletion {
-	color: var(--pdmux-hot);
+	color: var(--pdmux-danger);
 }
 .pdmux .hljs-emphasis {
 	font-style: italic;
@@ -3948,7 +3980,7 @@ button.pdmux-card-pane:focus-visible {
 	align-items: start;
 }
 .pdmux .pdmux-filepane[data-pdmux-filepane='split'] > .pdmux-filepane-list {
-	border-right: 1px solid var(--pdmux-border, rgb(0 0 0 / 12%));
+	border-right: 1px solid var(--pdmux-line);
 	padding-right: 0.5rem;
 }
 .pdmux .pdmux-filepane-list,
@@ -3963,13 +3995,13 @@ button.pdmux-card-pane:focus-visible {
 }
 .pdmux .pdmux-tree-stat {
 	font-variant-numeric: tabular-nums;
-	color: var(--pdmux-muted, rgb(0 0 0 / 60%));
+	color: var(--pdmux-muted);
 }
 /* ⚠ The word carries the meaning; the colour is only an accent (cards keep the
    same rule, and for the same reader). */
 .pdmux .pdmux-tree-status {
-	font-size: 0.75rem;
-	color: var(--pdmux-muted, rgb(0 0 0 / 60%));
+	font-size: var(--pdmux-text-xs);
+	color: var(--pdmux-muted);
 }
 
 /* --- host file explorer --------------------------------------------------- */
@@ -3998,7 +4030,7 @@ button.pdmux-card-pane:focus-visible {
 	align-items: center;
 	gap: 2px;
 	min-width: 0;
-	font-size: 12px;
+	font-size: var(--pdmux-text-xs);
 }
 
 .pdmux-files-crumb {
@@ -4020,7 +4052,7 @@ button.pdmux-card-pane:focus-visible {
 /* The directory being shown is not a link to itself. */
 .pdmux-files-crumb[aria-current='location'] {
 	color: var(--pdmux-fg);
-	font-weight: 600;
+	font-weight: 500;
 	cursor: default;
 }
 
@@ -4080,7 +4112,7 @@ button.pdmux-card-pane:focus-visible {
 	   read a constant and two numbers for one distance always drift. */
 	gap: var(--pdmux-files-gap, 8px);
 	padding: 3px 6px;
-	font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font: var(--pdmux-text-xs)/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	text-align: start;
 	color: inherit;
 	background: none;
@@ -4143,7 +4175,7 @@ button.pdmux-card-pane:focus-visible {
 	background: transparent;
 	border: 1px solid var(--pdmux-muted);
 	border-radius: calc(var(--pdmux-radius-sm) - 2px);
-	box-shadow: 0 1px 2px 0 rgb(0 0 0 / 5%);
+	box-shadow: var(--pdmux-shadow-xs);
 	cursor: pointer;
 	transition:
 		background-color 0.15s ease,
@@ -4217,26 +4249,26 @@ button.pdmux-card-pane:focus-visible {
  * listing where everything is coloured says nothing.
  */
 .pdmux-files-item[data-pdmux-file-kind='dir'] .pdmux-files-name {
-	color: var(--pdmux-code-title, #0550ae);
+	color: var(--pdmux-code-title);
 	font-weight: 500;
 }
 
 .pdmux-files-item[data-pdmux-file-kind='code'] .pdmux-files-name {
-	color: var(--pdmux-code-keyword, #8250df);
+	color: var(--pdmux-code-keyword);
 }
 
 .pdmux-files-item[data-pdmux-file-kind='data'] .pdmux-files-name {
-	color: var(--pdmux-code-number, #b1531a);
+	color: var(--pdmux-code-number);
 }
 
 .pdmux-files-item[data-pdmux-file-kind='image'] .pdmux-files-name,
 .pdmux-files-item[data-pdmux-file-kind='media'] .pdmux-files-name {
-	color: var(--pdmux-code-string, #0a7d3f);
+	color: var(--pdmux-code-string);
 }
 
 .pdmux-files-item[data-pdmux-file-kind='archive'] .pdmux-files-name,
 .pdmux-files-item[data-pdmux-file-kind='binary'] .pdmux-files-name {
-	color: var(--pdmux-code-type, #953800);
+	color: var(--pdmux-code-type);
 }
 
 /* The name takes the room; a long one truncates rather than pushing the size
@@ -4263,7 +4295,7 @@ button.pdmux-card-pane:focus-visible {
 .pdmux-files-mode {
 	flex: none;
 	color: var(--pdmux-muted);
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 	font-variant-numeric: tabular-nums;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -4336,7 +4368,7 @@ button.pdmux-card-pane:focus-visible {
 	align-items: center;
 	gap: var(--pdmux-files-gap, 8px);
 	padding: 3px 6px;
-	font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font: var(--pdmux-text-xs)/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	background: var(--pdmux-card);
 	border-bottom: 1px solid var(--pdmux-line);
 }
@@ -4417,7 +4449,7 @@ button.pdmux-card-pane:focus-visible {
 	font: inherit;
 	/* Labels are the quiet part of a table; the values are the news. Same weight and
 	   colour as `.pdmux-meta`, matching shadcn's caption scale. */
-	font-size: 11px;
+	font-size: var(--pdmux-text-2xs);
 	color: var(--pdmux-muted);
 	text-align: start;
 	background: none;
@@ -4474,7 +4506,7 @@ button.pdmux-card-pane:focus-visible {
 .pdmux-files-tag {
 	flex: none;
 	padding: 0 5px;
-	font-size: 10px;
+	font-size: var(--pdmux-text-2xs);
 	color: var(--pdmux-muted);
 	border: 1px solid var(--pdmux-line);
 	border-radius: 999px;
@@ -4541,7 +4573,7 @@ button.pdmux-card-pane:focus-visible {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 0.75rem;
+	font-size: var(--pdmux-text-xs);
 	font-weight: 500;
 }
 
@@ -4591,7 +4623,7 @@ button.pdmux-card-pane:focus-visible {
 	gap: 4px;
 	padding: 6px 8px;
 	border-top: 1px solid var(--pdmux-line);
-	font-size: 0.75rem;
+	font-size: var(--pdmux-text-xs);
 	background: var(--pdmux-card);
 }
 

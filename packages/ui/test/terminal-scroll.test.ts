@@ -40,7 +40,9 @@ describe('[TC-PDTERM-129] a pane says when there is scrollback behind it', () =>
 		 */
 		const list = block('.pdmux-graph-list::-webkit-scrollbar-thumb');
 		const term = block('.pdmux .xterm-viewport::-webkit-scrollbar-thumb');
-		for (const declaration of ['background: #b6bdc9', 'border-radius: 6px', 'border: 2px solid transparent', 'background-clip: content-box']) {
+		// The grey itself lives once, as `--pdmux-scrollbar`, in the palette block.
+		expect(css).toContain('--pdmux-scrollbar: #b6bdc9;');
+		for (const declaration of ['background: var(--pdmux-scrollbar)', 'border-radius: 6px', 'border: 2px solid transparent', 'background-clip: content-box']) {
 			expect(list, `the commit list stopped declaring ${declaration}`).toContain(declaration);
 			expect(term, `the terminal viewport must match the commit list on ${declaration}`).toContain(declaration);
 		}
@@ -55,7 +57,7 @@ describe('[TC-PDTERM-129] a pane says when there is scrollback behind it', () =>
 		 * user sees. Losing it would silently return the phone to a default grey.
 		 */
 		const viewport = block('.pdmux .xterm-viewport');
-		expect(viewport).toContain('scrollbar-color: #b6bdc9 transparent');
+		expect(viewport).toContain('scrollbar-color: var(--pdmux-scrollbar) transparent');
 		expect(viewport).toContain('scrollbar-width: thin');
 	});
 
