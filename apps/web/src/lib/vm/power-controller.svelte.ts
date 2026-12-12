@@ -17,6 +17,7 @@ import type { HostView } from "#lib/dashboard/types.js";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import { vmApi } from "./api";
+import { explainVmError, type ErrorWords } from "./error-words";
 import type { PowerItem } from "./power";
 import type { VmAction } from "./types";
 
@@ -81,26 +82,16 @@ export class VmPowerController {
 
   /** A refusal in words, by its code — never the server's message. */
   describe(error: unknown, code = error instanceof ApiError ? error.code : "NETWORK_ERROR"): string {
-    const t = this.options.messages();
-    const known = t.vm.error as Record<string, string>;
-    if (code === "VM_OPERATION_IN_PROGRESS") {
-      const details = error instanceof ApiError && error.details && typeof error.details === "object"
-        ? (error.details as { requestedBy?: unknown })
-        : {};
-      const name = typeof details.requestedBy === "string" && details.requestedBy ? details.requestedBy : t.vm.someone;
-      return fmt(t.vm.error.VM_OPERATION_IN_PROGRESS, { name });
-    }
-    if (code === "VM_TASK_TIMEOUT" && this.options.canManage()) return t.vm.error.VM_TASK_TIMEOUT_ADMIN;
-    return known[code] ?? t.vm.error.generic;
+    const details = error instanceof ApiError && error.details && typeof error.details === "object"
+      ? (error.details as { requestedBy?: unknown })
+      : {};
+    const requestedBy = typeof details.requestedBy === "string" ? details.requestedBy : null;
+    return explainVmError(this.options.messages(), code, { canManage: this.options.canManage(), requestedBy }).text;
   }
 
-  /**
-   * The sentence, and the code as a detail only when the sentence is the generic one: a known
-   * code is already said in words, an unknown one is what support will ask for.
-   */
-  explain(code: string): { text: string; detail: string | null } {
-    const known = this.options.messages().vm.error as Record<string, string>;
-    return { text: this.describe(null, code), detail: code in known ? null : code };
+  /** The sentence, and the code as a detail only when the sentence is the generic one. */
+  explain(code: string): ErrorWords {
+    return explainVmError(this.options.messages(), code, { canManage: this.options.canManage() });
   }
 }
 

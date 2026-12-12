@@ -13,6 +13,7 @@
   import { nodeTitle, typeLabel } from "../node-form";
   import { decisionText, formatElapsed, stepElapsedMs, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
+  import { failureWords } from "../error-words";
   import SessionActions from "./session-actions.svelte";
   import StepStatus from "./step-status.svelte";
 
@@ -21,6 +22,7 @@
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
   const title = $derived(node ? nodeTitle(node, copy) : step ? typeLabel(step.nodeType, copy) : "");
+  const failure = $derived(failureWords({ message: step?.message ?? null, code: step?.code ?? null }, copy.runView.noReason));
   const elapsed = $derived(step ? stepElapsedMs(step, now) : null);
 
   /** Text longer than this is cut in the panel; the API's own bounds still apply. */
@@ -66,7 +68,7 @@
       </div>
       {#if step.message || step.code}
         <p class={["text-[0.8125rem] break-words", step.status === "failed" || step.status === "needs-attention" ? "text-destructive" : ""]} data-testid="workflow-step-message">
-          {step.message || copy.runView.noReason}{#if step.code}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{step.code}</span>{/if}
+          {failure.text}{#if failure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{failure.detail}</span>{/if}
         </p>
       {/if}
       {#if session}<SessionActions {session} />{/if}

@@ -58,6 +58,7 @@
   import { approvalOfStep, currentSteps, formatElapsed, isRunActive, latestSteps, nodeStates, runElapsedMs, sessionOfNode } from "#lib/workflows/run-model.js";
   import type { WorkflowRunDetail } from "#lib/workflows/types.js";
   import { workflowError } from "#lib/workflows/wording.js";
+  import { failureWords } from "#lib/workflows/error-words.js";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
@@ -103,6 +104,7 @@
   let editing = $state<{ editor: WorkflowEditor; nodeId: string } | null>(null);
   let busy = $state(false);
 
+  const runFailure = $derived(failureWords(run, copy.runView.noReason));
   const active = $derived(isRunActive(run.status));
   const current = $derived(currentSteps(run.steps));
   // Until a person picks a node, the panel follows the run: the step it is on, or its last.
@@ -319,7 +321,7 @@
       {/if}
       {#if (run.message || run.code) && !active}
         <p class={["shrink-0 text-sm", run.status === "failed" ? "text-destructive" : "text-muted-foreground"]} data-testid="workflow-run-message">
-          {run.message || copy.runView.noReason}{#if run.code}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{run.code}</span>{/if}
+          {runFailure.text}{#if runFailure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{runFailure.detail}</span>{/if}
         </p>
       {/if}
 
