@@ -12,9 +12,43 @@ import { hostAddress } from "#lib/dashboard/map.js";
 export type HostChip = "all" | "online" | "update" | "never";
 export const HOST_CHIPS: readonly HostChip[] = ["all", "online", "update", "never"];
 
+/**
+ * An update is offered only to an agent that has connected at least once. A host that never
+ * connected has no agent to update (its version is `unknown` because nothing reported one), and
+ * counting it made "Update available" equal the number of hosts nobody had installed yet.
+ */
+export function updateOffered(host: HostView): boolean {
+  return host.lastSeenAt !== null && offersUpdate(host.agentVersionState);
+}
+
+/** Where a host stands, in the order the table lists them. */
+export type HostStanding = "connected" | "disconnected" | "never";
+export function standing(host: HostView): HostStanding {
+  if (host.lastSeenAt === null) return "never";
+  return host.enabled && host.online ? "connected" : "disconnected";
+}
+
+const STANDING_ORDER: Record<HostStanding, number> = { connected: 0, disconnected: 1, never: 2 };
+
+/**
+ * The table's order before anyone sorts: connected, then disconnected (the most recently seen
+ * first), then never connected. Within a group the fleet's own order (`sortOrder`) holds.
+ */
+export function fleetOrder(hosts: readonly HostView[]): HostView[] {
+  return [...hosts].sort((a, b) => {
+    const group = STANDING_ORDER[standing(a)] - STANDING_ORDER[standing(b)];
+    if (group !== 0) return group;
+    if (standing(a) === "disconnected") {
+      const seen = Date.parse(b.lastSeenAt ?? "") - Date.parse(a.lastSeenAt ?? "");
+      if (Number.isFinite(seen) && seen !== 0) return seen;
+    }
+    return a.sortOrder - b.sortOrder;
+  });
+}
+
 export function matchesChip(host: HostView, chip: HostChip): boolean {
   if (chip === "online") return host.enabled && host.online;
-  if (chip === "update") return offersUpdate(host.agentVersionState);
+  if (chip === "update") return updateOffered(host);
   if (chip === "never") return host.lastSeenAt === null;
   return true;
 }

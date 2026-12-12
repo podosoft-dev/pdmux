@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HostView } from "#lib/dashboard/types.js";
-import { chipCounts, loadKind, matchesSearch, removalNote, shownChips, topUsage } from "./host-filters.js";
+import { chipCounts, fleetOrder, loadKind, matchesSearch, removalNote, shownChips, topUsage, updateOffered } from "./host-filters.js";
 
 const NOW = Date.parse("2026-12-12T00:00:00Z");
 const host = (over: Partial<HostView>): HostView =>
@@ -18,6 +18,25 @@ describe("hosts page filters", () => {
     expect(shownChips({ all: 2, online: 2, update: 0, never: 0 }, "all")).toEqual(["all", "online"]);
     // The active chip stays even when the fleet moved and it now selects nothing.
     expect(shownChips({ all: 2, online: 2, update: 0, never: 0 }, "update")).toEqual(["all", "online", "update"]);
+  });
+
+  it("[TC-PDHOST-042] a host that never connected is not offered an update", () => {
+    // Its version is `unknown` because nothing reported one: there is no agent to update.
+    expect(updateOffered(host({ lastSeenAt: null, agentVersionState: "unknown" }))).toBe(false);
+    expect(updateOffered(host({ agentVersionState: "unknown" }))).toBe(true);
+    expect(updateOffered(host({ agentVersionState: "current" }))).toBe(false);
+    const counts = chipCounts([host({ id: "a", lastSeenAt: null, agentVersionState: "unknown" }), host({ id: "b", agentVersionState: "outdated" })]);
+    expect(counts.update).toBe(1);
+  });
+
+  it("[TC-PDHOST-042] lists connected, then disconnected by last seen, then never connected", () => {
+    const fleet = [
+      host({ id: "never", lastSeenAt: null, online: false, sortOrder: 0 }),
+      host({ id: "old", online: false, lastSeenAt: "2026-10-01T00:00:00Z", sortOrder: 1 }),
+      host({ id: "live", sortOrder: 5 }),
+      host({ id: "recent", online: false, lastSeenAt: "2026-12-10T00:00:00Z", sortOrder: 2 }),
+    ];
+    expect(fleetOrder(fleet).map((row) => row.id)).toEqual(["live", "recent", "old", "never"]);
   });
 
   it("[TC-PDHOST-038] searches what the row shows, not a loopback address it hides", () => {
