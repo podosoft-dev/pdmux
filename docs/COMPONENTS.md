@@ -13,7 +13,7 @@ bun add @pdmux/ui @pdmux/core svelte
 ```svelte
 <script lang="ts">
   import '@pdmux/ui/styles.css';                 // ⚠ structural CSS — import it exactly once
-  import { HostSidebar, TerminalGrid, EchoTerminalAdapter } from '@pdmux/ui';
+  import { HostSidebar, TerminalGrid, EchoTerminalAdapter } from '@pdmux/ui'; // HostSidebar is optional — see its section
   import { buildDefaultSlots, defaultLayout, toggleZoom } from '@pdmux/core';
 
   const hosts = [{ id: 'h1', name: 'alpha', online: true, sessions: [{ name: 'main' }] }];
@@ -55,7 +55,7 @@ bun add @pdmux/ui @pdmux/core svelte
 
 | Class | Role |
 |---|---|
-| `.pdmux .pdmux-shell` | a 100dvh five-track grid (cards │ handle │ terminals │ handle │ dock). Controlled by `data-sidebar="open\|hidden"`, `data-dock="open"`, `--pdmux-left`/`--pdmux-right`. ⚠ The dock track **yields to the viewport** via `clamp()` — even if a stored `--pdmux-right` was chosen on a wide monitor, a narrow window protects the terminal area's 300 px floor first and shrinks the dock (the stored value is untouched, only the display; TC-PDUI-170) |
+| `.pdmux .pdmux-shell` | a 100dvh grid. At 900 px and wider it has six tracks: rail (`--pdmux-rail`, 0 unless the app draws one) │ list column (`--pdmux-left`) │ leading gap │ terminals or page │ handle │ dock. Below 900 px it is one column with the phone head, the page and the bottom tabs, placed by `data-pdmux-region`. Controlled by `data-sidebar="open\|hidden"`, `data-dock="open"`, `--pdmux-rail`/`--pdmux-left`/`--pdmux-right`. The product app draws a 56 px rail and a fixed 232 px list column of its own into the first two tracks (since the 2026-12 redesign; it no longer renders `HostSidebar`). ⚠ The dock track **yields to the viewport** via `clamp()` — even if a stored `--pdmux-right` was chosen on a wide monitor, a narrow window protects the terminal area's 300 px floor first and shrinks the dock (the stored value is untouched, only the display; TC-PDUI-170) |
 | `.pdmux-panel` | the terminal column wrapper (all remaining height) |
 | `.pdmux-dock-column` | the LAST track: a flex column holding the commit graph and the file explorer, either or both. It wears `data-pdmux-region="dock"` (the shell places the track by that name, and a phone's `Git` tab shows it), plus `data-pdmux-split="both\|single"` |
 | `.pdmux-dock-slot` | one panel inside that column. Its `flex-basis` is the stored share; both it and its child need `min-height: 0` so an inner scroll box can shrink |
@@ -92,7 +92,7 @@ Notation below: `prop: type (default)`; **callbacks** are `on*` props. Slots are
 
 ### `HostSidebar`
 
-The scrolling column of host cards.
+The scrolling column of host cards. Still exported and still supported for installers who want a card column; since the 2026-12 redesign the pdmux app itself no longer renders it (its list column is app code), so the example above is a standalone mount, not the app's layout.
 
 | prop | type | description |
 |---|---|---|
@@ -187,6 +187,8 @@ The scrolling column of host cards.
 
 ```svelte
 <SplitHandle onCommit={(d) => (layout = setSidebarWidth(layout, layout.sidebarWidth + d))} />
+<!-- A consumer's own resizable column. The pdmux app's list column is a fixed 232 px and has no handle;
+     the app still uses SplitHandle for the dock and the dock's detail. -->
 
 <!-- bottom panel: the handle is above the panel, so invert -->
 <SplitHandle axis="y" invert onCommit={(d) => (layout = setDockDetailHeight(layout, base + d))} />
@@ -239,7 +241,9 @@ after confirmation. The wording describes **what does not happen** — the sessi
 reattaches when reopened (which is why no heavy gate like retyping a name is used). Contract =
 TC-PDTERM-123.
 
-### `ShellViewTabs` (phone-only navigation)
+### `ShellViewTabs` (phone-only navigation) — deprecated
+
+⚠ Marked `@deprecated` in `packages/ui/src/index.ts` (2026-12): the pdmux app no longer draws it, and it is kept for installers who do. The app's own bottom tabs (home, terminals, workflows, hosts) are app code that reuses the package's `pdmux-tabs` region, and Git and Files are switches in the terminal screen's header, not tabs. The component, its types and its tests remain exported. The notes below describe the component as shipped.
 
 | prop | type | description |
 |---|---|---|
@@ -251,7 +255,7 @@ On desktop the stylesheet hides it with `display:none` — the component need no
 queries. Targets are 48 px plus `env(safe-area-inset-bottom)` (currently 0, which is correct — there is
 no `viewport-fit=cover`).
 
-The product shell provides Servers, Terminals, Git and Files destinations. On a phone,
+Before the 2026-12 redesign the product shell used it for Servers, Terminals, Git and Files. On a phone,
 Git and Files each fill the content area and keep the other panel mounted but hidden.
 Selecting them does not change the saved desktop dock toggles or split proportions.
 
