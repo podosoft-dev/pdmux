@@ -2406,7 +2406,9 @@
     "list": {
       "label": "세션",
       "pane": "{n}번 칸에 열림",
-      "usage": "CPU {cpu}, 메모리 {mem}"
+      "usage": "CPU {cpu}, 메모리 {mem}",
+      "sessionMenu": "{session} 작업",
+      "renameHint": "Enter로 저장, Esc로 취소"
     }
   },
   "overview": {

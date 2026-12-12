@@ -30,6 +30,7 @@
   import ListFilterIcon from "@lucide/svelte/icons/list-filter";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import MoonIcon from "@lucide/svelte/icons/moon";
+  import PencilIcon from "@lucide/svelte/icons/pencil";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import PowerIcon from "@lucide/svelte/icons/power";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -37,6 +38,7 @@
   import SparklesIcon from "@lucide/svelte/icons/sparkles";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
+  import XIcon from "@lucide/svelte/icons/x";
   import type { RelativeAge } from "@pdmux/core";
   import type { Translate } from "@pdmux/ui";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
@@ -50,6 +52,11 @@
   import { revealSession } from "../reveal-session.js";
   import { managedSessions, type SessionStatusFilter } from "../session-manager.js";
   import { sessionListGroups, type ListedSession } from "../session-list.js";
+  import { renameSlotSessions } from "@pdmux/core";
+  import { SESSION_NAME_PATTERN } from "@pdmux/protocol/terminal";
+  import { terminalWindowUrl } from "../terminal-window.js";
+  import { canRename, renameSession } from "../session-rename.js";
+  import SessionTerminateDialog from "./session-terminate-dialog.svelte";
   import ReachDot from "./reach-dot.svelte";
   import AttentionCount from "./attention-count.svelte";
 
@@ -115,6 +122,48 @@
   const pctWords = (pct: number | null | undefined): string => (pct == null ? "—" : `${Math.round(pct)}%`);
 
   const POWER_ICONS: Partial<Record<PowerItem["label"], LucideIcon>> = { hibernate: MoonIcon };
+
+  // One row at a time is renamed in place; its draft and refusal live here, not in the row.
+  let renaming = $state<string | null>(null);
+  let draft = $state("");
+  let renameError = $state("");
+  let renameBusy = $state(false);
+  let terminating = $state<ListedSession | null>(null);
+  let terminateOpen = $state(false);
+
+  function startRename(session: ListedSession): void {
+    renaming = session.key;
+    draft = session.name;
+    renameError = "";
+  }
+  function cancelRename(): void {
+    renaming = null;
+    renameError = "";
+  }
+  async function saveRename(event: SubmitEvent, session: ListedSession): Promise<void> {
+    event.preventDefault();
+    if (renameBusy) return;
+    const name = draft.trim();
+    if (name === session.name) return cancelRename();
+    if (!SESSION_NAME_PATTERN.test(name)) {
+      renameError = i18n.t.sessionRename.hint;
+      return;
+    }
+    renameBusy = true;
+    try {
+      const renamed = await renameSession(session.slot, name, i18n.t.sessionRename);
+      // The panes showing it follow the new name, as the rename dialog's do.
+      const next = renameSlotSessions(shell.layout, renamed.hostId, renamed, renamed.name);
+      if (next !== shell.layout) shell.apply(next);
+      renaming = null;
+      renameError = "";
+      await shell.feed.refresh();
+    } catch (cause: unknown) {
+      renameError = cause instanceof Error ? cause.message : i18n.t.sessionRename.failed;
+    } finally {
+      renameBusy = false;
+    }
+  }
 
   function hostMenuTrigger(hostId: string): HTMLElement | null {
     return document.querySelector<HTMLElement>(`[data-pdmux-host='${CSS.escape(hostId)}'] [data-pdmux-host-menu]`);
@@ -201,6 +250,8 @@
   </div>
 </aside>
 
+<SessionTerminateDialog bind:open={terminateOpen} slot={terminating?.slot ?? null} hostName={terminating?.hostName} onTerminated={() => shell.feed.refresh()} />
+
 {#snippet statusMark(session: ListedSession)}
   {@const activity = session.activity}
   {#if activity && activity.tone !== "free"}
@@ -225,31 +276,121 @@
 
 {#snippet sessionRow(session: ListedSession, waiting: boolean)}
   {@const Icon = session.activity?.ai ? SparklesIcon : SquareTerminalIcon}
-  <!-- A button: an `<a>` without an address is not reachable by keyboard. -->
-  <button
-    type="button"
-    class={[
-      "group/row hover:bg-state-hover focus-visible:ring-ring/50 flex w-full items-center gap-2 rounded-md ps-5 pe-2 text-start outline-none focus-visible:ring-2",
-      waiting ? "min-h-11 py-1" : ROW,
-      session.selected ? "bg-state-selected" : "",
-    ]}
-    aria-current={session.selected ? "true" : undefined}
-    onclick={() => void revealSession(shell, session.slot, false)}
-    data-pdmux-session={session.name}
-    data-pdmux-item="session"
-    data-pdmux-selected={session.selected ? "true" : "false"}
-  >
-    <Icon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
-    <span class="flex min-w-0 flex-1 flex-col" data-pdmux-session-text>
-      <span class={["truncate text-ui", session.selected || waiting || session.pane ? "font-medium" : ""]} title={session.name} data-pdmux-session-name>{session.name}</span>
-      {#if waiting}
-        <span class="text-muted-foreground truncate text-2xs" data-pdmux-session-meta>
-          {session.hostName} · {i18n.t.overview.status.attention}{session.activity?.age.known ? ` ${age(session.activity.age)}` : ""}
+  {@const rowClass = [
+    "group/row relative flex w-full items-center rounded-md",
+    waiting ? "min-h-11" : ROW,
+    session.selected ? "bg-state-selected" : "hover:bg-state-hover",
+  ]}
+  {#if renaming === session.key}
+    <form class={[...rowClass, "gap-2 ps-5 pe-1"]} onsubmit={(event) => void saveRename(event, session)} data-pdmux-session-rename={session.name}>
+      <Icon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+      <input
+        class="border-input bg-background focus-visible:ring-ring/50 h-6 min-w-0 flex-1 rounded-sm border px-1 text-ui outline-none focus-visible:ring-2 pointer-coarse:h-9"
+        bind:value={draft}
+        maxlength={32}
+        readonly={renameBusy}
+        autocomplete="off"
+        autocapitalize="none"
+        spellcheck={false}
+        aria-label={i18n.t.sessionRename.name}
+        aria-describedby="session-list-rename-note"
+        aria-invalid={renameError ? "true" : undefined}
+        title={copy.list.renameHint}
+        onkeydown={(event) => {
+          if (event.key !== "Escape") return;
+          // The list's own Escape (closing the floating list) is not this one.
+          event.stopPropagation();
+          cancelRename();
+        }}
+        onblur={() => {
+          if (!renameBusy) cancelRename();
+        }}
+        {@attach (node: HTMLInputElement) => {
+          node.focus();
+          node.select();
+        }}
+        data-testid="session-list-rename-input"
+      />
+    </form>
+    <p id="session-list-rename-note" class={["ps-10.5 pe-2 text-2xs", renameError ? "text-destructive" : "sr-only"]} role={renameError ? "alert" : undefined}>{renameError || copy.list.renameHint}</p>
+  {:else}
+    <div class={rowClass}>
+      <!-- A button: an `<a>` without an address is not reachable by keyboard. F2 renames, as a file list does. -->
+      <button
+        type="button"
+        class={["focus-visible:ring-ring/50 flex h-full min-h-[inherit] w-full items-center gap-2 rounded-md ps-5 pe-2 text-start outline-none focus-visible:ring-2", waiting ? "py-1" : ""]}
+        aria-current={session.selected ? "true" : undefined}
+        onclick={() => void revealSession(shell, session.slot, false)}
+        onkeydown={(event) => {
+          if (event.key === "F2" && session.online && canRename(session.slot)) {
+            event.preventDefault();
+            startRename(session);
+          }
+        }}
+        data-pdmux-session={session.name}
+        data-pdmux-item="session"
+        data-pdmux-selected={session.selected ? "true" : "false"}
+      >
+        <Icon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+        <span class="flex min-w-0 flex-1 flex-col" data-pdmux-session-text>
+          <span class={["truncate text-ui", session.selected || waiting || session.pane ? "font-medium" : ""]} title={session.name} data-pdmux-session-name>{session.name}</span>
+          {#if waiting}
+            <span class="text-muted-foreground truncate text-2xs" data-pdmux-session-meta>
+              {session.hostName} · {i18n.t.overview.status.attention}{session.activity?.age.known ? ` ${age(session.activity.age)}` : ""}
+            </span>
+          {/if}
         </span>
+        {#if !waiting}{@render statusMark(session)}{:else if session.pane}{@render statusMark({ ...session, activity: null })}{/if}
+      </button>
+      {#if session.online}
+        <!-- Over the row's end, on the row's own background, so the marks it covers while shown
+             cost no width when it is not. -->
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger>
+            {#snippet child({ props })}
+              <Button
+                {...props}
+                variant="ghost"
+                size="icon-sm"
+                class={[
+                  "absolute end-1 top-1/2 size-6 -translate-y-1/2 pointer-coarse:size-11",
+                  session.selected ? "bg-state-selected" : "bg-sidebar group-hover/row:bg-state-hover",
+                  REVEAL,
+                ]}
+                aria-label={fmt(copy.list.sessionMenu, { session: session.name })}
+                data-pdmux-session-menu={session.name}
+              >
+                <EllipsisIcon class="size-4" aria-hidden="true" />
+              </Button>
+            {/snippet}
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content side="right" align="start" class="w-56" data-testid="session-menu">
+            {#if canRename(session.slot)}
+              <DropdownMenu.Item onSelect={() => startRename(session)} data-testid="session-menu-rename">
+                <PencilIcon aria-hidden="true" />{i18n.t.sessionRename.title}<DropdownMenu.Shortcut>F2</DropdownMenu.Shortcut>
+              </DropdownMenu.Item>
+            {/if}
+            <DropdownMenu.Item onSelect={() => window.open(terminalWindowUrl(session.slot), "_blank", "noopener")} data-testid="session-menu-window">
+              <ExternalLinkIcon aria-hidden="true" />{i18n.t.pdmux.pane.detach}
+            </DropdownMenu.Item>
+            {#if canRename(session.slot)}
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item
+                class="text-destructive focus:text-destructive"
+                onSelect={() => {
+                  terminating = session;
+                  terminateOpen = true;
+                }}
+                data-testid="session-menu-terminate"
+              >
+                <XIcon aria-hidden="true" />{i18n.t.pdmux.pane.terminate}
+              </DropdownMenu.Item>
+            {/if}
+          </DropdownMenu.Content>
+        </DropdownMenu.Root>
       {/if}
-    </span>
-    {#if !waiting}{@render statusMark(session)}{:else if session.pane}{@render statusMark({ ...session, activity: null })}{/if}
-  </button>
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet hostGroup(row: ShellHostRow, sessions: ListedSession[], index: number)}

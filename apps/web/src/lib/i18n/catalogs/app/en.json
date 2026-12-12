@@ -2406,7 +2406,9 @@
     "list": {
       "label": "Sessions",
       "pane": "In pane {n}",
-      "usage": "CPU {cpu}, memory {mem}"
+      "usage": "CPU {cpu}, memory {mem}",
+      "sessionMenu": "Actions for {session}",
+      "renameHint": "Enter saves, Esc cancels"
     }
   },
   "overview": {

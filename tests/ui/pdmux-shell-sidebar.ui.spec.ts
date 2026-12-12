@@ -209,3 +209,79 @@ test.describe("[TC-PDWEB-082] the host page holds the numbers behind the list's 
     await expect(readings.first()).toContainText("CPU");
   });
 });
+
+test.describe("[TC-PDWEB-083] a session row's actions", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await withFleet(page);
+  });
+
+  test("⋯ shows on hover, renames in place without moving the row, and asks before ending a session", async ({ page }) => {
+    const renames: unknown[] = [];
+    let refuse = false;
+    await page.route("**/api/terminal/*/sessions/rename", async (route) => {
+      renames.push(route.request().postDataJSON());
+      if (refuse) {
+        return route.fulfill({ status: 409, json: { success: false, error: { code: "SESSION_EXISTS", message: "SESSION_EXISTS", statusCode: 409, path: "/terminal", timestamp: new Date().toISOString() } } });
+      }
+      return route.fulfill({ json: { name: "col-renamed" } });
+    });
+    await ready(page, "/terminals");
+    await openSidebar(page);
+    await expand(page, BUILD.id as string);
+    const list = page.locator("[data-pdmux-sidebar]");
+    const row = list.locator("[data-pdmux-session='col-shell']");
+    const menu = list.locator("[data-pdmux-session-menu='col-shell']");
+    expect(await menu.evaluate((el) => getComputedStyle(el).opacity)).toBe("0");
+    const before = await row.boundingBox();
+    await row.hover();
+    await expect.poll(() => menu.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+    // Inside the row, at its end.
+    const menuBox = (await menu.boundingBox())!;
+    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(before!.x + before!.width + 0.5);
+    expect(menuBox.y).toBeGreaterThanOrEqual(before!.y - 0.5);
+    await page.screenshot({ path: test.info().outputPath("row-hover.png"), clip: { x: 56, y: 0, width: 232, height: 300 } });
+
+    await menu.click();
+    await expect(page.getByTestId("session-menu").getByRole("menuitem")).toHaveText([/Rename session/, /Open in a new window/, /Terminate session/]);
+    await page.getByTestId("session-menu-rename").click();
+    const input = page.getByTestId("session-list-rename-input");
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("col-shell");
+    const form = list.locator("[data-pdmux-session-rename='col-shell']");
+    const editing = (await form.boundingBox())!;
+    expect(Math.round(editing.height), "the row changed height while renaming").toBe(Math.round(before!.height));
+    expect(Math.round(editing.y)).toBe(Math.round(before!.y));
+    const field = (await input.boundingBox())!;
+    expect(field.y >= editing.y - 0.5 && field.y + field.height <= editing.y + editing.height + 0.5, "the name field spills out of its row").toBe(true);
+    await page.screenshot({ path: test.info().outputPath("row-rename.png"), clip: { x: 56, y: 0, width: 232, height: 300 } });
+
+    // A refusal stays in the row, in words.
+    refuse = true;
+    await input.fill("col-busy");
+    await input.press("Enter");
+    await expect(list.getByRole("alert")).toHaveText("A session with this name already exists in the selected engine.");
+    await expect(input).toBeVisible();
+    refuse = false;
+    await input.fill("col-renamed");
+    await input.press("Enter");
+    await expect(input).toBeHidden();
+    expect(renames.at(-1)).toEqual({ backend: "native", sessionId: "00000000-0000-4000-8000-0000000000c3", name: "col-renamed" });
+
+    // F2 renames too; Escape leaves the name and the floating list alone.
+    await list.locator("[data-pdmux-session='col-busy']").focus();
+    await page.keyboard.press("F2");
+    await expect(input).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(input).toBeHidden();
+    await expect(list.locator("[data-pdmux-session='col-busy']")).toBeVisible();
+    expect(renames).toHaveLength(2);
+
+    await list.locator("[data-pdmux-session='col-shell']").hover();
+    await menu.click();
+    await page.getByTestId("session-menu-terminate").click();
+    await expect(page.getByRole("dialog")).toContainText("col-shell");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+  });
+});

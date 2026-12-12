@@ -9,7 +9,7 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import { getI18n } from "#lib/i18n/index.js";
-  import { errorCode, terminalApi } from "../api.js";
+  import { canRename, renameSession } from "../session-rename.js";
 
   let { open = $bindable(false), slot, onRenamed }: {
     open?: boolean;
@@ -29,21 +29,15 @@
   });
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (!valid || busy || (!slot?.sessionId && !slot?.tmuxId)) return;
-    const target = slot;
+    if (!valid || busy || !canRename(slot)) return;
     busy = true;
     error = "";
     try {
-      const result = await terminalApi.rename(target.hostId, target.sessionId, name, target.tmuxId);
-      await onRenamed({ hostId: target.hostId, name: result.name, ...(target.tmuxId ? { tmuxId: target.tmuxId } : { sessionId: target.sessionId }) });
+      const renamed = await renameSession(slot, name, i18n.t.sessionRename);
+      await onRenamed(renamed).catch(() => undefined);
       open = false;
     } catch (cause: unknown) {
-      const code = errorCode(cause);
-      if (code === "SESSION_EXISTS") error = i18n.t.sessionRename.duplicate;
-      else if (code === "SESSION_NOT_FOUND") error = i18n.t.sessionRename.missing;
-      else if (code === "SESSION_ENGINE_UPDATE_REQUIRED") error = i18n.t.sessionRename.engineUpdate;
-      else if (code === "SESSION_RENAME_UNSUPPORTED" || code === "NATIVE_SESSIONS_UNSUPPORTED") error = i18n.t.sessionRename.update;
-      else error = i18n.t.sessionRename.failed;
+      error = cause instanceof Error ? cause.message : i18n.t.sessionRename.failed;
     } finally { busy = false; }
   }
 </script>
