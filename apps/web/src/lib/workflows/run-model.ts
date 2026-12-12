@@ -229,14 +229,26 @@ export function approvalOfStep(step: WorkflowStepView, run: Pick<WorkflowRunView
 export interface DecisionCopy {
   decision: string;
   decisionViaKey: string;
+  decisionViaTelegram: string;
+  decisionViaLink: string;
 }
 
 /**
- * Who answered an approval, and through which key when it came over MCP. A key answers for
- * the person who made it, so the person is named first and the key after: "by whom" is the
- * answer a reader looks for, "with what" is how they tell a person from their automation.
+ * Who answered an approval, and where when it was not on the run's pages: through which key
+ * over MCP, or with a notification's button. A key answers for the person who made it, so the
+ * person is named first and the path after: "by whom" is the answer a reader looks for,
+ * "where" is how they tell a person on this page from their automation or their phone.
  */
 export function decisionText(decision: NonNullable<WorkflowStepView["decision"]>, copy: DecisionCopy): string {
-  if (decision.via) return fmt(copy.decisionViaKey, { option: decision.option, name: decision.byName, key: decision.via.keyName });
-  return fmt(copy.decision, { option: decision.option, name: decision.byName });
+  const words = { option: decision.option, name: decision.byName };
+  switch (decision.via?.kind) {
+    case "mcp":
+      return fmt(copy.decisionViaKey, { ...words, key: decision.via.keyName });
+    case "telegram":
+      return fmt(copy.decisionViaTelegram, words);
+    case "link":
+      return fmt(copy.decisionViaLink, words);
+    default:
+      return fmt(copy.decision, words);
+  }
 }

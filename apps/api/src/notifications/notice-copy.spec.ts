@@ -161,7 +161,7 @@ describe("[TC-PDNOTIFY-009] pdmux's notices carry English and Korean", () => {
   it("answers a button in the language of the person who pressed it", async () => {
     const run = async (locale: string | null, stepId: string, option: string) => {
       const notices = workflowNotices(new PdmuxNotices(async () => {}, () => ORIGIN), async () => locale);
-      return notices.actionHandler().run({ userId: "user-1", payload: { stepId, option }, label: "" });
+      return notices.actionHandler().run({ userId: "user-1", payload: { stepId, option }, label: "", via: "link" });
     };
     expect(await run("ko-KR", START.id, "approve")).toBe("「시작」(으)로 답했습니다.");
     expect(await run("ko", ASK.id, "go")).toBe("「Ship」(으)로 답했습니다.");

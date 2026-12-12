@@ -411,6 +411,24 @@ export function pickCandidates(
 }
 
 /**
+ * The answer to a late answer: an approval somebody already decided, with who chose what and
+ * where. A person on the page, a Telegram press and an MCP key can all see the same approval;
+ * the first wins, and the others used to hear only that it was not found, which reads as a
+ * fault rather than as "somebody beat you to it".
+ */
+export function approvalDecided(step: Pick<WorkflowStep, "decision" | "output">): AppException {
+  const decision = step.decision;
+  if (!decision) return new AppException("APPROVAL_CLOSED", "This approval was already decided or has ended", 409);
+  const options = Array.isArray(step.output?.options) ? (step.output.options as unknown[]) : [];
+  const chosen = options.find((candidate) => isRecord(candidate) && candidate.id === decision.option);
+  const label = isRecord(chosen) && typeof chosen.label === "string" && chosen.label ? chosen.label : decision.option;
+  const via = decision.via?.kind === "mcp" ? { kind: "mcp" as const, keyName: decision.via.keyName } : decision.via;
+  return new AppException("APPROVAL_DECIDED", `Already answered "${label}" by ${decision.byName}`, 409, {
+    decision: { option: decision.option, label, byName: decision.byName, at: decision.at, ...(via ? { via } : {}) },
+  });
+}
+
+/**
  * Runs workflows: the three queues of `docs/WORKFLOWS.md`, the steps' state machine and
  * the node types.
  *
@@ -798,7 +816,12 @@ export class WorkflowEngine {
       { id: step.id, decision: IsNull(), status: In(["waiting", "running"]) },
       { decision, updatedAt: this.date() },
     );
-    if (!moved.affected) throw new AppException("APPROVAL_CLOSED", "This approval was already decided or has ended", 409);
+    if (!moved.affected) {
+      // Somebody answered first, between the read and this write: say who and how.
+      const now = await this.repos.steps.findOne({ where: { id: step.id } });
+      if (now?.decision) throw approvalDecided(now);
+      throw new AppException("APPROVAL_CLOSED", "This approval was already decided or has ended", 409);
+    }
     const run = await this.repos.runs.findOneOrFail({ where: { id: step.runId } });
     this.event((events) => events.decided(run, step, option, by));
     if (step.output?.start === true) {

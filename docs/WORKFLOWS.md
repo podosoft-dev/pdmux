@@ -435,7 +435,7 @@ All except the webhook need a session.
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1) |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |
 | `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it |
-| `GET /workflows/approvals` · `POST /workflows/approvals/:stepId { option }` | approvals waiting on me; decide one |
+| `GET /workflows/approvals` · `POST /workflows/approvals/:stepId { option }` | approvals waiting on me; decide one. An approval somebody already answered is refused with `APPROVAL_DECIDED` (409), whose `details.decision` names who and what ([MCP.md](MCP.md) §11) |
 | `POST /workflows/hooks/:token` | the webhook (§7) |
 | `GET /http-connections` · `POST` · `PUT /http-connections/:id` · `DELETE …/:id` | connections (§3.3): any member lists them (names, address, header names); a fleet administrator changes them |
 
@@ -469,7 +469,7 @@ until something reports it:
 | `accountOf(host, program)` — the account a CLI uses | no account slot is held |
 | `coresOf(host)` — the CPU count | the load gate uses CPU percent |
 | `notifier` — where a `notify` goes | `notify` is skipped. With PodoKit's notifier it is the `workflow.notify` event |
-| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, a `GET` request, `condition`, `delay`) sends no started or succeeded notice; failures are always sent |
+| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A button pressed after the approval was answered elsewhere says who answered it and what, and decides nothing; the decision records which button answered it (`via` `telegram` or `link`). A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, a `GET` request, `condition`, `delay`) sends no started or succeeded notice; failures are always sent |
 
 **One API replica.** Like session dispatch, the engine relies on the agent sockets and command
 answers held in the API process.

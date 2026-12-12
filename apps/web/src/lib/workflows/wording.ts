@@ -2,15 +2,33 @@
  * Workflow failures in the reader's language, chosen by `error.code` and never by the
  * server's message (AGENTS.md).
  */
+import { ApiError } from "@podosoft/podokit-api-client";
 import { errorCode } from "#lib/dashboard/api.js";
+import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 
 type Copy = Messages["workflows"];
 
 export function workflowError(cause: unknown, copy: Copy): string {
+  const answered = answeredBy(cause);
+  if (answered) return fmt(copy.approval.answeredBy, answered);
   const code = errorCode(cause);
   const known = copy.errors as Record<string, string>;
   return known[code] ?? copy.errors.generic;
+}
+
+/**
+ * Who answered an approval first, from an `APPROVAL_DECIDED` refusal: the late answer names
+ * them instead of saying only that the approval is gone.
+ */
+export function answeredBy(cause: unknown): { name: string; option: string } | null {
+  if (!(cause instanceof ApiError) || cause.code !== "APPROVAL_DECIDED") return null;
+  const details: unknown = cause.details;
+  if (typeof details !== "object" || details === null || !("decision" in details)) return null;
+  const decision: unknown = details.decision;
+  if (typeof decision !== "object" || decision === null || !("byName" in decision) || !("label" in decision)) return null;
+  const { byName, label } = decision;
+  return typeof byName === "string" && typeof label === "string" ? { name: byName, option: label } : null;
 }
 
 export function runStatusLabel(status: string, copy: Copy): string {

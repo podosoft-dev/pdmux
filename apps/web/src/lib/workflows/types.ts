@@ -59,7 +59,7 @@ export interface WorkflowStepView {
   hostId: string | null;
   waitingFor: string | null;
   deadlineAt: string | null;
-  /** `via` names the MCP key allowed to approve that answered; absent when a person answered here. */
+  /** `via` says where the answer came from; absent when a person answered on the run's pages. */
   decision: { option: string; byName: string; at: string; via?: WorkflowDecisionVia } | null;
   /** The engine has taken it; a step that has can no longer be changed. */
   started: boolean;
@@ -68,12 +68,15 @@ export interface WorkflowStepView {
   finishedAt: string | null;
 }
 
-/** The key an answer came through: its id and the name its person gave it, never the key itself. */
-export interface WorkflowDecisionVia {
-  kind: "mcp";
-  keyId: string;
-  keyName: string;
-}
+/**
+ * Where an answer came from when it was not this site's run pages: an MCP key (its id and the
+ * name its person gave it, never the key itself), or a notification's button in a Telegram chat
+ * or on its link page.
+ */
+export type WorkflowDecisionVia =
+  | { kind: "mcp"; keyId: string; keyName: string }
+  | { kind: "telegram" }
+  | { kind: "link" };
 
 export type WorkflowStepStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled" | "needs-attention";
 

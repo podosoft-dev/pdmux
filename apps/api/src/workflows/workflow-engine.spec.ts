@@ -25,7 +25,7 @@ import type { ResolvedConnection } from "../http-connections/http-connections.se
 import type { ObservedNotice } from "../notifications/notice-subject";
 import { PdmuxNotices, type PdmuxNotice } from "../notifications/pdmux-notices";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
-import { EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, requiredTier, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
+import { approvalDecided, EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, requiredTier, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { nodeActs, stepActs } from "./run-acts";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
@@ -208,7 +208,7 @@ function noticesFor(h: Harness): { sent: PdmuxNotice[]; notices: WorkflowNotices
 describe("[TC-PDNOTIFY-004] run, step and approval transitions become workflow events", () => {
   const settle = (): Promise<void> => Bun.sleep(20);
 
-  it("announces start, approval, decision, the notify node and the end, and an approval button decides as its owner", async () => {
+  it("[TC-PDFLOW-040] announces start, approval, decision, the notify node and the end, and an approval button decides as its owner", async () => {
     const h = await harness();
     const { sent, notices } = noticesFor(h);
     const { runId } = await started(h, definition(
@@ -232,7 +232,7 @@ describe("[TC-PDNOTIFY-004] run, step and approval transitions become workflow e
 
     const handler = notices.actionHandler();
     const ship = request?.actions?.[0];
-    const context = { userId: "member", payload: ship?.payload, label: "Ship" };
+    const context = { userId: "member", payload: ship?.payload, label: "Ship", via: "telegram" as const };
     expect(await handler.authorize?.(context)).toBe(false);
     expect(await handler.authorize?.({ ...context, userId: "stranger" })).toBe(false);
     expect(await handler.authorize?.({ ...context, userId: "owner" })).toBe(true);
@@ -241,7 +241,8 @@ describe("[TC-PDNOTIFY-004] run, step and approval transitions become workflow e
     await settle();
 
     expect((await h.run(runId)).status).toBe("succeeded");
-    expect((await h.steps(runId)).get("ask")?.decision).toMatchObject({ option: "go", byId: "owner", byName: "Owner" });
+    // Where the button was pressed is kept with the answer.
+    expect((await h.steps(runId)).get("ask")?.decision).toMatchObject({ option: "go", byId: "owner", byName: "Owner", via: { kind: "telegram" } });
     expect(sent.map((notice) => notice.event)).toEqual([
       "workflow.run.started",
       "workflow.approval.requested",
@@ -252,8 +253,34 @@ describe("[TC-PDNOTIFY-004] run, step and approval transitions become workflow e
     expect(sent.find((notice) => notice.event === "workflow.notify")).toMatchObject({ severity: "warning", title: "Shipped", message: "Build is out" });
     // [TC-PDNOTIFY-005] What the command printed reached the approval page, not a notification.
     expect(JSON.stringify(sent)).not.toContain("sk-live-123");
-    // A decided approval has no button left to press.
-    expect(await handler.authorize?.({ ...context, userId: "owner" })).toBe(false);
+    // A press after the answer does not claim a choice: it says who answered first, in words.
+    expect(await handler.authorize?.({ ...context, userId: "owner" })).toBe(true);
+    await expect(handler.run({ ...context, userId: "owner", label: "Hold", payload: request?.actions?.[1]?.payload })).rejects.toMatchObject({
+      code: "APPROVAL_DECIDED",
+      details: { reply: "Owner already answered Ship" },
+    });
+    expect(await handler.authorize?.({ ...context, userId: "stranger" })).toBe(false);
+  });
+
+  it("[TC-PDFLOW-041] tells a late press who answered on another screen, before and after the step moves on", async () => {
+    const h = await harness();
+    const { sent, notices } = noticesFor(h);
+    const { runId } = await started(h, definition([{ id: "ask", type: "approval", config: { title: "Ship?", options: [{ id: "go", label: "Ship" }, { id: "stop", label: "Hold" }] } }], [["start", "ask"]]));
+    await h.drain();
+    await settle();
+    const request = sent.find((notice) => notice.event === "workflow.approval.requested");
+    const hold = request?.actions?.[1];
+    expect(hold?.label).toBe("Hold");
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    // A key answers on its own path; the Telegram buttons are still there.
+    await h.service.decide(ORG, approval?.stepId ?? "", { ...OWNER, viaKey: { id: "key-b", name: "reviewer bot" } }, "go");
+    const handler = notices.actionHandler();
+    const press = { userId: "owner", payload: hold?.payload, label: "Hold", via: "telegram" as const };
+    await expect(handler.run(press)).rejects.toMatchObject({ code: "APPROVAL_DECIDED", details: { reply: "Owner already answered Ship" } });
+    await h.drain();
+    expect((await h.run(runId)).status).toBe("succeeded");
+    await expect(handler.run(press)).rejects.toMatchObject({ details: { reply: "Owner already answered Ship" } });
+    expect((await h.steps(runId)).get("ask")?.decision).toMatchObject({ option: "go", via: { kind: "mcp" } });
   });
 
   it("announces a failed step and the run it failed", async () => {
@@ -759,6 +786,65 @@ describe("[TC-PDFLOW-010] outside input waits for a person, and bypass is an adm
 
     expect(await codeOf(h.service.create(ORG, MEMBER, example()))).toBe("FLEET_ADMIN_REQUIRED");
     expect(await codeOf(h.service.create(ORG, MEMBER, { ...hook, requireStartApproval: false }))).toBe("FLEET_ADMIN_REQUIRED");
+  });
+});
+
+describe("[TC-PDFLOW-041] a late answer hears who answered first", () => {
+  const KEY: WorkflowActor = { ...OWNER, viaKey: { id: "key-b", name: "reviewer bot" } };
+  const gate = (): Json => definition([{ id: "ask", type: "approval", config: { title: "Go?", options: [{ id: "go", label: "Ship it" }, { id: "stop", label: "Hold" }] } }], [["start", "ask"]]);
+
+  async function refusal(promise: Promise<unknown>): Promise<{ code?: string; statusCode?: number; message?: string; details?: unknown }> {
+    try {
+      await promise;
+    } catch (error) {
+      return error as { code?: string; statusCode?: number; message?: string; details?: unknown };
+    }
+    throw new Error("the second answer was accepted");
+  }
+
+  it("names the choice, the person and where they answered, before and after the step moved on", async () => {
+    const h = await harness();
+    const { runId } = await started(h, gate());
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    const stepId = approval?.stepId ?? "";
+    await h.service.decide(ORG, stepId, KEY, "go");
+
+    // Written, not yet read by the loop: the step still waits.
+    const early = await refusal(h.service.decide(ORG, stepId, OWNER, "stop"));
+    expect(early).toMatchObject({
+      code: "APPROVAL_DECIDED",
+      statusCode: 409,
+      message: `Already answered "Ship it" by ${OWNER.name}`,
+      details: { decision: { option: "go", label: "Ship it", byName: OWNER.name, via: { kind: "mcp", keyName: "reviewer bot" } } },
+    });
+    // The key's id stays on the run; the refusal names the key by the name its person gave it.
+    expect(JSON.stringify(early.details)).not.toContain("key-b");
+
+    await h.drain();
+    expect((await h.run(runId)).status).toBe("succeeded");
+    const late = await refusal(h.service.decide(ORG, stepId, OWNER, "stop"));
+    expect(late).toMatchObject({ code: "APPROVAL_DECIDED", details: { decision: { option: "go", byName: OWNER.name } } });
+    expect((await h.steps(runId)).get("ask")?.decision).toMatchObject({ option: "go" });
+  });
+
+  it("tells only someone who could have answered", async () => {
+    const h = await harness();
+    await started(h, gate());
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, approval?.stepId ?? "", OWNER, "go");
+    expect((await refusal(h.service.decide(ORG, approval?.stepId ?? "", MEMBER, "stop"))).code).toBe("WORKFLOW_FORBIDDEN");
+  });
+
+  it("answers the engine's race the same way", () => {
+    const refused = approvalDecided({
+      decision: { option: "stop", byId: "u", byName: "Alice", at: "2026-12-12T08:00:00.000Z", via: { kind: "telegram" } },
+      output: { options: [{ id: "stop", label: "Hold" }] },
+    });
+    expect(refused).toMatchObject({
+      code: "APPROVAL_DECIDED",
+      message: 'Already answered "Hold" by Alice',
+      details: { decision: { option: "stop", label: "Hold", byName: "Alice", via: { kind: "telegram" } } },
+    });
   });
 });
 

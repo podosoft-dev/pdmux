@@ -14,7 +14,7 @@
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { workflowsApi } from "../api";
   import type { PendingApproval } from "../run-model";
-  import { workflowError } from "../wording";
+  import { answeredBy, workflowError } from "../wording";
 
   let {
     approval,
@@ -44,6 +44,8 @@
       onAnswered?.(approval.stepId);
     } catch (cause) {
       toast.error(workflowError(cause, copy));
+      // Somebody else answered first: the card has nothing left to ask.
+      if (answeredBy(cause)) onAnswered?.(approval.stepId);
     } finally {
       busy = null;
     }

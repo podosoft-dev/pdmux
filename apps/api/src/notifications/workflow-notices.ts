@@ -1,9 +1,10 @@
 import type { NotifySeverity } from "@pdmux/core";
 import type { Repository } from "typeorm";
 import type { McpTier } from "../mcp/mcp-tier";
-import type { NotifyActionHandler } from "../notify/notify-service";
+import { refuseAction, type NotifyActionHandler } from "../notify/notify-service";
+import { AppException } from "../common/app-exception";
 import type { WorkflowEvents, WorkflowNotice, WorkflowNotifier } from "../workflows/workflow-engine";
-import type { Workflow, WorkflowRun, WorkflowRunStatus, WorkflowStep } from "../workflows/workflow.entity";
+import type { Workflow, WorkflowDecisionVia, WorkflowRun, WorkflowRunStatus, WorkflowStep } from "../workflows/workflow.entity";
 import { fill, NOTICE_COPY, noticeLabels, noticeLocale, noticeText, type NoticeCopy } from "./notice-copy";
 import type { NoticeAction, PdmuxNotices } from "./pdmux-notices";
 
@@ -27,7 +28,7 @@ export interface WorkflowNoticeDependencies {
   steps: Pick<Repository<WorkflowStep>, "findOne">;
   authority: { ceilingFor(userId: string, scopeId: string): Promise<McpTier | null> };
   /** The engine's own decision path, so a button and the approvals page are one decision. */
-  decide(step: WorkflowStep, option: string, by: { id: string; name: string }): Promise<void>;
+  decide(step: WorkflowStep, option: string, by: { id: string; name: string; via?: WorkflowDecisionVia }): Promise<void>;
   userName(userId: string): Promise<string | null>;
   /**
    * The language a person reads a button's answer in: their account's, else the site's.
@@ -47,6 +48,17 @@ function optionLabel(output: Record<string, unknown> | null | undefined, option:
   if (option.id === "approve") return copy.workflow.approval.start.approve;
   if (option.id === "reject") return copy.workflow.approval.start.reject;
   return option.label;
+}
+
+/** The first answer an `APPROVAL_DECIDED` refusal carries, when `error` is one. */
+function decisionOf(error: unknown): { option: string; byName: string } | null {
+  if (!(error instanceof AppException) || error.code !== "APPROVAL_DECIDED") return null;
+  const details: unknown = error.details;
+  if (typeof details !== "object" || details === null || !("decision" in details)) return null;
+  const decision: unknown = details.decision;
+  if (typeof decision !== "object" || decision === null || !("option" in decision) || !("byName" in decision)) return null;
+  const { option, byName } = decision;
+  return typeof option === "string" && typeof byName === "string" ? { option, byName } : null;
 }
 
 function optionsOf(output: Record<string, unknown> | null | undefined): ApprovalOption[] {
@@ -181,7 +193,7 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
         return ceiling !== null && (target.run.ownerId === userId || ceiling === "admin");
       },
       // The answer goes back to the person who pressed, in their language.
-      run: async ({ userId, payload }) => {
+      run: async ({ userId, payload, via }) => {
         const copy = NOTICE_COPY[noticeLocale(await this.localeOf(userId))];
         const { approval } = copy.workflow;
         const target = await this.approvalOf(payload);
@@ -189,10 +201,25 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
         const chosen = optionsOf(target.step.output).find((option) => option.id === target.option);
         if (!chosen) return approval.notAnOption;
         const name = (await this.deps.userName(userId)) ?? userId;
-        await this.deps.decide(target.step, target.option, { id: userId, name });
+        try {
+          // Where the button was pressed goes with the answer, so the run says so as the audit entry does.
+          await this.deps.decide(target.step, target.option, { id: userId, name, via: { kind: via } });
+        } catch (error) {
+          // Answered on the run's page, through a key or with another notification's button: say who
+          // and what, and leave this notification's buttons unanswered rather than claim a choice.
+          const first = decisionOf(error);
+          if (first) throw this.answered(target.step, first, copy);
+          throw error;
+        }
         return fill(approval.chose, { option: optionLabel(target.step.output, chosen, copy) });
       },
     };
+  }
+
+  private answered(step: WorkflowStep, decision: { option: string; byName: string }, copy: NoticeCopy): AppException {
+    const option = optionsOf(step.output).find((candidate) => candidate.id === decision.option);
+    const label = option ? optionLabel(step.output, option, copy) : decision.option;
+    return refuseAction(fill(copy.workflow.approval.answered, { person: decision.byName, option: label }), "APPROVAL_DECIDED");
   }
 
   private async localeOf(userId: string): Promise<string | null> {
@@ -207,7 +234,8 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
     const parsed = payloadOf(payload);
     if (!parsed) return null;
     const step = await this.deps.steps.findOne({ where: { id: parsed.stepId }, relations: { run: true } });
-    if (!step?.run || step.wakeKind !== "approval") return null;
+    // A decided approval stays one, so a late press can hear who answered it.
+    if (!step?.run || (step.wakeKind !== "approval" && !step.decision)) return null;
     return { step, run: step.run, option: parsed.option };
   }
 

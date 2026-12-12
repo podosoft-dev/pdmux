@@ -1,4 +1,5 @@
 import { WORKFLOW_SCHEMA, type GridCell, type WorkflowDefinition } from "@pdmux/core";
+import { ApiError } from "@podosoft/podokit-api-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
@@ -20,6 +21,7 @@ import {
   timeline,
 } from "../src/lib/workflows/run-model";
 import type { WorkflowStepView } from "../src/lib/workflows/types";
+import { answeredBy, workflowError } from "../src/lib/workflows/wording";
 
 const at = { x: 0, y: 0 };
 const T0 = Date.parse("2026-12-09T10:00:00.000Z");
@@ -181,6 +183,8 @@ describe("[TC-PDFLOW-015] a run screen is told when workflows move", () => {
 describe("[TC-PDFLOW-031] an answer says who gave it, and through which key when a key did", () => {
   const byPerson = { option: "Looks good", byName: "Dana", at: iso(9) };
   const byKey = { ...byPerson, via: { kind: "mcp" as const, keyId: "key-1", keyName: "release bot" } };
+  const byTelegram = { ...byPerson, via: { kind: "telegram" as const } };
+  const byLink = { ...byPerson, via: { kind: "link" as const } };
 
   it("names the person, and the key after them when the answer came over MCP", () => {
     expect(decisionText(byPerson, english.workflows.runView)).toBe("Answered “Looks good” by Dana");
@@ -190,8 +194,26 @@ describe("[TC-PDFLOW-031] an answer says who gave it, and through which key when
 
   it("fills every placeholder in both languages", () => {
     for (const catalog of [english, korean]) {
-      expect(decisionText(byKey, catalog.workflows.runView)).not.toMatch(/\{\w+\}/);
+      for (const decision of [byKey, byTelegram, byLink]) expect(decisionText(decision, catalog.workflows.runView)).not.toMatch(/\{\w+\}/);
     }
+  });
+
+  it("[TC-PDFLOW-040] says when the answer came from a notification's button", () => {
+    expect(decisionText(byTelegram, english.workflows.runView)).toBe("Answered “Looks good” by Dana in Telegram");
+    expect(decisionText(byLink, english.workflows.runView)).toBe("Answered “Looks good” by Dana from a notification link");
+    expect(decisionText(byTelegram, korean.workflows.runView)).toBe("Dana 님이 텔레그램에서 「Looks good」(으)로 답함");
+  });
+
+  it("[TC-PDFLOW-041] names who answered first when an answer comes too late", () => {
+    const late = new ApiError("APPROVAL_DECIDED", "Already answered", 409, {
+      decision: { option: "go", label: "Ship it", byName: "Dana", at: iso(9), via: { kind: "telegram" } },
+    });
+    expect(answeredBy(late)).toEqual({ name: "Dana", option: "Ship it" });
+    expect(workflowError(late, english.workflows)).toBe("Dana already answered “Ship it”.");
+    expect(workflowError(late, korean.workflows)).toBe("Dana 님이 이미 「Ship it」(으)로 답했습니다.");
+    // Without who, the code still says something true.
+    expect(workflowError(new ApiError("APPROVAL_DECIDED", "x", 409), english.workflows)).toBe("Someone already answered this approval.");
+    expect(answeredBy(new ApiError("APPROVAL_CLOSED", "x", 409))).toBeNull();
   });
 });
 

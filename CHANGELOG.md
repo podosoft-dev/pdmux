@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A late answer to an approval says who answered first. The run's page, the header inbox,
+  MCP and a notification's button share one approval, and the first answer wins; the
+  others used to hear `APPROVAL_NOT_FOUND`, or "You may not take this action" in Telegram,
+  which reads as a fault. They now get `APPROVAL_DECIDED` (409) with the person and the
+  option, the inbox card says "Dana already answered “Ship it”" and goes away, and a
+  Telegram or link press shows the same sentence in the presser's language.
+- A run's decision says when it came from a notification's button: "Answered … by Dana in
+  Telegram" or "from a notification link", where only an MCP key was named before. The
+  audit log already recorded it.
 - A request the API refuses names the field and the rule it broke, such as
   `Invalid body field "name": Expected string length less or equal to 32`, instead of
   echoing the request body back, from PodoKit.

@@ -443,7 +443,9 @@ export class WorkflowsService {
    */
   async decide(organizationId: string, stepId: string, actor: WorkflowActor, option: string): Promise<{ stepId: string; option: string; runId: string }> {
     const step = await this.repos.steps.findOne({ where: { id: stepId, organizationId }, relations: { run: true } });
-    if (!step?.run || step.wakeKind !== "approval") throw new AppException("APPROVAL_NOT_FOUND", "Approval not found", 404);
+    // A decided approval goes on to the engine, which says who answered it; only somebody who could
+    // have answered gets that far.
+    if (!step?.run || (step.wakeKind !== "approval" && !step.decision)) throw new AppException("APPROVAL_NOT_FOUND", "Approval not found", 404);
     if (step.run.ownerId !== actor.id && !actor.canManage) throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner or a fleet administrator can do this", 403);
     if (actor.viaKey && step.run.startedViaKeyId === actor.viaKey.id) {
       throw new AppException(

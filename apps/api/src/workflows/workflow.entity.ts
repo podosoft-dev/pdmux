@@ -217,12 +217,15 @@ export class WorkflowRun {
   updatedAt!: Date;
 }
 
-/** The credential an approval was decided through, when it was not a person's own session. */
-export interface WorkflowDecisionVia {
-  kind: "mcp";
-  keyId: string;
-  keyName: string;
-}
+/**
+ * Where an approval was answered, when it was not a person on the run's own pages: through an MCP
+ * key (its id and the name its person gave it, never the key), or with a notification's button,
+ * in a Telegram chat or on its link page.
+ */
+export type WorkflowDecisionVia =
+  | { kind: "mcp"; keyId: string; keyName: string }
+  | { kind: "telegram" }
+  | { kind: "link" };
 
 export type WorkflowStepStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled" | "needs-attention";
 /** What a waiting or queued step is waiting for, so the right event wakes it. */
