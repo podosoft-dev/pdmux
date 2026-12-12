@@ -199,7 +199,7 @@ test.describe("[TC-PDWEB-063] home", () => {
     // The gone host: in the hosts section saying what is wrong, with one action; in no count.
     const gone = page.locator("[data-pdmux-home-host='overview-down']");
     await expect(gone).toHaveAttribute("data-pdmux-issue", "offline");
-    await expect(gone.getByTestId("home-host-action")).toHaveAttribute("href", `/hosts/${String(DOWN.id)}`);
+    await expect(gone.getByTestId("home-host-link")).toHaveAttribute("href", `/hosts/${String(DOWN.id)}`);
     await expect(page.getByTestId("overview-needs-count")).toHaveText("2");
     await expect(page.locator("[data-pdmux-home-host='overview-build'] [data-pdmux-home-load]")).toHaveCount(2);
 

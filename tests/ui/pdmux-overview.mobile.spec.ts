@@ -59,7 +59,7 @@ test("[TC-PDWEB-063][TC-PDWEB-064][TC-PDUI-269][TC-PDWEB-110] a phone's home gro
   const gone = home.locator("[data-pdmux-home-host='overview-phone-gone']");
   await expect(gone).toHaveAttribute("data-pdmux-issue", "offline");
   await expect(gone).toContainText(/2h|2시간/);
-  await expect(gone.getByTestId("home-host-action")).toHaveAttribute("href", `/hosts/${String(GONE.id)}`);
+  await expect(gone.getByTestId("home-host-link")).toHaveAttribute("href", `/hosts/${String(GONE.id)}`);
   await expect(home.locator("[data-pdmux-home-group='needs'] [data-pdmux-home-host]")).toHaveCount(0);
 
   // The approval's answers are on the row, a fingertip each.
