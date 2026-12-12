@@ -4360,6 +4360,17 @@ button.pdmux-card-pane:focus-visible {
 	opacity: 0.6;
 }
 
+/*
+ * A sentence standing in for the listing (no host chosen, still reading, empty, refused)
+ * is the panel's one empty state: inset like the rows it replaces. Bare, the note started
+ * at the panel's own left edge, flush against the dock border.
+ */
+.pdmux-files > .pdmux-meta,
+.pdmux-files-body > .pdmux-meta {
+	margin: 0;
+	padding: 8px;
+}
+
 .pdmux-files-body {
 	flex: 1;
 	min-height: 0;

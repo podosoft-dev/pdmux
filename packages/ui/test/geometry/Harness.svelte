@@ -421,6 +421,9 @@
 	 * sibling panel took the commit list from 420px to 0px and every spec stayed green.
 	 * `?width=` is how the spec asks for both ends.
 	 */
+	/** `?state=idle|empty|loading|unavailable`: the sentences that stand in for the listing. */
+	const filesState =
+		(typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('state')) ?? '';
 	const filesWidth = Number(
 		(typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('width')) ?? 420,
 	);
@@ -551,7 +554,10 @@
 		style="width:{filesWidth}px;height:420px;display:flex;flex-direction:column"
 	>
 		<FileExplorer
-			dir={filesDir}
+			dir={filesState === 'empty' ? { ...filesSource, entries: [] } : filesState ? null : filesDir}
+			idle={filesState === 'idle'}
+			unavailable={filesState === 'unavailable'}
+			loading={filesState === 'loading'}
 			path="Project"
 			sort={filesSort}
 			columns={filesColumns}

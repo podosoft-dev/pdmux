@@ -1263,6 +1263,22 @@ test.describe('pdmux ui geometry', () => {
 		for (const row of plain.rows) expect(row.subject).toBeGreaterThanOrEqual(120);
 	});
 
+	for (const state of ['idle', 'empty', 'loading', 'unavailable']) {
+		test(`[TC-PDUI-273] the ${state} sentence is inset from the panel edge, not flush against it`, async ({ page }) => {
+			await page.goto(`/?screen=files&width=420&state=${state}`);
+			await page.waitForSelector('[data-pdmux-files] p');
+			const inset = await page.evaluate(() => {
+				const panel = document.querySelector('[data-pdmux-files]') as HTMLElement;
+				const note = panel.querySelector('p') as HTMLElement;
+				const range = document.createRange();
+				range.selectNodeContents(note);
+				return Math.round(range.getBoundingClientRect().left - panel.getBoundingClientRect().left);
+			});
+			console.log(`TC-PDUI-273 ${state} inset ${inset}px`);
+			expect(inset, `the ${state} text starts ${inset}px in`).toBeGreaterThanOrEqual(8);
+		});
+	}
+
 	test.describe('on a coarse pointer', () => {
 		test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
