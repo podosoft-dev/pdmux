@@ -97,7 +97,7 @@
 	const lostT = lost === 'ko' ? (key: string, fallback: string): string => lostWords[key] ?? fallback
 		: missing === 'ko' ? (key: string, fallback: string): string => missingWords[key] ?? fallback
 		: activityQuery === 'ko' ? activityT : undefined;
-	const mode = split === 'split2' || split === 'split4' || split === 'split9' ? split : defaultLayout().mode;
+	const mode = split === 'split2' || split === 'split4' || split === 'split9' ? split : 'split4';
 	const defaultSlots = buildDefaultSlots(hosts, { pad: 2 });
 	let layout = $state<TerminalLayout>({
 		...defaultLayout(),

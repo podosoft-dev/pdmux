@@ -147,6 +147,7 @@ const pointer = (type: string, x: number, y: number): MouseEvent =>
 
 const layoutWith = (over: Partial<TerminalLayout> = {}): TerminalLayout => ({
 	...defaultLayout(),
+	mode: 'split4',
 	slots: buildDefaultSlots(HOSTS, { pad: 2 }),
 	...over,
 });

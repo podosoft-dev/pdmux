@@ -307,8 +307,10 @@ export const DRAG_MS = 400;
 const clamp = (px: number, min: number, max: number): number => Math.min(max, Math.max(min, Math.round(px)));
 
 export const defaultLayout = (): TerminalLayout => ({
-	// The terminals own a full-height column, so a split is the useful default.
-	mode: 'split4',
+	// ⚠ ONE CELL FOR A LAYOUT NOBODY HAS SAVED. A new profile has no session to place yet, and
+	// four empty cells (three of them never filled) read as an unfinished screen. A person who
+	// splits the view keeps that choice; only the starting point changed.
+	mode: 'tab',
 	page: 0,
 	// Empty on purpose: a fresh split shows cells to fill, nothing auto-placed.
 	slots: [],

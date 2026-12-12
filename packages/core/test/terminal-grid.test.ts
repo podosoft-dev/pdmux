@@ -88,6 +88,7 @@ const labels = (slots: readonly GridCell[]): Array<string | null> =>
 /** A layout with the default arrangement (7 filled cells for HOSTS with pad 2). */
 const layout = (over: Partial<TerminalLayout> = {}): TerminalLayout => ({
 	...defaultLayout(),
+	mode: 'split4',
 	slots: buildDefaultSlots(HOSTS, { pad: 2 }),
 	...over,
 });
@@ -428,7 +429,8 @@ describe('[TC-PDCORE-015] a restored layout never mints an id that already exist
 describe('[TC-PDCORE-016] hydration repairs junk and drops slots of vanished hosts', () => {
 	it('starts empty on a first visit', () => {
 		const fresh = normalizeLayout(null, HOSTS);
-		expect(fresh.mode).toBe('split4');
+		// One cell: a profile with nothing saved has no session to fill four with.
+		expect(fresh.mode).toBe('tab');
 		expect(fresh.slots).toEqual([]);
 		expect(fresh.sidebarOpen).toBe(true);
 		expect(fresh.clickAction).toBe('zoom');
