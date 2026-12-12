@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+## 0.19.0
+
 - An approval can be written in more languages, and each reader sees their own. `localized`
   on an approval node holds its title and message by language and `labels` on an option its
   answer; the editor has a box per language. The approval card, the run's record,
-  notifications with their buttons, and a late answer's refusal pick the reader's language,
+  notifications with their buttons, a late answer's refusal, and the workflow graph's branch
+  labels pick the reader's language,
   so a Korean reader no longer meets "Ship it" or "Hold" in a Korean sentence when the author
   wrote Korean answers. New approvals start with "Approve" and "Reject" in the editor's
   language, a new option's label too, and pdmux's own start approval (a webhook's run) is
@@ -89,14 +92,15 @@
   could tie its chunks into an import cycle, and a browser that loaded them in the other
   order read a value before it was set: every page of such a build showed error 500 in
   Safari on iPhone, while Chrome drew it. The client grew 4.2% (gzipped) for it.
-
-## 0.18.0
-
 - A long command's output keeps its end as well as its start. `run_command` and the
   `host.exec` step used to get the first 64,000 bytes of a stream, so a test run's or a
   hook's verdict, printed last, was lost; the agent now keeps the start and the end with
   a line saying how many bytes were cut between them. `truncated` is now true when a
   stream was cut: before, it stayed false.
+- Agent 0.1.44.
+
+## 0.18.0
+
 - Workflows, off until an administrator turns on `workflowsEnabled` in settings
   (session steps also need `automationEnabled`). A workflow is a graph drawn on a
   canvas: a start (a manual form, a schedule, a webhook or a pdmux event), session steps
