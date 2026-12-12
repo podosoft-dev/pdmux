@@ -1,7 +1,7 @@
 import { e2eWorker } from "../helpers/pdmux-accounts";
 import { expect, test, type Page } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
-import { mockHost, type MockHost } from "../helpers/fleet";
+import { mockHost, mockUpdate, type MockHost } from "../helpers/fleet";
 
 /**
  * The popup rules of the 2026-12 redesign (design contract §6 rule 4), measured.
@@ -46,6 +46,25 @@ async function openEdit(page: Page, label: string): Promise<void> {
   await page.getByTestId(`host-menu-${label}`).click();
   await page.getByTestId(`host-edit-${label}`).click();
   await expect(page.locator("[data-pdmux-popup='panel']")).toBeVisible();
+}
+
+/** Mock one host's page reads: the host itself and empty collections. */
+async function hostPage(page: Page, host: MockHost): Promise<void> {
+  await page.route(`**/api/hosts/${String(host.id)}**`, (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({ json: path.endsWith(`/hosts/${String(host.id)}`) ? host : [] });
+  });
+}
+
+/** Filled (default variant) buttons on screen, outside any open popup. */
+async function filledButtons(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("[data-slot='button']")]
+      .filter((button) => button.getClientRects().length > 0 && !button.closest("[data-pdmux-popup], [role='dialog']"))
+      .filter((button) => button.classList.contains("bg-primary"))
+      .map((button) => button.dataset.testid ?? button.textContent?.trim() ?? ""),
+  );
 }
 
 test.describe("popups", () => {
@@ -263,6 +282,84 @@ test.describe("hosts page", () => {
     await expect(rows.first()).toContainText("popups-db");
     await page.getByTestId("hosts-search").fill("");
     await expect(page.getByTestId("hosts-chip-all")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("[TC-PDWEB-098] one filled button per screen", async ({ page }) => {
+    /**
+     * REVIEWED (2026-12): the host page filled every card's add button like the page's own main
+     * action, so the eye had five places to go. A screen has at most one filled button; the
+     * others are outline. Measured on the hosts page and on both kinds of host page.
+     */
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const never = mockHost("popups-new", { lastSeenAt: null, online: false, connected: false, agentVersion: null, agentVersionState: "unknown" });
+    const current = mockHost("popups-live", { agentVersion: "1.5.0", agentVersionState: "current" });
+    await page.route("**/api/hosts", (route) =>
+      route.request().method() === "GET" ? route.fulfill({ json: [BUILD, DB, never, current] satisfies MockHost[] }) : route.fallback(),
+    );
+    for (const host of [BUILD, never, current]) await hostPage(page, host);
+
+    await ready(page, "/hosts");
+    await expect(page.getByTestId("hosts-panel")).toBeVisible();
+    expect(await filledButtons(page), "hosts page").toHaveLength(1);
+
+    for (const host of [BUILD, current, never]) {
+      await ready(page, `/hosts/${String(host.id)}`);
+      await expect(page.getByTestId("host-header")).toBeVisible();
+      await expect(page.getByTestId("host-services")).toBeVisible();
+      const filled = await filledButtons(page);
+      expect(filled.length, `${String(host.label)}: ${filled.join(", ")}`).toBeLessThanOrEqual(1);
+    }
+
+    // A never-connected host offers the install command once: in the header, not again in the card.
+    await ready(page, `/hosts/${String(never.id)}`);
+    await expect(page.getByTestId("host-no-agent")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Install command|설치 명령/ })).toHaveCount(1);
+  });
+
+  test("[TC-PDWEB-099] an update refusal reads as a sentence, at both widths", async ({ page }) => {
+    /**
+     * REVIEWED (2026-12): the host page printed the agent's refusal code `NO_RESTART_SOURCE` as
+     * it came, and at 390 the line was not there at all. The code is a grouping key for filters;
+     * a person reads the catalogue's sentence.
+     */
+    const refused = mockHost("popups-refused", {
+      agentVersion: "1.4.0",
+      lastUpdate: mockUpdate(0, 0, { phase: "failed", code: "NO_RESTART_SOURCE", targetVersion: "1.5.0" }),
+    });
+    await page.route("**/api/hosts", (route) =>
+      route.request().method() === "GET" ? route.fulfill({ json: [refused] satisfies MockHost[] }) : route.fallback(),
+    );
+    await hostPage(page, refused);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width > 900 ? 900 : 844 });
+      await ready(page, `/hosts/${String(refused.id)}`);
+      const reason = page.locator("[data-pdmux-update-reason='NO_RESTART_SOURCE']");
+      await expect(reason, `at ${width}`).toBeVisible();
+      await expect(reason).toContainText(/service manager|서비스 관리자/);
+      await expect(page.getByTestId("host-page")).not.toContainText("NO_RESTART_SOURCE");
+    }
+  });
+
+  test("[TC-PDWEB-100] the fleet tabs stay one line on a phone, and scroll sideways", async ({ page }) => {
+    // REVIEWED (2026-12): they wrapped onto two lines at 390 and three at 320.
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
+      await ready(page, "/terminals?preferences=fleet");
+      const strip = page.locator("[data-testid='fleet-tabs'] [role='tablist']");
+      await expect(strip).toBeVisible();
+      const tops = await strip.locator("[role='tab']").evaluateAll((tabs) => [...new Set(tabs.map((tab) => Math.round(tab.getBoundingClientRect().top)))]);
+      expect(tops, `one line at ${width}`).toHaveLength(1);
+      const box = await strip.boundingBox();
+      expect(box!.x + box!.width, `the strip stays inside ${width}`).toBeLessThanOrEqual(width);
+      // Whatever does not fit is reached by scrolling, and the end says so until it is reached.
+      if (await strip.evaluate((node) => node.scrollWidth > node.clientWidth + 1)) {
+        await expect(strip).toHaveAttribute("data-pdmux-clipped-end", "");
+        await strip.evaluate((node) => node.scrollTo({ left: node.scrollWidth }));
+        await expect(strip).not.toHaveAttribute("data-pdmux-clipped-end");
+        const last = await strip.locator("[role='tab']").last().boundingBox();
+        expect(last!.x + last!.width).toBeLessThanOrEqual(box!.x + box!.width + 1);
+      }
+    }
   });
 
   test("[TC-PDHOST-040] the old settings addresses land on the hosts pages", async ({ page }) => {
