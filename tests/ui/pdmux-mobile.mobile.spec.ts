@@ -414,7 +414,8 @@ test.describe("pdmux on a phone", () => {
 
     // A session row's `⋯` menu: it opens to the side on a desktop, and a 320px screen has no side.
     const trigger = sheet.locator("[data-pdmux-session-menu]").first();
-    if ((await trigger.count()) === 0) return;
+    // Every online row carries the menu: no menu is a failure, not a pass.
+    await expect(sheet.locator("[data-pdmux-session-menu]"), "the session sheet has no row menu").not.toHaveCount(0);
     await trigger.click();
     const menu = page.getByTestId("session-menu");
     await expect(menu).toBeVisible();
