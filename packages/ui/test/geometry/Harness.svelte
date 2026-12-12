@@ -86,6 +86,7 @@
 	};
 	const activityWords: Record<string, Record<string, string>> = {
 		'pdmux.pane.activity.': korean.pdmux.pane.activity,
+		'pdmux.pane.phase.': korean.pdmux.pane.phase,
 		'pdmux.card.activity.': korean.pdmux.card.activity,
 		'pdmux.picker.': korean.pdmux.picker,
 	};

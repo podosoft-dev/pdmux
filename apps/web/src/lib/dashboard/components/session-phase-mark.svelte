@@ -25,6 +25,6 @@
     data-pdmux-phase={phase}
   >
     {#if phase === "needs"}<CircleAlertIcon class="size-3.5" aria-hidden="true" />{:else if phase === "working"}<LoaderCircleIcon class="size-3.5 motion-safe:animate-spin" aria-hidden="true" />{:else}<CircleCheckIcon class="size-3.5" aria-hidden="true" />{/if}
-    {i18n.t.shellNav.phase[phase]}{#if phase === "done" && when}<span class="tabular-nums"> · {when}</span>{/if}
+    {i18n.t.pdmux.pane.phase[phase]}{#if phase === "done" && when}<span class="tabular-nums"> · {when}</span>{/if}
   </span>
 {/if}

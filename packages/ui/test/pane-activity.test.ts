@@ -44,9 +44,12 @@ const adapter: TerminalAdapter = {
 };
 
 const words = korean.pdmux.pane.activity;
+/** The four state words (2026-12): one per phase, the same in the pane head and every list. */
+const phase = korean.pdmux.pane.phase;
 const t = (key: string, fallback: string): string => {
-	const leaf = key.startsWith('pdmux.pane.activity.') ? (words as Record<string, string>)[key.slice('pdmux.pane.activity.'.length)] : undefined;
-	return leaf ?? fallback;
+	const [, group, leaf] = /^pdmux\.pane\.(activity|phase)\.(.+)$/.exec(key) ?? [];
+	const table = (group === 'phase' ? phase : words) as Record<string, string>;
+	return (leaf && table[leaf]) || fallback;
 };
 const SESSION = { id: 's1', hostId: 'h1', kind: 'attach' as const, session: 'main' };
 const nowSeconds = (): number => Math.floor(Date.now() / 1000);
@@ -66,22 +69,23 @@ describe('[TC-PDAUTO-011] a pane title says what its session is doing', () => {
 		const view = await mounted({ activity: { state: 'busy', source: 'hook', profile: 'claude', since: nowSeconds() - 190, model: 'Opus 5.5', effort: 'xhigh' } });
 		const working = chip(view.container);
 		expect(working?.dataset.pdmuxActivity).toBe('working');
-		expect(working?.textContent).toContain(words.working.replace('{program}', 'Claude'));
-		expect(working?.textContent).toContain('Opus 5.5 · xhigh · ' + words.minutes.replace('{n}', '3'));
-		expect(working?.getAttribute('aria-label')).toBe(`${words.working.replace('{program}', 'Claude')} · Opus 5.5 · xhigh · ${words.minutes.replace('{n}', '3')}`);
+		expect(working?.textContent).toContain(phase.working);
+		expect(working?.textContent).toContain('Claude · Opus 5.5 · xhigh · ' + words.minutes.replace('{n}', '3'));
+		expect(working?.getAttribute('aria-label')).toBe(`${phase.working} · Claude · Opus 5.5 · xhigh · ${words.minutes.replace('{n}', '3')}`);
 		expect(working?.querySelector('svg')).not.toBeNull();
 		await view.rerender({ activity: { state: 'program', program: 'vim' } });
-		expect(chip(view.container)?.textContent).toContain(words.program.replace('{program}', 'vim'));
+		expect(chip(view.container)?.textContent).toContain(phase.idle);
+		expect(chip(view.container)?.textContent).toContain('vim');
 		await view.rerender({ activity: { state: 'shell' } });
 		expect(chip(view.container)?.dataset.pdmuxActivity).toBe('free');
-		expect(chip(view.container)?.textContent?.trim()).toBe(words.free);
+		expect(chip(view.container)?.textContent?.trim()).toBe(phase.idle);
 	});
 
 	it('marks a waiting pane for attention, and says when the state was read off the screen', async () => {
 		const view = await mounted({ activity: { state: 'waiting', source: 'screen', profile: 'codex' } });
 		const pane = view.container.querySelector('[data-pdmux-pane]') as HTMLElement;
 		expect(pane.dataset.pdmuxAttention).toBe('true');
-		expect(chip(view.container)?.textContent).toContain(words.attention.replace('{program}', 'Codex'));
+		expect(chip(view.container)?.textContent).toContain(phase.needs);
 		expect(chip(view.container)?.getAttribute('title')).toContain(words.fromScreen);
 		await view.rerender({ activity: { state: 'idle', source: 'hook', profile: 'codex' } });
 		expect(pane.dataset.pdmuxAttention).toBeUndefined();
@@ -170,9 +174,9 @@ describe('[TC-PDAUTO-012] the target picker says what each session is doing and 
 		const rows = (): HTMLElement[] => [...view.container.querySelectorAll('[data-pdmux-session]')] as HTMLElement[];
 		expect(rows().map((row) => row.dataset.pdmuxSession)).toEqual(['work', 'spare', 'editor']);
 		expect(rows().map((row) => (row.querySelector('[data-pdmux-activity]') as HTMLElement | null)?.textContent?.trim())).toEqual([
-			words.working.replace('{program}', 'Claude'),
-			words.free,
-			words.program.replace('{program}', 'vim'),
+			`${phase.working} · Claude`,
+			phase.idle,
+			`${phase.idle} · vim`,
 		]);
 		const toggle = view.container.querySelector('[data-pdmux-filter="free"]') as HTMLButtonElement;
 		expect(toggle.textContent?.trim()).toBe(pickerWords.freeOnly);

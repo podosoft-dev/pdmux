@@ -45,7 +45,7 @@
   const i18n = getI18n();
   const copy = $derived(i18n.t.overview.phone);
   const needs = $derived(i18n.t.overview.needs);
-  const phases = $derived(i18n.t.shellNav.phase);
+  const phases = $derived(i18n.t.pdmux.pane.phase);
   const list = $derived(i18n.t.shellNav.list);
 
   // A session that needs a person is already in `items`; the other three groups take the rest.

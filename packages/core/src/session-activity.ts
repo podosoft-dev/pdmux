@@ -152,3 +152,28 @@ export function countActivity(sessions: readonly GridSession[] | undefined, now:
 export function isFreeSession(session: GridSession, now: number): boolean {
 	return describeActivity(session.activity, now)?.tone === 'free';
 }
+
+/**
+ * Where a session stands for the person looking at it, in four words (2026-12 redesign): it needs
+ * them, it is working, it finished (an AI waiting for the next prompt), or it is idle (a shell, a
+ * program, or nothing reported). Every surface that names a session's state — the pane head, the
+ * list column, the phone's sheet and home, the dashboard — words it from this, so one session
+ * cannot read "done" in a list and "ready" in its pane.
+ */
+export type SessionPhase = 'needs' | 'working' | 'done' | 'idle';
+
+export const SESSION_PHASES: readonly SessionPhase[] = ['needs', 'working', 'done', 'idle'];
+
+export function sessionPhase(activity: { tone: ActivityTone } | null | undefined): SessionPhase {
+	switch (activity?.tone) {
+		case 'attention':
+			return 'needs';
+		case 'working':
+		case 'typing':
+			return 'working';
+		case 'ready':
+			return 'done';
+		default:
+			return 'idle';
+	}
+}

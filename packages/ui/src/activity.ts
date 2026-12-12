@@ -5,23 +5,29 @@
  *
  * The judgement (`describeActivity`) is `@pdmux/core`'s; this is only how it is worded.
  */
-import type { ActivityTone, ActivityView } from '@pdmux/core';
+import { sessionPhase, type ActivityView, type SessionPhase } from '@pdmux/core';
 import { type Translate, translator } from './i18n.js';
 
-const WORDS: Record<ActivityTone, [string, string]> = {
-	working: ['pdmux.pane.activity.working', '{program} working'],
-	attention: ['pdmux.pane.activity.attention', '{program} needs you'],
-	ready: ['pdmux.pane.activity.ready', '{program} ready'],
-	typing: ['pdmux.pane.activity.typing', '{program} · typing'],
-	ai: ['pdmux.pane.activity.ai', '{program}'],
-	program: ['pdmux.pane.activity.program', '{program} running'],
-	free: ['pdmux.pane.activity.free', 'Empty shell'],
+/**
+ * ONE WORD PER STATE (2026-12 review): the pane head said "Claude ready 5m" where the lists said
+ * "done". The word is the session's phase; the program moved into the meta beside it.
+ */
+const PHASE_WORDS: Record<SessionPhase, [string, string]> = {
+	needs: ['pdmux.pane.phase.needs', 'Needs you'],
+	working: ['pdmux.pane.phase.working', 'Working'],
+	done: ['pdmux.pane.phase.done', 'Done'],
+	idle: ['pdmux.pane.phase.idle', 'Idle'],
 };
 
-/** The state as a short phrase: "Claude working", "vim running", "Empty shell". */
+/** The word for a phase: "Needs you", "Working", "Done", "Idle". */
+export function phaseWord(phase: SessionPhase, t?: Translate): string {
+	const [key, fallback] = PHASE_WORDS[phase];
+	return translator(t)(key, fallback);
+}
+
+/** The state as its one word (`phaseWord` of the session's phase). */
 export function activityWord(view: ActivityView, t?: Translate): string {
-	const [key, fallback] = WORDS[view.tone];
-	return translator(t)(key, fallback).replace('{program}', view.program ?? '');
+	return phaseWord(sessionPhase(view), t);
 }
 
 /** Minutes or hours in the state, or `''` when it is unknown or under a minute. */
@@ -34,9 +40,9 @@ export function activityElapsed(view: ActivityView, t?: Translate): string {
 		: tr('pdmux.pane.activity.hours', '{n}h').replace('{n}', String(age.value));
 }
 
-/** Model · effort · elapsed, whichever are known. An empty shell is not timed. */
+/** Program · model · effort · elapsed, whichever are known. An empty shell is not timed. */
 export function activityMeta(view: ActivityView, t?: Translate): string {
-	return [view.model, view.effort, view.tone === 'free' ? '' : activityElapsed(view, t)]
+	return [view.tone === 'free' ? '' : view.program, view.model, view.effort, view.tone === 'free' ? '' : activityElapsed(view, t)]
 		.filter((part): part is string => !!part)
 		.join(' · ');
 }

@@ -60,6 +60,7 @@
   import { navColumns, type NavColumns } from "../nav-columns";
   import { MORE_BELOW, watchMoreBelow } from "../more-below.js";
   import { ATTENTION_FILL } from "../attention";
+  import { sessionPhase } from "../session-phase.js";
 
   let {
     rows,
@@ -406,7 +407,7 @@
       variant={tone === "attention" ? "default" : "outline"}
       class={`h-5 shrink-0 px-1.5 ${tone === "attention" ? ATTENTION_FILL : "text-muted-foreground"}`}
       data-tone={tone}
-    >{i18n.t.overview.status[tone]}</Badge>
+    >{i18n.t.pdmux.pane.phase[sessionPhase({ tone })]}</Badge>
   {/if}
 {/snippet}
 

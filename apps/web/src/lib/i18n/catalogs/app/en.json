@@ -391,13 +391,6 @@
       "agentUpdatingSession": "The terminal reconnects by itself when the update finishes. Programs in this session keep running.",
       "agentUpdatingShell": "This shell closes when the agent restarts. Open it again after the update.",
       "activity": {
-        "working": "{program} working",
-        "attention": "{program} needs you",
-        "ready": "{program} ready",
-        "typing": "{program} · typing",
-        "ai": "{program}",
-        "program": "{program} running",
-        "free": "Empty shell",
         "minutes": "{n}m",
         "hours": "{n}h",
         "fromScreen": "Read from the screen. Install the CLI hooks for an exact state."
@@ -412,6 +405,12 @@
           "leased": "Held by a workflow or tool",
           "intervened": "A person typed here, so the workflow stopped sending. Release the hold to let it continue."
         }
+      },
+      "phase": {
+        "needs": "Needs you",
+        "working": "Working",
+        "done": "Done",
+        "idle": "Idle"
       }
     },
     "picker": {
@@ -2423,12 +2422,6 @@
       "days": "{n}d",
       "goToPane": "Go to pane {n}",
       "openInPane": "Open in a pane"
-    },
-    "phase": {
-      "needs": "Needs you",
-      "working": "Working",
-      "done": "Done",
-      "idle": "Idle"
     },
     "phone": {
       "sessions": "Choose a session",

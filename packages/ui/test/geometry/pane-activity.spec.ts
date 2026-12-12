@@ -109,8 +109,8 @@ test.describe('[TC-PDAUTO-011] the activity chip fits the pane title', () => {
 			const chip = pane.locator('.pdmux-pane-activity');
 			const word = chip.locator('.pdmux-pane-activity-word');
 			const meta = chip.locator('.pdmux-pane-activity-meta');
-			await expect(word).toHaveText('Claude 확인 필요');
-			await expect(meta).toHaveText('Opus 5.5 · xhigh · 3분');
+			await expect(word).toHaveText('확인 필요');
+			await expect(meta).toHaveText('Claude · Opus 5.5 · xhigh · 3분');
 			await page.screenshot({ path: testInfo.outputPath(`activity-zoomed-${width}.png`) });
 			// The session's name is never what gets cut while the chip can still give.
 			expect(await clipped(pane.locator('.pdmux-pane-target')), `name clipped at ${width}`).toBeLessThanOrEqual(1);

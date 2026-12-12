@@ -62,6 +62,7 @@
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
   import ReachDot from "./reach-dot.svelte";
   import { disconnectedFor, disconnectedWords } from "../disconnected.js";
+  import { sessionPhase } from "../session-phase.js";
   import { sessionCell } from "../reveal-session.js";
   import { tick } from "svelte";
   import AttentionCount from "./attention-count.svelte";
@@ -117,6 +118,7 @@
     if (value.unit === "now") return i18n.t.overview.terminals.justNow;
     return fmt(value.unit === "hour" ? i18n.t.pdmux.pane.activity.hours : i18n.t.pdmux.pane.activity.minutes, { n: value.value });
   }
+
 
   /** A load bar's fill: the status colour once it is hot, the foreground's muted tone otherwise. */
   function barTone(pct: number | null | undefined): string {
@@ -297,7 +299,7 @@
       {:else if activity.tone === "ready"}
         <CircleCheckIcon class="text-status-success size-3" aria-hidden="true" />
       {/if}
-      <span class="sr-only">{i18n.t.overview.status[activity.tone]}</span>
+      <span class="sr-only" data-pdmux-phase-word>{i18n.t.pdmux.pane.phase[sessionPhase(activity)]}</span>
       {age(activity.age)}
     </span>
   {/if}
@@ -373,7 +375,7 @@
           <span class={["truncate text-ui", session.selected || waiting || session.pane ? "font-medium" : ""]} title={session.name} data-pdmux-session-name>{session.name}</span>
           {#if waiting}
             <span class="text-muted-foreground truncate text-2xs" data-pdmux-session-meta>
-              {session.hostName} · {i18n.t.overview.status.attention}{session.activity?.age.known ? ` ${age(session.activity.age)}` : ""}
+              {session.hostName} · {i18n.t.pdmux.pane.phase.needs}{session.activity?.age.known ? ` ${age(session.activity.age)}` : ""}
             </span>
           {/if}
         </span>
