@@ -133,7 +133,7 @@
       onInteractOutside={event => event.preventDefault()}
     >
       <Dialog.Description class="sr-only">{i18n.t.settingsDialog.description}</Dialog.Description>
-      <Tabs.Root orientation="vertical" value={settings.active} onValueChange={value => settings.select(value as SettingsTab)} class="flex min-h-0 min-w-0 flex-1 gap-0 max-[899px]:flex-col" data-testid="settings-tabs">
+      <Tabs.Root orientation="vertical" value={settings.active} onValueChange={value => settings.select(value as SettingsTab)} class="flex min-h-0 min-w-0 flex-1 flex-row gap-0 max-[899px]:flex-col" data-testid="settings-tabs">
         <!-- The tab list: a column at desktop widths, the whole screen on a phone until a tab is picked. -->
         <div class={["bg-surface border-line-soft flex w-52 shrink-0 flex-col border-e max-[899px]:w-full max-[899px]:flex-1 max-[899px]:border-e-0", settings.picked ? "max-[899px]:hidden" : ""]} data-testid="settings-nav">
           <div class="border-line-soft hidden h-12 shrink-0 items-center gap-2 border-b ps-4 pe-2 max-[899px]:flex">
