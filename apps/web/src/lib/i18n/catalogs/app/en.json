@@ -2397,7 +2397,10 @@
       "off": "Off",
       "lastRun": "Last run: {status}",
       "noRuns": "No runs",
-      "toggle": "Show or hide the workflow list"
+      "toggle": "Show or hide the workflow list",
+      "loading": "Loading workflows…",
+      "failed": "Could not load the list.",
+      "retry": "Try again"
     },
     "search": "Find a workflow",
     "noMatch": "No workflow matches."

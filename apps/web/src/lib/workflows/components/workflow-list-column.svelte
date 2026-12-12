@@ -24,8 +24,14 @@
   const copy = $derived(i18n.t.workflows);
   let rows = $state<WorkflowSummary[] | null>(null);
   let failed = $state(false);
+  /**
+   * What the column says when it has no rows to draw: loading, could not load, or none. It
+   * once drew its heading over nothing in all three, which read as a broken page (2026-12).
+   */
+  const shown = $derived(failed ? "failed" : rows === null ? "loading" : rows.length === 0 ? "empty" : null);
 
   async function read(): Promise<void> {
+    failed = false;
     try {
       rows = (await workflowsApi.list()).toSorted((a, b) => a.name.localeCompare(b.name));
       failed = false;
@@ -56,10 +62,13 @@
     {copy.listColumn.all}
   </a>
   <ul class="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-width:thin]">
-    {#if failed}
-      <li class="text-muted-foreground px-2 py-1.5 text-xs">{copy.loadFailed}</li>
-    {:else if rows && rows.length === 0}
-      <li class="text-muted-foreground px-2 py-1.5 text-xs">{copy.listColumn.empty}</li>
+    {#if shown}
+      <li class="text-muted-foreground flex min-h-[30px] flex-wrap items-center gap-x-2 px-2 text-xs" data-testid="workflow-list-column-state" data-state={shown} aria-live="polite">
+        {#if shown === "loading"}{copy.listColumn.loading}{:else if shown === "empty"}{copy.listColumn.empty}{:else}
+          <span>{copy.listColumn.failed}</span>
+          <button type="button" class="text-foreground underline underline-offset-4 pointer-coarse:min-h-11" onclick={() => void read()}>{copy.listColumn.retry}</button>
+        {/if}
+      </li>
     {/if}
     {#each rows ?? [] as row (row.id)}
       {@const status = row.lastRun?.status ?? null}

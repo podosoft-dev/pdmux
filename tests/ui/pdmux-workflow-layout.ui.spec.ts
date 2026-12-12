@@ -427,6 +427,59 @@ test("[TC-PDFLOW-050] the workflow list is a page header over one search field a
   }
 });
 
+test("[TC-PDFLOW-052] the workflow list column says it is loading, could not load (with a retry), or has no workflows: never a heading over nothing", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await withTallWorkflow(request, async (id) => {
+    const column = page.getByTestId("workflow-list-column");
+    const state = column.getByTestId("workflow-list-column-state");
+    // The column's own read of the list; the page's data is the server's and is not touched.
+    let answer: "hold" | "fail" | "empty" | "real" = "hold";
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/api\/workflows$/, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      if (answer === "hold") {
+        await held;
+        return route.fulfill({ json: { workflows: [] } }).catch(() => {});
+      }
+      if (answer === "fail") return route.fulfill({ status: 500, json: { success: false, error: { code: "INTERNAL", message: "boom", statusCode: 500 } } });
+      if (answer === "empty") return route.fulfill({ json: { workflows: [] } });
+      return route.fallback();
+    });
+    const was = await (async () => {
+      await ready(page, `/workflows/${id}`);
+      return setList(page, true);
+    })();
+    try {
+      // Loading: one muted line, not an empty column.
+      await expect(state).toHaveAttribute("data-state", "loading");
+      await expect(state).toHaveText("Loading workflows…");
+      release();
+
+      // Could not load: says so, and offers to try again.
+      answer = "fail";
+      await ready(page, `/workflows/${id}`);
+      await expect(state).toHaveAttribute("data-state", "failed");
+      await expect(state).toContainText("Could not load the list.");
+      await page.screenshot({ path: test.info().outputPath("column-failed.png") });
+      answer = "real";
+      await state.getByRole("button", { name: "Try again" }).click();
+      await expect(state).toHaveCount(0);
+      await expect(column.locator(`[data-pdmux-workflow="${id}"]`)).toBeVisible();
+
+      // No workflows: says so.
+      answer = "empty";
+      await ready(page, `/workflows/${id}`);
+      await expect(state).toHaveAttribute("data-state", "empty");
+      await expect(state).toHaveText("No workflows yet.");
+    } finally {
+      release();
+      await page.unroute(/\/api\/workflows$/);
+      await setList(page, was);
+    }
+  });
+});
+
 test.describe("on a phone", () => {
   const { defaultBrowserType: _engine, ...iphone } = devices["iPhone 13"];
   void _engine;
