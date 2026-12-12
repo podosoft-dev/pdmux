@@ -1,7 +1,8 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { test, expect } from "../helpers/pdmux-test";
+import { test, expect, workerSession } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { readLayout, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
+import { mockAppearance } from "../helpers/appearance";
 
 /**
  * Where the shell's columns go at each desktop width (2026-12 redesign, B), measured as the share
@@ -173,4 +174,126 @@ test.describe("[TC-PDUI-263] the terminal toolbar is one 40px row at every deskt
       for (const id of ["toggle-sidebar", "add-terminal", "toggle-dock", "toggle-files"]) expect(ids).toContain(id);
     });
   }
+});
+
+/** The fleet's online host, the suite's own one first. */
+async function onlineHostId(request: APIRequestContext): Promise<string | null> {
+  const response = await request.get("/api/hosts");
+  if (!response.ok()) return null;
+  const hosts = (await response.json()) as { id: string; label: string; online: boolean; enabled: boolean }[];
+  const online = hosts.filter((host) => host.online && host.enabled);
+  return (online.find((host) => host.label === "pdmux-e2e-host") ?? online[0])?.id ?? null;
+}
+
+interface Slab {
+  slab: boolean;
+  /** Relative luminance of the first head's and the grid's backgrounds, 0 (black) to 1. */
+  headLuminance: number;
+  heads: number[];
+  /** The widest space between two neighbouring cells. */
+  gap: number;
+  pageTheme: string;
+}
+
+async function slab(page: Page): Promise<Slab> {
+  return page.evaluate(() => {
+    const grid = document.querySelector<HTMLElement>("[data-pdmux-grid]")!;
+    // Paint the colour on a canvas to read it as sRGB, whatever colour space the style used.
+    const luminance = (colour: string): number => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d")!;
+      context.fillStyle = colour;
+      context.fillRect(0, 0, 1, 1);
+      const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((value) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const heads = [...grid.querySelectorAll<HTMLElement>(".pdmux-pane > .pdmux-pane-head")];
+    const boxes = [...grid.querySelectorAll("[data-pdmux-cell]")].map((cell) => cell.getBoundingClientRect());
+    let gap = 0;
+    for (const a of boxes) {
+      for (const b of boxes) {
+        if (Math.abs(a.top - b.top) < 1 && b.left > a.right - 1) gap = Math.max(gap, Math.min(...boxes.filter((c) => Math.abs(c.top - a.top) < 1 && c.left > a.right - 1).map((c) => c.left)) - a.right);
+        if (Math.abs(a.left - b.left) < 1 && b.top > a.bottom - 1) gap = Math.max(gap, Math.min(...boxes.filter((c) => Math.abs(c.left - a.left) < 1 && c.top > a.bottom - 1).map((c) => c.top)) - a.bottom);
+      }
+    }
+    return {
+      slab: grid.hasAttribute("data-pdmux-slab"),
+      headLuminance: heads[0] ? luminance(getComputedStyle(heads[0]).backgroundColor) : 1,
+      heads: heads.map((head) => head.getBoundingClientRect().height),
+      gap,
+      pageTheme: document.documentElement.className,
+    };
+  });
+}
+
+test.describe("[TC-PDUI-264] the terminals are one dark slab with 28px heads", () => {
+  /**
+   * Measured before (2026-12-12, 1440×900, four cells, list closed): 8px between cards, a 1px
+   * border and 8px corners on each, a 30px head, and the cards were white in the light theme.
+   */
+  test("in the light theme the cells sit 1px apart, dark, under 28px heads", async ({ page, request }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockAppearance(page, { theme: "light", locale: "en" });
+    await page.addInitScript(() => localStorage.setItem("mode-watcher-mode", "light"));
+    const hostId = await onlineHostId(request);
+    test.skip(!hostId, "no online host to attach to");
+    await openGrid(page, request, { slots: [{ id: "slab-1", hostId, kind: "attach", backend: "tmux", session: workerSession() }], focusId: "slab-1" });
+    await expect(page.locator(".pdmux-pane:not(.pdmux-pane-empty) > .pdmux-pane-head")).toHaveCount(1);
+    const probe = await slab(page);
+    await page.screenshot({ path: test.info().outputPath("1440-slab-light.png") });
+    expect(probe.pageTheme).toContain("light");
+    expect(probe.slab).toBe(true);
+    expect(probe.headLuminance, "a head is light on a light page").toBeLessThan(0.05);
+    for (const height of probe.heads) expect(height).toBe(28);
+    expect(probe.gap, "space between the cells").toBeLessThanOrEqual(1);
+    // The slab runs to the region's edges: the first cell starts at the toolbar's bottom.
+    const toolbar = await page.getByTestId("terminal-toolbar").boundingBox();
+    const first = await page.locator("[data-pdmux-grid] [data-pdmux-cell]").first().boundingBox();
+    expect(Math.abs(first!.y - (toolbar!.y + toolbar!.height))).toBeLessThanOrEqual(1);
+  });
+
+  test("in a 280px pane nothing in the head overlaps or runs past it", async ({ page, request }) => {
+    await page.setViewportSize({ width: 900, height: 640 });
+    await mockAppearance(page, { theme: "light", locale: "ko" });
+    const hostId = await onlineHostId(request);
+    test.skip(!hostId, "no online host to attach to");
+    await writeLayout(request, {
+      name: saved?.name ?? "default",
+      isDefault: true,
+      payload: { ...(saved?.payload ?? {}), mode: "split9", page: 0, slots: [{ id: "slab-1", hostId, kind: "attach", backend: "tmux", session: workerSession() }], focusId: "slab-1", zoomId: null, sidebarOpen: false, dockOpen: false, filesOpen: false },
+    });
+    await ready(page, "/terminals");
+    const head = page.locator(".pdmux-pane:not(.pdmux-pane-empty) > .pdmux-pane-head").first();
+    await expect(head).toBeVisible();
+    await head.screenshot({ path: test.info().outputPath("head-280.png") });
+    const probe = await head.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      // The leaves a person reads or presses: the heading text runs and every control.
+      const parts = [...element.querySelectorAll<HTMLElement>("button, [role='button'], .pdmux-pane-label, .pdmux-pane-badge, .pdmux-pane-state")]
+        .filter((part) => !part.parentElement?.closest("button") && part.getClientRects().length > 0)
+        .map((part) => {
+          const rect = part.getBoundingClientRect();
+          return { id: part.dataset.testid ?? part.getAttribute("aria-label") ?? part.className, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+        })
+        .filter((part) => part.right - part.left > 0);
+      return { width: box.width, height: box.height, left: box.left, right: box.right, top: box.top, bottom: box.bottom, parts };
+    });
+    expect(probe.width).toBeLessThanOrEqual(300);
+    expect(probe.height).toBe(28);
+    expect(probe.parts.length).toBeGreaterThan(1);
+    for (const part of probe.parts) {
+      expect(part.left >= probe.left - 0.5 && part.right <= probe.right + 0.5, `${part.id} runs past the head`).toBe(true);
+      expect(part.top >= probe.top - 0.5 && part.bottom <= probe.bottom + 0.5, `${part.id} is taller than the head`).toBe(true);
+    }
+    for (const [i, a] of probe.parts.entries()) {
+      for (const b of probe.parts.slice(i + 1)) {
+        const overlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        expect(overlap, `${a.id} overlaps ${b.id}`).toBeLessThanOrEqual(0.5);
+      }
+    }
+  });
 });

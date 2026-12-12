@@ -398,9 +398,14 @@
 		gap: 0;
 	}
 
-	/* A margin, not padding: the grid's own box stays the cells' box (a zoomed pane fills it). */
+	/* A margin, not padding: the grid's own box stays the cells' box (a zoomed pane fills it).
+	   The slab runs to the region's edges. */
 	.pdmux-shell > [data-pdmux-region='terminal'] > .pdmux-grid {
 		margin: 8px 12px 12px;
+	}
+
+	.pdmux-shell > [data-pdmux-region='terminal'] > .pdmux-grid[data-pdmux-slab] {
+		margin: 0;
 	}
 
 	/* `data-view` is a phone concept: every region is on screen here. */
@@ -2070,6 +2075,36 @@ button.pdmux-card-pane:focus-visible {
 	background: var(--pdmux-accent);
 	border-color: var(--pdmux-accent);
 	color: var(--pdmux-accent-fg);
+}
+
+/*
+ * The slab (2026-12 redesign, B): the dashboard's grid at desktop widths is one dark surface.
+ * Cells sit flush with a 1px rule between them, so the space between cards is terminal again;
+ * every head is 28px, the height of its 28px controls. Dark in either theme because the grid
+ * carries the `dark` class (TerminalGrid `slab`), which is also what turns the app's controls
+ * in a head dark. Measured before (1440×900, four cells, list closed): 8px gaps, 1px borders and
+ * 8px corners around each card and a 30px head.
+ */
+.pdmux-grid[data-pdmux-slab] {
+	gap: 1px;
+	background: var(--pdmux-line);
+}
+
+.pdmux-grid[data-pdmux-slab] > .pdmux-pane {
+	border: 0;
+	border-radius: 0;
+	background: var(--pdmux-term-bg);
+}
+
+.pdmux-grid[data-pdmux-slab] > .pdmux-pane-empty {
+	background: var(--pdmux-bg);
+}
+
+.pdmux-grid[data-pdmux-slab] > .pdmux-pane > .pdmux-pane-head {
+	box-sizing: border-box;
+	height: 28px;
+	flex: none;
+	padding: 0 2px 0 8px;
 }
 
 .pdmux-pane.pdmux-dragging {

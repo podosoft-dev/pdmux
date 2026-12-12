@@ -96,6 +96,12 @@
 		transportFor?: (hostId: string) => 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed';
 		/** Every pane is cut off from the server; see `TerminalPane`'s `connectionLost`. */
 		connectionLost?: boolean;
+		/**
+		 * Draw the grid as one dark slab: cells flush, 1px rules between them, 28px heads. The
+		 * subtree takes the `dark` class, so the app's controls in a head (shadcn) and this
+		 * package's palette both read their dark values whatever the page's theme.
+		 */
+		slab?: boolean;
 		/** The same per host, when the app can tell hosts apart; it wins over `connectionLost`. */
 		connectionLostFor?: (hostId: string) => boolean;
 		/** Passed straight to the pane — `null` means the ask failed. See `TerminalPane`. */
@@ -136,6 +142,7 @@
 		transportFor,
 		connectionLost = false,
 		connectionLostFor,
+		slab = false,
 	}: Props = $props();
 
 	const tr = $derived(translator(t));
@@ -263,9 +270,11 @@
 
 <div
 	class="pdmux pdmux-grid"
+	class:dark={slab}
 	bind:this={root}
 	style="--pdmux-cols:{columns}"
 	data-pdmux-grid
+	data-pdmux-slab={slab ? '' : undefined}
 	data-pdmux-mode={layout.mode}
 	aria-label={tr('pdmux.grid.label', 'terminals')}
 >

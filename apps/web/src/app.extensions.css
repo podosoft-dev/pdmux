@@ -55,6 +55,33 @@
   --status-soft: 16%;
   --attention: #fbbf24;
   --attention-foreground: #1c1917;
+  /*
+   * A `.dark` SUBTREE in a light page (the terminal slab, `TerminalGrid` `slab`) has to recompute
+   * what was resolved once at the root: the mixes above, and the `--color-*` names Tailwind's
+   * `@theme inline` declares there, which `@pdmux/ui` reads first. Left alone they inherit the
+   * page's light values and the slab's heads came out white. Same formulas, so the page's own
+   * `.dark` root is unchanged.
+   */
+  --surface: color-mix(in oklab, var(--foreground) 3%, var(--background));
+  --surface-recess: color-mix(in oklab, var(--foreground) 6%, var(--background));
+  --line-soft: color-mix(in oklab, var(--foreground) 7%, var(--background));
+  --state-hover: color-mix(in oklab, var(--foreground) 6%, transparent);
+  --state-selected: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --track: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --status-idle: var(--muted-foreground);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-border: var(--border);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
 }
 
 @theme inline {

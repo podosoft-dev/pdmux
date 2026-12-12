@@ -452,6 +452,7 @@
   <TerminalGrid
     createSurface={desktopTerminalSurface}
     layout={viewLayout}
+    slab={!stacked.current}
     onScreen={!stacked.current || shell.view === "terminal"}
     keyBar={coarse.current}
     hosts={grid}
