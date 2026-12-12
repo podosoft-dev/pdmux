@@ -20,6 +20,7 @@
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
   import { KeysetPages, listAdminSessions, revokeAdminSession, type AdminSession } from "#lib/admin/sessions.js";
+  import RowDetails from "#lib/components/row-details.svelte";
   import { getI18n, fmt, formatDateTime } from "#lib/i18n/index.js";
   import { deviceLabel } from "#lib/device-label.js";
 
@@ -149,10 +150,10 @@
       <Table.Cell class="max-w-xs">
         <div class="md:truncate" title={r.userAgent ?? ""}>{deviceLabel(r.userAgent) ?? r.userAgent ?? i18n.t.adminSessions.unknown}</div>
         <!-- The columns a phone hides, repeated in the row. -->
-        <dl data-testid="row-details" class="text-muted-foreground text-xs md:hidden">
-          <div class="flex gap-1"><dt class="shrink-0">{i18n.t.adminSessions.ip}</dt><dd>{r.ipAddress ?? "—"}</dd></div>
-          <div class="flex gap-1"><dt class="shrink-0">{i18n.t.adminSessions.expires}</dt><dd>{formatDateTime(r.expiresAt)}</dd></div>
-        </dl>
+        <RowDetails items={[
+          { label: i18n.t.adminSessions.ip, value: r.ipAddress ?? "—" },
+          { label: i18n.t.adminSessions.expires, value: formatDateTime(r.expiresAt, { short: true }) },
+        ]} />
       </Table.Cell>
       <Table.Cell class="text-muted-foreground">{r.ipAddress ?? "—"}</Table.Cell>
       <Table.Cell class="text-muted-foreground">{formatDateTime(r.createdAt)}</Table.Cell>

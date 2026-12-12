@@ -1,5 +1,6 @@
 <script lang="ts">
   import PageHeader from "#lib/components/page-header.svelte";
+  import RowDetails from "#lib/components/row-details.svelte";
   import CalendarIcon from "@lucide/svelte/icons/calendar";
   import GlobeIcon from "@lucide/svelte/icons/globe";
   import TargetIcon from "@lucide/svelte/icons/target";
@@ -175,11 +176,11 @@
           {/if}
         </div>
         <!-- The columns a phone hides, repeated in the row. -->
-        <dl data-testid="row-details" class="text-muted-foreground text-xs md:hidden">
-          <div class="flex gap-1 sm:hidden"><dt class="shrink-0">{i18n.t.audit.actor}</dt><dd>{e.actorName ?? e.actorEmail ?? "—"}</dd></div>
-          <div class="flex gap-1"><dt class="shrink-0">{i18n.t.audit.target}</dt><dd>{e.targetLabel ?? "—"}</dd></div>
-          <div class="flex gap-1"><dt class="shrink-0">{i18n.t.audit.ip}</dt><dd>{e.ip ?? "—"}</dd></div>
-        </dl>
+        <RowDetails items={[
+          { label: i18n.t.audit.actor, value: e.actorName ?? e.actorEmail ?? "—", class: "sm:hidden" },
+          { label: i18n.t.audit.target, value: e.targetLabel ?? "—" },
+          { label: i18n.t.audit.ip, value: e.ip ?? "—" },
+        ]} />
       </Table.Cell>
       <Table.Cell class="max-w-xs truncate">{e.targetLabel ?? "—"}</Table.Cell>
       <Table.Cell class="text-muted-foreground">{e.ip ?? "—"}</Table.Cell>
