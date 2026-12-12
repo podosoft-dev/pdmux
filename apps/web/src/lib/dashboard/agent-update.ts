@@ -412,6 +412,28 @@ export function updateReason(code: string, reasons: Readonly<Record<string, stri
   return Object.hasOwn(reasons, code) ? (reasons[code] ?? reasons.unknown ?? "") : (reasons.unknown ?? "");
 }
 
+/**
+ * A failed or rolled-back update that still stands (`updateNotice`), as a person reads it: one
+ * word for a row's chip and the sentence behind it. Null for anything else. One derivation for
+ * the table, the phone row and the host page, so they cannot word it differently.
+ */
+export function updateFailure(
+  host: HostView,
+  copy: {
+    chip: { failed: string; rolledBack: string };
+    reason: Readonly<Record<string, string>>;
+    phase: Readonly<Record<string, string>>;
+  },
+): { word: string; code: string | null; sentence: string } | null {
+  const outcome = updateNotice(host);
+  if (!outcome || (outcome.phase !== "failed" && outcome.phase !== "rolledBack")) return null;
+  return {
+    word: outcome.phase === "rolledBack" ? copy.chip.rolledBack : copy.chip.failed,
+    code: outcome.code ?? null,
+    sentence: outcome.code ? updateReason(outcome.code, copy.reason) : (copy.phase[outcome.phase] ?? ""),
+  };
+}
+
 /** How many reason lines a batch's failure toast shows before it says "and N more". */
 export const FAILURE_LINES = 3;
 

@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import type { GridCell } from "@pdmux/core";
 import type { UpdateStatus } from "@pdmux/protocol";
 import {
+  updateFailure,
   failureReasons,
   bulkEligible,
   cardUpdate,
@@ -589,5 +590,23 @@ describe("failureReasons", () => {
     ]);
     expect(more).toBe(2);
     expect(failureReasons([fail("ODD_NEW_CODE")], reasons).lines).toEqual([{ reason: "unknown reason", count: 1 }]);
+  });
+});
+
+describe("updateFailure", () => {
+  const copy = {
+    chip: { failed: "Update failed", rolledBack: "Rolled back" },
+    reason: { NO_RESTART_SOURCE: "nothing would restart it", unknown: "unknown reason" },
+    phase: { failed: "update failed", rolledBack: "rolled back", downloading: "downloading" },
+  };
+
+  it("[TC-PDWEB-104] gives a standing failure one word and its sentence, and nothing else a chip", () => {
+    const refused = host({ agentVersion: "1.4.0", lastUpdate: status({ phase: "failed", code: "NO_RESTART_SOURCE", targetVersion: "1.5.0" }) });
+    expect(updateFailure(refused, copy)).toEqual({ word: "Update failed", code: "NO_RESTART_SOURCE", sentence: "nothing would restart it" });
+    const back = host({ agentVersion: "1.4.0", lastUpdate: status({ phase: "rolledBack", code: null, targetVersion: "1.5.0" }) });
+    expect(updateFailure(back, copy)?.word).toBe("Rolled back");
+    expect(updateFailure(back, copy)?.sentence).toBe("rolled back");
+    expect(updateFailure(host({ lastUpdate: status({ phase: "downloading" }) }), copy)).toBeNull();
+    expect(updateFailure(host({ lastUpdate: null }), copy)).toBeNull();
   });
 });

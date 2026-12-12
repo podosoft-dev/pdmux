@@ -35,7 +35,7 @@
   import * as Table from "#lib/components/ui/table/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { agentUpdateApi, hostsApi } from "#lib/dashboard/api.js";
-  import { failureReasons, paneSlots, selectAllState, updateInFlight } from "#lib/dashboard/agent-update.js";
+  import { failureReasons, updateFailure, paneSlots, selectAllState, updateInFlight } from "#lib/dashboard/agent-update.js";
   import AgentUpdateDialog from "#lib/dashboard/components/agent-update-dialog.svelte";
   import AgentVersionCell from "#lib/dashboard/components/agent-version-cell.svelte";
   import BulkUpdateDialog from "#lib/dashboard/components/bulk-update-dialog.svelte";
@@ -52,6 +52,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { goto } from "$app/navigation";
   import UpdateFailureLines from "./update-failure-lines.svelte";
+  import UpdateFailureChip from "#lib/dashboard/components/update-failure-chip.svelte";
   import { HOST_CHIPS, chipCounts, fleetOrder, loadKind, matchesChip, matchesSearch, removalNote, shownChips, standing, topUsage, updateOffered, type HostChip } from "./host-filters.js";
 
   let { data }: { data: SettingsShellData } = $props();
@@ -398,6 +399,7 @@
       {@const note = removalNote(host.lastSeenAt, staleRetentionDays, Date.now())}
       {@const address = [hostAddress(host), host.os].filter(Boolean).join(" · ")}
       {@const marked = editing === host.id ? "bg-state-selected" : ""}
+      {@const failed = updateFailure(host, i18n.t.dash.agent)}
       {#if data.canManage}
         <Table.Cell class="w-8 {NARROW_HIDDEN} {marked}">
           <!-- Never disabled: this box means "I picked this host", not "this host can be updated". -->
@@ -422,9 +424,15 @@
           {/if}
         </div>
         <!-- The phone's second line: the address when there is one, otherwise the state in words. -->
-        <p class="text-muted-foreground truncate ps-5.5 text-xs min-[900px]:hidden" data-pdmux-host-meta>
-          {where === "connected" && address ? [address, host.agentVersion].filter(Boolean).join(" · ") : standingWords(host)}
-        </p>
+        <div class="flex min-w-0 items-center gap-2 ps-5.5 min-[900px]:hidden">
+          <p class="text-muted-foreground min-w-0 truncate text-xs" data-pdmux-host-meta>
+            {where === "connected" && address ? [address, host.agentVersion].filter(Boolean).join(" · ") : standingWords(host)}
+          </p>
+          <!-- A failed update says so here too, in the same one word as the table's agent column. -->
+          {#if failed}
+            <UpdateFailureChip word={failed.word} sentence={failed.sentence} />
+          {/if}
+        </div>
       </Table.Cell>
       <Table.Cell class="{NARROW_HIDDEN} {marked}" data-testid={`host-state-${host.label}`}>
         <span class="flex flex-wrap items-center gap-1.5">

@@ -61,7 +61,7 @@
   import { discoveredPorts, filterPorts, suggestServiceLabel, type DiscoveredPort } from "@pdmux/core";
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
   import { agentUpdateApi, cloudflareApi, errorCode, gitApi, hostsApi, servicesApi, tokensApi } from "#lib/dashboard/api.js";
-  import { paneSlots, updateInFlight } from "#lib/dashboard/agent-update.js";
+  import { paneSlots, updateFailure, updateInFlight } from "#lib/dashboard/agent-update.js";
   import { updateOffered } from "./host-filters.js";
   import AgentUpdateDialog from "#lib/dashboard/components/agent-update-dialog.svelte";
   import AgentVersionCell from "#lib/dashboard/components/agent-version-cell.svelte";
@@ -117,6 +117,8 @@
   const lastSeenText = $derived(
     host.lastSeenAt ? formatDateTime(host.lastSeenAt) : i18n.t.dash.hosts.neverSeen,
   );
+  /** A failed or rolled-back update that still stands, for its own line under the facts. */
+  const failure = $derived(updateFailure(host, i18n.t.dash.agent));
   /** No agent has ever connected from this host. */
   const never = $derived(host.lastSeenAt === null);
   const hasAgent = $derived(!never && Boolean(host.agentVersion));
@@ -745,16 +747,30 @@
     <!-- Only the facts there are: the state is the header's chip, and an empty fact is left out
          rather than drawn as a dash (`ui-changes.md`, hide what has no data). -->
     {#if facts.length > 0 || hasAgent}
+      <!-- ⚠ A SEPARATOR NEVER BEGINS A LINE (2026-12 review: on a phone a wrapped line held only
+           the dot, the version on the next). Each dot belongs to the fact before it, inside that
+           fact's unbreakable box, so a wrap can only fall after it. -->
       <div class="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-ui" data-testid="host-facts">
         {#each facts as fact, index (fact.key)}
-          {#if index > 0}<span aria-hidden="true">·</span>{/if}
-          <span class="truncate" data-testid={fact.key === "seen" ? "host-last-seen" : undefined}>{fact.text}</span>
+          <span class="flex min-w-0 items-center gap-2">
+            <span class="truncate" data-testid={fact.key === "seen" ? "host-last-seen" : undefined}>{fact.text}</span>
+            {#if index < facts.length - 1 || hasAgent}<span aria-hidden="true">·</span>{/if}
+          </span>
         {/each}
         {#if hasAgent}
-          {#if facts.length > 0}<span aria-hidden="true">·</span>{/if}
-          <AgentVersionCell {host} />
+          <AgentVersionCell {host} failure="none" />
         {/if}
       </div>
+    {/if}
+    <!-- A failed update is a sentence of its own, under the facts, not glued to their end. -->
+    {#if failure}
+      <p class="text-destructive flex items-start gap-1.5 text-ui" role="status" data-testid="host-update-failure">
+        <TriangleAlertIcon class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <span>
+          {failure.word}:
+          <span data-pdmux-update-reason={failure.code ?? undefined}>{failure.sentence}</span>
+        </span>
+      </p>
     {/if}
   </div>
 

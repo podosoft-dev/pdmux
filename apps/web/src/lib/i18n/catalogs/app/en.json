@@ -645,7 +645,11 @@
       },
       "bulkSeeHosts": "See each host",
       "bulkReasonLine": "{reason} ({count})",
-      "bulkMoreReasons": "And {count} more reasons."
+      "bulkMoreReasons": "And {count} more reasons.",
+      "chip": {
+        "failed": "Update failed",
+        "rolledBack": "Rolled back"
+      }
     },
     "breadcrumbLabel": "Breadcrumb",
     "clickAction": {

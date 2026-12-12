@@ -837,10 +837,15 @@ test.describe.serial("pdmux hosts", () => {
 
     // The control first: if this line were missing the test below would pass for the
     // wrong reason — a cell that renders no outcome at all.
-    // The reason is a sentence from the catalogue, never the agent's code (2026-12 review).
-    await expect(behind).toContainText(/could not connect|연결하지 못해/);
+    // A row says it in one word, the chip; its sentence comes from the catalogue, never the
+    // agent's code, and sits behind the chip (2026-12 review, TC-PDWEB-104).
+    const chip = behind.locator("[data-testid^='agent-update-status-']");
+    await expect(chip).toBeVisible();
+    await expect(chip).toContainText(/update failed|업데이트 실패/i);
     await expect(behind).not.toContainText("VERIFY_FAILED");
-    await expect(behind.locator("[data-testid^='agent-update-status-']")).toBeVisible();
+    await chip.focus();
+    await expect(page.locator("[data-pdmux-update-chip-content]")).toContainText(/could not connect|연결하지 못해/);
+    await page.keyboard.press("Escape");
 
     await expect(caughtUp).not.toContainText("NOT_NEWER");
     await expect(caughtUp.locator("[data-testid^='agent-update-status-']")).toHaveCount(0);

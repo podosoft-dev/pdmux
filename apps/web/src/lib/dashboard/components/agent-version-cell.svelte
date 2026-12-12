@@ -25,10 +25,15 @@
    */
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { getI18n } from "#lib/i18n/index.js";
-  import { updateInFlight, updateNotice, updateProgressPct, updateReason } from "#lib/dashboard/agent-update.js";
+  import { updateFailure, updateInFlight, updateNotice, updateProgressPct } from "#lib/dashboard/agent-update.js";
   import type { HostView } from "#lib/dashboard/types.js";
+  import UpdateFailureChip from "./update-failure-chip.svelte";
 
-  let { host }: { host: HostView } = $props();
+  /**
+   * `failure`: how a failed or rolled-back update shows. `chip` (a table row): one word, the
+   * sentence behind it. `none`: the caller gives the sentence its own line (the host page).
+   */
+  let { host, failure = "chip" }: { host: HostView; failure?: "chip" | "none" } = $props();
 
   const i18n = getI18n();
   const state = $derived(host.agentVersionState);
@@ -43,6 +48,7 @@
    * news: where this host is going, and how far it got.
    */
   const showBadge = $derived(!inFlight);
+  const failed = $derived(updateFailure(host, i18n.t.dash.agent));
 </script>
 
 <!--
@@ -83,19 +89,20 @@
   {:else if state === "outdated" && host.latestAgentVersion}
     <span class="text-muted-foreground text-xs tabular-nums">&rarr; {host.latestAgentVersion}</span>
   {/if}
-  {#if outcome}
+  {#if failed}
+    {#if failure === "chip"}
+      <UpdateFailureChip word={failed.word} sentence={failed.sentence} testId={`agent-update-status-${host.id}`} />
+    {/if}
+  {:else if outcome}
     <span
-      class="text-xs {outcome.phase === 'failed' || outcome.phase === 'rolledBack'
-        ? 'text-destructive'
-        : 'text-muted-foreground'}"
+      class="text-muted-foreground text-xs"
       title={outcome.phase === "restarting" ? i18n.t.dash.agent.probation : undefined}
       data-testid={`agent-update-status-${host.id}`}
     >
-      <!-- The code is a grouping key; the person reads its sentence (`updateReason`). -->
       <!-- ⚠ THE SEPARATORS ARE WRITTEN INLINE ON PURPOSE. Svelte strips the
            newline+indent that used to sit inside these blocks, which rendered as
            `agent.phase.restarting` run into the percentage — the space landed on the wrong side of the dot. -->
-      {i18n.t.dash.agent.phase[outcome.phase]}{#if pct !== null}&nbsp;&middot;&nbsp;{pct}%{/if}{#if outcome.code}&nbsp;&middot;&nbsp;<span data-pdmux-update-reason={outcome.code}>{updateReason(outcome.code, i18n.t.dash.agent.reason)}</span>{/if}
+      {i18n.t.dash.agent.phase[outcome.phase]}{#if pct !== null}&nbsp;&middot;&nbsp;{pct}%{/if}
     </span>
   {/if}
 </div>

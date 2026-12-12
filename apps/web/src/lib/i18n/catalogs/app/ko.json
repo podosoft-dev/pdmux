@@ -645,7 +645,11 @@
       },
       "bulkSeeHosts": "호스트별로 보기",
       "bulkReasonLine": "{reason} ({count}개)",
-      "bulkMoreReasons": "그 밖의 이유 {count}가지가 더 있습니다."
+      "bulkMoreReasons": "그 밖의 이유 {count}가지가 더 있습니다.",
+      "chip": {
+        "failed": "업데이트 실패",
+        "rolledBack": "되돌림"
+      }
     },
     "breadcrumbLabel": "이동 경로",
     "clickAction": {

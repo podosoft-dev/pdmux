@@ -316,6 +316,75 @@ test.describe("hosts page", () => {
     await expect(page.getByRole("button", { name: /Install command|설치 명령/ })).toHaveCount(1);
   });
 
+  test("[TC-PDWEB-104] a refused update is one chip in the table and its own line on the host page", async ({ page }) => {
+    /**
+     * REVIEWED on real data (2026-12): every host on a stack had a refused update, and each table
+     * row printed the whole 90-character sentence in red, two lines high. A row says it in one
+     * word, the chip explains it, and the host page gives the sentence its own line. On a phone
+     * the facts line wrapped so that a separator dot began a line of its own.
+     */
+    const refused = mockHost("popups-refused", {
+      agentVersion: "1.4.0",
+      lastUpdate: mockUpdate(0, 0, { phase: "failed", code: "NO_RESTART_SOURCE", targetVersion: "1.5.0" }),
+    });
+    const quiet = mockHost("popups-quiet", { agentVersion: "1.5.0", agentVersionState: "current" });
+    await page.route("**/api/hosts", (route) =>
+      route.request().method() === "GET" ? route.fulfill({ json: [refused, quiet] satisfies MockHost[] }) : route.fallback(),
+    );
+    await hostPage(page, refused);
+    const sentence = /service manager|서비스 관리자/;
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ready(page, "/hosts");
+    const row = page.getByRole("row").filter({ hasText: "popups-refused" });
+    const other = page.getByRole("row").filter({ hasText: "popups-quiet" });
+    await expect(row).toBeVisible();
+    const [high, normal] = [(await row.boundingBox())!.height, (await other.boundingBox())!.height];
+    expect(high, "the refused row stays one line high").toBeLessThanOrEqual(normal + 1);
+    await expect(row).not.toContainText(sentence);
+    const chip = row.locator("[data-pdmux-update-chip]:visible");
+    await expect(chip).toBeVisible();
+    await expect(chip).toContainText(/update failed|업데이트 실패/i);
+    await chip.focus();
+    await expect(page.locator("[data-pdmux-update-chip-content]")).toContainText(sentence);
+
+    await ready(page, `/hosts/${String(refused.id)}`);
+    const line = page.getByTestId("host-update-failure");
+    await expect(line).toContainText(sentence);
+    await expect(page.getByTestId("host-facts")).not.toContainText(sentence);
+
+    // On a phone, at every width from 320 to 420: where a wrap falls depends on the width, so
+    // one or two sizes would pass by luck (390 and 320 both did, on the broken markup).
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ready(page, `/hosts/${String(refused.id)}`);
+    await expect(page.getByTestId("host-update-failure")).toBeVisible();
+    for (let width = 320; width <= 420; width += 2) {
+      await page.setViewportSize({ width, height: 844 });
+      // No line box of the facts begins with a separator.
+      const starts = await page.getByTestId("host-facts").evaluate((facts) => {
+        const range = document.createRange();
+        range.selectNodeContents(facts);
+        const boxes = [...range.getClientRects()].filter((box) => box.width > 0);
+        const lefts = Math.min(...boxes.map((box) => box.left));
+        const bad: string[] = [];
+        const walker = document.createTreeWalker(facts, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const text = node.textContent ?? "";
+          for (let i = 0; i < text.length; i++) {
+            if (text[i] !== "\u00b7") continue;
+            const char = document.createRange();
+            char.setStart(node, i);
+            char.setEnd(node, i + 1);
+            const box = char.getBoundingClientRect();
+            if (box.width > 0 && Math.abs(box.left - lefts) < 2) bad.push(`${Math.round(box.top)}`);
+          }
+        }
+        return bad;
+      });
+      expect(starts, `a separator begins a line at ${width}`).toEqual([]);
+    }
+  });
+
   test("[TC-PDWEB-099] an update refusal reads as a sentence, at both widths", async ({ page }) => {
     /**
      * REVIEWED (2026-12): the host page printed the agent's refusal code `NO_RESTART_SOURCE` as
