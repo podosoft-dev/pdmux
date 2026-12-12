@@ -84,3 +84,36 @@ test("statuses use the status tokens; the page has one filled button", async ({ 
   await expect(filled).toHaveCount(1);
   await expect(filled).toContainText("Add user");
 });
+
+// A phone once showed a host page's header as back, chip and two buttons with no title:
+// the title block could shrink to 0px beside actions that do not shrink. The header on
+// /admin/users is given a 14-character title, a status chip and a second action (the
+// layout is the header's classes, not the page's content), and must keep the title.
+for (const width of [390, 320]) {
+  test(`the page header keeps its title beside a status and two actions at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await ready(page, "/admin/users");
+    test.skip(!(await usesSharedDesign(page)), NOT_PORTED);
+    await expect(page.locator('[data-slot="status-chip"]').first()).toBeAttached();
+    const header = await page.evaluate(() => {
+      const root = document.querySelector('main [data-slot="page-header"]')!;
+      const h1 = root.querySelector("h1")!;
+      h1.textContent = "Production web";
+      const chip = document.querySelector('[data-slot="status-chip"]')!.cloneNode(true) as HTMLElement;
+      h1.after(chip);
+      const button = root.querySelector('[data-slot="button"]')!;
+      button.after(button.cloneNode(true));
+      const box = (el: Element) => el.getBoundingClientRect();
+      const parts = [h1, chip, ...root.querySelectorAll('[data-slot="button"]')].map(box);
+      const overlaps = parts.flatMap((a, i) =>
+        parts.slice(i + 1).flatMap((b, j) =>
+          a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5 ? [`${i} and ${i + j + 1}`] : [],
+        ),
+      );
+      return { width: box(h1).width, perChar: h1.scrollWidth / h1.textContent!.length, overlaps };
+    });
+    expect(header.width, `the title is ${Math.round(header.width)}px, ten characters are ${Math.round(header.perChar * 10)}px`)
+      .toBeGreaterThanOrEqual(header.perChar * 10);
+    expect(header.overlaps, "parts of the header overlap").toEqual([]);
+  });
+}

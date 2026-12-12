@@ -122,7 +122,9 @@ page (one in the main navigation) has no back button. Use
 ```
 
 `description`, `back`, `status` and `tabs` are optional. The title is 20px at
-600 and carries no icon.
+600 and carries no icon. The title is never squeezed out: it keeps at least
+16rem (or the whole row, when narrower), and on a phone the actions wrap onto
+their own line below it; a title longer than the row ends with an ellipsis.
 
 ## Popups
 
@@ -256,6 +258,12 @@ visible shape may be smaller (36px) if the pressable area is 44px.
   The app catalogue merges after the modules', so the page finds your name before
   it falls back to showing the code.
 - Every string is in every locale, added in the same change.
+- Dates and times are in the app's language, never the browser's: format them
+  with `formatDateTime` from `#lib/i18n` (with `admin-dashboard`), which uses the
+  active app locale and the site timezone on the server and in the browser alike.
+  Do not call `toLocaleString(undefined, …)` or `Intl.DateTimeFormat()` without a
+  locale: a Korean screen in an English browser then prints an English date, and
+  the server and the browser can disagree at hydration.
 
 ## Contrast
 

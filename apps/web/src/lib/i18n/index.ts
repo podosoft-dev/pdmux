@@ -32,17 +32,34 @@ export function fmt(template: string, values: Record<string, string | number>): 
   );
 }
 
+/**
+ * A date and time in the app's language and the site's timezone.
+ *
+ * ⚠ Never the browser's language: `toLocaleString(undefined)` followed the browser, so a
+ * Korean screen in an English browser printed "12/12/2026, 6:53:53 PM", and the server
+ * (its own default) and the browser could format the same value differently, which
+ * changed the text at hydration. The active app locale is the same on both sides.
+ */
 export function formatDateTime(value: string | Date, options?: { short?: boolean }): string {
+  return formatDateTimeIn(value, resolveLocale(data().locale), site.value.timezone, options);
+}
+
+/** `formatDateTime` with the locale and timezone given: pure, for tests and non-page code. */
+export function formatDateTimeIn(
+  value: string | Date,
+  locale: Locale,
+  timeZone: string | null | undefined,
+  options?: { short?: boolean },
+): string {
   const date = new Date(value);
   // `short`: the date and the time without seconds, for a value repeated in a phone row.
   const style: Intl.DateTimeFormatOptions = options?.short ? { dateStyle: "short", timeStyle: "short" } : {};
-  const timeZone = site.value.timezone || undefined;
   if (timeZone) {
     try {
-      return date.toLocaleString(undefined, { ...style, timeZone });
+      return date.toLocaleString(locale, { ...style, timeZone });
     } catch {
-      // Fall through to the browser timezone when an administrator entered an invalid value.
+      // Fall through to the runtime timezone when an administrator entered an invalid value.
     }
   }
-  return date.toLocaleString(undefined, style);
+  return date.toLocaleString(locale, style);
 }

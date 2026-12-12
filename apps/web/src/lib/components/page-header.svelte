@@ -37,7 +37,11 @@
       </Button>
       <span aria-hidden="true" class="bg-border h-4 w-px"></span>
     {/if}
-    <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+    <!-- ⚠ The title is the one thing the header cannot lose. With no floor the block
+         shrank to 0px beside actions that do not shrink, and a phone showed a page's chip
+         and buttons with no title. Below 16rem the actions wrap onto their own line; the
+         title still ends with an ellipsis when it alone is longer than the row. -->
+    <div class="flex min-w-[min(100%,16rem)] flex-1 flex-col gap-0.5">
       <div class="flex min-w-0 items-center gap-2">
         <h1 class="truncate text-xl font-semibold">{title}</h1>
         {@render status?.()}
