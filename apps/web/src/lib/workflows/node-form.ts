@@ -11,6 +11,8 @@
 import {
   AI_PROGRAM_IDS,
   ancestorsOf,
+  approvalOptionLabel,
+  approvalWords,
   eventNamesProgram,
   hostInWorkflowScope,
   installedPrograms,
@@ -268,15 +270,16 @@ export function conditionLabel(when: string, copy: Copy): string {
 
 /**
  * An edge's condition as its source names it. An approval's branches are its options, so
- * one reads as the option's own label (`done` was drawn as `done`); the conditions every
- * node has (`success`, `failure`) and the built-in branches read from the catalogue.
+ * one reads as the option's own label in `locale` when its author wrote one (`done` was
+ * drawn as `done`); the conditions every node has (`success`, `failure`) and the built-in
+ * branches read from the catalogue.
  */
-export function edgeConditionLabel(source: Pick<WorkflowNode, "type" | "config"> | undefined, when: string, copy: Copy): string {
+export function edgeConditionLabel(source: Pick<WorkflowNode, "type" | "config"> | undefined, when: string, copy: Copy, locale = ""): string {
   if (source?.type === "approval" && Array.isArray(source.config.options) && when !== "success" && when !== "failure") {
     for (const option of source.config.options as unknown[]) {
       if (typeof option !== "object" || option === null) continue;
       const { id, label } = option as { id?: unknown; label?: unknown };
-      if (id === when && typeof label === "string" && label.trim().length > 0) return label.trim();
+      if (id === when && typeof label === "string" && label.trim().length > 0) return approvalOptionLabel(option, locale).trim();
     }
   }
   return conditionLabel(when, copy);
@@ -300,6 +303,8 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
     case "host.exec":
       return [text(config.command), ...(Array.isArray(config.args) ? config.args.map(String) : [])].join(" ");
     case "approval":
+      // The title in the reader's language, as the card asks it.
+      return approvalWords(config, locale).title ?? "";
     case "notify":
       return text(config.title);
     case "condition": {

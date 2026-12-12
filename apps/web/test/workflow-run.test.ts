@@ -236,6 +236,41 @@ describe("[TC-PDFLOW-014] Korean edge and state words read as sentences", () => 
 });
 
 describe("[TC-PDFLOW-042] an approval in the reader's language", () => {
+  it("names the graph's branches and the approval's card in the reader's language", () => {
+    const graph = {
+      schema: WORKFLOW_SCHEMA,
+      name: "Ship",
+      inputs: [],
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+        {
+          id: "ask",
+          type: "approval",
+          config: {
+            title: "Ship v2?",
+            localized: { ko: { title: "v2 를 배포할까요?" } },
+            options: [{ id: "go", label: "Ship it", labels: { ko: "배포" } }, { id: "stop", label: "Hold" }],
+          },
+          position: { x: 0, y: 100 },
+        },
+        { id: "done", type: "notify", config: { title: "shipped" }, position: { x: 0, y: 200 } },
+        { id: "held", type: "notify", config: { title: "held" }, position: { x: 200, y: 200 } },
+      ],
+      edges: [
+        { id: "e1", from: "start", to: "ask", when: "success" },
+        { id: "e2", from: "ask", to: "done", when: "go" },
+        { id: "e3", from: "ask", to: "held", when: "stop" },
+      ],
+    } as unknown as WorkflowDefinition;
+    const inKorean = toFlowEdges(graph, indexIssues([]), korean.workflows, [], "ko");
+    expect(inKorean.find((edge) => edge.id === "e2")?.data?.label).toBe("배포");
+    expect(inKorean.find((edge) => edge.id === "e3")?.data?.label).toBe("Hold");
+    expect(inKorean.find((edge) => edge.id === "e2")?.data?.conditions).toContainEqual({ id: "go", label: "배포" });
+    expect(toFlowEdges(graph, indexIssues([]), english.workflows, [], "en").find((edge) => edge.id === "e2")?.data?.label).toBe("Ship it");
+    expect(toFlowNodes(graph, indexIssues([]), korean.workflows, [], undefined, "ko").find((node) => node.id === "ask")?.data.summary).toBe("v2 를 배포할까요?");
+    expect(toFlowNodes(graph, indexIssues([]), english.workflows, [], undefined, "en").find((node) => node.id === "ask")?.data.summary).toBe("Ship v2?");
+  });
+
   const step = {
     id: "s1",
     nodeId: "ask",

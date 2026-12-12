@@ -91,7 +91,7 @@ export function toFlowNodes(
   });
 }
 
-export function toFlowEdges(definition: WorkflowDefinition, issues: IssueIndex, copy: Copy, previous: readonly WorkflowFlowEdge[] = []): WorkflowFlowEdge[] {
+export function toFlowEdges(definition: WorkflowDefinition, issues: IssueIndex, copy: Copy, previous: readonly WorkflowFlowEdge[] = [], locale = ""): WorkflowFlowEdge[] {
   const before = new Map(previous.map((edge) => [edge.id, edge] as const));
   const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
   const routes = routeEdges(definition);
@@ -106,8 +106,8 @@ export function toFlowEdges(definition: WorkflowDefinition, issues: IssueIndex, 
       ...(before.get(edge.id)?.selected ? { selected: true } : {}),
       data: {
         when: edge.when,
-        label: edgeConditionLabel(source, edge.when, copy),
-        conditions: (source ? edgeConditions(source) : [edge.when]).map((id) => ({ id, label: edgeConditionLabel(source, id, copy) })),
+        label: edgeConditionLabel(source, edge.when, copy, locale),
+        conditions: (source ? edgeConditions(source) : [edge.when]).map((id) => ({ id, label: edgeConditionLabel(source, id, copy, locale) })),
         problems: issues.byEdge.get(edge.id)?.length ?? 0,
         ...(route ? { route } : {}),
       },

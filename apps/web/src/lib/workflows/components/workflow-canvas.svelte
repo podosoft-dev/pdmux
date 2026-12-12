@@ -65,7 +65,7 @@
     const next = { definition, issues, statuses, copy: i18n.t.workflows, locale: i18n.locale };
     untrack(() => {
       nodes = toFlowNodes(next.definition, next.issues, next.copy, nodes, next.statuses, next.locale);
-      edges = toFlowEdges(next.definition, next.issues, next.copy, edges);
+      edges = toFlowEdges(next.definition, next.issues, next.copy, edges, next.locale);
     });
   });
 
