@@ -72,22 +72,30 @@
 {/snippet}
 
 <header class="bg-background border-line-soft flex h-11 shrink-0 items-center gap-1 border-b ps-1 pe-1" data-pdmux-region="phone-head" data-testid="phone-terminal-head">
+  <!-- The name first and whole (2026-12 review, a). The host sits beside it on a line that wraps
+       away (and is clipped) once both do not fit, so it goes before the name loses a letter; the
+       state is an icon here, its word in the button's name. -->
   <Button
     variant="ghost"
     class="h-11 min-w-0 flex-1 justify-start gap-2 px-2 font-normal"
-    aria-label={current ? fmt(copy.phone.current, { session: current.name, host: current.hostName }) + " — " + copy.phone.sessions : copy.phone.sessions}
+    aria-label={current
+      ? [fmt(copy.phone.current, { session: current.name, host: current.hostName }), phase !== "idle" ? i18n.t.pdmux.pane.phase[phase] : "", copy.phone.sessions].filter(Boolean).join(" — ")
+      : copy.phone.sessions}
     aria-haspopup="dialog"
     data-testid="phone-session-button"
     onclick={() => (open = true)}
   >
     {#if current?.activity?.ai}<SparklesIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{:else}<SquareTerminalIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{/if}
-    <span class="text-foreground min-w-0 shrink truncate text-sm font-medium" data-testid="phone-session-name">{current?.name ?? copy.phone.noSession}</span>
-    {#if current}<span class="text-muted-foreground min-w-0 shrink-[2] truncate text-xs">{current.hostName}</span>{/if}
+    <span class="flex h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden" data-testid="phone-session-label">
+      <span class="text-foreground max-w-full min-w-0 truncate text-sm leading-5 font-medium" data-testid="phone-session-name">{current?.name ?? copy.phone.noSession}</span>
+      {#if current}<span class="text-muted-foreground text-xs leading-5 whitespace-nowrap" data-testid="phone-session-host">{current.hostName}</span>{/if}
+    </span>
     <ChevronDownIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
     {#if notice}
-      <span class="text-status-danger ms-auto shrink-0 text-xs" data-testid="phone-notice">{notice}</span>
+      <!-- It gives way before the name does (a long "reconnecting" sentence once pushed the name to 0px). -->
+      <span class="text-status-danger ms-auto min-w-0 shrink-[100] truncate text-xs" title={notice} data-testid="phone-notice">{notice}</span>
     {:else if current && phase !== "idle"}
-      <SessionPhaseMark {phase} age={current.activity?.age} class="ms-auto" />
+      <SessionPhaseMark {phase} iconOnly class="ms-auto" />
     {/if}
   </Button>
   {@render toggles("head")}

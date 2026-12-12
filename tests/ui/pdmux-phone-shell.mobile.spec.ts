@@ -130,3 +130,45 @@ test("[TC-PDWEB-089] with workflows switched on the bar has four places, each a 
   await expect(page).toHaveURL(/\/workflows$/);
   await expect(page.getByTestId("shell-tab-workflows")).toHaveAttribute("aria-current", "page");
 });
+
+/** How many of the name's characters are on screen, and whether the host beside it is. */
+async function nameOnScreen(page: Page): Promise<{ chars: number; total: number; whole: boolean; host: boolean; phaseText: string }> {
+  return page.getByTestId("phone-terminal-head").evaluate((head) => {
+    const name = head.querySelector<HTMLElement>("[data-testid='phone-session-name']")!;
+    const label = head.querySelector<HTMLElement>("[data-testid='phone-session-label']")!.getBoundingClientRect();
+    const host = head.querySelector<HTMLElement>("[data-testid='phone-session-host']");
+    const text = name.textContent ?? "";
+    const whole = name.scrollWidth <= name.clientWidth + 0.5;
+    const hostBox = host?.getBoundingClientRect();
+    const mark = head.querySelector<HTMLElement>("[data-pdmux-phase]");
+    return {
+      // A truncated name loses its last characters to the ellipsis: count what the box holds.
+      chars: whole ? text.length : Math.floor((name.clientWidth / name.scrollWidth) * text.length) - 1,
+      total: text.length,
+      whole,
+      host: Boolean(hostBox && hostBox.width > 0 && hostBox.top >= label.top - 0.5 && hostBox.bottom <= label.bottom + 0.5 && hostBox.right <= label.right + 0.5),
+      // The state is an icon in the header; its word is for a screen reader only.
+      phaseText: mark ? [...mark.childNodes].filter((node) => !(node instanceof HTMLElement && node.classList.contains("sr-only"))).map((node) => node.textContent ?? "").join("").trim() : "",
+    };
+  });
+}
+
+test("[TC-PDWEB-089] the header gives its width to the session's name before the host's", async ({ page }) => {
+  // The worker's session is `pdmux-e2e-wN`: twelve characters, as long as a real name.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkflowsSwitch(page, false);
+  await ready(page, "/terminals");
+  await expect(page.getByTestId("phone-session-name")).toHaveText(workerSession());
+  await expect(page.getByTestId("phone-notice")).toHaveCount(0, { timeout: 15_000 });
+  const wide = await nameOnScreen(page);
+  await page.getByTestId("phone-terminal-head").screenshot({ path: test.info().outputPath("head-390.png") });
+  expect(wide, "the name is cut at 390").toMatchObject({ whole: true, total: 12, phaseText: "" });
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect.poll(async () => (await nameOnScreen(page)).chars, { message: "fewer than 8 of the name's characters at 320" }).toBeGreaterThanOrEqual(8);
+  const narrow = await nameOnScreen(page);
+  await page.getByTestId("phone-terminal-head").screenshot({ path: test.info().outputPath("head-320.png") });
+  // The host gives way first: it is never on screen beside a cut name.
+  if (!narrow.whole) expect(narrow.host, "the host stays while the name is cut").toBe(false);
+  expect(narrow.phaseText).toBe("");
+});

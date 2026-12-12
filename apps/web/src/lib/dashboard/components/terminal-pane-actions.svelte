@@ -175,6 +175,9 @@
       </Tooltip.Root>
     {/if}
 
+    <!-- On a phone the output is a menu item: the header's width goes to the session's name first
+         (2026-12 review, a). -->
+    {#if !compact}
     <Tooltip.Root>
       <Tooltip.Trigger>
         {#snippet child({ props })}
@@ -193,6 +196,7 @@
       </Tooltip.Trigger>
       <Tooltip.Content side="bottom">{i18n.t.pdmux.pane.history}</Tooltip.Content>
     </Tooltip.Root>
+    {/if}
 
     {#if !compact && !standalone}
       <Tooltip.Root>
@@ -221,7 +225,7 @@
       </Tooltip.Root>
     {/if}
 
-    {#if !standalone || actions.viewport || actions.terminate || onEditPresentation || onRenameSession || onManageSessions}
+    {#if compact || !standalone || actions.viewport || actions.terminate || onEditPresentation || onRenameSession || onManageSessions}
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
         {#snippet child({ props })}
@@ -252,6 +256,11 @@
           <DropdownMenu.CheckboxItem checked={actions.scrollMode} onCheckedChange={() => actions.toggleScrollback()} data-pdmux-scrollback>
             <ChevronsUpDownIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.scrollback}
           </DropdownMenu.CheckboxItem>
+        {/if}
+        {#if compact}
+          <DropdownMenu.Item onSelect={actions.showOutput} data-pdmux-history>
+            <ScrollTextIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.history}
+          </DropdownMenu.Item>
         {/if}
         {#if slim && (!standalone || actions.canScrollback)}
           <DropdownMenu.Separator />

@@ -399,12 +399,14 @@ test.describe("pdmux on a phone", () => {
       await expect(head.getByTestId("phone-session-button")).toBeVisible();
       await expect(page.locator("[data-testid='page-prev']")).toHaveCount(0);
       const own = head.getByTestId("phone-pane-actions");
-      await expect(own.locator("[data-pdmux-history]")).toBeVisible();
+      // The output is a menu item on a phone: the header's width is the name's (2026-12 review, a).
+      await expect(own.locator("[data-pdmux-history]")).toHaveCount(0);
       await expect(own.locator("[data-pdmux-pane-more]")).toBeVisible();
       await expect(own.locator("[data-pdmux-zoom]")).toHaveCount(0);
       await expect(page.locator("[data-pdmux-pane]:not([hidden]) .pdmux-pane-head")).toBeHidden();
       await own.locator("[data-pdmux-pane-more]").click();
       await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-retarget]")).toBeVisible();
+      await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-history]")).toBeVisible();
       await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-scrollback-menu]")).toBeVisible();
       await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-detach]")).toBeVisible();
       await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-close]")).toBeVisible();

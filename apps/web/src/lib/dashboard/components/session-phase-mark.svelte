@@ -10,7 +10,18 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { SessionPhase } from "../session-phase.js";
 
-  let { phase, age, class: className = "" }: { phase: SessionPhase; age?: RelativeAge | null; class?: string } = $props();
+  let {
+    phase,
+    age,
+    iconOnly = false,
+    class: className = "",
+  }: {
+    phase: SessionPhase;
+    age?: RelativeAge | null;
+    /** The icon alone, the word for a screen reader: where the row's width belongs to a name. */
+    iconOnly?: boolean;
+    class?: string;
+  } = $props();
   const i18n = getI18n();
   const when = $derived.by((): string => {
     if (!age?.known) return "";
@@ -25,6 +36,10 @@
     data-pdmux-phase={phase}
   >
     {#if phase === "needs"}<CircleAlertIcon class="size-3.5" aria-hidden="true" />{:else if phase === "working"}<LoaderCircleIcon class="size-3.5 motion-safe:animate-spin" aria-hidden="true" />{:else}<CircleCheckIcon class="size-3.5" aria-hidden="true" />{/if}
-    {i18n.t.pdmux.pane.phase[phase]}{#if phase === "done" && when}<span class="tabular-nums"> · {when}</span>{/if}
+    {#if iconOnly}
+      <span class="sr-only">{i18n.t.pdmux.pane.phase[phase]}</span>
+    {:else}
+      {i18n.t.pdmux.pane.phase[phase]}{#if phase === "done" && when}<span class="tabular-nums"> · {when}</span>{/if}
+    {/if}
   </span>
 {/if}
