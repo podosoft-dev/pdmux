@@ -318,3 +318,16 @@ export function decisionText(
       return fmt(copy.decision, words);
   }
 }
+
+/**
+ * Which status chip a run or a step wears (docs/DESIGN.md "Status"). A person is waiting to be
+ * asked (`pending`, `waiting`) or has paused it: warning. Under way: info. Failed or stopped
+ * for a person to look at: danger. Done: success. Cancelled and skipped are quiet.
+ */
+export function statusKind(status: string | undefined): "success" | "warning" | "danger" | "info" | "idle" {
+  if (status === "succeeded") return "success";
+  if (status === "failed" || status === "needs-attention") return "danger";
+  if (status === "pending" || status === "waiting" || status === "paused") return "warning";
+  if (status === "running" || status === "queued") return "info";
+  return "idle";
+}
