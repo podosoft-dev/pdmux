@@ -34,7 +34,7 @@
   import * as Table from "#lib/components/ui/table/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { agentUpdateApi, hostsApi } from "#lib/dashboard/api.js";
-  import { failureCodes, offersUpdate, paneSlots, selectAllState, updateInFlight } from "#lib/dashboard/agent-update.js";
+  import { failureCodes, paneSlots, selectAllState, updateInFlight } from "#lib/dashboard/agent-update.js";
   import AgentUpdateDialog from "#lib/dashboard/components/agent-update-dialog.svelte";
   import AgentVersionCell from "#lib/dashboard/components/agent-version-cell.svelte";
   import BulkUpdateDialog from "#lib/dashboard/components/bulk-update-dialog.svelte";
@@ -48,7 +48,8 @@
   import type { HostView } from "#lib/dashboard/types.js";
   import type { SettingsShellData } from "#lib/settings/types.js";
   import { useHostEditor } from "./host-editor.svelte.js";
-  import { chipCounts, loadKind, matchesChip, matchesSearch, removalNote, shownChips, topUsage, type HostChip } from "./host-filters.js";
+  import { MediaQuery } from "svelte/reactivity";
+  import { chipCounts, fleetOrder, loadKind, matchesChip, matchesSearch, removalNote, shownChips, standing, topUsage, updateOffered, type HostChip } from "./host-filters.js";
 
   let { data }: { data: SettingsShellData } = $props();
   const i18n = getI18n();
@@ -66,7 +67,7 @@
   const staleRetentionDays = $derived(data.fleet.staleHostRetentionDays ?? 0);
   const counts = $derived(chipCounts(shell.feed.hosts));
   const chips = $derived(shownChips(counts, chip));
-  const rows = $derived(shell.feed.hosts.filter((host) => matchesChip(host, chip) && matchesSearch(host, search)));
+  const rows = $derived(fleetOrder(shell.feed.hosts).filter((host) => matchesChip(host, chip) && matchesSearch(host, search)));
   /** The column's rows carry the live load and AI usage, so the table reads the same numbers. */
   const rowById = $derived(new Map(hostRows().map((row) => [row.host.id, row])));
 
@@ -75,18 +76,48 @@
    * OS and agent, and the menu — the other columns come back at the width the shell stops stacking.
    */
   const NARROW_HIDDEN = "max-[899px]:hidden";
+
+  /**
+   * ⚠ THE EDIT PANEL DOCKS at 1200px and wider: it takes 480px beside the page instead of covering
+   * the table's right columns (the shell narrows, `+layout.svelte`). The table then drops what
+   * matters least — address, AI usage, sessions — so the edited row stays readable beside it.
+   */
+  const wide = new MediaQuery("min-width: 1200px");
+  const docked = $derived(Boolean(editor?.mode) && wide.current);
+  /** The host the panel is editing, marked in the table. */
+  const editing = $derived(editor?.mode && editor.mode.kind !== "add" ? editor.mode.hostId : null);
+  $effect(() => {
+    const id = editing;
+    if (!id) return;
+    // After the shell narrowed: the row has to be visible beside the panel, not under it.
+    requestAnimationFrame(() => document.querySelector(`[data-pdmux-host-row="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" }));
+  });
+
   const columns = $derived<DataTableColumn<HostView>[]>([
     ...(data.canManage ? [{ key: "select", label: i18n.t.dash.agent.selectAll, head: selectAllHead, class: `w-8 ${NARROW_HIDDEN}` }] : []),
     { key: "label", label: copy.columns.name, sortable: true },
-    { key: "address", label: copy.columns.addressOs, sortable: true, class: NARROW_HIDDEN, value: (host) => hostAddress(host) ?? "" },
+    { key: "state", label: copy.columns.state, class: NARROW_HIDDEN },
+    ...(docked ? [] : [{ key: "address", label: copy.columns.addressOs, sortable: true, class: NARROW_HIDDEN, value: (host: HostView) => hostAddress(host) ?? "" }]),
     // Sorted by the VERDICT, not the number: grouping every outdated host together is what an
     // operator looks for, and `0.9.0` vs `0.10.0` sorts as text in a way nobody means.
     { key: "agentVersion", label: i18n.t.dash.hosts.agentVersion, sortable: true, class: NARROW_HIDDEN, value: (host) => host.agentVersionState },
     { key: "load", label: copy.columns.load, class: NARROW_HIDDEN },
-    { key: "usage", label: copy.columns.usage, class: NARROW_HIDDEN },
-    { key: "sessions", label: copy.columns.sessions, sortable: true, class: `w-16 text-right ${NARROW_HIDDEN}`, value: (host) => host.sessions?.length ?? 0 },
+    ...(docked
+      ? []
+      : [
+          { key: "usage", label: copy.columns.usage, class: NARROW_HIDDEN },
+          { key: "sessions", label: copy.columns.sessions, sortable: true, class: `w-16 text-right ${NARROW_HIDDEN}`, value: (host: HostView) => host.sessions?.length ?? 0 },
+        ]),
     { key: "actions", label: "", class: "w-10" },
   ]);
+
+  /** "connected", "disconnected 43d" or "never connected": the state column, in words. */
+  function standingWords(host: HostView): string {
+    const where = standing(host);
+    if (where === "connected") return copy.connected;
+    if (!host.enabled) return i18n.t.dash.hosts.disabled;
+    return disconnectedWords(host);
+  }
 
   /** Pull the fleet again so the table AND the column show the change. */
   async function reload(): Promise<void> {
@@ -351,10 +382,14 @@
   >
     {#snippet row(host)}
       {@const state = hostState(host)}
+      {@const where = standing(host)}
       {@const live = rowById.get(host.id)}
       {@const usage = live ? topUsage(live.agents) : null}
+      {@const note = removalNote(host.lastSeenAt, staleRetentionDays, Date.now())}
+      {@const address = [hostAddress(host), host.os].filter(Boolean).join(" · ")}
+      {@const marked = editing === host.id ? "bg-state-selected" : ""}
       {#if data.canManage}
-        <Table.Cell class="w-8 {NARROW_HIDDEN}">
+        <Table.Cell class="w-8 {NARROW_HIDDEN} {marked}">
           <!-- Never disabled: this box means "I picked this host", not "this host can be updated". -->
           <Checkbox
             checked={selectedIds.includes(host.id)}
@@ -364,56 +399,56 @@
           />
         </Table.Cell>
       {/if}
-      <Table.Cell class="max-w-0 min-[900px]:max-w-none">
+      <!-- A host that never connected is one QUIET row: a muted name, its state in words, and the
+           other cells blank. Colour is kept for what needs somebody to act (2026-12 review). -->
+      <Table.Cell class="max-w-0 min-[900px]:max-w-none {marked}" data-pdmux-host-row={host.id} data-pdmux-standing={where} aria-selected={editing === host.id ? "true" : undefined}>
         <div class="flex min-w-0 items-center gap-2">
           <ReachDot {state} label={reachLabel(state)} class="size-3.5 shrink-0" />
-          <a class="min-w-0 truncate font-medium hover:underline" href={`/hosts/${host.id}`} data-testid={`host-open-${host.label}`}>{host.label}</a>
+          <a class={["min-w-0 truncate hover:underline", where === "never" ? "text-muted-foreground" : "font-medium"]} href={`/hosts/${host.id}`} data-testid={`host-open-${host.label}`}>{host.label}</a>
           {#if !host.enabled}<StatusChip>{i18n.t.dash.hosts.disabled}</StatusChip>{/if}
+          {#if where === "connected" && live}
+            <!-- The phone's bars, at the row's end (`04-host-phone-light.png`). -->
+            <span class="ms-auto min-[900px]:hidden">{@render bars(live.resources.cpuPct, live.resources.memPct, "w-24")}</span>
+          {/if}
         </div>
-        <!-- The phone's second line: what the hidden columns say, starting at the name's x. -->
+        <!-- The phone's second line: the address when there is one, otherwise the state in words. -->
         <p class="text-muted-foreground truncate ps-5.5 text-xs min-[900px]:hidden" data-pdmux-host-meta>
-          {[hostAddress(host), host.os, host.agentVersion].filter(Boolean).join(" · ") || "—"}
+          {where === "connected" && address ? [address, host.agentVersion].filter(Boolean).join(" · ") : standingWords(host)}
         </p>
       </Table.Cell>
-      <!-- `hostAddress`, not the raw column: a loopback address is every machine's name for itself. -->
-      <Table.Cell class="text-muted-foreground {NARROW_HIDDEN}">{[hostAddress(host), host.os].filter(Boolean).join(" · ") || "—"}</Table.Cell>
-      <Table.Cell class={NARROW_HIDDEN}><AgentVersionCell {host} /></Table.Cell>
-      <Table.Cell class={NARROW_HIDDEN} data-testid={`host-load-${host.label}`}>
-        {#if host.lastSeenAt === null}
-          <!-- A host that never connected is its own state: the installer may never have run. -->
-          <StatusChip kind="warning"><span data-testid={`host-never-${host.label}`}>{i18n.t.dash.hosts.neverConnected}</span></StatusChip>
-        {:else if state === "online" && live}
-          <div class="grid w-32 grid-cols-[2.25rem_1fr_2.25rem] items-center gap-x-1.5 text-2xs tabular-nums" data-pdmux-host-load>
-            {#each [["CPU", live.resources.cpuPct], ["MEM", live.resources.memPct]] as [name, value] (name)}
-              {@const num = typeof value === "number" ? value : null}
-              <span class="text-muted-foreground">{name}</span>
-              <span class="bg-track block h-1 overflow-hidden rounded-full" aria-hidden="true">
-                <span class={["block h-full rounded-full", num == null ? "" : num >= 90 ? "bg-status-danger" : num >= 75 ? "bg-status-warning" : "bg-muted-foreground"]} style={`width:${Math.max(0, Math.min(100, num ?? 0))}%`}></span>
-              </span>
-              <span class="text-end">{pct(num)}</span>
-            {/each}
-          </div>
-        {:else}
-          {@const note = removalNote(host.lastSeenAt, staleRetentionDays, Date.now())}
-          <span class="text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs">
-            <span>{state === "unknown" ? i18n.t.dash.hosts.disabled : disconnectedWords(host)}</span>
-            {#if note}
-              <StatusChip kind={note.kind === "due" ? "danger" : "warning"}>
-                <span data-testid={`host-removal-${host.label}`}>{note.kind === "due" ? i18n.t.dash.hosts.removalDue : fmt(i18n.t.dash.hosts.removalIn, { days: note.days })}</span>
-              </StatusChip>
-            {/if}
-          </span>
+      <Table.Cell class="{NARROW_HIDDEN} {marked}" data-testid={`host-state-${host.label}`}>
+        <span class="flex flex-wrap items-center gap-1.5">
+          <span class="text-muted-foreground text-xs" data-testid={where === "never" ? `host-never-${host.label}` : undefined}>{standingWords(host)}</span>
+          {#if note}
+            <StatusChip kind={note.kind === "due" ? "danger" : "warning"}>
+              <span data-testid={`host-removal-${host.label}`}>{note.kind === "due" ? i18n.t.dash.hosts.removalDue : fmt(i18n.t.dash.hosts.removalIn, { days: note.days })}</span>
+            </StatusChip>
+          {/if}
+        </span>
+      </Table.Cell>
+      {#if !docked}
+        <!-- `hostAddress`, not the raw column: a loopback address is every machine's name for itself. -->
+        <Table.Cell class="text-muted-foreground {NARROW_HIDDEN} {marked}" data-testid={`host-address-${host.label}`}>{address}</Table.Cell>
+      {/if}
+      <Table.Cell class="{NARROW_HIDDEN} {marked}">
+        {#if host.lastSeenAt !== null}
+          {#if host.agentVersionState === "outdated" || host.agentVersionState === "incompatible" || updateInFlight(host.lastUpdate)}
+            <AgentVersionCell {host} />
+          {:else}
+            <span class="text-muted-foreground tabular-nums">{host.agentVersion ?? ""}</span>
+          {/if}
         {/if}
       </Table.Cell>
-      <Table.Cell class={NARROW_HIDDEN}>
-        {#if usage}
-          <StatusChip kind={loadKind(usage.usedPct)}>{providerLabel(usage.provider)} {Math.round(usage.usedPct)}%</StatusChip>
-        {:else}
-          <span class="text-muted-foreground">—</span>
-        {/if}
+      <Table.Cell class="{NARROW_HIDDEN} {marked}" data-testid={`host-load-${host.label}`}>
+        {#if where === "connected" && live}{@render bars(live.resources.cpuPct, live.resources.memPct, "w-32")}{/if}
       </Table.Cell>
-      <Table.Cell class="text-right tabular-nums {NARROW_HIDDEN}">{state === "online" ? (host.sessions?.length ?? 0) : "—"}</Table.Cell>
-      <Table.Cell class="w-10 text-right">
+      {#if !docked}
+        <Table.Cell class="{NARROW_HIDDEN} {marked}">
+          {#if usage}<StatusChip kind={loadKind(usage.usedPct)}>{providerLabel(usage.provider)} {Math.round(usage.usedPct)}%</StatusChip>{/if}
+        </Table.Cell>
+        <Table.Cell class="text-right tabular-nums {NARROW_HIDDEN} {marked}">{where === "connected" ? (host.sessions?.length ?? 0) : ""}</Table.Cell>
+      {/if}
+      <Table.Cell class="w-10 text-right {marked}">
         {#if data.canManage}
           <DropdownMenu.Root>
             <DropdownMenu.Trigger>
@@ -424,10 +459,16 @@
               {/snippet}
             </DropdownMenu.Trigger>
             <DropdownMenu.Content align="end" class="w-52">
-              <DropdownMenu.Item onSelect={() => editor?.edit(host.id)} data-testid={`host-edit-${host.label}`}><PencilIcon aria-hidden="true" />{i18n.t.dash.hosts.edit}</DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => editor?.install(host.id)} data-testid={`host-install-${host.label}`}><SquareTerminalIcon aria-hidden="true" />{i18n.t.dash.enroll.menu}</DropdownMenu.Item>
+              <!-- A host with no agent yet: the install command is what it needs, so it leads. -->
+              {#if where === "never"}
+                <DropdownMenu.Item onSelect={() => editor?.install(host.id)} data-testid={`host-install-${host.label}`}><SquareTerminalIcon aria-hidden="true" />{i18n.t.dash.enroll.menu}</DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => editor?.edit(host.id)} data-testid={`host-edit-${host.label}`}><PencilIcon aria-hidden="true" />{i18n.t.dash.hosts.edit}</DropdownMenu.Item>
+              {:else}
+                <DropdownMenu.Item onSelect={() => editor?.edit(host.id)} data-testid={`host-edit-${host.label}`}><PencilIcon aria-hidden="true" />{i18n.t.dash.hosts.edit}</DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => editor?.install(host.id)} data-testid={`host-install-${host.label}`}><SquareTerminalIcon aria-hidden="true" />{i18n.t.dash.enroll.menu}</DropdownMenu.Item>
+              {/if}
               <!-- `ahead` gets no update: that host is a developer on a local build. -->
-              {#if offersUpdate(host.agentVersionState)}
+              {#if updateOffered(host)}
                 <DropdownMenu.Item disabled={updateInFlight(host.lastUpdate)} onSelect={() => askUpdate(host)} data-testid={`host-update-${host.label}`}><DownloadIcon aria-hidden="true" />{i18n.t.dash.agent.update}</DropdownMenu.Item>
               {/if}
               <DropdownMenu.Item onSelect={() => void setEnabled(host, !host.enabled)}><PowerIcon aria-hidden="true" />{host.enabled ? i18n.t.dash.hosts.disable : i18n.t.dash.hosts.enable}</DropdownMenu.Item>
@@ -461,6 +502,19 @@
   details={bulkDeleteList}
   onConfirm={runBulkDelete}
 />
+
+{#snippet bars(cpu: number | null | undefined, mem: number | null | undefined, width: string)}
+  <span class="grid {width} grid-cols-[2.25rem_1fr_2.25rem] items-center gap-x-1.5 text-2xs tabular-nums" data-pdmux-host-load>
+    {#each [["CPU", cpu], ["MEM", mem]] as [name, value] (name)}
+      {@const num = typeof value === "number" ? value : null}
+      <span class="text-muted-foreground">{name}</span>
+      <span class="bg-track block h-1 overflow-hidden rounded-full" aria-hidden="true">
+        <span class={["block h-full rounded-full", num == null ? "" : num >= 90 ? "bg-status-danger" : num >= 75 ? "bg-status-warning" : "bg-muted-foreground"]} style={`width:${Math.max(0, Math.min(100, num ?? 0))}%`}></span>
+      </span>
+      <span class="text-end">{pct(num)}</span>
+    {/each}
+  </span>
+{/snippet}
 
 {#snippet selectAllHead()}
   <Checkbox

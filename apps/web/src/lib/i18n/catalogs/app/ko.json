@@ -2413,7 +2413,7 @@
     "hostCount": "호스트 {count}대",
     "addHost": "호스트 추가",
     "hostMenu": "{host} 작업",
-    "hostSettings": "호스트 설정",
+    "hostSettings": "호스트 열기",
     "updateAgent": "에이전트 업데이트",
     "moveUp": "위로 이동",
     "moveDown": "아래로 이동",
@@ -2889,9 +2889,12 @@
       "addressOs": "주소와 OS",
       "load": "CPU와 MEM",
       "usage": "AI 사용량",
-      "sessions": "세션"
+      "sessions": "세션",
+      "state": "상태"
     },
     "noMatch": "맞는 호스트가 없습니다.",
-    "menu": "{host} 작업"
+    "menu": "{host} 작업",
+    "connected": "연결됨",
+    "noAgent": "이 호스트에서 연결된 에이전트가 아직 없어서 보여 줄 수치가 없습니다."
   }
 }

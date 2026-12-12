@@ -392,7 +392,7 @@
           {#if canManage && hostEditor}
             <!-- The same edit panel the hosts page opens (contract §6 rule 4). -->
             <DropdownMenu.Item onSelect={() => hostEditor.edit(host.id)} data-testid="host-menu-edit">
-              <PencilIcon aria-hidden="true" />{i18n.t.dash.hosts.editTitle}
+              <PencilIcon aria-hidden="true" />{i18n.t.dash.hosts.edit}
             </DropdownMenu.Item>
           {/if}
           {#if canManage && host.update && host.update.kind !== "busy"}

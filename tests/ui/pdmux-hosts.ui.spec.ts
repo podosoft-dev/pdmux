@@ -142,8 +142,14 @@ test.describe.serial("pdmux hosts", () => {
     const facts = page.locator("[data-testid='host-facts']");
     await expect(facts).toBeVisible();
     await expect(facts).toContainText("10.9.9.9");
-    // A host that never connected has no last time; it must not print an epoch.
-    await expect(page.locator("[data-testid='host-last-seen']")).not.toHaveText("");
+    // A host that never connected has no last time: the header's state says so, and the
+    // facts leave the time out rather than print an epoch or a dash.
+    await expect(page.getByTestId("host-state")).toContainText(/never connected|연결된 적 없음/i);
+    await expect(page.locator("[data-testid='host-last-seen']")).toHaveCount(0);
+    await expect(facts).not.toContainText("1970");
+    // No readings to show: one sentence and the install command, not four dashes.
+    await expect(page.getByTestId("host-no-agent")).toBeVisible();
+    await expect(page.getByTestId("host-usage-resources")).toHaveCount(0);
   });
 
   test("[TC-PDUI-133] deleting a host requires typing its label", async ({ page }) => {
@@ -394,14 +400,18 @@ test.describe.serial("pdmux hosts", () => {
 
     // The badge is the verdict, not the number: `1.4.0` says nothing without knowing
     // what is published for that host's platform.
-    for (const [name, wording] of [
-      ["mock-current", /current|최신/],
-      ["mock-outdated", /outdated|구버전/],
-      ["mock-ahead", /ahead|앞섬/],
-      ["mock-unknown", /unknown|알 수 없음/],
-      ["mock-incompatible", /incompatible|호환/],
+    // 2026-12 redesign: only a version that needs somebody wears a chip; the others are
+    // the plain number. (Asserted on the agent cell, not the row: the row's label is
+    // `mock-<state>`, which would match its own wording.)
+    for (const [name, chip] of [
+      ["mock-current", false],
+      ["mock-outdated", true],
+      ["mock-ahead", false],
+      ["mock-unknown", false],
+      ["mock-incompatible", true],
     ] as const) {
-      await expect(page.getByRole("row").filter({ hasText: name })).toContainText(wording);
+      const cells = page.getByRole("row").filter({ hasText: name }).locator("[data-testid^='agent-state-']");
+      await expect(cells).toHaveCount(chip ? 1 : 0);
     }
 
     // ⚠ EVERY ROW TICKS, WHATEVER ITS VERSION SAYS. These were disabled on the version
@@ -539,17 +549,20 @@ test.describe.serial("pdmux hosts", () => {
     await expect(row("mock-loopback")).not.toContainText("127.0.0.1");
     // Both the loopback and the absent one land in the same honest place — unless the
     // host itself answered, which is the whole point of asking it.
+    // (2026-12 redesign: an empty fact is left blank, not drawn as a dash; the OS stays.)
+    const cell = (name: string) => page.getByTestId(`host-address-${name}`);
     for (const name of ["mock-loopback", "mock-nowhere"]) {
-      await expect(row(name).locator("td").nth(2)).toHaveText("—");
+      await expect(cell(name)).toHaveText("linux");
     }
-    await expect(row("mock-reported").locator("td").nth(2)).toHaveText("172.31.6.118");
-    await expect(row("mock-both").locator("td").nth(2)).toHaveText("build-01.internal");
+    await expect(cell("mock-reported")).toHaveText("172.31.6.118 · linux");
+    await expect(cell("mock-both")).toHaveText("build-01.internal · linux");
 
     // A finished update says nothing the two cells beside it have not already said...
     await expect(row("mock-loopback")).not.toContainText(/updated|업데이트됨/);
     await expect(row("mock-loopback").locator("[data-testid^='agent-update-status-']")).toHaveCount(0);
     await expect(row("mock-loopback")).toContainText("1.5.0");
-    await expect(row("mock-loopback")).toContainText(/current|최신/);
+    // A current agent is a plain version: the one chip left in that column is the warning.
+    await expect(row("mock-loopback")).not.toContainText(/current|최신/);
     // ...while a running one is the only report there is.
     await expect(row("mock-busy").locator("[data-testid^='agent-update-status-']")).toBeVisible();
     await expect(row("mock-busy")).toContainText("40");
@@ -784,7 +797,8 @@ test.describe.serial("pdmux hosts", () => {
     await expect(caughtUp).not.toContainText("NOT_NEWER");
     await expect(caughtUp.locator("[data-testid^='agent-update-status-']")).toHaveCount(0);
     // The row still says what it IS — only the spent alarm goes.
-    await expect(caughtUp).toContainText(/current|최신/);
+    // Current is the plain number now (2026-12 redesign): no chip at all.
+    await expect(caughtUp.locator("[data-testid^='agent-state-']")).toHaveCount(0);
     await expect(caughtUp).toContainText("0.1.1");
   });
 
@@ -877,16 +891,17 @@ test.describe.serial("pdmux hosts", () => {
     // It is a marker, not grey text the eye slides over.
     const never = page.locator("[data-testid='host-never-mock-fresh-install']");
     await expect(never).toBeVisible();
-    await expect(never).toContainText(/Never connected|접속한 적 없음/);
+    await expect(never).toContainText(/never connected|연결된 적 없음/i);
     // ...and it is about `lastSeenAt`, not about being offline: the 40-day-old host
     // does not get one. Without this the marker could be painted on every row.
     await expect(page.locator("[data-testid='host-never-mock-quiet']")).toHaveCount(0);
     await expect(page.locator("[data-testid='host-never-mock-live']")).toHaveCount(0);
 
-    // Both still say "offline" in the state column — see the note above.
-    for (const label of ["mock-quiet", "mock-fresh-install"]) {
-      await expect(page.getByRole("row").filter({ hasText: label })).toContainText(/offline|오프라인/);
-    }
+    // 2026-12 redesign: the state column says which kind of absent, in words — the host
+    // that went quiet with its age, the one that never spoke as never connected.
+    await expect(page.getByTestId("host-state-mock-quiet")).toContainText(/disconnected 40d|연결 끊김 40일|40/i);
+    await expect(page.getByTestId("host-state-mock-quiet")).not.toContainText(/never|없음/i);
+    await expect(page.getByTestId("host-state-mock-live")).toContainText(/connected|연결됨/i);
 
     // The filter: second select in the toolbar, committed with the others on Search.
     const seenFilter = page.locator("[data-testid='hosts-panel'] button[data-slot='select-trigger']").nth(1);

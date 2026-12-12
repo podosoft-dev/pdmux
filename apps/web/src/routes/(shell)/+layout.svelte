@@ -420,12 +420,13 @@
        Collapsing the sidebar is a dashboard choice; other pages keep the fleet visible. -->
   <main
   bind:this={shellElement}
-  class="pdmux pdmux-shell min-h-0 flex-1"
+  class={["pdmux pdmux-shell min-h-0 flex-1", hostEditor.mode ? "min-[1200px]:pe-[480px]" : ""]}
   data-testid="dashboard-shell"
   data-sidebar={listShown ? "open" : "hidden"}
   data-list-float={onTerminals && shell.overlay && shell.listFloating ? "open" : "closed"}
   data-dock={dockOpen ? "open" : "closed"}
   data-view={view}
+  data-edit-panel={hostEditor.mode ? "open" : "closed"}
   data-keyboard={keyboard.open ? "open" : "closed"}
   style="height:auto;--pdmux-rail:56px;--pdmux-left:{LIST_WIDTH}px;--pdmux-dock-top:{TOOLBAR_HEIGHT}px;--pdmux-right:{layout.dockWidth}px"
 >
