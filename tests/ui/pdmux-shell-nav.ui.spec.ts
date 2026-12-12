@@ -64,11 +64,18 @@ test("[TC-PDWEB-060] the rail is on screen and each entry leads where it says", 
   await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
 
   // Workflows is the list, and the rail says where you are.
-  await page.getByTestId("shell-nav-workflows").click();
-  await expect(page).toHaveURL(/\/workflows$/);
-  await expect(page.getByTestId("workflows-title")).toBeVisible();
-  await expect(page.getByTestId("shell-nav-workflows")).toHaveAttribute("aria-current", "page");
-  await expect(page.getByTestId("shell-nav-dashboard")).not.toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("shell-nav-workflows")).toHaveAttribute("href", "/workflows");
+  // The mock rewrites what the page is told, not what the server does: with the server's switch
+  // off, the /workflows load itself turns the visit away (as it should), so the visit is only
+  // made where the switch is really on. The switch is read, never written.
+  const capabilities = (await (await page.request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
+  if (capabilities.appFlags?.workflowsEnabled) {
+    await page.getByTestId("shell-nav-workflows").click();
+    await expect(page).toHaveURL(/\/workflows$/);
+    await expect(page.getByTestId("workflows-title")).toBeVisible();
+    await expect(page.getByTestId("shell-nav-workflows")).toHaveAttribute("aria-current", "page");
+    await expect(page.getByTestId("shell-nav-dashboard")).not.toHaveAttribute("aria-current", "page");
+  }
 
   // The product mark leads home.
   await page.getByTestId("shell-brand-home").click();
