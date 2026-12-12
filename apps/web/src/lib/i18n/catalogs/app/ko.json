@@ -2259,7 +2259,9 @@
         "retry": "{name} 님이 {node} 를 다시 시도했습니다",
         "skip": "{name} 님이 {node} 를 건너뛰었습니다",
         "continue": "{name} 님이 {node} 다음으로 이어 갔습니다: CLI 가 준비돼 있었습니다"
-      }
+      },
+      "graphLarge": "크게 보기",
+      "graphSmall": "작게 보기"
     },
     "session": {
       "view": "터미널 보기",

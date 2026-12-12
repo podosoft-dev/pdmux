@@ -1,5 +1,4 @@
 <script lang="ts">
-  import LabelIcon from "#lib/components/label-icon.svelte";
   /**
    * One run: its graph with each node's step, the questions it waits on, its timeline,
    * and a way to stop it.
@@ -22,8 +21,9 @@
   import { MediaQuery } from "svelte/reactivity";
   import { SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
   import { toast } from "svelte-sonner";
-  import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
-  import HistoryIcon from "@lucide/svelte/icons/history";
+  import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
+  import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
+  import Minimize2Icon from "@lucide/svelte/icons/minimize-2";
   import CircleStopIcon from "@lucide/svelte/icons/circle-stop";
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PencilIcon from "@lucide/svelte/icons/pencil";
@@ -35,7 +35,7 @@
   import ArrowDownToLineIcon from "@lucide/svelte/icons/arrow-down-to-line";
   import type { WorkflowDefinition } from "@pdmux/core";
   import * as Alert from "#lib/components/ui/alert/index.js";
-  import { Badge } from "#lib/components/ui/badge/index.js";
+  import ListToggle from "#lib/workflows/components/list-toggle.svelte";
   import WorkflowListColumn from "#lib/workflows/components/workflow-list-column.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
@@ -67,6 +67,18 @@
   /** The shell's phone layout: one column, and the node panel docks under the page. */
   const phone = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`, untrack(() => data.phoneHint));
 
+  /** The graph card widened to the page (its 「enlarge」 button); not kept across visits. */
+  let graphWide = $state(false);
+  /**
+   * The 320px card opens a larger graph at a readable zoom, not shrunk to fit, so the step in
+   * focus is panned into it: on open, on a new focus, and when the card changes size.
+   */
+  let revealKey = $state(0);
+  $effect(() => {
+    void focusNode;
+    void graphWide;
+    untrack(() => revealKey++);
+  });
   let run = $state<WorkflowRunDetail>(untrack(() => data.run));
   $effect(() => {
     const loaded = data.run;
@@ -253,107 +265,125 @@
 <div class="flex h-full min-h-0" data-pdmux-region="page">
 <WorkflowListColumn current={run.workflowId} />
 <div class={["flex h-full min-h-0 min-w-0 flex-1", phone.current ? "flex-col" : "flex-row"]} data-testid="workflow-run-page" data-run-id={run.id} data-status={run.status}>
-<div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4">
-  <div class="flex shrink-0 flex-wrap items-center gap-2">
-    <div class="flex min-w-0 basis-full items-center gap-2 sm:max-w-[60%] sm:basis-auto">
-      <Button href={`/workflows/${run.workflowId}?tab=runs`} variant="outline" size="sm" class="size-11 shrink-0 p-0 sm:h-7 sm:w-auto sm:px-2.5 pointer-coarse:h-11" aria-label={copy.runView.back} data-testid="workflow-run-back">
-        <ArrowLeftIcon class="size-4" aria-hidden="true" /><span class="hidden sm:inline">{copy.runView.back}</span>
-      </Button>
-      <h1 class="flex min-w-0 items-center gap-2 text-lg font-semibold sm:text-xl" data-testid="workflow-run-title"><LabelIcon icon={HistoryIcon} size="page" class="size-5" /><span class="min-w-0 truncate">{run.workflowName ?? copy.runView.title}</span></h1>
-    </div>
-    <div class="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+<div class="flex min-h-0 min-w-0 flex-1 flex-col">
+  <!--
+    One 48px row, like the editor's: the list's button, back, the workflow's name, the run's
+    state and time, and the run's own actions. A phone gives the title its own 44px row.
+  -->
+  <header class="flex shrink-0 flex-wrap items-center gap-x-2 border-b px-2 min-[900px]:h-12 min-[900px]:flex-nowrap min-[900px]:pr-3" data-testid="workflow-run-header">
+    <ListToggle />
+    <Button href={`/workflows/${run.workflowId}?tab=runs`} variant="ghost" size="icon" class="size-11 shrink-0 min-[900px]:size-8" aria-label={copy.runView.back} title={copy.runView.back} data-testid="workflow-run-back">
+      <ChevronLeftIcon class="size-5 min-[900px]:size-4" aria-hidden="true" />
+    </Button>
+    <h1 class="min-w-0 flex-1 truncate text-base font-semibold min-[900px]:flex-initial" title={run.workflowName ?? copy.runView.title} data-testid="workflow-run-title">{run.workflowName ?? copy.runView.title}</h1>
+    <!-- On a phone the state takes the second row, and the actions stay on the title's. -->
+    <div class="order-last flex min-w-0 basis-full items-center gap-2 pb-1 pl-2 text-xs min-[900px]:order-none min-[900px]:basis-auto min-[900px]:pb-0 min-[900px]:pl-0">
       <RunStatus status={run.status} />
-      <Badge variant="secondary">{fmt(copy.runView.version, { version: run.version })}</Badge>
-      <span class="text-muted-foreground tabular-nums" data-testid="workflow-run-elapsed">
+      <span class="text-muted-foreground shrink-0 tabular-nums" data-testid="workflow-run-version">{fmt(copy.runView.version, { version: run.version })}</span>
+      <span class="text-muted-foreground min-w-0 truncate tabular-nums" data-testid="workflow-run-elapsed">
         {fmt(active ? copy.runView.running : copy.runView.took, { time: formatElapsed(runElapsedMs(run, now), copy.elapsed) })}
       </span>
-      <span class="text-muted-foreground hidden md:inline">{fmt(copy.runView.started, { time: formatFlowDateTime(run.createdAt, i18n.locale) })}</span>
+      <span class="text-muted-foreground hidden truncate lg:inline">{fmt(copy.runView.started, { time: formatFlowDateTime(run.createdAt, i18n.locale) })}</span>
     </div>
     {#if active && mayCancel}
-      <div class="ms-auto flex flex-wrap items-center gap-2">
+      <div class="ms-auto flex shrink-0 items-center gap-2">
         {#if run.status === "running"}
-          <Button variant="outline" size="sm" class="pointer-coarse:h-11" disabled={busy} onclick={() => void change(() => workflowsApi.pauseRun(run.id, run.revision), copy.runView.paused)} data-testid="workflow-run-pause">
-            <PauseIcon class="size-4" aria-hidden="true" />{copy.runView.pause}
+          <Button variant="outline" size="sm" class="pointer-coarse:h-11 max-[899px]:w-11 max-[899px]:px-0" title={copy.runView.pause} disabled={busy} onclick={() => void change(() => workflowsApi.pauseRun(run.id, run.revision), copy.runView.paused)} data-testid="workflow-run-pause">
+            <PauseIcon class="size-4" aria-hidden="true" /><span class="max-[899px]:sr-only">{copy.runView.pause}</span>
           </Button>
         {:else if run.status === "paused"}
-          <Button variant="outline" size="sm" class="pointer-coarse:h-11" disabled={busy} onclick={() => void change(() => workflowsApi.resumeRun(run.id, run.revision), copy.runView.resumed)} data-testid="workflow-run-resume">
-            <PlayIcon class="size-4" aria-hidden="true" />{copy.runView.resume}
+          <Button variant="outline" size="sm" class="pointer-coarse:h-11 max-[899px]:w-11 max-[899px]:px-0" title={copy.runView.resume} disabled={busy} onclick={() => void change(() => workflowsApi.resumeRun(run.id, run.revision), copy.runView.resumed)} data-testid="workflow-run-resume">
+            <PlayIcon class="size-4" aria-hidden="true" /><span class="max-[899px]:sr-only">{copy.runView.resume}</span>
           </Button>
         {/if}
-        <Button variant="outline" size="sm" class="text-destructive pointer-coarse:h-11" onclick={() => (cancelOpen = true)} data-testid="workflow-run-cancel">
-          <CircleStopIcon class="size-4" aria-hidden="true" />{copy.runView.cancel}
+        <Button variant="outline" size="sm" class="text-destructive pointer-coarse:h-11 max-[899px]:w-11 max-[899px]:px-0" title={copy.runView.cancel} onclick={() => (cancelOpen = true)} data-testid="workflow-run-cancel">
+          <CircleStopIcon class="size-4" aria-hidden="true" /><span class="max-[899px]:sr-only">{copy.runView.cancel}</span>
         </Button>
       </div>
     {/if}
-  </div>
-
-  {#if stale}
-    <Alert.Root variant="destructive" class="shrink-0" data-testid="workflow-run-stale"><Alert.Description>{copy.runView.loadFailed}</Alert.Description></Alert.Root>
-  {/if}
-  {#if run.status === "paused"}
-    <p class="text-muted-foreground shrink-0 text-sm" data-testid="workflow-run-paused">{copy.runView.pausedNotice}</p>
-  {/if}
-  {#if run.message && !active}
-    <p class={["shrink-0 text-sm", run.status === "failed" ? "text-destructive" : "text-muted-foreground"]} data-testid="workflow-run-message">
-      {#if run.code}<span class="font-mono text-xs">{run.code}</span> · {/if}{run.message}
-    </p>
-  {/if}
-
-  {#if waiting.length > 0}
-    <section class="grid shrink-0 gap-2" aria-label={copy.runView.approvals} data-testid="workflow-run-approvals">
-      {#each waiting as approval (approval.stepId)}
-        <ApprovalCard {approval} onAnswered={() => void reload()} />
-      {/each}
-    </section>
-  {/if}
+  </header>
 
   <!--
-    Below `lg` the graph, the step and the timeline stack and the page scrolls; beside
-    each other on a wide screen, the side column scrolls on its own so the graph stays put.
+    What asks for a person comes first: the questions, the step in focus with what can be
+    changed, then the timeline. The graph is a 320px card beside them (2026-12 redesign) and
+    can be widened; below the shell's phone width everything is one column, graph last.
   -->
-  <div class="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
-    <div class="bg-background h-80 shrink-0 overflow-hidden rounded-md border lg:h-auto lg:min-h-80 lg:flex-1" data-testid="workflow-run-canvas">
-      {#if definition}
-        <WorkflowCanvas {definition} issues={noIssues} statuses={marks} onNodeClick={(id) => (selected = id)} />
-      {:else}
-        <p class="text-muted-foreground p-4 text-sm">{copy.loadFailed}</p>
+  <div class="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4" data-testid="workflow-run-scroll">
+    <div class={["grid min-w-0 gap-4", graphWide ? "grid-cols-1" : "min-[900px]:grid-cols-[minmax(0,1fr)_320px]"]}>
+      <div class="grid min-w-0 content-start gap-4" data-testid="workflow-run-main">
+      {#if stale}
+        <Alert.Root variant="destructive" class="shrink-0" data-testid="workflow-run-stale"><Alert.Description>{copy.runView.loadFailed}</Alert.Description></Alert.Root>
       {/if}
-    </div>
-    <aside class="grid min-w-0 shrink-0 content-start gap-4 lg:w-96 lg:overflow-y-auto" data-testid="workflow-run-side">
-      <div class="bg-card grid gap-3 rounded-md border p-3">
-        <RunStepDetail step={focusStep} node={focusDef} session={focusSession} {now} />
-        {#if focusEditable || focusRecoverable}
-          <div class="flex min-w-0 flex-wrap gap-2 border-t pt-3" role="group" aria-label={copy.runView.changeActions} data-testid="workflow-step-actions">
-            {#if focusRecoverable}
-              <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); retryOpen = true; }} data-testid="workflow-step-retry">
-                <RotateCwIcon class="size-4" aria-hidden="true" />{copy.runView.retry}
-              </Button>
-              <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); skipOpen = true; }} data-testid="workflow-step-skip">
-                <SkipForwardIcon class="size-4" aria-hidden="true" />{copy.runView.skip}
-              </Button>
-            {/if}
-            {#if focusEditable}
-              <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={openEditor} data-testid="workflow-step-edit">
-                <PencilIcon class="size-4" aria-hidden="true" />{copy.runView.edit}
-              </Button>
-              <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void insert("before")} data-testid="workflow-step-insert-before">
-                <ArrowUpToLineIcon class="size-4" aria-hidden="true" />{copy.runView.insertBefore}
-              </Button>
-              <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void insert("after")} data-testid="workflow-step-insert-after">
-                <ArrowDownToLineIcon class="size-4" aria-hidden="true" />{copy.runView.insertAfter}
-              </Button>
-              <Button size="sm" variant="outline" class="text-destructive pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); deleteOpen = true; }} data-testid="workflow-step-delete">
-                <TrashIcon class="size-4" aria-hidden="true" />{copy.runView.deleteStep}
-              </Button>
+      {#if run.status === "paused"}
+        <p class="text-muted-foreground shrink-0 text-sm" data-testid="workflow-run-paused">{copy.runView.pausedNotice}</p>
+      {/if}
+      {#if run.message && !active}
+        <p class={["shrink-0 text-sm", run.status === "failed" ? "text-destructive" : "text-muted-foreground"]} data-testid="workflow-run-message">
+          {#if run.code}<span class="font-mono text-xs">{run.code}</span> · {/if}{run.message}
+        </p>
+      {/if}
+
+      {#if waiting.length > 0}
+        <section class="grid shrink-0 gap-2" aria-label={copy.runView.approvals} data-testid="workflow-run-approvals">
+          {#each waiting as approval (approval.stepId)}
+            <ApprovalCard {approval} onAnswered={() => void reload()} />
+          {/each}
+        </section>
+      {/if}
+        <section class="bg-card grid min-w-0 gap-3 rounded-lg border p-3" aria-label={copy.runView.step} data-testid="workflow-run-step">
+          <RunStepDetail step={focusStep} node={focusDef} session={focusSession} {now} />
+          {#if focusEditable || focusRecoverable}
+            <div class="flex min-w-0 flex-wrap gap-2 border-t pt-3" role="group" aria-label={copy.runView.changeActions} data-testid="workflow-step-actions">
+              {#if focusRecoverable}
+                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); retryOpen = true; }} data-testid="workflow-step-retry">
+                  <RotateCwIcon class="size-4" aria-hidden="true" />{copy.runView.retry}
+                </Button>
+                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); skipOpen = true; }} data-testid="workflow-step-skip">
+                  <SkipForwardIcon class="size-4" aria-hidden="true" />{copy.runView.skip}
+                </Button>
+              {/if}
+              {#if focusEditable}
+                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={openEditor} data-testid="workflow-step-edit">
+                  <PencilIcon class="size-4" aria-hidden="true" />{copy.runView.edit}
+                </Button>
+                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void insert("before")} data-testid="workflow-step-insert-before">
+                  <ArrowUpToLineIcon class="size-4" aria-hidden="true" />{copy.runView.insertBefore}
+                </Button>
+                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void insert("after")} data-testid="workflow-step-insert-after">
+                  <ArrowDownToLineIcon class="size-4" aria-hidden="true" />{copy.runView.insertAfter}
+                </Button>
+                <Button size="sm" variant="outline" class="text-destructive pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); deleteOpen = true; }} data-testid="workflow-step-delete">
+                  <TrashIcon class="size-4" aria-hidden="true" />{copy.runView.deleteStep}
+                </Button>
+              {/if}
+            </div>
+          {/if}
+        </section>
+        <section class="grid min-w-0 gap-1" data-testid="workflow-run-timeline">
+          <h2 class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.timeline}</h2>
+          <RunTimeline steps={run.steps} changes={run.changes ?? []} {definition} original={data.definition} selected={focusNode} {now} onSelect={(nodeId) => (selected = nodeId)} />
+        </section>
+      </div>
+      <aside class={["grid min-w-0 content-start gap-3", graphWide && "-order-1"]} data-testid="workflow-run-side">
+        <section class="bg-card grid min-w-0 overflow-hidden rounded-lg border" aria-labelledby="workflow-run-graph-title">
+          <div class="flex h-10 items-center gap-2 border-b pr-1 pl-3">
+            <h2 id="workflow-run-graph-title" class="text-muted-foreground min-w-0 flex-1 truncate text-xs font-medium uppercase">{copy.runView.canvas}</h2>
+            <Button variant="ghost" size="sm" class="hidden h-8 min-[900px]:inline-flex" aria-pressed={graphWide} onclick={() => (graphWide = !graphWide)} data-testid="workflow-run-graph-size">
+              {#if graphWide}<Minimize2Icon class="size-4" aria-hidden="true" />{copy.runView.graphSmall}{:else}<Maximize2Icon class="size-4" aria-hidden="true" />{copy.runView.graphLarge}{/if}
+            </Button>
+          </div>
+          <div class={["bg-background min-w-0", graphWide ? "h-[max(24rem,calc(100dvh-14rem))]" : "h-80"]} data-testid="workflow-run-canvas">
+            {#if definition}
+              {#key graphWide}
+                <WorkflowCanvas {definition} issues={noIssues} statuses={marks} reveal={focusNode ? { id: focusNode, key: revealKey } : null} onNodeClick={(id) => (selected = id)} />
+              {/key}
+            {:else}
+              <p class="text-muted-foreground p-4 text-sm">{copy.loadFailed}</p>
             {/if}
           </div>
-        {/if}
-      </div>
-      <section class="grid min-w-0 gap-1">
-        <h2 class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.timeline}</h2>
-        <RunTimeline steps={run.steps} changes={run.changes ?? []} {definition} original={data.definition} selected={focusNode} {now} onSelect={(nodeId) => (selected = nodeId)} />
-      </section>
-    </aside>
+        </section>
+      </aside>
+    </div>
   </div>
 </div>
 {#if editing && sheetOpen}

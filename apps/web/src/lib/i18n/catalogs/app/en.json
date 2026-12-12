@@ -2259,7 +2259,9 @@
         "retry": "{name} tried {node} again",
         "skip": "{name} skipped {node}",
         "continue": "{name} carried on past {node}: the CLI was ready"
-      }
+      },
+      "graphLarge": "Enlarge",
+      "graphSmall": "Shrink"
     },
     "session": {
       "view": "View terminal",

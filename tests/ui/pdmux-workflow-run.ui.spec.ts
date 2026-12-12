@@ -91,15 +91,15 @@ test("[TC-PDFLOW-015] a run's screen shows each node's step and time, answers it
     // An approval's branch reads as its option's label, not its id.
     await expect(page.locator('[data-testid="workflow-edge-label"]')).toHaveText(["Ship it", "Hold"]);
 
-    // The graph and the side panel are laid out beside each other, neither squeezed to nothing.
+    // The questions and the timeline lead; the graph is a 320px card beside them.
     const layout = await page.evaluate(() => {
       const box = (id: string): DOMRect => document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect();
-      return { canvas: box("workflow-run-canvas").toJSON() as DOMRect, side: box("workflow-run-side").toJSON() as DOMRect, scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth };
+      return { main: box("workflow-run-main").toJSON() as DOMRect, canvas: box("workflow-run-canvas").toJSON() as DOMRect, side: box("workflow-run-side").toJSON() as DOMRect, scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth };
     });
-    expect(layout.canvas.width).toBeGreaterThan(400);
-    expect(layout.canvas.height).toBeGreaterThan(300);
-    expect(layout.side.width).toBeGreaterThan(300);
-    expect(layout.side.left).toBeGreaterThanOrEqual(layout.canvas.right);
+    expect(layout.main.width).toBeGreaterThan(400);
+    expect(Math.round(layout.side.width)).toBe(320);
+    expect(layout.canvas.height).toBeGreaterThanOrEqual(300);
+    expect(layout.side.left).toBeGreaterThanOrEqual(layout.main.right);
     expect(layout.scroll).toBeLessThanOrEqual(layout.client);
 
     // The step the run is on is open in the panel, with what it waits for.

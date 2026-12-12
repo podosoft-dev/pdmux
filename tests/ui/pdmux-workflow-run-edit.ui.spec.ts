@@ -86,14 +86,14 @@ test("[TC-PDFLOW-017] a person edits, inserts before and deletes steps still ahe
     await select(page, "ask");
     await expect(page.getByTestId("workflow-step-actions")).toHaveCount(0);
 
-    // A step ahead offers every change, laid out inside the side column.
+    // A step ahead offers every change, laid out inside the main column.
     await select(page, "note");
     const actions = page.getByTestId("workflow-step-actions");
     await expect(actions.getByRole("button")).toHaveCount(4);
     const box = await page.evaluate(() => {
       const rect = (selector: string): DOMRect => document.querySelector(selector)!.getBoundingClientRect().toJSON() as DOMRect;
       const buttons = [...document.querySelectorAll('[data-testid="workflow-step-actions"] button')].map((button) => button.getBoundingClientRect().toJSON() as DOMRect);
-      return { side: rect('[data-testid="workflow-run-side"]'), actions: rect('[data-testid="workflow-step-actions"]'), buttons, scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth };
+      return { side: rect('[data-testid="workflow-run-main"]'), actions: rect('[data-testid="workflow-step-actions"]'), buttons, scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth };
     });
     expect(box.actions.width).toBeGreaterThan(200);
     expect(box.actions.left).toBeGreaterThanOrEqual(box.side.left);
