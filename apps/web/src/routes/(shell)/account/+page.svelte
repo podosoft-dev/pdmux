@@ -35,8 +35,11 @@
 <!-- The shell owns the viewport, so this column owns its own scrolling (ARCHITECTURE §7). -->
 <div class="flex min-h-0 flex-col gap-4 overflow-y-auto p-6" data-testid="account-panel" data-pdmux-region="page">
   <PageHeading icon={UserIcon} title={i18n.t.account.title} />
-  <!-- The forms read better at a measure than stretched across a wide column. -->
-  <div class="w-full max-w-5xl [&>div>h1]:hidden">
+  <!-- The forms read better at a measure than stretched across a wide column. The managed
+       page's own header is hidden: the heading above already names it, with the shell's back
+       button. Matched by its slot, not its markup, which PodoKit changed once already (an
+       `h1` until 1.13, the shared page header since). -->
+  <div class="w-full max-w-5xl [&_[data-slot=page-header]]:hidden">
     {#if account}<AccountPage data={account} />{/if}
   </div>
 </div>
