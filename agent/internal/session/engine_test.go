@@ -20,9 +20,13 @@ func factory(cols, rows int, directory string) (session.Process, error) {
 	return term.Spawn(term.Spec{File: resolved.File, Args: resolved.Args, Cols: cols, Rows: rows, Dir: directory})
 }
 
+// eventually returns as soon as the condition holds, so its deadline costs nothing on
+// a fast machine. It was 5 s, and a GitHub-hosted Windows runner missed it twice with the
+// agent unchanged: [TC-PDUI-237] in 2026-10 and [TC-PDTERM-026] in the v0.19.0 release,
+// each passing again on a rerun. ConPTY start and teardown there take seconds.
 func eventually(t *testing.T, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		if condition() {
 			return
