@@ -9,16 +9,12 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import UserAvatar from "#lib/components/user-avatar.svelte";
-  import ProfileIdentity from "#lib/dashboard/components/profile-identity.svelte";
+  import UserMenuItems from "#lib/dashboard/components/user-menu-items.svelte";
   import UserIcon from "@lucide/svelte/icons/user";
   import LogInIcon from "@lucide/svelte/icons/log-in";
-  import LogOutIcon from "@lucide/svelte/icons/log-out";
-  import ShieldIcon from "@lucide/svelte/icons/shield";
-  import ShellUserTheme from "#lib/dashboard/components/shell-user-theme.svelte";
   import { desktopConnection, type DesktopStatusView } from "#lib/desktop.js";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import { getI18n } from "#lib/i18n/index.js";
-  import { APP_VERSION } from "#lib/version.js";
   let { desktopStatus, variant = "rail" }: { desktopStatus: DesktopStatusView; user?: unknown; canManage?: boolean; variant?: "row" | "rail" } = $props();
   const i18n = getI18n();
   const shell = useShellState();
@@ -73,21 +69,21 @@
 <DropdownMenu.Root>
   <DropdownMenu.Trigger>{#snippet child({ props })}<Button {...props} variant="ghost" size="icon" class="rounded-full" title={user?.name ?? i18n.t.desktop.profile.signedOut} aria-label={i18n.t.dash.userMenu} data-testid="shell-user">{#if user}<UserAvatar {user} class="size-6" />{:else}<span class="bg-muted flex size-6 items-center justify-center rounded-full"><UserIcon class="size-4" /></span>{/if}</Button>{/snippet}</DropdownMenu.Trigger>
   <DropdownMenu.Content align="end" side={variant === "rail" ? "right" : "top"} sideOffset={variant === "rail" ? RAIL_GAP : 4} class="w-64" data-testid="shell-user-menu">
-    {#if user}<DropdownMenu.Label class="flex items-center gap-2 py-1.5 font-normal" data-testid="shell-user-identity"><ProfileIdentity {user} /></DropdownMenu.Label>
-    {:else}<DropdownMenu.Label class="text-muted-foreground font-normal">{i18n.t.desktop.profile.signedOut}</DropdownMenu.Label><DropdownMenu.Item disabled={busy} onSelect={signIn} data-testid="shell-user-signin"><LogInIcon class="mr-2 size-4" />{i18n.t.desktop.profile.signIn}</DropdownMenu.Item>{/if}
-    <DropdownMenu.Separator />
-    <!-- The web menu's parts in the web menu's order (`shell-user-menu.svelte`): no navigation, the
-         rail beside it has the places and the settings gear. -->
-    <ShellUserTheme />
-    <DropdownMenu.Separator />
-    {#if user}
-      <DropdownMenu.Item disabled={busy} onSelect={() => openAccount("account")} data-testid="shell-user-account"><UserIcon class="mr-2 size-4" />{i18n.t.nav.account}</DropdownMenu.Item>
-      {#if admin}<DropdownMenu.Item disabled={busy} onSelect={() => openAccount("admin")} data-testid="shell-user-admin"><ShieldIcon class="mr-2 size-4" />{i18n.t.dash.adminConsole}</DropdownMenu.Item>{/if}
-      <DropdownMenu.Separator />
-      <DropdownMenu.Item disabled={busy} onSelect={() => run(async () => { await desktopConnection()?.disconnect(); })} data-testid="shell-user-signout"><LogOutIcon class="mr-2 size-4" />{i18n.t.nav.signOut}</DropdownMenu.Item>
-    {/if}
-    <DropdownMenu.Separator />
-    <DropdownMenu.Label class="text-muted-foreground text-xs font-normal" data-testid="shell-user-version">PDMux v{APP_VERSION}</DropdownMenu.Label>
+    <!-- The web menu's list (`user-menu-items.svelte`) with the desktop's own actions: the account
+         opens in the browser, signing out disconnects from the server, and a sign-in when nobody is. -->
+    <UserMenuItems
+      user={user ?? null}
+      {admin}
+      {busy}
+      onAccount={() => openAccount("account")}
+      onAdmin={() => openAccount("admin")}
+      onSignOut={() => void run(async () => { await desktopConnection()?.disconnect(); })}
+    >
+      {#snippet signedOut()}
+        <DropdownMenu.Label class="text-muted-foreground font-normal">{i18n.t.desktop.profile.signedOut}</DropdownMenu.Label>
+        <DropdownMenu.Item disabled={busy} onSelect={signIn} data-testid="shell-user-signin"><LogInIcon class="mr-2 size-4" />{i18n.t.desktop.profile.signIn}</DropdownMenu.Item>
+      {/snippet}
+    </UserMenuItems>
   </DropdownMenu.Content>
 </DropdownMenu.Root>
 <Dialog.Root open={loginOpen} onOpenChange={open => { if (!open) void closeLogin(); }}>

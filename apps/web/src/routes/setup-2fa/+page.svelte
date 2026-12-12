@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { signOut } from "#lib/sign-out.js";
   import LabelIcon from "#lib/components/label-icon.svelte";
   import ShieldCheckIcon from "@lucide/svelte/icons/shield-check";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
@@ -78,10 +79,6 @@
     URL.revokeObjectURL(url);
   }
 
-  async function signOut(): Promise<void> {
-    await api.auth.signOut();
-    await goto("/login", { invalidateAll: true });
-  }
 </script>
 
 <div class="flex min-h-svh items-center justify-center p-4">

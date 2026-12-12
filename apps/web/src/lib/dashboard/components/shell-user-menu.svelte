@@ -27,17 +27,13 @@
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import ProfileIdentity from "./profile-identity.svelte";
+  import UserMenuItems from "./user-menu-items.svelte";
+  import { signOut } from "#lib/sign-out.js";
   import UserAvatar from "#lib/components/user-avatar.svelte";
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
-  import LogOutIcon from "@lucide/svelte/icons/log-out";
-  import ShieldIcon from "@lucide/svelte/icons/shield";
-  import UserIcon from "@lucide/svelte/icons/user";
-  import ShellUserTheme from "./shell-user-theme.svelte";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import { useSettings } from "#lib/settings/settings-state.svelte.js";
-  import { api } from "#lib/api.js";
   import { getI18n } from "#lib/i18n/index.js";
-  import { APP_VERSION } from "#lib/version.js";
   import type { SessionUser } from "../../../app.d.ts";
 
   let {
@@ -74,10 +70,6 @@
   /** A finger needs 44px; a pointer keeps shadcn's row. */
   const ITEM = "pointer-coarse:min-h-11";
 
-  async function signOut(): Promise<void> {
-    await api.auth.signOut();
-    await goto("/", { invalidateAll: true });
-  }
 </script>
 
 <DropdownMenu.Root>
@@ -131,47 +123,23 @@
     class={row ? "w-(--bits-dropdown-menu-anchor-width) min-w-56" : "w-56"}
     data-testid="shell-user-menu"
   >
-    {#if !row}
-      <!-- The identity the avatar gave up. It is a `Label`, not an `Item`: it answers a
-           question, nothing here is clickable. The phone's footer row shows it already. -->
-      <DropdownMenu.Label class="flex items-center gap-2 py-1.5 font-normal" data-testid="shell-user-identity">
-        <ProfileIdentity {user} />
-      </DropdownMenu.Label>
-      <DropdownMenu.Separator />
-    {/if}
-    <ShellUserTheme itemClass={ITEM} />
-    <DropdownMenu.Separator />
     {#if head && settings}
+      <!-- The phone home has no rail, so its avatar also opens the settings the rail's gear gives. -->
       <DropdownMenu.Item class={ITEM} onSelect={() => settings.show()} data-testid="shell-user-settings">
         <SettingsIcon class="mr-2 size-4" /> {i18n.t.shellNav.settings}
       </DropdownMenu.Item>
+      <DropdownMenu.Separator />
     {/if}
-    <DropdownMenu.Item class={ITEM} onSelect={() => goto("/account")} data-testid="shell-user-account">
-      <UserIcon class="mr-2 size-4" /> {i18n.t.nav.account}
-    </DropdownMenu.Item>
-    {#if isAdmin}
-      <DropdownMenu.Item class={ITEM} onSelect={() => goto("/admin")} data-testid="shell-user-admin">
-        <ShieldIcon class="mr-2 size-4" /> {i18n.t.dash.adminConsole}
-      </DropdownMenu.Item>
-    {/if}
-    <DropdownMenu.Separator />
-    <DropdownMenu.Item class={ITEM} onSelect={signOut} data-testid="shell-user-signout">
-      <LogOutIcon class="mr-2 size-4" /> {i18n.t.nav.signOut}
-    </DropdownMenu.Item>
-    <!-- Which pdmux this is. It belongs here rather than on a card because it is the
-         SERVER's version, not any host's — a host's agent has its own, and the two
-         are released independently.
-
-         No i18n key: the content is a proper noun and a SemVer, so there is nothing
-         to translate and a key would only add four identical strings. `Label` and
-         not `Item` because it answers a question rather than doing anything —
-         nothing here is clickable. -->
-    <DropdownMenu.Separator />
-    <DropdownMenu.Label
-      class="text-muted-foreground py-1 text-xs font-normal"
-      data-testid="shell-user-version"
-    >
-      PDMux v{APP_VERSION}
-    </DropdownMenu.Label>
+    <!-- The one menu (`user-menu-items.svelte`); the desktop app draws the same list. The phone's
+         account row shows the identity already, so the menu does not repeat it there. -->
+    <UserMenuItems
+      {user}
+      admin={isAdmin}
+      identity={!row}
+      itemClass={ITEM}
+      onAccount={() => goto("/account")}
+      onAdmin={() => goto("/admin")}
+      onSignOut={() => void signOut()}
+    />
   </DropdownMenu.Content>
 </DropdownMenu.Root>
