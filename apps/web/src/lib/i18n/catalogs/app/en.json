@@ -2351,7 +2351,8 @@
       "all": "All workflows",
       "empty": "No workflows yet.",
       "off": "Off",
-      "lastRun": "Last run: {status}"
+      "lastRun": "Last run: {status}",
+      "noRuns": "No runs"
     }
   },
   "notifyEvents": {

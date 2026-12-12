@@ -2351,7 +2351,8 @@
       "all": "모든 워크플로",
       "empty": "아직 워크플로가 없습니다.",
       "off": "꺼짐",
-      "lastRun": "마지막 실행: {status}"
+      "lastRun": "마지막 실행: {status}",
+      "noRuns": "실행 없음"
     }
   },
   "notifyEvents": {

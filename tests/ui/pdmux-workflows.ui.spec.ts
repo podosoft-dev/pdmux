@@ -195,6 +195,8 @@ test.describe("[TC-PDWEB-088] the workflows stay listed beside the editor and a 
       expect(probe.gap).toBe(0);
       expect(probe.selected).toEqual([name]);
       expect(probe.states).toEqual(["needs-attention", "running", "succeeded", "off", "never"]);
+      // A workflow that never ran says so in words, not a bare "Never" (2026-12 review, c).
+      await expect(column.locator("[data-pdmux-workflow-state='never']")).toHaveText(/^(No runs|실행 없음)$/);
       expect(probe.heights).toEqual([30]);
       expect(probe.cut).toBe(false);
 

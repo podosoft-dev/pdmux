@@ -79,7 +79,7 @@
               <Icon class={["size-3.5", status === "running" ? "motion-safe:animate-spin" : ""]} aria-hidden="true" />{runStatusLabel(status, copy)}
             </span>
           {:else}
-            <span class="text-muted-foreground shrink-0 text-2xs" data-pdmux-workflow-state="never">{copy.never}</span>
+            <span class="text-muted-foreground shrink-0 text-2xs" data-pdmux-workflow-state="never">{copy.listColumn.noRuns}</span>
           {/if}
         </a>
       </li>
