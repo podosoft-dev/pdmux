@@ -32,9 +32,16 @@ The rest was added because it came up while actually using it.
   each branch has been merged, belongs in the same browser — hence the read-only commit graph.
 
 It was built for one machine, but nothing changes when there are more. Add a host and you get one
-more card, and that host becomes selectable in the terminal grid.
+more row on the hosts page and in the session list, and that host becomes selectable in the terminal grid.
 
 ## What you see
+
+**Navigation.** Four places: home, terminals, workflows and hosts. On a wide screen they are an icon rail at
+the left edge, with language, settings and the account at its bottom, and a list beside it (sessions
+grouped under their hosts on the terminals page, workflows on the workflows page). On a phone the same four
+are tabs along the bottom, and Git and Files are switches in the terminal screen's header. Home leads with
+what waits for you, then sessions by state, hosts and recent runs. Hosts that have never connected fold into
+one muted row in lists.
 
 **File explorer.** Upload folder trees (including empty folders), or download folders and mixed
 selections as ZIP64. Transfers show progress, handle overwrite/skip conflicts, and can resume after
@@ -51,7 +58,7 @@ Sessions live in a multiplexer (tmux) on the host. Close the browser and the AI 
 open it again and you reattach to the same session. The split layout and which pane held which
 session are stored on your account, so the same screen opens on another computer.
 
-**Host cards.** Current CPU, memory, swap and disk plus a sparkline of the recent trend. A measurement that
+**Host metrics.** On a host's page, current CPU, memory, swap and disk plus a sparkline of the recent trend. A measurement that
 failed shows as `—`, not `0`, because `0` reads as "healthy but idle".
 
 **Token budgets.** Remaining usage per provider, per window (5 hours, 7 days). Providers disagree
