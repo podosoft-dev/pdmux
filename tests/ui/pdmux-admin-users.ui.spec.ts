@@ -13,7 +13,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await page.setViewportSize(viewport);
     await ready(page, "/admin/users");
     const main = page.getByRole("main");
-    const triggers = main.locator('button[data-slot="select-trigger"]');
+    // The filters, not the search-field select that comes first in the toolbar (PodoKit 1.13).
+    const triggers = main.locator('[data-slot="table-toolbar"] [role="group"] button[data-slot="select-trigger"]');
     const role = triggers.nth(0);
     const status = triggers.nth(1);
 

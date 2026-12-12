@@ -62,7 +62,7 @@ test.describe("pdmux account", () => {
     await page.locator("[data-testid='shell-user-admin']").click();
     await expect(page).toHaveURL(/\/admin$/);
     // The console keeps its own chrome — it is the platform shell, not the product's.
-    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
   });
 });
 
