@@ -73,7 +73,9 @@
 
 <form class="grid gap-4" oninput={() => (saved = false)} onchange={() => (saved = false)} onsubmit={event => { event.preventDefault(); void save(); }} data-testid="terminal-settings-form">
   <Card.Root>
-    <Card.Header><Card.Title class="flex items-center gap-1">{text.terminal}<InfoHint label={text.terminal} text={local ? text.scope : i18n.t.settingsDialog.browserScope} /></Card.Title></Card.Header>
+    <!-- No card title: the settings window's head already names the tab. What the card would have
+         hidden behind a hint (where these settings apply) is the one line it says instead. -->
+    <Card.Header><Card.Description>{local ? text.scope : i18n.t.settingsDialog.browserScope}</Card.Description></Card.Header>
     <Card.Content class="grid gap-5 sm:grid-cols-2">
       <div class="grid content-start gap-2">
         <div class="flex items-center gap-1"><Label for="terminal-font">{text.font}</Label><InfoHint label={text.font} text={text.fontHelp} /></div>

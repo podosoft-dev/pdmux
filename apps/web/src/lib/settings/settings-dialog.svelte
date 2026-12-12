@@ -57,7 +57,7 @@
   let saveFailed = $state(false);
   /** `draft`: the tab's fields wait for Save. The others apply as they are made. */
   const items = $derived([
-    { id: "general" as const, label: i18n.t.desktop.preferences.general, icon: SlidersIcon, draft: true },
+    { id: "general" as const, label: i18n.t.desktop.preferences.general, icon: SlidersIcon, draft: false },
     { id: "terminal" as const, label: i18n.t.desktop.preferences.terminal, icon: TerminalIcon, draft: true },
     { id: "fleet" as const, label: i18n.t.dash.fleet.title, icon: ServerCogIcon, draft: true },
     { id: "access" as const, label: i18n.t.dash.mcpTokens.title, icon: KeyIcon, draft: false },
