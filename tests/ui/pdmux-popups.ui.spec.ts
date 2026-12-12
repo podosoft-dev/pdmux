@@ -1,0 +1,262 @@
+import { expect, test, type Page } from "../helpers/pdmux-test";
+import { ready } from "../helpers/hydration";
+import { mockHost, type MockHost } from "../helpers/fleet";
+
+/**
+ * The popup rules of the 2026-12 redesign (design contract §6 rule 4), measured.
+ *
+ * Before it, the settings dialog opened the host list, which opened a host form, which
+ * opened an install dialog over it: three windows deep, each with its own footer order.
+ * There is now ONE edit panel (right side, 480px; a bottom sheet on a phone), ONE confirm
+ * (400px; a bottom sheet on a phone) and a settings window that holds settings only.
+ *
+ * The fleet is mocked: nothing here creates or deletes a host on the shared stack.
+ */
+
+const BUILD = mockHost("popups-build");
+const DB = mockHost("popups-db");
+
+async function fleet(page: Page): Promise<void> {
+  await page.route("**/api/hosts", (route) =>
+    route.request().method() === "GET" ? route.fulfill({ json: [BUILD, DB] satisfies MockHost[] }) : route.fallback(),
+  );
+}
+
+/** Every popup surface on screen, with the role its footer buttons play, left to right. */
+async function popups(page: Page): Promise<{ kind: string; buttons: string[] }[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("[data-pdmux-popup]")].map((node) => ({
+      kind: node.dataset.pdmuxPopup ?? "",
+      buttons: [...node.querySelectorAll<HTMLElement>("[data-pdmux-popup-button]")]
+        .filter((button) => button.getClientRects().length > 0)
+        .sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x)
+        .map((button) => button.dataset.pdmuxPopupButton ?? ""),
+    })),
+  );
+}
+
+async function box(page: Page, selector: string) {
+  const found = await page.locator(selector).boundingBox();
+  expect(found, `${selector} is not drawn`).not.toBeNull();
+  return found!;
+}
+
+async function openEdit(page: Page, label: string): Promise<void> {
+  await page.getByTestId(`host-menu-${label}`).click();
+  await page.getByTestId(`host-edit-${label}`).click();
+  await expect(page.locator("[data-pdmux-popup='panel']")).toBeVisible();
+}
+
+test.describe("popups", () => {
+  test("[TC-PDWEB-091] no popup opens on top of a popup, except a confirm", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await fleet(page);
+    await ready(page, "/hosts");
+
+    // Add a host: the install command is a STEP of the same panel, not a dialog over it.
+    await page.getByTestId("host-add").click();
+    await expect(page.getByTestId("host-form-steps")).toBeVisible();
+    expect((await popups(page)).map((popup) => popup.kind)).toEqual(["panel"]);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-pdmux-popup]")).toHaveCount(0);
+
+    // The install command from a row's menu is the same panel on its install step.
+    await page.getByTestId("host-menu-popups-build").click();
+    await page.getByTestId("host-install-popups-build").click();
+    await expect(page.getByTestId("enroll-step")).toBeVisible();
+    expect((await popups(page)).map((popup) => popup.kind)).toEqual(["panel"]);
+    await page.keyboard.press("Escape");
+
+    // The one exception: a confirm over the panel it was asked from.
+    await openEdit(page, "popups-build");
+    await page.getByTestId("host-form-delete").click();
+    await expect(page.getByTestId("host-delete")).toBeVisible();
+    expect((await popups(page)).map((popup) => popup.kind).sort()).toEqual(["confirm", "panel"]);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("host-delete")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    // Inside settings, an AI program is edited in place of its list, not in a dialog over it.
+    await ready(page, "/terminals?preferences=aiPrograms");
+    await expect(page.getByTestId("settings-dialog")).toBeVisible();
+    await page.getByTestId("ai-program-add").click();
+    await expect(page.getByTestId("ai-program-dialog")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    // Its own Cancel and Save; the window's footer gives way while it is drawn.
+    await expect(page.getByTestId("settings-footer")).toHaveCount(0);
+    await page.getByTestId("ai-program-dialog-back").click();
+    await expect(page.getByTestId("settings-footer")).toBeVisible();
+  });
+
+  test("[TC-PDWEB-093] footers put delete far left, then cancel, then the action", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await fleet(page);
+    await ready(page, "/hosts");
+    await openEdit(page, "popups-build");
+    const [panel] = await popups(page);
+    expect(panel!.buttons).toEqual(["delete", "cancel", "primary"]);
+    // Delete is apart from the other two, at the panel's start edge.
+    const remove = await box(page, "[data-pdmux-popup-button='delete']");
+    const cancel = await box(page, "[data-pdmux-popup='panel'] [data-pdmux-popup-button='cancel']");
+    const sheet = await box(page, "[data-pdmux-popup='panel']");
+    expect(remove.x - sheet.x, "delete is not at the start edge").toBeLessThan(40);
+    expect(cancel.x - (remove.x + remove.width), "delete sits beside cancel").toBeGreaterThan(80);
+
+    await page.getByTestId("host-form-delete").click();
+    const confirm = (await popups(page)).find((popup) => popup.kind === "confirm");
+    expect(confirm!.buttons).toEqual(["cancel", "primary"]);
+  });
+
+  test("[TC-PDWEB-095] the edit panel is 480px at the right, with no blur and no scrim on a wide screen", async ({ page }) => {
+    await fleet(page);
+    for (const [width, scrim] of [[1440, false], [1100, true]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await ready(page, "/hosts");
+      await openEdit(page, "popups-build");
+      const sheet = await box(page, "[data-pdmux-popup='panel']");
+      expect(Math.round(sheet.width), `panel width at ${width}`).toBe(480);
+      expect(Math.round(sheet.x + sheet.width), `panel is not at the right edge at ${width}`).toBe(width);
+      expect(Math.round(sheet.height)).toBe(900);
+      const overlay = await page.evaluate(() => {
+        const node = [...document.querySelectorAll<HTMLElement>("[data-slot='dialog-overlay']")].at(-1);
+        if (!node) return null;
+        const style = getComputedStyle(node);
+        return { background: style.backgroundColor, blur: style.backdropFilter };
+      });
+      expect(overlay, "no overlay").not.toBeNull();
+      expect(overlay!.blur === "none" || overlay!.blur === "", `the overlay blurs: ${overlay!.blur}`).toBe(true);
+      const transparent = /rgba\(0, 0, 0, 0\)|transparent/.test(overlay!.background);
+      expect(transparent, `scrim at ${width}: ${overlay!.background}`).toBe(!scrim);
+      await page.keyboard.press("Escape");
+    }
+  });
+
+  test("[TC-PDWEB-092] on a phone the panel and the confirm are bottom sheets, and settings fills the screen", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fleet(page);
+    await ready(page, "/hosts");
+    await openEdit(page, "popups-build");
+    const sheet = await box(page, "[data-pdmux-popup='panel']");
+    expect(Math.round(sheet.width)).toBe(390);
+    expect(Math.round(sheet.y + sheet.height), "the panel is not on the bottom edge").toBe(844);
+    expect(sheet.y, "the panel covers the whole screen").toBeGreaterThan(40);
+    for (const button of await page.locator("[data-pdmux-popup='panel'] [data-pdmux-popup-footer] button").all()) {
+      expect((await button.boundingBox())!.height, "a footer button is shorter than a fingertip").toBeGreaterThanOrEqual(44);
+    }
+
+    await page.getByTestId("host-form-delete").click();
+    const confirm = await box(page, "[data-pdmux-popup='confirm']");
+    expect(Math.round(confirm.width)).toBe(390);
+    expect(Math.round(confirm.y + confirm.height), "the confirm is not on the bottom edge").toBe(844);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+
+    // Settings: the whole screen, its tab list first, then one tab with a way back.
+    await ready(page, "/terminals");
+    await page.goto("/terminals?preferences=general");
+    const window = page.getByTestId("settings-dialog");
+    await expect(window).toBeVisible();
+    const frame = await box(page, "[data-testid='settings-dialog']");
+    expect([Math.round(frame.x), Math.round(frame.y), Math.round(frame.width), Math.round(frame.height)]).toEqual([0, 0, 390, 844]);
+    await expect(window).toHaveAttribute("data-pdmux-settings-view", "tab");
+    await page.getByTestId("settings-back").click();
+    await expect(window).toHaveAttribute("data-pdmux-settings-view", "list");
+    await expect(page.getByTestId("settings-pane")).toBeHidden();
+    await page.getByTestId("settings-tab-terminal").click();
+    await expect(page.getByTestId("settings-nav")).toBeHidden();
+    await expect(page.getByTestId("settings-content-terminal")).toBeVisible();
+  });
+
+  test("[TC-PDWEB-094] a tab that applies at once has no save button; a draft tab has cancel and save, no OK", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ready(page, "/terminals?preferences=general");
+    const footer = page.getByTestId("settings-footer");
+    for (const tab of ["general", "terminal", "fleet"]) {
+      await page.getByTestId(`settings-tab-${tab}`).click();
+      await expect(footer).toHaveAttribute("data-pdmux-settings-footer", "draft");
+      await expect(footer.getByTestId("settings-save")).toBeVisible();
+      await expect(footer.getByTestId("settings-cancel")).toBeVisible();
+      await expect(page.getByTestId("settings-ok")).toHaveCount(0);
+    }
+    for (const tab of ["access", "aiPrograms", "httpConnections"]) {
+      await page.getByTestId(`settings-tab-${tab}`).click();
+      await expect(footer).toHaveAttribute("data-pdmux-settings-footer", "immediate");
+      await expect(footer.getByTestId("settings-save")).toHaveCount(0);
+      await expect(footer.getByTestId("settings-immediate")).toBeVisible();
+      await expect(footer.getByTestId("settings-done")).toBeVisible();
+    }
+    // Hosts are not a tab any more.
+    await expect(page.getByTestId("settings-tab-hosts")).toHaveCount(0);
+  });
+
+  test("[TC-PDWEB-096] the account menu is one list: theme, account, console, sign out, version", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ready(page, "/terminals");
+    await page.locator("[data-testid='shell-user']:visible").first().click();
+    const menu = page.getByTestId("shell-user-menu");
+    await expect(menu).toBeVisible();
+    const ids = await menu.locator("[data-testid^='shell-user-']").evaluateAll((nodes) =>
+      nodes.map((node) => (node as HTMLElement).dataset.testid ?? "").filter((id) => !id.startsWith("shell-user-theme-")),
+    );
+    const order = ["shell-user-identity", "shell-user-theme", "shell-user-account", "shell-user-signout", "shell-user-version"];
+    expect(ids.filter((id) => order.includes(id))).toEqual(order.filter((id) => ids.includes(id)));
+    for (const id of ["shell-user-account", "shell-user-signout", "shell-user-version"]) expect(ids).toContain(id);
+    // No navigation: the rail holds the places and the gear.
+    for (const id of ["shell-user-settings", "shell-user-sessions", "shell-user-hosts"]) expect(ids).not.toContain(id);
+  });
+
+  /**
+   * ⚠ SIGNS THE WORKER OUT. Better Auth refuses sign-out from an origin it does not trust,
+   * so this runs on the integration stack, not on a worktree's own dev port.
+   */
+  test("[TC-PDWEB-097] signing out from the account menu lands on the sign-in page", async ({ page, baseURL }) => {
+    // A worktree's web dev server (ports 5101 and up) is not an origin Better Auth trusts.
+    test.skip(/:51\d\d$/.test(new URL(baseURL ?? "http://localhost").host), "sign-out is refused on a worktree's dev port");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ready(page, "/terminals");
+    await page.locator("[data-testid='shell-user']:visible").first().click();
+    await page.getByTestId("shell-user-signout").click();
+    await expect(page).toHaveURL((url) => url.pathname === "/login");
+  });
+});
+
+test.describe("hosts page", () => {
+  test("[TC-PDHOST-039] hosts are a page: search, state chips and a table", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await fleet(page);
+    await ready(page, "/hosts");
+    await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
+    await expect(page.getByTestId("shell-nav-hosts")).toHaveAttribute("aria-current", "page");
+    const rows = page.getByTestId("hosts-panel").locator("tbody tr");
+    await expect(rows).toHaveCount(2);
+    await page.getByTestId("hosts-search").fill("db");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("popups-db");
+    await page.getByTestId("hosts-search").fill("");
+    await expect(page.getByTestId("hosts-chip-all")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("[TC-PDHOST-040] the old settings addresses land on the hosts pages", async ({ page }) => {
+    await fleet(page);
+    await page.goto("/?preferences=hosts");
+    await expect(page).toHaveURL((url) => url.pathname === "/hosts" && url.search === "");
+    await expect(page.getByTestId("hosts-panel")).toBeVisible();
+    await page.goto(`/terminals?preferences=hosts&host=${String(BUILD.id)}`);
+    await expect(page).toHaveURL((url) => url.pathname === `/hosts/${String(BUILD.id)}`);
+    await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
+  });
+
+  test("[TC-PDHOST-041] the list column's host menu edits the host in the same panel", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await fleet(page);
+    await ready(page, "/terminals");
+    const row = page.locator(`[data-pdmux-sidebar] [data-pdmux-host='${String(BUILD.id)}']`);
+    await expect(row).toBeVisible();
+    await row.hover();
+    await row.locator("[data-pdmux-host-menu]").click();
+    await page.getByTestId("host-menu-edit").click();
+    await expect(page.locator("[data-pdmux-popup='panel']")).toBeVisible();
+    await expect(page.getByTestId("host-label")).toHaveValue("popups-build");
+    await expect(page).toHaveURL((url) => url.pathname === "/terminals");
+  });
+});
