@@ -226,6 +226,19 @@ export function approvalOfStep(step: WorkflowStepView, run: Pick<WorkflowRunView
   };
 }
 
+/**
+ * The label the person chose, from the options the approval asked with (its output). A decision
+ * stores the option's id, which is the branch's name and not something the person read.
+ */
+function optionLabelOf(output: WorkflowStepView["output"], option: string): string {
+  const options = Array.isArray(output?.options) ? output.options : [];
+  for (const candidate of options) {
+    if (typeof candidate !== "object" || candidate === null || !("id" in candidate) || !("label" in candidate)) continue;
+    if (candidate.id === option && typeof candidate.label === "string" && candidate.label) return candidate.label;
+  }
+  return option;
+}
+
 export interface DecisionCopy {
   decision: string;
   decisionViaKey: string;
@@ -239,8 +252,12 @@ export interface DecisionCopy {
  * person is named first and the path after: "by whom" is the answer a reader looks for,
  * "where" is how they tell a person on this page from their automation or their phone.
  */
-export function decisionText(decision: NonNullable<WorkflowStepView["decision"]>, copy: DecisionCopy): string {
-  const words = { option: decision.option, name: decision.byName };
+export function decisionText(
+  decision: NonNullable<WorkflowStepView["decision"]>,
+  copy: DecisionCopy,
+  output: WorkflowStepView["output"] = null,
+): string {
+  const words = { option: optionLabelOf(output, decision.option), name: decision.byName };
   switch (decision.via?.kind) {
     case "mcp":
       return fmt(copy.decisionViaKey, { ...words, key: decision.via.keyName });

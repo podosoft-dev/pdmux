@@ -198,6 +198,15 @@ describe("[TC-PDFLOW-031] an answer says who gave it, and through which key when
     }
   });
 
+  it("[TC-PDFLOW-031] names the option the person read, not the branch's id", () => {
+    const decided = { option: "go", byName: "Dana", at: iso(9) };
+    const output = { title: "Ship?", options: [{ id: "go", label: "Ship it" }, { id: "stop", label: "Hold" }] };
+    expect(decisionText(decided, english.workflows.runView, output)).toBe("Answered “Ship it” by Dana");
+    expect(decisionText(decided, korean.workflows.runView, output)).toBe("Dana 님이 「Ship it」(으)로 답함");
+    // An option the approval no longer lists still says something true.
+    expect(decisionText({ ...decided, option: "gone" }, english.workflows.runView, output)).toBe("Answered “gone” by Dana");
+  });
+
   it("[TC-PDFLOW-040] says when the answer came from a notification's button", () => {
     expect(decisionText(byTelegram, english.workflows.runView)).toBe("Answered “Looks good” by Dana in Telegram");
     expect(decisionText(byLink, english.workflows.runView)).toBe("Answered “Looks good” by Dana from a notification link");
