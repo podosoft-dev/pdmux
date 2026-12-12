@@ -157,7 +157,11 @@
     onChange={onTableChange}
   >
     {#snippet row(e)}
-      <Table.Cell class="text-muted-foreground whitespace-nowrap">{formatDateTime(e.createdAt)}</Table.Cell>
+      <!-- A phone has room for the short form only; either form stays on one line. -->
+      <Table.Cell class="text-muted-foreground whitespace-nowrap">
+        <span class="md:hidden">{formatDateTime(e.createdAt, { short: true })}</span>
+        <span class="max-md:hidden">{formatDateTime(e.createdAt)}</span>
+      </Table.Cell>
       <Table.Cell>
         {#if e.actorName || e.actorEmail}
           <div class="font-medium">{e.actorName ?? e.actorEmail}</div>
@@ -175,15 +179,17 @@
             <span data-testid="audit-action-code" class="text-muted-foreground font-mono text-2xs">{e.action}</span>
           {/if}
         </div>
-        <!-- The columns a phone hides, repeated in the row. -->
-        <RowDetails items={[
-          { label: i18n.t.audit.actor, value: e.actorName ?? e.actorEmail ?? "—", class: "sm:hidden" },
-          { label: i18n.t.audit.target, value: e.targetLabel ?? "—" },
-          { label: i18n.t.audit.ip, value: e.ip ?? "—" },
-        ]} />
       </Table.Cell>
       <Table.Cell class="max-w-xs truncate">{e.targetLabel ?? "—"}</Table.Cell>
       <Table.Cell class="text-muted-foreground">{e.ip ?? "—"}</Table.Cell>
+    {/snippet}
+    {#snippet details(e)}
+      <!-- The columns a phone hides, repeated below the row. A name is free text. -->
+      <RowDetails items={[
+        { label: i18n.t.audit.actor, value: e.actorName ?? e.actorEmail ?? "—", text: true, class: "sm:hidden" },
+        { label: i18n.t.audit.target, value: e.targetLabel ?? "—", text: true },
+        { label: i18n.t.audit.ip, value: e.ip ?? "—" },
+      ]} />
     {/snippet}
   </DataTable>
 </div>

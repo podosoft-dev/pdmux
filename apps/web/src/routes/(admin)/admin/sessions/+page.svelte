@@ -149,11 +149,6 @@
       </Table.Cell>
       <Table.Cell class="max-w-xs">
         <div class="md:truncate" title={r.userAgent ?? ""}>{deviceLabel(r.userAgent) ?? r.userAgent ?? i18n.t.adminSessions.unknown}</div>
-        <!-- The columns a phone hides, repeated in the row. -->
-        <RowDetails items={[
-          { label: i18n.t.adminSessions.ip, value: r.ipAddress ?? "—" },
-          { label: i18n.t.adminSessions.expires, value: formatDateTime(r.expiresAt, { short: true }) },
-        ]} />
       </Table.Cell>
       <Table.Cell class="text-muted-foreground">{r.ipAddress ?? "—"}</Table.Cell>
       <Table.Cell class="text-muted-foreground">{formatDateTime(r.createdAt)}</Table.Cell>
@@ -171,6 +166,13 @@
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       </Table.Cell>
+    {/snippet}
+    {#snippet details(r)}
+      <!-- The columns a phone hides, repeated below the row. -->
+      <RowDetails items={[
+        { label: i18n.t.adminSessions.ip, value: r.ipAddress ?? "—" },
+        { label: i18n.t.adminSessions.expires, value: formatDateTime(r.expiresAt, { short: true }) },
+      ]} />
     {/snippet}
   </DataTable>
 </div>
