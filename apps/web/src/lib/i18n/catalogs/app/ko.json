@@ -1524,7 +1524,10 @@
     "loading": "설정을 불러오는 중…",
     "loadFailed": "설정을 불러오지 못했습니다. 다시 시도하세요.",
     "close": "설정 닫기",
-    "browserScope": "이 브라우저의 내 계정에 저장됩니다."
+    "browserScope": "이 브라우저의 내 계정에 저장됩니다.",
+    "immediate": "이 탭의 변경은 바로 적용됩니다.",
+    "back": "설정 목록",
+    "done": "닫기"
   },
   "terminalPresentation": {
     "title": "표시 이름 및 태그",
@@ -2862,5 +2865,33 @@
     "mcp_tool_workflow_run_cancel": "MCP 워크플로 실행 취소",
     "mcp_tool_workflow_step_retry": "MCP 워크플로 단계 다시 실행",
     "mcp_tool_workflow_step_skip": "MCP 워크플로 단계 건너뛰기"
+  },
+  "popups": {
+    "close": "닫기",
+    "cancel": "취소",
+    "delete": "삭제",
+    "confirm": "확인"
+  },
+  "hostsPage": {
+    "stepInfo": "정보",
+    "stepInstall": "설치",
+    "steps": "단계",
+    "search": "호스트 찾기",
+    "chips": {
+      "all": "전체",
+      "online": "연결됨",
+      "update": "업데이트 가능",
+      "never": "연결한 적 없음"
+    },
+    "filterLabel": "보기",
+    "columns": {
+      "name": "이름",
+      "addressOs": "주소와 OS",
+      "load": "CPU와 MEM",
+      "usage": "AI 사용량",
+      "sessions": "세션"
+    },
+    "noMatch": "맞는 호스트가 없습니다.",
+    "menu": "{host} 작업"
   }
 }

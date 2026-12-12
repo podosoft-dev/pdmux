@@ -1,0 +1,47 @@
+/**
+ * The four popups (design contract §6 rule 4): a menu, a confirm, an edit panel and the settings
+ * window. The menu is shadcn's `DropdownMenu` as it is; the other three are framed here, so their
+ * sizes, their scrim and their phone shape are written once.
+ *
+ * ⚠ THE SCRIM DARKENS AND NEVER BLURS. shadcn's overlay blurs (`backdrop-blur-xs`); a blurred
+ * dashboard reads as "something is loading behind this", and the terminals behind a confirm are
+ * exactly what the person is deciding about. Each frame passes its own overlay class instead of
+ * editing `ui/**`.
+ *
+ * ⚠ ONE PHONE BREAKPOINT. Below 900px (the shell's stack breakpoint, `SHELL_STACK_MAX_WIDTH`) a
+ * confirm and an edit panel rise from the bottom and the settings window fills the screen. The
+ * classes use `max-[899px]:` rather than Tailwind's `md`, so the popups change shape at the same
+ * width the shell does.
+ */
+
+/** A darkening scrim with no blur. */
+export const SCRIM = "bg-scrim supports-backdrop-filter:backdrop-blur-none backdrop-blur-none";
+
+/**
+ * The edit panel's scrim: from 1200px the panel sits over an area the shell already gives to side
+ * panels (the dock's place), so nothing behind it is dimmed; below that it covers content, and the
+ * scrim says so.
+ */
+export const PANEL_SCRIM = `${SCRIM} min-[1200px]:bg-transparent`;
+
+/** The confirm: 400px, centred; a bottom sheet on a phone. */
+export const CONFIRM_CONTENT = [
+  "bg-popover text-popover-foreground ring-foreground/10 fixed z-50 flex flex-col gap-4 p-5 text-sm shadow-lg ring-1 outline-none",
+  "data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 duration-100",
+  "top-1/2 left-1/2 w-[calc(100%-2rem)] max-w-[400px] -translate-x-1/2 -translate-y-1/2 rounded-xl",
+  "max-[899px]:top-auto max-[899px]:bottom-0 max-[899px]:left-0 max-[899px]:w-full max-[899px]:max-w-none",
+  "max-[899px]:translate-x-0 max-[899px]:translate-y-0 max-[899px]:rounded-b-none",
+  "max-[899px]:pb-[calc(1.25rem+env(safe-area-inset-bottom))]",
+].join(" ");
+
+/** The edit panel: 480px on the right, full height; a bottom sheet on a phone. */
+export const PANEL_CONTENT = [
+  "bg-background text-foreground border-line-soft fixed z-50 flex flex-col text-ui shadow-lg outline-none",
+  "data-open:animate-in data-closed:animate-out data-open:fade-in-0 data-closed:fade-out-0 duration-150",
+  "inset-y-0 right-0 h-dvh w-[480px] max-w-full border-s",
+  "max-[899px]:inset-x-0 max-[899px]:top-auto max-[899px]:h-[88dvh] max-[899px]:w-full",
+  "max-[899px]:rounded-t-xl max-[899px]:border-s-0 max-[899px]:border-t",
+].join(" ");
+
+/** Footer buttons: 32px at desktop widths, 44px and sharing the row on a phone. */
+export const FOOTER_BUTTON = "max-[899px]:h-11 max-[899px]:flex-1";

@@ -1524,7 +1524,10 @@
     "loading": "Loading settings…",
     "loadFailed": "Could not load settings. Try again.",
     "close": "Close settings",
-    "browserScope": "Saved in this browser for your account."
+    "browserScope": "Saved in this browser for your account.",
+    "immediate": "Changes on this tab apply right away.",
+    "back": "All settings",
+    "done": "Close"
   },
   "terminalPresentation": {
     "title": "Display name and tags",
@@ -2862,5 +2865,33 @@
     "mcp_tool_workflow_run_cancel": "MCP cancelled a workflow run",
     "mcp_tool_workflow_step_retry": "MCP retried a workflow step",
     "mcp_tool_workflow_step_skip": "MCP skipped a workflow step"
+  },
+  "popups": {
+    "close": "Close",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "confirm": "Confirm"
+  },
+  "hostsPage": {
+    "stepInfo": "Details",
+    "stepInstall": "Install",
+    "steps": "Steps",
+    "search": "Find a host",
+    "chips": {
+      "all": "All",
+      "online": "Connected",
+      "update": "Update available",
+      "never": "Never connected"
+    },
+    "filterLabel": "Show",
+    "columns": {
+      "name": "Name",
+      "addressOs": "Address and OS",
+      "load": "CPU and MEM",
+      "usage": "AI usage",
+      "sessions": "Sessions"
+    },
+    "noMatch": "No host matches.",
+    "menu": "Actions for {host}"
   }
 }

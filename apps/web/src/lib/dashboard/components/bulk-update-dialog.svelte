@@ -20,10 +20,8 @@
    * when it is happening on six machines at once. The gate is on the count, so it
    * cannot be configured away.
    */
-  import DownloadIcon from "@lucide/svelte/icons/download";
-  import PopupIcon from "#lib/components/popup-icon.svelte";
-  import { Button } from "#lib/components/ui/button/index.js";
-  import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import ConfirmFrame from "#lib/popups/confirm-frame.svelte";
+  import ConfirmActions from "#lib/popups/confirm-actions.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { canaryNeeded, panePlan, planBulkUpdate, type PaneSlot } from "#lib/dashboard/agent-update.js";
   import type { HostView } from "#lib/dashboard/types.js";
@@ -90,11 +88,9 @@
   }
 </script>
 
-<Dialog.Root bind:open>
-  <Dialog.Content data-testid="bulk-update-dialog">
-    <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={DownloadIcon} />{fmt(i18n.t.dash.agent.bulkUpdateTitle, { count: hosts.length })}</Dialog.Title>
-      <Dialog.Description data-testid="bulk-update-target">
+<!-- The one confirm's frame (design contract §6 rule 4); the body decides the batch. -->
+<ConfirmFrame bind:open title={fmt(i18n.t.dash.agent.bulkUpdateTitle, { count: hosts.length })} testId="bulk-update-dialog" {busy}>
+    <p class="text-muted-foreground text-sm" data-testid="bulk-update-target">
         {#if plan.version}
           {fmt(i18n.t.dash.agent.bulkUpdateTo, { version: plan.version })}
         {:else if plan.conflict.length > 0}
@@ -105,8 +101,7 @@
         {:else}
           {i18n.t.dash.agent.bulkNothing}
         {/if}
-      </Dialog.Description>
-    </Dialog.Header>
+    </p>
 
     <!-- Bounded and scrollable: a fleet selection is not a fixed length, and a dialog
          that grows past the viewport puts its own confirm button off screen. -->
@@ -167,18 +162,15 @@
       </p>
     {/if}
 
-    <Dialog.Footer>
-      <Button variant="outline" onclick={() => (open = false)} data-testid="bulk-update-cancel">
-        {i18n.t.dash.form.cancel}
-      </Button>
-      <Button
-        variant={armed ? "destructive" : "default"}
-        disabled={busy || !ready}
-        onclick={confirm}
-        data-testid={armed ? "bulk-update-confirm-shells" : "bulk-update-confirm"}
-      >
-        {armed ? i18n.t.dash.agent.confirmShells : i18n.t.dash.agent.update}
-      </Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+    <ConfirmActions
+      label={armed ? i18n.t.dash.agent.confirmShells : i18n.t.dash.agent.update}
+      tone={armed ? "destructive" : "default"}
+      disabled={!ready}
+      {busy}
+      testId={armed ? "bulk-update-confirm-shells" : "bulk-update-confirm"}
+      cancelTestId="bulk-update-cancel"
+      cancelLabel={i18n.t.dash.form.cancel}
+      onCancel={() => (open = false)}
+      onConfirm={() => void confirm()}
+    />
+</ConfirmFrame>

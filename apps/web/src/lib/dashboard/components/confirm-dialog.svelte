@@ -21,10 +21,10 @@
    * `"default"`, because a red button there reads as a warning the action does not carry.
    */
   import type { Snippet } from "svelte";
-  import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
-  import * as Dialog from "#lib/components/ui/dialog/index.js";
   import { getI18n } from "#lib/i18n/index.js";
+  import ConfirmFrame from "#lib/popups/confirm-frame.svelte";
+  import ConfirmActions from "#lib/popups/confirm-actions.svelte";
 
   let {
     open = $bindable(false),
@@ -72,23 +72,25 @@
   }
 </script>
 
-<Dialog.Root bind:open>
-  <Dialog.Content data-testid={testId}>
-    <Dialog.Header><Dialog.Title>{title}</Dialog.Title></Dialog.Header>
-    <p class="text-muted-foreground text-sm">{warning}</p>
-    {#if details}
-      <!-- Bounded and scrollable: the caller decides how many rows this is, and a
-           dialog that grows past the viewport puts its own confirm button off screen. -->
-      <div class="max-h-52 overflow-y-auto text-sm" data-testid={`${testId}-details`}>{@render details()}</div>
-    {/if}
-    {#if label}
-      <Input bind:value={typed} placeholder={label} data-testid={`${testId}-input`} aria-label={label} />
-    {/if}
-    <Dialog.Footer>
-      <Button variant="outline" onclick={() => (open = false)}>{i18n.t.dash.form.cancel}</Button>
-      <Button variant={tone} disabled={!armed || busy} data-testid={`${testId}-confirm`} onclick={confirm}>
-        {confirmLabel ?? i18n.t.dash.form.confirm}
-      </Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+<!-- The one confirm (design contract §6 rule 4): its frame and its button order are shared. -->
+<ConfirmFrame bind:open {title} {testId} {busy}>
+  <p class="text-muted-foreground text-sm">{warning}</p>
+  {#if details}
+    <!-- Bounded and scrollable: the caller decides how many rows this is, and a
+         dialog that grows past the viewport puts its own confirm button off screen. -->
+    <div class="max-h-52 overflow-y-auto text-sm" data-testid={`${testId}-details`}>{@render details()}</div>
+  {/if}
+  {#if label}
+    <Input bind:value={typed} placeholder={label} data-testid={`${testId}-input`} aria-label={label} />
+  {/if}
+  <ConfirmActions
+    label={confirmLabel ?? i18n.t.dash.form.confirm}
+    {tone}
+    disabled={!armed}
+    {busy}
+    testId={`${testId}-confirm`}
+    cancelLabel={i18n.t.dash.form.cancel}
+    onCancel={() => (open = false)}
+    onConfirm={() => void confirm()}
+  />
+</ConfirmFrame>

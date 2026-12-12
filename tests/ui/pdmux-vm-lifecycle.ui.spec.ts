@@ -109,9 +109,9 @@ test.describe.serial("pdmux VM create and delete", () => {
     await expect(dialog).toContainText("e2e-vm-500");
     const confirm = dialog.getByTestId("vm-delete-confirm");
     await expect(confirm).toBeDisabled();
-    await dialog.getByTestId("vm-delete-name").fill("e2e-vm-50");
+    await dialog.getByTestId("vm-delete-input").fill("e2e-vm-50");
     await expect(confirm).toBeDisabled();
-    await dialog.getByTestId("vm-delete-name").fill("e2e-vm-500");
+    await dialog.getByTestId("vm-delete-input").fill("e2e-vm-500");
     await expect(confirm).toBeEnabled();
     await confirm.click();
     await expect.poll(() => sent).toEqual([{ confirmName: "e2e-vm-500" }]);

@@ -24,7 +24,7 @@
    * passing unchanged is the evidence that the extraction was faithful; renaming one
    * would make that evidence disappear.
    */
-  import { Button } from "#lib/components/ui/button/index.js";
+  import ConfirmActions from "#lib/popups/confirm-actions.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { panePlan, type PaneSlot } from "#lib/dashboard/agent-update.js";
   import type { HostView } from "#lib/dashboard/types.js";
@@ -97,17 +97,14 @@
   </p>
 {/if}
 
-<div class="flex justify-end gap-2">
-  <Button variant="outline" size="sm" onclick={onCancel} data-testid="agent-update-cancel">
-    {i18n.t.dash.form.cancel}
-  </Button>
-  <Button
-    variant={armed ? "destructive" : "default"}
-    size="sm"
-    disabled={busy || !host}
-    onclick={confirm}
-    data-testid={armed ? "agent-update-confirm-shells" : "agent-update-confirm"}
-  >
-    {armed ? i18n.t.dash.agent.confirmShells : i18n.t.dash.agent.update}
-  </Button>
-</div>
+<ConfirmActions
+  label={armed ? i18n.t.dash.agent.confirmShells : i18n.t.dash.agent.update}
+  tone={armed ? "destructive" : "default"}
+  disabled={!host}
+  {busy}
+  testId={armed ? "agent-update-confirm-shells" : "agent-update-confirm"}
+  cancelTestId="agent-update-cancel"
+  cancelLabel={i18n.t.dash.form.cancel}
+  {onCancel}
+  onConfirm={() => void confirm()}
+/>

@@ -7,9 +7,7 @@
    * because the sidebar popover shows the same thing and a second implementation
    * would be a second, weaker door to the same destructive action.
    */
-  import DownloadIcon from "@lucide/svelte/icons/download";
-  import PopupIcon from "#lib/components/popup-icon.svelte";
-  import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import ConfirmFrame from "#lib/popups/confirm-frame.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { PaneSlot } from "#lib/dashboard/agent-update.js";
   import type { HostView } from "#lib/dashboard/types.js";
@@ -31,20 +29,16 @@
   const i18n = getI18n();
 </script>
 
-<Dialog.Root bind:open>
-  <Dialog.Content data-testid="agent-update-dialog">
-    <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={DownloadIcon} />{fmt(i18n.t.dash.agent.updateTitle, { label: host?.label ?? "" })}</Dialog.Title>
-    </Dialog.Header>
-
-    <AgentUpdateConfirm
-      {host}
-      {slots}
-      onCancel={() => (open = false)}
-      onConfirm={async (target) => {
-        await onConfirm(target);
-        open = false;
-      }}
-    />
-  </Dialog.Content>
-</Dialog.Root>
+<!-- The one confirm's frame (design contract §6 rule 4). Every agent update asks here: the host
+     list, the host page and the list column's host menu (it was a popover there). -->
+<ConfirmFrame bind:open title={fmt(i18n.t.dash.agent.updateTitle, { label: host?.label ?? "" })} testId="agent-update-dialog">
+  <AgentUpdateConfirm
+    {host}
+    {slots}
+    onCancel={() => (open = false)}
+    onConfirm={async (target) => {
+      await onConfirm(target);
+      open = false;
+    }}
+  />
+</ConfirmFrame>
