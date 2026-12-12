@@ -903,24 +903,15 @@ test.describe.serial("pdmux hosts", () => {
     await expect(page.getByTestId("host-state-mock-quiet")).not.toContainText(/never|없음/i);
     await expect(page.getByTestId("host-state-mock-live")).toContainText(/connected|연결됨/i);
 
-    // The filter: second select in the toolbar, committed with the others on Search.
-    const seenFilter = page.locator("[data-testid='hosts-panel'] button[data-slot='select-trigger']").nth(1);
-    const searchButton = page.getByRole("button", { name: /^(Search|검색)$/ });
-
-    await seenFilter.click();
-    await page.getByRole("option", { name: /Never connected|접속한 적 없음/ }).click();
-    // Nothing applies per keystroke or per selection — the toolbar commits on Search.
-    await expect(page.getByRole("row").filter({ hasText: "mock-quiet" })).toBeVisible();
-    await searchButton.click();
+    // The filter: the page's "never connected" chip (2026-12 redesign; it was a toolbar select).
+    await page.getByTestId("hosts-chip-never").click();
     await expect(page.getByRole("row").filter({ hasText: "mock-fresh-install" })).toBeVisible();
     await expect(page.getByRole("row").filter({ hasText: "mock-quiet" })).toHaveCount(0);
     await expect(page.getByRole("row").filter({ hasText: "mock-live" })).toHaveCount(0);
 
     // ⚠ THE CONTROL. A predicate that always answers "never" would pass the block
     // above; asking for the opposite bucket has to select the opposite row.
-    await seenFilter.click();
-    await page.getByRole("option", { name: /Within 7 days|7일 이내/ }).click();
-    await searchButton.click();
+    await page.getByTestId("hosts-chip-online").click();
     await expect(page.getByRole("row").filter({ hasText: "mock-live" })).toBeVisible();
     await expect(page.getByRole("row").filter({ hasText: "mock-fresh-install" })).toHaveCount(0);
     await expect(page.getByRole("row").filter({ hasText: "mock-quiet" })).toHaveCount(0);
