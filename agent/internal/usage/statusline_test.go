@@ -27,6 +27,25 @@ func decodeSnapshot(t *testing.T, data []byte) map[string]any {
 }
 
 func TestStatuslineSnapshot(t *testing.T) {
+	t.Run("[TC-PDAGENT-159] a snapshot linked in from elsewhere stays a link, and its target is written", func(t *testing.T) {
+		dir := t.TempDir()
+		elsewhere := filepath.Join(t.TempDir(), "usage.json")
+		link := filepath.Join(dir, ClaudeSnapshotName)
+		if err := os.Symlink(elsewhere, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteStatuslineSnapshot(dir, realPayload(testNow+3_600), testNow); err != nil {
+			t.Fatal(err)
+		}
+		if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("the snapshot is no longer a link: %v", err)
+		}
+		info, err := os.Stat(elsewhere)
+		if err != nil || info.Mode().Perm() != 0o600 || info.Size() == 0 {
+			t.Fatalf("the target: %v %v", info, err)
+		}
+	})
+
 	t.Run("[TC-PDAUTO-027] a payload's windows become the snapshot this package reads", func(t *testing.T) {
 		payload := []byte(`{"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":` + strconv.FormatInt(testNow+600, 10) +
 			`},"seven_day":{"used_percentage":41.2,"resets_at":` + strconv.FormatInt(testNow+86_400, 10) + `}}}`)

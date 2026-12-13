@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 // hookEvents are the events each CLI reports through `pdmux-agent hook`.
@@ -596,7 +598,16 @@ func indentJSON(compact []byte) ([]byte, error) {
 }
 
 // writeAtomic replaces a file through a sibling temporary, keeping its mode.
+//
+// ⚠ A SYMBOLIC LINK STAYS A LINK. The rename goes onto the file the link points
+// to (sys.ResolveLink), in that file's directory, so settings a person links in
+// from elsewhere keep being theirs; a dangling link is written through to the
+// path it names.
 func writeAtomic(path string, data []byte, exists bool) error {
+	path, err := sys.ResolveLink(path)
+	if err != nil {
+		return err
+	}
 	mode := os.FileMode(0o600)
 	if exists {
 		if info, err := os.Stat(path); err == nil {

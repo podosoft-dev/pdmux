@@ -16,6 +16,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 // ClaudeSnapshotName is the snapshot the status line wrapper writes and the claude
@@ -157,7 +159,13 @@ func WriteStatuslineSnapshot(dir string, payload []byte, nowSec int64) error {
 	if !ok {
 		return nil
 	}
-	temporary, err := os.CreateTemp(dir, "."+ClaudeSnapshotName+".*")
+	// A snapshot linked in from elsewhere stays a link: the rename goes onto the
+	// file it points to. The file stays user-only, as this one always was.
+	path, err := sys.ResolveLink(path)
+	if err != nil {
+		return err
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}

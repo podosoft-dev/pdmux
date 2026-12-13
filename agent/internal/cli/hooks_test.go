@@ -110,6 +110,74 @@ func TestHooksInstall(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAGENT-159] settings linked in from elsewhere stay a link, and the file it points to is written", func(t *testing.T) {
+		home := t.TempDir()
+		dotfiles := t.TempDir()
+		target := filepath.Join(dotfiles, "claude-settings.json")
+		if err := os.WriteFile(target, []byte(original), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(target, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(home, ".claude", "settings.json")
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, file); err != nil {
+			t.Fatal(err)
+		}
+		if out, code := runHooks(t, home, agent, "install", "--provider", "claude"); code != 0 {
+			t.Fatalf("install: %d %s", code, out)
+		}
+		assertLink := func(t *testing.T, link, target string) {
+			t.Helper()
+			info, err := os.Lstat(link)
+			if err != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("%s is no longer a link: %v %v", link, info.Mode(), err)
+			}
+			if dest, _ := os.Readlink(link); dest != target {
+				t.Fatalf("the link now points to %q", dest)
+			}
+		}
+		assertLink(t, file, target)
+		data, _ := os.ReadFile(target)
+		if !strings.Contains(string(data), "hook claude") || !strings.Contains(string(data), "usage statusline") {
+			t.Fatalf("the target was not written:\n%s", data)
+		}
+		if info, _ := os.Stat(target); info.Mode().Perm() != 0o644 {
+			t.Fatalf("the target's mode became %v", info.Mode().Perm())
+		}
+		if out, code := runHooks(t, home, agent, "uninstall", "--provider", "claude"); code != 0 {
+			t.Fatalf("uninstall: %d %s", code, out)
+		}
+		assertLink(t, file, target)
+		data, _ = os.ReadFile(target)
+		var got, want any
+		_ = json.Unmarshal(data, &got)
+		_ = json.Unmarshal([]byte(original), &want)
+		if gotJSON, _ := json.Marshal(got); string(gotJSON) != string(mustJSON(want)) {
+			t.Fatalf("uninstall did not give the target back:\n%s", data)
+		}
+
+		// A dangling link is written through to the path it names.
+		other := t.TempDir()
+		missing := filepath.Join(other, "settings.json")
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(missing, file); err != nil {
+			t.Fatal(err)
+		}
+		if out, code := runHooks(t, home, agent, "install", "--provider", "claude"); code != 0 {
+			t.Fatalf("install through a dangling link: %d %s", code, out)
+		}
+		assertLink(t, file, missing)
+		if data, err := os.ReadFile(missing); err != nil || !strings.Contains(string(data), "hook claude") {
+			t.Fatalf("the dangling target: %v", err)
+		}
+	})
+
 	t.Run("[TC-PDAUTO-010] a file install created is removed again, and one it cannot read is left alone", func(t *testing.T) {
 		home := t.TempDir()
 		file := filepath.Join(home, ".codex", "hooks.json")
