@@ -120,7 +120,8 @@ describe("[TC-PDFLOW-061] a cancel that interrupted the AI CLIs, in the timeline
       const settingsTab = catalog.aiPrograms.title.toLowerCase().replace(/s$/, "");
       const cancelCopy = [words.runView.cancelInterrupt, words.settings.onCancelValues.interrupt, words.settings.onCancelHelp, words.runView.changes.cancel, words.runView.changes.cancelUnconfirmed];
       for (const text of cancelCopy) expect(text.toLowerCase(), text).toContain(program);
-      const elsewhere = Object.values(words.issues).map((text) => text.toLowerCase().replaceAll(words.sheet.programSettings.toLowerCase(), ""));
+      // PROGRAM_UNKNOWN is about the definition in settings, so it names the settings tab.
+      const elsewhere = Object.entries(words.issues).filter(([code]) => code !== "PROGRAM_UNKNOWN").map(([, text]) => text).map((text) => text.toLowerCase().replaceAll(words.sheet.programSettings.toLowerCase(), ""));
       for (const text of [...cancelCopy.map((entry) => entry.toLowerCase()), ...elsewhere]) expect(text, text).not.toContain(settingsTab);
     }
     // Not "the programs this run started": the engine stops the turn in each session it still holds.

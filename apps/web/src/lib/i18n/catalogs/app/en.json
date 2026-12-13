@@ -2195,7 +2195,7 @@
       "UNKNOWN_NODE_TYPE": "A node type this version of pdmux does not know.",
       "SCHEMA_UNSUPPORTED": "Not a pdmux.workflow/v1 document.",
       "other": "A problem in the definition.",
-      "PROGRAM_UNKNOWN": "No coding CLI with this id is defined.",
+      "PROGRAM_UNKNOWN": "No AI program with this id is defined.",
       "PROGRAM_NOT_STARTABLE": "The agent has no command line for this program.",
       "PROGRAM_NOT_DETECTED": "This program has no ready-screen pattern, so a start could never finish. Add one in AI program settings.",
       "PROGRAM_MODEL_UNSUPPORTED": "This program takes no model; leave it empty.",
