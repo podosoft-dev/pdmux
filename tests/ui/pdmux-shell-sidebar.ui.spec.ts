@@ -205,9 +205,12 @@ test.describe("[TC-PDWEB-082] the host page holds the numbers behind the list's 
     // A real host: the page reads the host from the API, which a mocked fleet does not reach.
     await page.setViewportSize({ width: 1440, height: 900 });
     await ready(page, "/terminals");
-    const hosts = (await (await page.request.get("/api/hosts")).json()) as { id: string }[];
-    test.skip(hosts.length === 0, "no host on this stack");
-    await page.goto(`/hosts/${hosts[0]!.id}`);
+    // A connected one that has reported a reading: a host without one, or a disconnected one, draws
+    // no readings at all (TC-PDWEB-104).
+    const hosts = (await (await page.request.get("/api/hosts")).json()) as { id: string; online: boolean; resource: { cpuPct: number | null } | null }[];
+    const reporting = hosts.find((host) => host.online && typeof host.resource?.cpuPct === "number");
+    test.skip(!reporting, "no connected host on this stack has reported a reading");
+    await page.goto(`/hosts/${reporting!.id}`);
     const readings = page.getByTestId("host-page").getByTestId("host-usage-resources").locator(":scope > li");
     await expect(readings).toHaveCount(4);
     const heights = await readings.evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().height)));
@@ -358,7 +361,9 @@ test.describe("[TC-PDWEB-085] the list's states, gone hosts, selection and row m
         onlineName: colour(host(states).querySelector("[data-pdmux-name]")),
         danger,
         goneText: host(gone).querySelector("[data-pdmux-disconnected]")?.textContent?.trim(),
-        neverText: host(never).querySelector("[data-pdmux-disconnected]")?.textContent?.trim(),
+        // A never-connected host has no row of its own: it is counted in the fold at the end (TC-PDWEB-102).
+        neverRow: list.querySelector(`[data-pdmux-host='${never}']`) !== null,
+        fold: list.querySelector("[data-testid='session-list-never']")?.textContent?.trim(),
         listRight: Math.round(list.getBoundingClientRect().right),
         mainLeft: Math.round(document.querySelector("[data-pdmux-region='terminal']")!.getBoundingClientRect().left),
       };
@@ -372,7 +377,8 @@ test.describe("[TC-PDWEB-085] the list's states, gone hosts, selection and row m
     expect(probe.goneRing).toBe(probe.goneName);
     expect(probe.onlineName).not.toBe(probe.goneName);
     expect(probe.goneText).toBe("disconnected 2h");
-    expect(probe.neverText).toBe("never connected");
+    expect(probe.neverRow).toBe(false);
+    expect(probe.fold).toMatch(/hosts? never connected$/);
     // An open gone host is one row: no "no sessions" line under the head that says it is gone
     // (2026-12 review, d). Measured before: the line was there.
     await expand(page, GONE.id as string);
