@@ -24,7 +24,7 @@ func feedFilter(input string, size int) (string, []capturedOSC) {
 
 func TestNoticeCapture(t *testing.T) {
 	t.Run("[TC-NEW-E2] notification sequences are taken out of the output whole, at every chunk boundary", func(t *testing.T) {
-		korean := "빌드 완료 🎉" // "빌드 완료 🎉": 0x9c is a continuation byte in it
+		korean := "\ube4c\ub4dc \uc644\ub8cc \U0001F389" // Hangul and an emoji; one Hangul syllable ends in the byte 0x9c
 		for _, test := range []struct {
 			name, input, screen string
 			command             int
@@ -120,12 +120,12 @@ func TestNoticeParsing(t *testing.T) {
 		if text, ok := kitty.add([]byte(";Hello"), now); !ok || text.title != "Hello" || text.source != NoticeOSC99 {
 			t.Fatalf("single: %+v %v", text, ok)
 		}
-		steps := []string{"i=7:d=0;Build ", "i=7:d=0;done", "i=7:p=body:d=0;", "i=7:p=body:e=1:d=0;" + base64.StdEncoding.EncodeToString([]byte("빌드 ")), "i=7:p=body:e=1;" + base64.RawStdEncoding.EncodeToString([]byte("완료 🎉"))}
+		steps := []string{"i=7:d=0;Build ", "i=7:d=0;done", "i=7:p=body:d=0;", "i=7:p=body:e=1:d=0;" + base64.StdEncoding.EncodeToString([]byte("\ube4c\ub4dc ")), "i=7:p=body:e=1;" + base64.RawStdEncoding.EncodeToString([]byte("\uc644\ub8cc \U0001F389"))}
 		for index, step := range steps {
 			text, ok := kitty.add([]byte(step), now)
 			if last := index == len(steps)-1; ok != last {
 				t.Fatalf("step %d completed=%v", index, ok)
-			} else if last && (text.title != "Build done" || text.body != "빌드 완료 🎉") {
+			} else if last && (text.title != "Build done" || text.body != "\ube4c\ub4dc \uc644\ub8cc \U0001F389") {
 				t.Fatalf("joined: %+v", text)
 			}
 		}
@@ -191,8 +191,8 @@ func TestNoticeParsing(t *testing.T) {
 			{"controls", "a\x1b[31mb\x07c\x7fd\u0085e", 100, "a[31mbcde"},
 			{"line breaks", " line one\r\nline\ttwo ", 100, "line one  line two"},
 			{"invalid UTF-8", "ok\xff\xfeok", 100, "ok�ok"},
-			{"Korean", strings.Repeat("한", 130), 120, strings.Repeat("한", 120)},
-			{"emoji", strings.Repeat("🎉", 130), 120, strings.Repeat("🎉", 120)},
+			{"Korean", strings.Repeat("\ud55c", 130), 120, strings.Repeat("\ud55c", 120)},
+			{"emoji", strings.Repeat("\U0001F389", 130), 120, strings.Repeat("\U0001F389", 120)},
 			{"joined emoji", "ab\U0001F468‍\U0001F469", 3, "ab\U0001F468"},
 		} {
 			got := CleanNoticeText(test.input, test.max)

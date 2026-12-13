@@ -28,11 +28,11 @@ describe('[TC-NEW-E1] program notices are an optional part of the heartbeat', ()
 		const ok = (notice: Record<string, unknown>) => sessionNoticeSchema.safeParse({ session, at: 1, source: 'osc99', ...notice }).success;
 		expect(ok({ title: 'a'.repeat(titleMaxChars) })).toBe(true);
 		expect(ok({ title: 'a'.repeat(titleMaxChars + 1) })).toBe(false);
-		expect(ok({ body: '한'.repeat(bodyMaxChars) })).toBe(true);
+		expect(ok({ body: '\uD55C'.repeat(bodyMaxChars) })).toBe(true);
 		// An emoji outside the BMP is one code point (two UTF-16 units), so the
 		// agent, which counts runes, and this schema agree on where the cap is.
-		expect(ok({ title: '🎉'.repeat(titleMaxChars) })).toBe(true);
-		expect(ok({ title: '🎉'.repeat(titleMaxChars + 1) })).toBe(false);
+		expect(ok({ title: '\u{1F389}'.repeat(titleMaxChars) })).toBe(true);
+		expect(ok({ title: '\u{1F389}'.repeat(titleMaxChars + 1) })).toBe(false);
 		expect(ok({ body: 'b'.repeat(bodyMaxChars + 1) })).toBe(false);
 	});
 

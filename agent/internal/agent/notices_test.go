@@ -50,7 +50,7 @@ func TestNoticeQueue(t *testing.T) {
 		}
 	})
 	t.Run("[TC-NEW-E7] a helper's notice is cleaned to the contract whatever its version sent", func(t *testing.T) {
-		wire, ok := wireNotice(nativeSession.Notice{Session: "id", At: 5, Source: "osc777", Title: strings.Repeat("🎉", 200) + "\x1b[1m", Body: "line\nbreak\x07" + strings.Repeat("한", 500)})
+		wire, ok := wireNotice(nativeSession.Notice{Session: "id", At: 5, Source: "osc777", Title: strings.Repeat("\U0001F389", 200) + "\x1b[1m", Body: "line\nbreak\x07" + strings.Repeat("\ud55c", 500)})
 		if !ok || wire.Title == nil || wire.Body == nil {
 			t.Fatalf("%+v %v", wire, ok)
 		}
