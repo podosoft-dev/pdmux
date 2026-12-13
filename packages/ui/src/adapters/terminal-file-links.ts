@@ -53,12 +53,12 @@ export const FILE_LINK_MISS_MS = 3_000;
 /**
  * How long a plain click waits for a second one before it opens.
  *
- * ⚠ THE BROWSER DOES NOT SAY WHAT THE SYSTEM'S DOUBLE-CLICK INTERVAL IS. 500 ms is the default on
- * Windows and the common setting on macOS; waiting less would open the file under the first
- * click of a double click that only meant to select a word. Ctrl+click (Cmd on a Mac) opens at
- * once for anyone who does not want to wait.
+ * ⚠ A TRADE, AND THIS IS ITS PRICE: a double click slower than this opens the viewer instead of
+ * only selecting the word. The browser does not say what the system's double-click interval is
+ * (500 ms by default on Windows, often less on macOS), and waiting the full 500 ms made every link
+ * feel slow. Ctrl+click (Cmd on a Mac) still opens at once, and a drag still only selects.
  */
-export const FILE_LINK_DOUBLE_CLICK_MS = 500;
+export const FILE_LINK_DOUBLE_CLICK_MS = 300;
 /** Pointer travel, in px, that turns a press into a drag. */
 const DRAG_PX = 4;
 /** A tap held longer than this is a long press, which keeps its own meaning. */

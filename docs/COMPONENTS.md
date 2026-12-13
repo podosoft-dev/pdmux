@@ -229,7 +229,7 @@ and absolute paths, `~/`, `file://`, `a/`/`b/` diff prefixes, `:12`, `:12:5`, `(
 line only after the pointer has rested on it for 120 ms. Nothing is drawn until the host
 confirms a path. Answers are cached 15 s, misses 3 s.
 
-- **Click** opens after 500 ms; a second press in that time cancels it, so a double click still
+- **Click** opens after 300 ms (`FILE_LINK_DOUBLE_CLICK_MS`; a slower double click opens the viewer); a second press in that time cancels it, so a double click still
   selects a word. A drag still selects. Ctrl+click (Cmd on a Mac) opens at once. Shift and Alt are
   left to selection.
 - **A program that captures the mouse** (`mouseTrackingMode` is not `none`): a press on a

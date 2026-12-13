@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { FILE_LINK_DOUBLE_CLICK_MS } from '../../src/adapters/terminal-file-links.js';
 
 /**
  * File links in the real terminal surface (`createXtermSurface`, real xterm.js, real mouse
@@ -114,9 +115,14 @@ test.describe('[TC-NEW-F2-2] printed file paths are links in the real terminal',
 		await print(page, ['error in src/app.ts:12:5 now'], { 'src/app.ts': 'proj/src/app.ts' });
 		await hover(page, 12, 0);
 		await expect.poll(() => links(page, (l) => l.underlined())).toBe('src/app.ts:12:5');
+		const pressed = Date.now();
 		await page.mouse.down();
 		await page.mouse.up();
-		await expect.poll(async () => (await state(page)).opened).toEqual([{ file: 'proj/src/app.ts', line: 12, column: 5 }]);
+		// It waits out the double-click interval, and no longer.
+		await page.waitForTimeout(FILE_LINK_DOUBLE_CLICK_MS - 150);
+		expect((await state(page)).opened).toEqual([]);
+		await expect.poll(async () => (await state(page)).opened, { timeout: FILE_LINK_DOUBLE_CLICK_MS + 400 }).toEqual([{ file: 'proj/src/app.ts', line: 12, column: 5 }]);
+		expect(Date.now() - pressed, 'a plain click opens within the interval plus a frame or two').toBeLessThan(FILE_LINK_DOUBLE_CLICK_MS + 400);
 		expect((await state(page)).sent).toEqual([]);
 	});
 
@@ -128,7 +134,7 @@ test.describe('[TC-NEW-F2-2] printed file paths are links in the real terminal',
 		await page.mouse.down();
 		await page.mouse.move(end.x, end.y, { steps: 6 });
 		await page.mouse.up();
-		await page.waitForTimeout(700);
+		await page.waitForTimeout(FILE_LINK_DOUBLE_CLICK_MS + 200);
 		const after = await state(page);
 		expect(after.opened).toEqual([]);
 		// The selection runs from the press to the release, through the link and past it.
@@ -140,7 +146,7 @@ test.describe('[TC-NEW-F2-2] printed file paths are links in the real terminal',
 		await hover(page, 13, 0);
 		await expect.poll(() => links(page, (l) => l.underlined())).toBe('src/app.ts');
 		await page.mouse.dblclick((await at(page, 13, 0)).x, (await at(page, 13, 0)).y);
-		await page.waitForTimeout(700);
+		await page.waitForTimeout(FILE_LINK_DOUBLE_CLICK_MS + 200);
 		const after = await state(page);
 		expect(after.opened).toEqual([]);
 		// What xterm's word selection takes, as it always did.
@@ -155,8 +161,8 @@ test.describe('[TC-NEW-F2-2] printed file paths are links in the real terminal',
 		await page.mouse.down();
 		await page.mouse.up();
 		await page.keyboard.up('Control');
-		// Well inside the 500 ms a plain click waits.
-		await page.waitForTimeout(100);
+		// Well inside the interval a plain click waits.
+		await page.waitForTimeout(FILE_LINK_DOUBLE_CLICK_MS / 3);
 		expect((await state(page)).opened).toEqual([{ file: 'proj/src/app.ts' }]);
 	});
 
@@ -198,7 +204,7 @@ test.describe('[TC-NEW-F2-2] printed file paths are links in the real terminal',
 		await page.mouse.down();
 		await page.mouse.move(end.x, end.y, { steps: 4 });
 		await page.mouse.up();
-		await page.waitForTimeout(700);
+		await page.waitForTimeout(FILE_LINK_DOUBLE_CLICK_MS + 200);
 		const after = await state(page);
 		expect(after.opened).toEqual([]);
 		const sent = reports(after.sent);
