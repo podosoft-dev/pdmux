@@ -6,7 +6,7 @@ import type { Messages } from "../src/lib/i18n/messages.js";
 const t = en as unknown as Messages;
 const now = Date.parse("2026-12-12T12:00:00Z");
 
-describe("one word per host state", () => {
+describe("[TC-PDHOST-043] one word per host state", () => {
   it("says connected, disconnected with an age, never connected and disabled from one function", () => {
     const base = { enabled: true, online: true, lastSeenAt: "2026-12-12T11:59:00Z" };
     expect(hostStandingWords(base, now, t)).toBe(t.hostsPage.connected);
