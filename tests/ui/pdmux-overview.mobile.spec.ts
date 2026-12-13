@@ -4,6 +4,7 @@ import { ready } from "../helpers/hydration";
 import { mockHost } from "../helpers/fleet";
 import { mockApprovals } from "../helpers/attention";
 import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
+import { inAnyLanguage, text } from "../helpers/catalogue";
 
 /** The overview dashboard and the moved grid on a phone: mobile UA, touch, coarse pointer. */
 const { defaultBrowserType: _engine, ...iphone } = devices["iPhone 13"];
@@ -58,7 +59,7 @@ test("[TC-PDWEB-063][TC-PDWEB-064][TC-PDWEB-110] a phone's home groups by state,
   // The gone host is in the hosts section only, saying what is wrong, with its one action.
   const gone = home.locator("[data-pdmux-home-host='overview-phone-gone']");
   await expect(gone).toHaveAttribute("data-pdmux-issue", "offline");
-  await expect(gone).toContainText(/2h|2시간/);
+  await expect(gone).toContainText(inAnyLanguage((language) => text(language, "pdmux.pane.activity.hours", { n: 2 })));
   await expect(gone.getByTestId("home-host-link")).toHaveAttribute("href", `/hosts/${String(GONE.id)}`);
   await expect(home.locator("[data-pdmux-home-group='needs'] [data-pdmux-home-host]")).toHaveCount(0);
 

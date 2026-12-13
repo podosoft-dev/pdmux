@@ -78,7 +78,8 @@ test.describe("[TC-PDWEB-074] one font family and readable status colours, light
         expect(await family(page, selector), selector).toMatch(/^"?Pretendard Variable"?,/);
       }
       // The family is a real face, not a name that silently falls back: the bundled file loaded.
-      expect(await page.evaluate(async () => (await document.fonts.load('13px "Pretendard Variable"', "가A")).length)).toBeGreaterThan(0);
+      // U+AC00 is a Hangul syllable: loading it asks for the Korean face, not only the Latin one.
+    expect(await page.evaluate(async () => (await document.fonts.load('13px "Pretendard Variable"', "\uAC00A")).length)).toBeGreaterThan(0);
     });
 
     test(`in ${theme}: the status colours and the attention badge clear 4.5:1`, async ({ page }) => {

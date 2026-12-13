@@ -3,6 +3,7 @@ import { expect, test, workerSession } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
 import { readLayout, seedSoloPane, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
+import { inAnyLanguage, text } from "../helpers/catalogue";
 
 /**
  * The phone's shell after the 2026-12 redesign (B): four places in the tab bar (home, terminals,
@@ -219,7 +220,7 @@ test("[TC-PDWEB-113] the session sheet's rows have the list's menu: rename in pl
   await expect(confirm).toBeVisible();
   await expect(confirm.getByTestId("session-terminate-target")).toContainText(workerSession());
   // Cancel comes before the action.
-  await confirm.getByRole("button", { name: /^(Cancel|취소)$/ }).click();
+  await confirm.getByRole("button", { name: inAnyLanguage((language) => text(language, "dash.form.cancel"), { exact: true }) }).click();
   await expect(confirm).toBeHidden();
   await expect(page.getByTestId("phone-session-name")).toHaveText(workerSession());
 });

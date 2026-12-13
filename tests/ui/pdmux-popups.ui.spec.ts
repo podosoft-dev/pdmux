@@ -3,6 +3,7 @@ import { expect, test, type Page } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { openSidebar } from "../helpers/shell";
 import { mockHost, mockUpdate, type MockHost } from "../helpers/fleet";
+import { inAnyLanguage, text } from "../helpers/catalogue";
 
 /**
  * The popup rules of the 2026-12 redesign (design contract §6 rule 4), measured.
@@ -345,7 +346,7 @@ test.describe("hosts page", () => {
     // A never-connected host offers the install command once: in the header, not again in the card.
     await ready(page, `/hosts/${String(never.id)}`);
     await expect(page.getByTestId("host-no-agent")).toBeVisible();
-    await expect(page.getByRole("button", { name: /Install command|설치 명령/ })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: inAnyLanguage((language) => text(language, "dash.enroll.menu")) })).toHaveCount(1);
   });
 
   test("[TC-PDWEB-104] a refused update is one chip in the table and its own line on the host page", async ({ page }) => {
@@ -364,7 +365,7 @@ test.describe("hosts page", () => {
       route.request().method() === "GET" ? route.fulfill({ json: [refused, quiet] satisfies MockHost[] }) : route.fallback(),
     );
     await hostPage(page, refused);
-    const sentence = /service manager|서비스 관리자/;
+    const sentence = inAnyLanguage((language) => text(language, "dash.agent.reason.NO_RESTART_SOURCE"));
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await ready(page, "/hosts");
@@ -376,7 +377,7 @@ test.describe("hosts page", () => {
     await expect(row).not.toContainText(sentence);
     const chip = row.locator("[data-pdmux-update-chip]:visible");
     await expect(chip).toBeVisible();
-    await expect(chip).toContainText(/update failed|업데이트 실패/i);
+    await expect(chip).toContainText(inAnyLanguage((language) => text(language, "dash.agent.chip.failed")));
     await chip.focus();
     await expect(page.locator("[data-pdmux-update-chip-content]")).toContainText(sentence);
 
@@ -447,7 +448,9 @@ test.describe("hosts page", () => {
 
     await ready(page, `/hosts/${String(gone.id)}`);
     const seen = page.getByTestId("host-last-seen");
-    await expect(seen).toContainText(/disconnected 2h|연결 끊김 2시간/);
+    await expect(seen).toContainText(
+      inAnyLanguage((language) => text(language, "shellNav.list.disconnected", { age: text(language, "pdmux.pane.activity.hours", { n: 2 }) })),
+    );
     await expect(seen).toHaveAttribute("title", /\d/);
     const card = page.getByTestId("host-usage");
     await expect(card).toBeVisible();
@@ -475,7 +478,7 @@ test.describe("hosts page", () => {
       await ready(page, `/hosts/${String(refused.id)}`);
       const reason = page.locator("[data-pdmux-update-reason='NO_RESTART_SOURCE']");
       await expect(reason, `at ${width}`).toBeVisible();
-      await expect(reason).toContainText(/service manager|서비스 관리자/);
+      await expect(reason).toContainText(inAnyLanguage((language) => text(language, "dash.agent.reason.NO_RESTART_SOURCE")));
       await expect(page.getByTestId("host-page")).not.toContainText("NO_RESTART_SOURCE");
     }
   });

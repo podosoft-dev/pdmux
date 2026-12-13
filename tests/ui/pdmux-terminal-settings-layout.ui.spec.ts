@@ -1,5 +1,6 @@
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
+import { inAnyLanguage, text } from "../helpers/catalogue";
 
 /**
  * The terminal tab of the settings window. Measured before (2026-12-12, Chromium headless, dpr 1; the reported ~11px preview text was NOT reproduced, it computes and draws at 13px, so that part is a guard only):
@@ -40,9 +41,9 @@ for (const width of [1440, 390]) {
 
     // The dimmed blink box says why.
     const style = page.getByTestId("terminal-cursor");
-    if (!/Program default|프로그램/.test((await style.textContent()) ?? "")) {
+    if (!inAnyLanguage((language) => text(language, "desktop.preferences.cursors.auto")).test((await style.textContent()) ?? "")) {
       await style.click();
-      await page.getByRole("option", { name: /Program default/ }).click();
+      await page.getByRole("option", { name: inAnyLanguage((language) => text(language, "desktop.preferences.cursors.auto")) }).click();
     }
     await expect(page.getByTestId("terminal-cursor-blink")).toBeDisabled();
     await expect(page.getByTestId("terminal-cursor-blink-note")).toBeVisible();

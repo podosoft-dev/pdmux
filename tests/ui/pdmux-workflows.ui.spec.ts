@@ -3,6 +3,7 @@ import type { APIRequestContext } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { openSidebar } from "../helpers/shell";
+import { inAnyLanguage, text } from "../helpers/catalogue";
 
 /**
  * The workflow list: reached from the shell menu, a new workflow comes from the template
@@ -203,7 +204,7 @@ test.describe("[TC-PDWEB-088] the workflows stay listed beside the editor and a 
       expect(probe.selected).toEqual([name]);
       expect(probe.states).toEqual(["needs-attention", "running", "succeeded", "off", "never"]);
       // A workflow that never ran says so in words, not a bare "Never" (2026-12 review, c).
-      await expect(column.locator("[data-pdmux-workflow-state='never']")).toHaveText(/^(No runs|실행 없음)$/);
+      await expect(column.locator("[data-pdmux-workflow-state='never']")).toHaveText(inAnyLanguage((language) => text(language, "workflows.listColumn.noRuns"), { exact: true }));
       expect(probe.heights).toEqual([30]);
       expect(probe.cut).toBe(false);
 
