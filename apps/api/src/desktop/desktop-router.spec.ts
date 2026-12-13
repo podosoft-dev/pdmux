@@ -106,3 +106,25 @@ describe("[TC-PDDESKTOP-013] relayed host requests", () => {
     expect(sent).toEqual([expect.objectContaining({ "x-transfer-offset": "1048576", "x-transfer-sha256": "a".repeat(64) })]);
   });
 });
+
+describe("[TC-PDDESKTOP-031] a host whose desktop is away", () => {
+  it("[TC-PDDESKTOP-031] reads as the stored view, offline and read-only, not as 503", async () => {
+    const native = { id: HOST, label: "native row", services: [] };
+    const pdmux = {
+      auth: { requireSession: async () => session("owner", "") },
+      hosts: { get: async () => native, getView: async () => native },
+    } as unknown as PdmuxServices;
+    const record = {
+      id: "r1", kind: "host", hostId: HOST, origin: "away-desktop", key: "host:away-desktop:abc", userId: "owner", connectionKey: "",
+      value: { label: "Away desktop" },
+      cachedView: { id: "abc", label: "Away desktop", online: true, connected: true, lastSeenAt: "2026-12-13T00:00:00.000Z" },
+    };
+    const records = { find: async () => [record], exist: async () => true, update: async () => undefined } as unknown as Repository<DesktopRecord>;
+    // No peer is registered for `away-desktop`: the relay fails with DESKTOP_OFFLINE.
+    const router = new DesktopRouter(new DesktopService(pdmux, records), null);
+    const response = await router.forward(new Request(`http://api.test/hosts/${HOST}`, { method: "GET" }));
+    expect(response?.status).toBe(200);
+    const view = await response!.json() as { id: string; label: string; online: boolean; connected: boolean; origin: { readOnly: boolean; deviceId: string } };
+    expect(view).toMatchObject({ id: HOST, label: "Away desktop", online: false, connected: false, origin: { readOnly: true, deviceId: "away-desktop" } });
+  });
+});
