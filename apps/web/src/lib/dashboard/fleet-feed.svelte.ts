@@ -19,7 +19,7 @@
  */
 import type { HostSeries } from "@pdmux/core";
 import { errorCode, hostsApi, metricsApi } from "./api";
-import { hostSeries } from "./map";
+import { hostSeries, ownerOffline } from "./map";
 import type { HostView } from "./types";
 import { FleetEvents } from "./fleet-events";
 import { ServerConnection, isServerUnreachable } from "./server-connection.svelte";
@@ -178,7 +178,8 @@ export class FleetFeed {
     try {
       const next: Record<string, HostSeries> = { ...this.history };
       for (const host of this.hosts) {
-        if (!host.enabled) continue;
+        // Its owner is away: the request cannot succeed, and the history held stays.
+        if (!host.enabled || ownerOffline(host)) continue;
         try {
           next[host.id] = hostSeries(await metricsApi.series(host.id, this.windowSec));
         } catch {

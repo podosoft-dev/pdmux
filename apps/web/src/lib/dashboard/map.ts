@@ -52,6 +52,14 @@ export interface WorkingDiffLike {
 }
 
 /**
+ * Whether the device that owns this host is not connected, so a request for it can only be
+ * answered 503 `DESKTOP_OFFLINE`. The feed skips such a host instead of asking once a minute.
+ */
+export function ownerOffline(host: Pick<HostView, "origin">): boolean {
+  return host.origin?.readOnly === true;
+}
+
+/**
  * How a card labels reachability.
  *
  * A DISABLED host is `unknown`, not `offline`: nobody is collecting it, so every

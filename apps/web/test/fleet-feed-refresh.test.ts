@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { HostSeries } from "@pdmux/core";
 import type { HostView, PrefsView } from "../src/lib/dashboard/types";
 
 vi.mock("../src/lib/dashboard/api", async (importOriginal) => ({
@@ -7,7 +8,7 @@ vi.mock("../src/lib/dashboard/api", async (importOriginal) => ({
   prefsApi: { putLayout: vi.fn(), putHostPref: vi.fn() },
 }));
 
-const { hostsApi, prefsApi } = await import("../src/lib/dashboard/api");
+const { hostsApi, metricsApi, prefsApi } = await import("../src/lib/dashboard/api");
 const { FleetFeed } = await import("../src/lib/dashboard/fleet-feed.svelte");
 const { ShellState } = await import("../src/lib/dashboard/shell-state.svelte");
 const { FLEET_SETTING_FALLBACK } = await import("../src/lib/dashboard/fleet-settings");
@@ -119,5 +120,25 @@ describe("[TC-PDWEB-040] a refresh after a change reads after that change", () =
     const saved = vi.mocked(prefsApi.putLayout).mock.calls[0]?.[1] as { slots: ({ hostId: string } | null)[] };
     expect(saved.slots.map((slot) => slot?.hostId ?? null)).toEqual(["a"]);
     shell.stop();
+  });
+});
+
+/**
+ * A host whose owner is not connected cannot answer a metrics request: it is a 503 a minute
+ * for as long as the dashboard is open, thrown away by the loop's catch.
+ */
+describe("[TC-PDWEB-122] the history refresh leaves a host whose owner is away alone", () => {
+  it("asks for the first host only and keeps what the second one already had", async () => {
+    const series = vi.spyOn(metricsApi, "series").mockResolvedValue({ points: [] } as never);
+    const away = { ...host("b"), origin: { kind: "desktop", readOnly: true } } as HostView;
+    const feed = new FleetFeed({ initialHosts: [host("a"), away] });
+    const held = { cpu: [1, 2, 3] } as unknown as HostSeries;
+    feed.history = { b: held };
+
+    await feed.refreshHistory();
+
+    expect(series.mock.calls.map((call) => call[0])).toEqual(["a"]);
+    expect(feed.history.b).toBe(held);
+    series.mockRestore();
   });
 });

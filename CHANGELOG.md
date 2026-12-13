@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The dashboard no longer asks once a minute for the metric history of a host whose owner is not
+  connected. Every such request was answered 503 and the answer was discarded; the history already
+  held stays on screen.
 - The desktop app changes its language again, from the language button and from the settings
   window. Since 0.18.0 both asked the server's account for the new language, which the desktop
   app's own workspace does not have, so the choice failed and the window stayed in the old
