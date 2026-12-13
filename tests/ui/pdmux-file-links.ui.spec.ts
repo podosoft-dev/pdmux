@@ -137,7 +137,8 @@ test("[TC-PDFILE-050] a printed path opens the file at its line, and the keyboar
 
 test("[TC-PDFILE-051] the viewer in Korean, light and dark", async ({ page, request, baseURL }) => {
   const host = await filesHost(request);
-  test.skip(!host || !shots, "screens only: set PDMUX_SHOT_DIR and start an agent");
+  // The Korean sentences are asserted on every run; the screenshots are taken only when a folder is given.
+  test.skip(!host, "needs a host with an agent");
   if (!host) return;
   test.slow();
   await page.context().addCookies([{ name: "locale", value: "ko", url: baseURL ?? "" }]);
