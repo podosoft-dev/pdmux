@@ -236,7 +236,7 @@ test("[TC-NEW-A5] a named and tagged session shows its display name and whole ta
   ];
   await mockWorkflowsSwitch(page, false);
   // A long name with four tags, then a short name with two short tags: the second has room for whole chips.
-  for (const [width, label, shown] of [[320, "Checkout API release train", tags], [390, "Checkout API release train", tags], [390, "Checkout", tags.slice(0, 2)]] as const) {
+  for (const [width, label, shown] of [[320, "Checkout API release train", tags], [390, "Checkout API release train", tags], [390, "Shop", tags.slice(0, 2)]] as const) {
     const slot = { id: "phone-shell", hostId: host.id, kind: "new", session: workerSession(), label, tags: shown };
     await writeLayout(request, { name: saved?.name ?? "default", isDefault: true, payload: { mode: "split4", page: 0, slots: [slot], focusId: slot.id, zoomId: null } });
     await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
@@ -257,6 +257,14 @@ test("[TC-NEW-A5] a named and tagged session shows its display name and whole ta
         outside: drawn.filter((node) => { const r = node.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5; }).map((node) => node.getAttribute("class") ?? node.tagName),
         chips: chips.map((chip) => ({ text: chip.textContent, right: chip.getBoundingClientRect().right, height: chip.getBoundingClientRect().height })),
         tagsRight: tagsBox.right,
+        ...(() => {
+          // How much of the line the label leaves unused: from the last thing drawn in it to the chevron.
+          const name = element.querySelector<HTMLElement>("[data-testid='phone-session-name']")!;
+          const tagsWidth = tagsBox.width;
+          const last = tagsWidth > 0 ? tagsBox.right : name.getBoundingClientRect().right;
+          const chevron = element.querySelector("[data-testid='phone-session-button'] > svg:nth-of-type(2)")!.getBoundingClientRect();
+          return { unused: chevron.left - last, nameCut: name.scrollWidth > name.clientWidth + 0.5 };
+        })(),
         more: more?.textContent ?? null,
         label: element.querySelector("[data-testid='phone-session-button']")?.getAttribute("aria-label") ?? "",
       };
@@ -271,6 +279,8 @@ test("[TC-NEW-A5] a named and tagged session shows its display name and whole ta
       expect(chip.height).toBe(18);
     }
     if (probe.chips.length < shown.length) expect(probe.more, `${width}px: +N counts the folded tags`).toBe(`+${shown.length - probe.chips.length}`);
+    // The name takes what the chips leave: no empty room beyond the normal 8px gap before the chevron, unless the name is whole.
+    if (probe.nameCut) expect(probe.unused, `${width}px: the cut name leaves ${probe.unused}px unused before the chevron`).toBeLessThanOrEqual(8.5);
     expect(probe.label, `${width}px: the accessible name lists every tag`).toContain(shown[shown.length - 1]!.name);
     await head.screenshot({ path: test.info().outputPath(`named-${width}-${shown.length}.png`) });
   }
