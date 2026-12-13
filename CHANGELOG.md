@@ -5,6 +5,10 @@
 - Workflows stays in the rail and in the phone's tabs on a server that has workflows switched
   off. Since 0.20.0 the entry was hidden there, so nothing led to the page that says workflows
   are off and where an administrator turns them on.
+- An upright tablet and an unfolded foldable phone get the desktop shell (rail, toolbar, pane grid)
+  instead of the phone's: the phone shell is now for windows narrower than 600px, or narrower than
+  900px and at most 480px tall (a phone held sideways). On a touch screen the rail and toolbar
+  controls are 44px, and the toolbar folds its split buttons into one menu when the row is narrow.
 
 ## 0.21.0
 

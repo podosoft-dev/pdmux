@@ -82,7 +82,7 @@
         {...props}
         variant="ghost"
         size="icon"
-        class={["rounded-full", head && "size-11"]}
+        class={["rounded-full pointer-coarse:size-11", head && "size-11"]}
         title={user.name}
         aria-label={i18n.t.dash.userMenu}
         data-testid="shell-user"

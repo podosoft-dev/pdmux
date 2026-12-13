@@ -9,7 +9,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { SHELL_STACK_MAX_WIDTH, soloIndex, visibleSlots, type PersonalNotice, type PersonalNoticePage } from "@pdmux/core";
+  import { SHELL_STACKED_QUERY, soloIndex, visibleSlots, type PersonalNotice, type PersonalNoticePage } from "@pdmux/core";
   import { api } from "#lib/api.js";
   import { getI18n } from "#lib/i18n/index.js";
   import { useHostRows } from "#lib/dashboard/host-rows.svelte.js";
@@ -28,7 +28,7 @@
   const i18n = getI18n();
   const shell = useShellState();
   const rows = useHostRows();
-  const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`);
+  const stacked = new MediaQuery(SHELL_STACKED_QUERY);
   const desktop = desktopNotices();
   // The shell is mounted per signed-in person; a different person reloads it.
   const settings = noticeSettingsFor(untrack(() => userId), desktop !== undefined);

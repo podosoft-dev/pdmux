@@ -15,6 +15,7 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as ToggleGroup from "#lib/components/ui/toggle-group/index.js";
+  import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { Snippet } from "svelte";
@@ -70,6 +71,9 @@
     return layout.mode;
   }
 
+  const modeIcon = { tab: SquareIcon, split2: ColumnsIcon, split4: Grid2Icon, split9: Grid3Icon } as const;
+  const CurrentModeIcon = $derived(modeIcon[layout.mode] ?? SquareIcon);
+
   function selectMode(value: string): void {
     const mode = value as GridMode;
     if (!modes.includes(mode) || mode === layout.mode) return;
@@ -81,11 +85,15 @@
   <!-- ⚠ ONE 40px ROW AT EVERY DESKTOP WIDTH (2026-12 redesign, B). It used to wrap: at 1280 with
        the column and the dock open it took two rows, and the second held one icon. Nothing here
        may wrap; the panel labels drop to icons when the row is narrow (container query), and the
-       status words truncate. -->
+       status words truncate.
+       A COARSE POINTER GETS 44px CONTROLS IN A 48px ROW: the desktop shell starts at 600px now (an
+       upright tablet, an unfolded foldable phone), where a finger is the pointer. When the row is
+       too narrow even for icons, the four split buttons fold into one menu (`app.extensions.css`,
+       `data-pdmux-toolbar-modes`). Words go first, then that fold; there is never a second row. -->
   <div
     class={compact
       ? "flex min-h-11 min-w-0 flex-wrap items-center gap-1.5 text-xs"
-      : "@container/toolbar border-line-soft flex h-10 min-w-0 shrink-0 flex-nowrap items-center gap-1 overflow-hidden border-b px-2 text-xs"}
+      : "@container/toolbar border-line-soft flex h-10 min-w-0 shrink-0 flex-nowrap items-center gap-1 overflow-hidden border-b px-2 text-xs pointer-coarse:h-12"}
     data-testid="terminal-toolbar"
   >
     {#if !compact}
@@ -96,7 +104,7 @@
               {...props}
               variant={listOpen ? "secondary" : "ghost"}
               size="icon-sm"
-              class="size-8"
+              class="size-8 pointer-coarse:size-11"
               aria-label={i18n.t.dash.sidebarToggle}
               aria-pressed={listOpen}
               data-testid="toggle-sidebar"
@@ -114,6 +122,7 @@
         bind:value={getSelectedMode, selectMode}
         class="shrink-0"
         aria-label={i18n.t.dash.mode.label}
+        data-pdmux-toolbar-modes="inline"
       >
         {#each modes as mode (mode)}
           <Tooltip.Root>
@@ -122,7 +131,7 @@
                 <ToggleGroup.Item
                   {...props}
                   value={mode}
-                  class="size-8 px-0"
+                  class="size-8 px-0 pointer-coarse:size-11"
                   aria-label={modeLabel(mode)}
                   data-testid={`mode-${mode}`}
                 >
@@ -142,6 +151,36 @@
           </Tooltip.Root>
         {/each}
       </ToggleGroup.Root>
+
+      <!-- The same four splits as one menu, for a row too narrow for the buttons. -->
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger>
+          {#snippet child({ props })}
+            <Button
+              {...props}
+              variant="ghost"
+              size="icon-sm"
+              class="size-8 shrink-0 pointer-coarse:size-11"
+              aria-label={`${i18n.t.dash.mode.label}: ${modeLabel(layout.mode)}`}
+              title={`${i18n.t.dash.mode.label}: ${modeLabel(layout.mode)}`}
+              data-pdmux-toolbar-modes="menu"
+              data-testid="mode-menu"
+            >
+              <CurrentModeIcon class="size-4" />
+            </Button>
+          {/snippet}
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="start" class="w-48" data-testid="mode-menu-content">
+          <DropdownMenu.RadioGroup bind:value={getSelectedMode, selectMode}>
+            {#each modes as mode (mode)}
+              {@const Icon = modeIcon[mode]}
+              <DropdownMenu.RadioItem value={mode} class="pointer-coarse:min-h-11" data-testid={`mode-menu-${mode}`}>
+                <Icon aria-hidden="true" />{modeLabel(mode)}
+              </DropdownMenu.RadioItem>
+            {/each}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
     {/if}
 
     <div class="flex shrink-0 items-center gap-0.5">
@@ -152,7 +191,7 @@
               {...props}
               variant={compact ? "outline" : "ghost"}
               size="icon"
-              class={compact ? "size-11" : "size-8"}
+              class={compact ? "size-11" : "size-8 pointer-coarse:size-11"}
               aria-label={i18n.t.dash.prevPage}
               data-testid="page-prev"
               disabled={pages <= 1}
@@ -174,7 +213,7 @@
               {...props}
               variant={compact ? "outline" : "ghost"}
               size="icon"
-              class={compact ? "size-11" : "size-8"}
+              class={compact ? "size-11" : "size-8 pointer-coarse:size-11"}
               aria-label={i18n.t.dash.nextPage}
               data-testid="page-next"
               disabled={pages <= 1}
@@ -208,7 +247,7 @@
               {...props}
               variant="ghost"
               size="icon-sm"
-              class="size-8"
+              class="size-8 pointer-coarse:size-11"
               aria-label={i18n.t.dash.addTerminal}
               data-testid="add-terminal"
               onclick={(event: MouseEvent) => onAdd(event.currentTarget as HTMLElement)}
@@ -239,14 +278,14 @@
               {...props}
               variant={layout.dockOpen ? "secondary" : "ghost"}
               size="sm"
-              class="h-8 shrink-0 gap-1.5 px-2"
+              class="h-8 shrink-0 gap-1.5 px-2 pointer-coarse:h-11 pointer-coarse:min-w-11"
               aria-label={i18n.t.dash.dockToggle}
               aria-pressed={layout.dockOpen}
               data-testid="toggle-dock"
               onclick={onToggleDock}
             >
               <GitBranchIcon class="size-4" />
-              <span class="hidden @min-[34rem]/toolbar:inline" aria-hidden="true">{i18n.t.dash.dockShort}</span>
+              <span class="hidden @min-[34rem]/toolbar:inline" aria-hidden="true" data-pdmux-toolbar-word="panel">{i18n.t.dash.dockShort}</span>
             </Button>
           {/snippet}
         </Tooltip.Trigger>
@@ -259,14 +298,14 @@
               {...props}
               variant={layout.filesOpen ? "secondary" : "ghost"}
               size="sm"
-              class="h-8 shrink-0 gap-1.5 px-2"
+              class="h-8 shrink-0 gap-1.5 px-2 pointer-coarse:h-11 pointer-coarse:min-w-11"
               aria-label={i18n.t.dash.files.toggle}
               aria-pressed={layout.filesOpen}
               data-testid="toggle-files"
               onclick={onToggleFiles}
             >
               <FolderTreeIcon class="size-4" />
-              <span class="hidden @min-[34rem]/toolbar:inline" aria-hidden="true">{i18n.t.dash.files.short}</span>
+              <span class="hidden @min-[34rem]/toolbar:inline" aria-hidden="true" data-pdmux-toolbar-word="panel">{i18n.t.dash.files.short}</span>
             </Button>
           {/snippet}
         </Tooltip.Trigger>

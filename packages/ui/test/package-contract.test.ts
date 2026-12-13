@@ -44,6 +44,10 @@ const sources = walk(srcDir).filter((f) => f.endsWith('.svelte') || f.endsWith('
 const components = sources.filter((f) => f.endsWith('.svelte'));
 const read = (file: string): string => readFileSync(file, 'utf8');
 const rel = (file: string): string => file.slice(root.length + 1);
+/** The stylesheet without comments: they quote old rules as history ("this was a max-width: 640px rule…"). */
+const livingCss = (): string => read(join(srcDir, 'styles.css')).replace(/\/\*[\s\S]*?\*\//g, '');
+/** Every `@media` prelude in the stylesheet, as written. */
+const mediaQueries = (): string[] => [...livingCss().matchAll(/@media ([^{]+?) \{/g)].map((m) => m[1] ?? '');
 
 describe('[TC-PDUI-030] the package never reaches into an application', () => {
 	it('imports neither the application nor a design system', () => {
@@ -118,35 +122,92 @@ describe('[TC-PDUI-030] the package never reaches into an application', () => {
 
 describe('[TC-PDUI-171] the stylesheet and the code agree about the stack breakpoint', () => {
 	/**
-	 * `SHELL_STACK_MAX_WIDTH` decides in TypeScript when the app renders a single pane;
-	 * the stylesheet stacks the shell and collapses the grid at the same width in CSS.
-	 * The source comment has claimed for a while that "a package contract test compares
-	 * the two" — this is that test, finally written, because one pixel of drift means
-	 * the CSS shows a 3x3 grid the code believes is one cell.
+	 * The app decides in TypeScript when it renders a single pane; the stylesheet stacks the
+	 * shell and collapses the grid in CSS. One pixel of drift means the CSS shows a 3x3 grid the
+	 * code believes is one cell. Since the tablet range (TC-PDUI-280) the rule is not one width
+	 * any more, so every width query must be one of the queries `@pdmux/core` exports.
 	 */
-	it('pins every media query to SHELL_STACK_MAX_WIDTH', async () => {
-		const { SHELL_STACK_MAX_WIDTH } = await import('@pdmux/core');
-		// Comments quote old rules as history ("this was a max-width: 640px rule…"),
-		// so only the living declarations are measured.
-		const css = read(join(srcDir, 'styles.css')).replace(/\/\*[\s\S]*?\*\//g, '');
-
-		const wide = [...css.matchAll(/@media \(min-width: (\d+)px\)/g)].map((m) => Number(m[1]));
-		const narrow = [...css.matchAll(/@media \(max-width: (\d+)px\)/g)].map((m) => Number(m[1]));
-
-		expect(wide.length).toBeGreaterThan(0);
-		for (const px of wide) expect(px).toBe(SHELL_STACK_MAX_WIDTH);
-		// max-width queries sit on the other side of the same line.
-		for (const px of narrow) expect(px).toBe(SHELL_STACK_MAX_WIDTH - 1);
+	it('pins every width query to a shell query from @pdmux/core', async () => {
+		const core = await import('@pdmux/core');
+		const allowed = new Set([
+			core.SHELL_WIDE_QUERY,
+			core.SHELL_STACKED_QUERY,
+			core.SHELL_OVERLAY_QUERY,
+			core.shellStackedQuery('(pointer: coarse)'),
+		]);
+		const queries = mediaQueries().filter((query) => /width/.test(query));
+		expect(queries.length).toBeGreaterThan(0);
+		for (const query of queries) expect([...allowed]).toContain(query);
 	});
 
-	it('pins the overlay range to SHELL_STACK_MAX_WIDTH and SHELL_OVERLAY_MAX_WIDTH', async () => {
-		const { SHELL_STACK_MAX_WIDTH, SHELL_OVERLAY_MAX_WIDTH } = await import('@pdmux/core');
-		const css = read(join(srcDir, 'styles.css')).replace(/\/\*[\s\S]*?\*\//g, '');
-		const ranges = [...css.matchAll(/@media \(min-width: (\d+)px\) and \(max-width: (\d+)px\)/g)].map((m) => [Number(m[1]), Number(m[2])]);
-		expect(ranges.length).toBeGreaterThan(0);
-		for (const [from, to] of ranges) {
-			expect(from).toBe(SHELL_STACK_MAX_WIDTH);
-			expect(to).toBe(SHELL_OVERLAY_MAX_WIDTH - 1);
+	it('pins the overlay range to SHELL_OVERLAY_MAX_WIDTH', async () => {
+		const { SHELL_OVERLAY_MAX_WIDTH, SHELL_OVERLAY_QUERY } = await import('@pdmux/core');
+		const overlay = mediaQueries().filter((query) => query.includes('max-width: 1199px'));
+		expect(overlay).toEqual([SHELL_OVERLAY_QUERY]);
+		for (const clause of SHELL_OVERLAY_QUERY.split(', ')) expect(clause).toContain(`(max-width: ${SHELL_OVERLAY_MAX_WIDTH - 1}px)`);
+	});
+});
+
+describe('[TC-PDUI-280] the shell queries say exactly what isStackedShell says', () => {
+	/**
+	 * An upright tablet (744 to 834px) and an unfolded foldable phone (about 890x626) got the phone shell while the
+	 * rule was one width (900px). The rule is now two numbers, and the stylesheet spells it as
+	 * a comma list nobody should assemble by hand: the queries come from core, and here they are
+	 * evaluated against the function at every size that matters.
+	 */
+	type Size = { width: number; height: number };
+	/** A tiny evaluator for the `(min|max-width|height: Npx)` clauses this stylesheet uses. */
+	function matches(query: string, size: Size): boolean {
+		return query.split(', ').some((clause) =>
+			[...clause.matchAll(/\((min|max)-(width|height): (\d+)px\)/g)].every(([, side, axis, px]) => {
+				const value = axis === 'width' ? size.width : size.height;
+				return side === 'min' ? value >= Number(px) : value <= Number(px);
+			}),
+		);
+	}
+	const sizes: Size[] = [];
+	for (const width of [320, 390, 430, 599, 600, 626, 673, 720, 744, 768, 820, 834, 884, 890, 899, 900, 932, 1024, 1199, 1200, 1440])
+		for (const height of [390, 430, 480, 481, 510, 626, 640, 900, 1194]) sizes.push({ width, height });
+
+	it('stacks below 600px, and below 900px when the window is 480px tall or less', async () => {
+		const { isStackedShell } = await import('@pdmux/core');
+		expect(isStackedShell(820, 1180)).toBe(false);
+		expect(isStackedShell(890, 510)).toBe(false);
+		expect(isStackedShell(720, 481)).toBe(false);
+		expect(isStackedShell(600, 960)).toBe(false);
+		expect(isStackedShell(599, 900)).toBe(true);
+		expect(isStackedShell(844, 390)).toBe(true);
+		expect(isStackedShell(720, 480)).toBe(true);
+		expect(isStackedShell(900, 300)).toBe(false);
+	});
+
+	it('the stacked and wide queries are the function and its complement', async () => {
+		const { isStackedShell, SHELL_STACKED_QUERY, SHELL_WIDE_QUERY } = await import('@pdmux/core');
+		for (const size of sizes) {
+			const stacked = isStackedShell(size.width, size.height);
+			expect(matches(SHELL_STACKED_QUERY, size), `${size.width}x${size.height}`).toBe(stacked);
+			expect(matches(SHELL_WIDE_QUERY, size), `${size.width}x${size.height}`).toBe(!stacked);
 		}
+	});
+
+	it('the overlay range is the wide shell below SHELL_OVERLAY_MAX_WIDTH', async () => {
+		const { isStackedShell, SHELL_OVERLAY_MAX_WIDTH, SHELL_OVERLAY_QUERY } = await import('@pdmux/core');
+		for (const size of sizes) {
+			const overlay = !isStackedShell(size.width, size.height) && size.width < SHELL_OVERLAY_MAX_WIDTH;
+			expect(matches(SHELL_OVERLAY_QUERY, size), `${size.width}x${size.height}`).toBe(overlay);
+		}
+	});
+
+	it('the stylesheet lays out the shell with these queries', async () => {
+		const { SHELL_WIDE_QUERY, SHELL_STACKED_QUERY, SHELL_OVERLAY_QUERY } = await import('@pdmux/core');
+		const queries = mediaQueries();
+		expect(queries).toContain(SHELL_WIDE_QUERY);
+		expect(queries).toContain(SHELL_STACKED_QUERY);
+		expect(queries).toContain(SHELL_OVERLAY_QUERY);
+		// The one-cell grid is the rule a server guess relies on; it must follow the stacked query.
+		const css = livingCss();
+		const gridRule = css.indexOf("> [data-pdmux-stack='rest']");
+		expect(gridRule).toBeGreaterThan(0);
+		expect(css.lastIndexOf('@media ', gridRule)).toBe(css.lastIndexOf(`@media ${SHELL_STACKED_QUERY}`, gridRule));
 	});
 });

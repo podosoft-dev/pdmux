@@ -64,13 +64,15 @@ describe('[TC-PDUI-235] a narrow dock gives way to the subject, not the other wa
 		expect(row.getAttribute('title')).toBe('feature commit\ntester · 07/25 · f100000');
 	});
 
-	it('hides the repeating columns by the list\'s own width, in priority order', () => {
+	it('hides the repeating columns by the list\'s own width, in priority order', async () => {
 		// jsdom has no layout and the browser geometry spec is opt-in, so CI would not see
 		// these rules reverted. They are the ones that spec measured at the 420px dock.
 		const css = readFileSync(join(import.meta.dirname, '../src/styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 		expect(css).toMatch(/\.pdmux-graph-list\s*\{[^}]*container: pdmux-graph-list \/ inline-size/);
 		expect(css).toMatch(/\.pdmux-graph-subject\s*\{[^}]*min-width: 120px/);
-		const desktop = css.slice(css.indexOf('@media (min-width: 900px) {'));
+		// The desktop shell's query (`SHELL_WIDE_QUERY`), not one width: the dock is a column there.
+		const { SHELL_WIDE_QUERY } = await import('@pdmux/core');
+		const desktop = css.slice(css.lastIndexOf(`@media ${SHELL_WIDE_QUERY} {`));
 		const tiers = [...desktop.matchAll(/@container pdmux-graph-list \(max-width: (\d+)px\)\s*\{\s*\.pdmux-graph-(\w+)\s*\{\s*display: none;/g)].map(
 			(match) => [match[2], Number(match[1])],
 		);

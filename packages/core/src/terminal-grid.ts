@@ -635,24 +635,80 @@ export function movePage(layout: TerminalLayout, delta: number): TerminalLayout 
 }
 
 /**
- * The width at which the shell stops putting its regions side by side, in px.
+ * The width from which every window gets the desktop shell, whatever its height, in px. It is
+ * also the one breakpoint for CONTENT compactness (full-screen popups, two-row page headers):
+ * between `SHELL_WIDE_MIN_WIDTH` and this the desktop shell leaves its content 544 to 843px,
+ * and the compact variants are the ones built for that width.
  *
- * ⚠ The same number lives in `@pdmux/ui`'s stylesheet, which cannot read TypeScript. A
- * package contract test compares the two, because the app reads THIS one to decide
- * single-pane rendering: one pixel of drift and the CSS shows a 3x3 grid while the code
- * believes one cell is on screen.
+ * ⚠ The shell's own rule is `isStackedShell` and the query strings below, not this number
+ * alone. `@pdmux/ui`'s stylesheet cannot read TypeScript; a package contract test compares
+ * the two (TC-PDUI-171, TC-PDUI-280), because the app reads THIS side to decide single-pane
+ * rendering: one pixel of drift and the CSS shows a 3x3 grid while the code believes one cell
+ * is on screen.
  */
 export const SHELL_STACK_MAX_WIDTH = 900;
 
 /**
+ * The narrowest window that gets the desktop shell (rail, toolbar, pane grid), in px, provided
+ * it is taller than `SHELL_SHORT_MAX_HEIGHT`. An upright tablet (744 to 834px) and an unfolded
+ * foldable phone (about 890x626, or 626x890 turned) are here: they had the phone's single pane
+ * and bottom tabs on a screen far wider than a phone (2026-12).
+ */
+export const SHELL_WIDE_MIN_WIDTH = 600;
+
+/**
+ * A window this tall or shorter is a phone held sideways (844x390, 932x430), in px: below
+ * `SHELL_STACK_MAX_WIDTH` it keeps the phone shell, because the rail's places and its foot do
+ * not fit. The same height already turns the phone's tab bar into one line.
+ */
+export const SHELL_SHORT_MAX_HEIGHT = 480;
+
+/**
  * The width from which the shell's side columns (the session list and the docks) sit beside the
- * terminals, in px. Between `SHELL_STACK_MAX_WIDTH` and this they open OVER the terminals, so
- * opening one never narrows a pane: at 900px a 232px list beside four panes left each about 300px.
+ * terminals, in px. Below this, in the desktop shell, they open OVER the terminals, so opening
+ * one never narrows a pane: at 900px a 232px list beside four panes left each about 300px.
  *
  * ⚠ The same number lives in `@pdmux/ui`'s stylesheet as `max-width: 1199px`; a package contract
  * test compares the two (TC-PDUI-171).
  */
 export const SHELL_OVERLAY_MAX_WIDTH = 1200;
+
+/** The phone shell: narrower than `SHELL_WIDE_MIN_WIDTH`, or short and narrower than `SHELL_STACK_MAX_WIDTH`. */
+export function isStackedShell(width: number, height: number): boolean {
+	return width < SHELL_WIDE_MIN_WIDTH || (width < SHELL_STACK_MAX_WIDTH && height <= SHELL_SHORT_MAX_HEIGHT);
+}
+
+const STACKED_CLAUSES = [
+	`(max-width: ${SHELL_WIDE_MIN_WIDTH - 1}px)`,
+	`(max-width: ${SHELL_STACK_MAX_WIDTH - 1}px) and (max-height: ${SHELL_SHORT_MAX_HEIGHT}px)`,
+] as const;
+
+const WIDE_CLAUSES = [
+	`(min-width: ${SHELL_STACK_MAX_WIDTH}px)`,
+	`(min-width: ${SHELL_WIDE_MIN_WIDTH}px) and (min-height: ${SHELL_SHORT_MAX_HEIGHT + 1}px)`,
+] as const;
+
+/**
+ * The phone shell as a media query, optionally narrowed by one more feature (`(pointer: coarse)`).
+ * Exactly `isStackedShell`; callers never assemble it by hand.
+ */
+export function shellStackedQuery(feature?: string): string {
+	return STACKED_CLAUSES.map((clause) => (feature ? `${clause} and ${feature}` : clause)).join(', ');
+}
+
+/** The desktop shell as a media query, optionally narrowed by one more feature. The complement of `shellStackedQuery()`. */
+export function shellWideQuery(feature?: string): string {
+	return WIDE_CLAUSES.map((clause) => (feature ? `${clause} and ${feature}` : clause)).join(', ');
+}
+
+/** The phone shell: `isStackedShell` as a media query. */
+export const SHELL_STACKED_QUERY = shellStackedQuery();
+
+/** The desktop shell (rail, toolbar, pane grid). */
+export const SHELL_WIDE_QUERY = shellWideQuery();
+
+/** The desktop shell's overlay range: its side columns open over the terminals. */
+export const SHELL_OVERLAY_QUERY = shellWideQuery(`(max-width: ${SHELL_OVERLAY_MAX_WIDTH - 1}px)`);
 
 /** Which cell a single-pane screen shows. See `anchorIndex`. */
 export const soloIndex = anchorIndex;

@@ -17,7 +17,7 @@
   import "@pdmux/ui/styles.css";
   import "@xterm/xterm/css/xterm.css";
   import { TerminalGrid } from "@pdmux/ui";
-  import { defaultLayout, firstEmptyIndex, focusSlot, pickerApply, SHELL_STACK_MAX_WIDTH, type TerminalLayout } from "@pdmux/core";
+  import { defaultLayout, firstEmptyIndex, focusSlot, pickerApply, SHELL_STACKED_QUERY, type TerminalLayout } from "@pdmux/core";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
@@ -37,7 +37,7 @@
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows.session);
   const t = $derived(uiTranslate(i18n.t));
-  const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`);
+  const stacked = new MediaQuery(SHELL_STACKED_QUERY);
   const target = $derived(sessionSlotTarget(session));
   const label = $derived(fmt(copy.label, { session: session.sessionName, host: session.hostLabel }));
 

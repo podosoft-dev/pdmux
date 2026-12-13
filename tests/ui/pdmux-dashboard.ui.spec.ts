@@ -339,7 +339,7 @@ test.describe.serial("pdmux dashboard", () => {
     // Collapsing is about the GRAPH's column, not the window. A narrow window actually
     // stacks the shell and makes the graph WIDER (measured: 380px window -> 380px graph),
     // so shrinking the viewport must not hide the panel.
-    await page.setViewportSize({ width: 600, height: 800 });
+    await page.setViewportSize({ width: 599, height: 800 });
     await expect(panel).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 720 });
 

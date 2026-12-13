@@ -319,12 +319,13 @@
  * dock opens, so toggling narrows the grid instead of re-creating it — re-creating would
  * reconnect every terminal.
  *
- * The breakpoint is one number in two languages: `SHELL_STACK_MAX_WIDTH` in `@pdmux/core`
- * and this query. A package contract test compares them, because the app reads the JS
- * side to decide single-pane rendering and one pixel of drift means the CSS shows a 3x3
- * grid the code believes is one cell.
+ * The breakpoint is one rule in two languages: `SHELL_WIDE_QUERY` in `@pdmux/core` and this
+ * query. From 900px every window; from 600px a window taller than 480px, so an upright tablet
+ * or an unfolded foldable phone gets this shell and a phone held sideways does not. A package contract
+ * test compares them (TC-PDUI-280), because the app reads the JS side to decide single-pane
+ * rendering and one pixel of drift means the CSS shows a 3x3 grid the code believes is one cell.
  */
-@media (min-width: 900px) {
+@media (min-width: 900px), (min-width: 600px) and (min-height: 481px) {
 	.pdmux-shell {
 		grid-template-columns: var(--pdmux-rail, 0px) var(--pdmux-left, 300px) var(--pdmux-lead-gap, 6px) minmax(0, 1fr) 0 0;
 		grid-template-rows: minmax(0, 1fr);
@@ -456,7 +457,7 @@
 	}
 }
 
-/* --- shell: the overlay range (900 to 1199px) ------------------------------ */
+/* --- shell: the overlay range (the desktop shell below 1200px) -------------- */
 
 /*
  * Between the phone layout and a wide desktop the side columns (the app's list and the dock)
@@ -466,12 +467,12 @@
  *
  * The list is shown only while the app says it floats (`data-list-float='open'`), not by the
  * saved `data-sidebar`: the saved state belongs to wide windows, and the list starts closed
- * here. The app learns the range from `SHELL_OVERLAY_MAX_WIDTH` in `@pdmux/core`; a package
- * contract test pins this query to it (TC-PDUI-171).
+ * here. The app learns the range from `SHELL_OVERLAY_QUERY` in `@pdmux/core`; a package
+ * contract test pins this query to it (TC-PDUI-171, TC-PDUI-280).
  *
  * The splitters go: a column that floats over the terminals is not sharing a width with them.
  */
-@media (min-width: 900px) and (max-width: 1199px) {
+@media (min-width: 900px) and (max-width: 1199px), (min-width: 600px) and (min-height: 481px) and (max-width: 1199px) {
 	.pdmux-shell,
 	.pdmux-shell[data-dock='open'],
 	.pdmux-shell[data-sidebar='hidden'],
@@ -671,8 +672,9 @@
 	box-shadow: inset 0 2px 0 0 var(--pdmux-accent);
 }
 
-/* Landscape on a phone leaves ~390px of height, so the bar goes single-line. */
-@media (max-width: 899px) and (max-height: 480px) {
+/* Landscape on a phone leaves ~390px of height, so the bar goes single-line. No width: the bar
+   is drawn only by the phone shell, which a short window below 900px always is. */
+@media (max-height: 480px) {
 	.pdmux-tab {
 		flex-direction: row;
 		gap: 6px;
@@ -1981,9 +1983,9 @@ button.pdmux-card-pane:focus-visible {
  * a wrong server guess now PAINTS RIGHT and hydration changes nothing visible. After
  * hydration the projected window has a single cell, everything is marked anchor, and
  * these rules are inert. Must stay AFTER `.pdmux-grid` above — same specificity, order
- * decides. 899px = SHELL_STACK_MAX_WIDTH − 1 (the package contract test pins the pair).
+ * decides. The query is `SHELL_STACKED_QUERY` (the package contract test pins the pair).
  */
-@media (max-width: 899px) {
+@media (max-width: 599px), (max-width: 899px) and (max-height: 480px) {
 	.pdmux-grid {
 		grid-template-columns: minmax(0, 1fr);
 	}
@@ -1996,7 +1998,7 @@ button.pdmux-card-pane:focus-visible {
 /* A shell that draws the phone's terminal header (`phone-head`) shows the one pane edge to edge
    and without its own head: the header names the session and carries the pane's buttons. The
    head was 44px and the margins 20px, and the terminal had 69% of a 390×844 screen (2026-12). */
-@media (max-width: 899px) {
+@media (max-width: 599px), (max-width: 899px) and (max-height: 480px) {
 	.pdmux-shell:has(> [data-pdmux-region='phone-head']) > [data-pdmux-region='terminal'] {
 		padding: 0;
 	}
@@ -2319,7 +2321,7 @@ button.pdmux-card-pane:focus-visible {
 /* A phone shows one pane, so there is no "which pane gets the keys" to mark: the focus outline
    only drew a dark frame inset around the composer and the key row (2026-12 review, h). The
    input sits flush on the page with one soft line above it. */
-@media (max-width: 899px) {
+@media (max-width: 599px), (max-width: 899px) and (max-height: 480px) {
 	.pdmux-pane.pdmux-focused {
 		outline: none;
 	}
@@ -3257,7 +3259,7 @@ button.pdmux-card-pane:focus-visible {
    on every row give way to the subject, in that order, by the list's own width; the
    row's tooltip and the commit detail still carry them. Phones keep the viewport rules
    at the end of this file, where the app also shortens the date. */
-@media (min-width: 900px) {
+@media (min-width: 900px), (min-width: 600px) and (min-height: 481px) {
 	@container pdmux-graph-list (max-width: 599px) {
 		.pdmux-graph-author {
 			display: none;
@@ -3638,7 +3640,7 @@ button.pdmux-card-pane:focus-visible {
    measured at 390px it left the graph 240px, the width the container query already calls
    unreadable. Stacked instead of beside: both are usable, the `⑂` toggle still means
    something, and the desktop (a 420px dock, above this query) is untouched. */
-@media (max-width: 899px) {
+@media (max-width: 599px), (max-width: 899px) and (max-height: 480px) {
 	.pdmux-graph-body {
 		flex-direction: column;
 	}
@@ -3691,7 +3693,7 @@ button.pdmux-card-pane:focus-visible {
 /* ⚠ ALSO LAST IN THE FILE, and for the same reason as the block above: these override
    component rules of equal weight, so source order is what makes them win.
  *
- * WIDTH DECIDES LAYOUT, POINTER DECIDES SIZE. The 900px query above chooses what is on
+ * WIDTH DECIDES LAYOUT, POINTER DECIDES SIZE. The shell queries above choose what is on
  * screen; this one chooses how big it is to a fingertip. Keeping the two apart is what
  * lets a touchscreen laptop have finger-sized controls without being given a phone's
  * layout, and a 500px desktop window a phone's layout without 44px buttons. */
@@ -3813,7 +3815,7 @@ button.pdmux-card-pane:focus-visible {
 
 /* Four 44px controls in a pane header is right when ONE pane owns the screen and absurd
    for nine of them, so the header is the one thing scoped to both axes. */
-@media (max-width: 899px) and (pointer: coarse) {
+@media (max-width: 599px) and (pointer: coarse), (max-width: 899px) and (max-height: 480px) and (pointer: coarse) {
 	.pdmux-pane-head {
 		min-height: 44px;
 		padding-block: 0;

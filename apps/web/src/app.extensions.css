@@ -57,3 +57,52 @@
     background-color: transparent;
   }
 }
+
+/*
+ * The terminal toolbar on narrow rows (`terminal-toolbar.svelte`). The desktop shell starts at
+ * 600px (an upright tablet, an unfolded foldable phone), where the row beside the rail is 544px,
+ * and a finger gets 44px controls there. Words go first, then the four split buttons fold into
+ * one menu; the row never wraps and never cuts a control off.
+ *
+ * The widths are the row's content box (`@container/toolbar`, 16px of padding outside it),
+ * measured 2026-12-13 in Chromium with every control the row can carry, the approvals inbox
+ * included. Icons only, the row needs 495px on a fine pointer and 631px on a coarse one; the Git
+ * and Files words add 57px and the layout's name 71px.
+ */
+[data-pdmux-toolbar-modes="menu"] {
+  display: none;
+}
+
+@container toolbar (max-width: 487px) {
+  [data-pdmux-toolbar-modes="inline"] {
+    display: none;
+  }
+
+  [data-pdmux-toolbar-modes="menu"] {
+    display: inline-flex;
+  }
+}
+
+@media (pointer: coarse) {
+  @container toolbar (max-width: 751px) {
+    [data-pdmux-toolbar-word="layout"] {
+      display: none;
+    }
+  }
+
+  @container toolbar (max-width: 703px) {
+    [data-pdmux-toolbar-word] {
+      display: none;
+    }
+  }
+
+  @container toolbar (max-width: 623px) {
+    [data-pdmux-toolbar-modes="inline"] {
+      display: none;
+    }
+
+    [data-pdmux-toolbar-modes="menu"] {
+      display: inline-flex;
+    }
+  }
+}

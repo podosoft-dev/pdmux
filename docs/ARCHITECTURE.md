@@ -501,9 +501,22 @@ before silently displaced the refs panel width and the date column rule (which o
 revealed). So the two phone-only blocks sit at the **very end** of the stylesheet, with a comment
 guarding the reason.
 
-And **width and pointer are different axes**: width (`max-width: 900px`) decides what to show, pointer
+And **size and pointer are different axes**: the window's size decides what to show, pointer
 (`(pointer: coarse)`) decides how large to show it. Mixing them gives a touch laptop the phone layout,
 or a narrow desktop window finger-sized buttons.
+
+**Which shell.** The phone shell (bottom tabs, one pane, the terminal header) is for a window narrower
+than 600 px, or narrower than 900 px and at most 480 px tall; every other window gets the desktop shell
+(rail, toolbar, pane grid, list column, docks). In media-query form the phone shell is
+`(max-width: 599px), (max-width: 899px) and (max-height: 480px)`. An upright tablet (744 to 834 px) and
+an unfolded foldable phone (about 890x626, or 626x890 turned) get the desktop shell; a phone held
+sideways (844x390) does not, because the rail's places and its foot do not fit in that height. Below
+1200 px the desktop shell's list column and docks open over the terminals and the list starts closed;
+from 1200 px they sit beside them. `@pdmux/core` owns the rule once (`isStackedShell`,
+`SHELL_STACKED_QUERY`, `SHELL_WIDE_QUERY`, `SHELL_OVERLAY_QUERY`); the stylesheet spells the same
+queries, and a package contract test compares the two. 900 px stays the breakpoint for content
+compactness (full-screen popups, two-row page headers): inside the desktop shell from 600 to 899 px
+the content beside the rail is 544 to 843 px, and the compact variants are the ones built for that.
 
 ---
 

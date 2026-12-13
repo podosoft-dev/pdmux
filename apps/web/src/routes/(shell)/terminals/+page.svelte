@@ -24,7 +24,7 @@
   import type { FsDirView, PickerTarget, TerminalPaneActionContext } from "@pdmux/ui";
   import { MediaQuery } from "svelte/reactivity";
   import {
-    SHELL_STACK_MAX_WIDTH,
+    SHELL_STACKED_QUERY,
     type GridMode,
     type HistoryLine,
     type TerminalSlot,
@@ -122,7 +122,7 @@
    * A narrow screen renders ONE pane — and renders it from a projection, never by writing
    * to the stored layout. `layout.mode` is the user's desktop split, persisted per user
    * and shared across devices: a phone that saved `tab` would silently reduce their
-   * desktop to one terminal. `SHELL_STACK_MAX_WIDTH` is the same number the stylesheet
+   * desktop to one terminal. `SHELL_STACKED_QUERY` is the same query the stylesheet
    * stacks at, so the CSS and this code cannot disagree about how many cells are shown.
    *
    * ⚠ `MediaQuery` DIRECTLY, NOT `IsMobile`, for one reason: the second argument.
@@ -134,13 +134,13 @@
    * agree with what the device will decide a moment later.
    *
    * `IsMobile` is a managed file and takes no fallback, so this is spelled out here
-   * rather than forked. `SHELL_STACK_MAX_WIDTH - 1` is exactly what that hook computes,
-   * and the stylesheet stacks at the same number.
+   * rather than forked (it also knows only a width, and the shell's rule has a height too).
+   * The query is the stylesheet's own (TC-PDUI-280).
    */
   // `untrack`: the hint is a SEED for the first render, deliberately not reactive — the
   // live media query is what may change afterwards, and re-seeding from a loader re-run
   // would fight it.
-  const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`, untrack(() => data.phoneHint));
+  const stacked = new MediaQuery(SHELL_STACKED_QUERY, untrack(() => data.phoneHint));
   /** The desktop slab wears the terminal theme the user chose: one surface, head and terminal. */
   const slabTheme = $derived.by(() => {
     const theme = terminalPreferences.value.theme;

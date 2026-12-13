@@ -100,15 +100,15 @@
         {...props}
         variant="ghost"
         size="sm"
-        class="size-8 max-w-48 min-w-0 shrink-0 gap-1.5 px-0 @min-[46rem]/toolbar:w-auto @min-[46rem]/toolbar:shrink @min-[46rem]/toolbar:px-2"
+        class="size-8 max-w-48 min-w-0 shrink-0 gap-1.5 px-0 pointer-coarse:h-11 pointer-coarse:min-w-11 @min-[46rem]/toolbar:w-auto @min-[46rem]/toolbar:shrink @min-[46rem]/toolbar:px-2"
         aria-label={fmt(copy.button, { name: currentLabel })}
         title={currentLabel}
         data-testid="layout-menu"
         data-pdmux-layout={active}
       >
         <LayoutTemplateIcon class="size-4 shrink-0" />
-        <span class="hidden min-w-0 truncate @min-[46rem]/toolbar:inline" aria-hidden="true" data-testid="layout-menu-name">{currentLabel}</span>
-        <ChevronDownIcon class="text-muted-foreground hidden size-3.5 shrink-0 @min-[46rem]/toolbar:block" aria-hidden="true" />
+        <span class="hidden min-w-0 truncate @min-[46rem]/toolbar:inline" aria-hidden="true" data-testid="layout-menu-name" data-pdmux-toolbar-word="layout">{currentLabel}</span>
+        <ChevronDownIcon class="text-muted-foreground hidden size-3.5 shrink-0 @min-[46rem]/toolbar:block" aria-hidden="true" data-pdmux-toolbar-word="layout" />
       </Button>
     {/snippet}
   </DropdownMenu.Trigger>

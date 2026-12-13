@@ -72,10 +72,10 @@
   data-pdmux-rail
   data-testid="shell-rail"
 >
-  <div class="flex h-10 shrink-0 items-center justify-center">
+  <div class="flex h-10 shrink-0 items-center justify-center pointer-coarse:h-12">
     <a
       href={DASHBOARD_PATH}
-      class="focus-visible:ring-ring/50 flex size-8 items-center justify-center rounded-md outline-none focus-visible:ring-3"
+      class="focus-visible:ring-ring/50 flex size-8 items-center pointer-coarse:size-11 justify-center rounded-md outline-none focus-visible:ring-3"
       aria-label={copy.home}
       data-testid="shell-brand-home"
     >
@@ -116,6 +116,7 @@
     <Button
       variant="ghost"
       size="icon"
+      class="pointer-coarse:size-11"
       title={copy.settings}
       aria-label={copy.settings}
       onclick={() => settings?.show()}

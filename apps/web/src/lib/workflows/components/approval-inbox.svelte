@@ -38,7 +38,7 @@
   <Popover.Root bind:open>
     <Popover.Trigger>
       {#snippet child({ props })}
-        <Button {...props} variant="ghost" size="icon" class="relative" title={label} aria-label={label} data-testid="workflow-inbox" data-count={count}>
+        <Button {...props} variant="ghost" size="icon" class="relative pointer-coarse:size-11" title={label} aria-label={label} data-testid="workflow-inbox" data-count={count}>
           <InboxIcon class="size-4" aria-hidden="true" />
           {#if count > 0}
             <AttentionCount {count} class="absolute -top-1 -right-1" aria-hidden="true" data-testid="workflow-inbox-count" />

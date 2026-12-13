@@ -13,8 +13,8 @@
   import * as Select from "#lib/components/ui/select/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
-  import { SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
-  import { IsMobile } from "#lib/hooks/is-mobile.svelte.ts";
+  import { SHELL_STACKED_QUERY } from "@pdmux/core";
+  import { MediaQuery } from "svelte/reactivity";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import ArrowDownUpIcon from "@lucide/svelte/icons/arrow-down-up";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
@@ -291,8 +291,10 @@
    * fixed-height row and covered the commit underneath it (reported). The stylesheet now
    * clips as a guarantee, but a clipped timestamp is not information — and the exact minute
    * is one tap away in the detail panel, while the subject is what a person is reading.
+   * The phone SHELL decides it, as it decides the stylesheet's phone rules for this list: in the
+   * desktop shell the dock is a column whatever the window's width.
    */
-  const narrow = new IsMobile(SHELL_STACK_MAX_WIDTH);
+  const narrow = new MediaQuery(SHELL_STACKED_QUERY);
   const rowDateShort = siteDateFormat(i18n.locale, { month: "2-digit", day: "2-digit" });
   const formatDate = (epochSeconds: number): string =>
     (narrow.current ? rowDateShort : rowDate).format(new Date(epochSeconds * 1000));

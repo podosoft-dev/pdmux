@@ -15,7 +15,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
-  import { SHELL_STACK_MAX_WIDTH, type TerminalSlot } from "@pdmux/core";
+  import { SHELL_STACKED_QUERY, type TerminalSlot } from "@pdmux/core";
   import PageHeader from "#lib/components/page-header.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
@@ -56,7 +56,7 @@
   const shell = useShellState();
   const hostRows = useHostRows();
   const approvals = useWorkflowApprovals();
-  const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`);
+  const stacked = new MediaQuery(SHELL_STACKED_QUERY);
 
   let runs = $state<WorkflowRunView[]>([]);
   let runState = $state<"loading" | "ok" | "failed">("loading");

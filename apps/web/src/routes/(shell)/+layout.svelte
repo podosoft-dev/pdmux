@@ -22,8 +22,8 @@
     cardPrefs,
     countActivity,
     freshMetrics,
-    SHELL_OVERLAY_MAX_WIDTH,
-    SHELL_STACK_MAX_WIDTH,
+    SHELL_OVERLAY_QUERY,
+    SHELL_STACKED_QUERY,
     setFilesTarget,
   } from "@pdmux/core";
   import ImpersonationBanner from "#lib/components/impersonation-banner.svelte";
@@ -275,18 +275,20 @@
   // --- narrow screens: one region at a time ---------------------------------
   // Three regions side by side need about 1000px. Below that they were stacked and the
   // terminals measured 0px tall, so a phone shows one region and the tab bar chooses.
+  // "A phone" is `SHELL_STACKED_QUERY`: under 700px, or under 900px and under 500px tall. An
+  // upright tablet or an unfolded foldable gets the desktop shell, a phone held sideways not.
   // A route other than `/` has no terminal or dock region to compete with, so its own
   // panel IS the view — deriving it means `data-view` can never name a region the
   // current route did not render.
   const view = $derived(onTerminals ? shell.view : "page");
   /** Same breakpoint as the dashboard page: below it one region is shown at a time. */
-  const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`, untrack(() => data.phoneHint));
+  const stacked = new MediaQuery(SHELL_STACKED_QUERY, untrack(() => data.phoneHint));
   /**
-   * 900 to 1199px: the list and the docks open OVER the terminals (`styles.css`, the overlay
+   * The desktop shell below 1200px: the list and the docks open OVER the terminals (`styles.css`, the overlay
    * range), so a pane keeps its width whatever opens. The list there floats from the toolbar's
    * button and starts closed; the saved `sidebarOpen` is a wide window's.
    */
-  const overlay = new MediaQuery(`(min-width: ${SHELL_STACK_MAX_WIDTH}px) and (max-width: ${SHELL_OVERLAY_MAX_WIDTH - 1}px)`, false);
+  const overlay = new MediaQuery(SHELL_OVERLAY_QUERY, false);
   $effect(() => {
     shell.overlay = overlay.current;
     if (!overlay.current) shell.listFloating = false;
@@ -420,8 +422,12 @@
    * 720px; the saved `sidebarWidth` is still read with the layout and ignored here.
    */
   const LIST_WIDTH = 232;
-  /** The terminal toolbar's row; a dock floating over the terminals starts under it. */
-  const TOOLBAR_HEIGHT = 40;
+  /**
+   * The terminal toolbar's row; a dock floating over the terminals starts under it. 48px on a
+   * coarse pointer, where its controls are 44px (`terminal-toolbar.svelte`).
+   */
+  const coarsePointer = new MediaQuery("pointer: coarse");
+  const toolbarHeight = $derived(coarsePointer.current ? 48 : 40);
 
   onMount(() => {
     shell.start();
@@ -455,7 +461,7 @@
   data-view={view}
   data-edit-panel={hostEditor.mode ? "open" : "closed"}
   data-keyboard={keyboard.open ? "open" : "closed"}
-  style="height:auto;--pdmux-rail:56px;--pdmux-left:{LIST_WIDTH}px;--pdmux-dock-top:{TOOLBAR_HEIGHT}px;--pdmux-right:{layout.dockWidth}px"
+  style="height:auto;--pdmux-rail:56px;--pdmux-left:{LIST_WIDTH}px;--pdmux-dock-top:{toolbarHeight}px;--pdmux-right:{layout.dockWidth}px"
 >
   <!-- The rail is a desktop's; a phone moves between places with the tab bar and the column. -->
   {#if !stacked.current}
