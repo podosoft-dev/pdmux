@@ -23,7 +23,9 @@ package net
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -111,6 +113,12 @@ type Options struct {
 	// It exists so the runtime can leave the breadcrumb an operator reads later:
 	// an agent that is refused is otherwise invisible from both ends.
 	OnRefused func(reason Reason)
+	// OnEnd fires after EVERY session, including an ordinary drop and a dial that
+	// never reached HTTP, with what the server said if it said anything. It runs
+	// where OnRefused does and must not block for long either. It exists for a
+	// caller that must tell one specific refusal apart from all the others (the
+	// desktop's server link removes itself on exactly one).
+	OnEnd func(end End)
 	// Backoff is the retry schedule; the zero value is DefaultBackoff.
 	Backoff Backoff
 	// TerminalMax is the ceiling for a refusal that retrying cannot fix; zero is
@@ -143,6 +151,7 @@ type Client struct {
 	onConnect    func()
 	onDisconnect func()
 	onRefused    func(reason Reason)
+	onEnd        func(end End)
 	backoff      Backoff
 	terminalMax  time.Duration
 	random       func() float64
@@ -182,6 +191,7 @@ func New(options Options) *Client {
 		onConnect:    options.OnConnect,
 		onDisconnect: options.OnDisconnect,
 		onRefused:    options.OnRefused,
+		onEnd:        options.OnEnd,
 		backoff:      options.Backoff.withDefaults(),
 		terminalMax:  options.TerminalMax,
 		random:       options.Rand,
@@ -262,6 +272,9 @@ func (c *Client) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if c.onEnd != nil {
+			c.onEnd(end.End)
+		}
 		if end.Reason != ReasonNone && c.onRefused != nil {
 			// Before the wait, not after: on a terminal refusal the wait is minutes,
 			// and the breadcrumb is what somebody reads during them.
@@ -306,6 +319,20 @@ func (c *Client) Run(ctx context.Context) {
 type sessionEnd struct {
 	Reason Reason
 	Detail string
+	End
+}
+
+// End is what the server said when a session ended, as far as the agent saw it.
+// All zero for an ordinary drop below HTTP (refused connection, timeout, DNS).
+type End struct {
+	// HTTPStatus and HTTPBody are the refused upgrade's status and the first
+	// bytes of its body; zero and empty when the upgrade succeeded.
+	HTTPStatus int
+	HTTPBody   string
+	// CloseCode and CloseReason are the server's close frame; zero when the
+	// socket ended without one.
+	CloseCode   int
+	CloseReason string
 }
 
 // session runs one connection from handshake to failure and returns why it
@@ -330,12 +357,20 @@ func (c *Client) session(ctx context.Context) sessionEnd {
 		// the failure was below HTTP (a refused connection, a black hole, a timeout),
 		// and that is an ordinary drop.
 		reason := ReasonNone
+		var seen End
 		if response != nil {
 			reason = reasonForStatus(response.StatusCode)
+			seen.HTTPStatus = response.StatusCode
+			if response.Body != nil {
+				// coder/websocket has already buffered at most 1 KiB of it.
+				body, _ := io.ReadAll(io.LimitReader(response.Body, maxCloseReason))
+				seen.HTTPBody = string(body)
+			}
 		}
 		return sessionEnd{
 			Reason: reason,
 			Detail: fmt.Sprintf("connect failed: %v", truncate(err.Error(), maxCloseReason)),
+			End:    seen,
 		}
 	}
 	conn.SetReadLimit(ReadLimit)
@@ -516,9 +551,15 @@ func frameLabel(frame any) string {
 // retry schedule and the breadcrumb read.
 func closeEnd(err error) sessionEnd {
 	if status := websocket.CloseStatus(err); status != -1 {
+		var closeErr websocket.CloseError
+		reason := ""
+		if errors.As(err, &closeErr) {
+			reason = truncate(closeErr.Reason, maxCloseReason)
+		}
 		return sessionEnd{
 			Reason: reasonForClose(int(status)),
 			Detail: truncate(fmt.Sprintf("close %d: %v", int(status), err), maxCloseReason),
+			End:    End{CloseCode: int(status), CloseReason: reason},
 		}
 	}
 	return sessionEnd{Detail: truncate(err.Error(), maxCloseReason)}

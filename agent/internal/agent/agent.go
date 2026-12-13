@@ -146,6 +146,9 @@ type Options struct {
 	// Update handles the `update` frame. nil declines every update with
 	// `NOT_SUPPORTED` — see update.go.
 	Update UpdateHandler
+	// OnSessionEnd sees how every connection ended (internal/net.End). Only the
+	// desktop's server link sets it, to notice the one refusal that removes it.
+	OnSessionEnd func(end net.End)
 
 	// HeartbeatDeps replaces the host collectors, so a pass needs no real host.
 	// The diagnostics view is always the agent's own regardless.
@@ -434,6 +437,7 @@ func New(options Options) *Agent {
 			a.terminals.CloseAll()
 		},
 		OnRefused: a.recordRefusal,
+		OnEnd:     options.OnSessionEnd,
 	})
 	return a
 }
