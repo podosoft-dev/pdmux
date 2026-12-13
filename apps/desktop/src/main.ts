@@ -1,6 +1,6 @@
 import { CloudConnection, registerDesktopProtocol } from "./cloud-connection.js";
 import { LocalAgent } from "./local-agent.js";
-import { ServerLink, systemLinkDependencies, type ServerLinkStatus, type ServerLinkTarget } from "./server-link.js";
+import { LINK_SETTING_FILE, ServerLink, systemLinkDependencies, type ServerLinkStatus, type ServerLinkTarget } from "./server-link.js";
 import {
   app,
   BrowserWindow,
@@ -181,11 +181,11 @@ async function authenticateLocal(webUrl: string, userData: string): Promise<stri
  * off and a signed-out desktop are settled: only the next trigger (sign-in, app start, the setting)
  * tries again, so a blocked computer never asks the server on a timer.
  */
-function reconcileLink(): void {
+function reconcileLink(how: "reconcile" | "connected" = "reconcile"): void {
   const link = serverLink;
   if (!link) return;
   clearTimeout(linkTimer); linkTimer = undefined;
-  void link.reconcile().then((status: ServerLinkStatus) => {
+  void (how === "connected" ? link.connected() : link.reconcile()).then((status: ServerLinkStatus) => {
     if (serverLink !== link) return;
     const retry = status.phase === "preparing" ? 10_000 : status.phase === "error" || status.phase === "not-installed" ? 120_000 : 0;
     if (retry) linkTimer = setTimeout(reconcileLink, retry);
@@ -259,6 +259,7 @@ async function initialize(): Promise<void> {
     const runtime = stack;
     serverLink = new ServerLink({
       ...systemLinkDependencies,
+      settingFile: () => localAgent?.file(LINK_SETTING_FILE),
       agent: () => localAgent?.embedded(),
       signedIn: () => cloud?.signedIn() ?? false,
       target: async () => {
@@ -271,13 +272,15 @@ async function initialize(): Promise<void> {
       },
     });
     cloud = new CloudConnection(window, stack, appUrl, userData, localProfileId, () => backup.create("manual"), config.mode === "local" ? config.serverUrl : config.url, {
-      connected: reconcileLink,
+      connected: () => reconcileLink("connected"),
       beforeSessionEnds: async () => { clearTimeout(linkTimer); await serverLink?.release().catch(() => logError("Remove the server link", "DESKTOP_LINK_FAILED")); },
-      sessionEnded: () => { clearTimeout(linkTimer); void serverLink?.sessionEnded().catch(() => logError("Remove the server link", "DESKTOP_LINK_FAILED")); },
+      // The link stays (server-link.ts `sessionEnded`): only the status changes.
+      sessionEnded: () => { clearTimeout(linkTimer); void serverLink?.sessionEnded().catch(() => logError("Reconcile the server link", "DESKTOP_LINK_FAILED")); },
     });
     await cloud.initialize();
-    // A saved session reconnects on its own and reconciles then; this covers a desktop that is
-    // signed out (a link left from before is removed) and an app update (a new bundled agent).
+    // A saved session reconnects on its own and reconciles then. This covers a desktop that starts
+    // signed out (an installed link is left alone and the status says it is still reachable) and an
+    // app update (a new bundled agent).
     reconcileLink();
   }
   if (pendingDeepLink) { await cloud?.handleUrl(pendingDeepLink); pendingDeepLink = undefined; }
@@ -332,7 +335,8 @@ async function initialize(): Promise<void> {
       if (status?.phase === "preparing") linkTimer = setTimeout(reconcileLink, 10_000);
       return status;
     });
-    ipcMain.handle("pdmux:local-agent:retry", async event => { requireSender(event); await localAgent?.start(true); return localAgent?.status(); });
+    // A setting saved while the agent was starting is applied once it is ready.
+    ipcMain.handle("pdmux:local-agent:retry", async event => { requireSender(event); await localAgent?.start(true); reconcileLink(); return localAgent?.status(); });
   }
   // Personal notices as OS notifications (docs/NOTIFICATIONS.md). On both modes: a remote
   // window reads its server's feed the same way the local shell reads the embedded API's.

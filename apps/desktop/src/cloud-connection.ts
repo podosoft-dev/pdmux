@@ -98,7 +98,9 @@ export class CloudConnection {
       if (generation !== this.generation) throw new Error("Desktop connection was cancelled");
       await this.beforeConnect();
       if (generation !== this.generation) throw new Error("Desktop connection was cancelled");
-      if (this.client?.getCookie()) await this.hooks.beforeSessionEnds();
+      // ⚠ No link removal here: signing in again as the same account keeps the installed link, and
+      // the link compares the new target with the one it recorded (another account or server is
+      // removed before a new link is made).
       await this.stack.control("disconnect");
       if (generation !== this.generation) throw new Error("Desktop connection was cancelled");
       this.values = new Map();

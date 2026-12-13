@@ -18,7 +18,7 @@ function fixture(options: { profile?: string; machine?: Machine } = {}) {
   const runs: Array<{ args: readonly string[]; environment: NodeJS.ProcessEnv }> = [];
   const requests: Array<{ method: string; path: string; body: object }> = [];
   const logs: string[] = [];
-  const state = { signedIn: true, target: target as ServerLinkTarget | undefined, answer: "ok" as "ok" | "401" | "blocked" | "unreachable" | "404", deleteFails: false, mints: 0 };
+  const state = { signedIn: true, target: target as ServerLinkTarget | undefined, answer: "ok" as "ok" | "401" | "blocked" | "unreachable" | "404", deleteFails: false, mints: 0, agentReady: true };
   const config = linkConfigPath(agent);
   const dependencies: ServerLinkDependencies = {
     platform: "linux",
@@ -27,7 +27,8 @@ function fixture(options: { profile?: string; machine?: Machine } = {}) {
     readFile: async path => { const file = machine.files.get(path); if (!file) throw Object.assign(new Error(`ENOENT ${path}`), { code: "ENOENT" }); return Buffer.from(file.data); },
     writeFile: async (path, data, mode) => { machine.files.set(path, { data, mode }); },
     remove: async path => { machine.files.delete(path); },
-    agent: () => agent,
+    settingFile: () => `${directory}/link-setting.json`,
+    agent: () => state.agentReady ? agent : undefined,
     signedIn: () => state.signedIn,
     target: async () => state.target,
     request: async (method, path, body) => {
@@ -143,14 +144,17 @@ it("[TC-NEW-B3-7] turning the setting off removes the service, tells the server 
   expect((await restarted.setEnabled(true)).phase).toBe("connected");
 });
 
-it("[TC-NEW-B3-8] a 401 from the server removes the link here", async () => {
+it("[TC-NEW-B3-8] a 401 from the server keeps the link here and stops asking until the next sign-in", async () => {
   const f = fixture();
   await f.link.reconcile();
   f.machine.services.delete(f.name);
   f.state.answer = "401";
   expect(await f.link.reconcile()).toEqual({ enabled: true, phase: "error", code: "DESKTOP_LINK_SESSION_EXPIRED" });
-  expect(f.machine.files.has(f.config)).toBe(false);
+  expect(f.machine.files.has(f.config)).toBe(true);
   expect(f.requests.filter(request => request.method === "DELETE")).toHaveLength(0);
+  const asked = f.requests.length;
+  await f.link.reconcile();
+  expect(f.requests).toHaveLength(asked);
 });
 
 it("[TC-NEW-B3-9] a blocked computer is settled: no service, a blocked status, no install", async () => {
@@ -200,4 +204,76 @@ it("[TC-NEW-B3-12] an older server and a failed install are reported, and never 
   expect(failed).toEqual({ enabled: true, phase: "error", code: "DESKTOP_LINK_INSTALL_FAILED" });
   expect(f.logs.length).toBeGreaterThan(0);
   expectNoTokenOutside(f, failed);
+});
+
+it("[TC-NEW-B3-14] a start without a session leaves an installed link alone and says it is still reachable", async () => {
+  const f = fixture();
+  await f.link.reconcile();
+  const before = { config: f.machine.files.get(f.config)!.data, runs: f.runs.length };
+  f.state.signedIn = false;
+  const started = new ServerLink(f.dependencies);
+  expect(await started.reconcile()).toEqual({ enabled: true, phase: "reachable" });
+  expect(await started.status()).toEqual({ enabled: true, phase: "reachable" });
+  expect(f.machine.services.has(f.name)).toBe(true);
+  expect(f.machine.files.get(f.config)!.data).toBe(before.config);
+  // Nothing but `link status`: no removal, no install, no server call.
+  expect(f.runs.slice(before.runs).every(run => run.args[1] === "status")).toBe(true);
+  expect(f.requests).toHaveLength(1);
+  // Signing in again as the same account to the same server keeps it without a mint.
+  f.state.signedIn = true;
+  expect(await started.connected()).toEqual({ enabled: true, phase: "connected" });
+  expect(f.posts()).toBe(1);
+  expect(f.machine.files.get(f.config)!.data).toBe(before.config);
+  // Another account signs in: the old link is removed before a new one is made.
+  f.state.target = { ...target, accountKey: "account-b" };
+  expect((await started.connected()).phase).toBe("connected");
+  const order = f.runs.map(run => run.args[1]).filter(step => step === "remove" || step === "install");
+  expect(order.slice(-2)).toEqual(["remove", "install"]);
+  expect(f.posts()).toBe(2);
+});
+
+it("[TC-NEW-B3-15] a session that ends on its own keeps the link", async () => {
+  const f = fixture();
+  await f.link.reconcile();
+  expect(await f.link.sessionEnded()).toEqual({ enabled: true, phase: "reachable" });
+  expect(f.machine.services.has(f.name)).toBe(true);
+  expect(f.machine.files.has(f.config)).toBe(true);
+  expect(f.requests).toHaveLength(1);
+  expect(await f.link.connected()).toEqual({ enabled: true, phase: "connected" });
+  expect(f.posts()).toBe(1);
+});
+
+it("[TC-NEW-B3-16] turning the setting off while signed out removes it now and tells the server once at the next sign-in", async () => {
+  const f = fixture();
+  await f.link.reconcile();
+  f.state.signedIn = false;
+  const started = new ServerLink(f.dependencies);
+  expect(await started.setEnabled(false)).toEqual({ enabled: false, phase: "off", serverNotTold: true });
+  expect(f.machine.services.size).toBe(0);
+  expect(f.machine.files.has(f.config)).toBe(false);
+  expect(f.requests).toHaveLength(1);
+  const restarted = new ServerLink(f.dependencies);
+  expect(await restarted.reconcile()).toEqual({ enabled: false, phase: "off", serverNotTold: true });
+  f.state.signedIn = true;
+  expect(await restarted.connected()).toEqual({ enabled: false, phase: "off" });
+  expect(f.requests.slice(1)).toEqual([{ method: "DELETE", path: "/desktop/link", body: { deviceId: target.deviceId, key: target.key } }]);
+  await restarted.connected();
+  expect(f.requests).toHaveLength(2);
+  expect(f.posts()).toBe(1);
+  expect(f.machine.services.size).toBe(0);
+});
+
+it("[TC-NEW-B3-17] the setting is saved while the local agent is still starting and applied when it is ready", async () => {
+  const f = fixture();
+  await f.link.reconcile();
+  f.state.agentReady = false;
+  const started = new ServerLink(f.dependencies);
+  expect(await started.setEnabled(false)).toEqual({ enabled: false, phase: "off" });
+  expect(JSON.parse(f.machine.files.get(`${f.directory}/link-setting.json`)!.data)).toEqual({ enabled: false });
+  expect(f.machine.services.has(f.name)).toBe(true);
+  const restarted = new ServerLink(f.dependencies);
+  f.state.agentReady = true;
+  expect(await restarted.reconcile()).toEqual({ enabled: false, phase: "off" });
+  expect(f.machine.services.size).toBe(0);
+  expect(f.requests.at(-1)?.method).toBe("DELETE");
 });

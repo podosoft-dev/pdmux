@@ -210,6 +210,9 @@ export class LocalAgent {
 
   private executablePath(): string { return join(this.directory, this.dependencies.platform === "win32" ? "pdmux-agent.exe" : "pdmux-agent"); }
 
+  /** A file beside the embedded agent, known before the agent is ready: the server link keeps its setting there. */
+  file(name: string): string { return join(this.directory, name); }
+
   /** The ready embedded agent, for the server link (`server-link.ts`). Never its token. */
   embedded(): EmbeddedAgent | undefined {
     if (this.current.phase !== "ready") return undefined;

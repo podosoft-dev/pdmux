@@ -49,6 +49,8 @@ export interface ServerLinkDependencies {
   /** Writes atomically with the given mode. */
   writeFile: (path: string, data: string, mode: number) => Promise<void>;
   remove: (path: string) => Promise<void>;
+  /** Where the setting is kept: known as soon as the profile is, before the embedded agent is ready. */
+  settingFile: () => string | undefined;
   /** The embedded agent once it is ready; undefined while it starts or after it failed. */
   agent: () => EmbeddedAgent | undefined;
   /** Whether the desktop holds a server session. */
@@ -63,7 +65,7 @@ export interface ServerLinkDependencies {
 }
 
 export type ServerLinkPhase =
-  | "off" | "signed-out" | "preparing" | "connected" | "installed" | "not-installed" | "blocked" | "error";
+  | "off" | "signed-out" | "reachable" | "preparing" | "connected" | "installed" | "not-installed" | "blocked" | "error";
 export type ServerLinkError =
   | "DESKTOP_LINK_UNSUPPORTED" | "DESKTOP_LINK_SERVER_UNREACHABLE" | "DESKTOP_LINK_SESSION_EXPIRED"
   | "DESKTOP_LINK_REFUSED" | "DESKTOP_LINK_INSTALL_FAILED" | "DESKTOP_LINK_LOCAL_AGENT" | "DESKTOP_LINK_PLATFORM";
@@ -77,13 +79,20 @@ export interface ServerLinkStatus {
 
 const setting = z.object({ enabled: z.boolean() });
 /** What this desktop remembers about the link it made, beside the link's config. Nothing secret. */
-const record = z.object({ serverUrl: z.string(), accountKey: z.string(), deviceId: z.string(), key: z.string(), hostId: z.string() });
+const record = z.object({ serverUrl: z.string(), accountKey: z.string(), deviceId: z.string(), key: z.string(), hostId: z.string(), revokePending: z.boolean().optional() });
+type LinkRecord = z.infer<typeof record>;
+/**
+ * What a removal does about the server. `tell`: `DELETE /desktop/link` now. `remember`: the server
+ * still lists the link and is told the next time this account is signed in to it. `forget`: the
+ * server already ended it (blocked), or it belongs to another account that cannot be told.
+ */
+type Removal = "tell" | "remember" | "forget";
 const linkStatus = z.object({ installed: z.boolean(), running: z.boolean(), connected: z.boolean() });
 const minted = z.object({ hostId: z.string(), token: z.string().min(1) });
 
 const CONFIG = "link.json";
 const RECORD = "link-desktop.json";
-const SETTING = "link-setting.json";
+export const LINK_SETTING_FILE = "link-setting.json";
 /** How long a kept or new link gets to say the server accepted it before the status says "not connected". */
 const CONNECT_WAIT_MS = 15_000;
 const POLL_MS = 500;
@@ -109,8 +118,9 @@ function linkBinary(agent: EmbeddedAgent, platform: NodeJS.Platform): string {
   return join(agent.directory, platform === "win32" ? `${name}.exe` : name);
 }
 
+const sameAccount = (a: ServerLinkTarget, b: ServerLinkTarget): boolean => a.serverUrl === b.serverUrl && a.accountKey === b.accountKey;
 const sameTarget = (a: ServerLinkTarget, b: ServerLinkTarget): boolean =>
-  a.serverUrl === b.serverUrl && a.accountKey === b.accountKey && a.deviceId === b.deviceId && a.key === b.key && a.hostId === b.hostId;
+  sameAccount(a, b) && a.deviceId === b.deviceId && a.key === b.key && a.hostId === b.hostId;
 
 async function errorCode(response: Response): Promise<string | undefined> {
   try {
@@ -125,7 +135,8 @@ export class ServerLink {
   private current: ServerLinkStatus = { enabled: true, phase: "signed-out" };
   private enabled?: boolean;
   private busy = false;
-  private settingPath?: string;
+  /** The server answered 401: the session is gone until the desktop connects again. */
+  private expired = false;
 
   constructor(private readonly dependencies: ServerLinkDependencies) {}
 
@@ -137,11 +148,11 @@ export class ServerLink {
     return next;
   }
 
-  private async isEnabled(agent: EmbeddedAgent | undefined): Promise<boolean> {
+  private async isEnabled(): Promise<boolean> {
     if (this.enabled !== undefined) return this.enabled;
-    if (!agent) return true;
-    this.settingPath = join(agent.directory, SETTING);
-    try { this.enabled = setting.parse(JSON.parse((await this.dependencies.readFile(this.settingPath)).toString("utf8"))).enabled; }
+    const file = this.dependencies.settingFile();
+    if (!file) return true;
+    try { this.enabled = setting.parse(JSON.parse((await this.dependencies.readFile(file)).toString("utf8"))).enabled; }
     catch { this.enabled = true; } // On by default; an unreadable file is the default too.
     return this.enabled;
   }
@@ -152,24 +163,31 @@ export class ServerLink {
    */
   async status(): Promise<ServerLinkStatus> {
     const agent = this.dependencies.agent();
-    this.current.enabled = await this.isEnabled(agent);
+    this.current.enabled = await this.isEnabled();
     if (this.busy) return { ...this.current };
     return this.queue(async () => {
       if (agent && (this.current.phase === "connected" || this.current.phase === "installed")) {
         const state = await this.readStatus(agent).catch(() => undefined);
         if (state) this.current = { enabled: this.current.enabled, phase: state.installed ? (state.connected ? "connected" : "installed") : "not-installed" };
+      } else if (agent && this.current.phase === "reachable") {
+        const state = await this.readStatus(agent).catch(() => undefined);
+        if (state && !state.installed) this.current = { enabled: this.current.enabled, phase: "signed-out" };
       }
       return { ...this.current };
     });
   }
 
-  /** Turns the setting on or off and applies it at once. */
+  /**
+   * Turns the setting on or off and applies it at once. The choice is saved first, also while the
+   * embedded agent is still starting; the reconcile that follows its start applies it.
+   */
   setEnabled(enabled: boolean): Promise<ServerLinkStatus> {
     return this.queue(async () => {
-      const agent = this.dependencies.agent();
-      await this.isEnabled(agent);
       this.enabled = enabled;
-      if (this.settingPath) await this.dependencies.writeFile(this.settingPath, `${JSON.stringify({ enabled })}\n`, 0o600);
+      const file = this.dependencies.settingFile();
+      if (file) await this.dependencies.writeFile(file, `${JSON.stringify({ enabled })}\n`, 0o600);
+      const agent = this.dependencies.agent();
+      if (!agent) { this.current = { enabled, phase: enabled ? "preparing" : "off" }; return { ...this.current }; }
       return this.apply(agent);
     });
   }
@@ -182,44 +200,54 @@ export class ServerLink {
     return this.queue(() => this.apply(this.dependencies.agent()));
   }
 
+  /** The desktop connected to the server again (sign-in, a restored session): reconcile with it. */
+  connected(): Promise<ServerLinkStatus> {
+    return this.queue(() => { this.expired = false; return this.apply(this.dependencies.agent()); });
+  }
+
+  private signedIn(): boolean { return this.dependencies.signedIn() && !this.expired; }
+
   /**
-   * Removes the link before the server session goes (sign-out, a new sign-in, a workspace switch):
-   * the local service first, then `DELETE /desktop/link` while the session still works. When the
-   * server cannot be reached the local service is still removed and the status says so.
+   * Removes the link because the person ends the session (signs out, switches the workspace): the
+   * local service first, then `DELETE /desktop/link` while the session still works. When the server
+   * cannot be reached the local service is still removed, the status says so, and the server is
+   * told the next time this account signs in to it.
    */
   release(): Promise<ServerLinkStatus> {
     return this.queue(async () => {
       const agent = this.dependencies.agent();
-      await this.isEnabled(agent);
-      const told = await this.remove(agent, this.dependencies.signedIn());
-      this.current = { enabled: this.enabled ?? true, phase: "signed-out", ...(told ? {} : { serverNotTold: true }) };
+      const enabled = await this.isEnabled();
+      const told = await this.remove(agent, this.signedIn() ? "tell" : "remember");
+      this.current = { enabled, phase: "signed-out", ...(told ? {} : { serverNotTold: true }) };
       return { ...this.current };
     });
   }
 
-  /** The server ended the session (401): nothing can be told to it any more. Local removal only. */
+  /**
+   * The server ended the session (401) without the person asking. ⚠ THE LINK STAYS. A session that
+   * expired while the computer sat unused, or one this system cannot keep (Linux without a keyring),
+   * must not take the computer off the server: that is the failure the link exists to remove, and
+   * the server keeps a link past the sign-in that made it.
+   */
   sessionEnded(): Promise<ServerLinkStatus> {
-    return this.queue(async () => {
-      const agent = this.dependencies.agent();
-      await this.isEnabled(agent);
-      await this.remove(agent, false);
-      this.current = { enabled: this.enabled ?? true, phase: "signed-out" };
-      return { ...this.current };
-    });
+    return this.queue(() => { this.expired = true; return this.apply(this.dependencies.agent()); });
   }
 
   private async apply(agent: EmbeddedAgent | undefined): Promise<ServerLinkStatus> {
-    const enabled = await this.isEnabled(agent);
-    const signedIn = this.dependencies.signedIn();
+    const enabled = await this.isEnabled();
+    const signedIn = this.signedIn();
     try {
-      if (!enabled || !signedIn) {
-        const told = await this.remove(agent, signedIn);
-        this.current = { enabled, phase: enabled ? "signed-out" : "off", ...(told ? {} : { serverNotTold: true }) };
+      if (!signedIn) return await this.applySignedOut(agent, enabled);
+      if (!agent) throw new LinkFailure("DESKTOP_LINK_LOCAL_AGENT");
+      const target = await this.dependencies.target();
+      const known = await this.readRecord(agent);
+      if (!enabled) {
+        // Told now when this account is the one signed in; otherwise when it next is.
+        const told = await this.remove(agent, target && known && sameAccount(known, target) ? "tell" : "remember");
+        this.current = { enabled, phase: "off", ...(told ? {} : { serverNotTold: true }) };
         return { ...this.current };
       }
-      if (!agent) throw new LinkFailure("DESKTOP_LINK_LOCAL_AGENT");
       if (!["linux", "darwin", "win32"].includes(this.dependencies.platform)) throw new LinkFailure("DESKTOP_LINK_PLATFORM");
-      const target = await this.dependencies.target();
       this.current = { enabled, phase: "preparing" };
       if (!target) return { ...this.current };
       const kept = await this.keep(agent, target);
@@ -228,7 +256,7 @@ export class ServerLink {
       this.current = { enabled, phase: state.installed ? (state.connected ? "connected" : "installed") : "not-installed" };
     } catch (error) {
       if (error instanceof LinkFailure) {
-        if (error.code === "DESKTOP_LINK_SESSION_EXPIRED") await this.remove(agent, false).catch(() => undefined);
+        if (error.code === "DESKTOP_LINK_SESSION_EXPIRED") this.expired = true;
         this.current = { enabled, phase: error.phase, ...(error.phase === "error" ? { code: error.code } : {}) };
       } else {
         // Never the error itself: a failed step's message could carry what the step handled.
@@ -236,6 +264,25 @@ export class ServerLink {
         this.current = { enabled, phase: "error", code: "DESKTOP_LINK_INSTALL_FAILED" };
       }
     }
+    return { ...this.current };
+  }
+
+  /**
+   * No server session. Turning the setting off still removes the service now (the server is told
+   * at the next sign-in). With the setting on nothing is touched and nothing is called: an installed
+   * link keeps this computer reachable, which is what the status line says.
+   */
+  private async applySignedOut(agent: EmbeddedAgent | undefined, enabled: boolean): Promise<ServerLinkStatus> {
+    const known = agent ? await this.readRecord(agent) : undefined;
+    if (!enabled) {
+      await this.remove(agent, "remember");
+      const pending = agent ? (await this.readRecord(agent))?.revokePending === true : false;
+      this.current = { enabled, phase: "off", ...(pending ? { serverNotTold: true } : {}) };
+      return { ...this.current };
+    }
+    let reachable = false;
+    if (agent && known && !known.revokePending && await this.hasConfig(agent)) reachable = (await this.readStatus(agent).catch(() => undefined))?.installed === true;
+    this.current = { enabled, phase: reachable ? "reachable" : "signed-out", ...(known?.revokePending ? { serverNotTold: true } : {}) };
     return { ...this.current };
   }
 
@@ -249,12 +296,12 @@ export class ServerLink {
     const known = await this.readRecord(agent);
     if (!known) return false;
     if (!sameTarget(known, target)) {
-      // A different server, account or workspace: the old link is not this one. Its session may be
-      // gone, so the server is not asked; it ends that link with the sign-in that made it.
-      await this.remove(agent, false);
+      // A different server, account or workspace signed in: the old link is not this one, and this
+      // session cannot end it on the server. It is removed here before a new one is made.
+      await this.remove(agent, "forget");
       return false;
     }
-    try { await this.dependencies.readFile(linkConfigPath(agent)); } catch { return false; }
+    if (!await this.hasConfig(agent)) return false;
     const state = await this.readStatus(agent);
     if (!state.installed) return false;
     if (!await this.binaryCurrent(agent)) await this.install(agent);
@@ -269,7 +316,7 @@ export class ServerLink {
     if (!response.ok) {
       const code = await errorCode(response);
       if (response.status === 401) throw new LinkFailure("DESKTOP_LINK_SESSION_EXPIRED");
-      if (response.status === 403 && code === "DESKTOP_LINK_BLOCKED") { await this.remove(agent, false); throw new LinkFailure("DESKTOP_LINK_REFUSED", "blocked"); }
+      if (response.status === 403 && code === "DESKTOP_LINK_BLOCKED") { await this.remove(agent, "forget"); throw new LinkFailure("DESKTOP_LINK_REFUSED", "blocked"); }
       if (response.status === 404) throw new LinkFailure(code === "HOST_NOT_FOUND" ? "DESKTOP_LINK_REFUSED" : "DESKTOP_LINK_UNSUPPORTED");
       if (response.status >= 500) throw new LinkFailure("DESKTOP_LINK_SERVER_UNREACHABLE");
       throw new LinkFailure("DESKTOP_LINK_REFUSED");
@@ -325,36 +372,44 @@ export class ServerLink {
     } catch { return false; }
   }
 
-  private async readRecord(agent: EmbeddedAgent): Promise<ServerLinkTarget | undefined> {
+  private async hasConfig(agent: EmbeddedAgent): Promise<boolean> {
+    try { await this.dependencies.readFile(linkConfigPath(agent)); return true; } catch { return false; }
+  }
+
+  private async readRecord(agent: EmbeddedAgent): Promise<LinkRecord | undefined> {
     try { return record.parse(JSON.parse((await this.dependencies.readFile(join(agent.directory, RECORD))).toString("utf8"))); }
     catch { return undefined; }
   }
 
   /**
-   * `link remove`, then `DELETE /desktop/link` when `tell` and a link was recorded. Returns false
-   * only when the server should have been told and could not be. Idempotent.
+   * `link remove` and the link's config, then what `how` says about the server. Returns false when
+   * the server still lists the link (it could not be told, or will be told later). Idempotent.
    */
-  private async remove(agent: EmbeddedAgent | undefined, tell: boolean): Promise<boolean> {
+  private async remove(agent: EmbeddedAgent | undefined, how: Removal): Promise<boolean> {
     if (!agent) return true;
     const known = await this.readRecord(agent);
-    let config = false;
-    try { await this.dependencies.readFile(linkConfigPath(agent)); config = true; } catch { /* Nothing was written. */ }
+    const config = await this.hasConfig(agent);
     if (!known && !config) return true;
-    const result = await this.dependencies.run(agent.executable, ["link", "remove", "--config", linkConfigPath(agent), "--name", linkInstanceName(linkConfigPath(agent))], agent.environment);
-    if (result.code !== 0) {
-      this.dependencies.log("Remove the server link", "DESKTOP_LINK_REMOVE_FAILED", { exitCode: result.code });
-      throw new LinkFailure("DESKTOP_LINK_INSTALL_FAILED");
+    if (config || !known?.revokePending) {
+      const result = await this.dependencies.run(agent.executable, ["link", "remove", "--config", linkConfigPath(agent), "--name", linkInstanceName(linkConfigPath(agent))], agent.environment);
+      if (result.code !== 0) {
+        this.dependencies.log("Remove the server link", "DESKTOP_LINK_REMOVE_FAILED", { exitCode: result.code });
+        throw new LinkFailure("DESKTOP_LINK_INSTALL_FAILED");
+      }
+      await this.dependencies.remove(linkConfigPath(agent));
     }
-    await this.dependencies.remove(linkConfigPath(agent));
-    let told = true;
-    if (tell && known) {
+    const recordPath = join(agent.directory, RECORD);
+    if (!known || how === "forget") { await this.dependencies.remove(recordPath); return true; }
+    if (how === "tell") {
+      let told = false;
       try {
         const response = await this.dependencies.request("DELETE", "/desktop/link", { deviceId: known.deviceId, key: known.key });
         told = response.ok || response.status === 404;
       } catch { told = false; }
+      if (told) { await this.dependencies.remove(recordPath); return true; }
     }
-    await this.dependencies.remove(join(agent.directory, RECORD));
-    return told;
+    await this.dependencies.writeFile(recordPath, `${JSON.stringify({ ...known, revokePending: true })}\n`, 0o600);
+    return false;
   }
 }
 
