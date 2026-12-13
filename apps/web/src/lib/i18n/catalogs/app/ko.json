@@ -2976,10 +2976,10 @@
     },
     "bell": "터미널 벨에도 알리기",
     "bellHelp": "셸은 벨을 자주 울리므로 처음에는 꺼져 있습니다.",
-    "test": "테스트 알림 보내기",
-    "testTitle": "pdmux 테스트 알림",
+    "test": "시험 알림 보내기",
+    "testTitle": "pdmux 시험 알림",
     "testBody": "이 기기에서 알림을 받을 수 있습니다.",
-    "testSent": "테스트 알림을 보냈습니다.",
+    "testSent": "시험 알림을 보냈습니다.",
     "testFailed": "이 기기에서 알림을 보여 주지 못했습니다.",
     "permission": {
       "title": "브라우저 권한",

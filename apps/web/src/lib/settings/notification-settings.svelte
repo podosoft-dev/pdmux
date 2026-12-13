@@ -37,6 +37,8 @@
   let permission = $state<BrowserPermission>("unsupported");
   let desktopSupported = $state(true);
   let testing = $state(false);
+  /** The person tried to turn notifications on in this window (the click that asks the browser). */
+  let tried = $state(false);
 
   onMount(() => {
     permission = browserPermission();
@@ -48,6 +50,7 @@
   /** Turning notifications on in a browser is the click that may ask for permission. */
   async function setEnabled(on: boolean): Promise<void> {
     if (on && !desktop && permission !== "granted") {
+      tried = true;
       permission = await requestBrowserPermission();
       if (permission !== "granted") return;
     }
@@ -73,7 +76,11 @@
   }
 
   const blocked = $derived(desktop ? !desktopSupported : permission === "denied" || permission === "unsupported");
-  const permissionKind = $derived(({ granted: "success", denied: "danger", default: "idle", unsupported: "idle" } as const)[permission]);
+  // A blocked browser is a problem only for someone who wants notifications: the switch is on, or
+  // they just tried to turn it on. Otherwise it is a quiet fact, and "not asked yet" says nothing.
+  const urgent = $derived(permission === "denied" && (settings.enabled || tried));
+  const showPermission = $derived(permission !== "default" || tried);
+  const permissionKind = $derived(permission === "granted" ? "success" : urgent ? "danger" : "idle");
 </script>
 
 <div class="grid gap-4 p-4 sm:p-6" data-testid="notification-settings" data-pdmux-notice-platform={desktop ? "desktop" : "browser"}>
@@ -91,13 +98,13 @@
         data-testid="notice-device"
       />
     </div>
-    {#if !desktop}
-      <div class="border-line-soft grid gap-1.5 border-t pt-4" data-testid="notice-permission" data-permission={permission}>
+    {#if !desktop && showPermission}
+      <div class="border-line-soft grid gap-1.5 border-t pt-4" data-testid="notice-permission" data-permission={permission} data-urgent={urgent}>
         <div class="flex items-center gap-2">
           <span class="text-ui font-medium">{copy.permission.title}</span>
           <StatusChip kind={permissionKind}>{copy.permission.state[permission]}</StatusChip>
         </div>
-        <p class={["text-xs", permission === "denied" ? "text-status-danger" : "text-muted-foreground"]} role={permission === "denied" ? "alert" : undefined}>{copy.permission[permission]}</p>
+        <p class={["text-xs", urgent ? "text-status-danger" : "text-muted-foreground"]} role={urgent ? "alert" : undefined}>{copy.permission[permission]}</p>
       </div>
     {:else if !desktopSupported}
       <p class="text-status-danger text-xs" role="alert" data-testid="notice-unsupported">{copy.unsupportedDesktop}</p>

@@ -105,8 +105,11 @@ test.describe("personal notices in a browser", () => {
     await openTab(page);
     const device = page.getByTestId("notice-device");
     await expect(device).toHaveAttribute("aria-checked", "false");
-    await expect(page.getByTestId("notice-permission")).toHaveAttribute("data-permission", "default");
+    // Not asked yet says nothing until the person turns it on; off, the rows and the test wait.
+    await expect(page.getByTestId("notice-permission")).toHaveCount(0);
     await expect(page.getByTestId("notice-kind-waiting")).toBeDisabled();
+    await expect(page.getByTestId("notice-kind-waiting")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("notice-test")).toBeDisabled();
     // Immediate tab: no Save, no Cancel.
     await expect(page.getByTestId("settings-footer")).toHaveAttribute("data-pdmux-settings-footer", "immediate");
     await expect(page.getByTestId("settings-save")).toHaveCount(0);
@@ -131,14 +134,24 @@ test.describe("personal notices in a browser", () => {
     expect((await shown(page))[0]?.tag).toMatch(/^test-/);
   });
 
-  test("[TC-NEW-D15] a blocked browser says so and what to do; the switch stays off", async ({ page }) => {
+  test("[TC-NEW-D15] a blocked browser is a quiet line while off, and a warning with what to do once notifications are wanted", async ({ page }) => {
     await recordNotifications(page, "denied");
     await openTab(page);
     const permission = page.getByTestId("notice-permission");
     await expect(permission).toHaveAttribute("data-permission", "denied");
-    await expect(permission.getByRole("alert")).toBeVisible();
+    await expect(permission).toHaveAttribute("data-urgent", "false");
+    await expect(permission.getByRole("alert")).toHaveCount(0);
     await expect(page.getByTestId("notice-device")).toBeDisabled();
     await expect(page.getByTestId("notice-device")).toHaveAttribute("aria-checked", "false");
+
+    // This device's switch was left on, and the browser has since blocked the site.
+    await page.evaluate(async () => {
+      const session = (await (await fetch("/api/auth/get-session")).json()) as { user: { id: string } };
+      localStorage.setItem(`pdmux.notifications.${session.user.id}`, JSON.stringify({ enabled: true, kinds: { waiting: true, finished: true, approval: true, program: true }, bell: false }));
+    });
+    await openTab(page);
+    await expect(permission).toHaveAttribute("data-urgent", "true");
+    await expect(permission.getByRole("alert")).toBeVisible();
   });
 
   test("[TC-NEW-D16] a feed item becomes a notification with its title, body and id; a click opens its session", async ({ page }) => {
@@ -170,5 +183,27 @@ test.describe("personal notices in a browser", () => {
     // Shown once: later reads return nothing new.
     await page.waitForTimeout(1500);
     expect(await shown(page)).toHaveLength(1);
+  });
+
+  test("[TC-NEW-D21] the desktop app's icon carries the rail's attention number", async ({ page }) => {
+    await withFleet(page);
+    await page.addInitScript(() => {
+      const badges: number[] = [];
+      Object.defineProperty(window, "__badges", { value: badges });
+      Object.defineProperty(window, "pdmuxDesktop", {
+        value: { notifications: {
+          show: async () => "shown",
+          status: async () => ({ supported: true }),
+          badge: async (count: number) => { badges.push(count); return true; },
+          onOpen: () => () => {},
+        } },
+      });
+    });
+    await ready(page, "/");
+    const rail = page.getByTestId("shell-nav-count").first();
+    await expect(rail).toBeVisible();
+    const shownOnRail = Number(await rail.getAttribute("data-attention-count"));
+    expect(shownOnRail).toBeGreaterThan(0);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __badges: number[] }).__badges.at(-1))).toBe(shownOnRail);
   });
 });
