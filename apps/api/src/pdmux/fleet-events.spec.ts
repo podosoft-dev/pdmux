@@ -224,7 +224,7 @@ describe("workflow changes reach their organization only", () => {
   });
 });
 
-describe("[TC-NEW-D8] a new personal notice reaches its organization only", () => {
+describe("[TC-PDNOTIFY-018] a new personal notice reaches its organization only", () => {
   it("sends notifications.changed to the scope whose feed grew, and nothing of the item", async (): Promise<void> => {
     const state = fixture();
     const abort = new AbortController();
@@ -242,7 +242,7 @@ describe("[TC-NEW-D8] a new personal notice reaches its organization only", () =
   });
 });
 
-describe("[TC-NEW-C2] layout changes reach their own user only", () => {
+describe("[TC-PDWEB-124] layout changes reach their own user only", () => {
   it("sends the layout's name, revision and writer to the owner, and nothing to anyone else", async (): Promise<void> => {
     const state = fixture();
     const abort = new AbortController();

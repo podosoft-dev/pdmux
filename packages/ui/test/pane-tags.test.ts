@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fitPaneTags } from '../src/pane-tags.js';
 
-describe('[TC-NEW-A1] fitPaneTags keeps whole chips and folds the rest', () => {
+describe('[TC-PDUI-274] fitPaneTags keeps whole chips and folds the rest', () => {
 	const widths = [40, 50, 60, 70];
 	it('shows everything when it all fits, with no "+N"', () => {
 		expect(fitPaneTags(widths, 40 + 50 + 60 + 70 + 12, 4, 26)).toEqual({ shown: 4, more: false });
@@ -26,7 +26,7 @@ describe('[TC-NEW-A1] fitPaneTags keeps whole chips and folds the rest', () => {
 
 import { fitPaneHead, type PaneHeadMeasure } from '../src/pane-tags.js';
 
-describe('[TC-NEW-A3] fitPaneHead gives way in the agreed order', () => {
+describe('[TC-PDUI-276] fitPaneHead gives way in the agreed order', () => {
 	// A 40-character display name, a muted session name, a host and six tags.
 	const base: PaneHeadMeasure = {
 		room: 700, gap: 6, labelGap: 6, fixed: 36, fixedCount: 2,

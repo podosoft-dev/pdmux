@@ -6,7 +6,7 @@ import (
 )
 
 func TestLocalClientRoot(t *testing.T) {
-	t.Run("[TC-NEW-B1-1] a config's sessionRoot is shared by agents with different configs", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-134] a config's sessionRoot is shared by agents with different configs", func(t *testing.T) {
 		shared := filepath.Join(t.TempDir(), "engines")
 		t.Setenv("PDMUX_STATE_DIR", t.TempDir())
 		embedded := filepath.Join(t.TempDir(), "agent.json")

@@ -266,7 +266,7 @@ func TestFsResolveFrame(t *testing.T) {
 		}
 		return fmt.Appendf(nil, `{"type":"fsResolve","requestId":"9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f","session":%q,"paths":[%s]}`, session, strings.Join(list, ","))
 	}
-	t.Run("[TC-NEW-F1-14] fsResolve decodes, and more than eight paths are refused by the frame", func(t *testing.T) {
+	t.Run("[TC-PDFILE-036] fsResolve decodes, and more than eight paths are refused by the frame", func(t *testing.T) {
 		decoded, err := DecodeDownstream(frame("$3", FsResolveCapsMaxPaths, FsResolveCapsMaxPathChars))
 		if err != nil {
 			t.Fatalf("a frame at every cap was refused: %v", err)
@@ -288,7 +288,7 @@ func TestFsResolveFrame(t *testing.T) {
 			}
 		}
 	})
-	t.Run("[TC-NEW-F1-14] fsResolved is checked on the way out", func(t *testing.T) {
+	t.Run("[TC-PDFILE-036] fsResolved is checked on the way out", func(t *testing.T) {
 		file := "work/a.go"
 		resolved := NewFsResolved()
 		resolved.RequestID = "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f"

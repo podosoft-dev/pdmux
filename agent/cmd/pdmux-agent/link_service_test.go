@@ -31,7 +31,7 @@ func TestLinkServiceLive(t *testing.T) {
 	if os.Getenv("PDMUX_LINK_SERVICE_TEST") != "1" {
 		t.Skip("set PDMUX_LINK_SERVICE_TEST=1 to install a real per-user service (tools/verify-link-service.sh)")
 	}
-	t.Run("[TC-NEW-B1-16] install, restart and self-removal keep the engine and its program", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-149] install, restart and self-removal keep the engine and its program", func(t *testing.T) {
 		directory, err := os.MkdirTemp("", "pdmux-link-live-")
 		if err != nil {
 			t.Fatal(err)

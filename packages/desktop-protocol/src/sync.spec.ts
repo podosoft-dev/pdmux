@@ -25,7 +25,7 @@ describe("[TC-PDDESKTOP-012] desktop synchronization decisions", () => {
   });
 });
 
-describe("[TC-NEW-C5] a layout both sides changed is settled without a person", () => {
+describe("[TC-PDDESKTOP-055] a layout both sides changed is settled without a person", () => {
   const layout = (revision?: number): Record<string, unknown> => ({ name: "default", isDefault: true, payload: { mode: "split4", ...(revision === undefined ? {} : { revision }) } });
   it("keeps the newer write", () => {
     expect(chooseLayoutChange(layout(2_000), layout(1_000))).toBe("local");

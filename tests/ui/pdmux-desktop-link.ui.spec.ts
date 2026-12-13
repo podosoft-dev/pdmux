@@ -12,7 +12,7 @@ import views from "../helpers/desktop-shared-views.json";
  *
  * The three views are real: `helpers/desktop-shared-views.json` is what `DesktopRouter.views` returns
  * for each case (a small script around `apps/api/src/desktop/desktop-router.spec.ts`'s fixture).
- * (`origin.link` comes from the same view builder, with each state stubbed as in `[TC-NEW-B2-8]`.)
+ * (`origin.link` comes from the same view builder, with each state stubbed as in `[TC-PDDESKTOP-040]`.)
  */
 type View = Record<string, unknown> & { id: string; label: string; origin: Record<string, unknown> };
 const ID = { direct: "00000000-0000-4000-8000-0000000d0001", app: "00000000-0000-4000-8000-0000000d0002", waiting: "00000000-0000-4000-8000-0000000d0003", blocked: "00000000-0000-4000-8000-0000000d0004", appBlocked: "00000000-0000-4000-8000-0000000d0005", offline: "00000000-0000-4000-8000-0000000d0006" };
@@ -33,7 +33,7 @@ const WORDS: Record<Case, { en: string; link: string }> = {
 test.describe("desktop-shared hosts say how they are reached", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("[TC-NEW-B4-3] the hosts table says one word per case, quietly when the app is away", async ({ page }) => {
+  test("[TC-PDHOST-046] the hosts table says one word per case, quietly when the app is away", async ({ page }) => {
     await mockAppearance(page, { theme: "light", locale: "en" });
     const fleet = (Object.keys(ID) as Case[]).map((which) => view(which));
     await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: fleet }) : route.fallback()));
@@ -68,7 +68,7 @@ test.describe("desktop-shared hosts say how they are reached", () => {
   });
 
   for (const which of Object.keys(ID) as Case[]) {
-    test(`[TC-NEW-B4-4] the host detail of the ${which} case has its word, sentence and address hint`, async ({ page, playwright, baseURL, e2eState }) => {
+    test(`[TC-PDHOST-047] the host detail of the ${which} case has its word, sentence and address hint`, async ({ page, playwright, baseURL, e2eState }) => {
       await mockAppearance(page, { theme: "light", locale: "en" });
       const real = await throwaway(playwright, baseURL, e2eState);
       try {
@@ -108,7 +108,7 @@ test.describe("desktop-shared hosts say how they are reached", () => {
     });
   }
 
-  test("[TC-NEW-B4-5] a fleet manager blocks and allows the direct connection", async ({ page, playwright, baseURL, e2eState }) => {
+  test("[TC-PDHOST-048] a fleet manager blocks and allows the direct connection", async ({ page, playwright, baseURL, e2eState }) => {
     await mockAppearance(page, { theme: "light", locale: "en" });
     const real = await throwaway(playwright, baseURL, e2eState);
     try {
@@ -153,7 +153,7 @@ test.describe("desktop-shared hosts say how they are reached", () => {
     }
   });
 
-  test("[TC-NEW-B4-6] Korean, dark: the three states read in plain words", async ({ page, playwright, baseURL, e2eState }) => {
+  test("[TC-PDHOST-049] Korean, dark: the three states read in plain words", async ({ page, playwright, baseURL, e2eState }) => {
     await korean(page, "dark", baseURL);
     const real = await throwaway(playwright, baseURL, e2eState);
     try {
@@ -178,7 +178,7 @@ test.describe("desktop-shared hosts say how they are reached", () => {
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test("[TC-NEW-B4-7] the address hint opens on a tap and stays open", async ({ page, playwright, baseURL, e2eState }) => {
+  test("[TC-PDHOST-050] the address hint opens on a tap and stays open", async ({ page, playwright, baseURL, e2eState }) => {
     await korean(page, "dark", baseURL);
     const real = await throwaway(playwright, baseURL, e2eState);
     try {

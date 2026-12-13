@@ -24,7 +24,7 @@ function harness(supported = true, server: string | null = null): { notification
   return { notifications, made, opened, badges, external };
 }
 
-describe("[TC-NEW-D9] the desktop's OS notifications", () => {
+describe("[TC-PDNOTIFY-019] the desktop's OS notifications", () => {
   it("shows one notification per id, however many windows ask", () => {
     const h = harness();
     const request = { id: "n-1", title: "w1 on build-1 is waiting for you", body: "Claude asked a question.", path: "/terminals" };
@@ -83,7 +83,7 @@ describe("[TC-NEW-D9] the desktop's OS notifications", () => {
   });
 });
 
-describe("[TC-NEW-D20] a relayed approval opens the connected server's run page in the browser", () => {
+describe("[TC-PDNOTIFY-030] a relayed approval opens the connected server's run page in the browser", () => {
   const SERVER = "https://pdmux.example.test";
 
   it("opens the server's page for a server notice and keeps a session's notice in the app", () => {

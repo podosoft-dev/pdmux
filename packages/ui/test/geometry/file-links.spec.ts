@@ -55,7 +55,7 @@ const state = (page: Page): Promise<{ requests: string[][]; opened: Target[]; se
 /** Mouse reports in SGR form: `ESC [ < button ; col ; row M` (press) or `m` (release). */
 const reports = (sent: string[]): string[] => sent.join('').match(/\x1b\[<\d+;\d+;\d+[Mm]/g) ?? [];
 
-test.describe('[TC-NEW-F2-2] printed file paths are links in the real terminal', () => {
+test.describe('[TC-PDFILE-046] printed file paths are links in the real terminal', () => {
 	test.skip(!process.env.PDMUX_BROWSER_TEST, 'set PDMUX_BROWSER_TEST=1 to run browser checks');
 
 	test.beforeEach(async ({ page }) => {
@@ -214,7 +214,7 @@ test.describe('[TC-NEW-F2-2] printed file paths are links in the real terminal',
 	});
 });
 
-test.describe('[TC-NEW-F2-3] a tap on a printed file path opens it', () => {
+test.describe('[TC-PDFILE-047] a tap on a printed file path opens it', () => {
 	test.skip(!process.env.PDMUX_BROWSER_TEST, 'set PDMUX_BROWSER_TEST=1 to run browser checks');
 	test.use({ hasTouch: true });
 

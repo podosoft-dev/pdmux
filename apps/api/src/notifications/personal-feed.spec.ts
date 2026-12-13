@@ -40,7 +40,7 @@ function wired(now: () => number): { feed: PersonalFeed; sent: NotifyRequest[]; 
   return { feed, sent, observed, delivered, detector: new SessionNotices(notices, { usagePct: 0, now }) };
 }
 
-describe("[TC-NEW-D3] the personal feed", () => {
+describe("[TC-PDNOTIFY-013] the personal feed", () => {
   it("starts a client from now: no cursor and a foreign cursor give no items and the current cursor", () => {
     const feed = new PersonalFeed({ now: () => T0, epoch: "e1" });
     feed.add("org-a", input());
@@ -96,7 +96,7 @@ describe("[TC-NEW-D3] the personal feed", () => {
   });
 });
 
-describe("[TC-NEW-D4] personal-only kinds stay out of the operator notifier", () => {
+describe("[TC-PDNOTIFY-014] personal-only kinds stay out of the operator notifier", () => {
   it("sends session.finished to the feed only: a saved session.* rule gets nothing new", async () => {
     let now = T0;
     const { feed, sent, observed, detector } = wired(() => now);
@@ -153,7 +153,7 @@ describe("[TC-NEW-D4] personal-only kinds stay out of the operator notifier", ()
   });
 });
 
-describe("[TC-NEW-D5] program-raised notices", () => {
+describe("[TC-PDNOTIFY-015] program-raised notices", () => {
   it("reads the heartbeat defensively and keeps at most 16", () => {
     const notices = readProgramNotices([
       { session: "$1", at: T0, source: "bell" },
@@ -197,7 +197,7 @@ describe("[TC-NEW-D5] program-raised notices", () => {
     expect(bell?.text.ko.body).not.toBe(bell?.text.en.body);
   });
 
-  it("[TC-NEW-D18] keeps a notice whose session already left the beat: the name last known, else the host's name", async () => {
+  it("[TC-PDNOTIFY-028] keeps a notice whose session already left the beat: the name last known, else the host's name", async () => {
     const { feed, detector } = wired(() => T0);
     // "make; notify; exit": the session was in the last beat and is gone from this one.
     await detector.noteHeartbeat(HOST, [session("w1", "$1", "busy")], [], []);

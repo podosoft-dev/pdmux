@@ -8,12 +8,12 @@ import { SESSION_NOTICE_CAPS, agentUpstreamSchema, heartbeatSchema, sessionNotic
 
 const session = '6f1c1d2e-0000-4000-8000-000000000001';
 
-describe('[TC-NEW-E1] program notices are an optional part of the heartbeat', () => {
-	it('[TC-NEW-E1] leaves the key absent when there are none', () => {
+describe('[TC-PDPROTO-020] program notices are an optional part of the heartbeat', () => {
+	it('[TC-PDPROTO-020] leaves the key absent when there are none', () => {
 		expect(heartbeatSchema.parse({ ts: 1 })).not.toHaveProperty('notices');
 	});
 
-	it('[TC-NEW-E1] carries each source, with and without text, and accepts a source it has never heard of', () => {
+	it('[TC-PDPROTO-020] carries each source, with and without text, and accepts a source it has never heard of', () => {
 		const notices = [
 			{ session, at: 1_765_615_000_123, source: 'osc9', body: 'Build finished' },
 			{ session, at: 1_765_615_000_124, source: 'osc777', title: 'Title', body: 'Body' },
@@ -23,7 +23,7 @@ describe('[TC-NEW-E1] program notices are an optional part of the heartbeat', ()
 		expect(heartbeatSchema.parse({ ts: 1, notices }).notices).toEqual(notices);
 	});
 
-	it('[TC-NEW-E1] counts text caps in code points, as the agent cuts them', () => {
+	it('[TC-PDPROTO-020] counts text caps in code points, as the agent cuts them', () => {
 		const { titleMaxChars, bodyMaxChars } = SESSION_NOTICE_CAPS;
 		const ok = (notice: Record<string, unknown>) => sessionNoticeSchema.safeParse({ session, at: 1, source: 'osc99', ...notice }).success;
 		expect(ok({ title: 'a'.repeat(titleMaxChars) })).toBe(true);
@@ -36,7 +36,7 @@ describe('[TC-NEW-E1] program notices are an optional part of the heartbeat', ()
 		expect(ok({ body: 'b'.repeat(bodyMaxChars + 1) })).toBe(false);
 	});
 
-	it('[TC-NEW-E1] rejects a malformed notice and more than one batch', () => {
+	it('[TC-PDPROTO-020] rejects a malformed notice and more than one batch', () => {
 		const ok = (notice: Record<string, unknown>) => sessionNoticeSchema.safeParse(notice).success;
 		expect(ok({ session: '', at: 1, source: 'bell' })).toBe(false);
 		expect(ok({ session: 's'.repeat(129), at: 1, source: 'bell' })).toBe(false);
@@ -49,7 +49,7 @@ describe('[TC-NEW-E1] program notices are an optional part of the heartbeat', ()
 		expect(heartbeatSchema.safeParse({ ts: 1, notices: batch(SESSION_NOTICE_CAPS.maxPerHeartbeat + 1) }).success).toBe(false);
 	});
 
-	it('[TC-NEW-E1] is stripped, not rejected, by a server whose heartbeat has no such key', () => {
+	it('[TC-PDPROTO-020] is stripped, not rejected, by a server whose heartbeat has no such key', () => {
 		// A server built before the field parses the heartbeat with the schema minus
 		// this key. zod objects strip unknown keys, so the rest of the beat still lands.
 		const older = agentUpstreamSchema.options.find((option) => option.shape.type.value === 'heartbeat');

@@ -9,7 +9,7 @@ const slot = (over: Partial<TerminalSlot> = {}): TerminalSlot => ({ id: "s1", ho
 const own = slot({ backend: "tmux", tmuxId: "$7" });
 const host = (over: Partial<HostView> = {}): HostView => ({ id: "h1", capabilities: ["files"], agentVersion: "0.1.45", ...over }) as HostView;
 
-describe("[TC-NEW-F2-4] the web asks a host about printed paths once per question", () => {
+describe("[TC-PDFILE-048] the web asks a host about printed paths once per question", () => {
   it("names the session by its engine id, never by its name", () => {
     expect(sessionRef(slot({ backend: "native", sessionId: "4f1c-uuid" }))).toBe("4f1c-uuid");
     expect(sessionRef(slot({ backend: "tmux", tmuxId: "$3" }))).toBe("$3");
@@ -79,7 +79,7 @@ describe("[TC-NEW-F2-4] the web asks a host about printed paths once per questio
   });
 });
 
-describe("[TC-NEW-F2-5] the viewer tells a file that went away from one it could not read", () => {
+describe("[TC-PDFILE-049] the viewer tells a file that went away from one it could not read", () => {
   const failed = (path: string): FsFileView => ({ path, lines: [], binary: false, truncated: false, bytes: 0, error: "no such file" });
   const api = (names: string[]) => ({
     read: vi.fn(async (_host: string, path: string) => failed(path)),
@@ -148,7 +148,7 @@ const realHost = (over: Record<string, object> = {}) => {
   };
 };
 
-describe("[TC-NEW-F2-9] the gone state follows what the routes really answer", () => {
+describe("[TC-PDFILE-053] the gone state follows what the routes really answer", () => {
   it("a missing file in a folder that lists is gone", async () => {
     expect(await missingOnHost(realHost() as never, "h1", "links/nope.ts")).toBe(true);
   });

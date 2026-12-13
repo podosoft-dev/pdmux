@@ -23,7 +23,7 @@ function serverItem(id: string, overrides: Record<string, unknown> = {}): Record
   };
 }
 
-describe("[TC-NEW-D6] a server's notices in the desktop's feed", () => {
+describe("[TC-PDNOTIFY-016] a server's notices in the desktop's feed", () => {
   it("maps the server host to this desktop's mirror and keeps the id", () => {
     const item = relayedNotice(serverItem("n1"), new Map([[SERVER_HOST, KEY]]), new Map([[KEY, LOCAL_HOST]]), new Set());
     expect(item).toMatchObject({ id: "n1", hostId: LOCAL_HOST, session: { key: "$1", name: "w1" }, url: "/terminals", kind: "session.waiting" });
@@ -36,7 +36,7 @@ describe("[TC-NEW-D6] a server's notices in the desktop's feed", () => {
     expect(relayedNotice(serverItem("n4", { kind: "something.else" }), keys, new Map([[KEY, LOCAL_HOST]]), new Set())).toBeNull();
   });
 
-  it("[TC-NEW-D19] relays an approval to open on the server's run page, and nothing else of an approval", () => {
+  it("[TC-PDNOTIFY-029] relays an approval to open on the server's run page, and nothing else of an approval", () => {
     const approval = (url: string) => serverItem("a1", { hostId: null, hostName: null, session: null, kind: "workflow.approval.requested", url });
     expect(relayedNotice(approval("/workflows/runs/r-1"), new Map(), new Map(), new Set())).toMatchObject({ id: "a1", url: "/workflows/runs/r-1", opens: "server", session: null });
     expect(relayedNotice(approval("https://elsewhere.example/workflows/runs/r-1"), new Map(), new Map(), new Set())).toBeNull();
@@ -95,7 +95,7 @@ function connected(feed: ((after: string | null) => Response) | null): { client:
   return { client, relayed, asked: () => asked, batches };
 }
 
-describe("[TC-NEW-D7] the desktop reads its server's feed once per sync, in both protocol directions", () => {
+describe("[TC-PDNOTIFY-017] the desktop reads its server's feed once per sync, in both protocol directions", () => {
   it("new desktop, new server: starts from now, then relays what came after", async () => {
     let calls = 0;
     const f = connected((after) => {

@@ -156,10 +156,10 @@ describe("[TC-PDFILE-004] transfer response ownership", (): void => {
   });
 });
 
-describe("[TC-NEW-F1-15] which printed paths are files, asked of the host", () => {
+describe("[TC-PDFILE-037] which printed paths are files, asked of the host", () => {
   type ResolveFrame = { type: string; requestId: string; session: string; paths: string[] };
 
-  it("[TC-NEW-F1-15] sends the session and the paths, and answers in the order asked", async () => {
+  it("[TC-PDFILE-037] sends the session and the paths, and answers in the order asked", async () => {
     const ctx = build();
     const pending = ctx.service.resolve(ORG, HOST, "$3", ["src/a.ts", "/etc/passwd", "b.md"]);
     await flush();
@@ -182,7 +182,7 @@ describe("[TC-NEW-F1-15] which printed paths are files, asked of the host", () =
     ]);
   });
 
-  it("[TC-NEW-F1-15] reads an entry that does not match what was asked at its place as null", async () => {
+  it("[TC-PDFILE-037] reads an entry that does not match what was asked at its place as null", async () => {
     const ctx = build();
     const pending = ctx.service.resolve(ORG, HOST, "$3", ["a.ts", "b.ts", "c.ts"]);
     await flush();
@@ -196,7 +196,7 @@ describe("[TC-NEW-F1-15] which printed paths are files, asked of the host", () =
     ]);
   });
 
-  it("[TC-NEW-F1-16] refuses an agent older than the first that answers, and sends it nothing", async () => {
+  it("[TC-PDFILE-038] refuses an agent older than the first that answers, and sends it nothing", async () => {
     for (const agentVersion of ["0.1.45", "0.1.45-dev.9+gabc", null, "garbage"]) {
       const ctx = build({ agentVersion });
       await expect(ctx.service.resolve(ORG, HOST, "$3", ["a.ts"])).rejects.toMatchObject({ code: "HOST_FILES_UNSUPPORTED", statusCode: 409 });
@@ -217,7 +217,7 @@ describe("[TC-NEW-F1-15] which printed paths are files, asked of the host", () =
     }
   });
 
-  it("[TC-NEW-F1-17] answers null for every path when the host does not answer in time", async () => {
+  it("[TC-PDFILE-039] answers null for every path when the host does not answer in time", async () => {
     const ctx = build();
     const started = Date.now();
     const answer = await ctx.service.resolve(ORG, HOST, "$3", ["a.ts", "b.ts"]);
@@ -226,7 +226,7 @@ describe("[TC-NEW-F1-15] which printed paths are files, asked of the host", () =
     expect(Date.now() - started).toBeLessThan(3_000);
   });
 
-  it("[TC-NEW-F1-17] refuses a disabled or disconnected host like the other files requests", async () => {
+  it("[TC-PDFILE-039] refuses a disabled or disconnected host like the other files requests", async () => {
     await expect(build({ enabled: false }).service.resolve(ORG, HOST, "$3", ["a"])).rejects.toMatchObject({ code: "HOST_DISABLED" });
     await expect(build({ online: false }).service.resolve(ORG, HOST, "$3", ["a"])).rejects.toMatchObject({ code: "HOST_OFFLINE" });
   });

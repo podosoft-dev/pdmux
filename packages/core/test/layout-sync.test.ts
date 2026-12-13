@@ -5,7 +5,7 @@ import { mergeRemoteLayout, sameArrangement } from '../src/layout-sync.js';
 const slot = (id: string, over: Partial<TerminalSlot> = {}): TerminalSlot => ({ id, hostId: 'h1', kind: 'attach', session: id, ...over });
 const layout = (over: Partial<TerminalLayout>): TerminalLayout => ({ ...defaultLayout(), ...over });
 
-describe('[TC-NEW-C1] mergeRemoteLayout: the arrangement travels, the view state stays', () => {
+describe('[TC-PDCORE-114] mergeRemoteLayout: the arrangement travels, the view state stays', () => {
 	it('takes the grid, cells, cards and click action from the other screen', () => {
 		const local = layout({ mode: 'split2', slots: [slot('a'), slot('b')], clickAction: 'zoom' });
 		const remote = layout({

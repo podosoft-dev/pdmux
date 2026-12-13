@@ -2174,7 +2174,7 @@ button.pdmux-card-pane:focus-visible {
 	 * Every head is a bar of its own: the terminal's ink mixed into its surface, so a head reads
 	 * as a head whether or not its pane has focus (2026-12-13, production 2x2: three of the four
 	 * heads were the terminal's own colour and the title bar could not be told from the terminal
-	 * above it). The numbers are measured on every built-in terminal theme (`[TC-NEW-A2]`):
+	 * above it). The numbers are measured on every built-in terminal theme (`[TC-PDUI-275]`):
 	 * a head is at least 1.30:1 against the terminal, the focused head at least 1.25:1 against an
 	 * unfocused one. Focus is the step in the bar; there is no outline and no accent.
 	 */

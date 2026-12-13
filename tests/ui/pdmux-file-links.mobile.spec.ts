@@ -11,7 +11,7 @@ import { PRINTED, filesHost, mockResolve, printPaths, textPoint } from "../helpe
  */
 const shots = process.env.PDMUX_SHOT_DIR;
 
-test("[TC-NEW-F2-8] a tap on a printed path opens the full-screen viewer with 44px controls", async ({ page, request }) => {
+test("[TC-PDFILE-052] a tap on a printed path opens the full-screen viewer with 44px controls", async ({ page, request }) => {
   const host = await filesHost(request);
   test.skip(!host, "no online host with files — start an agent");
   if (!host) return;

@@ -167,7 +167,7 @@ describe("PdmuxGateway authorization", () => {
   });
 });
 
-describe("[TC-NEW-B2-3] a revoked desktop link reconnecting", () => {
+describe("[TC-PDDESKTOP-035] a revoked desktop link reconnecting", () => {
   function gatewayFor(linkRevoked: boolean, admit: () => Promise<void> = async () => undefined, refused = true): PdmuxGateway {
     return new PdmuxGateway(services({
       agentTokens: {

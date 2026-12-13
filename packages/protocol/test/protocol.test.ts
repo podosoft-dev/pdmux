@@ -567,9 +567,9 @@ describe('[TC-PDMCP-002] the answer says what happened, not just what was printe
 	});
 });
 
-describe('[TC-NEW-F1-21] asking which printed paths are files', () => {
+describe('[TC-PDFILE-043] asking which printed paths are files', () => {
 	const requestId = '9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f';
-	it('[TC-NEW-F1-21] carries a session and up to eight paths, and answers null by default', () => {
+	it('[TC-PDFILE-043] carries a session and up to eight paths, and answers null by default', () => {
 		const paths = Array.from({ length: FS_RESOLVE_CAPS.maxPaths }, (_, index) => `src/${index}.ts`);
 		expect(agentDownstreamSchema.safeParse({ type: 'fsResolve', requestId, session: '$3', paths }).success).toBe(true);
 		for (const frame of [
@@ -584,7 +584,7 @@ describe('[TC-NEW-F1-21] asking which printed paths are files', () => {
 		expect(answer).toEqual({ type: 'fsResolved', resolved: { requestId, entries: [{ path: 'a.ts', file: null }] } });
 	});
 
-	it('[TC-NEW-F1-21] is known by version: every build of 0.1.46 and later, nothing before', () => {
+	it('[TC-PDFILE-043] is known by version: every build of 0.1.46 and later, nothing before', () => {
 		for (const version of ['0.1.46', '0.1.46-dev.3+g1a2b3c', '0.2.0']) {
 			expect(compareVersionStrings(version, FS_RESOLVE_MIN_AGENT)).toBeGreaterThanOrEqual(0);
 		}

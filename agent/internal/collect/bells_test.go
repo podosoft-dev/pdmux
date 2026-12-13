@@ -6,7 +6,7 @@ import (
 )
 
 func TestTmuxBellFlags(t *testing.T) {
-	t.Run("[TC-NEW-E8] reads the windows whose bell flag is set from the session list", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-156] reads the windows whose bell flag is set from the session list", func(t *testing.T) {
 		bells := parseBells("main|0|3|$1|0!,1#,2#!~\nquiet|1|1|$2|\nbusy|0|2|$3|1#\nunsafe|0|1|$1;x|0!\nodd|0|1|$4|0!;rm\nold|0|1|$5\n")
 		want := map[string][]string{"$1": {"0", "2"}}
 		if !reflect.DeepEqual(bells, want) {

@@ -51,7 +51,7 @@ async function panes(page: Page): Promise<string[]> {
   return page.locator("[data-pdmux-grid] [data-pdmux-pane]").evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.pdmuxPane ?? ""));
 }
 
-test("[TC-NEW-C15] a phone switches layouts from the session sheet, and only switches", async ({ page }) => {
+test("[TC-PDWEB-133] a phone switches layouts from the session sheet, and only switches", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await ready(page, "/terminals");
   await expect.poll(() => panes(page)).toEqual(["p1"]);

@@ -17,7 +17,7 @@ describe("[TC-PDHOST-043] one word per host state", () => {
   });
 });
 
-describe("[TC-NEW-B4-1] a desktop-shared host says how it is reached", () => {
+describe("[TC-PDHOST-044] a desktop-shared host says how it is reached", () => {
   const base = { enabled: true, online: true, lastSeenAt: "2026-12-12T11:59:00Z" };
   const desktop = (origin: { readOnly: boolean; direct?: boolean; link?: "none" | "ready" | "blocked" }) => ({ ...base, origin: { kind: "desktop" as const, ...origin } });
   const away = { enabled: true, online: false, lastSeenAt: "2026-12-10T10:00:00Z" };

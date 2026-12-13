@@ -72,7 +72,7 @@ function expectNoTokenOutside(f: ReturnType<typeof fixture>, ...extra: unknown[]
   for (const [path, file] of f.machine.files) if (path !== f.config) expect(file.data).not.toContain(TOKEN);
 }
 
-it("[TC-NEW-B3-2] links a signed-in computer: mints once, writes a 0600 link config and installs the service", async () => {
+it("[TC-PDDESKTOP-043] links a signed-in computer: mints once, writes a 0600 link config and installs the service", async () => {
   const f = fixture();
   const status = await f.link.reconcile();
   expect(status).toEqual({ enabled: true, phase: "connected" });
@@ -90,7 +90,7 @@ it("[TC-NEW-B3-2] links a signed-in computer: mints once, writes a 0600 link con
   expectNoTokenOutside(f, status, await f.link.status());
 });
 
-it("[TC-NEW-B3-3] keeps an accepted link across app starts without minting again", async () => {
+it("[TC-PDDESKTOP-044] keeps an accepted link across app starts without minting again", async () => {
   const f = fixture();
   await f.link.reconcile();
   const again = new ServerLink(f.dependencies);
@@ -100,7 +100,7 @@ it("[TC-NEW-B3-3] keeps an accepted link across app starts without minting again
   expect(f.runs.filter(run => run.args[1] === "install")).toHaveLength(1);
 });
 
-it("[TC-NEW-B3-4] refreshes the link's binary in place after an app update, without a new token", async () => {
+it("[TC-PDDESKTOP-045] refreshes the link's binary in place after an app update, without a new token", async () => {
   const f = fixture();
   await f.link.reconcile();
   f.machine.files.set(`${f.directory}/pdmux-agent`, { data: "agent v2", mode: 0o700 });
@@ -110,7 +110,7 @@ it("[TC-NEW-B3-4] refreshes the link's binary in place after an app update, with
   expect(f.machine.files.get(`${f.directory}/pdmux-link-${f.name}`)?.data).toBe("agent v2");
 });
 
-it("[TC-NEW-B3-5] mints once for a link that removed itself, and again for another workspace", async () => {
+it("[TC-PDDESKTOP-046] mints once for a link that removed itself, and again for another workspace", async () => {
   const f = fixture();
   await f.link.reconcile();
   f.machine.services.delete(f.name); // revoked: the link removed its own service, its config stays
@@ -124,14 +124,14 @@ it("[TC-NEW-B3-5] mints once for a link that removed itself, and again for anoth
   expect(f.runs.some(run => run.args[1] === "remove")).toBe(true);
 });
 
-it("[TC-NEW-B3-6] waits for the first sync before linking", async () => {
+it("[TC-PDDESKTOP-047] waits for the first sync before linking", async () => {
   const f = fixture();
   f.state.target = undefined;
   expect(await f.link.reconcile()).toEqual({ enabled: true, phase: "preparing" });
   expect(f.requests).toHaveLength(0);
 });
 
-it("[TC-NEW-B3-7] turning the setting off removes the service, tells the server and is remembered", async () => {
+it("[TC-PDDESKTOP-048] turning the setting off removes the service, tells the server and is remembered", async () => {
   const f = fixture();
   await f.link.reconcile();
   expect(await f.link.setEnabled(false)).toEqual({ enabled: false, phase: "off" });
@@ -144,7 +144,7 @@ it("[TC-NEW-B3-7] turning the setting off removes the service, tells the server 
   expect((await restarted.setEnabled(true)).phase).toBe("connected");
 });
 
-it("[TC-NEW-B3-8] a 401 from the server keeps the link here and stops asking until the next sign-in", async () => {
+it("[TC-PDDESKTOP-049] a 401 from the server keeps the link here and stops asking until the next sign-in", async () => {
   const f = fixture();
   await f.link.reconcile();
   f.machine.services.delete(f.name);
@@ -157,7 +157,7 @@ it("[TC-NEW-B3-8] a 401 from the server keeps the link here and stops asking unt
   expect(f.requests).toHaveLength(asked);
 });
 
-it("[TC-NEW-B3-9] a blocked computer is settled: no service, a blocked status, no install", async () => {
+it("[TC-PDDESKTOP-050] a blocked computer is settled: no service, a blocked status, no install", async () => {
   const f = fixture();
   await f.link.reconcile();
   f.machine.services.delete(f.name); // the server revoked it while blocking
@@ -170,7 +170,7 @@ it("[TC-NEW-B3-9] a blocked computer is settled: no service, a blocked status, n
   expect((await f.link.reconcile()).phase).toBe("connected");
 });
 
-it("[TC-NEW-B3-10] sign-out removes the service and says so when the server cannot be reached", async () => {
+it("[TC-PDDESKTOP-051] sign-out removes the service and says so when the server cannot be reached", async () => {
   const f = fixture();
   await f.link.reconcile();
   f.state.deleteFails = true;
@@ -182,7 +182,7 @@ it("[TC-NEW-B3-10] sign-out removes the service and says so when the server cann
   expect(await f.link.release()).toEqual({ enabled: true, phase: "signed-out" });
 });
 
-it("[TC-NEW-B3-11] two profiles never share a service", async () => {
+it("[TC-PDDESKTOP-052] two profiles never share a service", async () => {
   const machine: Machine = { files: new Map(), services: new Map() };
   const one = fixture({ profile: "one", machine });
   const two = fixture({ profile: "two", machine });
@@ -193,7 +193,7 @@ it("[TC-NEW-B3-11] two profiles never share a service", async () => {
   expect([...machine.services.keys()]).toEqual([two.name]);
 });
 
-it("[TC-NEW-B3-12] an older server and a failed install are reported, and never carry the token", async () => {
+it("[TC-PDDESKTOP-053] an older server and a failed install are reported, and never carry the token", async () => {
   const f = fixture();
   f.state.answer = "404";
   expect(await f.link.reconcile()).toEqual({ enabled: true, phase: "error", code: "DESKTOP_LINK_UNSUPPORTED" });
@@ -206,7 +206,7 @@ it("[TC-NEW-B3-12] an older server and a failed install are reported, and never 
   expectNoTokenOutside(f, failed);
 });
 
-it("[TC-NEW-B3-14] a start without a session leaves an installed link alone and says it is still reachable", async () => {
+it("[TC-PDDESKTOP-056] a start without a session leaves an installed link alone and says it is still reachable", async () => {
   const f = fixture();
   await f.link.reconcile();
   const before = { config: f.machine.files.get(f.config)!.data, runs: f.runs.length };
@@ -232,7 +232,7 @@ it("[TC-NEW-B3-14] a start without a session leaves an installed link alone and 
   expect(f.posts()).toBe(2);
 });
 
-it("[TC-NEW-B3-15] a session that ends on its own keeps the link", async () => {
+it("[TC-PDDESKTOP-057] a session that ends on its own keeps the link", async () => {
   const f = fixture();
   await f.link.reconcile();
   expect(await f.link.sessionEnded()).toEqual({ enabled: true, phase: "reachable" });
@@ -243,7 +243,7 @@ it("[TC-NEW-B3-15] a session that ends on its own keeps the link", async () => {
   expect(f.posts()).toBe(1);
 });
 
-it("[TC-NEW-B3-16] turning the setting off while signed out removes it now and tells the server once at the next sign-in", async () => {
+it("[TC-PDDESKTOP-058] turning the setting off while signed out removes it now and tells the server once at the next sign-in", async () => {
   const f = fixture();
   await f.link.reconcile();
   f.state.signedIn = false;
@@ -263,7 +263,7 @@ it("[TC-NEW-B3-16] turning the setting off while signed out removes it now and t
   expect(f.machine.services.size).toBe(0);
 });
 
-it("[TC-NEW-B3-17] the setting is saved while the local agent is still starting and applied when it is ready", async () => {
+it("[TC-PDDESKTOP-059] the setting is saved while the local agent is still starting and applied when it is ready", async () => {
   const f = fixture();
   await f.link.reconcile();
   f.state.agentReady = false;

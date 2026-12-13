@@ -138,7 +138,7 @@ describe("AgentIngestService", () => {
     expect((await ctx.hosts.get(ORG, host.id)).lastSeenAt).toBeUndefined();
   });
 
-  it("[TC-NEW-F1-20] hands a resolve answer to the request waiting on it, and stores nothing", async () => {
+  it("[TC-PDFILE-042] hands a resolve answer to the request waiting on it, and stores nothing", async () => {
     const host = await ctx.hosts.create(ORG, { label: "build-01" });
     const resolved = { requestId: "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f", entries: [{ path: "a.ts", file: "work/a.ts" }, { path: "/etc/passwd" }] };
     const outcome = await ctx.ingest.handle(host.id, { type: "fsResolved", resolved });

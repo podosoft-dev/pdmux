@@ -47,7 +47,7 @@ func wsURL(server *httptest.Server) string {
 }
 
 func TestLinkRevoked(t *testing.T) {
-	t.Run("[TC-NEW-B1-3] only the server's link-revoked refusal removes the link", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-136] only the server's link-revoked refusal removes the link", func(t *testing.T) {
 		status := func(code int, body string) *httptest.Server {
 			return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(code)

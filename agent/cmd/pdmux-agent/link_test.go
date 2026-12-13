@@ -32,7 +32,7 @@ func environ(values map[string]string) []string {
 }
 
 func TestLinkShellEnvironment(t *testing.T) {
-	t.Run("[TC-NEW-B1-12] a shell is the same whether the desktop or the link service started its engine", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-145] a shell is the same whether the desktop or the link service started its engine", func(t *testing.T) {
 		directory, err := os.MkdirTemp("/tmp", "pdmux-link-env-")
 		if err != nil {
 			t.Fatal(err)
@@ -144,7 +144,7 @@ func TestLinkShellEnvironment(t *testing.T) {
 }
 
 func TestLinkSharesEngines(t *testing.T) {
-	t.Run("[TC-NEW-B1-13] the embedded agent and the link share engines and keep separate state", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-146] the embedded agent and the link share engines and keep separate state", func(t *testing.T) {
 		directory, err := os.MkdirTemp("/tmp", "pdmux-link-share-")
 		if err != nil {
 			t.Fatal(err)
@@ -227,7 +227,7 @@ func TestLinkVersionSkew(t *testing.T) {
 	if legacy == "" || candidate == "" {
 		t.Skip("requires an agent built from origin/main and a candidate built with a newer AgentVersion")
 	}
-	t.Run("[TC-NEW-B1-14] a newer link serves an older engine's sessions and an older client reads a newer engine", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-147] a newer link serves an older engine's sessions and an older client reads a newer engine", func(t *testing.T) {
 		directory, err := os.MkdirTemp("/tmp", "pdmux-link-skew-")
 		if err != nil {
 			t.Fatal(err)
@@ -304,7 +304,7 @@ func TestLinkVersionSkew(t *testing.T) {
 }
 
 func TestLinkUpdater(t *testing.T) {
-	t.Run("[TC-NEW-B1-15] a link refuses a server-requested update with a code the server can show", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-148] a link refuses a server-requested update with a code the server can show", func(t *testing.T) {
 		var got []protocol.UpdateStatus
 		update := protocol.AgentUpdate{CommandID: "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b", Version: "9.9.9"}
 		linkUpdater{}.HandleUpdate(context.Background(), agent.UpdateRequest{

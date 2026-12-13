@@ -88,7 +88,7 @@ async function tokenIdOf(r: Rig, hostId: string): Promise<string> {
   return (await r.linkRows.findOneByOrFail({ hostId, revokedAt: IsNull() })).tokenId;
 }
 
-describe("[TC-NEW-B2-1] a desktop links only the host it shares", () => {
+describe("[TC-PDDESKTOP-033] a desktop links only the host it shares", () => {
   it("mints a token for its own row and refuses any other row, device or user", async () => {
     const r = await rig();
     const minted = await r.links.mint(session("owner"), { deviceId: DEVICE, key: KEY });
@@ -103,7 +103,7 @@ describe("[TC-NEW-B2-1] a desktop links only the host it shares", () => {
   });
 });
 
-describe("[TC-NEW-B2-2] only a live desktop link connects an agent to a shared row", () => {
+describe("[TC-PDDESKTOP-034] only a live desktop link connects an agent to a shared row", () => {
   it("admits the link, refuses ordinary tokens there, and refuses the link anywhere else", async () => {
     const r = await rig();
     await r.links.mint(session("owner"), { deviceId: DEVICE, key: KEY });
@@ -117,7 +117,7 @@ describe("[TC-NEW-B2-2] only a live desktop link connects an agent to a shared r
   });
 });
 
-describe("[TC-NEW-B2-3] a revoked link is told so, in words only this refusal uses", () => {
+describe("[TC-PDDESKTOP-035] a revoked link is told so, in words only this refusal uses", () => {
   it("closes the agent with 4005 and answers its reconnects with 410 DESKTOP_LINK_REVOKED", async () => {
     const r = await rig();
     const first = await r.links.mint(session("owner"), { deviceId: DEVICE, key: KEY });
@@ -155,7 +155,7 @@ describe("[TC-NEW-B2-3] a revoked link is told so, in words only this refusal us
   });
 });
 
-describe("[TC-NEW-B2-4] a link agent gets the configuration the desktop gives its embedded agent", () => {
+describe("[TC-PDDESKTOP-036] a link agent gets the configuration the desktop gives its embedded agent", () => {
   it("builds the same services and Git roots from the synced record", async () => {
     const r = await rig();
     await r.links.mint(session("owner"), { deviceId: DEVICE, key: KEY });
@@ -168,7 +168,7 @@ describe("[TC-NEW-B2-4] a link agent gets the configuration the desktop gives it
   });
 });
 
-describe("[TC-NEW-B2-6] a link outlives the sign-in that made it", () => {
+describe("[TC-PDDESKTOP-038] a link outlives the sign-in that made it", () => {
   it("keeps the link while its user may manage the fleet, whatever happened to their sessions", async () => {
     const r = await rig();
     await r.links.mint(session("owner", "a-session-that-expires"), { deviceId: DEVICE, key: KEY });
@@ -196,7 +196,7 @@ describe("[TC-NEW-B2-6] a link outlives the sign-in that made it", () => {
   });
 });
 
-describe("[TC-NEW-B2-7] a fleet manager cuts a lost computer off from the web", () => {
+describe("[TC-PDDESKTOP-039] a fleet manager cuts a lost computer off from the web", () => {
   it("ends the live link, refuses new ones until allowed again, and is idempotent", async () => {
     const r = await rig();
     await r.links.mint(session("owner"), { deviceId: DEVICE, key: KEY });

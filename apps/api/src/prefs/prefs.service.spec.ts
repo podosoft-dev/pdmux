@@ -99,7 +99,7 @@ describe("PrefsService", () => {
     expect(await ctx.prefs.read(ALICE)).toEqual({ layouts: [], hostPrefs: {} });
   });
 
-  it("[TC-NEW-C3] keeps at most 12 layouts, with names unique ignoring case", async () => {
+  it("[TC-PDUSER-005] keeps at most 12 layouts, with names unique ignoring case", async () => {
     await ctx.prefs.putLayout(ALICE, "default", { mode: "split4" }, true);
     const first = await ctx.prefs.createLayout(ALICE, "Build", { mode: "split2" });
     expect(first.name).toMatch(/^layout-[0-9a-f]{8}$/);
@@ -120,7 +120,7 @@ describe("PrefsService", () => {
     await ctx.prefs.createLayout(BOB, "Build", {});
   });
 
-  it("[TC-NEW-C3] renames a saved layout, keeps its name on a save, and guards the built-in one", async () => {
+  it("[TC-PDUSER-005] renames a saved layout, keeps its name on a save, and guards the built-in one", async () => {
     await ctx.prefs.putLayout(ALICE, "default", { mode: "split4" }, true);
     const night = await ctx.prefs.createLayout(ALICE, "Night", { mode: "tab" });
     await expect(ctx.prefs.renameLayout(ALICE, night.name, "default")).rejects.toMatchObject({ code: "LAYOUT_LABEL_TAKEN" });
@@ -137,7 +137,7 @@ describe("PrefsService", () => {
     expect(await ctx.prefs.removeLayout(ALICE, night.name)).toEqual({ name: night.name });
   });
 
-  it("[TC-NEW-C11] a screen's late save does not bring a deleted layout back", async () => {
+  it("[TC-PDUSER-007] a screen's late save does not bring a deleted layout back", async () => {
     // A fresh account: the built-in row is created by the first save, as an older page does it.
     await ctx.prefs.saveScreenLayout(ALICE, "default", { mode: "split4" }, true);
     expect((await ctx.prefs.read(ALICE)).layouts.map((row) => [row.name, row.isDefault])).toEqual([["default", true]]);
@@ -150,7 +150,7 @@ describe("PrefsService", () => {
     expect((await ctx.prefs.read(ALICE)).layouts.map((row) => row.name).sort()).toEqual(["default", "layout-0a1b2c3d"]);
   });
 
-  it("[TC-NEW-C4] announces every change to the owner's layouts with the writer", async () => {
+  it("[TC-PDUSER-006] announces every change to the owner's layouts with the writer", async () => {
     await ctx.prefs.putLayout(ALICE, "default", { mode: "split4", revision: 1234 }, true, "tab-a");
     const created = await ctx.prefs.createLayout(ALICE, "Build", {}, "tab-b");
     await ctx.prefs.renameLayout(ALICE, created.name, "CI", "tab-b");

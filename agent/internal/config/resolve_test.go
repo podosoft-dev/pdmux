@@ -274,7 +274,7 @@ func assertURL(t *testing.T, input, want string) {
 }
 
 func TestLinkFields(t *testing.T) {
-	t.Run("[TC-NEW-B1-2] sessionRoot and role come from the file, and an unusable one is dropped with a warning", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-135] sessionRoot and role come from the file, and an unusable one is dropped with a warning", func(t *testing.T) {
 		read := func(text string) Resolved {
 			return Resolve(Input{Env: map[string]string{}, Candidates: []string{"/c/link.json"},
 				ReadFile: func(string) (string, bool) { return text, true }})

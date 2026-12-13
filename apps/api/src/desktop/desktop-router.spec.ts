@@ -131,7 +131,7 @@ describe("[TC-PDDESKTOP-031] a host whose desktop is away", () => {
   });
 });
 
-describe("[TC-NEW-B2-5] a shared host whose own agent is connected", () => {
+describe("[TC-PDDESKTOP-037] a shared host whose own agent is connected", () => {
   function routed(connected: boolean): { router: DesktopRouter; bridged: string[] } {
     const native = { id: HOST, label: "desktop:placeholder", agentVersion: "0.1.46", agentVersionState: "outdated", latestAgentVersion: "0.1.47", online: true, connected: true, sessions: [{ name: "main" }], services: [] };
     const pdmux = {
@@ -170,7 +170,7 @@ describe("[TC-NEW-B2-5] a shared host whose own agent is connected", () => {
     expect(view).toMatchObject({ agentVersionState: "current", origin: { direct: false, readOnly: false } });
   });
 
-  it("[TC-NEW-F1-19] relays a path resolve like the other files requests, query intact", async () => {
+  it("[TC-PDFILE-041] relays a path resolve like the other files requests, query intact", async () => {
     const query = "session=%243&path=src%2Fa.ts&path=b.md";
     const direct = routed(true).router;
     expect(await direct.forward(new Request(`http://api.test/hosts/${HOST}/files/resolve?${query}`))).toBeUndefined();
@@ -191,7 +191,7 @@ describe("[TC-NEW-B2-5] a shared host whose own agent is connected", () => {
   });
 });
 
-describe("[TC-NEW-B2-8] a shared host's view says where its link stands", () => {
+describe("[TC-PDDESKTOP-040] a shared host's view says where its link stands", () => {
   function routedWith(connected: boolean, states: Map<string, string>): DesktopRouter {
     const native = { id: HOST, label: "desktop:placeholder", agentVersion: "0.1.46", online: connected, connected, sessions: [], services: [] };
     const pdmux = {

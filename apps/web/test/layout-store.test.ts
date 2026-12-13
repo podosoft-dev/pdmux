@@ -144,7 +144,7 @@ describe("[TC-PDUI-112] translating the package's keys", () => {
   });
 });
 
-describe("[TC-NEW-C12] the built-in layout and the saved ones", () => {
+describe("[TC-PDWEB-130] the built-in layout and the saved ones", () => {
   const row = (name: string, isDefault: boolean, label?: string) => ({
     name,
     isDefault,

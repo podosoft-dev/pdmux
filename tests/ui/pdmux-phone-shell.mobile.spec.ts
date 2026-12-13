@@ -225,7 +225,7 @@ test("[TC-PDWEB-113] the session sheet's rows have the list's menu: rename in pl
   await expect(page.getByTestId("phone-session-name")).toHaveText(workerSession());
 });
 
-test("[TC-NEW-A5] a named and tagged session shows its display name and whole tag chips on one 44px line", async ({ page, request }) => {
+test("[TC-PDUI-278] a named and tagged session shows its display name and whole tag chips on one 44px line", async ({ page, request }) => {
   const hosts = (await (await request.get("/api/hosts")).json()) as HostRow[];
   const host = hosts.find((row) => row.online && row.enabled) ?? hosts.find((row) => row.enabled)!;
   const tags = [

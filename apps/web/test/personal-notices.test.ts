@@ -17,7 +17,7 @@ function context(overrides: Partial<NoticeContext> = {}): NoticeContext {
   return { settings: defaultNoticeSettings(true), locale: "en", inFront: false, onScreen: () => false, seen: new Set(), ...overrides };
 }
 
-describe("[TC-NEW-D11] the presenter's decision", () => {
+describe("[TC-PDNOTIFY-021] the presenter's decision", () => {
   it("shows an allowed item in the page's language with its path", () => {
     expect(decideNotice(notice(), context())).toEqual({ show: true, title: "w1 on build-1 is waiting for you", body: "Claude asked.", path: "/terminals" });
     expect(decideNotice(notice(), context({ locale: "ko-KR" }))).toMatchObject({ show: true, title: "w1 on build-1 (ko)" });
@@ -61,7 +61,7 @@ describe("[TC-NEW-D11] the presenter's decision", () => {
   });
 });
 
-describe("[TC-NEW-D12] where a click goes", () => {
+describe("[TC-PDNOTIFY-022] where a click goes", () => {
   const listed = { hostId: "h1", slot: { id: "h1:tmux:$3", hostId: "h1", kind: "attach" as const, session: "w1", backend: "tmux" as const, tmuxId: "$3" } };
 
   it("opens the listed session by its engine id", () => {
@@ -79,7 +79,7 @@ describe("[TC-NEW-D12] where a click goes", () => {
   });
 });
 
-describe("[TC-NEW-D13] the presenter reads from now and shows each item once", () => {
+describe("[TC-PDNOTIFY-023] the presenter reads from now and shows each item once", () => {
   it("starts from now, then shows what came after, once per id", async () => {
     const pages: PersonalNoticePage[] = [
       { items: [], cursor: "e.1" },

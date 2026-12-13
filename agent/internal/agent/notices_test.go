@@ -12,7 +12,7 @@ import (
 )
 
 func TestNoticeQueue(t *testing.T) {
-	t.Run("[TC-NEW-E7] a notice leaves only with a heartbeat that was written, and not after two minutes", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-155] a notice leaves only with a heartbeat that was written, and not after two minutes", func(t *testing.T) {
 		var queue noticeQueue
 		start := time.Unix(1_765_615_000, 0)
 		for index := range 20 {
@@ -49,7 +49,7 @@ func TestNoticeQueue(t *testing.T) {
 			t.Fatalf("queue holds %d from %d", len(queue.items), queue.items[0].notice.At)
 		}
 	})
-	t.Run("[TC-NEW-E7] a helper's notice is cleaned to the contract whatever its version sent", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-155] a helper's notice is cleaned to the contract whatever its version sent", func(t *testing.T) {
 		wire, ok := wireNotice(nativeSession.Notice{Session: "id", At: 5, Source: "osc777", Title: strings.Repeat("\U0001F389", 200) + "\x1b[1m", Body: "line\nbreak\x07" + strings.Repeat("\ud55c", 500)})
 		if !ok || wire.Title == nil || wire.Body == nil {
 			t.Fatalf("%+v %v", wire, ok)
@@ -74,7 +74,7 @@ func TestNoticeQueue(t *testing.T) {
 }
 
 func TestTmuxBells(t *testing.T) {
-	t.Run("[TC-NEW-E8] a window that starts ringing is a notice; flags already set are not news", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-156] a window that starts ringing is a notice; flags already set are not news", func(t *testing.T) {
 		var bells tmuxBells
 		now := time.Unix(1_765_615_000, 0)
 		if notices := bells.observe(map[string][]string{"$1": {"0"}}, now); len(notices) != 0 {
@@ -108,7 +108,7 @@ func TestTmuxBells(t *testing.T) {
 }
 
 func TestNoticeHeartbeat(t *testing.T) {
-	t.Run("[TC-NEW-E9] a program's notification reaches the server in an early heartbeat, once", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-157] a program's notification reaches the server in an early heartbeat, once", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		root := t.TempDir()

@@ -58,7 +58,7 @@ async function seed(request: APIRequestContext): Promise<void> {
   });
 }
 
-test("[TC-NEW-C6] a split made on one screen shows on the other, and each keeps its own view", async ({ browser, request, e2eState }) => {
+test("[TC-PDWEB-125] a split made on one screen shows on the other, and each keeps its own view", async ({ browser, request, e2eState }) => {
   await seed(request);
   const a = await screen(browser, e2eState);
   const b = await screen(browser, e2eState);

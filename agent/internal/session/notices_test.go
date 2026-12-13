@@ -23,7 +23,7 @@ func feedFilter(input string, size int) (string, []capturedOSC) {
 }
 
 func TestNoticeCapture(t *testing.T) {
-	t.Run("[TC-NEW-E2] notification sequences are taken out of the output whole, at every chunk boundary", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-150] notification sequences are taken out of the output whole, at every chunk boundary", func(t *testing.T) {
 		korean := "\ube4c\ub4dc \uc644\ub8cc \U0001F389" // Hangul and an emoji; one Hangul syllable ends in the byte 0x9c
 		for _, test := range []struct {
 			name, input, screen string
@@ -48,7 +48,7 @@ func TestNoticeCapture(t *testing.T) {
 			}
 		}
 	})
-	t.Run("[TC-NEW-E2] cancelled, unterminated and oversized sequences raise nothing", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-150] cancelled, unterminated and oversized sequences raise nothing", func(t *testing.T) {
 		for _, test := range []struct{ name, input, screen string }{
 			{"cancel", "a\x1b]9;half\x18b", "ab"},
 			{"substitute", "a\x1b]9;half\x1ab", "ab"},
@@ -73,7 +73,7 @@ func TestNoticeCapture(t *testing.T) {
 			t.Fatalf("an unterminated notification grew a %d byte buffer", cap(filter.capture))
 		}
 	})
-	t.Run("[TC-NEW-E2] other OSC commands still reach the emulator", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-150] other OSC commands still reach the emulator", func(t *testing.T) {
 		for _, input := range []string{"\x1b]8;;https://example.test\x1b\\x\x1b]8;;\x1b\\", "\x1b]11;?\a", "\x1b]90;not a notice\a", "\x1b]7;file:///tmp\a"} {
 			screen, captured := feedFilter(input, 3)
 			if screen != input || len(captured) != 0 {
@@ -84,7 +84,7 @@ func TestNoticeCapture(t *testing.T) {
 }
 
 func TestNoticeParsing(t *testing.T) {
-	t.Run("[TC-NEW-E3] OSC 9 is a message unless it is a numbered ConEmu command", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-151] OSC 9 is a message unless it is a numbered ConEmu command", func(t *testing.T) {
 		for payload, want := range map[string]bool{
 			"Build finished": true,
 			"4;1;50":         false,
@@ -100,7 +100,7 @@ func TestNoticeParsing(t *testing.T) {
 			}
 		}
 	})
-	t.Run("[TC-NEW-E3] OSC 777 is a notification only for notify", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-151] OSC 777 is a notification only for notify", func(t *testing.T) {
 		text, ok := parseOSC777([]byte("notify;Title;Body;more"))
 		if !ok || text.title != "Title" || text.body != "Body;more" || text.source != NoticeOSC777 {
 			t.Fatalf("notify: %+v %v", text, ok)
@@ -114,7 +114,7 @@ func TestNoticeParsing(t *testing.T) {
 			}
 		}
 	})
-	t.Run("[TC-NEW-E3] OSC 99 joins titles and bodies, in chunks and base64", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-151] OSC 99 joins titles and bodies, in chunks and base64", func(t *testing.T) {
 		now := time.Unix(1_765_615_000, 0)
 		var kitty kittyAssembler
 		if text, ok := kitty.add([]byte(";Hello"), now); !ok || text.title != "Hello" || text.source != NoticeOSC99 {
@@ -144,7 +144,7 @@ func TestNoticeParsing(t *testing.T) {
 			t.Fatalf("icon end: %+v %v", text, ok)
 		}
 	})
-	t.Run("[TC-NEW-E3] OSC 99 queries, close, bad base64 and oversized text raise nothing", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-151] OSC 99 queries, close, bad base64 and oversized text raise nothing", func(t *testing.T) {
 		now := time.Unix(1_765_615_000, 0)
 		var kitty kittyAssembler
 		for _, payload := range []string{"i=1:p=?;", "i=1:p=close;", "i=1:p=alive;", "no separator", "i=1:e=1;!!!not base64!!!", "i=" + strings.Repeat("x", 65) + ";long id"} {
@@ -160,7 +160,7 @@ func TestNoticeParsing(t *testing.T) {
 			t.Fatal("an oversized notification was raised")
 		}
 	})
-	t.Run("[TC-NEW-E3] unfinished OSC 99 notifications are bounded and expire", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-151] unfinished OSC 99 notifications are bounded and expire", func(t *testing.T) {
 		now := time.Unix(1_765_615_000, 0)
 		var kitty kittyAssembler
 		for index := range 10 {
@@ -182,7 +182,7 @@ func TestNoticeParsing(t *testing.T) {
 			t.Fatalf("%d pending after expiry", len(kitty.pending))
 		}
 	})
-	t.Run("[TC-NEW-E3] text is plain, valid and cut on a character boundary", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-151] text is plain, valid and cut on a character boundary", func(t *testing.T) {
 		for _, test := range []struct {
 			name, input string
 			max         int
@@ -204,7 +204,7 @@ func TestNoticeParsing(t *testing.T) {
 }
 
 func TestNoticeRate(t *testing.T) {
-	t.Run("[TC-NEW-E4] one notice per two seconds and twenty per minute", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-152] one notice per two seconds and twenty per minute", func(t *testing.T) {
 		start := time.Unix(1_765_615_000, 0)
 		var limiter noticeLimiter
 		if !limiter.allow(start) || limiter.allow(start.Add(time.Second)) || !limiter.allow(start.Add(2*time.Second)) {
@@ -269,7 +269,7 @@ func waitNotices(t *testing.T, e *Engine, after uint64, count int) []Notice {
 }
 
 func TestEngineNotices(t *testing.T) {
-	t.Run("[TC-NEW-E5] each form becomes one notice, and the screen is what it was without them", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-153] each form becomes one notice, and the screen is what it was without them", func(t *testing.T) {
 		e, view, s, print := noticeSession(t)
 		print("one\x1b]9;Build finished\a two")
 		first := waitNotices(t, e, 0, 1)
@@ -316,7 +316,7 @@ func TestEngineNotices(t *testing.T) {
 		}
 		_ = view
 	})
-	t.Run("[TC-NEW-E5] a bell right after typing is the person's, and a bell ending a string is no bell", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-153] a bell right after typing is the person's, and a bell ending a string is no bell", func(t *testing.T) {
 		e, view, s, print := noticeSession(t)
 		if err := view.Apply(Request{Action: "input", Data: "ls"}); err != nil {
 			t.Fatal(err)
@@ -340,7 +340,7 @@ func TestEngineNotices(t *testing.T) {
 			t.Fatalf("after three seconds: %+v", notices)
 		}
 	})
-	t.Run("[TC-NEW-E5] a flood is cut to the rate and counted", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-153] a flood is cut to the rate and counted", func(t *testing.T) {
 		e, _, _, print := noticeSession(t)
 		print(strings.Repeat("\x1b]9;spam\a\a", 50))
 		waitNotices(t, e, 0, 1)
@@ -362,7 +362,7 @@ func TestEngineNotices(t *testing.T) {
 }
 
 func TestNoticeRing(t *testing.T) {
-	t.Run("[TC-NEW-E6] each session keeps its share, and readers page with their own cursor", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-154] each session keeps its share, and readers page with their own cursor", func(t *testing.T) {
 		ring := newNoticeRing()
 		now := time.Now()
 		for index := range 40 {
@@ -407,7 +407,7 @@ func TestNoticeRing(t *testing.T) {
 			t.Fatalf("%d notices outlived the ring's keep", len(kept))
 		}
 	})
-	t.Run("[TC-NEW-E6] a reader starts at now, keeps its cursor, and starts over with a new engine", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-154] a reader starts at now, keeps its cursor, and starts over with a new engine", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		root := t.TempDir()

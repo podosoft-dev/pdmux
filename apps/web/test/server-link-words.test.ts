@@ -8,7 +8,7 @@ const phases: ServerLinkPhase[] = ["off", "signed-out", "reachable", "preparing"
 const codes = ["DESKTOP_LINK_UNSUPPORTED", "DESKTOP_LINK_SERVER_UNREACHABLE", "DESKTOP_LINK_SESSION_EXPIRED", "DESKTOP_LINK_REFUSED", "DESKTOP_LINK_INSTALL_FAILED", "DESKTOP_LINK_LOCAL_AGENT", "DESKTOP_LINK_PLATFORM"];
 
 describe("server link status line", () => {
-  it("[TC-NEW-B3-13] says one filled sentence per state in both languages, and asks to act only when blocked or failed", () => {
+  it("[TC-PDDESKTOP-054] says one filled sentence per state in both languages, and asks to act only when blocked or failed", () => {
     for (const words of [en.desktop.serverLink, ko.desktop.serverLink]) {
       for (const phase of phases) {
         const line = serverLinkLine({ enabled: true, phase, code: "DESKTOP_LINK_SERVER_UNREACHABLE" }, words);

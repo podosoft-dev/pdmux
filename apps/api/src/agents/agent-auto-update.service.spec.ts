@@ -115,7 +115,7 @@ describe("[TC-PDHOST-037] automatic agent updates", () => {
     expect(sent(away)).toEqual([LATEST]);
   });
 
-  it("[TC-NEW-B2-9] leaves a desktop-shared row's agent alone and refuses to update it by hand", async () => {
+  it("[TC-PDDESKTOP-041] leaves a desktop-shared row's agent alone and refuses to update it by hand", async () => {
     const shared = await host("shared", "1.1.0");
     const ordinary = await host("ordinary", "1.1.0");
     const linked = new Set([shared]);

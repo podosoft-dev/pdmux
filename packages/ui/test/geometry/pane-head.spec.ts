@@ -79,7 +79,7 @@ test.describe('pane head', () => {
 	}
 
 	for (const slab of [true, false]) {
-		test(`[TC-NEW-A1] one line with six long tags and a 64-character name (${slab ? 'slab' : 'detached window'})`, async ({ page }) => {
+		test(`[TC-PDUI-274] one line with six long tags and a 64-character name (${slab ? 'slab' : 'detached window'})`, async ({ page }) => {
 			const numbers: string[] = [];
 			for (const width of [280, 390, 420, 700, 1100]) {
 				await open(page, `w=${width}&tags=6&name=64${slab ? '' : '&slab=0'}`, width);
@@ -123,7 +123,7 @@ test.describe('pane head', () => {
 			console.log(numbers.join('\n'));
 		});
 
-		test(`[TC-NEW-A4] tags win over the muted name and the host: a 40-character name keeps tags at 700 and 420 (${slab ? 'slab' : 'detached window'})`, async ({ page }) => {
+		test(`[TC-PDUI-277] tags win over the muted name and the host: a 40-character name keeps tags at 700 and 420 (${slab ? 'slab' : 'detached window'})`, async ({ page }) => {
 			// The pane is NOT the focused one: a focused head also draws its four buttons (134px), which is
 			// the busiest a line gets and is measured by the test above. A detached window always draws them.
 			const cases = slab ? ([[700, 2], [420, 1]] as const) : ([[1100, 2], [700, 1]] as const);
@@ -139,7 +139,7 @@ test.describe('pane head', () => {
 		});
 	}
 
-	test('[TC-NEW-A1] a short name is not padded and a display name leads, then the session, then the host', async ({ page }) => {
+	test('[TC-PDUI-274] a short name is not padded and a display name leads, then the session, then the host', async ({ page }) => {
 		await open(page, 'w=700&tags=6&name=64', 700);
 		const order = await page.locator('[data-pdmux-pane="p4"] .pdmux-pane-label').evaluate((label) =>
 			[...label.children].map((node) => {
@@ -156,7 +156,7 @@ test.describe('pane head', () => {
 		expect(plain.nameWidth, 'a short name is its own width, not the 64px floor').toBeLessThan(50);
 	});
 
-	test('[TC-NEW-A6] hovering an unfocused pane leaves its head background unchanged: focus is the only step in the bar', async ({ page }) => {
+	test('[TC-PDUI-279] hovering an unfocused pane leaves its head background unchanged: focus is the only step in the bar', async ({ page }) => {
 		for (const theme of THEMES) {
 			await open(page, `w=700&theme=${theme}`, 700);
 			const fills = () =>
@@ -174,7 +174,7 @@ test.describe('pane head', () => {
 		}
 	});
 
-	test('[TC-NEW-A2] every head is a visible bar, and its text reads, on every built-in terminal theme', async ({ page }, testInfo) => {
+	test('[TC-PDUI-275] every head is a visible bar, and its text reads, on every built-in terminal theme', async ({ page }, testInfo) => {
 		for (const theme of THEMES) {
 			await open(page, `w=700&theme=${theme}&tags=6&name=64`, 700);
 			await page.locator('[data-harness="panehead"]').screenshot({ path: testInfo.outputPath(`${theme}-2x2.png`) });

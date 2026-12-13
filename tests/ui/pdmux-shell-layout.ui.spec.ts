@@ -453,7 +453,7 @@ test.describe("[TC-PDUI-267] the head is a bar in the terminal's own colours, on
     // Measured before (2026-12-12): the body #2b2b2b under a #09090b head. Since 2026-12-13 an
     // unfocused head is 14% ink over the surface, so it is NOT the terminal's own colour (it was, and
     // three of four heads in a 2x2 grid could not be told from the terminal above them);
-    // `[TC-NEW-A2]` measures the contrast ratios on every built-in theme.
+    // `[TC-PDUI-275]` measures the contrast ratios on every built-in theme.
     expect(dark.head, "the head is a bar, not the terminal's own colour").not.toBe(dark.body);
     expect(dark.focusedHead).not.toBe(dark.head);
     expect(dark.rule).not.toBe(dark.head);

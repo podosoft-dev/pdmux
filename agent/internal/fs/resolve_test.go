@@ -43,7 +43,7 @@ func TestResolve(t *testing.T) {
 		return Resolve(root, homes, base, candidate)
 	}
 
-	t.Run("[TC-NEW-F1-1] a relative path is read against the base and answered home-relative", func(t *testing.T) {
+	t.Run("[TC-PDFILE-023] a relative path is read against the base and answered home-relative", func(t *testing.T) {
 		for candidate, want := range map[string]string{
 			"main.go":                       "project/main.go",
 			"./main.go":                     "project/main.go",
@@ -61,7 +61,7 @@ func TestResolve(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-NEW-F1-2] directories, missing files, other homes and a missing base are null", func(t *testing.T) {
+	t.Run("[TC-PDFILE-024] directories, missing files, other homes and a missing base are null", func(t *testing.T) {
 		for _, candidate := range []string{"src", "~", "~/project", "missing.go", "~root/.bashrc", "", "a\x00b"} {
 			if got, ok := resolve(base, candidate); ok {
 				t.Errorf("%q resolved to %q", candidate, got)
@@ -72,7 +72,7 @@ func TestResolve(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-NEW-F1-3] outside the home is null and never reaches the disk", func(t *testing.T) {
+	t.Run("[TC-PDFILE-025] outside the home is null and never reaches the disk", func(t *testing.T) {
 		counting := &countingRoot{root: root}
 		for _, candidate := range []string{
 			filepath.Join(outside, "secret.txt"),
@@ -94,7 +94,7 @@ func TestResolve(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-NEW-F1-4] a symlink in the home that leaves it is null", func(t *testing.T) {
+	t.Run("[TC-PDFILE-026] a symlink in the home that leaves it is null", func(t *testing.T) {
 		if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(dir, "leak.txt")); err != nil {
 			t.Skip("symlinks unavailable:", err)
 		}
@@ -115,7 +115,7 @@ func TestResolve(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-NEW-F1-6] a path in the home's resolved spelling is inside", func(t *testing.T) {
+	t.Run("[TC-PDFILE-028] a path in the home's resolved spelling is inside", func(t *testing.T) {
 		alias := filepath.Join(t.TempDir(), "home-link")
 		if err := os.Symlink(dir, alias); err != nil {
 			t.Skip("symlinks unavailable:", err)

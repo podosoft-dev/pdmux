@@ -170,7 +170,7 @@ func TestResolveNativeSession(t *testing.T) {
 	id, attachment := nativeSessionIn(t, client)
 	r := agent.PathResolver{Home: h.home, Native: client}
 
-	t.Run("[TC-NEW-F1-7] a relative path follows the shell into the directory it moved to", func(t *testing.T) {
+	t.Run("[TC-PDFILE-029] a relative path follows the shell into the directory it moved to", func(t *testing.T) {
 		expectResolved(t, "shell at home", r, id, map[string]string{"notes.txt": "notes.txt", "README.md": ""})
 		type_(t, attachment, "cd work/project\r")
 		expectResolved(t, "shell in project", r, id, map[string]string{
@@ -187,14 +187,14 @@ func TestResolveNativeSession(t *testing.T) {
 		expectResolved(t, "upper-case id", r, strings.ToUpper(id), map[string]string{"README.md": "work/project/README.md"})
 	})
 
-	t.Run("[TC-NEW-F1-8] a foreground program in another directory wins over its shell", func(t *testing.T) {
+	t.Run("[TC-PDFILE-030] a foreground program in another directory wins over its shell", func(t *testing.T) {
 		type_(t, attachment, "sh -c 'cd ../other && exec sleep 30'\r")
 		expectResolved(t, "program in other", r, id, map[string]string{"only-here.txt": "work/other/only-here.txt", "README.md": ""})
 		type_(t, attachment, "\x03")
 		expectResolved(t, "back at the shell", r, id, map[string]string{"only-here.txt": "", "README.md": "work/project/README.md"})
 	})
 
-	t.Run("[TC-NEW-F1-9] the terminal's foreground is read from /proc when a helper does not say", func(t *testing.T) {
+	t.Run("[TC-PDFILE-031] the terminal's foreground is read from /proc when a helper does not say", func(t *testing.T) {
 		if runtime.GOOS != "linux" {
 			t.Skip("Linux reads the foreground from /proc; elsewhere only the helper can")
 		}
@@ -216,7 +216,7 @@ func TestResolveNativeSession(t *testing.T) {
 		type_(t, attachment, "\x03")
 	})
 
-	t.Run("[TC-NEW-F1-10] an unknown session answers null for everything", func(t *testing.T) {
+	t.Run("[TC-PDFILE-032] an unknown session answers null for everything", func(t *testing.T) {
 		var unknown [16]byte
 		_, _ = rand.Read(unknown[:])
 		hexed := hex.EncodeToString(unknown[:])
@@ -239,7 +239,7 @@ func TestResolveOldHelper(t *testing.T) {
 	if legacy == "" {
 		t.Skip("requires an agent built from origin/main in PDMUX_RESOLVE_MAIN_AGENT")
 	}
-	t.Run("[TC-NEW-F1-11] a new agent resolves paths in an old helper's session", func(t *testing.T) {
+	t.Run("[TC-PDFILE-033] a new agent resolves paths in an old helper's session", func(t *testing.T) {
 		h := newResolveHome(t)
 		root := filepath.Join(h.directory, "engines")
 		startEngine(t, legacy, root, h.env())
@@ -279,7 +279,7 @@ func TestResolveTmuxSession(t *testing.T) {
 	id := strings.TrimSpace(output)
 	r := agent.PathResolver{Home: h.home, Tmux: tmux}
 
-	t.Run("[TC-NEW-F1-12] a tmux session resolves against the pane's current path", func(t *testing.T) {
+	t.Run("[TC-PDFILE-034] a tmux session resolves against the pane's current path", func(t *testing.T) {
 		expectResolved(t, "started in project", r, id, map[string]string{"src/main.go": "work/project/src/main.go", "only-here.txt": ""})
 		_, _ = tmux(context.Background(), "send-keys", "-t", id, "cd ../other", "Enter")
 		expectResolved(t, "moved to other", r, id, map[string]string{"only-here.txt": "work/other/only-here.txt", "src/main.go": ""})
@@ -292,7 +292,7 @@ func TestResolveTmuxSession(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-NEW-F1-13] the whole request answers within the budget", func(t *testing.T) {
+	t.Run("[TC-PDFILE-035] the whole request answers within the budget", func(t *testing.T) {
 		slow := r
 		// A lookup that ignores its deadline, as a helper's socket read can: the
 		// budget has to hold without the slow part's cooperation.

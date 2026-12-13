@@ -16,7 +16,7 @@ function run(beats: Array<{ at: number; state: string | null; since?: number; ke
 	return reported;
 }
 
-describe('[TC-NEW-D1] personal notice kinds', () => {
+describe('[TC-PDNOTIFY-011] personal notice kinds', () => {
 	it('keeps the personal-only kinds out of the operator events', () => {
 		const operator = PDMUX_NOTIFY_EVENTS.map((entry) => entry.event as string);
 		for (const kind of PERSONAL_ONLY_KINDS) expect(operator).not.toContain(kind);
@@ -24,7 +24,7 @@ describe('[TC-NEW-D1] personal notice kinds', () => {
 	});
 });
 
-describe('[TC-NEW-D2] the finished transition', () => {
+describe('[TC-PDNOTIFY-012] the finished transition', () => {
 	it('reports a busy period of at least ten seconds that ends in idle, once', () => {
 		expect(run([
 			{ at: T0, state: 'idle' },

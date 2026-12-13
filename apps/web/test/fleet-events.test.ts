@@ -162,7 +162,7 @@ describe("[TC-PDWEB-045] a silent event stream counts as lost", () => {
   });
 });
 
-describe("[TC-NEW-D10] the stream for personal notices", () => {
+describe("[TC-PDNOTIFY-020] the stream for personal notices", () => {
   it("calls the notice listener on notifications.changed and after a reconnect", (): void => {
     vi.stubGlobal("document", new TestDocument());
     vi.stubGlobal("EventSource", TestSource);

@@ -67,7 +67,7 @@ describe("[TC-PDFILE-013] file transfers have a request budget of their own", ()
     const { limiter: built } = limiter();
     const routes = hostRoutes();
     const transfers = routes.filter((route) => /^\/hosts\/:hostId\/file-transfers(?:\/|$)/.test(route.path));
-    // The path resolve route has a budget of its own ([TC-NEW-F1-22]).
+    // The path resolve route has a budget of its own ([TC-PDFILE-044]).
     const others = routes.filter((route) => !transfers.includes(route) && route.path !== "/hosts/:hostId/files/resolve");
     // List, create, read, remove, entries, manifest, control, reconcile,
     // decision, chunk, commit, download.
@@ -140,8 +140,8 @@ describe("[TC-PDFILE-013] file transfers have a request budget of their own", ()
 
 const fileResolve = { name: "file-resolve", limit: 240, ttlSeconds: 60 };
 
-describe("[TC-NEW-F1-22] the path resolve route has a request budget of its own", () => {
-  it("[TC-NEW-F1-22] covers the resolve route under any host and no other files route", () => {
+describe("[TC-PDFILE-044] the path resolve route has a request budget of its own", () => {
+  it("[TC-PDFILE-044] covers the resolve route under any host and no other files route", () => {
     const { limiter: built } = limiter();
     const routes = hostRoutes();
     expect(routes).toContainEqual({ method: "GET", path: "/hosts/:hostId/files/resolve" });
@@ -156,7 +156,7 @@ describe("[TC-NEW-F1-22] the path resolve route has a request budget of its own"
     expect(built.routes.resolve("POST", "/hosts/host-1/files/resolve")).toEqual(general);
   });
 
-  it("[TC-NEW-F1-22] wins over a broader files registration, whichever is registered first", () => {
+  it("[TC-PDFILE-044] wins over a broader files registration, whichever is registered first", () => {
     const broad = { name: "files-broad", limit: 50, ttlSeconds: 60 };
     const route = { pathPrefix: "/hosts/:hostId/files", profile: broad };
     const first = limiter([route]).limiter;
@@ -168,7 +168,7 @@ describe("[TC-NEW-F1-22] the path resolve route has a request budget of its own"
     }
   });
 
-  it("[TC-NEW-F1-22] counts against its own budget, not the general one, and refuses request 241", async () => {
+  it("[TC-PDFILE-044] counts against its own budget, not the general one, and refuses request 241", async () => {
     const { limiter: built, bearer } = limiter();
     const enforce = async (token: string, path: string): Promise<Record<string, string>> => {
       const headers: Record<string, string> = {};

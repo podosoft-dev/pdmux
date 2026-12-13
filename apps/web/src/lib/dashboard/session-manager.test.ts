@@ -46,7 +46,7 @@ describe("[TC-PDAUTO-012] session status in the session manager", () => {
   });
 });
 
-describe("[TC-NEW-B4-2] a desktop-shared host reached by its own agent keeps its sessions live", () => {
+describe("[TC-PDHOST-045] a desktop-shared host reached by its own agent keeps its sessions live", () => {
   const sessions = [{ name: "main", attached: 0, activity: { state: "shell" } }];
   const host = (origin: { readOnly: boolean; direct: boolean }) =>
     ({ id: "mac", label: "Studio Mac", enabled: true, online: true, connected: true, origin: { kind: "desktop" as const, ...origin }, sessions }) as never;

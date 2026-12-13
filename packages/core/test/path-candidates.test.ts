@@ -13,7 +13,7 @@ function only(text: string): PathCandidate {
 	return found[0] as PathCandidate;
 }
 
-describe('[TC-NEW-F2-1] terminal output: which words are asked about as files', () => {
+describe('[TC-PDFILE-045] terminal output: which words are asked about as files', () => {
 	describe('forms', () => {
 		const forms: [string, string][] = [
 			['/abs/dir/x.ts', '/abs/dir/x.ts'],

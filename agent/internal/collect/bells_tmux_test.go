@@ -12,7 +12,7 @@ import (
 )
 
 func TestTmuxBellFlagsLive(t *testing.T) {
-	t.Run("[TC-NEW-E8] a real tmux flags a bell in a session nobody is attached to", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-156] a real tmux flags a bell in a session nobody is attached to", func(t *testing.T) {
 		binary, err := exec.LookPath("tmux")
 		if err != nil {
 			t.Skip("tmux is required for this test")

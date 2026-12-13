@@ -29,7 +29,7 @@ it("[TC-PDDESKTOP-012] caching a host view never writes back the rest of a stale
   expect(row.cachedView).toEqual({ label: "after", connected: true });
 });
 
-it("[TC-NEW-C5] a layout both sides changed is never held as a conflict: the newer write wins", async () => {
+it("[TC-PDDESKTOP-055] a layout both sides changed is never held as a conflict: the newer write wins", async () => {
   source = createAppDataSource(createDataSourceOptions({ DATABASE_PROVIDER: "sqlite", DATABASE_URL: "sqlite://:memory:" }));
   await source.initialize();
   const prefs = new PrefsService(source.getRepository(UserLayout), source.getRepository(UserHostPref), {} as HostsService);

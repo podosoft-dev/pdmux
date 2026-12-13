@@ -82,7 +82,7 @@ async function nameIt(page: Page, item: string, name: string): Promise<void> {
   await expect(page.getByTestId("layout-name-panel")).toHaveCount(0);
 }
 
-test("[TC-NEW-C7] save, switch, rename and delete a saved layout; the built-in one offers neither", async ({ browser, request, e2eState }) => {
+test("[TC-PDWEB-126] save, switch, rename and delete a saved layout; the built-in one offers neither", async ({ browser, request, e2eState }) => {
   const a = await screen(browser, e2eState);
   expect(await cellWidths(a)).toHaveLength(4);
   await expect(a.getByTestId("layout-menu")).toHaveAccessibleName("Layout: Default");
@@ -158,7 +158,7 @@ test("[TC-NEW-C7] save, switch, rename and delete a saved layout; the built-in o
   expect((await rows(request)).map((row) => row.name)).toEqual(["default"]);
 });
 
-test("[TC-NEW-C8] a layout chosen on one device stays its own, and a deleted one falls back", async ({ browser, request, e2eState }) => {
+test("[TC-PDWEB-127] a layout chosen on one device stays its own, and a deleted one falls back", async ({ browser, request, e2eState }) => {
   const created = (await (await request.post("/api/prefs/layouts", { data: { label: "Solo", payload: { mode: "tab", slots: [{ id: "p1", hostId, kind: "shell", session: null }] } } })).json()) as Row;
   const a = await screen(browser, e2eState);
   const b = await screen(browser, e2eState);
@@ -179,7 +179,7 @@ test("[TC-NEW-C8] a layout chosen on one device stays its own, and a deleted one
   await expect(a.locator("[data-sonner-toast]").filter({ hasText: GONE })).toHaveCount(1);
 });
 
-test("[TC-NEW-C13] a save that lands after the layout was deleted does not bring it back", async ({ browser, request, e2eState }) => {
+test("[TC-PDWEB-131] a save that lands after the layout was deleted does not bring it back", async ({ browser, request, e2eState }) => {
   const created = (await (await request.post("/api/prefs/layouts", { data: { label: "Late", payload: { mode: "split4", slots: [{ id: "p1", hostId, kind: "shell", session: null }] } } })).json()) as Row;
   const a = await screen(browser, e2eState, true);
   await menu(a);
@@ -200,7 +200,7 @@ test("[TC-NEW-C13] a save that lands after the layout was deleted does not bring
   expect((await rows(request)).map((row) => row.name)).toEqual(["default"]);
 });
 
-test("[TC-NEW-C9] at most 12 layouts, said where a person meets the limit", async ({ browser, request, e2eState }) => {
+test("[TC-PDWEB-128] at most 12 layouts, said where a person meets the limit", async ({ browser, request, e2eState }) => {
   for (let index = 1; index < 12; index += 1) {
     const created = await request.post("/api/prefs/layouts", { data: { label: `Layout ${index}`, payload: { mode: "split4" } } });
     expect(created.ok(), await created.text()).toBe(true);
@@ -215,7 +215,7 @@ test("[TC-NEW-C9] at most 12 layouts, said where a person meets the limit", asyn
   await expect(a.getByTestId("layout-menu-limit")).toHaveText("You can keep up to 12 layouts. Delete one to save a new one.");
 });
 
-test("[TC-NEW-C10] a 64-character layout name keeps the tool row one 40px line", async ({ browser, request, e2eState }) => {
+test("[TC-PDWEB-129] a 64-character layout name keeps the tool row one 40px line", async ({ browser, request, e2eState }) => {
   const label = "A very long layout name that fills all sixty-four characters, ok";
   expect(label).toHaveLength(64);
   const created = (await (await request.post("/api/prefs/layouts", { data: { label, payload: { mode: "split4" } } })).json()) as Row;
@@ -243,7 +243,7 @@ test("[TC-NEW-C10] a 64-character layout name keeps the tool row one 40px line",
   await request.delete(`/api/prefs/layouts/${created.name}`);
 });
 
-test("[TC-NEW-C14] under 46rem the layout button is an icon square that still names the layout", async ({ browser, request, e2eState }) => {
+test("[TC-PDWEB-132] under 46rem the layout button is an icon square that still names the layout", async ({ browser, request, e2eState }) => {
   const label = "A very long layout name that fills all sixty-four characters, ok";
   await request.post("/api/prefs/layouts", { data: { label, payload: { mode: "split4" } } });
   const a = await screen(browser, e2eState);

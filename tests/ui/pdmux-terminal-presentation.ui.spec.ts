@@ -306,7 +306,7 @@ finally:
       const phone = await mobile.newPage();
       await ready(phone, "/terminals");
       await phone.getByTestId("shell-tab-terminal").click();
-      // The header's tag box holds a chip or, at 320px beside this name, "+1" (`[TC-NEW-A5]` measures the fit);
+      // The header's tag box holds a chip or, at 320px beside this name, "+1" (`[TC-PDUI-278]` measures the fit);
       // the colours are read from the pane's own tag, which a phone keeps whole in the DOM.
       await expect(phone.getByTestId("phone-session-tags").locator(".pdmux-pane-tag")).toHaveCount(1);
       const phoneTag = phone.locator("[data-pdmux-pane] .pdmux-pane-tag");

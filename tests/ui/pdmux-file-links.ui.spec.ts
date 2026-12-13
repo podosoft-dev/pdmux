@@ -21,7 +21,7 @@ const shot = async (page: import("@playwright/test").Page, name: string) => {
 
 test.describe.configure({ mode: "serial" });
 
-test("[TC-NEW-F2-6] a printed path opens the file at its line, and the keyboard goes back to the terminal", async ({ page, request }) => {
+test("[TC-PDFILE-050] a printed path opens the file at its line, and the keyboard goes back to the terminal", async ({ page, request }) => {
   const host = await filesHost(request);
   test.skip(!host, "no online host with files — start an agent");
   if (!host) return;
@@ -127,7 +127,7 @@ test("[TC-NEW-F2-6] a printed path opens the file at its line, and the keyboard 
   }
 });
 
-test("[TC-NEW-F2-7] the viewer in Korean, light and dark", async ({ page, request, baseURL }) => {
+test("[TC-PDFILE-051] the viewer in Korean, light and dark", async ({ page, request, baseURL }) => {
   const host = await filesHost(request);
   test.skip(!host || !shots, "screens only: set PDMUX_SHOT_DIR and start an agent");
   if (!host) return;
@@ -152,7 +152,7 @@ test("[TC-NEW-F2-7] the viewer in Korean, light and dark", async ({ page, reques
   }
 });
 
-test("[TC-NEW-F2-10] the detached terminal window opens a link in its own viewer, with no files dock to hand over to", async ({ page, request }) => {
+test("[TC-PDFILE-054] the detached terminal window opens a link in its own viewer, with no files dock to hand over to", async ({ page, request }) => {
   const host = await filesHost(request);
   test.skip(!host, "no online host with files — start an agent");
   if (!host) return;

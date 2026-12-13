@@ -12,8 +12,8 @@ import { mockAppearance } from "../helpers/appearance";
  *
  * ⚠ THE FEED IS MOCKED HERE. The worktree's web runs against the dev stack's API, which is the
  * main branch's and has no `/notifications`. The item below has the shape the API's route test
- * (`[TC-NEW-D3]`) returns; the stream sends the same `notifications.changed` the API's stream
- * test (`[TC-NEW-D8]`) asserts. The fleet is mocked too: nothing is saved for a host that is not
+ * (`[TC-PDNOTIFY-013]`) returns; the stream sends the same `notifications.changed` the API's stream
+ * test (`[TC-PDNOTIFY-018]`) asserts. The fleet is mocked too: nothing is saved for a host that is not
  * this account's.
  */
 
@@ -100,7 +100,7 @@ test.describe("personal notices in a browser", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
-  test("[TC-NEW-D14] the settings tab: off until turned on, that click asks, switches stay on this device", async ({ page }) => {
+  test("[TC-PDNOTIFY-024] the settings tab: off until turned on, that click asks, switches stay on this device", async ({ page }) => {
     await recordNotifications(page, "default");
     await openTab(page);
     const device = page.getByTestId("notice-device");
@@ -134,7 +134,7 @@ test.describe("personal notices in a browser", () => {
     expect((await shown(page))[0]?.tag).toMatch(/^test-/);
   });
 
-  test("[TC-NEW-D15] a blocked browser is a quiet line while off, and a warning with what to do once notifications are wanted", async ({ page }) => {
+  test("[TC-PDNOTIFY-025] a blocked browser is a quiet line while off, and a warning with what to do once notifications are wanted", async ({ page }) => {
     await recordNotifications(page, "denied");
     await openTab(page);
     const permission = page.getByTestId("notice-permission");
@@ -154,7 +154,7 @@ test.describe("personal notices in a browser", () => {
     await expect(permission.getByRole("alert")).toBeVisible();
   });
 
-  test("[TC-NEW-D16] a feed item becomes a notification with its title, body and id; a click opens its session", async ({ page }) => {
+  test("[TC-PDNOTIFY-026] a feed item becomes a notification with its title, body and id; a click opens its session", async ({ page }) => {
     await recordNotifications(page, "granted");
     await withFleet(page);
     // Turn this device on, then let the shell read the feed.
@@ -185,7 +185,7 @@ test.describe("personal notices in a browser", () => {
     expect(await shown(page)).toHaveLength(1);
   });
 
-  test("[TC-NEW-D21] the desktop app's icon carries the rail's attention number", async ({ page }) => {
+  test("[TC-PDNOTIFY-031] the desktop app's icon carries the rail's attention number", async ({ page }) => {
     await withFleet(page);
     await page.addInitScript(() => {
       const badges: number[] = [];

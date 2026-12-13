@@ -390,7 +390,7 @@ it("[TC-PDDESKTOP-027] cannot resurrect a profile lookup after disconnect", asyn
   } finally { client.disconnect(); }
 });
 
-it("[TC-NEW-C5] settles a layout conflict that a server one version older still holds", async () => {
+it("[TC-PDDESKTOP-055] settles a layout conflict that a server one version older still holds", async () => {
   const { client, service } = fixture({ syncIntervalMs: 60_000, createSocket: () => new BridgeSocket() as unknown as WebSocket });
   const key = "layout:default";
   const local: SyncRecord = { key, kind: "layout", origin: "personal", value: { name: "default", isDefault: true, payload: { mode: "split9", revision: 2_000 } } };
@@ -425,7 +425,7 @@ it("[TC-NEW-C5] settles a layout conflict that a server one version older still 
   } finally { client.disconnect(); }
 });
 
-it("[TC-NEW-B3-1] names only this desktop's own mapped host as the server link's target", async () => {
+it("[TC-PDDESKTOP-042] names only this desktop's own mapped host as the server link's target", async () => {
   const { client, service } = fixture({ syncIntervalMs: 60_000, createSocket: () => new BridgeSocket() as unknown as WebSocket });
   const own = "00000000-0000-4000-8000-0000000000a1", foreign = "00000000-0000-4000-8000-0000000000b2", unmapped = "00000000-0000-4000-8000-0000000000c3";
   const foreignKey = `host:other-desktop:${foreign}`;

@@ -45,7 +45,7 @@ function application(overrides: Partial<PdmuxServices>, as: AuthSession = sessio
 }
 
 describe("PDMUX HTTP boundary", () => {
-  it("[TC-NEW-D3] reads the personal feed of the caller's scope only, starting from now", async (): Promise<void> => {
+  it("[TC-PDNOTIFY-013] reads the personal feed of the caller's scope only, starting from now", async (): Promise<void> => {
     const personalFeed = new PersonalFeed({ epoch: "e1" });
     const text = { en: { title: "t", body: "b" }, ko: { title: "t", body: "b" } };
     personalFeed.add("personal:user-1", { kind: "session.waiting", hostId: "h1", hostName: "a", session: { key: "$1", name: "w" }, url: "/terminals", text });
@@ -57,7 +57,7 @@ describe("PDMUX HTTP boundary", () => {
     expect(page.items.map((item) => item.hostId)).toEqual(["h1"]);
   });
 
-  it("[TC-NEW-D17] gives an approval's notice only to those who may answer it, as the approvals list does", async (): Promise<void> => {
+  it("[TC-PDNOTIFY-027] gives an approval's notice only to those who may answer it, as the approvals list does", async (): Promise<void> => {
     const personalFeed = new PersonalFeed({ epoch: "e1" });
     const text = { en: { title: "t", body: "b" }, ko: { title: "t", body: "b" } };
     personalFeed.add("org-1", {
@@ -314,7 +314,7 @@ describe("PDMUX HTTP boundary", () => {
     expect(remove).toHaveBeenCalledTimes(1);
   });
 
-  it("[TC-NEW-F1-18] resolves printed paths in the caller's scope, every repeated path in order", async () => {
+  it("[TC-PDFILE-040] resolves printed paths in the caller's scope, every repeated path in order", async () => {
     const resolve = mock(async (_scope: string, _host: string, _session: string, paths: readonly string[]) =>
       paths.map((path) => ({ path, file: path === "a.ts" ? "work/a.ts" : null })));
     const member: AuthSession = { user: { id: "user-2", role: "user", name: "U", email: "u@example.com" }, session: { activeOrganizationId: "org-9" } };
@@ -331,7 +331,7 @@ describe("PDMUX HTTP boundary", () => {
     expect(resolve).toHaveBeenCalledWith("org-9", "host-1", "$3", ["a.ts", "/etc/passwd", "\u2026/\ud55c.md"]);
   });
 
-  it("[TC-NEW-F1-18] refuses a resolve with no session, no path, or past the caps, without asking the host", async () => {
+  it("[TC-PDFILE-040] refuses a resolve with no session, no path, or past the caps, without asking the host", async () => {
     const resolve = mock(async () => []);
     const app = application({ agentFiles: { resolve } as unknown as PdmuxServices["agentFiles"] });
     const nine = Array.from({ length: 9 }, (_, index) => `path=f${index}`).join("&");
@@ -352,7 +352,7 @@ describe("PDMUX HTTP boundary", () => {
     expect((await app.handle(new Request(`http://localhost/hosts/host-1/files/resolve?session=%243&${eight}&x=${"p".repeat(512)}`))).status).toBe(200);
   });
 
-  it("[TC-NEW-F1-18] carries the files refusals through unchanged", async () => {
+  it("[TC-PDFILE-040] carries the files refusals through unchanged", async () => {
     const resolve = mock(async () => { throw new AppException("HOST_FILES_UNSUPPORTED", "old agent", 409); });
     const response = await application({ agentFiles: { resolve } as unknown as PdmuxServices["agentFiles"] })
       .handle(new Request("http://localhost/hosts/host-1/files/resolve?session=%243&path=a.ts"));

@@ -36,7 +36,7 @@ func TestLinkPlan(t *testing.T) {
 		"GH_TOKEN": "secret-gh", "NO_COLOR": "1",
 	}
 
-	t.Run("[TC-NEW-B1-4] linux: a systemd --user unit that never stops the engine", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-137] linux: a systemd --user unit that never stops the engine", func(t *testing.T) {
 		plan := mustPlan(t, LinkInput{ConfigPath: "/home/someone/.config/PDMux/link.json", Home: "/home/someone", UID: "1000", GOOS: "linux", Env: installer})
 		if plan.Service != "pdmux-link.service" || plan.Binary != "/home/someone/.config/PDMux/pdmux-link" ||
 			plan.Definition != "/home/someone/.config/systemd/user/pdmux-link.service" || plan.StateDir != "/home/someone/.config/PDMux/link.state" {
@@ -78,7 +78,7 @@ func TestLinkPlan(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-NEW-B1-5] macOS: a LaunchAgent that keeps running and abandons its process group", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-138] macOS: a LaunchAgent that keeps running and abandons its process group", func(t *testing.T) {
 		plan := mustPlan(t, LinkInput{ConfigPath: "/Users/someone/Library/Application Support/PDMux/link.json", Home: "/Users/someone", UID: "501", GOOS: "darwin", Env: installer})
 		if plan.Service != "dev.pdmux.link" || plan.Definition != "/Users/someone/Library/LaunchAgents/dev.pdmux.link.plist" {
 			t.Fatalf("paths: %+v", plan)
@@ -113,7 +113,7 @@ func TestLinkPlan(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-NEW-B1-6] windows: a per-user start at logon, no elevation", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-139] windows: a per-user start at logon, no elevation", func(t *testing.T) {
 		plan := mustPlan(t, LinkInput{ConfigPath: `C:\Users\someone\AppData\Roaming\PDMux\link.json`, Home: `C:\Users\someone`, GOOS: "windows", Env: installer})
 		if plan.Binary != `C:\Users\someone\AppData\Roaming\PDMux\pdmux-link.exe` ||
 			plan.Definition != `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\pdmux-link` {
@@ -142,7 +142,7 @@ func TestLinkPlan(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-NEW-B1-7] the service carries PATH, the shell and the locale, nothing else", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-140] the service carries PATH, the shell and the locale, nothing else", func(t *testing.T) {
 		got := LinkServiceEnv(installer, "linux")
 		want := [][2]string{{"LANG", "ko_KR.UTF-8"}, {"LC_TIME", "en_GB.UTF-8"}, {"PATH", "/opt/tools/bin:/usr/bin:/bin"}, {"SHELL", "/bin/zsh"}}
 		if !reflect.DeepEqual(got, want) {
@@ -174,7 +174,7 @@ func (r *recorder) system() LinkSystem {
 }
 
 func TestLinkInstall(t *testing.T) {
-	t.Run("[TC-NEW-B1-8] install writes, starts, upgrades in place and remove leaves nothing", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-141] install writes, starts, upgrades in place and remove leaves nothing", func(t *testing.T) {
 		home := t.TempDir()
 		profile := filepath.Join(home, "profile")
 		if err := os.MkdirAll(profile, 0o700); err != nil {
@@ -239,7 +239,7 @@ func TestLinkInstall(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-NEW-B1-9] install refuses a config that is not a link's, without printing its token", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-142] install refuses a config that is not a link's, without printing its token", func(t *testing.T) {
 		home := t.TempDir()
 		path := filepath.Join(home, "agent.json")
 		if err := os.WriteFile(path, []byte(`{"server":"https://pdmux.example","token":"pdmx_secret_value"}`), 0o600); err != nil {
@@ -275,7 +275,7 @@ func TestLinkInstall(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-NEW-B1-10] a link keeps its state beside its config", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-143] a link keeps its state beside its config", func(t *testing.T) {
 		home := t.TempDir()
 		path := filepath.Join(home, "link.json")
 		if err := os.WriteFile(path, []byte(`{"server":"https://pdmux.example","token":"t","role":"link","sessionRoot":"`+filepath.ToSlash(filepath.Join(home, "engines"))+`"}`), 0o600); err != nil {
@@ -298,7 +298,7 @@ func TestLinkInstall(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-NEW-B1-11] session root prints the root a config resolves to", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-144] session root prints the root a config resolves to", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("PDMUX_STATE_DIR", filepath.Join(home, "state"))
 		embedded := filepath.Join(home, "agent.json")

@@ -13,7 +13,7 @@ func TestResolveFifo(t *testing.T) {
 	dir, root := home(t)
 	base := filepath.Join(dir, "project")
 	resolve := func(base, candidate string) (string, bool) { return Resolve(root, []string{dir}, base, candidate) }
-	t.Run("[TC-NEW-F1-5] a FIFO is null and is not opened", func(t *testing.T) {
+	t.Run("[TC-PDFILE-027] a FIFO is null and is not opened", func(t *testing.T) {
 		fifo := filepath.Join(dir, "project", "pipe")
 		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 			t.Fatal(err)
