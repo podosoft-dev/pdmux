@@ -56,6 +56,7 @@ interface FakeHost {
   sessions: FakeSession[];
   load1?: number;
   memPct?: number;
+  agentVersion?: string;
 }
 
 interface Job {
@@ -173,6 +174,7 @@ function viewOf(host: FakeHost, dispatch: FakeDispatch): HostView {
     online: host.online,
     enabled: true,
     tags: host.tags,
+    agentVersion: host.agentVersion ?? null,
     resource: { cpuPct: 5, memPct: host.memPct ?? 20, load1: host.load1 ?? 0.1 },
     sessions: host.sessions.map((session) => ({
       name: session.name,
@@ -573,6 +575,31 @@ describe("[TC-PDFLOW-028] an empty model, effort and permission reach the host a
     await started(h, bare);
     // No key at all, so the agent's argv has no flag for any of them (`Launch.Argv`).
     expect(h.dispatch.submits[0]?.request).toStrictEqual({ program: "claude", permissionMode: "default" });
+  });
+});
+
+describe("[TC-PDFLOW-056] an agent.start in plan mode", () => {
+  const plan = (): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", permissionMode: "plan" } },
+    ],
+    [["start", "pick"], ["pick", "launch"]],
+  );
+
+  it("fails at once on a host whose agent is too old, and sends nothing", async () => {
+    const h = await harness();
+    (h.hosts[0] as FakeHost).agentVersion = "0.1.46";
+    const { runId } = await started(h, plan());
+    expect((await h.steps(runId)).get("launch")).toMatchObject({ status: "failed", code: "AGENT_TOO_OLD" });
+    expect(h.dispatch.submits).toHaveLength(0);
+  });
+
+  it("starts the CLI in plan mode on a host whose agent understands it", async () => {
+    const h = await harness();
+    (h.hosts[0] as FakeHost).agentVersion = "0.1.47";
+    await started(h, plan());
+    expect(h.dispatch.submits[0]?.request).toStrictEqual({ program: "claude", permissionMode: "plan" });
   });
 });
 

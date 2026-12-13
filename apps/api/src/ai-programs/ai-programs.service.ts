@@ -36,6 +36,7 @@ export function specOf(input: AiProgramDto): AiProgramSpec {
     efforts: clean(input.efforts),
     models: clean(input.models),
     acceptEditsArgs: clean(input.acceptEditsArgs),
+    planArgs: clean(input.planArgs),
     bypassArgs: clean(input.bypassArgs),
     processNames: clean(input.processNames),
     listModels: clean(input.listModels),

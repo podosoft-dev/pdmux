@@ -31,3 +31,13 @@ export const AGENT_TOO_OLD = "AGENT_TOO_OLD";
 export function agentTooOldMessage(floor: AgentFloor): string {
   return `This step needs agent ${AGENT_FLOOR[floor]} or newer on the host. Update the agent from the Hosts screen.`;
 }
+
+/**
+ * The floor a dispatch needs, or null when every agent that takes dispatches understands it.
+ * One rule for the workflow engine and the REST and MCP paths, which all end in the same frame.
+ */
+export function dispatchFloor(action: string, request: { permissionMode?: string }): AgentFloor | null {
+  if (action === "keys" || action === "interrupt") return "dispatchKeys";
+  if (action === "start" && request.permissionMode === "plan") return "planMode";
+  return null;
+}

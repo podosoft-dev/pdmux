@@ -823,13 +823,13 @@ function registerSessionTools(server: McpServer, gateway: PdmuxFleetGateway, tie
     "session_start_agent",
     {
       description:
-        `Start an AI CLI (claude, codex, opencode …) in an empty shell session, with the model, effort and permission mode given, and wait until it is ready for a prompt. Then send work with session_send. permissionMode bypass runs it without asking before any action, so it needs an admin token${allows(tier, "admin") ? "" : " (this one is not)"}. needs-attention with START_WAITING means the CLI is asking something first (such as trusting the folder): read the screen.`,
+        `Start an AI CLI (claude, codex, opencode …) in an empty shell session, with the model, effort and permission mode given, and wait until it is ready for a prompt. Then send work with session_send. permissionMode bypass runs it without asking before any action, so it needs an admin token${allows(tier, "admin") ? "" : " (this one is not)"}. permissionMode plan has it write a plan and ask before changing anything; a program without plan arguments, or a host whose agent is older than 0.1.47, refuses it. needs-attention with START_WAITING means the CLI is asking something first (such as trusting the folder): read the screen.`,
       inputSchema: {
         ...SESSION_REF,
         program: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).describe("The AI CLI, such as claude, codex or opencode"),
         model: z.string().max(128).regex(/^[A-Za-z0-9._:/@-]+$/).optional(),
         effort: z.string().max(32).regex(/^[A-Za-z0-9._:/@-]+$/).optional(),
-        permissionMode: z.enum(["default", "acceptEdits", "bypass"]).default("default"),
+        permissionMode: z.enum(["default", "acceptEdits", "plan", "bypass"]).default("default"),
         cwd: z.string().min(1).max(1024).optional().describe("Directory to start in; omit for the shell's own"),
       },
     },

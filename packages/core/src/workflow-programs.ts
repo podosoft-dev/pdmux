@@ -15,7 +15,7 @@ import type { WorkflowDefinition, WorkflowIssue } from './workflow-definition.js
 import { WORKFLOW_LAUNCH_PATTERN, WORKFLOW_PROGRAM_PATTERN } from './workflow-definition.js';
 
 /** The permission modes beyond the program's own default. */
-export const PROGRAM_PERMISSION_MODES = ['acceptEdits', 'bypass'] as const;
+export const PROGRAM_PERMISSION_MODES = ['acceptEdits', 'plan', 'bypass'] as const;
 export type ProgramPermissionMode = (typeof PROGRAM_PERMISSION_MODES)[number];
 
 /** What a workflow's editor needs to know about one program. */
@@ -93,6 +93,8 @@ export interface AiProgramSpec {
 	efforts: string[];
 	models: string[];
 	acceptEditsArgs: string[];
+	/** Arguments that start it in plan mode. Absent in a definition saved before plan mode existed. */
+	planArgs?: string[];
 	bypassArgs: string[];
 	/** Process names that mean this program is running; the command's base name when empty. */
 	processNames: string[];
@@ -146,6 +148,7 @@ export function aiProgramProblems(spec: AiProgramSpec): AiProgramProblem[] {
 	words('modelArgs', spec.modelArgs, AI_PROGRAM_LIMITS.args, true);
 	words('effortArgs', spec.effortArgs, AI_PROGRAM_LIMITS.args, true);
 	words('acceptEditsArgs', spec.acceptEditsArgs, AI_PROGRAM_LIMITS.permissionArgs, false);
+	words('planArgs', spec.planArgs ?? [], AI_PROGRAM_LIMITS.permissionArgs, false);
 	words('bypassArgs', spec.bypassArgs, AI_PROGRAM_LIMITS.permissionArgs, false);
 	words('listModels', spec.listModels, AI_PROGRAM_LIMITS.args, false);
 	if (spec.efforts.length > AI_PROGRAM_LIMITS.efforts || spec.efforts.some((level) => level.length > 32 || !WORKFLOW_LAUNCH_PATTERN.test(level))) add('efforts', 'AI_PROGRAM_VALUES_INVALID');
@@ -165,6 +168,13 @@ export function hasScreenRules(spec: Pick<AiProgramSpec, 'readyPattern' | 'busyP
 	return spec.readyPattern !== undefined || spec.busyPattern !== undefined || spec.waitingPattern !== undefined;
 }
 
+/** The arguments a definition adds for one permission mode. */
+export function permissionArgsOf(spec: Pick<AiProgramSpec, 'acceptEditsArgs' | 'planArgs' | 'bypassArgs'>, mode: ProgramPermissionMode): string[] {
+	if (mode === 'acceptEdits') return spec.acceptEditsArgs;
+	if (mode === 'plan') return spec.planArgs ?? [];
+	return spec.bypassArgs;
+}
+
 /** The caps of an organization's definition. */
 export function programCapsOfSpec(spec: AiProgramSpec, builtin: boolean, builtinDetects = false): ProgramCaps {
 	return {
@@ -177,7 +187,7 @@ export function programCapsOfSpec(spec: AiProgramSpec, builtin: boolean, builtin
 		model: spec.modelArgs.length > 0,
 		effort: spec.effortArgs.length > 0,
 		efforts: spec.effortArgs.length > 0 ? [...spec.efforts] : [],
-		permissions: PROGRAM_PERMISSION_MODES.filter((mode) => (mode === 'acceptEdits' ? spec.acceptEditsArgs : spec.bypassArgs).length > 0),
+		permissions: PROGRAM_PERMISSION_MODES.filter((mode) => permissionArgsOf(spec, mode).length > 0),
 		models: [...spec.models],
 	};
 }

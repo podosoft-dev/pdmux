@@ -2018,6 +2018,7 @@
       "permissionMode": {
         "default": "Ask as usual",
         "acceptEdits": "Accept edits",
+        "plan": "Plan first (plan mode)",
         "bypass": "Ask before nothing (bypass)"
       },
       "level": {
@@ -2707,6 +2708,7 @@
       "models": "Suggested models",
       "commaHint": "Separated by commas.",
       "acceptEditsArgs": "Flags for accept edits",
+      "planArgs": "Flags for plan mode",
       "bypassArgs": "Flags for bypass",
       "permissionHint": "Empty: the program has no such mode.",
       "processNames": "Process names",

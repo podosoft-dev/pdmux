@@ -2,6 +2,8 @@ import {
   AI_PROGRAM_IDS,
   BUILTIN_PROGRAM_HINTS,
   hasScreenRules,
+  permissionArgsOf,
+  PROGRAM_PERMISSION_MODES,
   programCapsOf,
   programCapsOfSpec,
   type AiProgramSpec,
@@ -47,10 +49,10 @@ function rulesOf(spec: AiProgramSpec): AiProfileRule[] {
 export function profileOfSpec(spec: AiProgramSpec): AiProfileInput {
   const builtin = builtinOf(spec.id);
   const ownRules = hasScreenRules(spec);
-  const permission = [
-    ...(spec.acceptEditsArgs.length > 0 ? [{ mode: "acceptEdits", args: spec.acceptEditsArgs }] : []),
-    ...(spec.bypassArgs.length > 0 ? [{ mode: "bypass", args: spec.bypassArgs }] : []),
-  ];
+  const permission = PROGRAM_PERMISSION_MODES.flatMap((mode) => {
+    const args = permissionArgsOf(spec, mode);
+    return args.length > 0 ? [{ mode, args }] : [];
+  });
   const profile: AiProfileInput = {
     id: spec.id,
     names: spec.processNames.length > 0 ? spec.processNames : builtin?.names ?? [baseName(spec.command)],

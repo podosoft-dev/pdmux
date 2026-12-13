@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DataSource } from "typeorm";
 
-import type { AgentDownstream, AgentTerminalAbility, DispatchResult } from "@pdmux/protocol";
+import { agentDownstreamSchema, type AgentDownstream, type AgentTerminalAbility, type DispatchResult } from "@pdmux/protocol";
 
 import { AppException } from "../common/app-exception";
 import { createAppDataSource } from "../database/app-data-source";
@@ -31,7 +31,7 @@ interface Harness {
   frames: AgentDownstream[];
   queued: Array<{ id: string; delayMs: number }>;
   clock: { now: number };
-  state: { enabled: boolean; paused: boolean; connected: boolean; ability: AgentTerminalAbility; hostEnabled: boolean };
+  state: { enabled: boolean; paused: boolean; connected: boolean; ability: AgentTerminalAbility; hostEnabled: boolean; agentVersion: string | null };
   outcomes: SessionDispatch[];
   /** Runs every job that is due now, as the worker would; delayed ones stay queued. */
   drain(): Promise<void>;
@@ -61,7 +61,7 @@ async function harness(): Promise<Harness> {
   await db.initialize();
   await db.getRepository(Host).insert({ id: HOST, organizationId: ORG, label: "lab" });
   const clock = { now: Date.parse("2026-12-09T00:00:00Z") };
-  const state = { enabled: true, paused: false, connected: true, ability: { nativeSessions: true, screenProtocol: 1, dispatch: true } as AgentTerminalAbility, hostEnabled: true };
+  const state = { enabled: true, paused: false, connected: true, ability: { nativeSessions: true, screenProtocol: 1, dispatch: true } as AgentTerminalAbility, hostEnabled: true, agentVersion: "0.1.47" as string | null };
   const frames: AgentDownstream[] = [];
   const queued: Array<{ id: string; delayMs: number }> = [];
   const outcomes: SessionDispatch[] = [];
@@ -72,7 +72,7 @@ async function harness(): Promise<Harness> {
     {
       async get(organizationId, id) {
         if (organizationId !== ORG || id !== HOST) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
-        return { id, organizationId, enabled: state.hostEnabled } as Host;
+        return { id, organizationId, enabled: state.hostEnabled, agentVersion: state.agentVersion } as Host;
       },
     },
     { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: state.paused }) },
@@ -151,6 +151,27 @@ function sentIds(h: Harness): string[] {
 }
 
 describe("session dispatch gates", () => {
+  it("[TC-PDFLOW-056] starts in plan mode only on an agent that understands it, and refuses an older one before recording anything", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const plan = { ...start(A), request: { program: "claude", permissionMode: "plan" as const } };
+    h.state.agentVersion = "0.1.46";
+    expect(await refusal(h.service.submit(plan))).toBe("AGENT_TOO_OLD");
+    h.state.agentVersion = null;
+    expect(await refusal(h.service.submit(plan))).toBe("AGENT_TOO_OLD");
+    expect(await h.db.getRepository(SessionDispatch).count()).toBe(0);
+    // The other modes reach any agent that takes dispatches, as before.
+    const plain = await h.service.submit(start(A));
+    await h.drain();
+    await h.answer(plain.id, "ok");
+    h.state.agentVersion = "0.1.47";
+    const row = await h.service.submit(plan);
+    await h.drain();
+    const frame = h.frames.find((candidate) => candidate.type === "dispatch" && candidate.dispatch.commandId === row.id);
+    // The frame the agent gets is one the contract accepts.
+    expect(agentDownstreamSchema.parse(frame)).toMatchObject({ type: "dispatch", dispatch: { action: "start", permissionMode: "plan" } });
+  });
+
   it("[TC-PDAUTO-017] refuses unless the server, the fleet, the session and the host all allow it", async () => {
     const h = await harness();
     expect(await refusal(h.service.submit(send(A)))).toBe("SESSION_AUTOMATION_OFF");

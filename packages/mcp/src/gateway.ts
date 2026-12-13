@@ -122,7 +122,7 @@ export interface SessionLeaseInfo {
   intervenedAt: string | null;
 }
 
-export type AgentPermissionMode = "default" | "acceptEdits" | "bypass";
+export type AgentPermissionMode = "default" | "acceptEdits" | "plan" | "bypass";
 
 export interface AgentBudgetWindow {
   key: string;

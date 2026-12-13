@@ -55,6 +55,7 @@ import type {
   WorkflowVersion,
   WorkflowWakeKind,
 } from "./workflow.entity";
+import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "./agent-floor";
 import { nodeActs, stepActs } from "./run-acts";
 
 /** A run's arrival: a webhook delivery, a schedule's firing, a manual start. Deduplicated by delivery id. */
@@ -261,6 +262,21 @@ function fail(code: string, message: string, retry: Retry = "never", output?: Re
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A step's permission mode as the dispatch takes it; anything else is the program's default. */
+function permissionModeOf(value: unknown): NonNullable<DispatchRequest["permissionMode"]> {
+  return value === "bypass" || value === "acceptEdits" || value === "plan" ? value : "default";
+}
+
+/**
+ * The failure for a dispatch the host's agent is too old to parse, or null. Checked before
+ * sending: an older agent drops the frame, and the step would only run out its time.
+ */
+function agentTooOld(view: Pick<HostView, "agentVersion">, action: string, request: { permissionMode?: string }): StepResult | null {
+  const floor = dispatchFloor(action, request);
+  if (!floor || agentAtLeast(view.agentVersion, floor)) return null;
+  return fail(AGENT_TOO_OLD, agentTooOldMessage(floor));
 }
 
 function tail(text: string): string {
@@ -1327,7 +1343,7 @@ export class WorkflowEngine {
     const session = await this.held(run, definition, node);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     if (step.dispatchId) return this.awaitDispatch(run, step, session, "start");
-    const mode = node.config.permissionMode === "bypass" || node.config.permissionMode === "acceptEdits" ? node.config.permissionMode : "default";
+    const mode = permissionModeOf(node.config.permissionMode);
     // ⚠ A CLI THAT ASKS BEFORE NOTHING runs whatever a prompt says, injected text
     // included. Allowed only when a fleet administrator saved this version saying so,
     // and only while the owner is still one.
@@ -1335,6 +1351,8 @@ export class WorkflowEngine {
       return fail("BYPASS_NOT_ALLOWED", "Starting a CLI that asks before nothing needs a fleet administrator's allowBypass");
     }
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
+    const tooOld = agentTooOld(view, "start", { permissionMode: mode });
+    if (tooOld) return tooOld;
     const held = aiStartBlocked({
       load1: view.resource?.load1 ?? null,
       cores: this.ports.coresOf(session.hostId),

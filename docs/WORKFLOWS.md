@@ -77,7 +77,7 @@ fills in a form for it.
 | `trigger.webhook` | a token URL, optional HMAC signature (§6) | `{ type }`; the body is `trigger.body` |
 | `trigger.event` | something pdmux noticed: `event` with optional `program` and `minSeverity` (§3.2) | `{ type }`; the event is `trigger.event` |
 | `session.pick` | a free session (§4) and a lease on it; waits in line when none fits | `hostId`, `sessionKey`, `sessionName`, `leaseId` |
-| `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model, effort or permission sends no flag, so the CLI uses its own default; done when the CLI is ready for a prompt | `program`, `state`, `sentAt` |
+| `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model, effort or permission sends no flag, so the CLI uses its own default. `permissionMode` is `default`, `acceptEdits`, `plan` (the CLI writes a plan and asks before changing anything) or `bypass`; a program without arguments for the mode is refused when the workflow is saved, and `plan` fails the step at once with `AGENT_TOO_OLD` on a host whose agent is older than 0.1.47. Done when the CLI is ready for a prompt | `program`, `state`, `sentAt` |
 | `agent.prompt` | pastes `text` (a template, at most 4084 bytes once filled in) and submits it | `textBytes`, `sentAt` |
 | `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent it | `state`, `since`, `model` |
 | `session.screen` | reads the session's screen | `lines` |

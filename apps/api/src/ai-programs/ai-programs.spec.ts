@@ -159,3 +159,57 @@ describe("[TC-PDFLOW-028] a start the program cannot take is refused when the wo
     }
   });
 });
+
+describe("[TC-PDFLOW-056] a program starts in plan mode only with arguments for it", () => {
+  it("[TC-PDFLOW-056] sends the plan arguments to the agent and offers plan only to a program that has them", async () => {
+    const { programs } = service();
+    await programs.create(ORG, input({ planArgs: ["--plan"], acceptEditsArgs: ["--edits"] }));
+    const [profile] = await programs.profiles(ORG);
+    expect(profile?.launch?.permission).toEqual([{ mode: "acceptEdits", args: ["--edits"] }, { mode: "plan", args: ["--plan"] }, { mode: "bypass", args: ["--yes-always"] }]);
+    const config = buildAgentConfig(FLEET_SETTING_DEFAULTS, [], [], undefined, await programs.profiles(ORG));
+    expect(agentConfigSchema.parse(config).aiProfiles[0]?.launch?.permission.map((entry) => entry.mode)).toEqual(["acceptEdits", "plan", "bypass"]);
+    const [withPlan] = programCatalog((await programs.list(ORG)).map((row) => row.spec)).filter((program) => program.id === "aider");
+    expect(withPlan?.permissions).toEqual(["acceptEdits", "plan", "bypass"]);
+    // A definition saved before plan mode existed has no planArgs at all, and no plan.
+    const old = { id: "aider", label: "Aider", command: "aider", modelArgs: [], effortArgs: [], efforts: [], models: [], acceptEditsArgs: [], bypassArgs: [], processNames: [], listModels: [], paste: false };
+    expect(programCatalog([old]).find((program) => program.id === "aider")?.permissions).toEqual([]);
+    expect(profileOfSpec(old).launch?.permission).toEqual([]);
+  });
+
+  it("[TC-PDFLOW-056] refuses a plan start for a program without plan arguments when the workflow is saved", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pdmux-ai-programs-"));
+    const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
+    await db.initialize();
+    try {
+      const programs = new AiProgramsService(db.getRepository(AiProgram));
+      const repos = { workflows: db.getRepository(Workflow), versions: db.getRepository(WorkflowVersion), runs: db.getRepository(WorkflowRun), steps: db.getRepository(WorkflowStep) };
+      const engine = { applySchedule: async () => undefined } as unknown as WorkflowEngine;
+      const workflows = new WorkflowsService(repos, engine, Date.now, (organizationId) => programs.catalog(organizationId));
+      const codes = async (program: string): Promise<string[]> => {
+        try {
+          await workflows.create(ORG, { id: "owner", name: "Owner", canManage: true }, {
+            schema: WORKFLOW_SCHEMA,
+            name: `Plan ${program}`,
+            nodes: [
+              { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+              { id: "pick", type: "session.pick", config: { want: "shell" }, position: { x: 0, y: 0 } },
+              { id: "launch", type: "agent.start", config: { program, permissionMode: "plan" }, position: { x: 0, y: 0 } },
+            ],
+            edges: [{ id: "e1", from: "start", to: "pick", when: "success" }, { id: "e2", from: "pick", to: "launch", when: "success" }],
+          });
+          return [];
+        } catch (error) {
+          const details = (error as { details?: { issues?: { code: string }[] } }).details;
+          return (details?.issues ?? []).map((issue) => issue.code);
+        }
+      };
+      await programs.create(ORG, input());
+      expect(await codes("aider")).toEqual(["PROGRAM_PERMISSION_UNSUPPORTED"]);
+      await programs.create(ORG, input({ id: "aider-plan", planArgs: ["--plan"] }));
+      expect(await codes("aider-plan")).toEqual([]);
+    } finally {
+      await db.destroy();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

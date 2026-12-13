@@ -5,6 +5,10 @@
 - The audit log records the address of the browser on `terminal.open` and `terminal.close` rows.
   They were written with no address, so every terminal row showed an empty one while other rows
   made by a person had it. Sessions an MCP client opens carry the address of its request.
+- `agent.start` can start an AI CLI in plan mode: it writes a plan and asks before changing
+  anything. An organization's AI program gains "Flags for plan mode"; a program without them, or
+  a host whose agent is older than 0.1.47, refuses a plan start at once instead of timing out.
+  The REST and MCP start take `permissionMode: "plan"` too.
 - A person can run a turned-off workflow by hand to try it before turning it on. Its schedule and
   webhook still start nothing, and an MCP key that may not approve is still refused.
 - An imported workflow is saved turned off, so a scheduled one no longer starts firing the moment

@@ -118,6 +118,14 @@ export interface WorkflowNodeSpec {
 	branches?: (config: Record<string, unknown>) => string[];
 }
 
+/**
+ * How `agent.start` lets the CLI act: its own default, accept edits, plan first (it
+ * writes a plan and asks before changing anything), or ask before nothing (`bypass`).
+ * Mirrors the protocol's `dispatch.permissionMode`.
+ */
+export const WORKFLOW_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypass'] as const;
+export type WorkflowPermissionMode = (typeof WORKFLOW_PERMISSION_MODES)[number];
+
 /** An AI CLI's name, as the agent's profiles know it. Mirrors the dispatch DTO. */
 export const WORKFLOW_PROGRAM_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 /** Words of a command line the agent assembles (model, effort). Mirrors the protocol. */
@@ -218,7 +226,7 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			program: { kind: 'string', required: true, maxLength: 32, pattern: WORKFLOW_PROGRAM_PATTERN },
 			model: { kind: 'string', maxLength: 128, pattern: WORKFLOW_LAUNCH_PATTERN },
 			effort: { kind: 'string', maxLength: 32, pattern: WORKFLOW_LAUNCH_PATTERN },
-			permissionMode: { kind: 'enum', values: ['default', 'acceptEdits', 'bypass'] },
+			permissionMode: { kind: 'enum', values: WORKFLOW_PERMISSION_MODES },
 			cwd: { kind: 'template', maxLength: 1024 },
 		},
 	},

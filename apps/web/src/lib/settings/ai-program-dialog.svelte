@@ -47,7 +47,7 @@
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.aiPrograms);
-  type Draft = Record<"id" | "label" | "command" | "modelArgs" | "effortArgs" | "efforts" | "models" | "acceptEditsArgs" | "bypassArgs" | "processNames" | "listModels" | "readyPattern" | "busyPattern" | "waitingPattern" | "promptPattern", string> & { paste: boolean };
+  type Draft = Record<"id" | "label" | "command" | "modelArgs" | "effortArgs" | "efforts" | "models" | "acceptEditsArgs" | "planArgs" | "bypassArgs" | "processNames" | "listModels" | "readyPattern" | "busyPattern" | "waitingPattern" | "promptPattern", string> & { paste: boolean };
   let draft = $state<Draft>(fromSpec(untrack(() => initial)));
   let saving = $state(false);
   let failure = $state<string | null>(null);
@@ -74,6 +74,7 @@
       efforts: commas(spec.efforts),
       models: commas(spec.models),
       acceptEditsArgs: words(spec.acceptEditsArgs),
+      planArgs: words(spec.planArgs ?? []),
       bypassArgs: words(spec.bypassArgs),
       processNames: commas(spec.processNames),
       listModels: words(spec.listModels),
@@ -99,6 +100,7 @@
       efforts: commaList(draft.efforts),
       models: commaList(draft.models),
       acceptEditsArgs: argsOfTemplate(draft.acceptEditsArgs),
+      planArgs: argsOfTemplate(draft.planArgs),
       bypassArgs: argsOfTemplate(draft.bypassArgs),
       processNames: commaList(draft.processNames),
       listModels: argsOfTemplate(draft.listModels),
@@ -147,6 +149,7 @@
     { key: "effortArgs", hint: "effortArgsHint", mono: true },
     { key: "efforts", hint: "commaHint", mono: false },
     { key: "acceptEditsArgs", hint: "permissionHint", mono: true },
+    { key: "planArgs", hint: "permissionHint", mono: true },
     { key: "bypassArgs", hint: "permissionHint", mono: true },
     { key: "processNames", hint: "processNamesHint", mono: false },
     { key: "listModels", hint: null, mono: true },

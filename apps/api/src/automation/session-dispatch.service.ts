@@ -8,6 +8,7 @@ import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import type { Host } from "../hosts/host.entity";
 import type { HostView } from "../hosts/host-view";
 import { ProductLogger } from "../logging/product-logger";
+import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "../workflows/agent-floor";
 import type { AutomationEnabled } from "./automation-enabled";
 import { aiStartResource, leaseResource, sessionResource, type AutomationSlots } from "./automation-slots";
 import type { SessionAutomation } from "./session-automation.entity";
@@ -306,6 +307,7 @@ export class SessionDispatchService {
     const textBytes = Buffer.byteLength(input.request.text ?? "", "utf8");
     const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null, readsOnly(input.action));
     if (refusal) throw refusal;
+    await this.assertAgentFloor(input.organizationId, input.hostId, input.target, input.action, input.request);
     const row: Partial<SessionDispatch> = {
       id: input.id ?? randomUUID(),
       organizationId: input.organizationId,
@@ -574,6 +576,18 @@ export class SessionDispatchService {
   async assertTypable(organizationId: string, hostId: string, target: DispatchTarget): Promise<void> {
     const refusal = await this.gate(organizationId, hostId, target, null, { lease: false });
     if (refusal) throw refusal;
+  }
+
+  /**
+   * ⚠ AN OLDER AGENT DROPS A FRAME IT CANNOT PARSE, it does not refuse it: the row would
+   * wait out its deadline and then ask a person whether the text went in. Refused here
+   * instead, before anything is recorded, naming the version it needs.
+   */
+  private async assertAgentFloor(organizationId: string, hostId: string, target: DispatchTarget, action: DispatchAction, request: DispatchRequest): Promise<void> {
+    const floor = dispatchFloor(action, request);
+    if (!floor) return;
+    const host = await this.hosts.get(organizationId, hostId, target.backend === "native");
+    if (!agentAtLeast(host.agentVersion, floor)) throw new AppException(AGENT_TOO_OLD, agentTooOldMessage(floor), 409);
   }
 
   private async gate(

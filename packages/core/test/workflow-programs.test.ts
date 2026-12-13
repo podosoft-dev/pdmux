@@ -102,3 +102,15 @@ describe('[TC-PDFLOW-027] an organization defines its own AI programs', () => {
 		expect(programCapsOfSpec(spec({ id: 'claude', readyPattern: undefined, busyPattern: 'x' }), true, true).detects).toBe(false);
 	});
 });
+
+describe('[TC-PDFLOW-056] plan mode is a permission a program has arguments for', () => {
+	it('parses a plan start, and refuses it for a program without plan arguments', () => {
+		const withPlan = programCapsOfSpec(spec({ planArgs: ['--plan'] }), false);
+		expect(withPlan.permissions).toEqual(['plan', 'bypass']);
+		const without = programCapsOfSpec(spec(), false);
+		expect(without.permissions).toEqual(['bypass']);
+		expect(agentStartIssues(start({ program: 'aider', permissionMode: 'plan' }), [withPlan])).toEqual([]);
+		expect(agentStartIssues(start({ program: 'aider', permissionMode: 'plan' }), [without]).map((issue) => issue.code)).toEqual(['PROGRAM_PERMISSION_UNSUPPORTED']);
+		expect(aiProgramProblems(spec({ planArgs: ['--plan {}'] })).map((problem) => problem.field)).toEqual(['planArgs']);
+	});
+});

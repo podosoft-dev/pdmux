@@ -264,3 +264,11 @@ describe('event triggers and HTTP requests', () => {
 		expect(codes(update({ connection: 'github', issue: 'acme/app#1', comment: 'x'.repeat(16_001) }))).toEqual(['FIELD_INVALID nodes[1].config.comment']);
 	});
 });
+
+describe('[TC-PDFLOW-056] agent.start takes plan mode', () => {
+	it('parses permissionMode plan and still refuses a mode nobody knows', () => {
+		const launch = (d: { nodes: Record<string, unknown>[] }): Record<string, unknown> => d.nodes.find((node) => node.id === 'launch')?.config as Record<string, unknown>;
+		expect(issuesOf(mutate((d) => { launch(d).permissionMode = 'plan'; }))).toEqual([]);
+		expect(issuesOf(mutate((d) => { launch(d).permissionMode = 'yolo'; })).map((issue) => issue.code)).toEqual(['FIELD_INVALID']);
+	});
+});
