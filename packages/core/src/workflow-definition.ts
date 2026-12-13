@@ -1008,7 +1008,11 @@ function issueUpdateIssues(config: Record<string, unknown>, path: string, at: { 
 	if (added.some((label) => removed.has(label))) issues.add(`${path}.removeLabels`, 'ISSUE_LABEL_CONFLICT', 'A label is both added and removed', at);
 }
 
-/** What is wrong with an `agent.answer` as a whole: it presses nothing, or both a choice and keys. */
+/**
+ * What is wrong with an `agent.answer` as a whole: it presses nothing, both a choice and
+ * keys, or more keys than one dispatch carries. Each field is in bounds on its own, but a
+ * list of high choices is not: `[8, 8, 8, 8]` is 4 × 8 + 1 = 33 keys.
+ */
 function answerIssues(config: Record<string, unknown>, path: string, at: { nodeId: string }, issues: Issues): void {
 	const choice = config.choice !== undefined;
 	const keys = Array.isArray(config.keys) && config.keys.length > 0;
@@ -1016,6 +1020,10 @@ function answerIssues(config: Record<string, unknown>, path: string, at: { nodeI
 	if (!choice && !keys && typeof config.text !== 'string') issues.add(path, 'ANSWER_EMPTY', 'Say how to answer: a choice, keys or text', at);
 	if (Array.isArray(config.choice) && config.choice.length > 1 && config.text !== undefined) {
 		issues.add(`${path}.text`, 'ANSWER_CHOICES_TEXT', 'Several questions are answered by choice alone; leave the text out', at);
+	}
+	const pressed = answerKeys(config).length;
+	if (choice && pressed > WORKFLOW_ANSWER_KEY_LIMIT) {
+		issues.add(`${path}.choice`, 'ANSWER_TOO_MANY_KEYS', `These choices press ${pressed} keys; one answer presses at most ${WORKFLOW_ANSWER_KEY_LIMIT}`, at);
 	}
 }
 

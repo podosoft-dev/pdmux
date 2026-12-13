@@ -2202,7 +2202,8 @@
       "ISSUE_QUERY_ORDER": "ORDER BY 는 빼세요. 순서는 「순서」 칸이 정합니다.",
       "ANSWER_CHOICE_AND_KEYS": "고를 번호와 누를 키 가운데 하나만 적습니다.",
       "ANSWER_EMPTY": "답하는 방법을 적습니다. 고를 번호, 누를 키 또는 입력할 글입니다.",
-      "ANSWER_CHOICES_TEXT": "질문이 여럿이면 번호만으로 답합니다. 입력할 글은 비웁니다."
+      "ANSWER_CHOICES_TEXT": "질문이 여럿이면 번호만으로 답합니다. 입력할 글은 비웁니다.",
+      "ANSWER_TOO_MANY_KEYS": "이 번호대로 누르면 키가 32개를 넘습니다. 한 번의 답은 키를 32개까지 누릅니다."
     },
     "settings": {
       "general": "일반",

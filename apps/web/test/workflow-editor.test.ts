@@ -171,7 +171,7 @@ describe("[TC-PDFLOW-057] answering a dialog in the editor", () => {
   });
 
   it("says what is wrong with an answer, and what it will press", () => {
-    for (const code of ["ANSWER_CHOICE_AND_KEYS", "ANSWER_EMPTY", "ANSWER_CHOICES_TEXT"]) {
+    for (const code of ["ANSWER_CHOICE_AND_KEYS", "ANSWER_EMPTY", "ANSWER_CHOICES_TEXT", "ANSWER_TOO_MANY_KEYS"]) {
       expect(issueText({ code }, english.workflows)).not.toBe(english.workflows.issues.other);
       expect(issueText({ code }, korean.workflows)).not.toBe(korean.workflows.issues.other);
     }

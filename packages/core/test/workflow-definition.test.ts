@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerKeys, approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
+import { answerKeys, WORKFLOW_ANSWER_KEY_LIMIT, approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
 
 const at = { x: 0, y: 0 };
 
@@ -298,6 +298,11 @@ describe('[TC-PDFLOW-057] agent.answer', () => {
 		expect(codes({ choice: 9 })).toEqual(['FIELD_INVALID']);
 		expect(codes({ choice: [] })).toEqual(['FIELD_INVALID']);
 		expect(codes({ choice: [1, 1, 1, 1, 1] })).toEqual(['FIELD_INVALID']);
+		// Each value is in bounds; together they press more keys than one dispatch carries.
+		expect(answerKeys({ choice: [8, 8, 8, 7] })).toHaveLength(WORKFLOW_ANSWER_KEY_LIMIT);
+		expect(codes({ choice: [8, 8, 8, 7] })).toEqual([]);
+		expect(answerKeys({ choice: [8, 8, 8, 8] })).toHaveLength(WORKFLOW_ANSWER_KEY_LIMIT + 1);
+		expect(issuesOf(answer({ choice: [8, 8, 8, 8] }))).toMatchObject([{ code: 'ANSWER_TOO_MANY_KEYS', path: expect.stringMatching(/\.choice$/), message: expect.stringContaining('33 keys') }]);
 		expect(codes({ choice: [1, 9] })).toEqual(['FIELD_INVALID']);
 		expect(codes({ choice: 1.5 })).toEqual(['FIELD_INVALID']);
 		expect(codes({ keys: ['f1'] })).toEqual(['FIELD_INVALID']);

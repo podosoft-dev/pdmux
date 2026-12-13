@@ -2202,7 +2202,8 @@
       "ISSUE_QUERY_ORDER": "Leave ORDER BY out; the order field sets it.",
       "ANSWER_CHOICE_AND_KEYS": "Give an option number or keys, not both.",
       "ANSWER_EMPTY": "Say how to answer: an option number, keys or text.",
-      "ANSWER_CHOICES_TEXT": "Several questions are answered by number alone; leave the text out."
+      "ANSWER_CHOICES_TEXT": "Several questions are answered by number alone; leave the text out.",
+      "ANSWER_TOO_MANY_KEYS": "These option numbers press more than 32 keys, the most one answer can press."
     },
     "settings": {
       "general": "General",
