@@ -140,7 +140,8 @@ Main-screen history is bounded by 5,000 lines and an estimated 8 MiB of cell sto
 Alternate-screen applications expose their current screen; their private transcript
 remains the application's responsibility. The engine allows at most 16 programs and
 64 simultaneous viewers. Input and snapshot queues have explicit limits. Image
-protocols and arbitrary OSC side effects are not forwarded.
+protocols and arbitrary OSC side effects are not forwarded; notifications are reported
+separately (see "Program notifications").
 
 ## Scrolling, colors and selection
 
@@ -215,6 +216,67 @@ A session that was already running stays in the helper it started in until it ex
 Going back to an older agent (for example when an automatic update rolls back) lists only
 the sessions of the helper in the state directory itself; sessions in a slot keep running
 and show up again with a newer agent.
+
+## Program notifications
+
+A program in a terminal can ask for attention: a build that finished, a coding agent
+waiting for an answer. The helper captures these whether or not anyone views the session,
+and the agent reports them to the server in the heartbeat (`notices`, see
+[`CONTRACTS.md`](CONTRACTS.md) §C3), so a person can be told on the desktop, in a browser
+or on a phone.
+
+What is captured, in native sessions:
+
+- **OSC 9** `ESC ] 9 ; message (BEL | ST)`: a notification with a body. ConEmu uses the
+  same number for numbered commands, and many tools send its progress report
+  (`ESC ] 9 ; 4 ; 1 ; 50`), so a message that starts with one or two digits and a semicolon
+  is not a notification.
+- **OSC 777** `ESC ] 777 ; notify ; title ; body (BEL | ST)`. The body may contain
+  semicolons. Other 777 commands (shell integration marks, for example) are ignored.
+- **OSC 99**, the kitty desktop notification protocol: `p=title` (the default) and
+  `p=body`, `e=1` for base64, and chunks joined by `i=<id>` (`d=0` continues, `d=1` or no
+  `d` completes). Queries (`p=?`), `close`, `alive`, icons, buttons and actions are ignored;
+  an icon or button chunk only ends the notification it belongs to. An unfinished
+  notification holds at most 4 KiB of text, a session at most four of them, and each is
+  forgotten 30 seconds after its first chunk. Nothing is answered back to the program.
+- **The bell** (BEL that does not end an escape string): a notice with no text. A bell
+  within three seconds of a person typing into the session is theirs (a shell rings it at
+  a completion with no match) and is not a notice.
+
+The text is the program's and untrusted. It becomes plain text: invalid UTF-8 is replaced,
+line breaks and tabs become spaces, other control characters are removed, and the title is
+cut to 120 and the body to 400 characters (code points, never inside one; Korean and emoji
+survive). Each session raises at most one notice every two seconds and twenty a minute;
+the rest are counted, and the agent logs the count at debug level. Notification text is
+never logged.
+
+The sequences never reach the screen. They are taken out of the output before the
+emulator, as window titles are, which also keeps a notification with Korean text from
+printing part of itself: the parser would otherwise end the string at a UTF-8 byte that
+looks like ST.
+
+The helper keeps notices in a small ring (sixteen per session) with an increasing sequence
+number. A reader asks for what came after the sequence it last saw and keeps its own
+cursor, so several readers (agents, the CLI) each see every notice. A reader that meets a
+helper for the first time takes only notices raised after the reader started: an agent
+that restarts does not report again what it reported before. A helper that predates
+notifications answers the request with `INVALID_SESSION_ACTION`; the agent then reports no
+notices for its sessions, with no error, and asks again a minute later. An older agent
+never asks, and a newer helper behaves for it exactly as before.
+
+The agent reads the helpers once a second and asks for an early heartbeat when there is
+something new. A notice stays queued (at most 64) until a heartbeat that carried it was
+written to the socket, so delivery is at least once and the server dedupes; a notice still
+unsent after two minutes is dropped, because a late notification is worse than none.
+
+**tmux sessions.** tmux consumes OSC notifications itself, so only the bell can be seen
+there. The agent reads tmux's bell flag (`#{session_alerts}`) in the session list the
+heartbeat already runs: no control-mode client, no attach, and no option changed on the
+user's server. tmux sets the flag only for a window no attached client is looking at, and
+keeps it until a client selects the window. So a window reports a bell when it starts
+ringing, at most once until somebody looks at it, with the next regular heartbeat (not an
+early one), and timed when the agent saw it. Flags already set when the agent starts are
+not reported.
 
 ## Interactive CLI over SSH
 
