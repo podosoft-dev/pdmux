@@ -20,9 +20,26 @@ After a confirmed reboot a saved pane reopens a new shell under the same identit
 says so — see "After the host restarts".
 
 Each agent configuration path selects a separate engine under its state directory.
+A config file may name an engine root instead (`"sessionRoot"`, an absolute path); two
+agents of the same OS user that name one root serve the same sessions. That is meant for
+exactly one pair: a desktop app's embedded agent and its server link (see
+[`DESKTOP.md`](DESKTOP.md) "Server link"), which names the embedded agent's root. Two
+agents sharing a root must keep separate state directories (their `link.json`, update
+lock and pid file); the link keeps its own beside its config. Never point two agents of
+different users, or two unrelated host installs, at one root.
+`pdmux-agent session root --config <file>` prints the root a config resolves to, so
+another program never has to re-derive it.
+
+A session's shell gets the same environment whichever agent started the engine: the
+agent's own settings (`PDMUX_*`), the launching terminal's state (`TMUX`, `NO_COLOR`,
+`FORCE_COLOR`, `TERM_PROGRAM`, coding-CLI markers) are removed, and `TERM=xterm-256color`,
+`COLORTERM=truecolor` and `TERM_PROGRAM=PDMux` are set. PATH, the login shell and the
+locale come from the engine's environment; a server link carries the desktop's values
+in its service definition so an engine it starts matches one the app starts.
 The IPC endpoint requires a random local secret. Unix directories are owner-only,
 sockets and metadata are private, and Windows uses a named-pipe ACL restricted to the
-current user and SYSTEM. No server token is passed to the helper. An empty engine
+current user and SYSTEM. Agents that share a root must therefore run as the same OS user,
+which the desktop's embedded agent and its server link do. No server token is passed to the helper. An empty engine
 exits after one minute; an engine with running sessions remains alive without viewers.
 Linux service units need `KillMode=process`, as they already do for agent-created
 tmux servers. Existing units with `KillMode=control-group` need the same correction.
@@ -327,6 +344,11 @@ The engine's `tail` and `send` operations, which report a session's activity and
 put automated input into it ([`AUTOMATION.md`](AUTOMATION.md)), are additive. A session in an
 engine that predates them refuses automated input with `SESSION_ENGINE_UPDATE_REQUIRED` and is
 read through `history` instead; sessions started after an agent update run in the new engine.
+
+Agents that share an engine root follow the same rules as one agent across an update. A
+newer agent starts its own engine beside a busy older one, new sessions go to the newer
+engine, and both agents list, attach to and type into the sessions of either engine. An
+older engine keeps the shell environment rules of its version until its last session ends.
 
 
 ## Rename and manage sessions

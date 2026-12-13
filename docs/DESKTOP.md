@@ -78,8 +78,10 @@ server's existing permissions. Changing one target does not overwrite the other'
 Disconnecting disables server settings while local settings remain available. The browser edition
 continues to configure its own server fleet.
 
-Connecting shares all current and future local hosts with that server. The desktop must remain
-running and signed in for the web to operate these hosts; closing to the tray keeps it running.
+Connecting shares all current and future local hosts with that server. While the desktop is
+signed in, its [server link](#server-link) keeps this computer reachable from the web after the
+app quits, for as long as the computer is on and its user is logged in. Other hosts the desktop
+shares are operated through the running app; closing to the tray keeps it running.
 A single outbound WSS connection carries bounded, cancellable host operations. No LAN listener
 or inbound desktop port is opened. Hosts keep their original agent connection and credentials.
 The original backend remains responsible for agent configuration and update verification.
@@ -186,6 +188,62 @@ origin; selection tokens do not grant arbitrary path access. Download records li
 The download manager rechecks the authenticated job and immutable ETag before resuming, including
 when an embedded loopback port changes, and verifies the archive before publishing the selected
 output. See [`FILE-TRANSFERS.md`](FILE-TRANSFERS.md) for limits and expiry.
+
+## Server link
+
+A signed-in desktop installs a second copy of its agent, the server link, as a per-user
+background service. It holds its own agent token for this computer's host row, dials the
+server's agent endpoint directly and serves the same native sessions as the embedded agent,
+so the web and the app show the same terminals. Quitting the app does not stop it. Signing
+out, turning the setting off or removing the connection removes it; when the server revokes
+its token the link removes its own service. It never updates itself on the server's request:
+the app replaces its binary when the app is updated. No root or administrator rights are
+needed on any platform.
+
+Its files live beside its config in the app profile: `link.json` (the 0600 config with the
+token), `pdmux-link[-<name>]` (the binary copy) and `link.state/` (its own state). The service
+definition depends on the OS:
+
+| OS | Service | Definition |
+|---|---|---|
+| Linux | `systemd --user` unit `pdmux-link.service` (`KillMode=process`, `Restart=always`) | `~/.config/systemd/user/pdmux-link.service` |
+| macOS | LaunchAgent `dev.pdmux.link` in the user's `gui/<uid>` domain (`KeepAlive`, `AbandonProcessGroup`) | `~/Library/LaunchAgents/dev.pdmux.link.plist`, log in `~/Library/Logs/pdmux-link.log` |
+| Windows | start at logon, value `pdmux-link` of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, started at once by the installer | the registry value |
+
+`pdmux-agent link status --config <link.json> --json` prints `installed`, `running` and
+`connected`. Stopping, restarting or removing the service never ends the session engine or its
+programs.
+
+What each OS means for availability:
+
+- Linux: a user service runs while the user has a login session. Without lingering
+  (`loginctl show-user $USER -p Linger` says `Linger=no`, the default) the user manager and the
+  link stop when the user's last session ends and start again at the next login. Programs in
+  native sessions keep running unless the system is configured to kill a user's processes at
+  logout (`KillUserProcesses`). `loginctl enable-linger` keeps the link running without a login.
+- macOS: a LaunchAgent runs while the user is logged in and receives `SIGTERM` at logout.
+- Windows: the link starts at logon. Nothing restarts it if it exits; the next logon or the next
+  app start does.
+
+To remove it by hand (the app does this itself when it can):
+
+```bash
+# Linux
+systemctl --user disable --now pdmux-link.service
+rm ~/.config/systemd/user/pdmux-link.service && systemctl --user daemon-reload
+# macOS
+launchctl bootout gui/$(id -u)/dev.pdmux.link
+rm ~/Library/LaunchAgents/dev.pdmux.link.plist
+```
+
+```powershell
+# Windows
+reg delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v pdmux-link /f
+Stop-Process -Name pdmux-link
+```
+
+Then delete `pdmux-link*` and `link.state` from the profile directory. Running sessions are not
+affected; they end when their programs exit or with **Terminate**.
 
 ## Remote mode
 
