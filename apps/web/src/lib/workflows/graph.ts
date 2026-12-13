@@ -58,10 +58,12 @@ export function newEdgeId(definition: Pick<WorkflowDefinition, "edges">): string
  * nothing else. A required text stays absent so the node shows "required" until a
  * person fills it in — a placeholder value would save and then do the wrong thing.
  */
-/** The words a new node starts with in the editor's language: an approval's two answers. */
+/** The words a new node starts with in the editor's language: an approval's two answers, and a judge's. */
 export interface NodeWords {
   approve: string;
   reject: string;
+  yes: string;
+  no: string;
 }
 
 export function defaultConfig(type: string, words?: NodeWords): Record<string, unknown> {
@@ -72,8 +74,9 @@ export function defaultConfig(type: string, words?: NodeWords): Record<string, u
       // Without the editor's words (a test, a script) an answer reads as its id, which is still true.
       return { options: [{ id: "approve", label: words?.approve ?? "approve" }, { id: "reject", label: words?.reject ?? "reject" }] };
     case "agent.judge":
-      // Two answers to name and describe; a description left empty is the problem a person is shown.
-      return { choices: [{ id: "yes", description: "" }, { id: "no", description: "" }] };
+      // Two answers to describe; a description left empty is the problem a person is shown. The
+      // ids are what the model answers with, the labels what a person reads on the branches.
+      return { choices: [{ id: "yes", ...(words ? { label: words.yes } : {}), description: "" }, { id: "no", ...(words ? { label: words.no } : {}), description: "" }] };
     case "condition":
       return { op: "eq" };
     case "delay":

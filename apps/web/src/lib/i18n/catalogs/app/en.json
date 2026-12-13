@@ -1954,7 +1954,11 @@
       "apply": "Apply",
       "close": "Close",
       "variables": "Values you can use",
-      "choiceId": "Name",
+      "choiceId": "ID",
+      "choiceLabel": "Label",
+      "choiceDefault": "Answer {n}",
+      "defaultJudgeYes": "Yes",
+      "defaultJudgeNo": "No",
       "choiceDescription": "When to pick this answer",
       "addChoice": "Add answer",
       "removeChoice": "Remove answer {label}"

@@ -367,8 +367,9 @@ export function conditionLabel(when: string, copy: Copy): string {
 /**
  * An edge's condition as its source names it. An approval's branches are its options, so
  * one reads as the option's own label in `locale` when its author wrote one (`done` was
- * drawn as `done`); the conditions every node has (`success`, `failure`) and the built-in
- * branches read from the catalogue.
+ * drawn as `done`); a judge's branches are its choices, read the same way, and as the id
+ * the model answers with when nobody labelled it. The conditions every node has
+ * (`success`, `failure`) and the built-in branches read from the catalogue.
  */
 export function edgeConditionLabel(source: Pick<WorkflowNode, "type" | "config"> | undefined, when: string, copy: Copy, locale = ""): string {
   if (source?.type === "approval" && Array.isArray(source.config.options) && when !== "success" && when !== "failure") {
@@ -377,6 +378,10 @@ export function edgeConditionLabel(source: Pick<WorkflowNode, "type" | "config">
       const { id, label } = option as { id?: unknown; label?: unknown };
       if (id === when && typeof label === "string" && label.trim().length > 0) return approvalOptionLabel(option, locale).trim();
     }
+  }
+  if (source?.type === "agent.judge" && Array.isArray(source.config.choices) && when !== "success" && when !== "failure") {
+    const choice = (source.config.choices as unknown[]).find((candidate) => typeof candidate === "object" && candidate !== null && (candidate as { id?: unknown }).id === when);
+    if (choice) return approvalOptionLabel(choice, locale).trim() || when;
   }
   return conditionLabel(when, copy);
 }

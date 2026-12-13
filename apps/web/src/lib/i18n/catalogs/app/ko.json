@@ -1954,7 +1954,11 @@
       "apply": "적용",
       "close": "닫기",
       "variables": "쓸 수 있는 값",
-      "choiceId": "이름",
+      "choiceId": "ID",
+      "choiceLabel": "표시 이름",
+      "choiceDefault": "답 {n}",
+      "defaultJudgeYes": "예",
+      "defaultJudgeNo": "아니요",
       "choiceDescription": "이 답을 고르는 때",
       "addChoice": "답 추가",
       "removeChoice": "{label} 답 삭제"

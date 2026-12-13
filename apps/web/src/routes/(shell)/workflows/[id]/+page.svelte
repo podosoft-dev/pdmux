@@ -139,7 +139,7 @@
 
   /** A new approval's answers, in the language the person is editing in. */
   function newNodeWords(): NodeWords {
-    return { approve: copy.sheet.defaultApprove, reject: copy.sheet.defaultReject };
+    return { approve: copy.sheet.defaultApprove, reject: copy.sheet.defaultReject, yes: copy.sheet.defaultJudgeYes, no: copy.sheet.defaultJudgeNo };
   }
 
   function add(type: string): void {

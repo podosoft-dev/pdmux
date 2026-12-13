@@ -259,18 +259,30 @@
     setField("options", optionsOf(node.config.options).filter((_, at) => at !== index));
   }
 
-  type ChoiceRow = { id: string; description: string };
+  /** A judge's answer as the form edits it; its labels in other languages ride along untouched. */
+  type ChoiceRow = { id: string; description: string; label?: string; labels?: unknown };
   function judgeChoicesOf(value: unknown): ChoiceRow[] {
     if (!Array.isArray(value)) return [];
     return value.map((choice) => {
       const record = choice !== null && typeof choice === "object" ? (choice as Record<string, unknown>) : {};
-      return { id: text(record.id), description: text(record.description) };
+      return {
+        id: text(record.id),
+        description: text(record.description),
+        ...(typeof record.label === "string" ? { label: record.label } : {}),
+        ...(record.labels !== undefined ? { labels: record.labels } : {}),
+      };
     });
   }
 
-  function setChoice(index: number, part: keyof ChoiceRow, value: string): void {
+  function setChoice(index: number, part: "id" | "description" | "label", value: string): void {
     if (!node) return;
-    setField("choices", judgeChoicesOf(node.config.choices).map((row, at) => (at === index ? { ...row, [part]: value } : row)));
+    setField("choices", judgeChoicesOf(node.config.choices).map((row, at) => {
+      if (at !== index) return row;
+      const next = { ...row, [part]: value };
+      // A cleared label is no label, so the branch reads as its id instead of saving "".
+      if (part === "label" && value.length === 0) delete next.label;
+      return next;
+    }));
   }
 
   function addChoice(): void {
@@ -279,7 +291,7 @@
     const taken = new Set(rows.map((row) => row.id));
     let n = rows.length + 1;
     while (taken.has(`answer${n}`)) n++;
-    setField("choices", [...rows, { id: `answer${n}`, description: "" }]);
+    setField("choices", [...rows, { id: `answer${n}`, label: fmt(copy.sheet.choiceDefault, { n }), description: "" }]);
   }
 
   function removeChoice(index: number): void {
@@ -471,9 +483,10 @@
       {#each rows as row, index (index)}
         <div class="grid gap-1.5 rounded-md border p-2" data-testid="workflow-choice-row">
           <div class="flex items-center gap-2">
-            <Input class="min-w-0 flex-1 font-mono text-xs" aria-label={copy.sheet.choiceId} value={row.id} disabled={!editable} oninput={(event) => setChoice(index, "id", event.currentTarget.value)} />
+            <Input class="w-24 shrink-0 font-mono text-xs" aria-label={copy.sheet.choiceId} value={row.id} disabled={!editable} oninput={(event) => setChoice(index, "id", event.currentTarget.value)} data-testid="workflow-choice-id" />
+            <Input class="min-w-0 flex-1" aria-label={copy.sheet.choiceLabel} placeholder={row.id} value={row.label ?? ""} disabled={!editable} oninput={(event) => setChoice(index, "label", event.currentTarget.value)} data-testid="workflow-choice-label" />
             {#if editable}
-              <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(copy.sheet.removeChoice, { label: row.id })} onclick={() => removeChoice(index)}>
+              <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(copy.sheet.removeChoice, { label: row.label || row.id })} onclick={() => removeChoice(index)}>
                 <XIcon class="size-4" aria-hidden="true" />
               </Button>
             {/if}

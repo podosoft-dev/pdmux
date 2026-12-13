@@ -16,7 +16,7 @@ import {
   removeNodes,
   setEdgeCondition,
 } from "../src/lib/workflows/graph";
-import { answerKeyNames, answerKeysOf, approvalLanguages, choicesOf, choicesText, conditionLabel, configWith, fieldLabel, fieldMessages, issueText, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
+import { answerKeyNames, answerKeysOf, approvalLanguages, choicesOf, choicesText, conditionLabel, configWith, edgeConditionLabel, fieldLabel, fieldMessages, issueText, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
 import { COLUMN_GAP, edgePrimacy, mainPath, NODE_WIDTH, ROW_GAP, roundedPath, routeEdges, routePoints, type EdgeRoute } from "../src/lib/workflows/layout";
 import { NODE_ICONS } from "../src/lib/workflows/node-icons";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
@@ -555,8 +555,29 @@ describe("[TC-PDFLOW-065] agent.judge in the editor", () => {
       const words = catalog.workflows;
       expect((words.nodeTypes as Record<string, { label: string }>)["agent.judge"]?.label).toBeTruthy();
       for (const field of ["prompt", "choices", "timeoutSec"]) expect((words.fields as Record<string, string>)[field], field).toBeTruthy();
-      for (const key of ["choiceId", "choiceDescription", "addChoice", "removeChoice"]) expect((words.sheet as Record<string, string>)[key], key).toBeTruthy();
+      for (const key of ["choiceId", "choiceLabel", "choiceDescription", "choiceDefault", "addChoice", "removeChoice", "defaultJudgeYes", "defaultJudgeNo"]) expect((words.sheet as Record<string, string>)[key], key).toBeTruthy();
     }
+  });
+
+  it("draws a branch with the words a person reads, in their language, and the id where nobody wrote any", () => {
+    const words = { approve: "Approve", reject: "Reject", yes: korean.workflows.sheet.defaultJudgeYes, no: korean.workflows.sheet.defaultJudgeNo };
+    const { definition, id } = addNode(base(), "agent.judge", { position: at, after: "pick", words });
+    const judge = definition.nodes.find((entry) => entry.id === id)!;
+    // A new judge says its answers in the editor's language; the ids stay what the model answers with.
+    expect(judge.config.choices).toEqual([{ id: "yes", label: korean.workflows.sheet.defaultJudgeYes, description: "" }, { id: "no", label: korean.workflows.sheet.defaultJudgeNo, description: "" }]);
+    expect(edgeConditionLabel(judge, "yes", korean.workflows, "ko")).toBe(korean.workflows.sheet.defaultJudgeYes);
+
+    const choices = [
+      { id: "ship", description: "Ready", label: "Ship", labels: { ko: korean.workflows.sheet.defaultJudgeYes } },
+      { id: "fix-first", description: "Not yet" },
+    ];
+    const labelled = { type: "agent.judge", config: { choices } };
+    expect(edgeConditionLabel(labelled, "ship", english.workflows, "en")).toBe("Ship");
+    expect(edgeConditionLabel(labelled, "ship", korean.workflows, "ko")).toBe(korean.workflows.sheet.defaultJudgeYes);
+    expect(edgeConditionLabel(labelled, "fix-first", korean.workflows, "ko")).toBe("fix-first");
+    expect(edgeConditionLabel(labelled, "failure", english.workflows, "en")).toBe(english.workflows.conditions.failure);
+    // A judge answer named like a built-in branch is still the judge's answer.
+    expect(edgeConditionLabel({ type: "agent.judge", config: { choices: [{ id: "idle", description: "x" }] } }, "idle", english.workflows, "en")).toBe("idle");
   });
 });
 
