@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { DesktopNotifications, REMEMBERED_IDS, TITLE_MAX, readRequest, sameOriginPath, type NotificationHandle } from "./notifications.js";
+import { DesktopNotifications, REMEMBERED_IDS, TITLE_MAX, readRequest, sameOriginPath, serverPageUrl, type NotificationHandle } from "./notifications.js";
 
 const APP = "http://127.0.0.1:41234";
 
-function harness(supported = true): { notifications: DesktopNotifications; made: Array<{ title: string; body: string; click: () => void; shown: boolean }>; opened: Array<{ id: string; path: string }>; badges: number[] } {
+function harness(supported = true, server: string | null = null): { notifications: DesktopNotifications; made: Array<{ title: string; body: string; click: () => void; shown: boolean }>; opened: Array<{ id: string; path: string }>; badges: number[]; external: string[] } {
+  const external: string[] = [];
   const made: Array<{ title: string; body: string; click: () => void; shown: boolean }> = [];
   const opened: Array<{ id: string; path: string }> = [];
   const badges: number[] = [];
@@ -17,8 +18,10 @@ function harness(supported = true): { notifications: DesktopNotifications; made:
     },
     open: (request) => opened.push(request),
     setBadge: (count) => { badges.push(count); return true; },
+    serverOrigin: () => server,
+    openExternal: (url) => external.push(url),
   });
-  return { notifications, made, opened, badges };
+  return { notifications, made, opened, badges, external };
 }
 
 describe("[TC-NEW-D9] the desktop's OS notifications", () => {
@@ -77,5 +80,34 @@ describe("[TC-NEW-D9] the desktop's OS notifications", () => {
     expect(h.notifications.badge(1.5)).toBe(false);
     expect(h.notifications.badge("2")).toBe(false);
     expect(h.badges).toEqual([3]);
+  });
+});
+
+describe("[TC-NEW-D20] a relayed approval opens the connected server's run page in the browser", () => {
+  const SERVER = "https://pdmux.example.test";
+
+  it("opens the server's page for a server notice and keeps a session's notice in the app", () => {
+    const h = harness(true, SERVER);
+    h.notifications.show({ id: "a1", title: "Approve?", body: "", path: "/workflows/runs/r1", server: true });
+    h.notifications.show({ id: "s1", title: "w1", body: "", path: "/terminals" });
+    h.made[0]?.click();
+    h.made[1]?.click();
+    expect(h.external).toEqual([`${SERVER}/workflows/runs/r1`]);
+    expect(h.opened).toEqual([{ id: "s1", path: "/terminals" }]);
+  });
+
+  it("opens nothing without a server, and refuses a foreign origin or a scheme that is not http", () => {
+    const h = harness(true, null);
+    h.notifications.show({ id: "a1", title: "Approve?", body: "", path: "/workflows/runs/r1", server: true });
+    h.made[0]?.click();
+    expect(h.external).toEqual([]);
+    expect(h.opened).toEqual([]);
+    expect(serverPageUrl("/workflows/runs/r1", SERVER)).toBe(`${SERVER}/workflows/runs/r1`);
+    expect(serverPageUrl("//evil.example/x", SERVER)).toBeNull();
+    expect(serverPageUrl("https://evil.example/workflows/runs/r1", SERVER)).toBeNull();
+    expect(serverPageUrl("/workflows/runs/r1", "file:///etc")).toBeNull();
+    expect(serverPageUrl("/workflows/runs/r1", "javascript:alert(1)")).toBeNull();
+    // A foreign origin given as a full URL never reaches the browser either.
+    expect(h.notifications.show({ id: "a2", title: "t", body: "", path: "https://evil.example/x", server: true })).toBe("invalid");
   });
 });

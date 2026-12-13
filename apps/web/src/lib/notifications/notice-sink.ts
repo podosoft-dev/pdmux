@@ -17,6 +17,8 @@ export interface ShownNotice {
   title: string;
   body: string;
   path: string;
+  /** The desktop app only: `path` is a page of the connected server, opened in the browser. */
+  server?: boolean;
 }
 
 export type BrowserPermission = "unsupported" | "default" | "granted" | "denied";

@@ -29,12 +29,20 @@ describe("[TC-NEW-D6] a server's notices in the desktop's feed", () => {
     expect(item).toMatchObject({ id: "n1", hostId: LOCAL_HOST, session: { key: "$1", name: "w1" }, url: "/terminals", kind: "session.waiting" });
   });
 
-  it("drops what it cannot place: an unmirrored host, an approval, a malformed item", () => {
+  it("drops what it cannot place: an unmirrored host, a malformed item", () => {
     const keys = new Map([[SERVER_HOST, KEY]]);
     expect(relayedNotice(serverItem("n1"), keys, new Map(), new Set())).toBeNull();
-    expect(relayedNotice(serverItem("n2", { hostId: null, session: null, kind: "workflow.approval.requested" }), keys, new Map([[KEY, LOCAL_HOST]]), new Set())).toBeNull();
     expect(relayedNotice({ id: "n3" }, keys, new Map([[KEY, LOCAL_HOST]]), new Set())).toBeNull();
     expect(relayedNotice(serverItem("n4", { kind: "something.else" }), keys, new Map([[KEY, LOCAL_HOST]]), new Set())).toBeNull();
+  });
+
+  it("[TC-NEW-D19] relays an approval to open on the server's run page, and nothing else of an approval", () => {
+    const approval = (url: string) => serverItem("a1", { hostId: null, hostName: null, session: null, kind: "workflow.approval.requested", url });
+    expect(relayedNotice(approval("/workflows/runs/r-1"), new Map(), new Map(), new Set())).toMatchObject({ id: "a1", url: "/workflows/runs/r-1", opens: "server", session: null });
+    expect(relayedNotice(approval("https://elsewhere.example/workflows/runs/r-1"), new Map(), new Map(), new Set())).toBeNull();
+    expect(relayedNotice(approval("/admin"), new Map(), new Map(), new Set())).toBeNull();
+    // A session's notice still opens inside the app.
+    expect(relayedNotice(serverItem("s1"), new Map([[SERVER_HOST, KEY]]), new Map([[KEY, LOCAL_HOST]]), new Set())).not.toHaveProperty("opens");
   });
 
   it("drops a notice about this desktop's own host and passes one about a server host", () => {

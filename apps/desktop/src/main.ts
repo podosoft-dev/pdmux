@@ -281,6 +281,8 @@ async function initialize(): Promise<void> {
     },
     // The count the rail's attention badge shows; macOS and Linux (Unity) draw it, Windows has none.
     setBadge: (count) => app.setBadgeCount(count),
+    serverOrigin: () => cloud?.serverOrigin() ?? null,
+    openExternal: (url) => void shell.openExternal(url),
   });
   ipcMain.handle("pdmux:notifications:show", (event, value: unknown) => { requireSender(event); return notifications.show(value); });
   ipcMain.handle("pdmux:notifications:status", event => { requireSender(event); return notifications.status(); });

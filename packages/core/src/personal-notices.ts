@@ -64,8 +64,14 @@ export interface PersonalNotice {
 	hostId: string | null;
 	hostName: string | null;
 	session: PersonalNoticeSession | null;
-	/** A path on this web app (`/terminals`, `/workflows/runs/<id>`). */
+	/** A path on this web app (`/terminals`, `/workflows/runs/<id>`), or on the connected server when `opens` is `server`. */
 	url: string;
+	/**
+	 * `server`: `url` is a page of the server the desktop app is connected to (a relayed
+	 * approval: the desktop's own workspace has no workflows), opened in the default browser.
+	 * Absent: a page of this app.
+	 */
+	opens?: 'server';
 	/** For `session.notification`: how the program raised it (`osc9`, `osc777`, `osc99`, `bell`; open). */
 	source?: string;
 	text: Record<PersonalNoticeLocale, PersonalNoticeText>;

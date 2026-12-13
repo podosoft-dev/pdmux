@@ -36,6 +36,10 @@ export class CloudConnection {
   constructor(private readonly window: BrowserWindow, private readonly stack: StackManager, private appUrl: string, userData: string, profileId: string, private readonly beforeConnect: () => Promise<unknown>, private readonly defaultServer: string) {
     this.file = join(userData, `cloud-session-${createHash("sha256").update(profileId).digest("hex")}.encrypted`);
   }
+  /** The signed-in server's origin, or null: where a relayed notice's server page may open. */
+  serverOrigin(): string | null {
+    return this.client?.getCookie() && this.url ? this.url : null;
+  }
   private createClient(): ReturnType<typeof cloudClient> {
     const generation = this.generation;
     return cloudClient(this.url, this.values, () => { if (generation === this.generation) this.persist(); });
