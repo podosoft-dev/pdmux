@@ -1401,7 +1401,17 @@
         "truncated": "파일의 앞부분만 표시합니다."
       },
       "deleteResult": "{done}개 삭제 · {failed}개 실패 · {pending}개 미처리",
-      "short": "파일"
+      "short": "파일",
+      "viewer": {
+        "openInFiles": "파일 탐색기에서 열기",
+        "line": "{line}번째 줄",
+        "loading": "파일을 읽는 중…",
+        "failed": "이 파일을 읽지 못했습니다.",
+        "retry": "다시 시도",
+        "gone": "이 파일이 없습니다. 링크가 나타난 뒤에 옮겨졌거나 삭제되었습니다.",
+        "close": "닫기",
+        "description": "터미널에서 연 파일"
+      }
     },
     "backToDashboard": "대시보드로 돌아가기",
     "helpFor": "{topic} 도움말",

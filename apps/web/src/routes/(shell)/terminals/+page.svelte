@@ -84,6 +84,7 @@
   import ApprovalInbox from "#lib/workflows/components/approval-inbox.svelte";
   import { uiTranslate } from "#lib/dashboard/ui-i18n.js";
   import { readTerminalHistory } from "#lib/dashboard/terminal-history.js";
+  import { useFileLinks } from "#lib/dashboard/file-links.svelte.js";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
@@ -91,6 +92,7 @@
   const i18n = getI18n();
   const t = $derived(uiTranslate(i18n.t));
   const shell = useShellState();
+  const fileLinks = useFileLinks();
 
   const layout = $derived(shell.layout);
   let editingSlotId = $state<string | null>(null);
@@ -563,6 +565,8 @@
       if (next !== layout) shell.apply(next);
     }}
     onReadHistory={readHistory}
+    resolveFiles={fileLinks?.resolveFiles}
+    onOpenFile={fileLinks?.openFile}
     {diagnostics}
     transport={shell.relayStatus}
     transportFor={(hostId: string) => shell.hostTransports[hostId] ?? "idle"}

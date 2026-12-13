@@ -30,6 +30,8 @@
   import { relayMessages } from "#lib/dashboard/wording.js";
   import { gridHosts } from "#lib/dashboard/map.js";
   import { readTerminalHistory } from "#lib/dashboard/terminal-history.js";
+  import { provideFileLinks } from "#lib/dashboard/file-links.svelte.js";
+  import FileViewer from "#lib/dashboard/components/file-viewer.svelte";
   import type { HostView } from "#lib/dashboard/types.js";
   import { Toaster } from "#lib/components/ui/sonner/index.js";
   import { VmPowerController, provideVmPower } from "#lib/vm/power-controller.svelte.js";
@@ -88,6 +90,8 @@
    * answer, which is what it showed before.
    */
   let host = $state<HostView | null>(untrack(() => data.host));
+  // This window's own viewer: it has no files dock, so the viewer offers no "Open in Files".
+  const fileLinks = provideFileLinks((hostId) => (hostId === data.hostId ? host : null));
   /** When the host was last read — the clock a change in flight counts its seconds from, as the dashboard's feed is. */
   let now = $state(Date.now());
   const canManage = $derived(data.canManage === true);
@@ -180,6 +184,7 @@
   if (value.tags?.length) url.searchParams.set("tags", JSON.stringify(value.tags)); else url.searchParams.delete("tags");
   replaceState(url, {});
 }} />
+<FileViewer viewer={fileLinks.viewer} {t} />
 <VmPowerConfirm power={vmPower} panesOn={(hostId: string) => (hostId === data.hostId ? 1 : 0)} />
 <Toaster />
 
@@ -201,6 +206,8 @@
       {paneWarning}
       {paneVeil}
       onReadHistory={readTerminalHistory}
+      resolveFiles={fileLinks.resolveFiles}
+      onOpenFile={fileLinks.openFile}
       onSessionResolved={(slotId: string, sessionId: string) => {
         const next = adoptNativeSession(layout, slotId, sessionId);
         if (next === layout) return;

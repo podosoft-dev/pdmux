@@ -1401,7 +1401,17 @@
         "truncated": "Only the beginning of this file is shown."
       },
       "deleteResult": "{done} deleted · {failed} failed · {pending} not attempted",
-      "short": "Files"
+      "short": "Files",
+      "viewer": {
+        "openInFiles": "Open in Files",
+        "line": "Line {line}",
+        "loading": "Reading the file…",
+        "failed": "Could not read this file.",
+        "retry": "Try again",
+        "gone": "This file is not there any more. It was moved or deleted after the link appeared.",
+        "close": "Close",
+        "description": "A file opened from a terminal"
+      }
     },
     "backToDashboard": "Back to dashboard",
     "helpFor": "Help: {topic}",

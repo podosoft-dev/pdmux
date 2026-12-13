@@ -338,6 +338,14 @@ export const filesApi = {
   read: (hostId: string, path: string): Promise<FsFileView> =>
     api.get<FsFileView>(`/hosts/${hostId}/files/content?path=${encodeURIComponent(path)}`),
   /**
+   * Which printed paths are files a terminal session can open. `session` is the reference the
+   * pane attached with; each answer is a home-relative path for `read`, or `null`.
+   */
+  resolve: (hostId: string, session: string, paths: readonly string[]): Promise<{ entries: { path: string; file: string | null }[] }> =>
+    api.get<{ entries: { path: string; file: string | null }[] }>(
+      `/hosts/${hostId}/files/resolve?session=${encodeURIComponent(session)}${paths.map((path) => `&path=${encodeURIComponent(path)}`).join("")}`,
+    ),
+  /**
    * A URL, not a fetch — and that is the design, not a shortcut.
    *
    * ⚠ FETCHING IT OURSELVES WOULD MEAN HOLDING THE WHOLE FILE IN MEMORY to hand

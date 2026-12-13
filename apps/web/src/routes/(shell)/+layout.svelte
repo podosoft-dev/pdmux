@@ -24,6 +24,7 @@
     freshMetrics,
     SHELL_OVERLAY_MAX_WIDTH,
     SHELL_STACK_MAX_WIDTH,
+    setFilesTarget,
   } from "@pdmux/core";
   import ImpersonationBanner from "#lib/components/impersonation-banner.svelte";
   import { toast } from "svelte-sonner";
@@ -42,6 +43,8 @@
   import { trackVisualViewport } from "#lib/dashboard/visual-viewport.svelte.ts";
   import { toastOffsets } from "#lib/dashboard/toast-offset.js";
   import { type ShellView, provideShellState } from "#lib/dashboard/shell-state.svelte.ts";
+  import { provideFileLinks } from "#lib/dashboard/file-links.svelte.js";
+  import FileViewer from "#lib/dashboard/components/file-viewer.svelte";
   import {
     agentRowsFor,
     hostResources,
@@ -131,6 +134,28 @@
       relayMessages: () => relayMessages(i18n.t),
     }),
   );
+
+  /** The one file viewer of the shell, which every terminal's file links open. */
+  const fileLinks = provideFileLinks((hostId) => shell.feed.hosts.find((host) => host.id === hostId));
+
+  /**
+   * "Open in Files": the files dock shows the file where it lives, the way a click in its own
+   * listing would (`FilesDock.openFile`), and the layout remembers the place as it does for any
+   * directory the dock opens.
+   */
+  function showInFiles(hostId: string, file: string): void {
+    const parts = file.split("/");
+    parts.pop();
+    const directory = parts.join("/");
+    if (page.url.pathname !== TERMINALS_PATH) void goto(TERMINALS_PATH);
+    if (stacked.current) selectView(shell, "files");
+    else if (!shell.layout.filesOpen) shell.apply({ ...shell.layout, filesOpen: true });
+    void (async () => {
+      if (shell.files.hostId !== hostId) await shell.files.open(hostId, directory);
+      await shell.files.openFile(file);
+      shell.apply(setFilesTarget(shell.layout, shell.files.hostId, shell.files.path));
+    })();
+  }
 
   /**
    * The approval inbox, read once for the whole shell. None when runs cannot start here:
@@ -470,6 +495,8 @@
      never move the screen underneath. The hosts page, the host page and the list column's host
      menu all open it through `HostEditor`. A host deleted from its own page leaves that page. -->
 <HostEditPanel editor={hostEditor} onDeleted={(id) => { if (page.url.pathname === `/hosts/${id}`) void goto("/hosts"); }} />
+
+<FileViewer viewer={fileLinks.viewer} {t} onShowInFiles={showInFiles} />
 
 <VmPowerConfirm power={vmPower} panesOn={(hostId: string) => shell.layout.slots.filter((slot) => slot?.hostId === hostId).length} />
 <Toaster offset={toastPlacement.offset} mobileOffset={toastPlacement.mobileOffset} />

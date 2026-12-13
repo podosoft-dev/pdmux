@@ -1,6 +1,6 @@
 /**
  * The four popups (design contract §6 rule 4): a menu, a confirm, an edit panel and the settings
- * window. The menu is shadcn's `DropdownMenu` as it is; the other three are framed here, so their
+ * window — and a fifth kind beside them, the file viewer a terminal link opens (`VIEWER_CONTENT`). The menu is shadcn's `DropdownMenu` as it is; the other three are framed here, so their
  * sizes, their scrim and their phone shape are written once.
  *
  * ⚠ THE SCRIM DARKENS AND NEVER BLURS. shadcn's overlay blurs (`backdrop-blur-xs`); a blurred
@@ -46,3 +46,18 @@ export const PANEL_CONTENT = [
 
 /** Footer buttons: 32px at desktop widths, 44px and sharing the row on a phone. */
 export const FOOTER_BUTTON = "max-[899px]:h-11 max-[899px]:flex-1";
+
+/**
+ * The file viewer: one file, read-only, opened from a terminal link. Centred, at most 960px wide
+ * (48px clear of the window's edges) and `min(80vh, 900px)` high; the whole screen on a phone.
+ *
+ * ⚠ IT HOLDS NO LIST AND OPENS NOTHING ON TOP OF ITSELF. Another link replaces what it shows, and
+ * "Open in Files" closes it before the explorer takes over: a viewer is a look, not a place.
+ */
+export const VIEWER_CONTENT = [
+  "bg-popover text-popover-foreground ring-foreground/10 fixed z-50 flex flex-col overflow-hidden text-ui shadow-lg ring-1 outline-none",
+  "data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 duration-100",
+  "top-1/2 left-1/2 w-[min(960px,calc(100vw-48px))] h-[min(80vh,900px)] -translate-x-1/2 -translate-y-1/2 rounded-xl",
+  "max-[899px]:inset-0 max-[899px]:h-dvh max-[899px]:w-full max-[899px]:translate-x-0 max-[899px]:translate-y-0",
+  "max-[899px]:rounded-none max-[899px]:ring-0 max-[899px]:pb-[env(safe-area-inset-bottom)]",
+].join(" ");
