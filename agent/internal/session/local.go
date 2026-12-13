@@ -9,8 +9,19 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/state"
 )
 
+// EnvSessionRoot names an engine root explicitly, so two agents with different
+// configurations (and so different upstream identities) serve one set of
+// sessions: the desktop's embedded agent and its server link.
+// SPIKE (spike/agent-link): an environment variable to prove the idea; the
+// product change would more likely be a config field the desktop writes.
+const EnvSessionRoot = "PDMUX_SESSION_ROOT"
+
 func LocalClient(configPath, executable, version string) *Client {
-	root := state.ResolveDir(state.DirInput{Env: config.OSEnv()})
+	env := config.OSEnv()
+	if explicit := env[EnvSessionRoot]; explicit != "" && filepath.IsAbs(explicit) && !state.IsRefusedDir(explicit) {
+		return &Client{Root: filepath.Clean(explicit), Executable: executable, Version: version}
+	}
+	root := state.ResolveDir(state.DirInput{Env: env})
 	identity := "default"
 	if configPath != "" {
 		absolute, _ := filepath.Abs(configPath)
