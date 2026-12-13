@@ -17,7 +17,13 @@
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
   import DownloadIcon from "@lucide/svelte/icons/download";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import CpuIcon from "@lucide/svelte/icons/cpu";
+  import GaugeIcon from "@lucide/svelte/icons/gauge";
+  import GlobeIcon from "@lucide/svelte/icons/globe";
   import PencilIcon from "@lucide/svelte/icons/pencil";
+  import TagIcon from "@lucide/svelte/icons/tag";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import PowerIcon from "@lucide/svelte/icons/power";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -102,18 +108,18 @@
 
   const columns = $derived<DataTableColumn<HostView>[]>([
     ...(data.canManage ? [{ key: "select", label: i18n.t.dash.agent.selectAll, head: selectAllHead, class: `w-8 ${NARROW_HIDDEN}` }] : []),
-    { key: "label", label: copy.columns.name, sortable: true },
-    { key: "state", label: copy.columns.state, class: NARROW_HIDDEN },
-    ...(docked ? [] : [{ key: "address", label: copy.columns.addressOs, sortable: true, class: NARROW_HIDDEN, value: (host: HostView) => hostAddress(host) ?? "" }]),
+    { key: "label", icon: TypeIcon, label: copy.columns.name, sortable: true },
+    { key: "state", icon: CircleDotIcon, label: copy.columns.state, class: NARROW_HIDDEN },
+    ...(docked ? [] : [{ key: "address", icon: GlobeIcon, label: copy.columns.addressOs, sortable: true, class: NARROW_HIDDEN, value: (host: HostView) => hostAddress(host) ?? "" }]),
     // Sorted by the VERDICT, not the number: grouping every outdated host together is what an
     // operator looks for, and `0.9.0` vs `0.10.0` sorts as text in a way nobody means.
-    { key: "agentVersion", label: i18n.t.dash.hosts.agentVersion, sortable: true, class: NARROW_HIDDEN, value: (host) => host.agentVersionState },
-    { key: "load", label: copy.columns.load, class: NARROW_HIDDEN },
+    { key: "agentVersion", icon: TagIcon, label: i18n.t.dash.hosts.agentVersion, sortable: true, class: NARROW_HIDDEN, value: (host) => host.agentVersionState },
+    { key: "load", icon: CpuIcon, label: copy.columns.load, class: NARROW_HIDDEN },
     ...(docked
       ? []
       : [
-          { key: "usage", label: copy.columns.usage, class: NARROW_HIDDEN },
-          { key: "sessions", label: copy.columns.sessions, sortable: true, class: `w-16 text-right ${NARROW_HIDDEN}`, value: (host: HostView) => host.sessions?.length ?? 0 },
+          { key: "usage", icon: GaugeIcon, label: copy.columns.usage, class: NARROW_HIDDEN },
+          { key: "sessions", icon: SquareTerminalIcon, label: copy.columns.sessions, sortable: true, class: `w-16 text-right ${NARROW_HIDDEN}`, value: (host: HostView) => host.sessions?.length ?? 0 },
         ]),
     { key: "actions", label: "", class: "w-10" },
   ]);
