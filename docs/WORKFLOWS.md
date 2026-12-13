@@ -294,7 +294,10 @@ acceptable. It runs the Claude Code CLI once, headless, on a host and reads its 
   characters, templates as in `agent.prompt`). `choices`: 2 to 8 of `{ id, description }`; an `id`
   is lowercase letters, digits and `-`, starts with a letter, is at most 32 characters, is unique
   and is not `success` or `failure`; the `description` (1 to 300 characters) tells the model when
-  to pick it. `model` is passed through as `--model`. `command` is `claude` unless the host keeps
+  to pick it. A choice may also carry the words a person reads on its branch, shaped as an
+  approval option's: `label` (1 to 80 characters) and `labels` by language code. The editor and
+  the run's graph show them, in the reader's language, instead of the `id`; the model never sees
+  them. A new judge in the editor starts with its two answers labelled in the editor's language. `model` is passed through as `--model`. `command` is `claude` unless the host keeps
   it elsewhere. `timeoutSec` is 10 to 600, default 120.
 - **Branches.** Each choice `id` is a branch of the node, drawn and connected like an approval's
   options. The step follows the edge named by the chosen `id`.

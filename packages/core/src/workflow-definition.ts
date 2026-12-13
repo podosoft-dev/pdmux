@@ -98,7 +98,7 @@ export type WorkflowFieldKind =
 	| 'strings'
 	| 'templates'
 	| 'options'
-	/** `agent.judge`: 2 to `maxLength` answers `{ id, description }`; each id is a branch of the node. */
+	/** `agent.judge`: 2 to `maxLength` answers `{ id, description, label?, labels? }`; each id is a branch of the node. */
 	| 'judgeChoices'
 	| 'sessionRef'
 	/** Any JSON value whose strings are templates; `maxLength` bounds its serialized size. */
@@ -657,10 +657,12 @@ function parseField(
 			value.forEach((choice, index) => {
 				const choicePath = `${fieldPath}[${index}]`;
 				if (!isRecord(choice)) {
-					issues.add(choicePath, 'FIELD_INVALID', 'A choice is { id, description }', at);
+					issues.add(choicePath, 'FIELD_INVALID', 'A choice is { id, description, label?, labels? }', at);
 					return;
 				}
-				unknownKeys(choice, ['id', 'description'], choicePath, issues, at);
+				// `label` and `labels` are what a person reads on the branch, shaped as an approval
+				// option's; the id stays the branch's name and the word the model answers with.
+				unknownKeys(choice, ['id', 'description', 'label', 'labels'], choicePath, issues, at);
 				if (typeof choice.id !== 'string' || !WORKFLOW_PROGRAM_PATTERN.test(choice.id) || (BASE_CONDITIONS as readonly string[]).includes(choice.id)) {
 					issues.add(`${choicePath}.id`, 'FIELD_INVALID', 'A choice id is lowercase letters, digits and -, starts with a letter, and is not success or failure', at);
 				} else if (seen.has(choice.id)) {
@@ -671,6 +673,10 @@ function parseField(
 				if (typeof choice.description !== 'string' || choice.description.length === 0 || choice.description.length > JUDGE_DESCRIPTION_MAX) {
 					issues.add(`${choicePath}.description`, 'FIELD_INVALID', `A choice description is 1 to ${JUDGE_DESCRIPTION_MAX} characters`, at);
 				}
+				if (choice.label !== undefined && (typeof choice.label !== 'string' || choice.label.length === 0 || choice.label.length > OPTION_LABEL_LIMIT)) {
+					issues.add(`${choicePath}.label`, 'FIELD_INVALID', `A choice label is 1 to ${OPTION_LABEL_LIMIT} characters`, at);
+				}
+				if (choice.labels !== undefined) optionLabelsIssues(choice.labels, `${choicePath}.labels`, issues, at);
 			});
 			return;
 		}

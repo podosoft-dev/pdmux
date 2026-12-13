@@ -376,6 +376,23 @@ describe('agent.judge', () => {
 		expect(paths({ timeoutSec: 5 })).toContain('FIELD_INVALID nodes[1].config.timeoutSec');
 	});
 
+	it('[TC-PDFLOW-065] a choice may carry the words a person reads, shaped as an approval option, and the id stays the branch', () => {
+		const labelled = [
+			{ id: 'accept', description: 'The plan is sound', label: 'Accept', labels: { de: 'Annehmen' } },
+			{ id: 'revise', description: 'The plan needs changes' },
+		];
+		expect(issuesOf(judged({ choices: labelled }))).toEqual([]);
+		expect(edgeConditions({ type: 'agent.judge', config: { choices: labelled } })).toEqual(['success', 'failure', 'accept', 'revise']);
+		expect(approvalOptionLabel(labelled[0], 'de-DE')).toBe('Annehmen');
+		expect(approvalOptionLabel(labelled[0], 'en')).toBe('Accept');
+		expect(approvalOptionLabel(labelled[1], 'en')).toBe('revise');
+		const paths = (config: Record<string, unknown>) => issuesOf(judged(config)).map((issue) => `${issue.code} ${issue.path}`);
+		expect(paths({ choices: [{ ...choices[0], label: '' }, choices[1]] })).toContain('FIELD_INVALID nodes[1].config.choices[0].label');
+		expect(paths({ choices: [{ ...choices[0], label: 'x'.repeat(81) }, choices[1]] })).toContain('FIELD_INVALID nodes[1].config.choices[0].label');
+		expect(paths({ choices: [{ ...choices[0], labels: { korean: 'x' } }, choices[1]] })).toContain('FIELD_INVALID nodes[1].config.choices[0].labels.korean');
+		expect(paths({ choices: [{ ...choices[0], title: 'x' }, choices[1]] }).join()).toContain('nodes[1].config.choices[0].title');
+	});
+
 	it('[TC-PDFLOW-065] it names a host or a session, and needs one of them', () => {
 		expect(issuesOf(judged({ hostId: undefined })).map((issue) => issue.code)).toContain('SESSION_REF_REQUIRED');
 		expect(issuesOf(judged({ session: 'pick' })).map((issue) => issue.message).join()).toContain('a host or a session, not both');
