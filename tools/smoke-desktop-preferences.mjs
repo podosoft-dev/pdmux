@@ -91,7 +91,8 @@ try {
   await page.getByTestId("shell-user-identity").waitFor();
   assert.ok((await page.getByTestId("shell-user-identity").innerText()).includes("member@example.test"));
   assert.equal(await page.getByTestId("shell-user-admin").count(), 0);
-  assert.deepEqual(await page.getByTestId("shell-user-menu").getByRole("menuitem").allTextContents(), ["Account", "Sign out"]);
+  // Trimmed: the shared menu (`user-menu-items.svelte`) writes `<Icon /> {label}`, so each item's text starts with a space.
+  assert.deepEqual((await page.getByTestId("shell-user-menu").getByRole("menuitem").allTextContents()).map(text => text.trim()), ["Account", "Sign out"]);
   await page.screenshot({ path: join(directory, "member-menu.png"), scale: "css" });
   await page.keyboard.press("Escape"); cloudUser = { ...cloudUser, name: "Server Admin", role: "admin" };
   await page.waitForTimeout(3_200); await page.getByTestId("shell-user").click();

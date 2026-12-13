@@ -31,7 +31,8 @@ export async function verifyDesktopNavigation(page, directory, connected = false
     assert.equal(await panel.getByTestId("open-dashboard").count(), 0, "[TC-PDDESKTOP-019] modal settings has no dashboard action");
     const geometry = await panel.evaluate(node => ({ bounds: node.getBoundingClientRect().toJSON(), documentWidth: document.documentElement.scrollWidth, viewportWidth: innerWidth }));
     const backBox = await close.boundingBox();
-    const titleBox = await panel.getByRole("heading", { name: "Settings", exact: true }).boundingBox();
+    // At desktop widths the window's heading names the open tab; "Settings" heads only the phone's tab list (2026-12 redesign).
+    const titleBox = await panel.getByTestId("settings-tab-title").boundingBox();
     const navigation = await panel.getByRole("tablist").first().boundingBox();
     const content = await panel.locator('[data-testid^="settings-content-"][data-state="active"]').boundingBox();
     assert.ok(navigation && content && navigation.x + navigation.width <= content.x && content.width > 300 && content.height > 150, "[TC-PDDESKTOP-019] left tabs leave usable settings content");
