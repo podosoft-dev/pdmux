@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+## 0.21.0
+
+- A terminal pane's head is a band of its own again. It is tinted with the terminal's text
+  colour: a little on every pane, more on the pane that has the keyboard, and with the warning
+  colour on a pane that waits for an answer. Since 0.20.0 the head had the terminal's own
+  background and read as its first line, so the panes of a split ran together. Only the
+  keyboard focus changes a head; pointing at a pane does not.
+- A pane's head stays one line, whatever the names and however many tags. The session's own
+  name gives way first, then the display name, then the tags fold into a "+N" chip; a tag is
+  drawn whole or not at all. A head with tags used to wrap onto a second line that the pane cut
+  off. A phone's header is fitted the same way.
+- A computer running the desktop app stays reachable from the web after the app is closed.
+  While it is signed in to a server, the app installs a background service for the user account
+  (a systemd user unit, a launchd agent on macOS, a start-at-logon entry on Windows; no
+  administrator rights) that connects this computer to the server directly, so its terminals
+  keep answering for as long as the computer is on and its user is logged in. Until now they
+  went offline the moment the app quit. **Settings → Server connection → Keep reachable when
+  the app is closed** turns it off and shows where it stands. Signing out, switching the
+  workspace or turning the setting off removes the service and leaves running programs alone;
+  a sign-in that merely expired does not remove it. A fleet manager can block a computer from
+  its host page on the web, and allow it again.
+- The terminal arrangement follows the account. A split or a pane placed in the browser shows
+  in the desktop app and in every other open screen within a few seconds; each screen keeps
+  its own page, focus and zoom. An arrangement can be kept as a named layout (up to 12): the
+  toolbar switches between them and makes, renames and removes them, an edit is saved into the
+  layout on screen, and each device remembers which layout it shows. The built-in layout
+  cannot be removed. A phone switches between layouts and does not edit them.
+- pdmux tells you when something needs you, on the device you are at. A program that waits for
+  an answer, work that finished, a workflow approval and a notification a program raises itself
+  (OSC 9, OSC 777, OSC 99 and, if you ask for it, the bell) are shown as operating system
+  notifications by the desktop app and as browser notifications on the web; a click opens the
+  session or the run. **Settings → Notifications** chooses the kinds per device and applies at
+  once: on in the desktop app, off in a browser until you turn it on there. A session on screen
+  in a focused window is not announced. A session passes one program notification every two
+  seconds and at most 20 a minute. In a tmux session only the bell is seen. Phones are not
+  built yet; the feed they will read is described in `docs/NOTIFICATIONS.md`.
+- A path printed in a terminal is a link when it names a file on that host: resting on it
+  underlines it, a click opens the file in a viewer at the line the output named
+  (`src/app.ts:14`), and Ctrl or Cmd with the click opens it at once. It works in a shell and
+  in programs that take the mouse, such as coding agents. Relative paths are read from the
+  directory of the program in the foreground. Only files under the home directory become
+  links, and a path that names no file is left as plain text. The viewer shows what the file
+  explorer's preview shows, says so when the file went away or cannot be read, and hands over
+  to the file explorer. Web links keep working as before. Needs agent 0.1.46.
+- Agent 0.1.46: resolves printed paths for the links above, reports program notifications from
+  native sessions, and gains `pdmux-agent link install`, `link remove` and `link status` for
+  the desktop's background service. Hosts receive it when they reconnect to an updated
+  server. A session engine that is already running keeps its code until it ends, so program
+  notifications start with sessions in an engine created after the update.
+
 ## 0.20.1
 
 - Programs in a terminal no longer hold the desktop app's internal sockets and files. The agent
