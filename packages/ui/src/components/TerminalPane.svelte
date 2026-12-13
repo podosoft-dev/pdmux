@@ -288,6 +288,8 @@
 	const paneTags = $derived(slot.tags ?? []);
 	let headingBox = $state<HTMLElement | null>(null);
 	let headFit = $state<PaneHeadFit | null>(null);
+	/** The label's marks the fit gave up (`icon`, `number`), for the stylesheet. */
+	let sparedMarks = $state<string | undefined>(undefined);
 	const TAG_GAP = 4;
 	const visibleTags = $derived(headFit ? paneTags.slice(0, headFit.shown) : paneTags);
 	const hiddenTagCount = $derived(paneTags.length - visibleTags.length);
@@ -311,7 +313,24 @@
 			const label = heading.querySelector<HTMLElement>('.pdmux-pane-label');
 			if (!label) return;
 			const css = (node: Element, property: 'columnGap'): number => Number.parseFloat(getComputedStyle(node)[property]) || 0;
+			// The spared marks are drawn for the measurement (no paint in between), so they are measured, not remembered.
+			// ⚠ `fixed` is read before they are hidden again: read after, it changes with the fit, and the fit never settles.
+			const spared = label.getAttribute('data-pdmux-spared');
+			label.removeAttribute('data-pdmux-spared');
 			const fixedItems = [...label.children].filter((node) => !node.matches('.pdmux-pane-name, .pdmux-pane-original, .pdmux-pane-host') && node.getClientRects().length > 0);
+			// What the label can live without, in the order it goes: the kind icon, then the number
+			// (both are in the head's title and the list's row).
+			const spareItems = (
+				[
+					['icon', '.pdmux-pane-title-icon'],
+					['number', '.pdmux-pane-number'],
+				] as const
+			).flatMap(([mark, selector]) => {
+				const node = label.querySelector<Element>(`:scope > ${selector}`);
+				return node && node.getClientRects().length > 0 ? [{ mark, width: node.getBoundingClientRect().width }] : [];
+			});
+			const fixed = fixedItems.reduce((sum, node) => sum + node.getBoundingClientRect().width, 0);
+			if (spared !== null) label.setAttribute('data-pdmux-spared', spared);
 			const host = label.querySelector<HTMLElement>('.pdmux-pane-host');
 			const hostShown = host !== null && getComputedStyle(host).display !== 'none';
 			const chips = [...measure.querySelectorAll<HTMLElement>('[data-probe="chip"]')].map((chip) => chip.getBoundingClientRect().width);
@@ -335,7 +354,7 @@
 				room: heading.clientWidth - (pill ? pill.getBoundingClientRect().width + gap : 0),
 				gap,
 				labelGap: css(label, 'columnGap'),
-				fixed: fixedItems.reduce((sum, node) => sum + node.getBoundingClientRect().width, 0),
+				fixed,
 				fixedCount: fixedItems.length,
 				name: width('[data-probe="name"]'),
 				original: slot.label ? width('[data-probe="original"]') : 0,
@@ -344,8 +363,11 @@
 				more: width('[data-probe="more"]'),
 				tagGap: TAG_GAP,
 				activity,
+				spare: slab ? spareItems.map((item) => item.width) : [],
 			});
-			const same = headFit && headFit.form === next.form && headFit.original === next.original && headFit.shown === next.shown && headFit.more === next.more && Math.abs(headFit.nameMax - next.nameMax) < 0.5 && Math.abs(headFit.hostMax - next.hostMax) < 0.5 && Math.abs(headFit.tagsWidth - next.tagsWidth) < 0.5;
+			const marks = spareItems.slice(0, next.spared).map((item) => item.mark).join(' ') || undefined;
+			if (marks !== sparedMarks) sparedMarks = marks;
+			const same = headFit && headFit.spared === next.spared && headFit.form === next.form && headFit.original === next.original && headFit.shown === next.shown && headFit.more === next.more && Math.abs(headFit.nameMax - next.nameMax) < 0.5 && Math.abs(headFit.hostMax - next.hostMax) < 0.5 && Math.abs(headFit.tagsWidth - next.tagsWidth) < 0.5;
 			if (!same) headFit = next;
 		};
 		read();
@@ -1044,7 +1066,7 @@
 	>
 		<span class="pdmux-pane-heading" bind:this={headingBox}>
 			<span class="pdmux-pane-caption">
-			<span class="pdmux-pane-label" title={identityLabel}>
+			<span class="pdmux-pane-label" title={identityLabel} data-pdmux-spared={sparedMarks}>
 				{#if slab}
 					<!-- The same number the list's row shows, so that number has something to point at. -->
 					<span class="pdmux-pane-number" data-pdmux-pane-number>{index + 1}</span>

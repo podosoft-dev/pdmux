@@ -59,6 +59,10 @@
 - On a touch screen the pane heads in the terminal grid are 44px tall and their buttons 44px wide
   (they were 28px heads with buttons hanging out of them), and the list's search, filter and add-host
   controls are 44px targets.
+- A short pane head keeps the session's name at its 64px floor and the "+N" of its folded tags:
+  the host, then the kind icon, then the pane's number make way first. On a touch tablet the 44px
+  buttons left the head too little room, and the tags vanished with no "+N" while a mouse at the
+  same size showed "+3".
 - A session's activity says what an AI CLI is asking and how its last turn ended. While Claude
   Code or Codex waits, the host list carries the question with its options, the plan or the
   command a permission is for; once it is idle, whether the turn finished, failed or was

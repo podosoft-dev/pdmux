@@ -74,3 +74,36 @@ describe('[TC-PDUI-276] fitPaneHead gives way in the agreed order', () => {
 		expect(fitPaneHead({ ...base, chips: [], more: 0 })).toMatchObject({ shown: 0, more: false, tagsWidth: 0 });
 	});
 });
+
+describe('[TC-PDUI-282] "+N" and the name at its floor are what a short head keeps', () => {
+	// A 600px tablet on touch (2026-12-13): three 44px buttons and the state's icon leave the caption
+	// about 116px. The label carries the pane's number (16px) and the kind icon (14px).
+	const tablet: PaneHeadMeasure = {
+		room: 140, gap: 6, labelGap: 6, fixed: 30, fixedCount: 2,
+		name: 277, original: 0, host: 33, chips: [74, 49, 104], more: 22, tagGap: 4,
+		activity: { full: 120, word: 60, icon: 18 }, spare: [14, 16],
+	};
+	it('lets the host, then the kind icon, then the number go before "+N"', () => {
+		const fit = fitPaneHead(tablet);
+		expect(fit.more || fit.shown > 0, 'the tags vanished').toBe(true);
+		expect(fit.nameMax).toBeGreaterThanOrEqual(64);
+		expect(fit.hostMax).toBe(0);
+		expect(fit.spared).toBeGreaterThanOrEqual(1);
+	});
+	it('drops only as many marks as it needs, and none with room', () => {
+		// Caption = room - 6 - 18. With both marks the line needs 30 + 64 + 12 + 6 + 22 = 134px.
+		expect(fitPaneHead({ ...tablet, room: 145 }).spared).toBe(1);
+		expect(fitPaneHead({ ...tablet, room: 130 }).spared).toBe(2);
+		expect(fitPaneHead({ ...tablet, room: 400 }).spared).toBe(0);
+	});
+	it('without marks to drop the host still goes before "+N"', () => {
+		const fit = fitPaneHead({ ...tablet, spare: [], fixed: 0, fixedCount: 0, room: 24 + 64 + 6 + 22 + 6 });
+		expect(fit.more).toBe(true);
+		expect(fit.hostMax).toBe(0);
+	});
+	it('keeps the name at its floor when not even "+N" fits beside it', () => {
+		const fit = fitPaneHead({ ...tablet, room: 100 });
+		expect(fit).toMatchObject({ shown: 0, more: false });
+		expect(fit.nameMax).toBeGreaterThanOrEqual(64);
+	});
+});

@@ -61,6 +61,12 @@ export interface PaneHeadMeasure {
 	tagGap: number;
 	/** The chip's width in each form, or null when the pane shows no state. */
 	activity: Readonly<Record<ActivityForm, number>> | null;
+	/**
+	 * Widths of fixed items of the label that may go, in the order they go (marks the head can live
+	 * without, such as the kind icon). Each is counted in `fixed` and `fixedCount`; its gap goes with it.
+	 * They are the last to give way: only when the name at its floor and "+N" do not fit beside them.
+	 */
+	spare?: readonly number[];
 }
 
 export interface PaneHeadFit {
@@ -74,6 +80,8 @@ export interface PaneHeadFit {
 	more: boolean;
 	/** Width of the tags' box: the shown chips and "+N", or 0. */
 	tagsWidth: number;
+	/** How many of the `spare` items, from the first, are not drawn. */
+	spared: number;
 }
 
 /**
@@ -82,39 +90,64 @@ export interface PaneHeadFit {
  * ellipsis down to a share of the room (`min(its width, max(64px, 45%))`); then the tags fold into
  * "+N"; only then the name goes down to its 64px floor. The host keeps a floor of 48px. The state
  * chip steps down in whole forms (word and details, word, icon) while the name keeps its share.
+ *
+ * ⚠ THE NAME AT ITS FLOOR AND "+N" ARE WHAT THE LINE KEEPS. When even they do not fit, the host goes
+ * below its floor, then the `spare` items go one at a time (2026-12-13, a 600px tablet on touch: 44px
+ * buttons left the caption 116px, and the "+3" disappeared while the label kept its icon). Only a line
+ * too short for the name at its floor and "+N" with every spare gone loses "+N".
  */
 export function fitPaneHead(m: PaneHeadMeasure): PaneHeadFit {
-	const hasTags = m.chips.length > 0;
-	const labelWidth = (name: number, original: number, host: number): number => {
-		const parts = [name, original, host].filter((width) => width > 0);
-		return m.fixed + parts.reduce((sum, width) => sum + width, 0) + m.labelGap * Math.max(0, m.fixedCount + parts.length - 1);
-	};
-	const hostMin = Math.min(m.host, PANE_HOST_FLOOR);
-	// The share is of the room the label's name can have: the room less what is always there.
-	const share = (room: number): number => {
-		const labelRoom = room - m.fixed - hostMin - m.labelGap * (m.fixedCount + 1);
-		return Math.min(m.name, Math.max(PANE_NAME_FLOOR, PANE_NAME_SHARE * labelRoom));
-	};
+	const spare = m.spare ?? [];
+	const form = activityForm(m);
+	const tries = [0, ...spare.map((_, index) => index + 1)].map((spared) => {
+		const dropped = spare.slice(0, spared).reduce((sum, width) => sum + width, 0);
+		const fit = fitLine({ ...m, fixed: m.fixed - dropped, fixedCount: m.fixedCount - spared }, form);
+		return { ...fit, result: { ...fit.result, spared } };
+	});
+	// The fewest spares gone that keeps the name's floor and "+N"; failing that, the name's floor alone.
+	const chosen = tries.find((fit) => fit.keeps) ?? tries.find((fit) => fit.keepsName) ?? tries[tries.length - 1]!;
+	return chosen.result;
+}
 
-	// The state chip: the widest form that still leaves the caption its share of the room.
-	let form: ActivityForm | null = null;
-	let captionRoom = m.room;
-	if (m.activity) {
-		// The caption's share: the name at its share, the host at its floor and, with tags, one whole chip
-		// and "+N" (a head that shows only "+6" has lost its tags to the chip).
-		const needed = labelWidth(share(m.room), 0, hostMin) + (hasTags ? m.gap + m.chips[0]! + m.tagGap + m.more : 0);
-		form = 'icon';
-		for (const candidate of ['full', 'word'] as const) {
-			if (m.room - m.gap - m.activity[candidate] >= needed) {
-				form = candidate;
-				break;
-			}
-		}
-		captionRoom = m.room - m.gap - m.activity[form];
+/** The label's width: its fixed items, the parts that are there, and the gaps between them. */
+function labelWidthOf(m: PaneHeadMeasure, name: number, original: number, host: number): number {
+	const parts = [name, original, host].filter((width) => width > 0);
+	return m.fixed + parts.reduce((sum, width) => sum + width, 0) + m.labelGap * Math.max(0, m.fixedCount + parts.length - 1);
+}
+
+/** The name's share of a room: the room less what is always there. */
+function nameShare(m: PaneHeadMeasure, room: number): number {
+	const labelRoom = room - m.fixed - Math.min(m.host, PANE_HOST_FLOOR) - m.labelGap * (m.fixedCount + 1);
+	return Math.min(m.name, Math.max(PANE_NAME_FLOOR, PANE_NAME_SHARE * labelRoom));
+}
+
+/** The state chip: the widest form that still leaves the caption its share of the room (every item drawn). */
+function activityForm(m: PaneHeadMeasure): ActivityForm | null {
+	if (!m.activity) return null;
+	// The caption's share: the name at its share, the host at its floor and, with tags, one whole chip
+	// and "+N" (a head that shows only "+6" has lost its tags to the chip).
+	const needed = labelWidthOf(m, nameShare(m, m.room), 0, Math.min(m.host, PANE_HOST_FLOOR)) + (m.chips.length > 0 ? m.gap + m.chips[0]! + m.tagGap + m.more : 0);
+	for (const candidate of ['full', 'word'] as const) {
+		if (m.room - m.gap - m.activity[candidate] >= needed) return candidate;
 	}
+	return 'icon';
+}
+
+/**
+ * One try at the line with the label's fixed items as given. `keepsName` says whether the name fits at
+ * its floor, `keeps` whether "+N" (or a chip) fits beside it too.
+ */
+function fitLine(m: PaneHeadMeasure, form: ActivityForm | null): { result: PaneHeadFit; keeps: boolean; keepsName: boolean } {
+	const hasTags = m.chips.length > 0;
+	const labelWidth = (name: number, original: number, host: number): number => labelWidthOf(m, name, original, host);
+	let hostMin = Math.min(m.host, PANE_HOST_FLOOR);
+	const share = (room: number): number => nameShare(m, room);
+	const captionRoom = m.activity && form ? m.room - m.gap - m.activity[form] : m.room;
+	const floorName = Math.min(m.name, PANE_NAME_FLOOR);
 
 	const tagsPart = (width: number): number => (width > 0 ? m.gap + width : 0);
 	let original = false;
+	let nameAtFloor = false;
 	let tags: PaneTagFit = { shown: 0, more: false };
 	const everyChip = hasTags ? m.chips.reduce((sum, width) => sum + width, 0) + m.tagGap * (m.chips.length - 1) : 0;
 	if (labelWidth(m.name, m.original, m.host) + tagsPart(everyChip) <= captionRoom) {
@@ -123,9 +156,17 @@ export function fitPaneHead(m: PaneHeadMeasure): PaneHeadFit {
 	} else if (labelWidth(m.name, 0, m.host) + tagsPart(everyChip) <= captionRoom) {
 		tags = { shown: m.chips.length, more: false };
 	} else if (hasTags) {
-		const budget = (name: number): number => captionRoom - m.gap - labelWidth(name, 0, hostMin);
-		tags = fitPaneTags(m.chips, budget(share(captionRoom)), m.tagGap, m.more);
-		if (tags.shown === 0 && !tags.more) tags = fitPaneTags(m.chips, budget(Math.min(m.name, PANE_NAME_FLOOR)), m.tagGap, m.more);
+		const budget = (name: number, host: number): number => captionRoom - m.gap - labelWidth(name, 0, host);
+		tags = fitPaneTags(m.chips, budget(share(captionRoom), hostMin), m.tagGap, m.more);
+		if (tags.shown === 0 && !tags.more) {
+			nameAtFloor = true;
+			tags = fitPaneTags(m.chips, budget(floorName, hostMin), m.tagGap, m.more);
+		}
+		// The host goes below its floor before "+N" goes.
+		if (tags.shown === 0 && !tags.more) {
+			hostMin = 0;
+			tags = fitPaneTags(m.chips, budget(floorName, 0), m.tagGap, m.more);
+		}
 	}
 	const usedTags = tags.shown > 0 ? m.chips.slice(0, tags.shown).reduce((sum, width) => sum + width, 0) + m.tagGap * (tags.shown - 1) : 0;
 	const tagsWidth = usedTags + (tags.more ? (tags.shown > 0 ? m.tagGap : 0) + m.more : 0);
@@ -136,8 +177,10 @@ export function fitPaneHead(m: PaneHeadMeasure): PaneHeadFit {
 	const hostOne = m.host > 0 ? 1 : 0;
 	const overhead = labelWidth(nameOne, kept, hostOne) - nameOne - hostOne;
 	const avail = captionRoom - tagsPart(tagsWidth) - overhead;
-	const nameKeeps = tags.shown > 0 || tags.more ? share(captionRoom) : Math.min(m.name, PANE_NAME_FLOOR);
+	const nameKeeps = (tags.shown > 0 || tags.more) && !nameAtFloor ? share(captionRoom) : floorName;
 	const nameMax = Math.min(m.name, Math.max(nameKeeps, avail - hostMin));
 	const hostMax = Math.max(0, Math.min(m.host, avail - nameMax));
-	return { form, original, nameMax, hostMax, shown: tags.shown, more: tags.more, tagsWidth };
+	const keepsName = labelWidth(floorName, 0, 0) <= captionRoom;
+	const keeps = keepsName && (hasTags ? tags.shown > 0 || tags.more : true);
+	return { result: { form, original, nameMax, hostMax, shown: tags.shown, more: tags.more, tagsWidth, spared: 0 }, keeps, keepsName };
 }

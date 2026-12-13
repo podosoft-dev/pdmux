@@ -2493,6 +2493,13 @@ button.pdmux-card-pane:focus-visible {
 	color: var(--pdmux-muted);
 }
 
+/* The label's spare marks go last, and only when the name at its floor and "+N" do not fit beside
+   them (`fitPaneHead`, `spare`): a 600px tablet's 44px buttons left the caption 116px. */
+.pdmux-pane-label[data-pdmux-spared~='icon'] > .pdmux-pane-title-icon,
+.pdmux-pane-label[data-pdmux-spared~='number'] > .pdmux-pane-number {
+	display: none;
+}
+
 .pdmux-pane-index {
 	flex: none;
 	color: var(--pdmux-muted);

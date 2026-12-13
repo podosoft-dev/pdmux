@@ -253,4 +253,32 @@ test.describe('pane head', () => {
 			}
 		}
 	});
+
+	/**
+	 * "+N" is not the part that goes (2026-12-13, capture of a 600px tablet on touch). The pane's 44px
+	 * buttons left the caption about 116px; the name kept its 64px floor beside the kind icon and the
+	 * number, and the tags vanished with no "+N", while a mouse at the same size showed "+3". Now the
+	 * host, then the kind icon, then the number give way so the name at its floor and "+N" stay
+	 * (`fitPaneHead`, `spare`). The harness head has five buttons, so these pane widths give the
+	 * tablet's caption.
+	 */
+	for (const [pointer, widths] of [['mouse', [285, 300]], ['touch', [400, 420]]] as const) {
+		test.describe(`${pointer}`, () => {
+			test.use({ hasTouch: pointer === 'touch' });
+			test(`[TC-PDUI-282] a short head keeps the name at its floor and "+N", and the marks go first (${pointer})`, async ({ page }) => {
+				for (const width of widths) {
+					await open(page, `w=${width}&tags=3&name=46`, width);
+					const probe = await probeHead(page);
+					expect(probe.chips.length + (probe.more ? 1 : 0), `p1 at ${width}px (${pointer}): the head lost its tags: no chip and no "+N"`).toBeGreaterThanOrEqual(1);
+					expect(probe.nameWidth, `p1 at ${width}px (${pointer}): the name is under its 64px floor`).toBeGreaterThanOrEqual(63.5);
+					expect(probe.moreInside, `p1 at ${width}px (${pointer}): "+N" is cut`).toBe(true);
+					expect(probe.outside, `p1 at ${width}px (${pointer}): drawn outside the head`).toEqual([]);
+				}
+				// With room the marks stay.
+				await open(page, 'w=700&tags=3&name=46', 700);
+				expect(await page.locator('[data-pdmux-pane="p1"] .pdmux-pane-label').getAttribute('data-pdmux-spared')).toBeNull();
+				await expect(page.locator('[data-pdmux-pane="p1"] .pdmux-pane-label > .pdmux-pane-number')).toBeVisible();
+			});
+		});
+	}
 });
