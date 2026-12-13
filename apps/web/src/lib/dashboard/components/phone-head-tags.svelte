@@ -38,7 +38,7 @@
 </script>
 
 <!-- The box takes what the name leaves; its chips are positioned inside it and add no width of their own. -->
-<span class="relative h-[18px] min-w-0 flex-1 overflow-hidden" bind:this={box} data-testid="phone-session-tags" data-tags-ready={fit ? "true" : undefined}>
+<span class="relative h-[18px] min-w-9 flex-1 overflow-hidden" bind:this={box} data-testid="phone-session-tags" data-tags-ready={fit ? "true" : undefined}>
   <span class="absolute top-0 left-0 flex h-[18px] w-max items-center gap-1" style:visibility={fit ? "visible" : "hidden"}>
     {#each shown as tag (tag.name + tag.color)}
       <span class="pdmux-pane-tag" title={tag.name} style:background-color={tag.color} style:color={terminalTagForeground(tag.color, tag.textColor)}>{tag.name}</span>

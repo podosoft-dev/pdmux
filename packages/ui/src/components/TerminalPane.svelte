@@ -287,6 +287,12 @@
 		const read = (): void => {
 			const measure = heading.querySelector<HTMLElement>('[data-pdmux-measure]');
 			if (!measure) return;
+			// A head that is not drawn (a phone draws the page's header instead) has no widths to fit:
+			// nothing is folded there, so its tags and name stay whole for whoever reads the DOM.
+			if (heading.clientWidth === 0) {
+				if (headFit) headFit = null;
+				return;
+			}
 			const width = (selector: string, root: ParentNode = measure): number => root.querySelector<HTMLElement>(selector)?.getBoundingClientRect().width ?? 0;
 			const label = heading.querySelector<HTMLElement>('.pdmux-pane-label');
 			if (!label) return;

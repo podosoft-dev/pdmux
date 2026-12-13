@@ -306,13 +306,17 @@ finally:
       const phone = await mobile.newPage();
       await ready(phone, "/terminals");
       await phone.getByTestId("shell-tab-terminal").click();
-      await expect(phone.locator(".pdmux-pane-tag")).toHaveText("\uc6b4\uc601");
-      await expect(phone.locator(".pdmux-pane-tag")).toHaveCSS("color", "rgb(253, 224, 71)");
+      const phoneTag = phone.getByTestId("phone-session-tags").locator(".pdmux-pane-tag:not(.pdmux-pane-tag-more)");
+      await expect(phoneTag).toHaveText("\uc6b4\uc601");
+      await expect(phoneTag).toHaveCSS("color", "rgb(253, 224, 71)");
       const phonePane = phone.locator(`[data-pdmux-pane="${slot.id}"]`);
       // A phone draws the pane's actions in its header, not on the pane.
       const phoneMore = phone.getByTestId("phone-pane-actions").locator("[data-pdmux-pane-more]");
       await phoneGeometry(phone, phonePane);
-      await expect(phone.getByTestId("phone-session-name")).toHaveText("manager-work");
+      // The phone's header shows the display name the person gave the pane, and the session's own name
+      // (just renamed) stays in the header's accessible name.
+      await expect(phone.getByTestId("phone-session-name")).toHaveText("\uacb0\uc81c API \uc791\uc5c5");
+      await expect(phone.getByTestId("phone-session-button")).toHaveAttribute("aria-label", /manager-work/);
       await phoneMore.click();
       await phone.locator("[data-pdmux-rename-session]").click();
       const phoneRename = phone.getByTestId("session-rename-dialog");

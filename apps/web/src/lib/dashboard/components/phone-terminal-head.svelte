@@ -113,10 +113,11 @@
     onclick={() => (open = true)}
   >
     {#if current?.activity?.ai}<SparklesIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{:else}<SquareTerminalIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{/if}
-    <!-- With tags the name and host keep at most 55% of the button, so the tags have the rest. -->
-    <span class={["flex h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden", tags.length > 0 && "max-w-[55%]"]} data-testid="phone-session-label">
+    <!-- With tags the name and host keep at most 40% of the button, so the tags have the rest. -->
+    <span class={["flex h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden", tags.length > 0 && "max-w-[40%]"]} data-testid="phone-session-label">
       <span class="text-foreground max-w-full min-w-0 truncate text-sm leading-5 font-medium" data-testid="phone-session-name">{label || current?.name || copy.phone.noSession}</span>
-      {#if current}<span class="text-muted-foreground text-xs leading-5 whitespace-nowrap" data-testid="phone-session-host">{current.hostName}</span>{/if}
+      <!-- With tags the host is left to the accessible name and the session sheet: the chips are worth more of the line. -->
+      {#if current && tags.length === 0}<span class="text-muted-foreground text-xs leading-5 whitespace-nowrap" data-testid="phone-session-host">{current.hostName}</span>{/if}
     </span>
     {#if tags.length > 0}<PhoneHeadTags {tags} />{/if}
     <ChevronDownIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />

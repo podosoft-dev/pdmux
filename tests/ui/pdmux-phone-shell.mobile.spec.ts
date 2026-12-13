@@ -224,3 +224,54 @@ test("[TC-PDWEB-113] the session sheet's rows have the list's menu: rename in pl
   await expect(confirm).toBeHidden();
   await expect(page.getByTestId("phone-session-name")).toHaveText(workerSession());
 });
+
+test("[TC-NEW-A5] a named and tagged session shows its display name and whole tag chips on one 44px line", async ({ page, request }) => {
+  const hosts = (await (await request.get("/api/hosts")).json()) as HostRow[];
+  const host = hosts.find((row) => row.online && row.enabled) ?? hosts.find((row) => row.enabled)!;
+  const tags = [
+    { name: "on-call", color: "#f59e0b" },
+    { name: "canary", color: "#16a34a" },
+    { name: "production-eu-west-1", color: "#e11d48" },
+    { name: "customer-facing-checkout", color: "#0ea5e9" },
+  ];
+  await mockWorkflowsSwitch(page, false);
+  // A long name with four tags, then a short name with two short tags: the second has room for whole chips.
+  for (const [width, label, shown] of [[320, "Checkout API release train", tags], [390, "Checkout API release train", tags], [390, "Checkout", tags.slice(0, 2)]] as const) {
+    const slot = { id: "phone-shell", hostId: host.id, kind: "new", session: workerSession(), label, tags: shown };
+    await writeLayout(request, { name: saved?.name ?? "default", isDefault: true, payload: { mode: "split4", page: 0, slots: [slot], focusId: slot.id, zoomId: null } });
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
+    await ready(page, "/terminals");
+    const head = page.getByTestId("phone-terminal-head");
+    await expect(page.getByTestId("phone-session-name")).toHaveText(label);
+    // The relay on a worktree's port may flap a "reconnecting" notice that takes the line's width; it is not what is measured.
+    await page.addStyleTag({ content: "[data-testid='phone-notice'] { display: none !important; }" });
+    await expect(page.getByTestId("phone-session-tags")).toHaveAttribute("data-tags-ready", "true");
+    const probe = await head.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const tagsBox = element.querySelector<HTMLElement>("[data-testid='phone-session-tags']")!.getBoundingClientRect();
+      const chips = [...element.querySelectorAll<HTMLElement>("[data-testid='phone-session-tags'] .pdmux-pane-tag:not(.pdmux-pane-tag-more)")].filter((chip) => !chip.closest("[data-tags-measure]"));
+      const more = element.querySelector<HTMLElement>("[data-testid='phone-session-tags-more']");
+      const drawn = [...element.querySelectorAll("*")].filter((node) => !node.closest("[data-tags-measure]") && node.getClientRects().length > 0);
+      return {
+        height: box.height,
+        outside: drawn.filter((node) => { const r = node.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5; }).map((node) => node.getAttribute("class") ?? node.tagName),
+        chips: chips.map((chip) => ({ text: chip.textContent, right: chip.getBoundingClientRect().right, height: chip.getBoundingClientRect().height })),
+        tagsRight: tagsBox.right,
+        more: more?.textContent ?? null,
+        label: element.querySelector("[data-testid='phone-session-button']")?.getAttribute("aria-label") ?? "",
+      };
+    });
+    expect(probe.height, `${width}px: the head keeps its 44px`).toBe(44);
+    expect(probe.outside.filter((name) => !name.includes("text-muted-foreground")), `${width}px: nothing is clipped by the head`).toEqual([]);
+    // 390px has room for a whole chip; at 320px the name takes its share and "+N" may be all that fits.
+    expect(probe.chips.length + (probe.more ? 1 : 0), `${width}px: a chip or "+N" shows`).toBeGreaterThanOrEqual(1);
+    if (shown.length === 2) expect(probe.chips.length, "a short name and two short tags: whole chips show").toBe(2);
+    for (const chip of probe.chips) {
+      expect(chip.right, `${width}px: chip ${chip.text} is whole inside its box`).toBeLessThanOrEqual(probe.tagsRight + 0.5);
+      expect(chip.height).toBe(18);
+    }
+    if (probe.chips.length < shown.length) expect(probe.more, `${width}px: +N counts the folded tags`).toBe(`+${shown.length - probe.chips.length}`);
+    expect(probe.label, `${width}px: the accessible name lists every tag`).toContain(shown[shown.length - 1]!.name);
+    await head.screenshot({ path: test.info().outputPath(`named-${width}-${shown.length}.png`) });
+  }
+});
