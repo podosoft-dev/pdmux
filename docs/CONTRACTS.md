@@ -565,6 +565,13 @@ refusals apply unchanged (409 `HOST_FILES_UNSUPPORTED`, 409 `HOST_DISABLED`, 409
 is away). A host that does not answer within 2 s is a 200 with every `file` `null`. An entry
 whose `path` is not the one asked at its position is read as `null`.
 
+The terminal asks on hover (one request per line the pointer rests on, each answer cached for
+15 s), so the route has a request budget of its own: `GET /hosts/:hostId/files/resolve` counts
+against the `file-resolve` budget, 240 requests a minute per caller (API key, signed-in user, or
+client address), not against the general `RATE_LIMIT_MAX`, so reading a busy terminal cannot
+leave the dashboard's own requests with 429s. A spent budget is 429 `RATE_LIMIT_EXCEEDED` with
+`Retry-After`. The API registers it in `apps/api/src/app.extensions.ts` (`FILE_RESOLVE_BUDGET`).
+
 ---
 
 ## C6-4. Managed HTTP exposure connector

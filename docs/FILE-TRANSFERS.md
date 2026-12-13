@@ -134,7 +134,8 @@ Transfer requests have a request budget of their own: every route under
 caller (API key, signed-in user, or client address), not against the general `RATE_LIMIT_MAX`. An
 upload sends one request at a time, two per 1 MiB chunk and three more per file, so the budget allows
 about 50 MiB/s of large files or 20 small files a second. The API registers it in
-`apps/api/src/app.extensions.ts` (`FILE_TRANSFER_BUDGET`). When a request is refused with 429 (a request
+`apps/api/src/app.extensions.ts` (`FILE_TRANSFER_BUDGET`; the path resolve route's `file-resolve`
+budget, `docs/CONTRACTS.md`, is registered beside it). When a request is refused with 429 (a request
 budget is spent) or 503 (the API or one of its dependencies is briefly unavailable), the upload waits
 and continues instead of pausing: it
 waits for `Retry-After`, and at least 1 s doubling with each refusal in a row up to a minute, then
