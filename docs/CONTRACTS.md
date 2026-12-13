@@ -511,6 +511,60 @@ is a different axis from §4's read-only git rather than an exception to it — 
   for command arguments. The audit entry records that a file was written or removed and
   where, and nothing else.
 
+### Which printed paths are files (`fsResolve` / `fsResolved`)
+
+A terminal asks which of the paths a program printed are files the files view can open.
+
+```
+server -> agent   { type: 'fsResolve',  requestId, session, paths[] }
+agent  -> server  { type: 'fsResolved', resolved: { requestId, entries: [{ path, file }] } }
+```
+
+`session` is the reference a terminal pane attaches with: a native session id (a UUID) or a
+tmux session id (`$3`). A session name is not accepted. `paths` are the candidates as printed,
+1 to `FS_RESOLVE_CAPS.maxPaths` (8), each up to `maxPathChars` (512). The answer has one entry
+per path, in order; `file` is the home-relative path `fsRead` accepts, or `null`.
+
+⚠ **THE ONE FILES REQUEST WHOSE PATHS ARE NOT HOME-RELATIVE.** A program prints paths
+relative to where it runs, which only the host knows. The agent reads a relative candidate
+against the session's directory, in this order:
+
+| Session | Directory |
+|---|---|
+| native, Linux | the foreground process group's `/proc/<pgid>/cwd`, else the shell's, else the started directory. The foreground group comes from the session helper, or from `tpgid` in `/proc/<shell>/stat` when the helper is too old to say. |
+| native, macOS | the same order. A process's directory is read with `lsof -a -p <pid> -d cwd -Fn` (the agent builds without cgo, so `proc_pidinfo` is out of reach) and reused for 2 s. |
+| native, Windows | the started directory only: there is no cheap way to read another process's directory. |
+| tmux | `#{pane_current_path}` of the session's active pane (tmux reads the foreground process's directory itself), else `#{session_path}`. |
+
+The started directory is the one recorded for the session in the helper's restore record;
+none recorded means the home. The lookup needs nothing new from the helper, so an agent
+update answers for sessions a helper started weeks before.
+
+⚠ **OUTSIDE THE HOME IS DECIDED ON THE STRING, BEFORE THE DISK IS TOUCHED.** `~` and `~/x`
+are the home; an absolute path stays absolute; every candidate is cleaned first, so
+`a/../../etc` is `/etc` rather than a walk out and back in. Only what is then inside the home
+by name reaches the `os.Root` handle, which still refuses a symlink that leaves the tree. The
+result must be a regular file the agent can open. Missing, a directory, outside the home,
+refused by the fence, unreadable and an unknown session are all `null` and are **not told
+apart**: telling them apart would make this an existence oracle for the rest of the disk.
+
+⚠ **BOUNDED.** The agent answers the whole request within `FS_RESOLVE_CAPS.budgetMs` (250 ms),
+base directory included; a path not answered in time is `null`. Paths are not logged.
+
+⚠ **NOT A CAPABILITY, A VERSION.** `hello.capabilities` is closed and an older server refuses
+a hello with a member it does not know, so the server sends `fsResolve` only to an agent with
+`files` **and** a version at or above `FS_RESOLVE_MIN_AGENT` (0.1.46). An older agent would
+ignore the frame; it is refused with `HOST_FILES_UNSUPPORTED` before anything is sent. An
+older server never sends the frame, so a newer agent never answers one it did not ask for.
+
+HTTP: `GET /hosts/:hostId/files/resolve?session=<ref>&path=<p1>&path=<p2>…` answers
+`{ entries: [{ path, file }] }` in the order asked, behind the same guard and scope as
+`GET /hosts/:hostId/files`. A query past the caps is 400 `FILE_RESOLVE_INVALID`. The files
+refusals apply unchanged (409 `HOST_FILES_UNSUPPORTED`, 409 `HOST_DISABLED`, 409
+`HOST_OFFLINE`, 429 `HOST_FILES_BUSY`; 503 `DESKTOP_OFFLINE` for a shared desktop host that
+is away). A host that does not answer within 2 s is a 200 with every `file` `null`. An entry
+whose `path` is not the one asked at its position is read as `null`.
+
 ---
 
 ## C6-4. Managed HTTP exposure connector
