@@ -17,7 +17,7 @@ import (
 	xterm "golang.org/x/term"
 )
 
-const sessionHelp = "Usage: pdmux-agent session new|attach|list|terminate|history [name] [--config path] [--root path] [--json]\n       pdmux-agent session state|send|start <name> (see `pdmux-agent session state --help`)\nDetach: Ctrl+] d. History: Ctrl+] [ / ]. Pan: Ctrl+] arrows. Follow: Ctrl+] f. Literal prefix: Ctrl+] Ctrl+].\n"
+const sessionHelp = "Usage: pdmux-agent session new|attach|list|terminate|history [name] [--config path] [--root path] [--json]\n       pdmux-agent session state|send|start <name> (see `pdmux-agent session state --help`)\n       pdmux-agent session root [--config path]   print the engine root this config uses\nDetach: Ctrl+] d. History: Ctrl+] [ / ]. Pan: Ctrl+] arrows. Follow: Ctrl+] f. Literal prefix: Ctrl+] Ctrl+].\n"
 
 func commandSessions(ctx context.Context, argv []string, deps Deps) int {
 	if len(argv) > 0 && (argv[0] == "state" || argv[0] == "send" || argv[0] == "start") {
@@ -53,10 +53,20 @@ func commandSessions(ctx context.Context, argv []string, deps Deps) int {
 			name = argv[i]
 		}
 	}
-	configuration = resolve(Args{Config: configuration}, deps).ConfigPath
-	client := session.LocalClient(configuration, deps.Executable, AgentVersion)
+	resolved := resolve(Args{Config: configuration}, deps)
+	client := session.LocalClient(resolved.ConfigPath, resolved.SessionRoot, deps.Executable, AgentVersion)
 	if root != "" {
 		client.Root = root
+	}
+	if action == "root" {
+		// For the desktop: the root its link's config must name, so it never
+		// re-implements the per-config hash (session.RootFor).
+		if name != "" {
+			fmt.Fprint(deps.Stderr, sessionHelp)
+			return exitRefused
+		}
+		fmt.Fprintln(deps.Stdout, client.Root)
+		return exitOK
 	}
 	if action == "serve" {
 		if root == "" {

@@ -272,3 +272,32 @@ func assertURL(t *testing.T, input, want string) {
 		t.Fatalf("ToWebSocketURL(%q) = %q, want %q", input, got, want)
 	}
 }
+
+func TestLinkFields(t *testing.T) {
+	t.Run("[TC-NEW-B1-2] sessionRoot and role come from the file, and an unusable one is dropped with a warning", func(t *testing.T) {
+		read := func(text string) Resolved {
+			return Resolve(Input{Env: map[string]string{}, Candidates: []string{"/c/link.json"},
+				ReadFile: func(string) (string, bool) { return text, true }})
+		}
+		good := read(`{"server":"https://s","token":"t","role":"link","sessionRoot":"/home/a/.local/state/pdmux/sessions/abc/"}`)
+		if good.Role != RoleLink || good.SessionRoot != "/home/a/.local/state/pdmux/sessions/abc" || len(good.Warnings) != 0 {
+			t.Fatalf("got %+v", good)
+		}
+		for _, bad := range []string{`"relative/engines"`, `"/proc/self"`, `""`, `42`} {
+			resolved := read(`{"server":"https://s","token":"t","sessionRoot":` + bad + `}`)
+			if resolved.SessionRoot != "" || !strings.Contains(strings.Join(resolved.Warnings, " "), "sessionRoot") || resolved.Token != "t" {
+				t.Errorf("sessionRoot %s: %+v", bad, resolved)
+			}
+		}
+		other := read(`{"server":"https://s","token":"t","role":"host"}`)
+		if other.Role != "" || !strings.Contains(strings.Join(other.Warnings, " "), "role") {
+			t.Fatalf("role host: %+v", other)
+		}
+		// Neither has an environment layer: a variable does not make an agent a link.
+		plain := Resolve(Input{Env: map[string]string{"PDMUX_ROLE": "link", "PDMUX_SESSION_ROOT": "/x"}, Candidates: []string{"/c/a.json"},
+			ReadFile: func(string) (string, bool) { return `{"server":"https://s","token":"t"}`, true }})
+		if plain.Role != "" || plain.SessionRoot != "" {
+			t.Fatalf("environment changed the role or root: %+v", plain)
+		}
+	})
+}

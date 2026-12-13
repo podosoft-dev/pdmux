@@ -6,18 +6,23 @@ import (
 )
 
 func TestLocalClientRoot(t *testing.T) {
-	t.Run("[TC-NEW-B1] an explicit engine root is shared by agents with different configs", func(t *testing.T) {
+	t.Run("[TC-NEW-B1-1] a config's sessionRoot is shared by agents with different configs", func(t *testing.T) {
 		shared := filepath.Join(t.TempDir(), "engines")
 		t.Setenv("PDMUX_STATE_DIR", t.TempDir())
-		t.Setenv(EnvSessionRoot, shared)
-		one := LocalClient(filepath.Join(t.TempDir(), "agent.json"), "", "0.1.0")
-		two := LocalClient(filepath.Join(t.TempDir(), "link.json"), "", "0.1.0")
-		if one.Root != shared || two.Root != shared {
-			t.Fatalf("roots = %q, %q, want both %q", one.Root, two.Root, shared)
+		embedded := filepath.Join(t.TempDir(), "agent.json")
+		link := filepath.Join(t.TempDir(), "link.json")
+		// Without a root each config has its own engines.
+		if RootFor(embedded, "") == RootFor(link, "") {
+			t.Fatal("two configs without a sessionRoot share an engine root")
 		}
-		t.Setenv(EnvSessionRoot, "relative/engines")
-		if got := LocalClient("agent.json", "", "0.1.0").Root; got == "relative/engines" {
-			t.Fatalf("a relative root was accepted: %q", got)
+		// The link names the embedded agent's root and lands on it.
+		one := LocalClient(embedded, "", "", "0.1.0")
+		two := LocalClient(link, one.Root, "", "0.1.0")
+		if two.Root != one.Root {
+			t.Fatalf("link root = %q, want the embedded agent's %q", two.Root, one.Root)
+		}
+		if got := LocalClient(link, shared+"/", "", "0.1.0").Root; got != shared {
+			t.Fatalf("explicit root = %q, want %q", got, shared)
 		}
 	})
 }

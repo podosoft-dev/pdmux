@@ -63,6 +63,10 @@ type DaemonConfig struct {
 	ConfigPath string
 	// DispatchOff refuses automated input into this host's sessions.
 	DispatchOff bool
+	// SessionRoot is the config's explicit engine root, empty for the default.
+	SessionRoot string
+	// Role is config.RoleLink for the desktop's server link, empty otherwise.
+	Role string
 }
 
 // DaemonFunc is the runtime `run` starts. It returns when ctx is cancelled.
@@ -240,6 +244,8 @@ func commandRun(ctx context.Context, args Args, deps Deps) int {
 		// a candidate binary has to prove it can still read.
 		ConfigPath:  resolved.ConfigPath,
 		DispatchOff: resolved.DispatchOff,
+		SessionRoot: resolved.SessionRoot,
+		Role:        resolved.Role,
 	})
 	if err != nil && ctx.Err() == nil {
 		logger.Error("Agent stopped", log.F("error", err))
@@ -411,7 +417,7 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 		NativeCheck: func() Check {
 			probe, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()
-			client := session.LocalClient(resolved.ConfigPath, deps.Executable, AgentVersion)
+			client := session.LocalClient(resolved.ConfigPath, resolved.SessionRoot, deps.Executable, AgentVersion)
 			reply, err := client.Request(probe, session.Request{Action: "list"})
 			if err == nil {
 				return Check{Name: "native sessions", OK: true, Detail: fmt.Sprintf("engine %s, protocol %d, %d session(s)", reply.Version, reply.Protocol, len(reply.Sessions))}

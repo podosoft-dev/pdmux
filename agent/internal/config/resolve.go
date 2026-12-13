@@ -60,9 +60,20 @@ type FileConfig struct {
 	// Dispatch false refuses automated input into this host's sessions, whatever
 	// the server asks. Absent allows it.
 	Dispatch *bool `json:"dispatch,omitempty"`
+	// SessionRoot is the native session engine root to use instead of the
+	// per-config default. Absolute only.
+	SessionRoot string `json:"sessionRoot,omitempty"`
+	// Role is "link" for the desktop's server link; empty is an ordinary host.
+	Role string `json:"role,omitempty"`
 	// warning is a problem with one key that did not stop the file being read.
 	warning string
 }
+
+// RoleLink is the `role` of the second agent a signed-in desktop runs as a
+// per-user service: it shares the embedded agent's session engines, never
+// updates itself on the server's request, and removes its own service when the
+// server says the link was revoked.
+const RoleLink = "link"
 
 // Flags are the values a human typed on the command line.
 type Flags struct {
@@ -107,6 +118,11 @@ type Resolved struct {
 	// DispatchOff is the config file's `"dispatch": false`: this host takes no
 	// automated input, which no server setting overrides.
 	DispatchOff bool
+	// SessionRoot is the file's `sessionRoot`, empty when it named none or an
+	// unusable one (a warning says which).
+	SessionRoot string
+	// Role is the file's `role`: RoleLink or empty.
+	Role string
 	// ConfigPath is the file that supplied the file layer, empty when none did.
 	ConfigPath string
 	Sources    Sources
@@ -195,14 +211,50 @@ func parseFile(text string) (FileConfig, error) {
 	// Only a real boolean counts. Anything else ("false" as a string) turns
 	// dispatch off and says so: the operator who wrote the key most likely meant
 	// off, and refusing the whole file would take the server and token with it.
+	// Both only from the file: they describe what this installed agent IS, which
+	// is the desktop's decision written beside the token, not a runtime override.
+	// An unusable value is dropped with a warning rather than failing the file,
+	// because the token and server beside it still work.
+	if root, present := record["sessionRoot"]; present {
+		text, _ := root.(string)
+		if usableRoot(text) {
+			config.SessionRoot = filepath.Clean(text)
+		} else {
+			config.warning = joinWarning(config.warning, `"sessionRoot" must be an absolute path; using the default engine root`)
+		}
+	}
+	if role, present := record["role"]; present {
+		if role == RoleLink {
+			config.Role = RoleLink
+		} else {
+			config.warning = joinWarning(config.warning, `"role" must be "link"; running as an ordinary host agent`)
+		}
+	}
 	if value, ok := record["dispatch"].(bool); ok {
 		config.Dispatch = &value
 	} else if _, present := record["dispatch"]; present {
 		off := false
 		config.Dispatch = &off
-		config.warning = `"dispatch" must be true or false; automated input stays off`
+		config.warning = joinWarning(config.warning, `"dispatch" must be true or false; automated input stays off`)
 	}
 	return config, nil
+}
+
+// usableRoot accepts an absolute path that is not on a kernel filesystem
+// (the same refusal internal/state applies to a state directory).
+func usableRoot(path string) bool {
+	if path == "" || !filepath.IsAbs(path) {
+		return false
+	}
+	clean := filepath.ToSlash(filepath.Clean(path))
+	return !strings.HasPrefix(clean+"/", "/proc/") && !strings.HasPrefix(clean+"/", "/sys/")
+}
+
+func joinWarning(existing, next string) string {
+	if existing == "" {
+		return next
+	}
+	return existing + "; " + next
 }
 
 func pickValue(flag, env, file string) (string, Source) {
@@ -272,6 +324,8 @@ func Resolve(in Input) Resolved {
 		// No flag or environment layer: turning automated input off is a decision
 		// recorded in the host's own file, where `doctor` shows it.
 		DispatchOff: file.Dispatch != nil && !*file.Dispatch,
+		SessionRoot: file.SessionRoot,
+		Role:        file.Role,
 		Sources: Sources{
 			Server:   serverSource,
 			Token:    tokenSource,

@@ -31,7 +31,6 @@ var AgentEnv = []string{
 	"PDMUX_RESTART",
 	"PDMUX_GIT_BIN",
 	"PDMUX_DESKTOP_AGENT",
-	"PDMUX_SESSION_ROOT",
 	EnvSessionID,
 }
 

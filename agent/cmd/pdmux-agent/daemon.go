@@ -49,7 +49,7 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 	}
 
 	daemon := agent.New(agent.Options{
-		NativeSessions: session.LocalClient(cfg.ConfigPath, "", cfg.Version),
+		NativeSessions: session.LocalClient(cfg.ConfigPath, cfg.SessionRoot, "", cfg.Version),
 		URL:            cfg.URL,
 		Token:          cfg.Token,
 		Hostname:       cfg.Hostname,

@@ -98,7 +98,8 @@ func commandDispatch(ctx context.Context, action string, argv []string, deps Dep
 	}
 	command.Program, command.Model = optional(parsed.program), optional(parsed.model)
 	command.Effort, command.Cwd = optional(parsed.effort), optional(parsed.cwd)
-	client := session.LocalClient(resolve(Args{Config: parsed.config}, deps).ConfigPath, deps.Executable, AgentVersion)
+	resolved := resolve(Args{Config: parsed.config}, deps)
+	client := session.LocalClient(resolved.ConfigPath, resolved.SessionRoot, deps.Executable, AgentVersion)
 	if parsed.tmux {
 		command.Backend = "tmux"
 		// By id, as the server sends it: `=name:` is an exact match, never a prefix.

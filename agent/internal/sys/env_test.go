@@ -6,7 +6,6 @@ import (
 
 	"github.com/podosoft-dev/pdmux/agent/internal/config"
 	"github.com/podosoft-dev/pdmux/agent/internal/git"
-	"github.com/podosoft-dev/pdmux/agent/internal/session"
 	"github.com/podosoft-dev/pdmux/agent/internal/state"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 	"github.com/podosoft-dev/pdmux/agent/internal/update"
@@ -17,7 +16,7 @@ func TestAgentEnv(t *testing.T) {
 		// PDMUX_DESKTOP_AGENT is read by cmd/pdmux-agent, which has no exported name.
 		owned := []string{
 			config.EnvConfig, config.EnvServer, config.EnvToken, config.EnvHostname, config.EnvLogLevel,
-			state.EnvStateDir, update.EnvRestart, git.EnvGitBin, "PDMUX_DESKTOP_AGENT", session.EnvSessionRoot,
+			state.EnvStateDir, update.EnvRestart, git.EnvGitBin, "PDMUX_DESKTOP_AGENT",
 			// Not configuration, but inherited the same way (see AgentEnv).
 			sys.EnvSessionID,
 		}
