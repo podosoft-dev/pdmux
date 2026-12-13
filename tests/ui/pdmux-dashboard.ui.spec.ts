@@ -166,6 +166,11 @@ test.describe.serial("pdmux dashboard", () => {
     await ready(page, "/terminals");
     const sidebar = page.locator("[data-pdmux-sidebar]");
     await expect(sidebar.locator("[data-pdmux-host]").first()).toBeVisible();
+    // The first paint is the server's list, where the hosts created here still fold into
+    // the never-connected row. Their own rows arrive with the browser's first read of the
+    // hosts, the one `seenOnce` answers. Without this wait the measurement raced that read
+    // and once found a two-row column ("the fixture is too short to prove scrolling").
+    await expect(sidebar.locator(`[data-pdmux-host='${created.at(-1)}']`)).toBeAttached();
     // The terminals own the rest of the viewport, so the cards cannot push the
     // page: the column is its own scroll container, with a gutter that shows it.
     // The menu and the footer stay put; the shadcn content region between them scrolls.
