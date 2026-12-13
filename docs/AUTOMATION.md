@@ -126,7 +126,9 @@ install `Interrupt`, because an older CLI shows a blocking warning at every star
 name it does not know. So when the screen turns idle while the last hook still says busy or
 waiting, the hook's state stands (`source: hook`) for three seconds, in case the `Stop` is on
 its way; after that the screen's `idle` stands with `ended: interrupt`. An `interrupt` dispatch
-skips the wait.
+skips the wait, and so does a `keys` dispatch: keys that reject a plan fire no hook at all (the
+hook keeps saying `waiting`, with the plan as its `ask`), so an idle screen after keys the agent
+pressed is an ended turn at once (measured on 2.1.346).
 
 ### 2.3 Keys and interrupt
 
@@ -138,7 +140,12 @@ skips the wait.
   text follows the keys with no Enter in between. It works with no `ask` held (a trust dialog
   on first start is `waiting` from the screen alone). `KEYS_NO_EFFECT` says the screen did not
   change. `KEYS_TEXT_UNWRITTEN` says the keys already changed what is asked, so `text` was not
-  typed into whatever came next; the keys stay pressed.
+  typed into whatever came next; the keys stay pressed. Before typing, the agent looks at the
+  session for 300 ms after the last key, and types only if the same thing is still asked at
+  every look: the CLI redraws after a key it took, and a look taken at once can still show the
+  question the keys answered. Claude Code 2.1.346 in tmux showed the idle prompt 40 to 50 ms
+  after the Enter that rejected a plan, and moved the cursor to a question's text row in under
+  20 ms.
 - **`interrupt`** stops a busy or waiting AI CLI with the profile's interrupt key (`escape`
   unless the profile names another) and waits for it to be idle (`INTERRUPT_NO_EFFECT`
   otherwise). An idle CLI is answered at once.

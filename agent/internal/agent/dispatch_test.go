@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -65,7 +66,111 @@ func quick() dispatcher {
 			profiles[i].Launch = &copied
 		}
 	}
-	return dispatcher{profiles: profiles, verifyFor: 30 * time.Millisecond, pollEvery: time.Millisecond, steadyFor: 5 * time.Millisecond, settleFor: 20 * time.Millisecond, keyGap: time.Millisecond}
+	return dispatcher{profiles: profiles, verifyFor: 30 * time.Millisecond, pollEvery: time.Millisecond, steadyFor: 5 * time.Millisecond, settleFor: 20 * time.Millisecond, keyGap: time.Millisecond, keysSettle: 20 * time.Millisecond}
+}
+
+// dialog is a CLI asking a question that redraws a while after a key: until
+// redraw after the last key it shows asked, then redrawn. Enter after text
+// shows answered.
+type dialog struct {
+	mu                       sync.Mutex
+	asked, redrawn, answered dispatchLook
+	redraw                   time.Duration
+	pressed                  time.Time
+	submitted                bool
+	writes                   []string
+}
+
+func (s *dialog) look(context.Context) (dispatchLook, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.submitted:
+		return s.answered, nil
+	case !s.pressed.IsZero() && time.Since(s.pressed) >= s.redraw:
+		return s.redrawn, nil
+	}
+	return s.asked, nil
+}
+
+func (s *dialog) press(_ context.Context, _ dispatchLook, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.writes = append(s.writes, "key:"+key)
+	s.pressed = time.Now()
+	return nil
+}
+
+func (s *dialog) write(_ context.Context, _ dispatchLook, text string, _, _ bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.writes = append(s.writes, text)
+	s.submitted = s.submitted || text == "\r"
+	return nil
+}
+
+// planTable is a shell whose foreground is the Claude Code process 600.
+type planTable struct{}
+
+func (planTable) Proc(pid int) (activity.Proc, bool) {
+	for _, proc := range planProcs() {
+		if proc.PID == pid {
+			return proc, true
+		}
+	}
+	return activity.Proc{}, false
+}
+
+func (planTable) Members(pgid int) []activity.Proc {
+	var members []activity.Proc
+	for _, proc := range planProcs() {
+		if proc.PGID == pgid {
+			members = append(members, proc)
+		}
+	}
+	return members
+}
+
+func (planTable) Argv(int) []string { return nil }
+
+func planProcs() []activity.Proc {
+	return []activity.Proc{{PID: 100, PPID: 1, PGID: 100, TPGID: 600, Comm: "zsh"}, {PID: 600, PPID: 100, PGID: 600, TPGID: 600, Comm: "claude"}}
+}
+
+// planDialog is Claude Code's plan dialog judged by a real observer: the screen
+// is the dialog until Enter is pressed and the idle prompt after it, at once.
+type planDialog struct {
+	observer *activity.Observer
+	mu       sync.Mutex
+	entered  bool
+	writes   []string
+}
+
+func (s *planDialog) look(context.Context) (dispatchLook, error) {
+	s.mu.Lock()
+	lines := []string{" Would you like to proceed?", " ❯ 1. Yes, and use auto mode", "   3. Tell Claude what to change", " ctrl+g to edit in Vim · esc to cancel"}
+	if s.entered {
+		lines = []string{"❯ ", "  ⏸ plan mode on (shift+tab to cycle)"}
+	}
+	s.mu.Unlock()
+	screen := activity.Screen{Lines: lines}
+	judged := s.observer.Begin().Observe(activity.Target{Key: "n-plan", ShellPID: 100, Screen: func() (activity.Screen, bool) { return screen, true }})
+	return dispatchLook{activity: judged, screen: screen, key: "n-plan"}, nil
+}
+
+func (s *planDialog) press(_ context.Context, _ dispatchLook, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.writes = append(s.writes, "key:"+key)
+	s.entered = s.entered || key == "enter"
+	return nil
+}
+
+func (s *planDialog) write(_ context.Context, _ dispatchLook, text string, _, _ bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.writes = append(s.writes, text)
+	return nil
 }
 
 func codeIs(t *testing.T, err error, want string) {
@@ -228,11 +333,12 @@ func TestDispatchKeys(t *testing.T) {
 			t.Fatalf("writes %q, ended %s", session.writes, seen.state())
 		}
 
-		// An "other" answer: a key opens the text field, the text goes in, Enter submits.
-		typed := &scripted{looks: []dispatchLook{asking("claude", "Which?"), asking("claude", "Which?"), asking("claude", "Which?"), asking("claude", "Next?")}}
-		_, err = quick().keys(ctx, typed, []string{"4"}, "use the cache", true, "")
+		// An "other" answer: keys that only move the cursor to the text row leave the
+		// question asked, the text goes in on that row, Enter submits.
+		typed := &dialog{asked: asking("claude", "Which?"), redrawn: asking("claude", "Which?"), answered: at("busy", "claude"), redraw: time.Millisecond}
+		_, err = quick().keys(ctx, typed, []string{"down", "down"}, "use the cache", true, "")
 		codeIs(t, err, "ok")
-		if strings.Join(typed.writes, "|") != "key:4|use the cache|\r" {
+		if strings.Join(typed.writes, "|") != "key:down|key:down|use the cache|\r" {
 			t.Fatalf("writes %q", typed.writes)
 		}
 
@@ -248,6 +354,36 @@ func TestDispatchKeys(t *testing.T) {
 		plain := &scripted{looks: []dispatchLook{asking("claude", "Which?"), at("busy", "claude")}}
 		_, err = quick().keys(ctx, plain, []string{"1"}, "", true, "")
 		codeIs(t, err, "ok")
+	})
+
+	t.Run("[TC-PDAUTO-030] text waits out the CLI's redraw after the keys", func(t *testing.T) {
+		// The question still shows right after the keys and is gone a moment later:
+		// a look taken at once would type the text into whatever came next.
+		slow := &dialog{asked: asking("claude", "Plan?"), redrawn: at("idle", "claude"), answered: at("busy", "claude"), redraw: 5 * time.Millisecond}
+		_, err := quick().keys(ctx, slow, []string{"down", "down", "enter"}, "use echo instead", true, "claude")
+		codeIs(t, err, "KEYS_TEXT_UNWRITTEN")
+		if strings.Join(slow.writes, "|") != "key:down|key:down|key:enter" {
+			t.Fatalf("writes %q", slow.writes)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-030] keys that reject a plan leave the text unwritten, though the hook still says waiting", func(t *testing.T) {
+		// A rejected plan fires no hook: the record still says waiting with the plan.
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		ask := protocol.NewMuxAsk()
+		ask.Kind, ask.Text = "plan", "Create hello.txt"
+		if err := store.Write("n-plan", activity.HookRecord{Adapter: "claude", State: activity.StateWaiting, Event: "PermissionRequest", At: time.Now().Add(-time.Second).UnixMilli(), PID: 600, Ask: &ask}); err != nil {
+			t.Fatal(err)
+		}
+		observer := activity.NewObserver(activity.Options{Snapshot: func() (activity.Table, bool) { return planTable{}, true }, Hooks: store})
+		plan := &planDialog{observer: observer}
+		d := quick()
+		d.observer = observer
+		seen, err := d.keys(ctx, plan, []string{"down", "down", "enter"}, "use echo instead", true, "claude")
+		codeIs(t, err, "KEYS_TEXT_UNWRITTEN")
+		if strings.Join(plan.writes, "|") != "key:down|key:down|key:enter" || seen.state() != "idle" || seen.activity.Ended == nil || *seen.activity.Ended != "interrupt" {
+			t.Fatalf("writes %q, ended %+v", plan.writes, seen.activity)
+		}
 	})
 
 	t.Run("[TC-PDAUTO-030] keys go only to the AI CLI named, while it waits, and say when nothing changed", func(t *testing.T) {

@@ -64,7 +64,9 @@
 - Automated input can press keys and interrupt. A `keys` dispatch answers a question, a plan or
   a trust dialog with named keys (arrows, Enter, Escape, digits and a few more), optionally
   followed by text; when the keys already answered before the text could be typed, it answers
-  `KEYS_TEXT_UNWRITTEN` instead of success. An `interrupt` dispatch stops a busy CLI. Claude Code can be started in
+  `KEYS_TEXT_UNWRITTEN` instead of success. The text waits 300 ms after the keys for the CLI to
+  redraw, and a turn the keys ended (a rejected plan, which fires no hook) reads as ended at
+  once. An `interrupt` dispatch stops a busy CLI. Claude Code can be started in
   plan mode. A command run on a host can be given standard input.
 - `pdmux-agent hooks install --no-statusline` installs the hooks without wrapping Claude
   Code's status line. Settings files that are symbolic links stay links: install and uninstall

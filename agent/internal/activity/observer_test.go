@@ -180,6 +180,22 @@ func TestHookAndScreen(t *testing.T) {
 		if got := observer.Begin().Observe(target); got.State != StateIdle || ended(got.Ended) != EndedInterrupt {
 			t.Fatalf("own interrupt: %+v %q", got, ended(got.Ended))
 		}
+		// An answer's keys that ended the turn with no hook (a rejected plan): the
+		// hook still says waiting, and the idle screen after the keys is an ended
+		// turn at once, not the plan still asked for the grace.
+		clock = clock.Add(time.Second)
+		write(HookRecord{Adapter: "claude", State: StateWaiting, Event: "PermissionRequest", At: clock.UnixMilli(), Ask: &protocol.MuxAsk{Kind: "plan", Text: "Create hello.txt", Questions: []protocol.MuxAskQuestion{}}})
+		clock = clock.Add(time.Second)
+		observer.NoteKeys("n-e")
+		if got := observer.Begin().Observe(target); got.State != StateIdle || ended(got.Ended) != EndedInterrupt || got.Ask != nil {
+			t.Fatalf("keys that ended the turn: %+v %q", got, ended(got.Ended))
+		}
+		// Keys pressed before the hook last spoke say nothing of what it says now.
+		clock = clock.Add(time.Second)
+		write(HookRecord{Adapter: "claude", State: StateWaiting, Event: "PermissionRequest", At: clock.UnixMilli(), Ask: &protocol.MuxAsk{Kind: "plan", Text: "Use echo", Questions: []protocol.MuxAskQuestion{}}})
+		if got := observer.Begin().Observe(target); got.State != StateWaiting || got.Source != SourceHook {
+			t.Fatalf("keys before the hook's report: %+v", got)
+		}
 		// A CLI whose hooks do not report every turn's end gets no grace.
 		write(HookRecord{Adapter: "opencode", State: StateBusy, Event: "session.status", At: clock.UnixMilli()})
 		other := observerAt(t, table, &clock, store)

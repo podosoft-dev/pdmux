@@ -77,8 +77,9 @@ type remembered struct {
 	// graceFrom is the first pass that saw the screen idle while the hook still
 	// said busy or waiting; zero when that is not the case.
 	graceFrom time.Time
-	// interruptAt is when a dispatch pressed the interrupt key here.
-	interruptAt time.Time
+	// pressedAt is when a dispatch last pressed keys here: the interrupt key,
+	// or the keys of an answer.
+	pressedAt time.Time
 }
 
 // NewObserver builds an Observer.
@@ -151,7 +152,21 @@ func (o *Observer) OwnPrompt(key string) (done func()) {
 // NoteInterrupt records that a dispatch pressed the interrupt key in the
 // terminal key: an idle screen after it is an interrupted turn at once, with no
 // grace to wait out.
-func (o *Observer) NoteInterrupt(key string) {
+func (o *Observer) NoteInterrupt(key string) { o.notePressed(key) }
+
+// NoteKeys records that a dispatch pressed an answer's keys in the terminal
+// key. Keys that end the turn behave as the interrupt key does: an idle screen
+// after them, while the hook still says the turn runs, is an ended turn at once.
+//
+// ⚠ A REJECTED PLAN FIRES NO HOOK. Measured with Claude Code 2.1.346: the keys
+// that reject a plan bring back the idle prompt within 50 ms, and the hook
+// still says waiting, with the plan as its ask. Within the grace the answer
+// looked unanswered, so text meant for the plan went in as a new prompt. Keys
+// that answer and let the turn go on (an approval, a choice) drew the running
+// turn at once, with no idle screen in between at 10 ms sampling.
+func (o *Observer) NoteKeys(key string) { o.notePressed(key) }
+
+func (o *Observer) notePressed(key string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	memory := o.memory[key]
@@ -159,7 +174,7 @@ func (o *Observer) NoteInterrupt(key string) {
 		memory = &remembered{}
 		o.memory[key] = memory
 	}
-	memory.interruptAt = o.now()
+	memory.pressedAt = o.now()
 }
 
 // ownPrompt is whether atMs falls within ownPromptMargin of a window the agent
@@ -340,7 +355,8 @@ type aiJudgement struct {
 // For interruptGrace from the first such pass the hook's state stands (source
 // hook); an idle event in that time ends it as usual, and when the grace runs
 // out the screen's idle stands with ended `interrupt`. A dispatch that pressed
-// the interrupt key itself (NoteInterrupt) skips the grace.
+// the interrupt key or an answer's keys after the hook last spoke
+// (NoteInterrupt, NoteKeys) skips the grace.
 func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc) aiJudgement {
 	var state, source, model, effort, ended string
 	var hook *HookRecord
@@ -388,8 +404,8 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 			// The first idle screen since the hook last spoke.
 			memory.graceFrom = p.at
 		}
-		interrupted := !memory.interruptAt.IsZero() && memory.interruptAt.UnixMilli() >= hook.At
-		if interrupted || p.at.Sub(memory.graceFrom) >= interruptGrace {
+		pressed := !memory.pressedAt.IsZero() && memory.pressedAt.UnixMilli() >= hook.At
+		if pressed || p.at.Sub(memory.graceFrom) >= interruptGrace {
 			ended = EndedInterrupt
 		} else {
 			state, source = hook.State, SourceHook
@@ -407,7 +423,7 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 			ended = hook.Ended
 		}
 	case StateBusy:
-		memory.interruptAt = time.Time{}
+		memory.pressedAt = time.Time{}
 	}
 	if state != StateIdle {
 		ended = ""

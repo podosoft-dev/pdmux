@@ -86,13 +86,16 @@ type dispatcher struct {
 	// keyGap is the pause between two keys: a CLI that reads Escape and the
 	// next key together takes them for one Alt-key.
 	keyGap time.Duration
-	// observer learns of the prompts a dispatch submits and the interrupts it
-	// presses; nil leaves it uninformed.
+	// keysSettle is how long an answer's keys have to leave the question asked
+	// before its text goes in (see keys).
+	keysSettle time.Duration
+	// observer learns of the prompts a dispatch submits and the interrupts and
+	// keys it presses; nil leaves it uninformed.
 	observer *activity.Observer
 }
 
 func newDispatcher(profiles []activity.Profile) dispatcher {
-	return dispatcher{profiles: profiles, verifyFor: 3 * time.Second, pollEvery: 250 * time.Millisecond, steadyFor: 2 * time.Second, settleFor: 5 * time.Second, keyGap: 80 * time.Millisecond}
+	return dispatcher{profiles: profiles, verifyFor: 3 * time.Second, pollEvery: 250 * time.Millisecond, steadyFor: 2 * time.Second, settleFor: 5 * time.Second, keyGap: 80 * time.Millisecond, keysSettle: 300 * time.Millisecond}
 }
 
 // ownPrompt tells the observer a prompt of the dispatch's own is under way in
@@ -324,10 +327,12 @@ func askSignature(seen dispatchLook) string {
 //
 // ⚠ WHAT A KEY MEANS IS THE CLI'S BUSINESS. The agent checks only that the
 // same program is still in front and nobody typed (the guard every write
-// carries), and that the CLI still waits before text goes in: keys that already
-// answered the question leave text unwritten rather than typed into whatever
-// comes next, and say so (KEYS_TEXT_UNWRITTEN). The keys stay pressed; the
-// answer is not a success, so the text is never lost without a word.
+// carries), and that the CLI still waits for a short while after the keys
+// (settle) before text goes in: keys that already answered the question leave
+// text unwritten rather than typed into whatever comes next, and say so
+// (KEYS_TEXT_UNWRITTEN). The keys stay pressed; the answer is not a success, so
+// the text is never lost without a word. The observer hears of the keys
+// (NoteKeys), so a turn they ended reads as ended at once.
 func (d dispatcher) keys(ctx context.Context, target dispatchTarget, keys []string, text string, submit bool, program string) (dispatchLook, error) {
 	if len(keys) == 0 && text == "" {
 		return dispatchLook{}, refuse("KEYS_EMPTY", "There are no keys and no text to send")
@@ -366,19 +371,14 @@ func (d dispatcher) keys(ctx context.Context, target dispatchTarget, keys []stri
 			return seen, err
 		}
 	}
+	if len(keys) > 0 && d.observer != nil && seen.key != "" {
+		d.observer.NoteKeys(seen.key)
+	}
 	if text != "" {
 		if len(keys) > 0 {
-			if err := d.wait(ctx, d.keyGap); err != nil {
+			if seen, err = d.settle(ctx, target, seen, before); err != nil {
 				return seen, err
 			}
-			now, err := target.look(ctx)
-			if err != nil {
-				return now, err
-			}
-			if askSignature(now) != before {
-				return now, refuse("KEYS_TEXT_UNWRITTEN", "The keys answered the question before the text could be typed")
-			}
-			seen = now
 		}
 		defer d.ownPrompt(seen)()
 		if seen, err = d.paste(ctx, target, seen, text, waiting); err != nil {
@@ -405,6 +405,36 @@ func (d dispatcher) keys(ctx context.Context, target dispatchTarget, keys []stri
 		}
 		seen = now
 		if askSignature(now) != before {
+			return now, nil
+		}
+	}
+}
+
+// settle looks at the session for keysSettle after an answer's last key and
+// gives the look that says the same question is still asked, for the text to go
+// into; keys that changed what is asked leave the text unwritten.
+//
+// ⚠ ONE LOOK RIGHT AFTER THE KEYS IS NOT ENOUGH. The CLI redraws after a key it
+// took, and until then the screen still shows the question the keys answered.
+// Measured with Claude Code 2.1.346 in tmux: the idle prompt after a rejected
+// plan 40 to 50 ms after Enter, the moved cursor on a question's text row
+// under 20 ms after the key. The window is several times the slowest of those,
+// for a loaded host. A look that differs at any point ends it: the text is not
+// typed into whatever came next.
+func (d dispatcher) settle(ctx context.Context, target dispatchTarget, seen dispatchLook, before string) (dispatchLook, error) {
+	deadline := time.Now().Add(d.keysSettle)
+	for {
+		if err := d.wait(ctx, d.keyGap); err != nil {
+			return seen, err
+		}
+		now, err := target.look(ctx)
+		if err != nil {
+			return now, err
+		}
+		if askSignature(now) != before {
+			return now, refuse("KEYS_TEXT_UNWRITTEN", "The keys answered the question before the text could be typed")
+		}
+		if !time.Now().Before(deadline) {
 			return now, nil
 		}
 	}
