@@ -1,7 +1,7 @@
 import type { ServerLinkStatus } from "#lib/desktop.js";
 
 export interface ServerLinkWords {
-  connected: string; installed: string; notInstalled: string; preparing: string; off: string; signedOut: string; notTold: string; blocked: string;
+  connected: string; installed: string; notInstalled: string; preparing: string; off: string; signedOut: string; reachable: string; notTold: string; blocked: string;
   failed: string; reasons: Record<string, string>;
 }
 
@@ -12,8 +12,9 @@ export function serverLinkLine(status: ServerLinkStatus, words: ServerLinkWords)
     case "installed": return { text: words.installed, tone: "plain" };
     case "not-installed": return { text: words.notInstalled, tone: "plain" };
     case "preparing": return { text: words.preparing, tone: "plain" };
-    case "off": return { text: words.off, tone: "plain" };
+    case "off": return { text: status.serverNotTold ? words.notTold : words.off, tone: "plain" };
     case "signed-out": return { text: status.serverNotTold ? words.notTold : words.signedOut, tone: "plain" };
+    case "reachable": return { text: words.reachable, tone: "plain" };
     case "blocked": return { text: words.blocked, tone: "danger" };
     case "error": {
       const reason = words.reasons[status.code ?? ""] ?? words.reasons.DESKTOP_LINK_INSTALL_FAILED ?? "";

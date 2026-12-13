@@ -1573,7 +1573,8 @@
       "preparing": "Setting up. This waits for the first sync with the server.",
       "off": "Off. The server can reach this computer only while the app runs.",
       "signedOut": "Not installed. It is set up when you sign in to a server.",
-      "notTold": "Removed from this computer. The server could not be reached, so it may still list this computer as linked.",
+      "reachable": "The app is not signed in, but the server can still reach this computer. Turn this off to stop it.",
+      "notTold": "Removed from this computer. The server is told the next time you sign in to it. Until then it may still list this computer as linked.",
       "blocked": "Blocked by the server. A fleet manager can choose Allow again on this computer's host page on the server. Then turn this off and on again.",
       "failed": "Not set up: {reason}",
       "reasons": {

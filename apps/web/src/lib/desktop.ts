@@ -43,7 +43,7 @@ export function desktopPreferences(): { read(): Promise<unknown>; save(value: un
 }
 
 /** The server link's status line (apps/desktop/src/server-link.ts). Never carries its token. */
-export type ServerLinkPhase = "off" | "signed-out" | "preparing" | "connected" | "installed" | "not-installed" | "blocked" | "error";
+export type ServerLinkPhase = "off" | "signed-out" | "reachable" | "preparing" | "connected" | "installed" | "not-installed" | "blocked" | "error";
 export interface ServerLinkStatus { enabled: boolean; phase: ServerLinkPhase; code?: string; serverNotTold?: boolean }
 export interface DesktopServerLink { status(): Promise<ServerLinkStatus | undefined>; set(enabled: boolean): Promise<ServerLinkStatus | undefined> }
 export function desktopServerLink(): DesktopServerLink | undefined {
