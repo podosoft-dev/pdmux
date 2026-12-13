@@ -556,6 +556,8 @@ describe("[TC-PDFLOW-065] agent.judge in the editor", () => {
       expect((words.nodeTypes as Record<string, { label: string }>)["agent.judge"]?.label).toBeTruthy();
       for (const field of ["prompt", "choices", "timeoutSec"]) expect((words.fields as Record<string, string>)[field], field).toBeTruthy();
       for (const key of ["choiceId", "choiceLabel", "choiceDescription", "choiceDefault", "addChoice", "removeChoice", "defaultJudgeYes", "defaultJudgeNo"]) expect((words.sheet as Record<string, string>)[key], key).toBeTruthy();
+      // The hint names the id field by the word its box is labelled with.
+      expect(words.fieldHints.choices).toContain(words.sheet.choiceId);
     }
   });
 
