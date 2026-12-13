@@ -128,6 +128,12 @@ async function toolbar(page: Page): Promise<Toolbar> {
 
 /** The desktop shell at this size: rail, no tabs, one toolbar row, the saved two panes, floating columns. */
 async function expectWideShell(page: Page, label: string, rowHeight: number): Promise<void> {
+  // The previous size's last toggle saves the layout with a delay; if the page loaded before that
+  // save landed, the dock comes back open. Start from a closed dock either way.
+  const dockToggle = page.getByTestId("toggle-dock");
+  if ((await dockToggle.getAttribute("aria-pressed")) === "true") await dockToggle.click();
+  await expect(dockToggle).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("[data-pdmux-region='dock']")).toBeHidden();
   const before = await shell(page);
   expect(before.rail, `${label}: the rail`).toBe(56);
   expect(before.tabs, `${label}: no bottom tabs`).toBe(false);
