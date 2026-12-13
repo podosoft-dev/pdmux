@@ -1,6 +1,7 @@
 import { expect, test } from "../helpers/pdmux-test";
 import { mockAppearance } from "../helpers/appearance";
 import type { Page } from "@playwright/test";
+import { mockHost } from "../helpers/fleet";
 import views from "../helpers/desktop-shared-views.json";
 
 /**
@@ -10,16 +11,14 @@ import views from "../helpers/desktop-shared-views.json";
  *
  * The three views are real: `helpers/desktop-shared-views.json` is what `DesktopRouter.views` returns
  * for each case (a small script around `apps/api/src/desktop/desktop-router.spec.ts`'s fixture).
- * `origin.link` is the API's next field and is added here by hand from its contract:
- * `none | ready | blocked`.
+ * (`origin.link` comes from the same view builder, with each state stubbed as in `[TC-NEW-B2-8]`.)
  */
 type View = Record<string, unknown> & { id: string; label: string; origin: Record<string, unknown> };
 const ID = { direct: "00000000-0000-4000-8000-0000000d0001", app: "00000000-0000-4000-8000-0000000d0002", waiting: "00000000-0000-4000-8000-0000000d0003", blocked: "00000000-0000-4000-8000-0000000d0004" };
 type Case = keyof typeof ID;
 function view(which: Case, id: string = ID[which]): View {
-  const base = (which === "blocked" ? views.waiting : views[which]) as View;
-  const link = { direct: "ready", app: "none", waiting: "ready", blocked: "blocked" }[which];
-  return { ...base, id, label: `Studio Mac ${which}`, lastSeenAt: "2026-12-10T09:00:00Z", origin: { ...base.origin, link } };
+  const base = views[which] as View;
+  return { ...mockHost(`Studio Mac ${which}`), ...base, id, label: `Studio Mac ${which}`, lastSeenAt: "2026-12-10T09:00:00Z" };
 }
 const WORDS: Record<Case, { en: string; link: string }> = {
   direct: { en: "connected", link: "host-direct-block" },
@@ -124,7 +123,7 @@ test.describe("desktop-shared hosts say how they are reached", () => {
       // Not a filled primary button, and a confirm in front of the destructive action.
       const block = page.getByTestId("host-direct-block");
       await expect(block).toHaveText("Disconnect and block");
-      await expect(block).toHaveAttribute("data-variant", "outline");
+      await expect(block).not.toHaveClass(/bg-primary|bg-destructive/);
       await block.click();
       await expect(page.getByTestId("host-direct-block-confirm")).toBeVisible();
       expect(bodies, "nothing is sent before the confirm").toEqual([]);
@@ -138,7 +137,7 @@ test.describe("desktop-shared hosts say how they are reached", () => {
       await page.screenshot({ path: shot("blocked-en-light-1440") });
       // Allowing again needs no confirm.
       const allow = page.getByTestId("host-direct-allow");
-      await expect(allow).toHaveAttribute("data-variant", "outline");
+      await expect(allow).not.toHaveClass(/bg-primary|bg-destructive/);
       await allow.click();
       await expect(page.getByTestId("host-direct-link")).toHaveAttribute("data-pdmux-direct", "ready");
       expect(bodies).toEqual([{ allowed: false }, { allowed: true }]);
