@@ -154,9 +154,14 @@ async function writeFixture(page: Page, surface: Locator, phone: boolean): Promi
     `printf '%s\\n' ${PRINTED.code} "$HOME/${dir}/${PRINTED.markdown}" "$(printf '${KOREAN_BYTES}').txt"`,
     `${PRINTED.image} ${PRINTED.missing} "$HOME/${dir}/${PRINTED.gone}" ${PRINTED.locked}`,
   ].join(" ");
-  await page.keyboard.type(`${make} && clear && ${print}`);
+  // ⚠ WAIT FOR THIS RUN'S OWN MARKER, NOT FOR A NAME. A pane that attaches to the session shows
+  // the previous test's screen, which already holds every printed name (and the shell's job
+  // notices): waiting for one returned before `clear`, and the paths vanished under the next step.
+  // The shell computes the marker, so the echoed command line does not satisfy the wait.
+  const stamp = Date.now() % 100_000_000;
+  await page.keyboard.type(`${make} && clear && ${print} && echo printed-$((${stamp}+1))`);
   await page.keyboard.press("Enter");
-  await expect.poll(() => surface.innerText(), { timeout: 20_000 }).toContain(PRINTED.locked);
+  await expect.poll(() => surface.innerText(), { timeout: 20_000 }).toContain(`printed-${stamp + 1}`);
 }
 
 /** The centre of the middle character of `needle` on screen, read from the DOM renderer's rows. */
@@ -207,7 +212,6 @@ export async function clickLink(page: Page, surface: Locator, needle: string): P
   await page.mouse.click(point.x, point.y);
 }
 
-let marks = 0;
 
 /**
  * Run a command in the pane's shell and wait until it has finished. The keyboard must be the
@@ -217,10 +221,10 @@ let marks = 0;
 export async function shell(page: Page, surface: Locator, command: string): Promise<void> {
   const focused = await page.evaluate(() => document.activeElement?.className ?? "");
   expect(focused, "the terminal has the keyboard").toContain("xterm-helper-textarea");
-  marks += 1;
-  await page.keyboard.type(`${command}; echo done-$((7000+${marks}))`);
+  const stamp = Date.now() % 100_000_000;
+  await page.keyboard.type(`${command}; echo done-$((${stamp}+1))`);
   await page.keyboard.press("Enter");
-  await expect.poll(() => surface.innerText(), { timeout: 10_000 }).toContain(`done-${7000 + marks}`);
+  await expect.poll(() => surface.innerText(), { timeout: 10_000 }).toContain(`done-${stamp + 1}`);
 }
 
 /**
