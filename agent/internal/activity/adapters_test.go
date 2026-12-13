@@ -136,9 +136,13 @@ func TestHookAsks(t *testing.T) {
 		if plan == nil || plan.Kind != AskPlan || plan.Text != "1. read\n2. write" || *plan.Path != "/work/plans/p.md" || plan.Truncated != nil {
 			t.Fatalf("plan: %+v", plan)
 		}
+		// A permission request for the plan tool is the plan, even with no PreToolUse before it.
+		if got := parse(t, "claude", `{"hook_event_name":"PermissionRequest","tool_name":"ExitPlanMode","tool_input":{"plan":"p","planFilePath":"/work/p.md"},"permission_suggestions":[]}`).Ask; got == nil || got.Kind != AskPlan || got.Text != "p" {
+			t.Fatalf("plan permission: %+v", got)
+		}
 		cases := []struct{ adapter, payload, tool, text string }{
 			{"claude", `{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"make test","description":"run"}}`, "Bash", "make test"},
-			{"claude", `{"hook_event_name":"PermissionRequest","tool_name":"Edit","tool_input":{"file_path":"/work/a.go","old_string":"x"}}`, "Edit", "/work/a.go"},
+			{"claude", `{"hook_event_name":"PermissionRequest","tool_name":"Write","tool_input":{"file_path":"/work/a.go","content":"x"},"permission_suggestions":[]}`, "Write", "/work/a.go"},
 			{"claude", `{"hook_event_name":"PermissionRequest","tool_name":"WebFetch","tool_input":{"url": "https://example.com/" ,"prompt":"read"}}`, "WebFetch", `{"url":"https://example.com/","prompt":"read"}`},
 			{"codex", `{"hook_event_name":"PermissionRequest","tool_name":"shell","tool_input":{"command":["git","push"]}}`, "shell", "git push"},
 		}
@@ -205,11 +209,14 @@ func TestHookAsks(t *testing.T) {
 		if got := apply(string(payload), 600); got.Ask == nil || got.Ask.Kind != AskQuestion || got.State != StateWaiting {
 			t.Fatalf("question: %+v", got)
 		}
-		// The permission dialog for that very call keeps the question.
-		if got := apply(`{"hook_event_name":"PermissionRequest","tool_name":"AskUserQuestion","tool_use_id":"tu1","tool_input":{}}`, 600); got.Ask == nil || got.Ask.Kind != AskQuestion {
+		// The sequence Claude Code 2.1.345 sends (2026-12-13): the permission request
+		// repeats the tool and its input without the call id, then a notification.
+		repeat, _ := json.Marshal(map[string]any{"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion",
+			"tool_input": map[string]any{"questions": []any{map[string]any{"question": big}}}})
+		if got := apply(string(repeat), 600); got.Ask == nil || got.Ask.Kind != AskQuestion || got.AskID != "tu1" {
 			t.Fatalf("permission for the question: %+v", got.Ask)
 		}
-		if got := apply(`{"hook_event_name":"Notification","notification_type":"permission_prompt"}`, 600); got.Ask == nil || got.Ask.Kind != AskQuestion {
+		if got := apply(`{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission"}`, 600); got.Ask == nil || got.Ask.Kind != AskQuestion || got.State != StateWaiting {
 			t.Fatalf("notification: %+v", got.Ask)
 		}
 		if got := apply(`{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion"}`, 600); got.Ask != nil {

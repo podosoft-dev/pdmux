@@ -18,6 +18,15 @@ import (
 // Only names the installed CLIs were checked to know (2026-12-09: Claude Code
 // 2.1.340, Codex 0.175): a settings file with an event its CLI does not know
 // may be refused as a whole, taking the person's other settings with it.
+//
+// ⚠ CLAUDE CODE GETS NO `Interrupt` AND NO `StopFailure`, ON PURPOSE. Measured
+// with Claude Code 2.1.345 on 2026-12-13: a hook event name the CLI does not
+// know makes it show a blocking "Settings Warning" dialog at every start. That
+// version knows both names, but an older CLI on the same host would stop on
+// them. So an Escape mid-turn (which fires `Interrupt` and no `Stop`) reaches
+// the agent as nothing at all, and the observer's grace is what reports
+// `ended: interrupt` (activity.judgeAI). A record with an `Interrupt` event,
+// from someone who installed it by hand, still reads as `interrupt`.
 var hookEvents = map[string][]string{
 	"claude": {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Notification", "Stop", "SessionEnd"},
 	"codex":  {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "Interrupt", "SessionEnd"},

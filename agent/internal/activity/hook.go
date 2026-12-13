@@ -169,22 +169,16 @@ func (s *HookStore) Apply(key, adapter string, update HookUpdate, pid int, atMs 
 	return s.Write(key, record)
 }
 
-// holdsAskFor is whether the record already holds a question or a plan that a
-// permission request belongs to: the same tool call, or the same tool when a
-// payload names no call. The question says more than "may I use this tool".
+// holdsAskFor is whether the record already holds the ask this event repeats:
+// the permission request that follows a question or a plan describes the same
+// question or plan, with no tool call id (see askOf), and the one already held
+// came first and is kept.
 func holdsAskFor(record HookRecord, update HookUpdate) bool {
 	held := record.Ask
-	if held == nil || update.Ask.Kind != AskPermission || held.Kind == AskPermission {
+	if held == nil || held.Kind == AskPermission || held.Kind != update.Ask.Kind {
 		return false
 	}
-	if record.AskID != "" && update.AskID != "" {
-		return record.AskID == update.AskID
-	}
-	tool := ""
-	if update.Ask.Tool != nil {
-		tool = *update.Ask.Tool
-	}
-	return held.Kind == AskQuestion && tool == "AskUserQuestion" || held.Kind == AskPlan && tool == "ExitPlanMode"
+	return record.AskID == "" || update.AskID == "" || record.AskID == update.AskID
 }
 
 // Remove drops a terminal's record, as when its CLI ends.

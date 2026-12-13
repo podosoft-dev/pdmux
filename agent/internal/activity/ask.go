@@ -34,12 +34,19 @@ const (
 // The second result is the tool call it belongs to (`tool_use_id`), "" when the
 // payload has none.
 //
-// The shapes are the hook payloads as documented (code.claude.com/docs/en/hooks,
-// read 2026-12-13): `PreToolUse` carries `tool_name` and `tool_input`; the
-// AskUserQuestion tool's input is `questions[]` of `question`, `header`,
-// `options[]` (`label`, `description`) and `multiSelect`; ExitPlanMode's is
-// `plan` and `planFilePath`. `PermissionRequest` carries `tool_name` and
-// `tool_input` for Claude Code and Codex alike.
+// Measured with Claude Code 2.1.345 on 2026-12-13 (hooks logging their input):
+// a question (the AskUserQuestion tool) arrives as `PreToolUse` with
+// `tool_name`, `tool_input.questions[]` (`question`, `header`,
+// `options[].label/description`, `multiSelect`) and `tool_use_id`; then
+// `PermissionRequest` with the SAME `tool_name` and `tool_input` and no
+// `tool_use_id`; then `Notification` (`permission_prompt`, a message only). A
+// plan (ExitPlanMode, `tool_input.plan` and `tool_input.planFilePath`) arrives
+// as the same three. So the kind follows `tool_name` in both events: a
+// permission request for those two tools is the question or the plan, never a
+// permission. A tool permission is `PermissionRequest` with `tool_name` and
+// `tool_input` (`command` for a shell tool, `file_path` for a file tool);
+// Codex sends the same event name and fields (learn.chatgpt.com/docs/hooks,
+// read 2026-12-09).
 //
 // ⚠ THE TEXT CAN HOLD SECRETS (a command line, a plan quoting a file). It goes
 // into the record file, which only this user can read, and never into a log.
@@ -48,10 +55,13 @@ func askOf(event string, raw map[string]json.RawMessage) (*protocol.MuxAsk, stri
 	id := stringOf(raw["tool_use_id"])
 	var input map[string]json.RawMessage
 	_ = json.Unmarshal(raw["tool_input"], &input)
+	if event != "PreToolUse" && event != "PermissionRequest" {
+		return nil, ""
+	}
 	switch {
-	case event == "PreToolUse" && tool == "AskUserQuestion":
+	case tool == "AskUserQuestion":
 		return questionAsk(input), id
-	case event == "PreToolUse" && tool == "ExitPlanMode":
+	case tool == "ExitPlanMode":
 		ask := newAsk(AskPlan)
 		ask.Text, ask.Truncated = cutText(stringOf(input["plan"]), protocol.AskTextMax, ask.Truncated)
 		if path, cut := cut(stringOf(input["planFilePath"]), askPathMax); path != "" {
