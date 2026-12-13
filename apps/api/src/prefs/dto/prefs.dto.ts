@@ -24,14 +24,9 @@ export class CreateLayoutDto {
   payload!: Record<string, unknown>;
 }
 
-/** Rename a layout or make it the default; a layout stops being the default only when another takes over. */
+/** Rename a saved layout. Nothing else changes through this route. */
 export class UpdateLayoutDto {
-  @IsOptional()
   @IsString()
   @MaxLength(256)
-  label?: string;
-
-  @IsOptional()
-  @IsBoolean()
-  isDefault?: boolean;
+  label!: string;
 }

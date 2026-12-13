@@ -56,4 +56,12 @@ it("[TC-NEW-C5] a layout both sides changed is never held as a conflict: the new
   const newer = await push(value("split9", 5_000), recordHash(value("split2", 3_000)));
   expect(newer.conflicts).toEqual([]);
   expect((await prefs.read("user")).layouts[0]?.payload).toEqual({ mode: "split9", revision: 5_000 });
+
+  // A saved layout made on the desktop reaches the server through the sync, which creates the
+  // row from the record (the screen route would refuse a name that has no row).
+  const saved = { name: "layout-0a1b2c3d", isDefault: false, payload: { mode: "tab", label: "Desk", revision: 6_000 } };
+  const created = await service.sync(session, { version: 1, deviceId, name: "Desktop",
+    changes: [{ key: "layout:layout-0a1b2c3d", kind: "layout", origin: "personal", value: saved, base: null }] });
+  expect(created.conflicts).toEqual([]);
+  expect((await prefs.read("user")).layouts.find(row => row.name === "layout-0a1b2c3d")?.payload).toEqual(saved.payload);
 });

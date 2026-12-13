@@ -40,7 +40,6 @@ import { CreateMcpTokenDto } from "../mcp/dto/create-mcp-token.dto";
 import { MCP_TIERS } from "../mcp/mcp-tier";
 import { MCP_TOKEN_EXPIRY_DAYS } from "../mcp/user-mcp-key.crypto";
 import { CreateLayoutDto, PutHostPrefDto, PutLayoutDto, UpdateLayoutDto } from "../prefs/dto/prefs.dto";
-import { LAYOUT_REVISION_KEY } from "../prefs/prefs.service";
 import {
   CreateServiceExposureDto,
   DiscoverCloudflareDto,
@@ -853,15 +852,12 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     .put("/prefs/layouts/:name", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
       const input = dto(PutLayoutDto, body);
-      // Stamped here, not in the service: the desktop sync stores a payload with the revision
-      // it was written at, and re-stamping it would make every sync look like a new edit.
-      const payload = { ...input.payload, [LAYOUT_REVISION_KEY]: Date.now() };
-      return services.prefs.putLayout(userId(session), params.name, payload, input.isDefault, layoutWriter(request));
+      return services.prefs.saveScreenLayout(userId(session), params.name, input.payload, input.isDefault, layoutWriter(request));
     })
     .patch("/prefs/layouts/:name", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
       const input = dto(UpdateLayoutDto, body);
-      return services.prefs.updateLayout(userId(session), params.name, input, layoutWriter(request));
+      return services.prefs.renameLayout(userId(session), params.name, input.label, layoutWriter(request));
     })
     .delete("/prefs/layouts/:name", async ({ request, params }) => {
       const session = await sessionFor(services, request);

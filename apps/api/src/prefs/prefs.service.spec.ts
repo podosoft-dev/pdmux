@@ -120,33 +120,40 @@ describe("PrefsService", () => {
     await ctx.prefs.createLayout(BOB, "Build", {});
   });
 
-  it("[TC-NEW-C3] renames, moves the default, keeps the label on a save, and guards the default", async () => {
+  it("[TC-NEW-C3] renames a saved layout, keeps its name on a save, and guards the built-in one", async () => {
     await ctx.prefs.putLayout(ALICE, "default", { mode: "split4" }, true);
     const night = await ctx.prefs.createLayout(ALICE, "Night", { mode: "tab" });
-    await expect(ctx.prefs.updateLayout(ALICE, night.name, { label: "default" })).rejects.toMatchObject({ code: "LAYOUT_LABEL_TAKEN" });
-    await ctx.prefs.updateLayout(ALICE, night.name, { label: "Late night" });
+    await expect(ctx.prefs.renameLayout(ALICE, night.name, "default")).rejects.toMatchObject({ code: "LAYOUT_LABEL_TAKEN" });
+    await ctx.prefs.renameLayout(ALICE, night.name, "Late night");
     // A screen saving its grid does not know the name; the name stays.
-    await ctx.prefs.putLayout(ALICE, night.name, { mode: "split9" }, false);
-    let rows = (await ctx.prefs.read(ALICE)).layouts;
-    expect(rows.find((row) => row.name === night.name)?.payload).toEqual({ mode: "split9", label: "Late night" });
-
-    await ctx.prefs.updateLayout(ALICE, night.name, { isDefault: true });
-    rows = (await ctx.prefs.read(ALICE)).layouts;
-    expect(rows.filter((row) => row.isDefault).map((row) => row.name)).toEqual([night.name]);
-    await expect(ctx.prefs.removeLayout(ALICE, night.name)).rejects.toMatchObject({ code: "LAYOUT_DEFAULT_LOCKED" });
-    await expect(ctx.prefs.removeLayout(ALICE, "default")).rejects.toMatchObject({ code: "LAYOUT_DEFAULT_LOCKED" });
-    // A screen saving the old default's grid leaves the default where it is.
-    await ctx.prefs.putLayout(ALICE, "default", { mode: "split2" }, undefined);
-    rows = (await ctx.prefs.read(ALICE)).layouts;
-    expect(rows.filter((row) => row.isDefault).map((row) => row.name)).toEqual([night.name]);
-    await ctx.prefs.updateLayout(ALICE, "default", { isDefault: true });
+    await ctx.prefs.saveScreenLayout(ALICE, night.name, { mode: "split9" }, undefined);
+    const rows = (await ctx.prefs.read(ALICE)).layouts;
+    expect(rows.find((row) => row.name === night.name)?.payload).toMatchObject({ mode: "split9", label: "Late night" });
+    // Nothing takes the default from the built-in row through a screen's save.
+    await ctx.prefs.saveScreenLayout(ALICE, night.name, { mode: "split9" }, true);
+    expect((await ctx.prefs.read(ALICE)).layouts.filter((row) => row.isDefault).map((row) => row.name)).toEqual(["default"]);
+    await expect(ctx.prefs.renameLayout(ALICE, "default", "Mine")).rejects.toMatchObject({ code: "LAYOUT_BUILT_IN" });
+    await expect(ctx.prefs.removeLayout(ALICE, "default")).rejects.toMatchObject({ code: "LAYOUT_BUILT_IN" });
     expect(await ctx.prefs.removeLayout(ALICE, night.name)).toEqual({ name: night.name });
+  });
+
+  it("[TC-NEW-C11] a screen's late save does not bring a deleted layout back", async () => {
+    // A fresh account: the built-in row is created by the first save, as an older page does it.
+    await ctx.prefs.saveScreenLayout(ALICE, "default", { mode: "split4" }, true);
+    expect((await ctx.prefs.read(ALICE)).layouts.map((row) => [row.name, row.isDefault])).toEqual([["default", true]]);
+    const pair = await ctx.prefs.createLayout(ALICE, "Pair", { mode: "split2" });
+    await ctx.prefs.removeLayout(ALICE, pair.name);
+    await expect(ctx.prefs.saveScreenLayout(ALICE, pair.name, { mode: "split2" }, undefined)).rejects.toMatchObject({ code: "LAYOUT_NOT_FOUND", statusCode: 404 });
+    expect((await ctx.prefs.read(ALICE)).layouts.map((row) => row.name)).toEqual(["default"]);
+    // The desktop sync replays a record it was given, and may create the row.
+    await ctx.prefs.putLayout(ALICE, "layout-0a1b2c3d", { mode: "tab", label: "From desktop" }, false);
+    expect((await ctx.prefs.read(ALICE)).layouts.map((row) => row.name).sort()).toEqual(["default", "layout-0a1b2c3d"]);
   });
 
   it("[TC-NEW-C4] announces every change to the owner's layouts with the writer", async () => {
     await ctx.prefs.putLayout(ALICE, "default", { mode: "split4", revision: 1234 }, true, "tab-a");
     const created = await ctx.prefs.createLayout(ALICE, "Build", {}, "tab-b");
-    await ctx.prefs.updateLayout(ALICE, created.name, { label: "CI" }, "tab-b");
+    await ctx.prefs.renameLayout(ALICE, created.name, "CI", "tab-b");
     await ctx.prefs.removeLayout(ALICE, created.name, null);
     expect(ctx.changes.map(({ revision: _revision, ...rest }) => rest)).toEqual([
       { userId: ALICE, name: "default", writer: "tab-a" },

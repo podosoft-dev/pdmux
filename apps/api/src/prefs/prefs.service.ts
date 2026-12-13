@@ -112,6 +112,10 @@ export class PrefsService {
    * payload carries none: a screen saves its grid without knowing what the layout is called.
    * Without `isDefault` the row keeps the flag it has (a new row is the default only when it is
    * the `default` row), so a screen saving its grid cannot take the default back.
+   *
+   * `createMissing` false refuses a name that has no row (404 `LAYOUT_NOT_FOUND`): a screen's
+   * late save must not bring back a layout another screen deleted. The desktop sync replays
+   * records, deletions and creations alike, and keeps the default true.
    */
   async putLayout(
     userId: string,
@@ -119,11 +123,13 @@ export class PrefsService {
     payload: Record<string, unknown>,
     isDefault: boolean | undefined,
     writer: string | null = null,
+    createMissing = true,
   ): Promise<LayoutView> {
     if (!LAYOUT_NAME.test(name)) {
       throw new AppException("LAYOUT_NAME_INVALID", "Layout name must be 1-64 word characters", 400);
     }
     const existing = await this.layouts.findOne({ where: { userId, name } });
+    if (!existing && !createMissing) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
     if (!existing) await this.assertRoom(userId);
     const row = existing ?? this.layouts.create({ userId, name });
     const kept = existing?.payload[LAYOUT_LABEL_KEY];
@@ -137,6 +143,28 @@ export class PrefsService {
     }
     this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
     return toLayoutView(saved);
+  }
+
+  /**
+   * A screen saving its grid (`PUT /prefs/layouts/:name`).
+   *
+   * The revision is stamped here and not in `putLayout`: the desktop sync stores a payload with
+   * the revision it was written at, and re-stamping it would make every sync look like a new
+   * edit. Only the built-in row is created (and may set its default flag) this way; a saved
+   * layout is made by `createLayout`, and a save that arrives after another screen deleted the
+   * layout is refused with 404 `LAYOUT_NOT_FOUND` instead of bringing it back. An older web page
+   * only ever writes the built-in row, so it is unaffected.
+   */
+  async saveScreenLayout(
+    userId: string,
+    name: string,
+    payload: Record<string, unknown>,
+    isDefault: boolean | undefined,
+    writer: string | null = null,
+  ): Promise<LayoutView> {
+    const builtIn = name === DEFAULT_LAYOUT_NAME;
+    const stamped = { ...payload, [LAYOUT_REVISION_KEY]: Date.now() };
+    return this.putLayout(userId, name, stamped, builtIn ? isDefault : undefined, writer, builtIn);
   }
 
   /**
@@ -162,39 +190,30 @@ export class PrefsService {
     return toLayoutView(saved);
   }
 
-  /** Rename a layout, or make it the one a screen with no choice of its own opens. */
-  async updateLayout(
-    userId: string,
-    name: string,
-    input: { label?: string; isDefault?: boolean },
-    writer: string | null = null,
-  ): Promise<LayoutView> {
+  /**
+   * Rename a saved layout. The built-in one keeps its name: it is what every device opens until
+   * it chooses another, and the screens call it by the catalog's word for "default".
+   */
+  async renameLayout(userId: string, name: string, label: string, writer: string | null = null): Promise<LayoutView> {
+    if (name === DEFAULT_LAYOUT_NAME) throw new AppException("LAYOUT_BUILT_IN", "The built-in layout cannot be renamed", 409);
     const row = await this.layouts.findOne({ where: { userId, name } });
     if (!row) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
-    if (input.label !== undefined) {
-      const clean = cleanLayoutLabel(input.label);
-      await this.assertLabelFree(userId, clean, row.id);
-      row.payload = { ...row.payload, [LAYOUT_LABEL_KEY]: clean, [LAYOUT_REVISION_KEY]: Date.now() };
-    }
-    if (input.isDefault === true) row.isDefault = true;
+    const clean = cleanLayoutLabel(label);
+    await this.assertLabelFree(userId, clean, row.id);
+    row.payload = { ...row.payload, [LAYOUT_LABEL_KEY]: clean, [LAYOUT_REVISION_KEY]: Date.now() };
     const saved = await this.layouts.save(row);
-    if (input.isDefault === true) {
-      await this.layouts.update({ userId, id: Not(saved.id) }, { isDefault: false });
-    }
     this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
     return toLayoutView(saved);
   }
 
   /**
-   * Delete a layout a person asked to delete. The default cannot go: it is what every screen
-   * without a choice of its own opens, and a screen showing the deleted one moves to it.
+   * Delete a layout a person asked to delete. The built-in one cannot go: it is what every
+   * screen without a choice of its own opens, and a screen showing the deleted one moves to it.
    */
   async removeLayout(userId: string, name: string, writer: string | null = null): Promise<{ name: string }> {
+    if (name === DEFAULT_LAYOUT_NAME) throw new AppException("LAYOUT_BUILT_IN", "The built-in layout cannot be deleted", 409);
     const row = await this.layouts.findOne({ where: { userId, name } });
     if (!row) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
-    if (row.isDefault || name === DEFAULT_LAYOUT_NAME) {
-      throw new AppException("LAYOUT_DEFAULT_LOCKED", "The default layout cannot be deleted", 409);
-    }
     return this.deleteLayout(userId, name, writer);
   }
 
