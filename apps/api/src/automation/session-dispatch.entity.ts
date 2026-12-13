@@ -1,6 +1,6 @@
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, UpdateDateColumn } from "typeorm";
 
-import type { MuxActivity } from "@pdmux/protocol";
+import type { DispatchKey, MuxActivity } from "@pdmux/protocol";
 import { Host } from "../hosts/host.entity";
 
 export type DispatchStatus = "queued" | "sent" | "done" | "refused" | "failed" | "needs-attention" | "expired";
@@ -15,6 +15,8 @@ export interface DispatchRequest {
   permissionMode?: "default" | "acceptEdits" | "plan" | "bypass";
   cwd?: string;
   timeoutMs?: number;
+  /** `keys`: what to press, in order, before `text`. */
+  keys?: DispatchKey[];
 }
 
 /**
@@ -53,8 +55,8 @@ export class SessionDispatch {
   @Column({ type: "varchar", length: 64 })
   sessionKey!: string;
 
-  @Column({ type: "varchar", length: 8 })
-  action!: "send" | "start" | "screen";
+  @Column({ type: "varchar", length: 16 })
+  action!: "send" | "start" | "screen" | "keys" | "interrupt";
 
   @Column({ type: "varchar", length: 16 })
   status!: DispatchStatus;

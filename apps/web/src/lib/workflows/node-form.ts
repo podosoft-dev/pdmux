@@ -11,6 +11,7 @@
 import {
   AI_PROGRAM_IDS,
   ancestorsOf,
+  answerKeys,
   approvalOptionLabel,
   approvalWords,
   eventNamesProgram,
@@ -53,6 +54,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   if (name === "hostIds") return "hosts";
   if (name === "hostId") return "host";
   if (name === "tags") return "tags";
+  // Keys are short names that hold no comma, typed in order: `down, down, enter`.
+  if (name === "keys" && type === "agent.answer") return "tags";
   switch (field.kind) {
     case "sessionRef":
       return "session";
@@ -253,6 +256,12 @@ export function issueText(issue: Pick<WorkflowIssue, "code">, copy: Copy, field?
   return constraint ? `${sentence} ${constraint}` : sentence;
 }
 
+/** A field's label: the node type's own word for it where it means something else there, else the shared one. */
+export function fieldLabel(type: string, name: string, copy: Copy): string {
+  const own = (copy.typeFields as Record<string, Record<string, string> | undefined>)[type]?.[name];
+  return own ?? (copy.fields as Record<string, string>)[name] ?? name;
+}
+
 /** A node's title on the graph and in the sheet: its own name, or its type's label. */
 export function nodeTitle(node: Pick<WorkflowNode, "type" | "name">, copy: Copy): string {
   if (node.name) return node.name;
@@ -300,6 +309,8 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
       return [text(config.program), text(config.model), text(config.effort)].filter(Boolean).join(" · ");
     case "agent.prompt":
       return text(config.text).replace(/\s+/g, " ");
+    case "agent.answer":
+      return [typeof config.choice === "number" ? `#${config.choice}` : answerKeys(config).join(" "), text(config.text).replace(/\s+/g, " ")].filter(Boolean).join(" · ");
     case "host.exec":
       return [text(config.command), ...(Array.isArray(config.args) ? config.args.map(String) : [])].join(" ");
     case "approval":

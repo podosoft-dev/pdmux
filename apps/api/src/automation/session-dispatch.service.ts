@@ -32,7 +32,11 @@ const SLOT_GRACE_MS = 30_000;
 const LEASE_DEFAULT_MS = 30 * 60_000;
 const LEASE_MAX_MS = 4 * 60 * 60_000;
 
-export type DispatchAction = "send" | "start" | "screen";
+/**
+ * `keys` answers what an AI CLI asks by pressing keys; `interrupt` stops its turn. Both
+ * need an agent at `AGENT_FLOOR.dispatchKeys` (`agent-floor.ts`).
+ */
+export type DispatchAction = "send" | "start" | "screen" | "keys" | "interrupt";
 export type DispatchBackend = "native" | "tmux";
 
 export interface DispatchTarget {
@@ -154,6 +158,9 @@ const ATTENTION_CODES = new Set([
   "AGENT_DISCONNECTED",
 ]);
 
+/** The agent pressed the keys, and the CLI did not move. */
+const NO_EFFECT_CODES = new Set(["KEYS_NO_EFFECT", "INTERRUPT_NO_EFFECT"]);
+
 /** What a result code means for the row. Exported for the spec that pins the table. */
 export function outcomeOf(action: DispatchAction, code: string): Outcome {
   if (code === "ok") return "done";
@@ -163,6 +170,8 @@ export function outcomeOf(action: DispatchAction, code: string): Outcome {
     return action === "screen" ? "failed" : "needs-attention";
   }
   if (code === "START_FAILED") return "failed";
+  // Keys were pressed and nothing changed: not "nothing was written", so not safe to repeat.
+  if (NO_EFFECT_CODES.has(code)) return "failed";
   return "refused";
 }
 
@@ -750,8 +759,7 @@ function dispatchFrame(row: SessionDispatch, timeoutMs: number): AgentDownstream
       ...(request.model ? { model: request.model } : {}),
       ...(request.effort ? { effort: request.effort } : {}),
       permissionMode: request.permissionMode ?? "default",
-      // The server sends no `keys` action yet; the contract's default is an empty list.
-      keys: [],
+      keys: request.keys ?? [],
       ...(request.cwd ? { cwd: request.cwd } : {}),
       timeoutMs,
     },

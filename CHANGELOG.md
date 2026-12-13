@@ -9,6 +9,9 @@
   anything. An organization's AI program gains "Flags for plan mode"; a program without them, or
   a host whose agent is older than 0.1.47, refuses a plan start at once instead of timing out.
   The REST and MCP start take `permissionMode: "plan"` too.
+- A new step, "Answer a dialog" (`agent.answer`), answers what an AI CLI asks: it picks the n-th
+  option or presses named keys, then may type text. It holds the session as a prompt does and
+  needs agent 0.1.47 or newer.
 - A person can run a turned-off workflow by hand to try it before turning it on. Its schedule and
   webhook still start nothing, and an MCP key that may not approve is still refused.
 - An imported workflow is saved turned off, so a scheduled one no longer starts firing the moment

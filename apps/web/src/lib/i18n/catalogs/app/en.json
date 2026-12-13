@@ -1973,6 +1973,9 @@
       "cwd": "Working directory",
       "text": "Prompt",
       "submit": "Press Enter after pasting",
+      "choice": "Option number",
+      "keys": "Keys to press",
+      "timeoutSec": "Time limit (seconds)",
       "command": "Command",
       "args": "Arguments",
       "readOnly": "Only checks",
@@ -2056,6 +2059,12 @@
         "newest": "Newest first"
       }
     },
+    "typeFields": {
+      "agent.answer": {
+        "text": "Text to type",
+        "submit": "Press Enter after typing"
+      }
+    },
     "conditions": {
       "success": "On success",
       "failure": "On failure",
@@ -2094,6 +2103,10 @@
       "agent.prompt": {
         "label": "Send a prompt",
         "description": "Pastes text into the coding CLI and submits it."
+      },
+      "agent.answer": {
+        "label": "Answer a dialog",
+        "description": "Answers what the coding CLI asks: picks an option or presses keys, then types text."
       },
       "agent.wait": {
         "label": "Wait for the CLI",
@@ -2172,7 +2185,9 @@
       "HTTP_BODY_NOT_ALLOWED": "A GET request sends no body.",
       "ISSUE_UPDATE_EMPTY": "Say what to change: a comment, labels or a status.",
       "ISSUE_LABEL_CONFLICT": "A label is both added and removed.",
-      "ISSUE_QUERY_ORDER": "Leave ORDER BY out; the order field sets it."
+      "ISSUE_QUERY_ORDER": "Leave ORDER BY out; the order field sets it.",
+      "ANSWER_CHOICE_AND_KEYS": "Give an option number or keys, not both.",
+      "ANSWER_EMPTY": "Say how to answer: an option number, keys or text."
     },
     "settings": {
       "general": "General",

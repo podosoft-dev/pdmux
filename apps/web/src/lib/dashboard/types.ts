@@ -530,5 +530,5 @@ export interface FsFileView {
 export interface SessionAutomation {
   enabled: boolean;
   lease: { leaseId: string; expiresAt: string; intervenedAt: string | null } | null;
-  pending: { id: string; action: "send" | "start" | "screen"; status: string } | null;
+  pending: { id: string; action: "send" | "start" | "screen" | "keys" | "interrupt"; status: string } | null;
 }

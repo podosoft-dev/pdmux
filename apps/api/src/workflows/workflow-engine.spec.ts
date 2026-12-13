@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DataSource } from "typeorm";
 
-import { WORKFLOW_SCHEMA } from "@pdmux/core";
-import type { ExecResult } from "@pdmux/protocol";
+import { WORKFLOW_ANSWER_KEYS, WORKFLOW_SCHEMA } from "@pdmux/core";
+import { DISPATCH_KEYS, dispatchResultSchema, type ExecResult } from "@pdmux/protocol";
 
 import type { AuditEntry } from "../audit/audit-events";
 import { AutomationSlot } from "../automation/automation-slot.entity";
@@ -1994,5 +1994,67 @@ describe("[TC-PDNOTIFY-010] a run that only looked is not announced", () => {
     const nodes = [{ id: "look", type: "condition", config: {}, position: at }];
     expect(stepActs({ nodeId: "look", decision: null }, { nodes })).toBe(false);
     expect(stepActs({ nodeId: "gone", decision: null }, { nodes })).toBe(true);
+  });
+});
+
+/**
+ * A dispatch's outcome as the agent's `dispatchResult` frame carries it, parsed with the
+ * contract's own schema, so a fake never answers in a shape the agent cannot send.
+ */
+function agentResult(code: string, activity?: Json): Json {
+  const parsed = dispatchResultSchema.parse({ commandId: randomUUID(), code, ...(activity ? { activity } : {}) });
+  return { code: parsed.code, message: parsed.message, activity: parsed.activity ?? null };
+}
+
+describe("[TC-PDFLOW-057] agent.answer answers what the CLI asks", () => {
+  const answering = (config: Json): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell" } },
+      { id: "reply", type: "agent.answer", config },
+    ],
+    [["start", "pick"], ["pick", "reply"]],
+    { inputs: [{ key: "why", label: "Why", type: "string", default: "tests first" }] },
+  );
+
+  it("presses the n-th option as down then Enter, types the text, and records when it sent", async () => {
+    const h = await harness();
+    (h.hosts[0] as FakeHost).agentVersion = "0.1.47";
+    const { runId } = await started(h, answering({ choice: 3, text: "because {{ inputs.why }}", timeoutSec: 20 }));
+    const sent = h.dispatch.submits[0];
+    expect(sent?.action).toBe("keys");
+    expect(sent?.request).toStrictEqual({ keys: ["down", "down", "enter"], text: "because tests first", submit: true, timeoutMs: 20_000 });
+    expect(sent?.leaseId).toBe(String((await h.steps(runId)).get("pick")?.output?.leaseId));
+    await h.finish(sent?.id ?? "", "done", agentResult("ok", { state: "busy", source: "hook" }));
+    const reply = (await h.steps(runId)).get("reply");
+    expect(reply).toMatchObject({ status: "succeeded" });
+    expect(reply?.output).toEqual({ state: "busy", sentAt: new Date(h.clock.now).toISOString() });
+    // The typed text is the prompt's kind of secret: nowhere in the trail.
+    expect(JSON.stringify(h.audits)).not.toContain("tests first");
+  });
+
+  it("presses keys as written and sends no Enter of its own without text", async () => {
+    const h = await harness();
+    (h.hosts[0] as FakeHost).agentVersion = "0.1.47";
+    await started(h, answering({ keys: ["escape"] }));
+    expect(h.dispatch.submits[0]?.request).toStrictEqual({ keys: ["escape"], text: "", submit: false });
+  });
+
+  it("passes the agent's refusal through, and refuses an agent too old to press keys before sending", async () => {
+    const h = await harness();
+    (h.hosts[0] as FakeHost).agentVersion = "0.1.47";
+    const { runId } = await started(h, answering({ choice: 1 }));
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "refused", agentResult("NOT_WAITING", { state: "idle", source: "hook" }));
+    expect((await h.steps(runId)).get("reply")).toMatchObject({ status: "failed", code: "NOT_WAITING" });
+
+    const old = await harness();
+    (old.hosts[0] as FakeHost).agentVersion = "0.1.46";
+    const second = await started(old, answering({ choice: 1 }));
+    expect((await old.steps(second.runId)).get("reply")).toMatchObject({ status: "failed", code: "AGENT_TOO_OLD" });
+    expect(old.dispatch.submits).toHaveLength(0);
+  });
+
+  it("knows the same keys as the agent, and acts", () => {
+    expect([...WORKFLOW_ANSWER_KEYS]).toEqual([...DISPATCH_KEYS]);
+    expect(nodeActs({ type: "agent.answer", config: { choice: 1 } })).toBe(true);
   });
 });

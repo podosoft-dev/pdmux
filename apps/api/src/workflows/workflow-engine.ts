@@ -3,6 +3,7 @@ import { In, IsNull, LessThan, MoreThan, type QueryDeepPartialEntity, type Repos
 
 import {
   aiStartBlocked,
+  answerKeys,
   applyRunEdit,
   compareCondition,
   connectionRequestUrl,
@@ -26,7 +27,7 @@ import {
   WORKFLOW_EVENT_SEVERITIES,
   WORKFLOW_TRIGGER_EVENTS,
 } from "@pdmux/core";
-import type { ExecResult } from "@pdmux/protocol";
+import type { DispatchKey, ExecResult } from "@pdmux/protocol";
 
 import type { AuditEntry } from "../audit/audit-events";
 import type { AutomationSlots } from "../automation/automation-slots";
@@ -1239,6 +1240,8 @@ export class WorkflowEngine {
         return this.prompt(run, definition, node, step);
       case "agent.wait":
         return this.waitAgent(run, definition, node, step);
+      case "agent.answer":
+        return this.answer(run, definition, node, step);
       case "session.screen":
         return this.sendToSession(run, definition, node, step, "screen", {});
       case "lease.release":
@@ -1392,6 +1395,34 @@ export class WorkflowEngine {
     return this.send(run, step, session, "send", { text: rendered.value, submit: node.config.submit !== false });
   }
 
+  /**
+   * Answers what the CLI asks by pressing keys, then typing the text. Sent like a prompt,
+   * under the run's lease; the agent says whether the CLI moved (`NOT_WAITING`,
+   * `KEYS_NO_EFFECT`). The text is a prompt's kind of secret: never logged.
+   */
+  private async answer(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+    const session = await this.held(run, definition, node);
+    if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
+    if (step.dispatchId) return this.awaitDispatch(run, step, session, "keys");
+    const tooOld = agentTooOld(await this.deps.hosts.getView(run.organizationId, session.hostId), "keys", {});
+    if (tooOld) return tooOld;
+    let text = "";
+    if (typeof node.config.text === "string") {
+      const rendered = await this.render(run, node.config.text);
+      if (!rendered.ok) return rendered.result;
+      text = rendered.value;
+    }
+    if (Buffer.byteLength(text, "utf8") > DISPATCH_TEXT_MAX) return fail("TEXT_TOO_LONG", `An answer's text is at most ${DISPATCH_TEXT_MAX} bytes once filled in`);
+    const submit = typeof node.config.submit === "boolean" ? node.config.submit : typeof node.config.text === "string";
+    const request: DispatchRequest = {
+      keys: answerKeys(node.config) as DispatchKey[],
+      text,
+      submit,
+      ...(typeof node.config.timeoutSec === "number" ? { timeoutMs: node.config.timeoutSec * 1000 } : {}),
+    };
+    return this.send(run, step, session, "keys", request);
+  }
+
   private async sendToSession(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, action: DispatchAction, request: DispatchRequest): Promise<StepResult> {
     const session = await this.held(run, definition, node);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
@@ -1450,6 +1481,7 @@ export class WorkflowEngine {
         if (action === "start") {
           return done("succeeded", { output: { program: row.request?.program ?? null, model: row.request?.model ?? null, effort: row.request?.effort ?? null, state: row.activity?.state ?? null, sentAt } });
         }
+        if (action === "keys") return done("succeeded", { output: { state: row.activity?.state ?? null, sentAt } });
         return done("succeeded", { output: { textBytes: row.textBytes, sentAt } });
       }
       case "needs-attention":

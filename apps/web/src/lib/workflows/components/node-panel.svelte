@@ -35,6 +35,7 @@
     approvalLanguages,
     configWith,
     constraintText,
+    fieldLabel as fieldLabelOf,
     issueText,
     linesOf,
     nodeFields,
@@ -137,7 +138,7 @@
   }
 
   function fieldLabel(name: string): string {
-    return (copy.fields as Record<string, string>)[name] ?? name;
+    return fieldLabelOf(node?.type ?? "", name, copy);
   }
 
   function valueLabel(name: string, value: string): string {

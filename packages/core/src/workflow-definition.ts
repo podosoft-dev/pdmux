@@ -126,6 +126,17 @@ export interface WorkflowNodeSpec {
 export const WORKFLOW_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypass'] as const;
 export type WorkflowPermissionMode = (typeof WORKFLOW_PERMISSION_MODES)[number];
 
+/**
+ * The keys an `agent.answer` may press. Mirrors the protocol's `DISPATCH_KEYS`, a closed
+ * list the agent maps one by one (the API's spec holds the two equal).
+ */
+export const WORKFLOW_ANSWER_KEYS = ['enter', 'escape', 'tab', 'backtab', 'up', 'down', 'left', 'right', 'space', 'backspace', 'ctrl-c', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'y', 'n'] as const;
+/** Most keys one answer presses, as the protocol bounds them. */
+export const WORKFLOW_ANSWER_KEY_LIMIT = 32;
+/** Most options a CLI's question shows, as the protocol bounds them: `choice` is 1 to this. */
+export const WORKFLOW_ANSWER_CHOICES = 8;
+const ANSWER_KEY_PATTERN = new RegExp(`^(?:${WORKFLOW_ANSWER_KEYS.join('|')})$`);
+
 /** An AI CLI's name, as the agent's profiles know it. Mirrors the dispatch DTO. */
 export const WORKFLOW_PROGRAM_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 /** Words of a command line the agent assembles (model, effort). Mirrors the protocol. */
@@ -237,6 +248,20 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			session: { kind: 'sessionRef' },
 			text: { kind: 'template', required: true, maxLength: 16_384 },
 			submit: { kind: 'boolean' },
+		},
+	},
+	// Answers what an AI CLI is asking (a question's choices, a plan to approve, a
+	// permission) by pressing keys: `choice` n is `down` n-1 times, then Enter.
+	'agent.answer': {
+		trigger: false,
+		session: true,
+		fields: {
+			session: { kind: 'sessionRef' },
+			choice: { kind: 'number', min: 1, max: WORKFLOW_ANSWER_CHOICES },
+			keys: { kind: 'strings', maxLength: WORKFLOW_ANSWER_KEY_LIMIT, pattern: ANSWER_KEY_PATTERN },
+			text: { kind: 'template', maxLength: 16_384 },
+			submit: { kind: 'boolean' },
+			timeoutSec: { kind: 'number', min: 1, max: 300 },
 		},
 	},
 	'agent.wait': {
@@ -873,6 +898,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (node.type === 'agent.start' && node.config.permissionMode === 'bypass' && definition.allowBypass !== true) {
 			issues.add(`${path}.permissionMode`, 'BYPASS_NOT_ALLOWED', 'Starting a CLI that asks before nothing needs allowBypass on the workflow', at);
 		}
+		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);
 		if (node.type === 'condition' && node.config.op !== 'exists' && node.config.right === undefined) {
 			issues.add(`${path}.right`, 'FIELD_REQUIRED', 'right is required for this operator', at);
 		}
@@ -897,6 +923,25 @@ function issueUpdateIssues(config: Record<string, unknown>, path: string, at: { 
 	const changes = typeof config.comment === 'string' || typeof config.status === 'string' || added.length > 0 || removed.size > 0;
 	if (!changes) issues.add(path, 'ISSUE_UPDATE_EMPTY', 'Say what to change: a comment, labels or a status', at);
 	if (added.some((label) => removed.has(label))) issues.add(`${path}.removeLabels`, 'ISSUE_LABEL_CONFLICT', 'A label is both added and removed', at);
+}
+
+/** What is wrong with an `agent.answer` as a whole: it presses nothing, or both a choice and keys. */
+function answerIssues(config: Record<string, unknown>, path: string, at: { nodeId: string }, issues: Issues): void {
+	const choice = config.choice !== undefined;
+	const keys = Array.isArray(config.keys) && config.keys.length > 0;
+	if (choice && keys) issues.add(`${path}.keys`, 'ANSWER_CHOICE_AND_KEYS', 'Give a choice or keys, not both', at);
+	if (!choice && !keys && typeof config.text !== 'string') issues.add(path, 'ANSWER_EMPTY', 'Say how to answer: a choice, keys or text', at);
+}
+
+/**
+ * The keys an `agent.answer` presses before its text: the choice as `down` n-1 times and
+ * Enter, or the keys as written.
+ */
+export function answerKeys(config: Record<string, unknown>): string[] {
+	if (typeof config.choice === 'number' && Number.isInteger(config.choice) && config.choice >= 1) {
+		return [...Array.from({ length: config.choice - 1 }, () => 'down'), 'enter'];
+	}
+	return Array.isArray(config.keys) ? config.keys.filter((key): key is string => typeof key === 'string') : [];
 }
 
 /** The template texts a field holds, by its kind. */

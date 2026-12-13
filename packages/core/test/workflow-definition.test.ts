@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
+import { answerKeys, approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
 
 const at = { x: 0, y: 0 };
 
@@ -270,5 +270,38 @@ describe('[TC-PDFLOW-056] agent.start takes plan mode', () => {
 		const launch = (d: { nodes: Record<string, unknown>[] }): Record<string, unknown> => d.nodes.find((node) => node.id === 'launch')?.config as Record<string, unknown>;
 		expect(issuesOf(mutate((d) => { launch(d).permissionMode = 'plan'; }))).toEqual([]);
 		expect(issuesOf(mutate((d) => { launch(d).permissionMode = 'yolo'; })).map((issue) => issue.code)).toEqual(['FIELD_INVALID']);
+	});
+});
+
+describe('[TC-PDFLOW-057] agent.answer', () => {
+	const answer = (config: Record<string, unknown>): Record<string, unknown> =>
+		mutate((d) => {
+			d.nodes.push({ id: 'reply', type: 'agent.answer', config, position: at });
+			d.edges.push({ id: 'e9', from: 'wait', to: 'reply', when: 'waiting' });
+		});
+	const codes = (config: Record<string, unknown>): string[] => issuesOf(answer(config)).map((issue) => issue.code);
+
+	it('takes a choice, keys or text, and refuses both a choice and keys, or nothing at all', () => {
+		expect(codes({ choice: 2 })).toEqual([]);
+		expect(codes({ keys: ['escape'] })).toEqual([]);
+		expect(codes({ text: 'yes, {{ inputs.issue }}', submit: false })).toEqual([]);
+		expect(codes({ choice: 1, text: 'because', timeoutSec: 30 })).toEqual([]);
+		expect(codes({ choice: 1, keys: ['enter'] })).toEqual(['ANSWER_CHOICE_AND_KEYS']);
+		expect(codes({})).toEqual(['ANSWER_EMPTY']);
+	});
+
+	it('bounds the choice, the keys and the time', () => {
+		expect(codes({ choice: 0 })).toEqual(['FIELD_INVALID']);
+		expect(codes({ choice: 9 })).toEqual(['FIELD_INVALID']);
+		expect(codes({ keys: ['f1'] })).toEqual(['FIELD_INVALID']);
+		expect(codes({ keys: Array.from({ length: 33 }, () => 'down') })).toEqual(['FIELD_INVALID']);
+		expect(codes({ choice: 1, timeoutSec: 301 })).toEqual(['FIELD_INVALID']);
+	});
+
+	it('presses the n-th option as down n-1 times and Enter', () => {
+		expect(answerKeys({ choice: 1 })).toEqual(['enter']);
+		expect(answerKeys({ choice: 3 })).toEqual(['down', 'down', 'enter']);
+		expect(answerKeys({ keys: ['tab', 'y'] })).toEqual(['tab', 'y']);
+		expect(answerKeys({ text: 'only' })).toEqual([]);
 	});
 });

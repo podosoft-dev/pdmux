@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DataSource } from "typeorm";
+import { getMetadataArgsStorage, type DataSource, type QueryRunner } from "typeorm";
 
 import { agentDownstreamSchema, type AgentDownstream, type AgentTerminalAbility, type DispatchResult } from "@pdmux/protocol";
 
@@ -12,6 +12,7 @@ import { APP_ENTITIES } from "../database/entities";
 import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import { Host } from "../hosts/host.entity";
+import { AddDispatchKeys1792690000000 } from "../migrations/1792690000000-AddDispatchKeys";
 import { AutomationSlot } from "./automation-slot.entity";
 import { AutomationSlots } from "./automation-slots";
 import { SessionAutomation } from "./session-automation.entity";
@@ -415,6 +416,41 @@ describe("session dispatch records", () => {
     expect(outcomeOf("send", "AGENT_BUSY")).toBe("retry");
     // A code a newer agent adds is shown, not retried and not taken for success.
     expect(outcomeOf("send", "SOMETHING_NEW")).toBe("refused");
+  });
+
+  it("[TC-PDFLOW-057] sends the keys an answer presses, and a press that changed nothing is not safe to repeat", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const keys = { organizationId: ORG, hostId: HOST, target: A, action: "keys" as const, request: { keys: ["down" as const, "enter" as const], text: "why", submit: true, timeoutMs: 20_000 }, caller };
+    h.state.agentVersion = "0.1.46";
+    expect(await refusal(h.service.submit(keys))).toBe("AGENT_TOO_OLD");
+    h.state.agentVersion = "0.1.47";
+    const row = await h.service.submit(keys);
+    await h.drain();
+    expect(agentDownstreamSchema.parse(h.frames[0])).toMatchObject({ type: "dispatch", dispatch: { action: "keys", keys: ["down", "enter"], text: "why", submit: true, timeoutMs: 20_000 } });
+    await h.answer(row.id, "KEYS_NO_EFFECT");
+    expect(await h.row(row.id)).toMatchObject({ status: "failed", code: "KEYS_NO_EFFECT", request: { keys: ["down", "enter"] } });
+    // The text goes with the outcome, as a prompt's does.
+    expect((await h.row(row.id)).request?.text).toBeUndefined();
+    expect(outcomeOf("keys", "NOT_WAITING")).toBe("refused");
+    expect(outcomeOf("interrupt", "INTERRUPT_NO_EFFECT")).toBe("failed");
+  });
+});
+
+describe("[TC-PDFLOW-057] the dispatch keys migration", () => {
+  it("widens the action and lets the check take keys and interrupt, and takes them back", async () => {
+    const up: string[] = [];
+    const runner = (queries: string[]): QueryRunner => ({ query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])) }) as unknown as QueryRunner;
+    await new AddDispatchKeys1792690000000().up(runner(up));
+    expect(up.join("\n")).toContain(`ALTER COLUMN "action" TYPE varchar(16)`);
+    expect(up.join("\n")).toContain(`CHECK ("action" IN ('send', 'start', 'screen', 'keys', 'interrupt'))`);
+    // The desktop's SQLite schema comes from the entity: the same width.
+    const column = getMetadataArgsStorage().columns.find((entry) => entry.target === SessionDispatch && entry.propertyName === "action");
+    expect(column?.options).toMatchObject({ type: "varchar", length: 16 });
+    const down: string[] = [];
+    await new AddDispatchKeys1792690000000().down(runner(down));
+    expect(down[0]).toBe(`DELETE FROM "session_dispatches" WHERE "action" IN ('keys', 'interrupt')`);
+    expect(down.at(-1)).toContain(`CHECK ("action" IN ('send', 'start', 'screen'))`);
   });
 });
 

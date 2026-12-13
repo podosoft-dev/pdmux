@@ -1973,6 +1973,9 @@
       "cwd": "작업 디렉터리",
       "text": "프롬프트",
       "submit": "붙여넣은 뒤 Enter 누르기",
+      "choice": "고를 번호",
+      "keys": "누를 키",
+      "timeoutSec": "시간 제한(초)",
       "command": "명령",
       "args": "인자",
       "readOnly": "확인만 하는 명령",
@@ -2056,6 +2059,12 @@
         "newest": "새것부터"
       }
     },
+    "typeFields": {
+      "agent.answer": {
+        "text": "입력할 글",
+        "submit": "입력한 뒤 Enter 누르기"
+      }
+    },
     "conditions": {
       "success": "성공하면",
       "failure": "실패하면",
@@ -2094,6 +2103,10 @@
       "agent.prompt": {
         "label": "프롬프트 보내기",
         "description": "코딩 CLI 에 글을 붙여넣고 제출합니다."
+      },
+      "agent.answer": {
+        "label": "대화상자에 답하기",
+        "description": "코딩 CLI 가 묻는 것에 답합니다. 번호를 고르거나 키를 누른 뒤 글을 입력합니다."
       },
       "agent.wait": {
         "label": "CLI 기다리기",
@@ -2172,7 +2185,9 @@
       "HTTP_BODY_NOT_ALLOWED": "GET 요청은 본문을 보내지 않습니다.",
       "ISSUE_UPDATE_EMPTY": "바꿀 것을 정하세요. 댓글, 라벨, 상태 중 하나는 있어야 합니다.",
       "ISSUE_LABEL_CONFLICT": "같은 라벨을 붙이면서 떼고 있습니다.",
-      "ISSUE_QUERY_ORDER": "ORDER BY 는 빼세요. 순서는 「순서」 칸이 정합니다."
+      "ISSUE_QUERY_ORDER": "ORDER BY 는 빼세요. 순서는 「순서」 칸이 정합니다.",
+      "ANSWER_CHOICE_AND_KEYS": "고를 번호와 누를 키 가운데 하나만 적습니다.",
+      "ANSWER_EMPTY": "답하는 방법을 적습니다. 고를 번호, 누를 키 또는 입력할 글입니다."
     },
     "settings": {
       "general": "일반",

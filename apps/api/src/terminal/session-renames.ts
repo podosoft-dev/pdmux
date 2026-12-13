@@ -5,7 +5,7 @@ import type { MuxSession } from "@pdmux/protocol";
 export interface HostSessionAutomation {
   enabled: boolean;
   lease: { leaseId: string; expiresAt: string; intervenedAt: string | null } | null;
-  pending: { id: string; action: "send" | "start" | "screen"; status: string } | null;
+  pending: { id: string; action: "send" | "start" | "screen" | "keys" | "interrupt"; status: string } | null;
 }
 
 export type HostSession = MuxSession & { previousNames?: string[]; automation?: HostSessionAutomation };
