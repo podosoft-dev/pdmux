@@ -13,6 +13,8 @@
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import PlusIcon from "@lucide/svelte/icons/plus";
+  import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
+  import UnplugIcon from "@lucide/svelte/icons/unplug";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as ToggleGroup from "#lib/components/ui/toggle-group/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
@@ -79,13 +81,83 @@
     if (!modes.includes(mode) || mode === layout.mode) return;
     onMode(mode);
   }
+
+  /**
+   * ⚠ A WORD IS WHOLE OR FOLDED TO ITS ICON, NEVER A STUB (2026-12-13). The status sentence and the
+   * layout's name used to truncate, and on a touch tablet the row's 44px controls left them two
+   * letters and an ellipsis: the relay's sentence 28 of 128px at 600x960, the layout's name 10 of
+   * 43px at 890x626. Now every control in the row keeps its width, and this measures what the row
+   * has: each foldable word is drawn for a moment (no paint in between), and while the row is short
+   * the words fold in order, the layout's name first, then the status sentences. A folded word keeps
+   * its icon and its accessible name.
+   */
+  let row = $state<HTMLElement | null>(null);
+  let spacer = $state<HTMLElement | null>(null);
+  $effect(() => {
+    const element = row;
+    const gap = spacer;
+    void [relayStatus, feedError, compact];
+    if (!element || !gap || compact) return;
+    const read = (): void => {
+      const words = [...element.querySelectorAll<HTMLElement>("[data-pdmux-toolbar-fold]")];
+      for (const word of words) word.removeAttribute("data-folded");
+      const order = [...words].sort((a, b) => foldRank(a) - foldRank(b));
+      const widths = new Map(order.map((word) => [word, word.getBoundingClientRect().width]));
+      const columnGap = Number.parseFloat(getComputedStyle(element).columnGap) || 0;
+      // What the row lacks with every word whole: the spacer is what it has over.
+      let short = element.scrollWidth - element.clientWidth - gap.getBoundingClientRect().width;
+      const folded: HTMLElement[] = [];
+      for (const word of order) {
+        if (short <= 0.5) break;
+        const width = widths.get(word) ?? 0;
+        if (width === 0) continue;
+        word.setAttribute("data-folded", "");
+        folded.push(word);
+        short -= width + columnGap;
+      }
+      // A word folded early may fit again in what a longer one left (the layout's name beside the
+      // status's icon).
+      for (const word of folded.slice(0, -1)) {
+        const width = (widths.get(word) ?? 0) + columnGap;
+        if (width > -short + 0.5) continue;
+        word.removeAttribute("data-folded");
+        short += width;
+      }
+    };
+    read();
+    const observer = new ResizeObserver(read);
+    observer.observe(element);
+    // A new layout name or status is a new width; the row's own size does not change with it.
+    const changes = new MutationObserver(read);
+    changes.observe(element, { subtree: true, childList: true, characterData: true });
+    return () => {
+      observer.disconnect();
+      changes.disconnect();
+    };
+  });
+
+  /** Which word folds first: the layout's name, then the status sentences. */
+  function foldRank(word: HTMLElement): number {
+    return word.dataset.pdmuxToolbarFold === "layout" ? 0 : 1;
+  }
 </script>
+
+{#snippet status(text: string, testId: string, Icon: typeof UnplugIcon)}
+  {#if compact}
+    <span class="text-status-danger" title={text} data-testid={testId}>{text}</span>
+  {:else}
+    <span class="text-status-danger flex shrink-0 items-center gap-1.5" role="img" aria-label={text} title={text} data-testid={testId}>
+      <Icon class="size-4 shrink-0" aria-hidden="true" />
+      <span class="whitespace-nowrap data-folded:hidden" aria-hidden="true" data-pdmux-toolbar-fold="status">{text}</span>
+    </span>
+  {/if}
+{/snippet}
 
 <Tooltip.Provider delayDuration={300}>
   <!-- ⚠ ONE 40px ROW AT EVERY DESKTOP WIDTH (2026-12 redesign, B). It used to wrap: at 1280 with
        the column and the dock open it took two rows, and the second held one icon. Nothing here
        may wrap; the panel labels drop to icons when the row is narrow (container query), and the
-       status words truncate.
+       layout's name and the status sentences fold to their icons as the row measures (below).
        A COARSE POINTER GETS 44px CONTROLS IN A 48px ROW: the desktop shell starts at 600px now (an
        upright tablet, an unfolded foldable phone), where a finger is the pointer. When the row is
        too narrow even for icons, the four split buttons fold into one menu (`app.extensions.css`,
@@ -95,6 +167,7 @@
       ? "flex min-h-11 min-w-0 flex-wrap items-center gap-1.5 text-xs"
       : "@container/toolbar border-line-soft flex h-10 min-w-0 shrink-0 flex-nowrap items-center gap-1 overflow-hidden border-b px-2 text-xs pointer-coarse:h-12"}
     data-testid="terminal-toolbar"
+    bind:this={row}
   >
     {#if !compact}
       <Tooltip.Root>
@@ -261,14 +334,10 @@
       {#if layoutMenu}{@render layoutMenu()}{/if}
     {/if}
 
-    <span class="min-w-0 flex-1"></span>
+    <span class="min-w-0 flex-1" bind:this={spacer}></span>
 
-    {#if feedError}
-      <span class={["text-status-danger", compact ? "" : "min-w-0 truncate"]} title={i18n.t.dash.feedError} data-testid="feed-error">{i18n.t.dash.feedError}</span>
-    {/if}
-    {#if relayStatus === "reconnecting"}
-      <span class={["text-status-danger", compact ? "" : "min-w-0 truncate"]} title={i18n.t.dash.terminal.reconnecting} data-testid="relay-status">{i18n.t.dash.terminal.reconnecting}</span>
-    {/if}
+    {#if feedError}{@render status(i18n.t.dash.feedError, "feed-error", TriangleAlertIcon)}{/if}
+    {#if relayStatus === "reconnecting"}{@render status(i18n.t.dash.terminal.reconnecting, "relay-status", UnplugIcon)}{/if}
 
     {#if !compact}
       <Tooltip.Root>

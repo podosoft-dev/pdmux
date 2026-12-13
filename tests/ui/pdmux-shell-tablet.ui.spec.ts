@@ -4,6 +4,7 @@ import { ready } from "../helpers/hydration";
 import { readLayout, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
 import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
 import { mockHost } from "../helpers/fleet";
+import { text } from "../helpers/catalogue";
 
 /**
  * Which shell a window gets (2026-12). The phone shell (bottom tabs, one pane) was every window
@@ -305,6 +306,72 @@ test("[TC-PDUI-281] with a mouse the head stays 28px", async ({ page, request })
   const heads = await paneHeads(page);
   expect(heads.heights).toEqual([28, 28, 28, 28]);
   expect(heads.outside, "controls outside their head").toEqual([]);
+});
+
+/** Each word the toolbar may fold: drawn whole, or folded and not drawn. Never a stub. */
+async function toolbarWords(page: Page): Promise<{ fold: string; drawn: boolean; folded: boolean; cut: boolean; width: number; natural: number }[]> {
+  return page.getByTestId("terminal-toolbar").evaluate((row) => {
+    const box = row.getBoundingClientRect();
+    // The word itself (a truncating span before 2026-12-13, the fold wrapper since).
+    const words = [
+      row.querySelector<HTMLElement>("[data-pdmux-toolbar-fold='status']") ?? row.querySelector<HTMLElement>("[data-testid='relay-status']"),
+      row.querySelector<HTMLElement>("[data-pdmux-toolbar-fold='layout']") ?? row.querySelector<HTMLElement>("[data-testid='layout-menu-name']"),
+    ];
+    return words.map((word, index) => {
+      if (!word) return { fold: index === 0 ? "missing status" : "missing layout", drawn: false, folded: false, cut: false, width: 0, natural: 0 };
+      const rect = word.getBoundingClientRect();
+      const drawn = word.getClientRects().length > 0 && rect.width > 0;
+      const inner = [word, ...word.querySelectorAll<HTMLElement>("*")];
+      return {
+        fold: index === 0 ? "status" : "layout",
+        drawn,
+        folded: word.hasAttribute("data-folded"),
+        // Cut: an ellipsis inside it (a truncating child is cut when it holds less than its text), or past the row.
+        cut: drawn && (inner.some((node) => node.scrollWidth > node.clientWidth + 0.5) || rect.right > box.right + 0.5 || rect.left < box.left - 0.5),
+        width: Math.round(rect.width),
+        natural: Math.round(word.scrollWidth),
+      };
+    });
+  });
+}
+
+/**
+ * The toolbar's words on a touch tablet (2026-12-13, capture of this branch). The relay's sentence
+ * and the layout's name truncated beside the 44px controls: at 600x960 the sentence showed 28 of
+ * 128px in Korean and 29 of 201px in English, at 890x626 the layout's name 10 of 43px. A word is
+ * now whole or folded to its icon, with its accessible name kept.
+ */
+test.describe("[TC-PDWEB-137] toolbar words on touch", () => {
+  test.use({ hasTouch: true, userAgent: IPAD_UA });
+
+  for (const language of ["en", "ko"] as const) {
+    test(`[TC-PDWEB-137] the relay's sentence and the layout's name are whole or icons (${language})`, async ({ page, request, baseURL }) => {
+      test.setTimeout(120_000);
+      await page.context().addCookies([{ name: "locale", value: language, url: baseURL! }]);
+      // Every relay socket is closed as it opens: the toolbar says the relay is reconnecting.
+      await page.routeWebSocket(/\/terminal\/ws/, (socket) => socket.close());
+      const sentence = text(language, "dash.terminal.reconnecting");
+      for (const [width, height] of [[600, 960], [890, 626], [744, 1133], [1440, 900]] as const) {
+        await openGrid(page, request, width, height);
+        const status = page.getByTestId("relay-status");
+        await expect(status, `${width}x${height}: no reconnecting status to measure`).toBeVisible({ timeout: 20_000 });
+        await expect(status).toHaveAccessibleName(sentence);
+        await expect(page.getByTestId("layout-menu")).toHaveAccessibleName(/.+/);
+        const words = await toolbarWords(page);
+        const row = await toolbar(page);
+        await page.getByTestId("terminal-toolbar").screenshot({ path: test.info().outputPath(`${language}-${width}x${height}-toolbar.png`) });
+        expect(words.map((word) => word.fold), `${width}x${height}: the words`).toEqual(["status", "layout"]);
+        for (const word of words) {
+          expect(word.cut, `${language} ${width}x${height}: the ${word.fold} word is cut, ${word.width} of ${word.natural}px`).toBe(false);
+          expect(word.folded && word.drawn, `${language} ${width}x${height}: the ${word.fold} word is folded and drawn`).toBe(false);
+        }
+        expect(row.overflow, `${width}x${height}: the row overflows`).toBeLessThanOrEqual(0);
+        expect(row.broken, `${width}x${height}: controls`).toEqual([]);
+        // With room nothing folds.
+        if (width === 1440) for (const word of words) expect(word.drawn, `1440: the ${word.fold} word folded with room`).toBe(true);
+      }
+    });
+  }
 });
 
 test("[TC-PDWEB-135] a narrow or short window keeps the phone shell, and crossing the line keeps the page", async ({ page, request }) => {

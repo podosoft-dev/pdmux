@@ -100,15 +100,19 @@
         {...props}
         variant="ghost"
         size="sm"
-        class="size-8 max-w-48 min-w-0 shrink-0 gap-1.5 px-0 pointer-coarse:h-11 pointer-coarse:min-w-11 @min-[46rem]/toolbar:w-auto @min-[46rem]/toolbar:shrink @min-[46rem]/toolbar:px-2"
+        class="size-8 max-w-48 min-w-0 shrink-0 gap-1.5 px-0 pointer-coarse:h-11 pointer-coarse:min-w-11 @min-[46rem]/toolbar:w-auto @min-[46rem]/toolbar:px-2 has-[[data-folded]]:w-8 has-[[data-folded]]:px-0"
         aria-label={fmt(copy.button, { name: currentLabel })}
         title={currentLabel}
         data-testid="layout-menu"
         data-pdmux-layout={active}
       >
         <LayoutTemplateIcon class="size-4 shrink-0" />
-        <span class="hidden min-w-0 truncate @min-[46rem]/toolbar:inline" aria-hidden="true" data-testid="layout-menu-name" data-pdmux-toolbar-word="layout">{currentLabel}</span>
-        <ChevronDownIcon class="text-muted-foreground hidden size-3.5 shrink-0 @min-[46rem]/toolbar:block" aria-hidden="true" data-pdmux-toolbar-word="layout" />
+        <!-- The name and its chevron are one word: whole, or folded to the icon by the toolbar's measure
+             (`terminal-toolbar.svelte`), never truncated. The button's name keeps the layout's name. -->
+        <span class="hidden items-center gap-1.5 whitespace-nowrap data-folded:hidden @min-[46rem]/toolbar:inline-flex" aria-hidden="true" data-pdmux-toolbar-word="layout" data-pdmux-toolbar-fold="layout">
+          <span class="max-w-40 truncate" data-testid="layout-menu-name">{currentLabel}</span>
+          <ChevronDownIcon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+        </span>
       </Button>
     {/snippet}
   </DropdownMenu.Trigger>

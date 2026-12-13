@@ -67,6 +67,9 @@
   steps down from its sentence to a word to its icon first, and the header button's name carries
   the sentence. The notice took the whole line, and the name had 0px in English at 390 and 320px
   wide and 28px in Korean.
+- The toolbar's reconnecting notice and the layout's name are whole or folded to their icons,
+  never cut to a few letters, and keep their words as the icon's name. On a touch tablet the
+  notice showed 29 of its 201px and the layout's name 10 of its 43px.
 - A session's activity says what an AI CLI is asking and how its last turn ended. While Claude
   Code or Codex waits, the host list carries the question with its options, the plan or the
   command a permission is for; once it is idle, whether the turn finished, failed or was
