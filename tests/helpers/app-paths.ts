@@ -17,6 +17,9 @@ export const appPaths: Partial<AppPaths> = {
   indexable: [],
   accountMenu: null,
   // The shell's theme is a choice in its account menu (TC-PDWEB-070); the platform console still
-  // draws PodoKit's managed switch.
-  themeToggle: "/admin/users",
+  // draws PodoKit's managed switch. ⚠ Null so the managed theme spec skips: it would store the
+  // seeded admin's theme in the shared appearance record for real, and every later admin page
+  // would adopt it. `pdmux-admin-theme.ui.spec.ts` covers the same switch on /admin/users with
+  // the record kept in the page (TC-PDWEB-123).
+  themeToggle: null,
 };
