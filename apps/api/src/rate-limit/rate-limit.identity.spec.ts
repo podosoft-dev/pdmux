@@ -205,28 +205,6 @@ describe("RateLimitIdentity per user", () => {
     expect(await resolveWith(identity, first)).toBe(unresolved);
   });
 
-  test("gives the web server's session lookups for two users two counters", async () => {
-    // hooks.server.ts looks the session up for every page with the visitor's
-    // cookie, so all those requests come from the web server's address. They
-    // must not share one counter, or one busy visitor would limit everyone.
-    const webServer = "10.0.0.20";
-    const users = new SessionUsers();
-    users.remember(sessionToken, "user-1", new Date(Date.now() + 60_000));
-    users.remember(otherToken, "user-2", new Date(Date.now() + 60_000));
-    const identity = new RateLimitIdentity(rejectingVerifier(), new ServiceRegistry(), secret, users);
-    const lookup = (token: string) =>
-      identity.resolve(new Request("http://localhost/api/auth/get-session", {
-        headers: { cookie: sessionCookie(signed(token)) },
-      }), webServer);
-
-    const [first, second] = [await lookup(sessionToken), await lookup(otherToken)];
-    expect(first).toMatch(/^user:/);
-    expect(second).toMatch(/^user:/);
-    expect(first).not.toBe(second);
-    // An anonymous lookup is counted by the visitor's address that the web server forwards.
-    expect(await identity.resolve(request(), "198.51.100.1")).not.toBe(await identity.resolve(request(), "198.51.100.2"));
-  });
-
   test("keeps API keys first and forged sessions on the client address", async () => {
     const users = new SessionUsers();
     users.remember(sessionToken, "user-1", new Date(Date.now() + 60_000));

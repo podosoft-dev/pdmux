@@ -17,50 +17,6 @@ function isTemporaryServiceFailure(cause: unknown): boolean {
   return cause.statusCode === 408 || cause.statusCode === 429 || cause.statusCode >= 500;
 }
 
-/** The API's Retry-After in seconds, or 1 when it sent none. */
-function retryAfter(value: string | number | null | undefined): number {
-  const seconds = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 1;
-}
-
-/**
- * The API limited this visitor's lookups: the rate-limit module (per user, or
- * per address when anonymous) or Better Auth's own limiter (per address). That
- * is not an outage: answer 429 with the wait the API gave, so a client that
- * sends too much backs off and nobody reads "the service is down".
- */
-function rateLimitedResponse(event: RequestEvent, seconds: number): Response {
-  const headers = { "retry-after": String(seconds), "cache-control": "no-store" };
-  const accept = event.request.headers.get("accept") ?? "";
-  if (event.isDataRequest || (accept.includes("application/json") && !accept.includes("text/html"))) {
-    return Response.json({ message: "Too many requests" }, { status: 429, headers });
-  }
-  const message = `Too many requests. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`;
-  return new Response(fallbackPage(429, message), {
-    status: 429,
-    headers: { ...headers, "content-type": "text/html; charset=utf-8" },
-  });
-}
-
-// The app's own fallback page (src/error.html), which SvelteKit serves when a
-// hook fails, as the 503 below does through error(). SvelteKit cannot add a
-// Retry-After header to that response, so the 429 fills the same file the way
-// SvelteKit does: the status and the HTML-escaped message. The glob, unlike a
-// plain import, still builds when an app has removed the file.
-const ERROR_PAGE = Object.values(
-  import.meta.glob<string>("./error.html", { query: "?raw", import: "default", eager: true }),
-)[0];
-
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-}
-
-function fallbackPage(status: number, message: string, page = ERROR_PAGE): string {
-  const escaped = escapeHtml(message);
-  if (!page) return `<!doctype html><title>${status}</title><h1>${escaped}</h1>`;
-  return page.replaceAll("%sveltekit.status%", String(status)).replaceAll("%sveltekit.error.message%", escaped);
-}
-
 // An anonymous visitor with no site settings, for responses that render no
 // layout. The locale still follows the visitor's cookie.
 function setEmptyRuntimeContext(event: RequestEvent): void {
@@ -72,30 +28,16 @@ function setEmptyRuntimeContext(event: RequestEvent): void {
   event.locals.locale = resolveLocale(event.cookies.get("locale"));
 }
 
-/** Loads the session and site settings. Returns the Retry-After seconds when the API limited a lookup on a protected path. */
-async function loadRuntimeContext(event: RequestEvent): Promise<number | null> {
+async function loadRuntimeContext(event: RequestEvent): Promise<void> {
   // Public site settings (branding, locale/timezone defaults, maintenance, …)
   // and the session are independent, so both requests run at once. The
   // settings are loaded once here and reused by the layout load. The async
   // wrappers turn a synchronous client failure into a settled rejection.
   const api = serverApiClient(event);
-  let sessionRetryAfter: string | null = null;
   const [siteResult, sessionResult] = await Promise.allSettled([
     (async () => api.get<SiteSettings>("/site/settings"))(),
-    (async () =>
-      api.auth.getSession({
-        fetchOptions: {
-          onError: ({ response }: { response: Response }) => {
-            // PodoKit's limiter sends Retry-After; Better Auth's own sends X-Retry-After.
-            sessionRetryAfter = response.headers.get("retry-after") ?? response.headers.get("x-retry-after");
-          },
-        },
-      }))(),
+    (async () => api.auth.getSession())(),
   ]);
-  // A lookup the API limited, and a lookup that failed for any other reason:
-  // only the first alone is answered with 429.
-  let limitedFor: number | null = null;
-  let outage = false;
 
   event.locals.siteUnavailable = false;
   let site: SiteSettings | null = null;
@@ -106,11 +48,6 @@ async function loadRuntimeContext(event: RequestEvent): Promise<number | null> {
     // the require-2FA guard returns 403 until enrolment and must remain able to
     // redirect the user to /setup-2fa instead of being masked as an outage.
     event.locals.siteUnavailable = isTemporaryServiceFailure(siteResult.reason);
-    if (siteResult.reason instanceof ApiError && siteResult.reason.statusCode === 429) {
-      limitedFor = retryAfter(siteResult.reason.retryAfterSeconds);
-    } else if (event.locals.siteUnavailable) {
-      outage = true;
-    }
   }
   event.locals.site = site;
 
@@ -124,8 +61,6 @@ async function loadRuntimeContext(event: RequestEvent): Promise<number | null> {
     // could not be checked and must not be treated as a logout.
     if (error && error.status !== 401) {
       event.locals.authUnavailable = true;
-      if (error.status === 429) limitedFor = Math.max(limitedFor ?? 0, retryAfter(sessionRetryAfter));
-      else outage = true;
     } else {
       event.locals.user = (data?.user as App.Locals["user"]) ?? null;
       event.locals.session = data?.session
@@ -136,7 +71,6 @@ async function loadRuntimeContext(event: RequestEvent): Promise<number | null> {
     // Transport failures do not invalidate the browser's session cookie. A
     // protected loader will fail closed with 503 until the backend recovers.
     event.locals.authUnavailable = true;
-    outage = true;
   }
   // A signed-in person's preferred language wins; otherwise the locale cookie,
   // the admin-configured site locale, then the app default.
@@ -159,10 +93,8 @@ async function loadRuntimeContext(event: RequestEvent): Promise<number | null> {
     (event.locals.authUnavailable || event.locals.siteUnavailable) &&
     !isPublicPath(event.url.pathname)
   ) {
-    if (limitedFor !== null && !outage) return limitedFor;
     error(503, "Service temporarily unavailable");
   }
-  return null;
 }
 
 export const handle: Handle = async ({ event, resolve }) => {
@@ -175,8 +107,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   // remote functions, and the 404 page get the complete runtime context.
   const route = routes.find(({ id }) => id === event.route.id);
   if (needsRuntimeContext(event, { building, route })) {
-    const limitedFor = await loadRuntimeContext(event);
-    if (limitedFor !== null) return rateLimitedResponse(event, limitedFor);
+    await loadRuntimeContext(event);
   } else {
     setEmptyRuntimeContext(event);
   }

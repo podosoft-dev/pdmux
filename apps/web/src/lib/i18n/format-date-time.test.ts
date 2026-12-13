@@ -3,20 +3,19 @@ import { describe, expect, it, vi } from "vitest";
 const page = vi.hoisted(() => ({ data: {} as { locale?: string } }));
 vi.mock("$app/state", () => ({ page }));
 
+import { site } from "#lib/site.svelte.js";
 import { formatDateTime, formatDateTimeIn } from "./index";
+import { LOCALES } from "./messages";
 
 const AT = "2026-12-12T09:53:53Z";
 
 describe("formatDateTime", () => {
-  // Both directions, so the test fails on a helper that follows the runtime's language
-  // (the browser's, or the server's default) whichever that language is.
-  it("writes the date in the app's language, not the runtime's", () => {
-    page.data = { locale: "ko" };
-    expect(formatDateTime(AT)).toMatch(/오전|오후/);
-    expect(formatDateTime(AT, { short: true })).toMatch(/오전|오후/);
-    page.data = { locale: "en" };
-    expect(formatDateTime(AT)).toMatch(/AM|PM/);
-    expect(formatDateTime(AT, { short: true })).not.toMatch(/오전|오후/);
+  // The app's own locales (locales/*.json is app-owned), each formatted as itself: a
+  // helper that follows the runtime's language fails on every locale but that one.
+  it.each(LOCALES)("writes the date in the app's language, not the runtime's: %s", (locale) => {
+    page.data = { locale };
+    expect(formatDateTime(AT)).toBe(formatDateTimeIn(AT, locale, site.value.timezone));
+    expect(formatDateTime(AT, { short: true })).toBe(formatDateTimeIn(AT, locale, site.value.timezone, { short: true }));
   });
 
   it("uses the site timezone, and the runtime's when the setting is invalid", () => {

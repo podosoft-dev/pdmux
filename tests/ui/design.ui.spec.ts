@@ -116,4 +116,23 @@ for (const width of [390, 320]) {
       .toBeGreaterThanOrEqual(header.perChar * 10);
     expect(header.overlaps, "parts of the header overlap").toEqual([]);
   });
+
+  // The analytics dashboard puts six controls in its actions. The actions box did
+  // not shrink, so on a phone it kept its one-line width and the last controls
+  // were cut off at the screen's edge; it now wraps inside the row.
+  test(`the page header wraps many actions inside the row at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await ready(page, "/admin/users");
+    test.skip(!(await usesSharedDesign(page)), NOT_PORTED);
+    const outside = await page.evaluate(() => {
+      const root = document.querySelector('main [data-slot="page-header"]')!;
+      const button = root.querySelector('[data-slot="button"]')!;
+      for (let i = 0; i < 5; i++) button.after(button.cloneNode(true));
+      const right = root.getBoundingClientRect().right;
+      return [...root.querySelectorAll('[data-slot="button"]')]
+        .map((el) => Math.round(el.getBoundingClientRect().right - right))
+        .filter((over) => over > 0);
+    });
+    expect(outside, "actions past the header's right edge (px)").toEqual([]);
+  });
 }

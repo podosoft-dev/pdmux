@@ -2,18 +2,18 @@ import { render } from "svelte/server";
 import { describe, expect, it, vi } from "vitest";
 import AdminSidebar from "./test-fixtures/admin-sidebar-in-provider.svelte";
 
-vi.mock("$app/state", () => ({
-  page: {
-    url: new URL("http://localhost/admin"),
-    data: {
-      locale: "en",
-      messages: {
-        nav: { home: "Back to home", account: "Account", signOut: "Sign out", overview: "Overview", users: "Users", sessions: "Sessions", settings: "Settings" },
-        common: { appName: "Admin" },
-      },
+// The app's real merged catalogue: installed modules add menu entries whose labels
+// read their own namespaces (blog, analytics, ...), so a hand-written subset would
+// break as soon as one of them is installed.
+vi.mock("$app/state", async () => {
+  const { loadMessages } = await import("#lib/i18n/messages.js");
+  return {
+    page: {
+      url: new URL("http://localhost/admin"),
+      data: { locale: "en", messages: await loadMessages("en") },
     },
-  },
-}));
+  };
+});
 vi.mock("$app/navigation", () => ({ goto: vi.fn(), invalidateAll: vi.fn() }));
 
 const user = { id: "admin-1", name: "Ada", email: "ada@example.com", role: "admin" };

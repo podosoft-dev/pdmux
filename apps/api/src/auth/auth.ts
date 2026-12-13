@@ -281,15 +281,6 @@ export function buildAuth(config: AuthConfig) {
     hooks,
     secret: authSecret(),
     baseURL: authBaseUrl(),
-    rateLimit: {
-      // Better Auth's own limiter (on in production) counts each client address
-      // and path: 100 requests per 10 s, and its stricter rules for sign-in,
-      // sign-up, password and email paths stay as they are. The session read
-      // behind every page is left to the API's runtime budget, which counts it
-      // per user: otherwise everyone behind one address would share 100 page
-      // loads per 10 s, and the web server would see a second, per-address 429.
-      customRules: { "/get-session": false },
-    },
     advanced: {
       ipAddress: {
         // The address the API resolved behind its trusted proxies, which it sets
