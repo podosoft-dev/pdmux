@@ -2224,6 +2224,38 @@ describe("[TC-PDFLOW-059] a turn that did not end normally is not a success", ()
       expect((await ok.steps(runId)).get("wait"), String(ended)).toMatchObject({ status: "succeeded", branch: "idle" });
     }
   });
+
+  it("reads an ending from before the wait as no ending when the run sent nothing, and one begun after it as this turn's", async () => {
+    // A pick and a wait: the run sends nothing, so the wait's own start is the reference.
+    const raw = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } },
+        { id: "wait", type: "agent.wait" },
+        { id: "next", type: "delay", config: { ms: 1_000 } },
+      ],
+      [["start", "pick"], ["pick", "wait"], ["wait", "next", "idle"]],
+    );
+    const h = await harness();
+    const session = h.hosts[0]?.sessions[0] as FakeSession;
+    // Idle for an hour since a turn somebody interrupted, long before this run.
+    const old = Math.floor(h.clock.now / 1000) - 3600;
+    Object.assign(session, { state: "idle", profile: "claude", since: old });
+    session.activity = { state: "idle", source: "hook", profile: "claude", since: old, ended: "interrupt" };
+    const { runId } = await started(h, raw);
+    await h.heartbeat();
+    const wait = (await h.steps(runId)).get("wait");
+    expect({ status: wait?.status, code: wait?.code ?? null, branch: wait?.branch }).toEqual({ status: "succeeded", code: null, branch: "idle" });
+    expect(wait?.output).toMatchObject({ state: "idle", ended: null });
+
+    // The same ending, in the second the wait began, is this turn's.
+    const later = await harness();
+    const busy = later.hosts[0]?.sessions[0] as FakeSession;
+    Object.assign(busy, { state: "idle", profile: "claude", since: Math.floor(later.clock.now / 1000) - 3600 });
+    busy.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(later.clock.now / 1000), ended: "interrupt" };
+    const second = await started(later, raw);
+    await later.heartbeat();
+    expect((await later.steps(second.runId)).get("wait")).toMatchObject({ status: "failed", code: "AGENT_TURN_INTERRUPTED" });
+  });
 });
 
 describe("[TC-PDFLOW-060] a person typing into the session is not a failure", () => {

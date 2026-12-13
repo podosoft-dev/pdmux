@@ -1659,9 +1659,17 @@ export class WorkflowEngine {
       return this.now() - sentAt > 5_000;
     };
     if (activity && fresh()) {
-      const output = waitOutput(activity);
+      // ⚠ AN ENDING FROM BEFORE THIS RUN LOOKED IS NOT THIS RUN'S. A CLI idle since an old
+      // interrupted turn still reports `ended`; it counts only when the idle began at or after
+      // the run's last send to the session or, when the run sent nothing, this step's start.
+      // `since` is in whole seconds. Seen working in this step, the idle is new whatever the
+      // agent's clock says. An old ending is dropped, and the wait reads as it always did.
+      const reference = sentAt ?? (step.startedAt ?? this.date()).getTime();
+      const current = sawWork || (activity.since !== undefined && activity.since >= Math.floor(reference / 1000));
+      const seen = current ? activity : { ...activity, ended: undefined };
+      const output = waitOutput(seen);
       const settled = activity.state === "idle" || (activity.state === "waiting" && hasBranchEdge(definition, node, "waiting"));
-      if (settled) return this.waitSettled(definition, node, activity, output, sentAt);
+      if (settled) return this.waitSettled(definition, node, seen, output, sentAt);
     }
     // Back at a prompt since the request went in: the CLI exited and will not settle.
     if (activity?.state === "shell" && (sawWork || sinceSent())) return fail("AGENT_EXITED", "The CLI exited back to the shell");
