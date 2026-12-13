@@ -62,8 +62,12 @@ the source and the program's title and body (`SessionNotice` in `@pdmux/protocol
   at 120 code points and the body at 400 (code points, as the protocol counts them), and nothing renders it as HTML or Markdown.
 - Delivery from the agent is at least once, so the API drops a repeat with the same host,
   session, time, source and text.
-- One noisy program cannot flood the feed: at most 30 items a minute per session; the rest are
-  dropped and counted.
+- One noisy program cannot flood the feed, and it is limited twice. The session engine lets
+  through one notice every 2 seconds and at most 20 a minute per session, and drops the rest
+  before they leave the host (the agent logs the count at debug level). The API then accepts
+  at most 30 items a minute per session and counts what it drops; that limit is what bounds a
+  tmux session and an agent that does not limit by itself. Measured on a joined stack: 20
+  notices printed within one second arrive as one item, the first.
 - **tmux sessions report only the bell** (`source: "bell"`), and at most one per tmux window
   until someone looks at that window: tmux consumes the OSC sequences itself and keeps one bell
   flag per window. The OSC sources need pdmux's own session engine.
