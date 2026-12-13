@@ -267,3 +267,32 @@ export function orderAssignments(
   }
   return { assignments, missing };
 }
+
+/** The most characters of a question's text (`activity.ask.text`) the browser's host list carries. */
+export const BROWSER_ASK_TEXT_MAX = 512;
+
+/**
+ * A host view as the browser's host routes send it: what an AI CLI asks is cut to
+ * `BROWSER_ASK_TEXT_MAX` characters, marked `truncated`.
+ *
+ * ⚠ THE ONE PLACE A VIEW IS CUT FOR THE BROWSER. The dashboard polls the host list, and
+ * an asked plan is up to 8 KiB per waiting session, every poll. The engine and MCP read
+ * the services' views, which keep the whole text: a workflow step may need all of it.
+ */
+export function hostViewForBrowser<T extends Pick<HostView, "sessions">>(view: T): T {
+  if (!Array.isArray(view.sessions) || !view.sessions.some((session) => (session.activity?.ask?.text.length ?? 0) > BROWSER_ASK_TEXT_MAX)) return view;
+  return {
+    ...view,
+    sessions: view.sessions.map((session) => {
+      const ask = session.activity?.ask;
+      if (!session.activity || !ask || ask.text.length <= BROWSER_ASK_TEXT_MAX) return session;
+      // Cut on a code point, never inside a surrogate pair.
+      let text = "";
+      for (const char of ask.text) {
+        if (text.length + char.length > BROWSER_ASK_TEXT_MAX) break;
+        text += char;
+      }
+      return { ...session, activity: { ...session.activity, ask: { ...ask, text, truncated: true } } };
+    }),
+  };
+}

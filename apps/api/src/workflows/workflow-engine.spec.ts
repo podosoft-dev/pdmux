@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { DataSource } from "typeorm";
 
 import { WORKFLOW_ANSWER_KEYS, WORKFLOW_SCHEMA } from "@pdmux/core";
-import { DISPATCH_KEYS, dispatchResultSchema, type ExecResult } from "@pdmux/protocol";
+import { DISPATCH_KEYS, dispatchResultSchema, muxActivitySchema, type ExecResult } from "@pdmux/protocol";
 
 import type { AuditEntry } from "../audit/audit-events";
 import { AutomationSlot } from "../automation/automation-slot.entity";
@@ -46,6 +46,8 @@ interface FakeSession {
   profile?: string;
   since?: number;
   enabled?: boolean;
+  /** The whole activity as the agent reports it; parsed with the contract's schema, it replaces state/profile/since. */
+  activity?: Json;
 }
 
 interface FakeHost {
@@ -182,7 +184,8 @@ function viewOf(host: FakeHost, dispatch: FakeDispatch): HostView {
       tmuxId: session.tmuxId,
       attached: 0,
       windows: 1,
-      ...(session.state ? { activity: { state: session.state, source: "process", ...(session.profile ? { profile: session.profile } : {}), ...(session.since !== undefined ? { since: session.since } : {}) } } : {}),
+      ...(session.activity ? { activity: muxActivitySchema.parse(session.activity) } : {}),
+      ...(!session.activity && session.state ? { activity: { state: session.state, source: "process", ...(session.profile ? { profile: session.profile } : {}), ...(session.since !== undefined ? { since: session.since } : {}) } } : {}),
       automation: {
         enabled: session.enabled ?? true,
         lease: dispatch.held(host.id, session.tmuxId) ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null,
@@ -2056,5 +2059,65 @@ describe("[TC-PDFLOW-057] agent.answer answers what the CLI asks", () => {
   it("knows the same keys as the agent, and acts", () => {
     expect([...WORKFLOW_ANSWER_KEYS]).toEqual([...DISPATCH_KEYS]);
     expect(nodeActs({ type: "agent.answer", config: { choice: 1 } })).toBe(true);
+  });
+});
+
+/** A pick, a prompt, a wait and what follows it: the shape every agent.wait test drives. */
+function waitFlow(after: Json[] = [], edges: Array<[string, string, string?]> = [], waitNode: Json = {}): Json {
+  return definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } },
+      { id: "ask", type: "agent.prompt", config: { text: "Plan the fix" } },
+      { id: "wait", type: "agent.wait", ...waitNode },
+      ...after,
+    ],
+    [["start", "pick"], ["pick", "ask"], ["ask", "wait"], ...edges],
+  );
+}
+
+/** Starts `raw` on an idle Claude session and sends its prompt; returns the run and the session to drive. */
+async function prompted(h: Harness, raw: Json): Promise<{ runId: string; session: FakeSession }> {
+  const session = h.hosts[0]?.sessions[0] as FakeSession;
+  Object.assign(session, { state: "idle", profile: "claude", since: Math.floor(h.clock.now / 1000) - 60 });
+  const { runId } = await started(h, raw);
+  await h.finish(h.dispatch.submits[0]?.id ?? "", "done");
+  return { runId, session };
+}
+
+describe("[TC-PDFLOW-058] agent.wait says what the CLI asks, how its turn ended and when a person typed", () => {
+  const ask = {
+    kind: "question",
+    text: "Which approach? token=sk-live-456",
+    questions: [{ header: "Approach", text: "Which approach?", options: [{ label: "Patch" }, { label: "Rewrite", description: "Start over" }] }],
+  };
+
+  it("records them, and the next steps read nested fields of what was asked", async () => {
+    const h = await harness();
+    const raw = waitFlow(
+      [
+        { id: "check", type: "condition", config: { left: "{{ nodes.wait.output.ask.questions.0.options.1.label }}", op: "eq", right: "Rewrite" } },
+        { id: "kind", type: "condition", config: { left: "{{ nodes.wait.output.ask.kind }}", op: "eq", right: "question" } },
+      ],
+      [["wait", "check", "waiting"], ["check", "kind", "true"]],
+    );
+    const { runId, session } = await prompted(h, raw);
+    const now = Math.floor(h.clock.now / 1000);
+    session.activity = { state: "waiting", source: "hook", profile: "claude", since: now, humanInputAt: now - 30, ask };
+    await h.heartbeat();
+    const steps = await h.steps(runId);
+    expect(steps.get("wait")).toMatchObject({ status: "succeeded", branch: "waiting" });
+    expect(steps.get("wait")?.output).toMatchObject({ state: "waiting", ask: muxActivitySchema.parse({ state: "waiting", source: "hook", ask }).ask, ended: null, humanInputAt: new Date((now - 30) * 1000).toISOString() });
+    expect(steps.get("check")).toMatchObject({ status: "succeeded", branch: "true" });
+    expect(steps.get("kind")).toMatchObject({ status: "succeeded", branch: "true" });
+    // What the CLI asked can hold a secret: never in the audit trail.
+    expect(JSON.stringify(h.audits)).not.toContain("sk-live-456");
+  });
+
+  it("records nothing asked and no typing as null", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, waitFlow());
+    session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("wait")?.output).toMatchObject({ state: "idle", ask: null, ended: null, humanInputAt: null });
   });
 });

@@ -27,7 +27,7 @@ import {
   WORKFLOW_EVENT_SEVERITIES,
   WORKFLOW_TRIGGER_EVENTS,
 } from "@pdmux/core";
-import type { DispatchKey, ExecResult } from "@pdmux/protocol";
+import type { DispatchKey, ExecResult, MuxActivity } from "@pdmux/protocol";
 
 import type { AuditEntry } from "../audit/audit-events";
 import type { AutomationSlots } from "../automation/automation-slots";
@@ -263,6 +263,24 @@ function fail(code: string, message: string, retry: Retry = "never", output?: Re
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * What `agent.wait` records: the state, and what the CLI asks (`ask`), how its turn ended
+ * (`ended`) and when a person last typed, for the next step's templates.
+ *
+ * ⚠ `ask` IS THE CLI'S OWN WORDS, a plan or a command, and may hold a secret: it is kept on
+ * the step like a command's output, and never logged, audited or put in a notice.
+ */
+function waitOutput(activity: MuxActivity): Record<string, unknown> {
+  return {
+    state: activity.state,
+    since: activity.since ?? null,
+    model: activity.model ?? null,
+    ask: activity.ask ?? null,
+    ended: activity.ended ?? null,
+    humanInputAt: activity.humanInputAt !== undefined ? new Date(activity.humanInputAt * 1000).toISOString() : null,
+  };
 }
 
 /** A step's permission mode as the dispatch takes it; anything else is the program's default. */
@@ -1520,7 +1538,7 @@ export class WorkflowEngine {
       return this.now() - sentAt > 5_000;
     };
     if (activity && fresh()) {
-      const output = { state: activity.state, since: activity.since ?? null, model: activity.model ?? null };
+      const output = waitOutput(activity);
       if (activity.state === "idle") return done("succeeded", { branch: "idle", output });
       if (activity.state === "waiting" && hasBranchEdge(definition, node, "waiting")) return done("succeeded", { branch: "waiting", output });
     }

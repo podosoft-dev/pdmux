@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import { FS_CHUNK_BYTES, FILE_TRANSFER_CHUNK_BYTES } from "@pdmux/protocol";
+import { ASK_TEXT_MAX, FS_CHUNK_BYTES, FILE_TRANSFER_CHUNK_BYTES, muxActivitySchema } from "@pdmux/protocol";
 import { AppException } from "@podosoft/podokit-contracts";
 import { Elysia } from "elysia";
 import type { AuthSession } from "../auth/auth.service";
@@ -197,6 +197,23 @@ describe("PDMUX HTTP boundary", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual([{ id: "host-1", scopeId: "personal:user-1" }]);
     expect(list).toHaveBeenCalledWith("personal:user-1");
+  });
+
+  it("[TC-PDAUTO-036] cuts what an AI CLI asks to 512 characters in the host list the browser polls, and leaves the services' view whole", async () => {
+    const plan = "x".repeat(ASK_TEXT_MAX);
+    const activity = muxActivitySchema.parse({ state: "waiting", source: "hook", profile: "claude", ask: { kind: "plan", text: plan, questions: [] } });
+    const view = { id: "host-1", sessions: [{ name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity }, { name: "w2", backend: "tmux", tmuxId: "$2", attached: 0, windows: 1 }] };
+    const app = application({
+      hosts: { list: mock(async () => [view]), getView: mock(async () => view) } as unknown as PdmuxServices["hosts"],
+    });
+    for (const path of ["/hosts", "/hosts/host-1"]) {
+      const body = await (await app.handle(new Request(`http://localhost${path}`))).json() as unknown;
+      const [host] = (Array.isArray(body) ? body : [body]) as Array<{ sessions: Array<{ activity?: { ask?: { text: string; truncated?: boolean; kind: string } } }> }>;
+      expect(host?.sessions[0]?.activity?.ask).toMatchObject({ kind: "plan", text: "x".repeat(512), truncated: true });
+      expect(host?.sessions[1]).toEqual(view.sessions[1] as never);
+    }
+    // The engine reads the services' view, which keeps the whole plan.
+    expect(view.sessions[0]?.activity?.ask?.text).toHaveLength(ASK_TEXT_MAX);
   });
 
   it("redeems a public enrollment with the client address the API resolved", async () => {

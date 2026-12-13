@@ -22,6 +22,7 @@ import {
   resolveScopeId,
 } from "../fleet/session-scope";
 import { CreateHostDto } from "../hosts/dto/create-host.dto";
+import { hostViewForBrowser } from "../hosts/host-view";
 import {
   CreateHostGitRootDto,
   UpdateHostGitRootDto,
@@ -401,12 +402,12 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .get("/hosts", async ({ request }) => {
       const session = await sessionFor(services, request);
-      const hosts = await services.hosts.list(resolveScopeId(session));
+      const hosts = (await services.hosts.list(resolveScopeId(session))).map(hostViewForBrowser);
       return desktop ? desktop.views(session, hosts) : hosts;
     })
     .get("/hosts/:hostId", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      return services.hosts.getView(resolveScopeId(session), params.hostId);
+      return hostViewForBrowser(await services.hosts.getView(resolveScopeId(session), params.hostId));
     })
     .post("/hosts", async ({ request, body, set }) => {
       const session = await sessionFor(services, request);

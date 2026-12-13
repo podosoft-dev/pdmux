@@ -80,7 +80,7 @@ fills in a form for it.
 | `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model, effort or permission sends no flag, so the CLI uses its own default. `permissionMode` is `default`, `acceptEdits`, `plan` (the CLI writes a plan and asks before changing anything) or `bypass`; a program without arguments for the mode is refused when the workflow is saved, and `plan` fails the step at once with `AGENT_TOO_OLD` on a host whose agent is older than 0.1.47. Done when the CLI is ready for a prompt | `program`, `state`, `sentAt` |
 | `agent.prompt` | pastes `text` (a template, at most 4084 bytes once filled in) and submits it | `textBytes`, `sentAt` |
 | `agent.answer` | answers what the CLI asks on the session (a question with choices, a plan to approve, a permission) under the run's lease, as `agent.prompt` sends a prompt: `choice` n (1 to 8) presses Down n−1 times and Enter, or `keys` presses up to 32 named keys in order (`enter`, `escape`, `tab`, `backtab`, the arrows, `space`, `backspace`, `ctrl-c`, the digits, `y`, `n`); then `text` (a template) is typed and, with `submit` (on when there is text), Enter is pressed. A choice and keys together are refused. The agent answers `NOT_WAITING` when the CLI is not asking anything and `KEYS_NO_EFFECT` when the keys changed nothing; both fail the step, and the second is not repeated by an automatic retry. Needs agent 0.1.47 or newer (`AGENT_TOO_OLD`). `timeoutSec` bounds the agent's wait for the CLI to move (60 s by default) | `state` (what the CLI did next), `sentAt` |
-| `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent it | `state`, `since`, `model` |
+| `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent it | `state`, `since`, `model`; `ask`, what the CLI asks as its hooks reported it (`kind`, `tool`, `text`, `path`, `questions` with their `options`, `truncated`), or null; `ended`, how its last turn ended (`stop`, `interrupt`, `failure`), or null; `humanInputAt`, when a person last typed into the session (ISO time), or null |
 | `session.screen` | reads the session's screen | `lines` |
 | `lease.release` | gives the session back | `released` |
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
@@ -101,6 +101,13 @@ reader's language and fall back to the words as written; the editor offers a box
 The branch is the option's `id` whatever language it was answered in. A new approval starts
 with its two answers in the editor's language, and pdmux's own start approval says its words in
 the reader's language.
+
+A later step reads what was asked with a template such as `{{ nodes.wait.output.ask.text }}` or
+`{{ nodes.wait.output.ask.questions.0.options.1.label }}` (a list's items are numbered from 0),
+and a `condition` can branch on `ask.kind`. The asked text can be a whole plan or a command and
+may hold a secret: it is kept on the step like a command's output and is never logged, audited or
+sent in a notice. The host list the dashboard polls (`GET /hosts`, `GET /hosts/:hostId`) carries
+at most 512 characters of it, with `truncated` set; the step reads the whole text (up to 8192).
 
 Session nodes work on the session of the nearest `session.pick` before them, or the one named in
 `config.session`. A prompt is never part of a start: it goes in only after the CLI said it is

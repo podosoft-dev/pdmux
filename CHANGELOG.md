@@ -12,6 +12,10 @@
 - A new step, "Answer a dialog" (`agent.answer`), answers what an AI CLI asks: it picks the n-th
   option or presses named keys, then may type text. It holds the session as a prompt does and
   needs agent 0.1.47 or newer.
+- `agent.wait` records what the CLI asks (`ask`: the question, its options, a plan or a
+  permission), how its turn ended (`ended`) and when a person last typed (`humanInputAt`), so a
+  later step can read them, for example `{{ nodes.wait.output.ask.text }}`. The dashboard's host
+  list carries at most 512 characters of an asked text, so a waiting plan does not grow every poll.
 - A person can run a turned-off workflow by hand to try it before turning it on. Its schedule and
   webhook still start nothing, and an MCP key that may not approve is still refused.
 - An imported workflow is saved turned off, so a scheduled one no longer starts firing the moment
