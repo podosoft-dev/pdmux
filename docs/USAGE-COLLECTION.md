@@ -121,6 +121,13 @@ behaviour as the hooks, and `--dry-run` shows both changes:
   and uninstall leaves it. `status` says which of these you are in.
 - **Where it does not apply:** not with `--project`, because the status line is the account's. Not
   on Windows, where Claude Code runs a status line through Git Bash or PowerShell.
+- **Leaving it out:** `hooks install --no-statusline` installs the hooks and leaves `statusLine`
+  exactly as it was: no wrapper and no `pdmux-statusline.json`. The cost is that Claude's plan
+  limits are not recorded on that host. `--dry-run` says which of the two an install would do.
+  `uninstall` still restores a wrapper an earlier install made.
+- **Linked settings:** when `settings.json`, the kept copy or `pdmux-usage.json` is a symbolic link
+  (settings kept in a dotfiles repository), the write replaces the file the link points to and
+  keeps its mode; the link stays a link. A dangling link is written through to the path it names.
 
 ⚠ **The command names the binary that ran install, so run install from a path that stays.** Use
 the binary the agent's service runs, not a copy you will delete. If that path disappears, the

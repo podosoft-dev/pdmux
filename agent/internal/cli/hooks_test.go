@@ -178,6 +178,46 @@ func TestHooksInstall(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAGENT-160] --no-statusline installs the hooks and leaves the status line exactly as it was", func(t *testing.T) {
+		home := t.TempDir()
+		file := filepath.Join(home, ".claude", "settings.json")
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		const own = `{"statusLine": {"type": "command", "command": "my-status --short", "padding": 1}}`
+		if err := os.WriteFile(file, []byte(own), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, code := runHooks(t, home, agent, "install", "--provider", "claude", "--no-statusline", "--dry-run")
+		if code != 0 || !strings.Contains(out, "statusline would be left as it is") || strings.Contains(out, "would be wrapped") {
+			t.Fatalf("dry run: %d %s", code, out)
+		}
+		if out, code = runHooks(t, home, agent, "install", "--provider", "claude", "--no-statusline"); code != 0 || !strings.Contains(out, "statusline left as it is") {
+			t.Fatalf("install: %d %s", code, out)
+		}
+		data, _ := os.ReadFile(file)
+		var settings struct {
+			StatusLine json.RawMessage `json:"statusLine"`
+			Hooks      map[string]any  `json:"hooks"`
+		}
+		if err := json.Unmarshal(data, &settings); err != nil {
+			t.Fatal(err)
+		}
+		var gotLine, wantLine any
+		_ = json.Unmarshal(settings.StatusLine, &gotLine)
+		_ = json.Unmarshal([]byte(`{"type": "command", "command": "my-status --short", "padding": 1}`), &wantLine)
+		if string(mustJSON(gotLine)) != string(mustJSON(wantLine)) || len(settings.Hooks) != len(hookEvents["claude"]) {
+			t.Fatalf("settings after install:\n%s", data)
+		}
+		if _, err := os.Stat(statuslineStorePath(file)); !os.IsNotExist(err) {
+			t.Fatalf("a store file was written: %v", err)
+		}
+		// Without the flag, the same install wraps it.
+		if out, _ := runHooks(t, home, agent, "install", "--provider", "claude", "--dry-run"); !strings.Contains(out, "statusline would be wrapped") {
+			t.Fatalf("without the flag: %s", out)
+		}
+	})
+
 	t.Run("[TC-PDAUTO-010] a file install created is removed again, and one it cannot read is left alone", func(t *testing.T) {
 		home := t.TempDir()
 		file := filepath.Join(home, ".codex", "hooks.json")

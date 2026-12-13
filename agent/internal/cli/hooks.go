@@ -46,7 +46,7 @@ const hookTimeoutSeconds = 3
 const opencodePluginMarker = "// pdmux-activity: written by `pdmux-agent hooks install`; remove with `pdmux-agent hooks uninstall`."
 
 const hooksHelp = `Usage: pdmux-agent hooks install|status|uninstall [--provider claude|codex|opencode]
-                         [--project <dir>] [--dry-run]
+                         [--project <dir>] [--no-statusline] [--dry-run]
 
 Reports an AI CLI's state to this agent from the CLI's own hooks, which is more
 accurate than reading its screen. install merges only entries it owns into the
@@ -58,7 +58,9 @@ For Claude Code, install also wraps your own status line: Claude reports its
 plan limits only to the status line, and the wrapper records them, then runs
 the status line you had and prints only its output. Your status line is kept in
 pdmux-statusline.json beside settings.json, and uninstall puts it back.
---dry-run shows both changes without making them.
+--no-statusline installs the hooks only and leaves the status line as it is
+(no plan limits are recorded then). --dry-run shows both changes without
+making them.
 `
 
 // hookFile is where one CLI's hooks live.
@@ -74,11 +76,13 @@ func commandHooks(argv []string, deps Deps) int {
 	}
 	action := argv[0]
 	providers := []string{"claude", "codex", "opencode"}
-	project, dryRun := "", false
+	project, dryRun, noStatusline := "", false, false
 	for i := 1; i < len(argv); i++ {
 		switch argv[i] {
 		case "--dry-run":
 			dryRun = true
+		case "--no-statusline":
+			noStatusline = true
 		case "--provider", "--project":
 			flag := argv[i]
 			i++
@@ -127,7 +131,16 @@ func commandHooks(argv []string, deps Deps) int {
 			continue
 		case "install":
 			err = applyHooks(file, deps.Executable, true, dryRun, deps.Stdout)
-			if err == nil && wrapStatusline {
+			switch {
+			case err != nil || !wrapStatusline:
+			case noStatusline:
+				// Uninstall still restores a wrapper an earlier install made.
+				verb := "left"
+				if dryRun {
+					verb = "would be left"
+				}
+				fmt.Fprintf(deps.Stdout, "%-9s statusline %s as it is (--no-statusline)  %s\n", provider, verb, file.path)
+			default:
 				err = applyStatusline(file.path, deps.Executable, true, dryRun, deps.Stdout)
 			}
 		case "uninstall":
