@@ -47,7 +47,17 @@ func (a *Agent) runHeartbeat(ctx context.Context) bool {
 	beat := collect.Heartbeat(ctx, a.Config(), a.deps)
 	beat.Cloudflared = a.cloudflared.Status()
 	beat.AIPrograms = a.programs.forHeartbeat()
-	a.client.Send(&protocol.HeartbeatFrame{Heartbeat: beat})
+	notices, ids := a.notices.take(time.Now())
+	if dropped := a.notices.takeDropped(); dropped > 0 {
+		a.logger.Debug("Program notices were dropped unsent", log.F("count", dropped))
+	}
+	if len(notices) > 0 {
+		beat.Notices = &notices
+	}
+	// A notice is kept until a heartbeat that carried it reached the socket.
+	if a.client.Send(&protocol.HeartbeatFrame{Heartbeat: beat}) && len(ids) > 0 && a.notices.sent(ids) {
+		a.requestHeartbeat()
+	}
 	return true
 }
 

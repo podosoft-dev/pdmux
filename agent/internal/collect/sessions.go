@@ -22,7 +22,15 @@ import (
 )
 
 // SessionFormat is the tmux format string the parser below expects.
-const SessionFormat = "#{session_name}|#{session_attached}|#{session_windows}|#{session_id}"
+//
+// session_alerts lists the windows with an alert flag ("0!,2#"): `!` is a bell.
+// It is how a bell in a tmux session can be seen without a control-mode client
+// and without changing any option on the server: tmux flags a window that rang
+// unless an attached client is looking at it, and clears the flag when one
+// does. A tmux older than the variable prints nothing for it.
+const SessionFormat = "#{session_name}|#{session_attached}|#{session_windows}|#{session_id}|#{session_alerts}"
+
+var tmuxAlertsPattern = regexp.MustCompile(`^[0-9!#~,]*$`)
 
 // defaultSessionTimeoutMs bounds the tmux call. A wedged server must cost this
 // pass its session list and nothing else.
@@ -42,6 +50,9 @@ type SessionReading struct {
 	// runs this command every beat, so reporting `mux.missing` costs nothing
 	// extra — which is the whole reason this reading is separate from the list.
 	Present bool
+	// Bells names, by tmux id, the windows of each session whose bell flag is
+	// set. Only tmux sessions with a valid id and a ringing window appear.
+	Bells map[string][]string
 }
 
 // parseSessions reads `name|attached|windows` per line; unparsable counts fall
@@ -121,7 +132,27 @@ func ReadSessions(ctx context.Context, timeoutMs int) SessionReading {
 	if result.Code != 0 {
 		return SessionReading{Sessions: []protocol.MuxSession{}, Present: true}
 	}
-	return SessionReading{Sessions: parseSessions(result.Stdout), Present: true}
+	return SessionReading{Sessions: parseSessions(result.Stdout), Present: true, Bells: parseBells(result.Stdout)}
+}
+
+// parseBells reads the bell flags out of the same lines parseSessions reads:
+// for each session with a valid tmux id, the windows whose alerts include `!`.
+func parseBells(text string) map[string][]string {
+	bells := map[string][]string{}
+	for _, raw := range strings.Split(text, "\n") {
+		parts := strings.Split(strings.TrimSpace(raw), "|")
+		id, alerts := partAt(parts, 3), partAt(parts, 4)
+		if !tmuxIDPattern.MatchString(id) || len(alerts) > 4096 || !tmuxAlertsPattern.MatchString(alerts) {
+			continue
+		}
+		for _, window := range strings.Split(alerts, ",") {
+			// tmux writes the index, then `#` (activity), `!` (bell), `~` (silence).
+			if strings.Contains(window, "!") {
+				bells[id] = append(bells[id], strings.TrimRight(window, "#!~"))
+			}
+		}
+	}
+	return bells
 }
 
 // Sessions is ReadSessions for callers that only want the list.

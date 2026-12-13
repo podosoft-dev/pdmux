@@ -218,6 +218,11 @@ type Agent struct {
 	dispatchOff   bool
 	activity      *activity.Observer
 	nativeClient  *nativeSession.Client
+	// notices wait here for a heartbeat (notices.go); noticeReader reads the
+	// native helpers' and tmuxBells watches tmux's bell flags.
+	notices      noticeQueue
+	noticeReader *nativeSession.NoticeReader
+	tmuxBells    tmuxBells
 	// programs is the last look at the installed AI CLIs; see programs.go.
 	programs         programs
 	findPrograms     func(context.Context) protocol.AiPrograms
@@ -373,6 +378,17 @@ func New(options Options) *Agent {
 		}
 	}
 
+	if options.NativeSessions != nil {
+		// Notices raised before this agent started were the previous one's to
+		// report; a restart does not report them again.
+		a.noticeReader = nativeSession.NewNoticeReader(time.Now())
+	}
+	sessions := a.deps.Sessions
+	if sessions == nil {
+		sessions = func(ctx context.Context) collect.SessionReading { return collect.ReadSessions(ctx, 4000) }
+	}
+	a.deps.Sessions = a.noticeSessions(sessions)
+
 	a.terminals = term.NewManager(term.Options{
 		Native: options.NativeSessions,
 		Logger: logger,
@@ -438,7 +454,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	// collector wait behind the expensive one — and the heartbeat is the frame
 	// that decides whether the dashboard thinks this host is alive.
 	var timers sync.WaitGroup
-	timers.Add(6)
+	timers.Add(7)
 	go func() { defer timers.Done(); a.tick(ctx, "heartbeat", a.heartbeatReset, a.heartbeatPass) }()
 	go func() { defer timers.Done(); a.tick(ctx, "git", a.gitReset, a.gitPass) }()
 	// A third loop rather than a job on one of the two above: this one must report
@@ -449,6 +465,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	go func() { defer timers.Done(); a.transferCleanup(ctx) }()
 	go func() { defer timers.Done(); a.watchActivity(ctx, a.activityHookDir) }()
 	go func() { defer timers.Done(); a.lookPrograms(ctx, a.findPrograms, a.programsInterval) }()
+	go func() { defer timers.Done(); a.watchNotices(ctx) }()
 
 	// Blocks until ctx ends, reconnecting on its own in between. Downstream
 	// frames are dispatched on THIS goroutine.
