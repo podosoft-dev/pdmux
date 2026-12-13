@@ -188,7 +188,7 @@ export interface EngineRepositories {
 export interface EngineDependencies {
   repos: EngineRepositories;
   slots: AutomationSlots;
-  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease">;
+  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease" | "acknowledgeIntervention">;
   hosts: {
     list(organizationId: string): Promise<HostView[]>;
     getView(organizationId: string, id: string): Promise<HostView>;
@@ -1669,7 +1669,17 @@ export class WorkflowEngine {
       const seen = current ? activity : { ...activity, ended: undefined };
       const output = waitOutput(seen);
       const settled = activity.state === "idle" || (activity.state === "waiting" && hasBranchEdge(definition, node, "waiting"));
-      if (settled) return this.waitSettled(definition, node, seen, output, sentAt);
+      if (settled) {
+        const result = this.waitSettled(definition, node, seen, output, sentAt);
+        // ⚠ TAKING `intervened` IS THE RUN SAYING IT SAW THE TYPING. The same typing stopped
+        // the lease (`noteHeartbeat`), so without this the branch could send nothing more to
+        // the session. Only what the wait saw is acknowledged: typing after it stops the lease
+        // again. Without the branch nothing changes: the lease stays stopped, as before.
+        if (result.kind === "done" && result.branch === "intervened" && seen.humanInputAt !== undefined) {
+          await this.deps.dispatch.acknowledgeIntervention(run.organizationId, session.leaseId, new Date(seen.humanInputAt * 1000));
+        }
+        return result;
+      }
     }
     // Back at a prompt since the request went in: the CLI exited and will not settle.
     if (activity?.state === "shell" && (sawWork || sinceSent())) return fail("AGENT_EXITED", "The CLI exited back to the shell");

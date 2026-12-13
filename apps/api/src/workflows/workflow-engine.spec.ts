@@ -91,11 +91,16 @@ class FakeDispatch {
   readonly waits: Array<{ id: string; ms: number; answer: () => void }> = [];
   /** How many leases were held when each interrupt was submitted. */
   readonly leasesAtInterrupt: number[] = [];
+  /** A person's typing (`humanInputAt`, seconds) that stopped a lease, as `noteHeartbeat` records it. */
+  readonly intervened = new Map<string, number>();
+  readonly acknowledged: Array<{ leaseId: string; seen: string }> = [];
 
   constructor(private readonly clock: { now: number }, private readonly slots: AutomationSlots) {}
 
   async submit(input: { id?: string; hostId: string; target: { sessionKey: string }; action: string; request: Json; caller: { via: string }; leaseId?: string | null }): Promise<SessionDispatch> {
     if (this.refuse) throw new AppException(this.refuse, "Refused before it was recorded", 409);
+    // As the real gate: a lease a person typed into takes nothing.
+    if (input.leaseId && this.intervened.has(input.leaseId)) throw new AppException("LEASE_INTERVENED", "A person typed into this session", 409);
     const id = input.id ?? randomUUID();
     this.submits.push({ id, action: input.action, request: input.request, hostId: input.hostId, sessionKey: input.target.sessionKey, leaseId: input.leaseId ?? null });
     if (input.action === "interrupt") this.leasesAtInterrupt.push(this.leases.size);
@@ -151,6 +156,15 @@ class FakeDispatch {
   }
 
   async renewLease(): Promise<void> {}
+
+  /** As the real one: clears what the holder saw, and nothing typed after it. */
+  async acknowledgeIntervention(_organizationId: string, leaseId: string, seen: Date): Promise<{ acknowledged: boolean }> {
+    this.acknowledged.push({ leaseId, seen: seen.toISOString() });
+    const typed = this.intervened.get(leaseId);
+    if (typed === undefined || typed * 1000 > seen.getTime()) return { acknowledged: false };
+    this.intervened.delete(leaseId);
+    return { acknowledged: true };
+  }
 
   async releaseLease(_organizationId: string, leaseId: string): Promise<{ released: boolean }> {
     // As the real one: the lease's holder lets go of everything it holds, account slots included.
@@ -2274,6 +2288,34 @@ describe("[TC-PDFLOW-060] a person typing into the session is not a failure", ()
     const wait = (await h.steps(runId)).get("wait");
     expect(wait).toMatchObject({ status: "succeeded", branch: "intervened" });
     expect(wait?.output?.humanInputAt).toBe(new Date((Math.floor(h.clock.now / 1000) - 2) * 1000).toISOString());
+  });
+
+  it("acknowledges the typing it saw when it takes the edge, so the branch can send to the session again", async () => {
+    // The same typing stops the lease. Taking the edge without acknowledging it left a dead end:
+    // the next prompt was refused with LEASE_INTERVENED.
+    const followUp = (edge: string): Json => waitFlow([{ id: "again", type: "agent.prompt", config: { text: "Go on from what you were told" } }], [["wait", "again", edge]]);
+    const h = await harness();
+    const { runId, session } = await prompted(h, followUp("intervened"));
+    const leaseId = String((await h.steps(runId)).get("pick")?.output?.leaseId);
+    await h.pass(10_000);
+    const typed = Math.floor(h.clock.now / 1000) - 2;
+    h.dispatch.intervened.set(leaseId, typed);
+    await typedAt(h, session, -2);
+    expect((await h.steps(runId)).get("wait")).toMatchObject({ status: "succeeded", branch: "intervened" });
+    expect((await h.steps(runId)).get("again")).toMatchObject({ status: "waiting", code: null });
+    expect(h.dispatch.submits.map((submit) => submit.request.text)).toEqual(["Plan the fix", "Go on from what you were told"]);
+    expect(h.dispatch.acknowledged).toEqual([{ leaseId, seen: new Date(typed * 1000).toISOString() }]);
+
+    // Without the edge nothing changes: the wait succeeds on idle, the lease stays stopped.
+    const plain = await harness();
+    const second = await prompted(plain, followUp("idle"));
+    const plainLease = String((await plain.steps(second.runId)).get("pick")?.output?.leaseId);
+    await plain.pass(10_000);
+    plain.dispatch.intervened.set(plainLease, Math.floor(plain.clock.now / 1000) - 2);
+    await typedAt(plain, second.session, -2);
+    expect((await plain.steps(second.runId)).get("wait")).toMatchObject({ status: "succeeded", branch: "idle" });
+    expect(plain.dispatch.acknowledged).toEqual([]);
+    expect((await plain.steps(second.runId)).get("again")).toMatchObject({ status: "failed", code: "LEASE_INTERVENED" });
   });
 
   it("succeeds on idle as before without that edge, and does not count typing from before the send", async () => {

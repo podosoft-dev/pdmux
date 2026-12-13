@@ -411,12 +411,13 @@ export class SessionDispatchService {
 
   /**
    * A person typed into a leased session: the lease stops taking dispatches until its
-   * holder lets go, so a workflow never types over somebody who stepped in.
+   * holder lets go, or acknowledges that typing (`acknowledgeIntervention`), so a workflow
+   * never types over somebody who stepped in. `intervenedAt` follows the latest typing, so
+   * an acknowledgement of older typing does not clear newer.
    */
   async noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void> {
     const leases = await this.slots.forHosts([hostId], "lease");
     for (const slot of leases) {
-      if (slot.intervenedAt) continue;
       const parsed = parseSessionResource(slot.resource, "lease");
       if (!parsed) continue;
       const session = sessions.find((candidate) => sessionKeyOf(candidate, parsed.backend) === parsed.sessionKey);
@@ -426,9 +427,29 @@ export class SessionDispatchService {
       // the whole second: a false intervention pauses a workflow until somebody releases
       // it, a missed one lets it type over them.
       if (typed === undefined || (typed + 1) * 1000 <= slot.createdAt.getTime()) continue;
-      await this.slots.markIntervened(slot.id, new Date(Math.max(typed * 1000, slot.createdAt.getTime())));
-      this.changed(hostId);
+      // The typing the holder acknowledged: the heartbeats keep reporting it.
+      if (slot.acknowledgedAt && typed * 1000 <= slot.acknowledgedAt.getTime()) continue;
+      const at = new Date(Math.max(typed * 1000, slot.createdAt.getTime()));
+      if (slot.intervenedAt && slot.intervenedAt.getTime() >= at.getTime()) continue;
+      if (await this.slots.markIntervened(slot.id, at)) this.changed(hostId);
     }
+  }
+
+  /**
+   * The lease's holder saw a person's typing up to `seen` (the `humanInputAt` it read) and
+   * goes on: the lease takes dispatches again, and typing after `seen` stops it again.
+   * Refused (`acknowledged: false`) when nothing stands, or when the lease records typing
+   * later than `seen`, which its holder has not seen.
+   */
+  async acknowledgeIntervention(organizationId: string, leaseId: string, seen: Date): Promise<{ acknowledged: boolean }> {
+    const slot = await this.slots.byHolder(leaseId, "lease");
+    if (!slot || slot.organizationId !== organizationId || !slot.intervenedAt) return { acknowledged: false };
+    // Whole seconds, as the agent reports them: typing in the second the lease was taken is
+    // recorded at the lease's own millisecond, later in that second than `seen`.
+    const before = new Date((Math.floor(seen.getTime() / 1000) + 1) * 1000);
+    if (!(await this.slots.acknowledge(slot.id, before, seen))) return { acknowledged: false };
+    this.changed(slot.hostId);
+    return { acknowledged: true };
   }
 
   // ---------------------------------------------------------------- the queue

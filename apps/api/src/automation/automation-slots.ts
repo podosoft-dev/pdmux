@@ -112,8 +112,19 @@ export class AutomationSlots {
     return rows.filter((slot) => slot.expiresAt.getTime() > this.now());
   }
 
-  async markIntervened(id: string, at: Date): Promise<void> {
-    await this.slots.update({ id, intervenedAt: IsNull() }, { intervenedAt: at });
+  /** Records typing at `at`, moving `intervenedAt` forward only. Whether anything changed. */
+  async markIntervened(id: string, at: Date): Promise<boolean> {
+    const fresh = await this.slots.update({ id, intervenedAt: IsNull() }, { intervenedAt: at });
+    if (fresh.affected) return true;
+    return Boolean((await this.slots.update({ id, intervenedAt: LessThan(at) }, { intervenedAt: at })).affected);
+  }
+
+  /**
+   * Clears an intervention whose typing is no later than `before` and remembers `seen` as
+   * acknowledged. Conditional, so typing recorded meanwhile keeps the lease stopped.
+   */
+  async acknowledge(id: string, before: Date, seen: Date): Promise<boolean> {
+    return Boolean((await this.slots.update({ id, intervenedAt: LessThan(before) }, { intervenedAt: null, acknowledgedAt: seen })).affected);
   }
 
   async extend(holderId: string, expiresAt: Date): Promise<void> {

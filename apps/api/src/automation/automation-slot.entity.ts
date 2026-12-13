@@ -14,7 +14,8 @@ export type SlotKind = "dispatch" | "lease" | "flow";
  *
  * A lease is a slot with a long expiry and a person or token behind it: a caller that
  * holds a session across several dispatches, so nothing else's input lands between
- * them. `intervenedAt` records a person typing into it meanwhile.
+ * them. `intervenedAt` records a person typing into it meanwhile, and `acknowledgedAt` the
+ * typing its holder saw and went on from.
  */
 @Entity("automation_slots")
 @Index(["resource"], { unique: true })
@@ -50,8 +51,16 @@ export class AutomationSlot {
   @Column({ type: "timestamptz" })
   expiresAt!: Date;
 
+  /** The latest typing that stopped the lease taking dispatches; null when none stands. */
   @Column({ type: "timestamptz", nullable: true })
   intervenedAt!: Date | null;
+
+  /**
+   * The typing (`humanInputAt`, whole seconds) the holder saw and acknowledged: a workflow
+   * that took its wait's `intervened` branch. Only typing after it intervenes again.
+   */
+  @Column({ type: "timestamptz", nullable: true })
+  acknowledgedAt!: Date | null;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;

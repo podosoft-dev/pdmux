@@ -19,7 +19,9 @@
   asked text, so a waiting plan does not grow every poll.
 - `agent.wait` no longer succeeds on a turn that was interrupted or failed: it follows a new
   "interrupted" branch, or fails with `AGENT_TURN_INTERRUPTED` or `AGENT_TURN_FAILED`. A new
-  "intervened" branch is taken when a person typed into the session after the run's last send.
+  "intervened" branch is taken when a person typed into the session after the run's last send;
+  taking it acknowledges that typing, so the run can send to the session again until a person
+  types once more.
 - A workflow setting, "When the run is cancelled" (`onCancel`), can stop the AI programs' work
   when a run is cancelled: each session the run held is sent an interrupt, which ends the CLI's
   current turn and leaves the CLI open. The cancel confirmation has a box for one cancel, and the

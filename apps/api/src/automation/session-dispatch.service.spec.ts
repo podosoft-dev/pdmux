@@ -511,4 +511,33 @@ describe("session leases", () => {
     // Never earlier than the lease itself.
     expect(intervenedAt && Date.parse(intervenedAt)).toBeGreaterThanOrEqual(h.clock.now);
   });
+
+  it("[TC-PDFLOW-060] takes dispatches again once its holder acknowledged the typing it saw, until a person types again", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const lease = await h.service.lease(ORG, HOST, A, caller, 60_000);
+    const typed = (at: number) => h.service.noteHeartbeat(HOST, [{ name: "a", backend: "native", sessionId: A.sessionKey, attached: 1, windows: 0, activity: { state: "idle", source: "hook", humanInputAt: at } }]);
+    const first = Math.floor(h.clock.now / 1000) + 2;
+    const second = first + 3;
+    await typed(first);
+    await typed(second);
+    expect(await refusal(h.service.submit(send(A, "x", lease.leaseId)))).toBe("LEASE_INTERVENED");
+
+    // What the holder saw: the latest typing, `second`. Acknowledging less leaves it blocked.
+    expect(await h.service.acknowledgeIntervention(ORG, lease.leaseId, new Date(first * 1000))).toEqual({ acknowledged: false });
+    expect(await refusal(h.service.submit(send(A, "x", lease.leaseId)))).toBe("LEASE_INTERVENED");
+    expect(await h.service.acknowledgeIntervention(ORG, lease.leaseId, new Date(second * 1000))).toEqual({ acknowledged: true });
+    expect(await refusal(h.service.submit(send(A, "x", lease.leaseId)))).toBe("accepted");
+    expect([...(await h.service.describe([HOST])).values()][0]?.lease?.intervenedAt).toBeNull();
+    // The heartbeats keep reporting the typing that was acknowledged: it does not block again.
+    await typed(second);
+    expect(await refusal(h.service.submit(send(A, "y", lease.leaseId)))).toBe("accepted");
+    // A person types again: blocked again.
+    await typed(second + 1);
+    expect(await refusal(h.service.submit(send(A, "z", lease.leaseId)))).toBe("LEASE_INTERVENED");
+    // Nothing to acknowledge on another organization's lease or one that is gone.
+    expect(await h.service.acknowledgeIntervention("other", lease.leaseId, new Date((second + 1) * 1000))).toEqual({ acknowledged: false });
+    await h.service.releaseLease(ORG, lease.leaseId);
+    expect(await h.service.acknowledgeIntervention(ORG, lease.leaseId, new Date((second + 1) * 1000))).toEqual({ acknowledged: false });
+  });
 });
