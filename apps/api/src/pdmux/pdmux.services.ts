@@ -72,6 +72,7 @@ import { HOST_OFFLINE_EVERY_MS, HOST_OFFLINE_JOB, HostOfflineNotices } from "../
 import { PdmuxNotices, envInteger } from "../notifications/pdmux-notices";
 import { deliveryLedger } from "../notifications/notice-ledger";
 import { SessionNotices } from "../notifications/session-notices";
+import { PersonalFeed } from "../notifications/personal-feed";
 import { startMaintenance } from "./maintenance-jobs";
 import { HostMcpKey } from "../mcp/host-mcp-key.entity";
 import { HostMcpKeysService } from "../mcp/host-mcp-keys.service";
@@ -115,8 +116,13 @@ export interface PdmuxServices {
   hostGitRoots: HostGitRootsService;
   aiPrograms: AiProgramsService;
   httpConnections: HttpConnectionsService;
-  /** The notices pdmux sends; null on the desktop, which has no notifier. Workflows observe it. */
-  notices: PdmuxNotices | null;
+  /**
+   * The notices pdmux sends. On the desktop there is no notifier, so they reach only the
+   * personal feed (and the observers, of which the desktop has none). Workflows observe it.
+   */
+  notices: PdmuxNotices;
+  /** What every client reads to tell its person (`GET /notifications`, `docs/NOTIFICATIONS.md`). */
+  personalFeed: PersonalFeed;
   metrics: MetricsService;
   git: GitService;
   gitIngest: GitIngestService;
@@ -337,21 +343,28 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     metrics,
   );
 
-  // Server only: the desktop shell has no notification targets and nobody to page.
-  const notices = isDesktopRuntime() ? null : new PdmuxNotices();
-  const hostOffline = notices
-    ? new HostOfflineNotices(dataSource.getRepository(Host), notices, {
+  // The personal feed is on both runtimes; the operator notifier only on the server: the
+  // desktop shell has no notification targets and nobody to page.
+  const personalFeed = new PersonalFeed();
+  // The one delivery channel today: a detail-free `notifications.changed` on the stream.
+  personalFeed.addChannel({ deliver: (scopeId) => events.publishNotificationsChanged(scopeId) });
+  const desktop = isDesktopRuntime();
+  const notices = new PdmuxNotices(desktop ? null : undefined);
+  notices.setFeed(personalFeed);
+  const hostOffline = desktop
+    ? null
+    : new HostOfflineNotices(dataSource.getRepository(Host), notices, {
       afterSec: envInteger(process.env.PDMUX_NOTIFY_OFFLINE_AFTER_SEC, 300, 60, 7 * 24 * 60 * 60),
       isConnected: (hostId) => agentRegistry.isConnected(hostId),
-    })
-    : null;
-  if (notices) {
-    agentIngest.setNotices(new SessionNotices(notices, {
+    });
+  agentIngest.setNotices(new SessionNotices(notices, desktop
+    // No usage alerts on the desktop: they are an operator event, and it has no notifier.
+    ? { usagePct: 0 }
+    : {
       usagePct: envInteger(process.env.PDMUX_NOTIFY_USAGE_PCT, 90, 0, 100),
       // The notifier's own connection, resolved per lookup: the notifier module registers it.
       ledger: deliveryLedger(() => services.resolve(DATABASE).sql),
     }));
-  }
   // The transfer service resumes what the previous process left behind, which
   // needs the database, so it starts once the first connection is made.
   const database = new ApplicationDatabase(dataSource, {
@@ -398,6 +411,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     aiPrograms,
     httpConnections,
     notices,
+    personalFeed,
     metrics,
     git,
     gitIngest,

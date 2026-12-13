@@ -12,6 +12,7 @@ export const PDMUX_HTTP_ROUTES = [
   "POST /hosts/:hostId/file-transfers/:id/entries/:entryId/commit",
   "GET /hosts/:hostId/file-transfers/:id/download",
   "GET /fleet/scope",
+  "GET /notifications",
   "GET /fleet/settings",
   "GET /fleet/events",
   "PUT /fleet/settings",

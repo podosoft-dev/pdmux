@@ -34,6 +34,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
   const pending = new Set<string>();
   const pendingScopes = new Set<string>();
   const workflowScopes = new Set<string>();
+  const noticeScopes = new Set<string>();
   let overflowed = false;
   let closed = false;
   let busy = false;
@@ -48,6 +49,12 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
       // Scoped like a removed host: only the organization whose workflows changed hears it.
       const scopeId = "scopeId" in event && typeof event.scopeId === "string" ? event.scopeId : null;
       if (scopeId !== null && (workflowScopes.size < PENDING_LIMIT || workflowScopes.has(scopeId))) workflowScopes.add(scopeId);
+      return;
+    }
+    if (event.type === "notifications.changed") {
+      // Scoped the same way: only the organization whose feed grew hears it, and nothing of the item.
+      const scopeId = "scopeId" in event && typeof event.scopeId === "string" ? event.scopeId : null;
+      if (scopeId !== null && (noticeScopes.size < PENDING_LIMIT || noticeScopes.has(scopeId))) noticeScopes.add(scopeId);
       return;
     }
     if (!("hostId" in event)) return;
@@ -70,6 +77,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
     pending.clear();
     pendingScopes.clear();
     workflowScopes.clear();
+    noticeScopes.clear();
     request.signal.removeEventListener("abort", closeStream);
   };
   const stream = new ReadableStream<Uint8Array>({
@@ -82,14 +90,16 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
         return true;
       };
       const flush = async (): Promise<void> => {
-        const quiet = pending.size === 0 && pendingScopes.size === 0 && workflowScopes.size === 0 && !overflowed;
+        const quiet = pending.size === 0 && pendingScopes.size === 0 && workflowScopes.size === 0 && noticeScopes.size === 0 && !overflowed;
         if (closed || busy || (!resync && quiet && Date.now() - lastHeartbeat < 5_000)) return;
         busy = true;
         const changed = new Set(pending);
         const changedScopes = new Set(pendingScopes);
         const overflow = overflowed;
         const changedWorkflows = new Set(workflowScopes);
+        const changedNotices = new Set(noticeScopes);
         pending.clear();
+        noticeScopes.clear();
         pendingScopes.clear();
         workflowScopes.clear();
         overflowed = false;
@@ -111,6 +121,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
               if (ids.some(id => changed.has(id))) send("hosts.changed");
             }
             if (changedWorkflows.has(scope)) send("workflows.changed");
+            if (changedNotices.has(scope)) send("notifications.changed");
           }
           if (Date.now() - lastHeartbeat >= 5_000) {
             send("heartbeat");

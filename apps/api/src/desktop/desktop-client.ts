@@ -12,6 +12,7 @@ import { DesktopService, recordHash } from "./desktop.service";
 import { DesktopBridge, safeHeaders } from "./bridge";
 import { hostRoute } from "./host-route";
 import { terminalStream } from "./terminal-stream";
+import { serverNoticePageSchema } from "./notice-relay";
 
 interface AccountState {
   url: string; userId: string; scopeId: string;
@@ -42,6 +43,11 @@ export interface DesktopClientOptions {
   createSocket?: (url: string, headers: Record<string, string>) => WebSocket;
   syncIntervalMs?: number;
   bridgeTimeoutMs?: number;
+  /**
+   * The server's new personal notices, after each sync: the desktop shows its server hosts'
+   * notices from its own feed. `hostIds` maps a sync key to the server's host id.
+   */
+  serverNotices?: (session: AuthSession, items: unknown[], hostIds: Readonly<Record<string, string>>) => Promise<void>;
 }
 
 export class DesktopClient {
@@ -62,6 +68,10 @@ export class DesktopClient {
   private lastSync: string | null = null;
   private cloudUser: z.infer<typeof cloudUserSchema> | null = null;
   private identityCheckedAt = 0;
+  /** The server feed's cursor; null until the first read after a connect, which starts from now. */
+  private noticeCursor: string | null = null;
+  /** False once the server answered that it has no feed (an older server): asked again after a reconnect. */
+  private noticesSupported = true;
   constructor(private readonly service: DesktopService, private readonly store: Repository<DesktopConnection>, private readonly options: DesktopClientOptions = {}) {}
 
   async attach(session: AuthSession, cookie: string): Promise<void> {
@@ -109,6 +119,7 @@ export class DesktopClient {
     this.state.accounts[key]!.organizations = context.organizations ?? [];
     this.state.selected = key; this.service.connectionKey = key;
     this.cloudCookie = cookie; this.stopped = false;
+    this.noticeCursor = null; this.noticesSupported = true;
     await this.save();
     // Start recovery before the first sync: a deployment can interrupt it after
     // context/login succeeded. A temporary failure must not strand a signed-in client.
@@ -261,6 +272,8 @@ export class DesktopClient {
         account.conflicts = result.conflicts;
         this.lastSync = new Date().toISOString(); this.error = null;
         await this.save();
+        // The one extra request of a sync period, and never the reason a sync fails.
+        if (!operation && !resolution) await this.pullNotices(account, epoch).catch(() => undefined);
         if (operation && (result.conflicts.some(conflict => conflict.key === operation.removeHost)
           || !result.records.some(record => record.kind === "host" && record.key === operation.removeHost && record.value === null))) {
           throw new AppException("DESKTOP_SYNC_FAILED", "The host changed on the server; resolve the synchronization conflict and retry", 409);
@@ -270,6 +283,28 @@ export class DesktopClient {
       this.error = error instanceof AppException ? error.code : "DESKTOP_SYNC_FAILED";
       throw error;
     } finally { this.running = false; for (const resolve of this.idleWaiters.splice(0)) resolve(); }
+  }
+  /**
+   * Reads the server's personal feed after the last cursor and hands new items to the local
+   * feed. A server without the feed (older than the desktop) answers 404: the desktop stops
+   * asking until it connects again, and shows its local hosts' notices only.
+   */
+  private async pullNotices(account: AccountState, epoch: number): Promise<void> {
+    if (!this.noticesSupported || !this.session) return;
+    const after = this.noticeCursor ? `?after=${encodeURIComponent(this.noticeCursor)}` : "";
+    const response = await fetch(`${account.url}/api/notifications${after}`, {
+      headers: { cookie: this.cloudCookie, origin: account.url }, redirect: "error",
+      signal: AbortSignal.any([AbortSignal.timeout(10_000), this.connectionAbort.signal]),
+    });
+    if (epoch !== this.epoch || this.stopped) return;
+    if (response.status === 404) { this.noticesSupported = false; return; }
+    if (!response.ok) return;
+    const page = serverNoticePageSchema.safeParse(await response.json());
+    if (!page.success || epoch !== this.epoch || this.stopped) return;
+    const first = this.noticeCursor === null;
+    this.noticeCursor = page.data.cursor;
+    // The first read only learns where now is; an item in it would be a replay.
+    if (!first && page.data.items.length > 0) await this.options.serverNotices?.(this.session, page.data.items, account.hostIds);
   }
   private openBridge(): void {
     if (this.stopped || (this.socket && this.socket.readyState !== WebSocket.CLOSED)) return;

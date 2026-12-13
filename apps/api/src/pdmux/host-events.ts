@@ -29,6 +29,16 @@ export interface WorkflowsChangedEvent {
   scopeId: string;
 }
 
+/**
+ * An organization's personal notice feed has a new item. Like `workflows.changed` it carries
+ * no detail: `/fleet/events` sends `notifications.changed` to that scope only, and a client
+ * reads `GET /notifications` after its cursor.
+ */
+export interface NotificationsChangedEvent {
+  type: "notifications.changed";
+  scopeId: string;
+}
+
 export type HostEventListener = (event: unknown) => void;
 
 /** Fans host change notices out to every API replica through the events provider. */
@@ -49,6 +59,14 @@ export class HostEvents {
     const event: WorkflowsChangedEvent = { type: "workflows.changed", scopeId };
     void this.bus.publish(HOST_EVENTS_TOPIC, event).catch((error: unknown) => {
       this.logger.warn(`Publish workflow event failed scope=${scopeId}: ${String(error)}`);
+    });
+  }
+
+  /** Best-effort, like `publish`: a client that misses it reads the feed on its next notice or reconnect. */
+  publishNotificationsChanged(scopeId: string): void {
+    const event: NotificationsChangedEvent = { type: "notifications.changed", scopeId };
+    void this.bus.publish(HOST_EVENTS_TOPIC, event).catch((error: unknown) => {
+      this.logger.warn(`Publish notification event failed scope=${scopeId}: ${String(error)}`);
     });
   }
 

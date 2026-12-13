@@ -10,7 +10,6 @@ import { isDesktopRuntime } from "../desktop/local-auth";
 import { ProductLogger } from "../logging/product-logger";
 import { McpAuthorityService } from "../mcp/mcp-authority.service";
 import { createEgressSender } from "../http-connections/http-egress";
-import { PdmuxNotices } from "../notifications/pdmux-notices";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
 import { setNotifyActionHandler } from "../notify/notify-service";
 import { PDMUX } from "../pdmux/pdmux.services";
@@ -68,7 +67,7 @@ export const workflowModule: PodokitModule = {
     // rules decide who hears about what.
     // The same notices the heartbeat and the offline sweep send through, so one observer
     // hears all of them, the workflows' own `workflow.run.failed` included.
-    const pdmuxNotices = pdmux.notices ?? new PdmuxNotices();
+    const pdmuxNotices = pdmux.notices;
     const notices = new WorkflowNotices(pdmuxNotices, {
       workflows: repos.workflows,
       steps: repos.steps,

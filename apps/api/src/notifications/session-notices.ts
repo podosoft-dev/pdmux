@@ -1,9 +1,11 @@
+import { stepFinished, type FinishMark } from "@pdmux/core";
 import type { AgentUsage, MuxSession } from "@pdmux/protocol";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeLedger } from "./notice-ledger";
-import { sessionSubject, usageSubject } from "./notice-subject";
+import { sessionSubject, sessionTarget, usageSubject } from "./notice-subject";
 import { fill, noticeText, resetsIn } from "./notice-copy";
 import type { PdmuxNotices } from "./pdmux-notices";
+import { ProgramNotices } from "./program-notices";
 
 export interface NoticeHost {
   id: string;
@@ -18,6 +20,8 @@ export interface SessionNoticeOptions {
   /** Where earlier processes' usage notices are looked up; without it a restart reports them again. */
   ledger?: NoticeLedger;
   now?: () => number;
+  /** False leaves the beat's program-raised notices unread (`ProgramNotices`). */
+  programNotices?: boolean;
 }
 
 interface SessionMark {
@@ -25,6 +29,8 @@ interface SessionMark {
   key: string | null;
   /** When the current waiting period began, or null while the session is not waiting. */
   waitingSince: number | null;
+  /** The `session.finished` detector's state (`stepFinished`). */
+  finish: FinishMark;
   seenAt: number;
 }
 
@@ -71,13 +77,22 @@ export class SessionNotices {
   private readonly logger = new ProductLogger(SessionNotices.name);
   private readonly now: () => number;
 
+  private readonly programs: ProgramNotices | null;
+
   constructor(private readonly notices: Pick<PdmuxNotices, "emit">, private readonly options: SessionNoticeOptions) {
     this.now = options.now ?? Date.now;
+    this.programs = options.programNotices === false ? null : new ProgramNotices(notices, this.now);
   }
 
-  async noteHeartbeat(host: NoticeHost, sessions: readonly MuxSession[], usage: readonly AgentUsage[]): Promise<void> {
+  async noteHeartbeat(host: NoticeHost, sessions: readonly MuxSession[], usage: readonly AgentUsage[], programNotices?: unknown): Promise<void> {
     await this.noteSessions(host, sessions);
     await this.noteUsage(host, usage);
+    await this.programs?.note(host, sessions, programNotices);
+  }
+
+  /** Program-raised notices dropped by the per-session rate cap since this process started. */
+  get programNoticesDropped(): number {
+    return this.programs?.dropped ?? 0;
   }
 
   /** Forgets a host, when it is removed. */
@@ -127,10 +142,26 @@ export class SessionNotices {
             path: "/terminals",
             dedupeKey: `session.waiting:${host.id}:${key ?? session.name}:${waitingSince}`,
             ...sessionSubject(host, session),
+            ...sessionTarget(host, session),
           });
         }
       }
-      marks.set(session.name, { key, waitingSince, seenAt: now });
+      const finish = stepFinished(previous?.finish, key ?? session.name, session.activity, now);
+      if (finish.finished) {
+        const program = session.activity?.program ?? session.activity?.profile;
+        const names = { session: session.name, host: host.label, ...(program ? { program } : {}) };
+        // Personal only (`PERSONAL_ONLY_KINDS`): `emit` keeps it from the notifier and the workflows.
+        await this.notices.emit({
+          event: "session.finished",
+          ...noticeText(({ session: { finished } }) => ({
+            title: fill(finished.title, names),
+            message: fill(program ? finished.message : finished.messageAnyProgram, names),
+          })),
+          path: "/terminals",
+          ...sessionTarget(host, session),
+        });
+      }
+      marks.set(session.name, { key, waitingSince, finish: finish.mark, seenAt: now });
     }
     for (const [name, mark] of marks) {
       if (now - mark.seenAt > FORGET_AFTER_MS) marks.delete(name);

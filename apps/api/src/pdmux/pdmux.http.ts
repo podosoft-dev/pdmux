@@ -2,7 +2,7 @@ import { DESKTOP } from "../desktop/desktop.module";
 import { inlineSafe, mimeOf } from "@pdmux/core";
 import { FS_CAPS, FS_CHUNK_BYTES } from "@pdmux/protocol";
 import { AppException } from "@podosoft/podokit-contracts";
-import { Elysia } from "elysia";
+import { Elysia, t } from "elysia";
 import { controlBody, createTransferBody, decisionBody, manifestBody, transferChunkBody } from "../file-transfers/http-schema";
 import type { TransferOwner } from "../file-transfers/file-transfers.service";
 import { CreateAgentEnrollmentDto } from "../agents/dto/create-agent-enrollment.dto";
@@ -254,6 +254,12 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       try { assertCanManageFleet(session); } catch { canManage = false; }
       return { personal: isPersonalScope(session), canManage };
     })
+    // The personal notice feed (docs/NOTIFICATIONS.md). No cursor: no items and the cursor of
+    // now, so a client starts from now and never replays what it was not open for.
+    .get("/notifications", async ({ request, query }) => {
+      const session = await sessionFor(services, request);
+      return services.personalFeed.page(resolveScopeId(session), query.after ?? null);
+    }, { query: t.Object({ after: t.Optional(t.String({ maxLength: 64 })) }) })
     .get("/fleet/settings", async ({ request }) => {
       const session = await sessionFor(services, request);
       return services.fleetSettings.resolve(resolveScopeId(session));

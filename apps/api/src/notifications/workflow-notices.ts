@@ -158,6 +158,8 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
         path: `/workflows/runs/${run.id}`,
         link: "run",
         dedupeKey: `workflow.approval.requested:${step.id}`,
+        // Every member of the run's fleet hears it in the personal feed; the run's page says who may answer.
+        personal: { organizationId: run.organizationId, hostId: null, hostName: null, session: null },
         actions,
         actionTtlSeconds: Math.max(MIN_ACTION_TTL_SECONDS, Math.min(MAX_ACTION_TTL_SECONDS, left)),
       });

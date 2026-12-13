@@ -56,6 +56,15 @@ const en = {
       message: "{program} in the session {session} on {host} asked a question and is waiting for an answer.",
       messageAnyProgram: "A program in the session {session} on {host} asked a question and is waiting for an answer.",
     },
+    finished: {
+      title: "{session} on {host} finished",
+      message: "{program} in the session {session} on {host} finished its work.",
+      messageAnyProgram: "The program in the session {session} on {host} finished its work.",
+    },
+    notification: {
+      bell: "A program in the session {session} on {host} rang the bell.",
+      message: "A program in the session {session} on {host} sent a notification.",
+    },
   },
   usage: {
     threshold: {
@@ -115,6 +124,15 @@ const ko: NoticeCopy = {
       title: "{host} 호스트의 {session} 세션이 답을 기다립니다",
       message: "{host} 호스트의 {session} 세션에서 {program} 프로그램이 질문하고 답을 기다립니다.",
       messageAnyProgram: "{host} 호스트의 {session} 세션에서 프로그램이 질문하고 답을 기다립니다.",
+    },
+    finished: {
+      title: "{host} 호스트의 {session} 세션 작업이 끝남",
+      message: "{host} 호스트의 {session} 세션에서 {program} 프로그램이 작업을 끝냈습니다.",
+      messageAnyProgram: "{host} 호스트의 {session} 세션에서 프로그램이 작업을 끝냈습니다.",
+    },
+    notification: {
+      bell: "{host} 호스트의 {session} 세션에서 프로그램이 벨을 울렸습니다.",
+      message: "{host} 호스트의 {session} 세션에서 프로그램이 알림을 보냈습니다.",
     },
   },
   usage: {

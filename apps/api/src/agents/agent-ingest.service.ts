@@ -29,7 +29,8 @@ export interface IngestDispatches {
 
 /** The session and usage detectors (`notifications/session-notices.ts`). */
 export interface IngestNotices {
-  noteHeartbeat(host: { id: string; label: string; organizationId: string }, sessions: MuxSession[], usage: AgentUsage[]): Promise<void>;
+  /** `programNotices` is the beat's `notices`, unread: the detectors validate it themselves. */
+  noteHeartbeat(host: { id: string; label: string; organizationId: string }, sessions: MuxSession[], usage: AgentUsage[], programNotices?: unknown): Promise<void>;
 }
 
 export class AgentIngestService {
@@ -59,7 +60,7 @@ export class AgentIngestService {
 
   private notices: IngestNotices | null = null;
 
-  /** Where each beat's sessions and usage go to become notifications; none on the desktop. */
+  /** Where each beat's sessions, usage and program notices go to become notifications. */
   setNotices(notices: IngestNotices): void {
     this.notices = notices;
   }
@@ -117,7 +118,8 @@ export class AgentIngestService {
           this.logger.warn(`Check leases failed host=${hostId}: ${String(error)}`);
         });
         // Best effort too: a notification is never worth a heartbeat.
-        await this.notices?.noteHeartbeat(host, frame.heartbeat.sessions ?? [], frame.heartbeat.usage ?? []).catch((error: unknown) => {
+        const programNotices = "notices" in frame.heartbeat ? frame.heartbeat.notices : undefined;
+        await this.notices?.noteHeartbeat(host, frame.heartbeat.sessions ?? [], frame.heartbeat.usage ?? [], programNotices).catch((error: unknown) => {
           this.logger.warn(`Check session notices failed host=${hostId}: ${String(error)}`);
         });
         return { ok: true, type: "heartbeat", sampled: sample !== null };

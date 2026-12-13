@@ -9,6 +9,7 @@ import type { AppContext } from "../core/services";
 import { ServiceRegistry } from "../core/services";
 import { pdmuxHttpPlugin } from "./pdmux.http";
 import { PDMUX, type PdmuxServices } from "./pdmux.services";
+import { PersonalFeed } from "../notifications/personal-feed";
 
 const session: AuthSession = {
   user: { id: "user-1", role: "admin", name: "User", email: "user@example.com" },
@@ -44,6 +45,18 @@ function application(overrides: Partial<PdmuxServices>): TestApplication {
 }
 
 describe("PDMUX HTTP boundary", () => {
+  it("[TC-NEW-D3] reads the personal feed of the caller's scope only, starting from now", async (): Promise<void> => {
+    const personalFeed = new PersonalFeed({ epoch: "e1" });
+    const text = { en: { title: "t", body: "b" }, ko: { title: "t", body: "b" } };
+    personalFeed.add("personal:user-1", { kind: "session.waiting", hostId: "h1", hostName: "a", session: { key: "$1", name: "w" }, url: "/terminals", text });
+    personalFeed.add("org-other", { kind: "session.waiting", hostId: "h2", hostName: "b", session: { key: "$2", name: "x" }, url: "/terminals", text });
+    const app = application({ personalFeed });
+    const fresh = await app.handle(new Request("http://localhost/notifications"));
+    expect(await fresh.json()).toEqual({ items: [], cursor: "e1.2" });
+    const page = await (await app.handle(new Request("http://localhost/notifications?after=e1.0"))).json() as { items: { hostId: string }[] };
+    expect(page.items.map((item) => item.hostId)).toEqual(["h1"]);
+  });
+
   it("[TC-PDFILE-017] serves exact closed, open and suffix byte ranges including byte zero", async (): Promise<void> => {
     const bytes = Buffer.from("0123456789");
     const chunk = mock(async (_scope: string, _host: string, _path: string, offset: number, length: number) => ({

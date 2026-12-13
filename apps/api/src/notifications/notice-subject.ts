@@ -1,4 +1,5 @@
 import type { NotifySeverity, PdmuxNotifyEvent } from "@pdmux/core";
+import type { PersonalTarget } from "./pdmux-notices";
 
 /**
  * What a notice is about, for the workflows that start on it (`trigger.event`).
@@ -65,6 +66,20 @@ export function usageSubject(
         usedPct: Math.round(usage.usedPct),
         ...(usage.resetsAt !== null ? { resetsAt: new Date(usage.resetsAt).toISOString() } : {}),
       },
+    },
+  };
+}
+
+/** Who a session's notice is for in the personal feed; none when the host's fleet is not known. */
+export function sessionTarget(host: SubjectHost, session: { name: string; sessionId?: string; tmuxId?: string; activity?: { profile?: string | null; program?: string | null } | null }): { personal?: PersonalTarget } {
+  if (!host.organizationId) return {};
+  const program = session.activity?.profile ?? session.activity?.program;
+  return {
+    personal: {
+      organizationId: host.organizationId,
+      hostId: host.id,
+      hostName: host.label,
+      session: { key: session.sessionId ?? session.tmuxId ?? session.name, name: session.name, ...(program ? { program } : {}) },
     },
   };
 }

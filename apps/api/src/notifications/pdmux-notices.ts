@@ -1,8 +1,9 @@
-import { notifySeverityOf, type NotifySeverity, type PdmuxNotifyEvent } from "@pdmux/core";
+import { isPersonalNoticeKind, isPersonalOnlyKind, notifySeverityOf, type NotifySeverity, type PdmuxNotifyEvent, type PersonalNoticeSession, type PersonalOnlyKind } from "@pdmux/core";
 import { ProductLogger } from "../logging/product-logger";
 import { notify, notifyLinkOrigin, type NotifyActionRequest, type NotifyRequest } from "../notify/notify-service";
 import type { NoticeObserver, NoticeSubject } from "./notice-subject";
 import { NOTICE_COPY, NOTICE_LOCALES, type NoticeCopy, type NoticeLocale, type NoticeText } from "./notice-copy";
+import type { PersonalFeed } from "./personal-feed";
 
 /** The longest dedupe key the notifier stores (`notify_deliveries.dedupeKey` is varchar(200)). */
 export const NOTICE_DEDUPE_MAX = 200;
@@ -21,8 +22,19 @@ export type NoticeSender = (request: NotifyRequest) => Promise<unknown>;
 /** A button, with its label in every language pdmux has (`noticeLabels`). */
 export type NoticeAction = NotifyActionRequest & { labels: Record<NoticeLocale, string> };
 
+/** Who a notice is for in the personal feed (`PersonalFeed`): the scope's members, about this host and session. */
+export interface PersonalTarget {
+  organizationId: string;
+  hostId: string | null;
+  hostName: string | null;
+  session: PersonalNoticeSession | null;
+  /** `session.notification` only: how the program raised it. */
+  source?: string;
+}
+
 export interface PdmuxNotice {
-  event: PdmuxNotifyEvent;
+  /** An operator event, or a personal-only kind that never reaches the notifier. */
+  event: PdmuxNotifyEvent | PersonalOnlyKind;
   /** The event's own severity unless the sender has a reason to say otherwise. */
   severity?: NotifySeverity;
   /** English, the text a target gets when it has no language pdmux has words for. */
@@ -46,6 +58,8 @@ export interface PdmuxNotice {
   actionTtlSeconds?: number;
   /** What the event is about, for the observers (`observe`); never part of the notification. */
   subject?: NoticeSubject;
+  /** Set for the personal kinds (`PERSONAL_NOTICE_KINDS`): the item goes to the feed too. */
+  personal?: PersonalTarget;
 }
 
 /**
@@ -60,9 +74,14 @@ export interface PdmuxNotice {
 export class PdmuxNotices {
   private readonly logger = new ProductLogger(PdmuxNotices.name);
   private readonly observers = new Set<NoticeObserver>();
+  private feed: PersonalFeed | null = null;
 
+  /**
+   * `send` is null where there is no operator notifier (the desktop runtime): notices then
+   * reach only the personal feed and the observers.
+   */
   constructor(
-    private readonly send: NoticeSender = notify,
+    private readonly send: NoticeSender | null = notify,
     private readonly origin: () => string = () => notifyLinkOrigin(),
   ) {}
 
@@ -76,8 +95,18 @@ export class PdmuxNotices {
     return () => this.observers.delete(observer);
   }
 
+  /** Where the personal kinds go as well; set once at start-up, on both runtimes. */
+  setFeed(feed: PersonalFeed): void {
+    this.feed = feed;
+  }
+
   async emit(notice: PdmuxNotice): Promise<void> {
-    if (notice.subject) this.tell(notice, notice.subject);
+    this.toFeed(notice);
+    // ⚠ PERSONAL ONLY: a saved operator rule such as `session.*` must not start hearing these.
+    const event = notice.event;
+    if (isPersonalOnlyKind(event)) return;
+    if (notice.subject) this.tell({ ...notice, event }, notice.subject);
+    if (!this.send) return;
     const link = notice.link ?? "open";
     const words = (locale: NoticeLocale, text: NoticeText) => ({
       title: text.title.slice(0, TITLE_MAX),
@@ -85,8 +114,8 @@ export class PdmuxNotices {
       ...(notice.path ? { urlTitle: NOTICE_COPY[locale].link[link] } : {}),
     });
     const request: NotifyRequest = {
-      event: notice.event,
-      severity: notice.severity ?? notifySeverityOf(notice.event),
+      event,
+      severity: notice.severity ?? notifySeverityOf(event),
       ...words("en", notice),
       localized: Object.fromEntries(NOTICE_LOCALES.map((locale) => [locale, words(locale, notice.localized[locale])])),
       ...(notice.path ? { url: `${this.origin()}${notice.path}` } : {}),
@@ -101,8 +130,24 @@ export class PdmuxNotices {
     }
   }
 
+  private toFeed(notice: PdmuxNotice): void {
+    if (!this.feed || !notice.personal || !isPersonalNoticeKind(notice.event)) return;
+    const { organizationId, ...target } = notice.personal;
+    const text = (locale: NoticeLocale) => ({ title: notice.localized[locale].title.slice(0, TITLE_MAX), body: notice.localized[locale].message });
+    try {
+      this.feed.add(organizationId, {
+        kind: notice.event,
+        ...target,
+        url: notice.path ?? "/terminals",
+        text: { en: text("en"), ko: text("ko") },
+      });
+    } catch (error: unknown) {
+      this.logger.warn(`Add personal notice failed event=${notice.event}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   /** Each observer, on its own: one that throws neither stops the others nor the notification. */
-  private tell(notice: PdmuxNotice, subject: NoticeSubject): void {
+  private tell(notice: PdmuxNotice & { event: PdmuxNotifyEvent }, subject: NoticeSubject): void {
     const observed = { event: notice.event, severity: notice.severity ?? notifySeverityOf(notice.event), dedupeKey: notice.dedupeKey ? noticeDedupeKey(notice.dedupeKey) : null, subject };
     for (const observer of this.observers) {
       try {

@@ -14,6 +14,7 @@ import { DesktopLink } from "./desktop-link.entity";
 import { DesktopLinks } from "./desktop-links";
 import { DesktopService, hostsLockKey, prefsLockKey } from "./desktop.service";
 import { DesktopClient } from "./desktop-client";
+import { relayedNotice } from "./notice-relay";
 import { DesktopBridge } from "./bridge";
 import { DesktopRouter, desktopManagedVersion, requireCurrentScope } from "./desktop-router";
 import { isDesktopRuntime, requireDesktopCapability } from "./local-auth";
@@ -30,7 +31,21 @@ export const desktopModule: PodokitModule = {
   configure: (_env, services) => {
     const pdmux = services.resolve(PDMUX);
     const service = new DesktopService(pdmux, pdmux.dataSource.getRepository(DesktopRecord));
-    const client = isDesktopRuntime() ? new DesktopClient(service, pdmux.dataSource.getRepository(DesktopConnection)) : null;
+    const client = isDesktopRuntime() ? new DesktopClient(service, pdmux.dataSource.getRepository(DesktopConnection), {
+      // A server host's notices are produced by the server; the desktop brings them into its own feed.
+      serverNotices: async (session, items, hostIds) => {
+        const serverToKey = new Map(Object.entries(hostIds).map(([key, id]) => [id, key]));
+        const hosts = (await service.bindings(session)).filter((row) => row.kind === "host");
+        const keyToLocal = new Map(hosts.flatMap((row) => (row.hostId ? [[row.key, row.hostId] as const] : [])));
+        // This device's own hosts: the embedded API notices for them already.
+        const ownKeys = new Set(hosts.filter((row) => row.origin === service.origin).map((row) => row.key));
+        const scope = resolveScopeId(session);
+        for (const raw of items) {
+          const item = relayedNotice(raw, serverToKey, keyToLocal, ownKeys);
+          if (item) pdmux.personalFeed.add(scope, item);
+        }
+      },
+    }) : null;
     // The server link lives on the server only: a desktop runtime never hosts another desktop's agent.
     const links = client ? null : new DesktopLinks(service, pdmux.dataSource.getRepository(DesktopRecord), pdmux.dataSource.getRepository(DesktopLink), async (id) => {
       const auth = await getAuth().$context;
