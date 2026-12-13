@@ -5,6 +5,7 @@ import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
 import { readLayout, seedSoloPane, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
 import { inAnyLanguage, text } from "../helpers/catalogue";
 import { mockHost } from "../helpers/fleet";
+import { ensureWorkerSession, workerSessionSlot } from "../helpers/worker-session";
 
 /**
  * The phone's shell after the 2026-12 redesign (B): four places in the tab bar (home, terminals,
@@ -26,16 +27,30 @@ function expectTouchTarget(size: number, message: string): void {
   expect(size, message).toBeGreaterThanOrEqual(TOUCH_TARGET_MIN);
 }
 
-interface HostRow { id: string; online: boolean; enabled: boolean }
+interface HostRow { id: string; online: boolean; enabled: boolean; terminal?: { nativeSessions: boolean } }
+
+/**
+ * Open every relay socket from here on and keep it silent, for a test that measures the header
+ * with no notice on it. Whether the notice shows is the relay's to decide, and a two-worker run held
+ * "reconnecting" for over 15 s after a reload (2026-12-13). A silent socket is an open relay that
+ * asks nothing of the server (one that never answered a ping is not dropped). Call it after
+ * `ensureWorkerSession`, which needs the real relay. The header with the notice is `[TC-PDWEB-136]`.
+ */
+async function holdRelayOpen(page: Page): Promise<void> {
+  await page.routeWebSocket(/\/terminal\/ws/, () => {});
+}
 
 let saved: SavedLayout | null = null;
+/** The host the worker's pane is on. A test that reads the session from its list calls `ensureWorkerSession` first. */
+let paneHost: HostRow | null = null;
 test.beforeEach(async ({ request }) => {
   saved = await readLayout(request);
   const hosts = (await (await request.get("/api/hosts")).json()) as HostRow[];
-  const host = hosts.find((row) => row.online && row.enabled) ?? hosts.find((row) => row.enabled);
-  test.skip(!host, "no host to put a pane on");
-  // The worker's own session: never a pane another worker or a person types into.
-  await seedSoloPane(request, saved, { id: "phone-shell", hostId: host!.id, kind: "new", session: workerSession() });
+  paneHost = hosts.find((row) => row.online && row.enabled) ?? hosts.find((row) => row.enabled) ?? null;
+  test.skip(!paneHost, "no host to put a pane on");
+  // The worker's own session: never a pane another worker or a person types into. The slot joins
+  // it or creates it, so the file does not depend on an earlier spec having made it.
+  await seedSoloPane(request, saved, workerSessionSlot(paneHost!, "phone-shell"));
 });
 test.afterEach(async ({ request }) => {
   await writeLayout(request, saved);
@@ -167,7 +182,10 @@ async function nameOnScreen(page: Page): Promise<{ chars: number; total: number;
   });
 }
 
-test("[TC-PDWEB-089] the header gives its width to the session's name before the host's", async ({ page }) => {
+test("[TC-PDWEB-089] the header gives its width to the session's name before the host's", async ({ page, request }) => {
+  // The header names the session from the host's list: the session must exist and be listed.
+  await ensureWorkerSession(page, request, paneHost!, true);
+  await holdRelayOpen(page);
   // The worker's session is `pdmux-e2e-wN`: twelve characters, as long as a real name.
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkflowsSwitch(page, false);
@@ -187,7 +205,9 @@ test("[TC-PDWEB-089] the header gives its width to the session's name before the
   expect(narrow.phaseText).toBe("");
 });
 
-test("[TC-PDWEB-113] the session sheet's rows have the list's menu: rename in place and terminate are a fingertip away", async ({ page }) => {
+test("[TC-PDWEB-113] the session sheet's rows have the list's menu: rename in place and terminate are a fingertip away", async ({ page, request }) => {
+  // The sheet's rows are the host's list: the session must exist and be listed.
+  await ensureWorkerSession(page, request, paneHost!, true);
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkflowsSwitch(page, false);
   await ready(page, "/terminals");
@@ -233,8 +253,11 @@ test("[TC-PDWEB-113] the session sheet's rows have the list's menu: rename in pl
 });
 
 test("[TC-PDUI-278] a named and tagged session shows its display name and whole tag chips on one 44px line", async ({ page, request }) => {
-  const hosts = (await (await request.get("/api/hosts")).json()) as HostRow[];
-  const host = hosts.find((row) => row.online && row.enabled) ?? hosts.find((row) => row.enabled)!;
+  // The accessible name carries the tags only for a session the host lists (with none listed it is
+  // only "Choose a session", as at v0.21.0): make the session and wait for the list first.
+  await ensureWorkerSession(page, request, paneHost!, true);
+  // The line measured has no notice on it.
+  await holdRelayOpen(page);
   const tags = [
     { name: "on-call", color: "#f59e0b" },
     { name: "canary", color: "#16a34a" },
@@ -244,14 +267,16 @@ test("[TC-PDUI-278] a named and tagged session shows its display name and whole 
   await mockWorkflowsSwitch(page, false);
   // A long name with four tags, then a short name with two short tags: the second has room for whole chips.
   for (const [width, label, shown] of [[320, "Checkout API release train", tags], [390, "Checkout API release train", tags], [390, "Shop", tags.slice(0, 2)]] as const) {
-    const slot = { id: "phone-shell", hostId: host.id, kind: "new", session: workerSession(), label, tags: shown };
+    const slot = { ...workerSessionSlot(paneHost!, "phone-shell"), label, tags: shown };
     await writeLayout(request, { name: saved?.name ?? "default", isDefault: true, payload: { mode: "split4", page: 0, slots: [slot], focusId: slot.id, zoomId: null } });
     await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
     await ready(page, "/terminals");
     const head = page.getByTestId("phone-terminal-head");
     await expect(page.getByTestId("phone-session-name")).toHaveText(label);
-    // A "reconnecting" notice may be on the line (the relay on a worktree's port flaps): it is part of
-    // the line's fit and steps down to its icon, so it is measured with the rest (`[TC-PDWEB-136]`).
+    // The state measured: the host lists the session (the button's name carries its tags) and no
+    // notice is on the line.
+    await expect(page.getByTestId("phone-session-button")).toHaveAttribute("aria-label", new RegExp(shown[shown.length - 1]!.name));
+    await expect(page.getByTestId("phone-notice")).toHaveCount(0);
     await expect(page.getByTestId("phone-session-tags")).toHaveAttribute("data-tags-ready", "true");
     const probe = await head.evaluate((element) => {
       const box = element.getBoundingClientRect();
