@@ -99,6 +99,27 @@ export async function printPaths(page: Page, request: APIRequestContext, host: H
   const pane = page.locator("[data-pdmux-pane]:not([hidden])").first();
   const surface = pane.locator("[data-pdmux-surface]");
   await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 30_000 });
+  await writeFixture(page, surface, phone);
+  return { saved, surface };
+}
+
+/**
+ * The pane in a detached terminal window (`/terminal?…`) attached to this worker's own session.
+ * ⚠ ATTACH, NOT NEW: the window's `new` is strict and the earlier tests of the file made the
+ * session (SESSION_EXISTS), so run the whole file, as with every serial pdmux spec.
+ */
+export async function printPathsDetached(page: Page, host: HostRow): Promise<Locator> {
+  const query = new URLSearchParams({ host: host.id, kind: "attach", session: workerSession() });
+  if (host.terminal?.nativeSessions) query.set("backend", "native");
+  await ready(page, `/terminal?${query}`);
+  const surface = page.locator("[data-pdmux-surface]").first();
+  await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 30_000 });
+  await writeFixture(page, surface, false);
+  return surface;
+}
+
+/** Focus the pane, then have its shell write the fixture files and print their paths. */
+async function writeFixture(page: Page, surface: Locator, phone: boolean): Promise<void> {
   if (phone) await surface.tap();
   else await surface.click();
   await expect.poll(() => page.evaluate(() => document.activeElement?.className ?? ""), { timeout: 10_000 }).toContain("xterm-helper-textarea");
@@ -121,7 +142,6 @@ export async function printPaths(page: Page, request: APIRequestContext, host: H
   await page.keyboard.type(`${make} && clear && ${print}`);
   await page.keyboard.press("Enter");
   await expect.poll(() => surface.innerText(), { timeout: 20_000 }).toContain(PRINTED.locked);
-  return { saved, surface };
 }
 
 /** The centre of the middle character of `needle` on screen, read from the DOM renderer's rows. */

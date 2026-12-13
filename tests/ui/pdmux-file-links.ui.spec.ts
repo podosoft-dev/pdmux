@@ -3,7 +3,7 @@ import { writeLayout } from "../helpers/pdmux-layout";
 import { mockAppearance } from "../helpers/appearance";
 import { text } from "../helpers/catalogue";
 import { expectControlsInside } from "../helpers/geometry";
-import { PRINTED, clickLink, filesHost, fixtureDir, mockResolve, printPaths, textPoint, underlined } from "../helpers/file-links";
+import { PRINTED, clickLink, filesHost, fixtureDir, mockResolve, printPaths, printPathsDetached, textPoint, underlined } from "../helpers/file-links";
 
 /**
  * A path a terminal printed opens the file in the viewer (the file-links contract, §5 and §6).
@@ -149,5 +149,36 @@ test("[TC-NEW-F2-7] the viewer in Korean, light and dark", async ({ page, reques
   } finally {
     await page.keyboard.press("Escape").catch(() => undefined);
     await writeLayout(request, saved);
+  }
+});
+
+test("[TC-NEW-F2-10] the detached terminal window opens a link in its own viewer, with no files dock to hand over to", async ({ page, request }) => {
+  const host = await filesHost(request);
+  test.skip(!host, "no online host with files — start an agent");
+  if (!host) return;
+  test.slow();
+  const theme = (process.env.PDMUX_SHOT_THEME as "light" | "dark" | undefined) ?? "light";
+  await mockAppearance(page, { theme, locale: "en" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const asked = await mockResolve(page);
+  const surface = await printPathsDetached(page, host);
+  try {
+    const viewer = page.getByTestId("file-viewer");
+    await clickLink(page, surface, "src/app.ts");
+    await expect(viewer).toBeVisible();
+    await expect(viewer).toContainText("export const line96 = 96;");
+    await expect(viewer.locator("[data-pdmux-blob-mark='96']")).toBeVisible();
+    // This window has no files dock, so the viewer offers no way to it; download and close remain.
+    await expect(page.getByTestId("file-viewer-show-in-files")).toHaveCount(0);
+    await expect(page.getByTestId("file-viewer-download")).toBeVisible();
+    await expectControlsInside(page.getByTestId("file-viewer-head"), "detached viewer head");
+    if (shots) await page.screenshot({ path: `${shots}/viewer-detached-1440-${theme}.png` });
+    if (!process.env.PDMUX_FILE_LINKS_REAL) for (const session of asked.sessions) expect(session).toMatch(/^\$\d+$|^[0-9a-f-]{36}$/);
+
+    await page.keyboard.press("Escape");
+    await expect(viewer).toBeHidden();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.className ?? "")).toContain("xterm-helper-textarea");
+  } finally {
+    await page.keyboard.press("Escape").catch(() => undefined);
   }
 });
