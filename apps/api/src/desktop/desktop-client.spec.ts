@@ -389,3 +389,38 @@ it("[TC-PDDESKTOP-027] cannot resurrect a profile lookup after disconnect", asyn
     expect(client.status()).toMatchObject({ connected: false, user: null });
   } finally { client.disconnect(); }
 });
+
+it("[TC-NEW-C5] settles a layout conflict that a server one version older still holds", async () => {
+  const { client, service } = fixture({ syncIntervalMs: 60_000, createSocket: () => new BridgeSocket() as unknown as WebSocket });
+  const key = "layout:default";
+  const local: SyncRecord = { key, kind: "layout", origin: "personal", value: { name: "default", isDefault: true, payload: { mode: "split9", revision: 2_000 } } };
+  const server: SyncRecord = { key, kind: "layout", origin: "personal", value: { name: "default", isDefault: true, payload: { mode: "split2", revision: 1_000 } } };
+  service.snapshot = async () => [local];
+  service.apply = async () => {};
+  const batches: SyncChange[][] = [];
+  spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const path = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url).pathname;
+    if (path === "/api/desktop/context") return Response.json({ version: 1, userId: "remote", scopeId: "personal:remote", organizations: [] });
+    if (path === "/api/auth/get-session") return Response.json({ user: { id: "remote", name: "Remote user", email: "remote@example.test" } });
+    if (path === "/api/desktop/sync") {
+      const changes = (JSON.parse(String(init?.body)) as { changes: SyncChange[] }).changes;
+      batches.push(changes);
+      // The older server: a held conflict until the batch carries a resolution.
+      const settled = changes.some(change => change.key === key && change.resolution === "local");
+      return Response.json({ version: 1, userId: "remote", scopeId: "personal:remote", hostIds: {},
+        records: [{ ...(settled ? local : server), hash: recordHash((settled ? local : server).value) }],
+        conflicts: settled ? [] : [{ key, local: changes[0], server, serverHash: recordHash(server.value) }] });
+    }
+    throw new Error(`Unexpected request ${path}`);
+  }, { preconnect: (): void => {} }));
+  try {
+    await client.attach(session("local"), "local-cookie");
+    await client.connect("https://server.example.test", "cloud-cookie");
+    // A layout conflict is never shown to the person as one to resolve.
+    expect(client.status()).toMatchObject({ conflicts: [] });
+    await client.sync();
+    const last = batches.at(-1)?.find(change => change.key === key);
+    expect(last).toMatchObject({ resolution: "local", resolutionBase: recordHash(server.value) });
+    expect(client.status()).toMatchObject({ conflicts: [] });
+  } finally { client.disconnect(); }
+});

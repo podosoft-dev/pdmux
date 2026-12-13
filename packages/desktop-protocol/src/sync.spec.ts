@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { bridgeFrameSchema, canonical, chooseChange, mapHostIds, syncBatchSchema } from "./index.js";
+import { bridgeFrameSchema, canonical, chooseChange, chooseLayoutChange, mapHostIds, syncBatchSchema } from "./index.js";
 
 describe("[TC-PDDESKTOP-012] desktop synchronization decisions", () => {
   it("merges independent changes and keeps concurrent edits for review", () => {
@@ -22,5 +22,20 @@ describe("[TC-PDDESKTOP-012] desktop synchronization decisions", () => {
   it("rejects unversioned batches and arbitrary proxy methods", () => {
     expect(syncBatchSchema.safeParse({ deviceId: crypto.randomUUID(), name: "test", changes: [] }).success).toBe(false);
     expect(bridgeFrameSchema.safeParse({ type: "open", id: crypto.randomUUID(), hostKey: "host", method: "CONNECT", path: "http://internal", headers: {} }).success).toBe(false);
+  });
+});
+
+describe("[TC-NEW-C5] a layout both sides changed is settled without a person", () => {
+  const layout = (revision?: number): Record<string, unknown> => ({ name: "default", isDefault: true, payload: { mode: "split4", ...(revision === undefined ? {} : { revision }) } });
+  it("keeps the newer write", () => {
+    expect(chooseLayoutChange(layout(2_000), layout(1_000))).toBe("local");
+    expect(chooseLayoutChange(layout(1_000), layout(2_000))).toBe("server");
+    // A payload from a version that did not stamp one is the older write.
+    expect(chooseLayoutChange(layout(), layout(1))).toBe("server");
+    expect(chooseLayoutChange(layout(1), layout())).toBe("local");
+  });
+  it("keeps an edit over a deletion, in both directions", () => {
+    expect(chooseLayoutChange(layout(1), null)).toBe("local");
+    expect(chooseLayoutChange(null, layout(1))).toBe("server");
   });
 });

@@ -38,6 +38,26 @@ export function chooseChange(base: string | null, local: string, server: string,
   return "conflict";
 }
 
+/**
+ * Which side keeps a LAYOUT record that both sides changed since the last sync.
+ *
+ * A layout never waits for a person to choose: two screens of one account editing the same
+ * grid within one sync interval is ordinary use, and a held conflict kept the two screens
+ * different until somebody found the connection settings (2026-12-13). The newer write wins,
+ * by the `revision` (ms) the API stamps into the payload; a payload without one (written by
+ * an older version) is older than any that has one. An edit wins over a deletion, both ways:
+ * that keeps a layout somebody is still using, and loses no arrangement.
+ */
+export function chooseLayoutChange(local: SyncRecord["value"], server: SyncRecord["value"]): "local" | "server" {
+  if (!local || !server) return local ? "local" : "server";
+  return layoutRevisionOf(local) >= layoutRevisionOf(server) ? "local" : "server";
+}
+function layoutRevisionOf(value: Record<string, unknown>): number {
+  const payload = value.payload;
+  const revision = payload && typeof payload === "object" ? (payload as Record<string, unknown>).revision : undefined;
+  return typeof revision === "number" && Number.isFinite(revision) ? revision : 0;
+}
+
 const id = z.guid();
 export const bridgeFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("open"), id, hostKey: z.string().max(256), method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE", "WS"]), path: z.string().max(8192), headers: z.record(z.string(), z.string().max(8192)) }).strict(),

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canonical, chooseChange, mapHostIds, omitHostReferences, DESKTOP_PROTOCOL_VERSION, syncBatchSchema, type SyncRecord, type SyncResult } from "@pdmux/desktop-protocol";
+import { canonical, chooseChange, chooseLayoutChange, mapHostIds, omitHostReferences, DESKTOP_PROTOCOL_VERSION, syncBatchSchema, type SyncRecord, type SyncResult } from "@pdmux/desktop-protocol";
 import type { QueryDeepPartialEntity, Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
 import type { AuthSession } from "../auth/auth.service";
@@ -100,7 +100,9 @@ export class DesktopService {
         if (prior && (prior.kind !== change.kind || prior.origin !== change.origin)) throw new AppException("DESKTOP_RECORD_INVALID", "Record ownership cannot change", 400);
         if (!prior && change.kind === "host" && (change.origin !== batch.deviceId || !change.key.startsWith(`host:${batch.deviceId}:`))) throw new AppException("DESKTOP_RECORD_INVALID", "Cannot claim this host", 403);
         const remote: SyncRecord = prior ?? { key: change.key, kind: change.kind, origin: change.origin, value: null };
-        const decision = change.resolution && change.resolutionBase !== recordHash(remote.value) ? "conflict" : chooseChange(change.base, recordHash(change.value), recordHash(remote.value), current.has(change.key), change.resolution);
+        let decision = change.resolution && change.resolutionBase !== recordHash(remote.value) ? "conflict" : chooseChange(change.base, recordHash(change.value), recordHash(remote.value), current.has(change.key), change.resolution);
+        // A layout is never held for a person to choose: the newer write wins (chooseLayoutChange).
+        if (decision === "conflict" && change.kind === "layout") decision = chooseLayoutChange(change.value, remote.value);
         if (decision === "conflict") { conflicts.push({ key: change.key, local: change, server: remote, serverHash: recordHash(remote.value) }); continue; }
         if (decision === "local") {
           const record: SyncRecord = { key: change.key, kind: change.kind, origin: change.origin, value: change.value };

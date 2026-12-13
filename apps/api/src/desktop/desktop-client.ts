@@ -1,5 +1,5 @@
 import { AuthenticatedWebSocket } from "./authenticated-websocket";
-import { DESKTOP_BRIDGE_PATH, DESKTOP_PROTOCOL_VERSION, type SyncChange, type SyncConflict, type SyncRecord, type SyncResult, type BridgeRequest } from "@pdmux/desktop-protocol";
+import { chooseLayoutChange, DESKTOP_BRIDGE_PATH, DESKTOP_PROTOCOL_VERSION, type SyncChange, type SyncConflict, type SyncRecord, type SyncResult, type BridgeRequest } from "@pdmux/desktop-protocol";
 import type { Repository } from "typeorm";
 import { z } from "zod";
 import { AppException } from "../common/app-exception";
@@ -95,7 +95,7 @@ export class DesktopClient {
     return { local: true, connected: !this.stopped, bridgeConnected: this.socket?.readyState === WebSocket.OPEN,
       user: this.stopped ? null : this.cloudUser,
       serverUrl: account?.url ?? null, userId: account?.userId ?? null, scopeId: account?.scopeId ?? null,
-      organizations: account?.organizations ?? [], lastSync: this.lastSync, error: this.error, conflicts: account?.conflicts ?? [] };
+      organizations: account?.organizations ?? [], lastSync: this.lastSync, error: this.error, conflicts: (account?.conflicts ?? []).filter(conflict => conflict.local.kind !== "layout") };
   }
   private async save(userId = this.session?.user.id): Promise<void> {
     if (userId) await this.store.save({ userId, state: JSON.parse(JSON.stringify(this.state)) as Record<string, unknown> });
@@ -245,6 +245,12 @@ export class DesktopClient {
           const change = changes.find(record => record.kind === "host" && record.key === operation.removeHost);
           if (!change || !account.hostIds[change.key]) throw new AppException("HOST_NOT_FOUND", "Unknown server host", 404);
           change.value = null;
+        }
+        // A server one version older still holds a layout both sides changed. Settle it here the
+        // way a current server would (chooseLayoutChange), against what this desktop has now.
+        for (const conflict of account.conflicts) {
+          const change = conflict.local.kind === "layout" ? changes.find(item => item.key === conflict.key) : undefined;
+          if (change && !change.resolution) { change.resolution = chooseLayoutChange(change.value, conflict.server.value); change.resolutionBase = conflict.serverHash; }
         }
         if (resolution) {
           const conflict = account.conflicts.find(item => item.key === resolution.key);
