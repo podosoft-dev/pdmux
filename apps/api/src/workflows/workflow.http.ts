@@ -250,7 +250,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       set.status = 202;
       // Input keys are recorded, their values are not: an input can be a prompt.
       return audit(pdmux, request, session, "workflow.run.request",
-        async () => ({ run: await service.runManual(resolveScopeId(session), params.workflowId, actorOf(session), input.inputs ?? {}) }),
+        async () => ({ run: await service.runManual(resolveScopeId(session), params.workflowId, actorOf(session), input.inputs ?? {}, { allowDisabled: true }) }),
         (result) => ({ type: "workflow", id: params.workflowId, metadata: { runId: result.run.id, inputKeys: Object.keys(input.inputs ?? {}).slice(0, 32) } }));
     });
 };

@@ -1045,6 +1045,31 @@ describe("[TC-PDFLOW-053] a schedule tick at the run limit is skipped, not queue
   });
 });
 
+describe("[TC-PDFLOW-054] a turned-off workflow can be run by hand and by nothing else", () => {
+  it("runs for a person who allows it, refuses a caller who does not, and starts nothing on a tick", async () => {
+    const h = await harness();
+    const raw = definition([{ id: "later", type: "delay", config: { ms: 1_000 } }], [["start", "later"]]);
+    (raw.nodes as Json[])[0] = { id: "start", type: "trigger.schedule", config: { cron: "*/5 * * * *" }, position: at };
+    const workflow = await h.service.create(ORG, OWNER, raw);
+    await h.service.setEnabled(ORG, workflow.id, OWNER, false);
+    const runs = (): Promise<number> => h.db.getRepository(WorkflowRun).count({ where: { workflowId: workflow.id } });
+
+    expect(await codeOf(h.service.runManual(ORG, workflow.id, OWNER, {}))).toBe("WORKFLOW_DISABLED");
+    expect(await codeOf(h.service.runManual(ORG, workflow.id, OWNER, {}, { allowDisabled: false }))).toBe("WORKFLOW_DISABLED");
+    expect(await runs()).toBe(0);
+
+    const run = await h.service.runManual(ORG, workflow.id, OWNER, {}, { allowDisabled: true });
+    await h.drain();
+    expect((await h.run(run.id)).status).toBe("running");
+    expect(await runs()).toBe(1);
+
+    h.clock.now += 5 * 60_000;
+    await h.engine.start({ workflowId: workflow.id, scheduled: true });
+    await h.drain();
+    expect(await runs(), "a schedule tick started a turned-off workflow").toBe(1);
+  });
+});
+
 describe("[TC-PDFLOW-024] an AI start waits while its host is busy", () => {
   it("defers agent.start while load per core or memory is high and starts once it falls", async () => {
     const h = await harness();

@@ -517,7 +517,7 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
       }),
       setEnabled: mock(async (scope: string, id: string) => (inScope(scope), { id, name: "Ship", enabled: false })),
       remove: mock(async (scope: string, id: string) => (inScope(scope), { id, name: "Ship" })),
-      runManual: mock(async (scope: string, id: string, _actor?: unknown) => (inScope(scope), { id: "run-1", workflowId: id, status: "pending", revision: 0 })),
+      runManual: mock(async (scope: string, id: string, _actor?: unknown, _inputs?: unknown, _options?: unknown) => (inScope(scope), { id: "run-1", workflowId: id, status: "pending", revision: 0 })),
       listRuns: mock(async (scope: string) => (inScope(scope), [{ id: "run-1", status: "succeeded" }])),
       getRun: mock(async (scope: string) => (inScope(scope), run(options.run))),
       editRun: mock(async (scope: string) => (inScope(scope), { run: run({ revision: 5 }), nodeId: "deploy", fields: ["config.title"] })),
@@ -716,6 +716,15 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
     const { gateway, service } = withWorkflows();
     await gateway.workflowRunStart(WORKFLOW, {});
     expect(service.runManual.mock.calls[0]?.[2]).toMatchObject({ viaKey: { id: IDENTITY.keyId } });
+  });
+
+  it("[TC-PDFLOW-054] lets only a key that may approve run what is turned off", async () => {
+    const plain = withWorkflows();
+    await plain.gateway.workflowRunStart(WORKFLOW, {});
+    expect(plain.service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: false });
+    const approver = withWorkflows("operate", { canApprove: true });
+    await approver.gateway.workflowRunStart(WORKFLOW, {});
+    expect(approver.service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: true });
   });
 
   it("[TC-PDMCP-104] answers WORKFLOWS_UNAVAILABLE on a server without the workflow module", async () => {

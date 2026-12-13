@@ -5,6 +5,8 @@
 - The audit log records the address of the browser on `terminal.open` and `terminal.close` rows.
   They were written with no address, so every terminal row showed an empty one while other rows
   made by a person had it. Sessions an MCP client opens carry the address of its request.
+- A person can run a turned-off workflow by hand to try it before turning it on. Its schedule and
+  webhook still start nothing, and an MCP key that may not approve is still refused.
 - An imported workflow is saved turned off, so a scheduled one no longer starts firing the moment
   it is imported. The import dialog says so; turn the workflow on when it is ready.
 - A `host.exec` step can be marked "Only checks" (`readOnly`). A run that did nothing else sends no

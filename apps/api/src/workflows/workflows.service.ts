@@ -319,10 +319,16 @@ export class WorkflowsService {
 
   // ---------------------------------------------------------------- runs
 
-  async runManual(organizationId: string, id: string, actor: WorkflowActor, given: Record<string, unknown>): Promise<RunView> {
+  /**
+   * A run a person starts by hand. A turned-off workflow is refused unless the caller says
+   * `allowDisabled`: a signed-in person trying a workflow before turning it on. ⚠ A caller that
+   * may not approve must not pass it (an MCP key saves its workflows off so it cannot run them).
+   * Schedules and webhooks never come through here, so they stay refused while it is off.
+   */
+  async runManual(organizationId: string, id: string, actor: WorkflowActor, given: Record<string, unknown>, options: { allowDisabled?: boolean } = {}): Promise<RunView> {
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
-    if (!workflow.enabled) throw new AppException("WORKFLOW_DISABLED", "This workflow is turned off", 409);
+    if (!workflow.enabled && options.allowDisabled !== true) throw new AppException("WORKFLOW_DISABLED", "This workflow is turned off", 409);
     const { definition } = await this.current(workflow);
     const inputs = resolveInputs(definition.inputs, given);
     if (!inputs.ok) throw invalid(inputs.issues);

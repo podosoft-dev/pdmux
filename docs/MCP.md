@@ -408,7 +408,9 @@ that the approval is gone. Only someone who could have answered is told.
 
 Without an allowed key, `workflow_approvals_list` returns what each approval asks, its
 options and `decideAt` (the run's page), together with a sentence saying who can answer.
-`workflow_run_start` on a workflow that asks before each start leaves the run `pending`
+`workflow_run_start` on a workflow that is turned off is refused with `WORKFLOW_DISABLED` unless the key
+may approve (a person's dashboard run is not held to this, so a workflow can be tried before it is
+turned on). `workflow_run_start` on a workflow that asks before each start leaves the run `pending`
 exactly as the dashboard's button does. The answer then adds `waitingForPerson: true` and
 the same `decideAt`, so a model tells the person instead of polling a run that cannot move.
 
