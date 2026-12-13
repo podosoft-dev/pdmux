@@ -60,6 +60,9 @@ const (
 
 	// maxCloseReason bounds what a remote close reason can write into our log.
 	maxCloseReason = 200
+	// maxRefusalBody bounds the refused upgrade's body kept in End. It is the
+	// 1 KiB coder/websocket buffers, so a JSON error envelope arrives whole.
+	maxRefusalBody = 1024
 
 	// SlowWriteThreshold is when one frame's socket write is worth a line.
 	//
@@ -363,7 +366,7 @@ func (c *Client) session(ctx context.Context) sessionEnd {
 			seen.HTTPStatus = response.StatusCode
 			if response.Body != nil {
 				// coder/websocket has already buffered at most 1 KiB of it.
-				body, _ := io.ReadAll(io.LimitReader(response.Body, maxCloseReason))
+				body, _ := io.ReadAll(io.LimitReader(response.Body, maxRefusalBody))
 				seen.HTTPBody = string(body)
 			}
 		}

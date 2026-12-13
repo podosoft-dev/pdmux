@@ -20,7 +20,6 @@ import (
 
 	"github.com/podosoft-dev/pdmux/agent/internal/config"
 	agentnet "github.com/podosoft-dev/pdmux/agent/internal/net"
-	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	"github.com/podosoft-dev/pdmux/agent/internal/state"
 )
 
@@ -34,30 +33,47 @@ const (
 )
 
 // The server's refusal that means "this link was revoked" (DELETE /desktop/link,
-// a newer link for the row, the desktop signing out, the row deleted). Read from
-// the API stream's statement of it; the codes are the contract's.
+// a newer link for the row, the desktop signing out, the row deleted). Only a
+// server that knows about links sends either answer; the API names them in
+// apps/api/src/desktop/desktop-links.ts. They are not in the generated protocol
+// constants because the hello/close contract is not changed for the link.
 const (
-	// linkRevokedBody is the body of the 401 the gateway answers the upgrade
-	// with once the token is no longer valid (pdmux.gateway.ts authorizeAgent).
-	// Matched exactly: a proxy or a gateway in front of the server that answers
-	// 401 says something else, and must never remove the link.
-	linkRevokedBody = "invalid agent key"
+	// linkRevokedClose and linkRevokedCloseReason end a live socket.
+	linkRevokedClose       = 4005
+	linkRevokedCloseReason = "desktop link revoked"
+	// linkRevokedStatus and linkRevokedCode answer a reconnect with the revoked
+	// token: the upgrade is refused with this status and the error envelope's
+	// code. Both are required: a 410 from a proxy says something else.
+	linkRevokedStatus = 410
+	linkRevokedCode   = "DESKTOP_LINK_REVOKED"
 )
 
 // LinkRevoked decides whether the server said this link was revoked.
 //
 // ⚠ THE ONLY PLACE THAT DECIDES IT, and the only thing that removes the link's
-// service. A network error, a timeout, a 5xx (503 while the database starts), a
-// normal close, a server shutting down (1001), a slot taken by another
-// connection (4000) and a disabled host (4002, a person can enable it again)
-// must never count: removing the service on any of them would leave a signed-in
-// desktop silently unreachable until the app runs again.
+// service. Everything else is retried: a network error, a timeout, a 5xx (503
+// while the database starts), a proxy page, a normal close, a server shutting
+// down (1001), a slot taken by another connection (4000), a disabled host
+// (4002), an ordinary token revoked (4003), a deleted host (4004) and a 401 for
+// an unknown token. Those are answers an older server or a restart also gives;
+// removing the service on any of them would leave a signed-in desktop silently
+// unreachable until the app runs again.
 func LinkRevoked(end agentnet.End) bool {
-	switch end.CloseCode {
-	case protocol.AgentCloseTokenRevoked, protocol.AgentCloseHostDeleted:
-		return true
+	if end.CloseCode == linkRevokedClose {
+		return end.CloseReason == linkRevokedCloseReason
 	}
-	return end.HTTPStatus == 401 && strings.TrimSpace(end.HTTPBody) == linkRevokedBody
+	if end.HTTPStatus != linkRevokedStatus {
+		return false
+	}
+	var envelope struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(end.HTTPBody), &envelope); err != nil {
+		return false
+	}
+	return envelope.Error.Code == linkRevokedCode
 }
 
 // LinkSystem is what applying a plan touches outside the filesystem. Every

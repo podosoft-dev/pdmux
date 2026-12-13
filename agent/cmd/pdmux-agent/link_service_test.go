@@ -52,7 +52,15 @@ func TestLinkServiceLive(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			program = "Start-Sleep -Seconds 99999\r"
 		}
-		var revoked atomic.Bool
+		// What the fake server answers an upgrade with: accept, an ordinary refusal
+		// of an unknown token (any server), or the link-revoked refusal.
+		const (
+			answerAccept = iota
+			answerUnknownToken
+			answerLinkRevoked
+		)
+		var answer atomic.Int32
+		var refused atomic.Int32
 		var current atomic.Pointer[websocket.Conn]
 		var welcomes atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,8 +68,16 @@ func TestLinkServiceLive(t *testing.T) {
 				http.NotFound(w, r)
 				return
 			}
-			if revoked.Load() {
+			switch answer.Load() {
+			case answerUnknownToken:
+				refused.Add(1)
 				http.Error(w, "invalid agent key", http.StatusUnauthorized)
+				return
+			case answerLinkRevoked:
+				refused.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusGone)
+				_, _ = w.Write([]byte(`{"success":false,"error":{"code":"DESKTOP_LINK_REVOKED","message":"This desktop link was revoked"}}`))
 				return
 			}
 			conn, err := websocket.Accept(w, r, nil)
@@ -156,23 +172,77 @@ func TestLinkServiceLive(t *testing.T) {
 			t.Fatalf("the restart changed the session: %s/%d -> %s/%d", id, pid, againID, againPID)
 		}
 
-		// The server revokes the link: it removes its own service.
-		revoked.Store(true)
+		unchanged := func(when string) {
+			t.Helper()
+			if againID, againPID := programPID(); againID != id || againPID != pid {
+				t.Fatalf("%s changed the session: %s/%d -> %s/%d", when, id, pid, againID, againPID)
+			}
+		}
+		stillInstalled := func(when string) {
+			t.Helper()
+			if status := link("status", "--json"); status["installed"] != true || status["running"] != true {
+				t.Fatalf("%s removed the link: %v", when, status)
+			}
+		}
+		unchanged("the restart")
+
+		// Answers an older server, a proxy or a restart also gives are retried and
+		// never remove the service.
+		for _, close := range []struct {
+			code   websocket.StatusCode
+			reason string
+		}{
+			{protocol.AgentCloseTokenRevoked, "agent token revoked"},
+			{protocol.AgentCloseHostDeleted, "host deleted"},
+			{4005, "another reason"},
+		} {
+			before := welcomes.Load()
+			if conn := current.Load(); conn != nil {
+				_ = conn.Close(close.code, close.reason)
+			}
+			wait(fmt.Sprintf("reconnected after close %d", close.code), func() bool { return welcomes.Load() > before })
+			stillInstalled(fmt.Sprintf("close %d", close.code))
+		}
+		answer.Store(answerUnknownToken)
 		if conn := current.Load(); conn != nil {
-			_ = conn.Close(protocol.AgentCloseTokenRevoked, "agent token revoked")
+			_ = conn.Close(websocket.StatusGoingAway, "server shutting down")
 		}
-		wait("the link removed itself", func() bool {
-			status := link("status", "--json")
-			return status["installed"] == false && status["running"] == false
-		})
+		wait("two refused reconnects", func() bool { return refused.Load() >= 2 })
+		stillInstalled("401 invalid agent key")
+		before := welcomes.Load()
+		answer.Store(answerAccept)
+		wait("reconnected after 401", func() bool { return welcomes.Load() > before })
+		unchanged("the retried refusals")
+
+		// The live socket closes with the link-revoked answer: it removes itself.
+		removedItself := func(when string) {
+			t.Helper()
+			wait(when, func() bool {
+				status := link("status", "--json")
+				return status["installed"] == false && status["running"] == false
+			})
+			time.Sleep(2 * time.Second)
+			unchanged(when)
+			if _, err := os.Stat(filepath.Join(profile, "pdmux-link-"+name+exeSuffix())); err == nil && runtime.GOOS != "windows" {
+				t.Fatalf("%s: the binary copy is left", when)
+			}
+		}
+		answer.Store(answerLinkRevoked)
+		if conn := current.Load(); conn != nil {
+			_ = conn.Close(4005, "desktop link revoked")
+		}
+		removedItself("close 4005 desktop link revoked")
 		removed = true
-		time.Sleep(2 * time.Second)
-		if againID, againPID := programPID(); againID != id || againPID != pid {
-			t.Fatalf("removing the link ended the program: %s/%d -> %s/%d", id, pid, againID, againPID)
+
+		// Installed again with the revoked token: the reconnect's 410 removes it.
+		removed = false
+		refusedBefore := refused.Load()
+		if result := link("install"); result["installed"] != true {
+			t.Fatalf("install with the revoked token: %v", result)
 		}
-		if _, err := os.Stat(filepath.Join(profile, "pdmux-link-"+name+exeSuffix())); err == nil && runtime.GOOS != "windows" {
-			t.Fatal("the binary copy is left")
-		}
+		wait("the 410 reached the link", func() bool { return refused.Load() > refusedBefore })
+		removedItself("410 DESKTOP_LINK_REVOKED")
+		removed = true
 		fmt.Fprintf(os.Stderr, "link %s: session %s kept program pid %d through restart and removal\n", name, id, pid)
 	})
 }

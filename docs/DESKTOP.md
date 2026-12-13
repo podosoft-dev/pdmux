@@ -204,8 +204,12 @@ A signed-in desktop installs a second copy of its agent, the server link, as a p
 background service. It holds its own agent token for this computer's host row, dials the
 server's agent endpoint directly and serves the same native sessions as the embedded agent,
 so the web and the app show the same terminals. Quitting the app does not stop it. Signing
-out, turning the setting off or removing the connection removes it; when the server revokes
-its token the link removes its own service. It never updates itself on the server's request:
+out, turning the setting off or removing the connection removes it. When the server revokes
+the link, the link removes its own service. It acts only on the server's link-revoked answer:
+close code `4005` with reason `desktop link revoked` on a live connection, or HTTP `410` with
+error code `DESKTOP_LINK_REVOKED` on a reconnect. Every other refusal or drop is retried,
+including `4003` (an ordinary token revoked), `4004` (host deleted) and `401` (unknown token),
+because older servers, proxies and restarts give those too. It never updates itself on the server's request:
 the app replaces its binary when the app is updated. No root or administrator rights are
 needed on any platform.
 
@@ -232,7 +236,7 @@ What each OS means for availability:
   logout (`KillUserProcesses`). `loginctl enable-linger` keeps the link running without a login.
 - macOS: a LaunchAgent runs while the user is logged in and receives `SIGTERM` at logout.
 - Windows: the link starts at logon. Nothing restarts it if it exits; the next logon or the next
-  app start does.
+  app start does, because the app reconciles the link each time it starts.
 
 To remove it by hand (the app does this itself when it can):
 

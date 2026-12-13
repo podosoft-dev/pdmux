@@ -36,6 +36,10 @@ agent's own settings (`PDMUX_*`), the launching terminal's state (`TMUX`, `NO_CO
 `COLORTERM=truecolor` and `TERM_PROGRAM=PDMux` are set. PATH, the login shell and the
 locale come from the engine's environment; a server link carries the desktop's values
 in its service definition so an engine it starts matches one the app starts.
+The shell starts with that environment and then runs its own startup files (a login shell
+with `-l` on macOS and Linux; PowerShell loads its profile on Windows), so a value the
+person sets there (`PATH`, `LANG`, `TERM`, `NO_COLOR` and the rest) still wins over what
+the engine passed.
 The IPC endpoint requires a random local secret. Unix directories are owner-only,
 sockets and metadata are private, and Windows uses a named-pipe ACL restricted to the
 current user and SYSTEM. Agents that share a root must therefore run as the same OS user,
