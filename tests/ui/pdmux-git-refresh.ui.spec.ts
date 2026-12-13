@@ -227,15 +227,19 @@ test("[TC-PDGIT-052] a stacked dock reads only on the Git tab", async ({ page })
   const state = await mockGit(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await inDock(page, state, async () => {
-    await page.getByTestId("shell-tab-git").click();
+    // Git is a switch in the phone's terminal header now, not a tab (2026-12 redesign).
+    const git = page.getByTestId("phone-toggle-git");
+    await git.click();
+    await expect(git).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(`[data-pdmux-sha='${OLD_SHA}']`)).toBeVisible();
-    await page.getByTestId("shell-tab-terminal").click();
+    await git.click();
+    await expect(git).toHaveAttribute("aria-pressed", "false");
     await page.waitForTimeout(200);
     const reads = state.reads;
     await page.waitForTimeout(5_500);
     expect(state.reads).toBe(reads);
     state.graph = graphSnapshot({ ...state.graph.repo, headSha: NEW_SHA });
-    await page.getByTestId("shell-tab-git").click();
+    await git.click();
     await expect(page.locator(`[data-pdmux-sha='${NEW_SHA}']`)).toBeVisible({ timeout: 3_000 });
   });
 });
@@ -369,7 +373,7 @@ for (const mobile of [false, true]) {
         const state = await mockGit(page);
         state.repos = [];
         const verify = async (): Promise<void> => {
-          if (mobile && surface === "docked") await page.getByTestId("shell-tab-git").click();
+          if (mobile && surface === "docked") await page.getByTestId("phone-toggle-git").click();
           const dock = page.getByTestId("commit-dock");
           await expect(page.getByTestId("dock-empty")).toBeVisible();
           const before = await boxFacts(dock);
