@@ -20,6 +20,7 @@ to the rules they produced — so a future reader can weigh a rule instead of gu
 | [`COMPONENTS.md`](COMPONENTS.md) | the `@pdmux/ui` props/events contract and the style boundary (shadcn ↔ the package stylesheet) |
 | [`IME_INPUT.md`](IME_INPUT.md) | the input path for composed characters (Korean, Japanese, Chinese) and **its limits** |
 | [`DESKTOP.md`](DESKTOP.md) | the embedded SQLite/local-provider profile, desktop lifecycle, backups, remote mode, and platform packaging |
+| [`NOTIFICATIONS.md`](NOTIFICATIONS.md) | personal notifications: the kinds, the feed every client reads, the presenter per platform, per-device settings, and the plan for phones |
 | [`FILE-TRANSFERS.md`](FILE-TRANSFERS.md) | folder uploads, ZIP64 downloads, progress, resume, conflicts, and private spool deployment |
 | [`READINESS.md`](READINESS.md) | isolated production-runtime, browser, real-agent, and optional Cloudflare verification |
 | [`CI.md`](CI.md) | what each GitHub Actions workflow proves, measured durations, and the rules that keep the release fast |

@@ -145,6 +145,15 @@ The profile and tray menus do not expose manual backups or the data directory. *
 Advanced → Open data folder** retains the troubleshooting action. Automatic backups before
 migrations, updates, and first server connections remain internal safety measures.
 
+## Notifications
+
+The desktop app shows personal notifications as operating system notifications: a program
+waiting for an answer, work that finished, an approval, or a notification a program raised in
+a terminal, for local hosts and for the hosts of a connected server. **Settings →
+Notifications** chooses them on this device; the app icon carries the count the rail's
+attention badge shows. The model, the defaults and the server relay are in
+[NOTIFICATIONS.md](NOTIFICATIONS.md).
+
 ## Data and backups
 
 The visible application name is **PDMux**. The legacy bundle/executable and user-data directory

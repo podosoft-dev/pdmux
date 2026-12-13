@@ -37,6 +37,12 @@ The Debug build can also run the UI with local demo data. Add `--demo` to the sc
 
 In a signed-in workspace, **Open Web Dashboard** opens the selected server in the system browser for workflows that still need an iOS view. The browser uses the server's ordinary authentication.
 
+## Notifications
+
+The iOS app does not show notifications yet. The plan, reading the same personal notice feed
+as the web and desktop clients and a push channel for when the app is closed, is in
+[NOTIFICATIONS.md](NOTIFICATIONS.md#phones).
+
 ## Verify on a device
 
 Use a disposable host and session.
