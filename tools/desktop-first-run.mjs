@@ -31,6 +31,13 @@ export async function verifyDesktopFirstRun(page, screenshot, { fresh = true } =
     assert.match(host.label,new RegExp(`^${platformName} [0-9A-F]{4}( \\(\\d+\\))?$`),"[TC-PDDESKTOP-017] the default host names the platform and profile");
     for (const name of names.filter(Boolean)) assert.ok(!host.label.includes(name),"[TC-PDDESKTOP-017] the default host does not share the computer name");
     const card = page.locator(`[data-pdmux-host="${status.hostId}"]`);
+    // Below 1200px the session list is not a column: it floats over the terminals and starts closed
+    // (2026-12 redesign). A Windows runner's 1024x768 screen clamps the window to about 1023px. Open it
+    // with the toolbar's list button as a person would, and close it again before typing into slot 1.
+    await page.locator('html[data-hydrated="true"]').waitFor();
+    const listButton = page.getByTestId("toggle-sidebar");
+    const floated = await page.getByTestId("dashboard-shell").getAttribute("data-list-float") === "closed" && await listButton.getAttribute("aria-pressed") === "false";
+    if (floated) await listButton.click();
     await card.waitFor();
     assert.ok((await card.textContent()).includes(host.label),"[TC-PDDESKTOP-017] the default host name appears in the host sidebar");
     const hostBounds = await card.boundingBox();
@@ -40,6 +47,8 @@ export async function verifyDesktopFirstRun(page, screenshot, { fresh = true } =
     assert.equal(await card.locator("[data-pdmux-name]").getAttribute("title"),host.label,"[TC-PDDESKTOP-017] the complete host name is available on hover");
     await page.screenshot({path:`${screenshot}.host.png`});
     await writeFile(`${screenshot}.host.json`,JSON.stringify({label:host.label,bounds:hostBounds},null,2));
+    // The open list covers its own button, so it closes the other way the shell offers: Escape.
+    if (floated) { await page.keyboard.press("Escape"); await card.waitFor({ state:"hidden" }); }
     const pane = page.locator('[data-pdmux-pane="slot-1"]');
     await pane.waitFor({ timeout:30_000 });
     const area = pane.locator("textarea.xterm-helper-textarea");
