@@ -219,8 +219,10 @@ status line says where it stands:
 | Running and connected | The service runs and the server accepted it |
 | Installed, not connected | The service runs but has no accepted connection right now (the server is down, the network is away) |
 | Setting up | Signed in, waiting for the first sync to map this computer to its server row |
-| Not installed | Signed out, or the service removed itself |
+| Not installed | Signed out with nothing installed, or the service removed itself |
+| Still reachable while signed out | The app has no sign-in but the link is installed: the server still reaches this computer. Turning the setting off stops it |
 | Off | The setting is off; the server reaches this computer only while the app runs |
+| Removed here, the server is told at the next sign-in | The link was removed while the server could not be told (signed out, or the server was down). The next sign-in to that server tells it once |
 | Blocked by the server | A fleet manager blocked this computer on the web. Nothing is installed until someone chooses **Allow again** on the host's page and the setting is turned on again (or the app restarts, or signs in again) |
 | Not set up, with the reason | The server does not support the link (older server), could not be reached, ended the sign-in, or the service could not be installed |
 
@@ -241,11 +243,26 @@ app update (a different bundled agent binary).
 - A link the server revoked removes its own service; the next reconcile asks for one new token.
   If the server answers that this computer is blocked, the app removes anything left, says so
   and does not ask again until the next app start, sign-in or change of the setting.
-- Sign-out, signing in to another server, switching the workspace and turning the setting off
-  remove the service with `link remove` first, then tell the server with `DELETE /desktop/link`
-  while the session still works. When the server cannot be reached the service is still
-  removed and the status line says the server may still list the link. A `401` from the
-  server removes the service at once.
+- ⚠ **Losing the sign-in does not remove the link.** A session the server ended (`401`), one
+  that expired while the computer sat unused, or one this system cannot keep (Linux without a
+  secret store keeps no sign-in across app starts) must not take the computer off the server:
+  that is the failure the link exists to remove, and the server keeps a link past the sign-in
+  that made it. At an app start without a sign-in the app leaves an installed link alone, makes
+  no request and says the computer is still reachable.
+- Signing in again as the same account to the same server keeps the installed link without a
+  new token. Signing in as another account or to another server removes the old link before a
+  new one is made.
+- Only these remove the link: signing out in the app, switching the workspace, turning the
+  setting off, another account or server signing in, a blocked answer from the server, and the
+  link's own removal after the server revoked it. Sign-out and a workspace switch remove the
+  service with `link remove` first, then tell the server with `DELETE /desktop/link` while the
+  session still works.
+- Turning the setting off while signed out removes the service and its config at once and
+  remembers that the server still lists the link. The next sign-in to that server and account
+  sends `DELETE /desktop/link` once and does not make a new link. The same happens when the
+  server could not be reached at sign-out.
+- The setting is saved when it changes, also while the local terminal is still starting; the
+  app applies it once the embedded agent is ready.
 
 Only the embedded agent's own host is linked, never a host another machine shared into the
 local workspace. The token travels only from the server's HTTPS answer, through the app's main
