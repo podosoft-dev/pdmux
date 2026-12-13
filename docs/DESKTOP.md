@@ -203,29 +203,74 @@ output. See [`FILE-TRANSFERS.md`](FILE-TRANSFERS.md) for limits and expiry.
 A signed-in desktop installs a second copy of its agent, the server link, as a per-user
 background service. It holds its own agent token for this computer's host row, dials the
 server's agent endpoint directly and serves the same native sessions as the embedded agent,
-so the web and the app show the same terminals. Quitting the app does not stop it. Signing
-out, turning the setting off or removing the connection removes it. When the server revokes
-the link, the link removes its own service. It acts only on the server's link-revoked answer:
-close code `4005` with reason `desktop link revoked` on a live connection, or HTTP `410` with
-error code `DESKTOP_LINK_REVOKED` on a reconnect. Every other refusal or drop is retried,
-including `4003` (an ordinary token revoked), `4004` (host deleted) and `401` (unknown token),
-because older servers, proxies and restarts give those too. It never updates itself on the server's request:
-the app replaces its binary when the app is updated. No root or administrator rights are
-needed on any platform.
+so the web and the app show the same terminals. Quitting the app does not stop it. It never
+updates itself on the server's request: the app replaces its binary when the app is updated.
+No root or administrator rights are needed on any platform.
 
-Its files live beside its config in the app profile: `link.json` (the 0600 config with the
-token), `pdmux-link[-<name>]` (the binary copy) and `link.state/` (its own state). The service
-definition depends on the OS:
+### The setting
+
+**Settings → Server connection → Keep reachable when the app is closed** is on by default. It
+applies at once, like the rest of that tab. Under the switch one line says what it installs (a
+background service for this user account; on macOS it appears under Login Items) and one
+status line says where it stands:
+
+| Status | Meaning |
+|---|---|
+| Running and connected | The service runs and the server accepted it |
+| Installed, not connected | The service runs but has no accepted connection right now (the server is down, the network is away) |
+| Setting up | Signed in, waiting for the first sync to map this computer to its server row |
+| Not installed | Signed out, or the service removed itself |
+| Off | The setting is off; the server reaches this computer only while the app runs |
+| Blocked by the server | A fleet manager blocked this computer on the web. Nothing is installed until someone chooses **Allow again** on the host's page and the setting is turned on again (or the app restarts, or signs in again) |
+| Not set up, with the reason | The server does not support the link (older server), could not be reached, ended the sign-in, or the service could not be installed |
+
+### Lifecycle
+
+The app reconciles the link at app start, after sign-in once the first sync has mapped the
+embedded host to a server row, after a workspace switch, when the setting changes and after an
+app update (a different bundled agent binary).
+
+- Signed in and the setting on: when no link is installed for this server, account and
+  workspace, the app asks `POST /desktop/link` for a token, writes the link's config and runs
+  `pdmux-agent link install`. The config names the server, the token, `role: "link"` and the
+  `sessionRoot` the embedded agent uses (asked of the agent with `session root`, so the two
+  never disagree). The service is installed with the environment the embedded agent runs in, so
+  its PATH, shell and locale are the same.
+- An installed link for the same target is kept: no new token at every start (each mint revokes
+  the previous one). Only its binary is replaced, in place, when the app's agent changed.
+- A link the server revoked removes its own service; the next reconcile asks for one new token.
+  If the server answers that this computer is blocked, the app removes anything left, says so
+  and does not ask again until the next app start, sign-in or change of the setting.
+- Sign-out, signing in to another server, switching the workspace and turning the setting off
+  remove the service with `link remove` first, then tell the server with `DELETE /desktop/link`
+  while the session still works. When the server cannot be reached the service is still
+  removed and the status line says the server may still list the link. A `401` from the
+  server removes the service at once.
+
+Only the embedded agent's own host is linked, never a host another machine shared into the
+local workspace. The token travels only from the server's HTTPS answer, through the app's main
+process, into the link's 0600 config: never a command-line argument, a log line, the page or
+its IPC, or the local database. The embedded API tells the main process which server row is
+this computer, which is not secret.
+
+### Files and services
+
+Each local profile has its own link, named from the profile's directory, so two profiles never
+share a service. Its files live beside the embedded agent's config in the app profile
+(`runtime/local-agent/<id>/`): `link.json` (the 0600 config with the token),
+`pdmux-link-desk-<id>` (the binary copy), `link.state/` (its own state, never the embedded
+agent's), `link-desktop.json` (which server row it was made for) and `link-setting.json` (the
+setting). The service definition depends on the OS:
 
 | OS | Service | Definition |
 |---|---|---|
-| Linux | `systemd --user` unit `pdmux-link.service` (`KillMode=process`, `Restart=always`) | `~/.config/systemd/user/pdmux-link.service` |
-| macOS | LaunchAgent `dev.pdmux.link` in the user's `gui/<uid>` domain (`KeepAlive`, `AbandonProcessGroup`) | `~/Library/LaunchAgents/dev.pdmux.link.plist`, log in `~/Library/Logs/pdmux-link.log` |
-| Windows | start at logon, value `pdmux-link` of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, started at once by the installer | the registry value |
+| Linux | `systemd --user` unit `pdmux-link-desk-<id>.service` (`KillMode=process`, `Restart=always`) | `~/.config/systemd/user/pdmux-link-desk-<id>.service` |
+| macOS | LaunchAgent `dev.pdmux.link.desk-<id>` in the user's `gui/<uid>` domain (`KeepAlive`, `AbandonProcessGroup`) | `~/Library/LaunchAgents/dev.pdmux.link.desk-<id>.plist`, log in `~/Library/Logs/pdmux-link-desk-<id>.log` |
+| Windows | start at logon, value `pdmux-link-desk-<id>` of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, started at once by the installer | the registry value |
 
-`pdmux-agent link status --config <link.json> --json` prints `installed`, `running` and
-`connected`. Stopping, restarting or removing the service never ends the session engine or its
-programs.
+`pdmux-agent link status --config <link.json> --name desk-<id> --json` prints `installed`,
+`running` and `connected`. Stopping, restarting or removing the service never ends the session
+engine or its programs.
 
 What each OS means for availability:
 
@@ -236,27 +281,27 @@ What each OS means for availability:
   logout (`KillUserProcesses`). `loginctl enable-linger` keeps the link running without a login.
 - macOS: a LaunchAgent runs while the user is logged in and receives `SIGTERM` at logout.
 - Windows: the link starts at logon. Nothing restarts it if it exits; the next logon or the next
-  app start does, because the app reconciles the link each time it starts.
+  app start does.
 
 To remove it by hand (the app does this itself when it can):
 
 ```bash
 # Linux
-systemctl --user disable --now pdmux-link.service
-rm ~/.config/systemd/user/pdmux-link.service && systemctl --user daemon-reload
+systemctl --user disable --now pdmux-link-desk-<id>.service
+rm ~/.config/systemd/user/pdmux-link-desk-<id>.service && systemctl --user daemon-reload
 # macOS
-launchctl bootout gui/$(id -u)/dev.pdmux.link
-rm ~/Library/LaunchAgents/dev.pdmux.link.plist
+launchctl bootout gui/$(id -u)/dev.pdmux.link.desk-<id>
+rm ~/Library/LaunchAgents/dev.pdmux.link.desk-<id>.plist
 ```
 
 ```powershell
 # Windows
-reg delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v pdmux-link /f
-Stop-Process -Name pdmux-link
+reg delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v pdmux-link-desk-<id> /f
+Stop-Process -Name pdmux-link-desk-<id>
 ```
 
-Then delete `pdmux-link*` and `link.state` from the profile directory. Running sessions are not
-affected; they end when their programs exit or with **Terminate**.
+Then delete `link.json`, `pdmux-link-*` and `link.state` from the profile directory. Running
+sessions are not affected; they end when their programs exit or with **Terminate**.
 
 ## Remote mode
 
