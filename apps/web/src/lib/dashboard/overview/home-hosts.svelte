@@ -18,6 +18,8 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import ReachDot from "../components/reach-dot.svelte";
   import NeverConnectedFold from "../components/never-connected-fold.svelte";
+  import UpdateFailureChip from "../components/update-failure-chip.svelte";
+  import { updateFailure } from "../agent-update.js";
   import { fleetOrder, standing } from "#lib/hosts/host-filters.js";
   import { hostStandingWords } from "#lib/hosts/standing-words.js";
   import { barTone, pctWords } from "../load-bar";
@@ -42,7 +44,7 @@
       .filter((view) => standing(view) !== "never")
       .map((view) => byId.get(view.id))
       .filter((row): row is ShellHostRow => Boolean(row));
-    return phone ? ordered.filter((row) => byHost.has(row.host.id)) : ordered.slice(0, limit);
+    return phone ? ordered.filter((row) => byHost.has(row.host.id) || updateFailure(row.view, i18n.t.dash.agent) !== null) : ordered.slice(0, limit);
   });
   const ROW = $derived(phone ? "flex min-h-14 items-center gap-3 px-4 py-2" : "flex min-h-9 items-center gap-2 px-2 py-1 pointer-coarse:min-h-11");
 </script>
@@ -51,16 +53,23 @@
   {#each shown as row (row.host.id)}
     {@const issue = byHost.get(row.host.id)}
     {@const sessions = row.view.sessions?.length ?? 0}
+    <!-- A refused or rolled-back update is the hosts table's one word, not "update available":
+         the same state reads the same everywhere (2026-12 review). -->
+    {@const failed = updateFailure(row.view, i18n.t.dash.agent)}
     <li class="flex items-center" data-pdmux-home-host={row.host.name} data-pdmux-issue={issue?.kind ?? "none"}>
       <a href={`/hosts/${encodeURIComponent(row.host.id)}`} class={["hover:bg-state-hover focus-visible:ring-ring/50 min-w-0 flex-1 rounded-md outline-none focus-visible:ring-2", ROW]} data-testid="home-host-link">
         <ReachDot state={row.host.state ?? "unknown"} label={standingWords(row)} class="size-3.5 shrink-0" />
         <span class="min-w-0 flex-1">
           <span class={["block truncate", phone ? "text-sm font-medium" : "text-ui font-medium", row.host.state === "offline" ? "text-muted-foreground" : ""]}>{row.host.name}</span>
-          {#if phone && issue}
+          {#if phone && failed}
+            <span class="text-muted-foreground block truncate text-xs">{failed.sentence}</span>
+          {:else if phone && issue}
             <span class="text-muted-foreground block truncate text-xs">{issue.kind === "offline" ? standingWords(row) : issue.label}</span>
           {/if}
         </span>
-        {#if issue?.kind === "update"}
+        {#if failed}
+          <!-- The chip sits after the link: a button inside a link is not allowed. -->
+        {:else if issue?.kind === "update"}
           {#if !phone}<Badge variant="outline" class={issue.urgent ? "text-status-danger" : "text-status-info"} title={issue.label}>{copy.updateAvailable}</Badge>{/if}
         {:else if issue?.kind === "offline"}
           {#if !phone}<span class="text-muted-foreground shrink-0 text-xs">{standingWords(row)}</span>{/if}
@@ -78,10 +87,14 @@
               </span>
             {/each}
           {/if}
-          <span class="text-muted-foreground w-14 shrink-0 text-end text-xs tabular-nums">{fmt(copy.sessionCount, { n: sessions })}</span>
+          <span class="text-muted-foreground min-w-14 shrink-0 text-end text-xs whitespace-nowrap tabular-nums">{fmt(copy.sessionCount, { n: sessions })}</span>
         {/if}
       </a>
-      {#if issue?.kind === "update"}
+      {#if failed}
+        <!-- A failure is not optional information: the phone shows it too. -->
+        <span class="me-2 shrink-0"><UpdateFailureChip word={failed.word} sentence={failed.sentence} testId="home-host-update-failed" /></span>
+      {/if}
+      {#if failed || issue?.kind === "update"}
         <Button size="sm" variant="outline" class={["h-7 shrink-0 pointer-coarse:h-11", phone ? "me-4" : "me-2"]} href={`/hosts/${encodeURIComponent(row.host.id)}`} data-testid="home-host-action">{copy.update}</Button>
       {/if}
     </li>

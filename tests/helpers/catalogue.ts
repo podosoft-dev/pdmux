@@ -19,8 +19,8 @@ export function text(language: Language, key: string, values: Record<string, str
 
 const escape = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** A pattern matching what `build` gives in any language; `exact` anchors it to the whole text. */
+/** A pattern matching what `build` gives in any language; `exact` anchors it to the whole text, spaces aside. */
 export function inAnyLanguage(build: (language: Language) => string, options: { exact?: boolean; flags?: string } = {}): RegExp {
   const body = LANGUAGES.map((language) => escape(build(language))).join("|");
-  return new RegExp(options.exact ? `^(?:${body})$` : `(?:${body})`, options.flags ?? "");
+  return new RegExp(options.exact ? `^\\s*(?:${body})\\s*$` : `(?:${body})`, options.flags ?? "");
 }

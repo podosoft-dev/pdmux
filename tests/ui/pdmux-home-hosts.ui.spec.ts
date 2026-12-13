@@ -1,7 +1,8 @@
 import { devices, type Page } from "@playwright/test";
 import { expect, test } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
-import { mockHost, type MockHost } from "../helpers/fleet";
+import { mockHost, mockUpdate, type MockHost } from "../helpers/fleet";
+import { inAnyLanguage, text } from "../helpers/catalogue";
 
 /**
  * [TC-PDWEB-103] Home's hosts follow the session list's rule (2026-12 review): connected first,
@@ -75,6 +76,63 @@ test("[TC-PDWEB-103] a phone's home folds the never-connected hosts into one lin
     expect(box.height, "the fold line is not a fingertip target").toBeGreaterThanOrEqual(44);
     await page.screenshot({ path: test.info().outputPath("home-hosts-390.png") });
     await expectFold(page, list);
+  } finally {
+    await context.close();
+  }
+});
+
+/**
+ * [TC-PDWEB-104] A refused update reads the same on home as in the hosts table (2026-12 review):
+ * home said "update available" with an Update button for a host whose update the agent had
+ * refused, while the table said "update failed" for the same host. Home now draws the table's
+ * chip, keeps the button to the host page (where the reason and the next step are), and shows the
+ * chip on a phone too, where the "update available" badge is left out.
+ */
+const REFUSED = mockHost("home-refused", { sortOrder: 0, lastUpdate: mockUpdate(0, 0, { phase: "failed", code: "NO_RESTART_SOURCE", targetVersion: "1.5.0" }) });
+const OUTDATED = mockHost("home-outdated", { sortOrder: 1 });
+const CURRENT = mockHost("home-current", { sortOrder: 2, agentVersion: "1.5.0", agentVersionState: "current" });
+const failedWord = inAnyLanguage((language) => text(language, "dash.agent.chip.failed"), { exact: true });
+const availableWord = inAnyLanguage((language) => text(language, "overview.home.updateAvailable"));
+
+async function updateFleet(page: Page): Promise<void> {
+  await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [REFUSED, OUTDATED, CURRENT] }) : route.fallback()));
+}
+
+const height = async (row: ReturnType<Page["locator"]>): Promise<number> => Math.round((await row.boundingBox())!.height);
+
+test("[TC-PDWEB-104] home says a refused update failed, as the hosts table does", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await updateFleet(page);
+  await ready(page, "/");
+  const list = page.getByTestId("overview-hosts");
+  const row = (host: MockHost) => list.locator(`[data-pdmux-home-host='${String(host.label)}']`);
+  await expect(row(REFUSED).getByTestId("home-host-update-failed")).toHaveText(failedWord);
+  await expect(row(REFUSED)).not.toContainText(availableWord);
+  await expect(row(REFUSED).getByTestId("home-host-action")).toHaveAttribute("href", `/hosts/${String(REFUSED.id)}`);
+  await expect(row(OUTDATED)).toContainText(availableWord);
+  await expect(row(OUTDATED).getByTestId("home-host-update-failed")).toHaveCount(0);
+  await expect(row(CURRENT).getByTestId("home-host-update-failed")).toHaveCount(0);
+  await expect(row(CURRENT)).not.toContainText(availableWord);
+  expect(await height(row(REFUSED)), "the refused row grew").toBeLessThanOrEqual((await height(row(OUTDATED))) + 1);
+  // Measured before (2026-12-13): the session count wrapped to two lines in English and grew the row.
+  expect(await height(row(CURRENT)), "the current row grew").toBeLessThanOrEqual((await height(row(OUTDATED))) + 1);
+  await page.screenshot({ path: test.info().outputPath("home-refused-1440.png") });
+});
+
+test("[TC-PDWEB-104] a phone's home shows the failed chip too", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ ...devices["Pixel 7"], baseURL, viewport: { width: 390, height: 844 } });
+  try {
+    const page = await context.newPage();
+    await updateFleet(page);
+    await ready(page, "/");
+    const list = page.getByTestId("phone-home-hosts");
+    const row = (host: MockHost) => list.locator(`[data-pdmux-home-host='${String(host.label)}']`);
+    await expect(row(REFUSED).getByTestId("home-host-update-failed")).toBeVisible();
+    await expect(row(REFUSED).getByTestId("home-host-update-failed")).toHaveText(failedWord);
+    await expect(row(REFUSED).getByTestId("home-host-action")).toBeVisible();
+    await expect(row(OUTDATED).getByTestId("home-host-update-failed")).toHaveCount(0);
+    expect(await height(row(REFUSED)), "the refused row grew").toBeLessThanOrEqual((await height(row(OUTDATED))) + 1);
+    await page.screenshot({ path: test.info().outputPath("home-refused-390.png") });
   } finally {
     await context.close();
   }
