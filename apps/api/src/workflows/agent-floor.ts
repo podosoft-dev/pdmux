@@ -7,14 +7,18 @@ import { compareVersionStrings } from "@pdmux/protocol";
  * contract it was built with and drops one it cannot parse, so the step would only time
  * out. The engine checks the host's reported version first and fails the step at once
  * with `AGENT_TOO_OLD`, which names what to do.
+ *
+ * ⚠ EACH FLOOR CARRIES `-0`, as `MIN_SUPPORTED_AGENT` and `FS_RESOLVE_MIN_AGENT` do. A
+ * prerelease sorts below its release, so a bare `0.1.47` would refuse a development build
+ * of 0.1.47 (`0.1.47-dev.3+g…`) that has the feature; `-0` is the lowest prerelease.
  */
 export const AGENT_FLOOR = {
   /** `dispatch` actions `keys` and `interrupt`. */
-  dispatchKeys: "0.1.47",
+  dispatchKeys: "0.1.47-0",
   /** `dispatch` `permissionMode: "plan"`. */
-  planMode: "0.1.47",
+  planMode: "0.1.47-0",
   /** `exec` with `stdin`. */
-  execStdin: "0.1.47",
+  execStdin: "0.1.47-0",
 } as const;
 
 export type AgentFloor = keyof typeof AGENT_FLOOR;
@@ -29,7 +33,7 @@ export const AGENT_TOO_OLD = "AGENT_TOO_OLD";
 
 /** The message a step fails with when the host's agent is older than the floor. */
 export function agentTooOldMessage(floor: AgentFloor): string {
-  return `This step needs agent ${AGENT_FLOOR[floor]} or newer on the host. Update the agent from the Hosts screen.`;
+  return `This step needs agent ${AGENT_FLOOR[floor].replace(/-0$/, "")} or newer on the host. Update the agent from the Hosts screen.`;
 }
 
 /**
