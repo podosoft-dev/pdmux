@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TerminalSlot } from "@pdmux/core";
 import { ApiError } from "@podosoft/podokit-api-client";
-import { FileLinkResolver, FileViewerState, sessionRef } from "../src/lib/dashboard/file-links.svelte";
+import { FileLinkResolver, FileViewerState, missingOnHost, sessionRef } from "../src/lib/dashboard/file-links.svelte";
 import type { HostView } from "../src/lib/dashboard/types";
 import type { FsFileView } from "../src/lib/dashboard/types";
 
@@ -108,5 +108,76 @@ describe("[TC-NEW-F2-5] the viewer tells a file that went away from one it could
     viewer.show("h1", { file: "src/b.ts", line: 9 });
     expect(viewer.target).toEqual({ file: "src/b.ts", line: 9 });
     expect(viewer.loader.preview?.path).toBe("src/b.ts");
+  });
+});
+
+/**
+ * What the content and listing routes really answer (dev stack, agent 0.1.45, 2026-12-13, read as
+ * the e2e account through the web). Everything is 200 with an `error` sentence from the host; no
+ * code says "missing", so the viewer never reads the sentence and asks the listing instead.
+ */
+const REAL = {
+  readMissing: { requestId: "r1", path: "links/nope.ts", lines: [], binary: false, truncated: false, bytes: 0, error: "openat links/nope.ts: no such file or directory" },
+  readDirectory: { requestId: "r2", path: "links/src", lines: [], binary: false, truncated: false, bytes: 0, error: "is a directory" },
+  readDenied: { requestId: "r3", path: "links/locked.ts", lines: [], binary: false, truncated: false, bytes: 0, error: "openat links/locked.ts: permission denied" },
+  readMissingFolder: { requestId: "r4", path: "nodir/x.ts", lines: [], binary: false, truncated: false, bytes: 0, error: "openat nodir/x.ts: no such file or directory" },
+  listMissingFolder: { requestId: "l1", path: "nodir", home: "/home/e2e", entries: [], dropped: 0, truncated: false, error: "openat nodir: no such file or directory" },
+  listFile: { requestId: "l2", path: "links/README.md", home: "/home/e2e", entries: [], dropped: 0, truncated: false, error: "readdirent /home/e2e/links/README.md: not a directory" },
+};
+const entry = (name: string, dir = false) => ({ name, dir, symlink: false, size: 0, modified: 0, mode: 0o644 });
+const listing = (path: string, names: [string, boolean?][], over: object = {}) => ({ requestId: "l", path, home: "/home/e2e", entries: names.map(([name, dir]) => entry(name, dir)), dropped: 0, truncated: false, error: null, ...over });
+
+/** A host with `links/` (src/, README.md, locked.ts) in its home, answering in the real shapes. */
+const realHost = (over: Record<string, object> = {}) => {
+  const dirs: Record<string, object> = {
+    "": listing("", [["links", true]]),
+    links: listing("links", [["src", true], ["README.md"], ["locked.ts"]]),
+    nodir: REAL.listMissingFolder,
+    ...over,
+  };
+  const reads: Record<string, object> = {
+    "links/nope.ts": REAL.readMissing,
+    "links/src": REAL.readDirectory,
+    "links/locked.ts": REAL.readDenied,
+    "nodir/x.ts": REAL.readMissingFolder,
+  };
+  return {
+    list: vi.fn(async (_host: string, path: string) => dirs[path] ?? REAL.listFile),
+    read: vi.fn(async (_host: string, path: string) => reads[path]),
+    url: (_host: string, path: string) => `/api/x?path=${path}`,
+  };
+};
+
+describe("[TC-NEW-F2-9] the gone state follows what the routes really answer", () => {
+  it("a missing file in a folder that lists is gone", async () => {
+    expect(await missingOnHost(realHost() as never, "h1", "links/nope.ts")).toBe(true);
+  });
+
+  it("a file whose folder went too is gone, found from the nearest folder that lists", async () => {
+    const host = realHost();
+    expect(await missingOnHost(host as never, "h1", "nodir/x.ts")).toBe(true);
+    expect(host.list.mock.calls.map((call) => call[1])).toEqual(["nodir", ""]);
+  });
+
+  it("a directory and an unreadable file are there: could not read", async () => {
+    expect(await missingOnHost(realHost() as never, "h1", "links/src")).toBe(false);
+    expect(await missingOnHost(realHost() as never, "h1", "links/locked.ts")).toBe(false);
+  });
+
+  it("a listing cut short or a request that failed says nothing", async () => {
+    expect(await missingOnHost(realHost({ links: listing("links", [["src", true]], { truncated: true }) }) as never, "h1", "links/nope.ts")).toBe(false);
+    const failing = { list: vi.fn(async () => { throw new ApiError("HOST_OFFLINE", "offline", 409); }) };
+    expect(await missingOnHost(failing as never, "h1", "links/nope.ts")).toBe(false);
+  });
+
+  it("the viewer shows gone for a missing file and could-not-read for a directory", async () => {
+    const missing = new FileViewerState(realHost() as never);
+    missing.show("h1", { file: "links/nope.ts" });
+    await vi.waitFor(() => expect(missing.gone).toBe(true));
+    const directory = new FileViewerState(realHost() as never);
+    directory.show("h1", { file: "links/src" });
+    await vi.waitFor(() => expect(directory.loader.file?.error).toBe("is a directory"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(directory.gone).toBe(false);
   });
 });

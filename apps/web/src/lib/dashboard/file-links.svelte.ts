@@ -157,22 +157,44 @@ export class FileViewerState {
   /**
    * Tell "it is gone" apart from "it could not be read".
    *
-   * The content route answers a missing file with an error sentence like any other failure, so
-   * when the read fails the parent directory is listed: a listing without the name is a file
-   * that went away after the link was drawn.
+   * ⚠ THE CONTENT ROUTE HAS NO CODE FOR "MISSING". Measured against the dev stack (2026-12-13,
+   * agent 0.1.45): a missing file, a directory and an unreadable file all answer 200 with
+   * `lines: []` and an `error` that is the host's own sentence (`openat …: no such file or
+   * directory`, `is a directory`, `openat …: permission denied`), and a missing folder lists the
+   * same way. The sentence is not a contract, so this never reads it. It asks the listing instead:
+   * the nearest folder that lists, and whether the next name on the way is in it.
    */
   async #checkGone(ticket: number, hostId: string, file: string): Promise<void> {
     if (ticket !== this.#ticket || !this.loader.file?.error) return;
-    const parts = file.split("/");
-    const name = parts.pop() ?? "";
-    try {
-      const dir = await this.#api.list(hostId, parts.join("/"));
-      if (ticket !== this.#ticket) return;
-      if (!dir.error && !dir.entries.some((entry) => entry.name === name)) this.gone = true;
-    } catch {
-      // The listing failing too says nothing about the file; "could not read" stands.
-    }
+    const gone = await missingOnHost(this.#api, hostId, file);
+    if (ticket === this.#ticket && gone) this.gone = true;
   }
+}
+
+/** How many folders up `missingOnHost` looks for one that lists (a file several folders deep that went with its folders). */
+const GONE_DEPTH = 8;
+
+/**
+ * Whether `file` (home-relative) is not on the host: the nearest ancestor that lists does not hold
+ * the next name on the way. `false` when that cannot be told — a listing that failed at the home
+ * itself, a request that failed, or a listing cut short (the name may be past the cut).
+ */
+export async function missingOnHost(api: Pick<typeof filesApi, "list">, hostId: string, file: string): Promise<boolean> {
+  const parts = file.split("/").filter(Boolean);
+  for (let depth = 1; depth <= Math.min(GONE_DEPTH, parts.length); depth += 1) {
+    const dir = parts.slice(0, parts.length - depth).join("/");
+    const name = parts[parts.length - depth];
+    let listing: Awaited<ReturnType<typeof filesApi.list>>;
+    try {
+      listing = await api.list(hostId, dir);
+    } catch {
+      return false;
+    }
+    if (listing.error) continue;
+    if (listing.truncated || listing.dropped > 0) return false;
+    return !listing.entries.some((entry) => entry.name === name);
+  }
+  return false;
 }
 
 const FILE_LINKS_KEY = Symbol("pdmux-file-links");
