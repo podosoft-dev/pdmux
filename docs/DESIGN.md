@@ -137,6 +137,13 @@ There are four kinds, and only four:
 3. **Edit panel**: from the right, 480px, to create or edit one thing.
 4. **Settings window**: tabs on the left, content on the right.
 
+Beside them, the **file viewer** (pdmux): one file, read-only, opened from a
+path a terminal printed. Centred, at most 960px wide and `min(80vh, 900px)`
+high; the whole screen on a phone. It holds no list, opens nothing on top of
+itself (another link replaces what it shows), and its controls are ghost icon
+buttons, 44px on a phone. "Open in Files" closes it and lets the files dock show
+the file where it lives.
+
 Rules for all of them:
 
 - Never put a list or table in a popup; give it a page.

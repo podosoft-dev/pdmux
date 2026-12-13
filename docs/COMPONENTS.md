@@ -219,6 +219,34 @@ Clicking a pane header toggles `onZoom` independently of the body click preferen
 `toggleZoom` reducer restores the previous split, slot order, and page on the second click without
 remounting terminals. Header drags, cancelled presses, and embedded action buttons do not toggle zoom.
 
+#### File links
+
+A printed path of a file the host can preview becomes a link when the grid is given
+`resolveFiles(slot, paths)` and `onOpenFile(slot, { file, line?, column? })` (both pass through
+`TerminalPane`). The package finds the candidates (`findPathCandidates` in `@pdmux/core`: relative
+and absolute paths, `~/`, `file://`, `a/`/`b/` diff prefixes, `:12`, `:12:5`, `(12,5)`, `#L12`,
+`, line 12`), registers them with xterm's own `registerLinkProvider`, and asks the app about a
+line only after the pointer has rested on it for 120 ms. Nothing is drawn until the host
+confirms a path. Answers are cached 15 s, misses 3 s.
+
+- **Click** opens after 500 ms; a second press in that time cancels it, so a double click still
+  selects a word. A drag still selects. Ctrl+click (Cmd on a Mac) opens at once. Shift and Alt are
+  left to selection.
+- **A program that captures the mouse** (`mouseTrackingMode` is not `none`): a press on a
+  confirmed link is kept from the program and a click opens the file; a press that turns into a
+  drag is replayed to the program, so it receives the whole drag. A press beside a link reaches
+  the program as before.
+- **Touch**: a tap (under 500 ms and 8 px) on a candidate asks at once and opens what the host
+  confirms. The tap still focuses the terminal.
+- **OSC 8**: `file:` hyperlinks open in the viewer like a printed path; `http(s)` keep xterm's
+  confirm-then-open behaviour.
+
+The app answers `resolveFiles` with `GET /api/hosts/:hostId/files/resolve?session=<sessionId or
+tmuxId>&path=…` (never the session's name; a session with neither id has no links) and opens the
+file viewer (`DESIGN.md`, Popups). A host whose agent is too old (409 `HOST_FILES_UNSUPPORTED`) is
+not asked again until its agent version changes; after a 429 the app stops asking for at least the
+`Retry-After`.
+
 The optional `TerminalSurface.setAppearance(preferences)` updates font, palette and cursor options
 without replacing its buffer. A factory that changes rendering after connection creation can expose
 `onAppearanceChange(listener)`; the pane then refits and resizes its existing adapter connection.
