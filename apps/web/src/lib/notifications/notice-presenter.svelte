@@ -12,9 +12,7 @@
   import { SHELL_STACK_MAX_WIDTH, soloIndex, visibleSlots, type PersonalNotice, type PersonalNoticePage } from "@pdmux/core";
   import { api } from "#lib/api.js";
   import { getI18n } from "#lib/i18n/index.js";
-  import { useWorkflowApprovals } from "#lib/workflows/approvals.svelte.js";
   import { useHostRows } from "#lib/dashboard/host-rows.svelte.js";
-  import { needsYouCount } from "#lib/dashboard/overview/overview-model.js";
   import { revealSession, sessionCell } from "#lib/dashboard/reveal-session.js";
   import { managedSessions } from "#lib/dashboard/session-manager.js";
   import { TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
@@ -24,12 +22,12 @@
   import { noticeSettingsFor } from "./notice-settings.svelte";
   import { desktopNotices, presentNotice } from "./notice-sink";
 
-  let { userId }: { userId: string } = $props();
+  /** `waiting`: the shell's one attention count (`needsYouCount`), which the rail shows too. */
+  let { userId, waiting }: { userId: string; waiting: number } = $props();
 
   const i18n = getI18n();
   const shell = useShellState();
   const rows = useHostRows();
-  const approvals = useWorkflowApprovals();
   const stacked = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`);
   const desktop = desktopNotices();
   // The shell is mounted per signed-in person; a different person reloads it.
@@ -67,7 +65,8 @@
     inFront: () => document.visibilityState === "visible" && document.hasFocus(),
     onScreen,
     show: async (item, decision) => {
-      await presentNotice({ id: item.id, title: decision.title, body: decision.body, path: decision.path }, () => void open(item));
+      // A relayed approval names a page of the connected server; the desktop opens it in the browser.
+      await presentNotice({ id: item.id, title: decision.title, body: decision.body, path: decision.path, ...(item.opens === "server" ? { server: true } : {}) }, () => void open(item));
     },
   });
 
@@ -90,7 +89,6 @@
   });
 
   /** The rail's attention count, on the desktop app's icon. */
-  const waiting = $derived(needsYouCount(rows(), approvals?.items ?? [], shell.feed.now));
   $effect(() => {
     const count = waiting;
     void desktop?.badge(count).catch(() => undefined);

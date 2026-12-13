@@ -287,7 +287,9 @@
     return null;
   });
   /** The phone's Home badge: the home page's "needs you", counted by the same function. */
-  const phoneWaiting = $derived(needsYouCount(cards, approvals?.items ?? [], shell.feed.now));
+  // What needs the person: ONE number for the rail's Home, the phone's Home tab and the desktop
+  // app's icon (`needsYouCount`), computed here and handed to each.
+  const needsYou = $derived(needsYouCount(cards, approvals?.items ?? [], shell.feed.now));
   async function choosePhoneTab(tab: PhoneTab): Promise<void> {
     if (tab === "home") return void (await goto(DASHBOARD_PATH));
     if (tab === "workflows") return void (await goto("/workflows"));
@@ -427,7 +429,7 @@
 >
   <!-- The rail is a desktop's; a phone moves between places with the tab bar and the column. -->
   {#if !stacked.current}
-    <ShellRail user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} workflows={workflowsShown} />
+    <ShellRail user={data.user} canManage={data.canManage} desktopStatus={data.desktopStatus} workflows={workflowsShown} waiting={needsYou} />
     <!-- At desktop widths the column lists the sessions (2026-12 redesign, B). A phone has no
          column: the session sheet picks and manages sessions, and the hosts tab is `/hosts`. -->
   <ShellSessionList
@@ -447,13 +449,13 @@
 
   <!-- Last in DOM order and pinned to row 2 by CSS, so what a route renders cannot
        displace it. Hidden entirely at desktop widths. -->
-  <PhoneTabs active={phoneTab} workflows={workflowsShown} waiting={phoneWaiting} onSelect={choosePhoneTab} />
+  <PhoneTabs active={phoneTab} workflows={workflowsShown} waiting={needsYou} onSelect={choosePhoneTab} />
   </main>
 </div>
 
 
 <SettingsDialog data={data} />
-<NoticePresenter userId={data.user.id} />
+<NoticePresenter userId={data.user.id} waiting={needsYou} />
 
 <!-- One confirm for every agent update (design contract §6 rule 4): the host menu used to open a
      popover of its own here, a third frame around the same body. -->
