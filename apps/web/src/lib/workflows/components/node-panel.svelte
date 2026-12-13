@@ -338,7 +338,7 @@
     <Input {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} onchange={(event) => setField(spec.name, tagsOf(event.currentTarget.value))} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs">{copy.sheet.commaSeparated}</p>
   {:else if spec.widget === "keys"}
-    <Input {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} autocapitalize="none" autocomplete="off" spellcheck={false} onchange={(event) => setField(spec.name, answerKeysOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+    <Input {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} autocapitalize="none" autocomplete="off" spellcheck={false} onchange={(event) => { const keys = answerKeysOf(event.currentTarget.value); setField(spec.name, keys); event.currentTarget.value = keys.join(", "); }} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs" data-testid="workflow-field-keys-hint">{fmt(copy.sheet.keysHint, { keys: answerKeyNames() })}</p>
   {:else if spec.widget === "select"}
     <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
