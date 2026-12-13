@@ -24,6 +24,18 @@ contextBridge.exposeInMainWorld("pdmuxDesktop", Object.freeze({
     preferences: Object.freeze({ read: (): Promise<unknown> => ipcRenderer.invoke("pdmux:preferences:read"), save: (value: unknown): Promise<unknown> => ipcRenderer.invoke("pdmux:preferences:save", value) }),
     localAgent: Object.freeze({ status: (): Promise<unknown> => ipcRenderer.invoke("pdmux:local-agent:status"), retry: (): Promise<unknown> => ipcRenderer.invoke("pdmux:local-agent:retry") }),
   } : {}),
+  notifications: Object.freeze({
+    show: (notice: { id: string; title: string; body: string; path: string }): Promise<unknown> => ipcRenderer.invoke("pdmux:notifications:show", notice),
+    status: (): Promise<unknown> => ipcRenderer.invoke("pdmux:notifications:status"),
+    badge: (count: number): Promise<unknown> => ipcRenderer.invoke("pdmux:notifications:badge", count),
+    onOpen: (listener: (target: { id: string; path: string }) => void): (() => void) => {
+      const handler = (_event: unknown, target: unknown): void => {
+        if (target && typeof target === "object" && "id" in target && "path" in target && typeof target.id === "string" && typeof target.path === "string") listener({ id: target.id, path: target.path });
+      };
+      ipcRenderer.on("pdmux:notifications:open", handler);
+      return () => { ipcRenderer.removeListener("pdmux:notifications:open", handler); };
+    },
+  }),
   transfers: Object.freeze({
     pickFolder: (): Promise<unknown> => transfer("pick-folder"),
     read: (token: string, path: string, offset: number, length: number): Promise<unknown> => transfer("read", token, path, offset, length),

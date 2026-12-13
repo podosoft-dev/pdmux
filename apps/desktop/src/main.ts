@@ -7,6 +7,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  Notification,
   session,
   shell,
   Tray,
@@ -27,6 +28,7 @@ import { UpdateCoordinator } from "./updater.js";
 import { UpdateWindow } from "./update-window.js";
 import { DesktopFileTransfers } from "./file-transfers.js";
 import { TerminalPreferencesFile } from "./terminal-preferences.js";
+import { DesktopNotifications } from "./notifications.js";
 
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
 const { autoUpdater } = electronUpdater;
@@ -266,6 +268,23 @@ async function initialize(): Promise<void> {
     ipcMain.handle("pdmux:local-agent:status", event => { requireSender(event); return localAgent?.status(); });
     ipcMain.handle("pdmux:local-agent:retry", async event => { requireSender(event); await localAgent?.start(true); return localAgent?.status(); });
   }
+  // Personal notices as OS notifications (docs/NOTIFICATIONS.md). On both modes: a remote
+  // window reads its server's feed the same way the local shell reads the embedded API's.
+  const notifications = new DesktopNotifications({
+    appUrl: () => appUrl,
+    factory: (options) => new Notification(options),
+    supported: () => Notification.isSupported(),
+    open: ({ id, path }) => {
+      mainWindow?.show();
+      mainWindow?.focus();
+      window.webContents.send("pdmux:notifications:open", { id, path });
+    },
+    // The count the rail's attention badge shows; macOS and Linux (Unity) draw it, Windows has none.
+    setBadge: (count) => app.setBadgeCount(count),
+  });
+  ipcMain.handle("pdmux:notifications:show", (event, value: unknown) => { requireSender(event); return notifications.show(value); });
+  ipcMain.handle("pdmux:notifications:status", event => { requireSender(event); return notifications.status(); });
+  ipcMain.handle("pdmux:notifications:badge", (event, value: unknown) => { requireSender(event); return notifications.badge(value); });
   autoUpdater.on("error", (error: Error) => logError("Update desktop application", error));
   autoUpdater.on("download-progress", progress => updater.progress(progress));
 
