@@ -79,7 +79,7 @@ func (t tmuxDispatch) look(ctx context.Context) (dispatchLook, error) {
 		ShellPID: pane.PID,
 		Screen:   func() (activity.Screen, bool) { return screen, read },
 	})
-	seen := dispatchLook{activity: judged, screen: screen, pgid: t.foreground(pane.PID), pane: pane.ID}
+	seen := dispatchLook{activity: judged, screen: screen, pgid: t.foreground(pane.PID), pane: pane.ID, key: activity.TmuxKey(pane.Socket, pane.ID)}
 	if judged != nil && judged.Profile != nil {
 		for _, profile := range t.profiles {
 			if profile.ID == *judged.Profile && profile.Launch != nil {
@@ -90,25 +90,75 @@ func (t tmuxDispatch) look(ctx context.Context) (dispatchLook, error) {
 	return seen, nil
 }
 
+// still reads the pane again right before a write: the same pane active, not in
+// copy mode, the same foreground process group.
+func (t tmuxDispatch) still(ctx context.Context, seen dispatchLook) (activity.Pane, error) {
+	pane, err := t.activePane(ctx)
+	if err != nil {
+		return pane, err
+	}
+	if pane.ID != seen.pane {
+		return pane, refuse("SEND_FOREGROUND_CHANGED", "Another pane became active")
+	}
+	if pane.InMode {
+		return pane, refuse("TMUX_PANE_IN_MODE", "The pane is in copy mode")
+	}
+	if seen.pgid <= 0 {
+		return pane, refuse("SEND_FOREGROUND_UNKNOWN", "This agent cannot tell who reads the pane's input")
+	}
+	if t.foreground(pane.PID) != seen.pgid {
+		return pane, refuse("SEND_FOREGROUND_CHANGED", "Another program took the pane's input")
+	}
+	return pane, nil
+}
+
+// tmuxKeyNames are tmux's names for the keys that are not one plain
+// character; the others go in literally (-l), so tmux reads none of them as a
+// key name of its own.
+var tmuxKeyNames = map[string]string{
+	"enter": "Enter", "escape": "Escape", "tab": "Tab", "backtab": "BTab",
+	"up": "Up", "down": "Down", "left": "Left", "right": "Right",
+	"space": "Space", "backspace": "BSpace", "ctrl-c": "C-c",
+}
+
+// tmuxKeyArgs are the send-keys arguments after the target for one key.
+func tmuxKeyArgs(key string) ([]string, bool) {
+	if name, ok := tmuxKeyNames[key]; ok {
+		return []string{name}, true
+	}
+	if bytes, ok := nativeSession.KeyBytes[key]; ok {
+		return []string{"-l", bytes}, true
+	}
+	return nil, false
+}
+
+func (t tmuxDispatch) press(ctx context.Context, seen dispatchLook, key string) error {
+	args, ok := tmuxKeyArgs(key)
+	if !ok {
+		return refuse("KEY_UNKNOWN", "This agent does not know the key %q", key)
+	}
+	pane, err := t.still(ctx, seen)
+	if err != nil {
+		return err
+	}
+	argv := append([]string{"send-keys", "-t", pane.ID}, args...)
+	if result := sys.Run(ctx, t.tmux, argv, sys.Options{TimeoutMs: 4000}); result.Code != 0 {
+		return refuse("DISPATCH_FAILED", "tmux did not take the key")
+	}
+	return nil
+}
+
 func (t tmuxDispatch) write(ctx context.Context, seen dispatchLook, text string, paste, _ bool) error {
 	if _, err := nativeSession.CheckSendText(text, paste); err != nil {
 		return err
 	}
-	pane, err := t.activePane(ctx)
+	if !paste && text != "\r" {
+		// Without paste this writes Enter; other keys go through press.
+		return refuse("SEND_INVALID_KEY", "write presses no key but Enter")
+	}
+	pane, err := t.still(ctx, seen)
 	if err != nil {
 		return err
-	}
-	if pane.ID != seen.pane {
-		return refuse("SEND_FOREGROUND_CHANGED", "Another pane became active")
-	}
-	if pane.InMode {
-		return refuse("TMUX_PANE_IN_MODE", "The pane is in copy mode")
-	}
-	if seen.pgid <= 0 {
-		return refuse("SEND_FOREGROUND_UNKNOWN", "This agent cannot tell who reads the pane's input")
-	}
-	if t.foreground(pane.PID) != seen.pgid {
-		return refuse("SEND_FOREGROUND_CHANGED", "Another program took the pane's input")
 	}
 	options := sys.Options{TimeoutMs: 4000}
 	if !paste {

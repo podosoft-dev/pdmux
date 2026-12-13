@@ -267,8 +267,38 @@ func TestSendText(t *testing.T) {
 		if got := last(); got != "\r" {
 			t.Fatalf("enter %q", got)
 		}
-		refusedWith(t, send("\x03", false), "SEND_INVALID_KEY")
 		refusedWith(t, send("text", false), "SEND_INVALID_KEY")
+		refusedWith(t, send("x", false), "SEND_INVALID_KEY")
+		refusedWith(t, send("\x1b[1;5A", false), "SEND_INVALID_KEY")
+		refusedWith(t, send("\r\r", false), "SEND_INVALID_KEY")
+
+		// [TC-PDAUTO-030] Every key a dispatch presses is one the helper writes as a
+		// terminal would, the cursor keys in the form the program asked for.
+		for _, name := range []string{"escape", "tab", "backtab", "space", "backspace", "ctrl-c", "1", "y", "n"} {
+			if err := send(session.KeyBytes[name], false); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if got := last(); got != session.KeyBytes[name] {
+				t.Fatalf("%s wrote %q", name, got)
+			}
+		}
+		if err := send(session.KeyBytes["down"], false); err != nil || last() != "\x1b[B" {
+			t.Fatalf("down: %q %v", last(), err)
+		}
+		process.output <- []byte("\x1b[?1h")
+		eventually(t, func() bool {
+			if err := send(session.KeyBytes["down"], false); err != nil {
+				t.Fatal(err)
+			}
+			return last() == "\x1bOB"
+		})
+		process.output <- []byte("\x1b[?1l")
+		eventually(t, func() bool {
+			if err := send(session.KeyBytes["up"], false); err != nil {
+				t.Fatal(err)
+			}
+			return last() == "\x1b[A"
+		})
 
 		count := len(process.written())
 		refusedWith(t, send("a\x1b[201~rm -rf ~\r", true), "SEND_INVALID_TEXT")

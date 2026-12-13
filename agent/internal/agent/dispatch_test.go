@@ -31,6 +31,11 @@ func (s *scripted) look(context.Context) (dispatchLook, error) {
 	return s.looks[index], nil
 }
 
+// press records a key as "key:<name>" among the writes, so order shows.
+func (s *scripted) press(ctx context.Context, seen dispatchLook, key string) error {
+	return s.write(ctx, seen, "key:"+key, false, false)
+}
+
 func (s *scripted) write(_ context.Context, _ dispatchLook, text string, _, _ bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -60,7 +65,7 @@ func quick() dispatcher {
 			profiles[i].Launch = &copied
 		}
 	}
-	return dispatcher{profiles: profiles, verifyFor: 30 * time.Millisecond, pollEvery: time.Millisecond, steadyFor: 5 * time.Millisecond, settleFor: 20 * time.Millisecond}
+	return dispatcher{profiles: profiles, verifyFor: 30 * time.Millisecond, pollEvery: time.Millisecond, steadyFor: 5 * time.Millisecond, settleFor: 20 * time.Millisecond, keyGap: time.Millisecond}
 }
 
 func codeIs(t *testing.T, err error, want string) {
@@ -198,6 +203,118 @@ func TestDispatchSend(t *testing.T) {
 		codeIs(t, err, "ok")
 		_, err = quick().send(ctx, &scripted{looks: []dispatchLook{at("idle", "claude")}}, strings.Repeat("a", protocol.DispatchTextMax+1), true)
 		codeIs(t, err, "SEND_TOO_LONG")
+	})
+}
+
+// asking is a waiting look whose hooks report a question; label tells two apart.
+func asking(profile, label string) dispatchLook {
+	look := at("waiting", profile)
+	ask := protocol.NewMuxAsk()
+	ask.Kind, ask.Text = "question", label
+	look.activity.Ask = &ask
+	return look
+}
+
+func TestDispatchKeys(t *testing.T) {
+	// Bounded, so a key that is never pressed fails the run instead of hanging it.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	t.Run("[TC-PDAUTO-030] keys are pressed in order, then the text, then Enter, and the answer is the question changing", func(t *testing.T) {
+		session := &scripted{looks: []dispatchLook{asking("claude", "Which?"), asking("claude", "Which?"), asking("claude", "Which?"), asking("claude", "Which?"), at("busy", "claude")}}
+		seen, err := quick().keys(ctx, session, []string{"down", "down", "enter"}, "", true, "claude")
+		codeIs(t, err, "ok")
+		if strings.Join(session.writes, "|") != "key:down|key:down|key:enter" || seen.state() != "busy" {
+			t.Fatalf("writes %q, ended %s", session.writes, seen.state())
+		}
+
+		// An "other" answer: a key opens the text field, the text goes in, Enter submits.
+		typed := &scripted{looks: []dispatchLook{asking("claude", "Which?"), asking("claude", "Which?"), asking("claude", "Which?"), asking("claude", "Next?")}}
+		_, err = quick().keys(ctx, typed, []string{"4"}, "use the cache", true, "")
+		codeIs(t, err, "ok")
+		if strings.Join(typed.writes, "|") != "key:4|use the cache|\r" {
+			t.Fatalf("writes %q", typed.writes)
+		}
+
+		// The keys already answered: the text is not typed into what comes next.
+		answered := &scripted{looks: []dispatchLook{asking("claude", "Which?"), at("busy", "claude")}}
+		_, err = quick().keys(ctx, answered, []string{"1"}, "and more", true, "")
+		codeIs(t, err, "ok")
+		if strings.Join(answered.writes, "|") != "key:1" {
+			t.Fatalf("writes %q", answered.writes)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-030] keys go only to the AI CLI named, while it waits, and say when nothing changed", func(t *testing.T) {
+		for _, look := range []dispatchLook{at("idle", "claude"), at("busy", "claude"), at("shell", ""), at("program", ""), asking("codex", "Which?")} {
+			session := &scripted{looks: []dispatchLook{look}}
+			_, err := quick().keys(ctx, session, []string{"enter"}, "", true, "claude")
+			codeIs(t, err, "NOT_WAITING")
+			if len(session.writes) != 0 {
+				t.Fatalf("%s: wrote %q", look.state(), session.writes)
+			}
+		}
+		_, err := quick().keys(ctx, &scripted{looks: []dispatchLook{{}}}, []string{"enter"}, "", true, "")
+		codeIs(t, err, "NOT_JUDGED")
+		_, err = quick().keys(ctx, &scripted{looks: []dispatchLook{asking("claude", "x")}}, nil, "", true, "")
+		codeIs(t, err, "KEYS_EMPTY")
+
+		stuck := &scripted{looks: []dispatchLook{asking("claude", "Which?")}}
+		short, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
+		defer cancel()
+		_, err = quick().keys(short, stuck, []string{"left"}, "", true, "")
+		codeIs(t, err, "KEYS_NO_EFFECT")
+
+		typed := &scripted{looks: []dispatchLook{asking("claude", "Which?")}, refuse: map[int]error{0: errors.New("SEND_INPUT_CHANGED")}}
+		_, err = quick().keys(ctx, typed, []string{"1"}, "", true, "")
+		codeIs(t, err, "SEND_INPUT_CHANGED")
+	})
+}
+
+func TestDispatchInterrupt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	t.Run("[TC-PDAUTO-031] a running or asking CLI gets its interrupt key and the answer waits for idle", func(t *testing.T) {
+		for _, state := range []string{"busy", "waiting"} {
+			session := &scripted{looks: []dispatchLook{at(state, "claude"), at(state, "claude"), at("idle", "claude")}}
+			seen, err := quick().interrupt(ctx, session, "claude")
+			codeIs(t, err, "ok")
+			if strings.Join(session.writes, "|") != "key:escape" || seen.state() != "idle" {
+				t.Fatalf("%s: writes %q, ended %s", state, session.writes, seen.state())
+			}
+		}
+		// A profile may name another key.
+		d := quick()
+		d.profiles = append(d.profiles, activity.Profile{ID: "custom", Interrupt: "ctrl-c"})
+		custom := &scripted{looks: []dispatchLook{at("busy", "custom"), at("idle", "custom")}}
+		_, err := d.interrupt(ctx, custom, "")
+		codeIs(t, err, "ok")
+		if strings.Join(custom.writes, "|") != "key:ctrl-c" {
+			t.Fatalf("writes %q", custom.writes)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-031] an idle CLI gets nothing, another program is refused, a turn that will not stop says so", func(t *testing.T) {
+		idle := &scripted{looks: []dispatchLook{at("idle", "claude")}}
+		_, err := quick().interrupt(ctx, idle, "claude")
+		codeIs(t, err, "ok")
+		if len(idle.writes) != 0 {
+			t.Fatalf("an idle CLI got %q", idle.writes)
+		}
+		for _, look := range []dispatchLook{at("shell", ""), at("program", ""), at("busy", "codex")} {
+			session := &scripted{looks: []dispatchLook{look}}
+			_, err := quick().interrupt(ctx, session, "claude")
+			codeIs(t, err, "NOT_AI_CLI")
+			if len(session.writes) != 0 {
+				t.Fatalf("wrote %q", session.writes)
+			}
+		}
+		stuck := &scripted{looks: []dispatchLook{at("busy", "claude")}}
+		short, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
+		defer cancel()
+		_, err = quick().interrupt(short, stuck, "")
+		codeIs(t, err, "INTERRUPT_NO_EFFECT")
 	})
 }
 

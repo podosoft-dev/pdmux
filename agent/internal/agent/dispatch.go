@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -34,6 +35,10 @@ type dispatchTarget interface {
 	// code when the session moved since seen. guardOutput also refuses when the
 	// program wrote since: the screen that was judged may be gone.
 	write(ctx context.Context, seen dispatchLook, text string, paste, guardOutput bool) error
+	// press presses one key, by its DISPATCH_KEYS name, refusing with a code when
+	// the session moved since seen (the program's output may move: a key is
+	// what changes a choice on screen).
+	press(ctx context.Context, seen dispatchLook, key string) error
 }
 
 type dispatchLook struct {
@@ -47,6 +52,8 @@ type dispatchLook struct {
 	paste bool
 	// pane is the tmux pane the look read; empty for a native session.
 	pane string
+	// key names the terminal for the observer (activity.NativeKey, TmuxKey).
+	key string
 }
 
 func (l dispatchLook) state() string {
@@ -76,10 +83,35 @@ type dispatcher struct {
 	// settleFor is how long a started CLI may leave the shell in front before
 	// that reads as "it did not start".
 	settleFor time.Duration
+	// keyGap is the pause between two keys: a CLI that reads Escape and the
+	// next key together takes them for one Alt-key.
+	keyGap time.Duration
+	// observer learns of the prompts a dispatch submits and the interrupts it
+	// presses; nil leaves it uninformed.
+	observer *activity.Observer
 }
 
 func newDispatcher(profiles []activity.Profile) dispatcher {
-	return dispatcher{profiles: profiles, verifyFor: 3 * time.Second, pollEvery: 250 * time.Millisecond, steadyFor: 2 * time.Second, settleFor: 5 * time.Second}
+	return dispatcher{profiles: profiles, verifyFor: 3 * time.Second, pollEvery: 250 * time.Millisecond, steadyFor: 2 * time.Second, settleFor: 5 * time.Second, keyGap: 80 * time.Millisecond}
+}
+
+// ownPrompt tells the observer a prompt of the dispatch's own is under way in
+// the terminal seen; the returned function says it is over.
+func (d dispatcher) ownPrompt(seen dispatchLook) func() {
+	if d.observer == nil || seen.key == "" {
+		return func() {}
+	}
+	return d.observer.OwnPrompt(seen.key)
+}
+
+// interruptKey is the key that stops a turn of the profile id.
+func (d dispatcher) interruptKey(id string) string {
+	for _, profile := range d.profiles {
+		if profile.ID == id && profile.Interrupt != "" {
+			return profile.Interrupt
+		}
+	}
+	return "escape"
 }
 
 type dispatchError struct{ code, message string }
@@ -184,6 +216,9 @@ func (d dispatcher) send(ctx context.Context, target dispatchTarget, text string
 	if strings.Contains(text, "\n") && !seen.paste && (launch == nil || !launch.Paste) {
 		return seen, refuse("SEND_MULTILINE_UNMARKED", "The program would read each line as a prompt of its own")
 	}
+	// From the paste to the end of its confirmation, a prompt the hooks report
+	// is this one, not a person's.
+	defer d.ownPrompt(seen)()
 	if seen, err = d.paste(ctx, target, seen, text, readyForPrompt); err != nil {
 		return seen, err
 	}
@@ -257,6 +292,160 @@ func (d dispatcher) submit(ctx context.Context, target dispatchTarget, seen disp
 		}
 	}
 	return seen, refuse("SUBMIT_UNCONFIRMED", "The prompt is still in the input box after Enter was pressed twice")
+}
+
+// aiInFront checks that an AI CLI owns the session, the one program names
+// when given; code is what a dispatch answers when not.
+func aiInFront(seen dispatchLook, program, code string) error {
+	if seen.activity == nil {
+		return refuse("NOT_JUDGED", "This agent cannot tell what the session is doing")
+	}
+	if seen.profile() == "" {
+		return refuse(code, "The session is %s, not an AI CLI", seen.state())
+	}
+	if program != "" && seen.profile() != program {
+		return refuse(code, "%s is in front, not %s", seen.profile(), program)
+	}
+	return nil
+}
+
+// askSignature is what a look says is asked: the state and the hooks' ask.
+func askSignature(seen dispatchLook) string {
+	if seen.activity == nil || seen.activity.Ask == nil {
+		return seen.state()
+	}
+	encoded, _ := json.Marshal(seen.activity.Ask)
+	return seen.state() + "\x00" + string(encoded)
+}
+
+// keys answers an AI CLI that is waiting: it presses keys in order, then types
+// text (pasted where the CLI takes a paste) and, with submit, presses Enter, and
+// waits until the state or the question changed.
+//
+// ⚠ WHAT A KEY MEANS IS THE CLI'S BUSINESS. The agent checks only that the
+// same program is still in front and nobody typed (the guard every write
+// carries), and that the CLI still waits before text goes in: keys that already
+// answered the question leave text unwritten rather than typed into whatever
+// comes next.
+func (d dispatcher) keys(ctx context.Context, target dispatchTarget, keys []string, text string, submit bool, program string) (dispatchLook, error) {
+	if len(keys) == 0 && text == "" {
+		return dispatchLook{}, refuse("KEYS_EMPTY", "There are no keys and no text to send")
+	}
+	if len(text) > protocol.DispatchTextMax {
+		return dispatchLook{}, refuse("SEND_TOO_LONG", "The text is longer than %d bytes", protocol.DispatchTextMax)
+	}
+	seen, err := target.look(ctx)
+	if err != nil {
+		return seen, err
+	}
+	waiting := func(look dispatchLook) error {
+		if err := aiInFront(look, program, "NOT_WAITING"); err != nil {
+			return err
+		}
+		if look.state() != activity.StateWaiting {
+			return refuse("NOT_WAITING", "The session is %s; keys go only to an AI CLI that is asking something", look.state())
+		}
+		return nil
+	}
+	if err := waiting(seen); err != nil {
+		return seen, err
+	}
+	launch, _ := d.launch(seen.profile())
+	if strings.Contains(text, "\n") && !seen.paste && (launch == nil || !launch.Paste) {
+		return seen, refuse("SEND_MULTILINE_UNMARKED", "The program would read each line as a prompt of its own")
+	}
+	before := askSignature(seen)
+	for i, key := range keys {
+		if i > 0 {
+			if err := d.wait(ctx, d.keyGap); err != nil {
+				return seen, err
+			}
+		}
+		if err := target.press(ctx, seen, key); err != nil {
+			return seen, err
+		}
+	}
+	if text != "" {
+		if len(keys) > 0 {
+			if err := d.wait(ctx, d.keyGap); err != nil {
+				return seen, err
+			}
+			now, err := target.look(ctx)
+			if err != nil {
+				return now, err
+			}
+			if askSignature(now) != before {
+				return now, nil
+			}
+			seen = now
+		}
+		defer d.ownPrompt(seen)()
+		if seen, err = d.paste(ctx, target, seen, text, waiting); err != nil {
+			return seen, err
+		}
+		if submit {
+			if launch != nil && launch.EnterDelay > 0 {
+				if err := d.wait(ctx, launch.EnterDelay); err != nil {
+					return seen, err
+				}
+			}
+			if err := target.write(ctx, seen, "\r", false, false); err != nil {
+				return seen, err
+			}
+		}
+	}
+	for {
+		if err := d.wait(ctx, d.pollEvery); err != nil {
+			return seen, refuse("KEYS_NO_EFFECT", "The session still asks the same thing")
+		}
+		now, err := target.look(ctx)
+		if err != nil {
+			return now, err
+		}
+		seen = now
+		if askSignature(now) != before {
+			return now, nil
+		}
+	}
+}
+
+// interrupt stops an AI CLI's turn with its interrupt key and waits until the
+// CLI is idle. An idle CLI has no turn to stop and gets nothing.
+func (d dispatcher) interrupt(ctx context.Context, target dispatchTarget, program string) (dispatchLook, error) {
+	seen, err := target.look(ctx)
+	if err != nil {
+		return seen, err
+	}
+	if err := aiInFront(seen, program, "NOT_AI_CLI"); err != nil {
+		return seen, err
+	}
+	switch seen.state() {
+	case activity.StateIdle, activity.StateDraft:
+		return seen, nil
+	case activity.StateBusy, activity.StateWaiting:
+	default:
+		return seen, refuse("NOT_READY", "The session is %s; there is no turn this agent can tell to stop", seen.state())
+	}
+	if err := target.press(ctx, seen, d.interruptKey(seen.profile())); err != nil {
+		return seen, err
+	}
+	if d.observer != nil && seen.key != "" {
+		d.observer.NoteInterrupt(seen.key)
+	}
+	for {
+		if err := d.wait(ctx, d.pollEvery); err != nil {
+			return seen, refuse("INTERRUPT_NO_EFFECT", "The CLI did not stop in time")
+		}
+		now, err := target.look(ctx)
+		if err != nil {
+			return now, err
+		}
+		seen = now
+		switch now.state() {
+		case activity.StateIdle, activity.StateDraft:
+			return now, nil
+		}
+	}
 }
 
 // start types a CLI's command line into an empty shell and waits until the CLI
@@ -404,7 +593,22 @@ func (n nativeDispatch) look(ctx context.Context) (dispatchLook, error) {
 		HumanInputAt:   facts.LastInputAt,
 		Screen:         func() (activity.Screen, bool) { return screen, true },
 	})
-	return dispatchLook{activity: judged, screen: screen, pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, paste: facts.BracketedPaste}, nil
+	return dispatchLook{activity: judged, screen: screen, pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, paste: facts.BracketedPaste, key: activity.NativeKey(n.id)}, nil
+}
+
+// press writes the key's bytes through the helper's guarded send. A helper
+// that predates keys other than Enter refuses them as an unknown key.
+func (n nativeDispatch) press(ctx context.Context, seen dispatchLook, key string) error {
+	bytes, ok := nativeSession.KeyBytes[key]
+	if !ok {
+		return refuse("KEY_UNKNOWN", "This agent does not know the key %q", key)
+	}
+	guard := &nativeSession.SendGuard{Pgid: seen.pgid, InputSeq: seen.inputSeq}
+	_, err := n.client.Request(ctx, nativeSession.Request{Action: "send", ID: n.id, Data: bytes, Send: guard})
+	if err != nil && err.Error() == "SEND_INVALID_KEY" && bytes != "\r" {
+		return refuse("SESSION_ENGINE_UPDATE_REQUIRED", "The session runs in an older session engine, which presses no key but Enter")
+	}
+	return err
 }
 
 func (n nativeDispatch) write(ctx context.Context, seen dispatchLook, text string, paste, guardOutput bool) error {
@@ -506,11 +710,16 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	d := newDispatcher(observer.Profiles())
+	d.observer = observer
 	switch command.Action {
 	case "screen":
 		return target.look(ctx)
 	case "send":
 		return d.send(ctx, target, command.Text, command.Submit)
+	case "keys":
+		return d.keys(ctx, target, command.Keys, command.Text, command.Submit, deref(command.Program))
+	case "interrupt":
+		return d.interrupt(ctx, target, deref(command.Program))
 	case "start":
 		return d.start(ctx, target, deref(command.Program), deref(command.Model), deref(command.Effort), command.PermissionMode, deref(command.Cwd))
 	}

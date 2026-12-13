@@ -742,12 +742,34 @@ func (s *running) guardHolds(guard SendGuard) error {
 	return nil
 }
 
+// KeyBytes are the keys a `send` without paste may write, by the name the
+// contract gives them (`DISPATCH_KEYS`), as the bytes an xterm-style terminal
+// sends for each in its normal cursor mode. Send turns the four cursor keys
+// into their application-mode form when the program asked for that (DECCKM).
+var KeyBytes = map[string]string{
+	"enter": "\r", "escape": "\x1b", "tab": "\t", "backtab": "\x1b[Z",
+	"up": "\x1b[A", "down": "\x1b[B", "right": "\x1b[C", "left": "\x1b[D",
+	"space": " ", "backspace": "\x7f", "ctrl-c": "\x03",
+	"0": "0", "1": "1", "2": "2", "3": "3", "4": "4", "5": "5", "6": "6", "7": "7", "8": "8", "9": "9",
+	"y": "y", "n": "n",
+}
+
+// knownKey is whether data is exactly one key of KeyBytes.
+func knownKey(data string) bool {
+	for _, bytes := range KeyBytes {
+		if data == bytes {
+			return true
+		}
+	}
+	return false
+}
+
 // CheckSendText checks what a `send` may write, and returns it as it is written. A paste is printable text and line
 // breaks, sent the way a terminal sends a paste: each line break as a carriage
-// return. A key is one the helper knows by its bytes.
+// return. A key is one the helper knows by its bytes (KeyBytes), one per send.
 func CheckSendText(data string, paste bool) (string, error) {
 	if !paste {
-		if data != "\r" {
+		if !knownKey(data) {
 			return "", fmt.Errorf("SEND_INVALID_KEY")
 		}
 		return data, nil
@@ -790,6 +812,10 @@ func (e *Engine) Send(id, data string, guard *SendGuard) (Info, error) {
 	if err := s.guardHolds(*guard); err != nil {
 		e.mu.Unlock()
 		return Info{}, err
+	}
+	if !guard.Paste && s.modes[ansi.DECMode(1)] && len(text) == 3 && strings.HasPrefix(text, "\x1b[") && strings.ContainsAny(text[2:], "ABCD") {
+		// Application cursor keys: what a terminal sends while the program asks for them.
+		text = "\x1bO" + text[2:]
 	}
 	if guard.Paste {
 		if s.modes[ansi.DECMode(2004)] {

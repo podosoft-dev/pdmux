@@ -63,6 +63,9 @@ type Profile struct {
 	// ListModels are the arguments that make the CLI print its models, one per
 	// line; none means it has no such list.
 	ListModels []string
+	// Interrupt is the key (a DISPATCH_KEYS name) that stops a turn; "" means
+	// escape.
+	Interrupt string
 }
 
 // Rule maps a line of the screen to a state.
@@ -136,6 +139,9 @@ func compileProfile(def protocol.AiProfile) (Profile, error) {
 		return Profile{}, fmt.Errorf("a profile has no id")
 	}
 	profile := Profile{ID: def.ID, Names: def.Names, Commands: def.Commands, ListModels: def.ListModels}
+	if def.Interrupt != nil {
+		profile.Interrupt = *def.Interrupt
+	}
 	for i, rule := range def.Rules {
 		pattern, err := regexp.Compile(rule.Pattern)
 		if err != nil {
