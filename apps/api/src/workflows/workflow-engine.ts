@@ -188,7 +188,7 @@ export interface EngineRepositories {
 export interface EngineDependencies {
   repos: EngineRepositories;
   slots: AutomationSlots;
-  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease" | "acknowledgeIntervention">;
+  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease" | "acknowledgeIntervention" | "withdraw">;
   hosts: {
     list(organizationId: string): Promise<HostView[]>;
     getView(organizationId: string, id: string): Promise<HostView>;
@@ -922,26 +922,44 @@ export class WorkflowEngine {
     });
   }
 
-  /** What one session answered to `interrupt`, within `CANCEL_INTERRUPT_MS`. */
+  /**
+   * What one session answered to `interrupt`, within `CANCEL_INTERRUPT_MS`.
+   *
+   * ⚠ AN INTERRUPT NOT HANDED TO THE AGENT BY THE BOUND IS NEVER SENT. One queued behind the
+   * session's dispatch in flight would otherwise go when that one ends, however late, with
+   * no lease: into whatever turn a person has started since. At the bound it is withdrawn
+   * from the queue and recorded as `TIMEOUT`; a request still being submitted then is
+   * withdrawn the moment it lands.
+   */
   private async interruptOne(run: WorkflowRun, session: Omit<HeldSession, "leaseId">): Promise<string> {
+    const id = randomUUID();
+    const attempt = { late: false };
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<string>((resolve) => {
-      timer = setTimeout(() => resolve("TIMEOUT"), CANCEL_INTERRUPT_MS);
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        attempt.late = true;
+        resolve(null);
+      }, CANCEL_INTERRUPT_MS);
     });
+    const sending = this.sendInterrupt(run, session, id, attempt);
+    // The loser of the race still settles; its failure is the winner's business, not unhandled.
+    sending.catch(() => undefined);
     try {
-      return await Promise.race([this.sendInterrupt(run, session), late]);
+      const answer = await Promise.race([sending, late]);
+      if (answer !== null) return answer;
     } finally {
       clearTimeout(timer);
     }
+    return this.withdrawInterrupt(run, id);
   }
 
-  private async sendInterrupt(run: WorkflowRun, session: Omit<HeldSession, "leaseId">): Promise<string> {
+  private async sendInterrupt(run: WorkflowRun, session: Omit<HeldSession, "leaseId">, id: string, attempt: { late: boolean }): Promise<string> {
     try {
       const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
       if (!view.online) return "HOST_OFFLINE";
       // Recorded as skipped, not sent: an older agent would refuse an action it does not know.
       if (!agentAtLeast(view.agentVersion, "dispatchKeys")) return AGENT_TOO_OLD;
-      const id = randomUUID();
+      if (attempt.late) return "TIMEOUT";
       await this.deps.dispatch.submit({
         id,
         organizationId: run.organizationId,
@@ -952,13 +970,31 @@ export class WorkflowEngine {
         caller: this.caller(run),
         leaseId: null,
       });
+      if (attempt.late) return this.withdrawInterrupt(run, id);
       const row = await this.deps.dispatch.waitFor(run.organizationId, id, CANCEL_INTERRUPT_MS);
       if (row.status === "done") return "ok";
-      return isFinal(row.status) ? (row.code ?? row.status) : "TIMEOUT";
+      if (isFinal(row.status)) return row.code ?? row.status;
+      return this.withdrawInterrupt(run, id);
     } catch (error: unknown) {
       if (error instanceof AppException) return error.code;
       throw error;
     }
+  }
+
+  /** Past the bound: an interrupt still queued is taken back; what it says then is the outcome. */
+  private async withdrawInterrupt(run: WorkflowRun, id: string): Promise<string> {
+    let row: SessionDispatch;
+    try {
+      row = await this.deps.dispatch.withdraw(run.organizationId, id, "TIMEOUT", "The cancel's interrupt was not sent within its bound");
+    } catch (error: unknown) {
+      // Not recorded yet: the submit still under way withdraws it when it lands.
+      if (error instanceof AppException) return "TIMEOUT";
+      throw error;
+    }
+    if (row.status === "done") return "ok";
+    // Withdrawn, or handed to the agent with no answer yet.
+    if (row.status === "expired" || !isFinal(row.status)) return "TIMEOUT";
+    return row.code ?? row.status;
   }
 
   /**

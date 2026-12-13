@@ -358,6 +358,21 @@ export class SessionDispatchService {
     return row;
   }
 
+  /**
+   * Takes back a request that was never handed to the agent: a `queued` row closes as
+   * `expired` with `code`, and nothing sends it later. A row already `sent` or finished is
+   * left as it is. Returns the row as it stands.
+   *
+   * ⚠ A QUEUED ROW WAITS BEHIND THE SESSION'S DISPATCH IN FLIGHT and runs when that one
+   * ends, however late. A caller whose request means nothing after its own deadline (a
+   * cancel's interrupt, which could otherwise land in a person's turn) withdraws it there.
+   */
+  async withdraw(organizationId: string, id: string, code: string, message: string): Promise<SessionDispatch> {
+    const row = await this.get(organizationId, id);
+    if (row.status === "queued") await this.close(row, "expired", code, message);
+    return this.get(organizationId, id);
+  }
+
   /** Waits up to `ms` for an outcome; returns the row either way. */
   async waitFor(organizationId: string, id: string, ms: number): Promise<SessionDispatch> {
     const first = await this.get(organizationId, id);

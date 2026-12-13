@@ -376,6 +376,39 @@ describe("session dispatch queue", () => {
   });
 });
 
+describe("[TC-PDFLOW-061] a withdrawn request", () => {
+  it("is never sent: an interrupt queued behind the session's dispatch in flight stays out after that one ends", async () => {
+    const h = await harness();
+    await allowed(h, B);
+    const prompt = await h.service.submit(send(B, "work"));
+    await h.drain();
+    expect((await h.row(prompt.id)).status).toBe("sent");
+    const interrupt = await h.service.submit({ organizationId: ORG, hostId: HOST, target: B, action: "interrupt", request: { submit: false, timeoutMs: 8_000 }, caller, leaseId: null });
+    await h.drain();
+    // Behind the prompt: queued, not sent, when its caller's bound runs out.
+    expect((await h.service.waitFor(ORG, interrupt.id, 10)).status).toBe("queued");
+    const withdrawn = await h.service.withdraw(ORG, interrupt.id, "TIMEOUT", "Not sent in time");
+    expect(withdrawn).toMatchObject({ status: "expired", code: "TIMEOUT" });
+
+    h.clock.now += 45_000;
+    await h.answer(prompt.id, "ok");
+    await h.elapse();
+    expect(sentIds(h)).toEqual([prompt.id]);
+    expect((await h.row(interrupt.id)).status).toBe("expired");
+  });
+
+  it("leaves a request already handed to the agent, or finished, as it is", async () => {
+    const h = await harness();
+    await allowed(h, B);
+    const sent = await h.service.submit(send(B, "work"));
+    await h.drain();
+    expect(await h.service.withdraw(ORG, sent.id, "TIMEOUT", "late")).toMatchObject({ status: "sent", code: null });
+    await h.answer(sent.id, "ok");
+    expect(await h.service.withdraw(ORG, sent.id, "TIMEOUT", "late")).toMatchObject({ status: "done", code: "ok" });
+    expect(await refusal(h.service.withdraw("other", sent.id, "TIMEOUT", "late"))).toBe("DISPATCH_NOT_FOUND");
+  });
+});
+
 describe("session dispatch records", () => {
   it("[TC-PDAUTO-016] keeps the text only until an outcome, and never hands it to the audit trail", async () => {
     const h = await harness();

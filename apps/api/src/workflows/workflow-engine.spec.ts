@@ -91,6 +91,10 @@ class FakeDispatch {
   readonly waits: Array<{ id: string; ms: number; answer: () => void }> = [];
   /** How many leases were held when each interrupt was submitted. */
   readonly leasesAtInterrupt: number[] = [];
+  /** Interrupts wait in the queue (behind the session's dispatch in flight) instead of going at once. */
+  queueInterrupts = false;
+  /** The requests taken back with `withdraw`. */
+  readonly withdrawn: string[] = [];
   /** A person's typing (`humanInputAt`, seconds) that stopped a lease, as `noteHeartbeat` records it. */
   readonly intervened = new Map<string, number>();
   readonly acknowledged: Array<{ leaseId: string; seen: string }> = [];
@@ -107,7 +111,7 @@ class FakeDispatch {
     const row = {
       id,
       via: input.caller.via,
-      status: "sent",
+      status: input.action === "interrupt" && this.queueInterrupts ? "queued" : "sent",
       action: input.action,
       request: input.request,
       sessionKey: input.target.sessionKey,
@@ -138,6 +142,16 @@ class FakeDispatch {
       return row;
     }
     await new Promise<void>((resolve) => this.waits.push({ id, ms, answer: resolve }));
+    return row;
+  }
+
+  /** As the real one: a queued row closes as expired and is never sent; any other is left. */
+  async withdraw(organizationId: string, id: string, code: string): Promise<SessionDispatch> {
+    const row = await this.get(organizationId, id);
+    if (row.status === "queued") {
+      Object.assign(row, { status: "expired", code });
+      this.withdrawn.push(id);
+    }
     return row;
   }
 
@@ -2497,6 +2511,24 @@ describe("[TC-PDFLOW-061] a cancel may interrupt the AI CLIs in the sessions the
     expect((await h.run(runId)).status).toBe("cancelled");
     h.dispatch.answerWaits();
     await h.engine.interruptsSettled();
+    expect((await h.run(runId)).changes?.at(-1)?.interrupts?.map((entry) => entry.outcome)).toEqual(["TIMEOUT", "TIMEOUT", "AGENT_TOO_OLD"]);
+  });
+
+  it("withdraws an interrupt still queued at the bound, so it is never sent later, and records a TIMEOUT", async () => {
+    // Queued behind the session's dispatch in flight: it would go when that one ends, with no
+    // lease, into whatever turn a person has started since.
+    const h = await harness();
+    fleet(h);
+    h.dispatch.queueInterrupts = true;
+    const { runId } = await started(h, holding({ onCancel: "interrupt" }));
+    await h.service.cancelRun(ORG, runId, OWNER);
+    for (let i = 0; i < 20 && h.dispatch.waits.length < 2; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    // The bound runs out with both still queued.
+    h.dispatch.answerWaits();
+    await h.engine.interruptsSettled();
+    const sent = interrupts(h).map((submit) => submit.id);
+    expect(sent.map((id) => h.dispatch.rows.get(id)?.status)).toEqual(["expired", "expired"]);
+    expect(h.dispatch.withdrawn).toEqual(sent);
     expect((await h.run(runId)).changes?.at(-1)?.interrupts?.map((entry) => entry.outcome)).toEqual(["TIMEOUT", "TIMEOUT", "AGENT_TOO_OLD"]);
   });
 

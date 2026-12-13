@@ -463,8 +463,11 @@ With interrupt, after the run is cancelled and its sessions released, each sessi
 held (a pick not given back by `lease.release`) is sent the dispatch action `interrupt`. That
 **stops the AI CLI's current turn, as Escape would, and does not close the CLI**; an idle CLI is
 left as it is. The sessions are asked at once, each for at most 10 s, without a lease, so a session
-another run or tool took in the meantime is refused (`SESSION_LEASED`) rather than interrupted. The
-cancel never waits for these answers and never fails because of them. What each session answered
+another run or tool took in the meantime is refused (`SESSION_LEASED`) rather than interrupted. An
+interrupt not handed to the agent within those 10 s (one queued behind a prompt still going in,
+say) is withdrawn from the queue and never sent later, where it could stop a turn a person has
+started since; it is recorded as `TIMEOUT`. The cancel never waits for these answers and never
+fails because of them. What each session answered
 is recorded on the run as a `cancel` change with `interrupts: [{ hostId, sessionKey, outcome }]`:
 `ok`, the agent's code (`INTERRUPT_NO_EFFECT` when the turn did not stop, `NOT_AI_CLI` when no AI
 CLI is in front), `AGENT_TOO_OLD` for a host below agent 0.1.47 (skipped, nothing sent),
