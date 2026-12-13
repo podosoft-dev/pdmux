@@ -85,6 +85,7 @@ fills in a form for it.
 | `session.screen` | reads the session's screen | `lines` |
 | `lease.release` | gives the session back | `released` |
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
+| `agent.judge` | runs the Claude Code CLI once on a host (`hostId` or the session's host) and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`; the branch is the chosen `id` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below) | `decision`, `decidedBy` |
 | `notify` | sends a notification (`title`, `message`, `level`) wherever the notification rules send the `workflow.notify` event (below) | `title` |
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
@@ -274,6 +275,38 @@ The gallery has an **issue queue** for each tracker: every 30 minutes it takes t
 issue labelled `pdmux-auto`, moves it to `pdmux-working`, asks a person, hands it to a coding CLI,
 asks again, and leaves the issue `pdmux-done` (closed, or moved to Done) or `pdmux-blocked` with a
 comment. Skipping puts the labels back.
+
+### 3.5 Asking an AI to decide: `agent.judge`
+
+A step that makes a judgement and lets the workflow branch on it, for example whether a plan is
+acceptable. It runs the Claude Code CLI once, headless, on a host and reads its structured answer.
+
+- **Config.** `hostId` or `session` as `host.exec` has them, and `cwd`. `prompt` (1 to 16000
+  characters, templates as in `agent.prompt`). `choices`: 2 to 8 of `{ id, description }`; an `id`
+  is lowercase letters, digits and `-`, starts with a letter, is at most 32 characters, is unique
+  and is not `success` or `failure`; the `description` (1 to 300 characters) tells the model when
+  to pick it. `model` is passed through as `--model`. `command` is `claude` unless the host keeps
+  it elsewhere. `timeoutSec` is 10 to 600, default 120.
+- **Branches.** Each choice `id` is a branch of the node, drawn and connected like an approval's
+  options. The step follows the edge named by the chosen `id`.
+- **Output.** `choice`, `reason`, `costUsd` (the CLI's `total_cost_usd`, or null) and
+  `durationMs`. The prompt and the CLI's raw output are not stored on the step.
+- **Where the prompt goes.** On the command's standard input only: never in an argument, a log or
+  the audit trail. The input is the rendered prompt, a blank line and a fixed instruction listing
+  the choices; the whole of it must fit the exec's input limit.
+- **Failures.** `AGENT_TOO_OLD` (the host's agent is older than 0.1.47), `JUDGE_PROMPT_TOO_LONG`
+  (nothing was sent), `JUDGE_FAILED` (the CLI reported an error or exited non-zero; the message is
+  its text cut to 300 characters, or the exit code), `JUDGE_NO_ANSWER` (no answer, or a choice
+  that is not listed). A command that is not on the host fails with the exec's own code and names
+  the command. A step that runs out of time fails as `host.exec` does.
+- **Needs.** Agent 0.1.47 or newer, and the Claude Code CLI installed and signed in on the host
+  as the account the agent runs as. **Every run costs model usage.**
+- **Who may, and notices.** The same tier as `host.exec` (`operate`). It only looks, so a run made
+  of looking steps stays quiet.
+- **Flags.** The CLI is run with `-p`, `--output-format json`, `--json-schema`,
+  `--permission-prompts none` (anything that would prompt is denied, so the run cannot hang on a
+  question) and, when set, `--model`. They are the ones Claude Code 2.1.345 lists in
+  `claude --help`.
 
 ## 4. Choosing a session
 
@@ -522,7 +555,7 @@ until something reports it:
 | `accountOf(host, program)` — the account a CLI uses | no account slot is held |
 | `coresOf(host)` — the CPU count | the load gate uses CPU percent |
 | `notifier` — where a `notify` goes | `notify` is skipped. With PodoKit's notifier it is the `workflow.notify` event |
-| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A button pressed after the approval was answered elsewhere says who answered it and what, and decides nothing; the decision records which button answered it (`via` `telegram` or `link`). A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, a `GET` request, `condition`, `delay`, a `host.exec` with `readOnly: true`) sends no started or succeeded notice; failures are always sent |
+| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A button pressed after the approval was answered elsewhere says who answered it and what, and decides nothing; the decision records which button answered it (`via` `telegram` or `link`). A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, a `GET` request, `condition`, `delay`, a `host.exec` with `readOnly: true`, an `agent.judge`) sends no started or succeeded notice; failures are always sent |
 
 **One API replica.** Like session dispatch, the engine relies on the agent sockets and command
 answers held in the API process.

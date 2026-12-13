@@ -71,6 +71,9 @@ export function defaultConfig(type: string, words?: NodeWords): Record<string, u
     case "approval":
       // Without the editor's words (a test, a script) an answer reads as its id, which is still true.
       return { options: [{ id: "approve", label: words?.approve ?? "approve" }, { id: "reject", label: words?.reject ?? "reject" }] };
+    case "agent.judge":
+      // Two answers to name and describe; a description left empty is the problem a person is shown.
+      return { choices: [{ id: "yes", description: "" }, { id: "no", description: "" }] };
     case "condition":
       return { op: "eq" };
     case "delay":

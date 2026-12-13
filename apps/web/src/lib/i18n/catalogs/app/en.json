@@ -1951,11 +1951,16 @@
       "cancel": "Cancel",
       "apply": "Apply",
       "close": "Close",
-      "variables": "Values you can use"
+      "variables": "Values you can use",
+      "choiceId": "Name",
+      "choiceDescription": "When to pick this answer",
+      "addChoice": "Add answer",
+      "removeChoice": "Remove answer {label}"
     },
     "fieldHints": {
       "keepFree": "Counts only sessions that allow automated input and are free right now. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. Sessions that do not allow automated input are never picked and never counted.",
-      "readOnly": "A run that did nothing but this step sends no started or succeeded notice. A failure still notifies."
+      "readOnly": "A run that did nothing but this step sends no started or succeeded notice. A failure still notifies.",
+      "choices": "The CLI answers with one of these names; each name is a branch you connect to a next step. A name is lowercase letters, digits and dashes."
     },
     "fields": {
       "cron": "Schedule (cron)",
@@ -2012,7 +2017,9 @@
       "addLabels": "Add labels",
       "removeLabels": "Remove labels",
       "status": "Status",
-      "comment": "Comment"
+      "comment": "Comment",
+      "prompt": "What to ask",
+      "choices": "Answers it may choose"
     },
     "values": {
       "want": {
@@ -2154,6 +2161,10 @@
       "issue.update": {
         "label": "Update issue",
         "description": "Adds and removes labels, changes the status and leaves a comment on one issue, in that order."
+      },
+      "agent.judge": {
+        "label": "Ask an AI to decide",
+        "description": "Runs the Claude Code CLI once on a host, headless, and takes the answer it picks as the branch. The CLI must be installed and signed in there. Each run costs model usage."
       }
     },
     "issues": {

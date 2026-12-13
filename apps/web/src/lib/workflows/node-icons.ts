@@ -4,6 +4,7 @@ import BotIcon from "@lucide/svelte/icons/bot";
 import ClockIcon from "@lucide/svelte/icons/clock";
 import KeyboardIcon from "@lucide/svelte/icons/keyboard";
 import GitBranchIcon from "@lucide/svelte/icons/git-branch";
+import ScaleIcon from "@lucide/svelte/icons/scale";
 import GlobeIcon from "@lucide/svelte/icons/globe";
 import HourglassIcon from "@lucide/svelte/icons/hourglass";
 import LogOutIcon from "@lucide/svelte/icons/log-out";
@@ -32,6 +33,7 @@ export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   "agent.prompt": MessageSquareIcon,
   "agent.answer": KeyboardIcon,
   "agent.wait": HourglassIcon,
+  "agent.judge": ScaleIcon,
   "session.screen": MonitorIcon,
   "lease.release": LogOutIcon,
   "host.exec": TerminalIcon,

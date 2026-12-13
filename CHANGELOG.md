@@ -26,6 +26,10 @@
   on the run; the cancel never waits for it.
 - `agent.wait` counts only what the run sent to its own session, answers included. Before, a
   prompt to another session on the same host held the wait back.
+- A new workflow node, `agent.judge`, asks the Claude Code CLI on a host to choose one of two to
+  eight described answers and branches on its choice, for steps such as "is this plan
+  acceptable?". It needs agent 0.1.47, the CLI installed and signed in on the host, and costs model
+  usage on every run. The prompt travels on standard input and is never logged.
 - A person can run a turned-off workflow by hand to try it before turning it on. Its schedule and
   webhook still start nothing, an MCP key that may not approve is still refused, and so is a
   REST request made with a personal API key.

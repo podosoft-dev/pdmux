@@ -495,3 +495,35 @@ describe("[TC-PDFLOW-042] an approval's other languages in the editor", () => {
     expect(approvalLanguages({ options: [{ id: "go", label: "Go", labels: { de: "Los" } }] }, ["en"])).toEqual(["en", "de"]);
   });
 });
+
+describe("[TC-PDFLOW-065] agent.judge in the editor", () => {
+  it("is offered, starts with two answers that are branches, and shows its prompt on the card", () => {
+    expect(NODE_ICONS["agent.judge"]).toBeDefined();
+    expect(nodeFields("agent.judge").map((spec) => [spec.name, spec.widget])).toEqual([
+      ["session", "session"], ["hostId", "host"], ["prompt", "textarea"], ["choices", "judgeChoices"], ["model", "text"], ["command", "text"], ["cwd", "text"], ["timeoutSec", "number"],
+    ]);
+    const { definition, id } = addNode(base(), "agent.judge", { position: at, after: "pick" });
+    const node = definition.nodes.find((entry) => entry.id === id)!;
+    expect(node.config.choices).toEqual([{ id: "yes", description: "" }, { id: "no", description: "" }]);
+    expect(definition.edges.at(-1)).toMatchObject({ from: "pick", to: id, when: "success" });
+    expect(nextCondition(definition, node)).toBe("yes");
+    expect(nodeSummary({ ...node, config: { ...node.config, prompt: "Is  the\nplan fine?" } }, english.workflows, "en")).toBe("Is the plan fine?");
+  });
+
+  it("names what is missing until the answers are described, and then parses", () => {
+    const { definition, id } = addNode(base(), "agent.judge", { position: at, after: "pick" });
+    const fill = (config: Record<string, unknown>) => ({ ...definition, nodes: definition.nodes.map((entry) => (entry.id === id ? { ...entry, config } : entry)) });
+    const fields = (value: unknown): string[] => { const parsed = parseWorkflow(value); return parsed.ok ? [] : parsed.issues.map((issue) => `${issue.code} ${issueField(issue)}`); };
+    expect(fields(fill({ prompt: "Ok?", choices: [{ id: "yes", description: "" }, { id: "no", description: "" }] }))).toContain("FIELD_INVALID choices");
+    expect(fields(fill({ prompt: "Ok?", choices: [{ id: "yes", description: "Fine" }, { id: "no", description: "Not fine" }] }))).toEqual([]);
+  });
+
+  it("has its words in both languages", () => {
+    for (const catalog of [english, korean]) {
+      const words = catalog.workflows;
+      expect((words.nodeTypes as Record<string, { label: string }>)["agent.judge"]?.label).toBeTruthy();
+      for (const field of ["prompt", "choices", "timeoutSec"]) expect((words.fields as Record<string, string>)[field], field).toBeTruthy();
+      for (const key of ["choiceId", "choiceDescription", "addChoice", "removeChoice"]) expect((words.sheet as Record<string, string>)[key], key).toBeTruthy();
+    }
+  });
+});

@@ -29,7 +29,7 @@ import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "judgeChoices" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices";
 
 export interface FieldSpec {
   name: string;
@@ -70,6 +70,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
       return "lines";
     case "options":
       return "options";
+    case "judgeChoices":
+      return "judgeChoices";
     case "template":
       return (field.maxLength ?? 0) > PARAGRAPH ? "textarea" : "text";
     case "string":
@@ -335,6 +337,8 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
       return [choicesText(config.choice) ? `#${choicesText(config.choice)}` : answerKeys(config).join(" "), text(config.text).replace(/\s+/g, " ")].filter(Boolean).join(" · ");
     case "host.exec":
       return [text(config.command), ...(Array.isArray(config.args) ? config.args.map(String) : [])].join(" ");
+    case "agent.judge":
+      return text(config.prompt).replace(/\s+/g, " ");
     case "approval":
       // The title in the reader's language, as the card asks it.
       return approvalWords(config, locale).title ?? "";

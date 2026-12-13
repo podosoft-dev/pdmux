@@ -257,6 +257,34 @@
     setField("options", optionsOf(node.config.options).filter((_, at) => at !== index));
   }
 
+  type ChoiceRow = { id: string; description: string };
+  function judgeChoicesOf(value: unknown): ChoiceRow[] {
+    if (!Array.isArray(value)) return [];
+    return value.map((choice) => {
+      const record = choice !== null && typeof choice === "object" ? (choice as Record<string, unknown>) : {};
+      return { id: text(record.id), description: text(record.description) };
+    });
+  }
+
+  function setChoice(index: number, part: keyof ChoiceRow, value: string): void {
+    if (!node) return;
+    setField("choices", judgeChoicesOf(node.config.choices).map((row, at) => (at === index ? { ...row, [part]: value } : row)));
+  }
+
+  function addChoice(): void {
+    if (!node) return;
+    const rows = judgeChoicesOf(node.config.choices);
+    const taken = new Set(rows.map((row) => row.id));
+    let n = rows.length + 1;
+    while (taken.has(`answer${n}`)) n++;
+    setField("choices", [...rows, { id: `answer${n}`, description: "" }]);
+  }
+
+  function removeChoice(index: number): void {
+    if (!node) return;
+    setField("choices", judgeChoicesOf(node.config.choices).filter((_, at) => at !== index));
+  }
+
   function toggleHost(id: string, on: boolean): void {
     if (!node) return;
     const current = Array.isArray(node.config.hostIds) ? node.config.hostIds.map(String) : [];
@@ -430,6 +458,26 @@
       {/each}
       {#if editable}
         <Button variant="outline" size="sm" class="w-fit" onclick={addOption}><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addOption}</Button>
+      {/if}
+    </div>
+  {:else if spec.widget === "judgeChoices"}
+    {@const rows = judgeChoicesOf(value)}
+    <div class="grid gap-3">
+      {#each rows as row, index (index)}
+        <div class="grid gap-1.5 rounded-md border p-2" data-testid="workflow-choice-row">
+          <div class="flex items-center gap-2">
+            <Input class="min-w-0 flex-1 font-mono text-xs" aria-label={copy.sheet.choiceId} value={row.id} disabled={!editable} oninput={(event) => setChoice(index, "id", event.currentTarget.value)} />
+            {#if editable}
+              <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(copy.sheet.removeChoice, { label: row.id })} onclick={() => removeChoice(index)}>
+                <XIcon class="size-4" aria-hidden="true" />
+              </Button>
+            {/if}
+          </div>
+          <Textarea rows={2} aria-label={copy.sheet.choiceDescription} placeholder={copy.sheet.choiceDescription} value={row.description} disabled={!editable} oninput={(event) => setChoice(index, "description", event.currentTarget.value)} />
+        </div>
+      {/each}
+      {#if editable}
+        <Button variant="outline" size="sm" class="w-fit" onclick={addChoice}><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addChoice}</Button>
       {/if}
     </div>
   {:else if spec.widget === "localized"}
