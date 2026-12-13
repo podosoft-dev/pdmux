@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.20.1
+
 - Programs in a terminal no longer hold the desktop app's internal sockets and files. The agent
   passed everything it inherited from the app to the session engine and to every shell, so
   whoever launched the app never saw its pipes close while a session lived. Agent 0.1.45 stops
