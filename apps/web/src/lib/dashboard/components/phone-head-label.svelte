@@ -1,27 +1,50 @@
 <script lang="ts">
   /**
-   * The phone header's name and tags when the pane has tags. How the line is shared is decided by
-   * `fitPaneHead` from `@pdmux/ui`, the function the pane's own head uses (name share, whole chips,
-   * "+N", and the name taking whatever the chips leave), over widths measured from probes. The chips
-   * are the pane head's own (`pdmux-pane-tag`, in the package stylesheet).
+   * The phone header's line after the session icon: the name, the host (without tags), the tags, the
+   * chevron and a connection notice. How the line is shared is decided by `fitPaneHead` from
+   * `@pdmux/ui`, the function the pane's own head uses, over widths measured from probes: the name
+   * keeps its share and never goes under its 64px floor, the tags are whole chips and "+N", and the
+   * notice steps down in whole forms (sentence, word, icon) before the name gives a pixel. The chevron
+   * is the one mark that may go, and only to keep the name at its floor and "+N".
+   *
+   * ⚠ THE NOTICE IS PART OF THE FIT (2026-12-13). It used to sit after this box with the box at
+   * `flex: 1 1 0`: a box with no basis cannot shrink, so the notice took its whole sentence and the
+   * name got what was left: 0px in English at 390 and 320, 28px in Korean.
    */
+  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
+  import UnplugIcon from "@lucide/svelte/icons/unplug";
   import { terminalTagForeground, type TerminalTag } from "@pdmux/core";
   import { fitPaneHead, type PaneHeadFit } from "@pdmux/ui";
   import { fmt, getI18n } from "#lib/i18n/index.js";
 
-  let { name, tags }: { name: string; tags: readonly TerminalTag[] } = $props();
+  let {
+    name,
+    tags,
+    host = "",
+    notice = null,
+  }: {
+    name: string;
+    tags: readonly TerminalTag[];
+    /** Drawn after the name when there are no tags; with tags it is left to the button's name and the sheet. */
+    host?: string;
+    /** A connection problem: its sentence, and a word for when the sentence does not fit (the sentence again if none). */
+    notice?: { text: string; word: string } | null;
+  } = $props();
   const i18n = getI18n();
   const GAP = 8;
   const TAG_GAP = 4;
+  const ICON = 16;
   let box = $state<HTMLElement | null>(null);
   let fit = $state<PaneHeadFit | null>(null);
   const shown = $derived(fit ? tags.slice(0, fit.shown) : tags);
   const hidden = $derived(tags.length - shown.length);
   const text = $derived(fmt(i18n.t.pdmux.pane.tags, { tags: tags.map((tag) => tag.name).join(", ") }));
+  const showHost = $derived(tags.length === 0 && host !== "");
+  const noticeForm = $derived(fit?.form ?? "full");
 
   $effect(() => {
     const element = box;
-    void [tags, name];
+    void [tags, name, host, notice];
     if (!element) return;
     const read = (): void => {
       const measure = element.querySelector<HTMLElement>("[data-tags-measure]");
@@ -30,18 +53,29 @@
       const next = fitPaneHead({
         room: element.clientWidth,
         gap: GAP,
-        labelGap: 0,
-        fixed: 0,
-        fixedCount: 0,
+        labelGap: GAP,
+        // The chevron, counted with the label so it can be the mark that goes.
+        fixed: ICON,
+        fixedCount: 1,
         name: width("name"),
         original: 0,
-        host: 0,
+        host: showHost ? width("host") : 0,
         chips: [...measure.querySelectorAll<HTMLElement>("[data-probe='chip']")].map((chip) => chip.getBoundingClientRect().width),
         more: width("more"),
         tagGap: TAG_GAP,
-        activity: null,
+        activity: notice ? { full: ICON + 6 + width("notice"), word: ICON + 6 + width("notice-word"), icon: ICON } : null,
+        spare: [ICON],
       });
-      if (!fit || fit.shown !== next.shown || fit.more !== next.more || Math.abs(fit.nameMax - next.nameMax) > 0.5 || Math.abs(fit.tagsWidth - next.tagsWidth) > 0.5) fit = next;
+      const same =
+        fit &&
+        fit.shown === next.shown &&
+        fit.more === next.more &&
+        fit.form === next.form &&
+        fit.spared === next.spared &&
+        Math.abs(fit.nameMax - next.nameMax) < 0.5 &&
+        Math.abs(fit.hostMax - next.hostMax) < 0.5 &&
+        Math.abs(fit.tagsWidth - next.tagsWidth) < 0.5;
+      if (!same) fit = next;
     };
     read();
     const observer = new ResizeObserver(read);
@@ -52,18 +86,33 @@
 
 <span class="relative flex h-5 min-w-0 flex-1 items-center gap-2 overflow-hidden" bind:this={box} data-testid="phone-session-label">
   <span class="text-foreground min-w-0 truncate text-sm leading-5 font-medium" style:max-width={fit ? `${fit.nameMax + 1}px` : undefined} data-testid="phone-session-name">{name}</span>
-  <span class="relative h-[18px] shrink-0 overflow-hidden" style:width={fit ? `${fit.tagsWidth}px` : "0px"} data-testid="phone-session-tags" data-tags-ready={fit ? "true" : undefined}>
-    <span class="absolute top-0 left-0 flex h-[18px] w-max items-center gap-1" style:visibility={fit ? "visible" : "hidden"}>
-      {#each shown as tag (tag.name + tag.color)}
-        <span class="pdmux-pane-tag" title={tag.name} style:background-color={tag.color} style:color={terminalTagForeground(tag.color, tag.textColor)}>{tag.name}</span>
-      {/each}
-      {#if hidden > 0 && fit?.more}
-        <span class="pdmux-pane-tag pdmux-pane-tag-more" role="img" aria-label={text} title={text} data-testid="phone-session-tags-more">+{hidden}</span>
-      {/if}
+  {#if showHost && (!fit || fit.hostMax >= 1)}
+    <span class="text-muted-foreground min-w-0 truncate text-xs leading-5" style:max-width={fit ? `${fit.hostMax + 1}px` : undefined} data-testid="phone-session-host">{host}</span>
+  {/if}
+  {#if tags.length > 0}
+    <span class="relative h-[18px] shrink-0 overflow-hidden" style:width={fit ? `${fit.tagsWidth}px` : "0px"} data-testid="phone-session-tags" data-tags-ready={fit ? "true" : undefined}>
+      <span class="absolute top-0 left-0 flex h-[18px] w-max items-center gap-1" style:visibility={fit ? "visible" : "hidden"}>
+        {#each shown as tag (tag.name + tag.color)}
+          <span class="pdmux-pane-tag" title={tag.name} style:background-color={tag.color} style:color={terminalTagForeground(tag.color, tag.textColor)}>{tag.name}</span>
+        {/each}
+        {#if hidden > 0 && fit?.more}
+          <span class="pdmux-pane-tag pdmux-pane-tag-more" role="img" aria-label={text} title={text} data-testid="phone-session-tags-more">+{hidden}</span>
+        {/if}
+      </span>
     </span>
-  </span>
+  {/if}
+  {#if !fit?.spared}<ChevronDownIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" data-testid="phone-session-chevron" />{/if}
+  {#if notice}
+    <!-- Whole in each form: the sentence, a word, or the icon alone. The button's name carries the sentence. -->
+    <span class="text-status-danger ms-auto flex shrink-0 items-center gap-1.5 text-xs leading-5 whitespace-nowrap" title={notice.text} data-testid="phone-notice" data-form={noticeForm}>
+      <UnplugIcon class="size-4 shrink-0" aria-hidden="true" />
+      {#if noticeForm === "full"}<span>{notice.text}</span>{:else if noticeForm === "word"}<span>{notice.word}</span>{/if}
+    </span>
+  {/if}
   <span class="pointer-events-none invisible absolute top-0 left-0 flex h-0 w-max items-center gap-1 overflow-hidden whitespace-nowrap" data-tags-measure aria-hidden="true">
     <span class="text-sm leading-5 font-medium" data-probe="name">{name}</span>
+    {#if showHost}<span class="text-xs leading-5" data-probe="host">{host}</span>{/if}
     {#each tags as tag (tag.name + tag.color)}<span class="pdmux-pane-tag-probe" data-probe="chip">{tag.name}</span>{/each}<span class="pdmux-pane-tag-probe pdmux-pane-tag-more" data-probe="more">+{tags.length}</span>
+    {#if notice}<span class="text-xs leading-5" data-probe="notice">{notice.text}</span><span class="text-xs leading-5" data-probe="notice-word">{notice.word}</span>{/if}
   </span>
 </span>

@@ -74,6 +74,11 @@
   // Hosts that never connected have no sessions to list: one row at the end says how many (j).
   const neverConnected = $derived(shell.feed.hosts.filter((host) => standing(host) === "never").length);
 
+  /** The notice's word, for a line too short for its sentence: the relay's has one, others keep the sentence. */
+  function noticeWord(text: string): string {
+    return text === i18n.t.dash.terminal.reconnecting ? i18n.t.pdmux.pane.reconnecting : text;
+  }
+
   function toggle(target: "git" | "files"): void {
     onView(view === target ? "terminal" : target);
   }
@@ -106,27 +111,26 @@
     variant="ghost"
     class="h-11 min-w-0 flex-1 justify-start gap-2 px-2 font-normal"
     aria-label={current
-      ? [fmt(copy.phone.current, { session: label || current.name, host: current.hostName }), label ? current.name : "", tags.length ? fmt(i18n.t.pdmux.pane.tags, { tags: tags.map((tag) => tag.name).join(", ") }) : "", phase !== "idle" ? i18n.t.pdmux.pane.phase[phase] : "", copy.phone.sessions].filter(Boolean).join(" — ")
-      : copy.phone.sessions}
+      ? [fmt(copy.phone.current, { session: label || current.name, host: current.hostName }), label ? current.name : "", tags.length ? fmt(i18n.t.pdmux.pane.tags, { tags: tags.map((tag) => tag.name).join(", ") }) : "", notice ?? (phase !== "idle" ? i18n.t.pdmux.pane.phase[phase] : ""), copy.phone.sessions].filter(Boolean).join(" — ")
+      : [notice ?? "", copy.phone.sessions].filter(Boolean).join(" — ")}
     aria-haspopup="dialog"
     data-testid="phone-session-button"
     onclick={() => (open = true)}
   >
     {#if current?.activity?.ai}<SparklesIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{:else}<SquareTerminalIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{/if}
-    {#if tags.length > 0}
-      <!-- With tags the fit function shares the line between the name and the chips, and the host is left to the accessible name and the session sheet. -->
-      <PhoneHeadLabel name={label || current?.name || copy.phone.noSession} {tags} />
+    {#if tags.length > 0 || notice}
+      <!-- With tags or a notice the fit function shares the line: the name keeps its floor, the chips are
+           whole or "+N", the notice steps down to a word or its icon. With tags the host is left to the
+           accessible name and the session sheet. -->
+      <PhoneHeadLabel name={label || current?.name || copy.phone.noSession} {tags} host={current?.hostName ?? ""} notice={notice ? { text: notice, word: noticeWord(notice) } : null} />
     {:else}
       <span class="flex h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden" data-testid="phone-session-label">
         <span class="text-foreground max-w-full min-w-0 truncate text-sm leading-5 font-medium" data-testid="phone-session-name">{label || current?.name || copy.phone.noSession}</span>
         {#if current}<span class="text-muted-foreground text-xs leading-5 whitespace-nowrap" data-testid="phone-session-host">{current.hostName}</span>{/if}
       </span>
+      <ChevronDownIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
     {/if}
-    <ChevronDownIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-    {#if notice}
-      <!-- It gives way before the name does (a long "reconnecting" sentence once pushed the name to 0px). -->
-      <span class="text-status-danger ms-auto min-w-0 shrink-[100] truncate text-xs" title={notice} data-testid="phone-notice">{notice}</span>
-    {:else if current && phase !== "idle"}
+    {#if !notice && current && phase !== "idle"}
       <SessionPhaseMark {phase} iconOnly class="ms-auto" />
     {/if}
   </Button>

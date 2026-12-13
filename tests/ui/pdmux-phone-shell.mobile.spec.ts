@@ -243,8 +243,8 @@ test("[TC-PDUI-278] a named and tagged session shows its display name and whole 
     await ready(page, "/terminals");
     const head = page.getByTestId("phone-terminal-head");
     await expect(page.getByTestId("phone-session-name")).toHaveText(label);
-    // The relay on a worktree's port may flap a "reconnecting" notice that takes the line's width; it is not what is measured.
-    await page.addStyleTag({ content: "[data-testid='phone-notice'] { display: none !important; }" });
+    // A "reconnecting" notice may be on the line (the relay on a worktree's port flaps): it is part of
+    // the line's fit and steps down to its icon, so it is measured with the rest (`[TC-PDWEB-136]`).
     await expect(page.getByTestId("phone-session-tags")).toHaveAttribute("data-tags-ready", "true");
     const probe = await head.evaluate((element) => {
       const box = element.getBoundingClientRect();
@@ -262,8 +262,10 @@ test("[TC-PDUI-278] a named and tagged session shows its display name and whole 
           const name = element.querySelector<HTMLElement>("[data-testid='phone-session-name']")!;
           const tagsWidth = tagsBox.width;
           const last = tagsWidth > 0 ? tagsBox.right : name.getBoundingClientRect().right;
-          const chevron = element.querySelector("[data-testid='phone-session-button'] > svg:nth-of-type(2)")!.getBoundingClientRect();
-          return { unused: chevron.left - last, nameCut: name.scrollWidth > name.clientWidth + 0.5 };
+          // The next thing on the line: the chevron (the one mark the line may give up), else a notice, else the line's end.
+          const next = element.querySelector("[data-testid='phone-session-chevron']") ?? element.querySelector("[data-testid='phone-notice']");
+          const edge = next ? next.getBoundingClientRect().left : element.querySelector("[data-testid='phone-session-label']")!.getBoundingClientRect().right;
+          return { unused: edge - last, nameCut: name.scrollWidth > name.clientWidth + 0.5 };
         })(),
         more: more?.textContent ?? null,
         label: element.querySelector("[data-testid='phone-session-button']")?.getAttribute("aria-label") ?? "",
@@ -283,5 +285,72 @@ test("[TC-PDUI-278] a named and tagged session shows its display name and whole 
     if (probe.nameCut) expect(probe.unused, `${width}px: the cut name leaves ${probe.unused}px unused before the chevron`).toBeLessThanOrEqual(8.5);
     expect(probe.label, `${width}px: the accessible name lists every tag`).toContain(shown[shown.length - 1]!.name);
     await head.screenshot({ path: test.info().outputPath(`named-${width}-${shown.length}.png`) });
+  }
+});
+
+/**
+ * The header while the relay reconnects (2026-12-13, capture of this branch at 390x844 and 320x568).
+ * The notice sat after the label, and the label was a flex box with no basis: the notice took its
+ * whole sentence and the session's name got 0px in English and 28px in Korean. Now the notice is
+ * part of the line's fit (`fitPaneHead`): it steps down from the sentence to a word to its icon
+ * before the name goes under its 64px floor, and the button's name still carries the sentence.
+ */
+test("[TC-PDWEB-136] while the relay reconnects the header keeps the session's name, and the notice gives way first", async ({ page, request, baseURL }) => {
+  test.setTimeout(90_000);
+  const hosts = (await (await request.get("/api/hosts")).json()) as HostRow[];
+  const host = hosts.find((row) => row.online && row.enabled) ?? hosts.find((row) => row.enabled);
+  test.skip(!host, "no host to put a pane on");
+  // Every relay socket is closed as it opens: the relay retries, and the header says it is reconnecting.
+  await page.routeWebSocket(/\/terminal\/ws/, (socket) => socket.close());
+  await mockWorkflowsSwitch(page, false);
+  const tags = [
+    { name: "production", color: "#2563eb" },
+    { name: "on-call", color: "#2563eb" },
+    { name: "customer-facing", color: "#2563eb" },
+  ];
+  const cases = [
+    { label: "Checkout API release train for the storefront", tags },
+    { label: undefined, tags: [] },
+  ];
+  for (const language of ["en", "ko"] as const) {
+    await page.context().addCookies([{ name: "locale", value: language, url: baseURL! }]);
+    for (const shape of cases) {
+      const slot = { id: "phone-shell", hostId: host!.id, kind: "new", session: workerSession(), ...(shape.label ? { label: shape.label, tags: shape.tags } : {}) };
+      await writeLayout(request, { name: saved?.name ?? "default", isDefault: true, payload: { mode: "split4", page: 0, slots: [slot], focusId: slot.id, zoomId: null } });
+      for (const [width, height] of [[390, 844], [320, 568]] as const) {
+        await page.setViewportSize({ width, height });
+        await ready(page, "/terminals");
+        const where = `${language} ${width}px ${shape.tags.length ? "named and tagged" : "session name"}`;
+        const notice = page.getByTestId("phone-notice");
+        await expect(notice, `${where}: no reconnecting notice to measure`).toBeVisible({ timeout: 20_000 });
+        await expect(notice).toHaveAttribute("title", text(language, "dash.terminal.reconnecting"));
+        if (shape.tags.length) await expect(page.getByTestId("phone-session-tags")).toHaveAttribute("data-tags-ready", "true");
+        const probe = await page.getByTestId("phone-terminal-head").evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          const name = element.querySelector<HTMLElement>("[data-testid='phone-session-name']")!;
+          const notice = element.querySelector<HTMLElement>("[data-testid='phone-notice']")!;
+          const words = [...notice.querySelectorAll<HTMLElement>("span")];
+          const drawn = [...element.querySelectorAll("*")].filter((node) => !node.closest("[data-tags-measure]") && node.getClientRects().length > 0);
+          return {
+            name: name.getBoundingClientRect().width,
+            nameWhole: name.scrollWidth <= name.clientWidth + 0.5,
+            form: notice.getAttribute("data-form"),
+            noticeCut: words.some((word) => word.scrollWidth > word.clientWidth + 0.5),
+            noticeRight: notice.getBoundingClientRect().right,
+            chips: element.querySelectorAll("[data-testid='phone-session-tags'] .pdmux-pane-tag").length,
+            outside: drawn.filter((node) => { const r = node.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5; }).map((node) => node.getAttribute("class") ?? node.tagName),
+            label: element.querySelector("[data-testid='phone-session-button']")?.getAttribute("aria-label") ?? "",
+            right: element.querySelector("[data-testid='phone-session-label']")!.getBoundingClientRect().right,
+          };
+        });
+        await page.getByTestId("phone-terminal-head").screenshot({ path: test.info().outputPath(`reconnecting-${language}-${width}-${shape.tags.length}.png`) });
+        if (!probe.nameWhole) expect(probe.name, `${where}: the session's name is ${probe.name}px beside the ${probe.form} notice`).toBeGreaterThanOrEqual(63.5);
+        expect(probe.noticeCut, `${where}: the notice is cut (form ${probe.form})`).toBe(false);
+        expect(probe.noticeRight, `${where}: the notice runs out of the line`).toBeLessThanOrEqual(probe.right + 0.5);
+        if (shape.tags.length) expect(probe.chips, `${where}: the tags are gone, not even "+N"`).toBeGreaterThanOrEqual(1);
+        expect(probe.outside.filter((name) => !name.includes("text-muted-foreground")), `${where}: drawn outside the head`).toEqual([]);
+        expect(probe.label, `${where}: the button's name carries the notice`).toContain(text(language, "dash.terminal.reconnecting"));
+      }
+    }
   }
 });

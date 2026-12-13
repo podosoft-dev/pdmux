@@ -63,6 +63,10 @@
   the host, then the kind icon, then the pane's number make way first. On a touch tablet the 44px
   buttons left the head too little room, and the tags vanished with no "+N" while a mouse at the
   same size showed "+3".
+- While the terminal relay reconnects, the phone's header keeps the session's name: the notice
+  steps down from its sentence to a word to its icon first, and the header button's name carries
+  the sentence. The notice took the whole line, and the name had 0px in English at 390 and 320px
+  wide and 28px in Korean.
 - A session's activity says what an AI CLI is asking and how its last turn ended. While Claude
   Code or Codex waits, the host list carries the question with its options, the plan or the
   command a permission is for; once it is idle, whether the turn finished, failed or was
