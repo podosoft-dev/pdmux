@@ -482,7 +482,7 @@ All except the webhook need a session.
 | `GET` · `PUT { definition }` · `PATCH { enabled }` · `DELETE /workflows/:workflowId` | read; save a new version; turn on or off; delete (no open runs) |
 | `GET /workflows/:workflowId/versions` · `GET …/versions/:version` · `GET …/export` | versions; one version's definition; the current one as a file |
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
-| `POST /workflows/:workflowId/runs` `{ inputs }` | start a run (202). A person can start one while the workflow is turned off, to try it; a schedule or a webhook still starts nothing until it is turned on |
+| `POST /workflows/:workflowId/runs` `{ inputs }` | start a run (202). A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
 | `GET /workflows/runs?workflowId=&status=&limit=` · `GET /workflows/runs/:runId` | runs; one run with its steps |
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1) |

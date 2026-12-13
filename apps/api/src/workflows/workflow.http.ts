@@ -1,5 +1,6 @@
 import { Elysia } from "elysia";
 
+import { apiKeyOfSession } from "../auth/api-key-policy";
 import type { AuthSession } from "../auth/auth.service";
 import { AppException } from "../common/app-exception";
 import { dto } from "../common/dto";
@@ -248,9 +249,13 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       await assertEnabled(enabled);
       const input = dto(WorkflowRunDto, body ?? {});
       set.status = 202;
+      // ⚠ ONLY A PERSON SIGNED IN TRIES A TURNED-OFF WORKFLOW. A personal API key reaches
+      // this route too, and a key is held to what its MCP twin is: a workflow that is off
+      // stays off (`WORKFLOW_DISABLED`) until a person turns it on.
+      const allowDisabled = apiKeyOfSession(session) === null;
       // Input keys are recorded, their values are not: an input can be a prompt.
       return audit(pdmux, request, session, "workflow.run.request",
-        async () => ({ run: await service.runManual(resolveScopeId(session), params.workflowId, actorOf(session), input.inputs ?? {}, { allowDisabled: true }) }),
+        async () => ({ run: await service.runManual(resolveScopeId(session), params.workflowId, actorOf(session), input.inputs ?? {}, { allowDisabled }) }),
         (result) => ({ type: "workflow", id: params.workflowId, metadata: { runId: result.run.id, inputKeys: Object.keys(input.inputs ?? {}).slice(0, 32) } }));
     });
 };

@@ -27,7 +27,8 @@
 - `agent.wait` counts only what the run sent to its own session, answers included. Before, a
   prompt to another session on the same host held the wait back.
 - A person can run a turned-off workflow by hand to try it before turning it on. Its schedule and
-  webhook still start nothing, and an MCP key that may not approve is still refused.
+  webhook still start nothing, an MCP key that may not approve is still refused, and so is a
+  REST request made with a personal API key.
 - An imported workflow is saved turned off, so a scheduled one no longer starts firing the moment
   it is imported. The import dialog says so; turn the workflow on when it is ready.
 - A `host.exec` step can be marked "Only checks" (`readOnly`). A run that did nothing else sends no

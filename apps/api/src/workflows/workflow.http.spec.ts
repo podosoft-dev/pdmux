@@ -8,6 +8,7 @@ import type { DataSource } from "typeorm";
 
 import { WORKFLOW_SCHEMA } from "@pdmux/core";
 
+import { apiKeySessionRecord } from "../auth/api-key-policy";
 import { AppException } from "../common/app-exception";
 import type { AppContext } from "../core/services";
 import { ServiceRegistry } from "../core/services";
@@ -42,7 +43,7 @@ interface Fixture {
   db: DataSource;
   root: string;
   service: WorkflowsService;
-  state: { enabled: boolean };
+  state: { enabled: boolean; session: Record<string, unknown> };
   queued: string[];
   /** The `enabled` of each workflow the service asked the engine to arm a schedule for. */
   armed: boolean[];
@@ -89,11 +90,12 @@ async function fixture(): Promise<Fixture> {
     },
   } as unknown as WorkflowEngine;
   const service = new WorkflowsService(repos, engine);
-  const state = { enabled: true };
+  // The person signed in: an administrator of the fleet `ORG`.
+  const person = { user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } };
+  const state = { enabled: true, session: person as Record<string, unknown> };
   const services = new ServiceRegistry();
   services.register(PDMUX, { database: { assertReady: () => undefined }, audit: { record: async () => undefined, recordRequest: async () => undefined },
-    // The person signed in: an administrator of the fleet `ORG`.
-    auth: { requireSession: async () => ({ user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } }) } } as unknown as PdmuxServices);
+    auth: { requireSession: async () => state.session } } as unknown as PdmuxServices);
   services.register(WORKFLOWS, { service, engine, enabled: async () => state.enabled } as WorkflowServices);
   const app = new Elysia()
     .onError(({ error, set }) => {
@@ -205,5 +207,31 @@ describe("[TC-PDFLOW-055] an imported workflow is saved turned off", () => {
 
     const bad = await f.handle("/workflows/import", JSON.stringify({ ...document(), enabled: "yes" }));
     expect(bad.status).toBe(400);
+  });
+});
+
+describe("[TC-PDFLOW-066] a turned-off workflow is tried by hand only by a person", () => {
+  it("lets a signed-in person start it, and refuses the same request made with a personal API key", async () => {
+    const f = await fixture();
+    const owner = { id: "owner", name: "Owner", canManage: true };
+    const workflow = await f.service.create(ORG, owner, {
+      schema: WORKFLOW_SCHEMA,
+      name: "Off",
+      inputs: [],
+      nodes: [{ id: "start", type: "trigger.manual", config: {}, position: at }, { id: "later", type: "delay", config: { ms: 1_000 }, position: at }],
+      edges: [{ id: "e1", from: "start", to: "later", when: "success" }],
+    }, { enabled: false });
+
+    const person = await f.handle(`/workflows/${workflow.id}/runs`, "{}");
+    expect(person.status).toBe(202);
+    expect(f.queued).toHaveLength(1);
+
+    // The session a personal API key gets, as the auth layer builds it.
+    const keySession = apiKeySessionRecord({ keyId: "key-1", name: "ci", userId: "owner", tier: "write", scopes: [], organizationId: ORG }, new Date(Date.now() + 60_000));
+    f.state.session = { ...f.state.session, session: keySession };
+    const key = await f.handle(`/workflows/${workflow.id}/runs`, "{}");
+    expect(key.status).toBe(409);
+    expect(await key.json()).toEqual({ error: { code: "WORKFLOW_DISABLED" } });
+    expect(f.queued).toHaveLength(1);
   });
 });
