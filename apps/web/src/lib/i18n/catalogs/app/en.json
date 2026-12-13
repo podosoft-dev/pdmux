@@ -1561,6 +1561,30 @@
       "browserHelp": "Finish signing in in your default browser. This window closes when the connection is ready.",
       "openBrowser": "Open browser",
       "accountHelp": "Account and administrator settings open on the connected server in your browser."
+    },
+    "serverLink": {
+      "title": "Keep reachable when the app is closed",
+      "toggle": "Keep this computer reachable from the server when the app is closed",
+      "installs": "This installs a background service for your user account.",
+      "installsMac": "This installs a background service for your user account. macOS shows it under Login Items.",
+      "connected": "Running and connected to the server.",
+      "installed": "Installed, but not connected to the server right now.",
+      "notInstalled": "Not installed.",
+      "preparing": "Setting up. This waits for the first sync with the server.",
+      "off": "Off. The server can reach this computer only while the app runs.",
+      "signedOut": "Not installed. It is set up when you sign in to a server.",
+      "notTold": "Removed from this computer. The server could not be reached, so it may still list this computer as linked.",
+      "blocked": "Blocked by the server. A fleet manager can choose Allow again on this computer's host page on the server. Then turn this off and on again.",
+      "failed": "Not set up: {reason}",
+      "reasons": {
+        "DESKTOP_LINK_UNSUPPORTED": "the server does not support it. Update the server.",
+        "DESKTOP_LINK_SERVER_UNREACHABLE": "the server could not be reached. The app tries again later.",
+        "DESKTOP_LINK_SESSION_EXPIRED": "the server ended the sign-in. Sign in again.",
+        "DESKTOP_LINK_REFUSED": "the server refused it.",
+        "DESKTOP_LINK_INSTALL_FAILED": "the background service could not be installed.",
+        "DESKTOP_LINK_LOCAL_AGENT": "the local terminal is not ready.",
+        "DESKTOP_LINK_PLATFORM": "this operating system is not supported."
+      }
     }
   },
   "settingsDialog": {

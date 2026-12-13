@@ -41,3 +41,16 @@ export function desktopPreferences(): { read(): Promise<unknown>; save(value: un
   if (typeof window === "undefined") return undefined;
   return (window as Window & { pdmuxDesktop?: { preferences?: { read(): Promise<unknown>; save(value: unknown): Promise<unknown> } } }).pdmuxDesktop?.preferences;
 }
+
+/** The server link's status line (apps/desktop/src/server-link.ts). Never carries its token. */
+export type ServerLinkPhase = "off" | "signed-out" | "preparing" | "connected" | "installed" | "not-installed" | "blocked" | "error";
+export interface ServerLinkStatus { enabled: boolean; phase: ServerLinkPhase; code?: string; serverNotTold?: boolean }
+export interface DesktopServerLink { status(): Promise<ServerLinkStatus | undefined>; set(enabled: boolean): Promise<ServerLinkStatus | undefined> }
+export function desktopServerLink(): DesktopServerLink | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as Window & { pdmuxDesktop?: { serverLink?: DesktopServerLink } }).pdmuxDesktop?.serverLink;
+}
+export function desktopPlatform(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as Window & { pdmuxDesktop?: { platform?: string } }).pdmuxDesktop?.platform;
+}

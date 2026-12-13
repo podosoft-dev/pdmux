@@ -54,7 +54,8 @@ try {
     panel: (() => { const value = document.querySelector('[data-testid="desktop-connection"]')?.getBoundingClientRect(); return value ? { x: value.x, y: value.y, width: value.width, height: value.height } : null; })(),
   }));
   assert.ok(geometry.body.width <= geometry.viewport.width);
-  if (mode === "new") assert.equal(geometry.cards.length, 3);
+  // Local host, server, server link and conflicts (the server link card came with the link, 2026-12-13).
+  if (mode === "new") assert.equal(geometry.cards.length, 4);
   assert.ok(geometry.cards.every(card => card.content <= card.height + 1), "Cards must not clip their contents");
   await page.screenshot({ path: join(directory, `${mode}.png`) });
   if (mode === "new") { await page.locator('[data-testid="desktop-connection"]').evaluate(element => { element.scrollTop = element.scrollHeight; }); await page.screenshot({ path: join(directory, `${mode}-bottom.png`) }); }

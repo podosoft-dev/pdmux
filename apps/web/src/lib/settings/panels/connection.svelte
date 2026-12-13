@@ -19,6 +19,7 @@
   import { getI18n } from "#lib/i18n/index.js";
   import { desktopConnection } from "#lib/desktop.js";
   import LocalHostCard from "#lib/desktop/local-host-card.svelte";
+  import ServerLinkCard from "#lib/desktop/server-link-card.svelte";
   import PageHeading from "#lib/dashboard/components/page-heading.svelte";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import type { ConnectionPanelData } from "../types.js";
@@ -80,6 +81,7 @@
         {#if failed || data.status.error}<p class="text-status-danger text-sm" role="alert">{i18n.t.desktop.failed}</p>{/if}
       </Card.Content>
     </Card.Root>
+    <ServerLinkCard />
     <Card.Root class="shrink-0">
       <Card.Header><Card.Title class="flex items-center gap-1">{i18n.t.desktop.conflicts}<InfoHint label={i18n.t.desktop.conflicts} text={i18n.t.desktop.conflictDescription} /></Card.Title></Card.Header>
       <Card.Content>
