@@ -43,8 +43,13 @@ export interface FileLinkOptions {
 
 /** How long the pointer rests on a line before its paths are asked about. */
 export const FILE_LINK_REST_MS = 120;
-/** How long an answer (a miss as well) is trusted. */
+/** How long a confirmed file is trusted. */
 export const FILE_LINK_CACHE_MS = 15_000;
+/**
+ * How long a miss is trusted. Shorter: a host that did not answer in time is reported as "no
+ * file" for every path, and a file the program is about to write is a miss for a moment.
+ */
+export const FILE_LINK_MISS_MS = 3_000;
 /**
  * How long a plain click waits for a second one before it opens.
  *
@@ -112,7 +117,7 @@ export function installFileLinks(
 	const cached = (path: string): { file: string | null } | undefined => {
 		const entry = cache.get(path);
 		if (!entry) return undefined;
-		if (now() - entry.at > FILE_LINK_CACHE_MS) {
+		if (now() - entry.at > (entry.file === null ? FILE_LINK_MISS_MS : FILE_LINK_CACHE_MS)) {
 			cache.delete(path);
 			return undefined;
 		}

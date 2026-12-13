@@ -406,9 +406,11 @@
 	 * The slot a file question is about: the session this connection is actually attached to,
 	 * which for a pane opened by name is only known once the host has said.
 	 */
-	const linkSlot = $derived<TerminalSlot>(resolvedSessionId && !resolvedSlot.sessionId
-		? { ...resolvedSlot, sessionId: resolvedSessionId }
-		: resolvedSlot);
+	const linkSlot = $derived<TerminalSlot>(!resolvedSessionId || resolvedSlot.sessionId || resolvedSlot.tmuxId
+		? resolvedSlot
+		: slot.backend === 'native'
+			? { ...resolvedSlot, sessionId: resolvedSessionId }
+			: { ...resolvedSlot, tmuxId: resolvedSessionId });
 	$effect(() => {
 		void surfaceTick;
 		const enabled = resolveFiles !== undefined && onOpenFile !== undefined;

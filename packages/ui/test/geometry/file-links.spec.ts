@@ -88,6 +88,28 @@ test.describe('[TC-NEW-F2-2] printed file paths are links in the real terminal',
 		expect((await state(page)).requests).toEqual([['file11.ts']]);
 	});
 
+	test('a miss is trusted for a moment only, a confirmed file for longer', async ({ page }) => {
+		await print(page, ['later.ts', 'kept.ts', ''], { 'kept.ts': 'p/kept.ts' });
+		const visit = async (row: number) => {
+			await hover(page, 2, 2);
+			await page.waitForTimeout(50);
+			await hover(page, 2, row);
+			await page.waitForTimeout(400);
+		};
+		await visit(0);
+		await visit(1);
+		await visit(0);
+		await visit(1);
+		// Inside the miss window nothing is asked again.
+		expect((await state(page)).requests).toEqual([['later.ts'], ['kept.ts']]);
+		await page.waitForTimeout(3_000);
+		await visit(0);
+		await visit(1);
+		// After it the miss is asked about again (a host that timed out answers all-null); the
+		// confirmed file is still known.
+		expect((await state(page)).requests).toEqual([['later.ts'], ['kept.ts'], ['later.ts']]);
+	});
+
 	test('a plain click opens the file at its line and sends the shell nothing', async ({ page }) => {
 		await print(page, ['error in src/app.ts:12:5 now'], { 'src/app.ts': 'proj/src/app.ts' });
 		await hover(page, 12, 0);
