@@ -35,6 +35,7 @@
   import { provideHostEditor } from "#lib/hosts/host-editor.svelte.js";
   import ShellSessionList from "#lib/dashboard/components/shell-session-list.svelte";
   import ShellRail from "#lib/dashboard/components/shell-rail.svelte";
+  import { rememberShell } from "#lib/dashboard/shell-cookie.js";
   import { selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
   import { DASHBOARD_PATH, TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
   import PhoneTabs, { type PhoneTab } from "#lib/dashboard/components/phone-tabs.svelte";
@@ -282,7 +283,9 @@
   // current route did not render.
   const view = $derived(onTerminals ? shell.view : "page");
   /** Same breakpoint as the dashboard page: below it one region is shown at a time. */
-  const stacked = new MediaQuery(SHELL_STACKED_QUERY, untrack(() => data.phoneHint));
+  const stacked = new MediaQuery(SHELL_STACKED_QUERY, untrack(() => data.shellHint));
+  // The server's next first paint starts from what this device measured (`SHELL_COOKIE`).
+  $effect(() => rememberShell(stacked.current));
   /**
    * The desktop shell below 1200px: the list and the docks open OVER the terminals (`styles.css`, the overlay
    * range), so a pane keeps its width whatever opens. The list there floats from the toolbar's

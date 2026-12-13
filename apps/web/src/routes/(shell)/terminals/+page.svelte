@@ -140,7 +140,7 @@
   // `untrack`: the hint is a SEED for the first render, deliberately not reactive — the
   // live media query is what may change afterwards, and re-seeding from a loader re-run
   // would fight it.
-  const stacked = new MediaQuery(SHELL_STACKED_QUERY, untrack(() => data.phoneHint));
+  const stacked = new MediaQuery(SHELL_STACKED_QUERY, untrack(() => data.shellHint));
   /** The desktop slab wears the terminal theme the user chose: one surface, head and terminal. */
   const slabTheme = $derived.by(() => {
     const theme = terminalPreferences.value.theme;

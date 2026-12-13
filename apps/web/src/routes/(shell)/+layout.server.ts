@@ -2,7 +2,8 @@ import type { DesktopStatusView } from "#lib/desktop.js";
 import { redirect } from "@sveltejs/kit";
 import type { LayoutServerLoad } from "./$types";
 import { requireBackendAvailable } from "#lib/server/guards.js";
-import { looksLikePhone } from "#lib/server/phone-hint.js";
+import { looksLikePhone, stackedShellHint } from "#lib/server/phone-hint.js";
+import { SHELL_COOKIE } from "#lib/dashboard/shell-cookie.js";
 import { hostsAddress } from "#lib/settings/settings-state.svelte.js";
 import { FLEET_SETTING_FALLBACK } from "#lib/dashboard/fleet-settings.js";
 import { activeLayoutCookie } from "#lib/dashboard/layout-store.js";
@@ -114,6 +115,8 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch, request, cook
     hostsOk: hosts.ok,
     /** First-paint hint only — see `looksLikePhone`. The media query owns this after hydration. */
     phoneHint: looksLikePhone(request),
+    /** First-paint hint for the shell — see `stackedShellHint`. The media query owns it after hydration. */
+    shellHint: stackedShellHint(request, cookies.get(SHELL_COOKIE)),
     prefs: prefs.value,
     prefsOk: prefs.ok,
     /** The layout this device chose (per user, see `activeLayoutCookie`); null opens the default. */

@@ -9,6 +9,8 @@
   instead of the phone's: the phone shell is now for windows narrower than 600px, or narrower than
   900px and at most 480px tall (a phone held sideways). On a touch screen the rail and toolbar
   controls are 44px, and the toolbar folds its split buttons into one menu when the row is narrow.
+  The server remembers which shell a device measured (`pdmux_shell` cookie), so a phone user agent
+  on a wide screen is drawn right from the first paint.
 
 ## 0.21.0
 

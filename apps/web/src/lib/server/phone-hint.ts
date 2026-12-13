@@ -1,3 +1,5 @@
+import { parseShellCookie } from "#lib/dashboard/shell-cookie.js";
+
 /**
  * A first-paint guess at whether the request came from a phone.
  *
@@ -23,4 +25,18 @@ export function looksLikePhone(request: Request): boolean {
   const hint = request.headers.get("sec-ch-ua-mobile");
   if (hint) return hint === "?1";
   return /Android|iPhone|iPod|Mobile|Windows Phone/i.test(request.headers.get("user-agent") ?? "");
+}
+
+/**
+ * The first-paint guess for the SHELL (rail and pane grid, or the phone's tabs and one pane).
+ *
+ * The shell's rule has a height in it and a width below the phone's (`SHELL_STACKED_QUERY`), so a
+ * user agent cannot tell it: an unfolded foldable phone has a phone's user agent and the desktop
+ * shell. What this device's own media query resolved to last time (`SHELL_COOKIE`) comes first;
+ * the user-agent guess only answers a device that has not said yet.
+ */
+export function stackedShellHint(request: Request, cookie: string | undefined): boolean {
+  const remembered = parseShellCookie(cookie);
+  if (remembered) return remembered === "stacked";
+  return looksLikePhone(request);
 }

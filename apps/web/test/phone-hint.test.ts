@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 // answers 500 for any name outside its own vocabulary — this helper was exported from
 // `+layout.server.ts` purely so this test could reach it, and that export took `/hosts`
 // down with `Invalid export 'looksLikePhone'`.
-import { looksLikePhone } from "../src/lib/server/phone-hint";
+import { looksLikePhone, stackedShellHint } from "../src/lib/server/phone-hint";
 
 /**
  * The seed for the narrow-screen decision on the very first render.
@@ -43,5 +43,17 @@ describe("[TC-PDWEB-007] the first paint is seeded with the device's own hint", 
     // The safe default: the wide layout is what the saved split describes, and a wrong
     // guess costs one reflow — exactly what every request used to cost.
     expect(looksLikePhone(request({}))).toBe(false);
+  });
+
+  it("takes the shell this device measured before the user agent", () => {
+    // An unfolded foldable phone: a phone's user agent and the desktop shell. Its own media
+    // query said so last time, and the server draws that instead of guessing from the agent.
+    const phone = request({ "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148" });
+    expect(stackedShellHint(phone, "wide")).toBe(false);
+    expect(stackedShellHint(request({ "sec-ch-ua-mobile": "?0" }), "stacked")).toBe(true);
+    // No answer, or one it does not know: the user-agent guess.
+    expect(stackedShellHint(phone, undefined)).toBe(true);
+    expect(stackedShellHint(phone, "tablet")).toBe(true);
+    expect(stackedShellHint(request({}), undefined)).toBe(false);
   });
 });

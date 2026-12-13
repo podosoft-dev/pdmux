@@ -18,6 +18,8 @@ import { mockHost } from "../helpers/fleet";
 
 const IPAD_UA =
   "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+const PHONE_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 
 /** The longest names the list and the toolbar meet. */
 const LONG = mockHost("tablet-build-server-with-a-very-long-name-for-the-column-0001", {
@@ -224,4 +226,24 @@ test("[TC-PDWEB-135] a narrow or short window keeps the phone shell, and crossin
     expect(await sameDocument(), `${width}x${height}: the same document`).toBe(true);
   }
   expect((await readLayout(request))?.payload.mode, "the saved split").toBe("split2");
+});
+
+test("[TC-PDWEB-135] the server draws the shell the device measured, not the one its user agent suggests", async ({ page }) => {
+  test.setTimeout(60_000);
+  // The device writes what its media query resolved to.
+  await page.setViewportSize({ width: 890, height: 626 });
+  await ready(page, "/terminals");
+  await expect.poll(() => page.evaluate(() => document.cookie.split("; ").find((entry) => entry.startsWith("pdmux_shell=")) ?? "")).toBe("pdmux_shell=wide");
+
+  // A phone's user agent with that answer: the server's HTML already has the rail and the toolbar.
+  const remembered = await (await page.request.get("/terminals", { headers: { "user-agent": PHONE_UA } })).text();
+  expect(remembered).toContain('data-testid="shell-rail"');
+  expect(remembered).toContain('data-testid="terminal-toolbar"');
+  expect(remembered).not.toContain('data-pdmux-region="phone-head"');
+
+  // Without it the user-agent guess still applies.
+  await page.context().clearCookies({ name: "pdmux_shell" });
+  const guessed = await (await page.request.get("/terminals", { headers: { "user-agent": PHONE_UA } })).text();
+  expect(guessed).not.toContain('data-testid="shell-rail"');
+  expect(guessed).toContain('data-pdmux-region="phone-head"');
 });

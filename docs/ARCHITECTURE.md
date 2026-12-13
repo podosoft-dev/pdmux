@@ -518,6 +518,14 @@ queries, and a package contract test compares the two. 900 px stays the breakpoi
 compactness (full-screen popups, two-row page headers): inside the desktop shell from 600 to 899 px
 the content beside the rail is 544 to 843 px, and the compact variants are the ones built for that.
 
+The server cannot evaluate a media query, so it guesses the shell for the first paint. The device's own
+answer comes first: the client writes the shell its media query resolved to in the `pdmux_shell` cookie
+(`wide` or `stacked`; first party, `Path=/`, `SameSite=Lax`, one year, nothing secret), and the shell
+layout reads it before it falls back to the user agent (`sec-ch-ua-mobile`, then a phone user agent).
+Without it an unfolded foldable phone, whose user agent is a phone's, received the phone's markup inside
+the desktop stylesheet on every load and changed shell when it hydrated; with it only the first visit
+does.
+
 ---
 
 ## 8. Test architecture
