@@ -257,6 +257,50 @@ export const aiProgramsSchema = z.object({
 });
 export type AiPrograms = z.infer<typeof aiProgramsSchema>;
 
+/**
+ * Caps on program notifications in a heartbeat. The text caps count Unicode code points,
+ * as zod's `max` and JSON Schema's `maxLength` both do: an emoji outside the BMP is one,
+ * a joined emoji sequence is several. The agent cuts to them on a code point boundary
+ * before sending, because over any of them the whole heartbeat is rejected.
+ */
+export const SESSION_NOTICE_CAPS = {
+	/** The most notices one heartbeat carries; the agent sends the rest in the next. */
+	maxPerHeartbeat: 16,
+	titleMaxChars: 120,
+	bodyMaxChars: 400,
+} as const;
+
+/**
+ * A notification a program in a terminal raised: OSC 9, OSC 777 `notify`, OSC 99 (the
+ * kitty protocol) or a bell. The host agent captures it whether or not anyone is
+ * viewing the terminal, so a person can be told about it elsewhere.
+ *
+ * ⚠ THE TEXT IS THE PROGRAM'S, AND UNTRUSTED. The agent sends plain text only, with
+ * control characters removed and invalid UTF-8 replaced; a reader still renders it as
+ * text, never as markup.
+ *
+ * Delivery is at least once: the agent keeps a notice until a heartbeat carrying it
+ * was written to the socket, so a reader dedupes on (`session`, `at`, `source`, text).
+ */
+export const sessionNoticeSchema = z.object({
+	/**
+	 * The session's key as in `heartbeat.sessions[]`: `sessionId` for a native session,
+	 * `tmuxId` for a tmux session. The session may already have ended.
+	 */
+	session: z.string().min(1).max(128),
+	/** Milliseconds since the epoch on the host, when the program raised it. */
+	at: z.number().int().nonnegative(),
+	/**
+	 * How the program raised it: `osc9`, `osc777`, `osc99` or `bell` today. ⚠ AN OPEN
+	 * STRING, NOT AN ENUM: a source a newer agent adds must reach an older server as data,
+	 * not as a rejected heartbeat.
+	 */
+	source: z.string().min(1).max(16),
+	title: z.string().max(SESSION_NOTICE_CAPS.titleMaxChars).optional(),
+	body: z.string().max(SESSION_NOTICE_CAPS.bodyMaxChars).optional(),
+});
+export type SessionNotice = z.infer<typeof sessionNoticeSchema>;
+
 export const heartbeatSchema = z.object({
 	ts: epochSeconds,
 	resource: resourceSchema.prefault({}),
@@ -287,6 +331,12 @@ export const heartbeatSchema = z.object({
 	cloudflared: cloudflaredStatusSchema.prefault({ state: 'off', version: null, errorCode: null }),
 	/** A newer look at the installed AI CLIs; absent when there is nothing new since `hello`. */
 	aiPrograms: aiProgramsSchema.optional(),
+	/**
+	 * Notifications programs raised since the last heartbeat that carried them. Absent
+	 * when there are none, and from agents older than the field; an older server strips
+	 * it. A notice triggers an early heartbeat, so it does not wait out the interval.
+	 */
+	notices: z.array(sessionNoticeSchema).max(SESSION_NOTICE_CAPS.maxPerHeartbeat).optional(),
 });
 export type Heartbeat = z.infer<typeof heartbeatSchema>;
 

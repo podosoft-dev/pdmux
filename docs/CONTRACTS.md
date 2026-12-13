@@ -141,6 +141,18 @@ Carries resources, sessions, agent usage and service probes in one frame.
   keeps the last one it got — absence in a heartbeat is "nothing new", not "uninstalled".
   It is a field and not a frame of its own because an unknown frame type fails the
   discriminated union on an older server, while an unknown field is stripped.
+- `notices` (optional) carries notifications programs in terminals raised: OSC 9, OSC 777
+  `notify`, OSC 99 and the bell (see [`NATIVE-SESSIONS.md`](NATIVE-SESSIONS.md), "Program
+  notifications"). Each is `{ session, at, source, title?, body? }`: `session` is the key the
+  session has in `sessions[]` (`sessionId` for a native session, `tmuxId` for tmux), `at` is
+  milliseconds on the host, `source` is an **open string** (`osc9`, `osc777`, `osc99`, `bell`
+  today) so a new source is data to an older server, not a rejected beat. At most 16 per
+  heartbeat (`SESSION_NOTICE_CAPS`); title at most 120 and body at most 400 code points, plain
+  text with control characters removed. A notice triggers an early heartbeat. The agent keeps
+  it until a heartbeat carrying it was written to the socket and drops it after two minutes
+  unsent, so delivery is **at least once** and a reader dedupes. A server built before the
+  field strips it (checked with a real parse against the 0.20.1 contract) and keeps the rest
+  of the beat, so the agent sends it to every server without a capability in `welcome`.
 
 ### Usage windows
 

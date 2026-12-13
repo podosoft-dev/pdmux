@@ -2618,6 +2618,13 @@
           "maxItems": 128,
           "type": "array"
         },
+        "notices": {
+          "items": {
+            "$ref": "#/$defs/sessionNotice"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
         "resource": {
           "$ref": "#/$defs/resource",
           "default": {}
@@ -3086,6 +3093,39 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "sessionNotice": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "body": {
+          "maxLength": 400,
+          "type": "string"
+        },
+        "session": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "source": {
+          "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 120,
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "at",
+        "source"
       ],
       "type": "object"
     },

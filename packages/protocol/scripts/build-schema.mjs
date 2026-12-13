@@ -75,6 +75,9 @@ const CONSTANT_NAMES = [
 	'EXEC_OUTPUT_MAX',
 	'MIN_SUPPORTED_AGENT',
 	'PROTOCOL_VERSION',
+	// The agent cuts notice text and batches to these; over any of them the whole
+	// heartbeat is rejected.
+	'SESSION_NOTICE_CAPS',
 	'TERMINAL_WS_PATH',
 ];
 

@@ -357,6 +357,27 @@ type Heartbeat struct {
 	// AIPrograms is a newer look at the installed AI CLIs. nil omits the key,
 	// which says "nothing new since hello" — the server keeps what it has.
 	AIPrograms *AiPrograms `json:"aiPrograms,omitempty"`
+	// Notices are notifications programs raised since the last heartbeat that
+	// carried them. nil omits the key, which is what a beat with none sends;
+	// an older server strips it anyway.
+	//
+	// ⚠ THE CAPS ARE REJECTIONS, NOT TRUNCATIONS: more than
+	// SessionNoticeCapsMaxPerHeartbeat, or a title or body longer than its cap in
+	// runes (zod and JSON Schema count code points), fails the whole heartbeat.
+	Notices *[]SessionNotice `json:"notices,omitempty"`
+}
+
+// SessionNotice is one notification a program in a terminal raised (OSC 9,
+// OSC 777, OSC 99 or a bell). Session is the session's key as in Sessions:
+// SessionID for a native session, TmuxID for tmux. At is Unix milliseconds on
+// the host. Source is an open string. Title and Body are plain text; nil
+// omits them (a bell has neither).
+type SessionNotice struct {
+	Session string  `json:"session"`
+	At      int64   `json:"at"`
+	Source  string  `json:"source"`
+	Title   *string `json:"title,omitempty"`
+	Body    *string `json:"body,omitempty"`
 }
 
 // AiPrograms is the AI CLIs installed on the host, as of one look. Absent (a

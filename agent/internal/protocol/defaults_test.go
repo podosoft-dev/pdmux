@@ -77,6 +77,7 @@ var objectDefs = map[string]objectUnderTest{
 	"aiPrograms":             {func() any { return new(AiPrograms) }, func() any { v := NewAiPrograms(); return &v }},
 	"muxActivity":            {func() any { return new(MuxActivity) }, func() any { v := NewMuxActivity(); return &v }},
 	"muxSession":             {func() any { return new(MuxSession) }, func() any { v := NewMuxSession(); return &v }},
+	"sessionNotice":          {func() any { return new(SessionNotice) }, func() any { v := NewSessionNotice(); return &v }},
 	"repoSnapshot":           {func() any { return new(RepoSnapshot) }, func() any { v := NewRepoSnapshot(); return &v }},
 	"resource":               {func() any { return new(Resource) }, func() any { v := NewResource(); return &v }},
 	"serviceProbe":           {func() any { return new(ServiceProbe) }, func() any { v := NewServiceProbe(); return &v }},

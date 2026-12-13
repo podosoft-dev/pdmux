@@ -1529,6 +1529,33 @@ func (x *ServiceProbe) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewSessionNotice returns a new SessionNotice, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewSessionNotice() SessionNotice {
+	var value SessionNotice
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero SessionNotice.
+func (x *SessionNotice) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so SessionNotice inside a list is defaulted exactly like one at the root.
+func (x *SessionNotice) UnmarshalJSON(data []byte) error {
+	*x = SessionNotice{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain SessionNotice
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewTerminalTarget returns a new TerminalTarget, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero

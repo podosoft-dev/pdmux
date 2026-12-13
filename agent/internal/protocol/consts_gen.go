@@ -10,19 +10,22 @@ package protocol
 // before anything crosses the wire.
 
 const (
-	AgentCloseHostDeleted  = 4004
-	AgentCloseHostDisabled = 4002
-	AgentCloseReplaced     = 4000
-	AgentCloseTokenRevoked = 4003
-	AgentKeyHeader         = "x-api-key"
-	AgentWSPath            = "/agent/ws"
-	AiProgramModelsMax     = 64
-	DiffCapsMaxBytes       = 200000
-	DiffCapsMaxFileLines   = 800
-	DiffCapsMaxLineChars   = 500
-	DispatchTextMax        = 4084
-	ExecOutputMax          = 64000
-	MinSupportedAgent      = "0.1.0-0"
-	ProtocolVersion        = 1
-	TerminalWSPath         = "/terminal/ws"
+	AgentCloseHostDeleted            = 4004
+	AgentCloseHostDisabled           = 4002
+	AgentCloseReplaced               = 4000
+	AgentCloseTokenRevoked           = 4003
+	AgentKeyHeader                   = "x-api-key"
+	AgentWSPath                      = "/agent/ws"
+	AiProgramModelsMax               = 64
+	DiffCapsMaxBytes                 = 200000
+	DiffCapsMaxFileLines             = 800
+	DiffCapsMaxLineChars             = 500
+	DispatchTextMax                  = 4084
+	ExecOutputMax                    = 64000
+	MinSupportedAgent                = "0.1.0-0"
+	ProtocolVersion                  = 1
+	SessionNoticeCapsBodyMaxChars    = 400
+	SessionNoticeCapsMaxPerHeartbeat = 16
+	SessionNoticeCapsTitleMaxChars   = 120
+	TerminalWSPath                   = "/terminal/ws"
 )

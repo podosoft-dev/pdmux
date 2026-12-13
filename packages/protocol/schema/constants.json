@@ -16,6 +16,11 @@
   "EXEC_OUTPUT_MAX": 64000,
   "MIN_SUPPORTED_AGENT": "0.1.0-0",
   "PROTOCOL_VERSION": 1,
+  "SESSION_NOTICE_CAPS": {
+    "bodyMaxChars": 400,
+    "maxPerHeartbeat": 16,
+    "titleMaxChars": 120
+  },
   "TERMINAL_WS_PATH": "/terminal/ws",
   "_generated": {
     "command": "bun run --cwd packages/protocol schema:build",

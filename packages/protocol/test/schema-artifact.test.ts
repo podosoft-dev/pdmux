@@ -36,6 +36,7 @@ import {
 	EXEC_OUTPUT_MAX,
 	MIN_SUPPORTED_AGENT,
 	PROTOCOL_VERSION,
+	SESSION_NOTICE_CAPS,
 	TERMINAL_WS_PATH,
 } from '../src/index.js';
 import * as protocol from '../src/index.js';
@@ -111,6 +112,7 @@ const EXPECTED_DEFS = [
 	'repoSnapshot',
 	'resource',
 	'serviceProbe',
+	'sessionNotice',
 	'terminalClientFrame',
 	'terminalServerFrame',
 	'terminalTarget',
@@ -229,6 +231,7 @@ describe('[TC-PDPROTO-013] the generated constants artefact', () => {
 			EXEC_OUTPUT_MAX,
 			MIN_SUPPORTED_AGENT,
 			PROTOCOL_VERSION,
+			SESSION_NOTICE_CAPS,
 			TERMINAL_WS_PATH,
 		});
 		// Spelled out as well as compared, so a rename in src cannot quietly rename
