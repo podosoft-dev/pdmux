@@ -251,6 +251,8 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			args: { kind: 'templates', maxLength: 64 },
 			cwd: { kind: 'template', maxLength: 1024 },
 			execTimeoutMs: { kind: 'number', min: 1_000, max: 600_000 },
+			// A command that only checks: a run that did nothing else is not announced (run-acts.ts).
+			readOnly: { kind: 'boolean' },
 		},
 	},
 	approval: {

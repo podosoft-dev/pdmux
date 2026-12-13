@@ -82,7 +82,7 @@ fills in a form for it.
 | `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent it | `state`, `since`, `model` |
 | `session.screen` | reads the session's screen | `lines` |
 | `lease.release` | gives the session back | `released` |
-| `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command` | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
+| `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below) | `decision`, `decidedBy` |
 | `notify` | sends a notification (`title`, `message`, `level`) wherever the notification rules send the `workflow.notify` event (below) | `title` |
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
@@ -481,7 +481,7 @@ until something reports it:
 | `accountOf(host, program)` — the account a CLI uses | no account slot is held |
 | `coresOf(host)` — the CPU count | the load gate uses CPU percent |
 | `notifier` — where a `notify` goes | `notify` is skipped. With PodoKit's notifier it is the `workflow.notify` event |
-| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A button pressed after the approval was answered elsewhere says who answered it and what, and decides nothing; the decision records which button answered it (`via` `telegram` or `link`). A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, a `GET` request, `condition`, `delay`) sends no started or succeeded notice; failures are always sent |
+| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A button pressed after the approval was answered elsewhere says who answered it and what, and decides nothing; the decision records which button answered it (`via` `telegram` or `link`). A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, a `GET` request, `condition`, `delay`, a `host.exec` with `readOnly: true`) sends no started or succeeded notice; failures are always sent |
 
 **One API replica.** Like session dispatch, the engine relies on the agent sockets and command
 answers held in the API process.

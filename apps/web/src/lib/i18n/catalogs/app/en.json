@@ -1951,6 +1951,9 @@
       "close": "Close",
       "variables": "Values you can use"
     },
+    "fieldHints": {
+      "readOnly": "A run that did nothing but this step sends no started or succeeded notice. A failure still notifies."
+    },
     "fields": {
       "cron": "Schedule (cron)",
       "timezone": "Time zone",
@@ -1970,6 +1973,7 @@
       "submit": "Press Enter after pasting",
       "command": "Command",
       "args": "Arguments",
+      "readOnly": "Only checks",
       "execTimeoutMs": "Command time limit (ms)",
       "title": "Title",
       "message": "Message",

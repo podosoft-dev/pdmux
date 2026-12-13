@@ -1951,6 +1951,9 @@
       "close": "닫기",
       "variables": "쓸 수 있는 값"
     },
+    "fieldHints": {
+      "readOnly": "이 단계만 실행된 실행은 시작과 성공을 알리지 않습니다. 실패는 알립니다."
+    },
     "fields": {
       "cron": "일정(cron)",
       "timezone": "시간대",
@@ -1970,6 +1973,7 @@
       "submit": "붙여넣은 뒤 Enter 누르기",
       "command": "명령",
       "args": "인자",
+      "readOnly": "확인만 하는 명령",
       "execTimeoutMs": "명령 시간 제한(ms)",
       "title": "제목",
       "message": "메시지",

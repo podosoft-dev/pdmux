@@ -263,6 +263,10 @@
 
 {#snippet hint(spec: FieldSpec)}
   {@const constraint = constraintText(spec.field, copy)}
+  {@const explained = (copy.fieldHints as Record<string, string>)[spec.name]}
+  {#if explained}
+    <p class="text-muted-foreground text-xs" data-testid="workflow-field-hint">{explained}</p>
+  {/if}
   {#if constraint && TYPED_WIDGETS.has(spec.widget)}
     <p class="text-muted-foreground text-xs">{constraint}</p>
   {/if}

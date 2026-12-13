@@ -157,6 +157,12 @@ describe('workflow definition', () => {
 		expect(issues.find((issue) => issue.nodeId === 'tests')).toMatchObject({ code: 'FIELD_INVALID', path: 'nodes[5].config.command' });
 	});
 
+	it('[TC-PDNOTIFY-032] a command may say it only checks, and only with a boolean', () => {
+		const tests = (value: unknown) => issuesOf(mutate((d) => { (d.nodes[5] as { config: Record<string, unknown> }).config.readOnly = value; }));
+		expect(tests(true).filter((issue) => issue.nodeId === 'tests')).toEqual([]);
+		expect(tests('yes').find((issue) => issue.nodeId === 'tests')).toMatchObject({ code: 'FIELD_INVALID', path: 'nodes[5].config.readOnly' });
+	});
+
 	it('[TC-PDFLOW-001] a session node with two picks before it must name one', () => {
 		const issues = issuesOf(mutate((d) => {
 			d.nodes.push({ id: 'pick2', type: 'session.pick', config: { want: 'idle' }, position: at });

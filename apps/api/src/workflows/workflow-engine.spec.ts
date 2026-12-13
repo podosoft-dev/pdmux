@@ -1927,14 +1927,18 @@ describe("[TC-PDNOTIFY-010] a run that only looked is not announced", () => {
     expect(eventsOf(sent, run.id)).toEqual(["workflow.approval.requested", "workflow.approval.decided", "workflow.run.started", "workflow.run.succeeded"]);
   });
 
-  it("acts for every node type it does not know to only look", () => {
+  it("[TC-PDNOTIFY-032] acts for every node type it does not know to only look", () => {
     expect(nodeActs({ type: "trigger.schedule", config: {} })).toBe(false);
     for (const type of ["condition", "delay", "issue.find"]) expect(nodeActs({ type, config: {} }), type).toBe(false);
     expect(nodeActs({ type: "http.request", config: { method: "GET" } })).toBe(false);
     for (const method of ["POST", "PUT", "PATCH", "DELETE"]) expect(nodeActs({ type: "http.request", config: { method } }), method).toBe(true);
-    for (const type of ["issue.update", "host.exec", "approval", "notify", "session.pick", "agent.start", "agent.prompt", "agent.wait", "session.screen", "lease.release", "some.future"]) {
+    for (const type of ["issue.update", "approval", "notify", "session.pick", "agent.start", "agent.prompt", "agent.wait", "session.screen", "lease.release", "some.future"]) {
       expect(nodeActs({ type, config: {} }), type).toBe(true);
     }
+    // [TC-PDNOTIFY-032] A command only looks when its author said so.
+    expect(nodeActs({ type: "host.exec", config: { readOnly: true } })).toBe(false);
+    expect(nodeActs({ type: "host.exec", config: { readOnly: false } })).toBe(true);
+    expect(nodeActs({ type: "host.exec", config: {} })).toBe(true);
     const nodes = [{ id: "look", type: "condition", config: {}, position: at }];
     expect(stepActs({ nodeId: "look", decision: null }, { nodes })).toBe(false);
     expect(stepActs({ nodeId: "gone", decision: null }, { nodes })).toBe(true);
