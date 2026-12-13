@@ -243,9 +243,14 @@ confirms a path. Answers are cached 15 s, misses 3 s.
 
 The app answers `resolveFiles` with `GET /api/hosts/:hostId/files/resolve?session=<sessionId or
 tmuxId>&path=…` (never the session's name; a session with neither id has no links) and opens the
-file viewer (`DESIGN.md`, Popups). A host whose agent is too old (409 `HOST_FILES_UNSUPPORTED`) is
-not asked again until its agent version changes; after a 429 the app stops asking for at least the
-`Retry-After`.
+file viewer. A host whose agent is too old (409 `HOST_FILES_UNSUPPORTED`) is not asked again until
+its agent version changes; after a 429 the app stops asking for at least the `Retry-After`.
+
+The **file viewer** is pdmux's own popup, beside the four kinds `DESIGN.md` (Popups) names: one
+file, read-only, opened from a path a terminal printed. It is centred, at most 960px wide and
+`min(80vh, 900px)` high, and the whole screen on a phone. It holds no list, opens nothing on top
+of itself (another link replaces what it shows), and its controls are ghost icon buttons, 44px on
+a phone. "Open in Files" closes it and lets the files dock show the file where it lives.
 
 The optional `TerminalSurface.setAppearance(preferences)` updates font, palette and cursor options
 without replacing its buffer. A factory that changes rendering after connection creation can expose
