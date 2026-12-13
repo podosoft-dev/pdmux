@@ -156,6 +156,24 @@ test.describe('pane head', () => {
 		expect(plain.nameWidth, 'a short name is its own width, not the 64px floor').toBeLessThan(50);
 	});
 
+	test('[TC-NEW-A6] hovering an unfocused pane leaves its head background unchanged: focus is the only step in the bar', async ({ page }) => {
+		for (const theme of THEMES) {
+			await open(page, `w=700&theme=${theme}`, 700);
+			const fills = () =>
+				page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>('[data-pdmux-pane]')].map((pane) => [pane.getAttribute('data-pdmux-pane')!, getComputedStyle(pane.querySelector('.pdmux-pane-head')!).backgroundColor])));
+			await page.mouse.move(2, 2);
+			const parked = await fills();
+			// p1 is focused, p2 asks for attention, p3 and p4 are plain: the focused fill belongs to p1 alone.
+			expect(parked.p1, `${theme}: focused fill differs from an unfocused one`).not.toBe(parked.p3);
+			expect(parked.p3, `${theme}: two unfocused heads share a fill`).toBe(parked.p4);
+			for (const id of ['p3', 'p4', 'p2']) {
+				await page.locator(`[data-pdmux-pane="${id}"] .pdmux-pane-head`).hover();
+				await page.waitForTimeout(350);
+				expect((await fills())[id], `${theme}: hovering ${id} changed its head fill`).toBe(parked[id]);
+			}
+		}
+	});
+
 	test('[TC-NEW-A2] every head is a visible bar, and its text reads, on every built-in terminal theme', async ({ page }, testInfo) => {
 		for (const theme of THEMES) {
 			await open(page, `w=700&theme=${theme}&tags=6&name=64`, 700);
