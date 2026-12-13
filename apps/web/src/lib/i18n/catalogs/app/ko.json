@@ -548,9 +548,6 @@
       "sortedSubset": "목록에 있는 항목 안에서만 정렬했습니다",
       "selectEntry": "{name} 선택",
       "selectAll": "모두 선택"
-    },
-    "tabs": {
-      "label": "화면"
     }
   },
   "dash": {

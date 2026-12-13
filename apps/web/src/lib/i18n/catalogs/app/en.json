@@ -548,9 +548,6 @@
       "sortedSubset": "Sorted within the entries listed, not the whole directory",
       "selectEntry": "Select {name}",
       "selectAll": "Select all"
-    },
-    "tabs": {
-      "label": "Views"
     }
   },
   "dash": {

@@ -19,8 +19,6 @@ export { default as MetricSparkline } from './components/MetricSparkline.svelte'
 export { default as ServiceLauncher } from './components/ServiceLauncher.svelte';
 export { default as CardSettingsPopover } from './components/CardSettingsPopover.svelte';
 export { default as SplitHandle } from './components/SplitHandle.svelte';
-/** @deprecated The pdmux app no longer draws it (2026-12); kept for installers who do. */
-export { default as ShellViewTabs } from './components/ShellViewTabs.svelte';
 export { default as TerminalGrid } from './components/TerminalGrid.svelte';
 export { default as TerminalPane } from './components/TerminalPane.svelte';
 export { default as TerminalKeyBar } from './components/TerminalKeyBar.svelte';
@@ -57,7 +55,6 @@ export { writeClipboard } from './adapters/terminal-surface.js';
 export type { TerminalSurface, TerminalSurfaceFactory } from './adapters/terminal-surface.js';
 export { identityTranslate, translator } from './i18n.js';
 export type { Translate } from './i18n.js';
-export type { ShellViewTab, ShellViewTabIcon } from './components/ShellViewTabs.svelte';
 export type {
 	CheckMode,
 	HostDetail,

@@ -241,23 +241,12 @@ after confirmation. The wording describes **what does not happen** — the sessi
 reattaches when reopened (which is why no heavy gate like retyping a name is used). Contract =
 TC-PDTERM-123.
 
-### `ShellViewTabs` (phone-only navigation) — deprecated
+### `ShellViewTabs` — removed
 
-⚠ Marked `@deprecated` in `packages/ui/src/index.ts` (2026-12): the pdmux app no longer draws it, and it is kept for installers who do. The app's own bottom tabs (home, terminals, workflows, hosts) are app code that reuses the package's `pdmux-tabs` region, and Git and Files are switches in the terminal screen's header, not tabs. The component, its types and its tests remain exported. The notes below describe the component as shipped.
-
-| prop | type | description |
-|---|---|---|
-| `tabs` | `ShellViewTab[]` | `{ id, label, iconKind?, icon?, hint? }` — `iconKind` accepts `servers`, `terminal`, `git` or `files`; the string `icon` remains compatible |
-| `active` | `string \| null` | the current region. `null` highlights no tab |
-| `onSelect` | `(id: string) => void` | tab selection. **Pushing a history entry is the caller's responsibility** (Android Back) |
-
-On desktop the stylesheet hides it with `display:none` — the component need not know about media
-queries. Targets are 48 px plus `env(safe-area-inset-bottom)` (currently 0, which is correct — there is
-no `viewport-fit=cover`).
-
-Before the 2026-12 redesign the product shell used it for Servers, Terminals, Git and Files. On a phone,
-Git and Files each fill the content area and keep the other panel mounted but hidden.
-Selecting them does not change the saved desktop dock toggles or split proportions.
+Removed in the 2026-12 redesign; it had been deprecated and unused since the product shell stopped drawing
+it. Navigation is now app code: the rail on a wide screen and the phone's bottom tabs (home, terminals,
+workflows, hosts), which keep the package's `pdmux-tabs` styles and the shell's `tabs` region. Git and
+Files are switches in the terminal screen's header, not tabs.
 
 ### `TerminalComposer` (the phone's composition input line)
 

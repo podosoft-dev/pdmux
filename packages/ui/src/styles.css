@@ -616,6 +616,8 @@
 
 /* --- view tabs (phones) --------------------------------------------------- */
 
+/* The app draws this bar (its phone bottom tabs); the package's own `ShellViewTabs` was removed in
+   the 2026-12 redesign, and these rules stay because the app's bar uses every one of them. */
 /* The bar is only laid out on a phone (the desktop block hides it), so the sizes here are
    fingertip sizes without a media query: 48px of row plus the home-bar inset. */
 .pdmux-tabs {
