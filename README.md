@@ -27,7 +27,7 @@ The rest was added because it came up while actually using it.
   things to give out. Watching only the terminals tells you nothing about why everything suddenly got
   slow, so host state sits on the same screen.
 - **Token budgets.** The other common reason work stops is running out of tokens. Remaining usage for
-  Codex and Claude is on the card, so you find out before you hit the wall rather than after.
+  Codex and Claude is on each host's page and in the hosts table, so you find out before you hit the wall rather than after.
 - **Git changes.** What an AI CLI produces is ultimately commits. Seeing what changed, and how far
   each branch has been merged, belongs in the same browser — hence the read-only commit graph.
 
@@ -62,7 +62,7 @@ session are stored on your account, so the same screen opens on another computer
 failed shows as `—`, not `0`, because `0` reads as "healthy but idle".
 
 **Token budgets.** Remaining usage per provider, per window (5 hours, 7 days). Providers disagree
-about which way round to report it — some send what is left, some what was spent — and the card
+about which way round to report it — some send what is left, some what was spent — and pdmux
 always draws what is left. A window a provider does not report is left out rather than drawn as an
 empty gauge.
 
@@ -82,7 +82,7 @@ disturbing a checkout you are working in is the premise. The trade is that remot
 your last fetch, and the panel says so.
 
 **Services and external access.** Register the services a host exposes (port, probe type, URL) and
-the agent probes them on each heartbeat. Card shortcuts are opt-in per host and start hidden: a
+the agent probes them on each heartbeat. The host's page lists each one with its status and URL; a
 loopback or LAN URL is usually useful only on the same network. When a service must be reachable
 elsewhere, an administrator can publish its HTTP or HTTPS port through Cloudflare Tunnel, protected
 by a reusable Cloudflare Access policy by default. Public access is an explicit, separately
@@ -178,7 +178,7 @@ root; a machine with no route out takes a token instead
 ([docs/OPERATIONS.md](docs/OPERATIONS.md) §2-4).
 
 If the host has tmux, its sessions show up immediately. If not, you can still open a plain shell, and
-the card says so.
+the session picker says it ends with the connection.
 
 ### Publishing a host service
 
