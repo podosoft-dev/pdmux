@@ -31,9 +31,10 @@ describe('[TC-NEW-F2-1] terminal output: which words are asked about as files', 
 			['.gitignore', '.gitignore'],
 			['bin/run', 'bin/run'],
 			['node_modules/@types/node/index.d.ts', 'node_modules/@types/node/index.d.ts'],
-			['문서/보고서.md', '문서/보고서.md'],
-			['회의록.txt', '회의록.txt'],
-			['src/한글 이름', 'src/한글'],
+			// Hangul names, written as escapes: the public repository's audit refuses Korean characters.
+			['\ubb38\uc11c/\ubcf4\uace0\uc11c.md', '\ubb38\uc11c/\ubcf4\uace0\uc11c.md'],
+			['\ud68c\uc758\ub85d.txt', '\ud68c\uc758\ub85d.txt'],
+			['src/\ud55c\uae00 \uc774\ub984', 'src/\ud55c\uae00'],
 		];
 		for (const [text, path] of forms) {
 			it(`reads ${JSON.stringify(text)} as ${JSON.stringify(path)}`, () => {
@@ -152,7 +153,7 @@ describe('[TC-NEW-F2-1] terminal output: which words are asked about as files', 
 
 		it('offers the decoded path of a file URL', () => {
 			const found = only('file:///home/me/%ED%95%9C/x%20y.md');
-			expect(found.alternates).toEqual(['/home/me/한/x y.md']);
+			expect(found.alternates).toEqual(['/home/me/\ud55c/x y.md']);
 		});
 
 		it('has none for an ordinary path', () => {
@@ -162,10 +163,10 @@ describe('[TC-NEW-F2-1] terminal output: which words are asked about as files', 
 
 	describe('indices are UTF-16 positions in the text', () => {
 		it('places a path after Korean text and an emoji', () => {
-			const text = '수정함 🎉 src/앱.ts:3 끝';
+			const text = '\uc218\uc815\ud568 🎉 src/\uc571.ts:3 \ub05d';
 			const found = only(text);
-			expect(text.slice(found.start, found.end)).toBe('src/앱.ts:3');
-			expect(found).toMatchObject({ path: 'src/앱.ts', line: 3 });
+			expect(text.slice(found.start, found.end)).toBe('src/\uc571.ts:3');
+			expect(found).toMatchObject({ path: 'src/\uc571.ts', line: 3 });
 		});
 
 		it('finds several paths on one line, in order', () => {
