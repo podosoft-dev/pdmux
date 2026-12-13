@@ -2,16 +2,22 @@
 
 ## Unreleased
 
-- The audit log records the address of the browser on `terminal.open` and `terminal.close` rows.
-  They were written with no address, so every terminal row showed an empty one while other rows
-  made by a person had it. Sessions an MCP client opens carry the address of its request.
+## 0.22.0
+
 - `agent.start` can start an AI CLI in plan mode: it writes a plan and asks before changing
-  anything. An organization's AI program gains "Flags for plan mode"; a program without them, or
-  a host whose agent is older than 0.1.47, refuses a plan start at once instead of timing out.
-  The REST and MCP start take `permissionMode: "plan"` too.
-- A new step, "Answer a dialog" (`agent.answer`), answers what an AI CLI asks: it picks the n-th
-  option or presses named keys, then may type text. It holds the session as a prompt does and
-  needs agent 0.1.47 or newer.
+  anything. An organization's AI program gains "Flags for plan mode", and the built-in Claude
+  Code program has them. A workflow that starts a program without them in plan mode is refused
+  when it is saved, and a plan start on a host whose agent is older than 0.1.47 is refused at
+  once with `AGENT_TOO_OLD` instead of timing out. The REST and MCP start take
+  `permissionMode: "plan"` too.
+- A new step, "Answer a dialog" (`agent.answer`), answers what an AI CLI asks. It picks the n-th
+  option, answers up to four questions at once with one number each, or presses up to 32 named
+  keys (the editor lists them), and may then type text. It holds the session as a prompt does and
+  needs agent 0.1.47 or newer. A definition that would press more than 32 keys is refused
+  (`ANSWER_TOO_MANY_KEYS`). Keys that changed nothing (`KEYS_NO_EFFECT`), or that answered before
+  the text could be typed (`KEYS_TEXT_UNWRITTEN`), fail the step and are never retried, so they
+  are not pressed again into whatever opened next. Rejecting a plan with feedback takes an answer
+  and then a prompt; `docs/WORKFLOWS.md` has the recipes.
 - `agent.wait` records what the CLI asks (`ask`: the question, its options, a plan or a
   permission), how its turn ended (`ended`) and when a person last typed (`humanInputAt`), so a
   later step can read them, for example `{{ nodes.wait.output.ask.text }}`. The host views a
@@ -22,20 +28,18 @@
   "intervened" branch is taken when a person typed into the session after the run's last send;
   taking it acknowledges that typing, so the run can send to the session again until a person
   types once more.
+- A new step, "Ask an AI to decide" (`agent.judge`), asks the Claude Code CLI on a host to choose
+  one of two to eight described answers and branches on its choice, for steps such as "is this
+  plan acceptable?". An answer may carry a label per language, which the canvas and the run's
+  graph show instead of its id; a new judge starts with two answers labelled in the editor's
+  language. It needs agent 0.1.47, the CLI installed and signed in on the host, and costs model
+  usage on every run. The prompt travels on standard input and is never logged.
 - A workflow setting, "When the run is cancelled" (`onCancel`), can stop the AI programs' work
   when a run is cancelled: each session the run held is sent an interrupt, which ends the CLI's
   current turn and leaves the CLI open. The cancel confirmation has a box for one cancel, and the
   REST cancel and `workflow_run_cancel` take `interrupt`. What each session answered is recorded
-  on the run; the cancel never waits for it.
-- `agent.wait` counts only what the run sent to its own session, answers included. Before, a
-  prompt to another session on the same host held the wait back.
-- `agent.wait` reads only what the server received from the host after the run's last request
-  to the session finished. Before, a CLI that went idle in the same second as the request could
-  end the wait at once, on the turn before it (0.21.0 has the same gap).
-- A new workflow node, `agent.judge`, asks the Claude Code CLI on a host to choose one of two to
-  eight described answers and branches on its choice, for steps such as "is this plan
-  acceptable?". It needs agent 0.1.47, the CLI installed and signed in on the host, and costs model
-  usage on every run. The prompt travels on standard input and is never logged.
+  on the run; the cancel never waits for it. An interrupt not handed to the agent within 10
+  seconds of the cancel is withdrawn, never sent later into a turn a person may have started.
 - A person can run a turned-off workflow by hand to try it before turning it on. Its schedule and
   webhook still start nothing, an MCP key that may not approve is still refused, and so is a
   REST request made with a personal API key.
@@ -70,6 +74,9 @@
 - The toolbar's reconnecting notice and the layout's name are whole or folded to their icons,
   never cut to a few letters, and keep their words as the icon's name. On a touch tablet the
   notice showed 29 of its 201px and the layout's name 10 of its 43px.
+- The audit log records the address of the browser on `terminal.open` and `terminal.close` rows.
+  They were written with no address, so every terminal row showed an empty one while other rows
+  made by a person had it. Sessions an MCP client opens carry the address of its request.
 - A session's activity says what an AI CLI is asking and how its last turn ended. While Claude
   Code or Codex waits, the host list carries the question with its options, the plan or the
   command a permission is for; once it is idle, whether the turn finished, failed or was
@@ -87,9 +94,22 @@
   write the file they point to.
 - An agent update keeps the two previous binaries (`.bak` and `.bak.1`), so an operator can go
   back two versions by hand (`docs/AGENT_GO.md`).
+- `agent.wait` counts only what the run sent to its own session, answers included. Before, a
+  prompt to another session on the same host held the wait back.
+- `agent.wait` reads only what the server received from the host after the run's last request
+  to the session finished. Before, a CLI that went idle in the same second as the request could
+  end the wait at once, on the turn before it (0.21.0 has the same gap).
 - Agent 0.1.47: everything above that runs on the host. Hosts receive it when they reconnect to
   an updated server. Keys in a native session need a session engine created after the update;
   an older engine answers `SESSION_ENGINE_UPDATE_REQUIRED`, and tmux sessions work at once.
+- Upgrading: the new workflow steps need agent 0.1.47 on the host. On an older agent a plan start,
+  an `agent.answer` and an `agent.judge` fail at once with `AGENT_TOO_OLD`, which says to update
+  the agent from the Hosts screen, and a cancel's interrupt skips that host and records
+  `AGENT_TOO_OLD`. This release has two database migrations. The one-shot `migrate` step uses the
+  new API image and must finish before the API, web or worker containers move to the release; the
+  API refuses to start with a migration pending. The dispatch action column widens for `keys` and
+  `interrupt`, and `automation_slots` gains a nullable `acknowledgedAt`. Both can be applied while
+  the previous server is still up: the action's new check allows every value that server writes.
 
 ## 0.21.0
 
