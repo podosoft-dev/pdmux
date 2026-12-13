@@ -1952,6 +1952,7 @@
       "variables": "Values you can use"
     },
     "fieldHints": {
+      "keepFree": "Counts only sessions that allow automated input and are free right now. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. Sessions that do not allow automated input are never picked and never counted.",
       "readOnly": "A run that did nothing but this step sends no started or succeeded notice. A failure still notifies."
     },
     "fields": {

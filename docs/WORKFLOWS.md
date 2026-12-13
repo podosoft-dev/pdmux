@@ -259,8 +259,10 @@ online and enabled, and takes a session that is **free on all four counts**, as 
 and the agent judged it to be in the state asked for (`want: "shell"`, an empty prompt, or
 `want: "idle"`, an idle CLI of `program`).
 
-- **`keepFree: N`** leaves N such sessions on a host for people; a host with N or fewer free
-  sessions is skipped.
+- **`keepFree: N`** counts only sessions that allow automated input and are free right now. A
+  host is skipped unless it has **more than** N of them, so a host with one such session is never
+  picked with `keepFree: 1`. Sessions that do not allow automated input are never picked and never
+  counted.
 - **Installed programs.** For `want: "shell"` with a `program`, a host that reports its CLIs and
   does not list the program is skipped. A host that reports nothing is **not** skipped: unknown is
   not "not installed".
