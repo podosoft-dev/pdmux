@@ -136,6 +136,11 @@ const devAllowedHosts = (process.env.DEV_ALLOWED_HOSTS ?? fileEnv.DEV_ALLOWED_HO
   .map((host) => host.trim())
   .filter((host) => host !== "");
 
+/** Icons the dependency scan does not reach from the shell's entry (see `optimizeDeps` below). */
+const LATE_ICONS = ["arrow-left-to-line", "chevrons-down", "chevrons-up", "cog", "command", "corner-down-left", "corner-down-right", "delete", "hard-drive", "message-circle-question-mark", "pencil-line", "square-dashed"];
+/** The commit view's highlighter loads its languages on demand, so the scan never sees them. */
+const HIGHLIGHT_LANGUAGES = ["bash", "css", "diff", "go", "ini", "javascript", "json", "markdown", "python", "shell", "sql", "typescript", "xml", "yaml"];
+
 export const appViteConfig: UserConfig | UserConfigFnObject = {
   environments: {
     // Keep toolbelt's SSR no-op helpers in one real utility chunk. Separate empty
@@ -244,8 +249,16 @@ export const appViteConfig: UserConfig | UserConfigFnObject = {
    * The workflow editor's graph libraries are imported only from its routes, which the
    * first scan does not reach either: opening the editor re-optimized and reloaded the
    * page mid-navigation (observed 2026-12-09).
+   *
+   * The same happened to the shell after the 2026-12 redesign (2026-12-13): the first page
+   * that loaded it found twelve icons and the commit view's highlighter, re-optimized, and
+   * reloaded. A sign-in that was on its way to `/account` landed back on `/login`, and two
+   * pages open at that moment drew 500. A cold e2e stack hit it on every run.
    */
-  optimizeDeps: { include: ["zod", "@xyflow/svelte"], exclude: ["@pdmux/core", "@pdmux/ui", "@pdmux/protocol"] },
+  optimizeDeps: {
+    include: ["zod", "@xyflow/svelte", ...LATE_ICONS.map((icon) => `@lucide/svelte/icons/${icon}`), "highlight.js/lib/core", ...HIGHLIGHT_LANGUAGES.map((language) => `highlight.js/lib/languages/${language}`)],
+    exclude: ["@pdmux/core", "@pdmux/ui", "@pdmux/protocol"],
+  },
   // The dev container's host, port, and allowed hosts come from vite.config.ts.
   server: inDocker
     ? {}
