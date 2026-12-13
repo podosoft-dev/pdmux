@@ -153,7 +153,7 @@ test.describe("personal notices in a browser", () => {
     const item = {
       id: "e2e-notice-1", kind: "session.waiting", at: new Date().toISOString(), hostId: String(BUILD.id), hostName: "notice-build",
       session: { key: SESSION_ID, name: "nb-claude", program: "claude" }, url: "/terminals",
-      text: { en: { title: "nb-claude on notice-build is waiting for you", body: "Claude Code asked a question." }, ko: { title: "notice-build 호스트의 nb-claude 세션이 답을 기다립니다", body: "질문" } },
+      text: { en: { title: "nb-claude on notice-build is waiting for you", body: "Claude Code asked a question." }, ko: { title: "nb-claude (ko)", body: "(ko)" } },
     };
     const asked = await feed(page, [item]);
     await ready(page, "/");

@@ -8,7 +8,7 @@ function notice(overrides: Partial<PersonalNotice> = {}): PersonalNotice {
   return {
     id: "n1", kind: "session.waiting", at: "2026-12-13T09:00:00.000Z", hostId: "h1", hostName: "build-1",
     session: { key: "$3", name: "w1", program: "claude" }, url: "/terminals",
-    text: { en: { title: "w1 on build-1 is waiting for you", body: "Claude asked." }, ko: { title: "build-1 호스트의 w1 세션이 답을 기다립니다", body: "질문" } },
+    text: { en: { title: "w1 on build-1 is waiting for you", body: "Claude asked." }, ko: { title: "w1 on build-1 (ko)", body: "(ko)" } },
     ...overrides,
   };
 }
@@ -20,7 +20,7 @@ function context(overrides: Partial<NoticeContext> = {}): NoticeContext {
 describe("[TC-NEW-D11] the presenter's decision", () => {
   it("shows an allowed item in the page's language with its path", () => {
     expect(decideNotice(notice(), context())).toEqual({ show: true, title: "w1 on build-1 is waiting for you", body: "Claude asked.", path: "/terminals" });
-    expect(decideNotice(notice(), context({ locale: "ko-KR" }))).toMatchObject({ show: true, title: "build-1 호스트의 w1 세션이 답을 기다립니다" });
+    expect(decideNotice(notice(), context({ locale: "ko-KR" }))).toMatchObject({ show: true, title: "w1 on build-1 (ko)" });
   });
 
   it("follows the device's switches", () => {

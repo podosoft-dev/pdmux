@@ -18,7 +18,7 @@ function serverItem(id: string, overrides: Record<string, unknown> = {}): Record
   return {
     id, kind: "session.waiting", at: "2026-12-13T09:00:00.000Z", hostId: SERVER_HOST, hostName: "build-1",
     session: { key: "$1", name: "w1", program: "claude" }, url: "/terminals",
-    text: { en: { title: "w1 waits", body: "b" }, ko: { title: "w1 대기", body: "b" } },
+    text: { en: { title: "w1 waits", body: "b" }, ko: { title: "w1 (ko)", body: "b" } },
     ...overrides,
   };
 }

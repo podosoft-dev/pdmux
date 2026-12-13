@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { MuxSession } from "@pdmux/protocol";
 import type { NotifyRequest } from "../notify/notify-service";
 import { eventMatches } from "../notify/notify-service";
-import { noticeText } from "./notice-copy";
+import { fill, NOTICE_COPY, noticeText } from "./notice-copy";
 import type { ObservedNotice } from "./notice-subject";
 import { PdmuxNotices } from "./pdmux-notices";
 import { PERSONAL_FEED_MAX, PersonalFeed, type PersonalNoticeInput } from "./personal-feed";
@@ -109,7 +109,7 @@ describe("[TC-NEW-D4] personal-only kinds stay out of the operator notifier", ()
     expect(items.map((item) => item.kind)).toEqual(["session.finished"]);
     expect(items[0]).toMatchObject({ hostId: "h1", hostName: "build-1", session: { key: "$1", name: "w1", program: "claude" }, url: "/terminals" });
     expect(items[0]?.text.en.title).toBe("w1 on build-1 finished");
-    expect(items[0]?.text.ko.title).toBe("build-1 호스트의 w1 세션 작업이 끝남");
+    expect(items[0]?.text.ko.title).toBe(fill(NOTICE_COPY.ko.session.finished.title, { host: "build-1", session: "w1" }));
     expect(sent.filter((request) => eventMatches("session.*", request.event))).toEqual([]);
     expect(observed).toEqual([]);
   });
@@ -192,7 +192,9 @@ describe("[TC-NEW-D5] program-raised notices", () => {
     expect(bodyOnly?.text.en).toEqual({ title: "w1", body: "only a body" });
     expect(bell?.source).toBe("bell");
     expect(bell?.text.en).toEqual({ title: "w1", body: "A program in the session w1 on build-1 rang the bell." });
-    expect(bell?.text.ko.body).toBe("build-1 호스트의 w1 세션에서 프로그램이 벨을 울렸습니다.");
+    // The Korean catalog sentence, not the English one.
+    expect(bell?.text.ko.body).toBe(fill(NOTICE_COPY.ko.session.notification.bell, { host: "build-1", session: "w1" }));
+    expect(bell?.text.ko.body).not.toBe(bell?.text.en.body);
   });
 
   it("drops a notice for a session the beat does not list, and a repeat of one already shown", async () => {
