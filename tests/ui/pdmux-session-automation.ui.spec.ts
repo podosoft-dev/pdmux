@@ -61,6 +61,24 @@ test("[TC-PDAUTO-026] a pane allows automated input, shows who holds it, and a p
     expect(result.caption!.width).toBeGreaterThan(45);
   }
 
+  /**
+   * On a phone the pane draws no head: the header above it names the session and holds the pane's
+   * buttons (2026-12 redesign), so the badge is measured there, against the session's name.
+   */
+  async function phoneBadgeGeometry(head: Locator): Promise<void> {
+    const result = await head.evaluate(element => {
+      const rect = (selector: string) => element.querySelector(selector)?.getBoundingClientRect().toJSON();
+      return { header: element.getBoundingClientRect().toJSON(), caption: rect("[data-testid='phone-session-label']"), actions: rect("[data-testid='phone-pane-actions']"), badge: rect("[data-pdmux-automation]") };
+    });
+    expect(result.badge!.width).toBeGreaterThan(12);
+    expect(result.badge!.height).toBeLessThan(result.actions!.height);
+    expect(result.badge!.x).toBeGreaterThanOrEqual(result.caption!.right - 1);
+    expect(result.badge!.right).toBeLessThanOrEqual(result.actions!.right + 1);
+    expect(result.badge!.y).toBeGreaterThanOrEqual(result.header!.y);
+    expect(result.badge!.bottom).toBeLessThanOrEqual(result.header!.bottom + 1);
+    expect(result.caption!.width).toBeGreaterThan(45);
+  }
+
   /** A menu taller than the room below its button scrolls inside the window instead of leaving it. */
   async function menuFits(menu: Locator): Promise<void> {
     const box = await menu.evaluate(element => ({ ...element.getBoundingClientRect().toJSON(), viewport: innerHeight }));
@@ -123,14 +141,15 @@ test("[TC-PDAUTO-026] a pane allows automated input, shows who holds it, and a p
       const phone = await mobile.newPage();
       await ready(phone, "/");
       await phone.getByTestId("shell-tab-terminal").click();
-      const phonePane = phone.locator(`[data-pdmux-pane="${slot.id}"]`);
+      const phonePane = phone.getByTestId("phone-terminal-head");
+      await expect(phone.locator(`[data-pdmux-pane="${slot.id}"]`)).toBeVisible();
       const phoneBadge = phonePane.locator("[data-pdmux-automation]");
       await expect(phoneBadge).toHaveAttribute("data-pdmux-automation", "leased");
-      await badgeGeometry(phonePane);
+      await phoneBadgeGeometry(phonePane);
       await phone.screenshot({ path: test.info().outputPath("phone-leased.png") });
       expect((await request.delete(`/api/terminal/leases/${leaseId}`)).ok()).toBe(true);
       await expect(phoneBadge).toHaveCount(0);
-      const allowedCaption = await phonePane.locator(".pdmux-pane-caption").evaluate(element => element.getBoundingClientRect().width);
+      const allowedCaption = await phonePane.getByTestId("phone-session-label").evaluate(element => element.getBoundingClientRect().width);
       expect(allowedCaption).toBeGreaterThan(45);
       const phoneMenu = await (async () => { await phonePane.locator("[data-pdmux-pane-more]").click(); return phone.locator('[data-testid="pane-actions-menu"]'); })();
       await expect(phoneMenu.locator("[data-pdmux-automation-switch]")).toHaveAttribute("aria-checked", "true");
