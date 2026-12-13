@@ -209,6 +209,15 @@ describe("[TC-PDFLOW-059] [TC-PDFLOW-060] a wait offers the interrupted and inte
       expect(conditionLabel(when, korean.workflows)).not.toBe(when);
     }
   });
+
+  it("names the four branches of a wait alike: each says when, not what happened", () => {
+    const branches = ["idle", "waiting", "interrupted", "intervened"];
+    // Korean: every label ends in the conditional ending (U+BA74), as the first two do.
+    for (const when of branches) expect(conditionLabel(when, korean.workflows), when).toMatch(/\uBA74$/);
+    // English: "When", and a person's typing in the present tense, as "When it asks" is.
+    for (const when of branches) expect(conditionLabel(when, english.workflows), when).toMatch(/^When /);
+    expect(conditionLabel("intervened", english.workflows)).toBe("When a person types");
+  });
 });
 
 describe("[TC-PDFLOW-029] the event start in the editor", () => {
