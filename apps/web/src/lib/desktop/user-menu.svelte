@@ -11,11 +11,17 @@
   import UserAvatar from "#lib/components/user-avatar.svelte";
   import UserMenuItems from "#lib/dashboard/components/user-menu-items.svelte";
   import UserIcon from "@lucide/svelte/icons/user";
+  import SettingsIcon from "@lucide/svelte/icons/settings";
+  import { useSettings } from "#lib/settings/settings-state.svelte.js";
   import LogInIcon from "@lucide/svelte/icons/log-in";
   import { desktopConnection, type DesktopStatusView } from "#lib/desktop.js";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import { getI18n } from "#lib/i18n/index.js";
-  let { desktopStatus, variant = "rail" }: { desktopStatus: DesktopStatusView; user?: unknown; canManage?: boolean; variant?: "row" | "rail" } = $props();
+  let { desktopStatus, variant = "rail" }: { desktopStatus: DesktopStatusView; user?: unknown; canManage?: boolean; variant?: "rail" | "head" } = $props();
+  // The phone home has no rail: its avatar sits in the page head, opens downward, and also
+  // carries the settings the rail's gear gives. Same as the web menu's `head`.
+  const head = $derived(variant === "head");
+  const settings = useSettings();
   const i18n = getI18n();
   const shell = useShellState();
   let status = $state(untrack(() => desktopStatus));
@@ -67,8 +73,8 @@
 </script>
 
 <DropdownMenu.Root>
-  <DropdownMenu.Trigger>{#snippet child({ props })}<Button {...props} variant="ghost" size="icon" class="rounded-full" title={user?.name ?? i18n.t.desktop.profile.signedOut} aria-label={i18n.t.dash.userMenu} data-testid="shell-user">{#if user}<UserAvatar {user} class="size-6" />{:else}<span class="bg-muted flex size-6 items-center justify-center rounded-full"><UserIcon class="size-4" /></span>{/if}</Button>{/snippet}</DropdownMenu.Trigger>
-  <DropdownMenu.Content align="end" side={variant === "rail" ? "right" : "top"} sideOffset={variant === "rail" ? RAIL_GAP : 4} class="w-64" data-testid="shell-user-menu">
+  <DropdownMenu.Trigger>{#snippet child({ props })}<Button {...props} variant="ghost" size="icon" class={["rounded-full", head && "size-11"]} title={user?.name ?? i18n.t.desktop.profile.signedOut} aria-label={i18n.t.dash.userMenu} data-testid="shell-user">{#if user}<UserAvatar {user} class="size-6" />{:else}<span class="bg-muted flex size-6 items-center justify-center rounded-full"><UserIcon class="size-4" /></span>{/if}</Button>{/snippet}</DropdownMenu.Trigger>
+  <DropdownMenu.Content align="end" side={head ? "bottom" : "right"} sideOffset={head ? 4 : RAIL_GAP} class="w-64" data-testid="shell-user-menu">
     <!-- The web menu's list (`user-menu-items.svelte`) with the desktop's own actions: the account
          opens in the browser, signing out disconnects from the server, and a sign-in when nobody is. -->
     <UserMenuItems
@@ -82,6 +88,11 @@
       {#snippet signedOut()}
         <DropdownMenu.Label class="text-muted-foreground font-normal">{i18n.t.desktop.profile.signedOut}</DropdownMenu.Label>
         <DropdownMenu.Item disabled={busy} onSelect={signIn} data-testid="shell-user-signin"><LogInIcon class="mr-2 size-4" />{i18n.t.desktop.profile.signIn}</DropdownMenu.Item>
+      {/snippet}
+      {#snippet extra()}
+        {#if head && settings}
+          <DropdownMenu.Item onSelect={() => settings.show()} data-testid="shell-user-settings"><SettingsIcon class="mr-2 size-4" /> {i18n.t.shellNav.settings}</DropdownMenu.Item>
+        {/if}
       {/snippet}
     </UserMenuItems>
   </DropdownMenu.Content>

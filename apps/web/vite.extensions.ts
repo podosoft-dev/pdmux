@@ -141,6 +141,36 @@ const LATE_ICONS = ["arrow-left-to-line", "chevrons-down", "chevrons-up", "cog",
 /** The commit view's highlighter loads its languages on demand, so the scan never sees them. */
 const HIGHLIGHT_LANGUAGES = ["bash", "css", "diff", "go", "ini", "javascript", "json", "markdown", "python", "shell", "sql", "typescript", "xml", "yaml"];
 
+/**
+ * The modules a desktop build replaces, keyed by FILE, not by import specifier.
+ *
+ * ⚠ This used to be a `resolve.alias` on `#lib/…` specifiers. An alias only matches the
+ * text of an import, so when the 2026-12 redesign moved the user menu's importers to
+ * relative paths (`./shell-user-menu.svelte`), the desktop build silently shipped the web
+ * menu: no sign-in, and an Account item for a route the desktop build leaves out. Only the
+ * release's install smokes saw it. Matching the resolved file covers every importer, and
+ * `tools/desktop-build-profile.test.mjs` checks that each one resolves to its replacement.
+ */
+export const DESKTOP_MODULES: Readonly<Record<string, string>> = Object.fromEntries(
+  [
+    ["src/lib/dashboard/components/shell-user-menu.svelte", "src/lib/desktop/user-menu.svelte"],
+    ["src/lib/components/impersonation-banner.svelte", "src/lib/desktop/empty.svelte"],
+    ["src/lib/components/site-runtime.svelte", "src/lib/desktop/site-runtime.svelte"],
+  ].map(([web, desktop]) => [fileURLToPath(new URL(`./${web}`, import.meta.url)), fileURLToPath(new URL(`./${desktop}`, import.meta.url))]),
+);
+const desktopModuleNames = Object.keys(DESKTOP_MODULES).map((file) => file.slice(file.replaceAll("\\", "/").lastIndexOf("/") + 1));
+
+const desktopModules: Plugin = {
+  name: "pdmux-desktop-modules",
+  enforce: "pre",
+  async resolveId(source, importer, options) {
+    if (!importer || !desktopModuleNames.some((name) => source.endsWith(`/${name}`))) return null;
+    const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+    const file = resolved?.id.split("?")[0];
+    return (file && DESKTOP_MODULES[file]) || null;
+  },
+};
+
 export const appViteConfig: UserConfig | UserConfigFnObject = {
   environments: {
     // Keep toolbelt's SSR no-op helpers in one real utility chunk. Separate empty
@@ -167,11 +197,6 @@ export const appViteConfig: UserConfig | UserConfigFnObject = {
      */
     client: { build: { rolldownOptions: { output: { strictExecutionOrder: true } } } },
   },
-  ...(desktopBuild ? { resolve: { alias: {
-    "#lib/dashboard/components/shell-user-menu.svelte": fileURLToPath(new URL("./src/lib/desktop/user-menu.svelte", import.meta.url)),
-    "#lib/components/impersonation-banner.svelte": fileURLToPath(new URL("./src/lib/desktop/empty.svelte", import.meta.url)),
-    "#lib/components/site-runtime.svelte": fileURLToPath(new URL("./src/lib/desktop/site-runtime.svelte", import.meta.url)),
-  } } } : {}),
   /**
    * ⚠ THE DIRECTORY NAME IS LOAD-BEARING. RENAME IT TO EVICT A POISONED BROWSER.
    *
@@ -198,7 +223,7 @@ export const appViteConfig: UserConfig | UserConfigFnObject = {
    * both stuck on a pre-fix generation.
    */
   cacheDir: "node_modules/.vite-2",
-  plugins: [revalidateInDev, ...(desktopBuild ? [{
+  plugins: [revalidateInDev, ...(desktopBuild ? [desktopModules, {
     name: "pdmux-desktop-auth-client",
     enforce: "pre" as const,
     transform(code: string, id: string): string | undefined {

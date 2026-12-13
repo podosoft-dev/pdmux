@@ -61,3 +61,34 @@ it("[TC-PDDESKTOP-022] retains shared HTTP errors and sessions while excluding S
  expect(desktop).toContain("createAuthClient"); expect(desktop).toContain("export class ApiError"); expect(desktop).toContain("async function request");
  expect(() => desktopClientProfile("incompatible SDK")).toThrow("API client changed");
 });
+
+it("[TC-PDDESKTOP-016] the desktop build swaps the web-only modules wherever they are imported", async () => {
+  // A real desktop web build, read through its server source maps: every module the build took.
+  // The swap used to be an alias on `#lib/…` specifiers and missed the relative imports the 2026-12
+  // redesign introduced, so the desktop shipped the web user menu (no sign-in) and only the
+  // release's install smokes noticed.
+  const web = join(root, "apps/web");
+  const build = Bun.spawn([process.execPath, join(root, "tools/build-desktop-web.mjs")], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  const [log, code] = await Promise.all([new Response(build.stderr).text(), build.exited]);
+  expect(code, log).toBe(0);
+  const sources = new Set();
+  const walk = async (dir) => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(path);
+      else if (entry.name.endsWith(".js.map")) for (const source of JSON.parse(await readFile(path, "utf8")).sources) sources.add(resolve(dir, source).slice(web.length + 1).replaceAll("\\", "/"));
+    }
+  };
+  await walk(join(web, "build-desktop/server"));
+  for (const [webOnly, desktop] of [
+    ["src/lib/dashboard/components/shell-user-menu.svelte", "src/lib/desktop/user-menu.svelte"],
+    ["src/lib/components/site-runtime.svelte", "src/lib/desktop/site-runtime.svelte"],
+    ["src/lib/components/impersonation-banner.svelte", null],
+  ]) {
+    expect(sources.has(webOnly), `${webOnly} is in the desktop build`).toBe(false);
+    if (desktop) expect(sources.has(desktop), `${desktop} is not in the desktop build`).toBe(true);
+  }
+  // The importers are in it, so the absence above is a swap and not a screen the build lost.
+  expect(sources.has("src/lib/dashboard/components/shell-rail.svelte")).toBe(true);
+  expect(sources.has("src/lib/dashboard/overview/phone-home.svelte")).toBe(true);
+}, 180_000);
