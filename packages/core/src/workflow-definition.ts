@@ -98,6 +98,8 @@ export type WorkflowFieldKind =
 	| 'strings'
 	| 'templates'
 	| 'options'
+	/** `agent.judge`: 2 to `maxLength` answers `{ id, description }`; each id is a branch of the node. */
+	| 'judgeChoices'
 	| 'sessionRef'
 	/** Any JSON value whose strings are templates; `maxLength` bounds its serialized size. */
 	| 'json'
@@ -153,6 +155,10 @@ const ANSWER_KEY_PATTERN = new RegExp(`^(?:${WORKFLOW_ANSWER_KEYS.join('|')})$`)
 /** An AI CLI's name, as the agent's profiles know it. Mirrors the dispatch DTO. */
 export const WORKFLOW_PROGRAM_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 /** Words of a command line the agent assembles (model, effort). Mirrors the protocol. */
+export const JUDGE_PROMPT_MAX = 16_000;
+export const JUDGE_CHOICES_MIN = 2;
+export const JUDGE_CHOICES_MAX = 8;
+export const JUDGE_DESCRIPTION_MAX = 300;
 export const WORKFLOW_LAUNCH_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
@@ -304,6 +310,24 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			readOnly: { kind: 'boolean' },
 		},
 	},
+	// ⚠ RUNS THE CLAUDE CODE CLI ONCE ON A HOST and branches on its structured answer. Targets
+	// a host or a session's host as `host.exec` does. The command is not a template for the
+	// same reason as there.
+	'agent.judge': {
+		trigger: false,
+		session: false,
+		fields: {
+			session: { kind: 'sessionRef' },
+			hostId: { kind: 'string', pattern: UUID_PATTERN },
+			prompt: { kind: 'template', required: true, maxLength: JUDGE_PROMPT_MAX },
+			choices: { kind: 'judgeChoices', required: true, maxLength: JUDGE_CHOICES_MAX },
+			model: { kind: 'string', maxLength: 128, pattern: WORKFLOW_LAUNCH_PATTERN },
+			command: { kind: 'string', maxLength: 256, pattern: /^[^{}\0]+$/ },
+			cwd: { kind: 'template', maxLength: 1024 },
+			timeoutSec: { kind: 'number', min: 10, max: 600 },
+		},
+		branches: (config) => judgeChoiceIds(config.choices),
+	},
 	approval: {
 		trigger: false,
 		session: false,
@@ -390,6 +414,14 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 };
 
 export const WORKFLOW_LIMITS = { nodes: 100, edges: 200, inputs: 32, name: 120, description: 2_000 } as const;
+
+/** Node types that run on a host named by `hostId` or by a session. */
+const HOST_TARGET_TYPES: readonly string[] = ['host.exec', 'agent.judge'];
+
+/** The branch names an `agent.judge` offers: its choice ids. */
+function judgeChoiceIds(value: unknown): string[] {
+	return optionIds(value);
+}
 
 function optionIds(value: unknown): string[] {
 	if (!Array.isArray(value)) return [];
@@ -613,6 +645,32 @@ function parseField(
 					issues.add(`${optionPath}.label`, 'FIELD_INVALID', `An option label is 1 to ${OPTION_LABEL_LIMIT} characters`, at);
 				}
 				if (option.labels !== undefined) optionLabelsIssues(option.labels, `${optionPath}.labels`, issues, at);
+			});
+			return;
+		}
+		case 'judgeChoices': {
+			if (!Array.isArray(value) || value.length < JUDGE_CHOICES_MIN || value.length > max) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must list ${JUDGE_CHOICES_MIN} to ${max} choices`, at);
+				return;
+			}
+			const seen = new Set<string>();
+			value.forEach((choice, index) => {
+				const choicePath = `${fieldPath}[${index}]`;
+				if (!isRecord(choice)) {
+					issues.add(choicePath, 'FIELD_INVALID', 'A choice is { id, description }', at);
+					return;
+				}
+				unknownKeys(choice, ['id', 'description'], choicePath, issues, at);
+				if (typeof choice.id !== 'string' || !WORKFLOW_PROGRAM_PATTERN.test(choice.id) || (BASE_CONDITIONS as readonly string[]).includes(choice.id)) {
+					issues.add(`${choicePath}.id`, 'FIELD_INVALID', 'A choice id is lowercase letters, digits and -, starts with a letter, and is not success or failure', at);
+				} else if (seen.has(choice.id)) {
+					issues.add(`${choicePath}.id`, 'DUPLICATE_ID', `Choice ${choice.id} appears twice`, at);
+				} else {
+					seen.add(choice.id);
+				}
+				if (typeof choice.description !== 'string' || choice.description.length === 0 || choice.description.length > JUDGE_DESCRIPTION_MAX) {
+					issues.add(`${choicePath}.description`, 'FIELD_INVALID', `A choice description is 1 to ${JUDGE_DESCRIPTION_MAX} characters`, at);
+				}
 			});
 			return;
 		}
@@ -908,7 +966,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 				}
 			}
 		}
-		if (spec.session || (node.type === 'host.exec' && node.config.hostId === undefined)) {
+		if (spec.session || (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId === undefined)) {
 			const named = node.config.session;
 			const resolved = sessionNodeOf(definition, node);
 			if (typeof named === 'string' && (byId.get(named)?.type !== 'session.pick' || !ancestors.has(named))) {
@@ -917,8 +975,8 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 				issues.add(`${path}.session`, 'SESSION_REF_REQUIRED', 'Name the session.pick node this works on', at);
 			}
 		}
-		if (node.type === 'host.exec' && node.config.hostId !== undefined && node.config.session !== undefined) {
-			issues.add(path, 'FIELD_INVALID', 'host.exec names a host or a session, not both', at);
+		if (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId !== undefined && node.config.session !== undefined) {
+			issues.add(path, 'FIELD_INVALID', `${node.type} names a host or a session, not both`, at);
 		}
 		if (node.type === 'agent.start' && node.config.permissionMode === 'bypass' && definition.allowBypass !== true) {
 			issues.add(`${path}.permissionMode`, 'BYPASS_NOT_ALLOWED', 'Starting a CLI that asks before nothing needs allowBypass on the workflow', at);

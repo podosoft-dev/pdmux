@@ -329,3 +329,50 @@ describe('[TC-PDFLOW-061] what a cancel does to the AI CLIs', () => {
 		expect(issuesOf({ ...lab(), onCancel: 'close' }).map((issue) => [issue.path, issue.code])).toEqual([['onCancel', 'FIELD_INVALID']]);
 	});
 });
+
+describe('agent.judge', () => {
+	const choices = [
+		{ id: 'accept', description: 'The plan is sound' },
+		{ id: 'revise', description: 'The plan needs changes' },
+	];
+	function judged(config: Record<string, unknown>, when = 'accept'): Record<string, unknown> {
+		return {
+			schema: WORKFLOW_SCHEMA,
+			name: 'Judge',
+			nodes: [
+				{ id: 'start', type: 'trigger.manual', config: {}, position: at },
+				{ id: 'judge', type: 'agent.judge', config: { hostId: '11111111-1111-4111-8111-111111111111', prompt: 'Is it fine?', choices, ...config }, position: at },
+				{ id: 'done', type: 'notify', config: { title: 'Done' }, position: at },
+			],
+			edges: [
+				{ id: 'e1', from: 'start', to: 'judge', when: 'success' },
+				{ id: 'e2', from: 'judge', to: 'done', when },
+			],
+		};
+	}
+
+	it('[TC-PDFLOW-065] a valid node parses, and each choice id is a branch an edge may use', () => {
+		expect(issuesOf(judged({ model: 'sonnet', command: 'claude', cwd: '~/work', timeoutSec: 60 }))).toEqual([]);
+		expect(issuesOf(judged({}, 'revise'))).toEqual([]);
+		expect(edgeConditions({ type: 'agent.judge', config: { choices } })).toEqual(['success', 'failure', 'accept', 'revise']);
+		expect(issuesOf(judged({}, 'nope')).map((issue) => issue.code)).toContain('EDGE_BAD_CONDITION');
+	});
+
+	it('[TC-PDFLOW-065] duplicate ids, a bad id, one choice and nine choices are refused', () => {
+		const paths = (config: Record<string, unknown>) => issuesOf(judged(config)).map((issue) => `${issue.code} ${issue.path}`);
+		expect(paths({ choices: [choices[0], { id: 'accept', description: 'again' }] })).toContain('DUPLICATE_ID nodes[1].config.choices[1].id');
+		expect(paths({ choices: [choices[0], { id: 'Bad_Id', description: 'x' }] })).toContain('FIELD_INVALID nodes[1].config.choices[1].id');
+		expect(paths({ choices: [choices[0], { id: 'failure', description: 'x' }] })).toContain('FIELD_INVALID nodes[1].config.choices[1].id');
+		expect(paths({ choices: [choices[0]] })).toContain('FIELD_INVALID nodes[1].config.choices');
+		const nine = Array.from({ length: 9 }, (_, index) => ({ id: `c${String.fromCharCode(97 + index)}`, description: 'x' }));
+		expect(paths({ choices: nine })).toContain('FIELD_INVALID nodes[1].config.choices');
+		expect(paths({ choices: nine.slice(0, 8) })).not.toContain('FIELD_INVALID nodes[1].config.choices');
+		expect(paths({ prompt: 'x'.repeat(16_001) })).toContain('FIELD_INVALID nodes[1].config.prompt');
+		expect(paths({ timeoutSec: 5 })).toContain('FIELD_INVALID nodes[1].config.timeoutSec');
+	});
+
+	it('[TC-PDFLOW-065] it names a host or a session, and needs one of them', () => {
+		expect(issuesOf(judged({ hostId: undefined })).map((issue) => issue.code)).toContain('SESSION_REF_REQUIRED');
+		expect(issuesOf(judged({ session: 'pick' })).map((issue) => issue.message).join()).toContain('a host or a session, not both');
+	});
+});
