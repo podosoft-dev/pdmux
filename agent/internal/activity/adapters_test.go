@@ -1,9 +1,11 @@
 package activity
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
@@ -104,6 +106,138 @@ func TestHookPayloads(t *testing.T) {
 		}
 		if err := store.Write("../x", HookRecord{State: StateIdle}); err == nil {
 			t.Fatal("a key escaped the directory")
+		}
+	})
+}
+
+func TestHookAsks(t *testing.T) {
+	parse := func(t *testing.T, adapter, payload string) HookUpdate {
+		t.Helper()
+		update, ok := ParseHook(adapter, []byte(payload))
+		if !ok {
+			t.Fatalf("%s: not read", payload)
+		}
+		return update
+	}
+
+	t.Run("[TC-PDAUTO-032] a question, a plan and a permission are read from the documented fields", func(t *testing.T) {
+		question := parse(t, "claude", `{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_use_id":"tu1","tool_input":{"questions":[
+			{"question":"Which database?","header":"Storage","multiSelect":false,"options":[{"label":"Postgres","description":"The server one"},{"label":"SQLite"}]},
+			{"question":"Which features?","multiSelect":true,"options":[{"label":"Auth"}]}]}}`)
+		ask := question.Ask
+		if question.State != StateWaiting || ask == nil || ask.Kind != AskQuestion || ask.Text != "Which database?" || question.AskID != "tu1" || len(ask.Questions) != 2 {
+			t.Fatalf("question: %+v %+v", question, ask)
+		}
+		first := ask.Questions[0]
+		if *first.Header != "Storage" || *first.Multi || len(first.Options) != 2 || *first.Options[0].Description != "The server one" || first.Options[1].Description != nil || !*ask.Questions[1].Multi {
+			t.Fatalf("question details: %+v", ask.Questions)
+		}
+		plan := parse(t, "claude", `{"hook_event_name":"PreToolUse","tool_name":"ExitPlanMode","tool_input":{"plan":"1. read\n2. write","planFilePath":"/work/plans/p.md"}}`).Ask
+		if plan == nil || plan.Kind != AskPlan || plan.Text != "1. read\n2. write" || *plan.Path != "/work/plans/p.md" || plan.Truncated != nil {
+			t.Fatalf("plan: %+v", plan)
+		}
+		cases := []struct{ adapter, payload, tool, text string }{
+			{"claude", `{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"make test","description":"run"}}`, "Bash", "make test"},
+			{"claude", `{"hook_event_name":"PermissionRequest","tool_name":"Edit","tool_input":{"file_path":"/work/a.go","old_string":"x"}}`, "Edit", "/work/a.go"},
+			{"claude", `{"hook_event_name":"PermissionRequest","tool_name":"WebFetch","tool_input":{"url": "https://example.com/" ,"prompt":"read"}}`, "WebFetch", `{"url":"https://example.com/","prompt":"read"}`},
+			{"codex", `{"hook_event_name":"PermissionRequest","tool_name":"shell","tool_input":{"command":["git","push"]}}`, "shell", "git push"},
+		}
+		for _, c := range cases {
+			got := parse(t, c.adapter, c.payload)
+			if got.State != StateWaiting || got.Ask == nil || got.Ask.Kind != AskPermission || *got.Ask.Tool != c.tool || got.Ask.Text != c.text {
+				t.Errorf("%s: %+v", c.payload, got.Ask)
+			}
+		}
+		if got := parse(t, "claude", `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}`); got.Ask != nil || got.State != StateBusy {
+			t.Fatalf("an ordinary tool asked: %+v", got)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-032] every string is cut to the contract on a character boundary", func(t *testing.T) {
+		// 8191 single units and one character outside the BMP (two UTF-16 units):
+		// one unit over the bound, so the whole character goes.
+		plan := strings.Repeat("a", protocol.AskTextMax-1) + "\U0001F389"
+		payload, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "ExitPlanMode", "tool_input": map[string]any{"plan": plan}})
+		ask := parse(t, "claude", string(payload)).Ask
+		if len(ask.Text) != protocol.AskTextMax-1 || ask.Truncated == nil || !*ask.Truncated {
+			t.Fatalf("plan kept %d bytes, truncated %v", len(ask.Text), ask.Truncated)
+		}
+		options := make([]map[string]any, 10)
+		for i := range options {
+			options[i] = map[string]any{"label": strings.Repeat("\uD55C", 300)}
+		}
+		questions := make([]map[string]any, 6)
+		for i := range questions {
+			questions[i] = map[string]any{"question": strings.Repeat("q", 2000), "header": strings.Repeat("h", 200), "options": options}
+		}
+		payload, _ = json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": map[string]any{"questions": questions}})
+		ask = parse(t, "claude", string(payload)).Ask
+		if len(ask.Questions) != 4 || len(ask.Questions[0].Options) != 8 || len(ask.Questions[0].Text) != 1024 || len(*ask.Questions[0].Header) != 128 ||
+			len([]rune(ask.Questions[0].Options[0].Label)) != 256 || ask.Truncated == nil {
+			t.Fatalf("question bounds: %d questions, %d options", len(ask.Questions), len(ask.Questions[0].Options))
+		}
+		frame, _ := json.Marshal(map[string]any{"type": "heartbeat", "heartbeat": map[string]any{"ts": 1,
+			"sessions": []any{map[string]any{"name": "s", "activity": map[string]any{"state": "waiting", "source": "hook", "ask": ask}}}}})
+		if err := protocol.ValidateUpstream(frame); err != nil {
+			t.Fatalf("the cut ask fails the contract: %v", err)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-032] the record holds the ask through the same wait and drops it after", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("no activity records on Windows")
+		}
+		store := &HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		apply := func(payload string, pid int) HookRecord {
+			t.Helper()
+			if err := store.Apply("n-a", "claude", parse(t, "claude", payload), pid, 1); err != nil {
+				t.Fatal(err)
+			}
+			record, ok := store.Read("n-a")
+			if !ok {
+				t.Fatal("no record")
+			}
+			return record
+		}
+		big := strings.Repeat("\uD55C", protocol.AskTextMax)
+		payload, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_use_id": "tu1",
+			"tool_input": map[string]any{"questions": []any{map[string]any{"question": big}}}})
+		if got := apply(string(payload), 600); got.Ask == nil || got.Ask.Kind != AskQuestion || got.State != StateWaiting {
+			t.Fatalf("question: %+v", got)
+		}
+		// The permission dialog for that very call keeps the question.
+		if got := apply(`{"hook_event_name":"PermissionRequest","tool_name":"AskUserQuestion","tool_use_id":"tu1","tool_input":{}}`, 600); got.Ask == nil || got.Ask.Kind != AskQuestion {
+			t.Fatalf("permission for the question: %+v", got.Ask)
+		}
+		if got := apply(`{"hook_event_name":"Notification","notification_type":"permission_prompt"}`, 600); got.Ask == nil || got.Ask.Kind != AskQuestion {
+			t.Fatalf("notification: %+v", got.Ask)
+		}
+		if got := apply(`{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion"}`, 600); got.Ask != nil {
+			t.Fatalf("answered, still held: %+v", got.Ask)
+		}
+		// A permission for another tool is its own ask; another run keeps nothing.
+		if got := apply(`{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -r build"}}`, 600); got.Ask == nil || got.Ask.Kind != AskPermission {
+			t.Fatalf("permission: %+v", got.Ask)
+		}
+		if got := apply(`{"hook_event_name":"Notification","notification_type":"permission_prompt"}`, 601); got.Ask != nil {
+			t.Fatalf("another run kept the ask: %+v", got.Ask)
+		}
+		info, err := os.Stat(filepath.Join(store.Dir, "n-a.json"))
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("record mode %v %v", info.Mode(), err)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-034] the record keeps the time of the last prompt", func(t *testing.T) {
+		store := &HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		for i, payload := range []string{`{"hook_event_name":"UserPromptSubmit","prompt":"hi"}`, `{"hook_event_name":"PreToolUse","tool_name":"Bash"}`, `{"hook_event_name":"Stop"}`} {
+			update, _ := ParseHook("claude", []byte(payload))
+			if err := store.Apply("n-p", "claude", update, 600, int64(1000+i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, _ := store.Read("n-p"); got.PromptAt != 1000 || got.Ended != EndedStop {
+			t.Fatalf("record %+v", got)
 		}
 	})
 }

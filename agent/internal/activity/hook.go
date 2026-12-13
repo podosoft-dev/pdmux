@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
 // HookRecord is what an AI CLI's hook last reported for a terminal.
@@ -25,10 +27,20 @@ type HookRecord struct {
 	PID    int    `json:"pid"`
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// Ask is what the CLI is asking, held from the event that asked until one
+	// that is not about the same wait. AskID is the tool call it came from.
+	// ⚠ IT CAN HOLD SECRETS: it lives only in this user-only file, never in a log.
+	Ask   *protocol.MuxAsk `json:"ask,omitempty"`
+	AskID string           `json:"askId,omitempty"`
+	// Ended is how the last turn ended, "" when the last event does not say.
+	Ended string `json:"ended,omitempty"`
+	// PromptAt is when a prompt was last submitted, Unix milliseconds.
+	PromptAt int64 `json:"promptAt,omitempty"`
 }
 
 // recordMax bounds a record file; anything larger was not written by a hook.
-const recordMax = 4 << 10
+// An ask at the contract's limits is about 150 KB of UTF-8 before escaping.
+const recordMax = 1 << 20
 
 // HookStore keeps one record per terminal in a directory only this user can
 // read: hooks run as the person, and so does the agent that reads them.
@@ -130,6 +142,49 @@ func (s *HookStore) Write(key string, record HookRecord) error {
 		return err
 	}
 	return os.Rename(temporary.Name(), file)
+}
+
+// Apply records one hook event of the CLI process pid for a terminal, at
+// atMs (Unix milliseconds), keeping what the previous record of the same run
+// still says: the time of the last prompt, and a question that this event is
+// part of the same wait for.
+func (s *HookStore) Apply(key, adapter string, update HookUpdate, pid int, atMs int64) error {
+	record := HookRecord{
+		Adapter: adapter, State: update.State, Event: update.Event, At: atMs,
+		PID: pid, Model: update.Model, Effort: update.Effort, Ended: update.Ended,
+	}
+	previous, ok := s.Read(key)
+	if ok && previous.PID == pid {
+		record.PromptAt = previous.PromptAt
+		if update.KeepAsk {
+			record.Ask, record.AskID = previous.Ask, previous.AskID
+		}
+	}
+	if update.Prompt {
+		record.PromptAt = atMs
+	}
+	if update.Ask != nil && !holdsAskFor(record, update) {
+		record.Ask, record.AskID = update.Ask, update.AskID
+	}
+	return s.Write(key, record)
+}
+
+// holdsAskFor is whether the record already holds a question or a plan that a
+// permission request belongs to: the same tool call, or the same tool when a
+// payload names no call. The question says more than "may I use this tool".
+func holdsAskFor(record HookRecord, update HookUpdate) bool {
+	held := record.Ask
+	if held == nil || update.Ask.Kind != AskPermission || held.Kind == AskPermission {
+		return false
+	}
+	if record.AskID != "" && update.AskID != "" {
+		return record.AskID == update.AskID
+	}
+	tool := ""
+	if update.Ask.Tool != nil {
+		tool = *update.Ask.Tool
+	}
+	return held.Kind == AskQuestion && tool == "AskUserQuestion" || held.Kind == AskPlan && tool == "ExitPlanMode"
 }
 
 // Remove drops a terminal's record, as when its CLI ends.

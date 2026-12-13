@@ -55,10 +55,7 @@ func commandHook(argv []string, deps Deps) int {
 	if !ok {
 		return exitOK
 	}
-	_ = store.Write(key, activity.HookRecord{
-		Adapter: adapter, State: update.State, Event: update.Event, At: time.Now().UnixMilli(),
-		PID: pid, Model: update.Model, Effort: update.Effort,
-	})
+	_ = store.Apply(key, adapter, update, pid, time.Now().UnixMilli())
 	return exitOK
 }
 

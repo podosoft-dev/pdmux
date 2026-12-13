@@ -17,6 +17,17 @@ var shells = map[string]bool{
 // forgetAfter drops what the observer remembers of a session it has not seen.
 const forgetAfter = 10 * time.Minute
 
+// interruptGrace is how long an idle screen waits for the hook to say the turn
+// ended before the agent concludes it was interrupted (see judgeAI).
+const interruptGrace = 3 * time.Second
+
+// ownPromptMargin is how far outside the agent's own submitting a prompt the
+// hooks report has to be to count as a person's.
+const ownPromptMargin = 2 * time.Second
+
+// ownWindowsMax bounds the windows remembered per terminal.
+const ownWindowsMax = 32
+
 // screenReuse is how long a screen verdict stands while the session reports
 // no output, no typing and no cursor move — the facts that would change it.
 const screenReuse = 30 * time.Second
@@ -41,7 +52,16 @@ type Observer struct {
 	now        func() time.Time
 	mu         sync.Mutex
 	memory     map[string]*remembered
+	// started is when this observer began: a prompt the hooks report from
+	// before it is not news.
+	started time.Time
+	// own are the windows in which a dispatch submitted a prompt itself, per
+	// terminal key, so the hook that reports that prompt is not read as a
+	// person's.
+	own map[string][]window
 }
+
+type window struct{ from, to time.Time }
 
 type remembered struct {
 	state, profile string
@@ -54,6 +74,11 @@ type remembered struct {
 	aiPID     int
 	model     string
 	effort    string
+	// graceFrom is the first pass that saw the screen idle while the hook still
+	// said busy or waiting; zero when that is not the case.
+	graceFrom time.Time
+	// interruptAt is when a dispatch pressed the interrupt key here.
+	interruptAt time.Time
 }
 
 // NewObserver builds an Observer.
@@ -68,6 +93,8 @@ func NewObserver(options Options) *Observer {
 	if o.now == nil {
 		o.now = time.Now
 	}
+	o.started = o.now()
+	o.own = make(map[string][]window)
 	return o
 }
 
@@ -92,6 +119,63 @@ func (o *Observer) HookDir() string {
 		return ""
 	}
 	return o.hooks.Dir
+}
+
+// OwnPrompt marks the start of a prompt the agent submits itself into the
+// terminal key; the returned function marks its end. A prompt the hooks report
+// within ownPromptMargin of such a window is the agent's, not a person's.
+func (o *Observer) OwnPrompt(key string) (done func()) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	now := o.now()
+	kept := o.own[key][:0:0]
+	for _, w := range o.own[key] {
+		if w.to.IsZero() || now.Sub(w.to) < forgetAfter {
+			kept = append(kept, w)
+		}
+	}
+	if len(kept) >= ownWindowsMax {
+		kept = kept[len(kept)-ownWindowsMax+1:]
+	}
+	o.own[key] = append(kept, window{from: now})
+	index := len(o.own[key]) - 1
+	return func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if windows := o.own[key]; index < len(windows) && windows[index].from.Equal(now) {
+			windows[index].to = o.now()
+		}
+	}
+}
+
+// NoteInterrupt records that a dispatch pressed the interrupt key in the
+// terminal key: an idle screen after it is an interrupted turn at once, with no
+// grace to wait out.
+func (o *Observer) NoteInterrupt(key string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	memory := o.memory[key]
+	if memory == nil {
+		memory = &remembered{}
+		o.memory[key] = memory
+	}
+	memory.interruptAt = o.now()
+}
+
+// ownPrompt is whether atMs falls within ownPromptMargin of a window the agent
+// submitted a prompt in. The caller holds o.mu.
+func (o *Observer) ownPrompt(key string, atMs int64, now time.Time) bool {
+	at := time.UnixMilli(atMs)
+	for _, w := range o.own[key] {
+		to := w.to
+		if to.IsZero() {
+			to = now
+		}
+		if !at.Before(w.from.Add(-ownPromptMargin)) && !at.After(to.Add(ownPromptMargin)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Target is one terminal to judge.
@@ -164,10 +248,12 @@ func (p *Pass) Observe(target Target) *protocol.MuxActivity {
 	profile, aiPID, matched := p.findAI(members)
 
 	var state, source, program, model, effort string
+	var judged aiJudgement
 	switch {
 	case matched:
 		program = profile.ID
-		state, source, model, effort = p.judgeAI(target, profile, aiPID, members)
+		judged = p.judgeAI(target, profile, aiPID, members)
+		state, source, model, effort = judged.state, judged.source, judged.model, judged.effort
 	case foreground == first.PGID && shells[first.Comm]:
 		state, source = StateShell, SourceProcess
 	default:
@@ -202,7 +288,12 @@ func (p *Pass) Observe(target Target) *protocol.MuxActivity {
 	sinceSeconds := since.Unix()
 	activity.Since = &sinceSeconds
 	activity.LastOutputAt = seconds(target.LastOutputAt)
-	activity.HumanInputAt = seconds(target.HumanInputAt)
+	activity.HumanInputAt = seconds(max(target.HumanInputAt, judged.promptAt))
+	activity.Ask = judged.ask
+	if judged.ended != "" {
+		ended := judged.ended
+		activity.Ended = &ended
+	}
 	if model != "" {
 		activity.Model = &model
 	}
@@ -223,6 +314,18 @@ func (p *Pass) findAI(members []Proc) (Profile, int, bool) {
 	return Profile{}, 0, false
 }
 
+// aiJudgement is what judgeAI concluded about an AI CLI.
+type aiJudgement struct {
+	state, source, model, effort string
+	// ended is how the last turn ended, only while state is idle.
+	ended string
+	// ask is what the CLI asks, only while state is waiting.
+	ask *protocol.MuxAsk
+	// promptAt is a person's last prompt as the hooks report it, Unix
+	// milliseconds; 0 when there is none to report.
+	promptAt int64
+}
+
 // judgeAI reads an AI CLI's state.
 //
 // THE SCREEN WINS WHEN IT RECOGNISES ITSELF. A hook reports events, and an
@@ -230,7 +333,16 @@ func (p *Pass) findAI(members []Proc) (Profile, int, bool) {
 // still says busy at an idle prompt. A screen shows the present. The hook
 // decides when the screen is unreadable or unrecognised, and fills in the model
 // when the screen no longer shows it.
-func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc) (state, source, model, effort string) {
+//
+// ⚠ ONE EXCEPTION, FOR THE ENDING. An idle screen while the hook of a CLI whose
+// hooks report every turn's end (Claude Code, Codex) still says busy or waiting
+// is either a Stop that has not landed yet or a turn interrupted without one.
+// For interruptGrace from the first such pass the hook's state stands (source
+// hook); an idle event in that time ends it as usual, and when the grace runs
+// out the screen's idle stands with ended `interrupt`. A dispatch that pressed
+// the interrupt key itself (NoteInterrupt) skips the grace.
+func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc) aiJudgement {
+	var state, source, model, effort, ended string
 	var hook *HookRecord
 	if p.o.hooks != nil {
 		if record, ok := p.o.hooks.Read(target.Key); ok && memberPID(members, record.PID) {
@@ -257,21 +369,56 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 		}
 	}
 
-	switch {
-	case verdict.State != "":
-		state, source = verdict.State, SourceScreen
-	case hook != nil:
-		state, source = hook.State, SourceHook
-	default:
-		state, source = StateUnknown, SourceProcess
-	}
-
 	p.o.mu.Lock()
 	defer p.o.mu.Unlock()
 	memory = p.o.memory[target.Key]
 	if memory == nil {
 		memory = &remembered{}
 		p.o.memory[target.Key] = memory
+	}
+
+	switch {
+	case verdict.State != "":
+		state, source = verdict.State, SourceScreen
+		if verdict.State != StateIdle || !turnRunning(hook) {
+			memory.graceFrom = time.Time{}
+			break
+		}
+		if memory.graceFrom.IsZero() || hook.At > memory.graceFrom.UnixMilli() {
+			// The first idle screen since the hook last spoke.
+			memory.graceFrom = p.at
+		}
+		interrupted := !memory.interruptAt.IsZero() && memory.interruptAt.UnixMilli() >= hook.At
+		if interrupted || p.at.Sub(memory.graceFrom) >= interruptGrace {
+			ended = EndedInterrupt
+		} else {
+			state, source = hook.State, SourceHook
+		}
+	case hook != nil:
+		state, source = hook.State, SourceHook
+		memory.graceFrom = time.Time{}
+	default:
+		state, source = StateUnknown, SourceProcess
+		memory.graceFrom = time.Time{}
+	}
+	switch state {
+	case StateIdle:
+		if ended == "" && hook != nil && hook.State == StateIdle {
+			ended = hook.Ended
+		}
+	case StateBusy:
+		memory.interruptAt = time.Time{}
+	}
+	if state != StateIdle {
+		ended = ""
+	}
+	var ask *protocol.MuxAsk
+	if state == StateWaiting && hook != nil {
+		ask = hook.Ask
+	}
+	var promptAt int64
+	if hook != nil && hook.PromptAt > p.o.started.UnixMilli() && !p.o.ownPrompt(target.Key, hook.PromptAt, p.at) {
+		promptAt = hook.PromptAt
 	}
 	if memory.aiPID != aiPID {
 		// Another run of the CLI: what the last one showed no longer applies.
@@ -295,7 +442,16 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 		effort = memory.effort
 	}
 	memory.model, memory.effort = model, effort
-	return state, source, model, effort
+	return aiJudgement{state: state, source: source, model: model, effort: effort, ended: ended, ask: ask, promptAt: promptAt}
+}
+
+// turnRunning is whether a hook of a CLI that reports every turn's end says a
+// turn is still running.
+func turnRunning(hook *HookRecord) bool {
+	if hook == nil || hook.Adapter != "claude" && hook.Adapter != "codex" {
+		return false
+	}
+	return hook.State == StateBusy || hook.State == StateWaiting
 }
 
 // reusable is whether the last screen verdict still describes the screen.

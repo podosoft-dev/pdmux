@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
 // fakeTable is a process table a test writes by hand.
@@ -101,10 +103,20 @@ func TestHookAndScreen(t *testing.T) {
 		if err := store.Write("n-s", HookRecord{Adapter: "claude", State: StateBusy, PID: 600, Model: "opus", Effort: "max"}); err != nil {
 			t.Fatal(err)
 		}
-		observer := observerAt(t, table, &now, store)
+		clock := now
+		observer := observerAt(t, table, &clock, store)
 		got := observer.Begin().Observe(Target{Key: "n-s", ShellPID: 100, Screen: func() (Screen, bool) { return idle, true }})
+		// [TC-PDAUTO-033] An idle screen under a busy hook waits out the grace first.
+		if got.State != StateBusy || got.Source != SourceHook || got.Ended != nil {
+			t.Fatalf("within the grace: %+v", got)
+		}
+		clock = clock.Add(interruptGrace)
+		got = observer.Begin().Observe(Target{Key: "n-s", ShellPID: 100, Screen: func() (Screen, bool) { return idle, true }})
 		if got.State != StateIdle || got.Source != SourceScreen || *got.Model != "Opus 5.5" || *got.Effort != "high" {
 			t.Fatalf("screen verdict: %+v", got)
+		}
+		if got.Ended == nil || *got.Ended != EndedInterrupt {
+			t.Fatalf("a missed Stop after the grace is not an interrupt: %+v", got.Ended)
 		}
 		got = observer.Begin().Observe(Target{Key: "n-s", ShellPID: 100, Screen: func() (Screen, bool) { return unknown, true }})
 		if got.State != StateBusy || got.Source != SourceHook {
@@ -117,6 +129,125 @@ func TestHookAndScreen(t *testing.T) {
 		got = observer.Begin().Observe(Target{Key: "n-s", ShellPID: 100, Screen: func() (Screen, bool) { return unknown, true }})
 		if got.State != StateUnknown {
 			t.Fatalf("a stale record decided: %+v", got)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-033] how a turn ended: the hook's word, an expired grace, or the agent's own interrupt", func(t *testing.T) {
+		clock := now
+		observer := observerAt(t, table, &clock, store)
+		target := Target{Key: "n-e", ShellPID: 100, Screen: func() (Screen, bool) { return idle, true }}
+		write := func(record HookRecord) {
+			t.Helper()
+			record.PID = 600
+			if err := store.Write("n-e", record); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ended := func(got *string) string {
+			if got == nil {
+				return ""
+			}
+			return *got
+		}
+		// A Stop that lands within the grace ends it as a stop.
+		write(HookRecord{Adapter: "claude", State: StateBusy, Event: "PreToolUse", At: clock.UnixMilli()})
+		if got := observer.Begin().Observe(target); got.State != StateBusy || got.Source != SourceHook {
+			t.Fatalf("grace: %+v", got)
+		}
+		clock = clock.Add(time.Second)
+		write(HookRecord{Adapter: "claude", State: StateIdle, Event: "Stop", Ended: EndedStop, At: clock.UnixMilli()})
+		if got := observer.Begin().Observe(target); got.State != StateIdle || got.Source != SourceScreen || ended(got.Ended) != EndedStop {
+			t.Fatalf("stop within the grace: %+v %q", got, ended(got.Ended))
+		}
+		// A failure, and a session that only started, say so or nothing.
+		write(HookRecord{Adapter: "claude", State: StateIdle, Event: "StopFailure", Ended: EndedFailure, At: clock.UnixMilli()})
+		if got := observer.Begin().Observe(target); ended(got.Ended) != EndedFailure {
+			t.Fatalf("failure: %q", ended(got.Ended))
+		}
+		write(HookRecord{Adapter: "claude", State: StateIdle, Event: "SessionStart", At: clock.UnixMilli()})
+		if got := observer.Begin().Observe(target); got.Ended != nil {
+			t.Fatalf("no turn ran: %q", ended(got.Ended))
+		}
+		// Busy again: the ending is forgotten.
+		busyScreen := Screen{Lines: []string{"esc to interrupt"}}
+		write(HookRecord{Adapter: "claude", State: StateBusy, Event: "UserPromptSubmit", At: clock.UnixMilli()})
+		if got := observer.Begin().Observe(Target{Key: "n-e", ShellPID: 100, Screen: func() (Screen, bool) { return busyScreen, true }}); got.State != StateBusy || got.Ended != nil {
+			t.Fatalf("busy: %+v", got)
+		}
+		// The agent pressed the interrupt key itself: no grace to wait out.
+		clock = clock.Add(time.Second)
+		observer.NoteInterrupt("n-e")
+		if got := observer.Begin().Observe(target); got.State != StateIdle || ended(got.Ended) != EndedInterrupt {
+			t.Fatalf("own interrupt: %+v %q", got, ended(got.Ended))
+		}
+		// A CLI whose hooks do not report every turn's end gets no grace.
+		write(HookRecord{Adapter: "opencode", State: StateBusy, Event: "session.status", At: clock.UnixMilli()})
+		other := observerAt(t, table, &clock, store)
+		if got := other.Begin().Observe(target); got.State != StateIdle || got.Source != SourceScreen || got.Ended != nil {
+			t.Fatalf("opencode: %+v", got)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-032] what is asked shows only while waiting, from the foreground CLI's record", func(t *testing.T) {
+		clock := now
+		observer := observerAt(t, table, &clock, store)
+		waiting := Screen{Lines: []string{"Do you want to proceed?", "Esc to cancel"}}
+		target := Target{Key: "n-q", ShellPID: 100, Screen: func() (Screen, bool) { return waiting, true }}
+		ask := protocol.NewMuxAsk()
+		ask.Kind, ask.Text = AskPermission, "make test"
+		if err := store.Write("n-q", HookRecord{Adapter: "claude", State: StateWaiting, PID: 600, Ask: &ask, At: clock.UnixMilli()}); err != nil {
+			t.Fatal(err)
+		}
+		if got := observer.Begin().Observe(target); got.State != StateWaiting || got.Ask == nil || got.Ask.Text != "make test" {
+			t.Fatalf("waiting: %+v", got)
+		}
+		busyScreen := Screen{Lines: []string{"esc to interrupt"}}
+		if got := observer.Begin().Observe(Target{Key: "n-q", ShellPID: 100, Screen: func() (Screen, bool) { return busyScreen, true }}); got.Ask != nil {
+			t.Fatalf("an ask while busy: %+v", got.Ask)
+		}
+		if err := store.Write("n-q", HookRecord{Adapter: "claude", State: StateWaiting, PID: 599, Ask: &ask}); err != nil {
+			t.Fatal(err)
+		}
+		if got := observer.Begin().Observe(target); got.Ask != nil {
+			t.Fatalf("another run's ask: %+v", got.Ask)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-034] a prompt the hooks report is a person's unless the agent submitted it", func(t *testing.T) {
+		clock := now
+		observer := observerAt(t, table, &clock, store)
+		target := Target{Key: "n-p", ShellPID: 100, Screen: func() (Screen, bool) { return unknown, true }}
+		prompt := func(at time.Time) {
+			t.Helper()
+			if err := store.Write("n-p", HookRecord{Adapter: "claude", State: StateBusy, PID: 600, PromptAt: at.UnixMilli(), At: at.UnixMilli()}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Older than the agent: not news.
+		prompt(now.Add(-time.Minute))
+		if got := observer.Begin().Observe(target); got.HumanInputAt != nil {
+			t.Fatalf("a prompt from before the agent: %d", *got.HumanInputAt)
+		}
+		// The agent's own, within its window and the margin.
+		clock = clock.Add(10 * time.Second)
+		done := observer.OwnPrompt("n-p")
+		clock = clock.Add(2 * time.Second)
+		done()
+		prompt(clock.Add(time.Second))
+		if got := observer.Begin().Observe(target); got.HumanInputAt != nil {
+			t.Fatalf("the agent's own prompt read as a person's: %d", *got.HumanInputAt)
+		}
+		// A person's, well after it.
+		clock = clock.Add(30 * time.Second)
+		prompt(clock)
+		if got := observer.Begin().Observe(target); got.HumanInputAt == nil || *got.HumanInputAt != clock.Unix() {
+			t.Fatalf("a person's prompt: %+v", got.HumanInputAt)
+		}
+		// The engine's own count still works, and the later of the two wins.
+		later := clock.Add(5 * time.Second)
+		target.HumanInputAt = later.UnixMilli()
+		if got := observer.Begin().Observe(target); *got.HumanInputAt != later.Unix() {
+			t.Fatalf("the engine's later typing: %d", *got.HumanInputAt)
 		}
 	})
 

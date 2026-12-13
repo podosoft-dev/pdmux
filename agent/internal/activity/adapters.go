@@ -3,6 +3,8 @@ package activity
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
 // HookUpdate is what one hook invocation means for a terminal's record.
@@ -13,7 +15,26 @@ type HookUpdate struct {
 	Effort string
 	// End means the CLI's session ended: the record is removed.
 	End bool
+	// Ask is what the CLI asks with this event, and AskID the tool call it
+	// belongs to; nil when the event asks nothing.
+	Ask   *protocol.MuxAsk
+	AskID string
+	// KeepAsk says the event does not end a question already held: a permission
+	// dialog, an elicitation or a notification about the same wait.
+	KeepAsk bool
+	// Ended is how a turn ended (EndedStop, EndedInterrupt, EndedFailure), ""
+	// when this event says nothing about it.
+	Ended string
+	// Prompt says a prompt was submitted (UserPromptSubmit).
+	Prompt bool
 }
+
+// How a turn ended, as `muxActivity.ended` carries it.
+const (
+	EndedStop      = "stop"
+	EndedInterrupt = "interrupt"
+	EndedFailure   = "failure"
+)
 
 // Adapters are the hook formats `pdmux-agent hook <adapter>` reads.
 var Adapters = []string{"claude", "codex", "opencode"}
@@ -38,22 +59,39 @@ func ParseHook(adapter string, payload []byte) (HookUpdate, bool) {
 		update.Event = stringOf(raw["hook_event_name"])
 		if adapter == "codex" && update.Event == "" && stringOf(raw["type"]) == "agent-turn-complete" {
 			// Codex's `notify` program: a JSON argument, sent when a turn ends.
-			update.Event, update.State = "agent-turn-complete", StateIdle
+			update.Event, update.State, update.Ended = "agent-turn-complete", StateIdle, EndedStop
 			break
 		}
 		switch update.Event {
 		case "SessionStart", "Stop", "StopFailure", "Interrupt":
 			update.State = StateIdle
+			switch update.Event {
+			case "Stop":
+				update.Ended = EndedStop
+			case "StopFailure":
+				update.Ended = EndedFailure
+			case "Interrupt":
+				update.Ended = EndedInterrupt
+			}
 		case "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "PreCompact", "PostCompact":
 			update.State = StateBusy
+			update.Prompt = update.Event == "UserPromptSubmit"
+			if ask, id := askOf(update.Event, raw); ask != nil {
+				// The CLI is about to ask the person and wait for the answer.
+				update.State, update.Ask, update.AskID = StateWaiting, ask, id
+			}
 		case "PermissionRequest", "Elicitation":
-			update.State = StateWaiting
+			update.State, update.KeepAsk = StateWaiting, true
+			if update.Event == "PermissionRequest" {
+				update.Ask, update.AskID = askOf(update.Event, raw)
+			}
 		case "Notification":
+			update.KeepAsk = true
 			switch stringOf(raw["notification_type"]) {
 			case "permission_prompt", "elicitation_dialog", "agent_needs_input":
 				update.State = StateWaiting
 			case "idle_prompt":
-				update.State = StateIdle
+				update.State, update.Ended = StateIdle, EndedStop
 			default:
 				return HookUpdate{}, false
 			}
