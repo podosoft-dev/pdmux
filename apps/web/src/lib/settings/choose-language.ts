@@ -25,9 +25,8 @@ export interface LanguageChoice extends LanguageContext {
  *
  * ⚠ The desktop app's local workspace has no accounts API, so `PUT /account/locale` answers
  * 404 there. From v0.18.0 to v0.20.0 both controls asked the account anyway and the language
- * never changed in the desktop app. Its language is the browser cookie. The shared appearance
- * record does not carry it yet: in a fresh profile `GET /api/desktop/appearance` answers an empty
- * body, `appearance-sync.svelte` stops on it, and no record is ever written.
+ * never changed in the desktop app. Its language is the browser cookie, and
+ * `appearance-sync.svelte` carries it to the shared appearance record like the theme.
  */
 export function languageStore(context: LanguageContext): "account" | "browser" {
   return context.signedIn && !context.localDesktop ? "account" : "browser";

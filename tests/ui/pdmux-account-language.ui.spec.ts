@@ -1,5 +1,6 @@
 import { expect, test, type Page, type PlaywrightWorkerArgs } from "@playwright/test";
 import { anonState } from "../helpers/accounts";
+import { mockAppearance } from "../helpers/appearance";
 import { ready } from "../helpers/hydration";
 import { openSettings, openSidebar } from "../helpers/shell";
 
@@ -37,6 +38,9 @@ async function signIn(page: Page, email: string): Promise<void> {
 
 test("[TC-PDNOTIFY-008] the settings dialog saves the language to the account, and the first page after signing in is in it", async ({ page, playwright }) => {
   const email = `pdmux-lang-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.com`;
+  // The language chosen here would also go to the account's shared appearance record, which the
+  // API cannot remove; the record stays in this page.
+  await mockAppearance(page, null);
   await signUp(playwright, email);
   await signIn(page, email);
   expect(await (await page.request.get("/api/account/locale")).json()).toEqual({ locale: null });

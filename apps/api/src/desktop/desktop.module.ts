@@ -60,7 +60,10 @@ export const desktopModule: PodokitModule = {
       .get("/desktop/agents", async () => Response.json(await agents.current()))
       .get("/desktop/appearance", async ({ request }) => {
         const session = await pdmux.auth.requireSession(request);
-        return (await router.service.bindings(session)).find(row => row.kind === "appearance")?.value ?? null;
+        // ⚠ Response.json, not a bare return: Elysia sends a returned null as 200 with an EMPTY body,
+        // which `response.json()` cannot read. The appearance sync then never set its baseline and
+        // never wrote an account's first record (TC-PDWEB-121).
+        return Response.json((await router.service.bindings(session)).find(row => row.kind === "appearance")?.value ?? null);
       })
       .get("/desktop/agents/:version", ({ params }) => agents.list(params.version))
       .get("/desktop/agents/:version/:file", async ({ params }) => new Response(Bun.file(await agents.ensure(params.version, params.file)), { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } }))

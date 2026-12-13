@@ -7,6 +7,7 @@ import { GOING_AWAY, Shutdown } from "../core/shutdown";
 import { AuthenticatedWebSocket } from "./authenticated-websocket";
 import { DESKTOP, desktopModule } from "./desktop.module";
 import type { DesktopRouter } from "./desktop-router";
+import { KeyedMutex } from "./keyed-mutex";
 
 const ORIGIN = "http://desktop.test";
 const DEVICE = "6f1c1c4e-2f0a-4d0e-9a4b-3c1d2e3f4a5b";
@@ -68,5 +69,48 @@ describe("[TC-PDAGENT-130] a stopping API ends the desktop bridge at once", () =
       socket.close();
       await app.stop(true);
     }
+  });
+});
+
+/** The module's routes over an in-memory record store; the route handlers are the real ones. */
+function appearanceApp(): Elysia {
+  const session: AuthSession = { user: { id: "user-1" } as AuthSession["user"], session: {} };
+  const rows: { kind: string; key: string; value: unknown }[] = [];
+  const router = {
+    client: null,
+    service: {
+      pdmux: { auth: { requireSession: async (): Promise<AuthSession> => session } },
+      lock: new KeyedMutex(),
+      bindings: async () => rows,
+      apply: async (_session: AuthSession, record: { kind: string; key: string; value: unknown }) => {
+        const at = rows.findIndex((row) => row.key === record.key);
+        if (at >= 0) rows.splice(at, 1);
+        rows.push(record);
+      },
+    },
+  } as unknown as DesktopRouter;
+  const services = new ServiceRegistry();
+  services.register(DESKTOP, router);
+  const plugin = desktopModule.plugin?.({ services, shutdown: new Shutdown() } as unknown as AppContext);
+  if (!plugin) throw new Error("The desktop module has no plugin");
+  return new Elysia().use(plugin);
+}
+
+describe("[TC-PDWEB-121] the appearance record reads as JSON before it exists", () => {
+  it("answers JSON null for an account with no record, then the record once one is written", async () => {
+    // Measured before (2026-12-13): 200 with no content type and an empty body. The page's
+    // `response.json()` threw on it, so no account ever got a first appearance record.
+    const app = appearanceApp();
+    const none = await app.handle(new Request(`${ORIGIN}/desktop/appearance`));
+    expect(none.status).toBe(200);
+    expect(none.headers.get("content-type") ?? "").toContain("application/json");
+    expect(await none.text()).toBe("null");
+
+    const value = { theme: "dark", locale: "ko" };
+    const put = await app.handle(new Request(`${ORIGIN}/desktop/appearance`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(value) }));
+    expect(put.status).toBe(200);
+    const read = await app.handle(new Request(`${ORIGIN}/desktop/appearance`));
+    expect(read.status).toBe(200);
+    expect(await read.json()).toEqual(value);
   });
 });

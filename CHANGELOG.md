@@ -10,6 +10,11 @@
 - The dashboard no longer asks once a minute for the metric history of a host whose owner is not
   connected. Every such request was answered 503 and the answer was discarded; the history already
   held stays on screen.
+- A theme chosen on one device now reaches your other devices. The server answered an account
+  that had no saved appearance yet with an empty response, which the page could not read, so the
+  first choice was never saved and nothing was ever shared. The language travels the same way
+  where it is followed: in the desktop app, and on the web for an account that has a language of
+  its own.
 - The desktop app changes its language again, from the language button and from the settings
   window. Since 0.18.0 both asked the server's account for the new language, which the desktop
   app's own workspace does not have, so the choice failed and the window stayed in the old
