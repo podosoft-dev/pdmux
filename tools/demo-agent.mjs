@@ -53,11 +53,13 @@ const PROFILES = {
 			{ key: 'weekly', label: '7d', remainingPct: 41 },
 		] }],
 		repos: ['checkout-service', 'billing-api'],
+		// Every line fits a two-pane split (about 34 columns): a line that wraps in the middle of a
+		// word reads as a broken terminal in a screenshot.
 		transcript: [
-			'bun test --cwd services/billing',
-			'\r\n  \u2713 refuses a charge with no idempotency key (4 ms)',
-			'\r\n  \u2713 the retry reuses the key rather than minting one (2 ms)',
-			'\r\n  \u2713 a duplicate settles to the same charge id (6 ms)',
+			'bun test billing',
+			'\r\n  \u2713 needs an idempotency key',
+			'\r\n  \u2713 a retry reuses its key',
+			'\r\n  \u2713 duplicates settle once',
 			'\r\n\r\n\x1b[32m  3 passed\x1b[0m (0.4 s)\r\n',
 		],
 	},
@@ -80,10 +82,10 @@ const PROFILES = {
 		usage: [],
 		repos: ['schema'],
 		transcript: [
-			'psql -c "select now(), count(*) from orders"',
-			'\r\n              now              | count ',
-			'\r\n -------------------------------+-------',
-			'\r\n  2026-08-03 09:12:04.118+00    | 41208',
+			'psql -f daily-orders.sql',
+			'\r\n     day     | orders',
+			'\r\n ------------+--------',
+			'\r\n  2026-08-03 |  41208',
 			'\r\n (1 row)\r\n',
 		],
 	},
