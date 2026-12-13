@@ -2,8 +2,8 @@
   "direct": {
     "id": "6f1c1f9e-8f7a-4e8c-9a51-1d2f3b4c5d6e",
     "label": "Studio Mac",
-    "address": "192.168.0.23",
-    "agentAddress": "192.168.0.23",
+    "address": "192.0.2.23",
+    "agentAddress": "192.0.2.23",
     "enabled": true,
     "online": true,
     "connected": true,
@@ -35,8 +35,8 @@
   "app": {
     "id": "6f1c1f9e-8f7a-4e8c-9a51-1d2f3b4c5d6e",
     "label": "Studio Mac",
-    "address": "192.168.0.23",
-    "agentAddress": "192.168.0.23",
+    "address": "192.0.2.23",
+    "agentAddress": "192.0.2.23",
     "enabled": true,
     "online": true,
     "connected": true,
@@ -62,11 +62,41 @@
       "link": "none"
     }
   },
-  "waiting": {
+  "appBlocked": {
     "id": "6f1c1f9e-8f7a-4e8c-9a51-1d2f3b4c5d6e",
     "label": "Studio Mac",
-    "address": "192.168.0.23",
-    "agentAddress": "192.168.0.23",
+    "address": "192.0.2.23",
+    "agentAddress": "192.0.2.23",
+    "enabled": true,
+    "online": true,
+    "connected": true,
+    "lastSeenAt": "2026-12-13T09:00:00Z",
+    "sortOrder": 1,
+    "agentVersion": "0.1.46",
+    "agentVersionState": "current",
+    "os": "darwin",
+    "arch": "arm64",
+    "sessions": [
+      {
+        "name": "main"
+      }
+    ],
+    "services": [],
+    "tags": [],
+    "latestAgentVersion": "0.1.46",
+    "origin": {
+      "kind": "desktop",
+      "readOnly": false,
+      "deviceId": "laptop",
+      "direct": false,
+      "link": "blocked"
+    }
+  },
+  "offline": {
+    "id": "6f1c1f9e-8f7a-4e8c-9a51-1d2f3b4c5d6e",
+    "label": "Studio Mac",
+    "address": "192.0.2.23",
+    "agentAddress": "192.0.2.23",
     "enabled": true,
     "online": false,
     "connected": false,
@@ -92,11 +122,41 @@
       "link": "ready"
     }
   },
+  "waiting": {
+    "id": "6f1c1f9e-8f7a-4e8c-9a51-1d2f3b4c5d6e",
+    "label": "Studio Mac",
+    "address": "192.0.2.23",
+    "agentAddress": "192.0.2.23",
+    "enabled": true,
+    "online": false,
+    "connected": false,
+    "lastSeenAt": "2026-12-13T09:00:00Z",
+    "sortOrder": 1,
+    "agentVersion": "0.1.46",
+    "agentVersionState": "current",
+    "os": "darwin",
+    "arch": "arm64",
+    "sessions": [
+      {
+        "name": "main"
+      }
+    ],
+    "services": [],
+    "tags": [],
+    "latestAgentVersion": "0.1.46",
+    "origin": {
+      "kind": "desktop",
+      "readOnly": true,
+      "deviceId": "laptop",
+      "direct": false,
+      "link": "none"
+    }
+  },
   "blocked": {
     "id": "6f1c1f9e-8f7a-4e8c-9a51-1d2f3b4c5d6e",
     "label": "Studio Mac",
-    "address": "192.168.0.23",
-    "agentAddress": "192.168.0.23",
+    "address": "192.0.2.23",
+    "agentAddress": "192.0.2.23",
     "enabled": true,
     "online": false,
     "connected": false,

@@ -32,6 +32,17 @@ describe("[TC-NEW-B4-1] a desktop-shared host says how it is reached", () => {
     expect(hostStandingWords({ ...waiting, origin: { ...waiting.origin, link: "blocked" as const } }, now, t)).toBe(t.hostsPage.link.blocked);
     expect(hostState(waiting)).toBe("unknown");
   });
+  it("keeps a blocked link from hiding a host the app reaches, and a ready link from blaming the app", () => {
+    const appBlocked = { ...base, origin: { kind: "desktop" as const, readOnly: false, direct: false, link: "blocked" as const } };
+    expect(hostStandingWords(appBlocked, now, t)).toBe(t.hostsPage.connected);
+    expect(hostState(appBlocked)).toBe("online");
+    expect(hostLinkSentence(appBlocked, t)).toBe(t.hostsPage.link.appBlockedSentence);
+    const offline = { ...away, origin: { kind: "desktop" as const, readOnly: true, direct: false, link: "ready" as const } };
+    expect(hostStandingWords(offline, now, t)).toMatch(/^disconnected /);
+    expect(hostState(offline)).toBe("offline");
+    expect(hostLinkSentence(offline, t)).toBe(t.hostsPage.link.offlineSentence);
+    expect(hostStandingWords({ ...offline, origin: { ...offline.origin, link: "none" as const } }, now, t)).toBe(t.hostsPage.link.waiting);
+  });
   it("leaves an ordinary host and a disabled one alone", () => {
     expect(hostStandingWords({ ...away, origin: { kind: "local", readOnly: false } }, now, t)).toMatch(/^disconnected /);
     expect(hostStandingWords({ ...away, enabled: false, origin: { kind: "desktop", readOnly: true, direct: false } }, now, t)).toBe(t.dash.hosts.disabled);

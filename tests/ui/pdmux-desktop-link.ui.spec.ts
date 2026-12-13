@@ -1,6 +1,7 @@
 import { expect, test } from "../helpers/pdmux-test";
 import { mockAppearance } from "../helpers/appearance";
 import type { Page } from "@playwright/test";
+import { text } from "../helpers/catalogue";
 import { mockHost } from "../helpers/fleet";
 import views from "../helpers/desktop-shared-views.json";
 
@@ -14,7 +15,7 @@ import views from "../helpers/desktop-shared-views.json";
  * (`origin.link` comes from the same view builder, with each state stubbed as in `[TC-NEW-B2-8]`.)
  */
 type View = Record<string, unknown> & { id: string; label: string; origin: Record<string, unknown> };
-const ID = { direct: "00000000-0000-4000-8000-0000000d0001", app: "00000000-0000-4000-8000-0000000d0002", waiting: "00000000-0000-4000-8000-0000000d0003", blocked: "00000000-0000-4000-8000-0000000d0004" };
+const ID = { direct: "00000000-0000-4000-8000-0000000d0001", app: "00000000-0000-4000-8000-0000000d0002", waiting: "00000000-0000-4000-8000-0000000d0003", blocked: "00000000-0000-4000-8000-0000000d0004", appBlocked: "00000000-0000-4000-8000-0000000d0005", offline: "00000000-0000-4000-8000-0000000d0006" };
 type Case = keyof typeof ID;
 function view(which: Case, id: string = ID[which]): View {
   const base = views[which] as View;
@@ -25,6 +26,8 @@ const WORDS: Record<Case, { en: string; link: string }> = {
   app: { en: "connected", link: "host-direct-block" },
   waiting: { en: "Desktop app not running", link: "host-direct-block" },
   blocked: { en: "Direct link blocked", link: "host-direct-allow" },
+  appBlocked: { en: "connected", link: "host-direct-allow" },
+  offline: { en: "disconnected", link: "host-direct-block" },
 };
 
 test.describe("desktop-shared hosts say how they are reached", () => {
@@ -32,7 +35,7 @@ test.describe("desktop-shared hosts say how they are reached", () => {
 
   test("[TC-NEW-B4-3] the hosts table says one word per case, quietly when the app is away", async ({ page }) => {
     await mockAppearance(page, { theme: "light", locale: "en" });
-    const fleet = (["direct", "app", "waiting", "blocked"] as Case[]).map((which) => view(which));
+    const fleet = (Object.keys(ID) as Case[]).map((which) => view(which));
     await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: fleet }) : route.fallback()));
     await page.goto("/hosts");
     // The first paint is the server's list; wait for a row only the mocked response has.
@@ -52,6 +55,10 @@ test.describe("desktop-shared hosts say how they are reached", () => {
       for (const color of colors) expect(color, `${which} is drawn in the failure colour`).not.toBe(danger);
     }
     // The quiet cases are not "disconnected 3d", and their dot is the dashed "nobody is asking" ring.
+    // The computer being off is an ordinary disconnected host, not a missing app.
+    await expect(page.getByTestId("host-state-Studio Mac offline")).toContainText(/disconnected/);
+    await expect(page.locator(`[data-pdmux-host-row='${ID.offline}'] [data-testid='reach-dot']`)).toHaveAttribute("data-reach", "offline");
+    await expect(page.locator(`[data-pdmux-host-row='${ID.appBlocked}'] [data-testid='reach-dot']`)).toHaveAttribute("data-reach", "online");
     for (const which of ["waiting", "blocked"] as Case[]) {
       await expect(page.getByTestId(`host-state-Studio Mac ${which}`)).not.toContainText(/disconnected/i);
       await expect(page.locator(`[data-pdmux-host-row='${ID[which]}'] [data-testid='reach-dot']`)).toHaveAttribute("data-reach", "unknown");
@@ -68,16 +75,16 @@ test.describe("desktop-shared hosts say how they are reached", () => {
         const shown = view(which, real.id);
         await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [shown] }) : route.fallback()));
         await page.goto(`/hosts/${real.id}`);
-        await expect(page.getByTestId("host-state")).toHaveText(WORDS[which].en, { timeout: 15_000 });
+        await expect(page.getByTestId("host-state")).toHaveText(which === "offline" ? /^disconnected / : WORDS[which].en, { timeout: 15_000 });
         const sentence = page.getByTestId("host-link");
         await expect(sentence).toHaveAttribute("data-pdmux-link", which);
-        const expected = { direct: "stays reachable when the desktop app is closed", app: "drops when the app quits", waiting: "desktop app is not running", blocked: "blocked by a fleet manager" }[which];
+        const expected = { direct: "stays reachable when the desktop app is closed", app: "drops when the app quits", waiting: "desktop app is not running", blocked: "blocked by a fleet manager", appBlocked: "only while the app runs", offline: "may be off, asleep or without network" }[which];
         await expect(sentence).toContainText(expected);
-        await expect(sentence).toContainText(which === "direct" ? /own agent/ : which === "blocked" ? /allows it again|allow/i : /app's settings can keep it connected/);
+        await expect(sentence).toContainText(which === "direct" ? /own agent/ : which === "offline" ? /agent is not connected/ : which === "appBlocked" ? /blocked by a fleet manager/ : which === "blocked" ? /allows it again|allow/i : /app's settings can keep it connected/);
         // Settings are locked, with the reason, exactly while the desktop app is away.
-        await expect(page.getByTestId("host-settings-locked")).toHaveCount(which === "app" ? 0 : 1);
+        await expect(page.getByTestId("host-settings-locked")).toHaveCount(which === "app" || which === "appBlocked" ? 0 : 1);
         // The address carries the hint, and it names the direction of the connection.
-        await expect(page.getByTestId("host-address")).toHaveText("192.168.0.23");
+        await expect(page.getByTestId("host-address")).toHaveText("192.0.2.23");
         const hint = page.getByTestId("host-facts").getByTestId("info-hint");
         await hint.click();
         await expect(page.getByTestId("info-hint-content")).toContainText("The server never connects to it");
@@ -115,7 +122,7 @@ test.describe("desktop-shared hosts say how they are reached", () => {
       });
       await page.route(`**/api/hosts/${real.id}/desktop-link`, (route) => {
         bodies.push(route.request().postDataJSON());
-        current = (route.request().postDataJSON() as { allowed: boolean }).allowed ? "waiting" : "blocked";
+        current = (route.request().postDataJSON() as { allowed: boolean }).allowed ? "offline" : "blocked";
         return route.fulfill({ status: 204 });
       });
       await page.goto(`/hosts/${real.id}`);
@@ -150,16 +157,17 @@ test.describe("desktop-shared hosts say how they are reached", () => {
     await korean(page, "dark", baseURL);
     const real = await throwaway(playwright, baseURL, e2eState);
     try {
-      const fleet = (["direct", "app", "waiting", "blocked"] as Case[]).map((which, index) => view(which, index === 2 ? real.id : ID[which]));
+      const fleet = (Object.keys(ID) as Case[]).map((which) => view(which, which === "waiting" ? real.id : ID[which]));
       await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: fleet }) : route.fallback()));
       await page.goto("/hosts");
       await expect(page.getByTestId("host-open-Studio Mac blocked")).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByTestId("host-state-Studio Mac waiting")).toHaveText("데스크톱 앱이 꺼져 있음");
-      await expect(page.getByTestId("host-state-Studio Mac blocked")).toHaveText("직접 연결 막힘");
+      await expect(page.getByTestId("host-state-Studio Mac waiting")).toHaveText(text("ko", "hostsPage.link.waiting"));
+      await expect(page.getByTestId("host-state-Studio Mac blocked")).toHaveText(text("ko", "hostsPage.link.blocked"));
+      await expect(page.getByTestId("host-state-Studio Mac offline")).toContainText(text("ko", "shellNav.list.disconnected", { age: "" }).trim());
       await page.screenshot({ path: shot("table-ko-dark-1440") });
       await page.goto(`/hosts/${real.id}`);
-      await expect(page.getByTestId("host-state")).toHaveText("데스크톱 앱이 꺼져 있음", { timeout: 15_000 });
-      await expect(page.getByTestId("host-settings-locked")).toContainText("설정을 바꿀 수 없습니다");
+      await expect(page.getByTestId("host-state")).toHaveText(text("ko", "hostsPage.link.waiting"), { timeout: 15_000 });
+      await expect(page.getByTestId("host-settings-locked")).toContainText(text("ko", "hostsPage.link.settingsLocked"));
       await page.screenshot({ path: shot("detail-waiting-ko-dark-1440") });
     } finally {
       await real.remove();
@@ -177,10 +185,10 @@ test.describe("on a phone", () => {
       const shown = view("waiting", real.id);
       await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [shown] }) : route.fallback()));
       await page.goto(`/hosts/${real.id}`);
-      await expect(page.getByTestId("host-state")).toHaveText("데스크톱 앱이 꺼져 있음", { timeout: 15_000 });
+      await expect(page.getByTestId("host-state")).toHaveText(text("ko", "hostsPage.link.waiting"), { timeout: 15_000 });
       await page.getByTestId("host-facts").getByTestId("info-hint").tap();
       const content = page.getByTestId("info-hint-content");
-      await expect(content).toContainText("서버는 이 주소로 연결하지 않습니다");
+      await expect(content).toContainText(text("ko", "hostsPage.link.addressHint").split(". ")[1] ?? "");
       await page.waitForTimeout(1500);
       await expect(content).toBeVisible();
       const box = await content.boundingBox();

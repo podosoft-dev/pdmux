@@ -4,9 +4,9 @@
  * through this function, so the same host is never "online" in one place and "connected" in
  * another. Pure, so it is tested without a component.
  *
- * A desktop-shared host adds one case: when neither its own agent nor the desktop app reaches it
- * (or the direct link is blocked) it is not failing, it is waiting for its owner, so it gets a quiet
- * word instead of "disconnected 3d". `hostLinkSentence` is the detail's one sentence for the same case.
+ * A desktop-shared host adds two quiet words: no link and the desktop app away (waiting for the app), or
+ * a blocked link with the app away. A host with a link whose agent is not connected is an ordinary
+ * disconnected host: the computer is off, not the app. `hostLinkSentence` is the detail's one sentence for the same case.
  */
 import { disconnectedWords } from "#lib/dashboard/disconnected.js";
 import { desktopLink } from "#lib/dashboard/map.js";
@@ -37,7 +37,9 @@ export function hostLinkSentence(host: Pick<HostView, "origin">, t: Messages): s
   switch (desktopLink(host)) {
     case "direct": return t.hostsPage.link.direct;
     case "app": return t.hostsPage.link.app;
+    case "appBlocked": return t.hostsPage.link.appBlockedSentence;
     case "blocked": return t.hostsPage.link.blockedSentence;
+    case "offline": return t.hostsPage.link.offlineSentence;
     case "waiting": return t.hostsPage.link.away;
     default: return null;
   }

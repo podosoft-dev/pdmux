@@ -60,20 +60,25 @@ export function ownerOffline(host: Pick<HostView, "origin">): boolean {
 }
 
 /**
- * How a desktop-shared host is reached, or `null` for any other host.
+ * How a desktop-shared host is reached, or `null` for any other host. The ONE decision, in order:
  *  - `direct`: its own agent is connected to this server;
- *  - `blocked`: somebody at the web cut the direct link and it is not connected;
- *  - `app`: not direct, reached through the running desktop app;
- *  - `waiting`: neither; the desktop app is not running.
- * A waiting host is not a fault, so callers draw it quietly, never in the failure colour.
+ *  - `app` / `appBlocked`: the desktop app is connected (`readOnly` false), so it is reachable, even
+ *    when the direct link is blocked (`appBlocked`: the sentence says so, the word stays "connected");
+ *  - `blocked`: the direct link was cut at the web and the app is away;
+ *  - `offline`: a link exists but neither its agent nor the app is connected, so the COMPUTER is off,
+ *    asleep or offline. That is an ordinary disconnected host, not a missing app;
+ *  - `waiting`: no link and the app is away, so it waits for the desktop app. Not a fault.
+ * Waiting and blocked are drawn quietly, never in the failure colour.
  */
-export type DesktopLink = "direct" | "blocked" | "app" | "waiting";
+export type DesktopLink = "direct" | "app" | "appBlocked" | "blocked" | "offline" | "waiting";
 export function desktopLink(host: Pick<HostView, "origin">): DesktopLink | null {
   const origin = host.origin;
   if (origin?.kind !== "desktop") return null;
   if (origin.direct === true) return "direct";
+  if (!origin.readOnly) return origin.link === "blocked" ? "appBlocked" : "app";
   if (origin.link === "blocked") return "blocked";
-  return origin.readOnly ? "waiting" : "app";
+  if (origin.link === "ready") return "offline";
+  return "waiting";
 }
 
 /**

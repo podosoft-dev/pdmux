@@ -118,7 +118,7 @@
   /** The direct connection section: its state, and the one action a fleet manager has. */
   const directState = $derived(host.origin?.direct === true ? "connected" : (host.origin?.link ?? "none") === "none" ? "none" : host.origin?.link === "blocked" ? "blocked" : "ready");
   const directSentence = $derived(
-    { connected: i18n.t.hostsPage.link.sectionConnected, ready: i18n.t.hostsPage.link.sectionReady, none: i18n.t.hostsPage.link.sectionNone, blocked: i18n.t.hostsPage.link.sectionBlocked }[directState],
+    link === "appBlocked" ? i18n.t.hostsPage.link.sectionBlockedApp : { connected: i18n.t.hostsPage.link.sectionConnected, ready: i18n.t.hostsPage.link.sectionReady, none: i18n.t.hostsPage.link.sectionNone, blocked: i18n.t.hostsPage.link.sectionBlocked }[directState],
   );
   /** Absent in the desktop app's own runtime, which has no server-side link to manage. */
   const linkManaged = $derived(host.origin?.link !== undefined);
