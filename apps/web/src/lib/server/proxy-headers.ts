@@ -35,6 +35,8 @@ export const APP_FORWARDED_REQUEST_HEADERS: readonly string[] = [
   "x-gitea-delivery",
   "x-gitlab-event-uuid",
   "idempotency-key",
+  // The screen that saved a layout, so its own change notice can be told from another's.
+  "x-pdmux-writer",
 ];
 export const APP_RELAYED_RESPONSE_HEADERS: readonly string[] = [
   "x-accel-buffering",

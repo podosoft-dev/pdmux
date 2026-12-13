@@ -34,6 +34,7 @@
     onToggleDock,
     onToggleFiles,
     onAdd,
+    layoutMenu,
     trailing,
   }: {
     layout: TerminalLayout;
@@ -51,6 +52,8 @@
     onToggleDock: () => void;
     onToggleFiles: () => void;
     onAdd: (anchor: HTMLElement) => void;
+    /** The saved-layout menu (`LayoutPresetMenu`), after the add button. Full toolbar only. */
+    layoutMenu?: Snippet;
     /**
      * The approval inbox, language, theme and profile, after the panel toggles. The page passes
      * them only while the host column (which carries them) is hidden. Drawn only on the full
@@ -216,6 +219,7 @@
         </Tooltip.Trigger>
         <Tooltip.Content>{i18n.t.dash.addTerminal}</Tooltip.Content>
       </Tooltip.Root>
+      {#if layoutMenu}{@render layoutMenu()}{/if}
     {/if}
 
     <span class="min-w-0 flex-1"></span>

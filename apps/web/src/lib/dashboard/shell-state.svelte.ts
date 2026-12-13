@@ -21,6 +21,7 @@ import {
   type CardWidget,
   type TerminalLayout,
   defaultLayout,
+  mergeRemoteLayout,
   normalizeLayout,
   resolveSessionSlot,
   starterCells,
@@ -41,13 +42,17 @@ import { GitDock } from "./git-dock.svelte";
 import { gridHosts } from "./map";
 import {
   LAYOUT_NAME,
+  type LayoutPreset,
   type LayoutSaver,
   createLayoutSaver,
+  layoutPresets,
   mergeHostPrefs,
-  pickLayoutPayload,
+  pickLayout,
   readCachedLayout,
+  rememberActiveLayout,
   writeCachedLayout,
 } from "./layout-store";
+import type { LayoutNotice } from "./fleet-events";
 import { TerminalRelay, defaultRelayUrl, type RelayMessages, type RelayStatus } from "./terminal-relay";
 import { TransportLoss } from "./server-connection.svelte";
 import type { FleetSettingsView, HostView, PrefsView } from "./types";
@@ -64,6 +69,10 @@ export interface ShellSeed {
   prefs: PrefsView;
   /** False when the prefs request failed — then, and only then, the cache speaks. */
   prefsOk?: boolean;
+  /** Keys this device's choice of layout (`rememberActiveLayout`). */
+  userId?: string;
+  /** The layout this device chose; null or a deleted one opens the default. */
+  activeLayout?: string | null;
   fleet: FleetSettingsView;
   /**
    * Relay notices are user-facing text, so they come from the app's i18n. A function, so a
@@ -83,7 +92,7 @@ export interface ShellSeed {
  * the user cannot keep — and it is keyed on "nothing stored" rather than "every cell is
  * empty" so a grid the user deliberately emptied is not re-seeded on every load.
  */
-export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh: boolean } {
+export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh: boolean; name: string } {
   /**
    * Server first, and the cache ONLY when the server could not be asked.
    *
@@ -92,7 +101,8 @@ export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh:
    * that can outvote the source of truth is not a cache.
    */
   const cached = browser && seed.prefsOk === false ? readCachedLayout(window.localStorage) : null;
-  const stored = pickLayoutPayload(seed.prefs) ?? cached;
+  const picked = pickLayout(seed.prefs, seed.activeLayout ?? null);
+  const stored = picked?.payload ?? cached;
   const hosts = gridHosts(seed.hosts);
   /**
    * A failed host request must not read as an empty fleet — that drops every slot and
@@ -110,6 +120,7 @@ export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh:
     // keeping — persisting it would make an outage the user's saved empty screen,
     // and "nothing stored" is what lets the real one seed on the next good load.
     fresh: !stored && fleetKnown,
+    name: picked?.name ?? LAYOUT_NAME,
   };
 }
 
@@ -156,6 +167,23 @@ export class ShellState {
    */
   paneRequest = $state<{ index: number; seq: number } | null>(null);
 
+  /**
+   * The saved layouts, for the menu that switches between them. Each is a live arrangement:
+   * an edit saves into the one this screen shows (`activeName`).
+   */
+  presets = $state<LayoutPreset[]>([]);
+  /** The layout this screen shows. Per device (`rememberActiveLayout`), not per account. */
+  activeName = $state(LAYOUT_NAME);
+  /**
+   * This page's id on every layout write (`x-pdmux-writer`). The change notice for a write
+   * comes back to the screen that made it too, and that one is ignored: it is already drawn.
+   */
+  readonly writer: string = browser ? crypto.randomUUID() : "";
+  private readonly userId: string;
+  private stopLayoutEvents: (() => void) | null = null;
+  /** Bumped by every switch, so a re-read that a switch overtook does not land. */
+  private layoutEpoch = 0;
+
   private readonly saver: LayoutSaver;
 
   constructor(seed: ShellSeed) {
@@ -172,10 +200,14 @@ export class ShellState {
     });
     const initial = initialLayout(seed);
     this.layout = initial.layout;
+    this.activeName = initial.name;
+    this.userId = seed.userId ?? "";
+    this.presets = layoutPresets(seed.prefs);
     this.saver = createLayoutSaver({
       save: async (next: TerminalLayout) => {
         writeCachedLayout(browser ? window.localStorage : null, next);
-        await prefsApi.putLayout(LAYOUT_NAME, next as unknown as Record<string, unknown>);
+        // Read at write time: a switch flushes first, so a pending edit lands in the layout it was made in.
+        await prefsApi.putLayout(this.activeName, next as unknown as Record<string, unknown>, this.writer);
       },
     });
     // Store the starter arrangement once, so "what I see on my first visit" is also
@@ -323,8 +355,108 @@ export class ShellState {
     this.relay.wake();
   };
 
+  /**
+   * Another screen changed one of this user's layouts (or the stream reconnected: `null`).
+   *
+   * The ARRANGEMENT of the layout on screen is taken from the server and this screen's VIEW
+   * STATE is kept (`mergeRemoteLayout`). Nothing is saved back: the server already has it.
+   * An edit this screen has not saved yet wins instead, by being saved after (last writer
+   * wins), and this page's own notices are ignored because they are already on screen.
+   */
+  private readonly layoutChanged = (notice: LayoutNotice | null): void => {
+    if (notice?.writer && notice.writer === this.writer) return;
+    void this.rereadLayouts(notice);
+  };
+
+  private async rereadLayouts(notice: LayoutNotice | null): Promise<void> {
+    const epoch = this.layoutEpoch;
+    let prefs: PrefsView;
+    try {
+      prefs = await prefsApi.read();
+    } catch {
+      return; // The next notice, or the reconnect after an outage, reads again.
+    }
+    if (epoch !== this.layoutEpoch) return;
+    this.presets = layoutPresets(prefs);
+    const current = prefs.layouts.find((entry) => entry.name === this.activeName);
+    if (!current) {
+      // Deleted on another screen: this one moves to the default, and drops the edit it had
+      // pending, which would otherwise create the deleted layout again.
+      this.saver.reset();
+      this.showLayout(pickLayout(prefs, null)?.name ?? LAYOUT_NAME, prefs);
+      return;
+    }
+    if (notice && notice.name !== this.activeName) return;
+    if (this.saver.pending()) return;
+    this.adopt(current.payload, prefs);
+  }
+
+  /** Take the arrangement of `payload` and keep this screen's view state. */
+  private adopt(payload: unknown, prefs: PrefsView): void {
+    const hosts = gridHosts(this.feed.hosts);
+    const remote = normalizeLayout(payload ?? defaultLayout(), hosts, { fleetKnown: this.feed.error === null });
+    const merged = mergeRemoteLayout(this.layout, { ...remote, cards: mergeHostPrefs(remote.cards, prefs.hostPrefs) });
+    if (merged !== this.layout) this.layout = merged;
+  }
+
+  private showLayout(name: string, prefs: PrefsView): void {
+    this.layoutEpoch += 1;
+    this.saver.reset();
+    this.activeName = name;
+    rememberActiveLayout(this.userId, name);
+    this.adopt(prefs.layouts.find((entry) => entry.name === name)?.payload ?? null, prefs);
+  }
+
+  /** Show another saved layout. The edit pending on the one on screen is saved into it first. */
+  async switchLayout(name: string): Promise<void> {
+    if (name === this.activeName) return;
+    this.saver.flush();
+    const prefs = await prefsApi.read();
+    this.presets = layoutPresets(prefs);
+    if (!prefs.layouts.some((entry) => entry.name === name)) return;
+    this.showLayout(name, prefs);
+  }
+
+  /** Save what is on screen as a new layout and show it from now on. */
+  async createLayout(label: string): Promise<void> {
+    this.saver.flush();
+    const created = await prefsApi.createLayout(label, this.layout as unknown as Record<string, unknown>, this.writer);
+    this.layoutEpoch += 1;
+    this.saver.reset();
+    this.activeName = created.name;
+    rememberActiveLayout(this.userId, created.name);
+    await this.refreshPresets();
+  }
+
+  async renameLayout(name: string, label: string): Promise<void> {
+    await prefsApi.updateLayout(name, { label }, this.writer);
+    await this.refreshPresets();
+  }
+
+  async makeDefaultLayout(name: string): Promise<void> {
+    await prefsApi.updateLayout(name, { isDefault: true }, this.writer);
+    await this.refreshPresets();
+  }
+
+  /** Delete a saved layout; a screen showing it moves to the default. */
+  async deleteLayout(name: string): Promise<void> {
+    await prefsApi.deleteLayout(name, this.writer);
+    const prefs = await prefsApi.read();
+    this.presets = layoutPresets(prefs);
+    if (name === this.activeName) this.showLayout(pickLayout(prefs, null)?.name ?? LAYOUT_NAME, prefs);
+  }
+
+  private async refreshPresets(): Promise<void> {
+    try {
+      this.presets = layoutPresets(await prefsApi.read());
+    } catch {
+      // The menu catches up on the next change notice.
+    }
+  }
+
   start(): void {
     this.feed.start();
+    this.stopLayoutEvents = this.feed.onLayoutChanged(this.layoutChanged);
     if (browser) {
       window.addEventListener("pageshow", this.wake);
       document.addEventListener("visibilitychange", this.wake);
@@ -333,6 +465,8 @@ export class ShellState {
 
   /** Called when the shell itself unmounts — leaving the group, not changing page. */
   stop(): void {
+    this.stopLayoutEvents?.();
+    this.stopLayoutEvents = null;
     this.feed.stop();
     if (browser) {
       window.removeEventListener("pageshow", this.wake);

@@ -62,6 +62,7 @@
   import FilesDockPanel from "#lib/dashboard/components/files-dock.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import TerminalToolbar from "#lib/dashboard/components/terminal-toolbar.svelte";
+  import LayoutPresetMenu from "#lib/dashboard/components/layout-preset-menu.svelte";
   import PhoneTerminalHead from "#lib/dashboard/components/phone-terminal-head.svelte";
   import { Portal } from "bits-ui";
   import { useHostRows } from "#lib/dashboard/host-rows.svelte.js";
@@ -439,6 +440,18 @@
 
 <!-- The approvals inbox. On a phone it sits in the column's head (the "servers" view); at desktop
      widths the rail holds the language and the account, and the inbox stays here. -->
+{#snippet layoutMenu()}
+  <LayoutPresetMenu
+    presets={shell.presets}
+    active={shell.activeName}
+    onSwitch={(name) => shell.switchLayout(name)}
+    onCreate={(label) => shell.createLayout(label)}
+    onRename={(name, label) => shell.renameLayout(name, label)}
+    onMakeDefault={(name) => shell.makeDefaultLayout(name)}
+    onDelete={(name) => shell.deleteLayout(name)}
+  />
+{/snippet}
+
 {#snippet inboxTool()}
   <ApprovalInbox />
 {/snippet}
@@ -500,6 +513,7 @@
     onAdd={(element: HTMLElement) => openPicker(null, element)}
     compact={stacked.current}
     trailing={inboxTool}
+    {layoutMenu}
   />
   {/if}
   <TerminalGrid

@@ -5,6 +5,7 @@ import { requireBackendAvailable } from "#lib/server/guards.js";
 import { looksLikePhone } from "#lib/server/phone-hint.js";
 import { hostsAddress } from "#lib/settings/settings-state.svelte.js";
 import { FLEET_SETTING_FALLBACK } from "#lib/dashboard/fleet-settings.js";
+import { activeLayoutCookie } from "#lib/dashboard/layout-store.js";
 import type { FleetScopeView, FleetSettingsView, HostView, PrefsView } from "#lib/dashboard/types.js";
 
 /**
@@ -48,7 +49,7 @@ async function readJson<T>(fetcher: typeof fetch, path: string, fallback: T): Pr
 }
 
 
-export const load: LayoutServerLoad = async ({ locals, url, fetch, request }) => {
+export const load: LayoutServerLoad = async ({ locals, url, fetch, request, cookies }) => {
   requireBackendAvailable(locals);
   if (!locals.user) redirect(303, `/login?redirect=${encodeURIComponent(url.pathname)}`);
   // Hosts were a settings tab; an old link to the tab goes to the hosts page (contract §7).
@@ -115,6 +116,8 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch, request }) =>
     phoneHint: looksLikePhone(request),
     prefs: prefs.value,
     prefsOk: prefs.ok,
+    /** The layout this device chose (per user, see `activeLayoutCookie`); null opens the default. */
+    activeLayout: cookies.get(activeLayoutCookie(locals.user.id)) ?? null,
     /**
      * Merged onto the defaults rather than passed through raw. The type says every
      * setting is present, and the settings screen seeds a form from it — so an API that

@@ -21,7 +21,7 @@ import type { HostSeries } from "@pdmux/core";
 import { errorCode, hostsApi, metricsApi } from "./api";
 import { hostSeries, ownerOffline } from "./map";
 import type { HostView } from "./types";
-import { FleetEvents } from "./fleet-events";
+import { FleetEvents, type LayoutNotice } from "./fleet-events";
 import { ServerConnection, isServerUnreachable } from "./server-connection.svelte";
 
 /** Never poll faster than this, whatever the fleet's heartbeat is set to. */
@@ -64,6 +64,7 @@ export class FleetFeed {
   private readonly noticeListeners = new Set<() => void>();
   /** Whether the stream stays open while the page is hidden; the notice presenter sets it. */
   keepStreamWhileHidden: () => boolean = () => false;
+  private readonly layoutListeners = new Set<(notice: LayoutNotice | null) => void>();
   private stopRecover: (() => void) | null = null;
 
   constructor(options: FleetFeedOptions = {}) {
@@ -77,6 +78,9 @@ export class FleetFeed {
         for (const listener of this.noticeListeners) listener();
       },
       keepWhileHidden: () => this.keepStreamWhileHidden(),
+      layouts: (notice) => {
+        for (const listener of this.layoutListeners) listener(notice);
+      },
     });
     this.includeHistory = options.includeHistory !== false;
     this.hosts = options.initialHosts ?? [];
@@ -109,6 +113,14 @@ export class FleetFeed {
     this.noticeListeners.add(listener);
     return () => {
       this.noticeListeners.delete(listener);
+    };
+  }
+
+  /** Hear `layout.changed` on the same stream (see `FleetEventsOptions.layouts`). */
+  onLayoutChanged(listener: (notice: LayoutNotice | null) => void): () => void {
+    this.layoutListeners.add(listener);
+    return () => {
+      this.layoutListeners.delete(listener);
     };
   }
 

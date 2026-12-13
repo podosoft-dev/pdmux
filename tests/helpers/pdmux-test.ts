@@ -7,6 +7,12 @@ const baseURL = process.env.E2E_BASE_URL ?? "http://localhost:5001";
 const headers = { origin: baseURL };
 
 type Playwright = PlaywrightWorkerArgs["playwright"];
+
+/**
+ * Moves the worker accounts up (`pdmux-e2e-w<offset + index>`). For a stack that several checkouts
+ * test at once: two runs on one account rewrite each other's layout mid-spec. Default 0.
+ */
+const WORKER_OFFSET = Number.parseInt(process.env.E2E_WORKER_OFFSET ?? "0", 10) || 0;
 type SessionView = { user?: { id?: string; email?: string }; session?: { activeOrganizationId?: string | null } } | null;
 
 async function readSession(context: APIRequestContext): Promise<SessionView> {
@@ -127,7 +133,7 @@ async function ensureLayout(playwright: Playwright, path: string): Promise<void>
 export const test = base.extend<object, { e2eState: string }>({
   e2eState: [
     async ({ playwright }, use, workerInfo) => {
-      const path = await prepareWorker(playwright, workerInfo.parallelIndex);
+      const path = await prepareWorker(playwright, workerInfo.parallelIndex + WORKER_OFFSET);
       await ensureLayout(playwright, path);
       await use(path);
     },

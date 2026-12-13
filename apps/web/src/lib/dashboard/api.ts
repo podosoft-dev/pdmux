@@ -29,6 +29,7 @@ import type {
   MetricsResponse,
   MintedAgentEnrollment,
   MintedAgentToken,
+  LayoutView,
   PrefsView,
   RepoGraphResponse,
   RepoRow,
@@ -395,10 +396,29 @@ function messageOfResponse(text: string): string | null {
   }
 }
 
+/**
+ * The header that names the screen saving a layout, so the change notice that comes back on the
+ * event stream can be told apart from another screen's (`ShellState.writer`).
+ */
+export const LAYOUT_WRITER_HEADER = "x-pdmux-writer";
+const writerHeaders = (writer: string | null): { headers?: Record<string, string> } =>
+  writer ? { headers: { [LAYOUT_WRITER_HEADER]: writer } } : {};
+
 export const prefsApi = {
   read: (): Promise<PrefsView> => api.get<PrefsView>("/prefs"),
-  putLayout: (name: string, payload: Record<string, unknown>, isDefault = true): Promise<unknown> =>
-    api.put<unknown>(`/prefs/layouts/${name}`, { payload, isDefault }),
+  /**
+   * Save the grid into an existing layout. No `isDefault`: the server keeps whatever the row
+   * has, so a screen saving its grid never takes the default back from the layout another
+   * screen made the default.
+   */
+  putLayout: (name: string, payload: Record<string, unknown>, writer: string | null = null): Promise<LayoutView> =>
+    api.put<LayoutView>(`/prefs/layouts/${encodeURIComponent(name)}`, { payload }, writerHeaders(writer)),
+  createLayout: (label: string, payload: Record<string, unknown>, writer: string | null = null): Promise<LayoutView> =>
+    api.post<LayoutView>("/prefs/layouts", { label, payload }, writerHeaders(writer)),
+  updateLayout: (name: string, input: { label?: string; isDefault?: true }, writer: string | null = null): Promise<LayoutView> =>
+    api.patch<LayoutView>(`/prefs/layouts/${encodeURIComponent(name)}`, input, writerHeaders(writer)),
+  deleteLayout: (name: string, writer: string | null = null): Promise<unknown> =>
+    api.del<unknown>(`/prefs/layouts/${encodeURIComponent(name)}`, writerHeaders(writer)),
   putHostPref: (hostId: string, widgets: Record<string, unknown>): Promise<unknown> =>
     api.put<unknown>(`/prefs/hosts/${hostId}`, { widgets }),
 };

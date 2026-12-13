@@ -12,7 +12,7 @@
  */
 import type { CardPrefsMap, TerminalLayout } from "@pdmux/core";
 import { sanitizeCardPrefs } from "@pdmux/core";
-import type { PrefsView } from "./types";
+import type { LayoutView, PrefsView } from "./types";
 
 /** Server-side layout name. One default layout per user for now; the API stores many. */
 export const LAYOUT_NAME = "default";
@@ -50,11 +50,60 @@ export function writeCachedLayout(storage: LayoutStorage | null | undefined, lay
   }
 }
 
-/** The stored layout for this user: the default one, else the one we write. */
-export function pickLayoutPayload(prefs: PrefsView | null | undefined): unknown {
+/**
+ * The layout a screen opens: the one this device chose, else the default, else the one we write.
+ * A choice naming a layout that is gone (deleted on another screen) falls back to the default.
+ */
+export function pickLayout(prefs: PrefsView | null | undefined, chosen: string | null = null): LayoutView | null {
   const layouts = prefs?.layouts ?? [];
-  const preferred = layouts.find((entry) => entry.isDefault) ?? layouts.find((entry) => entry.name === LAYOUT_NAME);
-  return preferred?.payload ?? null;
+  return (
+    (chosen ? layouts.find((entry) => entry.name === chosen) : undefined) ??
+    layouts.find((entry) => entry.isDefault) ??
+    layouts.find((entry) => entry.name === LAYOUT_NAME) ??
+    null
+  );
+}
+
+/** The stored layout for this user: the default one, else the one we write. */
+export function pickLayoutPayload(prefs: PrefsView | null | undefined, chosen: string | null = null): unknown {
+  return pickLayout(prefs, chosen)?.payload ?? null;
+}
+
+/** A saved layout as the menu lists it. `label` is null for the unnamed `default` row. */
+export interface LayoutPreset {
+  name: string;
+  label: string | null;
+  isDefault: boolean;
+}
+
+/** The most layouts one person keeps (the API's `MAX_LAYOUTS_PER_USER`). */
+export const LAYOUT_PRESETS_MAX = 12;
+export const LAYOUT_LABEL_MAX = 64;
+
+/** The menu's entries, the default first and the rest by name. */
+export function layoutPresets(prefs: PrefsView | null | undefined): LayoutPreset[] {
+  const presets = (prefs?.layouts ?? []).map((entry) => ({
+    name: entry.name,
+    label: typeof entry.payload.label === "string" && entry.payload.label ? entry.payload.label : entry.name === LAYOUT_NAME ? null : entry.name,
+    isDefault: entry.isDefault,
+  }));
+  return presets.sort((a, b) =>
+    Number(b.isDefault) - Number(a.isDefault) || (a.label ?? "").localeCompare(b.label ?? "", undefined, { sensitivity: "base" }),
+  );
+}
+
+/**
+ * Which layout this device shows, per user. A cookie and not localStorage because the server
+ * draws the first screen: read from localStorage, the default would paint first and every pane
+ * would then be torn down and opened again on the chosen layout.
+ */
+export function activeLayoutCookie(userId: string): string {
+  return `pdmux_layout_${userId.replace(/[^A-Za-z0-9_-]/g, "")}`;
+}
+
+export function rememberActiveLayout(userId: string, name: string): void {
+  if (typeof document === "undefined" || !userId) return;
+  document.cookie = `${activeLayoutCookie(userId)}=${encodeURIComponent(name)}; path=/; max-age=31536000; samesite=lax`;
 }
 
 /**
@@ -85,6 +134,10 @@ export interface LayoutSaver {
   queue(layout: TerminalLayout): void;
   /** Write anything pending right now (page unload, explicit save). */
   flush(): void;
+  /** Whether an edit is waiting to be written or on its way. */
+  pending(): boolean;
+  /** Drop the pending edit and forget the last write: the screen now shows another layout. */
+  reset(): void;
   dispose(): void;
 }
 
@@ -103,6 +156,8 @@ export function createLayoutSaver(options: LayoutSaverOptions): LayoutSaver {
   let pending: TerminalLayout | null = null;
   let lastWritten = "";
   let disposed = false;
+  /** Writes sent and not answered: what this screen shows is about to be the server's copy. */
+  let inflight = 0;
 
   const write = (): void => {
     handle = null;
@@ -112,11 +167,14 @@ export function createLayoutSaver(options: LayoutSaverOptions): LayoutSaver {
     const serialised = JSON.stringify(layout);
     if (serialised === lastWritten) return;
     lastWritten = serialised;
+    inflight += 1;
     void options.save(layout).catch((cause: unknown) => {
       // A failed write must not poison the de-duplication, or the next identical
       // layout would be skipped and the server would stay behind for good.
       lastWritten = "";
       options.onError?.(cause);
+    }).finally(() => {
+      inflight -= 1;
     });
   };
 
@@ -130,6 +188,15 @@ export function createLayoutSaver(options: LayoutSaverOptions): LayoutSaver {
     flush(): void {
       if (handle !== null) cancel(handle);
       write();
+    },
+    pending(): boolean {
+      return pending !== null || inflight > 0;
+    },
+    reset(): void {
+      if (handle !== null) cancel(handle);
+      handle = null;
+      pending = null;
+      lastWritten = "";
     },
     dispose(): void {
       if (handle !== null) cancel(handle);

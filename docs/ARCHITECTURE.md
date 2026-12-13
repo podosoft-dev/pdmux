@@ -407,6 +407,19 @@ in a card) **per user, on the server**. localStorage is used only as a cache to 
 fast. The host list itself is **scope-level** data and is **added, edited, deleted and reordered from
 the UI** — no more editing constants in a script.
 
+A user keeps up to 12 saved layouts. Each is a live arrangement: an edit saves into the one on
+screen, and which one a screen shows is that device's choice (a cookie, so the server draws it on the
+first paint); a device with no choice opens the default. The row name is a stable key and the name a
+person types is `payload.label`, so a rename never moves the desktop sync's `layout:<name>` record.
+
+One layout open on two screens stays the same on both. Every write announces `layout.changed` (name,
+revision, writer) on the owner's own `/fleet/events` stream; an open screen re-reads the layout and
+takes its **arrangement** (grid mode, cells with their names and tags, host cards, click action)
+while keeping its own **view state** (focus, zoom, page, host list, docks and their widths) —
+`mergeRemoteLayout` in `@pdmux/core`. The writer ignores its own notice, and an edit it has not
+saved yet wins by being saved after. The desktop sync never holds a layout as a conflict: the
+write with the newer `payload.revision` wins (`chooseLayoutChange`), and an edit wins over a deletion.
+
 Scope here is the active organisation, and **the user themselves when there is none**
 (`personal:<userId>`). In an installation that does not use organisations — which is most of them
 today — that means the host list is effectively **per user**, which is why registering your own

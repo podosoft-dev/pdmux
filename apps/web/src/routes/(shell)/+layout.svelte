@@ -124,6 +124,8 @@
       hostsOk: data.hostsOk,
       prefs: data.prefs,
       prefsOk: data.prefsOk,
+      userId: data.user.id,
+      activeLayout: data.activeLayout,
       fleet: data.fleet,
       // Read per notice: a locale switch must not leave the next notice in the old language.
       relayMessages: () => relayMessages(i18n.t),

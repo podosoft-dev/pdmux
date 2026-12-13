@@ -29,6 +29,31 @@ export interface FleetEventsOptions {
    * exactly when the page is not in front of them. Otherwise the stream closes while hidden.
    */
   keepWhileHidden?: () => boolean;
+  /**
+   * `layout.changed`: one of this user's layouts changed (the notice names it), or `null` when
+   * every layout should be read again: on `ready` and `resync`, a notice sent while the stream
+   * was down was lost, and a notice without a name is the server saying it lost count.
+   */
+  layouts?: (notice: LayoutNotice | null) => void;
+}
+
+/** What the stream says about a changed layout. `writer` is the screen that saved it. */
+export interface LayoutNotice {
+  name: string;
+  revision: number;
+  writer: string | null;
+  deleted: boolean;
+}
+
+function layoutNotice(data: object): LayoutNotice | null {
+  const value = data as Record<string, unknown>;
+  if (typeof value.name !== "string") return null;
+  return {
+    name: value.name,
+    revision: typeof value.revision === "number" ? value.revision : 0,
+    writer: typeof value.writer === "string" ? value.writer : null,
+    deleted: value.deleted === true,
+  };
 }
 
 /**
@@ -121,6 +146,8 @@ export class FleetEvents {
       else if ((data.type === "hosts.changed" || data.type === "ready") && !recovered) void this.refresh();
       if (data.type === "workflows.changed" || data.type === "ready" || data.type === "resync") this.options.workflows?.();
       if (data.type === "notifications.changed" || data.type === "ready" || data.type === "resync") this.options.notifications?.();
+      if (data.type === "layout.changed") this.options.layouts?.(layoutNotice(data));
+      else if (data.type === "ready" || data.type === "resync") this.options.layouts?.(null);
     };
     source.onerror = (): void => {
       if (this.source === source) this.failed();
