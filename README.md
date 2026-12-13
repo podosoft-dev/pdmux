@@ -7,7 +7,7 @@ one browser tab.
 
 [한국어 README](README-ko.md)
 
-![The pdmux dashboard: host cards on the left, two terminals in the middle, a commit graph on the right](docs/media/dashboard.png)
+![The pdmux dashboard: the session list on the left, two terminals in the middle, a commit graph on the right](docs/media/dashboard.png)
 
 ## Why it exists
 

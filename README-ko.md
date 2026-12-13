@@ -7,7 +7,7 @@ Codex, Claude 같은 AI CLI를 여러 개 동시에 돌릴 때, 그 터미널들
 
 [English README](README.md)
 
-![pdmux 대시보드. 왼쪽에 호스트 카드, 가운데에 터미널 둘, 오른쪽에 커밋 그래프](docs/media/dashboard.png)
+![pdmux 대시보드. 왼쪽에 세션 목록, 가운데에 터미널 둘, 오른쪽에 커밋 그래프](docs/media/dashboard.png)
 
 ## 왜 만들었나
 
