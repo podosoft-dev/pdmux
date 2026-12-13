@@ -158,11 +158,12 @@
   data-pdmux-connection={connection}
   data-testid="shell-sidebar"
 >
-  <div class="flex h-10 shrink-0 items-center gap-1 px-2" data-testid="session-list-head">
-    <label class="bg-surface-recess focus-within:ring-ring/50 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 focus-within:ring-2">
+  <!-- On touch the search, the filter and the add button are 44px targets, as in the toolbar. -->
+  <div class="flex h-10 shrink-0 items-center gap-1 px-2 pointer-coarse:h-12" data-testid="session-list-head">
+    <label class="bg-surface-recess focus-within:ring-ring/50 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 focus-within:ring-2 pointer-coarse:h-11">
       <SearchIcon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
       <input
-        class="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-ui outline-none"
+        class="placeholder:text-muted-foreground min-w-0 flex-1 self-stretch bg-transparent text-ui outline-none"
         type="search"
         placeholder={manager.searchPlaceholder}
         aria-label={manager.searchBy}
@@ -173,7 +174,7 @@
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
         {#snippet child({ props })}
-          <Button {...props} variant={status ? "secondary" : "ghost"} size="icon-sm" title={manager.filter} aria-label={`${manager.filter}: ${filterLabel(status)}`} data-testid="session-list-filter">
+          <Button {...props} variant={status ? "secondary" : "ghost"} size="icon-sm" class="pointer-coarse:size-11" title={manager.filter} aria-label={`${manager.filter}: ${filterLabel(status)}`} data-testid="session-list-filter">
             <ListFilterIcon class="size-4" aria-hidden="true" />
           </Button>
         {/snippet}
@@ -187,7 +188,7 @@
       </DropdownMenu.Content>
     </DropdownMenu.Root>
     {#if onAddHost}
-      <Button variant="ghost" size="icon-sm" title={copy.addHost} aria-label={copy.addHost} onclick={onAddHost} data-testid="shell-hosts-add" data-pdmux-add-host>
+      <Button variant="ghost" size="icon-sm" class="pointer-coarse:size-11" title={copy.addHost} aria-label={copy.addHost} onclick={onAddHost} data-testid="shell-hosts-add" data-pdmux-add-host>
         <PlusIcon class="size-4" aria-hidden="true" />
       </Button>
     {/if}

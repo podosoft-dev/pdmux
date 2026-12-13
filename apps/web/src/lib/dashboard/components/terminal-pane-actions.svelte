@@ -65,7 +65,8 @@
   // is a menu item here, not a button a row could find.
   $effect(() => registerPaneOutput(actions.slot.id, actions.showOutput));
   let moreButton = $state<HTMLElement | null>(null);
-  const buttonClass = $derived(compact ? "size-11" : "size-7");
+  // A finger gets 44px in the desktop head too; the head grows to 44px on touch to hold them.
+  const buttonClass = $derived(compact ? "size-11" : "size-7 pointer-coarse:size-11");
 
   // Only a session pdmux can name — a native UUID or a tmux id — can be allowed.
   const nameable = $derived(Boolean(actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell");

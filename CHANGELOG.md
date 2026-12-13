@@ -11,6 +11,9 @@
   controls are 44px, and the toolbar folds its split buttons into one menu when the row is narrow.
   The server remembers which shell a device measured (`pdmux_shell` cookie), so a phone user agent
   on a wide screen is drawn right from the first paint.
+- On a touch screen the pane heads in the terminal grid are 44px tall and their buttons 44px wide
+  (they were 28px heads with buttons hanging out of them), and the list's search, filter and add-host
+  controls are 44px targets.
 
 ## 0.21.0
 

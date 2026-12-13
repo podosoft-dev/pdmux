@@ -192,6 +192,16 @@ test.describe("touch", () => {
         expect(control.height, `rail ${control.id} height`).toBeGreaterThanOrEqual(44);
       }
 
+      // The list's head: the search, the filter and the add button were 25px, 28px and 28px tall.
+      await page.getByTestId("toggle-sidebar").click();
+      for (const id of ["session-list-search", "session-list-filter", "shell-hosts-add"]) {
+        const box = await page.getByTestId(id).boundingBox();
+        expect(box, `list ${id}`).not.toBeNull();
+        expect(box!.height, `list ${id} height`).toBeGreaterThanOrEqual(44);
+        if (id !== "session-list-search") expect(box!.width, `list ${id} width`).toBeGreaterThanOrEqual(44);
+      }
+      await page.getByTestId("toggle-sidebar").click();
+
       if (width === 600) {
         // 544px beside the rail cannot hold four 44px split buttons too: they fold into one menu.
         await expect(page.getByTestId("mode-split2")).toBeHidden();
@@ -204,6 +214,97 @@ test.describe("touch", () => {
       }
     });
   }
+});
+
+/** Four sessions on one host, so a 2x2 grid has four heads with their buttons. */
+const GRID_SESSIONS = ["one", "two", "three", "four"].map((name, index) => ({
+  name,
+  backend: "native" as const,
+  sessionId: `00000000-0000-4000-8000-0000000000f${index}`,
+  attached: 0,
+  windows: 1,
+}));
+const GRID_HOST = mockHost("tablet-grid-host", { agentVersion: "1.5.0", agentVersionState: "current", sessions: GRID_SESSIONS });
+
+async function openGrid(page: Page, request: Parameters<typeof writeLayout>[0], width: number, height: number): Promise<void> {
+  await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [GRID_HOST] }) : route.fallback()));
+  const slots = GRID_SESSIONS.map((session, index) => ({
+    id: `tablet-head-${index}`,
+    hostId: GRID_HOST.id as string,
+    kind: "attach" as const,
+    backend: "native" as const,
+    session: session.name,
+    sessionId: session.sessionId,
+    ...(index === 0
+      ? { label: "Checkout API release train for the european storefront and its pa", tags: ["production-eu-west-1", "on-call", "customer-facing", "blue-green", "canary-5-percent", "needs-review"].map((name) => ({ name, color: "#2563eb" })) }
+      : {}),
+  }));
+  await writeLayout(request, {
+    name: saved?.name ?? "default",
+    isDefault: true,
+    payload: { ...(saved?.payload ?? {}), mode: "split4", page: 0, slots, focusId: slots[0].id, zoomId: null, sidebarOpen: false, dockOpen: false, filesOpen: false },
+  });
+  await page.setViewportSize({ width, height });
+  await ready(page, "/terminals");
+  await expect(page.locator("[data-pdmux-grid] .pdmux-pane > .pdmux-pane-head")).toHaveCount(4);
+  // The tags are drawn once they have been measured.
+  await page.locator("[data-pdmux-grid] [data-pdmux-tags-ready]").first().waitFor({ state: "attached" });
+  await page.mouse.move(1, height - 1);
+}
+
+/** Every pane head's height, and every drawn control that leaves its head. */
+async function paneHeads(page: Page): Promise<{ heights: number[]; outside: string[]; controls: number }> {
+  return page.evaluate(() => {
+    const heads = [...document.querySelectorAll("[data-pdmux-grid] .pdmux-pane > .pdmux-pane-head")].filter((head) => head.getClientRects().length > 0);
+    const outside: string[] = [];
+    let controls = 0;
+    for (const head of heads) {
+      const box = head.getBoundingClientRect();
+      for (const control of head.querySelectorAll("button, a, [role='button']")) {
+        if (control.closest("[data-pdmux-measure]") || control.getClientRects().length === 0) continue;
+        controls += 1;
+        const rect = control.getBoundingClientRect();
+        if (rect.top < box.top - 0.5 || rect.bottom > box.bottom + 0.5 || rect.left < box.left - 0.5 || rect.right > box.right + 0.5)
+          outside.push(`${control.getAttribute("aria-label") ?? control.tagName} ${Math.round(rect.width)}x${Math.round(rect.height)} in a ${Math.round(box.height)}px head`);
+      }
+    }
+    return { heights: heads.map((head) => Math.round(head.getBoundingClientRect().height * 10) / 10), outside, controls };
+  });
+}
+
+/**
+ * The pane heads on touch (2026-12). The head is 28px for a mouse (`[TC-PDUI-264]`), and its buttons
+ * are 44px for a finger, so on a tablet's grid they hung 8px out of the head on each side, over the
+ * toolbar's line. Measured before (820x1180, touch): heads 28px, the buttons 28x28 in the app and
+ * the empty cell's 44x44 out of its head.
+ */
+test.describe("[TC-PDUI-281] pane heads on touch", () => {
+  test.use({ hasTouch: true, userAgent: IPAD_UA });
+
+  for (const [width, height] of [[820, 1180], [890, 626]] as const) {
+    test(`[TC-PDUI-281] every head is 44px and holds its 44px buttons at ${width}x${height}`, async ({ page, request }) => {
+      test.setTimeout(60_000);
+      await openGrid(page, request, width, height);
+      const heads = await paneHeads(page);
+      await page.screenshot({ path: test.info().outputPath(`${width}x${height}-touch-heads.png`) });
+      expect(heads.heights).toEqual([44, 44, 44, 44]);
+      expect(heads.controls, "buttons in the heads").toBeGreaterThanOrEqual(4);
+      expect(heads.outside, "controls outside their head").toEqual([]);
+      const buttons = await page.locator("[data-pdmux-grid] .pdmux-pane-head [data-pdmux-pane-more]").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().width));
+      for (const buttonWidth of buttons) expect(buttonWidth, "a head button is a fingertip wide").toBeGreaterThanOrEqual(44);
+      // Still one line: the long name and its six tags give way inside the head.
+      const caption = await page.locator("[data-pdmux-grid] .pdmux-pane-head .pdmux-pane-caption").first().boundingBox();
+      expect(caption!.height, "the head's caption is one line").toBeLessThanOrEqual(24);
+    });
+  }
+});
+
+test("[TC-PDUI-281] with a mouse the head stays 28px", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  await openGrid(page, request, 890, 626);
+  const heads = await paneHeads(page);
+  expect(heads.heights).toEqual([28, 28, 28, 28]);
+  expect(heads.outside, "controls outside their head").toEqual([]);
 });
 
 test("[TC-PDWEB-135] a narrow or short window keeps the phone shell, and crossing the line keeps the page", async ({ page, request }) => {
@@ -253,3 +354,4 @@ test("[TC-PDWEB-135] the server draws the shell the device measured, not the one
   expect(guessed).not.toContain('data-testid="shell-rail"');
   expect(guessed).toContain('data-pdmux-region="phone-head"');
 });
+
