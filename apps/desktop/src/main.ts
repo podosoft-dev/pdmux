@@ -1,5 +1,6 @@
 import { CloudConnection, registerDesktopProtocol } from "./cloud-connection.js";
 import { LocalAgent } from "./local-agent.js";
+import { ServerLink, systemLinkDependencies, type ServerLinkStatus, type ServerLinkTarget } from "./server-link.js";
 import {
   app,
   BrowserWindow,
@@ -38,6 +39,8 @@ let stack: StackManager | undefined;
 let fileTransfers: DesktopFileTransfers | undefined;
 let cloud: CloudConnection | undefined;
 let localAgent: LocalAgent | undefined;
+let serverLink: ServerLink | undefined;
+let linkTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingDeepLink: string | undefined;
 let quitting = false;
 let restartAttempts = 0;
@@ -49,9 +52,11 @@ function stopRuntime(): Promise<void> {
   const running = stack;
   const transfers = fileTransfers;
   const agent = localAgent; localAgent = undefined;
+  // The link outlives the app by design; only its timer stops here.
+  clearTimeout(linkTimer); linkTimer = undefined; serverLink = undefined;
   stack = undefined;
   fileTransfers = undefined;
-  for (const name of ["pdmux:desktop:action", "pdmux:local-agent:status", "pdmux:local-agent:retry", "pdmux:preferences:read", "pdmux:preferences:save"]) ipcMain.removeHandler(name);
+  for (const name of ["pdmux:desktop:action", "pdmux:local-agent:status", "pdmux:local-agent:retry", "pdmux:preferences:read", "pdmux:preferences:save", "pdmux:server-link:status", "pdmux:server-link:set"]) ipcMain.removeHandler(name);
   runtimeStop = Promise.resolve(transfers?.close())
     .finally(() => agent?.stop())
     .finally(() => running?.stop())
@@ -170,6 +175,33 @@ async function authenticateLocal(webUrl: string, userData: string): Promise<stri
   return result.profileId;
 }
 
+/**
+ * Reconciles the server link and decides when to look again. A computer still waiting for its first
+ * sync, or a server that could not be reached, is retried on a timer. A blocked link, the setting
+ * off and a signed-out desktop are settled: only the next trigger (sign-in, app start, the setting)
+ * tries again, so a blocked computer never asks the server on a timer.
+ */
+function reconcileLink(): void {
+  const link = serverLink;
+  if (!link) return;
+  clearTimeout(linkTimer); linkTimer = undefined;
+  void link.reconcile().then((status: ServerLinkStatus) => {
+    if (serverLink !== link) return;
+    const retry = status.phase === "preparing" ? 10_000 : status.phase === "error" || status.phase === "not-installed" ? 120_000 : 0;
+    if (retry) linkTimer = setTimeout(reconcileLink, retry);
+  }).catch(() => logError("Reconcile the server link", "DESKTOP_LINK_FAILED"));
+}
+
+function linkTargetOf(value: unknown): ServerLinkTarget | undefined {
+  if (!value || typeof value !== "object" || !("target" in value)) return undefined;
+  const target = value.target;
+  if (!target || typeof target !== "object") return undefined;
+  const fields = ["serverUrl", "accountKey", "deviceId", "key", "hostId"] as const;
+  const record = target as Record<string, unknown>;
+  if (!fields.every(name => typeof record[name] === "string")) return undefined;
+  return { serverUrl: String(record.serverUrl), accountKey: String(record.accountKey), deviceId: String(record.deviceId), key: String(record.key), hostId: String(record.hostId) };
+}
+
 async function initialize(): Promise<void> {
   const userData = app.getPath("userData");
   const config = await loadDesktopConfig(join(userData, "desktop.json"));
@@ -195,6 +227,7 @@ async function initialize(): Promise<void> {
           await authenticateLocal(webUrl, userData);
           appUrl = webUrl;
           await localAgent?.start();
+          reconcileLink();
           fileTransfers?.setAppUrl(webUrl);
           await cloud?.setAppUrl(webUrl);
           return mainWindow?.loadURL(desktopStartUrl(webUrl, "local"));
@@ -222,7 +255,31 @@ async function initialize(): Promise<void> {
     callback(isAllowedFontPermission(permission, Boolean(stack), contents === window.webContents, details.isMainFrame, details.requestingUrl, appUrl)));
   fileTransfers = new DesktopFileTransfers(window, session.defaultSession, appUrl, userData);
   await fileTransfers.initialize();
-  if (stack && localProfileId) { cloud = new CloudConnection(window, stack, appUrl, userData, localProfileId, () => backup.create("manual"), config.mode === "local" ? config.serverUrl : config.url); await cloud.initialize(); }
+  if (stack && localProfileId) {
+    const runtime = stack;
+    serverLink = new ServerLink({
+      ...systemLinkDependencies,
+      agent: () => localAgent?.embedded(),
+      signedIn: () => cloud?.signedIn() ?? false,
+      target: async () => {
+        const hostId = localAgent?.status().hostId;
+        return hostId ? linkTargetOf(await runtime.control("link-target", { hostId })) : undefined;
+      },
+      request: (method, path, body) => {
+        if (!cloud) throw new Error("Sign in first");
+        return cloud.serverRequest(method, path, body);
+      },
+    });
+    cloud = new CloudConnection(window, stack, appUrl, userData, localProfileId, () => backup.create("manual"), config.mode === "local" ? config.serverUrl : config.url, {
+      connected: reconcileLink,
+      beforeSessionEnds: async () => { clearTimeout(linkTimer); await serverLink?.release().catch(() => logError("Remove the server link", "DESKTOP_LINK_FAILED")); },
+      sessionEnded: () => { clearTimeout(linkTimer); void serverLink?.sessionEnded().catch(() => logError("Remove the server link", "DESKTOP_LINK_FAILED")); },
+    });
+    await cloud.initialize();
+    // A saved session reconnects on its own and reconciles then; this covers a desktop that is
+    // signed out (a link left from before is removed) and an app update (a new bundled agent).
+    reconcileLink();
+  }
   if (pendingDeepLink) { await cloud?.handleUrl(pendingDeepLink); pendingDeepLink = undefined; }
   window.on("close", (event) => {
     if (quitting || !config.closeToTray) return;
@@ -266,6 +323,15 @@ async function initialize(): Promise<void> {
       else throw new Error("Unknown desktop action");
     });
     ipcMain.handle("pdmux:local-agent:status", event => { requireSender(event); return localAgent?.status(); });
+    ipcMain.handle("pdmux:server-link:status", event => { requireSender(event); return serverLink?.status(); });
+    ipcMain.handle("pdmux:server-link:set", async (event, enabled: unknown) => {
+      requireSender(event);
+      if (typeof enabled !== "boolean") throw new Error("Invalid setting");
+      clearTimeout(linkTimer); linkTimer = undefined;
+      const status = await serverLink?.setEnabled(enabled);
+      if (status?.phase === "preparing") linkTimer = setTimeout(reconcileLink, 10_000);
+      return status;
+    });
     ipcMain.handle("pdmux:local-agent:retry", async event => { requireSender(event); await localAgent?.start(true); return localAgent?.status(); });
   }
   // Personal notices as OS notifications (docs/NOTIFICATIONS.md). On both modes: a remote

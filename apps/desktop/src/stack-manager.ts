@@ -241,7 +241,7 @@ export class StackManager {
     return response;
   }
 
-  async control(action: "attach" | "connect" | "disconnect", data: { url?: string; cookie?: string } = {}): Promise<unknown> {
+  async control(action: "attach" | "connect" | "disconnect" | "link-target", data: { url?: string; cookie?: string; hostId?: string } = {}): Promise<unknown> {
     if (!this.addresses) throw new Error("Desktop runtime is not running");
     const response = await fetch(`${this.addresses.apiUrl}/desktop/local/control`, {
       method: "POST", headers: { "content-type": "application/json", "x-pdmux-desktop-capability": this.capability, cookie: this.localCookie },

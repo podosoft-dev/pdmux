@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld("pdmuxDesktop", Object.freeze({
   }), actions: Object.freeze({ run: (action: "backup" | "open-data" | "check-updates"): Promise<void> => ipcRenderer.invoke("pdmux:desktop:action", action), onSettings: (listener: () => void): (() => void) => { const handler = (): void => listener(); ipcRenderer.on("pdmux:settings:open", handler); return () => { ipcRenderer.removeListener("pdmux:settings:open", handler); }; } }),
     preferences: Object.freeze({ read: (): Promise<unknown> => ipcRenderer.invoke("pdmux:preferences:read"), save: (value: unknown): Promise<unknown> => ipcRenderer.invoke("pdmux:preferences:save", value) }),
     localAgent: Object.freeze({ status: (): Promise<unknown> => ipcRenderer.invoke("pdmux:local-agent:status"), retry: (): Promise<unknown> => ipcRenderer.invoke("pdmux:local-agent:retry") }),
+    serverLink: Object.freeze({ status: (): Promise<unknown> => ipcRenderer.invoke("pdmux:server-link:status"), set: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke("pdmux:server-link:set", enabled) }),
   } : {}),
   notifications: Object.freeze({
     show: (notice: { id: string; title: string; body: string; path: string; server?: boolean }): Promise<unknown> => ipcRenderer.invoke("pdmux:notifications:show", notice),

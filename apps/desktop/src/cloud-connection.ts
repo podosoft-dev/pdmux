@@ -25,6 +25,17 @@ function cloudClient(url: string, values: Map<string, unknown>, save: () => void
     },
   })] });
 }
+/** What the server link (`server-link.ts`) hears about the server session. */
+export interface CloudConnectionHooks {
+  /** The embedded API connected (sign-in, saved session restored, workspace switched). */
+  connected(): void;
+  /** The session is about to be dropped or replaced: the link is removed while it still works. */
+  beforeSessionEnds(): Promise<unknown>;
+  /** The server ended the session (401); it can no longer be used. */
+  sessionEnded(): void;
+}
+const noHooks: CloudConnectionHooks = { connected: () => undefined, beforeSessionEnds: () => Promise.resolve(), sessionEnded: () => undefined };
+
 export class CloudConnection {
   private client?: ReturnType<typeof cloudClient>;
   private url = "";
@@ -33,12 +44,27 @@ export class CloudConnection {
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private write = Promise.resolve();
   private readonly file: string;
-  constructor(private readonly window: BrowserWindow, private readonly stack: StackManager, private appUrl: string, userData: string, profileId: string, private readonly beforeConnect: () => Promise<unknown>, private readonly defaultServer: string) {
+  constructor(private readonly window: BrowserWindow, private readonly stack: StackManager, private appUrl: string, userData: string, profileId: string, private readonly beforeConnect: () => Promise<unknown>, private readonly defaultServer: string, private readonly hooks: CloudConnectionHooks = noHooks) {
     this.file = join(userData, `cloud-session-${createHash("sha256").update(profileId).digest("hex")}.encrypted`);
   }
   /** The signed-in server's origin, or null: where a relayed notice's server page may open. */
   serverOrigin(): string | null {
     return this.client?.getCookie() && this.url ? this.url : null;
+  }
+  signedIn(): boolean { return Boolean(this.client?.getCookie()); }
+  /**
+   * A request to the signed-in server, made from this process with its session. The server link
+   * uses it so the link's token goes from the server's answer straight to the link's 0600 config.
+   */
+  async serverRequest(method: "POST" | "DELETE", path: string, body: object): Promise<Response> {
+    const cookie = this.client?.getCookie();
+    if (!cookie || !this.url) throw new Error("Sign in first");
+    return fetch(`${this.url}/api${path}`, { method, headers: { cookie, origin: this.url, "content-type": "application/json" }, body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(15_000) });
+  }
+  private async connected(): Promise<void> {
+    if (!this.client?.getCookie()) return;
+    await this.stack.control("connect", { url: this.url, cookie: this.client.getCookie() });
+    this.hooks.connected();
   }
   private createClient(): ReturnType<typeof cloudClient> {
     const generation = this.generation;
@@ -72,6 +98,7 @@ export class CloudConnection {
       if (generation !== this.generation) throw new Error("Desktop connection was cancelled");
       await this.beforeConnect();
       if (generation !== this.generation) throw new Error("Desktop connection was cancelled");
+      if (this.client?.getCookie()) await this.hooks.beforeSessionEnds();
       await this.stack.control("disconnect");
       if (generation !== this.generation) throw new Error("Desktop connection was cancelled");
       this.values = new Map();
@@ -90,14 +117,19 @@ export class CloudConnection {
       if (organizationId !== null && (typeof organizationId !== "string" || organizationId.length > 128)) throw new Error("Invalid workspace");
       const client = this.client; const generation = this.generation;
       if (!client) throw new Error("Sign in first");
+      // The link belongs to the workspace it was made in: end it there, before switching.
+      await this.hooks.beforeSessionEnds();
       await this.stack.control("disconnect");
       const result = await client.$fetch("/organization/set-active", { method: "POST", body: { organizationId } });
       if (result.error || generation !== this.generation) throw new Error("Workspace selection failed");
-      await this.stack.control("connect", { url: this.url, cookie: client.getCookie() });
+      await this.connected();
       this.persist(); return { connected: true };
     });
     ipcMain.handle("pdmux:connection:disconnect", async event => {
-      this.requireSender(event); this.generation += 1;
+      this.requireSender(event);
+      // Remove the link and tell the server while the session still works.
+      await this.hooks.beforeSessionEnds();
+      this.generation += 1;
       const client = this.client; this.client = undefined;
       await this.stack.control("disconnect");
       try { await client?.signOut(); } finally { this.values = new Map(); this.persist(); }
@@ -133,8 +165,11 @@ export class CloudConnection {
     clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined;
     const client = this.client;
     if (generation !== this.generation || !client?.getCookie()) return;
-    void this.stack.control("connect", { url: this.url, cookie: client.getCookie() }).catch((error: unknown) => {
-      if (generation !== this.generation || connectFailure(error) === "signed-out") return;
+    void this.stack.control("connect", { url: this.url, cookie: client.getCookie() }).then(() => {
+      if (generation === this.generation) this.hooks.connected();
+    }, (error: unknown) => {
+      if (generation !== this.generation) return;
+      if (connectFailure(error) === "signed-out") { this.hooks.sessionEnded(); return; }
       this.reconnectTimer = setTimeout(() => this.reconnect(generation, attempt + 1), reconnectDelayMs(attempt));
     });
   }
@@ -149,13 +184,13 @@ export class CloudConnection {
     const result = await client.authenticate({ token: authorizationCode(token) });
     if (generation !== this.generation) { await client.signOut().catch(() => undefined); throw new Error("Desktop connection was cancelled"); }
     if (result.error) throw new Error("Desktop authorization failed");
-    await this.stack.control("connect", { url: this.url, cookie: this.client.getCookie() });
+    await this.connected();
     this.persist();
     this.window.webContents.send("pdmux:connection:changed");
   }
   async setAppUrl(url: string): Promise<void> {
     this.appUrl = url;
-    if (this.client?.getCookie()) await this.stack.control("connect", { url: this.url, cookie: this.client.getCookie() });
+    await this.connected();
   }
   close(): void {
     this.generation += 1; clearTimeout(this.reconnectTimer);

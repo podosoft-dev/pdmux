@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { RuntimeLayout, StackManager } from "./stack-manager.js";
 import { desktopMessages } from "./i18n.js";
 import { logError } from "./log.js";
+import type { EmbeddedAgent } from "./server-link.js";
 
 const execFileAsync = promisify(execFile);
 // A desktop terminal is independent of the terminal/automation that launched it.
@@ -140,7 +141,7 @@ export class LocalAgent {
     const source = join(directory, target.path.split("/").at(-1) ?? "missing");
     const bytes = await readFile(source);
     if (bytes.length !== target.bytes || createHash("sha256").update(bytes).digest("hex") !== target.sha256) throw new Error("The native agent checksum is invalid");
-    const destination = join(this.directory, platform === "win32" ? "pdmux-agent.exe" : "pdmux-agent");
+    const destination = this.executablePath();
     let matches = false;
     try { matches = createHash("sha256").update(await readFile(destination)).digest("hex") === target.sha256; } catch { /* First launch has no installed copy. */ }
     if (!matches) { await writeFile(`${destination}.tmp`, bytes, { mode: 0o700 }); await chmod(`${destination}.tmp`, 0o700); await rename(`${destination}.tmp`, destination); }
@@ -197,12 +198,28 @@ export class LocalAgent {
     throw new Error("The local agent did not connect");
   }
 
-  private launch(executable: string): void {
+  /**
+   * The environment a session's shell starts from, whichever agent starts the engine. The server
+   * link's service is installed with it too, and carries PATH, SHELL and the locale from it.
+   */
+  private shellEnvironment(): NodeJS.ProcessEnv {
     const environment = { ...this.dependencies.environment };
     for (const name of inheritedTerminalState) delete environment[name];
+    return { ...environment, TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "PDMux", SHELL: environment.SHELL || userInfo().shell || "" };
+  }
+
+  private executablePath(): string { return join(this.directory, this.dependencies.platform === "win32" ? "pdmux-agent.exe" : "pdmux-agent"); }
+
+  /** The ready embedded agent, for the server link (`server-link.ts`). Never its token. */
+  embedded(): EmbeddedAgent | undefined {
+    if (this.current.phase !== "ready") return undefined;
+    return { directory: this.directory, configPath: this.configPath, stateDirectory: join(this.directory, "state"), executable: this.executablePath(), environment: this.shellEnvironment() };
+  }
+
+  private launch(executable: string): void {
     const child = this.dependencies.spawn(executable, ["run", "--config", this.configPath, "--log-level", "warn"], {
       cwd: this.directory, stdio: ["pipe", "ignore", "ignore"], windowsHide: true,
-      env: { ...environment, TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "PDMux", SHELL: environment.SHELL || userInfo().shell || "", PDMUX_STATE_DIR: join(this.directory, "state"), PDMUX_DESKTOP_AGENT: "1", PDMUX_RESTART: "none" },
+      env: { ...this.shellEnvironment(), PDMUX_STATE_DIR: join(this.directory, "state"), PDMUX_DESKTOP_AGENT: "1", PDMUX_RESTART: "none" },
     });
     this.child = child;
     child.once("error", () => { this.current = { ...this.current, phase: "failed", code: "DESKTOP_LOCAL_AGENT_FAILED" }; });
