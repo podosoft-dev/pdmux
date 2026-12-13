@@ -2030,7 +2030,7 @@ describe("[TC-PDFLOW-057] agent.answer answers what the CLI asks", () => {
     await h.finish(sent?.id ?? "", "done", agentResult("ok", { state: "busy", source: "hook" }));
     const reply = (await h.steps(runId)).get("reply");
     expect(reply).toMatchObject({ status: "succeeded" });
-    expect(reply?.output).toEqual({ state: "busy", sentAt: new Date(h.clock.now).toISOString() });
+    expect(reply?.output).toEqual({ state: "busy", sentAt: new Date(h.clock.now).toISOString(), sessionKey: expect.any(String) });
     // The typed text is the prompt's kind of secret: nowhere in the trail.
     expect(JSON.stringify(h.audits)).not.toContain("tests first");
   });
@@ -2206,5 +2206,68 @@ describe("[TC-PDFLOW-060] a person typing into the session is not a failure", ()
     // Typed 20 s ago: before the prompt went in 10 s ago.
     await typedAt(before, second.session, -20);
     expect((await before.steps(second.runId)).get("wait")).toMatchObject({ status: "succeeded", branch: "idle" });
+  });
+});
+
+describe("[TC-PDFLOW-062] a wait counts only what the run sent to its own session", () => {
+  const idleSince = (h: Harness, session: FakeSession, offsetSec: number): void => {
+    session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) + offsetSec };
+  };
+
+  it("is not held back by a prompt the run sent to another session on the same host", async () => {
+    const h = await harness();
+    const [a] = h.hosts[0]?.sessions ?? [];
+    Object.assign(a as FakeSession, { state: "idle", profile: "claude", since: Math.floor(h.clock.now / 1000) - 60 });
+    const b: FakeSession = { name: "w2", tmuxId: "$2", state: "idle", profile: "claude", since: Math.floor(h.clock.now / 1000) - 60 };
+    h.hosts[0]?.sessions.push(b);
+    const raw = definition(
+      [
+        { id: "pickA", type: "session.pick", config: { want: "idle", program: "claude" } },
+        { id: "askA", type: "agent.prompt", config: { session: "pickA", text: "one" } },
+        { id: "pickB", type: "session.pick", config: { want: "idle", program: "claude" } },
+        { id: "askB", type: "agent.prompt", config: { session: "pickB", text: "two" } },
+        { id: "waitA", type: "agent.wait", config: { session: "pickA" } },
+      ],
+      [["start", "pickA"], ["pickA", "askA"], ["askA", "pickB"], ["pickB", "askB"], ["askB", "waitA"]],
+    );
+    const { runId } = await started(h, raw);
+    // A settles 30 s after its prompt; B's prompt goes in 30 s after that.
+    await h.pass(30_000);
+    idleSince(h, a as FakeSession, 0);
+    await h.pass(30_000);
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done");
+    await h.finish(h.dispatch.submits[1]?.id ?? "", "done");
+    expect(h.dispatch.submits.map((submit) => submit.sessionKey)).toEqual(["$1", "$2"]);
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("waitA")).toMatchObject({ status: "succeeded", branch: "idle" });
+  });
+
+  it("counts an answer as a send, so an idle from before the answer is not the CLI's reply to it", async () => {
+    const h = await harness();
+    (h.hosts[0] as FakeHost).agentVersion = "0.1.47";
+    const answering = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } },
+        { id: "ask", type: "agent.prompt", config: { text: "Plan the fix" } },
+        { id: "reply", type: "agent.answer", config: { choice: 1 } },
+        { id: "wait", type: "agent.wait" },
+      ],
+      [["start", "pick"], ["pick", "ask"], ["ask", "reply"], ["reply", "wait"]],
+    );
+    const session = h.hosts[0]?.sessions[0] as FakeSession;
+    Object.assign(session, { state: "idle", profile: "claude", since: Math.floor(h.clock.now / 1000) - 60 });
+    const { runId } = await started(h, answering);
+    // The CLI settles 30 s after the prompt; the answer goes in 30 s after that.
+    await h.pass(30_000);
+    idleSince(h, session, 0);
+    await h.pass(30_000);
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done");
+    expect(h.dispatch.submits[1]?.action).toBe("keys");
+    await h.finish(h.dispatch.submits[1]?.id ?? "", "done");
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("wait")?.status).toBe("waiting");
+    idleSince(h, session, 0);
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("wait")).toMatchObject({ status: "succeeded", branch: "idle" });
   });
 });

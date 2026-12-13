@@ -1495,12 +1495,14 @@ export class WorkflowEngine {
         return { kind: "wait", wakeKind: "dispatch", wakeKey: row.id, hostId: session.hostId };
       case "done": {
         const sentAt = (row.sentAt ?? row.createdAt).toISOString();
+        // Which session it went to, so a wait counts only its own session's sends (`lastSentAt`).
+        const sessionKey = session.sessionKey;
         if (action === "screen") return done("succeeded", { output: { lines: (row.lines ?? []).slice(-SCREEN_LINES), sentAt } });
         if (action === "start") {
-          return done("succeeded", { output: { program: row.request?.program ?? null, model: row.request?.model ?? null, effort: row.request?.effort ?? null, state: row.activity?.state ?? null, sentAt } });
+          return done("succeeded", { output: { program: row.request?.program ?? null, model: row.request?.model ?? null, effort: row.request?.effort ?? null, state: row.activity?.state ?? null, sentAt, sessionKey } });
         }
-        if (action === "keys") return done("succeeded", { output: { state: row.activity?.state ?? null, sentAt } });
-        return done("succeeded", { output: { textBytes: row.textBytes, sentAt } });
+        if (action === "keys") return done("succeeded", { output: { state: row.activity?.state ?? null, sentAt, sessionKey } });
+        return done("succeeded", { output: { textBytes: row.textBytes, sentAt, sessionKey } });
       }
       case "needs-attention":
         return { kind: "attention", code: row.code ?? "DISPATCH_UNCONFIRMED", message: row.message ?? "Nobody can tell whether the text reached the session" };
@@ -1571,13 +1573,20 @@ export class WorkflowEngine {
     return done("succeeded", { branch: activity.state === "idle" ? "idle" : "waiting", output });
   }
 
-  /** When this run last typed into or started something in a session, in milliseconds. */
+  /**
+   * When this run last typed into, answered or started something in this session, in
+   * milliseconds. Per session, not per host: a run that holds two sessions on one host
+   * must not wait on one for a prompt it sent to the other. A step recorded before steps
+   * named their session counts for its host, as it did then.
+   */
   private async lastSentAt(run: WorkflowRun, definition: WorkflowDefinition, session: HeldSession): Promise<number | null> {
-    const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["agent.start", "agent.prompt"]) } });
+    const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["agent.start", "agent.prompt", "agent.answer"]) } });
     let latest: number | null = null;
     for (const step of steps) {
       const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
       if (!node || step.hostId !== session.hostId) continue;
+      const sessionKey = step.output?.sessionKey;
+      if (typeof sessionKey === "string" && sessionKey !== session.sessionKey) continue;
       const at = typeof step.output?.sentAt === "string" ? Date.parse(step.output.sentAt) : Number.NaN;
       if (Number.isFinite(at) && (latest === null || at > latest)) latest = at;
     }

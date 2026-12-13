@@ -19,6 +19,8 @@
 - `agent.wait` no longer succeeds on a turn that was interrupted or failed: it follows a new
   "interrupted" branch, or fails with `AGENT_TURN_INTERRUPTED` or `AGENT_TURN_FAILED`. A new
   "intervened" branch is taken when a person typed into the session after the run's last send.
+- `agent.wait` counts only what the run sent to its own session, answers included. Before, a
+  prompt to another session on the same host held the wait back.
 - A person can run a turned-off workflow by hand to try it before turning it on. Its schedule and
   webhook still start nothing, and an MCP key that may not approve is still refused.
 - An imported workflow is saved turned off, so a scheduled one no longer starts firing the moment
