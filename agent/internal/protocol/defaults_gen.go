@@ -868,6 +868,62 @@ func (x *FsRemoved) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewFsResolved returns a new FsResolved, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewFsResolved() FsResolved {
+	var value FsResolved
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero FsResolved.
+func (x *FsResolved) applyDefaults() {
+	x.Entries = []FsResolvedEntry{}
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so FsResolved inside a list is defaulted exactly like one at the root.
+func (x *FsResolved) UnmarshalJSON(data []byte) error {
+	*x = FsResolved{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain FsResolved
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewFsResolvedEntry returns a new FsResolvedEntry, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewFsResolvedEntry() FsResolvedEntry {
+	var value FsResolvedEntry
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero FsResolvedEntry.
+func (x *FsResolvedEntry) applyDefaults() {
+	x.File = nil
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so FsResolvedEntry inside a list is defaulted exactly like one at the root.
+func (x *FsResolvedEntry) UnmarshalJSON(data []byte) error {
+	*x = FsResolvedEntry{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain FsResolvedEntry
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewFsTransferEntry returns a new FsTransferEntry, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero

@@ -26,6 +26,9 @@ import {
 	commitDetailSchema,
 	execResultSchema,
 	EXEC_OUTPUT_MAX,
+	FS_RESOLVE_CAPS,
+	FS_RESOLVE_MIN_AGENT,
+	compareVersionStrings,
 	gitRefSchema,
 	gitUncommittedSchema,
 	heartbeatSchema,
@@ -561,5 +564,34 @@ describe('[TC-PDMCP-002] the answer says what happened, not just what was printe
 		// server reads before sending anything.
 		expect(agentHelloSchema.parse({ ...helloBase, capabilities: ['exec'] }).capabilities).toEqual(['exec']);
 		expect(agentHelloSchema.safeParse({ ...helloBase, capabilities: ['nope'] }).success).toBe(false);
+	});
+});
+
+describe('[TC-NEW-F1-21] asking which printed paths are files', () => {
+	const requestId = '9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f';
+	it('[TC-NEW-F1-21] carries a session and up to eight paths, and answers null by default', () => {
+		const paths = Array.from({ length: FS_RESOLVE_CAPS.maxPaths }, (_, index) => `src/${index}.ts`);
+		expect(agentDownstreamSchema.safeParse({ type: 'fsResolve', requestId, session: '$3', paths }).success).toBe(true);
+		for (const frame of [
+			{ type: 'fsResolve', requestId, session: '$3', paths: [...paths, 'one-more.ts'] },
+			{ type: 'fsResolve', requestId, session: '$3', paths: [] },
+			{ type: 'fsResolve', requestId, session: '', paths: ['a'] },
+			{ type: 'fsResolve', requestId, session: '$3', paths: ['x'.repeat(FS_RESOLVE_CAPS.maxPathChars + 1)] },
+		]) {
+			expect(agentDownstreamSchema.safeParse(frame).success).toBe(false);
+		}
+		const answer = agentUpstreamSchema.parse({ type: 'fsResolved', resolved: { requestId, entries: [{ path: 'a.ts' }] } });
+		expect(answer).toEqual({ type: 'fsResolved', resolved: { requestId, entries: [{ path: 'a.ts', file: null }] } });
+	});
+
+	it('[TC-NEW-F1-21] is known by version: every build of 0.1.46 and later, nothing before', () => {
+		for (const version of ['0.1.46', '0.1.46-dev.3+g1a2b3c', '0.2.0']) {
+			expect(compareVersionStrings(version, FS_RESOLVE_MIN_AGENT)).toBeGreaterThanOrEqual(0);
+		}
+		for (const version of ['0.1.45', '0.1.45-dev.9']) {
+			expect(compareVersionStrings(version, FS_RESOLVE_MIN_AGENT)).toBe(-1);
+		}
+		// Not a capability: the closed enum an older server checks stays as it was.
+		expect(agentCapabilitySchema.options).not.toContain('fsResolve');
 	});
 });

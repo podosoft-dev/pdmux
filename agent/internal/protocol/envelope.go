@@ -49,6 +49,7 @@ const (
 	UpstreamFsChunk          UpstreamType = "fsChunk"
 	UpstreamFsWrote          UpstreamType = "fsWrote"
 	UpstreamFsRemoved        UpstreamType = "fsRemoved"
+	UpstreamFsResolved       UpstreamType = "fsResolved"
 	UpstreamFsTransferResult UpstreamType = "fsTransferResult"
 )
 
@@ -73,6 +74,7 @@ const (
 	DownstreamFsGet        DownstreamType = "fsGet"
 	DownstreamFsPut        DownstreamType = "fsPut"
 	DownstreamFsDelete     DownstreamType = "fsDelete"
+	DownstreamFsResolve    DownstreamType = "fsResolve"
 	DownstreamFsTransfer   DownstreamType = "fsTransfer"
 )
 
@@ -231,6 +233,12 @@ type FsRemovedFrame struct {
 	Removed FsRemoved    `json:"removed"`
 }
 
+// FsResolvedFrame answers one FsResolveFrame: which printed paths are files.
+type FsResolvedFrame struct {
+	Type     UpstreamType `json:"type"`
+	Resolved FsResolved   `json:"resolved"`
+}
+
 func (f *FsDirFrame) stampUpstream() UpstreamType {
 	f.Type = UpstreamFsDir
 	return UpstreamFsDir
@@ -254,6 +262,11 @@ func (f *FsWroteFrame) stampUpstream() UpstreamType {
 func (f *FsRemovedFrame) stampUpstream() UpstreamType {
 	f.Type = UpstreamFsRemoved
 	return UpstreamFsRemoved
+}
+
+func (f *FsResolvedFrame) stampUpstream() UpstreamType {
+	f.Type = UpstreamFsResolved
+	return UpstreamFsResolved
 }
 
 func (f *HelloFrame) stampUpstream() UpstreamType {
@@ -411,6 +424,21 @@ type FsReadFrame struct {
 	Path      string         `json:"path"`
 }
 
+// FsResolveFrame asks which of these printed paths are files, seen from one
+// session's working directory.
+//
+// ⚠ THE ONE FILES REQUEST WHOSE PATHS ARE NOT HOME-RELATIVE. A program prints
+// paths relative to where it runs, which only this host knows; the answer
+// (FsResolvedFrame) carries home-relative paths, the only kind every other files
+// request accepts, and nothing outside the home is looked at to produce it.
+type FsResolveFrame struct {
+	Type      DownstreamType `json:"type"`
+	RequestID string         `json:"requestId"`
+	// Session is a native session id or a tmux session id (`$3`).
+	Session string   `json:"session"`
+	Paths   []string `json:"paths"`
+}
+
 // FsPutFrame writes bytes into a file under the home, at an offset.
 //
 // ⚠ THE FIRST DELIBERATE WRITE IN THIS CONTRACT. It is a different axis from
@@ -508,6 +536,11 @@ func (f *CommitDetailFrame) stampDownstream() DownstreamType {
 func (f *FsListFrame) stampDownstream() DownstreamType {
 	f.Type = DownstreamFsList
 	return DownstreamFsList
+}
+
+func (f *FsResolveFrame) stampDownstream() DownstreamType {
+	f.Type = DownstreamFsResolve
+	return DownstreamFsResolve
 }
 
 func (f *FsReadFrame) stampDownstream() DownstreamType {
@@ -757,6 +790,10 @@ func NewFsRemovedFrame(removed FsRemoved) *FsRemovedFrame {
 	return &FsRemovedFrame{Type: UpstreamFsRemoved, Removed: removed}
 }
 
+func NewFsResolvedFrame(resolved FsResolved) *FsResolvedFrame {
+	return &FsResolvedFrame{Type: UpstreamFsResolved, Resolved: resolved}
+}
+
 // NewCommitDetailFrame returns a commitDetail request with an empty sha list.
 func NewCommitDetailFrame(repoPath string) *CommitDetailFrame {
 	return &CommitDetailFrame{Type: DownstreamCommitDetail, RepoPath: repoPath, Shas: []string{}}
@@ -821,6 +858,8 @@ func decodeUpstream(raw []byte) (UpstreamFrame, error) {
 		frame = new(ExecResultFrame)
 	case UpstreamDispatchResult:
 		frame = new(DispatchResultFrame)
+	case UpstreamFsResolved:
+		frame = new(FsResolvedFrame)
 	default:
 		return nil, fmt.Errorf("unknown upstream frame type %q", kind)
 	}
@@ -874,6 +913,8 @@ func decodeDownstream(raw []byte) (DownstreamFrame, error) {
 		frame = new(FsPutFrame)
 	case DownstreamFsDelete:
 		frame = new(FsDeleteFrame)
+	case DownstreamFsResolve:
+		frame = new(FsResolveFrame)
 	default:
 		return nil, fmt.Errorf("unknown downstream frame type %q", kind)
 	}

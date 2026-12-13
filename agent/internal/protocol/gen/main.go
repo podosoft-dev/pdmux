@@ -87,6 +87,7 @@ var unionBranches = map[string]map[string]string{
 		"fsChunk":          "FsChunkFrame",
 		"fsWrote":          "FsWroteFrame",
 		"fsRemoved":        "FsRemovedFrame",
+		"fsResolved":       "FsResolvedFrame",
 	},
 	"agentDownstream": {
 		"fsTransfer":   "FsTransferFrame",
@@ -107,6 +108,7 @@ var unionBranches = map[string]map[string]string{
 		"fsGet":        "FsGetFrame",
 		"fsPut":        "FsPutFrame",
 		"fsDelete":     "FsDeleteFrame",
+		"fsResolve":    "FsResolveFrame",
 	},
 	"terminalServerFrame": {
 		"screen":         "TerminalScreen",

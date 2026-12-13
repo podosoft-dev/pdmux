@@ -744,6 +744,55 @@ export const fsFileSchema = z.object({
 });
 export type FsFile = z.infer<typeof fsFileSchema>;
 
+/**
+ * Bounds for asking which printed paths are files (`fsResolve` / `fsResolved`).
+ *
+ * ⚠ SMALL ON PURPOSE. A terminal asks for the line under the pointer, not for a
+ * screen: eight candidates is more than one line of output holds, and the agent
+ * answers the whole request within `budgetMs` or answers `null` for what it did
+ * not reach. A link that appears a moment late costs nothing; a host that stalls
+ * a pointer for a second on a cold disk costs the person their trust in it.
+ */
+export const FS_RESOLVE_CAPS = {
+	maxPaths: 8,
+	/** A candidate as printed. Shorter than `FS_CAPS.maxPathChars`: nobody clicks a 1,000-character path. */
+	maxPathChars: 512,
+	maxSessionChars: 128,
+	/** The agent's budget for one whole request, in milliseconds. */
+	budgetMs: 250,
+} as const;
+
+/**
+ * The first agent that answers `fsResolve`.
+ *
+ * ⚠ A VERSION, NOT A CAPABILITY, because `hello.capabilities` is closed (see the
+ * frame). The `-0` admits every prerelease build of that version, for the reason
+ * `MIN_SUPPORTED_AGENT` records.
+ */
+export const FS_RESOLVE_MIN_AGENT = '0.1.46-0';
+
+/**
+ * One printed path and what it is on this host.
+ *
+ * `file` is a path RELATIVE TO THE HOME, the same address `fsRead` takes, or
+ * `null` for anything that is not a regular file the agent may open: missing, a
+ * directory, outside the home, refused by the fence, unreadable, or a session the
+ * agent does not know. ⚠ THESE ARE NOT TOLD APART, deliberately — telling them
+ * apart would make this an existence oracle for paths outside the home.
+ */
+export const fsResolvedEntrySchema = z.object({
+	path: z.string().max(FS_RESOLVE_CAPS.maxPathChars),
+	file: z.string().max(FS_CAPS.maxPathChars).nullable().default(null),
+});
+export type FsResolvedEntry = z.infer<typeof fsResolvedEntrySchema>;
+
+/** The answer to one `fsResolve`: one entry per asked path, in the same order. */
+export const fsResolvedSchema = z.object({
+	requestId: z.guid(),
+	entries: z.array(fsResolvedEntrySchema).max(FS_RESOLVE_CAPS.maxPaths).default([]),
+});
+export type FsResolved = z.infer<typeof fsResolvedSchema>;
+
 export const repoSnapshotSchema = z.object({
 	/** Stable identity of the checkout on that host. */
 	path: z.string().max(1024),
@@ -1186,6 +1235,7 @@ export const agentUpstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('fsChunk'), chunk: fsChunkSchema }),
 	z.object({ type: z.literal('fsWrote'), wrote: fsWroteSchema }),
 	z.object({ type: z.literal('fsRemoved'), removed: fsRemovedSchema }),
+	z.object({ type: z.literal('fsResolved'), resolved: fsResolvedSchema }),
 ]);
 export type AgentUpstream = z.infer<typeof agentUpstreamSchema>;
 
@@ -1395,6 +1445,27 @@ export const agentDownstreamSchema = z.discriminatedUnion('type', [
 		type: z.literal('fsRead'),
 		requestId: z.guid(),
 		path: z.string().max(FS_CAPS.maxPathChars),
+	}),
+	/**
+	 * "Which of these printed paths are files, seen from this session?"
+	 *
+	 * ⚠ THE ONE FILES REQUEST THAT TAKES PATHS THAT ARE NOT HOME-RELATIVE. A
+	 * program prints paths relative to where IT runs, which only the host knows:
+	 * the agent reads the session's working directory, resolves each candidate,
+	 * and answers with home-relative paths (`fsResolved`) — the only kind every
+	 * other files request accepts. Nothing outside the home is looked at.
+	 *
+	 * ⚠ NOT ANNOUNCED IN `hello.capabilities`. That enum is closed and an older
+	 * server refuses a hello with a member it does not know, so the server decides
+	 * by the agent's version instead (`files` and at least 0.1.46). An older agent
+	 * ignores the frame; the server never sends it one.
+	 */
+	z.object({
+		type: z.literal('fsResolve'),
+		requestId: z.guid(),
+		/** A native session id or a tmux session id (`$3`), as the pane attaches with. */
+		session: z.string().min(1).max(FS_RESOLVE_CAPS.maxSessionChars),
+		paths: z.array(z.string().min(1).max(FS_RESOLVE_CAPS.maxPathChars)).min(1).max(FS_RESOLVE_CAPS.maxPaths),
 	}),
 	/**
 	 * Write bytes into a file under the home, at an offset.

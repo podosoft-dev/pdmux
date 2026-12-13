@@ -257,3 +257,54 @@ func TestRuntimeValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestFsResolveFrame(t *testing.T) {
+	frame := func(session string, paths int, length int) []byte {
+		list := make([]string, paths)
+		for i := range list {
+			list[i] = fmt.Sprintf("%q", strings.Repeat("a", length))
+		}
+		return fmt.Appendf(nil, `{"type":"fsResolve","requestId":"9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f","session":%q,"paths":[%s]}`, session, strings.Join(list, ","))
+	}
+	t.Run("[TC-NEW-F1-14] fsResolve decodes, and more than eight paths are refused by the frame", func(t *testing.T) {
+		decoded, err := DecodeDownstream(frame("$3", FsResolveCapsMaxPaths, FsResolveCapsMaxPathChars))
+		if err != nil {
+			t.Fatalf("a frame at every cap was refused: %v", err)
+		}
+		resolve, ok := decoded.(*FsResolveFrame)
+		if !ok || resolve.Session != "$3" || len(resolve.Paths) != FsResolveCapsMaxPaths || resolve.Type != DownstreamFsResolve {
+			t.Fatalf("decoded %#v", decoded)
+		}
+		for name, raw := range map[string][]byte{
+			"nine paths":       frame("$3", FsResolveCapsMaxPaths+1, 4),
+			"no path":          frame("$3", 0, 4),
+			"an empty path":    frame("$3", 1, 0),
+			"a long path":      frame("$3", 1, FsResolveCapsMaxPathChars+1),
+			"an empty session": frame("", 1, 4),
+			"a long session":   frame(strings.Repeat("s", FsResolveCapsMaxSessionChars+1), 1, 4),
+		} {
+			if _, err := DecodeDownstream(raw); err == nil {
+				t.Errorf("%s was accepted", name)
+			}
+		}
+	})
+	t.Run("[TC-NEW-F1-14] fsResolved is checked on the way out", func(t *testing.T) {
+		file := "work/a.go"
+		resolved := NewFsResolved()
+		resolved.RequestID = "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f"
+		resolved.Entries = []FsResolvedEntry{{Path: "a.go", File: &file}, {Path: "/etc/passwd"}}
+		raw, err := EncodeUpstream(NewFsResolvedFrame(resolved))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"file":null`) {
+			t.Errorf("a null file is sent as null: %s", raw)
+		}
+		for i := 0; i < FsResolveCapsMaxPaths; i++ {
+			resolved.Entries = append(resolved.Entries, FsResolvedEntry{Path: "x"})
+		}
+		if _, err := EncodeUpstream(NewFsResolvedFrame(resolved)); err == nil {
+			t.Error("an answer with more entries than a request may ask for was sent")
+		}
+	})
+}

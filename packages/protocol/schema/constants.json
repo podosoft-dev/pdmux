@@ -14,6 +14,12 @@
   },
   "DISPATCH_TEXT_MAX": 4084,
   "EXEC_OUTPUT_MAX": 64000,
+  "FS_RESOLVE_CAPS": {
+    "budgetMs": 250,
+    "maxPathChars": 512,
+    "maxPaths": 8,
+    "maxSessionChars": 128
+  },
   "MIN_SUPPORTED_AGENT": "0.1.0-0",
   "PROTOCOL_VERSION": 1,
   "SESSION_NOTICE_CAPS": {

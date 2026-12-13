@@ -73,6 +73,8 @@ const CONSTANT_NAMES = [
 	'DIFF_CAPS',
 	'DISPATCH_TEXT_MAX',
 	'EXEC_OUTPUT_MAX',
+	// The agent refuses an `fsResolve` past these and answers within the budget.
+	'FS_RESOLVE_CAPS',
 	'MIN_SUPPORTED_AGENT',
 	'PROTOCOL_VERSION',
 	// The agent cuts notice text and batches to these; over any of them the whole

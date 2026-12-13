@@ -14,6 +14,7 @@
 		"repos-limit-zero": "repos.0.limit: Too small: expected number to be >0",
 		"terminal-native-invalid-screen": "frame.cols: Too small: expected number to be >0",
 		"terminal-ready-restored-unknown-reason": "frame.restored.reason: Invalid input: expected \"reboot\"",
-		"hello-boot-id-empty": "hello.bootId: Invalid string: must match pattern /^[A-Za-z0-9-]{8,64}$/"
+		"hello-boot-id-empty": "hello.bootId: Invalid string: must match pattern /^[A-Za-z0-9-]{8,64}$/",
+		"fs-resolved-nine-entries": "resolved.entries: Too big: expected array to have <=8 items"
 	}
 }

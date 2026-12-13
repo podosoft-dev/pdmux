@@ -186,6 +186,27 @@
 					"source": "wheel"
 				}
 			}
+		},
+		{
+			"id": "fs-resolve",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A session and up to eight printed paths, exactly as printed; the agent reads them against that session's directory.",
+			"frame": {
+				"type": "fsResolve",
+				"requestId": "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f",
+				"session": "$3",
+				"paths": [
+					"src/main.go",
+					"~/notes.md",
+					"/home/someone/a.ts",
+					"../x/y.png",
+					"./b",
+					"c",
+					"d",
+					"e"
+				]
+			}
 		}
 	]
 }

@@ -22,6 +22,10 @@ const (
 	DiffCapsMaxLineChars             = 500
 	DispatchTextMax                  = 4084
 	ExecOutputMax                    = 64000
+	FsResolveCapsBudgetMs            = 250
+	FsResolveCapsMaxPathChars        = 512
+	FsResolveCapsMaxPaths            = 8
+	FsResolveCapsMaxSessionChars     = 128
 	MinSupportedAgent                = "0.1.0-0"
 	ProtocolVersion                  = 1
 	SessionNoticeCapsBodyMaxChars    = 400

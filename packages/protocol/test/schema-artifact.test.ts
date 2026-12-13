@@ -34,6 +34,7 @@ import {
 	DIFF_CAPS,
 	DISPATCH_TEXT_MAX,
 	EXEC_OUTPUT_MAX,
+	FS_RESOLVE_CAPS,
 	MIN_SUPPORTED_AGENT,
 	PROTOCOL_VERSION,
 	SESSION_NOTICE_CAPS,
@@ -90,6 +91,8 @@ const EXPECTED_DEFS = [
 	'fsEntry',
 	'fsFile',
 	'fsRemoved',
+	'fsResolved',
+	'fsResolvedEntry',
 	'fsTransferEntry',
 	'fsTransferRequest',
 	'fsTransferResult',
@@ -229,6 +232,7 @@ describe('[TC-PDPROTO-013] the generated constants artefact', () => {
 			DIFF_CAPS,
 			DISPATCH_TEXT_MAX,
 			EXEC_OUTPUT_MAX,
+			FS_RESOLVE_CAPS,
 			MIN_SUPPORTED_AGENT,
 			PROTOCOL_VERSION,
 			SESSION_NOTICE_CAPS,
@@ -355,6 +359,7 @@ describe('[TC-PDPROTO-013] what the Go side reads out of the artefact', () => {
 			'fsChunk',
 			'fsWrote',
 			'fsRemoved',
+			'fsResolved',
 		]);
 	});
 

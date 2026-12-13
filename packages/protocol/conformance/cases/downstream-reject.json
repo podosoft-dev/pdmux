@@ -171,6 +171,42 @@
 					"y": 0
 				}
 			}
+		},
+		{
+			"id": "fs-resolve-nine-paths",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "One request is one line under the pointer; nine paths is not that, and the agent's budget is sized for eight.",
+			"frame": {
+				"type": "fsResolve",
+				"requestId": "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f",
+				"session": "$3",
+				"paths": [
+					"a",
+					"b",
+					"c",
+					"d",
+					"e",
+					"f",
+					"g",
+					"h",
+					"i"
+				]
+			}
+		},
+		{
+			"id": "fs-resolve-no-session",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "A relative path means nothing without the session it was printed in.",
+			"frame": {
+				"type": "fsResolve",
+				"requestId": "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f",
+				"session": "",
+				"paths": [
+					"a"
+				]
+			}
 		}
 	]
 }

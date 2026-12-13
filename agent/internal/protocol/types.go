@@ -729,6 +729,23 @@ type FsRemoved struct {
 	Error     *string `json:"error"`
 }
 
+// FsResolvedEntry is one printed path and what it is on this host.
+//
+// File is a path RELATIVE TO THE HOME, the address FsReadFrame takes, or nil for
+// anything that is not a regular file the agent may open. ⚠ THE REASONS ARE NOT
+// TOLD APART: missing, a directory, outside the home and refused by the fence
+// all read the same, so the answer is no existence oracle for the rest of the disk.
+type FsResolvedEntry struct {
+	Path string  `json:"path"`
+	File *string `json:"file"`
+}
+
+// FsResolved answers one fsResolve: one entry per asked path, in order.
+type FsResolved struct {
+	RequestID string            `json:"requestId"`
+	Entries   []FsResolvedEntry `json:"entries"`
+}
+
 // RepoSnapshot is one checkout as of one collector pass.
 type RepoSnapshot struct {
 	// Path is the stable identity of the checkout on that host.

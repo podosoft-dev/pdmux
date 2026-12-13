@@ -566,6 +566,41 @@
         {
           "additionalProperties": true,
           "properties": {
+            "paths": {
+              "items": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            "requestId": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "session": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "fsResolve",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "requestId",
+            "session",
+            "paths"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
             "create": {
               "default": false,
               "type": "boolean"
@@ -1178,6 +1213,23 @@
           "required": [
             "type",
             "removed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "resolved": {
+              "$ref": "#/$defs/fsResolved"
+            },
+            "type": {
+              "const": "fsResolved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "resolved"
           ],
           "type": "object"
         }
@@ -1927,6 +1979,52 @@
       },
       "required": [
         "requestId",
+        "path"
+      ],
+      "type": "object"
+    },
+    "fsResolved": {
+      "additionalProperties": true,
+      "properties": {
+        "entries": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/fsResolvedEntry"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "requestId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId"
+      ],
+      "type": "object"
+    },
+    "fsResolvedEntry": {
+      "additionalProperties": true,
+      "properties": {
+        "file": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "path": {
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "required": [
         "path"
       ],
       "type": "object"
