@@ -1410,13 +1410,9 @@
       "button": "Layout: {name}",
       "title": "Layouts",
       "defaultName": "Default",
-      "defaultBadge": "default",
       "saveAs": "Save as new layout",
       "rename": "Rename",
-      "makeDefault": "Use as default",
-      "makeDefaultHint": "Screens that have not picked a layout open this one.",
       "delete": "Delete",
-      "deleteDefault": "The default layout cannot be deleted. Make another layout the default first.",
       "limit": "You can keep up to {max} layouts. Delete one to save a new one.",
       "createTitle": "Save as new layout",
       "createHint": "Saves the terminals on screen now. Later changes on this screen are saved to the new layout.",
@@ -1428,7 +1424,10 @@
       "nameInvalid": "Enter 1 to {max} characters.",
       "failed": "The layout could not be saved. Try again.",
       "deleteTitle": "Delete this layout?",
-      "deleteWarning": "\"{name}\" is deleted on every screen. Screens that show it move to the default layout. The terminals keep running."
+      "deleteWarning": "\"{name}\" is deleted on every screen. Screens that show it move to the Default layout. The terminals keep running.",
+      "builtInNote": "The Default layout is built in. It cannot be renamed or deleted.",
+      "gone": "The layout on this screen was deleted on another screen. Showing the Default layout.",
+      "phoneHint": "On a phone, a layout sets which terminals you move between and in what order."
     }
   },
   "settings": {

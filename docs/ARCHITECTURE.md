@@ -409,8 +409,15 @@ the UI** — no more editing constants in a script.
 
 A user keeps up to 12 saved layouts. Each is a live arrangement: an edit saves into the one on
 screen, and which one a screen shows is that device's choice (a cookie, so the server draws it on the
-first paint); a device with no choice opens the default. The row name is a stable key and the name a
-person types is `payload.label`, so a rename never moves the desktop sync's `layout:<name>` record.
+first paint). A device with no choice opens the built-in layout (the row `default`), which cannot be
+renamed or deleted; there is no account-wide "default" to move. The row name is a stable key and the
+name a person types is `payload.label`, so a rename never moves the desktop sync's `layout:<name>`
+record. A new layout is made only by `POST /prefs/layouts`; `PUT /prefs/layouts/:name` creates only
+the built-in row and answers 404 `LAYOUT_NOT_FOUND` for any other name it does not have, so a save
+that lands after another screen deleted its layout does not bring it back (that screen moves to the
+built-in layout and says so). `PATCH` only renames. The desktop sync writes rows from its records
+directly and is not bound by the screen routes. A phone, which shows one terminal at a time, only
+switches layouts: the layout sets which terminals it moves between and in what order.
 
 One layout open on two screens stays the same on both. Every write announces `layout.changed` (name,
 revision, writer) on the owner's own `/fleet/events` stream; an open screen re-reads the layout and

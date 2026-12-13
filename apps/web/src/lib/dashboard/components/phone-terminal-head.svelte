@@ -6,6 +6,7 @@
    * this header opens. It stays while Git or Files is the view, so the toggle that opened them is
    * where it was.
    */
+  import CheckIcon from "@lucide/svelte/icons/check";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
@@ -18,6 +19,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { ShellView } from "../shell-state.svelte.js";
   import type { ListedSession } from "../session-list.js";
+  import type { LayoutPreset } from "../layout-store.js";
   import { sessionPhase, type SessionPhase } from "../session-phase.js";
   import SessionPhaseMark from "./session-phase-mark.svelte";
   import SessionRenameForm from "./session-rename-form.svelte";
@@ -36,6 +38,7 @@
     onView,
     onPick,
     onAdd,
+    layouts = null,
   }: {
     /** The session on screen, or null when the grid has none. */
     current: ListedSession | null;
@@ -47,6 +50,11 @@
     onView: (view: ShellView) => void;
     onPick: (session: ListedSession) => void;
     onAdd: (anchor: HTMLElement) => void;
+    /**
+     * The saved layouts, to switch between (the tool row's menu makes, renames and deletes them;
+     * a phone only switches). Listed when there is more than the built-in one.
+     */
+    layouts?: { presets: readonly LayoutPreset[]; active: string; onSwitch: (name: string) => void } | null;
   } = $props();
 
   const i18n = getI18n();
@@ -138,7 +146,8 @@
         <XIcon class="size-5" aria-hidden="true" />
       </Button>
     </Sheet.Header>
-    <ul class="min-h-0 flex-1 overflow-y-auto py-1 pb-[env(safe-area-inset-bottom)]" data-testid="phone-session-list">
+    <div class="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]" data-testid="phone-session-scroll">
+    <ul class="py-1" data-testid="phone-session-list">
       {#each sessions as session (session.key)}
         {@const rowPhase = sessionPhase(session.activity)}
         {@const Icon = session.activity?.ai ? SparklesIcon : SquareTerminalIcon}
@@ -177,6 +186,35 @@
         <li><NeverConnectedFold count={neverConnected} class="h-14 gap-3 px-4 text-ui" /></li>
       {/if}
     </ul>
+    {#if layouts && layouts.presets.length > 1}
+      {@const layoutCopy = i18n.t.dash.layouts}
+      <section class="border-line-soft border-t py-1" aria-labelledby="phone-layouts-title" data-testid="phone-layout-section">
+        <h3 id="phone-layouts-title" class="text-muted-foreground px-4 pt-2 text-xs font-medium">{layoutCopy.title}</h3>
+        <p class="text-muted-foreground px-4 pt-0.5 pb-1 text-xs" data-testid="phone-layout-hint">{layoutCopy.phoneHint}</p>
+        <ul data-testid="phone-layout-list">
+          {#each layouts.presets as preset (preset.name)}
+            {@const selected = preset.name === layouts.active}
+            <li>
+              <button
+                type="button"
+                class={["flex h-11 w-full min-w-0 items-center gap-3 px-4 text-start", selected ? "bg-state-selected" : "active:bg-state-hover"]}
+                aria-current={selected ? "true" : undefined}
+                data-pdmux-layout={preset.name}
+                data-testid="phone-layout-item"
+                onclick={() => {
+                  open = false;
+                  layouts?.onSwitch(preset.name);
+                }}
+              >
+                <CheckIcon class={["size-4 shrink-0", selected ? "" : "invisible"]} aria-hidden="true" />
+                <span class="text-ui min-w-0 flex-1 truncate" title={preset.label ?? layoutCopy.defaultName}>{preset.label ?? layoutCopy.defaultName}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+    </div>
   </Sheet.Content>
 </Sheet.Root>
 

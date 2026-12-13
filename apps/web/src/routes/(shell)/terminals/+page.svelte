@@ -102,6 +102,16 @@
   const hostById = $derived(new Map(shell.feed.hosts.map((host) => [host.id, host])));
   // A host that was away and is reachable again is dialled at once, not after the backoff
   // its absence grew to (see `TerminalRelay.noteReachable`).
+  // The layout on screen was deleted elsewhere (or a save found it gone): the shell already moved
+  // to the built-in one; say so once per move.
+  let layoutGoneSeen = shell.layoutGone;
+  $effect(() => {
+    const gone = shell.layoutGone;
+    if (gone === layoutGoneSeen) return;
+    layoutGoneSeen = gone;
+    toast.info(i18n.t.dash.layouts.gone, { id: "layout-gone" });
+  });
+
   $effect(() => {
     shell.relay.noteReachable(grid.filter((host) => host.online).map((host) => host.id));
   });
@@ -447,7 +457,6 @@
     onSwitch={(name) => shell.switchLayout(name)}
     onCreate={(label) => shell.createLayout(label)}
     onRename={(name, label) => shell.renameLayout(name, label)}
-    onMakeDefault={(name) => shell.makeDefaultLayout(name)}
     onDelete={(name) => shell.deleteLayout(name)}
   />
 {/snippet}
@@ -494,6 +503,7 @@
     onView={(next) => selectView(shell, next)}
     onPick={(session) => void revealSession(shell, session.slot, true)}
     onAdd={(element: HTMLElement) => openPicker(null, element)}
+    layouts={{ presets: shell.presets, active: shell.activeName, onSwitch: (name) => void shell.switchLayout(name) }}
   />
 {/if}
 <div class="pdmux pdmux-panel" data-pdmux-region="terminal">

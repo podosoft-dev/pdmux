@@ -31,6 +31,7 @@ import {
   toggleCardWidget,
   toggleSidebar,
 } from "@pdmux/core";
+import { ApiError } from "@podosoft/podokit-api-client";
 import { hostsApi, prefsApi } from "./api";
 
 /** The regions a narrow screen switches between. `page` is whatever a non-dashboard
@@ -175,6 +176,11 @@ export class ShellState {
   /** The layout this screen shows. Per device (`rememberActiveLayout`), not per account. */
   activeName = $state(LAYOUT_NAME);
   /**
+   * Counts the times the layout on screen was deleted elsewhere and this screen moved to the
+   * built-in one. The terminal page says so once per count (the shell has no words of its own).
+   */
+  layoutGone = $state(0);
+  /**
    * This page's id on every layout write (`x-pdmux-writer`). The change notice for a write
    * comes back to the screen that made it too, and that one is ignored: it is already drawn.
    */
@@ -204,6 +210,10 @@ export class ShellState {
     this.userId = seed.userId ?? "";
     this.presets = layoutPresets(seed.prefs);
     this.saver = createLayoutSaver({
+      // Deleted on another screen before this save landed: the API refuses to create it again.
+      onError: (cause: unknown) => {
+        if (cause instanceof ApiError && cause.code === "LAYOUT_NOT_FOUND") void this.layoutLost();
+      },
       save: async (next: TerminalLayout) => {
         writeCachedLayout(browser ? window.localStorage : null, next);
         // Read at write time: a switch flushes first, so a pending edit lands in the layout it was made in.
@@ -379,13 +389,15 @@ export class ShellState {
     if (epoch !== this.layoutEpoch) return;
     this.presets = layoutPresets(prefs);
     const current = prefs.layouts.find((entry) => entry.name === this.activeName);
-    if (!current) {
-      // Deleted on another screen: this one moves to the default, and drops the edit it had
-      // pending, which would otherwise create the deleted layout again.
+    if (!current && this.activeName !== LAYOUT_NAME) {
+      // Deleted on another screen: this one moves to the built-in layout, and drops the edit it
+      // had pending (the API would refuse it anyway).
       this.saver.reset();
-      this.showLayout(pickLayout(prefs, null)?.name ?? LAYOUT_NAME, prefs);
+      this.showLayout(LAYOUT_NAME, prefs);
+      this.layoutGone += 1;
       return;
     }
+    if (!current) return;
     if (notice && notice.name !== this.activeName) return;
     if (this.saver.pending()) return;
     this.adopt(current.payload, prefs);
@@ -429,12 +441,7 @@ export class ShellState {
   }
 
   async renameLayout(name: string, label: string): Promise<void> {
-    await prefsApi.updateLayout(name, { label }, this.writer);
-    await this.refreshPresets();
-  }
-
-  async makeDefaultLayout(name: string): Promise<void> {
-    await prefsApi.updateLayout(name, { isDefault: true }, this.writer);
+    await prefsApi.renameLayout(name, label, this.writer);
     await this.refreshPresets();
   }
 
@@ -443,7 +450,22 @@ export class ShellState {
     await prefsApi.deleteLayout(name, this.writer);
     const prefs = await prefsApi.read();
     this.presets = layoutPresets(prefs);
-    if (name === this.activeName) this.showLayout(pickLayout(prefs, null)?.name ?? LAYOUT_NAME, prefs);
+    if (name === this.activeName) this.showLayout(LAYOUT_NAME, prefs);
+  }
+
+  /** A save was refused because the layout is gone: show the built-in one and say so once. */
+  private async layoutLost(): Promise<void> {
+    if (this.activeName === LAYOUT_NAME) return;
+    this.saver.reset();
+    let prefs: PrefsView;
+    try {
+      prefs = await prefsApi.read();
+    } catch {
+      prefs = { layouts: [], hostPrefs: {} };
+    }
+    this.presets = layoutPresets(prefs);
+    this.showLayout(LAYOUT_NAME, prefs);
+    this.layoutGone += 1;
   }
 
   private async refreshPresets(): Promise<void> {

@@ -1,10 +1,12 @@
 <script lang="ts">
   /**
    * The saved layouts: one button in the terminal tool row that names the layout on screen and
-   * opens a menu to switch, save the screen as a new layout, rename, make default and delete.
+   * opens a menu to switch, save the screen as a new layout, rename and delete.
    *
    * Each saved layout is a live arrangement (like a workspace): an edit on screen saves into the
-   * one shown. Which one a screen shows is the device's own choice (`ShellState.activeName`).
+   * one shown. Which one a screen shows is the device's own choice (`ShellState.activeName`);
+   * until it chooses, it shows the built-in layout, which cannot be renamed or deleted, so the
+   * menu does not offer either while it is on screen (it says why instead).
    *
    * The menu closes before the name panel or the delete confirm opens, so no popup ever opens
    * on top of another (design contract §6).
@@ -14,7 +16,6 @@
   import LayoutTemplateIcon from "@lucide/svelte/icons/layout-template";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import SaveIcon from "@lucide/svelte/icons/save";
-  import StarIcon from "@lucide/svelte/icons/star";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { ApiError } from "@podosoft/podokit-api-client";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -32,7 +33,6 @@
     onSwitch,
     onCreate,
     onRename,
-    onMakeDefault,
     onDelete,
   }: {
     presets: readonly LayoutPreset[];
@@ -41,7 +41,6 @@
     onSwitch: (name: string) => Promise<void>;
     onCreate: (label: string) => Promise<void>;
     onRename: (name: string, label: string) => Promise<void>;
-    onMakeDefault: (name: string) => Promise<void>;
     onDelete: (name: string) => Promise<void>;
   } = $props();
 
@@ -51,7 +50,7 @@
   const current = $derived(presets.find((preset) => preset.name === active));
   const currentLabel = $derived(labelOf(current));
   const full = $derived(presets.length >= LAYOUT_PRESETS_MAX);
-  const isDefault = $derived(current?.isDefault ?? true);
+  const builtIn = $derived(current?.builtIn ?? true);
 
   let panel = $state<"create" | "rename" | null>(null);
   let panelOpen = $state(false);
@@ -125,7 +124,6 @@
       >
         <CheckIcon class={preset.name === active ? "" : "invisible"} aria-hidden="true" />
         <span class="min-w-0 flex-1 truncate" title={labelOf(preset)}>{labelOf(preset)}</span>
-        {#if preset.isDefault && preset.label !== null}<span class="text-muted-foreground text-2xs shrink-0">{copy.defaultBadge}</span>{/if}
       </DropdownMenu.Item>
     {/each}
     <DropdownMenu.Separator />
@@ -135,18 +133,16 @@
     {#if full}
       <p class="text-muted-foreground px-2 pb-1.5 text-xs" data-testid="layout-menu-limit">{fmt(copy.limit, { max: LAYOUT_PRESETS_MAX })}</p>
     {/if}
-    <DropdownMenu.Item class="pointer-coarse:min-h-11" disabled={!current} onSelect={() => openPanel("rename")} data-testid="layout-menu-rename">
-      <PencilIcon aria-hidden="true" />{copy.rename}
-    </DropdownMenu.Item>
-    <DropdownMenu.Item class="pointer-coarse:min-h-11" disabled={isDefault} onSelect={() => void onMakeDefault(active)} data-testid="layout-menu-default" title={copy.makeDefaultHint}>
-      <StarIcon aria-hidden="true" />{copy.makeDefault}
-    </DropdownMenu.Item>
-    <DropdownMenu.Separator />
-    <DropdownMenu.Item variant="destructive" class="pointer-coarse:min-h-11" disabled={isDefault} onSelect={() => (confirmOpen = true)} data-testid="layout-menu-delete">
-      <Trash2Icon aria-hidden="true" />{copy.delete}
-    </DropdownMenu.Item>
-    {#if isDefault}
-      <p class="text-muted-foreground px-2 pb-1.5 text-xs" data-testid="layout-menu-default-note">{copy.deleteDefault}</p>
+    {#if builtIn}
+      <p class="text-muted-foreground px-2 pb-1.5 text-xs" data-testid="layout-menu-built-in-note">{copy.builtInNote}</p>
+    {:else}
+      <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => openPanel("rename")} data-testid="layout-menu-rename">
+        <PencilIcon aria-hidden="true" />{copy.rename}
+      </DropdownMenu.Item>
+      <DropdownMenu.Separator />
+      <DropdownMenu.Item variant="destructive" class="pointer-coarse:min-h-11" onSelect={() => (confirmOpen = true)} data-testid="layout-menu-delete">
+        <Trash2Icon aria-hidden="true" />{copy.delete}
+      </DropdownMenu.Item>
     {/if}
   </DropdownMenu.Content>
 </DropdownMenu.Root>

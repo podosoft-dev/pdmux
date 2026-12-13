@@ -51,15 +51,15 @@ export function writeCachedLayout(storage: LayoutStorage | null | undefined, lay
 }
 
 /**
- * The layout a screen opens: the one this device chose, else the default, else the one we write.
- * A choice naming a layout that is gone (deleted on another screen) falls back to the default.
+ * The layout a screen opens: the one this device chose, else the built-in one. A choice naming a
+ * layout that is gone (deleted on another screen) falls back to the built-in one.
  */
 export function pickLayout(prefs: PrefsView | null | undefined, chosen: string | null = null): LayoutView | null {
   const layouts = prefs?.layouts ?? [];
   return (
     (chosen ? layouts.find((entry) => entry.name === chosen) : undefined) ??
-    layouts.find((entry) => entry.isDefault) ??
     layouts.find((entry) => entry.name === LAYOUT_NAME) ??
+    layouts.find((entry) => entry.isDefault) ??
     null
   );
 }
@@ -69,27 +69,31 @@ export function pickLayoutPayload(prefs: PrefsView | null | undefined, chosen: s
   return pickLayout(prefs, chosen)?.payload ?? null;
 }
 
-/** A saved layout as the menu lists it. `label` is null for the unnamed `default` row. */
+/**
+ * A layout as the menus list it. `label` is null for the built-in row, which the screens call by
+ * the catalog's word for "default" and which cannot be renamed or deleted.
+ */
 export interface LayoutPreset {
   name: string;
   label: string | null;
-  isDefault: boolean;
+  builtIn: boolean;
 }
 
 /** The most layouts one person keeps (the API's `MAX_LAYOUTS_PER_USER`). */
 export const LAYOUT_PRESETS_MAX = 12;
 export const LAYOUT_LABEL_MAX = 64;
 
-/** The menu's entries, the default first and the rest by name. */
+/** The menu's entries: the built-in one first (listed even before its first save), the rest by name. */
 export function layoutPresets(prefs: PrefsView | null | undefined): LayoutPreset[] {
-  const presets = (prefs?.layouts ?? []).map((entry) => ({
-    name: entry.name,
-    label: typeof entry.payload.label === "string" && entry.payload.label ? entry.payload.label : entry.name === LAYOUT_NAME ? null : entry.name,
-    isDefault: entry.isDefault,
-  }));
-  return presets.sort((a, b) =>
-    Number(b.isDefault) - Number(a.isDefault) || (a.label ?? "").localeCompare(b.label ?? "", undefined, { sensitivity: "base" }),
-  );
+  const saved = (prefs?.layouts ?? [])
+    .filter((entry) => entry.name !== LAYOUT_NAME)
+    .map((entry) => ({
+      name: entry.name,
+      label: typeof entry.payload.label === "string" && entry.payload.label ? entry.payload.label : entry.name,
+      builtIn: false,
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+  return [{ name: LAYOUT_NAME, label: null, builtIn: true }, ...saved];
 }
 
 /**

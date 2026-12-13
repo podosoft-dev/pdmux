@@ -7,7 +7,9 @@ import { defaultLayout } from "@pdmux/core";
 import {
   LAYOUT_CACHE_KEY,
   createLayoutSaver,
+  layoutPresets,
   mergeHostPrefs,
+  pickLayout,
   pickLayoutPayload,
   readCachedLayout,
   writeCachedLayout,
@@ -139,5 +141,29 @@ describe("[TC-PDUI-112] translating the package's keys", () => {
     expect(t("pdmux.pane.close", "Close")).toBe("Close");
     expect(t("pdmux.empty", "Fallback")).toBe("Fallback");
     expect(t("nothing.here.at.all", "Fallback")).toBe("Fallback");
+  });
+});
+
+describe("[TC-NEW-C12] the built-in layout and the saved ones", () => {
+  const row = (name: string, isDefault: boolean, label?: string) => ({
+    name,
+    isDefault,
+    payload: { mode: "split4", ...(label ? { label } : {}) },
+  });
+
+  it("lists the built-in layout first, even before its first save, and the rest by name", () => {
+    expect(layoutPresets({ layouts: [row("layout-b", false, "beta"), row("layout-a", false, "Alpha")], hostPrefs: {} })).toEqual([
+      { name: "default", label: null, builtIn: true },
+      { name: "layout-a", label: "Alpha", builtIn: false },
+      { name: "layout-b", label: "beta", builtIn: false },
+    ]);
+  });
+
+  it("opens the built-in layout when the device chose nothing, or chose one that is gone", () => {
+    // An older server may still carry the default flag on a saved row; the built-in row wins.
+    const prefs = { layouts: [row("layout-a", true, "Alpha"), row("default", false)], hostPrefs: {} };
+    expect(pickLayout(prefs, null)?.name).toBe("default");
+    expect(pickLayout(prefs, "layout-gone")?.name).toBe("default");
+    expect(pickLayout(prefs, "layout-a")?.name).toBe("layout-a");
   });
 });

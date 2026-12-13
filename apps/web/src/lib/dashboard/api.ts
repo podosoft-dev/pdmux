@@ -415,8 +415,8 @@ export const prefsApi = {
     api.put<LayoutView>(`/prefs/layouts/${encodeURIComponent(name)}`, { payload }, writerHeaders(writer)),
   createLayout: (label: string, payload: Record<string, unknown>, writer: string | null = null): Promise<LayoutView> =>
     api.post<LayoutView>("/prefs/layouts", { label, payload }, writerHeaders(writer)),
-  updateLayout: (name: string, input: { label?: string; isDefault?: true }, writer: string | null = null): Promise<LayoutView> =>
-    api.patch<LayoutView>(`/prefs/layouts/${encodeURIComponent(name)}`, input, writerHeaders(writer)),
+  renameLayout: (name: string, label: string, writer: string | null = null): Promise<LayoutView> =>
+    api.patch<LayoutView>(`/prefs/layouts/${encodeURIComponent(name)}`, { label }, writerHeaders(writer)),
   deleteLayout: (name: string, writer: string | null = null): Promise<unknown> =>
     api.del<unknown>(`/prefs/layouts/${encodeURIComponent(name)}`, writerHeaders(writer)),
   putHostPref: (hostId: string, widgets: Record<string, unknown>): Promise<unknown> =>
