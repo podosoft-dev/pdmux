@@ -51,7 +51,10 @@ try {
   assert.equal((await page.evaluate(() => window.pdmuxDesktop.preferences.read())).fontSize, 18);
   await page.waitForFunction(() => getComputedStyle(document.querySelector(".xterm-rows")).fontSize === "18px");
   assert.equal(JSON.parse(await readFile(join(profile, "terminal-preferences.json"), "utf8")).fontSize, 18);
-  assert.deepEqual(await quitElectron(application), { code: 0, signal: null }, "the app quits cleanly before the relaunch");
+  const quit = await quitElectron(application);
+  assert.deepEqual({ code: quit.code, signal: quit.signal }, { code: 0, signal: null }, "the app quits cleanly before the relaunch");
+  // [TC-PDDESKTOP-032] The sessions live on, and none of them holds the launcher's pipes.
+  assert.equal(quit.streamsEnded, true, "[TC-PDDESKTOP-032] the launcher's pipes stay open after the app quit: a surviving session process holds them");
   application = undefined;
   page = await launch();
   assert.equal((await page.evaluate(() => window.pdmuxDesktop.preferences.read())).fontSize, 18);
