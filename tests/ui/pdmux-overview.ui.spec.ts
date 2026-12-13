@@ -15,8 +15,11 @@ import { readLayout, seedSoloPane, writeLayout } from "../helpers/pdmux-layout";
  */
 
 const now = (): number => Math.floor(Date.now() / 1000);
+// A reading, so home draws its two meters; a host without one draws none (TC-PDWEB-103).
+const LOAD = { cpuPct: 36, memPct: 62, diskPct: 40, memUsedBytes: null, memTotalBytes: null, diskUsedBytes: null, diskTotalBytes: null, swapPct: null, swapUsedBytes: null, swapTotalBytes: null };
 const BUILD = mockHost("overview-build", {
   sortOrder: 0,
+  resource: LOAD,
   latestAgentVersion: "1.4.0",
   agentVersionState: "current",
   sessions: [
