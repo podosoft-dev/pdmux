@@ -512,6 +512,9 @@ answers held in the API process.
   well as the colour. A refusal because the run moved on reads it again.
 - **The inbox is drawn only where runs can start**: `workflowsEnabled` on, and not in the desktop
   shell, whose local API does not load this module.
+- **The Workflows place stays while `workflowsEnabled` is off.** The rail and the phone's tabs keep
+  it, and its list says that no run starts until an administrator turns workflows on, with a link
+  to the setting for an administrator. Only the desktop shell's local profile has no such place.
 - On a phone the inbox is in the head of the home tab (the bottom tabs are home, terminals, workflows
   and hosts) and stops above the bottom tabs; the
   status cards and the run's graph fit 320px.

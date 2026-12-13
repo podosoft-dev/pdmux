@@ -41,7 +41,7 @@
     user: SessionUser;
     canManage: boolean;
     desktopStatus: DesktopStatusView;
-    /** False in the desktop shell, whose local API has no workflow list, and when the server switched workflows off. */
+    /** False only in the desktop shell, whose local API has no workflow list. Switched off on the server, the place stays. */
     workflows: boolean;
     /** What needs a person (`needsYouCount`), from the shell layout: the same number the desktop app's icon shows. */
     waiting: number;

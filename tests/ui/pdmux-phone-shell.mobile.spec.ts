@@ -7,7 +7,7 @@ import { inAnyLanguage, text } from "../helpers/catalogue";
 
 /**
  * The phone's shell after the 2026-12 redesign (B): four places in the tab bar (home, terminals,
- * workflows when on, hosts), and the terminal's header holding the session on screen, the Git and
+ * workflows, hosts), and the terminal's header holding the session on screen, the Git and
  * Files toggles and the pane's own buttons. The pane head and the page buttons are gone, and the
  * terminal takes what they took.
  *
@@ -43,7 +43,7 @@ async function bodyRatio(page: Page): Promise<number> {
 
 test("[TC-PDWEB-089] a phone's tabs are the places and the terminal header holds Git and Files", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  // Workflows switched off: three places (the four-tab case is the next test).
+  // Workflows switched off: the same four places (the tab stays; its page says runs cannot start).
   await mockWorkflowsSwitch(page, false);
   await ready(page, "/terminals");
   const shell = page.getByTestId("dashboard-shell");
@@ -56,7 +56,7 @@ test("[TC-PDWEB-089] a phone's tabs are the places and the terminal header holds
       return { id: (node as HTMLElement).dataset.testid, height: box.height, bottom: box.bottom };
     }),
   );
-  expect(tabs.map((tab) => tab.id)).toEqual(["shell-tab-home", "shell-tab-terminal", "shell-tab-hosts"]);
+  expect(tabs.map((tab) => tab.id)).toEqual(["shell-tab-home", "shell-tab-terminal", "shell-tab-workflows", "shell-tab-hosts"]);
   for (const tab of tabs) {
     expect(tab.height, `${tab.id} is under 52px`).toBeGreaterThanOrEqual(52);
     expect(tab.bottom).toBeLessThanOrEqual(844 + 0.5);

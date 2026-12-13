@@ -25,7 +25,7 @@
     onSelect,
   }: {
     active: PhoneTab | null;
-    /** False when workflows are switched off or absent: three tabs then. */
+    /** False only where workflows are absent (the desktop's local API): three tabs then. Switched off, the tab stays. */
     workflows: boolean;
     /** What needs a person (`needsYouCount`), on the Home tab. */
     waiting: number;

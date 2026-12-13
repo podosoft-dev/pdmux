@@ -65,17 +65,16 @@ test("[TC-PDWEB-060] the rail is on screen and each entry leads where it says", 
 
   // Workflows is the list, and the rail says where you are.
   await expect(page.getByTestId("shell-nav-workflows")).toHaveAttribute("href", "/workflows");
-  // The mock rewrites what the page is told, not what the server does: with the server's switch
-  // off, the /workflows load itself turns the visit away (as it should), so the visit is only
-  // made where the switch is really on. The switch is read, never written.
+  // The list opens whether the server's switch is on or off (off, it says so: the next test).
+  await page.getByTestId("shell-nav-workflows").click();
+  await expect(page).toHaveURL(/\/workflows$/);
+  await expect(page.getByTestId("workflows-title")).toBeVisible();
+  await expect(page.getByTestId("shell-nav-workflows")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("shell-nav-dashboard")).not.toHaveAttribute("aria-current", "page");
+  // Where the server's switch is really off the page says so, and tells an administrator where to
+  // turn it on. (The mock changes what the shell is told; this page asks the server itself.)
   const capabilities = (await (await page.request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
-  if (capabilities.appFlags?.workflowsEnabled) {
-    await page.getByTestId("shell-nav-workflows").click();
-    await expect(page).toHaveURL(/\/workflows$/);
-    await expect(page.getByTestId("workflows-title")).toBeVisible();
-    await expect(page.getByTestId("shell-nav-workflows")).toHaveAttribute("aria-current", "page");
-    await expect(page.getByTestId("shell-nav-dashboard")).not.toHaveAttribute("aria-current", "page");
-  }
+  if (!capabilities.appFlags?.workflowsEnabled) await expect(page.getByTestId("workflows-disabled")).toBeVisible();
 
   // The product mark leads home.
   await page.getByTestId("shell-brand-home").click();
@@ -89,12 +88,14 @@ test("[TC-PDWEB-060] Home counts what waits for a person, and the inbox leads to
   {
     // One host with one session waiting for an answer, one quiet host.
     await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [WAITING, QUIET] }) : route.fallback()));
-    // Switched off, workflows are not a place (2026-12 review): no entry, no inbox, and Home
-    // counts the waiting session alone.
+    // Switched off, workflows are still a place: the entry stays in the rail (hidden, nothing led
+    // to the page that says how to turn them on). There is no inbox, and Home counts the waiting
+    // session alone.
     await mockWorkflowsSwitch(page, false);
     await ready(page, "/terminals");
     await expect(page.getByTestId("shell-nav-terminals")).toBeVisible();
-    await expect(page.getByTestId("shell-nav-workflows")).toHaveCount(0);
+    await expect(page.getByTestId("shell-nav-workflows")).toBeVisible();
+    await expect(page.getByTestId("shell-nav-workflows")).toHaveAttribute("href", "/workflows");
     await expect(page.getByTestId("workflow-inbox")).toHaveCount(0);
     await expect(page.getByTestId("shell-nav-count").locator("[aria-hidden='true']")).toHaveText("1");
 

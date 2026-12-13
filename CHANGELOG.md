@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Workflows stays in the rail and in the phone's tabs on a server that has workflows switched
+  off. Since 0.20.0 the entry was hidden there, so nothing led to the page that says workflows
+  are off and where an administrator turns them on.
+
 ## 0.21.0
 
 - A terminal pane's head is a band of its own again. It is tinted with the terminal's text

@@ -5,8 +5,9 @@ import { mockAppearance } from "../helpers/appearance";
 import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
 
 /**
- * The phone's bottom tabs hold the places (2026-12 redesign): home, terminals, workflows when on,
- * and hosts, which is the `/hosts` page (a phone has no host column). They stay on screen and
+ * The phone's bottom tabs hold the places (2026-12 redesign): home, terminals, workflows (also
+ * while the server has them switched off) and hosts, which is the `/hosts` page (a phone has no
+ * host column). They stay on screen and
  * tappable. Measured with a real mobile UA, touch and coarse pointer, not on a narrowed desktop
  * window (`ui-changes.md`).
  *
@@ -16,7 +17,7 @@ const { defaultBrowserType: _engine, ...iphone } = devices["iPhone 13"];
 void _engine;
 test.use({ ...iphone, viewport: { width: 320, height: 640 }, locale: "ko-KR" });
 
-/** The bottom tabs (2026-12 redesign): Workflows only when the server has them switched on. */
+/** The bottom tabs (2026-12 redesign): the same four places whether workflows are switched on or off. */
 async function tabIds(page: Page): Promise<string[]> {
   return page.locator("[data-testid='shell-tabs'] [data-testid^='shell-tab-']:not([data-testid='shell-tab-count'])").evaluateAll((tabs) => tabs.map((tab) => (tab as HTMLElement).dataset.testid!.slice("shell-tab-".length)));
 }
@@ -55,17 +56,15 @@ for (const on of [false, true]) {
   test(`[TC-PDWEB-060] on a phone the tab bar holds the places (workflows ${on ? "on" : "off"}), and the Hosts tab is the hosts`, async ({ page, baseURL }) => {
     await mockWorkflowsSwitch(page, on);
     await hostsTab(page, baseURL);
-    // Home, Terminals, Workflows (only when on) and Hosts; no menu of places under them.
-    expect(await tabIds(page)).toEqual(on ? ["home", "terminal", "workflows", "hosts"] : ["home", "terminal", "hosts"]);
+    // Home, Terminals, Workflows and Hosts, switched on or off; no menu of places under them.
+    expect(await tabIds(page)).toEqual(["home", "terminal", "workflows", "hosts"]);
     await expect(page.getByTestId("shell-nav")).toHaveCount(0);
     await expect(page.getByTestId("shell-tab-hosts")).toHaveAttribute("aria-current", "page");
     await expectTabsClear(page);
-    if (on) {
-      await page.getByTestId("shell-tab-workflows").tap();
-      await expect(page).toHaveURL(/\/workflows$/);
-      await expect(page.getByTestId("workflows-title")).toBeVisible();
-      await expect(page.getByTestId("shell-tab-workflows")).toHaveAttribute("aria-current", "page");
-    }
+    await page.getByTestId("shell-tab-workflows").tap();
+    await expect(page).toHaveURL(/\/workflows$/);
+    await expect(page.getByTestId("workflows-title")).toBeVisible();
+    await expect(page.getByTestId("shell-tab-workflows")).toHaveAttribute("aria-current", "page");
     await page.getByTestId("shell-tab-home").tap();
     await expect(page).toHaveURL((url) => url.pathname === "/");
     await expect(page.getByTestId("shell-tab-home")).toHaveAttribute("aria-current", "page");

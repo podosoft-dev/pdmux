@@ -464,7 +464,7 @@ language, settings and the account at the bottom; 56 px) and a **list column** (
 content depends on the section: sessions grouped under their hosts on terminals, workflows on workflows,
 and no column at all on home and hosts. The old single sidebar (menu grid, host cards, the pinned host
 metrics panel, the account row), its resize handle and the session-manager dialog are gone. On a phone
-the rail is not drawn; the same four places are bottom tabs (three when workflows are off), and Git and
+the rail is not drawn; the same four places are bottom tabs, and Git and
 Files are switches in the terminal screen's header. Shared state is passed through Svelte context — a module singleton is
 shared across requests under SSR, so another user's fleet bleeds into the first paint. There is one
 cost and it is not hidden: the terminal grid is still owned by the terminals page, so leaving for

@@ -160,10 +160,15 @@
   /**
    * The approval inbox, read once for the whole shell. None when runs cannot start here:
    * the server's `workflowsEnabled` is off, or this is the desktop shell, whose local API
-   * does not load the workflow module (the same rule as the menu entry).
+   * does not load the workflow module.
    */
-  /** Workflows are a place only where runs can start: not the desktop's local API, not when switched off. */
-  const workflowsShown = $derived(!data.desktopStatus.local && data.workflowsEnabled);
+  /**
+   * Workflows are a place wherever the server has them: everywhere but the desktop's local API.
+   * Switched off (`workflowsEnabled`), the place stays. Its page says that no run starts and
+   * leads an administrator to the switch; with the entry hidden nothing led to that page, and a
+   * server that had never turned workflows on looked like a server without them.
+   */
+  const workflowsShown = $derived(!data.desktopStatus.local);
   const approvals = untrack(() => (data.workflowsEnabled && !data.desktopStatus.local ? new WorkflowApprovals(shell.feed) : null));
   provideWorkflowApprovals(approvals);
 
