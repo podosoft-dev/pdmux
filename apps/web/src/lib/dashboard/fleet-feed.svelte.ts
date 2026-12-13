@@ -61,6 +61,9 @@ export class FleetFeed {
   private rereading: Promise<void> | null = null;
   private readonly events: FleetEvents;
   private readonly workflowListeners = new Set<() => void>();
+  private readonly noticeListeners = new Set<() => void>();
+  /** Whether the stream stays open while the page is hidden; the notice presenter sets it. */
+  keepStreamWhileHidden: () => boolean = () => false;
   private stopRecover: (() => void) | null = null;
 
   constructor(options: FleetFeedOptions = {}) {
@@ -70,6 +73,10 @@ export class FleetFeed {
       workflows: () => {
         for (const listener of this.workflowListeners) listener();
       },
+      notifications: () => {
+        for (const listener of this.noticeListeners) listener();
+      },
+      keepWhileHidden: () => this.keepStreamWhileHidden(),
     });
     this.includeHistory = options.includeHistory !== false;
     this.hosts = options.initialHosts ?? [];
@@ -91,6 +98,17 @@ export class FleetFeed {
     this.workflowListeners.add(listener);
     return () => {
       this.workflowListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Hear `notifications.changed` (and the stream's `ready`/`resync`, after which a notice may
+   * have been missed) on the stream this feed already holds. Returns the way to stop listening.
+   */
+  onNotificationsChanged(listener: () => void): () => void {
+    this.noticeListeners.add(listener);
+    return () => {
+      this.noticeListeners.delete(listener);
     };
   }
 

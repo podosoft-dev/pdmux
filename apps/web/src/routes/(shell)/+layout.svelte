@@ -67,6 +67,7 @@
   import { WorkflowApprovals, provideWorkflowApprovals } from "#lib/workflows/approvals.svelte.js";
   import { provideSettings, settingsLocation } from "#lib/settings/settings-state.svelte.js";
   import { desktopActions } from "#lib/desktop.js";
+  import NoticePresenter from "#lib/notifications/notice-presenter.svelte";
 
   let { data, children }: { data: LayoutData; children: import("svelte").Snippet } = $props();
 
@@ -450,6 +451,7 @@
 
 
 <SettingsDialog data={data} />
+<NoticePresenter userId={data.user.id} />
 
 <!-- One confirm for every agent update (design contract §6 rule 4): the host menu used to open a
      popover of its own here, a third frame around the same body. -->

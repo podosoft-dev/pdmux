@@ -161,3 +161,43 @@ describe("[TC-PDWEB-045] a silent event stream counts as lost", () => {
     events.stop();
   });
 });
+
+describe("[TC-NEW-D10] the stream for personal notices", () => {
+  it("calls the notice listener on notifications.changed and after a reconnect", (): void => {
+    vi.stubGlobal("document", new TestDocument());
+    vi.stubGlobal("EventSource", TestSource);
+    const notifications = vi.fn();
+    const events = new FleetEvents(async (): Promise<void> => {}, async (): Promise<void> => {}, { notifications });
+    events.start();
+    const source = TestSource.instances[0]!;
+    source.send('{"type":"ready"}');
+    source.send('{"type":"notifications.changed"}');
+    source.send('{"type":"hosts.changed"}');
+    source.send('{"type":"resync"}');
+    expect(notifications).toHaveBeenCalledTimes(3);
+    events.stop();
+  });
+
+  it("keeps listening while hidden when notifications are wanted, and only then", (): void => {
+    const document = new TestDocument();
+    vi.stubGlobal("document", document);
+    vi.stubGlobal("EventSource", TestSource);
+    let wanted = true;
+    const events = new FleetEvents(async (): Promise<void> => {}, async (): Promise<void> => {}, { keepWhileHidden: () => wanted });
+    events.start();
+    document.visibilityState = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(TestSource.instances).toHaveLength(1);
+    expect(TestSource.instances[0]?.closed).toBe(false);
+    // Visible again: dialled afresh, so `ready` re-reads what the screen shows.
+    document.visibilityState = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(TestSource.instances).toHaveLength(2);
+    wanted = false;
+    document.visibilityState = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(TestSource.instances[1]?.closed).toBe(true);
+    expect(TestSource.instances).toHaveLength(2);
+    events.stop();
+  });
+});

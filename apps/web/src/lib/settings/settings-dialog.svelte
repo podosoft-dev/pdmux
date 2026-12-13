@@ -21,6 +21,7 @@
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import SlidersIcon from "@lucide/svelte/icons/sliders-horizontal";
+  import BellIcon from "@lucide/svelte/icons/bell";
   import TerminalIcon from "@lucide/svelte/icons/square-terminal";
   import ServerCogIcon from "@lucide/svelte/icons/server-cog";
   import KeyIcon from "@lucide/svelte/icons/key-round";
@@ -36,6 +37,7 @@
   import TerminalSettings from "#lib/desktop/terminal-settings.svelte";
   import { FOOTER_BUTTON, SCRIM } from "#lib/popups/popup-classes.js";
   import GeneralSettings from "./general-settings.svelte";
+  import NotificationSettings from "./notification-settings.svelte";
   import AdvancedSettings from "./advanced-settings.svelte";
   import FleetPanel from "./panels/fleet.svelte";
   import AccessPanel from "./panels/access.svelte";
@@ -58,6 +60,7 @@
   /** `draft`: the tab's fields wait for Save. The others apply as they are made. */
   const items = $derived([
     { id: "general" as const, label: i18n.t.desktop.preferences.general, icon: SlidersIcon, draft: false },
+    { id: "notifications" as const, label: i18n.t.personalNotices.tab, icon: BellIcon, draft: false },
     { id: "terminal" as const, label: i18n.t.desktop.preferences.terminal, icon: TerminalIcon, draft: true },
     { id: "fleet" as const, label: i18n.t.dash.fleet.title, icon: ServerCogIcon, draft: true },
     { id: "access" as const, label: i18n.t.dash.mcpTokens.title, icon: KeyIcon, draft: false },
@@ -166,6 +169,7 @@
               <Tabs.Content value={item.id} class="m-0 h-full min-h-0 min-w-0 overflow-y-auto data-[state=inactive]:hidden" data-testid={`settings-content-${item.id}`}>
                 {#if visited.has(item.id)}
                   {#if item.id === "general"}<GeneralSettings />
+                  {:else if item.id === "notifications"}<NotificationSettings />
                   {:else if item.id === "terminal"}<div class="p-4 sm:p-6"><TerminalSettings local={data.desktopStatus.local} /></div>
                   {:else if item.id === "fleet"}
                     {#each [fleetLocal, fleetServer] as panel, index (index)}{#if panel}<div class="h-full" hidden={(index === 1 ? "server" : "local") !== settings.target}><FleetPanel data={{ ...panel, desktopStatus: data.desktopStatus }} onTarget={target => { settings.target = target; }} /></div>{/if}{/each}

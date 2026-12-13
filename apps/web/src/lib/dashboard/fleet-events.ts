@@ -19,6 +19,16 @@ export interface FleetEventsOptions {
    * Also called on `ready` and `resync` — a notice sent while the stream was down was lost.
    */
   workflows?: () => void;
+  /**
+   * `notifications.changed`: the personal notice feed has something new for this scope; the
+   * listener reads `GET /notifications` after its cursor. Also called on `ready` and `resync`.
+   */
+  notifications?: () => void;
+  /**
+   * True while a hidden page must keep listening: a person who wants notifications gets them
+   * exactly when the page is not in front of them. Otherwise the stream closes while hidden.
+   */
+  keepWhileHidden?: () => boolean;
 }
 
 /**
@@ -59,10 +69,17 @@ export class FleetEvents {
   }
 
   private readonly visibility = (): void => {
+    const hidden = document.visibilityState === "hidden";
+    // Hidden with notifications wanted: keep the open stream rather than dial it again.
+    if (hidden && this.source && this.listensWhileHidden()) return;
     this.disconnect();
     this.attempt = 0;
-    if (document.visibilityState !== "hidden") this.connect();
+    if (!hidden || this.listensWhileHidden()) this.connect();
   };
+
+  private listensWhileHidden(): boolean {
+    return this.options.keepWhileHidden?.() ?? false;
+  }
 
   start(): void {
     if (this.started || typeof EventSource === "undefined" || typeof document === "undefined") return;
@@ -103,6 +120,7 @@ export class FleetEvents {
       if (data.type === "resync") void this.reload();
       else if ((data.type === "hosts.changed" || data.type === "ready") && !recovered) void this.refresh();
       if (data.type === "workflows.changed" || data.type === "ready" || data.type === "resync") this.options.workflows?.();
+      if (data.type === "notifications.changed" || data.type === "ready" || data.type === "resync") this.options.notifications?.();
     };
     source.onerror = (): void => {
       if (this.source === source) this.failed();
@@ -124,7 +142,7 @@ export class FleetEvents {
     this.attempt += 1;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
-      if (this.started && document.visibilityState !== "hidden") this.connect();
+      if (this.started && (document.visibilityState !== "hidden" || this.listensWhileHidden())) this.connect();
     }, delay);
   }
 

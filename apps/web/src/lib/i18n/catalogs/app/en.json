@@ -2925,5 +2925,51 @@
     "connected": "connected",
     "noAgent": "No agent has connected from this host yet, so there are no readings to show.",
     "noReadingsOffline": "No readings while this host is disconnected."
+  },
+  "personalNotices": {
+    "tab": "Notifications",
+    "device": "Notifications on this device",
+    "deviceHelp": "Applies to this device only. Your other devices keep their own choice.",
+    "kindsTitle": "What to notify",
+    "kinds": {
+      "waiting": {
+        "label": "A program waits for you",
+        "help": "A program in a session asked a question and waits for an answer."
+      },
+      "finished": {
+        "label": "Work finished",
+        "help": "A session that worked for at least 10 seconds is done."
+      },
+      "approval": {
+        "label": "Approval requested",
+        "help": "A workflow run waits for an approval."
+      },
+      "program": {
+        "label": "Notifications from programs",
+        "help": "A program in a terminal asked to show a notification."
+      }
+    },
+    "bell": "Also notify for the terminal bell",
+    "bellHelp": "Shells ring the bell often, so this starts off.",
+    "test": "Send a test notification",
+    "testTitle": "pdmux test notification",
+    "testBody": "Notifications work on this device.",
+    "testSent": "Test notification sent.",
+    "testFailed": "This device could not show a notification.",
+    "permission": {
+      "title": "Browser permission",
+      "state": {
+        "default": "Not asked yet",
+        "granted": "Allowed",
+        "denied": "Blocked",
+        "unsupported": "Not supported"
+      },
+      "default": "Turning notifications on asks the browser.",
+      "granted": "This browser shows pdmux notifications.",
+      "denied": "Allow notifications for this site in the browser's site settings, then reload the page.",
+      "unsupported": "This browser cannot show notifications."
+    },
+    "unsupportedDesktop": "This computer cannot show notifications.",
+    "operator": "Alerts to chat apps and email are a separate feature for administrators, set up under the admin settings' notifications."
   }
 }
