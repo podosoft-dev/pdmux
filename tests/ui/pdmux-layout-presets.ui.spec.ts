@@ -5,12 +5,13 @@ import { writeLayout } from "../helpers/pdmux-layout";
 
 /**
  * Saved layouts: one menu in the terminal tool row switches between whole arrangements, saves the
- * screen as a new one, renames, makes one the default and deletes. Which one a screen shows is
- * that device's choice; the others keep theirs.
+ * screen as a new one, renames and deletes. Which one a screen shows is that device's choice; a
+ * device that chose nothing opens the built-in layout, which cannot be renamed or deleted.
  */
 
 interface Row { name: string; isDefault: boolean; payload: Record<string, unknown> }
 
+const GONE = "The layout on this screen was deleted on another screen. Showing the Default layout.";
 let before: Row[] = [];
 let hostId = "";
 const contexts: BrowserContext[] = [];
@@ -32,16 +33,21 @@ test.beforeEach(async ({ request }) => {
 
 test.afterEach(async ({ request }) => {
   for (const context of contexts.splice(0)) await context.close();
-  await request.patch("/api/prefs/layouts/default", { data: { isDefault: true } });
   for (const row of await rows(request)) if (row.name !== "default") await request.delete(`/api/prefs/layouts/${row.name}`);
-  for (const row of before) await writeLayout(request, row);
+  // The built-in row is written back; a saved one can only be made again (under a new row name).
+  for (const row of before) {
+    if (row.name === "default") await writeLayout(request, row);
+    else await request.post("/api/prefs/layouts", { data: { label: String(row.payload.label ?? row.name), payload: row.payload } });
+  }
 });
 
-async function screen(browser: Browser, state: string): Promise<Page> {
+async function screen(browser: Browser, state: string, deaf = false): Promise<Page> {
   // A fresh context per screen: the choice of layout is per device (a cookie), so each starts
   // with none and opens the default.
   const context = await browser.newContext({ storageState: state, viewport: { width: 1440, height: 900 } });
   contexts.push(context);
+  // A deaf screen hears no change notices, as a page whose event stream dropped would not.
+  if (deaf) await context.route("**/api/fleet/events**", (route) => route.abort());
   const page = await context.newPage();
   await ready(page, "/terminals");
   return page;
@@ -76,10 +82,19 @@ async function nameIt(page: Page, item: string, name: string): Promise<void> {
   await expect(page.getByTestId("layout-name-panel")).toHaveCount(0);
 }
 
-test("[TC-NEW-C7] save, switch, rename, make default and delete a saved layout", async ({ browser, request, e2eState }) => {
+test("[TC-NEW-C7] save, switch, rename and delete a saved layout; the built-in one offers neither", async ({ browser, request, e2eState }) => {
   const a = await screen(browser, e2eState);
   expect(await cellWidths(a)).toHaveLength(4);
   await expect(a.getByTestId("layout-menu")).toHaveAccessibleName("Layout: Default");
+
+  // The built-in layout on screen: no Rename, no Delete, and one line saying why. No "default"
+  // to move either: what a device opens is its own choice.
+  await menu(a);
+  await expect(a.getByTestId("layout-menu-rename")).toHaveCount(0);
+  await expect(a.getByTestId("layout-menu-delete")).toHaveCount(0);
+  await expect(a.getByTestId("layout-menu-default")).toHaveCount(0);
+  await expect(a.getByTestId("layout-menu-built-in-note")).toHaveText("The Default layout is built in. It cannot be renamed or deleted.");
+  await a.keyboard.press("Escape");
 
   // Save the screen as a new layout; it is now the one on screen, and edits save into it.
   await nameIt(a, "layout-menu-save-as", "Two up");
@@ -101,7 +116,14 @@ test("[TC-NEW-C7] save, switch, rename, make default and delete a saved layout",
   await a.getByTestId("layout-menu-item").filter({ hasText: "Two up" }).click();
   await expect.poll(() => cellWidths(a)).toEqual(two);
 
-  // A second device has made no choice: it opens the default, and stays there when A switches.
+  // A saved layout on screen offers Rename and Delete, and no note.
+  await menu(a);
+  await expect(a.getByTestId("layout-menu-rename")).toBeVisible();
+  await expect(a.getByTestId("layout-menu-delete")).toBeVisible();
+  await expect(a.getByTestId("layout-menu-built-in-note")).toHaveCount(0);
+  await a.keyboard.press("Escape");
+
+  // A second device has made no choice: it opens the built-in layout, and stays there when A switches.
   const b = await screen(browser, e2eState);
   await expect(b.getByTestId("layout-menu")).toHaveAccessibleName("Layout: Default");
   expect(await cellWidths(b)).toHaveLength(4);
@@ -117,22 +139,16 @@ test("[TC-NEW-C7] save, switch, rename, make default and delete a saved layout",
   await expect(a.getByTestId("layout-name-error")).toHaveText("Another layout already has this name.");
   await a.keyboard.press("Escape");
 
-  // Make it the default: the default can no longer be deleted, the old one can.
-  await menu(a);
-  await a.getByTestId("layout-menu-default").click();
-  await expect.poll(async () => (await rows(request)).find((row) => row.isDefault)?.payload.label).toBe("Pair");
-  await menu(a);
-  await expect(a.getByTestId("layout-menu-delete")).toHaveAttribute("data-disabled", "");
-  await expect(a.getByTestId("layout-menu-default-note")).toBeVisible();
-  await a.keyboard.press("Escape");
-  // B, still open on the old default, is not moved: a default is what a screen opens with.
-  await b.waitForTimeout(1_500);
-  await expect(b.getByTestId("layout-menu")).toHaveAccessibleName("Layout: Default");
+  // The routes keep the default on the built-in row: PATCH only renames, and the built-in one
+  // can be neither renamed nor deleted.
+  const pair = (await rows(request)).find((row) => row.payload.label === "Pair")!;
+  const promote = await request.patch(`/api/prefs/layouts/${pair.name}`, { data: { isDefault: true } });
+  expect(promote.status()).toBe(400);
+  expect((await request.patch("/api/prefs/layouts/default", { data: { label: "Mine" } })).status()).toBe(409);
+  expect((await request.delete("/api/prefs/layouts/default")).status()).toBe(409);
+  expect((await rows(request)).filter((row) => row.isDefault).map((row) => row.name)).toEqual(["default"]);
 
-  // Give the default back and delete Pair with a confirm. A moves to the default.
-  await request.patch("/api/prefs/layouts/default", { data: { isDefault: true } });
-  await a.reload();
-  await ready(a, "/terminals");
+  // Delete Pair with a confirm. A moves to the built-in layout.
   await menu(a);
   await a.getByTestId("layout-menu-delete").click();
   await expect(a.getByTestId("layout-delete-confirm")).toBeVisible();
@@ -160,6 +176,28 @@ test("[TC-NEW-C8] a layout chosen on one device stays its own, and a deleted one
   await b.request.delete(`/api/prefs/layouts/${created.name}`);
   await expect(a.getByTestId("layout-menu")).toHaveAccessibleName("Layout: Default", { timeout: 3_000 });
   await expect.poll(() => cellWidths(a)).toHaveLength(4);
+  await expect(a.locator("[data-sonner-toast]").filter({ hasText: GONE })).toHaveCount(1);
+});
+
+test("[TC-NEW-C13] a save that lands after the layout was deleted does not bring it back", async ({ browser, request, e2eState }) => {
+  const created = (await (await request.post("/api/prefs/layouts", { data: { label: "Late", payload: { mode: "split4", slots: [{ id: "p1", hostId, kind: "shell", session: null }] } } })).json()) as Row;
+  const a = await screen(browser, e2eState, true);
+  await menu(a);
+  await a.getByTestId("layout-menu-item").filter({ hasText: "Late" }).click();
+  await expect(a.getByTestId("layout-menu")).toHaveAccessibleName("Layout: Late");
+  // A hears no notices, so its next save is the first it learns of the deletion.
+  expect((await request.delete(`/api/prefs/layouts/${created.name}`)).ok()).toBe(true);
+  // The route refuses to create it again; only the built-in row is made by a save.
+  expect((await request.put(`/api/prefs/layouts/${created.name}`, { data: { payload: { mode: "split2" } } })).status()).toBe(404);
+  const put = a.waitForResponse((response) => response.url().endsWith(`/api/prefs/layouts/${created.name}`) && response.request().method() === "PUT");
+  await a.getByTestId("mode-split2").click();
+  expect((await put).status()).toBe(404);
+  await expect(a.getByTestId("layout-menu")).toHaveAccessibleName("Layout: Default");
+  await expect.poll(() => cellWidths(a)).toHaveLength(4);
+  await expect(a.locator("[data-sonner-toast]").filter({ hasText: GONE })).toHaveCount(1);
+  await a.waitForTimeout(1_500);
+  await expect(a.locator("[data-sonner-toast]").filter({ hasText: GONE })).toHaveCount(1);
+  expect((await rows(request)).map((row) => row.name)).toEqual(["default"]);
 });
 
 test("[TC-NEW-C9] at most 12 layouts, said where a person meets the limit", async ({ browser, request, e2eState }) => {
@@ -203,4 +241,46 @@ test("[TC-NEW-C10] a 64-character layout name keeps the tool row one 40px line",
     expect(box.filesRight).toBeLessThanOrEqual(box.rowRight);
   }
   await request.delete(`/api/prefs/layouts/${created.name}`);
+});
+
+test("[TC-NEW-C14] under 46rem the layout button is an icon square that still names the layout", async ({ browser, request, e2eState }) => {
+  const label = "A very long layout name that fills all sixty-four characters, ok";
+  await request.post("/api/prefs/layouts", { data: { label, payload: { mode: "split4" } } });
+  const a = await screen(browser, e2eState);
+  await menu(a);
+  await a.getByTestId("layout-menu-item").filter({ hasText: label }).click();
+  // 1280 wide with the host list and the files dock open: the tool row is under 46rem. (Under
+  // 1200 the list lies over the grid instead, and the row keeps its width.)
+  await a.setViewportSize({ width: 1280, height: 900 });
+  for (const id of ["toggle-sidebar", "toggle-files"]) {
+    const toggle = a.getByTestId(id);
+    if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  }
+  await expect(a.getByTestId("layout-menu-name")).toBeHidden();
+  await expect(a.getByTestId("layout-menu")).toHaveAccessibleName(`Layout: ${label}`);
+  const box = await a.evaluate(() => {
+    const rect = (selector: string): DOMRect => document.querySelector(selector)!.getBoundingClientRect();
+    const row = rect("[data-testid='terminal-toolbar']");
+    const menuButton = rect("[data-testid='layout-menu']");
+    const buttons = [...document.querySelectorAll<HTMLElement>("[data-testid='terminal-toolbar'] button")]
+      .filter((node) => node.offsetParent !== null)
+      .map((node) => node.getBoundingClientRect());
+    return {
+      rowWidth: row.width,
+      rowHeight: row.height,
+      menuWidth: menuButton.width,
+      menuHeight: menuButton.height,
+      outside: buttons.filter((button) => button.left < row.left - 0.5 || button.right > row.right + 0.5 || button.width === 0).length,
+      scrolls: document.querySelector<HTMLElement>("[data-testid='terminal-toolbar']")!.scrollWidth > Math.ceil(row.width),
+    };
+  });
+  test.info().annotations.push({ type: "measured 1280, list and files open, headless Chromium dpr 1", description: JSON.stringify(box) });
+  // The toolbar's container query is on the row itself: under 46rem (736px) the name is dropped.
+  expect(box.rowWidth).toBeLessThan(736);
+  expect(box.rowHeight).toBe(40);
+  expect(box.menuWidth).toBeGreaterThanOrEqual(32);
+  expect(box.menuWidth).toBe(box.menuHeight);
+  expect(box.outside).toBe(0);
+  expect(box.scrolls).toBe(false);
 });
