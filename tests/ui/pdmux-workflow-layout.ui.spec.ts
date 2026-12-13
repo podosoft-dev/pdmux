@@ -115,7 +115,13 @@ const share = (canvas: Rect, page: Rect): number => (canvas.width * canvas.heigh
 async function setList(page: Page, open: boolean): Promise<boolean> {
   const toggle = page.getByTestId("workflow-list-toggle");
   const was = (await toggle.getAttribute("aria-pressed")) === "true";
-  if (was !== open) await toggle.click();
+  // The choice is saved after a debounce; a page loaded before that save reads the old one,
+  // so wait for the write rather than a fixed time.
+  if (was !== open) {
+    const saved = page.waitForResponse((response) => response.url().includes("/api/prefs/layouts/") && response.request().method() === "PUT");
+    await toggle.click();
+    await saved;
+  }
   await expect(toggle).toHaveAttribute("aria-pressed", String(open));
   await expect(page.getByTestId("workflow-list-column")).toBeVisible({
     visible: open,
