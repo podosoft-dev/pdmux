@@ -2,6 +2,81 @@
 
 ## Unreleased
 
+## 0.20.0
+
+- The dashboard has a new shell. A 56px rail names the four places, Home, Terminals,
+  Workflows and Hosts, with settings and the account menu at its foot, and a phone shows
+  the same four as its bottom tabs. The sidebar it replaces stacked the menu, the host
+  list, one host's meters and the account in a single column, and mixed links to screens
+  with buttons that opened windows. The column beside the rail now belongs to the place
+  you are in: sessions under their hosts on Terminals, with the ones waiting for you
+  first, and the workflows on Workflows. One button folds it away, and below 1200px it
+  opens over the content instead of narrowing it.
+- Sessions are managed where they are listed. A session's row has a menu to rename it
+  (in the row, F2 too), open it in a new window, or end it, and the separate session
+  manager window is gone. An agent's refusal stays in the row, in words.
+- Terminals take more of the screen. The toolbar is one 40px row, a pane's head is 28px
+  with its name and state, and the panes are drawn as one dark slab. On a phone the
+  toolbar, the pager and the pane head give way to one header that names the session on
+  screen, opens the list of sessions, and switches to Git and Files; the terminal's share
+  of a 390x844 screen went from 69% to 77%.
+- A new profile starts with one terminal instead of a grid of four. Saved layouts are
+  unchanged.
+- Home shows what waits for you first: sessions that asked a question and approvals to
+  answer, then the sessions, the hosts and the latest runs. On a phone it groups every
+  session by state: needs you, working, done, idle. The number on Home counts only what a
+  person has to answer, so a disconnected host or an agent update no longer adds to it.
+- Hosts is a screen of its own. `/hosts` holds the table and each host has a page with its
+  meters, services, git paths, install command and agent update, where these were a tab
+  inside the settings window with further windows on top. The old settings address leads
+  there. Hosts that never connected fold into one quiet row and are not offered an agent
+  update, a host that refused an update shows one "Update failed" chip in the table and
+  on Home with the reason on its page in a sentence, and no meter is drawn for a value a
+  host did not report.
+- Popups come in four kinds: a menu, a confirmation, an edit panel and the settings
+  window. Adding or editing a host opens a 480px panel that sits beside the table from
+  1200px, so the row you are editing stays in view, and is a sheet on a phone; the forms
+  it replaces were windows of five different widths. No popup opens on top of another
+  (a confirmation aside), the page behind is dimmed and never blurred, and Cancel comes
+  before the action everywhere.
+- The settings window holds settings only. Language and theme apply as you choose them, so
+  that tab has no Cancel or Save; on the other tabs Save saves and closes. Its editors
+  open inside the window, and on a phone it fills the screen as a list of tabs, then the
+  content.
+- The workflow editor gives the canvas the screen. One header row carries the title, the
+  tabs, the test run and Save, so the canvas starts 48px from the top instead of 136px,
+  and the tools float on the canvas. A node's settings dock beside the graph, which stays
+  visible while you edit, and the list of workflows sits in the column beside the editor.
+  A run's page leads with the question it is waiting on and its log, with the graph
+  beside them. The workflow list has one header and a search box, and a workflow that
+  never ran says so.
+- A state is one word wherever it appears. A session is "Needs you", "Working", "Done" or
+  "Idle" and a host's state comes from one function, where the table, the list, the host
+  page and Home each chose their own word.
+- A refusal is said in a sentence first, with its code after it: an agent update that
+  stopped, a batch that failed, and the errors on forms no longer show a bare code.
+- Colours, sizes and the font come from one set of design tokens. Surfaces, lines, hover
+  and selection are mixed from the theme's foreground and background, so they follow the
+  theme an administrator picks, in light and dark; states use one set of status colours;
+  text uses six sizes. Pretendard (SIL OFL 1.1) is bundled as the interface font, so
+  Korean and Latin text look the same on every device and the desktop app needs no
+  network for it. Letter-shaped glyphs used as icons are Lucide icons. A check in the web
+  tests fails on a palette class, a raw colour or an off-scale size, and on
+  `text-destructive` used for error text.
+- Times that pdmux formats itself (git commits, files, workflow schedules and runs) are
+  shown in the site's timezone, set under Admin → Settings, instead of the browser's.
+  Every reader of one server now sees the same time for the same event.
+- The admin console follows the same design, from PodoKit: a header with a breadcrumb, one
+  page header per page, tables that fit a phone without scrolling sideways, and an audit
+  log that names each action in the reader's language, pdmux's own actions included.
+- The sign-in pages name the product.
+- `@pdmux/ui` no longer exports `ShellViewTabs` or its types `ShellViewTab` and
+  `ShellViewTabIcon`. The app draws its navigation itself (the rail, and the bottom tabs
+  on a phone); an app that used the component draws its own tabs and may keep the
+  `pdmux-tabs` classes of the package stylesheet. `phaseWord` is exported beside
+  `activityWord`.
+- PodoKit 1.13.0.
+
 ## 0.19.0
 
 - An approval can be written in more languages, and each reader sees their own. `localized`
