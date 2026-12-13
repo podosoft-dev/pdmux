@@ -97,6 +97,9 @@ export const hostsApi = {
   // The whole order travels, not the moved pair: that makes a reorder idempotent
   // and immune to a dropped click.
   reorder: (ids: string[]): Promise<HostView[]> => api.put<HostView[]>("/hosts/reorder", { ids }),
+  /** `false` ends a desktop-shared host's direct connection and blocks new ones; `true` lifts the block. 204. */
+  setDesktopLink: (id: string, allowed: boolean): Promise<void> =>
+    api.put<void>(`/hosts/${id}/desktop-link`, { allowed }),
 };
 
 export const servicesApi = {

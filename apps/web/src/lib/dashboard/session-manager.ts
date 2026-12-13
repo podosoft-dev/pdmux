@@ -1,5 +1,6 @@
 import { type ActivityTone, type ActivityView, type TerminalSlot, describeActivity } from "@pdmux/core";
 import type { HostView } from "./types";
+import { ownerOffline } from "./map";
 
 /** The status filter: "" for every session, otherwise one activity tone. */
 export type SessionStatusFilter = "" | "free" | "attention" | "working";
@@ -32,7 +33,7 @@ export function managedSessions(hosts: readonly HostView[], search = "", status:
   return hosts.flatMap(host => (host.sessions ?? []).map(session => {
     const backend = session.backend ?? "tmux";
     const key = `${host.id}:${backend}:${session.sessionId ?? session.tmuxId ?? session.name}`;
-    const online = host.enabled && host.online && host.connected && host.origin?.readOnly !== true;
+    const online = host.enabled && host.online && host.connected && !ownerOffline(host);
     // An offline host's sessions are its last report; what they were doing then is not news.
     const activity = online ? describeActivity(session.activity, now) : null;
     return {

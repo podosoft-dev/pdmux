@@ -3,16 +3,26 @@
  * disabled. The header chip, the hosts table, the home list and the sidebar's dots all say it
  * through this function, so the same host is never "online" in one place and "connected" in
  * another. Pure, so it is tested without a component.
+ *
+ * A desktop-shared host adds one case: when neither its own agent nor the desktop app reaches it
+ * (or the direct link is blocked) it is not failing, it is waiting for its owner, so it gets a quiet
+ * word instead of "disconnected 3d". `hostLinkSentence` is the detail's one sentence for the same case.
  */
 import { disconnectedWords } from "#lib/dashboard/disconnected.js";
+import { desktopLink } from "#lib/dashboard/map.js";
 import { standing } from "./host-filters.js";
 import type { HostView } from "#lib/dashboard/types.js";
 import type { Messages } from "#lib/i18n/messages.js";
 
-export function hostStandingWords(host: Pick<HostView, "enabled" | "online" | "lastSeenAt">, now: number, t: Messages): string {
+type Standing = Pick<HostView, "enabled" | "online" | "lastSeenAt" | "origin">;
+
+export function hostStandingWords(host: Standing, now: number, t: Messages): string {
   const where = standing(host);
   if (where === "connected") return t.hostsPage.connected;
   if (where === "disconnected" && !host.enabled) return t.dash.hosts.disabled;
+  const link = desktopLink(host);
+  if (host.enabled && link === "waiting") return t.hostsPage.link.waiting;
+  if (host.enabled && link === "blocked") return t.hostsPage.link.blocked;
   return disconnectedWords(host.lastSeenAt, now, {
     disconnected: t.shellNav.list.disconnected,
     never: t.shellNav.list.neverConnected,
@@ -20,4 +30,15 @@ export function hostStandingWords(host: Pick<HostView, "enabled" | "online" | "l
     hours: t.pdmux.pane.activity.hours,
     minutes: t.pdmux.pane.activity.minutes,
   });
+}
+
+/** The detail's sentence on how a desktop-shared host is reached; `null` for every other host. */
+export function hostLinkSentence(host: Pick<HostView, "origin">, t: Messages): string | null {
+  switch (desktopLink(host)) {
+    case "direct": return t.hostsPage.link.direct;
+    case "app": return t.hostsPage.link.app;
+    case "blocked": return t.hostsPage.link.blockedSentence;
+    case "waiting": return t.hostsPage.link.away;
+    default: return null;
+  }
 }

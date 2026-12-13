@@ -45,3 +45,13 @@ describe("[TC-PDAUTO-012] session status in the session manager", () => {
     expect(managedSessions(hosts, "build", "working", NOW)).toEqual([]);
   });
 });
+
+describe("[TC-NEW-B4-2] a desktop-shared host reached by its own agent keeps its sessions live", () => {
+  const sessions = [{ name: "main", attached: 0, activity: { state: "shell" } }];
+  const host = (origin: { readOnly: boolean; direct: boolean }) =>
+    ({ id: "mac", label: "Studio Mac", enabled: true, online: true, connected: true, origin: { kind: "desktop" as const, ...origin }, sessions }) as never;
+  it("is online when readOnly only means the desktop app is away, and offline when nothing reaches it", () => {
+    expect(managedSessions([host({ readOnly: true, direct: true })])[0]?.online).toBe(true);
+    expect(managedSessions([host({ readOnly: true, direct: false })])[0]?.online).toBe(false);
+  });
+});

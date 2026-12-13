@@ -69,8 +69,8 @@
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import HostAiProgramsCard from "#lib/dashboard/components/host-ai-programs-card.svelte";
   import HostGitRootsCard from "#lib/dashboard/components/host-git-roots-card.svelte";
-  import { hostStandingWords } from "./standing-words.js";
-  import { hostAddress, hostState, serviceUrl } from "#lib/dashboard/map.js";
+  import { hostLinkSentence, hostStandingWords } from "./standing-words.js";
+  import { desktopLink, hostAddress, hostState, serviceUrl } from "#lib/dashboard/map.js";
   import { causeMessage, agentUpdateMessage } from "#lib/dashboard/wording.js";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import type {
@@ -107,6 +107,36 @@
    * already folds in the disabled case, which is why there are three dots and
    * not two.
    */
+  /**
+   * ⚠ A desktop-shared host whose app is away is read-only: the app holds its settings, and
+   * a write would be answered 503. The page says so in one line (`host-settings-locked`).
+   */
+  const canManage = $derived(data.canManage && host.origin?.readOnly !== true);
+  const settingsLocked = $derived(data.canManage && host.origin?.readOnly === true);
+  const link = $derived(desktopLink(host));
+  const linkSentence = $derived(hostLinkSentence(host, i18n.t));
+  /** The direct connection section: its state, and the one action a fleet manager has. */
+  const directState = $derived(host.origin?.direct === true ? "connected" : (host.origin?.link ?? "none") === "none" ? "none" : host.origin?.link === "blocked" ? "blocked" : "ready");
+  const directSentence = $derived(
+    { connected: i18n.t.hostsPage.link.sectionConnected, ready: i18n.t.hostsPage.link.sectionReady, none: i18n.t.hostsPage.link.sectionNone, blocked: i18n.t.hostsPage.link.sectionBlocked }[directState],
+  );
+  /** Absent in the desktop app's own runtime, which has no server-side link to manage. */
+  const linkManaged = $derived(host.origin?.link !== undefined);
+  let blockOpen = $state(false);
+  let linkBusy = $state(false);
+  async function setDirect(allowed: boolean): Promise<boolean> {
+    linkBusy = true;
+    try {
+      await hostsApi.setDesktopLink(host.id, allowed);
+      await shell.feed.refresh();
+      return true;
+    } catch (cause) {
+      toast.error(errorCode(cause) === "FLEET_ADMIN_REQUIRED" ? i18n.t.dash.error.forbidden : i18n.t.hostsPage.link.failed);
+      return false;
+    } finally {
+      linkBusy = false;
+    }
+  }
   const stateLabel = $derived(hostStandingWords(host, shell.feed.now, i18n.t));
   // A host that never connected is not "last seen a long time ago" — it has no
   // last time at all, and a date formatter would print the epoch for it.
@@ -125,9 +155,10 @@
    * what it was. A connected host shows no time (the chip says connected); a disconnected one says
    * how long, in the list's words, with the full date as the title; a never-connected one has none.
    */
-  const facts = $derived(
-    [
-      never || host.online
+  type Fact = { key: string; text: string; title?: string; hint?: boolean };
+  const facts = $derived<Fact[]>(
+    ([
+      never || host.online || link === "waiting" || link === "blocked"
         ? null
         : {
             key: "seen",
@@ -140,9 +171,9 @@
             }),
             title: lastSeenText,
           },
-      hostAddress(host) ? { key: "address", text: hostAddress(host) ?? "" } : null,
+      hostAddress(host) ? { key: "address", text: hostAddress(host) ?? "", hint: true } : null,
       host.os ? { key: "os", text: `${host.os}${host.arch ? `/${host.arch}` : ""}` } : null,
-    ].filter((fact): fact is { key: string; text: string; title?: string } => fact !== null),
+    ] as (Fact | null)[]).filter((fact): fact is Fact => fact !== null),
   );
 
   /**
@@ -733,7 +764,7 @@
         <StatusChip kind={stateKind}><span data-testid="host-state">{stateLabel}</span></StatusChip>
       {/snippet}
       {#snippet actions()}
-        {#if data.canManage}
+        {#if canManage}
           <!-- A host with no agent yet needs the install command, so it is the primary action. -->
           <Button variant={never ? "default" : "outline"} onclick={() => editor?.install(host.id)} data-testid="host-install">{i18n.t.dash.enroll.menu}</Button>
           <!-- `ahead` is absent by design: that host runs a build newer than anything
@@ -766,7 +797,8 @@
       <div class="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-ui" data-testid="host-facts">
         {#each facts as fact, index (fact.key)}
           <span class="flex min-w-0 items-center gap-2">
-            <span class="truncate" title={fact.title} data-testid={fact.key === "seen" ? "host-last-seen" : undefined}>{fact.text}</span>
+            <span class="truncate" title={fact.title} data-testid={fact.key === "seen" ? "host-last-seen" : fact.key === "address" ? "host-address" : undefined}>{fact.text}</span>
+            {#if fact.hint}<InfoHint label={i18n.t.hostsPage.link.addressLabel} text={i18n.t.hostsPage.link.addressHint} />{/if}
             {#if index < facts.length - 1 || hasAgent}<span aria-hidden="true">·</span>{/if}
           </span>
         {/each}
@@ -774,6 +806,13 @@
           <AgentVersionCell {host} failure="none" />
         {/if}
       </div>
+    {/if}
+    <!-- How a desktop-shared host is reached, and why its settings are locked when the app is away. -->
+    {#if linkSentence}
+      <p class="text-muted-foreground text-ui" data-testid="host-link" data-pdmux-link={link}>{linkSentence}</p>
+    {/if}
+    {#if settingsLocked}
+      <p class="text-muted-foreground text-ui" data-testid="host-settings-locked">{i18n.t.hostsPage.link.settingsLocked}</p>
     {/if}
     <!-- A failed update is a sentence of its own, under the facts, not glued to their end. -->
     {#if failure}
@@ -810,12 +849,12 @@
     <HostUsageCard hostId={host.id} />
   {/if}
 
-  <VmHostCard {host} canManage={data.canManage} now={shell.feed.now} onChanged={() => shell.feed.refresh()} onDeleted={() => goto("/hosts")} />
+  <VmHostCard {host} canManage={canManage} now={shell.feed.now} onChanged={() => shell.feed.refresh()} onDeleted={() => goto("/hosts")} />
 
   <Card.Root class="shrink-0" data-testid="host-services">
     <Card.Header>
       <Card.Title class="flex items-center gap-1">{i18n.t.dash.services.title}<InfoHint label={i18n.t.dash.services.title} text={i18n.t.dash.services.subtitle} /></Card.Title>
-      {#if data.canManage}
+      {#if canManage}
         <Card.Action>
           <Button variant="outline" onclick={openServiceCreate} data-testid="service-add">
             <PlusIcon class="size-4" />{i18n.t.dash.services.add}
@@ -872,7 +911,7 @@
              Delete on every row and learned they were forbidden by pressing one
              and reading a 403. `/hosts` already wraps its actions cell this way. -->
         <Table.Cell>
-          {#if data.canManage}
+          {#if canManage}
           <DropdownMenu.Root>
             <DropdownMenu.Trigger>
               {#snippet child({ props })}
@@ -923,7 +962,7 @@
     diagnostics={host.diagnostics}
     fleetGitRoots={data.fleetGitRoots}
     scanIntervalSec={data.gitIntervalSec}
-    canManage={data.canManage}
+    canManage={canManage}
     onChanged={() => void reloadRepos()}
   />
 
@@ -932,14 +971,14 @@
     hostId={host.id}
     aiPrograms={host.aiPrograms ?? null}
     accountLabels={host.accountLabels ?? {}}
-    canManage={data.canManage}
+    canManage={canManage}
     onSaved={() => shell.feed.refresh()}
   />
 
   <Card.Root class="shrink-0" data-testid="host-tokens">
     <Card.Header>
       <Card.Title class="flex items-center gap-1">{i18n.t.dash.tokens.title}<InfoHint label={i18n.t.dash.tokens.title} text={i18n.t.dash.tokens.subtitle} /></Card.Title>
-      {#if data.canManage}
+      {#if canManage}
         <Card.Action>
           <Button
             variant="outline"
@@ -988,7 +1027,7 @@
         </Table.Cell>
         <!-- Same gate as the service rows: rotate and revoke are fleet-management. -->
         <Table.Cell>
-          {#if data.canManage}
+          {#if canManage}
           <DropdownMenu.Root>
             <DropdownMenu.Trigger>
               {#snippet child({ props })}
@@ -1016,6 +1055,25 @@
     </DataTable>
     </Card.Content>
   </Card.Root>
+
+  {#if link !== null}
+    <!-- A desktop-shared host has no agent credential to show here; this is its direct connection. -->
+    <Card.Root class="shrink-0" data-testid="host-direct-link" data-pdmux-direct={directState}>
+      <Card.Header>
+        <Card.Title class="flex items-center gap-2"><NetworkIcon class="size-4" aria-hidden="true" />{i18n.t.hostsPage.link.section}</Card.Title>
+        <Card.Description data-testid="host-direct-sentence">{directSentence}</Card.Description>
+        {#if data.canManage && linkManaged && directState !== "none"}
+          <Card.Action>
+            {#if directState === "blocked"}
+              <Button variant="outline" disabled={linkBusy} onclick={() => void setDirect(true)} data-testid="host-direct-allow">{i18n.t.hostsPage.link.allow}</Button>
+            {:else}
+              <Button variant="outline" disabled={linkBusy} onclick={() => (blockOpen = true)} data-testid="host-direct-block">{i18n.t.hostsPage.link.block}</Button>
+            {/if}
+          </Card.Action>
+        {/if}
+      </Card.Header>
+    </Card.Root>
+  {/if}
 
   <!--
     Connecting a coding CLI: the credential, the config, and the handoff.
@@ -1055,13 +1113,13 @@
       </Collapsible.Trigger>
       <Collapsible.Content>
         <Card.Content>
-          <HostAgentAccess {host} canManage={data.canManage && (!host.origin || host.origin.kind === "local")} bind:keyCount />
+          <HostAgentAccess {host} canManage={canManage && (!host.origin || host.origin.kind === "local")} bind:keyCount />
         </Card.Content>
       </Collapsible.Content>
     </Card.Root>
   </Collapsible.Root>
 
-  {#if data.canManage}
+  {#if canManage}
     <!--
       Everything that changes the host ITSELF, in one place at the end of the page.
 
@@ -1460,6 +1518,15 @@
 
 <AgentUpdateDialog bind:open={updateOpen} {host} slots={openPanes} onConfirm={runUpdate} />
 
+
+<ConfirmDialog
+  bind:open={blockOpen}
+  title={fmt(i18n.t.hostsPage.link.blockTitle, { host: host.label })}
+  warning={i18n.t.hostsPage.link.blockBody}
+  confirmLabel={i18n.t.hostsPage.link.block}
+  testId="host-direct-block-confirm"
+  onConfirm={() => setDirect(false)}
+/>
 
 <ConfirmDialog
   bind:open={removeOpen}

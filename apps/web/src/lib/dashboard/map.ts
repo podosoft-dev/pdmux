@@ -56,7 +56,24 @@ export interface WorkingDiffLike {
  * answered 503 `DESKTOP_OFFLINE`. The feed skips such a host instead of asking once a minute.
  */
 export function ownerOffline(host: Pick<HostView, "origin">): boolean {
-  return host.origin?.readOnly === true;
+  return host.origin?.readOnly === true && host.origin.direct !== true;
+}
+
+/**
+ * How a desktop-shared host is reached, or `null` for any other host.
+ *  - `direct`: its own agent is connected to this server;
+ *  - `blocked`: somebody at the web cut the direct link and it is not connected;
+ *  - `app`: not direct, reached through the running desktop app;
+ *  - `waiting`: neither; the desktop app is not running.
+ * A waiting host is not a fault, so callers draw it quietly, never in the failure colour.
+ */
+export type DesktopLink = "direct" | "blocked" | "app" | "waiting";
+export function desktopLink(host: Pick<HostView, "origin">): DesktopLink | null {
+  const origin = host.origin;
+  if (origin?.kind !== "desktop") return null;
+  if (origin.direct === true) return "direct";
+  if (origin.link === "blocked") return "blocked";
+  return origin.readOnly ? "waiting" : "app";
 }
 
 /**
@@ -66,8 +83,10 @@ export function ownerOffline(host: Pick<HostView, "origin">): boolean {
  * value on the card is missing by decision rather than by failure, and painting it
  * as "stopped" would send someone looking for a machine that is fine.
  */
-export function hostState(host: Pick<HostView, "enabled" | "online">): HostState {
+export function hostState(host: Pick<HostView, "enabled" | "online" | "origin">): HostState {
   if (!host.enabled) return "unknown";
+  const link = desktopLink(host);
+  if (link === "waiting" || link === "blocked") return "unknown";
   return host.online ? "online" : "offline";
 }
 

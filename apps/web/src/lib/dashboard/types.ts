@@ -81,7 +81,12 @@ export interface ServiceExposureView {
 /** `GET /hosts` — one row per host, already joined to its last heartbeat. */
 export interface HostView {
   terminal?: { nativeSessions: boolean; screenProtocol: number };
-  origin?: { kind: "local" | "server" | "desktop"; readOnly: boolean; deviceId?: string };
+  /**
+   * `readOnly`: the desktop app is away, so SETTINGS cannot be changed. `direct`: the host's own agent
+   * is connected to this server right now. `link`: whether the computer holds a credential for that
+   * direct connection (`blocked` = somebody at the web cut it off).
+   */
+  origin?: { kind: "local" | "server" | "desktop"; readOnly: boolean; deviceId?: string; direct?: boolean; link?: "none" | "ready" | "blocked" };
   id: string;
   label: string;
   address: string | null;

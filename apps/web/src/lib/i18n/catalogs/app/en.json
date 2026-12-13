@@ -2948,7 +2948,29 @@
     "menu": "Actions for {host}",
     "connected": "connected",
     "noAgent": "No agent has connected from this host yet, so there are no readings to show.",
-    "noReadingsOffline": "No readings while this host is disconnected."
+    "noReadingsOffline": "No readings while this host is disconnected.",
+    "link": {
+      "waiting": "Desktop app not running",
+      "blocked": "Direct link blocked",
+      "direct": "Its own agent is connected to this server, so it stays reachable when the desktop app is closed.",
+      "app": "Reached through the desktop app, so it drops when the app quits. The app's settings can keep it connected.",
+      "blockedSentence": "Its direct connection was blocked by a fleet manager on the web, so it stays off until someone allows it again. The app's settings cannot re-create it.",
+      "away": "The desktop app is not running, so this host is not connected. The app's settings can keep it connected.",
+      "settingsLocked": "Settings cannot be changed while the desktop app is not running.",
+      "addressLabel": "Address",
+      "section": "Direct connection",
+      "sectionConnected": "The computer's own agent is connected to this server.",
+      "sectionReady": "Ready, but the computer is not connected directly right now.",
+      "sectionNone": "None. The desktop app sets it up when it is signed in to this server.",
+      "sectionBlocked": "Blocked by a fleet manager. The computer cannot connect directly until it is allowed again.",
+      "block": "Disconnect and block",
+      "allow": "Allow again",
+      "blockTitle": "Disconnect and block {host}?",
+      "blockBody": "The computer drops off this server and stays off until someone allows it again. The desktop app cannot reconnect it in the meantime.",
+      "blockCancel": "Cancel",
+      "failed": "Could not change the direct connection. Try again.",
+      "addressHint": "This is the address the agent reported for the computer. The server never connects to it. The computer's agent connects to the server."
+    }
   },
   "personalNotices": {
     "tab": "Notifications",
