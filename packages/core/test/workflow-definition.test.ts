@@ -286,6 +286,9 @@ describe('[TC-PDFLOW-057] agent.answer', () => {
 		expect(codes({ keys: ['escape'] })).toEqual([]);
 		expect(codes({ text: 'yes, {{ inputs.issue }}', submit: false })).toEqual([]);
 		expect(codes({ choice: 1, text: 'because', timeoutSec: 30 })).toEqual([]);
+		expect(codes({ choice: [1, 3] })).toEqual([]);
+		expect(codes({ choice: [2], text: 'a reason' })).toEqual([]);
+		expect(codes({ choice: [1, 2], text: 'a reason' })).toEqual(['ANSWER_CHOICES_TEXT']);
 		expect(codes({ choice: 1, keys: ['enter'] })).toEqual(['ANSWER_CHOICE_AND_KEYS']);
 		expect(codes({})).toEqual(['ANSWER_EMPTY']);
 	});
@@ -293,14 +296,23 @@ describe('[TC-PDFLOW-057] agent.answer', () => {
 	it('bounds the choice, the keys and the time', () => {
 		expect(codes({ choice: 0 })).toEqual(['FIELD_INVALID']);
 		expect(codes({ choice: 9 })).toEqual(['FIELD_INVALID']);
+		expect(codes({ choice: [] })).toEqual(['FIELD_INVALID']);
+		expect(codes({ choice: [1, 1, 1, 1, 1] })).toEqual(['FIELD_INVALID']);
+		expect(codes({ choice: [1, 9] })).toEqual(['FIELD_INVALID']);
+		expect(codes({ choice: 1.5 })).toEqual(['FIELD_INVALID']);
 		expect(codes({ keys: ['f1'] })).toEqual(['FIELD_INVALID']);
 		expect(codes({ keys: Array.from({ length: 33 }, () => 'down') })).toEqual(['FIELD_INVALID']);
 		expect(codes({ choice: 1, timeoutSec: 301 })).toEqual(['FIELD_INVALID']);
 	});
 
-	it('presses the n-th option as down n-1 times and Enter', () => {
+	it('presses the n-th option as down n-1 times and Enter, types on the row with text, and submits several answers', () => {
 		expect(answerKeys({ choice: 1 })).toEqual(['enter']);
 		expect(answerKeys({ choice: 3 })).toEqual(['down', 'down', 'enter']);
+		// The text goes on the option's own row; the dispatch's submit is its Enter.
+		expect(answerKeys({ choice: 4, text: 'something else' })).toEqual(['down', 'down', 'down']);
+		expect(answerKeys({ choice: [2], text: 'why' })).toEqual(['down']);
+		// One answer per question, then the submit row.
+		expect(answerKeys({ choice: [1, 3] })).toEqual(['enter', 'down', 'down', 'enter', 'enter']);
 		expect(answerKeys({ keys: ['tab', 'y'] })).toEqual(['tab', 'y']);
 		expect(answerKeys({ text: 'only' })).toEqual([]);
 	});

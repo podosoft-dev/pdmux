@@ -1903,6 +1903,7 @@
       "effortUnsupported": "이 CLI 에는 노력 수준 설정이 없습니다.",
       "onePerLine": "한 줄에 하나씩",
       "commaSeparated": "쉼표로 구분",
+      "choicesHint": "고를 선택지 번호이며 1부터 셉니다. 질문이 여럿이면 질문마다 번호 하나를 쉼표로 구분해 적습니다.",
       "addOption": "선택지 추가",
       "removeOption": "{label} 선택지 삭제",
       "optionId": "ID",
@@ -2187,7 +2188,8 @@
       "ISSUE_LABEL_CONFLICT": "같은 라벨을 붙이면서 떼고 있습니다.",
       "ISSUE_QUERY_ORDER": "ORDER BY 는 빼세요. 순서는 「순서」 칸이 정합니다.",
       "ANSWER_CHOICE_AND_KEYS": "고를 번호와 누를 키 가운데 하나만 적습니다.",
-      "ANSWER_EMPTY": "답하는 방법을 적습니다. 고를 번호, 누를 키 또는 입력할 글입니다."
+      "ANSWER_EMPTY": "답하는 방법을 적습니다. 고를 번호, 누를 키 또는 입력할 글입니다.",
+      "ANSWER_CHOICES_TEXT": "질문이 여럿이면 번호만으로 답합니다. 입력할 글은 비웁니다."
     },
     "settings": {
       "general": "일반",

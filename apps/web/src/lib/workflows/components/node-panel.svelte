@@ -33,6 +33,8 @@
   import { nodeIcon } from "../node-icons";
   import {
     approvalLanguages,
+    choicesOf,
+    choicesText,
     configWith,
     constraintText,
     fieldLabel as fieldLabelOf,
@@ -282,6 +284,9 @@
     <Textarea {id} rows={6} value={text(value)} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value)} data-testid="workflow-field-input" />
   {:else if spec.widget === "number"}
     <Input {id} type="number" inputmode="numeric" value={typeof value === "number" ? String(value) : ""} disabled={!editable} oninput={(event) => setField(spec.name, numberOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+  {:else if spec.widget === "choices"}
+    <Input {id} inputmode="numeric" value={choicesText(value)} disabled={!editable} onchange={(event) => setField(spec.name, choicesOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+    <p class="text-muted-foreground text-xs">{copy.sheet.choicesHint}</p>
   {:else if spec.widget === "switch"}
     <Switch {id} checked={value === true} disabled={!editable} onCheckedChange={(checked) => setField(spec.name, checked)} data-testid="workflow-field-input" />
   {:else if spec.widget === "lines"}

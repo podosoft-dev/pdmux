@@ -2019,13 +2019,13 @@ describe("[TC-PDFLOW-057] agent.answer answers what the CLI asks", () => {
     { inputs: [{ key: "why", label: "Why", type: "string", default: "tests first" }] },
   );
 
-  it("presses the n-th option as down then Enter, types the text, and records when it sent", async () => {
+  it("moves to the n-th option, types the text on its row, submits it, and records when it sent", async () => {
     const h = await harness();
     (h.hosts[0] as FakeHost).agentVersion = "0.1.47";
     const { runId } = await started(h, answering({ choice: 3, text: "because {{ inputs.why }}", timeoutSec: 20 }));
     const sent = h.dispatch.submits[0];
     expect(sent?.action).toBe("keys");
-    expect(sent?.request).toStrictEqual({ keys: ["down", "down", "enter"], text: "because tests first", submit: true, timeoutMs: 20_000 });
+    expect(sent?.request).toStrictEqual({ keys: ["down", "down"], text: "because tests first", submit: true, timeoutMs: 20_000 });
     expect(sent?.leaseId).toBe(String((await h.steps(runId)).get("pick")?.output?.leaseId));
     await h.finish(sent?.id ?? "", "done", agentResult("ok", { state: "busy", source: "hook" }));
     const reply = (await h.steps(runId)).get("reply");
@@ -2040,6 +2040,11 @@ describe("[TC-PDFLOW-057] agent.answer answers what the CLI asks", () => {
     (h.hosts[0] as FakeHost).agentVersion = "0.1.47";
     await started(h, answering({ keys: ["escape"] }));
     expect(h.dispatch.submits[0]?.request).toStrictEqual({ keys: ["escape"], text: "", submit: false });
+    // Several questions: one answer each, then the submit row's Enter.
+    const several = await harness();
+    (several.hosts[0] as FakeHost).agentVersion = "0.1.47";
+    await started(several, answering({ choice: [2, 1] }));
+    expect(several.dispatch.submits[0]?.request).toStrictEqual({ keys: ["down", "enter", "enter", "enter"], text: "", submit: false });
   });
 
   it("passes the agent's refusal through, and refuses an agent too old to press keys before sending", async () => {

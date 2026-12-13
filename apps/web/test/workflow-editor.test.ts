@@ -15,7 +15,7 @@ import {
   removeNodes,
   setEdgeCondition,
 } from "../src/lib/workflows/graph";
-import { approvalLanguages, configWith, fieldLabel, issueText, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
+import { approvalLanguages, choicesOf, choicesText, configWith, fieldLabel, issueText, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
 import { COLUMN_GAP, edgePrimacy, mainPath, NODE_WIDTH, ROW_GAP, roundedPath, routeEdges, routePoints, type EdgeRoute } from "../src/lib/workflows/layout";
 import { NODE_ICONS } from "../src/lib/workflows/node-icons";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
@@ -161,7 +161,7 @@ describe("[TC-PDFLOW-014] the settings form reads the node spec", () => {
 describe("[TC-PDFLOW-057] answering a dialog in the editor", () => {
   it("offers a number, keys as a list, the text and a time limit, in the node's own words", () => {
     const widgets = Object.fromEntries(nodeFields("agent.answer").map((spec) => [spec.name, spec.widget]));
-    expect(widgets).toEqual({ session: "session", choice: "number", keys: "tags", text: "textarea", submit: "switch", timeoutSec: "number" });
+    expect(widgets).toEqual({ session: "session", choice: "choices", keys: "tags", text: "textarea", submit: "switch", timeoutSec: "number" });
     expect(fieldLabel("agent.answer", "text", english.workflows)).toBe("Text to type");
     expect(fieldLabel("agent.prompt", "text", english.workflows)).toBe("Prompt");
     expect(fieldLabel("agent.answer", "choice", korean.workflows)).toBe(korean.workflows.fields.choice);
@@ -171,13 +171,24 @@ describe("[TC-PDFLOW-057] answering a dialog in the editor", () => {
   });
 
   it("says what is wrong with an answer, and what it will press", () => {
-    for (const code of ["ANSWER_CHOICE_AND_KEYS", "ANSWER_EMPTY"]) {
+    for (const code of ["ANSWER_CHOICE_AND_KEYS", "ANSWER_EMPTY", "ANSWER_CHOICES_TEXT"]) {
       expect(issueText({ code }, english.workflows)).not.toBe(english.workflows.issues.other);
       expect(issueText({ code }, korean.workflows)).not.toBe(korean.workflows.issues.other);
     }
     const node = { id: "reply", type: "agent.answer", config: { choice: 2, text: "because\nit is" }, position: at };
     expect(nodeSummary(node, english.workflows, "en")).toBe("#2 · because it is");
     expect(nodeSummary({ ...node, config: { keys: ["escape"] } }, english.workflows, "en")).toBe("escape");
+    expect(nodeSummary({ ...node, config: { choice: [1, 3] } }, english.workflows, "en")).toBe("#1, 3");
+  });
+
+  it("reads a choice as one number, or one per question", () => {
+    expect(choicesOf("2")).toBe(2);
+    expect(choicesOf(" 1, 3 ")).toEqual([1, 3]);
+    expect(choicesOf("")).toBeUndefined();
+    // Kept as typed, so the parser names the field.
+    expect(choicesOf("two")).toBe("two");
+    expect(choicesText([1, 3])).toBe("1, 3");
+    expect(choicesText(2)).toBe("2");
   });
 });
 

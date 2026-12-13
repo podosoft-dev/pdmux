@@ -29,7 +29,7 @@ import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices";
 
 export interface FieldSpec {
   name: string;
@@ -78,6 +78,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
       return "json";
     case "localized":
       return "localized";
+    case "choices":
+      return "choices";
   }
 }
 
@@ -229,6 +231,26 @@ export function linesOf(text: string): string[] {
   return text.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
 }
 
+/**
+ * A choice as typed: one number, or one per question separated by commas. One number is
+ * stored as a number; text that is not all whole numbers is kept as typed, so the parser
+ * names the field instead of the form dropping it.
+ */
+export function choicesOf(text: string): unknown {
+  const parts = text.split(",").map((part) => part.trim()).filter((part) => part.length > 0);
+  if (parts.length === 0) return undefined;
+  if (!parts.every((part) => /^[0-9]+$/.test(part))) return text;
+  const numbers = parts.map(Number);
+  return numbers.length === 1 ? numbers[0] : numbers;
+}
+
+/** A choice as the form shows it: `2`, or `1, 3`. */
+export function choicesText(value: unknown): string {
+  if (typeof value === "number") return String(value);
+  if (Array.isArray(value)) return value.map(String).join(", ");
+  return typeof value === "string" ? value : "";
+}
+
 export function tagsOf(text: string): string[] {
   return text.split(",").map((tag) => tag.trim()).filter((tag) => tag.length > 0);
 }
@@ -310,7 +332,7 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
     case "agent.prompt":
       return text(config.text).replace(/\s+/g, " ");
     case "agent.answer":
-      return [typeof config.choice === "number" ? `#${config.choice}` : answerKeys(config).join(" "), text(config.text).replace(/\s+/g, " ")].filter(Boolean).join(" · ");
+      return [choicesText(config.choice) ? `#${choicesText(config.choice)}` : answerKeys(config).join(" "), text(config.text).replace(/\s+/g, " ")].filter(Boolean).join(" · ");
     case "host.exec":
       return [text(config.command), ...(Array.isArray(config.args) ? config.args.map(String) : [])].join(" ");
     case "approval":

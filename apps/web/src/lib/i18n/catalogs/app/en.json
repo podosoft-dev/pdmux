@@ -1903,6 +1903,7 @@
       "effortUnsupported": "This CLI has no effort setting.",
       "onePerLine": "One per line",
       "commaSeparated": "Separated by commas",
+      "choicesHint": "The option to pick, counted from 1. For several questions, one number each, separated by commas.",
       "addOption": "Add option",
       "removeOption": "Remove option {label}",
       "optionId": "ID",
@@ -2187,7 +2188,8 @@
       "ISSUE_LABEL_CONFLICT": "A label is both added and removed.",
       "ISSUE_QUERY_ORDER": "Leave ORDER BY out; the order field sets it.",
       "ANSWER_CHOICE_AND_KEYS": "Give an option number or keys, not both.",
-      "ANSWER_EMPTY": "Say how to answer: an option number, keys or text."
+      "ANSWER_EMPTY": "Say how to answer: an option number, keys or text.",
+      "ANSWER_CHOICES_TEXT": "Several questions are answered by number alone; leave the text out."
     },
     "settings": {
       "general": "General",

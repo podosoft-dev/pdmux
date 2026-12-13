@@ -96,7 +96,9 @@ export type WorkflowFieldKind =
 	 * The node's other template fields in more languages, by language code: `{ ko: { title, message } }`.
 	 * `values` names the fields it translates and each keeps its own limits; `maxLength` bounds the languages.
 	 */
-	| 'localized';
+	| 'localized'
+	/** A whole number from `min` to `max`, or a list of 1 to `maxLength` of them. */
+	| 'choices';
 
 export interface WorkflowField {
 	kind: WorkflowFieldKind;
@@ -135,6 +137,8 @@ export const WORKFLOW_ANSWER_KEYS = ['enter', 'escape', 'tab', 'backtab', 'up', 
 export const WORKFLOW_ANSWER_KEY_LIMIT = 32;
 /** Most options a CLI's question shows, as the protocol bounds them: `choice` is 1 to this. */
 export const WORKFLOW_ANSWER_CHOICES = 8;
+/** Most questions one ask carries, as the protocol bounds them: a `choice` list is at most this long. */
+export const WORKFLOW_ANSWER_QUESTIONS = 4;
 const ANSWER_KEY_PATTERN = new RegExp(`^(?:${WORKFLOW_ANSWER_KEYS.join('|')})$`);
 
 /** An AI CLI's name, as the agent's profiles know it. Mirrors the dispatch DTO. */
@@ -251,13 +255,14 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		},
 	},
 	// Answers what an AI CLI is asking (a question's choices, a plan to approve, a
-	// permission) by pressing keys: `choice` n is `down` n-1 times, then Enter.
+	// permission) by pressing keys (`answerKeys`): `choice` n is `down` n-1 times, then
+	// Enter; a list answers one question each and submits.
 	'agent.answer': {
 		trigger: false,
 		session: true,
 		fields: {
 			session: { kind: 'sessionRef' },
-			choice: { kind: 'number', min: 1, max: WORKFLOW_ANSWER_CHOICES },
+			choice: { kind: 'choices', min: 1, max: WORKFLOW_ANSWER_CHOICES, maxLength: WORKFLOW_ANSWER_QUESTIONS },
 			keys: { kind: 'strings', maxLength: WORKFLOW_ANSWER_KEY_LIMIT, pattern: ANSWER_KEY_PATTERN },
 			text: { kind: 'template', maxLength: 16_384 },
 			submit: { kind: 'boolean' },
@@ -552,6 +557,15 @@ function parseField(
 				}
 			});
 			return;
+		case 'choices': {
+			const min = field.min ?? 1;
+			const top = field.max ?? Number.MAX_SAFE_INTEGER;
+			const items = Array.isArray(value) ? value : [value];
+			if ((Array.isArray(value) && (value.length === 0 || value.length > max)) || !items.every((item) => wholeNumber(item, min, top))) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} is a whole number from ${min} to ${top}, or a list of 1 to ${max} of them`, at);
+			}
+			return;
+		}
 		case 'json': {
 			if (!plainJson(value)) {
 				issues.add(fieldPath, 'FIELD_INVALID', `${name} must be JSON no deeper than ${JSON_DEPTH}`, at);
@@ -931,15 +945,29 @@ function answerIssues(config: Record<string, unknown>, path: string, at: { nodeI
 	const keys = Array.isArray(config.keys) && config.keys.length > 0;
 	if (choice && keys) issues.add(`${path}.keys`, 'ANSWER_CHOICE_AND_KEYS', 'Give a choice or keys, not both', at);
 	if (!choice && !keys && typeof config.text !== 'string') issues.add(path, 'ANSWER_EMPTY', 'Say how to answer: a choice, keys or text', at);
+	if (Array.isArray(config.choice) && config.choice.length > 1 && config.text !== undefined) {
+		issues.add(`${path}.text`, 'ANSWER_CHOICES_TEXT', 'Several questions are answered by choice alone; leave the text out', at);
+	}
 }
 
 /**
- * The keys an `agent.answer` presses before its text: the choice as `down` n-1 times and
- * Enter, or the keys as written.
+ * The keys an `agent.answer` presses before its text.
+ *
+ * Measured on Claude Code 2.1.345 (2026-12-13): a dialog opens with its first option
+ * highlighted, and Enter selects the highlighted one. So one choice n is `down` n-1 times
+ * and Enter; with text, the text is typed on the option's row and the dispatch's own
+ * submit presses the Enter, so no Enter is among the keys. A list answers one question
+ * each, and the dialog then ends on a submit row that takes one more Enter. Anything
+ * else is `keys`, pressed as written.
  */
 export function answerKeys(config: Record<string, unknown>): string[] {
-	if (typeof config.choice === 'number' && Number.isInteger(config.choice) && config.choice >= 1) {
-		return [...Array.from({ length: config.choice - 1 }, () => 'down'), 'enter'];
+	const down = (n: number): string[] => Array.from({ length: n - 1 }, () => 'down');
+	const choice = config.choice;
+	const picks = Array.isArray(choice) ? choice : [choice];
+	if (picks.length > 0 && picks.every((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1)) {
+		if (picks.length > 1) return [...picks.flatMap((n) => [...down(n), 'enter']), 'enter'];
+		const [n] = picks as [number];
+		return typeof config.text === 'string' ? down(n) : [...down(n), 'enter'];
 	}
 	return Array.isArray(config.keys) ? config.keys.filter((key): key is string => typeof key === 'string') : [];
 }

@@ -79,7 +79,7 @@ fills in a form for it.
 | `session.pick` | a free session (§4) and a lease on it; waits in line when none fits | `hostId`, `sessionKey`, `sessionName`, `leaseId` |
 | `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model, effort or permission sends no flag, so the CLI uses its own default. `permissionMode` is `default`, `acceptEdits`, `plan` (the CLI writes a plan and asks before changing anything) or `bypass`; a program without arguments for the mode is refused when the workflow is saved, and `plan` fails the step at once with `AGENT_TOO_OLD` on a host whose agent is older than 0.1.47. Done when the CLI is ready for a prompt | `program`, `state`, `sentAt` |
 | `agent.prompt` | pastes `text` (a template, at most 4084 bytes once filled in) and submits it | `textBytes`, `sentAt` |
-| `agent.answer` | answers what the CLI asks on the session (a question with choices, a plan to approve, a permission) under the run's lease, as `agent.prompt` sends a prompt: `choice` n (1 to 8) presses Down n−1 times and Enter, or `keys` presses up to 32 named keys in order (`enter`, `escape`, `tab`, `backtab`, the arrows, `space`, `backspace`, `ctrl-c`, the digits, `y`, `n`); then `text` (a template) is typed and, with `submit` (on when there is text), Enter is pressed. A choice and keys together are refused. The agent answers `NOT_WAITING` when the CLI is not asking anything and `KEYS_NO_EFFECT` when the keys changed nothing; both fail the step, and the second is not repeated by an automatic retry. Needs agent 0.1.47 or newer (`AGENT_TOO_OLD`). `timeoutSec` bounds the agent's wait for the CLI to move (60 s by default) | `state` (what the CLI did next), `sentAt` |
+| `agent.answer` | answers what the CLI asks on the session (a question with choices, a plan to approve, a permission) under the run's lease, as `agent.prompt` sends a prompt (recipes below). `choice` n (1 to 8) presses Down n−1 times and Enter; with `text`, the text is typed on that option's row and Enter follows it instead. A list of up to 4 numbers answers one question each and then presses Enter once more on the dialog's submit row; it takes no `text`. `keys` presses up to 32 named keys in order (`enter`, `escape`, `tab`, `backtab`, the arrows, `space`, `backspace`, `ctrl-c`, the digits, `y`, `n`), then types `text`. A choice and keys together are refused. `submit` presses Enter after the text and is on when there is text. The agent answers `NOT_WAITING` when the CLI is not asking anything and `KEYS_NO_EFFECT` when the keys changed nothing; both fail the step, and the second is not repeated by an automatic retry. Needs agent 0.1.47 or newer (`AGENT_TOO_OLD`). `timeoutSec` bounds the agent's wait for the CLI to move (60 s by default) | `state` (what the CLI did next), `sentAt` |
 | `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent it | `state`, `since`, `model`; `ask`, what the CLI asks as its hooks reported it (`kind`, `tool`, `text`, `path`, `questions` with their `options`, `truncated`), or null; `ended`, how its last turn ended (`stop`, `interrupt`, `failure`), or null; `humanInputAt`, when a person last typed into the session (ISO time), or null |
 | `session.screen` | reads the session's screen | `lines` |
 | `lease.release` | gives the session back | `released` |
@@ -101,6 +101,21 @@ reader's language and fall back to the words as written; the editor offers a box
 The branch is the option's `id` whatever language it was answered in. A new approval starts
 with its two answers in the editor's language, and pdmux's own start approval says its words in
 the reader's language.
+
+Answering a dialog, as checked on Claude Code 2.1.345 on 2026-12-13. Other CLIs and other
+versions may draw their dialogs differently, which is why `keys` exists; read the screen
+(`session.screen`) once before relying on a recipe.
+
+- **A question**: `choice: 2` picks its second option. "Type something else" is the last option;
+  `choice` with its number and `text` types the answer on that row. Several questions in one ask:
+  `choice: [2, 1]`, one number each.
+- **Approve a plan**: `choice: 1` or `choice: 2`, the plan dialog's first two options.
+- **Reject a plan with feedback**: `keys: ["down", "down", "enter"]` and `text`. The third option
+  ends the turn (a following `agent.wait` sees `ended: "interrupt"`), and the text, with Enter,
+  starts a new turn.
+
+The first start in a new folder may show a trust dialog whose highlighted first option is the
+refusal. The CLI's hooks do not report it: the session is `waiting` with no `ask`.
 
 A later step reads what was asked with a template such as `{{ nodes.wait.output.ask.text }}` or
 `{{ nodes.wait.output.ask.questions.0.options.1.label }}` (a list's items are numbered from 0),
