@@ -490,7 +490,13 @@
 		box-shadow: var(--pdmux-shadow-lg);
 	}
 
+	/*
+	 * Under the toolbar too, like the dock: from y0 the list covered the button that opened it
+	 * (and the page counter beside it), so the list could only be closed with Escape or a press
+	 * elsewhere (TC-PDWEB-120).
+	 */
 	.pdmux-shell > [data-pdmux-sidebar] {
+		top: var(--pdmux-dock-top, 0px);
 		left: var(--pdmux-rail, 0px);
 		width: var(--pdmux-left, 232px);
 		visibility: visible;

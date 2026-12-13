@@ -47,8 +47,8 @@ export async function verifyDesktopFirstRun(page, screenshot, { fresh = true } =
     assert.equal(await card.locator("[data-pdmux-name]").getAttribute("title"),host.label,"[TC-PDDESKTOP-017] the complete host name is available on hover");
     await page.screenshot({path:`${screenshot}.host.png`});
     await writeFile(`${screenshot}.host.json`,JSON.stringify({label:host.label,bounds:hostBounds},null,2));
-    // The open list covers its own button, so it closes the other way the shell offers: Escape.
-    if (floated) { await page.keyboard.press("Escape"); await card.waitFor({ state:"hidden" }); }
+    // The open list floats under the toolbar, so the button that opened it closes it (TC-PDWEB-120).
+    if (floated) { await listButton.click(); await card.waitFor({ state:"hidden" }); }
     const pane = page.locator('[data-pdmux-pane="slot-1"]');
     await pane.waitFor({ timeout:30_000 });
     const area = pane.locator("textarea.xterm-helper-textarea");

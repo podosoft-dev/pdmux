@@ -7,6 +7,9 @@
   app's own workspace does not have, so the choice failed and the window stayed in the old
   language. In the desktop app the language is now kept by the app itself, and the
   page's language attribute follows it.
+- Between 900 and 1199px the floating session list opens under the toolbar, as the Git and
+  Files panels already did. It used to cover the button that opened it and the page counter,
+  so it could only be closed with Escape or a press elsewhere.
 
 ## 0.20.0
 

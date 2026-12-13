@@ -135,6 +135,52 @@ test.describe("[TC-PDWEB-079] from 900 to 1199px the list and the dock open over
   });
 });
 
+/** Whether the topmost element at each point is inside `selector`'s element. */
+async function onTop(page: Page, selector: string, points: "centre" | "edges"): Promise<boolean> {
+  return page.evaluate(({ selector, points }) => {
+    const element = document.querySelector(selector);
+    if (!element) return false;
+    const box = element.getBoundingClientRect();
+    const at = points === "centre"
+      ? [[box.x + box.width / 2, box.y + box.height / 2]]
+      : [[box.left + 2, box.y + box.height / 2], [box.x + box.width / 2, box.y + box.height / 2], [box.right - 2, box.y + box.height / 2]];
+    return at.every(([x, y]) => element.contains(document.elementFromPoint(x, y)));
+  }, { selector, points });
+}
+
+test.describe("[TC-PDWEB-120] the floating list leaves the button that opened it pressable", () => {
+  /**
+   * Measured before (2026-12-13, the unpacked desktop app at 1023 and 900px): the open list ran
+   * from y0, over the toolbar, and covered its own button (x64 y4, 32x32) and the left of the page
+   * counter. It closed only with Escape or a press elsewhere. The dock already floated under the
+   * toolbar; the list now does the same.
+   */
+  for (const width of [1023, 900]) {
+    test(`at ${width}px`, async ({ page, request }) => {
+      await page.setViewportSize({ width, height: 700 });
+      await openGrid(page, request, { sidebarOpen: false, page: 0 });
+      const toggle = page.getByTestId("toggle-sidebar");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      const row = page.locator("[data-pdmux-sidebar] [data-pdmux-host]").first();
+      await expect(row).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath(`${width}-list-open.png`) });
+
+      expect(await onTop(page, "[data-testid='toggle-sidebar']", "centre"), "the list covers its own button").toBe(true);
+      expect(await onTop(page, "[data-testid='terminal-toolbar']", "edges"), "the list covers the toolbar").toBe(true);
+      const list = (await page.locator("[data-pdmux-sidebar]").boundingBox())!;
+      const box = (await row.boundingBox())!;
+      expect(box.y >= list.y && box.y + box.height <= Math.min(list.y + list.height, 700), "the first host row is cut").toBe(true);
+      expect(await onTop(page, "[data-pdmux-sidebar] [data-pdmux-host]", "centre"), "the first host row is covered").toBe(true);
+
+      // The button closes what it opened.
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-list-float", "closed");
+    });
+  }
+});
+
 test.describe("[TC-PDUI-263] the terminal toolbar is one 40px row at every desktop width", () => {
   const cases = [
     { width: 900, height: 640, layout: {}, locale: "ko" },
