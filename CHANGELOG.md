@@ -29,6 +29,9 @@
   on the run; the cancel never waits for it.
 - `agent.wait` counts only what the run sent to its own session, answers included. Before, a
   prompt to another session on the same host held the wait back.
+- `agent.wait` reads only what the server received from the host after the run's last request
+  to the session finished. Before, a CLI that went idle in the same second as the request could
+  end the wait at once, on the turn before it (0.21.0 has the same gap).
 - A new workflow node, `agent.judge`, asks the Claude Code CLI on a host to choose one of two to
   eight described answers and branches on its choice, for steps such as "is this plan
   acceptable?". It needs agent 0.1.47, the CLI installed and signed in on the host, and costs model

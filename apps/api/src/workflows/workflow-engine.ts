@@ -193,6 +193,8 @@ export interface EngineDependencies {
     list(organizationId: string): Promise<HostView[]>;
     getView(organizationId: string, id: string): Promise<HostView>;
     getById(id: string): Promise<{ organizationId: string } | null>;
+    /** When the server received the host's stored heartbeat, in ms; null when it does not know. */
+    heartbeatReceivedAt(hostId: string): number | null;
   };
   exec: { run(organizationId: string, hostId: string, input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string }): Promise<ExecResult> };
   settings: Pick<FleetSettingsService, "resolve">;
@@ -1649,7 +1651,7 @@ export class WorkflowEngine {
         return { kind: "wait", wakeKind: "dispatch", wakeKey: row.id, hostId: session.hostId };
       case "done": {
         const sentAt = (row.sentAt ?? row.createdAt).toISOString();
-        // Which session it went to, so a wait counts only its own session's sends (`lastSentAt`).
+        // Which session it went to, so a wait counts only its own session's sends (`lastSend`).
         const sessionKey = session.sessionKey;
         if (action === "screen") return done("succeeded", { output: { lines: (row.lines ?? []).slice(-SCREEN_LINES), sentAt } });
         if (action === "start") {
@@ -1686,6 +1688,8 @@ export class WorkflowEngine {
     const session = await this.held(run, definition, node);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     const deadline = this.deadline(step, node, WAIT_TIMEOUT_MS);
+    // Read before the view: a beat stored in between pairs this time with an older view.
+    const receivedAt = this.deps.hosts.heartbeatReceivedAt(session.hostId);
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
     const found = view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
     if (!found && view.online) return fail("SESSION_GONE", "The session is no longer on the host");
@@ -1693,14 +1697,23 @@ export class WorkflowEngine {
     // ⚠ AN IDLE FROM BEFORE THE PROMPT IS NOT AN ANSWER. The last heartbeat may still
     // show the CLI idle from before the text went in; only a state entered after the
     // latest request this run sent to the session counts.
-    const sentAt = await this.lastSentAt(run, definition, session);
+    const last = await this.lastSend(run, definition, session);
+    const sentAt = last?.sentAt ?? null;
+    // ⚠ AND A READING THE SERVER HAD BEFORE THAT REQUEST FINISHED IS NOT ONE EITHER,
+    // whatever it says. Both times are the server's. `since` is the agent's, in whole
+    // seconds: an idle that began in the second of the send passed the check below while
+    // the new turn was still running (measured: idle since 15:58:15, prompt submitted at
+    // 15:58:15.784, the wait done at 15:58:16.052 on the old idle). The `since` check
+    // stays, to keep an old ending out of a reading that is new.
+    const afterSend = last === null || (receivedAt !== null && receivedAt >= last.doneAt);
     // Seen working since this step began: the next settled state is an answer, whatever
     // the host's clock says. `since` is the agent's clock, which may run behind the server's.
     // A view from before the CLI started may still say `shell`; only `busy` is work.
-    const sawWork = step.output?.sawWork === true || activity?.state === "busy";
+    const sawWork = step.output?.sawWork === true || (afterSend && activity?.state === "busy");
     const sinceSent = (): boolean => activity?.since !== undefined && sentAt !== null && activity.since >= Math.floor(sentAt / 1000);
     const fresh = (): boolean => {
-      if (!activity || sentAt === null || sawWork) return activity !== undefined;
+      if (!activity || !afterSend) return false;
+      if (sentAt === null || sawWork) return true;
       if (activity.since !== undefined) return sinceSent();
       return this.now() - sentAt > 5_000;
     };
@@ -1728,7 +1741,7 @@ export class WorkflowEngine {
       }
     }
     // Back at a prompt since the request went in: the CLI exited and will not settle.
-    if (activity?.state === "shell" && (sawWork || sinceSent())) return fail("AGENT_EXITED", "The CLI exited back to the shell");
+    if (afterSend && activity?.state === "shell" && (sawWork || sinceSent())) return fail("AGENT_EXITED", "The CLI exited back to the shell");
     if (deadline.getTime() <= this.now()) return fail("WAIT_TIMEOUT", `The session did not settle in time (last ${activity?.state ?? "unknown"})`);
     return { kind: "wait", wakeKind: "session", wakeKey: session.hostId, hostId: session.hostId, deadlineAt: deadline, ...(sawWork ? { output: { sawWork: true } } : {}) };
   }
@@ -1757,21 +1770,23 @@ export class WorkflowEngine {
   }
 
   /**
-   * When this run last typed into, answered or started something in this session, in
-   * milliseconds. Per session, not per host: a run that holds two sessions on one host
-   * must not wait on one for a prompt it sent to the other. A step recorded before steps
-   * named their session counts for its host, as it did then.
+   * The last request this run typed into, answered or started in this session: when it
+   * was sent (`sentAt`) and when its step finished (`doneAt`), in milliseconds on the
+   * server's clock. A step finishes once the engine reads its dispatch closed, so `doneAt`
+   * is never before the dispatch completed. Per session, not per host: a run that holds
+   * two sessions on one host must not wait on one for a prompt it sent to the other. A
+   * step recorded before steps named their session counts for its host, as it did then.
    */
-  private async lastSentAt(run: WorkflowRun, definition: WorkflowDefinition, session: HeldSession): Promise<number | null> {
+  private async lastSend(run: WorkflowRun, definition: WorkflowDefinition, session: HeldSession): Promise<{ sentAt: number; doneAt: number } | null> {
     const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["agent.start", "agent.prompt", "agent.answer"]) } });
-    let latest: number | null = null;
+    let latest: { sentAt: number; doneAt: number } | null = null;
     for (const step of steps) {
       const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
       if (!node || step.hostId !== session.hostId) continue;
       const sessionKey = step.output?.sessionKey;
       if (typeof sessionKey === "string" && sessionKey !== session.sessionKey) continue;
       const at = typeof step.output?.sentAt === "string" ? Date.parse(step.output.sentAt) : Number.NaN;
-      if (Number.isFinite(at) && (latest === null || at > latest)) latest = at;
+      if (Number.isFinite(at) && (latest === null || at > latest.sentAt)) latest = { sentAt: at, doneAt: Math.max(at, step.finishedAt?.getTime() ?? at) };
     }
     return latest;
   }

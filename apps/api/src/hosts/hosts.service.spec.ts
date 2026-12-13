@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
-import type { AgentHello, Heartbeat } from "@pdmux/protocol";
+import { heartbeatSchema, type AgentHello, type Heartbeat } from "@pdmux/protocol";
 import { AppException } from "../common/app-exception";
 import { ProductLogger } from "../logging/product-logger";
 import { FleetSetting } from "../fleet/fleet-setting.entity";
@@ -239,6 +239,26 @@ describe("HostsService", () => {
     // And a current agent that looked and found none still says so, distinctly.
     await ctx.service.applyHeartbeat(host.id, { ...beat, listeners: [] } as unknown as Heartbeat);
     expect((await ctx.service.getView(ORG_A, host.id)).listeners).toEqual([]);
+  });
+
+  it("[TC-PDFLOW-062] records when the server received each host's heartbeat, on its own clock", async () => {
+    // A workflow wait orders this against its own send: a reading received before the send
+    // finished is not the CLI's answer to it, whatever the host's clock says.
+    const host = await ctx.service.create(ORG_A, { label: "beats" });
+    const other = await ctx.service.create(ORG_A, { label: "quiet" });
+    expect(ctx.service.heartbeatReceivedAt(host.id)).toBeNull();
+    // An hour behind the server: the receipt time is not the agent's `ts`.
+    const beat = heartbeatSchema.parse({ ts: Math.floor(Date.now() / 1000) - 3600, resource: {}, sessions: [], usage: [], services: [], diagnostics: [] });
+    const before = Date.now();
+    await ctx.service.applyHeartbeat(host.id, beat);
+    const first = ctx.service.heartbeatReceivedAt(host.id);
+    expect(first).not.toBeNull();
+    expect(first ?? 0).toBeGreaterThanOrEqual(before);
+    expect(first ?? 0).toBeLessThanOrEqual(Date.now());
+    expect(ctx.service.heartbeatReceivedAt(other.id)).toBeNull();
+    await Bun.sleep(5);
+    await ctx.service.applyHeartbeat(host.id, beat);
+    expect(ctx.service.heartbeatReceivedAt(host.id) ?? 0).toBeGreaterThan(first ?? 0);
   });
 
   it("[TC-PDUI-237] reports the names pdmux renamed a tmux session from, until its agent reconnects", async () => {

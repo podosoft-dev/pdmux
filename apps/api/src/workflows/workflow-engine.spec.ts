@@ -203,6 +203,12 @@ interface Harness {
   jobs: Job[];
   execs: PendingExec[];
   audits: AuditEntry[];
+  /**
+   * When the server received each host's stored heartbeat (`heartbeatReceivedAt`); null
+   * is "not known". A host left out reads as received now: a view is fresh unless a test
+   * says when it arrived.
+   */
+  receipts: Map<string, number | null>;
   /** Runs every job that is due now; `skip` leaves jobs of that name queued. */
   drain(skip?: string): Promise<void>;
   /** Moves the clock on and runs what came due. */
@@ -426,6 +432,7 @@ async function harness(extra: Partial<EngineDependencies> = {}): Promise<Harness
   const keys = new Set<string>();
   const execs: PendingExec[] = [];
   const audits: AuditEntry[] = [];
+  const receipts = new Map<string, number | null>();
   const slots = new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now);
   const dispatch = new FakeDispatch(clock, slots);
   const repos = {
@@ -446,6 +453,7 @@ async function harness(extra: Partial<EngineDependencies> = {}): Promise<Harness
         return viewOf(host, dispatch);
       },
       getById: async (id) => (hosts.some((host) => host.id === id) ? { organizationId: ORG } : null),
+      heartbeatReceivedAt: (id) => (receipts.has(id) ? receipts.get(id) ?? null : clock.now),
     },
     exec: {
       run: (_organizationId, hostId, input) => new Promise<ExecResult>((resolve) => {
@@ -480,7 +488,7 @@ async function harness(extra: Partial<EngineDependencies> = {}): Promise<Harness
     else if (job.name === FLOW_STEP_JOB) await engine.step(job.payload);
   };
   const made: Harness = {
-    db, root, engine, service, dispatch, clock, state, hosts, jobs, execs, audits,
+    db, root, engine, service, dispatch, clock, state, hosts, jobs, execs, audits, receipts,
     async drain(skip) {
       for (;;) {
         const index = jobs.findIndex((job) => job.dueAt <= clock.now && job.name !== skip);
@@ -2422,6 +2430,75 @@ describe("[TC-PDFLOW-062] a wait counts only what the run sent to its own sessio
     idleSince(h, session, 0);
     await h.heartbeat();
     expect((await h.steps(runId)).get("wait")).toMatchObject({ status: "succeeded", branch: "idle" });
+  });
+
+  // Measured on Claude Code 2.1.346: a turn went idle at 15:58:15, the next prompt was sent at
+  // 15:58:15.173 and submitted at .784, and the wait after it finished at 15:58:16.052 on the old
+  // idle while the new turn ran on to 16.644. `since` is whole seconds: the old idle began in the
+  // second of the send. Both are ordered on the server's clock instead.
+  /** A prompt sent 173 ms into a second, and the host's reading of the session received `receivedMs` after the send finished. */
+  const sameSecond = async (h: Harness, raw: Json, activity: FakeSession["activity"], receivedMs: number): Promise<string> => {
+    h.clock.now += 173;
+    const session = h.hosts[0]?.sessions[0] as FakeSession;
+    Object.assign(session, { state: "idle", profile: "claude", since: Math.floor(h.clock.now / 1000) - 60 });
+    const { runId } = await started(h, raw);
+    h.receipts.set(HOST, h.clock.now + receivedMs);
+    session.activity = activity;
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done");
+    return runId;
+  };
+  const second = (h: Harness): number => Math.floor(h.clock.now / 1000);
+
+  it("does not take an idle the server had before the send finished, though it began in the send's second", async () => {
+    const h = await harness();
+    const runId = await sameSecond(h, waitFlow(), undefined, -100);
+    const session = h.hosts[0]?.sessions[0] as FakeSession;
+    session.activity = { state: "idle", source: "hook", profile: "claude", since: second(h), ended: "stop" };
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("wait")?.status).toBe("waiting");
+    // Nothing known of when the view arrived (after a restart, say) is not after the send either.
+    h.receipts.set(HOST, null);
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("wait")?.status).toBe("waiting");
+    // A busy reading from before the send finished is not the new turn's work.
+    h.receipts.set(HOST, h.clock.now - 100);
+    session.activity = { state: "busy", source: "hook", profile: "claude", since: second(h) };
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("wait")?.output?.sawWork).toBeUndefined();
+  });
+
+  it("takes a turn that began and ended in the send's own second once a reading received after the send shows it idle", async () => {
+    const h = await harness();
+    const runId = await sameSecond(h, waitFlow(), undefined, -100);
+    const session = h.hosts[0]?.sessions[0] as FakeSession;
+    session.activity = { state: "idle", source: "hook", profile: "claude", since: second(h), ended: "stop" };
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("wait")?.status).toBe("waiting");
+    await h.pass(400);
+    h.receipts.set(HOST, h.clock.now);
+    await h.heartbeat();
+    const wait = (await h.steps(runId)).get("wait");
+    expect(wait).toMatchObject({ status: "succeeded", branch: "idle" });
+    expect(wait?.output).toMatchObject({ state: "idle", ended: "stop", since: second(h) });
+  });
+
+  it("holds a waiting and an interrupted reading to the same rule", async () => {
+    const ask = { kind: "plan", text: "Create hello.txt", questions: [] };
+    const cases: Array<{ edge: string; activity: (h: Harness) => NonNullable<FakeSession["activity"]> }> = [
+      { edge: "waiting", activity: (h) => ({ state: "waiting", source: "hook", profile: "claude", since: second(h), ask }) },
+      { edge: "interrupted", activity: (h) => ({ state: "idle", source: "screen", profile: "claude", since: second(h), ended: "interrupt" }) },
+    ];
+    for (const { edge, activity } of cases) {
+      const h = await harness();
+      const runId = await sameSecond(h, waitFlow([{ id: "next", type: "delay", config: { ms: 1_000 } }], [["wait", "next", edge]]), undefined, -100);
+      (h.hosts[0]?.sessions[0] as FakeSession).activity = activity(h);
+      await h.heartbeat();
+      expect((await h.steps(runId)).get("wait")?.status, edge).toBe("waiting");
+      await h.pass(400);
+      h.receipts.set(HOST, h.clock.now);
+      await h.heartbeat();
+      expect((await h.steps(runId)).get("wait"), edge).toMatchObject({ status: "succeeded", branch: edge });
+    }
   });
 });
 

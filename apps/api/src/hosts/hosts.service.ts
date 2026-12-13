@@ -134,6 +134,8 @@ export class HostsService {
   private readonly removingGuards: HostRemovingListener[] = [];
   private readonly movingGuards: HostMovingListener[] = [];
   private readonly viewExtensions: HostViewExtension[] = [];
+  /** Server time each host's stored heartbeat arrived (`heartbeatReceivedAt`). */
+  private readonly beatsReceived = new Map<string, number>();
 
   constructor(
     private readonly hosts: Repository<Host>,
@@ -571,6 +573,7 @@ export class HostsService {
   }
 
   async applyHeartbeat(hostId: string, heartbeat: Heartbeat): Promise<void> {
+    const receivedAt = Date.now();
     // A heartbeat carries a look at the AI CLIs only when it is news, so the look
     // goes to its own column and stays out of `lastHeartbeat`, which the next beat
     // replaces whole.
@@ -581,8 +584,24 @@ export class HostsService {
       // a skewed clock would otherwise look permanently offline (or never stale).
       { lastHeartbeat: beat, lastSeenAt: new Date(), ...(aiPrograms ? { aiPrograms } : {}) },
     );
+    // After the write, so a reader that sees this time reads this beat or a newer one.
+    if (receivedAt > (this.beatsReceived.get(hostId) ?? 0)) this.beatsReceived.set(hostId, receivedAt);
     if (aiPrograms) this.aiFacts.notePrograms(hostId, aiPrograms);
     this.aiFacts.noteUsage(hostId, beat.usage);
+  }
+
+  /**
+   * When this process received the host's stored heartbeat, in milliseconds on the
+   * server's clock; null until one arrives after a restart.
+   *
+   * ⚠ NOT `lastSeenAt`, which a pong or a git frame moves too: this is the age of the
+   * sessions' activity a view shows, which a workflow wait orders against its own send
+   * (`workflow-engine.ts`, `waitAgent`). Read it BEFORE the view: a beat stored between
+   * the two pairs the time with an older view, never a newer one. In memory, like the
+   * agent sockets: one API replica (`docs/AUTOMATION.md` §4).
+   */
+  heartbeatReceivedAt(hostId: string): number | null {
+    return this.beatsReceived.get(hostId) ?? null;
   }
 
   async touch(hostId: string): Promise<void> {
