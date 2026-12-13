@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -326,12 +327,30 @@ func attachSession(ctx context.Context, client *session.Client, action, name str
 // shell as PDMUX_SESSION_ID, so an AI CLI's hook run inside it can say which
 // session it reports for.
 func nativeShell(r session.SpawnRequest) (session.Process, error) {
-	resolved, err := term.ResolveTarget(protocol.TerminalTarget{Kind: protocol.TerminalShell}, nil)
+	// The same shell whichever agent started this engine (term.SessionEnv), and
+	// the program is picked from that environment rather than the engine's own.
+	environment := term.SessionEnv(os.Environ(), loginShell)
+	resolved, err := term.ResolveTarget(protocol.TerminalTarget{Kind: protocol.TerminalShell}, lookupIn(environment))
 	if err != nil {
 		return nil, err
 	}
 	return term.Spawn(term.Spec{
 		File: resolved.File, Args: resolved.Args, Cols: r.Cols, Rows: r.Rows, Dir: r.Directory,
+		Env:      environment,
 		ExtraEnv: []string{sys.EnvSessionID + "=" + r.ID},
 	})
+}
+
+// lookupIn reads one variable from an environment list (the last entry wins,
+// as it does for exec).
+func lookupIn(environment []string) func(string) string {
+	return func(name string) string {
+		value := ""
+		for _, entry := range environment {
+			if key, rest, ok := strings.Cut(entry, "="); ok && (key == name || runtime.GOOS == "windows" && strings.EqualFold(key, name)) {
+				value = rest
+			}
+		}
+		return value
+	}
 }
