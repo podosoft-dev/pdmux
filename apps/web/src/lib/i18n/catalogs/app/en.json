@@ -2071,6 +2071,8 @@
       "failure": "On failure",
       "idle": "When idle",
       "waiting": "When it asks",
+      "interrupted": "When interrupted",
+      "intervened": "When a person typed",
       "true": "If true",
       "false": "If false",
       "found": "When found",

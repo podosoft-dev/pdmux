@@ -2126,3 +2126,85 @@ describe("[TC-PDFLOW-058] agent.wait says what the CLI asks, how its turn ended 
     expect((await h.steps(runId)).get("wait")?.output).toMatchObject({ state: "idle", ask: null, ended: null, humanInputAt: null });
   });
 });
+
+describe("[TC-PDFLOW-059] a turn that did not end normally is not a success", () => {
+  const settle = async (h: Harness, session: FakeSession, ended: string): Promise<void> => {
+    session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000), ended };
+    await h.heartbeat();
+  };
+
+  // On Claude Code 2.1.345 a rejected plan and an Escape both end the turn without its stop
+  // hook, so both reach the server as `ended: "interrupt"`.
+  for (const cause of ["a rejected plan", "an Escape"]) {
+    it(`fails the wait with AGENT_TURN_INTERRUPTED after ${cause}, with what the activity said`, async () => {
+      const h = await harness();
+      const { runId, session } = await prompted(h, waitFlow([{ id: "next", type: "delay", config: { ms: 1_000 } }], [["wait", "next", "idle"]]));
+      await settle(h, session, "interrupt");
+      const wait = (await h.steps(runId)).get("wait");
+      expect(wait).toMatchObject({ status: "failed", code: "AGENT_TURN_INTERRUPTED" });
+      expect(wait?.output).toMatchObject({ state: "idle", ended: "interrupt" });
+      expect((await h.steps(runId)).get("next")).toBeUndefined();
+      expect((await h.run(runId)).status).toBe("failed");
+    });
+  }
+
+  it("follows the interrupted edge when the node has one, for an interrupt and for a failure", async () => {
+    for (const ended of ["interrupt", "failure"]) {
+      const h = await harness();
+      const raw = waitFlow([{ id: "again", type: "delay", config: { ms: 1_000 } }], [["wait", "again", "interrupted"]]);
+      const { runId, session } = await prompted(h, raw);
+      await settle(h, session, ended);
+      expect((await h.steps(runId)).get("wait"), ended).toMatchObject({ status: "succeeded", branch: "interrupted" });
+    }
+  });
+
+  it("fails with AGENT_TURN_FAILED on a failure, and succeeds as before on a stop or when the CLI does not say", async () => {
+    const h = await harness();
+    const failed = await prompted(h, waitFlow());
+    await settle(h, failed.session, "failure");
+    expect((await h.steps(failed.runId)).get("wait")).toMatchObject({ status: "failed", code: "AGENT_TURN_FAILED" });
+
+    for (const ended of ["stop", undefined]) {
+      const ok = await harness();
+      const { runId, session } = await prompted(ok, waitFlow());
+      session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(ok.clock.now / 1000), ...(ended ? { ended } : {}) };
+      await ok.heartbeat();
+      expect((await ok.steps(runId)).get("wait"), String(ended)).toMatchObject({ status: "succeeded", branch: "idle" });
+    }
+  });
+});
+
+describe("[TC-PDFLOW-060] a person typing into the session is not a failure", () => {
+  const typedAt = async (h: Harness, session: FakeSession, offsetSec: number): Promise<void> => {
+    const now = Math.floor(h.clock.now / 1000);
+    session.activity = { state: "idle", source: "hook", profile: "claude", since: now, ended: "stop", humanInputAt: now + offsetSec };
+    await h.heartbeat();
+  };
+
+  it("follows the intervened edge when a person typed after the run's last send", async () => {
+    const h = await harness();
+    const raw = waitFlow([{ id: "look", type: "delay", config: { ms: 1_000 } }], [["wait", "look", "intervened"]]);
+    const { runId, session } = await prompted(h, raw);
+    await h.pass(10_000);
+    await typedAt(h, session, -2);
+    const wait = (await h.steps(runId)).get("wait");
+    expect(wait).toMatchObject({ status: "succeeded", branch: "intervened" });
+    expect(wait?.output?.humanInputAt).toBe(new Date((Math.floor(h.clock.now / 1000) - 2) * 1000).toISOString());
+  });
+
+  it("succeeds on idle as before without that edge, and does not count typing from before the send", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, waitFlow());
+    await h.pass(10_000);
+    await typedAt(h, session, -2);
+    expect((await h.steps(runId)).get("wait")).toMatchObject({ status: "succeeded", branch: "idle", output: { humanInputAt: expect.any(String) } });
+
+    const before = await harness();
+    const raw = waitFlow([{ id: "look", type: "delay", config: { ms: 1_000 } }], [["wait", "look", "intervened"]]);
+    const second = await prompted(before, raw);
+    await before.pass(10_000);
+    // Typed 20 s ago: before the prompt went in 10 s ago.
+    await typedAt(before, second.session, -20);
+    expect((await before.steps(second.runId)).get("wait")).toMatchObject({ status: "succeeded", branch: "idle" });
+  });
+});

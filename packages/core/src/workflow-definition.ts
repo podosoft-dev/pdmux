@@ -273,7 +273,9 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		trigger: false,
 		session: true,
 		fields: { session: { kind: 'sessionRef' } },
-		branches: () => ['idle', 'waiting'],
+		// `interrupted`: the turn ended without finishing (stopped, or failed). `intervened`:
+		// a person typed into the session since the run last sent to it.
+		branches: () => ['idle', 'waiting', 'interrupted', 'intervened'],
 	},
 	'session.screen': { trigger: false, session: true, fields: { session: { kind: 'sessionRef' } } },
 	'lease.release': { trigger: false, session: true, fields: { session: { kind: 'sessionRef' } } },

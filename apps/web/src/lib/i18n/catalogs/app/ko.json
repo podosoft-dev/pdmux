@@ -2071,6 +2071,8 @@
       "failure": "실패하면",
       "idle": "유휴 상태가 되면",
       "waiting": "입력을 기다리면",
+      "interrupted": "중단됨",
+      "intervened": "사람이 입력함",
       "true": "참이면",
       "false": "거짓이면",
       "found": "찾으면",

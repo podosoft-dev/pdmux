@@ -15,7 +15,7 @@ import {
   removeNodes,
   setEdgeCondition,
 } from "../src/lib/workflows/graph";
-import { approvalLanguages, choicesOf, choicesText, configWith, fieldLabel, issueText, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
+import { approvalLanguages, choicesOf, choicesText, conditionLabel, configWith, fieldLabel, issueText, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
 import { COLUMN_GAP, edgePrimacy, mainPath, NODE_WIDTH, ROW_GAP, roundedPath, routeEdges, routePoints, type EdgeRoute } from "../src/lib/workflows/layout";
 import { NODE_ICONS } from "../src/lib/workflows/node-icons";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
@@ -189,6 +189,25 @@ describe("[TC-PDFLOW-057] answering a dialog in the editor", () => {
     expect(choicesOf("two")).toBe("two");
     expect(choicesText([1, 3])).toBe("1, 3");
     expect(choicesText(2)).toBe("2");
+  });
+});
+
+describe("[TC-PDFLOW-059] [TC-PDFLOW-060] a wait offers the interrupted and intervened branches", () => {
+  it("offers both after waiting, named in each language", () => {
+    const definition = addNode(base(), "agent.wait", { position: at, after: "release" }).definition;
+    const wait = definition.nodes.at(-1)!;
+    const offered: string[] = [];
+    let current = definition;
+    for (let i = 0; i < 4; i += 1) {
+      const when = nextCondition(current, wait);
+      offered.push(when);
+      current = { ...current, edges: [...current.edges, { id: `x${i}`, from: wait.id, to: "release", when }] };
+    }
+    expect(offered).toEqual(["idle", "waiting", "interrupted", "intervened"]);
+    for (const when of ["interrupted", "intervened"]) {
+      expect(conditionLabel(when, english.workflows)).not.toBe(when);
+      expect(conditionLabel(when, korean.workflows)).not.toBe(when);
+    }
   });
 });
 

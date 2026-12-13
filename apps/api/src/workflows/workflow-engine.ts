@@ -1539,13 +1539,36 @@ export class WorkflowEngine {
     };
     if (activity && fresh()) {
       const output = waitOutput(activity);
-      if (activity.state === "idle") return done("succeeded", { branch: "idle", output });
-      if (activity.state === "waiting" && hasBranchEdge(definition, node, "waiting")) return done("succeeded", { branch: "waiting", output });
+      const settled = activity.state === "idle" || (activity.state === "waiting" && hasBranchEdge(definition, node, "waiting"));
+      if (settled) return this.waitSettled(definition, node, activity, output, sentAt);
     }
     // Back at a prompt since the request went in: the CLI exited and will not settle.
     if (activity?.state === "shell" && (sawWork || sinceSent())) return fail("AGENT_EXITED", "The CLI exited back to the shell");
     if (deadline.getTime() <= this.now()) return fail("WAIT_TIMEOUT", `The session did not settle in time (last ${activity?.state ?? "unknown"})`);
     return { kind: "wait", wakeKind: "session", wakeKey: session.hostId, hostId: session.hostId, deadlineAt: deadline, ...(sawWork ? { output: { sawWork: true } } : {}) };
+  }
+
+  /**
+   * A wait that saw the CLI settle. A turn that did not end normally is not a success: it
+   * follows `interrupted`, or fails. A person's typing is not a failure (answering a CLI in
+   * the terminal is what people do here): it follows `intervened` where the node has it, and
+   * otherwise the wait succeeds as before, with `humanInputAt` in the output.
+   *
+   * ⚠ AN INTERRUPT THIS RUN SENT WHILE CANCELLING NEVER REACHES HERE: the run is cancelled
+   * first, and a step of a cancelled run is not looked at again.
+   */
+  private waitSettled(definition: WorkflowDefinition, node: WorkflowNode, activity: MuxActivity, output: Record<string, unknown>, sentAt: number | null): StepResult {
+    if (activity.state === "idle" && (activity.ended === "interrupt" || activity.ended === "failure")) {
+      if (hasBranchEdge(definition, node, "interrupted")) return done("succeeded", { branch: "interrupted", output });
+      return activity.ended === "interrupt"
+        ? fail("AGENT_TURN_INTERRUPTED", "The CLI's turn was interrupted before it finished", "never", output)
+        : fail("AGENT_TURN_FAILED", "The CLI's turn ended in a failure", "never", output);
+    }
+    // ⚠ THE AGENT REPORTS WHOLE SECONDS: a key pressed in the second of the send counts as
+    // after it, as a lease's intervention does (`noteHeartbeat`).
+    const typed = activity.humanInputAt !== undefined && sentAt !== null && (activity.humanInputAt + 1) * 1000 > sentAt;
+    if (typed && hasBranchEdge(definition, node, "intervened")) return done("succeeded", { branch: "intervened", output });
+    return done("succeeded", { branch: activity.state === "idle" ? "idle" : "waiting", output });
   }
 
   /** When this run last typed into or started something in a session, in milliseconds. */
