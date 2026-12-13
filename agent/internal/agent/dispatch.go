@@ -326,7 +326,8 @@ func askSignature(seen dispatchLook) string {
 // same program is still in front and nobody typed (the guard every write
 // carries), and that the CLI still waits before text goes in: keys that already
 // answered the question leave text unwritten rather than typed into whatever
-// comes next.
+// comes next, and say so (KEYS_TEXT_UNWRITTEN). The keys stay pressed; the
+// answer is not a success, so the text is never lost without a word.
 func (d dispatcher) keys(ctx context.Context, target dispatchTarget, keys []string, text string, submit bool, program string) (dispatchLook, error) {
 	if len(keys) == 0 && text == "" {
 		return dispatchLook{}, refuse("KEYS_EMPTY", "There are no keys and no text to send")
@@ -375,7 +376,7 @@ func (d dispatcher) keys(ctx context.Context, target dispatchTarget, keys []stri
 				return now, err
 			}
 			if askSignature(now) != before {
-				return now, nil
+				return now, refuse("KEYS_TEXT_UNWRITTEN", "The keys answered the question before the text could be typed")
 			}
 			seen = now
 		}

@@ -158,8 +158,12 @@ const ATTENTION_CODES = new Set([
   "AGENT_DISCONNECTED",
 ]);
 
-/** The agent pressed the keys, and the CLI did not move. */
-const NO_EFFECT_CODES = new Set(["KEYS_NO_EFFECT", "INTERRUPT_NO_EFFECT"]);
+/**
+ * The agent pressed the keys and the answer is not a success: the CLI did not move, or the
+ * keys answered the question before the text could be typed (`KEYS_TEXT_UNWRITTEN`: the
+ * keys stay pressed, the text was never written).
+ */
+const NO_EFFECT_CODES = new Set(["KEYS_NO_EFFECT", "INTERRUPT_NO_EFFECT", "KEYS_TEXT_UNWRITTEN"]);
 
 /** What a result code means for the row. Exported for the spec that pins the table. */
 export function outcomeOf(action: DispatchAction, code: string): Outcome {
@@ -170,7 +174,7 @@ export function outcomeOf(action: DispatchAction, code: string): Outcome {
     return action === "screen" ? "failed" : "needs-attention";
   }
   if (code === "START_FAILED") return "failed";
-  // Keys were pressed and nothing changed: not "nothing was written", so not safe to repeat.
+  // Keys were pressed: not "nothing was written", so not safe to repeat.
   if (NO_EFFECT_CODES.has(code)) return "failed";
   return "refused";
 }

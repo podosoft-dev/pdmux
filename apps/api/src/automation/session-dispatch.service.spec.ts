@@ -468,6 +468,16 @@ describe("session dispatch records", () => {
     expect(outcomeOf("keys", "NOT_WAITING")).toBe("refused");
     expect(outcomeOf("interrupt", "INTERRUPT_NO_EFFECT")).toBe("failed");
   });
+
+  it("[TC-PDFLOW-057] keys that answered before the text could be typed are a failure, not a success or a refusal", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const row = await h.service.submit({ organizationId: ORG, hostId: HOST, target: A, action: "keys", request: { keys: ["enter"], text: "and more", submit: true }, caller });
+    await h.drain();
+    await h.answer(row.id, "KEYS_TEXT_UNWRITTEN", { message: "The keys answered the question before the text could be typed" });
+    expect(await h.row(row.id)).toMatchObject({ status: "failed", code: "KEYS_TEXT_UNWRITTEN" });
+    expect((await h.row(row.id)).request?.text).toBeUndefined();
+  });
 });
 
 describe("[TC-PDFLOW-057] the dispatch keys migration", () => {

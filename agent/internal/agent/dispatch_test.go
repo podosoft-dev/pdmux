@@ -236,13 +236,18 @@ func TestDispatchKeys(t *testing.T) {
 			t.Fatalf("writes %q", typed.writes)
 		}
 
-		// The keys already answered: the text is not typed into what comes next.
+		// The keys already answered: the text is not typed into what comes next, and the
+		// answer says so instead of reporting success. The keys stay pressed.
 		answered := &scripted{looks: []dispatchLook{asking("claude", "Which?"), at("busy", "claude")}}
-		_, err = quick().keys(ctx, answered, []string{"1"}, "and more", true, "")
-		codeIs(t, err, "ok")
-		if strings.Join(answered.writes, "|") != "key:1" {
-			t.Fatalf("writes %q", answered.writes)
+		answeredLook, err := quick().keys(ctx, answered, []string{"1"}, "and more", true, "")
+		codeIs(t, err, "KEYS_TEXT_UNWRITTEN")
+		if strings.Join(answered.writes, "|") != "key:1" || answeredLook.state() != "busy" {
+			t.Fatalf("writes %q, ended %s", answered.writes, answeredLook.state())
 		}
+		// Without text, a changed question is the answer working.
+		plain := &scripted{looks: []dispatchLook{asking("claude", "Which?"), at("busy", "claude")}}
+		_, err = quick().keys(ctx, plain, []string{"1"}, "", true, "")
+		codeIs(t, err, "ok")
 	})
 
 	t.Run("[TC-PDAUTO-030] keys go only to the AI CLI named, while it waits, and say when nothing changed", func(t *testing.T) {

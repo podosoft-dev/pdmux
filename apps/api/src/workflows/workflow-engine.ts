@@ -1669,7 +1669,14 @@ export class WorkflowEngine {
         // pressed them and the CLI did not move (`KEYS_NO_EFFECT`); pressing them again could
         // pick something else in whatever the first press opened. Never retried, whatever the
         // node's policy says. Refused means the agent pressed nothing: safe under the policy.
-        if (row.status === "failed" && action === "keys") return fail(code, row.message ?? code, "never");
+        if (row.status === "failed" && action === "keys") {
+          // The keys answered the question first and the agent left the text unwritten: say
+          // where the text goes instead, since that is the author's next move.
+          if (code === "KEYS_TEXT_UNWRITTEN") {
+            return fail(code, "The keys answered the question before the text could be typed; send the text in a following agent.prompt", "never");
+          }
+          return fail(code, row.message ?? code, "never");
+        }
         return fail(code, row.message ?? code, RETRYABLE.has(code) ? "auto" : "policy");
       }
     }

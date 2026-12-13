@@ -2141,6 +2141,19 @@ describe("[TC-PDFLOW-057] agent.answer answers what the CLI asks", () => {
     expect(refused.dispatch.submits.filter((submit) => submit.action === "keys")).toHaveLength(2);
   });
 
+  it("fails, and never retries, when the keys answered before the text could be typed, and says where the text goes", async () => {
+    const h = await harness();
+    (h.hosts[0] as FakeHost).agentVersion = "0.1.47";
+    const raw = answering({ choice: 2, text: "because" }) as { nodes: Json[] };
+    const { runId } = await started(h, { ...raw, nodes: raw.nodes.map((node) => (node.id === "reply" ? { ...node, retry: { attempts: 2, delayMs: 1_000 } } : node)) });
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "failed", agentResult("KEYS_TEXT_UNWRITTEN", { state: "busy", source: "hook" }));
+    await h.pass(5_000);
+    const reply = (await h.steps(runId)).get("reply");
+    expect(reply).toMatchObject({ status: "failed", code: "KEYS_TEXT_UNWRITTEN", attempt: 0 });
+    expect(reply?.message).toContain("agent.prompt");
+    expect(h.dispatch.submits).toHaveLength(1);
+  });
+
   it("knows the same keys as the agent, and acts", () => {
     expect([...WORKFLOW_ANSWER_KEYS]).toEqual([...DISPATCH_KEYS]);
     expect(nodeActs({ type: "agent.answer", config: { choice: 1 } })).toBe(true);

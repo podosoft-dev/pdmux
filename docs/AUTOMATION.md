@@ -137,7 +137,8 @@ skips the wait.
   questions ends on a submit row that needs one more `enter`, and on a free-text option the
   text follows the keys with no Enter in between. It works with no `ask` held (a trust dialog
   on first start is `waiting` from the screen alone). `KEYS_NO_EFFECT` says the screen did not
-  change.
+  change. `KEYS_TEXT_UNWRITTEN` says the keys already changed what is asked, so `text` was not
+  typed into whatever came next; the keys stay pressed.
 - **`interrupt`** stops a busy or waiting AI CLI with the profile's interrupt key (`escape`
   unless the profile names another) and waits for it to be idle (`INTERRUPT_NO_EFFECT`
   otherwise). An idle CLI is answered at once.
