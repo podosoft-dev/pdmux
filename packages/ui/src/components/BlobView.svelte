@@ -127,10 +127,26 @@
 		loading?: boolean;
 		/** Set when the answer is not coming — an agent too old, or one not replying. */
 		unavailable?: boolean;
+		/**
+		 * A 1-based line to scroll into view and mark — the line a terminal link named.
+		 * A line past the end of what was read (a truncated file) marks nothing.
+		 */
+		line?: number | null;
 		t?: Translate;
 	}
 
-	let { blob = null, loading = false, unavailable = false, t }: Props = $props();
+	let { blob = null, loading = false, unavailable = false, line = null, t }: Props = $props();
+	let mark = $state<HTMLDivElement | null>(null);
+	const markedLine = $derived(line !== null && line >= 1 && line <= (blob?.lines?.length ?? 0) ? line : null);
+	$effect(() => {
+		if (!mark || markedLine === null) return;
+		// Only this view scrolls (the grid is its own scroller): `scrollIntoView` would also move
+		// every scrolling ancestor, the page or the dialog around it included.
+		const scroller = mark.parentElement;
+		if (!scroller) return;
+		const at = mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+		scroller.scrollTop += at - (scroller.clientHeight - mark.offsetHeight) / 2;
+	});
 	const tr = $derived(translator(t));
 
 	const code = $derived((blob?.lines ?? []).join('\n'));
@@ -194,7 +210,7 @@
 		     ⚠ NO WHITESPACE BETWEEN THESE TAGS: inside a `pre` every newline in the
 		     markup is a newline on screen — one stray one doubled every file's line
 		     spacing once already. -->
-		<pre class="pdmux-blob-gutter" aria-hidden="true">{lineNumbers}</pre>
+		{#if markedLine !== null}<div class="pdmux-blob-mark" style:--pdmux-blob-line={markedLine} data-pdmux-blob-mark={markedLine} bind:this={mark}></div>{/if}<pre class="pdmux-blob-gutter" aria-hidden="true">{lineNumbers}</pre>
 		<!-- ⚠ NOT `.pdmux-patch`. That class makes every child `span` a BLOCK, because a
 		     diff renders one span per line — and the highlighter emits a span per TOKEN,
 		     so `import`, `{`, `Type` and every comma each landed on a line of their own.

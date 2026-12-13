@@ -4288,6 +4288,36 @@ button.pdmux-card-pane:focus-visible {
 	padding: 0;
 	overflow: visible;
 }
+/*
+ * ⚠ BOTH COLUMNS ARE PLACED ON ROW 1 BY NAME, because the line mark below is placed there
+ * explicitly, and an explicitly placed item takes its cells first: left to auto-placement, the
+ * gutter and the code would move down to row 2 under an empty row as tall as the file.
+ */
+.pdmux .pdmux-blob-gutter {
+	grid-row: 1;
+	grid-column: 1;
+}
+.pdmux .pdmux-blob-code {
+	grid-row: 1;
+	grid-column: 2;
+}
+/*
+ * The line a terminal link named. One row of the code's own size (12px at 1.5), laid over both
+ * columns so the number is marked too; translucent, so the text under it reads unchanged.
+ */
+.pdmux .pdmux-blob-mark {
+	grid-row: 1;
+	grid-column: 1 / -1;
+	align-self: start;
+	z-index: 2;
+	font-size: var(--pdmux-text-xs);
+	line-height: 1.5;
+	height: 1.5em;
+	margin-top: calc((var(--pdmux-blob-line, 1) - 1) * 1.5em);
+	background: var(--pdmux-state-selected);
+	box-shadow: inset 2px 0 0 var(--pdmux-accent);
+	pointer-events: none;
+}
 .pdmux .pdmux-blob-gutter {
 	/* Pinned while the code scrolls sideways: a number column that slides out of view
 	   is a number column that has stopped naming anything. */
