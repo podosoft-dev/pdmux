@@ -98,6 +98,24 @@ export class AgentTokensService {
     return this.issue(host.id, name, expiresInDays === null ? null : expiryFrom(new Date(), expiresInDays));
   }
 
+  /**
+   * A desktop link's token for a desktop-shared row. Not `mint`: that refuses such rows, and must
+   * keep refusing every caller but the desktop link (`DesktopLinks`), which checks the scope, the
+   * user and the device itself. The hash is returned so the link can be recorded under it.
+   */
+  async issueLink(hostId: string, name: string): Promise<MintedAgentToken & { tokenHash: string }> {
+    const minted = await this.issue(hostId, name, null);
+    return { ...minted, tokenHash: hashAgentToken(minted.token) };
+  }
+
+  /** Revokes a desktop link's token and closes its agent with the link's own refusal. */
+  async revokeLink(tokenId: string): Promise<void> {
+    const row = await this.tokens.findOne({ where: { id: tokenId } });
+    // The first revocation is the fact; the close happens either way (see `revoke`).
+    if (row && !row.revokedAt) await this.tokens.update({ id: tokenId }, { revokedAt: new Date() });
+    this.disconnect.applyLinkRevoked(tokenId);
+  }
+
   /** Scope has already been checked by the caller; this is the row write alone. */
   private async issue(hostId: string, name: string, expiresAt: Date | null): Promise<MintedAgentToken> {
     const { token, tokenHash } = mintAgentToken();

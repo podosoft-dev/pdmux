@@ -5,6 +5,7 @@ import { getAuth } from "../auth/auth-provider";
 import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
 import { DesktopBridge, safeHeaders } from "./bridge";
 import type { DesktopClient } from "./desktop-client";
+import type { DesktopLinks } from "./desktop-links";
 import type { DesktopService } from "./desktop.service";
 import type { DesktopRecord } from "./desktop-record.entity";
 import { hostRoute, metadataWrite } from "./host-route";
@@ -25,7 +26,7 @@ export class DesktopRouter {
   private readonly peers = new Map<string, Peer>();
   private readonly releases = new WeakMap<Request, () => void>();
   private readonly terminals = new Map<TerminalSocket, TerminalChannel>();
-  constructor(readonly service: DesktopService, readonly client: DesktopClient | null) {}
+  constructor(readonly service: DesktopService, readonly client: DesktopClient | null, readonly links: DesktopLinks | null = null) {}
   peerKey(session: AuthSession, deviceId: string): string { return `${session.user.id}:${resolveScopeId(session)}:${deviceId}`; }
   register(session: AuthSession, deviceId: string, peer: Peer): () => void {
     const key = this.peerKey(session, deviceId);
@@ -47,7 +48,19 @@ export class DesktopRouter {
       if (!route) throw new AppException("DESKTOP_OPERATION_DENIED", "Manage host credentials on its original backend", 403);
       await this.service.pdmux.hosts.get(resolveScopeId(session), route.hostId);
       await requireCurrentScope(session);
-      if ((metadataWrite(request.method, url.pathname) || /\/agent\/update$/.test(url.pathname)) && request.method !== "GET") assertCanManageFleet(session);
+      // The desktop app ships this computer's agent and its link; the server never asks it to update.
+      if (/\/agent\/update$/.test(url.pathname)) throw new AppException("AGENT_UPDATE_DESKTOP_MANAGED", "The desktop app updates this computer's agent", 409);
+      const write = metadataWrite(request.method, url.pathname);
+      if (write && request.method !== "GET") assertCanManageFleet(session);
+      // With its own agent connected, the row is a host like any other for everything but its
+      // settings, which stay the desktop's: terminals, sessions, metrics, Git and files go the usual way.
+      if (!write && this.direct(binding)) {
+        if (request.method === "GET" && url.pathname === `/hosts/${hostId}`) {
+          const native = await this.service.pdmux.hosts.getView(resolveScopeId(session), hostId!);
+          return Response.json((await this.views(session, [native]))[0], { headers: { "cache-control": "no-store" } });
+        }
+        return undefined;
+      }
       let response: Response;
       const headers = safeHeaders(request.headers); delete headers["content-length"];
       const body = request.bodyUsed && parsedBody !== undefined ? new Blob([JSON.stringify(parsedBody)]).stream() : request.body;
@@ -79,10 +92,20 @@ export class DesktopRouter {
       return item;
     };
     const translated = replace(value);
-    const result = path === `/hosts/${binding.hostId}` && translated && typeof translated === "object" ? { ...translated, origin: { kind: this.client ? "server" : "desktop", readOnly: false } } : translated;
+    const result = path === `/hosts/${binding.hostId}` && translated && typeof translated === "object" ? (this.client
+      ? { ...translated, origin: { kind: "server", readOnly: false } }
+      : { ...translated, ...desktopManagedVersion(translated), origin: { kind: "desktop", readOnly: false, deviceId: binding.origin, direct: false } }) : translated;
     return Response.json(result, { status: response.status, headers: { "cache-control": "no-store" } });
   }
   private clientHostId(key: string): string | undefined { return this.client?.hostId(key); }
+  /** The row's own agent (the desktop's server link) is connected to this server. */
+  private direct(binding: DesktopRecord): boolean {
+    return !this.client && binding.hostId !== null && this.service.pdmux.agentRegistry.isConnected(binding.hostId);
+  }
+  /** The desktop that shares the row is running and connected, so its settings can be written. */
+  private bridged(session: AuthSession, binding: DesktopRecord): boolean {
+    return this.peers.has(`${binding.userId}:${resolveScopeId(session)}:${binding.origin}`);
+  }
   async request(session: AuthSession, binding: DesktopRecord, input: BridgeRequest, body: ReadableStream<Uint8Array> | null, signal: AbortSignal): Promise<Response> {
     if (!binding.value || !binding.hostId) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
     if (this.client) { this.client.requireProfile(session); return this.client.cloudRequest(input, body, signal); }
@@ -97,14 +120,20 @@ export class DesktopRouter {
       const binding = rows.find(row => row.hostId === host.id && row.kind === "host");
       if (!binding) { if (!await this.service.hasForeignBinding(host.id)) output.push(host); continue; }
       if (binding.origin === this.service.origin) { output.push({ ...host, origin: { kind: "local", readOnly: false } }); continue; }
+      if (this.direct(binding)) {
+        // Live state from the row its own agent reports to; what the desktop names it, from the sync.
+        output.push({ ...host, ...syncedMetadata(binding.value), ...desktopManagedVersion(host), id: host.id,
+          origin: { kind: this.client ? "server" : "desktop", readOnly: !this.bridged(session, binding), deviceId: binding.origin, direct: true } });
+        continue;
+      }
       let view = binding.cachedView ?? { ...host, ...binding.value, services: host.services };
       let connected = false;
       try {
         const response = await this.request(session, binding, { hostKey: binding.key, method: "GET", path: `/hosts/${host.id}`, headers: {} }, null, AbortSignal.timeout(5_000));
         if (response.ok) { view = await response.json() as Record<string, unknown>; connected = true; await this.service.cacheView(binding, view); }
       } catch { /* Cached metadata remains usable while the original owner is offline. */ }
-      output.push({ ...desktopHostView(view, connected), id: host.id,
-        origin: { kind: this.client ? "server" : "desktop", readOnly: !connected, deviceId: binding.origin } });
+      output.push({ ...desktopHostView(view, connected), ...desktopManagedVersion(view), id: host.id,
+        origin: { kind: this.client ? "server" : "desktop", readOnly: !connected, deviceId: binding.origin, direct: false } });
     }
     return output;
   }
@@ -113,7 +142,7 @@ export class DesktopRouter {
     await requireCurrentScope(session);
     const id = new URL(request.url).searchParams.get("hostId") ?? "";
     const binding = await this.service.binding(session, id);
-    if (binding && binding.origin !== this.service.origin) return { session, binding, request };
+    if (binding && binding.origin !== this.service.origin) return this.direct(binding) ? null : { session, binding, request };
     if (!binding && await this.service.hasForeignBinding(id)) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
     return null;
   }
@@ -172,4 +201,21 @@ export class DesktopRouter {
  */
 export function desktopHostView(view: Record<string, unknown>, connected: boolean): Record<string, unknown> {
   return { ...view, online: connected && view.online === true, connected: connected && view.connected === true };
+}
+
+/** What a desktop names its host: the synced metadata a view shows over the placeholder row's own. */
+export function syncedMetadata(value: Record<string, unknown> | null): Record<string, unknown> {
+  if (!value) return {};
+  const picked: Record<string, unknown> = {};
+  for (const key of ["label", "address", "description", "tags"] as const) if (key in value) picked[key] = value[key];
+  return picked;
+}
+
+/**
+ * A desktop-shared host's agent comes with the desktop app, which updates it (and its link) itself.
+ * The server never offers an update for it and never counts it as outdated: its version is the one
+ * its desktop ships.
+ */
+export function desktopManagedVersion(view: { agentVersion?: unknown }): { agentVersionState: "current"; latestAgentVersion: string | null } {
+  return { agentVersionState: "current", latestAgentVersion: typeof view.agentVersion === "string" ? view.agentVersion : null };
 }

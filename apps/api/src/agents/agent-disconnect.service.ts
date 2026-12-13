@@ -1,3 +1,4 @@
+import { AppException } from "../common/app-exception";
 import { ProductLogger } from "../logging/product-logger";
 import {
   AGENT_CLOSE_HOST_DELETED,
@@ -6,6 +7,24 @@ import {
 } from "@pdmux/protocol";
 import { HostsService } from "../hosts/hosts.service";
 import { AgentRegistryService } from "./agent-registry.service";
+
+/**
+ * The close a desktop's link agent receives when its link is revoked (`DELETE /desktop/link`,
+ * a newer link, the desktop signing out, the host deleted).
+ *
+ * ⚠ A NEW CODE AND A FIXED REASON, NOT 4003. The link agent removes its own background service on
+ * this close and on nothing else, so it must never be confused with an ordinary token revocation,
+ * a replaced connection, a restart or a proxy closing the socket. Kept in the API rather than in
+ * `@pdmux/protocol`: nothing but the link agent reads it. The reconnect answer is
+ * `410 DESKTOP_LINK_REVOKED` (see the gateway).
+ */
+export const AGENT_CLOSE_LINK_REVOKED = 4005;
+export const AGENT_CLOSE_LINK_REVOKED_REASON = "desktop link revoked";
+/** The reconnect answer for a revoked desktop link: `410` with this code, from this server only. */
+export const DESKTOP_LINK_REVOKED = "DESKTOP_LINK_REVOKED";
+export function desktopLinkRevoked(): AppException {
+  return new AppException(DESKTOP_LINK_REVOKED, "This desktop link was revoked", 410);
+}
 
 /**
  * Makes an authorization change act on the connection it was checked for.
@@ -99,6 +118,13 @@ export class AgentDisconnectService {
    * A token with no live connection is a no-op — the common case, since most
    * revocations retire a credential that is not in use.
    */
+  /** A desktop link was revoked: close the link agent with the answer only it acts on. */
+  applyLinkRevoked(tokenId: string): void {
+    for (const hostId of this.registry.closeForToken(tokenId, AGENT_CLOSE_LINK_REVOKED, AGENT_CLOSE_LINK_REVOKED_REASON)) {
+      this.logger.log(`Disconnected link agent host=${hostId}: its desktop link was revoked`);
+    }
+  }
+
   applyTokenRevoked(tokenId: string): void {
     const closed = this.registry.closeForToken(tokenId, AGENT_CLOSE_TOKEN_REVOKED, "agent token revoked");
     for (const hostId of closed) {

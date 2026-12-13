@@ -9,6 +9,8 @@ import { clientAddressOf } from "../core/client-address";
 import { ProductLogger } from "../logging/product-logger";
 import { SERVER_VERSION } from "../version";
 import { isVerifyDial, VerifyDialBudget } from "../agents/agent-verify";
+import { desktopLinkRevoked as linkRevoked } from "../agents/agent-disconnect.service";
+import { hashAgentToken } from "../agents/agent-token.crypto";
 import { authorizeTerminal, type TerminalPrincipal } from "../terminal/terminal-auth";
 import type { PdmuxServices } from "./pdmux.services";
 
@@ -92,13 +94,20 @@ export class PdmuxGateway {
     const outcome = await this.services.agentTokens.resolveOrReason(presented);
     if ("refusal" in outcome) {
       this.noteRefusal(outcome.refusal, outcome.hostId, request);
+      // ⚠ THE ONE REFUSAL THAT NAMES ITSELF. A desktop link agent removes its own background
+      // service on this answer and on nothing else, so it must differ from an unknown token, from
+      // the 403 an older server gives an agent on a desktop-shared row, and from any outage. It
+      // says only "this link was revoked" to a caller holding the secret, after the fact.
+      if (await this.services.hosts.isRevokedDesktopLink(hashAgentToken(presented))) throw linkRevoked();
       throw Object.assign(new Error("invalid agent key"), { statusCode: 401 });
     }
-    const host = await this.services.hosts.getById(outcome.hostId, true);
+    const host = await this.services.hosts.getById(outcome.hostId);
     if (!host) {
       this.noteRefusal("host_deleted", outcome.hostId, request);
       throw Object.assign(new Error("invalid agent key"), { statusCode: 401 });
     }
+    // A desktop-shared row admits its desktop link only; any other row admits any live token.
+    await this.services.hosts.admitAgent(host, outcome.token.id);
     if (!host.enabled) {
       this.noteRefusal("host_disabled", host.id, request);
       throw Object.assign(new Error("host disabled"), { statusCode: 403 });

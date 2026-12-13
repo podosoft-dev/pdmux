@@ -130,6 +130,8 @@ export class AgentAutoUpdateService {
       if (failed) return;
     }
     if (!host || !host.enabled || !this.registry.isConnected(hostId)) return;
+    // A desktop-shared row's agent is the desktop's server link: the desktop app updates it.
+    if ((await this.hosts.desktopShared([hostId])).has(hostId)) return;
 
     const settings = await this.settings.resolve(host.organizationId);
     if (!settings.agentAutoUpdate) return;

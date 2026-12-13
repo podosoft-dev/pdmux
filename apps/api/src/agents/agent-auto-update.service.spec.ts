@@ -32,6 +32,8 @@ async function build(): Promise<{
   frames: Map<string, { type: string; update: { version: string; commandId: string } }[]>;
   connect: (hostId: string) => void;
   clock: { now: number };
+  registry: AgentRegistryService;
+  updates: AgentUpdateService;
 }> {
   const hostRepo = new FakeRepository<Host>({ tags: [], capabilities: [], sortOrder: 0, enabled: true });
   const settings = new FleetSettingsService(new FakeRepository<FleetSetting>().asRepository());
@@ -58,7 +60,7 @@ async function build(): Promise<{
   const clock = { now: 1_000_000 };
   const updates = new AgentUpdateService(hosts, registry, releases);
   const auto = new AgentAutoUpdateService(hosts, registry, releases, updates, settings, () => clock.now);
-  return { auto, hosts, hostRepo, settings, frames, connect, clock };
+  return { auto, hosts, hostRepo, settings, frames, connect, clock, registry, updates };
 }
 
 describe("[TC-PDHOST-037] automatic agent updates", () => {
@@ -111,6 +113,24 @@ describe("[TC-PDHOST-037] automatic agent updates", () => {
     ctx.connect(away);
     await hello(away);
     expect(sent(away)).toEqual([LATEST]);
+  });
+
+  it("[TC-NEW-B2-9] leaves a desktop-shared row's agent alone and refuses to update it by hand", async () => {
+    const shared = await host("shared", "1.1.0");
+    const ordinary = await host("ordinary", "1.1.0");
+    const linked = new Set([shared]);
+    ctx.hosts.setDesktopLinkPolicy({ admit: async () => undefined, revoked: async () => false, shared: async (ids) => new Set(ids.filter((id) => linked.has(id))) });
+    // The check does not even ask: a refused request would be logged as a failed update every hello.
+    const asked: string[] = [];
+    const updateHost = ctx.updates.updateHost.bind(ctx.updates);
+    ctx.updates.updateHost = async (...args) => { asked.push(args[1]); return updateHost(...args); };
+    await hello(shared);
+    await hello(ordinary);
+    expect(asked).toEqual([ordinary]);
+    expect(sent(shared)).toEqual([]);
+    expect(sent(ordinary)).toEqual([LATEST]);
+    const updates = new AgentUpdateService(ctx.hosts, ctx.registry, fakeAgentReleases([release(LATEST)]));
+    await expect(updates.updateHost(ORG, shared, {})).rejects.toMatchObject({ code: "AGENT_UPDATE_DESKTOP_MANAGED", statusCode: 409 });
   });
 
   it("does nothing when the fleet turned automatic updates off", async () => {

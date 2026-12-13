@@ -98,6 +98,19 @@ export interface CreatedHost extends Host {
   enrollment: IssuedEnrollment | null;
 }
 
+/**
+ * What the desktop module decides about desktop-shared rows (`desktop/desktop-links.ts`).
+ * Late-bound like the other hooks here: the desktop module depends on this service.
+ */
+export interface DesktopLinkPolicy {
+  /** Throws when an agent that authenticated with this token may not connect to this row. */
+  admit(host: Host, tokenId: string): Promise<void>;
+  /** Whether a presented token the gateway refused was a revoked desktop link. */
+  revoked(tokenHash: string): Promise<boolean>;
+  /** Which of these rows are desktop-shared: their agent's version is the desktop app's business. */
+  shared(ids: readonly string[]): Promise<ReadonlySet<string>>;
+}
+
 export class HostsService {
   private readonly logger = new ProductLogger(HostsService.name);
   private connectedProbe: ConnectedProbe = () => false;
@@ -117,6 +130,7 @@ export class HostsService {
   private removingListener: HostRemovingListener = () => {};
   private nativeConnectionGuard: (scope: string, id: string) => Promise<void> = async () => undefined;
   private movingListener: HostMovingListener = () => {};
+  private linkPolicy: DesktopLinkPolicy | null = null;
   private readonly removingGuards: HostRemovingListener[] = [];
   private readonly movingGuards: HostMovingListener[] = [];
   private readonly viewExtensions: HostViewExtension[] = [];
@@ -146,6 +160,25 @@ export class HostsService {
   }
 
   setNativeConnectionGuard(guard: (scope: string, id: string) => Promise<void>): void { this.nativeConnectionGuard = guard; }
+  setDesktopLinkPolicy(policy: DesktopLinkPolicy): void { this.linkPolicy = policy; }
+
+  /**
+   * The agent gateway's check after a token resolved to this row. Without a desktop module it is
+   * the native guard, as before; with one, a desktop-shared row admits its desktop link only.
+   */
+  async admitAgent(host: Host, tokenId: string): Promise<void> {
+    if (this.linkPolicy) await this.linkPolicy.admit(host, tokenId);
+    else await this.nativeConnectionGuard(host.organizationId, host.id);
+  }
+
+  async isRevokedDesktopLink(tokenHash: string): Promise<boolean> {
+    return this.linkPolicy ? this.linkPolicy.revoked(tokenHash) : false;
+  }
+
+  /** Desktop-shared rows: never updated by the server, never offered an update, never outdated. */
+  async desktopShared(ids: readonly string[]): Promise<ReadonlySet<string>> {
+    return this.linkPolicy && ids.length > 0 ? this.linkPolicy.shared(ids) : new Set<string>();
+  }
 
   /** Called once by the agent gateway at startup (avoids a circular provider). */
   setConnectedProbe(probe: ConnectedProbe): void {

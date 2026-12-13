@@ -106,6 +106,11 @@ export class AgentUpdateService {
     options: { version?: string | null; force?: boolean } = {},
   ): Promise<AgentUpdateCommand> {
     const host = await this.hosts.get(organizationId, hostId);
+    // The desktop app ships and updates a desktop-shared row's agent (its server link), which
+    // refuses a server-requested update anyway; the server does not ask.
+    if ((await this.hosts.desktopShared([host.id])).has(host.id)) {
+      throw new AppException("AGENT_UPDATE_DESKTOP_MANAGED", "The desktop app updates this computer's agent", 409);
+    }
     if (!this.registry.isConnected(host.id)) {
       throw new AppException("HOST_OFFLINE", "No agent is connected to this host", 409);
     }

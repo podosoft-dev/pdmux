@@ -153,24 +153,14 @@ export class DesktopService {
           const host = await this.pdmux.hosts.create(scope, { label: `desktop:${recordHash(record.key).slice(0, 48)}`, enabled: value.enabled });
           binding = await this.remember(session, record, host.id);
         } else await this.pdmux.hosts.update(scope, binding.hostId, { enabled: value.enabled, sortOrder: value.sortOrder });
+        // On the server, a shared row keeps the desktop's services and Git roots in its own rows, so
+        // the computer's link agent gets the same configuration as the desktop's embedded agent.
+        if (this.origin === "server" && binding.hostId) await this.mirrorChildren(scope, binding.hostId, value);
         await this.remember(session, record, binding.hostId); return;
       }
       if (!binding?.hostId) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
       await this.pdmux.hosts.update(scope, binding.hostId, select(value, hostKeys));
-      const oldServices = await this.pdmux.hostServices.list(scope, binding.hostId);
-      for (const old of oldServices) if (!value.services.some(item => item.id === old.id)) await this.pdmux.hostServices.remove(scope, binding.hostId, old.id);
-      for (const service of value.services) {
-        const { id, ...input } = service;
-        if (oldServices.some(item => item.id === id)) await this.pdmux.hostServices.update(scope, binding.hostId, id, input);
-        else await this.pdmux.hostServices.create(scope, binding.hostId, input, id);
-      }
-      const oldRoots = await this.pdmux.hostGitRoots.list(scope, binding.hostId);
-      for (const old of oldRoots) if (!value.roots.some(item => item.id === old.id)) await this.pdmux.hostGitRoots.remove(scope, binding.hostId, old.id);
-      for (const root of value.roots) {
-        const { id, ...input } = root;
-        if (oldRoots.some(item => item.id === id)) await this.pdmux.hostGitRoots.update(scope, binding.hostId, id, input);
-        else await this.pdmux.hostGitRoots.create(scope, binding.hostId, input, id);
-      }
+      await this.mirrorChildren(scope, binding.hostId, value);
     } else if (record.kind === "layout") {
       const name = record.key.slice("layout:".length);
       if (record.value) {
@@ -191,6 +181,25 @@ export class DesktopService {
       if (hostId) await this.pdmux.prefs.deleteHostPref(session.user.id, scope, hostId);
     } else if (record.kind === "appearance" && record.value) appearanceSchema.parse(record.value);
     await this.remember(session, record);
+  }
+
+  /** Makes a host's services and Git roots the ones in a synced host record. */
+  async mirrorChildren(scope: string, hostId: string, record: Record<string, unknown>): Promise<void> {
+    const value = hostSchema.parse(record);
+    const oldServices = await this.pdmux.hostServices.list(scope, hostId);
+    for (const old of oldServices) if (!value.services.some(item => item.id === old.id)) await this.pdmux.hostServices.remove(scope, hostId, old.id);
+    for (const service of value.services) {
+      const { id, ...input } = service;
+      if (oldServices.some(item => item.id === id)) await this.pdmux.hostServices.update(scope, hostId, id, input);
+      else await this.pdmux.hostServices.create(scope, hostId, input, id);
+    }
+    const oldRoots = await this.pdmux.hostGitRoots.list(scope, hostId);
+    for (const old of oldRoots) if (!value.roots.some(item => item.id === old.id)) await this.pdmux.hostGitRoots.remove(scope, hostId, old.id);
+    for (const root of value.roots) {
+      const { id, ...input } = root;
+      if (oldRoots.some(item => item.id === id)) await this.pdmux.hostGitRoots.update(scope, hostId, id, input);
+      else await this.pdmux.hostGitRoots.create(scope, hostId, input, id);
+    }
   }
 
   async hasForeignBinding(hostId: string): Promise<boolean> { return this.records.exist({ where: { hostId } }); }

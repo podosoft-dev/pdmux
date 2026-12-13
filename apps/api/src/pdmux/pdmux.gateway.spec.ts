@@ -4,7 +4,9 @@ import { isVerifyDial, VerifyDialBudget, VERIFY_DIALS_PER_WINDOW } from "../agen
 import { databaseUnavailable } from "../auth/database-outage";
 import { CLIENT_ADDRESS_HEADER } from "../core/client-address";
 import type { BrowserSocket } from "../terminal/terminal-relay.service";
+import { AppException } from "../common/app-exception";
 import { PdmuxGateway, type TerminalAcceptContext } from "./pdmux.gateway";
+import { rejection } from "./pdmux.ws";
 import type { PdmuxServices } from "./pdmux.services";
 
 function services(overrides: Partial<PdmuxServices>): PdmuxServices {
@@ -51,7 +53,7 @@ describe("PdmuxGateway authorization", () => {
           resolveOrReason: mock(async () => testCase.outcome),
         } as unknown as PdmuxServices["agentTokens"],
         agentAuthFailures: { record } as unknown as PdmuxServices["agentAuthFailures"],
-        hosts: { getById: mock(async () => testCase.host) } as unknown as PdmuxServices["hosts"],
+        hosts: { getById: mock(async () => testCase.host), admitAgent: async () => undefined, isRevokedDesktopLink: async () => false } as unknown as PdmuxServices["hosts"],
       }));
       const request = new Request("http://localhost/agent/ws", {
         headers: {
@@ -143,7 +145,7 @@ describe("PdmuxGateway authorization", () => {
         markUsed,
       } as unknown as PdmuxServices["agentTokens"],
       agentAuthFailures: { record: mock(async () => undefined) } as unknown as PdmuxServices["agentAuthFailures"],
-      hosts: { getById: mock(async () => host) } as unknown as PdmuxServices["hosts"],
+      hosts: { getById: mock(async () => host), admitAgent: async () => undefined, isRevokedDesktopLink: async () => false } as unknown as PdmuxServices["hosts"],
       agentRegistry: { register } as unknown as PdmuxServices["agentRegistry"],
       agentConfig: { build: mock(async () => ({ heartbeatIntervalSec: 15 })) } as unknown as PdmuxServices["agentConfig"],
       agentAck: { ackAllRepos } as unknown as PdmuxServices["agentAck"],
@@ -162,6 +164,36 @@ describe("PdmuxGateway authorization", () => {
       hostId: "host-1",
       config: { heartbeatIntervalSec: 15 },
     });
+  });
+});
+
+describe("[TC-NEW-B2-3] a revoked desktop link reconnecting", () => {
+  function gatewayFor(linkRevoked: boolean, admit: () => Promise<void> = async () => undefined, refused = true): PdmuxGateway {
+    return new PdmuxGateway(services({
+      agentTokens: {
+        resolveOrReason: mock(async () => refused ? { refusal: "revoked" as const, hostId: "host-1" } : { hostId: "host-1", token: { id: "token-1", expiresAt: null } }),
+      } as unknown as PdmuxServices["agentTokens"],
+      agentAuthFailures: { record: mock(async () => undefined) } as unknown as PdmuxServices["agentAuthFailures"],
+      hosts: { getById: mock(async () => ({ id: "host-1", organizationId: "org-1", enabled: true })), admitAgent: admit, isRevokedDesktopLink: async () => linkRevoked } as unknown as PdmuxServices["hosts"],
+    }));
+  }
+  const dial = () => new Request("http://localhost/agent/ws", { headers: { [AGENT_KEY_HEADER]: "pdmux_agent_key" } });
+
+  it("answers 410 DESKTOP_LINK_REVOKED, and every other refused token 401 as before", async () => {
+    const revoked = await gatewayFor(true).authorizeAgent(dial()).catch((error: unknown) => error);
+    const response = rejection(revoked);
+    expect(response.status).toBe(410);
+    expect(await response.json()).toMatchObject({ error: { code: "DESKTOP_LINK_REVOKED" } });
+    const unknown = rejection(await gatewayFor(false).authorizeAgent(dial()).catch((error: unknown) => error));
+    expect(unknown.status).toBe(401);
+    expect(await unknown.json()).toMatchObject({ error: { code: "WEBSOCKET_UPGRADE_REJECTED" } });
+  });
+
+  it("lets the row decide which live token may connect", async () => {
+    const denied = new AppException("DESKTOP_OPERATION_DENIED", "Manage host credentials on its original backend", 403);
+    const response = rejection(await gatewayFor(false, async () => { throw denied; }, false).authorizeAgent(dial()).catch((error: unknown) => error));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "WEBSOCKET_UPGRADE_REJECTED" } });
   });
 });
 

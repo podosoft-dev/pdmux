@@ -1,5 +1,6 @@
 import { DesktopConnection } from "../desktop/desktop-connection.entity";
 import { DesktopRecord } from "../desktop/desktop-record.entity";
+import { DesktopLink } from "../desktop/desktop-link.entity";
 import type { DataSourceOptions } from "typeorm";
 import { AiProgram } from "../ai-programs/ai-program.entity";
 import { HttpConnection } from "../http-connections/http-connection.entity";
@@ -39,6 +40,7 @@ export type AppEntities = NonNullable<DataSourceOptions["entities"]>;
 export const APP_ENTITIES = [
   DesktopRecord,
   DesktopConnection,
+  DesktopLink,
   FileTransfer,
   FileTransferEntry,
   AgentAuthFailure,

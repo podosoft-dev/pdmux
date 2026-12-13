@@ -2,6 +2,7 @@ import { DESKTOP } from "../desktop/desktop.module";
 import type { DesktopRouter } from "../desktop/desktop-router";
 import { AGENT_WS_PATH, TERMINAL_WS_PATH } from "@pdmux/protocol";
 import { Elysia } from "elysia";
+import { DESKTOP_LINK_REVOKED } from "../agents/agent-disconnect.service";
 import { AppException } from "../common/app-exception";
 import type { AppPlugin, ServiceKey } from "../core/services";
 import { GOING_AWAY } from "../core/shutdown";
@@ -23,11 +24,12 @@ function pongSocket(socket: PongSocket): GatewaySocket {
   return "raw" in socket ? socket.raw : socket;
 }
 
-function rejection(error: unknown): Response {
+export function rejection(error: unknown): Response {
   const candidate = error as UpgradeError;
   const status = typeof candidate.statusCode === "number" ? candidate.statusCode : 500;
   // A dependency outage keeps its own code, such as DATABASE_UNAVAILABLE.
-  const code = error instanceof AppException && error.statusCode === 503
+  // So does a revoked desktop link, the one refusal its agent acts on (`DESKTOP_LINK_REVOKED`).
+  const code = error instanceof AppException && (error.statusCode === 503 || error.code === DESKTOP_LINK_REVOKED)
     ? error.code
     : "WEBSOCKET_UPGRADE_REJECTED";
   return Response.json({ success: false, error: { code, message: candidate.message } }, { status });

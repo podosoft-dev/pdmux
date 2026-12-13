@@ -10,14 +10,20 @@ import { PDMUX } from "../pdmux/pdmux.services";
 import type { AuthSession } from "../auth/auth.service";
 import { DesktopRecord } from "./desktop-record.entity";
 import { DesktopConnection } from "./desktop-connection.entity";
-import { DesktopService, prefsLockKey } from "./desktop.service";
+import { DesktopLink } from "./desktop-link.entity";
+import { DesktopLinks } from "./desktop-links";
+import { DesktopService, hostsLockKey, prefsLockKey } from "./desktop.service";
 import { DesktopClient } from "./desktop-client";
 import { DesktopBridge } from "./bridge";
-import { DesktopRouter, requireCurrentScope } from "./desktop-router";
+import { DesktopRouter, desktopManagedVersion, requireCurrentScope } from "./desktop-router";
 import { isDesktopRuntime, requireDesktopCapability } from "./local-auth";
 
 export const DESKTOP = Symbol("desktop") as ServiceKey<DesktopRouter>;
-export const DESKTOP_HTTP_ROUTES = ["GET /desktop/capabilities", "GET /desktop/context", "POST /desktop/sync", "GET /desktop/status", "POST /desktop/resolve", "PUT /desktop/appearance", "GET /desktop/agents", "GET /desktop/appearance", "GET /desktop/agents/:version", "GET /desktop/agents/:version/:file", "POST /desktop/agents/:version/prefetch"] as const;
+export const DESKTOP_HTTP_ROUTES = ["GET /desktop/capabilities", "GET /desktop/context", "POST /desktop/sync", "GET /desktop/status", "POST /desktop/resolve", "PUT /desktop/appearance", "GET /desktop/agents", "GET /desktop/appearance", "GET /desktop/agents/:version", "GET /desktop/agents/:version/:file", "POST /desktop/agents/:version/prefetch", "POST /desktop/link", "DELETE /desktop/link"] as const;
+/** How often links whose desktop signed out are ended while their agent stays connected. */
+const LINK_SWEEP_MS = 60_000;
+
+const linkBody = t.Object({ deviceId: t.String({ pattern: "^[0-9a-fA-F-]{36}$" }), key: t.String({ minLength: 1, maxLength: 256 }) });
 
 export const desktopModule: PodokitModule = {
   name: "pdmux.desktop",
@@ -25,7 +31,23 @@ export const desktopModule: PodokitModule = {
     const pdmux = services.resolve(PDMUX);
     const service = new DesktopService(pdmux, pdmux.dataSource.getRepository(DesktopRecord));
     const client = isDesktopRuntime() ? new DesktopClient(service, pdmux.dataSource.getRepository(DesktopConnection)) : null;
-    const router = new DesktopRouter(service, client);
+    // The server link lives on the server only: a desktop runtime never hosts another desktop's agent.
+    const links = client ? null : new DesktopLinks(service, pdmux.dataSource.getRepository(DesktopRecord), pdmux.dataSource.getRepository(DesktopLink), async (id) => {
+      const auth = await getAuth().$context;
+      return (await auth.adapter.findOne({ model: "session", where: [{ field: "id", value: id }] })) !== null;
+    });
+    const router = new DesktopRouter(service, client, links);
+    if (links) {
+      pdmux.hosts.setDesktopLinkPolicy(links);
+      // Before the row and its tokens go: the link agent hears 4005, not 4004, and its later
+      // reconnects keep getting the link's own refusal.
+      pdmux.hosts.addRemovingGuard(hostId => links.revokeHost(hostId));
+      // Every view of a shared row, wherever it is read (list, detail, events, MCP), offers no update.
+      pdmux.hosts.addViewExtension(async (_organizationId, views) => {
+        const shared = await links.shared(views.map(view => view.id));
+        return shared.size === 0 ? views : views.map(view => shared.has(view.id) ? { ...view, ...desktopManagedVersion(view) } : view);
+      });
+    }
     pdmux.hosts.setNativeConnectionGuard(async (scope, id) => {
       const rows = await pdmux.dataSource.getRepository(DesktopRecord).find({ where: { scopeId: scope, hostId: id } });
       if (rows.some(row => row.origin !== service.origin)) throw new AppException("DESKTOP_OPERATION_DENIED", "Manage host credentials on its original backend", 403);
@@ -43,6 +65,11 @@ export const desktopModule: PodokitModule = {
     const agents = new DesktopAgentCache();
     const contexts = new WeakMap<Request, { session: AuthSession; deviceId: string }>();
     const peers = new WeakMap<object, { bridge: DesktopBridge; close: () => void; alive: boolean }>();
+    if (router.links) {
+      const links = router.links;
+      const timer = setInterval(() => { void links.sweep().catch(() => undefined); }, LINK_SWEEP_MS);
+      shutdown.onShutdown(() => clearInterval(timer));
+    }
     return new Elysia({ name: "pdmux.desktop" })
       .get("/desktop/capabilities", () => ({ version: DESKTOP_PROTOCOL_VERSION, local: isDesktopRuntime() }))
       .get("/desktop/context", async ({ request }) => {
@@ -57,6 +84,17 @@ export const desktopModule: PodokitModule = {
         const session = await pdmux.auth.requireSession(request); await requireCurrentScope(session);
         return router.service.sync(session, body);
       }, { body: t.Unknown() })
+      .post("/desktop/link", async ({ request, body }) => {
+        const session = await pdmux.auth.requireInteractiveSession(request); await requireCurrentScope(session);
+        if (!router.links) throw new AppException("DESKTOP_LINK_UNAVAILABLE", "Only a server can link a desktop", 404);
+        return Response.json(await router.service.lock.run([hostsLockKey(session)], () => router.links!.mint(session, body)), { headers: { "cache-control": "no-store" } });
+      }, { body: linkBody })
+      .delete("/desktop/link", async ({ request, body }) => {
+        const session = await pdmux.auth.requireInteractiveSession(request); await requireCurrentScope(session);
+        if (!router.links) throw new AppException("DESKTOP_LINK_UNAVAILABLE", "Only a server can link a desktop", 404);
+        await router.links.revoke(session, body);
+        return new Response(null, { status: 204 });
+      }, { body: linkBody })
       .get("/desktop/agents", async () => Response.json(await agents.current()))
       .get("/desktop/appearance", async ({ request }) => {
         const session = await pdmux.auth.requireSession(request);

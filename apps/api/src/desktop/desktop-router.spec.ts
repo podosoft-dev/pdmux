@@ -91,7 +91,7 @@ describe("[TC-PDDESKTOP-015] metadata writes lock only what they change", () => 
 
 describe("[TC-PDDESKTOP-013] relayed host requests", () => {
   it("[TC-PDDESKTOP-013] carries an upload chunk's offset and digest to the original backend", async () => {
-    const pdmux = { auth: { requireSession: async () => session("owner", "") }, hosts: { get: async () => ({ id: HOST }) } } as unknown as PdmuxServices;
+    const pdmux = { auth: { requireSession: async () => session("owner", "") }, hosts: { get: async () => ({ id: HOST }) }, agentRegistry: { isConnected: () => false } } as unknown as PdmuxServices;
     const record = { kind: "host", key: "host:other-desktop:source", hostId: HOST, origin: "other-desktop", userId: "owner", value: { label: "Other desktop" }, connectionKey: "" };
     const records = { find: async () => [record] } as unknown as Repository<DesktopRecord>;
     const router = new DesktopRouter(new DesktopService(pdmux, records), null);
@@ -113,6 +113,7 @@ describe("[TC-PDDESKTOP-031] a host whose desktop is away", () => {
     const pdmux = {
       auth: { requireSession: async () => session("owner", "") },
       hosts: { get: async () => native, getView: async () => native },
+      agentRegistry: { isConnected: () => false },
     } as unknown as PdmuxServices;
     const record = {
       id: "r1", kind: "host", hostId: HOST, origin: "away-desktop", key: "host:away-desktop:abc", userId: "owner", connectionKey: "",
@@ -126,5 +127,53 @@ describe("[TC-PDDESKTOP-031] a host whose desktop is away", () => {
     expect(response?.status).toBe(200);
     const view = await response!.json() as { id: string; label: string; online: boolean; connected: boolean; origin: { readOnly: boolean; deviceId: string } };
     expect(view).toMatchObject({ id: HOST, label: "Away desktop", online: false, connected: false, origin: { readOnly: true, deviceId: "away-desktop" } });
+  });
+});
+
+describe("[TC-NEW-B2-5] a shared host whose own agent is connected", () => {
+  function routed(connected: boolean): { router: DesktopRouter; bridged: string[] } {
+    const native = { id: HOST, label: "desktop:placeholder", agentVersion: "0.1.46", agentVersionState: "outdated", latestAgentVersion: "0.1.47", online: true, connected: true, sessions: [{ name: "main" }], services: [] };
+    const pdmux = {
+      auth: { requireSession: async () => session("owner", "") },
+      hosts: { get: async () => native, getView: async () => native },
+      agentRegistry: { isConnected: (id: string) => connected && id === HOST },
+    } as unknown as PdmuxServices;
+    const record = {
+      id: "r1", kind: "host", hostId: HOST, origin: "laptop", key: "host:laptop:abc", userId: "owner", connectionKey: "",
+      value: { label: "Studio Mac", tags: ["desk"], address: null, description: null },
+      cachedView: { id: "abc", label: "Studio Mac", online: true, connected: true },
+    };
+    const records = { find: async () => [record], exist: async () => true, update: async () => undefined } as unknown as Repository<DesktopRecord>;
+    const router = new DesktopRouter(new DesktopService(pdmux, records), null);
+    const bridged: string[] = [];
+    if (!connected) router.register(session("owner", ""), "laptop", { bridge: { request: async (input: { path: string }) => { bridged.push(input.path); return Response.json({ id: "abc", label: "Studio Mac", online: true, connected: true, agentVersion: "0.1.46", agentVersionState: "outdated" }); }, close: () => undefined } as never, close: () => undefined });
+    return { router, bridged };
+  }
+
+  it("takes the usual agent path and shows live state under the desktop's name", async () => {
+    const { router } = routed(true);
+    expect(await router.forward(new Request(`http://api.test/hosts/${HOST}/metrics`))).toBeUndefined();
+    expect(await router.forward(new Request(`http://api.test/terminal/${HOST}/sessions/rename`, { method: "POST" }))).toBeUndefined();
+    expect(await router.terminalBinding(new Request(`http://api.test/terminal/ws?hostId=${HOST}`))).toBeNull();
+    const view = await (await router.forward(new Request(`http://api.test/hosts/${HOST}`)))!.json() as Record<string, unknown>;
+    expect(view).toMatchObject({ id: HOST, label: "Studio Mac", tags: ["desk"], online: true, connected: true, sessions: [{ name: "main" }],
+      agentVersionState: "current", latestAgentVersion: "0.1.46", origin: { kind: "desktop", direct: true, readOnly: true, deviceId: "laptop" } });
+  });
+
+  it("goes through the desktop without its own agent, and says so", async () => {
+    const { router, bridged } = routed(false);
+    expect((await router.forward(new Request(`http://api.test/hosts/${HOST}/metrics`)))?.status).toBe(200);
+    expect(bridged).toEqual([`/hosts/${HOST}/metrics`]);
+    expect(await router.terminalBinding(new Request(`http://api.test/terminal/ws?hostId=${HOST}`))).not.toBeNull();
+    const view = await (await router.forward(new Request(`http://api.test/hosts/${HOST}`)))!.json() as Record<string, unknown>;
+    expect(view).toMatchObject({ agentVersionState: "current", origin: { direct: false, readOnly: false } });
+  });
+
+  it("is offline with neither, and never asks its agent to update", async () => {
+    const { router } = routed(true);
+    await expect(router.forward(new Request(`http://api.test/hosts/${HOST}/agent/update`, { method: "POST" }))).rejects.toMatchObject({ code: "AGENT_UPDATE_DESKTOP_MANAGED", statusCode: 409 });
+    const away = routed(false).router;
+    away.close();
+    await expect(away.forward(new Request(`http://api.test/hosts/${HOST}/metrics`))).rejects.toMatchObject({ code: "DESKTOP_OFFLINE", statusCode: 503 });
   });
 });
