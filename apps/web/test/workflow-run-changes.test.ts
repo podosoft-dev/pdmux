@@ -94,4 +94,21 @@ describe("[TC-PDFLOW-061] a cancel that interrupted the AI CLIs, in the timeline
     expect(changeText(cancel, title, ko)).not.toMatch(/\{|cancel/);
     expect(changedNodes([cancel]).size).toBe(0);
   });
+
+  it("says apart the sessions asked to stop that did not answer in time, which may still stop", () => {
+    const cancel: WorkflowRunChange = {
+      at: iso(9), byId: "u", byName: "Ada", action: "cancel", revision: 6,
+      interrupts: [
+        { hostId: "h", sessionKey: "$1", outcome: "ok" },
+        { hostId: "h", sessionKey: "$2", outcome: "SENT_UNCONFIRMED" },
+        { hostId: "g", sessionKey: "$7", outcome: "TIMEOUT" },
+      ],
+    };
+    const title = (id: string): string => id;
+    expect(changeText(cancel, title, copy)).toBe("Ada cancelled the run and stopped the AI programs' work in 1 of 3 sessions; 1 did not answer in time and may still stop");
+    const ko = korean.workflows as unknown as Messages["workflows"];
+    const words = ko.runView.changes as Record<string, string>;
+    expect(changeText(cancel, title, ko)).toBe(words.cancelUnconfirmed?.replace("{name}", "Ada").replace("{stopped}", "1").replace("{sessions}", "3").replace("{unconfirmed}", "1"));
+    expect(changeText(cancel, title, ko)).not.toMatch(/\{|cancel/);
+  });
 });

@@ -2391,7 +2391,8 @@
         "retry": "{name} tried {node} again",
         "skip": "{name} skipped {node}",
         "continue": "{name} carried on past {node}: the CLI was ready",
-        "cancel": "{name} cancelled the run and stopped the AI programs' work in {stopped} of {sessions} sessions"
+        "cancel": "{name} cancelled the run and stopped the AI programs' work in {stopped} of {sessions} sessions",
+        "cancelUnconfirmed": "{name} cancelled the run and stopped the AI programs' work in {stopped} of {sessions} sessions; {unconfirmed} did not answer in time and may still stop"
       },
       "graphLarge": "Enlarge",
       "graphSmall": "Shrink"

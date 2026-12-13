@@ -2499,7 +2499,7 @@ describe("[TC-PDFLOW-061] a cancel may interrupt the AI CLIs in the sessions the
     expect(interrupts(declined)).toEqual([]);
   });
 
-  it("never waits for an answer: the run is cancelled while the hosts are still answering, and a late one is a TIMEOUT", async () => {
+  it("never waits for an answer: the run is cancelled while the hosts are still answering, and one sent but not answered in time is SENT_UNCONFIRMED", async () => {
     const h = await harness();
     fleet(h);
     const { runId } = await started(h, holding({ onCancel: "interrupt" }));
@@ -2509,9 +2509,12 @@ describe("[TC-PDFLOW-061] a cancel may interrupt the AI CLIs in the sessions the
     for (let i = 0; i < 20 && h.dispatch.waits.length < 2; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
     expect(h.dispatch.waits.map((wait) => wait.ms)).toEqual([10_000, 10_000]);
     expect((await h.run(runId)).status).toBe("cancelled");
+    // The bound runs out with both handed to the agent: withdrawing is too late, the key may
+    // still be pressed, so the record does not say nothing reached the session.
     h.dispatch.answerWaits();
     await h.engine.interruptsSettled();
-    expect((await h.run(runId)).changes?.at(-1)?.interrupts?.map((entry) => entry.outcome)).toEqual(["TIMEOUT", "TIMEOUT", "AGENT_TOO_OLD"]);
+    expect(h.dispatch.withdrawn).toEqual([]);
+    expect((await h.run(runId)).changes?.at(-1)?.interrupts?.map((entry) => entry.outcome)).toEqual(["SENT_UNCONFIRMED", "SENT_UNCONFIRMED", "AGENT_TOO_OLD"]);
   });
 
   it("withdraws an interrupt still queued at the bound, so it is never sent later, and records a TIMEOUT", async () => {

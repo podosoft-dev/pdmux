@@ -2391,7 +2391,8 @@
         "retry": "{name} 님이 {node} 를 다시 시도했습니다",
         "skip": "{name} 님이 {node} 를 건너뛰었습니다",
         "continue": "{name} 님이 {node} 다음으로 이어 갔습니다: CLI 가 준비돼 있었습니다",
-        "cancel": "{name} 님이 실행을 취소하고 세션 {sessions}개 가운데 {stopped}개에서 AI 프로그램의 작업을 중단했습니다"
+        "cancel": "{name} 님이 실행을 취소하고 세션 {sessions}개 가운데 {stopped}개에서 AI 프로그램의 작업을 중단했습니다",
+        "cancelUnconfirmed": "{name} 님이 실행을 취소하고 세션 {sessions}개 가운데 {stopped}개에서 AI 프로그램의 작업을 중단했습니다. {unconfirmed}개는 제때 답하지 않아 나중에 멈출 수도 있습니다"
       },
       "graphLarge": "크게 보기",
       "graphSmall": "작게 보기"

@@ -992,7 +992,10 @@ export class WorkflowEngine {
       throw error;
     }
     if (row.status === "done") return "ok";
-    // Withdrawn, or handed to the agent with no answer yet.
+    // Handed to the agent before the bound and not answered within it: the key may still be
+    // pressed. Not a TIMEOUT, which says nothing reached the session.
+    if (row.status === "sent") return "SENT_UNCONFIRMED";
+    // Withdrawn: never sent.
     if (row.status === "expired" || !isFinal(row.status)) return "TIMEOUT";
     return row.code ?? row.status;
   }

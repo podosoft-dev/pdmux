@@ -70,12 +70,18 @@ export function timelineEvents(steps: readonly WorkflowStepView[], changes: read
 /** One change in words: who did what to which step. The setting names, never their values. */
 export function changeText(change: WorkflowRunChange, titleOf: (nodeId: string) => string, copy: Copy): string {
   const words = copy.runView.changes as Record<string, string>;
-  const template = change.action === "insert" ? (change.position === "before" ? words.insertBefore : words.insertAfter) : words[change.action];
+  // An interrupt handed to the agent and not answered within the bound may still stop a turn:
+  // said apart, so "stopped 0 of 2" is not read as "nothing reached the sessions".
+  const unconfirmed = change.interrupts?.filter((entry) => entry.outcome === "SENT_UNCONFIRMED").length ?? 0;
+  const template = change.action === "insert"
+    ? (change.position === "before" ? words.insertBefore : words.insertAfter)
+    : (change.action === "cancel" && unconfirmed > 0 ? words.cancelUnconfirmed : words[change.action]);
   return fmt(template ?? change.action, {
     name: change.byName,
     node: change.nodeId ? titleOf(change.nodeId) : "",
     added: change.newNodeId ? titleOf(change.newNodeId) : "",
     sessions: change.interrupts?.length ?? 0,
     stopped: change.interrupts?.filter((entry) => entry.outcome === "ok").length ?? 0,
+    unconfirmed,
   });
 }

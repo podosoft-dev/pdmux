@@ -466,12 +466,14 @@ left as it is. The sessions are asked at once, each for at most 10 s, without a 
 another run or tool took in the meantime is refused (`SESSION_LEASED`) rather than interrupted. An
 interrupt not handed to the agent within those 10 s (one queued behind a prompt still going in,
 say) is withdrawn from the queue and never sent later, where it could stop a turn a person has
-started since; it is recorded as `TIMEOUT`. The cancel never waits for these answers and never
-fails because of them. What each session answered
+started since; it is recorded as `TIMEOUT`. An interrupt therefore reaches the session within the
+10 s after the cancel or not at all. The cancel never waits for these answers and never fails
+because of them. What each session answered
 is recorded on the run as a `cancel` change with `interrupts: [{ hostId, sessionKey, outcome }]`:
 `ok`, the agent's code (`INTERRUPT_NO_EFFECT` when the turn did not stop, `NOT_AI_CLI` when no AI
 CLI is in front), `AGENT_TOO_OLD` for a host below agent 0.1.47 (skipped, nothing sent),
-`HOST_OFFLINE`, or `TIMEOUT`. The audit row `workflow.run.interrupted` carries counts only
+`HOST_OFFLINE`, `TIMEOUT` (withdrawn, never sent), or `SENT_UNCONFIRMED` (handed to the agent within
+the bound, its answer not awaited: the turn may still stop). The audit row `workflow.run.interrupted` carries counts only
 (`sessions`, `interrupted`), never a screen or a session's text.
 
 ## 6. Safety
