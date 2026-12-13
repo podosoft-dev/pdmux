@@ -44,7 +44,8 @@ messaging a chat for every finished turn and every bell.
 
 The agent watches each session's output for the terminal notification sequences and reports
 them in its heartbeat (`heartbeat.notices`, at most 16 per beat): the session's key, the time,
-the source and the program's title and body.
+the source and the program's title and body (`SessionNotice` in `@pdmux/protocol`, capped by
+`SESSION_NOTICE_CAPS`).
 
 | `source` | Sequence | Text |
 |---|---|---|
@@ -58,15 +59,17 @@ the source and the program's title and body.
   language. An empty title becomes the session's name; a notice with no text at all (a bell)
   gets a sentence from pdmux's catalog. The API treats it as untrusted plain text: control
   characters and bidirectional overrides are removed again on the way in, the title is capped
-  at 120 characters and the body at 400, and nothing renders it as HTML or Markdown.
+  at 120 code points and the body at 400 (code points, as the protocol counts them), and nothing renders it as HTML or Markdown.
 - A notice for a session that the same heartbeat does not list is dropped. Delivery from the
   agent is at least once, so the API drops a repeat with the same host, session, time, source
   and text.
 - One noisy program cannot flood the feed: at most 30 items a minute per session; the rest are
   dropped and counted.
-- **tmux sessions** report what tmux passes through. tmux consumes OSC sequences itself, so a
-  tmux session can report the bell at most (and only where tmux forwards it); the full set
-  needs pdmux's own session engine.
+- **tmux sessions report only the bell** (`source: "bell"`), and at most one per tmux window
+  until someone looks at that window: tmux consumes the OSC sequences itself and keeps one bell
+  flag per window. The OSC sources need pdmux's own session engine.
+- A notice may name a session that ended after it was raised; the API keeps only notices whose
+  session the same heartbeat still lists.
 - The bell is a separate switch on each device, off by default: shells ring it often.
 
 ### The feed

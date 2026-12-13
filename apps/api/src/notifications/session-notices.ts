@@ -1,5 +1,5 @@
 import { stepFinished, type FinishMark } from "@pdmux/core";
-import type { AgentUsage, MuxSession } from "@pdmux/protocol";
+import type { AgentUsage, MuxSession, SessionNotice } from "@pdmux/protocol";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeLedger } from "./notice-ledger";
 import { sessionSubject, sessionTarget, usageSubject } from "./notice-subject";
@@ -84,7 +84,7 @@ export class SessionNotices {
     this.programs = options.programNotices === false ? null : new ProgramNotices(notices, this.now);
   }
 
-  async noteHeartbeat(host: NoticeHost, sessions: readonly MuxSession[], usage: readonly AgentUsage[], programNotices?: unknown): Promise<void> {
+  async noteHeartbeat(host: NoticeHost, sessions: readonly MuxSession[], usage: readonly AgentUsage[], programNotices?: readonly SessionNotice[]): Promise<void> {
     await this.noteSessions(host, sessions);
     await this.noteUsage(host, usage);
     await this.programs?.note(host, sessions, programNotices);

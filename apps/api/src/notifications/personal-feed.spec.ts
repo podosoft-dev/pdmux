@@ -6,7 +6,7 @@ import { noticeText } from "./notice-copy";
 import type { ObservedNotice } from "./notice-subject";
 import { PdmuxNotices } from "./pdmux-notices";
 import { PERSONAL_FEED_MAX, PersonalFeed, type PersonalNoticeInput } from "./personal-feed";
-import { PROGRAM_NOTICES_PER_MINUTE, plainText, readProgramNotices } from "./program-notices";
+import { PROGRAM_NOTICES_PER_MINUTE, PROGRAM_TITLE_MAX, plainText, readProgramNotices } from "./program-notices";
 import { SessionNotices } from "./session-notices";
 
 const T0 = Date.parse("2026-12-13T09:00:00Z");
@@ -174,6 +174,9 @@ describe("[TC-NEW-D5] program-raised notices", () => {
     expect(plainText("a\u001b[31mred\u0007‮ evil\nline", 120)).toBe("a [31mred evil line");
     expect(plainText("x".repeat(500), 400)).toHaveLength(400);
     expect(plainText(42, 10)).toBe("");
+    // Caps count code points, as the protocol's do: an emoji outside the BMP is one, never cut in half.
+    expect([...plainText("😀".repeat(130), PROGRAM_TITLE_MAX)]).toHaveLength(120);
+    expect(plainText("😀".repeat(130), PROGRAM_TITLE_MAX)).toBe("😀".repeat(120));
   });
 
   it("shows the program's words in both languages, the session name for an empty title, a sentence for a bell", async () => {

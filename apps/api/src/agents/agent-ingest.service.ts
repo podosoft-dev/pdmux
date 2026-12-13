@@ -1,5 +1,5 @@
 import { ProductLogger } from "../logging/product-logger";
-import { agentUpstreamSchema, safeParse, type AgentUpstream, type DispatchResult, type MuxSession, type AgentUsage } from "@pdmux/protocol";
+import { agentUpstreamSchema, safeParse, type AgentUpstream, type DispatchResult, type MuxSession, type AgentUsage, type SessionNotice } from "@pdmux/protocol";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { GitIngestService } from "../git/git-ingest.service";
 import { HostsService } from "../hosts/hosts.service";
@@ -29,8 +29,8 @@ export interface IngestDispatches {
 
 /** The session and usage detectors (`notifications/session-notices.ts`). */
 export interface IngestNotices {
-  /** `programNotices` is the beat's `notices`, unread: the detectors validate it themselves. */
-  noteHeartbeat(host: { id: string; label: string; organizationId: string }, sessions: MuxSession[], usage: AgentUsage[], programNotices?: unknown): Promise<void>;
+  /** `programNotices` is the beat's `notices` (`SessionNotice`), absent from agents older than the field. */
+  noteHeartbeat(host: { id: string; label: string; organizationId: string }, sessions: MuxSession[], usage: AgentUsage[], programNotices?: readonly SessionNotice[]): Promise<void>;
 }
 
 export class AgentIngestService {
@@ -118,8 +118,7 @@ export class AgentIngestService {
           this.logger.warn(`Check leases failed host=${hostId}: ${String(error)}`);
         });
         // Best effort too: a notification is never worth a heartbeat.
-        const programNotices = "notices" in frame.heartbeat ? frame.heartbeat.notices : undefined;
-        await this.notices?.noteHeartbeat(host, frame.heartbeat.sessions ?? [], frame.heartbeat.usage ?? [], programNotices).catch((error: unknown) => {
+        await this.notices?.noteHeartbeat(host, frame.heartbeat.sessions ?? [], frame.heartbeat.usage ?? [], frame.heartbeat.notices).catch((error: unknown) => {
           this.logger.warn(`Check session notices failed host=${hostId}: ${String(error)}`);
         });
         return { ok: true, type: "heartbeat", sampled: sample !== null };
