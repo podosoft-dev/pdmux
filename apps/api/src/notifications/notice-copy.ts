@@ -64,6 +64,8 @@ const en = {
     notification: {
       bell: "A program in the session {session} on {host} rang the bell.",
       message: "A program in the session {session} on {host} sent a notification.",
+      bellEnded: "A program in a session on {host} that has since ended rang the bell.",
+      messageEnded: "A program in a session on {host} that has since ended sent a notification.",
     },
   },
   usage: {
@@ -133,6 +135,8 @@ const ko: NoticeCopy = {
     notification: {
       bell: "{host} 호스트의 {session} 세션에서 프로그램이 벨을 울렸습니다.",
       message: "{host} 호스트의 {session} 세션에서 프로그램이 알림을 보냈습니다.",
+      bellEnded: "{host} 호스트의 이미 끝난 세션에서 프로그램이 벨을 울렸습니다.",
+      messageEnded: "{host} 호스트의 이미 끝난 세션에서 프로그램이 알림을 보냈습니다.",
     },
   },
   usage: {

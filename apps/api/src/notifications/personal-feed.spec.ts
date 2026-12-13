@@ -197,12 +197,28 @@ describe("[TC-NEW-D5] program-raised notices", () => {
     expect(bell?.text.ko.body).not.toBe(bell?.text.en.body);
   });
 
-  it("drops a notice for a session the beat does not list, and a repeat of one already shown", async () => {
+  it("[TC-NEW-D18] keeps a notice whose session already left the beat: the name last known, else the host's name", async () => {
+    const { feed, detector } = wired(() => T0);
+    // "make; notify; exit": the session was in the last beat and is gone from this one.
+    await detector.noteHeartbeat(HOST, [session("w1", "$1", "busy")], [], []);
+    await detector.noteHeartbeat(HOST, [], [], [
+      { session: "$1", at: T0, source: "osc9", body: "build done" },
+      { session: "$9", at: T0 + 1, source: "bell" },
+    ]);
+    const [ended, unknown] = feed.page("org-a", "e1.0").items;
+    expect(ended?.text.en).toEqual({ title: "w1", body: "build done" });
+    expect(ended?.session).toMatchObject({ key: "$1", name: "w1" });
+    expect(unknown?.text.en).toEqual({ title: "build-1", body: "A program in a session on build-1 that has since ended rang the bell." });
+    expect(unknown?.text.ko.body).toBe(fill(NOTICE_COPY.ko.session.notification.bellEnded, { host: "build-1" }));
+    expect(unknown?.session).toBeNull();
+  });
+
+  it("drops a repeat of one already shown", async () => {
     const { feed, detector } = wired(() => T0);
     const notice = { session: "$1", at: T0, source: "osc9", title: "Done" };
-    await detector.noteHeartbeat(HOST, [session("w1", "$1", "idle")], [], [notice, { ...notice, session: "$9" }]);
-    // At least once: the agent may send the same notice again on the next beat.
     await detector.noteHeartbeat(HOST, [session("w1", "$1", "idle")], [], [notice]);
+    // At least once: the agent may send the same notice again on the next beat.
+    await detector.noteHeartbeat(HOST, [], [], [notice]);
     expect(feed.page("org-a", "e1.0").items).toHaveLength(1);
   });
 
