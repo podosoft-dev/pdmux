@@ -5,7 +5,7 @@ import { getAuth } from "../auth/auth-provider";
 import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
 import { DesktopBridge, safeHeaders } from "./bridge";
 import type { DesktopClient } from "./desktop-client";
-import type { DesktopLinks } from "./desktop-links";
+import type { DesktopLinks, DesktopLinkState } from "./desktop-links";
 import type { DesktopService } from "./desktop.service";
 import type { DesktopRecord } from "./desktop-record.entity";
 import { hostRoute, metadataWrite } from "./host-route";
@@ -36,6 +36,8 @@ export class DesktopRouter {
   async forward(request: Request, parsedBody?: unknown): Promise<Response | undefined> {
     const url = new URL(request.url);
     const route = hostRoute(request.method, `${url.pathname}${url.search}`);
+    // A fleet manager's own control over a shared row's link, answered on this server.
+    if (/^\/hosts\/[0-9a-f-]{36}\/desktop-link$/i.test(url.pathname)) return undefined;
     const hostId = /^\/(?:hosts|terminal)\/([0-9a-f-]{36})(?:\/|$)/i.exec(url.pathname)?.[1];
     const session = hostId || route || metadataWrite(request.method, url.pathname) ? await this.service.pdmux.auth.requireSession(request) : null;
     if (!session) return undefined;
@@ -92,12 +94,18 @@ export class DesktopRouter {
       return item;
     };
     const translated = replace(value);
+    const link = path === `/hosts/${binding.hostId}` ? await this.linkField(binding.hostId) : {};
     const result = path === `/hosts/${binding.hostId}` && translated && typeof translated === "object" ? (this.client
       ? { ...translated, origin: { kind: "server", readOnly: false } }
-      : { ...translated, ...desktopManagedVersion(translated), origin: { kind: "desktop", readOnly: false, deviceId: binding.origin, direct: false } }) : translated;
+      : { ...translated, ...desktopManagedVersion(translated), origin: { kind: "desktop", readOnly: false, deviceId: binding.origin, direct: false, ...link } }) : translated;
     return Response.json(result, { status: response.status, headers: { "cache-control": "no-store" } });
   }
   private clientHostId(key: string): string | undefined { return this.client?.hostId(key); }
+  /** `origin.link` on the server: whether the row can be, is, or may not be linked. */
+  private async linkField(hostId: string | null): Promise<{ link?: DesktopLinkState }> {
+    if (!this.links || !hostId) return {};
+    return { link: (await this.links.states([hostId])).get(hostId) ?? "none" };
+  }
   /** The row's own agent (the desktop's server link) is connected to this server. */
   private direct(binding: DesktopRecord): boolean {
     return !this.client && binding.hostId !== null && this.service.pdmux.agentRegistry.isConnected(binding.hostId);
@@ -116,6 +124,8 @@ export class DesktopRouter {
   async views(session: AuthSession, hosts: Awaited<ReturnType<DesktopService["pdmux"]["hosts"]["list"]>>): Promise<object[]> {
     const rows = await this.service.bindings(session);
     const output: object[] = [];
+    const links = this.links ? await this.links.states(hosts.map(host => host.id)) : null;
+    const linkOf = (id: string) => links ? { link: links.get(id) ?? "none" } : {};
     for (const host of hosts) {
       const binding = rows.find(row => row.hostId === host.id && row.kind === "host");
       if (!binding) { if (!await this.service.hasForeignBinding(host.id)) output.push(host); continue; }
@@ -123,7 +133,7 @@ export class DesktopRouter {
       if (this.direct(binding)) {
         // Live state from the row its own agent reports to; what the desktop names it, from the sync.
         output.push({ ...host, ...syncedMetadata(binding.value), ...desktopManagedVersion(host), id: host.id,
-          origin: { kind: this.client ? "server" : "desktop", readOnly: !this.bridged(session, binding), deviceId: binding.origin, direct: true } });
+          origin: { kind: this.client ? "server" : "desktop", readOnly: !this.bridged(session, binding), deviceId: binding.origin, direct: true, ...linkOf(host.id) } });
         continue;
       }
       let view = binding.cachedView ?? { ...host, ...binding.value, services: host.services };
@@ -133,7 +143,7 @@ export class DesktopRouter {
         if (response.ok) { view = await response.json() as Record<string, unknown>; connected = true; await this.service.cacheView(binding, view); }
       } catch { /* Cached metadata remains usable while the original owner is offline. */ }
       output.push({ ...desktopHostView(view, connected), ...desktopManagedVersion(view), id: host.id,
-        origin: { kind: this.client ? "server" : "desktop", readOnly: !connected, deviceId: binding.origin, direct: false } });
+        origin: { kind: this.client ? "server" : "desktop", readOnly: !connected, deviceId: binding.origin, direct: false, ...linkOf(host.id) } });
     }
     return output;
   }

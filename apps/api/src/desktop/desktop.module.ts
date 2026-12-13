@@ -10,8 +10,8 @@ import { PDMUX } from "../pdmux/pdmux.services";
 import type { AuthSession } from "../auth/auth.service";
 import { DesktopRecord } from "./desktop-record.entity";
 import { DesktopConnection } from "./desktop-connection.entity";
-import { DesktopLink } from "./desktop-link.entity";
-import { DesktopLinks } from "./desktop-links";
+import { DesktopLink, DesktopLinkBlock } from "./desktop-link.entity";
+import { DesktopLinks, fleetManagerCheck } from "./desktop-links";
 import { DesktopService, hostsLockKey, prefsLockKey } from "./desktop.service";
 import { DesktopClient } from "./desktop-client";
 import { relayedNotice } from "./notice-relay";
@@ -20,8 +20,8 @@ import { DesktopRouter, desktopManagedVersion, requireCurrentScope } from "./des
 import { isDesktopRuntime, requireDesktopCapability } from "./local-auth";
 
 export const DESKTOP = Symbol("desktop") as ServiceKey<DesktopRouter>;
-export const DESKTOP_HTTP_ROUTES = ["GET /desktop/capabilities", "GET /desktop/context", "POST /desktop/sync", "GET /desktop/status", "POST /desktop/resolve", "PUT /desktop/appearance", "GET /desktop/agents", "GET /desktop/appearance", "GET /desktop/agents/:version", "GET /desktop/agents/:version/:file", "POST /desktop/agents/:version/prefetch", "POST /desktop/link", "DELETE /desktop/link"] as const;
-/** How often links whose desktop signed out are ended while their agent stays connected. */
+export const DESKTOP_HTTP_ROUTES = ["GET /desktop/capabilities", "GET /desktop/context", "POST /desktop/sync", "GET /desktop/status", "POST /desktop/resolve", "PUT /desktop/appearance", "GET /desktop/agents", "GET /desktop/appearance", "GET /desktop/agents/:version", "GET /desktop/agents/:version/:file", "POST /desktop/agents/:version/prefetch", "POST /desktop/link", "DELETE /desktop/link", "PUT /hosts/:hostId/desktop-link"] as const;
+/** How often links whose user was removed or lost fleet access are ended while their agent stays connected. */
 const LINK_SWEEP_MS = 60_000;
 
 const linkBody = t.Object({ deviceId: t.String({ pattern: "^[0-9a-fA-F-]{36}$" }), key: t.String({ minLength: 1, maxLength: 256 }) });
@@ -47,16 +47,14 @@ export const desktopModule: PodokitModule = {
       },
     }) : null;
     // The server link lives on the server only: a desktop runtime never hosts another desktop's agent.
-    const links = client ? null : new DesktopLinks(service, pdmux.dataSource.getRepository(DesktopRecord), pdmux.dataSource.getRepository(DesktopLink), async (id) => {
-      const auth = await getAuth().$context;
-      return (await auth.adapter.findOne({ model: "session", where: [{ field: "id", value: id }] })) !== null;
-    });
+    const links = client ? null : new DesktopLinks(service, pdmux.dataSource.getRepository(DesktopRecord), pdmux.dataSource.getRepository(DesktopLink),
+      pdmux.dataSource.getRepository(DesktopLinkBlock), fleetManagerCheck(async (model, where) => (await getAuth().$context).adapter.findOne<Record<string, unknown>>({ model, where })));
     const router = new DesktopRouter(service, client, links);
     if (links) {
       pdmux.hosts.setDesktopLinkPolicy(links);
       // Before the row and its tokens go: the link agent hears 4005, not 4004, and its later
       // reconnects keep getting the link's own refusal.
-      pdmux.hosts.addRemovingGuard(hostId => links.revokeHost(hostId));
+      pdmux.hosts.addRemovingGuard(hostId => links.removeHost(hostId));
       // Every view of a shared row, wherever it is read (list, detail, events, MCP), offers no update.
       pdmux.hosts.addViewExtension(async (_organizationId, views) => {
         const shared = await links.shared(views.map(view => view.id));
@@ -110,6 +108,12 @@ export const desktopModule: PodokitModule = {
         await router.links.revoke(session, body);
         return new Response(null, { status: 204 });
       }, { body: linkBody })
+      .put("/hosts/:hostId/desktop-link", async ({ request, params, body }) => {
+        const session = await pdmux.auth.requireSession(request); await requireCurrentScope(session);
+        if (!router.links) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+        await router.links.setAllowed(session, params.hostId, body.allowed);
+        return new Response(null, { status: 204 });
+      }, { params: t.Object({ hostId: t.String({ format: "uuid" }) }), body: t.Object({ allowed: t.Boolean() }) })
       .get("/desktop/agents", async () => Response.json(await agents.current()))
       .get("/desktop/appearance", async ({ request }) => {
         const session = await pdmux.auth.requireSession(request);

@@ -2,16 +2,40 @@ import { In, IsNull, type Repository } from "typeorm";
 import { desktopLinkRevoked } from "../agents/agent-disconnect.service";
 import type { AuthSession } from "../auth/auth.service";
 import { AppException } from "../common/app-exception";
-import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
+import { assertCanManageFleet, isAdmin, resolveScopeId } from "../fleet/session-scope";
 import type { Host } from "../hosts/host.entity";
 import type { DesktopLinkPolicy } from "../hosts/hosts.service";
 import { ProductLogger } from "../logging/product-logger";
-import type { DesktopLink } from "./desktop-link.entity";
+import type { DesktopLink, DesktopLinkBlock } from "./desktop-link.entity";
 import type { DesktopRecord } from "./desktop-record.entity";
 import type { DesktopService } from "./desktop.service";
 
-/** Whether a Better Auth session still exists: a desktop that signed out deleted it. */
-export type SessionAlive = (sessionId: string) => Promise<boolean>;
+/**
+ * Whether the user who made a link still exists and may still manage the fleet in its scope.
+ *
+ * ⚠ NOT WHETHER THEIR SIGN-IN SESSION IS ALIVE. Sessions expire after about a week without use,
+ * and the link is for a computer left on while the app is closed, for weeks if need be. Bound to
+ * the session, it would drop off on day eight with nobody able to bring it back remotely.
+ */
+export type LinkHolderAllowed = (userId: string, scopeId: string) => Promise<boolean>;
+
+/** What a host view says about a desktop-shared row's link. */
+export type DesktopLinkState = "none" | "ready" | "blocked";
+
+/** A read of one Better Auth row (`adapter.findOne`), so the check can be tested without auth. */
+export type AuthRowReader = (model: "user" | "member", where: { field: string; value: string }[]) => Promise<Record<string, unknown> | null>;
+
+/** The rule `assertCanManageFleet` applies to a session, applied to a stored user and scope. */
+export function fleetManagerCheck(find: AuthRowReader): LinkHolderAllowed {
+  return async (userId, scopeId) => {
+    const user = await find("user", [{ field: "id", value: userId }]);
+    if (!user || user.banned === true) return false;
+    if (scopeId.startsWith("personal:")) return scopeId === `personal:${userId}`;
+    if (!await find("member", [{ field: "organizationId", value: scopeId }, { field: "userId", value: userId }])) return false;
+    const role = user.role;
+    return isAdmin({ user: { id: userId, role: typeof role === "string" || Array.isArray(role) ? role as string | string[] : null } });
+  };
+}
 
 export interface DesktopLinkRequest { deviceId: string; key: string }
 
@@ -20,9 +44,11 @@ export interface DesktopLinkRequest { deviceId: string; key: string }
  * desktop shares, so the computer stays reachable while the desktop app is closed.
  *
  * Only the desktop that shares a row may link it, as the user who shared it. A link ends when the
- * desktop asks (`DELETE /desktop/link`), when a newer link replaces it, when the sign-in that asked
- * for it ends, and when the row is deleted. Every ending closes the link agent with 4005 and answers
- * its reconnects with `410 DESKTOP_LINK_REVOKED`, the one refusal on which it removes itself.
+ * desktop asks (`DELETE /desktop/link`, also at its sign-out), when a newer link replaces it, when
+ * the row is deleted, when the user who made it is removed or loses access to the fleet, and when a
+ * fleet manager blocks the row from the web (`PUT /hosts/:hostId/desktop-link`). Every ending closes
+ * the link agent with 4005 and answers its reconnects with `410 DESKTOP_LINK_REVOKED`, the one
+ * refusal on which it removes itself.
  */
 export class DesktopLinks implements DesktopLinkPolicy {
   private readonly logger = new ProductLogger(DesktopLinks.name);
@@ -31,7 +57,8 @@ export class DesktopLinks implements DesktopLinkPolicy {
     private readonly desktop: DesktopService,
     private readonly records: Repository<DesktopRecord>,
     private readonly links: Repository<DesktopLink>,
-    private readonly sessionAlive: SessionAlive,
+    private readonly blocks: Repository<DesktopLinkBlock>,
+    private readonly holderAllowed: LinkHolderAllowed,
   ) {}
 
   private get pdmux() { return this.desktop.pdmux; }
@@ -40,15 +67,14 @@ export class DesktopLinks implements DesktopLinkPolicy {
     assertCanManageFleet(session);
     const binding = await this.ownBinding(session, request);
     const hostId = binding.hostId!;
-    const sessionId = session.session.id;
-    if (typeof sessionId !== "string" || !sessionId) throw new AppException("DESKTOP_LINK_DENIED", "Sign in from the desktop app to link it", 403);
+    if (await this.blocks.exists({ where: { hostId } })) throw new AppException("DESKTOP_LINK_BLOCKED", "This computer was cut off from the server; a fleet manager can allow it again", 403);
     await this.revokeHost(hostId);
     // The configuration a link agent receives is built from these rows (see `mirrorChildren`).
     if (binding.value) await this.desktop.mirrorChildren(resolveScopeId(session), hostId, binding.value);
     const minted = await this.pdmux.agentTokens.issueLink(hostId, "desktop link");
     await this.links.save(this.links.create({
       tokenHash: minted.tokenHash, tokenId: minted.id, hostId, scopeId: resolveScopeId(session), userId: session.user.id,
-      deviceId: request.deviceId, recordKey: request.key, authSessionId: sessionId, revokedAt: null,
+      deviceId: request.deviceId, recordKey: request.key, revokedAt: null,
     }));
     return { hostId, token: minted.token };
   }
@@ -64,14 +90,43 @@ export class DesktopLinks implements DesktopLinkPolicy {
     for (const row of await this.links.find({ where: { hostId, revokedAt: IsNull() } })) await this.end(row, "it was replaced or its host removed");
   }
 
-  /** Ends the links whose desktop sign-in is gone. Their agents are closed at once. */
+  /** Ends the links whose user was removed or lost access. Their agents are closed at once. */
   async sweep(): Promise<number> {
     let ended = 0;
     for (const row of await this.links.find({ where: { revokedAt: IsNull() } })) {
-      if (await this.sessionAlive(row.authSessionId)) continue;
-      await this.end(row, "the desktop signed out"); ended += 1;
+      if (await this.holderAllowed(row.userId, row.scopeId)) continue;
+      await this.end(row, "its user lost access"); ended += 1;
     }
     return ended;
+  }
+
+  /**
+   * A fleet manager allows or cuts off a shared row's link from the web. Cutting off ends the live
+   * link and refuses new ones until allowed again, so the desktop cannot simply make another.
+   */
+  async setAllowed(session: AuthSession, hostId: string, allowed: boolean): Promise<void> {
+    assertCanManageFleet(session);
+    const scopeId = resolveScopeId(session);
+    await this.pdmux.hosts.get(scopeId, hostId);
+    if (!await this.isShared(hostId)) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+    if (allowed) { await this.blocks.delete({ hostId }); return; }
+    if (!await this.blocks.exists({ where: { hostId } })) await this.blocks.save(this.blocks.create({ hostId, scopeId, userId: session.user.id }));
+    for (const row of await this.links.find({ where: { hostId, revokedAt: IsNull() } })) await this.end(row, "a fleet manager cut it off");
+  }
+
+  /** The row is gone: its links end and its block goes with it. */
+  async removeHost(hostId: string): Promise<void> {
+    await this.revokeHost(hostId);
+    await this.blocks.delete({ hostId });
+  }
+
+  /** `blocked`, `ready` (a live link token exists) or `none`, for each shared row asked about. */
+  async states(hostIds: readonly string[]): Promise<Map<string, DesktopLinkState>> {
+    const states = new Map<string, DesktopLinkState>();
+    if (hostIds.length === 0) return states;
+    for (const row of await this.links.find({ where: { hostId: In([...hostIds]), revokedAt: IsNull() } })) states.set(row.hostId, "ready");
+    for (const row of await this.blocks.find({ where: { hostId: In([...hostIds]) } })) states.set(row.hostId, "blocked");
+    return states;
   }
 
   async admit(host: Host, tokenId: string): Promise<void> {
@@ -85,7 +140,7 @@ export class DesktopLinks implements DesktopLinkPolicy {
     // Same refusal as before the link existed: ordinary tokens never reach a shared row.
     if (!link || link.hostId !== host.id) throw new AppException("DESKTOP_OPERATION_DENIED", "Manage host credentials on its original backend", 403);
     if (link.revokedAt) throw desktopLinkRevoked();
-    if (!await this.sessionAlive(link.authSessionId)) { await this.end(link, "the desktop signed out"); throw desktopLinkRevoked(); }
+    if (!await this.holderAllowed(link.userId, link.scopeId)) { await this.end(link, "its user lost access"); throw desktopLinkRevoked(); }
   }
 
   /** Asked only for a token the gateway already refused: any link with this hash was revoked. */

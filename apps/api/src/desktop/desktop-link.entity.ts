@@ -20,8 +20,20 @@ export class DesktopLink {
   @Column({ type: "varchar", length: 128 }) userId!: string;
   @Column({ type: "varchar", length: 128 }) deviceId!: string;
   @Column({ type: "varchar", length: 256 }) recordKey!: string;
-  /** The desktop's sign-in that asked for the link. When it ends (sign-out), the link ends. */
-  @Column({ type: "varchar", length: 255 }) authSessionId!: string;
   @Column({ type: "timestamptz", nullable: true }) revokedAt!: Date | null;
+  @CreateDateColumn({ type: "timestamptz" }) createdAt!: Date;
+}
+
+/**
+ * A desktop-shared row whose link a fleet manager cut off from the web (a lost or stolen
+ * computer). While it exists the row's live link is ended and no new one can be made, so the
+ * desktop's next reconcile cannot quietly bring the computer back. It goes with the row.
+ */
+@Entity("desktop_link_blocks")
+export class DesktopLinkBlock {
+  @PrimaryColumn({ type: "uuid" }) hostId!: string;
+  @Column({ type: "varchar", length: 256 }) scopeId!: string;
+  /** Who blocked it, for the record. */
+  @Column({ type: "varchar", length: 128 }) userId!: string;
   @CreateDateColumn({ type: "timestamptz" }) createdAt!: Date;
 }

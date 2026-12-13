@@ -3,6 +3,7 @@ import type { Repository } from "typeorm";
 import type { AuthSession } from "../auth/auth.service";
 import type { PdmuxServices } from "../pdmux/pdmux.services";
 import { DesktopRouter } from "./desktop-router";
+import type { DesktopLinks } from "./desktop-links";
 import type { DesktopRecord } from "./desktop-record.entity";
 import { DesktopService } from "./desktop.service";
 
@@ -175,5 +176,30 @@ describe("[TC-NEW-B2-5] a shared host whose own agent is connected", () => {
     const away = routed(false).router;
     away.close();
     await expect(away.forward(new Request(`http://api.test/hosts/${HOST}/metrics`))).rejects.toMatchObject({ code: "DESKTOP_OFFLINE", statusCode: 503 });
+  });
+});
+
+describe("[TC-NEW-B2-8] a shared host's view says where its link stands", () => {
+  function routedWith(connected: boolean, states: Map<string, string>): DesktopRouter {
+    const native = { id: HOST, label: "desktop:placeholder", agentVersion: "0.1.46", online: connected, connected, sessions: [], services: [] };
+    const pdmux = {
+      auth: { requireSession: async () => session("owner", "") },
+      hosts: { get: async () => native, getView: async () => native },
+      agentRegistry: { isConnected: () => connected },
+    } as unknown as PdmuxServices;
+    const record = { id: "r1", kind: "host", hostId: HOST, origin: "laptop", key: "host:laptop:abc", userId: "owner", connectionKey: "", value: { label: "Studio Mac" }, cachedView: { id: "abc", label: "Studio Mac" } };
+    const records = { find: async () => [record], exist: async () => true, update: async () => undefined } as unknown as Repository<DesktopRecord>;
+    return new DesktopRouter(new DesktopService(pdmux, records), null, { states: async () => states } as unknown as DesktopLinks);
+  }
+  const origin = async (router: DesktopRouter) => ((await (await router.forward(new Request(`http://api.test/hosts/${HOST}`)))!.json()) as { origin: unknown }).origin;
+
+  it("is ready with a live link token, blocked when cut off, none otherwise", async () => {
+    expect(await origin(routedWith(true, new Map([[HOST, "ready"]])))).toEqual({ kind: "desktop", readOnly: true, deviceId: "laptop", direct: true, link: "ready" });
+    expect(await origin(routedWith(false, new Map([[HOST, "blocked"]])))).toEqual({ kind: "desktop", readOnly: true, deviceId: "laptop", direct: false, link: "blocked" });
+    expect(await origin(routedWith(false, new Map()))).toEqual({ kind: "desktop", readOnly: true, deviceId: "laptop", direct: false, link: "none" });
+  });
+
+  it("leaves the web's block switch to this server, not the desktop", async () => {
+    expect(await routedWith(false, new Map()).forward(new Request(`http://api.test/hosts/${HOST}/desktop-link`, { method: "PUT" }))).toBeUndefined();
   });
 });
