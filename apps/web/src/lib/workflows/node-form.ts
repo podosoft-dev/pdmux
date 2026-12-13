@@ -25,11 +25,13 @@ import {
   type WorkflowNode,
   workflowLanguage,
 } from "@pdmux/core";
+import { DISPATCH_KEYS } from "@pdmux/protocol";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
+import { issueField } from "./graph";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "options" | "judgeChoices" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices";
 
 export interface FieldSpec {
   name: string;
@@ -55,7 +57,7 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   if (name === "hostId") return "host";
   if (name === "tags") return "tags";
   // Keys are short names that hold no comma, typed in order: `down, down, enter`.
-  if (name === "keys" && type === "agent.answer") return "tags";
+  if (name === "keys" && type === "agent.answer") return "keys";
   switch (field.kind) {
     case "sessionRef":
       return "session";
@@ -257,6 +259,40 @@ export function tagsOf(text: string): string[] {
   return text.split(",").map((tag) => tag.trim()).filter((tag) => tag.length > 0);
 }
 
+/**
+ * An answer's keys as typed: separated by commas, in lower case, so `Enter` is the `enter`
+ * the agent presses. A name that is still not a key is kept, so the parser names it.
+ */
+export function answerKeysOf(text: string): string[] {
+  return tagsOf(text).map((key) => key.toLowerCase());
+}
+
+/**
+ * The keys an answer may press, for the hint under the field. The list is the protocol's
+ * own, so a key the agent learns to press is offered here without a second copy; a run of
+ * three or more consecutive digits reads as one range.
+ */
+export function answerKeyNames(keys: readonly string[] = DISPATCH_KEYS): string {
+  const names: string[] = [];
+  let digits: string[] = [];
+  const flush = (): void => {
+    names.push(...(digits.length > 2 ? [`${digits[0]}\u2013${digits.at(-1)}`] : digits));
+    digits = [];
+  };
+  for (const key of keys) {
+    const last = digits.at(-1);
+    if (/^\d$/.test(key) && (last === undefined || Number(key) === Number(last) + 1)) {
+      digits.push(key);
+      continue;
+    }
+    flush();
+    if (/^\d$/.test(key)) digits.push(key);
+    else names.push(key);
+  }
+  flush();
+  return names.join(", ");
+}
+
 type Copy = Messages["workflows"];
 
 /** The constraint a field's spec states, for the hint under it. */
@@ -278,6 +314,33 @@ export function issueText(issue: Pick<WorkflowIssue, "code">, copy: Copy, field?
   if (issue.code !== "FIELD_INVALID" || !field) return sentence;
   const constraint = constraintText(field, copy);
   return constraint ? `${sentence} ${constraint}` : sentence;
+}
+
+/** The key an issue says is not allowed, when it is about one item of an answer's keys. */
+function badKeyOf(issue: Pick<WorkflowIssue, "code" | "path">, keys: unknown): string | undefined {
+  if (issue.code !== "FIELD_INVALID" || !Array.isArray(keys)) return undefined;
+  const index = /\.config\.keys\[(\d+)\]$/.exec(issue.path)?.[1];
+  const key: unknown = index === undefined ? undefined : keys[Number(index)];
+  return typeof key === "string" ? key : undefined;
+}
+
+/**
+ * What a field's problems say, each sentence once. The parser checks an answer's keys one
+ * by one and reports every key it refuses; the person is told the first of them by name,
+ * once, instead of reading the same sentence for each.
+ */
+export function fieldMessages(issues: readonly Pick<WorkflowIssue, "code" | "path">[], node: Pick<WorkflowNode, "type" | "config">, name: string, copy: Copy): string[] {
+  const field = WORKFLOW_NODE_TYPES[node.type]?.fields[name];
+  const own = issues.filter((issue) => issueField(issue) === name);
+  const keys = node.type === "agent.answer" && name === "keys" ? node.config.keys : undefined;
+  const messages: string[] = [];
+  const say = (message: string): void => {
+    if (!messages.includes(message)) messages.push(message);
+  };
+  const badKey = own.map((issue) => badKeyOf(issue, keys)).find((key) => key !== undefined);
+  if (badKey !== undefined) say(fmt(copy.sheet.keyNotAllowed, { key: badKey }));
+  for (const issue of own) if (badKeyOf(issue, keys) === undefined) say(issueText(issue, copy, field));
+  return messages;
 }
 
 /** A field's label: the node type's own word for it where it means something else there, else the shared one. */

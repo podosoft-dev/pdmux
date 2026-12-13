@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { isTriggerType, WORKFLOW_NODE_TYPES, type WorkflowNode } from "@pdmux/core";
+  import { isTriggerType, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -32,12 +32,15 @@
   import { changeTrigger, issueField, NODE_TYPE_ORDER, replaceNode } from "../graph";
   import { nodeIcon } from "../node-icons";
   import {
+    answerKeyNames,
+    answerKeysOf,
     approvalLanguages,
     choicesOf,
     choicesText,
     configWith,
     constraintText,
     fieldLabel as fieldLabelOf,
+    fieldMessages,
     issueText,
     linesOf,
     nodeFields,
@@ -135,8 +138,7 @@
   const TYPED_WIDGETS = new Set(["text", "textarea", "number", "lines", "tags"]);
 
   function fieldProblems(name: string): string[] {
-    const spec = node ? WORKFLOW_NODE_TYPES[node.type]?.fields[name] : undefined;
-    return problems.filter((issue) => issueField(issue) === name).map((issue) => issueText(issue, copy, spec));
+    return node ? fieldMessages(problems, node, name, copy) : [];
   }
 
   function fieldLabel(name: string): string {
@@ -323,6 +325,9 @@
   {:else if spec.widget === "tags"}
     <Input {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} onchange={(event) => setField(spec.name, tagsOf(event.currentTarget.value))} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs">{copy.sheet.commaSeparated}</p>
+  {:else if spec.widget === "keys"}
+    <Input {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} autocapitalize="none" autocomplete="off" spellcheck={false} onchange={(event) => setField(spec.name, answerKeysOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+    <p class="text-muted-foreground text-xs" data-testid="workflow-field-keys-hint">{fmt(copy.sheet.keysHint, { keys: answerKeyNames() })}</p>
   {:else if spec.widget === "select"}
     <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
       <Select.Trigger {id} class="w-full" data-testid="workflow-field-select">{text(value) ? valueLabel(spec.name, text(value)) : copy.sheet.unset}</Select.Trigger>

@@ -1,4 +1,5 @@
 import { parseWorkflow, WORKFLOW_SCHEMA, WORKFLOW_TRIGGER_EVENTS, type WorkflowDefinition } from "@pdmux/core";
+import { DISPATCH_KEYS } from "@pdmux/protocol";
 import { describe, expect, it } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
@@ -15,7 +16,7 @@ import {
   removeNodes,
   setEdgeCondition,
 } from "../src/lib/workflows/graph";
-import { approvalLanguages, choicesOf, choicesText, conditionLabel, configWith, fieldLabel, issueText, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
+import { answerKeyNames, answerKeysOf, approvalLanguages, choicesOf, choicesText, conditionLabel, configWith, fieldLabel, fieldMessages, issueText, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
 import { COLUMN_GAP, edgePrimacy, mainPath, NODE_WIDTH, ROW_GAP, roundedPath, routeEdges, routePoints, type EdgeRoute } from "../src/lib/workflows/layout";
 import { NODE_ICONS } from "../src/lib/workflows/node-icons";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
@@ -161,7 +162,7 @@ describe("[TC-PDFLOW-014] the settings form reads the node spec", () => {
 describe("[TC-PDFLOW-057] answering a dialog in the editor", () => {
   it("offers a number, keys as a list, the text and a time limit, in the node's own words", () => {
     const widgets = Object.fromEntries(nodeFields("agent.answer").map((spec) => [spec.name, spec.widget]));
-    expect(widgets).toEqual({ session: "session", choice: "choices", keys: "tags", text: "textarea", submit: "switch", timeoutSec: "number" });
+    expect(widgets).toEqual({ session: "session", choice: "choices", keys: "keys", text: "textarea", submit: "switch", timeoutSec: "number" });
     expect(fieldLabel("agent.answer", "text", english.workflows)).toBe("Text to type");
     expect(fieldLabel("agent.prompt", "text", english.workflows)).toBe("Prompt");
     expect(fieldLabel("agent.answer", "choice", korean.workflows)).toBe(korean.workflows.fields.choice);
@@ -179,6 +180,28 @@ describe("[TC-PDFLOW-057] answering a dialog in the editor", () => {
     expect(nodeSummary(node, english.workflows, "en")).toBe("#2 · because it is");
     expect(nodeSummary({ ...node, config: { keys: ["escape"] } }, english.workflows, "en")).toBe("escape");
     expect(nodeSummary({ ...node, config: { choice: [1, 3] } }, english.workflows, "en")).toBe("#1, 3");
+  });
+
+  it("lists the keys it may press from the protocol, reads them in any case, and names the first it refuses once", () => {
+    // The hint is the protocol's list, so a key added there is offered without a second copy.
+    const names = answerKeyNames();
+    for (const key of DISPATCH_KEYS.filter((name) => !/^\d$/.test(name))) expect(names.split(", "), key).toContain(key);
+    expect(names).toContain("0\u20139");
+    expect(english.workflows.sheet.keysHint.replace("{keys}", names)).toContain("ctrl-c");
+    expect(answerKeyNames(["enter", "1", "2", "y"])).toBe("enter, 1, 2, y");
+    // Typed with a capital, as a phone does on its own.
+    expect(answerKeysOf(" Down, Enter ,ESCAPE")).toEqual(["down", "enter", "escape"]);
+
+    const typed = answerKeysOf("down, return, Enter, home");
+    const node = { id: "reply", type: "agent.answer", config: { keys: typed }, position: at };
+    const parsed = parseWorkflow({ ...base(), nodes: [...base().nodes, node] });
+    expect(parsed.ok).toBe(false);
+    const issues = parsed.ok ? [] : parsed.issues;
+    expect(issues.filter((issue) => issue.path.includes(".config.keys[")).length).toBe(2);
+    expect(fieldMessages(issues, node, "keys", english.workflows)).toEqual(["\u201creturn\u201d is not a key this step can press."]);
+    expect(fieldMessages(issues, node, "keys", korean.workflows)).toEqual([korean.workflows.sheet.keyNotAllowed.replace("{key}", "return")]);
+    // Any other field reads as before, each sentence once.
+    expect(fieldMessages(issues, node, "text", english.workflows)).toEqual([]);
   });
 
   it("reads a choice as one number, or one per question", () => {
