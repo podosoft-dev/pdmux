@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron } from "playwright";
+import { quitElectron } from "./electron-quit.mjs";
 import { fixtureNativeEngines, fixtureNativeSessions, stopFixtureNativeSessions } from "./native-session-fixture.mjs";
 
 // [TC-PDDESKTOP-025] [TC-PDDESKTOP-026] [TC-PDDESKTOP-027] Real Electron, preload, local persistence, settings navigation,
@@ -50,7 +51,8 @@ try {
   assert.equal((await page.evaluate(() => window.pdmuxDesktop.preferences.read())).fontSize, 18);
   await page.waitForFunction(() => getComputedStyle(document.querySelector(".xterm-rows")).fontSize === "18px");
   assert.equal(JSON.parse(await readFile(join(profile, "terminal-preferences.json"), "utf8")).fontSize, 18);
-  await application.close(); application = undefined;
+  assert.deepEqual(await quitElectron(application), { code: 0, signal: null }, "the app quits cleanly before the relaunch");
+  application = undefined;
   page = await launch();
   assert.equal((await page.evaluate(() => window.pdmuxDesktop.preferences.read())).fontSize, 18);
   for (const session of original) assert.equal(engines.flatMap(fixtureNativeSessions).find(row => row.id === session.id)?.pid, session.pid);
@@ -113,7 +115,7 @@ try {
   await writeFile(join(directory, "result.json"), JSON.stringify({ ...result, nativeSessionsPreserved: true, persistenceAcrossLaunches: true, accountMenusVerifiedWithRendererFixture: true, untrustedWindowRejected: true, defaultBrowserHandoffVerifiedWithOsStub: true }, null, 2));
   console.log(JSON.stringify({ result: "passed", checks: ["settings-dialog", "native-session-preservation", "persistence", "profile-menus", "default-browser-handoff", "IPC-origin-guard"] }));
 } finally {
-  await application?.close().catch(() => {});
+  if (application) await quitElectron(application).catch(() => {});
   await stopFixtureNativeSessions(profile).catch(() => {});
   await rm(root, { recursive: true, force: true });
 }
