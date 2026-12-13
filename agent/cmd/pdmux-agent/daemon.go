@@ -6,6 +6,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
 	"github.com/podosoft-dev/pdmux/agent/internal/agent"
 	"github.com/podosoft-dev/pdmux/agent/internal/cli"
+	"github.com/podosoft-dev/pdmux/agent/internal/config"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	"github.com/podosoft-dev/pdmux/agent/internal/session"
 	"github.com/podosoft-dev/pdmux/agent/internal/update"
@@ -32,6 +33,9 @@ import (
 //     argument to agent.New and the terminals it reports belong to the agent
 //     built from it.
 func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
+	if cfg.Role == config.RoleLink {
+		return runLink(ctx, cfg)
+	}
 	updater := update.New(update.Options{
 		ServerURL: cfg.URL,
 		Token:     cfg.Token,

@@ -170,6 +170,7 @@ Usage:
   pdmux-agent instances [--json]
   pdmux-agent session new|attach|list|history|terminate [name] [--config <path>]
   pdmux-agent hooks install|status|uninstall [--provider <cli>] [--project <dir>]
+  pdmux-agent link install|remove|status --config <path> [--name <instance>] [--json]
 
 Commands:
   run       Connect to the server and keep reporting (foreground; use a service
@@ -196,6 +197,14 @@ Commands:
             For Claude Code it also wraps your status line, the only place
             Claude reports its plan limits (` + "`pdmux-agent usage statusline`" + `),
             and uninstall puts your own status line back.
+  link      Run this computer's server link as a per-user background service
+            (systemd --user, a LaunchAgent, or a start at logon on Windows).
+            The config names "role": "link" and usually the "sessionRoot" of the
+            desktop's agent; the token is read from that file only. install
+            copies this binary beside the config, writes the service and starts
+            it (again: an in-place upgrade); remove stops and deletes it and
+            leaves running sessions alone; status prints installed, running and
+            connected.
   verify    Dial the server and exit 0 only if it answered with a welcome frame.
   instances List every agent installed on this machine — its config, its service
             unit and whether a server has ever accepted it — and flag what does

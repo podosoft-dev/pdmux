@@ -7,12 +7,14 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/config"
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/session"
+	"github.com/podosoft-dev/pdmux/agent/internal/state"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
@@ -101,6 +103,8 @@ type Deps struct {
 	Probe           func(ctx context.Context, url, token string) ProbeResult
 	// InstallIO applies an install plan; nil writes to the real filesystem.
 	InstallIO *InstallIO
+	// LinkSystem runs `link` commands; nil acts on this machine.
+	LinkSystem *LinkSystem
 	// Daemon runs the agent for `run`.
 	Daemon DaemonFunc
 }
@@ -148,6 +152,9 @@ func Main(ctx context.Context, argv []string, deps Deps) int {
 	}
 	if len(argv) > 0 && argv[0] == "hooks" {
 		return commandHooks(argv[1:], deps)
+	}
+	if len(argv) > 0 && argv[0] == "link" {
+		return commandLink(argv[1:], deps)
 	}
 	if len(argv) > 0 && argv[0] == "usage" {
 		return commandUsage(argv[1:], deps)
@@ -232,6 +239,17 @@ func commandRun(ctx context.Context, args Args, deps Deps) int {
 		return exitFailed
 	}
 
+	if resolved.Role == config.RoleLink && resolved.ConfigPath != "" {
+		// The link keeps its own state (link.json, the update lock, its pid) beside
+		// its config, never the embedded agent's. Derived here rather than set by
+		// the service, because a Windows start at logon cannot set a variable.
+		// An operator's PDMUX_STATE_DIR still wins.
+		if deps.Env[state.EnvStateDir] == "" {
+			absolute, _ := filepath.Abs(resolved.ConfigPath)
+			resolved.ConfigPath = absolute
+			_ = os.Setenv(state.EnvStateDir, LinkStateDir(absolute))
+		}
+	}
 	logger.Info("Starting agent", log.F("version", AgentVersion), log.F("host", hostnameFor(resolved)))
 	err = deps.Daemon(ctx, DaemonConfig{
 		URL:      url,
