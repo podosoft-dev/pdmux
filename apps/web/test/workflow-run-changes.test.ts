@@ -89,7 +89,7 @@ describe("[TC-PDFLOW-061] a cancel that interrupted the AI CLIs, in the timeline
       ],
     };
     const title = (id: string): string => id;
-    expect(changeText(cancel, title, copy)).toBe("Ada cancelled the run and stopped the AI programs' work in 1 of 3 sessions");
+    expect(changeText(cancel, title, copy)).toBe("Ada cancelled the run and stopped the coding CLI's work in 1 of 3 sessions");
     const ko = korean.workflows as unknown as Messages["workflows"];
     expect(changeText(cancel, title, ko)).not.toMatch(/\{|cancel/);
     expect(changedNodes([cancel]).size).toBe(0);
@@ -105,10 +105,26 @@ describe("[TC-PDFLOW-061] a cancel that interrupted the AI CLIs, in the timeline
       ],
     };
     const title = (id: string): string => id;
-    expect(changeText(cancel, title, copy)).toBe("Ada cancelled the run and stopped the AI programs' work in 1 of 3 sessions; 1 did not answer in time and may still stop");
+    expect(changeText(cancel, title, copy)).toBe("Ada cancelled the run and stopped the coding CLI's work in 1 of 3 sessions; 1 did not answer in time and may still stop");
     const ko = korean.workflows as unknown as Messages["workflows"];
     const words = ko.runView.changes as Record<string, string>;
     expect(changeText(cancel, title, ko)).toBe(words.cancelUnconfirmed?.replace("{name}", "Ada").replace("{stopped}", "1").replace("{sessions}", "3").replace("{unconfirmed}", "1"));
     expect(changeText(cancel, title, ko)).not.toMatch(/\{|cancel/);
+  });
+
+  it("names the program as the editor does, and says the turn stops in every session the run still holds", () => {
+    for (const catalog of [english, korean]) {
+      const words = catalog.workflows;
+      // The palette's group names the program; the settings screen keeps its own title.
+      const program = words.editor.groups.agent.toLowerCase();
+      const settingsTab = catalog.aiPrograms.title.toLowerCase().replace(/s$/, "");
+      const cancelCopy = [words.runView.cancelInterrupt, words.settings.onCancelValues.interrupt, words.settings.onCancelHelp, words.runView.changes.cancel, words.runView.changes.cancelUnconfirmed];
+      for (const text of cancelCopy) expect(text.toLowerCase(), text).toContain(program);
+      const elsewhere = Object.values(words.issues).map((text) => text.toLowerCase().replaceAll(words.sheet.programSettings.toLowerCase(), ""));
+      for (const text of [...cancelCopy.map((entry) => entry.toLowerCase()), ...elsewhere]) expect(text, text).not.toContain(settingsTab);
+    }
+    // Not "the programs this run started": the engine stops the turn in each session it still holds.
+    expect(english.workflows.runView.cancelInterrupt).not.toMatch(/started/);
+    expect(english.workflows.settings.onCancelHelp).toMatch(/each session the run still holds/);
   });
 });
