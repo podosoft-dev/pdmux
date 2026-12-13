@@ -99,7 +99,7 @@
       />
     </div>
     {#if !desktop && showPermission}
-      <div class="border-line-soft grid gap-1.5 border-t pt-4" data-testid="notice-permission" data-permission={permission} data-urgent={urgent}>
+      <div class="border-border grid gap-1.5 border-t pt-4" data-testid="notice-permission" data-permission={permission} data-urgent={urgent}>
         <div class="flex items-center gap-2">
           <span class="text-ui font-medium">{copy.permission.title}</span>
           <StatusChip kind={permissionKind}>{copy.permission.state[permission]}</StatusChip>
@@ -113,7 +113,7 @@
 
   <Card.Root><Card.Content class="grid gap-0">
     <h3 class="text-ui pb-2 font-medium">{copy.kindsTitle}</h3>
-    <ul class="divide-line-soft divide-y" data-testid="notice-kinds">
+    <ul class="divide-border divide-y" data-testid="notice-kinds">
       {#each NOTICE_SETTING_KINDS as kind (kind)}
         <li class="flex items-start gap-3 py-3" data-notice-kind={kind}>
           <div class="grid min-w-0 flex-1 gap-0.5">
