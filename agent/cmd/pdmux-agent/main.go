@@ -16,9 +16,19 @@ import (
 	"syscall"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/cli"
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+// run is the whole entry, apart from the exit, so a test can drive it as the
+// agent's main and see what its children inherit (TC-PDAGENT-133).
+func run(args []string) int {
+	// First, for every subcommand: nothing the launcher left open may reach the
+	// session engine or a shell (internal/sys, TC-PDAGENT-133).
+	sys.SealInheritedDescriptors()
 	// NotifyContext, not a handler that calls os.Exit: everything the agent owns —
 	// child processes in a PTY, a socket the server watches — is torn down by the
 	// cancellation travelling down to the daemon, and a bare exit would leave the
@@ -27,13 +37,13 @@ func main() {
 	defer stop()
 	// Embedded agents are supervised by Electron through a lifetime pipe. EOF
 	// cancels the daemon even when the parent crashes, without touching host agents.
-	if os.Getenv("PDMUX_DESKTOP_AGENT") == "1" && (len(os.Args) < 2 || os.Args[1] != "session") {
+	if os.Getenv("PDMUX_DESKTOP_AGENT") == "1" && (len(args) < 1 || args[0] != "session") {
 		go func() { _, _ = io.Copy(io.Discard, os.Stdin); stop() }()
 	}
 
-	os.Exit(cli.Main(ctx, os.Args[1:], cli.Deps{
+	return cli.Main(ctx, args, cli.Deps{
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
 		Daemon: runDaemon,
-	}))
+	})
 }

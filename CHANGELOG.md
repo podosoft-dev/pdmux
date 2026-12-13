@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Programs in a terminal no longer hold the desktop app's internal sockets and files. The agent
+  passed everything it inherited from the app to the session engine and to every shell, so
+  whoever launched the app never saw its pipes close while a session lived. Agent 0.1.45 stops
+  passing them on. It applies to sessions started after the agent update; a session engine
+  that is already running keeps what it already holds until it ends.
 - PodoKit 1.13.1. A page whose session or site-settings lookup was rate-limited answers `429` with
   the wait the API gave, instead of `503 Service temporarily unavailable`; an outage still answers
   `503`. The session read behind every page is no longer limited twice: Better Auth's own limiter
