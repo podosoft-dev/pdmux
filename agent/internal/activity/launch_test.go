@@ -39,6 +39,18 @@ func TestLaunch(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAUTO-035] plan mode resolves like acceptEdits, and a profile without it refuses", func(t *testing.T) {
+		got, err := launchOf(t, "claude").Argv("opus", "", "plan")
+		if want := []string{"claude", "--model", "opus", "--permission-mode", "plan"}; err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("claude plan: %q, %v", got, err)
+		}
+		for _, id := range []string{"codex", "opencode"} {
+			if _, err := launchOf(t, id).Argv("", "", "plan"); err == nil || err.Error() != "LAUNCH_PERMISSION_UNSUPPORTED" {
+				t.Fatalf("%s plan: %v", id, err)
+			}
+		}
+	})
+
 	t.Run("[TC-PDAUTO-007] a value outside one shell word, or an option the CLI lacks, is refused", func(t *testing.T) {
 		claude := launchOf(t, "claude")
 		for _, model := range []string{"opus; rm -rf ~", "$(id)", "a b", "`id`", "o'pus", "x\ny"} {

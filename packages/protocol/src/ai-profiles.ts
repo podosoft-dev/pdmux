@@ -101,6 +101,8 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 			effort: ['--effort', '{}'],
 			permission: [
 				{ mode: 'acceptEdits', args: ['--permission-mode', 'acceptEdits'] },
+				// Claude Code documents `plan` as a `--permission-mode` value (docs read 2026-12-13).
+				{ mode: 'plan', args: ['--permission-mode', 'plan'] },
 				{ mode: 'bypass', args: ['--dangerously-skip-permissions'] },
 			],
 			enterDelayMs: 250,
