@@ -78,7 +78,7 @@ describe("[TC-PDFLOW-027] an organization's AI programs reach its agents", () =>
     ]);
     expect(catalog.map((program) => [program.id, program.source])).toEqual([["claude", "builtin"], ["codex", "override"], ["opencode", "builtin"], ["gemini", "builtin"], ["zed-ai", "custom"]]);
     expect(catalog[1]).toMatchObject({ label: "Codex (pinned)", effort: false, models: ["o3"], detects: true });
-    expect(catalog[0]).toMatchObject({ effort: true, efforts: ["low", "medium", "high", "xhigh", "max"], permissions: ["acceptEdits", "bypass"] });
+    expect(catalog[0]).toMatchObject({ effort: true, efforts: ["low", "medium", "high", "xhigh", "max"], permissions: ["acceptEdits", "plan", "bypass"] });
     expect(catalog[3]).toMatchObject({ id: "gemini", startable: false });
     expect(catalog[4]).toMatchObject({ detects: false, startable: true });
   });
