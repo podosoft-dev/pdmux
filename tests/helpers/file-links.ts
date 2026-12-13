@@ -131,11 +131,53 @@ export async function printPathsDetached(page: Page, host: HostRow): Promise<Loc
   return surface;
 }
 
-/** Focus the pane, then have its shell write the fixture files and print their paths. */
-async function writeFixture(page: Page, surface: Locator, phone: boolean): Promise<void> {
+/**
+ * Close the file viewer if it is open, and only then.
+ *
+ * ⚠ AN ESCAPE THE TERMINAL GETS IS TYPED INTO THE WORKER'S SHELL, and the shell outlives the test.
+ * Readline holds a lone ESC as the start of a Meta key, so the next test's first key completes it:
+ * `[TC-PDFILE-054]` pressed Escape in its `finally` after the viewer had closed, and the phone spec
+ * that ran next in the same session typed `cd ~ && …`, which readline read as `ESC c`
+ * (capitalize-word) and `d ~ && …` (2026-12-13 full run). An Escape that closes the viewer does not
+ * reach the terminal; one pressed after it does.
+ */
+export async function closeViewer(page: Page): Promise<void> {
+  if (await page.getByTestId("file-viewer").isVisible().catch(() => false)) {
+    await page.keyboard.press("Escape").catch(() => undefined);
+  }
+}
+
+/**
+ * Wait until keys typed into the pane reach the shell, and start from a known line editor.
+ *
+ * ⚠ THE XTERM IS NOT THE TERMINAL. It is drawn, and takes focus, before the relay socket is open,
+ * and the relay drops a key typed while its socket is away (`terminal-relay.ts`). With the socket
+ * held back 2.5 s, typing as soon as `.xterm-rows` was visible lost the whole line three times in
+ * three. So wait for the host's screen to arrive (an attached pane shows the session's screen; a
+ * fresh xterm shows nothing) and for the pane's "Reconnecting" line to be gone.
+ *
+ * ⚠ THEN CTRL-L, BECAUSE THE SESSION KEEPS THE LINE EDITOR'S STATE BETWEEN TESTS. A stray Escape
+ * (see `closeViewer`) waits in readline for its second key. Ctrl-L is clear-screen alone and
+ * clear-display after a pending Escape (bash 5.2: `"\C-l"`, `"\e\C-l"`), so either way readline is
+ * back in its base keymap before the first typed key, and keys are read in the order they were sent,
+ * so nothing has to be waited for after it. Not Ctrl-C: it works through a signal, and the keys
+ * sent right after it race the shell's handling of it (six lines in eight did not run as typed).
+ */
+async function readyToType(page: Page, surface: Locator, phone: boolean): Promise<void> {
+  const pane = surface.locator("xpath=ancestor::*[@data-pdmux-pane][1]");
+  await expect
+    .poll(async () => (await surface.innerText()).trim().length, { message: "the host's screen reached the pane", timeout: 30_000 })
+    .toBeGreaterThan(0);
+  await expect(pane.locator(".pdmux-transport-note"), "the pane's relay is open").toHaveCount(0, { timeout: 30_000 });
   if (phone) await surface.tap();
   else await surface.click();
   await expect.poll(() => page.evaluate(() => document.activeElement?.className ?? ""), { timeout: 10_000 }).toContain("xterm-helper-textarea");
+  await page.keyboard.press("Control+L");
+}
+
+/** Focus the pane, then have its shell write the fixture files and print their paths. */
+async function writeFixture(page: Page, surface: Locator, phone: boolean): Promise<void> {
+  await readyToType(page, surface, phone);
 
   const dir = fixtureDir();
   const make = [

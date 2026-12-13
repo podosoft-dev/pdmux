@@ -3,7 +3,7 @@ import { writeLayout } from "../helpers/pdmux-layout";
 import { mockAppearance } from "../helpers/appearance";
 import { text } from "../helpers/catalogue";
 import { expectControlsInside } from "../helpers/geometry";
-import { PRINTED, breakFile, clickLink, filesHost, fixtureDir, mockResolve, printPaths, printPathsDetached, removeFixture, textPoint, underlined } from "../helpers/file-links";
+import { PRINTED, breakFile, clickLink, closeViewer, filesHost, fixtureDir, mockResolve, printPaths, printPathsDetached, removeFixture, textPoint, underlined } from "../helpers/file-links";
 
 /**
  * A path a terminal printed opens the file in the viewer (the file-links contract, §5 and §6).
@@ -129,7 +129,7 @@ test("[TC-PDFILE-050] a printed path opens the file at its line, and the keyboar
     await expect(dock).toContainText(`${fixtureDir()}`);
     await expect(dock).toContainText("export const line1 = 1;");
   } finally {
-    await page.keyboard.press("Escape").catch(() => undefined);
+    await closeViewer(page);
     await writeLayout(request, saved);
     await removeFixture(page, host.id);
   }
@@ -156,7 +156,7 @@ test("[TC-PDFILE-051] the viewer in Korean, light and dark", async ({ page, requ
     await expect(page.getByTestId("file-viewer-failed")).toContainText(text("ko", "dash.files.viewer.failed"));
     await shot(page, `viewer-failed-1440-ko-${theme}`);
   } finally {
-    await page.keyboard.press("Escape").catch(() => undefined);
+    await closeViewer(page);
     await writeLayout(request, saved);
     await removeFixture(page, host.id);
   }
@@ -189,7 +189,7 @@ test("[TC-PDFILE-054] the detached terminal window opens a link in its own viewe
     await expect(viewer).toBeHidden();
     await expect.poll(() => page.evaluate(() => document.activeElement?.className ?? "")).toContain("xterm-helper-textarea");
   } finally {
-    await page.keyboard.press("Escape").catch(() => undefined);
+    await closeViewer(page);
     await removeFixture(page, host.id);
   }
 });
