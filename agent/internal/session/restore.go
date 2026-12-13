@@ -363,3 +363,22 @@ func freeName(name string, taken func(string) bool) string {
 	}
 	return name
 }
+
+// StartedDirectory is the directory recorded for a session: where it was
+// started, or on Linux where its shell was at the last refresh. "" means the
+// spawner's default, the user's home. It reads the restore records of Root and
+// every slot, so it answers for an older engine's sessions too, and needs no
+// action from the engine (an engine of any age writes the record).
+func (c *Client) StartedDirectory(id string) (string, bool) {
+	if c == nil || id == "" {
+		return "", false
+	}
+	for _, dir := range engineDirs(c.Root) {
+		for _, entry := range restoreEntriesAt(filepath.Join(dir, RestoreFile)) {
+			if entry.UUID == id {
+				return entry.Cwd, true
+			}
+		}
+	}
+	return "", false
+}

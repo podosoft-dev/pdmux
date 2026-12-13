@@ -644,6 +644,9 @@ func (a *Agent) onDownstream(frame protocol.DownstreamFrame) {
 	case *protocol.FsReadFrame:
 		id, path := f.RequestID, f.Path
 		a.spawnPass("fsRead", func(ctx context.Context) { a.fsReadPass(ctx, id, path) })
+	case *protocol.FsResolveFrame:
+		id, session, paths := f.RequestID, f.Session, slices.Clone(f.Paths)
+		a.spawnPass("fsResolve", func(ctx context.Context) { a.fsResolvePass(ctx, id, session, paths) })
 	case *protocol.FsGetFrame:
 		id, path, offset, length := f.RequestID, f.Path, f.Offset, f.Length
 		a.spawnPass("fsGet", func(ctx context.Context) { a.fsGetPass(ctx, id, path, offset, length) })
