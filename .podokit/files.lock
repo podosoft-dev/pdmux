@@ -438,6 +438,10 @@
       "tier": "managed",
       "outHash": "sha256:4c6f2a2a338e063fe29790bbdb221f241853551b34e8c5d121c5ec09f113caa1"
     },
+    "apps/api/src/auth/auth-rate-limit.spec.ts": {
+      "tier": "managed",
+      "outHash": "sha256:f68e19b15760deee065f7b7ba401de3efefdaa2bd28f21876046c211de17a17d"
+    },
     "apps/api/src/auth/auth.module.ts": {
       "tier": "managed",
       "outHash": "sha256:035e954369b0b6e3e1d6d3b976a190be9fb744229188cb175fde451b9450e643"
@@ -464,7 +468,7 @@
     },
     "apps/api/src/auth/auth.ts": {
       "tier": "assembled",
-      "outHash": "sha256:63b6fb2cf8623299dff5e9db44fcaa79d9d8e3b48fab16802eb1b3d760fe3396"
+      "outHash": "sha256:314b25e7065a5fe53404544fd3ff2a4a3fb0a5694767ddc62d37a22ab08a6759"
     },
     "apps/api/src/auth/config-events.spec.ts": {
       "tier": "managed",
@@ -951,7 +955,7 @@
     },
     "apps/api/src/notify/notify-telegram.spec.ts": {
       "tier": "managed",
-      "outHash": "sha256:41c60bd6717f6a71d8739ffc4673b191a71dc552e9b95168fbc8245fde019d34"
+      "outHash": "sha256:c090d7c741e7138a322fcd325b1e5f282dccd5c39a2e277b59acf3ad0d1e1bc7"
     },
     "apps/api/src/notify/notify-telegram.ts": {
       "tier": "managed",
@@ -983,7 +987,7 @@
     },
     "apps/api/src/rate-limit/rate-limit.identity.spec.ts": {
       "tier": "managed",
-      "outHash": "sha256:7e592d3dda1b3c1d9d0a83918cd7d0e53dc3c42e4fc2df4e632c926cf61c04bb"
+      "outHash": "sha256:3b3dc18f2f309bc178cca37c4eff0b769c9908f335e24902f8cd68e4523a84e0"
     },
     "apps/api/src/rate-limit/rate-limit.identity.ts": {
       "tier": "managed",
@@ -1206,11 +1210,11 @@
     },
     "apps/web/src/hooks.server.test.ts": {
       "tier": "managed",
-      "outHash": "sha256:ba6953b1aa946e1b5228fd96249a9a52f229077bd473ce3da9e2419fa41f1727"
+      "outHash": "sha256:2ee2ad28c384ccf7e472f45a870f93be526b051c6d4973a96bf04aca4f335247"
     },
     "apps/web/src/hooks.server.ts": {
       "tier": "managed",
-      "outHash": "sha256:66dee8985608a80f300cd59a2fc8356b655947a5cc44184b42dbb3e510740003"
+      "outHash": "sha256:4a3650b50d7ab2bf18ea3a9e9c4590320cf4c40a3d0609dd86a10c190874ae2d"
     },
     "apps/web/src/lib/account-data.server.ts": {
       "tier": "managed",
@@ -2886,7 +2890,7 @@
     },
     "apps/web/vite.extensions.ts": {
       "tier": "owned",
-      "outHash": "sha256:ca4c0aa6b1fda8d4e7bf259e1a234fa8da45b2fbce9a3f86d69e2d58ee1bf831",
+      "outHash": "sha256:378fff519ab166ed1255f67254e1236a3bc4e11e8e2aef9c3074ed03ee2cde29",
       "templateHash": "sha256:88d912cdd83dd9090f22d7bbb1225e5e976fbd20ccba887f9ae6672bce5a82c2"
     },
     "bunfig.toml": {
@@ -3281,7 +3285,7 @@
     },
     "tests/ui/request-budget.ui.spec.ts": {
       "tier": "managed",
-      "outHash": "sha256:e5bf4a85c72e03f97e5e21775e775894e70ad5393be8eaed8250d756b24853ca"
+      "outHash": "sha256:d6df419e05c3709308b51fc144ef3c46d288324b84fe73fb2fcc8a8fb3abc7ec"
     },
     "tests/ui/same-origin-requests.ui.spec.ts": {
       "tier": "managed",

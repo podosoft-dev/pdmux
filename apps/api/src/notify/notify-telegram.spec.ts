@@ -159,6 +159,11 @@ afterEach(async () => {
   await sql.close();
 });
 
+// Only the payload carries this. It is longer than the 16 random characters of a
+// callback id, so a random id cannot contain it by chance (the order number 42 could:
+// two characters of the id's own alphabet, about once in 270 runs).
+const PAYLOAD_REF = "refund-request-0042-payload";
+
 /**
  * An interactive Telegram target and a recording webhook target, a rule for every
  * event, and one notification with two actions. Returns the Telegram buttons and
@@ -178,8 +183,8 @@ async function sendRefundQuestion(notifier: NotifyService): Promise<{ rows: Tele
     message: "The customer asked for a refund.",
     url: "https://app.example.com/orders/42",
     actions: [
-      { handler: "refund", label: "Approve", payload: { order: 42 }, style: "primary" },
-      { handler: "refund", label: "Reject", payload: { order: 42 }, style: "danger" },
+      { handler: "refund", label: "Approve", payload: { order: 42, ref: PAYLOAD_REF }, style: "primary" },
+      { handler: "refund", label: "Reject", payload: { order: 42, ref: PAYLOAD_REF }, style: "danger" },
     ],
   });
   for (let i = 0; i < 100 && (calls("sendMessage").length === 0 || recorded.length === 0); i += 1) await Bun.sleep(5);
@@ -245,7 +250,7 @@ describe("buttons", () => {
     for (const data of callbacks) {
       expect(new TextEncoder().encode(data).length).toBeLessThanOrEqual(64);
       expect(data).toMatch(new RegExp(`^${CALLBACK_PREFIX}[A-Za-z0-9_-]{16}$`));
-      expect(data).not.toContain("42");
+      expect(data).not.toContain(PAYLOAD_REF);
       for (const token of tokens) expect(data).not.toContain(token.slice(0, 12));
     }
   });

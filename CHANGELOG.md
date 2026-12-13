@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- PodoKit 1.13.1. A page whose session or site-settings lookup was rate-limited answers `429` with
+  the wait the API gave, instead of `503 Service temporarily unavailable`; an outage still answers
+  `503`. The session read behind every page is no longer limited twice: Better Auth's own limiter
+  (per client address, 100 requests per 10 seconds) stops counting it, so people behind one proxy
+  no longer share that budget, and only the per-user runtime budget counts it.
 - The dashboard no longer asks once a minute for the metric history of a host whose owner is not
   connected. Every such request was answered 503 and the answer was discarded; the history already
   held stays on screen.
