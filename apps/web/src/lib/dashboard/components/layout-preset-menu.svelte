@@ -100,7 +100,7 @@
         {...props}
         variant="ghost"
         size="sm"
-        class="h-8 max-w-48 min-w-0 shrink gap-1.5 px-2"
+        class="size-8 max-w-48 min-w-0 shrink-0 gap-1.5 px-0 @min-[46rem]/toolbar:w-auto @min-[46rem]/toolbar:shrink @min-[46rem]/toolbar:px-2"
         aria-label={fmt(copy.button, { name: currentLabel })}
         title={currentLabel}
         data-testid="layout-menu"
