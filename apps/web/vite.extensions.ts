@@ -142,6 +142,17 @@ const LATE_ICONS = ["arrow-left-to-line", "chevrons-down", "chevrons-up", "cog",
 const HIGHLIGHT_LANGUAGES = ["bash", "css", "diff", "go", "ini", "javascript", "json", "markdown", "python", "shell", "sql", "typescript", "xml", "yaml"];
 
 /**
+ * One spelling of a file for both sides of the lookup below. On Windows `fileURLToPath`
+ * answers with backslashes and the resolver with forward slashes, and the drive letter's
+ * case is whatever the caller used; without this the swap would miss there and nowhere else.
+ */
+function fileKey(file: string): string {
+  const posix = file.replaceAll("\\", "/");
+  return process.platform === "win32" ? posix.toLowerCase() : posix;
+}
+const appFile = (path: string): string => fileURLToPath(new URL(`./${path}`, import.meta.url));
+
+/**
  * The modules a desktop build replaces, keyed by FILE, not by import specifier.
  *
  * ⚠ This used to be a `resolve.alias` on `#lib/…` specifiers. An alias only matches the
@@ -151,14 +162,15 @@ const HIGHLIGHT_LANGUAGES = ["bash", "css", "diff", "go", "ini", "javascript", "
  * release's install smokes saw it. Matching the resolved file covers every importer, and
  * `tools/desktop-build-profile.test.mjs` checks that each one resolves to its replacement.
  */
-export const DESKTOP_MODULES: Readonly<Record<string, string>> = Object.fromEntries(
-  [
-    ["src/lib/dashboard/components/shell-user-menu.svelte", "src/lib/desktop/user-menu.svelte"],
-    ["src/lib/components/impersonation-banner.svelte", "src/lib/desktop/empty.svelte"],
-    ["src/lib/components/site-runtime.svelte", "src/lib/desktop/site-runtime.svelte"],
-  ].map(([web, desktop]) => [fileURLToPath(new URL(`./${web}`, import.meta.url)), fileURLToPath(new URL(`./${desktop}`, import.meta.url))]),
+const DESKTOP_MODULE_FILES: readonly (readonly [web: string, desktop: string])[] = [
+  ["src/lib/dashboard/components/shell-user-menu.svelte", "src/lib/desktop/user-menu.svelte"],
+  ["src/lib/components/impersonation-banner.svelte", "src/lib/desktop/empty.svelte"],
+  ["src/lib/components/site-runtime.svelte", "src/lib/desktop/site-runtime.svelte"],
+];
+const DESKTOP_MODULES: Readonly<Record<string, string>> = Object.fromEntries(
+  DESKTOP_MODULE_FILES.map(([web, desktop]) => [fileKey(appFile(web)), appFile(desktop).replaceAll("\\", "/")]),
 );
-const desktopModuleNames = Object.keys(DESKTOP_MODULES).map((file) => file.slice(file.replaceAll("\\", "/").lastIndexOf("/") + 1));
+const desktopModuleNames = DESKTOP_MODULE_FILES.map(([web]) => web.slice(web.lastIndexOf("/") + 1));
 
 const desktopModules: Plugin = {
   name: "pdmux-desktop-modules",
@@ -167,7 +179,7 @@ const desktopModules: Plugin = {
     if (!importer || !desktopModuleNames.some((name) => source.endsWith(`/${name}`))) return null;
     const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
     const file = resolved?.id.split("?")[0];
-    return (file && DESKTOP_MODULES[file]) || null;
+    return (file && DESKTOP_MODULES[fileKey(file)]) || null;
   },
 };
 
