@@ -29,6 +29,8 @@ type Engine struct {
 	// not end, the machine did.
 	closing bool
 	restore *restoreStore
+	// notices are what programs raised to get attention (notices.go).
+	notices noticeRing
 }
 
 type running struct {
@@ -56,6 +58,10 @@ type running struct {
 	// outputSeq and inputSeq count program output and typed input (Activity).
 	outputSeq, inputSeq   uint64
 	lastOutput, lastInput time.Time
+	// limiter and kitty are this session's notice rate and its unfinished
+	// OSC 99 notifications (notices.go).
+	limiter noticeLimiter
+	kitty   kittyAssembler
 }
 
 type queuedInput struct {
@@ -109,7 +115,7 @@ func NewEngine(spawn Factory) *Engine { return NewEngineWithSpawn(spawn.spawner(
 // NewEngineWithSpawn is NewEngine for a spawner that sets per-session
 // environment, such as PDMUX_SESSION_ID.
 func NewEngineWithSpawn(spawn Spawner) *Engine {
-	return &Engine{spawn: spawn, sessions: make(map[string]*running), lastUsed: time.Now()}
+	return &Engine{spawn: spawn, sessions: make(map[string]*running), lastUsed: time.Now(), notices: newNoticeRing()}
 }
 
 // EnableRestore keeps root/restore.json for this engine under the boot bootID.
@@ -290,6 +296,9 @@ func (e *Engine) Open(request Request) (*View, Info, error) {
 		s = &running{info: Info{ID: id, Name: name, PID: p.Pid()}, process: p, vt: vt.NewEmulator(cols, rows), cols: cols, rows: rows, views: make(map[*View]struct{}), modes: make(map[ansi.Mode]bool), dirty: true, queryDone: make(chan struct{}), input: make(chan queuedInput, 64), inputDone: make(chan struct{})}
 		s.vt.SetScrollbackSize(HistoryLines)
 		s.vt.SetCallbacks(vt.Callbacks{
+			// Runs inside the pump's write, under e.mu. A BEL that ends an OSC
+			// string never gets here: the parser takes it as the terminator.
+			Bell: func() { e.bell(s, time.Now()) },
 			EnableMode: func(mode ansi.Mode) {
 				switch mode {
 				case ansi.DECMode(9), ansi.DECMode(1000), ansi.DECMode(1002), ansi.DECMode(1003):
@@ -445,6 +454,14 @@ func (e *Engine) pump(s *running) {
 				return
 			}
 			data = s.titles.filter(data)
+			if captured := s.titles.take(); len(captured) > 0 {
+				now := time.Now()
+				e.mu.Lock()
+				for _, osc := range captured {
+					e.noticeOSC(s, osc, now)
+				}
+				e.mu.Unlock()
+			}
 			if len(data) == 0 {
 				continue
 			}

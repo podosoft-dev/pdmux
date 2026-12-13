@@ -248,6 +248,8 @@ func serveConnection(connection net.Conn, metadata endpoint, engine *Engine, shu
 		if err == nil {
 			reply.Info = &info
 		}
+	case "notices":
+		reply.Notices, reply.NoticeSeq, reply.NoticeEpoch, reply.NoticesDropped = engine.Notices(r.After)
 	case "history":
 		reply.Lines, reply.ScreenOnly, err = engine.History(r.ID)
 	case "terminate":

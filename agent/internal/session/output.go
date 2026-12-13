@@ -6,11 +6,52 @@ import "strconv"
 // VT parsing: the VT parser treats UTF-8 continuation byte 0x9c inside OSC text
 // as ST, leaking the title's suffix into the screen and moving the cursor.
 // Keep only a bounded command prefix; even an unterminated title uses no buffer.
+//
+// Notifications (OSC 9, 99 and 777) are taken out here for the same reason, and
+// their payloads are kept, up to maxCapturedOSC bytes, for the engine to read
+// (captured). Nothing a viewer draws comes from them: the emulator never
+// handled them, so the screen is what it was, minus the suffix a Korean
+// notification used to leak through the same 0x9c.
 type windowTitleFilter struct {
 	state   byte
 	utf8    int
 	prefix  []byte
 	command int
+	// capture holds the payload of the notification being read; over is set
+	// once it outgrew maxCapturedOSC, and the notification is then ignored.
+	capture []byte
+	over    bool
+	// captured is what filter completed, for the caller to take.
+	captured []capturedOSC
+}
+
+// capturedOSC is one complete notification sequence: its command number and the
+// bytes after the command's semicolon, without the terminator.
+type capturedOSC struct {
+	command int
+	payload []byte
+}
+
+// maxCapturedOSC bounds one notification sequence. A notification's text is cut
+// to a few hundred characters anyway; a larger sequence is not a notification
+// worth keeping (kitty sends long text in chunks of at most 4096 bytes).
+const maxCapturedOSC = 8 << 10
+
+// noticeCommand is whether an OSC command is a notification this filter keeps.
+func noticeCommand(command int) bool { return command == 9 || command == 99 || command == 777 }
+
+// take returns and forgets the notifications completed so far.
+func (f *windowTitleFilter) take() []capturedOSC {
+	captured := f.captured
+	f.captured = nil
+	return captured
+}
+
+func (f *windowTitleFilter) complete() {
+	if !f.over {
+		f.captured = append(f.captured, capturedOSC{command: f.command, payload: append([]byte(nil), f.capture...)})
+	}
+	f.capture, f.over = f.capture[:0], false
 }
 
 const (
@@ -21,6 +62,8 @@ const (
 	outputOSCDrop
 	outputOSCPassEscape
 	outputOSCDropEscape
+	outputOSCCapture
+	outputOSCCaptureEscape
 )
 
 func (f *windowTitleFilter) filter(input []byte) []byte {
@@ -64,7 +107,10 @@ func (f *windowTitleFilter) filter(input []byte) []byte {
 			if b == ';' {
 				command, err := strconv.Atoi(string(f.prefix[f.command : len(f.prefix)-1]))
 				f.state = outputOSCDrop
-				if err != nil || command < 0 || command > 2 {
+				if err == nil && noticeCommand(command) {
+					f.command, f.capture, f.over = command, f.capture[:0], false
+					f.state = outputOSCCapture
+				} else if err != nil || command < 0 || command > 2 {
 					output = append(output, f.prefix...)
 					f.state = outputOSCPass
 				}
@@ -92,6 +138,40 @@ func (f *windowTitleFilter) filter(input []byte) []byte {
 			output = append(output, b)
 			f.state = outputOSCPass
 			if b == '\\' || terminator {
+				f.state = outputText
+			}
+		case outputOSCCapture:
+			switch {
+			case !continuation && (b == '\a' || b == 0x9c):
+				f.complete()
+				f.state = outputText
+			case terminator:
+				// CAN and SUB cancel the sequence.
+				f.capture, f.over = f.capture[:0], false
+				f.state = outputText
+			case b == 0x1b:
+				f.state = outputOSCCaptureEscape
+			case len(f.capture) >= maxCapturedOSC:
+				f.over = true
+			default:
+				f.capture = append(f.capture, b)
+			}
+		case outputOSCCaptureEscape:
+			f.state = outputOSCDrop
+			switch {
+			case b == '\\':
+				f.complete()
+				f.state = outputText
+			case b == ']':
+				f.capture, f.over = f.capture[:0], false
+				f.prefix, f.command, f.state = []byte{0x1b, b}, 2, outputOSCCommand
+			case b == 0x1b:
+				// ESC ESC: the second one may still start ST.
+				f.state = outputOSCCaptureEscape
+			default:
+				// Any other escape cancels the notification and starts its own sequence.
+				f.capture, f.over = f.capture[:0], false
+				output = append(output, 0x1b, b)
 				f.state = outputText
 			}
 		case outputOSCDropEscape:

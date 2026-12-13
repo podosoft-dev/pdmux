@@ -139,6 +139,9 @@ type Request struct {
 	// Send is what a `send` must still find true when its text reaches the
 	// program. Older helpers answer `send` with INVALID_SESSION_ACTION.
 	Send *SendGuard `json:"send,omitempty"`
+	// After is a `notices` reader's cursor: the sequence it last saw. Older
+	// helpers answer `notices` with INVALID_SESSION_ACTION.
+	After uint64 `json:"after,omitempty"`
 }
 
 // SendGuard is a compare-and-set for automated input: the facts the caller judged
@@ -178,4 +181,11 @@ type Reply struct {
 	Lines      []string `json:"lines,omitempty"`
 	ScreenOnly bool     `json:"screenOnly,omitempty"`
 	Code       *int     `json:"code,omitempty"`
+	// Notices, NoticeSeq, NoticeEpoch and NoticesDropped answer `notices`:
+	// what came after the reader's cursor, the cursor to use next, the ring's
+	// identity (a change means another engine), and how many the rate dropped.
+	Notices        []Notice `json:"notices,omitempty"`
+	NoticeSeq      uint64   `json:"noticeSeq,omitempty"`
+	NoticeEpoch    string   `json:"noticeEpoch,omitempty"`
+	NoticesDropped uint64   `json:"noticesDropped,omitempty"`
 }
