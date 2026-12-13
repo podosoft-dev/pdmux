@@ -55,7 +55,7 @@ export const ASK_TEXT_MAX = 8192;
 /**
  * What an AI CLI is asking, as its hooks reported it: a question with choices, a plan
  * to approve, or a permission for a tool. The agent cuts each string to these bounds
- * (on a character boundary) and sets `truncated` when `text` was cut.
+ * (on a character boundary) and sets `truncated` when any string in it was cut.
  */
 export const muxAskSchema = z.object({
 	/** `question`, `plan` or `permission`. An open string, like `state`. */

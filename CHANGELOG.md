@@ -15,6 +15,23 @@
 - On a touch screen the pane heads in the terminal grid are 44px tall and their buttons 44px wide
   (they were 28px heads with buttons hanging out of them), and the list's search, filter and add-host
   controls are 44px targets.
+- A session's activity says what an AI CLI is asking and how its last turn ended. While Claude
+  Code or Codex waits, the host list carries the question with its options, the plan or the
+  command a permission is for; once it is idle, whether the turn finished, failed or was
+  interrupted. A prompt a person typed moves the session's last-human-input time. Needs the
+  hooks from `pdmux-agent hooks install`.
+- Automated input can press keys and interrupt. A `keys` dispatch answers a question, a plan or
+  a trust dialog with named keys (arrows, Enter, Escape, digits and a few more), optionally
+  followed by text; an `interrupt` dispatch stops a busy CLI. Claude Code can be started in
+  plan mode. A command run on a host can be given standard input.
+- `pdmux-agent hooks install --no-statusline` installs the hooks without wrapping Claude
+  Code's status line. Settings files that are symbolic links stay links: install and uninstall
+  write the file they point to.
+- An agent update keeps the two previous binaries (`.bak` and `.bak.1`), so an operator can go
+  back two versions by hand (`docs/AGENT_GO.md`).
+- Agent 0.1.47: everything above that runs on the host. Hosts receive it when they reconnect to
+  an updated server. Keys in a native session need a session engine created after the update;
+  an older engine answers `SESSION_ENGINE_UPDATE_REQUIRED`, and tmux sessions work at once.
 
 ## 0.21.0
 
