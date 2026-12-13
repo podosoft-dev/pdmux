@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1270,6 +1271,45 @@ func TestExec(t *testing.T) {
 		}
 		if got.TimedOut || got.Truncated || got.Code != nil {
 			t.Fatalf("result = %+v, want a plain completed run", got)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-161] writes stdin to the command and closes it; without stdin the command gets none", func(t *testing.T) {
+		h := start(t, nil)
+		h.welcome(nil)
+		waitUntil(t, "the welcome to be adopted", func() bool { return h.agent.HostID() == testHostID })
+
+		run := func(id, stdin *string, args ...string) protocol.ExecResult {
+			t.Helper()
+			before := len(framesOf[*protocol.ExecResultFrame](h))
+			command := protocol.NewAgentExec()
+			command.CommandID = *id
+			command.Command = "sh"
+			command.Args = args
+			command.TimeoutMs = 10_000
+			command.Stdin = stdin
+			h.session.send(&protocol.ExecFrame{Exec: command})
+			waitUntil(t, "the result to come back", func() bool { return len(framesOf[*protocol.ExecResultFrame](h)) == before+1 })
+			return framesOf[*protocol.ExecResultFrame](h)[before].Result
+		}
+		ids := []string{"00000000-0000-4000-8000-0000000000d1", "00000000-0000-4000-8000-0000000000d2", "00000000-0000-4000-8000-0000000000d3", "00000000-0000-4000-8000-0000000000d4"}
+		text := "a prompt\nwith two lines"
+		if got := run(&ids[0], &text, "-c", "cat"); got.Stdout != text || got.ExitCode != 0 {
+			t.Fatalf("echoed %q, exit %d", got.Stdout, got.ExitCode)
+		}
+		// The whole 64,000 characters arrive.
+		long := strings.Repeat("x", protocol.ExecStdinMax)
+		if got := run(&ids[1], &long, "-c", "wc -c | tr -d ' '"); strings.TrimSpace(got.Stdout) != strconv.Itoa(protocol.ExecStdinMax) {
+			t.Fatalf("the command read %q bytes", got.Stdout)
+		}
+		// A command that never reads its input still finishes.
+		started := time.Now()
+		if got := run(&ids[2], &long, "-c", "sleep 0.2; echo done"); got.Stdout != "done\n" || got.TimedOut || time.Since(started) > 8*time.Second {
+			t.Fatalf("an unread input: %+v after %v", got, time.Since(started))
+		}
+		// Without stdin, reading it ends at once.
+		if got := run(&ids[3], nil, "-c", "cat; echo end"); got.Stdout != "end\n" {
+			t.Fatalf("without stdin: %q", got.Stdout)
 		}
 	})
 

@@ -15,6 +15,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
@@ -75,12 +76,21 @@ func (a *Agent) handleExec(ctx context.Context, command protocol.AgentExec) {
 	 * genuinely missing binary comes back unchanged and still fails as COMMAND_NOT_FOUND.
 	 */
 	binary := sys.ResolveBinary(command.Command, "")
-	outcome := sys.Run(ctx, binary, command.Args, sys.Options{
+	options := sys.Options{
 		TimeoutMs: command.TimeoutMs,
 		Dir:       cwd,
 		MaxOutput: execOutputMax,
 		KeepTail:  true,
-	})
+	}
+	if command.Stdin != nil {
+		// Written to the process's standard input, which is then closed. ⚠ NEVER
+		// LOGGED: it can carry a prompt. os/exec copies it from a goroutine and
+		// stops when the process exits or is killed at the timeout, so a command
+		// that never reads its input still finishes. Absent, the process gets the
+		// null device, as before.
+		options.Stdin = strings.NewReader(*command.Stdin)
+	}
+	outcome := sys.Run(ctx, binary, command.Args, options)
 
 	result := protocol.NewExecResult()
 	result.CommandID = command.CommandID
