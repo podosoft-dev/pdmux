@@ -1014,6 +1014,37 @@ describe("[TC-PDFLOW-012] the fleet's switches and limits hold", () => {
   });
 });
 
+describe("[TC-PDFLOW-053] a schedule tick at the run limit is skipped, not queued", () => {
+  it("creates no run while one holds the only slot, and starts one when it ends", async () => {
+    const h = await harness();
+    const raw = definition(
+      [{ id: "ask", type: "approval", config: { title: "Hold", options: [{ id: "ok", label: "OK" }] } }],
+      [["start", "ask"]],
+      { concurrency: { maxRuns: 1 } },
+    );
+    (raw.nodes as Json[])[0] = { id: "start", type: "trigger.schedule", config: { cron: "*/5 * * * *" }, position: at };
+    const workflow = await h.service.create(ORG, OWNER, raw);
+    const held = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.drain();
+    expect((await h.run(held.id)).status).toBe("running");
+    const tick = async (): Promise<void> => {
+      await h.engine.start({ workflowId: workflow.id, scheduled: true });
+      await h.drain();
+    };
+    const runs = (): Promise<number> => h.db.getRepository(WorkflowRun).count({ where: { workflowId: workflow.id } });
+    for (let index = 0; index < 3; index++) {
+      h.clock.now += 5 * 60_000;
+      await tick();
+    }
+    expect(await runs(), "a tick at the limit queued a run").toBe(1);
+    await h.service.cancelRun(ORG, held.id, OWNER);
+    await h.drain();
+    h.clock.now += 5 * 60_000;
+    await tick();
+    expect(await runs()).toBe(2);
+  });
+});
+
 describe("[TC-PDFLOW-024] an AI start waits while its host is busy", () => {
   it("defers agent.start while load per core or memory is high and starts once it falls", async () => {
     const h = await harness();

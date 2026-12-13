@@ -691,6 +691,15 @@ export class WorkflowEngine {
     if (!inputs.ok) return;
     // One run per minute of the schedule, however many times the queue fires it.
     const minute = new Date(Math.floor(this.now() / 60_000) * 60_000).toISOString();
+    // ⚠ A tick that finds the workflow at its limit is skipped, not queued: a queued run per
+    // tick would pile up behind a run that is stuck, and all of them would start at once later.
+    if (definition.concurrency) {
+      const busy = await this.repos.runs.count({ where: { workflowId, status: In(["running", "needs-attention", "queued"]) } });
+      if (busy >= definition.concurrency.maxRuns) {
+        this.logger.log(`Schedule tick skipped at the run limit workflow=${workflowId} minute=${minute}`);
+        return;
+      }
+    }
     await this.createRun({ workflow, trigger: "schedule", inputs: inputs.values, triggerData: { firedAt: minute }, deliveryId: `schedule:${minute}`, startedBy: null });
   }
 
