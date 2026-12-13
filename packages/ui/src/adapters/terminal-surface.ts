@@ -10,6 +10,7 @@
 // externalises — a runtime import here would need a dev-server restart to be seen.
 import type { HistoryColor, HistoryLine, HistorySpan } from '@pdmux/core';
 import type { TerminalPreferences } from '@pdmux/core';
+import { installFileLinks, type FileLinkOptions } from './terminal-file-links.js';
 
 /**
  * What a pane can read back out of its terminal.
@@ -105,6 +106,13 @@ export interface TerminalSurface {
 	onGesture(listener: (info: GestureInfo) => void): () => void;
 	/** The buffer as text, newest last. */
 	readHistory(): TerminalHistory;
+	/**
+	 * Turn printed file paths into links (`terminal-file-links.ts`), or off again with `null`.
+	 *
+	 * ⚠ ABSENT INPUTS MEAN NOTHING IS REGISTERED: no link provider, no OSC 8 handler, no listener.
+	 * A consumer that cannot ask a host about files gets the terminal exactly as it was.
+	 */
+	setFileLinks?(links: FileLinkOptions | null): void;
 }
 
 export type TerminalSurfaceFactory = (host: HTMLElement) => Promise<TerminalSurface> | TerminalSurface;
@@ -384,7 +392,7 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 	const [{ Terminal }, { FitAddon }, { Unicode11Addon }] = await Promise.all([
 		import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-unicode11'),
 	]);
-	const { terminalKeyAction, TERMINAL_NEWLINE } = await import('@pdmux/core');
+	const { terminalKeyAction, TERMINAL_NEWLINE, findPathCandidates } = await import('@pdmux/core');
 	let appearance: TerminalPreferences | undefined;
 	const term = new Terminal({
 		allowProposedApi: true,
@@ -1237,6 +1245,7 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 	});
 
 	const sub = term.onData((data) => emit(data));
+	let removeFileLinks: (() => void) | null = null;
 
 	return {
 		setAppearance: (preferences) => {
@@ -1275,6 +1284,10 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 				stopFling(); carry = 0; remoteWheelCarry = 0;
 			}
 			remoteScrollback = state;
+		},
+		setFileLinks: (links) => {
+			removeFileLinks?.();
+			removeFileLinks = links ? installFileLinks(term, host, links, findPathCandidates, macPlatform()) : null;
 		},
 		onScrollbackRequest: (listener) => {
 			scrollbackWanted.add(listener);
@@ -1340,6 +1353,8 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 			// dispatching wheels at a terminal that is gone.
 			stopFling();
 			stopDraining();
+			removeFileLinks?.();
+			removeFileLinks = null;
 			gestureWatchers.clear();
 			sub.dispose();
 			selectionSub.dispose();

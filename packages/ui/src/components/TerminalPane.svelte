@@ -52,6 +52,7 @@
 	import TerminalKeyBar from './TerminalKeyBar.svelte';
 	import TerminalHistory from './TerminalHistory.svelte';
 	import type { TerminalAdapter, TerminalConnection } from '../adapters/terminal-adapter.js';
+	import type { FileLinkTarget } from '../adapters/terminal-file-links.js';
 	import {
 		type GestureInfo,
 		type TerminalSurface,
@@ -170,6 +171,17 @@
 		 */
 		diagnostics?: boolean;
 		/**
+		 * Ask the host which printed paths are files this pane's session can open
+		 * (`terminal-file-links.ts`). The slot carries the session the pane is attached to.
+		 *
+		 * ⚠ BOTH OR NEITHER. Without `onOpenFile` as well, no link provider is registered and
+		 * the terminal behaves exactly as before — the package cannot open a file itself
+		 * (`[TC-PDUI-030]` keeps fetches and dialogs out of it).
+		 */
+		resolveFiles?: (slot: TerminalSlot, paths: string[]) => Promise<(string | null)[]>;
+		/** A confirmed file link was clicked or tapped. The app shows the file. */
+		onOpenFile?: (slot: TerminalSlot, target: FileLinkTarget) => void;
+		/**
 		 * What the transport is doing: `open` while frames can reach the host, anything else
 		 * while they cannot.
 		 *
@@ -246,6 +258,8 @@
 		onTerminateSession,
 		onScrollback,
 		onReadHistory,
+		resolveFiles,
+		onOpenFile,
 		diagnostics = false,
 		transport = 'open',
 		connectionLost = false,
@@ -355,6 +369,8 @@
 
 	let surfaceHost = $state<HTMLDivElement | null>(null);
 	let surface: TerminalSurface | null = null;
+	/** Bumped when a surface is created, so the file-link effect below follows it. */
+	let surfaceTick = $state(0);
 	let connection = $state.raw<TerminalConnection | null>(null);
 	$effect(() => { if (sessionTmuxId) connection?.resolveTmuxSession?.(sessionTmuxId, sessionName ?? undefined); });
 	let resolvedSessionId = $state<string | null>(null);
@@ -386,6 +402,23 @@
 	const resolvedSlot = $derived<TerminalSlot>(resolvedSessionId && slot.backend === 'native'
 		? { ...namedSlot, kind: 'attach', intent: 'attach', sessionId: resolvedSessionId }
 		: namedSlot);
+	/**
+	 * The slot a file question is about: the session this connection is actually attached to,
+	 * which for a pane opened by name is only known once the host has said.
+	 */
+	const linkSlot = $derived<TerminalSlot>(resolvedSessionId && !resolvedSlot.sessionId
+		? { ...resolvedSlot, sessionId: resolvedSessionId }
+		: resolvedSlot);
+	$effect(() => {
+		void surfaceTick;
+		const enabled = resolveFiles !== undefined && onOpenFile !== undefined;
+		untrack(() => surface?.setFileLinks?.(enabled
+			? {
+				resolveFiles: (paths) => resolveFiles?.(linkSlot, paths) ?? Promise.resolve(paths.map(() => null)),
+				onOpenFile: (target) => onOpenFile?.(linkSlot, target),
+			}
+			: null));
+	});
 	let nativeViewport = $state<{ x: number; y: number; cols: number; rows: number; canvasCols: number; canvasRows: number; follow: boolean; alternate?: boolean; history?: number } | null>(null);
 
 	/**
@@ -464,6 +497,7 @@
 				return;
 			}
 			surface = created;
+			surfaceTick += 1;
 			if (target.backend === 'native') created.setRemoteScrollback?.({ alternate: false, history: 0 });
 			const geometry = created.fit();
 			const opened = await adapter.open({ ...target, cols: geometry.cols, rows: geometry.rows });

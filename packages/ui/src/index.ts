@@ -55,6 +55,7 @@ export type { PaneHeadFit, PaneHeadMeasure, PaneTagFit } from './pane-tags.js';
  */
 export { writeClipboard } from './adapters/terminal-surface.js';
 export type { TerminalSurface, TerminalSurfaceFactory } from './adapters/terminal-surface.js';
+export type { FileLinkOptions, FileLinkTarget } from './adapters/terminal-file-links.js';
 export { identityTranslate, translator } from './i18n.js';
 export type { Translate } from './i18n.js';
 export type {
