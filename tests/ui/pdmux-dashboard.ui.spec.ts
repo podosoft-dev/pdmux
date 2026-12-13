@@ -33,6 +33,33 @@ async function removeHosts(request: APIRequestContext, ids: string[]): Promise<v
   for (const id of ids) await request.delete(`/api/hosts/${id}`);
 }
 
+/**
+ * The real `GET /hosts`, with these hosts reported as seen once (2026-12 redesign, j).
+ *
+ * A host that never connected folds into one row at the end of the list, so a host created
+ * here, with no agent behind it, draws no row of its own. These tests are about rows (a list
+ * long enough to scroll, a row's menu), so the hosts they create read as machines that have
+ * reported before and are offline now. Everything else in the answer is the server's.
+ */
+async function seenOnce(page: Page, ids: () => readonly string[]): Promise<void> {
+  const seen = new Date(Date.now() - 3_600_000).toISOString();
+  await page.route("**/api/hosts", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    // A test can end with a feed refresh in flight. Its response is disposed with the page,
+    // and an unguarded `json()` then fails a test that already passed (seen in a sweep). On
+    // any failure the request goes through unpatched: a test that still needs the patch
+    // then fails on its own assertion, not here.
+    try {
+      const response = await route.fetch();
+      const hosts = (await response.json()) as { id: string; lastSeenAt: string | null }[];
+      const wanted = new Set(ids());
+      await route.fulfill({ response, json: hosts.map((host) => (wanted.has(host.id) && host.lastSeenAt === null ? { ...host, lastSeenAt: seen } : host)) });
+    } catch {
+      await route.fallback().catch(() => undefined);
+    }
+  });
+}
+
 /** The first host/repo pair a collector has actually filled, or null. */
 async function repoTarget(request: APIRequestContext): Promise<{ hostId: string; repoId: string } | null> {
   const hosts = (await (await request.get("/api/hosts")).json()) as { id: string }[];
@@ -106,7 +133,9 @@ test.describe.serial("pdmux dashboard", () => {
     // could not tell a scroll container from a short list. Created as the worker's
     // account: `admin.json` acts in its own fleet, which this sidebar never shows.
     const request = await playwright.request.newContext({ baseURL, storageState: e2eState });
-    created = await createHosts(request, 12);
+    // 24, not 12: a host row is one 32px line since the 2026-12 redesign, and twelve of them
+    // fit in the column at 720px with room to spare.
+    created = await createHosts(request, 24);
     await request.dispose();
   });
 
@@ -114,6 +143,10 @@ test.describe.serial("pdmux dashboard", () => {
     const request = await playwright.request.newContext({ baseURL, storageState: e2eState });
     await removeHosts(request, created);
     await request.dispose();
+  });
+
+  test.beforeEach(async ({ page }) => {
+    await seenOnce(page, () => created);
   });
 
   test("[TC-PDUI-120] the shell fills the viewport and the page never scrolls", async ({ page }) => {
@@ -990,6 +1023,9 @@ test.describe.serial("pdmux shell fleet controls", () => {
     // navigation that re-mounted the group would lose this property and the terminals
     // with it.
     await shell.evaluate((el: Marked, mark: number) => (el.__pdmuxMark = mark), MARK);
+    // A new host has never connected, so the list counts it in its never-connected row (j).
+    const fold = page.locator("[data-pdmux-sidebar] [data-testid='session-list-never']");
+    const neverBefore = (await fold.count()) === 0 ? 0 : Number(await fold.getAttribute("data-pdmux-never-count"));
 
     await clickUntil(page, "[data-pdmux-add-host]", page.locator("[data-testid='host-label']"));
     await expect(page).toHaveURL((url) => url.pathname === "/terminals");
@@ -1009,8 +1045,11 @@ test.describe.serial("pdmux shell fleet controls", () => {
     await page.locator("[data-testid='host-form-close']").click();
     await expect(dialog).toHaveCount(0);
 
-    // The card is in the column, and the shell around it was never re-created.
-    await expect(page.locator("[data-pdmux-sidebar] [data-pdmux-name]").filter({ hasText: label })).toBeVisible();
+    // The host is in the column, counted in the never-connected row rather than drawn as a row
+    // of its own, and the shell around it was never re-created.
+    await expect(fold).toHaveAttribute("data-pdmux-never-count", String(neverBefore + 1));
+    await expect(fold).toBeVisible();
+    await expect(page.locator("[data-pdmux-sidebar] [data-pdmux-name]").filter({ hasText: label })).toHaveCount(0);
     await expect(page).toHaveURL((url) => url.pathname === "/terminals");
     expect(await shell.evaluate((el: Marked) => el.__pdmuxMark ?? null)).toBe(MARK);
     await expectViewportBound(page);
@@ -1024,6 +1063,8 @@ test.describe.serial("pdmux shell fleet controls", () => {
     const hostId = hosts.find((row) => row.label === label)?.id;
     expect(hostId, "TC-PDUI-165 must have registered the host").toBeTruthy();
     if (!hostId) return;
+    // Its row and its menu are the way in, so it reads as a host that reported once.
+    await seenOnce(page, () => [hostId]);
 
     /**
      * Point a pane at it first, because that is the half a delete used to leave behind.
@@ -1659,7 +1700,8 @@ test.describe("agent updates on the sidebar", () => {
     await page.locator(`[data-pdmux-host="${OUTDATED.id}"] [data-pdmux-host-menu]`).click();
     await page.getByTestId("host-menu-update").click();
 
-    const popover = page.getByTestId("agent-update-popover");
+    // The confirmation is the shared confirm dialog now (2026-12 redesign), not a popover.
+    const popover = page.getByTestId("agent-update-dialog");
     await expect(popover).toBeVisible();
     // ⚠ THE LINE THAT PROVES THE FEATURE. Pressing the mark opened a question; it did
     // not start an update.
