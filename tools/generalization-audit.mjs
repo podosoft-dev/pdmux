@@ -231,6 +231,11 @@ const PATTERN_ALLOW = [
 	{ file: 'apps/ios/PDMux/ko.lproj/Localizable.strings', ids: ['korean'] },
 	// PodoKit's message loader spec asserts a value from the Korean catalogue.
 	{ file: 'apps/web/src/lib/i18n/messages.test.ts', ids: ['korean'] },
+	// PodoKit-managed specs that assert output in the Korean locale (a date written by the Korean
+	// formatter, the Korean role names); they arrive with PodoKit and are not edited here.
+	{ file: 'apps/web/src/lib/i18n/format-date-time.test.ts', ids: ['korean'] },
+	{ file: 'apps/web/src/lib/admin/roles.test.ts', ids: ['korean'] },
+	{ file: 'tests/ui/date-locale.ui.spec.ts', ids: ['korean'] },
 	// The schedule sentence is assembled from catalogue words in an order each language
 	// owns (weekday list, AM/PM before the time); the spec pins the Korean order.
 	{ file: 'apps/web/test/workflow-schedule-text.test.ts', ids: ['korean'] },
