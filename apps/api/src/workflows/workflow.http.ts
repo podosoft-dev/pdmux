@@ -25,6 +25,14 @@ async function assertEnabled(enabled: () => Promise<boolean>): Promise<void> {
   if (!(await enabled())) throw new AppException("WORKFLOWS_DISABLED", "Workflows are turned off on this server", 403);
 }
 
+/** An import body: the exported document, and whether to save it turned on (default: off). */
+function importOf(body: unknown): { document: unknown; enabled: boolean } {
+  if (typeof body !== "object" || body === null || Array.isArray(body) || !("enabled" in body)) return { document: body, enabled: false };
+  const { enabled, ...document } = body as Record<string, unknown>;
+  if (typeof enabled !== "boolean") throw new AppException("VALIDATION_ERROR", "enabled must be true or false", 400);
+  return { document, enabled };
+}
+
 function stringOf(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
@@ -84,9 +92,12 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .post("/workflows/import", async ({ request, body, set }) => {
       const session = await sessionFor(pdmux, request);
       set.status = 201;
-      // The body is an exported document as it is; `parseWorkflow` checks all of it.
+      // The body is an exported document as it is; `parseWorkflow` checks all of it. The one
+      // thing beside it is `enabled`, taken out first so the document stays an exported one.
+      // ⚠ Absent means turned off: an import must not start firing a schedule it was never asked to.
+      const { document, enabled: turnedOn } = importOf(body);
       return audit(pdmux, request, session, "workflow.import",
-        () => service.create(resolveScopeId(session), actorOf(session), body),
+        () => service.create(resolveScopeId(session), actorOf(session), document, { enabled: turnedOn }),
         (created) => ({ type: "workflow", id: created.id, label: created.name, metadata: { version: created.currentVersion, nodes: created.definition.nodes.length } }));
     })
     .get("/workflows/runs", async ({ request, query }) => {

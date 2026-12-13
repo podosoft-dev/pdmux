@@ -72,6 +72,7 @@
       <Textarea id="workflow-import-text" rows={10} class="font-mono text-xs" bind:value={text} data-testid="workflow-import-text" />
       <input bind:this={fileInput} type="file" accept="application/json,.json" class="hidden" onchange={readFile} />
       <Button variant="outline" size="sm" class="w-fit" onclick={() => fileInput?.click()}>{copy.importDialog.file}</Button>
+      <p class="text-muted-foreground text-xs" data-testid="workflow-import-saved-off">{copy.importDialog.savedOff}</p>
       {#if problem}<p class="text-status-danger text-sm" data-testid="workflow-import-problem">{problem}</p>{/if}
     </div>
     <Dialog.Footer>

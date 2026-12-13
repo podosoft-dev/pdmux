@@ -1825,6 +1825,7 @@
       "description": "Paste an exported workflow document, or choose the file.",
       "label": "Workflow document (JSON)",
       "file": "Choose a file",
+      "savedOff": "Imported workflows are saved turned off. Turn it on when it is ready.",
       "submit": "Import",
       "invalidJson": "This is not a JSON document."
     },

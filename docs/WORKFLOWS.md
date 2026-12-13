@@ -439,7 +439,7 @@ All except the webhook need a session.
 | Route | Does |
 |---|---|
 | `GET /workflows` · `POST /workflows` `{ definition }` | list; create |
-| `POST /workflows/import` | create from an exported document |
+| `POST /workflows/import` | create from an exported document, saved turned off; the body may carry `enabled: true` beside the document to save it turned on |
 | `GET` · `PUT { definition }` · `PATCH { enabled }` · `DELETE /workflows/:workflowId` | read; save a new version; turn on or off; delete (no open runs) |
 | `GET /workflows/:workflowId/versions` · `GET …/versions/:version` · `GET …/export` | versions; one version's definition; the current one as a file |
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |

@@ -44,6 +44,8 @@ interface Fixture {
   service: WorkflowsService;
   state: { enabled: boolean };
   queued: string[];
+  /** The `enabled` of each workflow the service asked the engine to arm a schedule for. */
+  armed: boolean[];
   handle(path: string, body: string, headers?: Record<string, string>): Promise<Response>;
 }
 
@@ -66,8 +68,9 @@ async function fixture(): Promise<Fixture> {
   await db.initialize();
   const repos = { workflows: db.getRepository(Workflow), versions: db.getRepository(WorkflowVersion), runs: db.getRepository(WorkflowRun), steps: db.getRepository(WorkflowStep) };
   const queued: string[] = [];
+  const armed: boolean[] = [];
   const engine = {
-    applySchedule: async () => undefined,
+    applySchedule: async (workflow: { enabled: boolean }) => { armed.push(workflow.enabled); },
     createRun: async (input: Parameters<WorkflowEngine["createRun"]>[0]) => {
       const version = await repos.versions.findOneOrFail({ where: { workflowId: input.workflow.id, version: input.workflow.currentVersion } });
       const id = crypto.randomUUID();
@@ -88,7 +91,9 @@ async function fixture(): Promise<Fixture> {
   const service = new WorkflowsService(repos, engine);
   const state = { enabled: true };
   const services = new ServiceRegistry();
-  services.register(PDMUX, { database: { assertReady: () => undefined }, audit: { record: async () => undefined } } as unknown as PdmuxServices);
+  services.register(PDMUX, { database: { assertReady: () => undefined }, audit: { record: async () => undefined, recordRequest: async () => undefined },
+    // The person signed in: an administrator of the fleet `ORG`.
+    auth: { requireSession: async () => ({ user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } }) } } as unknown as PdmuxServices);
   services.register(WORKFLOWS, { service, engine, enabled: async () => state.enabled } as WorkflowServices);
   const app = new Elysia()
     .onError(({ error, set }) => {
@@ -100,7 +105,7 @@ async function fixture(): Promise<Fixture> {
     })
     .use(workflowHttpPlugin({ services } as AppContext));
   const made: Fixture = {
-    db, root, service, state, queued,
+    db, root, service, state, queued, armed,
     handle: (path, body, headers = {}) => app.handle(new Request(`http://localhost${path}`, { method: "POST", body, headers: { "content-type": "application/json", ...headers } })),
   };
   fixtures.push(made);
@@ -170,5 +175,35 @@ describe("[TC-PDFLOW-021] a webhook is answered at once and a redelivery makes n
     f.state.enabled = false;
     expect((await f.handle(path, payload, { "x-hub-signature-256": sign(payload) })).status).toBe(403);
     expect(await f.db.getRepository(WorkflowRun).count()).toBe(1);
+  });
+});
+
+describe("[TC-PDFLOW-055] an imported workflow is saved turned off", () => {
+  const document = (): Record<string, unknown> => ({
+    schema: WORKFLOW_SCHEMA,
+    name: "Imported",
+    inputs: [],
+    nodes: [{ id: "start", type: "trigger.schedule", config: { cron: "*/5 * * * *" }, position: at }, { id: "later", type: "delay", config: { ms: 1_000 }, position: at }],
+    edges: [{ id: "e1", from: "start", to: "later", when: "success" }],
+  });
+  const stored = async (f: Fixture, response: Response): Promise<Workflow> => {
+    const { id } = (await response.json()) as { id: string };
+    return f.db.getRepository(Workflow).findOneOrFail({ where: { id } });
+  };
+
+  it("stores it off and arms no schedule unless the body says enabled", async () => {
+    const f = await fixture();
+    const off = await f.handle("/workflows/import", JSON.stringify(document()));
+    expect(off.status).toBe(201);
+    expect((await stored(f, off)).enabled).toBe(false);
+    expect(f.armed).toEqual([false]);
+
+    const on = await f.handle("/workflows/import", JSON.stringify({ ...document(), enabled: true }));
+    expect(on.status).toBe(201);
+    expect((await stored(f, on)).enabled).toBe(true);
+    expect(f.armed).toEqual([false, true]);
+
+    const bad = await f.handle("/workflows/import", JSON.stringify({ ...document(), enabled: "yes" }));
+    expect(bad.status).toBe(400);
   });
 });
