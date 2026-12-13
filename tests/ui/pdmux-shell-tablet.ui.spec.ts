@@ -355,3 +355,53 @@ test("[TC-PDWEB-135] the server draws the shell the device measured, not the one
   expect(guessed).toContain('data-pdmux-region="phone-head"');
 });
 
+/**
+ * A phone's user agent on a wide screen with no cookie yet: the server can only guess the phone. Its
+ * first paint was the phone's markup in the desktop grid, the phone's header squeezed into the 56px
+ * rail track (2026-12, 890x626). Now the shell names the markup it drew (`data-pdmux-shell`) and the
+ * desktop grid skips a shell that says `stacked`, so the first paint is the whole phone shell, and
+ * hydration swaps markup and grid together.
+ */
+test.describe("[TC-PDWEB-135] first visit", () => {
+  test.use({ hasTouch: true, userAgent: PHONE_UA, extraHTTPHeaders: { "sec-ch-ua-mobile": "?1" } });
+
+  test("[TC-PDWEB-135] a phone's user agent on a wide screen paints the phone shell, then hydration draws the desktop", async ({ browser, page, e2eState }) => {
+    test.setTimeout(60_000);
+    // The server's paint alone: no script runs, so nothing after the HTML moves anything.
+    const still = await browser.newContext({
+      storageState: e2eState,
+      viewport: { width: 890, height: 626 },
+      userAgent: PHONE_UA,
+      hasTouch: true,
+      javaScriptEnabled: false,
+      extraHTTPHeaders: { "sec-ch-ua-mobile": "?1" },
+    });
+    try {
+      const first = await still.newPage();
+      await first.goto("/terminals");
+      const html = await first.content();
+      expect(html).toContain('data-pdmux-region="phone-head"');
+      expect(html).not.toContain('data-testid="shell-rail"');
+      expect(html).toContain('data-pdmux-shell="stacked"');
+      await first.screenshot({ path: test.info().outputPath("890x626-phone-ua-server-paint.png") });
+      const head = await first.getByTestId("phone-terminal-head").boundingBox();
+      expect(head, "the phone's header is drawn").not.toBeNull();
+      expect(head!.x, "the phone's header starts at the left edge").toBe(0);
+      expect(head!.width, "the phone's header is the window's width, not the rail's").toBe(890);
+      const tabs = await first.getByTestId("shell-tabs").boundingBox();
+      expect(tabs?.width, "the bottom tabs are drawn across the window").toBe(890);
+    } finally {
+      await still.close();
+    }
+
+    // The same visit with script: hydration measures the window and draws the desktop shell.
+    await page.context().clearCookies({ name: "pdmux_shell" });
+    await page.setViewportSize({ width: 890, height: 626 });
+    await ready(page, "/terminals");
+    await expect(page.getByTestId("shell-rail")).toBeVisible();
+    await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-pdmux-shell", "wide");
+    await expect(page.getByTestId("phone-terminal-head")).toHaveCount(0);
+    expect((await shell(page)).rail).toBe(56);
+    await expect.poll(() => page.evaluate(() => document.cookie.split("; ").find((entry) => entry.startsWith("pdmux_shell=")) ?? "")).toBe("pdmux_shell=wide");
+  });
+});

@@ -10,7 +10,8 @@
   900px and at most 480px tall (a phone held sideways). On a touch screen the rail and toolbar
   controls are 44px, and the toolbar folds its split buttons into one menu when the row is narrow.
   The server remembers which shell a device measured (`pdmux_shell` cookie), so a phone user agent
-  on a wide screen is drawn right from the first paint.
+  on a wide screen is drawn right from the first paint; on the first visit, before the cookie exists,
+  it paints the whole phone shell and then switches.
 - On a touch screen the pane heads in the terminal grid are 44px tall and their buttons 44px wide
   (they were 28px heads with buttons hanging out of them), and the list's search, filter and add-host
   controls are 44px targets.

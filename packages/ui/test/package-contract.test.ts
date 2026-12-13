@@ -210,4 +210,26 @@ describe('[TC-PDUI-280] the shell queries say exactly what isStackedShell says',
 		expect(gridRule).toBeGreaterThan(0);
 		expect(css.lastIndexOf('@media ', gridRule)).toBe(css.lastIndexOf(`@media ${SHELL_STACKED_QUERY}`, gridRule));
 	});
+
+	it("skips a shell whose markup is the phone's in the desktop and overlay blocks", async () => {
+		const { SHELL_WIDE_QUERY, SHELL_OVERLAY_QUERY } = await import('@pdmux/core');
+		// Before hydration a phone's markup can arrive on a wide screen; the desktop grid then put the
+		// phone's header in the rail's track. Every shell selector in the two wide blocks carries the guard.
+		const css = livingCss();
+		for (const query of [SHELL_WIDE_QUERY, SHELL_OVERLAY_QUERY]) {
+			let from = 0;
+			let blocks = 0;
+			for (;;) {
+				const start = css.indexOf(`@media ${query} {`, from);
+				if (start < 0) break;
+				blocks += 1;
+				const end = css.indexOf('\n}', start);
+				const body = css.slice(start, end);
+				const bare = body.match(/\.pdmux-shell(?![-\w:])/g) ?? [];
+				expect(bare, `bare .pdmux-shell in @media ${query}`).toEqual([]);
+				from = end;
+			}
+			expect(blocks, query).toBeGreaterThan(0);
+		}
+	});
 });

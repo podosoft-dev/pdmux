@@ -451,13 +451,17 @@
   {#if data.impersonating}
     <ImpersonationBanner email={data.user.email} />
   {/if}
-  <!-- `main`, not a div: this shell IS the page's content, and the landmark is what lets
+  <!-- `data-pdmux-shell` names the markup drawn: on the server the guess, after hydration the
+       measured answer. The stylesheet keeps the phone's grid for phone markup on a wide screen, so
+       the first paint and the grid always agree (`@pdmux/ui` styles.css, the desktop grid).
+       `main`, not a div: this shell IS the page's content, and the landmark is what lets
        a screen reader (and the shared "back to home" check) find it.
        Collapsing the sidebar is a dashboard choice; other pages keep the fleet visible. -->
   <main
   bind:this={shellElement}
   class={["pdmux pdmux-shell min-h-0 flex-1", hostEditor.mode ? "min-[1200px]:pe-[480px]" : ""]}
   data-testid="dashboard-shell"
+  data-pdmux-shell={stacked.current ? "stacked" : "wide"}
   data-sidebar={listShown ? "open" : "hidden"}
   data-list-float={onTerminals && shell.overlay && shell.listFloating ? "open" : "closed"}
   data-dock={dockOpen ? "open" : "closed"}

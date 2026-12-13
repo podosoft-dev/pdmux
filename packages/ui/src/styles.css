@@ -324,9 +324,18 @@
  * or an unfolded foldable phone gets this shell and a phone held sideways does not. A package contract
  * test compares them (TC-PDUI-280), because the app reads the JS side to decide single-pane
  * rendering and one pixel of drift means the CSS shows a 3x3 grid the code believes is one cell.
+ *
+ * ⚠ AND THE MARKUP CAN STILL SAY "PHONE" HERE. Before hydration the app draws the shell its server
+ * guessed (a cookie, else the user agent), and a phone's user agent on an unfolded foldable is a
+ * phone's markup on a wide screen: no rail, the phone's header, one pane. This block then put the
+ * phone's header in the 56px rail track (2026-12, 890x626, no cookie yet). So a shell may say which
+ * markup it drew, `data-pdmux-shell='stacked' | 'wide'`, and this block and the overlay one skip a
+ * shell that says `stacked`: the phone's layout stays until hydration swaps both together. The guard
+ * is `:where()`, so it adds no specificity and every rule here weighs what it did. A shell without
+ * the attribute follows the width alone, as before.
  */
 @media (min-width: 900px), (min-width: 600px) and (min-height: 481px) {
-	.pdmux-shell {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) {
 		grid-template-columns: var(--pdmux-rail, 0px) var(--pdmux-left, 300px) var(--pdmux-lead-gap, 6px) minmax(0, 1fr) 0 0;
 		grid-template-rows: minmax(0, 1fr);
 	}
@@ -348,7 +357,7 @@
 	 * The STORED preference is untouched — this is display-time only, so the dock is
 	 * back at its chosen width the moment the window is again wide enough.
 	 */
-	.pdmux-shell[data-dock='open'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked']))[data-dock='open'] {
 		grid-template-columns:
 			var(--pdmux-rail, 0px) var(--pdmux-left, 300px) var(--pdmux-lead-gap, 6px) minmax(0, 1fr) 6px
 			clamp(0px, calc(100% - var(--pdmux-rail, 0px) - var(--pdmux-left, 300px) - 312px), var(--pdmux-right, 420px));
@@ -356,15 +365,15 @@
 
 	/* Without a splitter beside the column (the app's list is a fixed width) its track is not a
 	   6px gutter: the column's own 1px rule is the only line between it and the content. */
-	.pdmux-shell:not(:has(> [data-pdmux-handle][data-pdmux-edge='leading'])) {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])):not(:has(> [data-pdmux-handle][data-pdmux-edge='leading'])) {
 		--pdmux-lead-gap: 0px;
 	}
 
-	.pdmux-shell[data-sidebar='hidden'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked']))[data-sidebar='hidden'] {
 		grid-template-columns: var(--pdmux-rail, 0px) 0 0 minmax(0, 1fr) 0 0;
 	}
 
-	.pdmux-shell[data-sidebar='hidden'][data-dock='open'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked']))[data-sidebar='hidden'][data-dock='open'] {
 		grid-template-columns:
 			var(--pdmux-rail, 0px) 0 0 minmax(0, 1fr) 6px
 			clamp(0px, calc(100% - var(--pdmux-rail, 0px) - 306px), var(--pdmux-right, 420px));
@@ -373,70 +382,70 @@
 	/* ⚠ This reset must come BEFORE the per-child columns below, or the shorthand wipes
 	   them. The five tracks belong to the five roles BY NAME, so what a route renders
 	   (three children on `/hosts`, five on `/`) can no longer decide who gets which. */
-	.pdmux-shell > * {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > * {
 		grid-area: 1 / auto;
 	}
 
 	/* The app's navigation rail, when it draws one: the first track, `--pdmux-rail` wide. A shell
 	   without a rail leaves the variable unset and the track is 0. */
-	.pdmux-shell > [data-pdmux-rail] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-rail] {
 		grid-column: 1;
 	}
 
-	.pdmux-shell > [data-pdmux-sidebar] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-sidebar] {
 		grid-column: 2;
 	}
 
-	.pdmux-shell > [data-pdmux-handle][data-pdmux-edge='leading'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-handle][data-pdmux-edge='leading'] {
 		grid-column: 3;
 	}
 
-	.pdmux-shell > [data-pdmux-region='terminal'],
-	.pdmux-shell > [data-pdmux-region='page'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='terminal'],
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='page'] {
 		grid-column: 4;
 	}
 
-	.pdmux-shell > [data-pdmux-handle][data-pdmux-edge='trailing'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-handle][data-pdmux-edge='trailing'] {
 		grid-column: 5;
 	}
 
-	.pdmux-shell > [data-pdmux-region='dock'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='dock'] {
 		grid-column: 6;
 	}
 
-	.pdmux-shell > [data-pdmux-handle] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-handle] {
 		display: block;
 	}
 
 	/* The terminal toolbar is the region's top edge, full width with its own rule; the cells keep
 	   their margin below it (2026-12 redesign, B). Measured before: 10px above a 32px toolbar and
 	   6px under it, 48px of chrome where 40 now carries the same controls in one row. */
-	.pdmux-shell > [data-pdmux-region='terminal'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='terminal'] {
 		padding: 0;
 		gap: 0;
 	}
 
 	/* A margin, not padding: the grid's own box stays the cells' box (a zoomed pane fills it).
 	   The slab runs to the region's edges. */
-	.pdmux-shell > [data-pdmux-region='terminal'] > .pdmux-grid {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='terminal'] > .pdmux-grid {
 		margin: 8px 12px 12px;
 	}
 
-	.pdmux-shell > [data-pdmux-region='terminal'] > .pdmux-grid[data-pdmux-slab] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='terminal'] > .pdmux-grid[data-pdmux-slab] {
 		margin: 0;
 	}
 
 	/* `data-view` is a phone concept: every region is on screen here. */
-	.pdmux-shell > [data-pdmux-rail],
-	.pdmux-shell > [data-pdmux-sidebar],
-	.pdmux-shell > [data-pdmux-region='terminal'],
-	.pdmux-shell > [data-pdmux-region='dock'],
-	.pdmux-shell > [data-pdmux-region='page'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-rail],
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-sidebar],
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='terminal'],
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='dock'],
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='page'] {
 		display: flex;
 	}
 
-	.pdmux-shell > [data-pdmux-region='tabs'],
-	.pdmux-shell > [data-pdmux-region='phone-head'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='tabs'],
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='phone-head'] {
 		display: none;
 	}
 
@@ -448,8 +457,8 @@
 	   `visibility: hidden`, not `display: none`: role-based placement has since made
 	   removal safe here too, but TC-PDUI-145 encodes hard-won behaviour (the panes must
 	   take the freed width and keep a column of their own), so this stays as measured. */
-	.pdmux-shell[data-sidebar='hidden'] > [data-pdmux-sidebar],
-	.pdmux-shell[data-sidebar='hidden'] > [data-pdmux-handle][data-pdmux-edge='leading'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked']))[data-sidebar='hidden'] > [data-pdmux-sidebar],
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked']))[data-sidebar='hidden'] > [data-pdmux-handle][data-pdmux-edge='leading'] {
 		visibility: hidden;
 		overflow: hidden;
 		padding: 0;
@@ -473,16 +482,16 @@
  * The splitters go: a column that floats over the terminals is not sharing a width with them.
  */
 @media (min-width: 900px) and (max-width: 1199px), (min-width: 600px) and (min-height: 481px) and (max-width: 1199px) {
-	.pdmux-shell,
-	.pdmux-shell[data-dock='open'],
-	.pdmux-shell[data-sidebar='hidden'],
-	.pdmux-shell[data-sidebar='hidden'][data-dock='open'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])),
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked']))[data-dock='open'],
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked']))[data-sidebar='hidden'],
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked']))[data-sidebar='hidden'][data-dock='open'] {
 		position: relative;
 		grid-template-columns: var(--pdmux-rail, 0px) 0 0 minmax(0, 1fr) 0 0;
 	}
 
-	.pdmux-shell > [data-pdmux-sidebar],
-	.pdmux-shell > [data-pdmux-region='dock'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-sidebar],
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='dock'] {
 		position: absolute;
 		top: 0;
 		bottom: 0;
@@ -496,30 +505,30 @@
 	 * (and the page counter beside it), so the list could only be closed with Escape or a press
 	 * elsewhere (TC-PDWEB-120).
 	 */
-	.pdmux-shell > [data-pdmux-sidebar] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-sidebar] {
 		top: var(--pdmux-dock-top, 0px);
 		left: var(--pdmux-rail, 0px);
 		width: var(--pdmux-left, 232px);
 		visibility: visible;
 	}
 
-	.pdmux-shell:not([data-list-float='open']) > [data-pdmux-sidebar] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])):not([data-list-float='open']) > [data-pdmux-sidebar] {
 		display: none;
 	}
 
 	/* Under the app's toolbar (`--pdmux-dock-top`), so the button that closes it stays in reach. */
-	.pdmux-shell > [data-pdmux-region='dock'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-region='dock'] {
 		top: var(--pdmux-dock-top, 0px);
 		right: 0;
 		width: min(var(--pdmux-right, 420px), calc(100% - var(--pdmux-rail, 0px) - 120px));
 		background: var(--pdmux-bg);
 	}
 
-	.pdmux-shell:not([data-dock='open']) > [data-pdmux-region='dock'] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])):not([data-dock='open']) > [data-pdmux-region='dock'] {
 		display: none;
 	}
 
-	.pdmux-shell > [data-pdmux-handle] {
+	.pdmux-shell:where(:not([data-pdmux-shell='stacked'])) > [data-pdmux-handle] {
 		display: none;
 	}
 }

@@ -526,6 +526,12 @@ Without it an unfolded foldable phone, whose user agent is a phone's, received t
 the desktop stylesheet on every load and changed shell when it hydrated; with it only the first visit
 does.
 
+That first visit still paints cleanly. The shell names the markup it drew, `data-pdmux-shell` (`stacked`
+or `wide`: the server's guess, then the measured answer after hydration), and the package's desktop and
+overlay grid rules skip a shell marked `stacked`. Phone markup on a wide screen is therefore laid out as
+the phone shell, edge to edge, until hydration replaces markup and grid together. A shell without the
+attribute follows the window's size alone.
+
 ---
 
 ## 8. Test architecture
