@@ -5,6 +5,8 @@
 - The audit log records the address of the browser on `terminal.open` and `terminal.close` rows.
   They were written with no address, so every terminal row showed an empty one while other rows
   made by a person had it. Sessions an MCP client opens carry the address of its request.
+- A schedule tick that finds its workflow at `maxRuns` is skipped instead of adding a queued run,
+  so a stuck run no longer builds a backlog that all starts at once.
 - Workflows stays in the rail and in the phone's tabs on a server that has workflows switched
   off. Since 0.20.0 the entry was hidden there, so nothing led to the page that says workflows
   are off and where an administrator turns them on.

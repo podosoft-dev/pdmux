@@ -399,7 +399,9 @@ terminal.
   fleet administrator's: a run acts with the owner's authority, so starting it is borrowing that
   authority.
 - **Limits.** Five running runs per owner; more wait in line and start as others end. A
-  definition's `concurrency.maxRuns` limits one workflow. Finished runs are deleted after 30 days.
+  definition's `concurrency.maxRuns` limits one workflow; a schedule tick that finds the workflow
+  at `maxRuns` (running, waiting or queued runs) is skipped, not queued. Webhook and manual
+  starts wait in line. Finished runs are deleted after 30 days.
 - **The host-wide pause** stops new steps; a waiting step keeps waiting.
 
 ## 7. Webhooks
