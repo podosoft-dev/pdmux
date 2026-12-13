@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The desktop app changes its language again, from the language button and from the settings
+  window. Since 0.18.0 both asked the server's account for the new language, which the desktop
+  app's own workspace does not have, so the choice failed and the window stayed in the old
+  language. In the desktop app the language is now kept by the app itself, and the
+  page's language attribute follows it.
+
 ## 0.20.0
 
 - The dashboard has a new shell. A 56px rail names the four places, Home, Terminals,

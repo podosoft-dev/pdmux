@@ -14,7 +14,7 @@
   import type { Snippet } from "svelte";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import type { TerminalSlot } from "@pdmux/core";
-  import LanguageSwitch from "#lib/components/language-switch.svelte";
+  import LanguageSwitch from "../components/shell-language-switch.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import type { DesktopStatusView } from "#lib/desktop.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";

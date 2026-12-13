@@ -26,6 +26,9 @@ export async function verifySettingsDialog(page, directory, options = {}) {
   try { return await runSettingsDialogChecks(page, directory, options); }
   finally {
     await page.unroute("**/api/desktop/appearance").catch(() => undefined);
+    // The desktop app's local workspace has no account language (`languageStore`): the run picks the
+    // language back in the window, and the record above was never written.
+    if (options.desktop) return;
     const put = await page.request.put(`${origin}/api/account/locale`, { headers, data: { locale: savedLocale } });
     assert.ok(put.ok(), `put the account language back: ${put.status()}`);
     assert.equal(await read(), savedLocale, "The account language is what it was before the run");

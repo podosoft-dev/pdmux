@@ -35,6 +35,13 @@ try {
   const original = engines.flatMap(fixtureNativeSessions);
   const result = await verifySettingsDialog(page, directory, { desktop: true });
   for (const session of original) assert.equal(engines.flatMap(fixtureNativeSessions).find(row => row.id === session.id)?.pid, session.pid, "[TC-PDDESKTOP-025] modal settings preserves native shell PIDs");
+  // [TC-PDDESKTOP-026] The rail's language button changes the language too: it asks `languageStore`, as General does.
+  const lang = await page.evaluate(() => document.documentElement.lang);
+  for (const target of [lang === "ko" ? "en" : "ko", lang]) {
+    await page.getByTestId("shell-rail").getByTestId("shell-language").click();
+    await page.locator(`[data-shell-language="${target}"]`).click();
+    await page.waitForFunction(target => document.documentElement.lang === target, target);
+  }
   await page.locator('[data-testid="shell-rail-settings"]:visible, [data-testid="shell-nav-settings"]:visible').first().click();
   await page.getByTestId("settings-tab-terminal").click();
   await page.getByTestId("terminal-font-size").fill("18");

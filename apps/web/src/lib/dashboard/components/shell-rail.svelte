@@ -21,7 +21,7 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
-  import LanguageSwitch from "#lib/components/language-switch.svelte";
+  import LanguageSwitch from "./shell-language-switch.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { useSettings } from "#lib/settings/settings-state.svelte.js";

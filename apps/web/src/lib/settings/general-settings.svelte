@@ -10,7 +10,7 @@
   import { getI18n } from "#lib/i18n/index.js";
   import { LOCALES, localeNames } from "#lib/i18n/messages.js";
   import { writeLocaleCookie } from "#lib/i18n/locale-cookie.js";
-  import { chooseLanguage } from "./choose-language.js";
+  import { chooseLanguage, languageContext } from "./choose-language.js";
 
   /**
    * The language and the theme apply as they are picked (contract §6 rule 4): they change what
@@ -30,7 +30,7 @@
     try {
       // The header's language switch does the same: see `chooseLanguage`.
       const saved = await chooseLanguage(locale, {
-        signedIn: Boolean((page.data as { user?: unknown }).user),
+        ...languageContext(page.data),
         saveToAccount: (value) => api.put("/account/locale", { locale: value }),
         writeCookie: writeLocaleCookie,
       });
