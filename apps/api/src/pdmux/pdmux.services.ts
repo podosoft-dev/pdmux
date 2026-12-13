@@ -335,6 +335,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     dataSource.getRepository(UserLayout),
     dataSource.getRepository(UserHostPref),
     hosts,
+    events,
   );
   const staleHosts = new StaleHostsService(dataSource.getRepository(Host), fleetSettings);
   const metricsRetention = new MetricsRetentionService(

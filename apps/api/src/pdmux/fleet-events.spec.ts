@@ -241,3 +241,25 @@ describe("[TC-NEW-D8] a new personal notice reaches its organization only", () =
     } finally { abort.abort(); await reader.cancel(); }
   });
 });
+
+describe("[TC-NEW-C2] layout changes reach their own user only", () => {
+  it("sends the layout's name, revision and writer to the owner, and nothing to anyone else", async (): Promise<void> => {
+    const state = fixture();
+    const abort = new AbortController();
+    const response = await fleetEventResponse(new Request("http://localhost/fleet/events", { signal: abort.signal }), state.dependencies);
+    const reader = response.body!.getReader();
+    const decode = new TextDecoder();
+    try {
+      await reader.read();
+      state.publish({ type: "layout.changed", userId: "someone-else", name: "default", revision: 1, writer: null });
+      const next = reader.read();
+      expect(await Promise.race([next.then(() => "leak"), Bun.sleep(350).then(() => "quiet")])).toBe("quiet");
+      // A burst on one layout says it once, with the latest revision.
+      state.publish({ type: "layout.changed", userId: "owner", name: "default", revision: 2, writer: "tab-a", payload: { secret: true } });
+      state.publish({ type: "layout.changed", userId: "owner", name: "default", revision: 3, writer: "tab-a" });
+      expect(decode.decode((await next).value)).toBe('data: {"type":"layout.changed","name":"default","revision":3,"writer":"tab-a"}\n\n');
+      state.publish({ type: "layout.changed", userId: "owner", name: "layout-1a2b3c4d", revision: 4, writer: null, deleted: true });
+      expect(decode.decode((await reader.read()).value)).toBe('data: {"type":"layout.changed","name":"layout-1a2b3c4d","revision":4,"writer":null,"deleted":true}\n\n');
+    } finally { abort.abort(); await reader.cancel(); }
+  });
+});

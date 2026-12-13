@@ -9,7 +9,7 @@ import { HostsService } from "../hosts/hosts.service";
 import { fakeAgentReleases } from "../testing/fake-agent-releases";
 import { fakeDataSource } from "../testing/fake-data-source";
 import { FakeRepository } from "../testing/fake-repository";
-import { PrefsService } from "./prefs.service";
+import { MAX_LAYOUTS_PER_USER, PrefsService, type LayoutChange } from "./prefs.service";
 import { UserHostPref } from "./user-host-pref.entity";
 import { UserLayout } from "./user-layout.entity";
 
@@ -18,7 +18,7 @@ const ORG_B = "org-b";
 const ALICE = "user-alice";
 const BOB = "user-bob";
 
-function build(): { prefs: PrefsService; hosts: HostsService } {
+function build(): { prefs: PrefsService; hosts: HostsService; changes: LayoutChange[] } {
   const hostRepo = new FakeRepository<Host>({ tags: [], capabilities: [], sortOrder: 0, enabled: true });
   const settings = new FleetSettingsService(new FakeRepository<FleetSetting>().asRepository());
   const gitRootRepo = new FakeRepository<HostGitRoot>();
@@ -32,7 +32,9 @@ function build(): { prefs: PrefsService; hosts: HostsService } {
   );
   const layouts = new FakeRepository<UserLayout>({ isDefault: false, updatedAt: new Date() });
   const hostPrefs = new FakeRepository<UserHostPref>({ updatedAt: new Date() });
-  return { prefs: new PrefsService(layouts.asRepository(), hostPrefs.asRepository(), hosts), hosts };
+  const changes: LayoutChange[] = [];
+  const events = { publishLayoutChanged: (change: LayoutChange): void => { changes.push(change); } };
+  return { prefs: new PrefsService(layouts.asRepository(), hostPrefs.asRepository(), hosts, events), hosts, changes };
 }
 
 describe("PrefsService", () => {
@@ -95,5 +97,64 @@ describe("PrefsService", () => {
       AppException,
     );
     expect(await ctx.prefs.read(ALICE)).toEqual({ layouts: [], hostPrefs: {} });
+  });
+
+  it("[TC-NEW-C3] keeps at most 12 layouts, with names unique ignoring case", async () => {
+    await ctx.prefs.putLayout(ALICE, "default", { mode: "split4" }, true);
+    const first = await ctx.prefs.createLayout(ALICE, "Build", { mode: "split2" });
+    expect(first.name).toMatch(/^layout-[0-9a-f]{8}$/);
+    expect(first.payload.label).toBe("Build");
+    expect(first.isDefault).toBe(false);
+    await expect(ctx.prefs.createLayout(ALICE, "  build ", {})).rejects.toMatchObject({ code: "LAYOUT_LABEL_TAKEN" });
+    // The default row reads as its name, so a new layout cannot take that name either.
+    await expect(ctx.prefs.createLayout(ALICE, "DEFAULT", {})).rejects.toMatchObject({ code: "LAYOUT_LABEL_TAKEN" });
+    await expect(ctx.prefs.createLayout(ALICE, "", {})).rejects.toMatchObject({ code: "LAYOUT_LABEL_INVALID" });
+    await expect(ctx.prefs.createLayout(ALICE, "x".repeat(65), {})).rejects.toMatchObject({ code: "LAYOUT_LABEL_INVALID" });
+    // 64 characters is allowed, counted as characters and not bytes.
+    await ctx.prefs.createLayout(ALICE, "\uac00".repeat(64), {});
+    for (let index = 3; index < MAX_LAYOUTS_PER_USER; index += 1) await ctx.prefs.createLayout(ALICE, `Layout ${index}`, {});
+    expect((await ctx.prefs.read(ALICE)).layouts).toHaveLength(12);
+    await expect(ctx.prefs.createLayout(ALICE, "Thirteenth", {})).rejects.toMatchObject({ code: "LAYOUT_LIMIT_REACHED" });
+    await expect(ctx.prefs.putLayout(ALICE, "another", {}, false)).rejects.toMatchObject({ code: "LAYOUT_LIMIT_REACHED" });
+    // Another person's count is their own.
+    await ctx.prefs.createLayout(BOB, "Build", {});
+  });
+
+  it("[TC-NEW-C3] renames, moves the default, keeps the label on a save, and guards the default", async () => {
+    await ctx.prefs.putLayout(ALICE, "default", { mode: "split4" }, true);
+    const night = await ctx.prefs.createLayout(ALICE, "Night", { mode: "tab" });
+    await expect(ctx.prefs.updateLayout(ALICE, night.name, { label: "default" })).rejects.toMatchObject({ code: "LAYOUT_LABEL_TAKEN" });
+    await ctx.prefs.updateLayout(ALICE, night.name, { label: "Late night" });
+    // A screen saving its grid does not know the name; the name stays.
+    await ctx.prefs.putLayout(ALICE, night.name, { mode: "split9" }, false);
+    let rows = (await ctx.prefs.read(ALICE)).layouts;
+    expect(rows.find((row) => row.name === night.name)?.payload).toEqual({ mode: "split9", label: "Late night" });
+
+    await ctx.prefs.updateLayout(ALICE, night.name, { isDefault: true });
+    rows = (await ctx.prefs.read(ALICE)).layouts;
+    expect(rows.filter((row) => row.isDefault).map((row) => row.name)).toEqual([night.name]);
+    await expect(ctx.prefs.removeLayout(ALICE, night.name)).rejects.toMatchObject({ code: "LAYOUT_DEFAULT_LOCKED" });
+    await expect(ctx.prefs.removeLayout(ALICE, "default")).rejects.toMatchObject({ code: "LAYOUT_DEFAULT_LOCKED" });
+    // A screen saving the old default's grid leaves the default where it is.
+    await ctx.prefs.putLayout(ALICE, "default", { mode: "split2" }, undefined);
+    rows = (await ctx.prefs.read(ALICE)).layouts;
+    expect(rows.filter((row) => row.isDefault).map((row) => row.name)).toEqual([night.name]);
+    await ctx.prefs.updateLayout(ALICE, "default", { isDefault: true });
+    expect(await ctx.prefs.removeLayout(ALICE, night.name)).toEqual({ name: night.name });
+  });
+
+  it("[TC-NEW-C4] announces every change to the owner's layouts with the writer", async () => {
+    await ctx.prefs.putLayout(ALICE, "default", { mode: "split4", revision: 1234 }, true, "tab-a");
+    const created = await ctx.prefs.createLayout(ALICE, "Build", {}, "tab-b");
+    await ctx.prefs.updateLayout(ALICE, created.name, { label: "CI" }, "tab-b");
+    await ctx.prefs.removeLayout(ALICE, created.name, null);
+    expect(ctx.changes.map(({ revision: _revision, ...rest }) => rest)).toEqual([
+      { userId: ALICE, name: "default", writer: "tab-a" },
+      { userId: ALICE, name: created.name, writer: "tab-b" },
+      { userId: ALICE, name: created.name, writer: "tab-b" },
+      { userId: ALICE, name: created.name, writer: null, deleted: true },
+    ]);
+    // The revision of a save is the one its payload carries (the desktop sync keeps it).
+    expect(ctx.changes[0]?.revision).toBe(1234);
   });
 });

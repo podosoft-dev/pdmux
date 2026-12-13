@@ -13,6 +13,20 @@ export interface FleetEventDependencies {
   shutdown: Pick<Shutdown, "onShutdown">;
 }
 
+interface LayoutNotice { name: string; revision: number; writer: string | null; deleted?: true }
+
+/** The part of a `layout.changed` bus event a browser may see, or null when it is not `owner`'s. */
+function layoutNotice(event: object, owner: string): LayoutNotice | null {
+  const value = event as Record<string, unknown>;
+  if (value.userId !== owner || typeof value.name !== "string" || typeof value.revision !== "number") return null;
+  return {
+    name: value.name,
+    revision: value.revision,
+    writer: typeof value.writer === "string" ? value.writer : null,
+    ...(value.deleted === true ? { deleted: true as const } : {}),
+  };
+}
+
 /** Distinct ids and scopes one flush remembers; past it every listener is told to re-read. */
 const PENDING_LIMIT = 256;
 
@@ -29,12 +43,15 @@ const PENDING_LIMIT = 256;
  */
 export async function fleetEventResponse(request: Request, dependencies: FleetEventDependencies): Promise<Response> {
   await dependencies.auth.guard(request);
-  await dependencies.auth.requireSession(request);
+  const owner = (await dependencies.auth.requireSession(request)).user.id;
   const encoder = new TextEncoder();
   const pending = new Set<string>();
   const pendingScopes = new Set<string>();
   const workflowScopes = new Set<string>();
   const noticeScopes = new Set<string>();
+  /** The latest notice per layout name, for this stream's own user only. */
+  const layouts = new Map<string, LayoutNotice>();
+  let layoutsOverflowed = false;
   let overflowed = false;
   let closed = false;
   let busy = false;
@@ -45,6 +62,14 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
   let stopShutdown = (): void => {};
   const unsubscribe: Unsubscribe = await dependencies.events.subscribe((event: unknown): void => {
     if (typeof event !== "object" || event === null || !("type" in event)) return;
+    if (event.type === "layout.changed") {
+      // A layout belongs to one person: no other user's stream hears that it changed.
+      const notice = layoutNotice(event, owner);
+      if (!notice) return;
+      if (layouts.size < PENDING_LIMIT || layouts.has(notice.name)) layouts.set(notice.name, notice);
+      else layoutsOverflowed = true;
+      return;
+    }
     if (event.type === "workflows.changed") {
       // Scoped like a removed host: only the organization whose workflows changed hears it.
       const scopeId = "scopeId" in event && typeof event.scopeId === "string" ? event.scopeId : null;
@@ -78,19 +103,21 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
     pendingScopes.clear();
     workflowScopes.clear();
     noticeScopes.clear();
+    layouts.clear();
     request.signal.removeEventListener("abort", closeStream);
   };
   const stream = new ReadableStream<Uint8Array>({
     start(controller): void {
       closeStream = (): void => { cleanup(); controller.close(); };
-      const send = (type: string): boolean => {
+      const send = (type: string, detail: Record<string, unknown> = {}): boolean => {
         // A slow reader gets the latest REST snapshot after reconnecting.
         if (closed || (controller.desiredSize ?? 0) <= 0) return false;
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type })}\n\n`));
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type, ...detail })}\n\n`));
         return true;
       };
       const flush = async (): Promise<void> => {
-        const quiet = pending.size === 0 && pendingScopes.size === 0 && workflowScopes.size === 0 && noticeScopes.size === 0 && !overflowed;
+        const quiet = pending.size === 0 && pendingScopes.size === 0 && workflowScopes.size === 0 && noticeScopes.size === 0
+          && layouts.size === 0 && !overflowed && !layoutsOverflowed;
         if (closed || busy || (!resync && quiet && Date.now() - lastHeartbeat < 5_000)) return;
         busy = true;
         const changed = new Set(pending);
@@ -98,6 +125,10 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
         const overflow = overflowed;
         const changedWorkflows = new Set(workflowScopes);
         const changedNotices = new Set(noticeScopes);
+        const changedLayouts = [...layouts.values()];
+        const layoutOverflow = layoutsOverflowed;
+        layouts.clear();
+        layoutsOverflowed = false;
         pending.clear();
         noticeScopes.clear();
         pendingScopes.clear();
@@ -122,6 +153,9 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
             }
             if (changedWorkflows.has(scope)) send("workflows.changed");
             if (changedNotices.has(scope)) send("notifications.changed");
+            // Without a name the screen reads every layout again.
+            if (layoutOverflow) send("layout.changed");
+            else for (const notice of changedLayouts) send("layout.changed", { ...notice });
           }
           if (Date.now() - lastHeartbeat >= 5_000) {
             send("heartbeat");

@@ -39,6 +39,19 @@ export interface NotificationsChangedEvent {
   scopeId: string;
 }
 
+/**
+ * One of a user's saved layouts changed. Same topic, same stream: `/fleet/events` passes it
+ * to that user's own streams only, and the screen re-reads the layout over REST.
+ */
+export interface LayoutChangedEvent {
+  type: "layout.changed";
+  userId: string;
+  name: string;
+  revision: number;
+  writer: string | null;
+  deleted?: boolean;
+}
+
 export type HostEventListener = (event: unknown) => void;
 
 /** Fans host change notices out to every API replica through the events provider. */
@@ -67,6 +80,14 @@ export class HostEvents {
     const event: NotificationsChangedEvent = { type: "notifications.changed", scopeId };
     void this.bus.publish(HOST_EVENTS_TOPIC, event).catch((error: unknown) => {
       this.logger.warn(`Publish notification event failed scope=${scopeId}: ${String(error)}`);
+    });
+  }
+
+  /** Best-effort, like `publish`: a screen that misses it re-reads on its next reconnect. */
+  publishLayoutChanged(change: Omit<LayoutChangedEvent, "type">): void {
+    const event: LayoutChangedEvent = { type: "layout.changed", ...change };
+    void this.bus.publish(HOST_EVENTS_TOPIC, event).catch((error: unknown) => {
+      this.logger.warn(`Publish layout event failed name=${change.name}: ${String(error)}`);
     });
   }
 

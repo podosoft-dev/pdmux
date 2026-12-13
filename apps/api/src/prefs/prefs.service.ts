@@ -16,8 +16,62 @@ export interface PrefsView {
   hostPrefs: Record<string, Record<string, unknown>>;
 }
 
-const MAX_LAYOUTS_PER_USER = 50;
+/**
+ * Told when one of a user's layouts changes, so every screen showing it can read it again.
+ * `writer` is the id the saving screen sent (`x-pdmux-writer`), so that screen can ignore
+ * its own echo; a write that no screen made (the desktop sync) has none.
+ */
+export interface LayoutChange {
+  userId: string;
+  name: string;
+  revision: number;
+  writer: string | null;
+  deleted?: boolean;
+}
+
+export interface LayoutEvents {
+  publishLayoutChanged(change: LayoutChange): void;
+}
+
+/**
+ * The most saved layouts one person keeps. A layout is a whole screen of panes; past a
+ * dozen the menu that switches between them stops being a menu.
+ */
+export const MAX_LAYOUTS_PER_USER = 12;
+/**
+ * The row name is a key, not the name a person reads: it is part of the desktop sync's
+ * record key (`layout:<name>`), and a server one version older checks it with this same
+ * pattern. What a person types goes into `payload.label` (`LAYOUT_LABEL_KEY`), which can be
+ * any language and can change without moving the row.
+ */
 const LAYOUT_NAME = /^[\w -]{1,64}$/;
+export const LAYOUT_LABEL_MAX = 64;
+/** Server-kept keys inside the otherwise opaque payload. */
+export const LAYOUT_LABEL_KEY = "label";
+export const LAYOUT_REVISION_KEY = "revision";
+/** The row every account has; it is what a screen with no choice of its own opens. */
+export const DEFAULT_LAYOUT_NAME = "default";
+
+/** The name a person reads: the label they gave it, else the row name. */
+export function layoutLabel(row: { name: string; payload: Record<string, unknown> }): string {
+  const label = row.payload[LAYOUT_LABEL_KEY];
+  return typeof label === "string" && label.length > 0 ? label : row.name;
+}
+
+/** Trimmed, 1 to 64 characters, no control characters. */
+export function cleanLayoutLabel(raw: unknown): string {
+  const label = typeof raw === "string" ? raw.replace(/[\u0000-\u001f\u007f]/g, "").trim() : "";
+  if (label.length === 0 || Array.from(label).length > LAYOUT_LABEL_MAX) {
+    throw new AppException("LAYOUT_LABEL_INVALID", `A layout name is 1 to ${LAYOUT_LABEL_MAX} characters`, 400);
+  }
+  return label;
+}
+
+/** When the payload was written, for "the newer write wins" (`chooseLayoutChange`). */
+export function layoutRevision(payload: Record<string, unknown>, fallback: Date): number {
+  const revision = payload[LAYOUT_REVISION_KEY];
+  return typeof revision === "number" && Number.isFinite(revision) ? revision : fallback.getTime();
+}
 
 function toLayoutView(row: UserLayout): LayoutView {
   return {
@@ -33,7 +87,12 @@ export class PrefsService {
     private readonly layouts: Repository<UserLayout>,
     private readonly hostPrefs: Repository<UserHostPref>,
     private readonly hosts: HostsService,
+    private readonly events: LayoutEvents | null = null,
   ) {}
+
+  private announce(change: LayoutChange): void {
+    this.events?.publishLayoutChanged(change);
+  }
 
   /** One call restores a session: every layout plus every per-host card setting. */
   async read(userId: string): Promise<PrefsView> {
@@ -46,39 +105,121 @@ export class PrefsService {
     return { layouts: layouts.map(toLayoutView), hostPrefs };
   }
 
+  /**
+   * Store a layout under `name`, creating the row when it is new.
+   *
+   * The payload is stored as given, except that a label the row already has is kept when the
+   * payload carries none: a screen saves its grid without knowing what the layout is called.
+   * Without `isDefault` the row keeps the flag it has (a new row is the default only when it is
+   * the `default` row), so a screen saving its grid cannot take the default back.
+   */
   async putLayout(
     userId: string,
     name: string,
     payload: Record<string, unknown>,
-    isDefault: boolean,
+    isDefault: boolean | undefined,
+    writer: string | null = null,
   ): Promise<LayoutView> {
     if (!LAYOUT_NAME.test(name)) {
       throw new AppException("LAYOUT_NAME_INVALID", "Layout name must be 1-64 word characters", 400);
     }
     const existing = await this.layouts.findOne({ where: { userId, name } });
-    if (!existing) {
-      const count = await this.layouts.count({ where: { userId } });
-      if (count >= MAX_LAYOUTS_PER_USER) {
-        throw new AppException("LAYOUT_LIMIT_REACHED", "Too many saved layouts", 409);
-      }
-    }
+    if (!existing) await this.assertRoom(userId);
     const row = existing ?? this.layouts.create({ userId, name });
-    row.payload = payload;
-    row.isDefault = isDefault;
+    const kept = existing?.payload[LAYOUT_LABEL_KEY];
+    row.payload = typeof kept === "string" && !(LAYOUT_LABEL_KEY in payload) ? { ...payload, [LAYOUT_LABEL_KEY]: kept } : payload;
+    row.isDefault = isDefault ?? existing?.isDefault ?? name === DEFAULT_LAYOUT_NAME;
     const saved = await this.layouts.save(row);
     // Demote the others only after the write succeeds, so a failure cannot leave a
     // user with no default at all.
-    if (isDefault) {
+    if (saved.isDefault && (isDefault === true || !existing)) {
       await this.layouts.update({ userId, id: Not(saved.id) }, { isDefault: false });
     }
+    this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
     return toLayoutView(saved);
   }
 
-  async deleteLayout(userId: string, name: string): Promise<{ name: string }> {
+  /**
+   * Save the current arrangement as a new layout with a name a person typed.
+   *
+   * The row name is generated (see `LAYOUT_NAME`), and the label must not repeat another of
+   * this user's layouts ignoring case, so the menu never shows two entries that read the same.
+   */
+  async createLayout(
+    userId: string,
+    label: string,
+    payload: Record<string, unknown>,
+    writer: string | null = null,
+  ): Promise<LayoutView> {
+    const clean = cleanLayoutLabel(label);
+    await this.assertRoom(userId);
+    await this.assertLabelFree(userId, clean, null);
+    const name = `layout-${crypto.randomUUID().slice(0, 8)}`;
+    const row = this.layouts.create({ userId, name, isDefault: false });
+    row.payload = { ...payload, [LAYOUT_LABEL_KEY]: clean, [LAYOUT_REVISION_KEY]: Date.now() };
+    const saved = await this.layouts.save(row);
+    this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
+    return toLayoutView(saved);
+  }
+
+  /** Rename a layout, or make it the one a screen with no choice of its own opens. */
+  async updateLayout(
+    userId: string,
+    name: string,
+    input: { label?: string; isDefault?: boolean },
+    writer: string | null = null,
+  ): Promise<LayoutView> {
+    const row = await this.layouts.findOne({ where: { userId, name } });
+    if (!row) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
+    if (input.label !== undefined) {
+      const clean = cleanLayoutLabel(input.label);
+      await this.assertLabelFree(userId, clean, row.id);
+      row.payload = { ...row.payload, [LAYOUT_LABEL_KEY]: clean, [LAYOUT_REVISION_KEY]: Date.now() };
+    }
+    if (input.isDefault === true) row.isDefault = true;
+    const saved = await this.layouts.save(row);
+    if (input.isDefault === true) {
+      await this.layouts.update({ userId, id: Not(saved.id) }, { isDefault: false });
+    }
+    this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
+    return toLayoutView(saved);
+  }
+
+  /**
+   * Delete a layout a person asked to delete. The default cannot go: it is what every screen
+   * without a choice of its own opens, and a screen showing the deleted one moves to it.
+   */
+  async removeLayout(userId: string, name: string, writer: string | null = null): Promise<{ name: string }> {
+    const row = await this.layouts.findOne({ where: { userId, name } });
+    if (!row) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
+    if (row.isDefault || name === DEFAULT_LAYOUT_NAME) {
+      throw new AppException("LAYOUT_DEFAULT_LOCKED", "The default layout cannot be deleted", 409);
+    }
+    return this.deleteLayout(userId, name, writer);
+  }
+
+  /** Delete by name with no guard: the desktop sync replaying a deletion made elsewhere. */
+  async deleteLayout(userId: string, name: string, writer: string | null = null): Promise<{ name: string }> {
     const existing = await this.layouts.findOne({ where: { userId, name } });
     if (!existing) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
     await this.layouts.delete({ id: existing.id });
+    this.announce({ userId, name, revision: Date.now(), writer, deleted: true });
     return { name };
+  }
+
+  private async assertRoom(userId: string): Promise<void> {
+    const count = await this.layouts.count({ where: { userId } });
+    if (count >= MAX_LAYOUTS_PER_USER) {
+      throw new AppException("LAYOUT_LIMIT_REACHED", `At most ${MAX_LAYOUTS_PER_USER} saved layouts`, 409);
+    }
+  }
+
+  private async assertLabelFree(userId: string, label: string, exceptId: string | null): Promise<void> {
+    const rows = await this.layouts.find({ where: { userId } });
+    const wanted = label.toLocaleLowerCase();
+    if (rows.some((row) => row.id !== exceptId && layoutLabel(row).toLocaleLowerCase() === wanted)) {
+      throw new AppException("LAYOUT_LABEL_TAKEN", "Another layout already has this name", 409);
+    }
   }
 
   async deleteHostPref(userId: string, organizationId: string, hostId: string): Promise<void> {

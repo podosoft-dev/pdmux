@@ -38,7 +38,8 @@ import { CreateMcpKeyDto } from "../mcp/dto/create-mcp-key.dto";
 import { CreateMcpTokenDto } from "../mcp/dto/create-mcp-token.dto";
 import { MCP_TIERS } from "../mcp/mcp-tier";
 import { MCP_TOKEN_EXPIRY_DAYS } from "../mcp/user-mcp-key.crypto";
-import { PutHostPrefDto, PutLayoutDto } from "../prefs/dto/prefs.dto";
+import { CreateLayoutDto, PutHostPrefDto, PutLayoutDto, UpdateLayoutDto } from "../prefs/dto/prefs.dto";
+import { LAYOUT_REVISION_KEY } from "../prefs/prefs.service";
 import {
   CreateServiceExposureDto,
   DiscoverCloudflareDto,
@@ -66,6 +67,16 @@ function userId(session: AuthSession): string {
     throw new AppException("AUTH_REQUIRED", "No user is attached to the session", 401);
   }
   return session.user.id;
+}
+
+/**
+ * The id of the screen that saved a layout (`x-pdmux-writer`), carried on the change notice
+ * so that screen can ignore its own echo. Anything else is dropped: it only ever names a tab.
+ */
+export const LAYOUT_WRITER_HEADER = "x-pdmux-writer";
+function layoutWriter(request: Request): string | null {
+  const value = request.headers.get(LAYOUT_WRITER_HEADER);
+  return value && /^[\w-]{1,64}$/.test(value) ? value : null;
 }
 
 function transferOwner(session: AuthSession, hostId: string): TransferOwner {
@@ -832,14 +843,27 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(services, request);
       return services.prefs.read(userId(session));
     })
+    .post("/prefs/layouts", async ({ request, body }) => {
+      const session = await sessionFor(services, request);
+      const input = dto(CreateLayoutDto, body);
+      return services.prefs.createLayout(userId(session), input.label, input.payload, layoutWriter(request));
+    })
     .put("/prefs/layouts/:name", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
       const input = dto(PutLayoutDto, body);
-      return services.prefs.putLayout(userId(session), params.name, input.payload, input.isDefault ?? false);
+      // Stamped here, not in the service: the desktop sync stores a payload with the revision
+      // it was written at, and re-stamping it would make every sync look like a new edit.
+      const payload = { ...input.payload, [LAYOUT_REVISION_KEY]: Date.now() };
+      return services.prefs.putLayout(userId(session), params.name, payload, input.isDefault, layoutWriter(request));
+    })
+    .patch("/prefs/layouts/:name", async ({ request, params, body }) => {
+      const session = await sessionFor(services, request);
+      const input = dto(UpdateLayoutDto, body);
+      return services.prefs.updateLayout(userId(session), params.name, input, layoutWriter(request));
     })
     .delete("/prefs/layouts/:name", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      return services.prefs.deleteLayout(userId(session), params.name);
+      return services.prefs.removeLayout(userId(session), params.name, layoutWriter(request));
     })
     .put("/prefs/hosts/:hostId", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
