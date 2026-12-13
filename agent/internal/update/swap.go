@@ -31,17 +31,26 @@ import (
 // write to a running executable; that is not a limitation to work around, it is
 // the same protection this design leans on.
 
-// swap installs staged as exe, keeping the previous binary as backup.
+// swap installs staged as exe, keeping the previous binary as backup and the
+// one before it as backup.1.
+//
+// TWO GENERATIONS, BECAUSE ONE WAS NOT ENOUGH TO GO BACK BY HAND. The automatic
+// rollback only ever needs `.bak`. But an update that passed probation and was
+// found wrong later is followed by the next update, which used to delete the
+// last binary anyone knew to be good. `.bak.1` keeps it for a person
+// (docs/AGENT_GO.md, "Going back by hand").
 func swap(exe, staged, backup string) error {
 	if _, err := os.Stat(staged); err != nil {
 		return fmt.Errorf("the staged binary is missing: %w", err)
 	}
 	// A leftover .bak from a previous update: link(2) fails with EEXIST, so it has
-	// to go first. Removing a backup we are about to replace is safe — the binary
-	// it names is the one still running, and it keeps its second name (`exe`)
-	// until the rename below.
-	if err := os.Remove(backup); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("cannot clear the previous backup %s: %w", backup, err)
+	// to go first. It moves to .bak.1 (rename replaces an older one at once), and
+	// when it cannot, it is removed as before — the binary it names may be the
+	// one still running, which keeps its name `exe` until the rename below.
+	if err := os.Rename(backup, backup+".1"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(backup); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("cannot clear the previous backup %s: %w", backup, err)
+		}
 	}
 	if err := os.Link(exe, backup); err != nil {
 		// No link, no rollback path. Refusing here leaves the old binary installed

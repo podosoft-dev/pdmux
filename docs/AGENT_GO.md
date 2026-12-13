@@ -336,6 +336,28 @@ refused · `4` host disabled · `5` rate-limited.
 the installer may not have, and **a half-finished install that has already declared success**
 is worse than printing two lines to paste.
 
+### Going back by hand
+
+A remote update keeps two older binaries beside the installed one: `<exe>.bak` is the binary
+it replaced, and `<exe>.bak.1` the one before that. The automatic rollback during probation
+uses `.bak` only. `.bak.1` is for a person who finds, after a later update, that the binary
+before the last one was the good one.
+
+To go back to `.bak.1`, put it in place the way the swap does, so the path the service manager
+starts never stops resolving, then restart the service:
+
+```bash
+cd "$(dirname "$(command -v pdmux-agent)")"   # or the directory the service unit names
+ln -f pdmux-agent.bak.1 pdmux-agent.restore    # a second name for the old binary
+mv -f pdmux-agent.restore pdmux-agent          # one atomic rename over the installed one
+systemctl restart pdmux-agent                  # --user for a per-user install; launchctl on macOS
+pdmux-agent version
+```
+
+Use `sudo` where the binary is installed system-wide. A restart keeps the tmux sessions only
+with the unit setting `docs/OPERATIONS.md` describes. The next remote update brings the host
+forward again.
+
 ---
 
 ## 7. Tests

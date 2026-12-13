@@ -558,6 +558,33 @@ func TestSwap(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAGENT-158] three swaps keep the previous binary as .bak and the one before as .bak.1", func(t *testing.T) {
+		dir := t.TempDir()
+		exe := filepath.Join(dir, "pdmux-agent")
+		backup := exe + ".bak"
+		writeExecutable(t, exe, "binary 0")
+		for i := 1; i <= 3; i++ {
+			staged := exe + ".new"
+			writeExecutable(t, staged, fmt.Sprintf("binary %d", i))
+			if err := swap(exe, staged, backup); err != nil {
+				t.Fatalf("swap %d: %v", i, err)
+			}
+		}
+		if got := readFile(t, exe); got != "binary 3" {
+			t.Fatalf("installed = %q", got)
+		}
+		if got := readFile(t, backup); got != "binary 2" {
+			t.Fatalf(".bak = %q, want the previous binary", got)
+		}
+		if got := readFile(t, backup+".1"); got != "binary 1" {
+			t.Fatalf(".bak.1 = %q, want the one before", got)
+		}
+		// The automatic rollback still takes .bak.
+		if err := restore(exe, backup); err != nil || readFile(t, exe) != "binary 2" {
+			t.Fatalf("restore: %v", err)
+		}
+	})
+
 	t.Run("[TC-PDAGENT-073] a swap that fails halfway leaves the old binary in place", func(t *testing.T) {
 		dir := t.TempDir()
 		exe := filepath.Join(dir, "pdmux-agent")
