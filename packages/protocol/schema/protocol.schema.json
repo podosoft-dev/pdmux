@@ -183,7 +183,9 @@
           "enum": [
             "send",
             "start",
-            "screen"
+            "screen",
+            "keys",
+            "interrupt"
           ],
           "type": "string"
         },
@@ -208,6 +210,39 @@
           "pattern": "^[A-Za-z0-9._:/@-]+$",
           "type": "string"
         },
+        "keys": {
+          "default": [],
+          "items": {
+            "enum": [
+              "0",
+              "1",
+              "2",
+              "3",
+              "4",
+              "5",
+              "6",
+              "7",
+              "8",
+              "9",
+              "enter",
+              "escape",
+              "tab",
+              "backtab",
+              "up",
+              "down",
+              "left",
+              "right",
+              "space",
+              "backspace",
+              "ctrl-c",
+              "y",
+              "n"
+            ],
+            "type": "string"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
         "model": {
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:/@-]+$",
@@ -218,6 +253,7 @@
           "enum": [
             "default",
             "acceptEdits",
+            "plan",
             "bypass"
           ],
           "type": "string"
@@ -759,6 +795,10 @@
           ],
           "default": null
         },
+        "stdin": {
+          "maxLength": 64000,
+          "type": "string"
+        },
         "timeoutMs": {
           "default": 30000,
           "maximum": 600000,
@@ -1293,6 +1333,34 @@
         },
         "id": {
           "pattern": "^[a-z][a-z0-9-]{0,31}$",
+          "type": "string"
+        },
+        "interrupt": {
+          "enum": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "enter",
+            "escape",
+            "tab",
+            "backtab",
+            "up",
+            "down",
+            "left",
+            "right",
+            "space",
+            "backspace",
+            "ctrl-c",
+            "y",
+            "n"
+          ],
           "type": "string"
         },
         "launch": {
@@ -2786,8 +2854,16 @@
     "muxActivity": {
       "additionalProperties": true,
       "properties": {
+        "ask": {
+          "$ref": "#/$defs/muxAsk"
+        },
         "effort": {
           "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "ended": {
+          "maxLength": 16,
           "minLength": 1,
           "type": "string"
         },
@@ -2829,6 +2905,85 @@
       "required": [
         "state",
         "source"
+      ],
+      "type": "object"
+    },
+    "muxAsk": {
+      "additionalProperties": true,
+      "properties": {
+        "kind": {
+          "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "questions": {
+          "default": [],
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "header": {
+                "maxLength": 128,
+                "type": "string"
+              },
+              "multi": {
+                "type": "boolean"
+              },
+              "options": {
+                "default": [],
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "description": {
+                      "maxLength": 512,
+                      "type": "string"
+                    },
+                    "label": {
+                      "maxLength": 256,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 1024,
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "type": "object"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "text": {
+          "default": "",
+          "maxLength": 8192,
+          "type": "string"
+        },
+        "tool": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind"
       ],
       "type": "object"
     },

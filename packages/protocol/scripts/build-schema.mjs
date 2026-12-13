@@ -70,9 +70,13 @@ const CONSTANT_NAMES = [
 	// The agent truncates a program's model list to this before sending; over it the
 	// whole frame is rejected.
 	'AI_PROGRAM_MODELS_MAX',
+	// The agent cuts an asked plan or permission subject to this; over it the whole
+	// heartbeat is rejected.
+	'ASK_TEXT_MAX',
 	'DIFF_CAPS',
 	'DISPATCH_TEXT_MAX',
 	'EXEC_OUTPUT_MAX',
+	'EXEC_STDIN_MAX',
 	// The agent refuses an `fsResolve` past these and answers within the budget.
 	'FS_RESOLVE_CAPS',
 	'MIN_SUPPORTED_AGENT',

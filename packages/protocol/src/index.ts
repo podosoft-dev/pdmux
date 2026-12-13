@@ -15,8 +15,10 @@ import { z } from 'zod';
 import { SESSION_NAME_PATTERN } from './terminal.js';
 import { fsTransferRequestSchema, fsTransferResultSchema } from './file-transfer.js';
 import { aiProfileSchema } from './ai-profiles.js';
+import { DISPATCH_KEYS } from './dispatch-keys.js';
 export * from './file-transfer.js';
 export * from './ai-profiles.js';
+export * from './dispatch-keys.js';
 
 export const PROTOCOL_VERSION = 1;
 
@@ -46,6 +48,42 @@ export const percent = z.number().int().min(0).max(100);
 
 /** Unix seconds. Every timestamp in this protocol is UTC seconds, never a string. */
 export const epochSeconds = z.number().int().nonnegative();
+
+/** The most characters of an asked plan, permission subject or question `muxAsk.text` carries. */
+export const ASK_TEXT_MAX = 8192;
+
+/**
+ * What an AI CLI is asking, as its hooks reported it: a question with choices, a plan
+ * to approve, or a permission for a tool. The agent cuts each string to these bounds
+ * (on a character boundary) and sets `truncated` when `text` was cut.
+ */
+export const muxAskSchema = z.object({
+	/** `question`, `plan` or `permission`. An open string, like `state`. */
+	kind: z.string().min(1).max(16),
+	/** The tool a permission is asked for. */
+	tool: z.string().min(1).max(64).optional(),
+	/** A plan's body, a permission's subject (the command, the file), or the first question. */
+	text: z.string().max(ASK_TEXT_MAX).default(''),
+	/** A plan's file on the host, where the CLI names one. */
+	path: z.string().min(1).max(1024).optional(),
+	questions: z
+		.array(
+			z.object({
+				header: z.string().max(128).optional(),
+				text: z.string().max(1024),
+				options: z
+					.array(z.object({ label: z.string().max(256), description: z.string().max(512).optional() }))
+					.max(8)
+					.default([]),
+				multi: z.boolean().optional(),
+			}),
+		)
+		.max(4)
+		.default([]),
+	/** `text` was cut to fit. */
+	truncated: z.boolean().optional(),
+});
+export type MuxAsk = z.infer<typeof muxAskSchema>;
 
 /**
  * A terminal multiplexer session on the host (tmux today; the shape is generic on
@@ -78,11 +116,22 @@ export const muxActivitySchema = z.object({
 	since: epochSeconds.optional(),
 	/** When the program last wrote to the screen, where the session engine reports it. */
 	lastOutputAt: epochSeconds.optional(),
-	/** When a person last typed into the session, where the session engine reports it. */
+	/**
+	 * When a person last typed into the session: from the session engine where it reports
+	 * typing, and from an AI CLI's hooks (a prompt submitted that the agent did not send).
+	 */
 	humanInputAt: epochSeconds.optional(),
 	/** The model and effort the AI CLI reported or was started with; absent when unknown. */
 	model: z.string().min(1).max(128).optional(),
 	effort: z.string().min(1).max(32).optional(),
+	/** What the AI CLI is asking; present only while `state` is `waiting` and a hook reported it. */
+	ask: muxAskSchema.optional(),
+	/**
+	 * How the AI CLI's last turn ended, where its hooks say: `stop`, `interrupt` or
+	 * `failure`. Present only while `state` is `idle`; absent when unknown or when no turn
+	 * ran. An open string, like `state`.
+	 */
+	ended: z.string().min(1).max(16).optional(),
 });
 export type MuxActivity = z.infer<typeof muxActivitySchema>;
 
@@ -1097,6 +1146,9 @@ export type UpdateStatus = z.infer<typeof updateStatusSchema>;
  */
 export const EXEC_OUTPUT_MAX = 64_000;
 
+/** The most characters of standard input one `exec` writes to its command. */
+export const EXEC_STDIN_MAX = 64_000;
+
 /**
  * Run one command on the host and report how it went.
  *
@@ -1122,6 +1174,11 @@ export const agentExecSchema = z.object({
 	cwd: z.string().max(1024).nullable().default(null),
 	/** Bounded on both ends: unbounded is how one call holds a slot forever. */
 	timeoutMs: z.number().int().min(1_000).max(600_000).default(30_000),
+	/**
+	 * Text written to the command's standard input, which is then closed. Absent means no
+	 * standard input, as before. ⚠ NEVER LOGGED: it can carry a prompt.
+	 */
+	stdin: z.string().max(EXEC_STDIN_MAX).optional(),
 });
 export type AgentExec = z.infer<typeof agentExecSchema>;
 
@@ -1173,6 +1230,16 @@ export const LAUNCH_VALUE_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
  * - `start` starts `program` in an empty shell with the model, effort and permission
  *   mode given, and waits until it is ready for a prompt.
  * - `screen` returns the session's screen as plain text.
+ * - `keys` answers an AI CLI that is `waiting`: it presses `keys` in order, then types
+ *   `text` (pasted where the CLI takes a paste) and, with `submit`, presses Enter. It
+ *   answers once the state or the question changed, or at `timeoutMs`. Codes: `ok`,
+ *   `NOT_WAITING`, `KEYS_NO_EFFECT`, and the guard codes `send` has.
+ * - `interrupt` stops an AI CLI's turn: `idle` answers `ok` and writes nothing; `busy`
+ *   or `waiting` presses the profile's interrupt key (`escape` unless the profile says
+ *   otherwise) and answers once the CLI is idle, or `INTERRUPT_NO_EFFECT` at `timeoutMs`.
+ *
+ * `program`, when given, names the AI profile the foreground program must match for
+ * `send`, `keys` and `interrupt`.
  *
  * A native session is named by `sessionId`, a tmux session by `tmuxId` (`$3`): a
  * name can change under a running workflow, the id cannot.
@@ -1183,14 +1250,16 @@ export const agentDispatchSchema = z.object({
 	backend: z.enum(['native', 'tmux']),
 	sessionId: z.guid().optional(),
 	tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional(),
-	action: z.enum(['send', 'start', 'screen']),
+	action: z.enum(['send', 'start', 'screen', 'keys', 'interrupt']),
 	text: z.string().max(DISPATCH_TEXT_MAX).default(''),
 	submit: z.boolean().default(true),
 	/** An AI profile id, such as `claude`. */
 	program: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
 	model: z.string().max(128).regex(LAUNCH_VALUE_PATTERN).optional(),
 	effort: z.string().max(32).regex(LAUNCH_VALUE_PATTERN).optional(),
-	permissionMode: z.enum(['default', 'acceptEdits', 'bypass']).default('default'),
+	permissionMode: z.enum(['default', 'acceptEdits', 'plan', 'bypass']).default('default'),
+	/** `keys`: the keys to press, in order, before `text`. */
+	keys: z.array(z.enum(DISPATCH_KEYS)).max(32).default([]),
 	/** Where `start` runs the program; absent keeps the shell's directory. */
 	cwd: z.string().min(1).max(1024).optional(),
 	timeoutMs: z.number().int().min(1_000).max(300_000).default(60_000),

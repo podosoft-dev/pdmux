@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DISPATCH_KEYS } from './dispatch-keys.js';
 
 /**
  * AI profiles: how the agent recognises an AI CLI's process, reads its screen and starts it.
@@ -62,6 +63,11 @@ export const aiProfileSchema = z.object({
 	/** Finds the model and effort on the screen, in groups named `model` and `effort`. */
 	model: patternSchema.optional(),
 	launch: aiProfileLaunchSchema.optional(),
+	/**
+	 * The key that stops a turn (`dispatch` action `interrupt`); absent means `escape`,
+	 * which is what every built-in profile's CLI reads as "interrupt".
+	 */
+	interrupt: z.enum(DISPATCH_KEYS).optional(),
 });
 export type AiProfile = z.infer<typeof aiProfileSchema>;
 export type AiProfileInput = z.input<typeof aiProfileSchema>;

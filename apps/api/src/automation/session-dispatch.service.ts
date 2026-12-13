@@ -736,6 +736,8 @@ function dispatchFrame(row: SessionDispatch, timeoutMs: number): AgentDownstream
       ...(request.model ? { model: request.model } : {}),
       ...(request.effort ? { effort: request.effort } : {}),
       permissionMode: request.permissionMode ?? "default",
+      // The server sends no `keys` action yet; the contract's default is an empty list.
+      keys: [],
       ...(request.cwd ? { cwd: request.cwd } : {}),
       timeoutMs,
     },

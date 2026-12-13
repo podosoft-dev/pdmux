@@ -17,11 +17,13 @@ const (
 	AgentKeyHeader                   = "x-api-key"
 	AgentWSPath                      = "/agent/ws"
 	AiProgramModelsMax               = 64
+	AskTextMax                       = 8192
 	DiffCapsMaxBytes                 = 200000
 	DiffCapsMaxFileLines             = 800
 	DiffCapsMaxLineChars             = 500
 	DispatchTextMax                  = 4084
 	ExecOutputMax                    = 64000
+	ExecStdinMax                     = 64000
 	FsResolveCapsBudgetMs            = 250
 	FsResolveCapsMaxPathChars        = 512
 	FsResolveCapsMaxPaths            = 8

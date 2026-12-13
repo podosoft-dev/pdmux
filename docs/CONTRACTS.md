@@ -368,7 +368,7 @@ is not a measurement** — it changes the machine — so its limits live in the 
 rather than in the agent's good intentions.
 
 ```
-server -> agent   { type: 'exec', exec: { commandId, command, args[], cwd|null, timeoutMs } }
+server -> agent   { type: 'exec', exec: { commandId, command, args[], cwd|null, timeoutMs, stdin? } }
 agent  -> server  { type: 'execResult', result: { commandId, exitCode, stdout, stderr,
                                                   truncated, timedOut, code|null, message } }
 ```
@@ -378,6 +378,13 @@ would have to reach `sh -c`, and at that moment one unquoted argument becomes a 
 The agent execs the binary directly, so `;`, `&&` and `$(…)` stay characters inside an argument.
 When a real shell is genuinely needed, the caller says `command: "sh"` explicitly and takes on
 the quoting.
+
+`stdin`, when present, is written to the command's standard input, which is then closed; it is
+at most 64,000 characters (`EXEC_STDIN_MAX`). Absent means the command gets no standard input,
+as before. It is how a caller hands a command a long text (a prompt, a patch) without putting it
+in an argument. ⚠ **It is never logged**, since it can carry a prompt, and it does not bring a
+shell back: `command` and `args` are still executed directly. A command that never reads its
+input still finishes; the agent stops writing when the process exits or the timeout fires.
 
 ⚠ **The executable is RESOLVED, not merely looked up on `PATH`.** A service manager's
 environment is not a person's: launchd passes neither homebrew prefix and systemd omits
@@ -618,13 +625,27 @@ is the wire shape.
 
 ```
 server -> agent   { type: 'dispatch', dispatch: { commandId, backend, sessionId?|tmuxId?, action,
-                                                  text, submit, program?, model?, effort?,
+                                                  text, submit, keys[], program?, model?, effort?,
                                                   permissionMode, cwd?, timeoutMs } }
 agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, activity?, lines[] } }
 ```
 
 - `action` is `send` (paste `text`, Enter when `submit`), `start` (start `program` in an empty
-  shell) or `screen` (return the screen as plain text in `lines`).
+  shell), `screen` (return the screen as plain text in `lines`), `keys` or `interrupt`.
+- `keys` answers an AI CLI that is `waiting` (the profile named by `program`, when given), with
+  no typing by a person since the agent looked. It presses `keys` in order, then, if `text` is
+  not empty, types it (pasted where the CLI takes a paste) and, with `submit`, presses Enter. It
+  answers when the state or the asked question changed, or at `timeoutMs`. Codes: `ok`,
+  `NOT_WAITING`, `KEYS_NO_EFFECT`, and the guard codes `send` has.
+- `keys[]` holds at most 32 names from `DISPATCH_KEYS`: `enter`, `escape`, `tab`, `backtab`,
+  `up`, `down`, `left`, `right`, `space`, `backspace`, `ctrl-c`, the digits `0`–`9`, `y` and
+  `n`. ⚠ **A closed list**: an unknown name rejects the frame, because a key the agent cannot map
+  would be a key it silently does not press.
+- `interrupt` stops an AI CLI's turn. In state `idle` it answers `ok` and writes nothing. In
+  `busy` or `waiting` it presses the profile's interrupt key (`aiProfile.interrupt`, `escape`
+  when absent) and answers when the CLI is idle, or `INTERRUPT_NO_EFFECT` at `timeoutMs`.
+- `permissionMode` is `default`, `acceptEdits`, `plan` or `bypass`; `start` adds the arguments
+  the profile lists for that mode and refuses a mode the profile has none for.
 - ⚠ **A session is named by id, never by name**: `sessionId` for native, `tmuxId` (`$3`) for
   tmux. A name can change under a running workflow; the id cannot.
 - `text` is at most 4084 UTF-8 bytes (`DISPATCH_TEXT_MAX`). `model` and `effort` become words of
@@ -636,6 +657,24 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
   advertise it (`HOST_DISPATCH_UNSUPPORTED`).
 - A result can arrive after the agent reconnected: replies go out on whichever connection is
   current, so a dropped socket settles nothing by itself.
+- An older agent answers `keys` and `interrupt` with `DISPATCH_UNSUPPORTED` and an unknown
+  `permissionMode` frame is rejected by its validation, so a server checks the agent version
+  before relying on them.
+
+**What a session's activity adds** (`muxActivity`, in the heartbeat's sessions and in
+`dispatchResult.activity`). Both fields are optional and open strings, so an older server keeps
+parsing a newer agent's heartbeat:
+
+- `ask` is what an AI CLI is asking, present only while `state` is `waiting` and a hook reported
+  it: `kind` (`question`, `plan` or `permission`), `tool` (for a permission), `text` (a plan's
+  body, a permission's subject such as the command or the file, or the first question; at most
+  `ASK_TEXT_MAX` = 8192 characters), `path` (a plan's file), `questions[]` (at most 4, each with
+  `header`, `text`, up to 8 `options[]` of `label` and `description`, and `multi`) and
+  `truncated` (the agent cut `text` to fit). The text can hold secrets: the agent never logs it.
+- `ended` is how the last turn ended, where the hooks say: `stop`, `interrupt` or `failure`.
+  Present only while `state` is `idle`; absent when unknown or when no turn ran.
+- `humanInputAt` is now also set from an AI CLI's hooks: a prompt submitted that the agent did
+  not send itself. That is what gives a tmux session a `humanInputAt` at all.
 
 ---
 

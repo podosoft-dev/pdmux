@@ -31,9 +31,11 @@ import {
 	AGENT_KEY_HEADER,
 	AGENT_WS_PATH,
 	AI_PROGRAM_MODELS_MAX,
+	ASK_TEXT_MAX,
 	DIFF_CAPS,
 	DISPATCH_TEXT_MAX,
 	EXEC_OUTPUT_MAX,
+	EXEC_STDIN_MAX,
 	FS_RESOLVE_CAPS,
 	MIN_SUPPORTED_AGENT,
 	PROTOCOL_VERSION,
@@ -110,6 +112,7 @@ const EXPECTED_DEFS = [
 	'heartbeat',
 	'listener',
 	'muxActivity',
+	'muxAsk',
 	'muxSession',
 	'percent',
 	'repoSnapshot',
@@ -229,9 +232,11 @@ describe('[TC-PDPROTO-013] the generated constants artefact', () => {
 			AGENT_KEY_HEADER,
 			AGENT_WS_PATH,
 			AI_PROGRAM_MODELS_MAX,
+			ASK_TEXT_MAX,
 			DIFF_CAPS,
 			DISPATCH_TEXT_MAX,
 			EXEC_OUTPUT_MAX,
+			EXEC_STDIN_MAX,
 			FS_RESOLVE_CAPS,
 			MIN_SUPPORTED_AGENT,
 			PROTOCOL_VERSION,
@@ -244,6 +249,8 @@ describe('[TC-PDPROTO-013] the generated constants artefact', () => {
 		expect(values.TERMINAL_WS_PATH).toBe('/terminal/ws');
 		expect(values.AGENT_KEY_HEADER).toBe('x-api-key');
 		expect(values.DISPATCH_TEXT_MAX).toBe(4084);
+		expect(values.ASK_TEXT_MAX).toBe(8192);
+		expect(values.EXEC_STDIN_MAX).toBe(64_000);
 		expect(values.PROTOCOL_VERSION).toBe(1);
 		// ⚠ The `-0` is deliberate: a prerelease sorts below its release, so a floor of
 	// plain `0.1.0` would mark every agent compiled from a working tree

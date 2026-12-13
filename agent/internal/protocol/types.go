@@ -226,6 +226,35 @@ type MuxActivity struct {
 	HumanInputAt *int64  `json:"humanInputAt,omitempty"`
 	Model        *string `json:"model,omitempty"`
 	Effort       *string `json:"effort,omitempty"`
+	// Ask is what the AI CLI is asking; only while State is waiting and a hook said so.
+	Ask *MuxAsk `json:"ask,omitempty"`
+	// Ended is how the last turn ended (stop, interrupt, failure); only while idle.
+	Ended *string `json:"ended,omitempty"`
+}
+
+// MuxAsk is what an AI CLI is asking, as its hooks reported it. Every string is
+// cut to the contract's bound on a UTF-8 boundary; Truncated says Text was cut.
+type MuxAsk struct {
+	Kind      string           `json:"kind"`
+	Tool      *string          `json:"tool,omitempty"`
+	Text      string           `json:"text"`
+	Path      *string          `json:"path,omitempty"`
+	Questions []MuxAskQuestion `json:"questions"`
+	Truncated *bool            `json:"truncated,omitempty"`
+}
+
+// MuxAskQuestion is one question of a `question` ask.
+type MuxAskQuestion struct {
+	Header  *string        `json:"header,omitempty"`
+	Text    string         `json:"text"`
+	Options []MuxAskOption `json:"options"`
+	Multi   *bool          `json:"multi,omitempty"`
+}
+
+// MuxAskOption is one choice of a question.
+type MuxAskOption struct {
+	Label       string  `json:"label"`
+	Description *string `json:"description,omitempty"`
 }
 
 // UsageWindow is one usage window reported by a coding agent (e.g. a session
@@ -963,6 +992,8 @@ type AiProfile struct {
 	Prompt     *string          `json:"prompt,omitempty"`
 	Model      *string          `json:"model,omitempty"`
 	Launch     *AiProfileLaunch `json:"launch,omitempty"`
+	// Interrupt is the key that stops a turn; absent means escape.
+	Interrupt *string `json:"interrupt,omitempty"`
 }
 
 // AiProfileRule maps a line of the screen to a state; the first match wins.
@@ -1071,6 +1102,9 @@ type AgentExec struct {
 	// TimeoutMs is bounded by the contract on both ends: unbounded is how one call
 	// holds a slot forever.
 	TimeoutMs int `json:"timeoutMs"`
+	// Stdin is written to the command's standard input, which is then closed; nil
+	// means no standard input. Never logged: it can carry a prompt.
+	Stdin *string `json:"stdin,omitempty"`
 }
 
 // AgentDispatch asks the agent to put work into a session or read its screen.
@@ -1085,7 +1119,7 @@ type AgentDispatch struct {
 	Backend   string  `json:"backend"`
 	SessionID *string `json:"sessionId,omitempty"`
 	TmuxID    *string `json:"tmuxId,omitempty"`
-	// Action is send, start or screen.
+	// Action is send, start, screen, keys or interrupt.
 	Action string `json:"action"`
 	Text   string `json:"text"`
 	Submit bool   `json:"submit"`
@@ -1094,8 +1128,10 @@ type AgentDispatch struct {
 	Model          *string `json:"model,omitempty"`
 	Effort         *string `json:"effort,omitempty"`
 	PermissionMode string  `json:"permissionMode"`
-	Cwd            *string `json:"cwd,omitempty"`
-	TimeoutMs      int     `json:"timeoutMs"`
+	// Keys are the key names `keys` presses, in order, before Text.
+	Keys      []string `json:"keys"`
+	Cwd       *string  `json:"cwd,omitempty"`
+	TimeoutMs int      `json:"timeoutMs"`
 }
 
 // DispatchResult is the outcome of one AgentDispatch: Code is "ok" or why
