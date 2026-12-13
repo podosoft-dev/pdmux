@@ -93,6 +93,58 @@ What "idle", "busy" and "asking" look like on a CLI's screen, which process is t
   the built-in of the same id if there is one, applies the rest of the config, and reports
   `ai.profile_invalid` on the host's card, naming the profile and the rule.
 
+### 2.2 Screen and hooks: who decides the state
+
+A session's activity carries `source`, the evidence its `state` came from:
+
+| `source` | Means |
+|---|---|
+| `screen` | the profile's screen rules matched what the terminal shows |
+| `hook` | the screen rules matched nothing, and the CLI's own hook record (`pdmux-agent hooks install`) said what it is doing |
+| `process` | neither: the foreground process alone (a shell, another program, or an AI CLI in `unknown`) |
+
+**The screen decides whenever it can.** A hook record is a report of the past; the screen is
+what a person sees now. So a tmux pane whose CLI writes fresh hook records still reports
+`source: screen` as long as its profile recognises the screen: the record is read, but it
+does not set the state. A record counts only when its process is in the pane's foreground
+process group, so a record left by a CLI that has exited is ignored.
+
+**The hooks supply what a screen cannot say**, whatever `source` is:
+
+- `model` and `effort` when the screen does not show them (Claude Code sends `effort` as an
+  object, `{"level": "medium"}`; measured with Claude Code 2.1.345 on 2026-12-13).
+- `ask`, while the state is `waiting`: the question, the plan or the permission the CLI is
+  asking about (C6-6 in `CONTRACTS.md`). A question or a plan is followed by a permission
+  request for the same tool; that request is the same question, not a permission.
+- `ended`, once the state is `idle`: `stop` for a turn that finished, `failure`, or `interrupt`.
+- `humanInputAt`: the latest prompt a person submitted. Prompts the agent itself pasted are
+  left out.
+
+⚠ **An interrupted turn has no end event on most hosts.** Escape in the middle of a turn fires
+Claude Code's `Interrupt` event and no `Stop` (measured on 2.1.345). `hooks install` does not
+install `Interrupt`, because an older CLI shows a blocking warning at every start for an event
+name it does not know. So when the screen turns idle while the last hook still says busy or
+waiting, the hook's state stands (`source: hook`) for three seconds, in case the `Stop` is on
+its way; after that the screen's `idle` stands with `ended: interrupt`. An `interrupt` dispatch
+skips the wait.
+
+### 2.3 Keys and interrupt
+
+- **`keys`** presses up to 32 named keys (`enter`, `escape`, `tab`, `backtab`, the arrows,
+  `space`, `backspace`, `ctrl-c`, the digits, `y`, `n`) into an AI CLI that is `waiting`, with
+  a short gap between them, then pastes `text` if given and presses Enter when `submit` is set.
+  It answers a question or a plan: a digit picks an option directly, a dialog of several
+  questions ends on a submit row that needs one more `enter`, and on a free-text option the
+  text follows the keys with no Enter in between. It works with no `ask` held (a trust dialog
+  on first start is `waiting` from the screen alone). `KEYS_NO_EFFECT` says the screen did not
+  change.
+- **`interrupt`** stops a busy or waiting AI CLI with the profile's interrupt key (`escape`
+  unless the profile names another) and waits for it to be idle (`INTERRUPT_NO_EFFECT`
+  otherwise). An idle CLI is answered at once.
+- Both keep every check of §2: same foreground process group, same input sequence, and the
+  session lock. A native session in an engine older than this feature answers
+  `SESSION_ENGINE_UPDATE_REQUIRED`; in tmux the keys go through `send-keys` by name.
+
 ## 3. Holding a session: leases
 
 A workflow that needs several steps in one session takes a **lease**. While it is held, only
