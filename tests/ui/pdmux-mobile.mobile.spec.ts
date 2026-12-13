@@ -201,19 +201,48 @@ test.describe("pdmux on a phone", () => {
 
     // 110px author + 112px date + 60px sha + the lane gutter left the subject ~24px at
     // 390px — the one column a person reads. The author goes, the date shortens.
+    //
+    // Measured per row, so it does not depend on this checkout's branches: the subject gets exactly
+    // what the row leaves after the lane gutter, the ref chips, the date, the sha and the gaps, and
+    // never less than its 120px floor. A row without a chip (most rows) is where the columns are
+    // judged: there the subject has more than its floor. (Asserting `> 120` on the first row failed
+    // in a checkout whose tip carried a 78px branch chip: that row's subject sat at the floor.)
+    const fits = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>(".pdmux-graph-row")].slice(0, 12).map((row) => {
+        const style = getComputedStyle(row);
+        const subject = row.querySelector<HTMLElement>(".pdmux-graph-subject")!;
+        const others = [...row.children].filter((child) => child !== subject && getComputedStyle(child).display !== "none");
+        const left =
+          row.clientWidth -
+          parseFloat(style.paddingLeft) -
+          parseFloat(style.paddingRight) -
+          others.reduce((sum, child) => sum + child.getBoundingClientRect().width, 0) -
+          parseFloat(style.columnGap) * others.length;
+        return {
+          sha: row.dataset.pdmuxSha?.slice(0, 7) ?? "?",
+          chips: row.querySelectorAll(".pdmux-graph-chip").length,
+          subject: subject.getBoundingClientRect().width,
+          left,
+        };
+      }),
+    );
+    expect(fits.length, "no commit rows to measure").toBeGreaterThan(0);
+    for (const row of fits) {
+      expect(Math.abs(row.subject - Math.max(120, row.left)), `row ${row.sha}: the subject is ${row.subject}px of the ${row.left}px the row leaves it`).toBeLessThanOrEqual(1);
+    }
+    const plain = fits.filter((row) => row.chips === 0);
+    expect(plain.length, "no row without a ref chip to judge the columns on").toBeGreaterThan(0);
+    for (const row of plain) expect(row.left, `row ${row.sha}: the columns leave the subject ${row.left}px, not more than its floor`).toBeGreaterThan(120);
     const columns = await page.evaluate(() => {
       const author = document.querySelector(".pdmux-graph-author");
       const date = document.querySelector(".pdmux-graph-date");
-      const subject = document.querySelector(".pdmux-graph-subject");
       return {
         author: author ? getComputedStyle(author).display : "absent",
         date: date ? Math.round(date.getBoundingClientRect().width) : 0,
-        subject: subject ? Math.round(subject.getBoundingClientRect().width) : 0,
       };
     });
     expect(columns.author).toBe("none");
     expect(columns.date).toBeLessThanOrEqual(80);
-    expect(columns.subject, "the subject is what a person reads").toBeGreaterThan(120);
 
     // REPORTED: the date wrapped inside a fixed-height row and covered the commit below it.
     // Narrowing a column is not enough — the TEXT has to fit, and the row has to clip.
