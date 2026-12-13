@@ -2090,6 +2090,29 @@ describe("[TC-PDFLOW-057] agent.answer answers what the CLI asks", () => {
     expect(old.dispatch.submits).toHaveLength(0);
   });
 
+  it("never presses again after keys may have gone in, even under a retry policy, but asks again after a refusal", async () => {
+    const retried = (config: Json): Json => {
+      const raw = answering(config) as { nodes: Json[] };
+      return { ...raw, nodes: raw.nodes.map((node) => (node.id === "reply" ? { ...node, retry: { attempts: 2, delayMs: 1_000 } } : node)) };
+    };
+    const h = await harness();
+    (h.hosts[0] as FakeHost).agentVersion = "0.1.47";
+    const { runId } = await started(h, retried({ choice: 2 }));
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "failed", agentResult("KEYS_NO_EFFECT", { state: "waiting", source: "hook" }));
+    await h.pass(5_000);
+    await h.pass(5_000);
+    expect(h.dispatch.submits.filter((submit) => submit.action === "keys")).toHaveLength(1);
+    expect((await h.steps(runId)).get("reply")).toMatchObject({ status: "failed", code: "KEYS_NO_EFFECT", attempt: 0 });
+
+    // Refused: the agent pressed nothing, so the node's policy may ask again.
+    const refused = await harness();
+    (refused.hosts[0] as FakeHost).agentVersion = "0.1.47";
+    await started(refused, retried({ choice: 2 }));
+    await refused.finish(refused.dispatch.submits[0]?.id ?? "", "refused", agentResult("NOT_WAITING", { state: "idle", source: "hook" }));
+    await refused.pass(5_000);
+    expect(refused.dispatch.submits.filter((submit) => submit.action === "keys")).toHaveLength(2);
+  });
+
   it("knows the same keys as the agent, and acts", () => {
     expect([...WORKFLOW_ANSWER_KEYS]).toEqual([...DISPATCH_KEYS]);
     expect(nodeActs({ type: "agent.answer", config: { choice: 1 } })).toBe(true);
