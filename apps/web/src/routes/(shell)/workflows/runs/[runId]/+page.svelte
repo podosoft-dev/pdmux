@@ -38,6 +38,8 @@
   import ListToggle from "#lib/workflows/components/list-toggle.svelte";
   import WorkflowListColumn from "#lib/workflows/components/workflow-list-column.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
+  import { Checkbox } from "#lib/components/ui/checkbox/index.js";
+  import { Label } from "#lib/components/ui/label/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -97,6 +99,13 @@
   let stale = $state(false);
   let selected = $state<string | null>(null);
   let cancelOpen = $state(false);
+  // The cancel's choice, preset from the workflow's `onCancel` each time the confirmation opens.
+  let interruptOnCancel = $state(false);
+  const holdsSessions = $derived(definition?.nodes.some((node) => node.type === "session.pick") ?? false);
+  function askCancel(): void {
+    interruptOnCancel = definition?.onCancel === "interrupt";
+    cancelOpen = true;
+  }
   let deleteOpen = $state(false);
   let skipOpen = $state(false);
   let retryOpen = $state(false);
@@ -238,7 +247,7 @@
 
   async function cancel(): Promise<boolean> {
     try {
-      await workflowsApi.cancelRun(run.id, run.revision);
+      await workflowsApi.cancelRun(run.id, run.revision, holdsSessions ? interruptOnCancel : undefined);
       toast.success(copy.runView.cancelled);
       await reload();
       return true;
@@ -298,7 +307,7 @@
             <PlayIcon class="size-4" aria-hidden="true" /><span class="max-[899px]:sr-only">{copy.runView.resume}</span>
           </Button>
         {/if}
-        <Button variant="destructive" size="sm" class="pointer-coarse:h-11 max-[899px]:w-11 max-[899px]:px-0" title={copy.runView.cancel} onclick={() => (cancelOpen = true)} data-testid="workflow-run-cancel">
+        <Button variant="destructive" size="sm" class="pointer-coarse:h-11 max-[899px]:w-11 max-[899px]:px-0" title={copy.runView.cancel} onclick={askCancel} data-testid="workflow-run-cancel">
           <CircleStopIcon class="size-4" aria-hidden="true" /><span class="max-[899px]:sr-only">{copy.runView.cancel}</span>
         </Button>
       </div>
@@ -412,8 +421,16 @@
   warning={copy.runView.cancelWarning}
   confirmLabel={copy.runView.cancel}
   testId="workflow-run-cancel-confirm"
+  details={holdsSessions ? cancelInterrupt : undefined}
   onConfirm={cancel}
 />
+
+{#snippet cancelInterrupt()}
+  <Label class="flex items-center gap-2 py-1 font-normal pointer-coarse:min-h-11">
+    <Checkbox bind:checked={interruptOnCancel} data-testid="workflow-run-cancel-interrupt" />
+    {copy.runView.cancelInterrupt}
+  </Label>
+{/snippet}
 
 <ConfirmDialog
   bind:open={deleteOpen}

@@ -85,12 +85,14 @@ export interface WorkflowRunChange {
   at: string;
   byId: string;
   byName: string;
-  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue";
+  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue" | "cancel";
   revision: number;
   nodeId?: string;
   newNodeId?: string;
   position?: "before" | "after";
   fields?: string[];
+  /** A cancel that interrupted the AI CLIs: what each held session answered (`ok` or a code). */
+  interrupts?: Array<{ hostId: string; sessionKey: string; outcome: string }>;
 }
 
 export interface WorkflowRunDetail extends WorkflowRunView {

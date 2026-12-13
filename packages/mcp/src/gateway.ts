@@ -632,7 +632,8 @@ export interface PdmuxFleetGateway {
   workflowRunStart(workflowId: string, inputs: Record<string, unknown>): Promise<WorkflowRunStarted>;
   workflowRunsList(filter: { workflowId?: string; status?: string; limit?: number }): Promise<unknown>;
   workflowRunGet(runId: string): Promise<unknown>;
-  workflowRunCancel(runId: string, revision?: number): Promise<unknown>;
+  /** `interrupt` overrides the workflow's `onCancel`: stop the AI CLIs' turns, never close them. */
+  workflowRunCancel(runId: string, revision?: number, interrupt?: boolean): Promise<unknown>;
   workflowRunPause(runId: string, revision: number): Promise<unknown>;
   workflowRunResume(runId: string, revision: number): Promise<unknown>;
   workflowStepRetry(runId: string, stepId: string, revision: number): Promise<unknown>;

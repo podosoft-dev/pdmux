@@ -30,8 +30,12 @@ export const workflowsApi = {
     (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?status=${status}&limit=${limit}`)).runs,
   getRun: async (runId: string): Promise<WorkflowRunDetail> => (await api.get<{ run: WorkflowRunDetail }>(`/workflows/runs/${encodeURIComponent(runId)}`)).run,
   /** Cancels the run at the revision the screen showed; one that moved on since is refused. */
-  cancelRun: async (runId: string, revision?: number): Promise<WorkflowRunView> =>
-    (await api.post<{ run: WorkflowRunView }>(`${runPath(runId)}/cancel`, revision === undefined ? {} : { revision })).run,
+  /** `interrupt` overrides the workflow's `onCancel` for this cancel; left out, the setting decides. */
+  cancelRun: async (runId: string, revision?: number, interrupt?: boolean): Promise<WorkflowRunView> =>
+    (await api.post<{ run: WorkflowRunView }>(`${runPath(runId)}/cancel`, {
+      ...(revision === undefined ? {} : { revision }),
+      ...(interrupt === undefined ? {} : { interrupt }),
+    })).run,
   /** A change to a step still ahead; the answer is the run as it is after it. */
   editRun: async (runId: string, revision: number, edit: WorkflowRunEdit): Promise<{ run: WorkflowRunDetail; nodeId: string }> =>
     api.post<{ run: WorkflowRunDetail; nodeId: string }>(`${runPath(runId)}/edits`, { revision, ...edit }),

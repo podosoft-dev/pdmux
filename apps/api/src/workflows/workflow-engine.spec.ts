@@ -81,6 +81,12 @@ class FakeDispatch {
   readonly submits: Array<{ id: string; action: string; request: Json; hostId: string; sessionKey: string; leaseId: string | null }> = [];
   readonly leases = new Map<string, { hostId: string; sessionKey: string }>();
   refuse: string | null = null;
+  /** An interrupt's answer, by session key; a session without one waits until `answerWaits`. */
+  readonly interrupts = new Map<string, { status: string; code: string }>();
+  /** `waitFor` calls not answered yet, and the bound each was given. */
+  readonly waits: Array<{ id: string; ms: number; answer: () => void }> = [];
+  /** How many leases were held when each interrupt was submitted. */
+  readonly leasesAtInterrupt: number[] = [];
 
   constructor(private readonly clock: { now: number }, private readonly slots: AutomationSlots) {}
 
@@ -88,12 +94,14 @@ class FakeDispatch {
     if (this.refuse) throw new AppException(this.refuse, "Refused before it was recorded", 409);
     const id = input.id ?? randomUUID();
     this.submits.push({ id, action: input.action, request: input.request, hostId: input.hostId, sessionKey: input.target.sessionKey, leaseId: input.leaseId ?? null });
+    if (input.action === "interrupt") this.leasesAtInterrupt.push(this.leases.size);
     const row = {
       id,
       via: input.caller.via,
       status: "sent",
       action: input.action,
       request: input.request,
+      sessionKey: input.target.sessionKey,
       textBytes: typeof input.request.text === "string" ? Buffer.byteLength(input.request.text, "utf8") : 0,
       createdAt: new Date(this.clock.now),
       sentAt: new Date(this.clock.now),
@@ -110,6 +118,23 @@ class FakeDispatch {
     const row = this.rows.get(id);
     if (!row) throw new AppException("DISPATCH_NOT_FOUND", "Not found", 404);
     return row;
+  }
+
+  /** As the real one: the row at its outcome, or as it stands once the bound passed. */
+  async waitFor(organizationId: string, id: string, ms: number): Promise<SessionDispatch> {
+    const row = await this.get(organizationId, id);
+    const answer = this.interrupts.get(String((row as unknown as { sessionKey?: string }).sessionKey));
+    if (answer) {
+      Object.assign(row, answer);
+      return row;
+    }
+    await new Promise<void>((resolve) => this.waits.push({ id, ms, answer: resolve }));
+    return row;
+  }
+
+  /** Lets every waiting `waitFor` return the row as it stands. */
+  answerWaits(): void {
+    for (const wait of this.waits.splice(0)) wait.answer();
   }
 
   async lease(_organizationId: string, hostId: string, target: { sessionKey: string }, _caller: unknown, ttlMs: number): Promise<{ leaseId: string; expiresAt: string }> {
@@ -2269,5 +2294,124 @@ describe("[TC-PDFLOW-062] a wait counts only what the run sent to its own sessio
     idleSince(h, session, 0);
     await h.heartbeat();
     expect((await h.steps(runId)).get("wait")).toMatchObject({ status: "succeeded", branch: "idle" });
+  });
+});
+
+describe("[TC-PDFLOW-061] a cancel may interrupt the AI CLIs in the sessions the run held", () => {
+  /** Three picks (two sessions on a current host, one on an old one), then an approval that keeps the run open. */
+  const holding = (extra: Json = {}, release = false): Json => definition(
+    [
+      { id: "pickA", type: "session.pick", config: { want: "idle", program: "claude" } },
+      { id: "pickB", type: "session.pick", config: { want: "idle", program: "claude" } },
+      { id: "pickC", type: "session.pick", config: { want: "idle", program: "claude" } },
+      ...(release ? [{ id: "letB", type: "lease.release", config: { session: "pickB" } }] : []),
+      { id: "hold", type: "approval", config: { title: "Hold", options: [{ id: "ok", label: "OK" }] } },
+    ],
+    [["start", "pickA"], ["pickA", "pickB"], ["pickB", "pickC"], ...(release ? [["pickC", "letB"], ["letB", "hold"]] as Array<[string, string]> : [["pickC", "hold"]] as Array<[string, string]>)],
+    extra,
+  );
+
+  const fleet = (h: Harness): void => {
+    const now = Math.floor(h.clock.now / 1000) - 60;
+    const host = h.hosts[0] as FakeHost;
+    host.agentVersion = "0.1.47";
+    host.sessions = [
+      { name: "w1", tmuxId: "$1", state: "idle", profile: "claude", since: now },
+      { name: "w2", tmuxId: "$2", state: "idle", profile: "claude", since: now },
+    ];
+    h.hosts.push({ id: HOST2, label: "old-1", online: true, tags: ["build"], agentVersion: "0.1.40", sessions: [{ name: "w1", tmuxId: "$7", state: "idle", profile: "claude", since: now }] });
+  };
+
+  const interrupts = (h: Harness) => h.dispatch.submits.filter((submit) => submit.action === "interrupt");
+
+  it("with onCancel interrupt: cancels first, then interrupts each held session at once, without a lease, and records each answer", async () => {
+    const h = await harness();
+    fleet(h);
+    h.dispatch.interrupts.set("$1", { status: "done", code: "ok" });
+    h.dispatch.interrupts.set("$2", { status: "failed", code: "INTERRUPT_NO_EFFECT" });
+    const { runId } = await started(h, holding({ onCancel: "interrupt" }));
+    expect((await h.steps(runId)).get("hold")?.status).toBe("waiting");
+
+    const view = await h.service.cancelRun(ORG, runId, OWNER);
+    expect(view.status).toBe("cancelled");
+    await h.engine.interruptsSettled();
+
+    // The old agent is skipped, not sent an action it does not know.
+    expect(interrupts(h).map((submit) => [submit.sessionKey, submit.leaseId, submit.request])).toEqual([
+      ["$1", null, { submit: false, timeoutMs: 8_000 }],
+      ["$2", null, { submit: false, timeoutMs: 8_000 }],
+    ]);
+    // Sent after the run let its sessions go.
+    expect(h.dispatch.leasesAtInterrupt).toEqual([0, 0]);
+    const run = await h.run(runId);
+    expect(run.status).toBe("cancelled");
+    expect(run.changes?.at(-1)).toMatchObject({
+      action: "cancel",
+      byId: OWNER.id,
+      interrupts: [
+        { hostId: HOST, sessionKey: "$1", outcome: "ok" },
+        { hostId: HOST, sessionKey: "$2", outcome: "INTERRUPT_NO_EFFECT" },
+        { hostId: HOST2, sessionKey: "$7", outcome: "AGENT_TOO_OLD" },
+      ],
+    });
+    const audit = h.audits.find((entry) => entry.action === "workflow.run.interrupted");
+    expect(audit?.metadata).toEqual({ runId, sessions: 3, interrupted: 1 });
+  });
+
+  it("leaves the CLIs alone by default, and the cancel's interrupt overrides the setting either way", async () => {
+    const leave = await harness();
+    fleet(leave);
+    const plain = await started(leave, holding());
+    await leave.service.cancelRun(ORG, plain.runId, OWNER);
+    await leave.engine.interruptsSettled();
+    expect(interrupts(leave)).toEqual([]);
+    expect((await leave.run(plain.runId)).changes ?? []).toEqual([]);
+
+    const asked = await harness();
+    fleet(asked);
+    asked.dispatch.interrupts.set("$1", { status: "done", code: "ok" });
+    asked.dispatch.interrupts.set("$2", { status: "done", code: "ok" });
+    const once = await started(asked, holding());
+    await asked.service.cancelRun(ORG, once.runId, OWNER, undefined, true);
+    await asked.engine.interruptsSettled();
+    expect(interrupts(asked)).toHaveLength(2);
+
+    const declined = await harness();
+    fleet(declined);
+    const kept = await started(declined, holding({ onCancel: "interrupt" }));
+    await declined.service.cancelRun(ORG, kept.runId, OWNER, undefined, false);
+    await declined.engine.interruptsSettled();
+    expect(interrupts(declined)).toEqual([]);
+  });
+
+  it("never waits for an answer: the run is cancelled while the hosts are still answering, and a late one is a TIMEOUT", async () => {
+    const h = await harness();
+    fleet(h);
+    const { runId } = await started(h, holding({ onCancel: "interrupt" }));
+    const view = await h.service.cancelRun(ORG, runId, OWNER);
+    expect(view.status).toBe("cancelled");
+    // Both asked before either answered: in parallel, each bounded.
+    for (let i = 0; i < 20 && h.dispatch.waits.length < 2; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(h.dispatch.waits.map((wait) => wait.ms)).toEqual([10_000, 10_000]);
+    expect((await h.run(runId)).status).toBe("cancelled");
+    h.dispatch.answerWaits();
+    await h.engine.interruptsSettled();
+    expect((await h.run(runId)).changes?.at(-1)?.interrupts?.map((entry) => entry.outcome)).toEqual(["TIMEOUT", "TIMEOUT", "AGENT_TOO_OLD"]);
+  });
+
+  it("does not touch a session the run already let go, and records why nothing was sent elsewhere", async () => {
+    const h = await harness();
+    fleet(h);
+    h.dispatch.interrupts.set("$1", { status: "failed", code: "NOT_AI_CLI" });
+    const { runId } = await started(h, holding({ onCancel: "interrupt" }, true));
+    expect((await h.steps(runId)).get("letB")?.status).toBe("succeeded");
+    (h.hosts[1] as FakeHost).online = false;
+    await h.service.cancelRun(ORG, runId, OWNER);
+    await h.engine.interruptsSettled();
+    expect(interrupts(h).map((submit) => submit.sessionKey)).toEqual(["$1"]);
+    expect((await h.run(runId)).changes?.at(-1)?.interrupts).toEqual([
+      { hostId: HOST, sessionKey: "$1", outcome: "NOT_AI_CLI" },
+      { hostId: HOST2, sessionKey: "$7", outcome: "HOST_OFFLINE" },
+    ]);
   });
 });

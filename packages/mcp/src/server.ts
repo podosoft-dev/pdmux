@@ -1301,10 +1301,15 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_run_cancel",
     {
-      description: "Cancel an open run; a step already under way still finishes. Pass revision to cancel only the run you read.",
-      inputSchema: { runId: RUN_ID, revision: REVISION.optional() },
+      description:
+        "Cancel an open run; a step already under way still finishes. Pass revision to cancel only the run you read. interrupt (default: the workflow's onCancel setting) also stops the turn of the AI CLI in each session the run held; it never closes the CLI.",
+      inputSchema: {
+        runId: RUN_ID,
+        revision: REVISION.optional(),
+        interrupt: z.boolean().optional().describe("Stop the AI CLIs' current turns too; overrides the workflow's onCancel for this cancel"),
+      },
     },
-    ({ runId, revision }) => call(() => gateway.workflowRunCancel(runId, revision)),
+    ({ runId, revision, interrupt }) => call(() => gateway.workflowRunCancel(runId, revision, interrupt)),
   );
   server.registerTool(
     "workflow_run_pause",

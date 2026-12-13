@@ -75,5 +75,7 @@ export function changeText(change: WorkflowRunChange, titleOf: (nodeId: string) 
     name: change.byName,
     node: change.nodeId ? titleOf(change.nodeId) : "",
     added: change.newNodeId ? titleOf(change.newNodeId) : "",
+    sessions: change.interrupts?.length ?? 0,
+    stopped: change.interrupts?.filter((entry) => entry.outcome === "ok").length ?? 0,
   });
 }

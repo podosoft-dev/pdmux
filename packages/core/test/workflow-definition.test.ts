@@ -317,3 +317,15 @@ describe('[TC-PDFLOW-057] agent.answer', () => {
 		expect(answerKeys({ text: 'only' })).toEqual([]);
 	});
 });
+
+describe('[TC-PDFLOW-061] what a cancel does to the AI CLIs', () => {
+	it('takes onCancel leave or interrupt, keeps it, and refuses anything else', () => {
+		for (const onCancel of ['leave', 'interrupt']) {
+			const parsed = parseWorkflow({ ...lab(), onCancel });
+			expect(parsed.ok && parsed.definition.onCancel).toBe(onCancel);
+		}
+		const plain = parseWorkflow(lab());
+		expect(plain.ok && plain.definition.onCancel).toBeUndefined();
+		expect(issuesOf({ ...lab(), onCancel: 'close' }).map((issue) => [issue.path, issue.code])).toEqual([['onCancel', 'FIELD_INVALID']]);
+	});
+});

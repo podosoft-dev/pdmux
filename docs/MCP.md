@@ -414,6 +414,10 @@ turned on). `workflow_run_start` on a workflow that asks before each start leave
 exactly as the dashboard's button does. The answer then adds `waitingForPerson: true` and
 the same `decideAt`, so a model tells the person instead of polling a run that cannot move.
 
+`workflow_run_cancel` takes an optional `interrupt` that overrides the workflow's `onCancel` for
+that cancel, as the REST cancel does: with it, the AI CLI's turn in each session the run held is
+stopped after the run is cancelled; the CLI is not closed ([WORKFLOWS.md](WORKFLOWS.md) §5.1).
+
 ### ⚠ The gate can be gone around without deciding
 
 Holding the decide tool back closes one door. These others stay open unless they are

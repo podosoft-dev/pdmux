@@ -5,7 +5,7 @@
    * about them) — except "on", which is not part of a definition and is saved at once,
    * and the webhook URL, which the server makes and shows once.
    */
-  import { WORKFLOW_INPUT_TYPES, type WorkflowDefinition, type WorkflowInput, type WorkflowInputType } from "@pdmux/core";
+  import { WORKFLOW_INPUT_TYPES, WORKFLOW_ON_CANCEL, type WorkflowDefinition, type WorkflowInput, type WorkflowInputType } from "@pdmux/core";
   import CopyIcon from "@lucide/svelte/icons/copy";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import XIcon from "@lucide/svelte/icons/x";
@@ -249,6 +249,22 @@
       />
       <p class="text-muted-foreground text-xs">{copy.settings.maxRunsHelp}</p>
       {@render problemList(problemsAt("concurrency"))}
+    </div>
+    <div class="grid gap-1.5">
+      <Label for="workflow-on-cancel">{copy.settings.onCancel}</Label>
+      <Select.Root
+        type="single"
+        value={draft.onCancel ?? "leave"}
+        disabled={!editable}
+        onValueChange={(value) => (value === "interrupt" ? set({ onCancel: "interrupt" }) : set({}, ["onCancel"]))}
+      >
+        <Select.Trigger id="workflow-on-cancel" class="w-full sm:w-80" data-testid="workflow-settings-on-cancel">{copy.settings.onCancelValues[draft.onCancel ?? "leave"]}</Select.Trigger>
+        <Select.Content>
+          {#each WORKFLOW_ON_CANCEL as value (value)}<Select.Item {value}>{copy.settings.onCancelValues[value]}</Select.Item>{/each}
+        </Select.Content>
+      </Select.Root>
+      <p class="text-muted-foreground text-xs">{copy.settings.onCancelHelp}</p>
+      {@render problemList(problemsAt("onCancel"))}
     </div>
     <div class="flex items-center justify-between gap-4 rounded-md border p-3">
       <div class="grid gap-0.5">

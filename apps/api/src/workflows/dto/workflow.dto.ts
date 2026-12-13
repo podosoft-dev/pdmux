@@ -36,12 +36,19 @@ export class WorkflowRunRevisionDto {
   revision!: number;
 }
 
-/** Cancelling names the revision when it comes from a screen; a script may leave it out. */
+/**
+ * Cancelling names the revision when it comes from a screen; a script may leave it out.
+ * `interrupt` overrides the workflow's `onCancel` for this cancel only.
+ */
 export class WorkflowRunCancelDto {
   @IsOptional()
   @IsInt()
   @Min(0)
   revision?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  interrupt?: boolean;
 }
 
 /**

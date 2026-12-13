@@ -123,7 +123,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowRunCancelDto, body ?? {});
       return audit(pdmux, request, session, "workflow.run.cancel",
-        async () => ({ run: await service.cancelRun(resolveScopeId(session), params.runId, actorOf(session), input.revision) }),
+        async () => ({ run: await service.cancelRun(resolveScopeId(session), params.runId, actorOf(session), input.revision, input.interrupt) }),
         (result) => ({ type: "workflow", id: result.run.workflowId, metadata: { runId: params.runId } }));
     })
     // A person changing a run as it runs. Each names the revision it saw and is audited

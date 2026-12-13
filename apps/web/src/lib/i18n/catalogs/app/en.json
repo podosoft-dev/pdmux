@@ -2223,6 +2223,9 @@
       "scopeTags": "Host tags",
       "maxRuns": "Runs at once",
       "maxRunsHelp": "How many runs of this workflow may be open together. Empty: no limit of its own.",
+      "onCancel": "When the run is cancelled",
+      "onCancelHelp": "Stopping the work interrupts the AI program's current turn in each session the run holds, as Escape would. The program stays open. The cancel confirmation can change this for one cancel.",
+      "onCancelValues": {"leave": "Leave them as they are", "interrupt": "Stop the AI programs' work"},
       "allowBypass": "Allow bypass",
       "allowBypassHelp": "Lets a coding CLI start in a mode that asks before nothing. Only a fleet administrator can save this.",
       "requireStartApproval": "Approve webhook runs first",
@@ -2306,6 +2309,7 @@
       "cancel": "Cancel run",
       "cancelTitle": "Cancel this run?",
       "cancelWarning": "Steps that have not started will not run, and a step in progress is stopped where it can be. A session the run holds is given back.",
+      "cancelInterrupt": "Also stop the work of the AI programs this run started",
       "cancelled": "The run was cancelled.",
       "loadFailed": "Could not reload the run. What is shown may be out of date.",
       "approvals": "Waiting for an answer",
@@ -2374,7 +2378,8 @@
         "resume": "{name} resumed the run",
         "retry": "{name} tried {node} again",
         "skip": "{name} skipped {node}",
-        "continue": "{name} carried on past {node}: the CLI was ready"
+        "continue": "{name} carried on past {node}: the CLI was ready",
+        "cancel": "{name} cancelled the run and stopped the AI programs' work in {stopped} of {sessions} sessions"
       },
       "graphLarge": "Enlarge",
       "graphSmall": "Shrink"

@@ -65,7 +65,16 @@ export interface WorkflowDefinition {
 	hostScope?: { hostIds?: string[]; tags?: string[] };
 	allowBypass?: boolean;
 	requireStartApproval?: boolean;
+	/**
+	 * What cancelling a run does to the AI CLIs in the sessions it held: `leave` them as
+	 * they are (the default), or `interrupt` the turn each is on. Never closes a CLI.
+	 */
+	onCancel?: WorkflowOnCancel;
 }
+
+/** What a cancel does to the AI CLIs a run's sessions hold (`WorkflowDefinition.onCancel`). */
+export const WORKFLOW_ON_CANCEL = ['leave', 'interrupt'] as const;
+export type WorkflowOnCancel = (typeof WORKFLOW_ON_CANCEL)[number];
 
 export interface WorkflowIssue {
 	/** A JSON-pointer-like path into the definition, such as `nodes[2].config.text`. */
@@ -1002,7 +1011,7 @@ export function httpMethodHasBody(method: unknown): boolean {
 export function parseWorkflow(value: unknown): WorkflowParseResult {
 	const issues = new Issues();
 	if (!isRecord(value)) return { ok: false, issues: [{ path: '', code: 'FIELD_INVALID', message: 'A workflow is an object' }] };
-	unknownKeys(value, ['schema', 'name', 'description', 'inputs', 'nodes', 'edges', 'concurrency', 'hostScope', 'allowBypass', 'requireStartApproval'], '', issues);
+	unknownKeys(value, ['schema', 'name', 'description', 'inputs', 'nodes', 'edges', 'concurrency', 'hostScope', 'allowBypass', 'requireStartApproval', 'onCancel'], '', issues);
 	if (value.schema !== WORKFLOW_SCHEMA) issues.add('schema', 'SCHEMA_UNSUPPORTED', `schema must be ${WORKFLOW_SCHEMA}`);
 	const name = typeof value.name === 'string' ? value.name.trim() : '';
 	if (name.length === 0 || name.length > WORKFLOW_LIMITS.name) issues.add('name', 'FIELD_INVALID', `name is 1 to ${WORKFLOW_LIMITS.name} characters`);
@@ -1047,6 +1056,8 @@ export function parseWorkflow(value: unknown): WorkflowParseResult {
 	for (const flag of ['allowBypass', 'requireStartApproval'] as const) {
 		if (value[flag] !== undefined && typeof value[flag] !== 'boolean') issues.add(flag, 'FIELD_INVALID', `${flag} is true or false`);
 	}
+	const onCancel = (WORKFLOW_ON_CANCEL as readonly unknown[]).includes(value.onCancel) ? (value.onCancel as WorkflowOnCancel) : undefined;
+	if (value.onCancel !== undefined && !onCancel) issues.add('onCancel', 'FIELD_INVALID', `onCancel is one of ${WORKFLOW_ON_CANCEL.join(', ')}`);
 	const definition: WorkflowDefinition = {
 		schema: WORKFLOW_SCHEMA,
 		name,
@@ -1058,6 +1069,7 @@ export function parseWorkflow(value: unknown): WorkflowParseResult {
 		...(hostScope ? { hostScope } : {}),
 		...(typeof value.allowBypass === 'boolean' ? { allowBypass: value.allowBypass } : {}),
 		...(typeof value.requireStartApproval === 'boolean' ? { requireStartApproval: value.requireStartApproval } : {}),
+		...(onCancel ? { onCancel } : {}),
 	};
 	checkGraph(definition, issues);
 	checkReferences(definition, issues);

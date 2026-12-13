@@ -367,10 +367,11 @@ export class WorkflowsService {
     };
   }
 
-  async cancelRun(organizationId: string, runId: string, actor: WorkflowActor, revision?: number): Promise<RunView> {
+  /** `interrupt` overrides the workflow's `onCancel` for this cancel (`WorkflowEngine.cancel`). */
+  async cancelRun(organizationId: string, runId: string, actor: WorkflowActor, revision?: number, interrupt?: boolean): Promise<RunView> {
     const run = await this.mayChange(organizationId, runId, actor);
     if (!OPEN_RUNS.includes(run.status)) throw new AppException("RUN_FINISHED", "This run has already finished", 409, { revision: run.revision });
-    return runView(await this.engine.cancel(run, actor, revision), new Map());
+    return runView(await this.engine.cancel(run, actor, revision, interrupt), new Map());
   }
 
   /**

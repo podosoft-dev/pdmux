@@ -214,7 +214,7 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
       note(`workflowRunStart:${workflowId}`, { run: { id: "run-1", status: workflowId === "gated" ? "pending" : "queued", revision: 0, workflowId } }),
     workflowRunsList: () => note("workflowRunsList", { runs: [] }),
     workflowRunGet: (runId) => note(`workflowRunGet:${runId}`, { id: runId }),
-    workflowRunCancel: (runId) => note(`workflowRunCancel:${runId}`, {}),
+    workflowRunCancel: (runId, revision, interrupt) => note(`workflowRunCancel:${runId}:${String(revision)}:${String(interrupt)}`, {}),
     workflowRunPause: (runId) => note(`workflowRunPause:${runId}`, {}),
     workflowRunResume: (runId) => note(`workflowRunResume:${runId}`, {}),
     workflowStepRetry: (runId, stepId) => note(`workflowStepRetry:${runId}:${stepId}`, {}),
@@ -897,6 +897,17 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     expect(gated).toMatchObject({ waitingForPerson: true, decideAt: "https://pdmux.example.test/workflows/runs/run-1" });
     const plain = body(await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "plain" } }));
     expect(plain.waitingForPerson).toBeUndefined();
+  });
+});
+
+describe("[TC-PDFLOW-061] a cancel through a fleet token may interrupt the AI CLIs", () => {
+  it("[TC-PDFLOW-061] passes interrupt through when given, and nothing when not, so the workflow's setting decides", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    await client.callTool({ name: "workflow_run_cancel", arguments: { runId: "run-1", interrupt: true } });
+    await client.callTool({ name: "workflow_run_cancel", arguments: { runId: "run-2", revision: 4 } });
+    expect(gateway.calls).toEqual(["workflowRunCancel:run-1:undefined:true", "workflowRunCancel:run-2:4:undefined"]);
+    const tool = (await client.listTools()).tools.find((candidate) => candidate.name === "workflow_run_cancel");
+    expect(tool?.description).toMatch(/never closes the CLI/);
   });
 });
 

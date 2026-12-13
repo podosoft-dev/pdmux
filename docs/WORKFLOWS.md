@@ -38,6 +38,7 @@ whether a laptop should act on hosts unattended is a decision of its own.
   "inputs": [{ "key": "issue", "label": "Issue", "type": "text", "required": true }],
   "hostScope": { "tags": ["lab"] },
   "concurrency": { "maxRuns": 1 },
+  "onCancel": "leave",
   "allowBypass": false,
   "nodes": [
     { "id": "start", "type": "trigger.manual", "config": {}, "position": { "x": 0, "y": 0 } },
@@ -399,10 +400,25 @@ instead of changing a run that is no longer the one the person saw.
   the names of the settings changed — never their values. The newest 200 are kept.
 
 ⚠ **CANCELLING STOPS THE RUN, NOT THE PROGRAMS IT STARTED.** A cancel ends the run, releases its
-leases and its slots, and sends nothing to a host. A CLI that `agent.start` opened stays in its
-session at whatever prompt it was on — a question, a half-finished answer — and a command already
-sent finishes on its own. Look at the session after cancelling; to stop the program, do it in the
-terminal.
+leases and its slots, and by default sends nothing to a host. A CLI that `agent.start` opened stays
+in its session at whatever prompt it was on — a question, a half-finished answer — and a command
+already sent finishes on its own. Look at the session after cancelling; to close the program, do
+it in the terminal.
+
+**Interrupting on cancel.** A workflow's `onCancel` is `"leave"` (the default, as above) or
+`"interrupt"`, and a cancel may override it once (`interrupt: true` or `false` on the REST cancel
+and on `workflow_run_cancel`; the dashboard's confirmation has a box, ticked from the setting).
+With interrupt, after the run is cancelled and its sessions released, each session the run still
+held (a pick not given back by `lease.release`) is sent the dispatch action `interrupt`. That
+**stops the AI CLI's current turn, as Escape would, and does not close the CLI**; an idle CLI is
+left as it is. The sessions are asked at once, each for at most 10 s, without a lease, so a session
+another run or tool took in the meantime is refused (`SESSION_LEASED`) rather than interrupted. The
+cancel never waits for these answers and never fails because of them. What each session answered
+is recorded on the run as a `cancel` change with `interrupts: [{ hostId, sessionKey, outcome }]`:
+`ok`, the agent's code (`INTERRUPT_NO_EFFECT` when the turn did not stop, `NOT_AI_CLI` when no AI
+CLI is in front), `AGENT_TOO_OLD` for a host below agent 0.1.47 (skipped, nothing sent),
+`HOST_OFFLINE`, or `TIMEOUT`. The audit row `workflow.run.interrupted` carries counts only
+(`sessions`, `interrupted`), never a screen or a session's text.
 
 ## 6. Safety
 
@@ -468,7 +484,7 @@ All except the webhook need a session.
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
 | `POST /workflows/:workflowId/runs` `{ inputs }` | start a run (202). A person can start one while the workflow is turned off, to try it; a schedule or a webhook still starts nothing until it is turned on |
 | `GET /workflows/runs?workflowId=&status=&limit=` · `GET /workflows/runs/:runId` | runs; one run with its steps |
-| `POST /workflows/runs/:runId/cancel` `{ revision? }` | cancel; with a revision, only that one |
+| `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1) |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |
 | `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it |

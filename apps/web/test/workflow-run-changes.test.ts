@@ -77,3 +77,21 @@ describe("run changes as the run view reads them", () => {
     }
   });
 });
+
+describe("[TC-PDFLOW-061] a cancel that interrupted the AI CLIs, in the timeline", () => {
+  it("says how many sessions' turns it stopped, in each language, and marks no step", () => {
+    const cancel: WorkflowRunChange = {
+      at: iso(9), byId: "u", byName: "Ada", action: "cancel", revision: 6,
+      interrupts: [
+        { hostId: "h", sessionKey: "$1", outcome: "ok" },
+        { hostId: "h", sessionKey: "$2", outcome: "INTERRUPT_NO_EFFECT" },
+        { hostId: "g", sessionKey: "$7", outcome: "AGENT_TOO_OLD" },
+      ],
+    };
+    const title = (id: string): string => id;
+    expect(changeText(cancel, title, copy)).toBe("Ada cancelled the run and stopped the AI programs' work in 1 of 3 sessions");
+    const ko = korean.workflows as unknown as Messages["workflows"];
+    expect(changeText(cancel, title, ko)).not.toMatch(/\{|cancel/);
+    expect(changedNodes([cancel]).size).toBe(0);
+  });
+});

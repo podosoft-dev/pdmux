@@ -918,8 +918,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return this.workflows.service.getRun(this.scope, runId);
   }
 
-  async workflowRunCancel(runId: string, revision?: number): Promise<unknown> {
-    const run = await this.workflows.service.cancelRun(this.scope, runId, await this.workflowActor(), revision);
+  async workflowRunCancel(runId: string, revision?: number, interrupt?: boolean): Promise<unknown> {
+    const run = await this.workflows.service.cancelRun(this.scope, runId, await this.workflowActor(), revision, interrupt);
     this.deps.audit({ tool: "workflow_run_cancel", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId } });
     return { run };
   }

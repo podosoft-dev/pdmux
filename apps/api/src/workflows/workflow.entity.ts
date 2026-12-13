@@ -99,7 +99,7 @@ export interface WorkflowRunChange {
   at: string;
   byId: string;
   byName: string;
-  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue";
+  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue" | "cancel";
   /** The run's revision the change made. */
   revision: number;
   nodeId?: string;
@@ -108,6 +108,19 @@ export interface WorkflowRunChange {
   position?: "before" | "after";
   /** Which settings an update or an insert set (`config.text`), never what to. */
   fields?: string[];
+  /** A cancel that interrupted the AI CLIs: what each session the run held answered. */
+  interrupts?: WorkflowRunInterrupt[];
+}
+
+/**
+ * What a cancel's interrupt did in one session the run held. `outcome` is `ok` (the turn
+ * stopped, or there was none), the agent's code (`INTERRUPT_NO_EFFECT`, `NOT_AI_CLI`),
+ * why nothing was sent (`AGENT_TOO_OLD`, `HOST_OFFLINE`, `SESSION_LEASED`), or `TIMEOUT`.
+ */
+export interface WorkflowRunInterrupt {
+  hostId: string;
+  sessionKey: string;
+  outcome: string;
 }
 export type WorkflowTrigger = "manual" | "schedule" | "webhook" | "event";
 

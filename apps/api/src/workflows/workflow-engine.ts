@@ -32,7 +32,7 @@ import type { DispatchKey, ExecResult, MuxActivity } from "@pdmux/protocol";
 import type { AuditEntry } from "../audit/audit-events";
 import type { AutomationSlots } from "../automation/automation-slots";
 import type { DispatchAction, DispatchBackend, DispatchTarget, SessionDispatchService } from "../automation/session-dispatch.service";
-import { sessionKeyOf } from "../automation/session-dispatch.service";
+import { isFinal, sessionKeyOf } from "../automation/session-dispatch.service";
 import type { DispatchRequest, SessionDispatch } from "../automation/session-dispatch.entity";
 import { AppException } from "../common/app-exception";
 import type { FleetSettingsService } from "../fleet/fleet-settings.service";
@@ -122,6 +122,10 @@ const ACTIVE_STEP: readonly WorkflowStepStatus[] = ["queued", "running", "waitin
 const OPEN_RUN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
 /** Runs that hold their sessions: renewed by the sweeper until the run ends. */
 const HOLDING_RUN: readonly WorkflowRunStatus[] = ["running", "paused", "needs-attention"];
+/** The most a cancel's interrupt waits on one session, from asking the host to its answer. */
+export const CANCEL_INTERRUPT_MS = 10_000;
+/** What the agent is given to see the CLI stop; less than the bound, so its answer arrives within it. */
+const CANCEL_INTERRUPT_AGENT_MS = 8_000;
 /** The newest changes a run keeps on its record; the audit log has every one. */
 const CHANGES_KEPT = 200;
 const FINAL_RUN: readonly WorkflowRunStatus[] = ["succeeded", "failed", "cancelled"];
@@ -183,7 +187,7 @@ export interface EngineRepositories {
 export interface EngineDependencies {
   repos: EngineRepositories;
   slots: AutomationSlots;
-  dispatch: Pick<SessionDispatchService, "submit" | "get" | "lease" | "renewLease" | "releaseLease">;
+  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease">;
   hosts: {
     list(organizationId: string): Promise<HostView[]>;
     getView(organizationId: string, id: string): Promise<HostView>;
@@ -501,6 +505,8 @@ export class WorkflowEngine {
   private changed: (organizationId: string) => void = () => undefined;
   private readonly definitions = new Map<string, WorkflowDefinition>();
   private readonly runDefinitions = new Map<string, { text: string; definition: WorkflowDefinition }>();
+  /** Interrupts a cancel sent, still being answered: a cancel never waits on them. */
+  private readonly interrupting = new Set<Promise<void>>();
   private readonly hostOrgs = new Map<string, { organizationId: string; at: number }>();
   private watchedHosts = new Set<string>();
   private watchedOrgs = new Set<string>();
@@ -839,14 +845,119 @@ export class WorkflowEngine {
    * Cancels a run: its open steps stop, its slots and sessions go back. With the
    * revision a person saw, only that run is cancelled — not one that moved on since.
    *
-   * ⚠ CANCELLING DOES NOT STOP A PROGRAM. A CLI the run started stays in its session at
-   * whatever it was doing; the session is given back to people, not reset.
+   * ⚠ CANCELLING DOES NOT CLOSE A PROGRAM. By default a CLI the run started stays in its
+   * session at whatever it was doing; the session is given back to people, not reset.
+   * With `interrupt` (or the workflow's `onCancel: 'interrupt'` when it is not given) each
+   * session the run still held is sent `interrupt`, which stops the CLI's turn and leaves
+   * the CLI running. That happens after the run is cancelled and its sessions released,
+   * and the cancel never waits for it or fails because of it (`interruptHeld`).
    */
-  async cancel(run: WorkflowRun, by: RunActor, expected?: number): Promise<WorkflowRun> {
+  async cancel(run: WorkflowRun, by: RunActor, expected?: number, interrupt?: boolean): Promise<WorkflowRun> {
     if (expected !== undefined) this.expectRevision(run, expected);
+    const sessions = (interrupt ?? (await this.onCancelOf(run)) === "interrupt") ? await this.heldSessions(run) : null;
     const ended = await this.finishRun(run, "cancelled", "CANCELLED", `Cancelled by ${by.name}`.slice(0, 512), expected);
     if (!ended && expected !== undefined) throw await this.conflict(run.id);
+    if (ended && sessions) {
+      const sending: Promise<void> = this.interruptHeld(run, by, sessions)
+        .catch((error: unknown) => this.logger.warn(`Interrupt on cancel failed run=${run.id}: ${String(error)}`))
+        .finally(() => this.interrupting.delete(sending));
+      this.interrupting.add(sending);
+    }
     return this.repos.runs.findOneOrFail({ where: { id: run.id } });
+  }
+
+  /** Resolves once every interrupt a cancel sent has its answer recorded (tests, shutdown). */
+  async interruptsSettled(): Promise<void> {
+    while (this.interrupting.size > 0) await Promise.all([...this.interrupting]);
+  }
+
+  private async onCancelOf(run: WorkflowRun): Promise<WorkflowDefinition["onCancel"]> {
+    try {
+      return (await this.runDefinition(run)).definition.onCancel;
+    } catch {
+      // A definition that no longer reads cannot ask for anything; the cancel goes on.
+      return undefined;
+    }
+  }
+
+  /** The sessions a run holds: each pick's, less those a `lease.release` already gave back. */
+  private async heldSessions(run: WorkflowRun): Promise<Omit<HeldSession, "leaseId">[]> {
+    const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["session.pick", "lease.release"]) } });
+    const released = new Set(steps.filter((step) => step.nodeType === "lease.release").map((step) => step.output?.leaseId));
+    return steps.flatMap((step) => {
+      const output = step.nodeType === "session.pick" ? step.output : null;
+      if (!output || typeof output.hostId !== "string" || typeof output.sessionKey !== "string" || typeof output.leaseId !== "string") return [];
+      if (released.has(output.leaseId)) return [];
+      return [{ hostId: output.hostId, backend: output.backend === "native" ? "native" : "tmux", sessionKey: output.sessionKey } as const];
+    });
+  }
+
+  /**
+   * Stops the AI CLI's turn in each session a cancelled run held, all at once, each
+   * bounded to `CANCEL_INTERRUPT_MS`, and records what each answered as a `cancel`
+   * change on the run. The audit row carries counts, never a screen or a session's text.
+   *
+   * ⚠ SENT WITHOUT A LEASE, AFTER THE RUN LET GO. The dispatch's own gate decides: a
+   * session another run or tool has taken since is refused (`SESSION_LEASED`), not
+   * interrupted under it.
+   */
+  private async interruptHeld(run: WorkflowRun, by: RunActor, sessions: Omit<HeldSession, "leaseId">[]): Promise<void> {
+    const interrupts = await Promise.all(
+      sessions.map(async (session) => ({ hostId: session.hostId, sessionKey: session.sessionKey, outcome: await this.interruptOne(run, session) })),
+    );
+    const now = await this.repos.runs.findOne({ where: { id: run.id } });
+    if (now) {
+      const entry: WorkflowRunChange = { at: this.date().toISOString(), byId: by.id, byName: by.name.slice(0, 255), revision: now.revision, action: "cancel", interrupts };
+      await this.repos.runs.update({ id: run.id }, runPatch({ changes: [...(now.changes ?? []), entry].slice(-CHANGES_KEPT), updatedAt: this.date() }));
+      this.changed(run.organizationId);
+    }
+    this.deps.audit({
+      action: "workflow.run.interrupted",
+      actorId: by.id,
+      actorName: by.name,
+      targetType: "workflow",
+      targetId: run.workflowId,
+      metadata: { runId: run.id, sessions: interrupts.length, interrupted: interrupts.filter((entry) => entry.outcome === "ok").length },
+    });
+  }
+
+  /** What one session answered to `interrupt`, within `CANCEL_INTERRUPT_MS`. */
+  private async interruptOne(run: WorkflowRun, session: Omit<HeldSession, "leaseId">): Promise<string> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve("TIMEOUT"), CANCEL_INTERRUPT_MS);
+    });
+    try {
+      return await Promise.race([this.sendInterrupt(run, session), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async sendInterrupt(run: WorkflowRun, session: Omit<HeldSession, "leaseId">): Promise<string> {
+    try {
+      const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
+      if (!view.online) return "HOST_OFFLINE";
+      // Recorded as skipped, not sent: an older agent would refuse an action it does not know.
+      if (!agentAtLeast(view.agentVersion, "dispatchKeys")) return AGENT_TOO_OLD;
+      const id = randomUUID();
+      await this.deps.dispatch.submit({
+        id,
+        organizationId: run.organizationId,
+        hostId: session.hostId,
+        target: { backend: session.backend, sessionKey: session.sessionKey },
+        action: "interrupt",
+        request: { submit: false, timeoutMs: CANCEL_INTERRUPT_AGENT_MS },
+        caller: this.caller(run),
+        leaseId: null,
+      });
+      const row = await this.deps.dispatch.waitFor(run.organizationId, id, CANCEL_INTERRUPT_MS);
+      if (row.status === "done") return "ok";
+      return isFinal(row.status) ? (row.code ?? row.status) : "TIMEOUT";
+    } catch (error: unknown) {
+      if (error instanceof AppException) return error.code;
+      throw error;
+    }
   }
 
   /**
