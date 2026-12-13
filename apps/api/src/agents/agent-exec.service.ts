@@ -51,7 +51,7 @@ export class AgentExecService {
   async run(
     organizationId: string,
     hostId: string,
-    input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number },
+    input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string },
   ): Promise<ExecResult> {
     // Through the scope gate, so this cannot reach a host outside the key's scope.
     const host = await this.hosts.get(organizationId, hostId);
@@ -79,6 +79,8 @@ export class AgentExecService {
         args: input.args ?? [],
         cwd: input.cwd ?? null,
         timeoutMs,
+        // ⚠ NEVER LOGGED, here or below: it can carry a prompt.
+        ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),
       },
     };
 

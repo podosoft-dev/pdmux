@@ -58,6 +58,7 @@ import type {
 } from "./workflow.entity";
 import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "./agent-floor";
 import { nodeActs, stepActs } from "./run-acts";
+import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
 
 /** A run's arrival: a webhook delivery, a schedule's firing, a manual start. Deduplicated by delivery id. */
 export const FLOW_START_JOB = "pdmux.flow.start";
@@ -193,7 +194,7 @@ export interface EngineDependencies {
     getView(organizationId: string, id: string): Promise<HostView>;
     getById(id: string): Promise<{ organizationId: string } | null>;
   };
-  exec: { run(organizationId: string, hostId: string, input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number }): Promise<ExecResult> };
+  exec: { run(organizationId: string, hostId: string, input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string }): Promise<ExecResult> };
   settings: Pick<FleetSettingsService, "resolve">;
   authority: { ceilingFor(userId: string, scopeId: string): Promise<McpTier | null> };
   queue: FlowQueue;
@@ -1357,7 +1358,8 @@ export class WorkflowEngine {
   private async execute(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<StepResult> {
     if (node.type.startsWith("trigger.")) return done("succeeded");
     const sessionNode = node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release";
-    if (sessionNode && node.type !== "lease.release" && !(await this.deps.flags.automation())) {
+    // `agent.judge` runs a command and sends no input to a session, so it is not held by this switch.
+    if (sessionNode && node.type !== "lease.release" && node.type !== "agent.judge" && !(await this.deps.flags.automation())) {
       return fail("AUTOMATION_DISABLED", "Automated input is turned off on this server");
     }
     switch (node.type) {
@@ -1377,6 +1379,8 @@ export class WorkflowEngine {
         return this.releaseLease(run, definition, node);
       case "host.exec":
         return this.exec(run, definition, node, step);
+      case "agent.judge":
+        return this.judge(run, definition, node, step);
       case "approval":
         return this.approval(run, node, step);
       case "notify":
@@ -1711,20 +1715,28 @@ export class WorkflowEngine {
     return done("succeeded", { output: { released, leaseId: session.leaseId } });
   }
 
-  private async exec(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
-    if (step.dispatchId) return this.awaitExec(step);
+  /** The host a command-running node runs on, or the failure to report: its own, or its session's, inside the workflow's host scope. */
+  private async execTarget(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<{ hostId: string } | { result: StepResult }> {
     let hostId: string;
     if (typeof node.config.hostId === "string") {
       hostId = node.config.hostId;
     } else {
       const session = await this.held(run, definition, node);
-      if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
+      if (!session) return { result: fail("SESSION_NOT_PICKED", "The session this step works on was not picked") };
       hostId = session.hostId;
     }
     const scope = definition.hostScope;
     if (scope?.hostIds && scope.hostIds.length > 0 && !scope.hostIds.includes(hostId)) {
-      return fail("HOST_OUT_OF_SCOPE", "This host is outside the workflow's host scope");
+      return { result: fail("HOST_OUT_OF_SCOPE", "This host is outside the workflow's host scope") };
     }
+    return { hostId };
+  }
+
+  private async exec(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+    if (step.dispatchId) return this.awaitExec(step);
+    const target = await this.execTarget(run, definition, node);
+    if ("result" in target) return target.result;
+    const { hostId } = target;
     const args: string[] = [];
     for (const raw of Array.isArray(node.config.args) ? node.config.args : []) {
       const rendered = await this.render(run, String(raw));
@@ -1738,13 +1750,30 @@ export class WorkflowEngine {
       cwd = rendered.value;
     }
     const timeoutMs = typeof node.config.execTimeoutMs === "number" ? node.config.execTimeoutMs : EXEC_TIMEOUT_MS;
+    return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, timeoutMs);
+  }
+
+  /**
+   * Takes a slot on the host, records the command on the step and sends it without waiting.
+   * `stdin` is never logged and never recorded; `judge` (the choice ids) makes the answer be read
+   * as a verdict while the full output is still in hand.
+   */
+  private async launchExec(
+    run: WorkflowRun,
+    step: WorkflowStep,
+    hostId: string,
+    command: string,
+    args: string[],
+    cwd: string | undefined,
+    timeoutMs: number,
+    extra: { stdin?: string; judge?: readonly string[] } = {},
+  ): Promise<StepResult> {
     const family = `host:${hostId}:exec`;
     const slot = await this.deps.slots.claimOne(
       Array.from({ length: HOST_EXEC_CAPACITY }, (_, index) => `${family}#${index}`),
       { organizationId: run.organizationId, hostId, kind: "flow", holderId: step.id, expiresAt: this.date(timeoutMs + EXEC_GRACE_MS) },
     );
     if (!slot) return { kind: "blocked", wakeKey: family, hostId };
-    const command = String(node.config.command);
     const commandId = randomUUID();
     const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: commandId, hostId, updatedAt: this.date() });
     if (!recorded.affected) {
@@ -1752,8 +1781,8 @@ export class WorkflowEngine {
       return fail("STEP_CONFLICT", "Another loop changed this step");
     }
     // ⚠ NOT AWAITED. The command runs as long as it runs; its answer wakes the step.
-    void this.deps.exec.run(run.organizationId, hostId, { command, args, ...(cwd ? { cwd } : {}), timeoutMs })
-      .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }))
+    void this.deps.exec.run(run.organizationId, hostId, { command, args, ...(cwd ? { cwd } : {}), timeoutMs, ...(extra.stdin !== undefined ? { stdin: extra.stdin } : {}) })
+      .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }, extra.judge))
       .catch((error: unknown) => {
         const code = error instanceof AppException ? error.code : "EXEC_FAILED";
         return this.finishExec(run, step.id, commandId, hostId, command, args.length, {
@@ -1761,7 +1790,7 @@ export class WorkflowEngine {
           message: error instanceof Error ? error.message : String(error),
           // Thrown before the frame left (offline, too old, disabled): the host saw nothing.
           sent: false,
-        });
+        }, extra.judge);
       })
       .catch((error: unknown) => this.logger.warn(`Record command result failed step=${step.id}: ${String(error)}`));
     // ⚠ NO OUTPUT HERE. A fast command's answer can land before this result is applied,
@@ -1769,18 +1798,19 @@ export class WorkflowEngine {
     return { kind: "wait", wakeKind: "exec", wakeKey: commandId, hostId, deadlineAt: this.date(timeoutMs + EXEC_GRACE_MS) };
   }
 
-  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }): Promise<void> {
+  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, judge?: readonly string[]): Promise<void> {
     const summary = {
       sent: result.sent,
       exitCode: result.exitCode,
-      stdout: tail(result.stdout),
-      stderr: tail(result.stderr),
+      // A judgement is read from the whole output below; the step keeps no output of it.
+      stdout: judge ? "" : tail(result.stdout),
+      stderr: judge ? "" : tail(result.stderr),
       truncated: result.truncated || result.stdout.length > OUTPUT_TAIL || result.stderr.length > OUTPUT_TAIL,
       timedOut: result.timedOut,
       code: result.code,
       message: result.message.slice(0, 512),
     };
-    await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { command, argCount, result: summary }, updatedAt: this.date() });
+    await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { command, argCount, result: summary, ...(judge ? { verdict: readVerdict(result, judge) } : {}) }, updatedAt: this.date() });
     const released = await this.deps.slots.release(stepId);
     // ⚠ LENGTHS AND CODES ONLY, as for MCP's run_command: arguments are where a secret
     // passed on a command line would land.
@@ -1825,6 +1855,54 @@ export class WorkflowEngine {
     if (result.timedOut === true) return fail("EXEC_TIMEOUT", "The command ran past its time limit", "policy", output);
     if (result.exitCode === 0) return done("succeeded", { output });
     return fail("EXIT_NONZERO", `The command exited with ${String(result.exitCode)}`, "policy", output);
+  }
+
+  /**
+   * `agent.judge`: runs the Claude Code CLI once on a host and branches on its structured
+   * answer. The prompt travels on standard input and nowhere else: not in an argument, not in
+   * a log, not in the audit, not on the step.
+   */
+  private async judge(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+    if (step.dispatchId) return this.awaitJudge(step, node);
+    const target = await this.execTarget(run, definition, node);
+    if ("result" in target) return target.result;
+    const { hostId } = target;
+    const host = await this.deps.hosts.getView(run.organizationId, hostId);
+    if (!agentAtLeast(host.agentVersion, "execStdin")) return fail(AGENT_TOO_OLD, agentTooOldMessage("execStdin"));
+    const choices = (Array.isArray(node.config.choices) ? node.config.choices : []) as JudgeChoice[];
+    const ids = choices.map((choice) => choice.id);
+    const prompt = await this.render(run, String(node.config.prompt ?? ""));
+    if (!prompt.ok) return prompt.result;
+    const stdin = judgeStdin(prompt.value, choices);
+    if (stdin === null) return fail("JUDGE_PROMPT_TOO_LONG", "The prompt, once filled in, is too long to send");
+    let cwd: string | undefined;
+    if (typeof node.config.cwd === "string") {
+      const rendered = await this.render(run, node.config.cwd);
+      if (!rendered.ok) return rendered.result;
+      cwd = rendered.value;
+    }
+    const model = typeof node.config.model === "string" ? node.config.model : undefined;
+    const command = typeof node.config.command === "string" ? node.config.command : JUDGE_DEFAULT_COMMAND;
+    const seconds = typeof node.config.timeoutSec === "number" ? node.config.timeoutSec : JUDGE_DEFAULT_TIMEOUT_SEC;
+    return this.launchExec(run, step, hostId, command, judgeArgs(ids, model), cwd, seconds * 1000, { stdin, judge: ids });
+  }
+
+  private awaitJudge(step: WorkflowStep, node: WorkflowNode): StepResult {
+    const base = this.awaitExec(step);
+    // A non-zero exit still carries what the CLI said, which the verdict reads.
+    const read = base.kind === "done" && (base.status === "succeeded" || base.code === "EXIT_NONZERO");
+    if (!read) {
+      if (base.kind === "done" && base.code === "COMMAND_NOT_FOUND") {
+        return fail(base.code, `${String(step.output?.command ?? node.config.command ?? JUDGE_DEFAULT_COMMAND)} was not found on the host: ${base.message ?? ""}`.trim(), "never");
+      }
+      return base;
+    }
+    const verdict = isRecord(step.output?.verdict) ? step.output.verdict : null;
+    if (!verdict) return fail("JUDGE_NO_ANSWER", "No answer was recorded");
+    if (verdict.ok === true && typeof verdict.choice === "string") {
+      return done("succeeded", { branch: verdict.choice, output: { choice: verdict.choice, reason: verdict.reason, costUsd: verdict.costUsd, durationMs: verdict.durationMs } });
+    }
+    return fail(String(verdict.code ?? "JUDGE_NO_ANSWER"), String(verdict.message ?? ""), "policy");
   }
 
   /**

@@ -20,6 +20,8 @@ const LOOKS: Readonly<Record<string, (config: Record<string, unknown>) => boolea
   "issue.find": () => true,
   // A command its author says only checks (`readOnly`); the engine cannot tell, so the author does.
   "host.exec": (config) => config.readOnly === true,
+  // It asks a model for a verdict and changes nothing; it costs model usage, not state.
+  "agent.judge": () => true,
   // GET is safe by HTTP's own definition; every other method may change the other side.
   "http.request": (config) => config.method === "GET",
 };

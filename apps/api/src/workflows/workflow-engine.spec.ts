@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { DataSource } from "typeorm";
 
 import { WORKFLOW_ANSWER_KEYS, WORKFLOW_SCHEMA } from "@pdmux/core";
-import { DISPATCH_KEYS, dispatchResultSchema, muxActivitySchema, type ExecResult } from "@pdmux/protocol";
+import { DISPATCH_KEYS, dispatchResultSchema, EXEC_STDIN_MAX, execResultSchema, muxActivitySchema, type ExecResult } from "@pdmux/protocol";
 
 import type { AuditEntry } from "../audit/audit-events";
 import { AutomationSlot } from "../automation/automation-slot.entity";
@@ -23,6 +23,7 @@ import type { McpTier } from "../mcp/mcp-tier";
 import { createEgressSender, type AddressResolver, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import type { ObservedNotice } from "../notifications/notice-subject";
+import { ProductLogger } from "../logging/product-logger";
 import { PdmuxNotices, type PdmuxNotice } from "../notifications/pdmux-notices";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
 import { approvalDecided, EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, requiredTier, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
@@ -72,6 +73,7 @@ interface PendingExec {
   command: string;
   args: string[];
   cwd?: string;
+  stdin?: string;
   resolve: (result: ExecResult) => void;
 }
 
@@ -201,7 +203,7 @@ function viewOf(host: FakeHost, dispatch: FakeDispatch): HostView {
     online: host.online,
     enabled: true,
     tags: host.tags,
-    agentVersion: host.agentVersion ?? null,
+    agentVersion: host.agentVersion ?? "0.1.47",
     resource: { cpuPct: 5, memPct: host.memPct ?? 20, load1: host.load1 ?? 0.1 },
     sessions: host.sessions.map((session) => ({
       name: session.name,
@@ -417,7 +419,7 @@ async function harness(extra: Partial<EngineDependencies> = {}): Promise<Harness
     },
     exec: {
       run: (_organizationId, hostId, input) => new Promise<ExecResult>((resolve) => {
-        execs.push({ hostId, command: input.command, args: input.args ?? [], ...(input.cwd ? { cwd: input.cwd } : {}), resolve });
+        execs.push({ hostId, command: input.command, args: input.args ?? [], ...(input.cwd ? { cwd: input.cwd } : {}), ...(input.stdin !== undefined ? { stdin: input.stdin } : {}), resolve });
       }),
     },
     settings: { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: state.paused }) },
@@ -2413,5 +2415,126 @@ describe("[TC-PDFLOW-061] a cancel may interrupt the AI CLIs in the sessions the
       { hostId: HOST, sessionKey: "$1", outcome: "NOT_AI_CLI" },
       { hostId: HOST2, sessionKey: "$7", outcome: "HOST_OFFLINE" },
     ]);
+  });
+});
+
+describe("[TC-PDFLOW-064] agent.judge asks the CLI once and branches on its answer", () => {
+  const SECRET = "PROMPT-MARKER-7f3a";
+  const choices = [
+    { id: "accept", description: "The plan is sound" },
+    { id: "revise", description: "The plan needs changes" },
+  ];
+  const flow = (config: Json = {}): Json => definition(
+    [
+      { id: "judge", type: "agent.judge", config: { hostId: HOST, prompt: `Review this plan ${SECRET}`, choices, ...config } },
+      { id: "ok", type: "delay", config: { ms: 1_000 } },
+      { id: "again", type: "delay", config: { ms: 2_000 } },
+    ],
+    [["start", "judge"], ["judge", "ok", "accept"], ["judge", "again", "revise"]],
+  );
+  /** A CLI answer, parsed by the contract's own schema. */
+  const answered = (stdout: unknown, rest: Json = {}): Partial<ExecResult> =>
+    execResultSchema.parse({ commandId: randomUUID(), exitCode: 0, stdout: typeof stdout === "string" ? stdout : JSON.stringify(stdout), ...rest });
+  const logged: string[] = [];
+  const spies = () => (["log", "warn", "error", "debug"] as const).map((level) => spyOn(ProductLogger.prototype, level).mockImplementation((message: string) => { logged.push(message); }));
+
+  it("sends exactly the documented arguments, the prompt on standard input, and takes the chosen branch", async () => {
+    const h = await harness();
+    const restore = spies();
+    try {
+      const { runId } = await started(h, flow({ model: "sonnet" }));
+      expect(h.execs).toHaveLength(1);
+      const sent = h.execs[0]!;
+      expect(sent.command).toBe("claude");
+      expect(sent.args).toEqual([
+        "-p", "--output-format", "json",
+        "--json-schema", '{"type":"object","properties":{"choice":{"enum":["accept","revise"]},"reason":{"type":"string","maxLength":600}},"required":["choice","reason"],"additionalProperties":false}',
+        "--permission-prompts", "none", "--model", "sonnet",
+      ]);
+      expect(sent.stdin?.startsWith(`Review this plan ${SECRET}\n\n`)).toBe(true);
+      expect(sent.stdin).toContain("- accept: The plan is sound");
+      expect(sent.stdin).toContain("- revise: The plan needs changes");
+      expect(sent.args.join(" ")).not.toContain(SECRET);
+      await h.answer(0, answered({ type: "result", is_error: false, result: "", structured_output: { choice: "revise", reason: "Step 3 is missing" }, total_cost_usd: 0.0123, duration_ms: 4100 }));
+      const steps = await h.steps(runId);
+      expect(steps.get("judge")).toMatchObject({ status: "succeeded", branch: "revise", output: { choice: "revise", reason: "Step 3 is missing", costUsd: 0.0123, durationMs: 4100 } });
+      expect(JSON.stringify(steps.get("judge")?.output)).not.toContain(SECRET);
+      expect(steps.get("again")).toBeDefined();
+      expect(steps.get("ok")).toBeUndefined();
+      expect(JSON.stringify(h.audits)).not.toContain(SECRET);
+      // Without a model the flag is not passed at all.
+      const plain = await started(h, flow());
+      expect(h.execs[1]?.args).not.toContain("--model");
+      expect(plain.runId).toBeTruthy();
+      expect(logged.join("\n")).not.toContain(SECRET);
+    } finally {
+      for (const spy of restore) spy.mockRestore();
+    }
+  });
+
+  it("reads a verdict from the result text when there is no structured output, and takes the whole output, not a tail", async () => {
+    const h = await harness();
+    const { runId } = await started(h, flow());
+    const padding = "x".repeat(40_000);
+    await h.answer(0, answered({ type: "result", result: JSON.stringify({ choice: "accept", reason: "Fine" }), padding, total_cost_usd: "free" }));
+    expect((await h.steps(runId)).get("judge")).toMatchObject({ status: "succeeded", branch: "accept", output: { choice: "accept", costUsd: null } });
+  });
+
+  it("fails with its own code when the CLI errors, exits non-zero, names a choice that is not listed, or gives no answer", async () => {
+    const cases: Array<[string, Partial<ExecResult>, string]> = [
+      ["is_error", answered({ is_error: true, result: "x".repeat(500) }), "JUDGE_FAILED"],
+      ["non-zero exit", answered({ result: "Not signed in" }, { exitCode: 1 }), "JUDGE_FAILED"],
+      ["unlisted choice", answered({ result: "", structured_output: { choice: "maybe", reason: "?" } }), "JUDGE_NO_ANSWER"],
+      ["no JSON", answered("plain words"), "JUDGE_NO_ANSWER"],
+    ];
+    for (const [label, result, code] of cases) {
+      const h = await harness();
+      const { runId } = await started(h, flow());
+      await h.answer(0, result);
+      const judge = (await h.steps(runId)).get("judge");
+      expect({ label, status: judge?.status, code: judge?.code }).toEqual({ label, status: "failed", code });
+      expect(judge?.branch ?? null).toBeNull();
+      if (label === "is_error") expect(judge?.message).toHaveLength(300);
+      if (label === "non-zero exit") expect(judge?.message).toBe("Not signed in");
+    }
+    const missing = await harness();
+    const { runId } = await started(missing, flow({ command: "claude-x" }));
+    await missing.answer(0, answered("", { exitCode: -1, code: "COMMAND_NOT_FOUND", message: "not found in PATH" }));
+    expect((await missing.steps(runId)).get("judge")).toMatchObject({ status: "failed", code: "COMMAND_NOT_FOUND" });
+    expect((await missing.steps(runId)).get("judge")?.message).toContain("claude-x");
+    const slow = await harness();
+    const timed = await started(slow, flow());
+    await slow.answer(0, answered("", { exitCode: -1, timedOut: true }));
+    expect((await slow.steps(timed.runId)).get("judge")).toMatchObject({ status: "failed", code: "EXEC_TIMEOUT" });
+  });
+
+  it("refuses an old agent and a prompt that does not fit before anything is sent", async () => {
+    const old = await harness();
+    old.hosts[0]!.agentVersion = "0.1.46";
+    const refused = await started(old, flow());
+    expect((await old.steps(refused.runId)).get("judge")).toMatchObject({ status: "failed", code: "AGENT_TOO_OLD" });
+    expect(old.execs).toHaveLength(0);
+
+    const h = await harness();
+    const long = await started(h, { ...flow({ prompt: "{{ inputs.body }}".repeat(5) }), inputs: [{ key: "body", label: "Body", type: "text" }] }, { body: "y".repeat(16_000) });
+    expect(16_000 * 5).toBeGreaterThan(EXEC_STDIN_MAX);
+    expect((await h.steps(long.runId)).get("judge")).toMatchObject({ status: "failed", code: "JUDGE_PROMPT_TOO_LONG" });
+    expect(h.execs).toHaveLength(0);
+  });
+
+  it("is held to host.exec's tier", async () => {
+    const h = await harness();
+    h.state.tiers.set("owner", "read");
+    const refused = await started(h, flow());
+    expect((await h.steps(refused.runId)).get("judge")).toMatchObject({ status: "failed", code: "TIER_INSUFFICIENT" });
+    expect(h.execs).toHaveLength(0);
+    expect(requiredTier({ type: "agent.judge", config: {} } as never)).toBe(requiredTier({ type: "host.exec", config: {} } as never));
+  });
+});
+
+describe("[TC-PDFLOW-065] agent.judge only looks", () => {
+  it("is a node that does not announce a run", () => {
+    expect(nodeActs({ type: "agent.judge", config: { prompt: "p" } })).toBe(false);
+    expect(nodeActs({ type: "agent.prompt", config: {} })).toBe(true);
   });
 });
