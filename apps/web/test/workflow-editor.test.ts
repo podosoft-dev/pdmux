@@ -536,3 +536,22 @@ describe("[TC-PDFLOW-065] agent.judge in the editor", () => {
     }
   });
 });
+
+describe("[TC-PDFLOW-056] the plan mode's flags are named as the other modes' flags are", () => {
+  it("calls the three permission flag fields by one noun, in each language", () => {
+    for (const [catalog, nounAt] of [[english, 0], [korean, -1]] as const) {
+      const dialog = catalog.aiPrograms.dialog;
+      const labels = [dialog.acceptEditsArgs, dialog.planArgs, dialog.bypassArgs];
+      // English leads with the noun, Korean ends with it.
+      const nouns = new Set(labels.map((label) => label.split(" ").at(nounAt)));
+      expect(nouns.size, labels.join(" | ")).toBe(1);
+    }
+  });
+});
+
+describe("[TC-PDFLOW-055] the import says it saves the workflow turned off", () => {
+  it("speaks of one workflow, as the sentence after it does", () => {
+    // "Turn it on" follows, so the subject is one workflow.
+    expect(english.workflows.importDialog.savedOff).toMatch(/^An imported workflow is saved turned off\. Turn it on/);
+  });
+});
