@@ -199,21 +199,35 @@ describe("PDMUX HTTP boundary", () => {
     expect(list).toHaveBeenCalledWith("personal:user-1");
   });
 
-  it("[TC-PDAUTO-036] cuts what an AI CLI asks to 512 characters in the host list the browser polls, and leaves the services' view whole", async () => {
+  it("[TC-PDAUTO-036] sends the browser an ask without its questions and cut to 512 characters, and leaves the services' view whole", async () => {
     const plan = "x".repeat(ASK_TEXT_MAX);
-    const activity = muxActivitySchema.parse({ state: "waiting", source: "hook", profile: "claude", ask: { kind: "plan", text: plan, questions: [] } });
-    const view = { id: "host-1", sessions: [{ name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity }, { name: "w2", backend: "tmux", tmuxId: "$2", attached: 0, windows: 1 }] };
+    const questions = Array.from({ length: 4 }, (_, n) => ({ header: `Q${n}`, text: "Which one?", options: Array.from({ length: 8 }, (_, k) => ({ label: `option ${k}`, description: "d".repeat(512) })) }));
+    const asked = (ask: Record<string, unknown>) => ({ name: "w", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: muxActivitySchema.parse({ state: "waiting", source: "hook", profile: "claude", ask }) });
+    const view = { id: "host-1", sessions: [
+      asked({ kind: "plan", text: plan, path: "/plans/fix.md" }),
+      asked({ kind: "question", text: "Which one?", questions }),
+      asked({ kind: "permission", tool: "Bash", text: "ls" }),
+      { name: "w4", backend: "tmux", tmuxId: "$4", attached: 0, windows: 1 },
+    ] };
+    const whole = structuredClone(view);
     const app = application({
       hosts: { list: mock(async () => [view]), getView: mock(async () => view) } as unknown as PdmuxServices["hosts"],
     });
     for (const path of ["/hosts", "/hosts/host-1"]) {
       const body = await (await app.handle(new Request(`http://localhost${path}`))).json() as unknown;
-      const [host] = (Array.isArray(body) ? body : [body]) as Array<{ sessions: Array<{ activity?: { ask?: { text: string; truncated?: boolean; kind: string } } }> }>;
-      expect(host?.sessions[0]?.activity?.ask).toMatchObject({ kind: "plan", text: "x".repeat(512), truncated: true });
-      expect(host?.sessions[1]).toEqual(view.sessions[1] as never);
+      const [host] = (Array.isArray(body) ? body : [body]) as Array<{ sessions: Array<{ activity?: { ask?: Record<string, unknown> } }> }>;
+      const asks = host?.sessions.map((session) => session.activity?.ask);
+      expect(asks?.[0]).toEqual({ kind: "plan", text: "x".repeat(512), path: "/plans/fix.md", questions: [], truncated: true });
+      // Nothing of the text is lost, but the questions are, and the ask says so.
+      expect(asks?.[1]).toEqual({ kind: "question", text: "Which one?", questions: [], truncated: true });
+      // An ask the browser gets whole is not marked.
+      expect(asks?.[2]).toEqual({ kind: "permission", tool: "Bash", text: "ls", questions: [] });
+      expect(host?.sessions[3]).toEqual(view.sessions[3] as never);
+      expect(new TextEncoder().encode(JSON.stringify(host)).length).toBeLessThan(2_048);
     }
-    // The engine reads the services' view, which keeps the whole plan.
-    expect(view.sessions[0]?.activity?.ask?.text).toHaveLength(ASK_TEXT_MAX);
+    // The engine reads the services' view, which keeps the whole ask.
+    expect(view).toEqual(whole);
+    expect(whole.sessions.flatMap((session) => ("activity" in session ? [session.activity.ask?.questions.length] : []))).toEqual([0, 4, 0]);
   });
 
   it("redeems a public enrollment with the client address the API resolved", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { ASK_TEXT_MAX, muxActivitySchema } from "@pdmux/protocol";
 import type { Repository } from "typeorm";
 import type { AuthSession } from "../auth/auth.service";
 import type { PdmuxServices } from "../pdmux/pdmux.services";
@@ -213,5 +214,45 @@ describe("[TC-PDDESKTOP-040] a shared host's view says where its link stands", (
 
   it("leaves the web's block switch to this server, not the desktop", async () => {
     expect(await routedWith(false, new Map()).forward(new Request(`http://api.test/hosts/${HOST}/desktop-link`, { method: "PUT" }))).toBeUndefined();
+  });
+});
+
+describe("[TC-PDAUTO-036] the desktop's host views carry the browser's ask", () => {
+  const plan = "p".repeat(ASK_TEXT_MAX);
+  const sessions = [{ name: "main", activity: muxActivitySchema.parse({ state: "waiting", source: "hook", profile: "claude", ask: { kind: "question", text: plan, questions: [{ text: "Which one?", options: [{ label: "A" }, { label: "B" }] }] } }) }];
+  const browserAsk = { kind: "question", text: "p".repeat(512), questions: [], truncated: true };
+  function routed(connected: boolean): DesktopRouter {
+    const native = { id: HOST, label: "native row", online: true, connected: true, sessions, services: [] };
+    const pdmux = {
+      auth: { requireSession: async () => session("owner", "") },
+      hosts: { get: async () => native, getView: async () => native },
+      agentRegistry: { isConnected: (id: string) => connected && id === HOST },
+    } as unknown as PdmuxServices;
+    const record = {
+      id: "r1", kind: "host", hostId: HOST, origin: "laptop", key: "host:laptop:abc", userId: "owner", connectionKey: "",
+      value: { label: "Studio Mac" },
+      // A view cached from, or answered by, a desktop that sends the whole ask.
+      cachedView: { id: "abc", label: "Studio Mac", online: true, connected: true, sessions },
+    };
+    const records = { find: async () => [record], exist: async () => true, update: async () => undefined } as unknown as Repository<DesktopRecord>;
+    const router = new DesktopRouter(new DesktopService(pdmux, records), null);
+    if (!connected) router.register(session("owner", ""), "laptop", { bridge: { request: async () => Response.json({ id: "abc", label: "Studio Mac", online: true, connected: true, sessions }), close: () => undefined } as never, close: () => undefined });
+    return router;
+  }
+  const askOf = (view: unknown): unknown => (view as { sessions: Array<{ activity: { ask: unknown } }> }).sessions[0]?.activity.ask;
+
+  it("cuts the single host, whether its own agent or the desktop answers it", async () => {
+    for (const connected of [true, false]) {
+      const view = await (await routed(connected).forward(new Request(`http://api.test/hosts/${HOST}`)))!.json() as unknown;
+      expect({ connected, ask: askOf(view) }).toEqual({ connected, ask: browserAsk });
+    }
+  });
+
+  it("cuts the list, and leaves the services' view whole", async () => {
+    for (const connected of [true, false]) {
+      const [view] = await routed(connected).views(session("owner", ""), [{ id: HOST, label: "native row", sessions } as never]);
+      expect({ connected, ask: askOf(view) }).toEqual({ connected, ask: browserAsk });
+    }
+    expect(sessions[0]?.activity.ask?.text).toHaveLength(ASK_TEXT_MAX);
   });
 });

@@ -14,8 +14,9 @@
   needs agent 0.1.47 or newer.
 - `agent.wait` records what the CLI asks (`ask`: the question, its options, a plan or a
   permission), how its turn ended (`ended`) and when a person last typed (`humanInputAt`), so a
-  later step can read them, for example `{{ nodes.wait.output.ask.text }}`. The dashboard's host
-  list carries at most 512 characters of an asked text, so a waiting plan does not grow every poll.
+  later step can read them, for example `{{ nodes.wait.output.ask.text }}`. The host views a
+  browser or the desktop app gets leave out the questions and carry at most 512 characters of the
+  asked text, so a waiting plan does not grow every poll.
 - `agent.wait` no longer succeeds on a turn that was interrupted or failed: it follows a new
   "interrupted" branch, or fails with `AGENT_TURN_INTERRUPTED` or `AGENT_TURN_FAILED`. A new
   "intervened" branch is taken when a person typed into the session after the run's last send.

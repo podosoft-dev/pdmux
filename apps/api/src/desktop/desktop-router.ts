@@ -9,6 +9,7 @@ import type { DesktopLinks, DesktopLinkState } from "./desktop-links";
 import type { DesktopService } from "./desktop.service";
 import type { DesktopRecord } from "./desktop-record.entity";
 import { hostRoute, metadataWrite } from "./host-route";
+import { hostViewForBrowser } from "../hosts/host-view";
 
 interface Peer { bridge: DesktopBridge; close: () => void }
 export interface TerminalSocket { send(data: string): unknown; close(code?: number, reason?: string): void }
@@ -98,7 +99,7 @@ export class DesktopRouter {
     const result = path === `/hosts/${binding.hostId}` && translated && typeof translated === "object" ? (this.client
       ? { ...translated, origin: { kind: "server", readOnly: false } }
       : { ...translated, ...desktopManagedVersion(translated), origin: { kind: "desktop", readOnly: false, deviceId: binding.origin, direct: false, ...link } }) : translated;
-    return Response.json(result, { status: response.status, headers: { "cache-control": "no-store" } });
+    return Response.json(path === `/hosts/${binding.hostId}` ? hostViewForBrowser(result) : result, { status: response.status, headers: { "cache-control": "no-store" } });
   }
   private clientHostId(key: string): string | undefined { return this.client?.hostId(key); }
   /** `origin.link` on the server: whether the row can be, is, or may not be linked. */
@@ -145,7 +146,9 @@ export class DesktopRouter {
       output.push({ ...desktopHostView(view, connected), ...desktopManagedVersion(view), id: host.id,
         origin: { kind: this.client ? "server" : "desktop", readOnly: !connected, deviceId: binding.origin, direct: false, ...linkOf(host.id) } });
     }
-    return output;
+    // The single-host answers above call this too, and a cached or bridged view may come from
+    // a desktop that sends the whole ask.
+    return output.map(hostViewForBrowser);
   }
   async terminalBinding(request: Request): Promise<{ session: AuthSession; binding: DesktopRecord; request: Request } | null> {
     const session = await this.service.pdmux.auth.requireSession(request);

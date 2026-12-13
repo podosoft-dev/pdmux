@@ -123,8 +123,9 @@ A later step reads what was asked with a template such as `{{ nodes.wait.output.
 `{{ nodes.wait.output.ask.questions.0.options.1.label }}` (a list's items are numbered from 0),
 and a `condition` can branch on `ask.kind`. The asked text can be a whole plan or a command and
 may hold a secret: it is kept on the step like a command's output and is never logged, audited or
-sent in a notice. The host list the dashboard polls (`GET /hosts`, `GET /hosts/:hostId`) carries
-at most 512 characters of it, with `truncated` set; the step reads the whole text (up to 8192).
+sent in a notice. What a browser or the desktop app gets of it (`GET /hosts`, `GET /hosts/:hostId`,
+which the dashboard polls) has no `questions` and at most 512 characters of the text, with
+`truncated` set when either lost something; the step reads the whole ask (text up to 8192).
 
 Session nodes work on the session of the nearest `session.pick` before them, or the one named in
 `config.session`. A prompt is never part of a start: it goes in only after the CLI said it is
