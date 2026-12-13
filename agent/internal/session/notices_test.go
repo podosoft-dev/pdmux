@@ -460,7 +460,7 @@ func TestNoticeRing(t *testing.T) {
 		// Another engine in the same directory: the cursor is for the old one.
 		reader.mu.Lock()
 		reader.cursors[root].epoch = "another engine"
-		reader.cursors[root].after = 99
+		reader.cursors[root].after = 1
 		reader.since = 0
 		reader.mu.Unlock()
 		if restarted, _ := reader.Read(ctx, client); len(restarted) != 2 {
