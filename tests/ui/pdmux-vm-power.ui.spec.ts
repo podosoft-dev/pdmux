@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../helpers/pdmux-test";
 import { expectOnScreen } from "../helpers/geometry";
 import { ready } from "../helpers/hydration";
@@ -15,6 +15,15 @@ import { ASLEEP, RUNNING, type Fleet, type SavedLayout, captureLayout, createHos
  */
 
 const veils = (page: Page, phase: string) => page.locator(`[data-testid=vm-veil][data-pdmux-vm-phase=${phase}]`);
+
+/**
+ * A pane's actions show on hover, keyboard focus or in the focused pane (2026-12 redesign,
+ * `[TC-PDUI-266]`), so the power button is reached the way a pointer reaches it: over the pane.
+ */
+async function openPower(pane: Locator): Promise<void> {
+  await pane.hover();
+  await pane.locator("[data-pdmux-vm-power]").click();
+}
 
 test.describe.serial("pdmux VM power from terminals", () => {
   test.afterEach(async ({ page }) => {
@@ -42,7 +51,7 @@ test.describe.serial("pdmux VM power from terminals", () => {
 
     const power = page.locator("[data-pdmux-pane] [data-pdmux-vm-power]");
     await expect(power).toHaveAttribute("data-pdmux-vm-state", "running");
-    await power.click();
+    await openPower(page.locator("[data-pdmux-pane]"));
     const menu = page.getByTestId("vm-power-menu");
     await expect(menu).toBeVisible();
     await expect(menu.locator("[data-pdmux-vm-action]")).toHaveText([/Sleep/, /Restart/, /Shut down/, /Force off/, /Force restart/]);
@@ -75,7 +84,7 @@ test.describe.serial("pdmux VM power from terminals", () => {
     await ready(second, "/terminals");
 
     // Sleep from the first pane.
-    await page.locator("[data-pdmux-pane]").first().locator("[data-pdmux-vm-power]").click();
+    await openPower(page.locator("[data-pdmux-pane]").first());
     await page.locator("[data-pdmux-vm-action=hibernate]").click();
     await page.getByTestId("vm-power-confirm-confirm").click();
     expect(fleet.requests).toEqual(["hibernate"]);
@@ -86,7 +95,7 @@ test.describe.serial("pdmux VM power from terminals", () => {
     await expect(veils(second, "busy").first()).toContainText("Alice");
 
     // Meanwhile the other screen offers no power change at all.
-    await second.locator("[data-pdmux-pane]").first().locator("[data-pdmux-vm-power]").click();
+    await openPower(second.locator("[data-pdmux-pane]").first());
     await expect(second.getByTestId("vm-power-menu").locator("[data-pdmux-vm-action]")).toHaveCount(0);
     await second.keyboard.press("Escape");
 
@@ -147,7 +156,7 @@ test.describe.serial("pdmux VM power from terminals", () => {
     // The same menu as a dashboard pane, administrator's forced changes included.
     const power = pane.locator("[data-pdmux-vm-power]");
     await expect(power).toHaveAttribute("data-pdmux-vm-state", "running", { timeout: 15_000 });
-    await power.click();
+    await openPower(pane);
     const menu = page.getByTestId("vm-power-menu");
     await expect(menu.locator("[data-pdmux-vm-action]")).toHaveText([/Sleep/, /Restart/, /Shut down/, /Force off/, /Force restart/]);
     await expectOnScreen(menu, "power menu");

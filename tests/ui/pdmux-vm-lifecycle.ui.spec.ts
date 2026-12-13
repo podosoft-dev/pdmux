@@ -64,19 +64,21 @@ test.describe.serial("pdmux VM create and delete", () => {
     const dialog = page.getByTestId("host-form");
     await dialog.getByTestId("host-add-vm").click();
     const form = dialog.getByTestId("vm-create");
+    // The create button is the edit panel's footer action (2026-12 redesign); it submits the form by id.
+    const submit = dialog.getByTestId("vm-create-submit");
     await expect(form.getByTestId("vm-create-template")).toHaveText("pdmux-base (provider default)");
     await expect(form.getByTestId("vm-create-cores")).toHaveValue("2");
     await expect(form.getByTestId("vm-create-memory")).toHaveValue("4");
     await expect(form.getByTestId("vm-create-disk")).toHaveValue("64");
-    await expect(form.getByTestId("vm-create-submit")).toBeDisabled();
+    await expect(submit).toBeDisabled();
     await form.getByTestId("vm-create-label").fill("Build box");
     await form.getByTestId("vm-create-memory").fill("8");
-    await expectOnScreen(form.getByTestId("vm-create-submit"), "create button");
+    await expectOnScreen(submit, "create button");
 
-    await form.getByTestId("vm-create-submit").click();
+    await submit.click();
     await expect.poll(() => bodies.length).toBe(1);
     await expect(dialog).toBeVisible();
-    await form.getByTestId("vm-create-submit").click();
+    await submit.click();
     await expect(dialog).toBeHidden();
 
     expect(bodies[0]).toMatchObject({ providerId: PROVIDER.id, label: "Build box", templateNode: null, templateVmid: null, cores: 2, memoryMb: 8192, diskGb: 64 });
