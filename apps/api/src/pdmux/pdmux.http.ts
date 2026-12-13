@@ -1,4 +1,5 @@
 import { DESKTOP } from "../desktop/desktop.module";
+import { approvalReaderOf } from "../workflows/approval-access";
 import { inlineSafe, mimeOf } from "@pdmux/core";
 import { FS_CAPS, FS_CHUNK_BYTES } from "@pdmux/protocol";
 import { AppException } from "@podosoft/podokit-contracts";
@@ -269,7 +270,8 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     // now, so a client starts from now and never replays what it was not open for.
     .get("/notifications", async ({ request, query }) => {
       const session = await sessionFor(services, request);
-      return services.personalFeed.page(resolveScopeId(session), query.after ?? null);
+      // An approval reaches only those who may answer it, by the approvals list's own rule.
+      return services.personalFeed.page(resolveScopeId(session), query.after ?? null, approvalReaderOf(session));
     }, { query: t.Object({ after: t.Optional(t.String({ maxLength: 64 })) }) })
     .get("/fleet/settings", async ({ request }) => {
       const session = await sessionFor(services, request);

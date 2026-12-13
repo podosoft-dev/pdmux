@@ -20,13 +20,13 @@ interface TestApplication {
   handle(request: Request): Response | Promise<Response>;
 }
 
-function application(overrides: Partial<PdmuxServices>): TestApplication {
+function application(overrides: Partial<PdmuxServices>, as: AuthSession = session): TestApplication {
   const pdmux = {
     database: { assertReady: (): void => undefined },
     auth: {
-      requireSession: mock(async () => session),
-      requireAdmin: mock(async () => session),
-      session: mock(async () => session),
+      requireSession: mock(async () => as),
+      requireAdmin: mock(async () => as),
+      session: mock(async () => as),
     },
     audit: { recordRequest: mock(async () => undefined) },
     ...overrides,
@@ -55,6 +55,26 @@ describe("PDMUX HTTP boundary", () => {
     expect(await fresh.json()).toEqual({ items: [], cursor: "e1.2" });
     const page = await (await app.handle(new Request("http://localhost/notifications?after=e1.0"))).json() as { items: { hostId: string }[] };
     expect(page.items.map((item) => item.hostId)).toEqual(["h1"]);
+  });
+
+  it("[TC-NEW-D17] gives an approval's notice only to those who may answer it, as the approvals list does", async (): Promise<void> => {
+    const personalFeed = new PersonalFeed({ epoch: "e1" });
+    const text = { en: { title: "t", body: "b" }, ko: { title: "t", body: "b" } };
+    personalFeed.add("org-1", {
+      kind: "workflow.approval.requested", hostId: null, hostName: null, session: null, url: "/workflows/runs/r1", text,
+      audience: { approvalOwnerId: "owner-1" },
+    });
+    personalFeed.add("org-1", { kind: "session.waiting", hostId: "h1", hostName: "a", session: { key: "$1", name: "w" }, url: "/terminals", text });
+    const member = (id: string, role: string): AuthSession => ({ user: { id, role, name: id, email: `${id}@example.com` }, session: { activeOrganizationId: "org-1" } });
+    const kinds = async (as: AuthSession): Promise<string[]> => {
+      const page = await (await application({ personalFeed }, as).handle(new Request("http://localhost/notifications?after=e1.0"))).json() as { items: Record<string, unknown>[] };
+      // What the check needs stays on the server.
+      for (const item of page.items) expect(item).not.toHaveProperty("audience");
+      return page.items.map((item) => String(item.kind));
+    };
+    expect(await kinds(member("someone", "user"))).toEqual(["session.waiting"]);
+    expect(await kinds(member("owner-1", "user"))).toEqual(["workflow.approval.requested", "session.waiting"]);
+    expect(await kinds(member("admin-1", "admin"))).toEqual(["workflow.approval.requested", "session.waiting"]);
   });
 
   it("[TC-PDFILE-017] serves exact closed, open and suffix byte ranges including byte zero", async (): Promise<void> => {

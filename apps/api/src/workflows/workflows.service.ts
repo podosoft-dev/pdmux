@@ -7,6 +7,7 @@ import { agentStartIssues, parseWorkflow, resolveInputs, stepHasStarted, trigger
 import { AppException } from "../common/app-exception";
 import type { WorkflowEngine } from "./workflow-engine";
 import type { Workflow, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { mayAnswerApproval } from "./approval-access";
 
 /** The largest webhook body a run keeps; the web proxy refuses more before it gets here. */
 export const WEBHOOK_BODY_MAX = 64 * 1024;
@@ -417,7 +418,7 @@ export class WorkflowsService {
   /** Approvals waiting on this person: their own runs', or every run's for a fleet administrator. */
   async pendingApprovals(organizationId: string, actor: WorkflowActor): Promise<ApprovalView[]> {
     const steps = await this.repos.steps.find({ where: { organizationId, status: "waiting", wakeKind: "approval" }, relations: { run: true }, order: { createdAt: "ASC" }, take: 200 });
-    const mine = steps.filter((step) => step.run && step.decision === null && (step.run.ownerId === actor.id || actor.canManage));
+    const mine = steps.filter((step) => step.run && step.decision === null && mayAnswerApproval(step.run.ownerId, actor));
     const names = await this.names(mine.flatMap((step) => (step.run ? [step.run.workflowId] : [])));
     return mine.map((step) => {
       const run = step.run as WorkflowRun;
@@ -454,7 +455,7 @@ export class WorkflowsService {
     // A decided approval goes on to the engine, which says who answered it; only somebody who could
     // have answered gets that far.
     if (!step?.run || (step.wakeKind !== "approval" && !step.decision)) throw new AppException("APPROVAL_NOT_FOUND", "Approval not found", 404);
-    if (step.run.ownerId !== actor.id && !actor.canManage) throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner or a fleet administrator can do this", 403);
+    if (!mayAnswerApproval(step.run.ownerId, actor)) throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner or a fleet administrator can do this", 403);
     if (actor.viaKey && step.run.startedViaKeyId === actor.viaKey.id) {
       throw new AppException(
         "APPROVAL_STARTED_BY_THIS_KEY",

@@ -1,13 +1,22 @@
 import { randomUUID } from "node:crypto";
 import type { PersonalNotice, PersonalNoticePage } from "@pdmux/core";
+import { mayAnswerApproval, type ApprovalReader } from "../workflows/approval-access";
 
 /** What a new feed item becomes besides a feed item: the event stream today, a phone's push channel later. */
 export interface PersonalChannel {
   deliver(scopeId: string, item: PersonalNotice): void;
 }
 
+/**
+ * Who may read an item, when not every member of the scope may: an approval goes to the people
+ * who may answer it (`mayAnswerApproval`). Kept beside the item, never sent with it.
+ */
+export interface PersonalAudience {
+  approvalOwnerId: string;
+}
+
 /** A feed item before the feed gives it its place; `id` and `at` are kept when given (a relayed item). */
-export type PersonalNoticeInput = Omit<PersonalNotice, "id" | "at"> & { id?: string; at?: string };
+export type PersonalNoticeInput = Omit<PersonalNotice, "id" | "at"> & { id?: string; at?: string; audience?: PersonalAudience };
 
 export interface PersonalFeedOptions {
   /** Newest items kept per scope. */
@@ -22,6 +31,7 @@ export interface PersonalFeedOptions {
 interface Entry {
   seq: number;
   item: PersonalNotice;
+  audience: PersonalAudience | null;
   addedAt: number;
 }
 
@@ -72,9 +82,10 @@ export class PersonalFeed {
     const now = this.now();
     const entries = this.prune(scopeId, now);
     if (input.id && entries.some((entry) => entry.item.id === input.id)) return null;
-    const item: PersonalNotice = { ...input, id: input.id ?? randomUUID(), at: input.at ?? new Date(now).toISOString() };
+    const { audience, ...rest } = input;
+    const item: PersonalNotice = { ...rest, id: input.id ?? randomUUID(), at: input.at ?? new Date(now).toISOString() };
     this.seq += 1;
-    entries.push({ seq: this.seq, item, addedAt: now });
+    entries.push({ seq: this.seq, item, audience: audience ?? null, addedAt: now });
     if (entries.length > this.max) entries.splice(0, entries.length - this.max);
     this.scopes.set(scopeId, entries);
     for (const channel of this.channels) {
@@ -87,12 +98,17 @@ export class PersonalFeed {
     return item;
   }
 
-  /** Items of `scopeId` after `after`, oldest first. No cursor, or one this process did not give out: none, and the current cursor. */
-  page(scopeId: string, after?: string | null): PersonalNoticePage {
+  /**
+   * Items of `scopeId` after `after` that `reader` may see, oldest first. No cursor, or one this
+   * process did not give out: none, and the current cursor. Without a reader, only the items
+   * every member may see.
+   */
+  page(scopeId: string, after?: string | null, reader?: ApprovalReader): PersonalNoticePage {
     const cursor = this.cursor;
     const since = this.position(after);
     if (since === null) return { items: [], cursor };
-    const items = this.prune(scopeId, this.now()).filter((entry) => entry.seq > since).map((entry) => entry.item);
+    const visible = (entry: Entry): boolean => !entry.audience || (reader !== undefined && mayAnswerApproval(entry.audience.approvalOwnerId, reader));
+    const items = this.prune(scopeId, this.now()).filter((entry) => entry.seq > since && visible(entry)).map((entry) => entry.item);
     return { items, cursor };
   }
 

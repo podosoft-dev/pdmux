@@ -5,7 +5,8 @@ import { AppException } from "../common/app-exception";
 import { dto } from "../common/dto";
 import { clientAddressOf } from "../core/client-address";
 import type { AppPlugin } from "../core/services";
-import { isAdmin, isPersonalScope, resolveScopeId } from "../fleet/session-scope";
+import { resolveScopeId } from "../fleet/session-scope";
+import { approvalReaderOf } from "./approval-access";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunRevisionDto, WorkflowSaveDto } from "./dto/workflow.dto";
@@ -17,7 +18,7 @@ const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "runnin
 
 export function actorOf(session: AuthSession): WorkflowActor {
   const name = typeof session.user.name === "string" && session.user.name.length > 0 ? session.user.name : String(session.user.email ?? session.user.id);
-  return { id: session.user.id, name: name.slice(0, 255), canManage: isAdmin(session) || isPersonalScope(session) };
+  return { ...approvalReaderOf(session), name: name.slice(0, 255) };
 }
 
 async function assertEnabled(enabled: () => Promise<boolean>): Promise<void> {

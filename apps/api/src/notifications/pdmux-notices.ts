@@ -3,7 +3,7 @@ import { ProductLogger } from "../logging/product-logger";
 import { notify, notifyLinkOrigin, type NotifyActionRequest, type NotifyRequest } from "../notify/notify-service";
 import type { NoticeObserver, NoticeSubject } from "./notice-subject";
 import { NOTICE_COPY, NOTICE_LOCALES, type NoticeCopy, type NoticeLocale, type NoticeText } from "./notice-copy";
-import type { PersonalFeed } from "./personal-feed";
+import type { PersonalAudience, PersonalFeed } from "./personal-feed";
 
 /** The longest dedupe key the notifier stores (`notify_deliveries.dedupeKey` is varchar(200)). */
 export const NOTICE_DEDUPE_MAX = 200;
@@ -30,6 +30,8 @@ export interface PersonalTarget {
   session: PersonalNoticeSession | null;
   /** `session.notification` only: how the program raised it. */
   source?: string;
+  /** An approval: who may read it in the feed (`PersonalAudience`). */
+  audience?: PersonalAudience;
 }
 
 export interface PdmuxNotice {
