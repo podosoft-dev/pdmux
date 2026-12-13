@@ -172,6 +172,21 @@ export function extensionOf(name: string): string {
 	return name.slice(dot + 1).toLowerCase();
 }
 
+/**
+ * Does a table here know this name — its extension, or the whole name?
+ *
+ * For a guess about free text rather than a listing: a word printed in a terminal is a file
+ * name only if it looks like one, and "the extension is one we can name" is the cheapest
+ * honest test. `report.xyzzy` is a file in a listing; in a sentence it is not evidence.
+ */
+export function knownFileType(name: string): boolean {
+	const trimmed = name.trim();
+	if (!trimmed) return false;
+	const ext = extensionOf(trimmed);
+	if (ext) return BY_EXT[ext] !== undefined || MEDIA[ext] !== undefined;
+	return BY_NAME[trimmed.toLowerCase()] !== undefined;
+}
+
 export function fileKindOf(name: string, isDir = false): FileKind {
 	if (isDir) return 'dir';
 	const trimmed = name.trim();
