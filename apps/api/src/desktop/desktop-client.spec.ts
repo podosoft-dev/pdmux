@@ -424,3 +424,35 @@ it("[TC-NEW-C5] settles a layout conflict that a server one version older still 
     expect(client.status()).toMatchObject({ conflicts: [] });
   } finally { client.disconnect(); }
 });
+
+it("[TC-NEW-B3-1] names only this desktop's own mapped host as the server link's target", async () => {
+  const { client, service } = fixture({ syncIntervalMs: 60_000, createSocket: () => new BridgeSocket() as unknown as WebSocket });
+  const own = "00000000-0000-4000-8000-0000000000a1", foreign = "00000000-0000-4000-8000-0000000000b2", unmapped = "00000000-0000-4000-8000-0000000000c3";
+  const foreignKey = `host:other-desktop:${foreign}`;
+  let mapped = false;
+  service.snapshot = async () => [{ key: `host:${service.origin}:${own}`, kind: "host", origin: service.origin, value: { label: "Own" } }, { key: foreignKey, kind: "host", origin: "other-desktop", value: { label: "Foreign" } }];
+  service.apply = async () => undefined;
+  service.bindings = async () => [{ key: foreignKey, kind: "host", origin: "other-desktop", hostId: foreign, value: { label: "Foreign" } }] as unknown as Awaited<ReturnType<DesktopService["bindings"]>>;
+  spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: Parameters<typeof fetch>[0]) => {
+    const path = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url).pathname;
+    if (path === "/api/desktop/context") return Response.json({ version: 1, userId: "remote", scopeId: "personal:remote", organizations: [] });
+    if (path === "/api/auth/get-session") return Response.json({ user: { id: "remote", name: "Remote user", email: "remote@example.test" } });
+    if (path === "/api/desktop/sync") return Response.json({ version: 1, userId: "remote", scopeId: "personal:remote", records: [], conflicts: [],
+      hostIds: mapped ? { [`host:${service.origin}:${own}`]: "server-row-own", [foreignKey]: "server-row-foreign" } : {} });
+    return new Response(null, { status: 404 });
+  }, { preconnect: (): void => {} }));
+  try {
+    await client.attach(session("local") as never, "local-cookie");
+    expect(await client.linkTarget(own)).toBeNull();
+    await client.connect("https://server.example.test", "cloud-cookie");
+    expect(await client.linkTarget(own)).toBeNull();
+    mapped = true; await client.sync();
+    const target = await client.linkTarget(own);
+    expect(target).toMatchObject({ serverUrl: "https://server.example.test", deviceId: service.origin, key: `host:${service.origin}:${own}`, hostId: "server-row-own" });
+    expect(target?.accountKey).toBeTruthy();
+    expect(await client.linkTarget(foreign)).toBeNull();
+    expect(await client.linkTarget(unmapped)).toBeNull();
+    client.disconnect();
+    expect(await client.linkTarget(own)).toBeNull();
+  } finally { client.disconnect(); }
+});

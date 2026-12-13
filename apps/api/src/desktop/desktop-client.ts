@@ -90,6 +90,25 @@ export class DesktopClient {
     if (!this.session || session.user.id !== this.session.user.id) throw new AppException("DESKTOP_PROFILE_REQUIRED", "Use the active local profile", 404);
   }
   hostId(key: string): string | undefined { return this.state.accounts[this.state.selected]?.hostIds[key]; }
+  /**
+   * Which server row is this computer's own host, for the desktop's server link: only once the
+   * desktop is signed in and a sync has mapped the host. Nothing here is secret; the main process
+   * asks the server for the link itself (apps/desktop/src/server-link.ts).
+   *
+   * ⚠ ONLY A HOST THIS DESKTOP REGISTERED. A row another machine shared into the local workspace
+   * has a binding from another origin and is never this computer.
+   */
+  async linkTarget(localHostId: string): Promise<{ serverUrl: string; accountKey: string; deviceId: string; key: string; hostId: string } | null> {
+    if (this.stopped || !this.session) return null;
+    const account = this.state.accounts[this.state.selected];
+    if (!account) return null;
+    const binding = (await this.service.bindings(this.session)).find(row => row.kind === "host" && row.hostId === localHostId);
+    if (binding && binding.origin !== this.state.deviceId) return null;
+    const key = binding?.key ?? `host:${this.state.deviceId}:${localHostId}`;
+    const hostId = account.hostIds[key];
+    if (!hostId || !key.startsWith(`host:${this.state.deviceId}:`)) return null;
+    return { serverUrl: account.url, accountKey: this.state.selected, deviceId: this.state.deviceId, key, hostId };
+  }
   status(): object {
     const account = this.state.accounts[this.state.selected];
     return { local: true, connected: !this.stopped, bridgeConnected: this.socket?.readyState === WebSocket.OPEN,

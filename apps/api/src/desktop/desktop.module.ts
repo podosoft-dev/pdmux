@@ -153,8 +153,12 @@ export const desktopModule: PodokitModule = {
           if (!body.url || !body.cookie) throw new AppException("DESKTOP_SERVER_INVALID", "Missing server connection", 400);
           await router.client.connect(body.url, body.cookie);
         } else if (body.action === "disconnect") router.client.disconnect();
+        else if (body.action === "link-target") {
+          if (!body.hostId) throw new AppException("VALIDATION_ERROR", "Missing host", 400);
+          return { target: await router.client.linkTarget(body.hostId) };
+        }
         return router.client.status();
-      }, { body: t.Object({ action: t.Union([t.Literal("attach"), t.Literal("connect"), t.Literal("disconnect")]), url: t.Optional(t.String()), cookie: t.Optional(t.String()) }), detail: { hide: true } })
+      }, { body: t.Object({ action: t.Union([t.Literal("attach"), t.Literal("connect"), t.Literal("disconnect"), t.Literal("link-target")]), url: t.Optional(t.String()), cookie: t.Optional(t.String()), hostId: t.Optional(t.String({ format: "uuid" })) }), detail: { hide: true } })
       .ws(DESKTOP_BRIDGE_PATH, {
         maxPayloadLength: MAX_FRAME_BYTES,
         beforeHandle: async ({ request }) => {
