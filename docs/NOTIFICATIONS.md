@@ -30,7 +30,7 @@ client ◄── GET /notifications?after=<cursor> ◄──┘
 |---|---|---|
 | `session.waiting` | A program in a session asks the person and waits, once per waiting period. A wait that began more than 5 minutes before the API first saw it is not reported. | Yes (existing event) |
 | `session.finished` | A session that was busy for at least 10 seconds becomes idle, once per busy period. Waiting → idle is not "finished"; the first sight of a session after an API restart reports nothing. | **No**, personal only |
-| `workflow.approval.requested` | A workflow run waits for an approval. Every member of the run's organization hears it; the run's page says who may answer. | Yes (existing event) |
+| `workflow.approval.requested` | A workflow run waits for an approval. Only the people who may answer it read it: the run's owner and fleet administrators, the rule `GET /workflows/approvals` uses (`mayAnswerApproval`). | Yes (existing event) |
 | `session.notification` | A program in a terminal raised a notification: OSC 9, OSC 777 (`notify`), OSC 99, or the bell. | **No**, personal only |
 
 The kinds and their types are in `@pdmux/core` (`personal-notices.ts`). Like the operator
@@ -60,16 +60,17 @@ the source and the program's title and body (`SessionNotice` in `@pdmux/protocol
   gets a sentence from pdmux's catalog. The API treats it as untrusted plain text: control
   characters and bidirectional overrides are removed again on the way in, the title is capped
   at 120 code points and the body at 400 (code points, as the protocol counts them), and nothing renders it as HTML or Markdown.
-- A notice for a session that the same heartbeat does not list is dropped. Delivery from the
-  agent is at least once, so the API drops a repeat with the same host, session, time, source
-  and text.
+- Delivery from the agent is at least once, so the API drops a repeat with the same host,
+  session, time, source and text.
 - One noisy program cannot flood the feed: at most 30 items a minute per session; the rest are
   dropped and counted.
 - **tmux sessions report only the bell** (`source: "bell"`), and at most one per tmux window
   until someone looks at that window: tmux consumes the OSC sequences itself and keeps one bell
   flag per window. The OSC sources need pdmux's own session engine.
-- A notice may name a session that ended after it was raised; the API keeps only notices whose
-  session the same heartbeat still lists.
+- A notice may name a session that has already ended ("make; notify; exit" is the case people
+  want most). It is kept: the session's name is the one the API last saw for that host and key,
+  and when the API never saw it, the host's name is the title and the sentence says the session
+  has ended (the notice then opens the terminals, not a pane).
 - The bell is a separate switch on each device, off by default: shells ring it often.
 
 ### The feed
@@ -89,7 +90,8 @@ the newest 200 items of the last 24 hours. Each item is:
   `after` it returns no items and the cursor of now, so a client starts from now and never
   replays. A cursor from before an API restart behaves the same.
 - Access follows the host routes: the caller's scope (`resolveScopeId`); another organization's
-  items are never returned.
+  items are never returned. An approval's item is returned only to a caller who may answer it;
+  the feed keeps the run's owner beside the item for that check and never sends it.
 - **Nothing is persisted.** A restart loses the items of the moment it was down. The API runs
   as one process per database (the agent sockets and `SessionNotices` are in its memory), so
   the process that hears a heartbeat is the one clients read.
@@ -121,7 +123,11 @@ cursor, one request per sync period, and adds the items to its local feed:
 - an item keeps its id, and the local feed drops an id it already has;
 - an item about one of **this desktop's own hosts** is dropped: the embedded API already
   produced it from the agent it runs, and relaying the server's copy would notify twice;
-- approvals are not relayed: the desktop shell has no workflows to open them in.
+- an approval (which the server gives only to an account that may answer it) is relayed with
+  `opens: "server"`: the desktop's workspace has no workflows, so a click opens the run's page
+  on the connected server in the default browser. The Electron main process joins the path to
+  the signed-in server's origin and opens nothing else (no server, another origin, or a scheme
+  other than http and https).
 
 A server older than the desktop answers 404 for `/notifications`; the desktop stops asking
 until it connects again and shows its local hosts' notices only. An older desktop never asks.
@@ -150,7 +156,8 @@ A click opens the notice's session the way the home screen's waiting list does
 (`revealSession`), or the run's page for an approval.
 
 The desktop app's icon carries the number the rail's attention badge shows: sessions waiting
-and approvals waiting, nothing else (`app.setBadgeCount`; macOS and Linux desktops that draw
+and approvals waiting, nothing else. The shell layout computes it once (`needsYouCount`) and
+hands the same value to the rail, the phone's Home tab and the presenter (`app.setBadgeCount`; macOS and Linux desktops that draw
 it, not Windows).
 
 ## Settings, per device
@@ -168,8 +175,11 @@ tab stays quiet.
 | Notifications from programs | On | On |
 | … also for the terminal bell | Off | Off |
 
-The tab also has a test button and, in a browser, the permission state (not asked yet, allowed,
-blocked with what to do).
+While the device switch is off, the kind rows keep their saved values but cannot be changed,
+and the test button waits. In a browser the tab shows the permission state: nothing while it has
+not been asked yet (turning the switch on asks), "allowed", or "blocked" with what to do. A
+blocked browser is a warning only when the switch is on or the person just tried to turn it on;
+otherwise it is a quiet line.
 
 ## Phones
 
