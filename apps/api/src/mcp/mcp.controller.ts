@@ -230,6 +230,7 @@ export class McpController {
           new ApiFleetGateway(identity, {
             ...shared,
             updates: this.updates,
+            clientAddress: clientAddressOf(request.headers) ?? null,
             scopeLabel: identity.organizationId.startsWith("personal:") ? "your machines" : identity.organizationId,
             audit: (entry) => this.recordToolAudit(request, identity, entry),
             vm: this.vmTools,

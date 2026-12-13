@@ -39,6 +39,8 @@ export interface TerminalAcceptContext {
   hostLabel: string;
   principal: TerminalPrincipal;
   bufferBytes: number;
+  /** The address the API resolved for the upgrade request; null when it has none. */
+  clientAddress: string | null;
 }
 
 interface TerminalConnection {
@@ -201,6 +203,7 @@ export class PdmuxGateway {
       hostLabel: result.host.label,
       principal: result.principal,
       bufferBytes: terminalBufferBytes,
+      clientAddress: clientAddressOf(request.headers) ?? null,
     };
   }
 
@@ -220,6 +223,7 @@ export class PdmuxGateway {
       hostLabel: context.hostLabel,
       principal: context.principal,
       bufferBytes: context.bufferBytes,
+      clientAddress: context.clientAddress,
     });
     this.terminalConnections.set(socket, {
       connectionId,

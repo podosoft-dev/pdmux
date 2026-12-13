@@ -77,8 +77,9 @@ describe("TerminalRelayService", () => {
     restoreAudit();
   });
 
-  function connect(browser: FakeBrowser, userId = "user-1", hostId = HOST, bufferBytes = 65_536): string {
+  function connect(browser: FakeBrowser, userId = "user-1", hostId = HOST, bufferBytes = 65_536, clientAddress?: string | null): string {
     return relay.openConnection({
+      ...(clientAddress === undefined ? {} : { clientAddress }),
       socket: browser,
       hostId,
       hostLabel: "build-01",
@@ -394,6 +395,40 @@ describe("TerminalRelayService", () => {
     expect(audits.at(-1)).toMatchObject({ action: "terminal.close", actorId: "user-7", targetId: HOST });
     expect(agent.terminalFrames().at(-1)).toMatchObject({ type: "close", termId: `${id}:t1` });
     expect(relay.paneCount(id)).toBe(0);
+  });
+
+  it("[TC-PDTERM-196] every terminal audit row carries the address of the browser that opened the connection", () => {
+    registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 });
+    const browser = new FakeBrowser();
+    const id = connect(browser, "user-1", HOST, 65_536, "203.0.113.7");
+    relay.handleClientFrame(id, openFrame("t1"));
+    relay.handleClientFrame(id, openFrame("t2"));
+    relay.handleClientFrame(id, { type: "close", termId: "t1" });
+    // The agent restarts: the held pane is reopened and audited again.
+    registry.unregister(HOST, agent);
+    registry.register(HOST, new FakeAgent(), "token-1");
+    registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 });
+    // The host ends a pane, then the socket drops with one still open.
+    relay.handleAgentFrame(HOST, { type: "exit", termId: `${id}:t2`, code: 0 });
+    relay.handleClientFrame(id, openFrame("t3"));
+    relay.closeConnection(id);
+
+    const outcomes = audits.map((entry) => `${entry.action}:${String((entry.metadata as { outcome?: string }).outcome)}`);
+    expect(outcomes).toContain("terminal.open:agent-reattached");
+    expect(outcomes).toContain("terminal.close:closed");
+    expect(outcomes).toContain("terminal.close:exited");
+    expect(outcomes).toContain("terminal.close:socket-closed");
+    expect(audits.length).toBeGreaterThanOrEqual(7);
+    expect(audits.map((entry) => entry.ip)).toEqual(audits.map(() => "203.0.113.7"));
+  });
+
+  it("[TC-PDTERM-196] a connection opened without an address records null, not an invented one", () => {
+    const browser = new FakeBrowser();
+    const id = connect(browser, "user-1", HOST, 65_536);
+    relay.handleClientFrame(id, openFrame("t1"));
+    relay.closeConnection(id);
+    expect(audits).toHaveLength(2);
+    expect(audits.map((entry) => entry.ip)).toEqual([null, null]);
   });
 
   it("[TC-PDTERM-051] drops an agent frame whose host does not match the connection", () => {

@@ -48,6 +48,8 @@ interface Connection {
   hostId: string;
   hostLabel: string;
   principal: TerminalPrincipal;
+  /** The address of the browser that opened the connection; kept for the audit rows only. */
+  clientAddress: string | null;
   socket: BrowserSocket;
   bufferBytes: number;
   panes: Map<string, Pane>;
@@ -108,6 +110,8 @@ export class TerminalRelayService {
     hostLabel: string;
     principal: TerminalPrincipal;
     bufferBytes: number;
+    /** Resolved by the API for the request that opened the connection; null when unknown. */
+    clientAddress?: string | null;
   }): string {
     // 6 bytes: short enough to keep `<prefix>:<termId>` inside the protocol's
     // 64-char cap, wide enough that concurrent connections do not collide.
@@ -117,6 +121,7 @@ export class TerminalRelayService {
       hostId: params.hostId,
       hostLabel: params.hostLabel,
       principal: params.principal,
+      clientAddress: params.clientAddress ?? null,
       socket: params.socket,
       bufferBytes: params.bufferBytes,
       panes: new Map(),
@@ -386,6 +391,7 @@ export class TerminalRelayService {
       targetType: "host",
       targetId: connection.hostId,
       targetLabel: connection.hostLabel,
+      ip: connection.clientAddress,
       metadata: {
         termId: pane.clientTermId,
         kind: pane.kind,

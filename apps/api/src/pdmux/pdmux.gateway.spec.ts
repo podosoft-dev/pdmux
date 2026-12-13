@@ -2,7 +2,7 @@ import { describe, expect, it, mock } from "bun:test";
 import { AGENT_KEY_HEADER } from "@pdmux/protocol";
 import { isVerifyDial, VerifyDialBudget, VERIFY_DIALS_PER_WINDOW } from "../agents/agent-verify";
 import { databaseUnavailable } from "../auth/database-outage";
-import { CLIENT_ADDRESS_HEADER } from "../core/client-address";
+import { CLIENT_ADDRESS_HEADER, stampClientAddress } from "../core/client-address";
 import type { BrowserSocket } from "../terminal/terminal-relay.service";
 import { AppException } from "../common/app-exception";
 import { PdmuxGateway, type TerminalAcceptContext } from "./pdmux.gateway";
@@ -287,6 +287,7 @@ describe("PdmuxGateway terminal backpressure", () => {
         scopeId: "personal:user-1",
       },
       bufferBytes: 1024,
+      clientAddress: null,
     };
 
     gateway.openTerminal(ws, context);
@@ -294,5 +295,45 @@ describe("PdmuxGateway terminal backpressure", () => {
     expect(relaySocket?.bufferedAmount).toBe(Number.MAX_SAFE_INTEGER);
     gateway.terminalDrain(ws);
     expect(relaySocket?.bufferedAmount).toBe(0);
+  });
+});
+
+describe("[TC-PDTERM-196] the address a terminal connection is opened from", () => {
+  const HOST_ID = "7d1c5a2e-3b4f-4a6d-9e8c-1f2a3b4c5d6e";
+  const gateway = new PdmuxGateway(services({
+    auth: { session: mock(async () => ({ user: { id: "user-1", name: "User", email: "user@example.com" }, session: { activeOrganizationId: "org-1" } })) } as unknown as PdmuxServices["auth"],
+    hosts: { get: mock(async () => ({ id: HOST_ID, label: "Host", enabled: true })) } as unknown as PdmuxServices["hosts"],
+    fleetSettings: { resolve: mock(async () => ({ terminalBufferBytes: 1024 })) } as unknown as PdmuxServices["fleetSettings"],
+  }));
+
+  // The same resolver the API runs on every request, including an upgrade, before any handler.
+  async function acceptedFrom(trustedProxyHops: number, remoteAddress: string | undefined): Promise<TerminalAcceptContext> {
+    const request = new Request(`http://localhost/terminal/ws?hostId=${HOST_ID}`, {
+      headers: { "x-forwarded-for": "198.51.100.66, 203.0.113.7", [CLIENT_ADDRESS_HEADER]: "192.0.2.99" },
+    });
+    stampClientAddress(request, remoteAddress, { trustedProxyHops, header: "x-forwarded-for" });
+    return gateway.authorizeTerminal(request);
+  }
+
+  it("carries the client address one trusted hop resolves, not what the caller wrote", async () => {
+    expect((await acceptedFrom(1, "10.0.0.2")).clientAddress).toBe("203.0.113.7");
+  });
+
+  it("ignores the forwarded header with no trusted hop and uses the socket's own address", async () => {
+    expect((await acceptedFrom(0, "192.0.2.10")).clientAddress).toBe("192.0.2.10");
+    expect((await acceptedFrom(0, undefined)).clientAddress).toBeNull();
+  });
+
+  it("hands the address to the relay when the socket opens", () => {
+    const openConnection = mock((input: { clientAddress?: string | null }) => { void input; return "connection-1"; });
+    const relayed = new PdmuxGateway(services({ terminalRelay: { openConnection } as unknown as PdmuxServices["terminalRelay"] }));
+    relayed.openTerminal(socket(), {
+      hostId: HOST_ID,
+      hostLabel: "Host",
+      principal: { userId: "user-1", userName: null, userEmail: null, scopeId: "org-1" },
+      bufferBytes: 1024,
+      clientAddress: "203.0.113.7",
+    });
+    expect(openConnection.mock.calls[0]?.[0]).toMatchObject({ clientAddress: "203.0.113.7" });
   });
 });

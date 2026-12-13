@@ -214,6 +214,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       exec: AgentExecService;
       updates: AgentUpdateService;
       origin: string;
+      /** The address the API resolved for the MCP request; null or absent when unknown. */
+      clientAddress?: string | null;
       scopeLabel: string;
       /** Mutating calls only — see `recordToolAudit` at the call site. */
       audit: (entry: { tool: string; target?: { type: string; id?: string; label?: string }; metadata?: Record<string, unknown> }) => void;
@@ -715,8 +717,13 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   /** The token's person, as a terminal's audit names a person. */
-  private async terminalCaller(): Promise<{ userId: string; userName: string | null; scopeId: string }> {
-    return { userId: this.identity.userId, userName: await this.terminal.nameOf(this.identity.userId), scopeId: this.scope };
+  private async terminalCaller(): Promise<{ userId: string; userName: string | null; scopeId: string; clientAddress?: string }> {
+    return {
+      userId: this.identity.userId,
+      userName: await this.terminal.nameOf(this.identity.userId),
+      scopeId: this.scope,
+      ...(this.deps.clientAddress ? { clientAddress: this.deps.clientAddress } : {}),
+    };
   }
 
   private get dispatcher(): FleetSessionTools {

@@ -188,6 +188,10 @@ To check a running deployment, count recorded addresses by kind rather than prin
 example the recent rows of Better Auth's `session.ipAddress` and of `agent_auth_failures.sourceIp`
 that equal the proxy's address. Any such row means the chain appends.
 
+The `terminal.open` and `terminal.close` audit rows carry the address resolved for the request that
+opened the terminal connection, by the same rule; a session an MCP client opens carries the address
+of that MCP request.
+
 ---
 
 ## 2. Agent onboarding

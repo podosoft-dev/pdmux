@@ -37,6 +37,8 @@ export interface HeadlessCaller {
   userId: string;
   userName: string | null;
   scopeId: string;
+  /** The address of the MCP request that opened the session, for the audit rows; absent when unknown. */
+  clientAddress?: string | null;
 }
 
 /**
@@ -138,6 +140,7 @@ export class HeadlessTerminal {
       hostLabel: result.host.label,
       principal: result.principal,
       bufferBytes: await this.deps.bufferBytes(result.principal.scopeId),
+      clientAddress: caller.clientAddress ?? null,
     }));
     return pane;
   }
