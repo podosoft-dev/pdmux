@@ -175,6 +175,8 @@
   const phoneCurrent = $derived(phoneSessions.find((session) => session.selected) ?? null);
   /** The slot of the pane a phone shows. */
   const phoneSlotId = $derived(stacked.current ? (layout.slots[soloAt]?.id ?? null) : null);
+  /** The pane a phone shows: its display name and tags go in the header. */
+  const phoneSlot = $derived(stacked.current ? (layout.slots[soloAt] ?? null) : null);
   /**
    * `?gesture=1` draws the gesture readout over every pane.
    *
@@ -497,6 +499,8 @@
 {#if stacked.current}
   <PhoneTerminalHead
     current={phoneCurrent}
+    label={phoneSlot?.label ?? ""}
+    tags={phoneSlot?.tags ?? []}
     sessions={phoneSessions}
     view={shell.view}
     notice={shell.feed.error ? i18n.t.dash.feedError : shell.relayStatus === "reconnecting" ? i18n.t.dash.terminal.reconnecting : null}

@@ -126,7 +126,7 @@
 	let paneHeadLayout = $state<TerminalLayout>({
 		...defaultLayout(),
 		mode: 'split4',
-		focusId: 'p1',
+		focusId: query.get('focus') ?? 'p1',
 		slots: [
 			paneHeadSlot('p1', 'deploy-api-gateway', { label: 'Checkout API release train for the european storefront and its payment webhooks'.repeat(2).slice(0, paneHeadNameLength), ...(paneHeadTags.length ? { tags: paneHeadTags } : {}) }),
 			paneHeadSlot('p2', 'main'),
@@ -669,7 +669,7 @@
 	</div>
 {:else if screen === 'panehead'}
 	<!--
-		`?screen=panehead&w=<pane width>&theme=pdmux|dracula|light&tags=<0-6>&name=<chars>&slab=0`: the
+		`?screen=panehead&w=<pane width>&theme=pdmux|dracula|light&tags=<0-6>&name=<chars>&slab=0&focus=<pane id>`: the
 		terminal grid as the desktop draws it (a slab, 2x2) with the longest head there is. Pane one is
 		focused and carries a display name of `name` characters and `tags` long tags; pane two is a
 		session waiting for a person; pane three is plain; pane four has a short name and two tags.

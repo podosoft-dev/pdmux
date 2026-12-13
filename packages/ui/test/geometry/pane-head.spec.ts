@@ -18,41 +18,72 @@ test.describe('pane head', () => {
 		await page.goto(`/?screen=panehead&${query}`);
 		await page.locator('[data-pdmux-pane="p1"] .pdmux-pane-head').waitFor();
 		// The tags are drawn once they have been measured.
-		if (!query.includes('tags=0')) await page.locator('[data-pdmux-pane="p1"] [data-pdmux-tags-ready]').waitFor();
+		if (!query.includes('tags=0')) await page.locator('[data-pdmux-pane="p1"] [data-pdmux-tags-ready]').waitFor({ state: 'attached' });
+	}
+
+	/** What one head shows: measured, so the assertions below read real boxes. */
+	async function probeHead(page: Page, id = 'p1') {
+		return page.locator(`[data-pdmux-pane="${id}"] .pdmux-pane-head`).evaluate((element) => {
+			const box = element.getBoundingClientRect();
+			const inside = (node: Element) => {
+				const rect = node.getBoundingClientRect();
+				return rect.top >= box.top - 0.5 && rect.bottom <= box.bottom + 0.5 && rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5;
+			};
+			// Everything drawn: the measuring row is off screen and hidden on purpose.
+			const drawn = [...element.querySelectorAll('*')].filter((node) => !node.closest('[data-pdmux-measure]') && node.getClientRects().length > 0);
+			const outside = drawn.filter((node) => !inside(node)).map((node) => `${node.getAttribute('class') ?? node.tagName} ${JSON.stringify(node.getBoundingClientRect().toJSON())}`);
+			const caption = element.querySelector<HTMLElement>('.pdmux-pane-caption')!.getBoundingClientRect();
+			const tags = element.querySelector<HTMLElement>('[data-pdmux-tags]');
+			const tagsBox = tags?.getBoundingClientRect();
+			const chips = [...element.querySelectorAll<HTMLElement>('[data-pdmux-tags-row] .pdmux-pane-tag:not(.pdmux-pane-tag-more)')];
+			const more = element.querySelector<HTMLElement>('[data-pdmux-tags-more]');
+			const name = element.querySelector<HTMLElement>('.pdmux-pane-name');
+			const chip = element.querySelector<HTMLElement>('.pdmux-pane-activity');
+			const word = element.querySelector<HTMLElement>('.pdmux-pane-activity-word');
+			const meta = element.querySelector<HTMLElement>('.pdmux-pane-activity-meta');
+			const shown = (node: HTMLElement | null) => (node ? node.getClientRects().length > 0 : false);
+			return {
+				height: box.height,
+				outside,
+				chips: chips.map((node) => {
+					const rect = node.getBoundingClientRect();
+					return {
+						text: node.textContent,
+						width: rect.width,
+						height: rect.height,
+						title: node.getAttribute('title'),
+						// Whole, or ending in its own ellipsis at the 120px cap; never cut by the head or a neighbour.
+						ownEllipsis: node.scrollWidth > node.clientWidth,
+						pastBox: (tagsBox ? rect.right > tagsBox.right + 0.5 : false) || rect.right > caption.right + 0.5,
+					};
+				}),
+				more: more ? more.textContent : null,
+				moreInside: more && tagsBox ? more.getBoundingClientRect().right <= Math.min(tagsBox.right, caption.right) + 0.5 : true,
+				nameWidth: name?.getBoundingClientRect().width ?? 0,
+				originalShown: shown(element.querySelector<HTMLElement>('[data-pdmux-original]')),
+				label: element.getAttribute('aria-label'),
+				title: element.getAttribute('title'),
+				moreLabel: more?.getAttribute('aria-label') ?? null,
+				activity: chip
+					? {
+							form: chip.getAttribute('data-pdmux-activity-form'),
+							wordShown: shown(word),
+							metaShown: shown(meta),
+							textShown: shown(chip.querySelector<HTMLElement>('.pdmux-pane-activity-text')),
+							wordClipped: word ? word.scrollWidth > word.clientWidth : false,
+							metaClipped: meta && shown(meta) ? meta.scrollWidth > meta.clientWidth : false,
+						}
+					: null,
+			};
+		});
 	}
 
 	for (const slab of [true, false]) {
-		test(`[TC-NEW-A1] one 28px line with six long tags and a 64-character name (${slab ? 'slab' : 'detached window'})`, async ({ page }) => {
+		test(`[TC-NEW-A1] one line with six long tags and a 64-character name (${slab ? 'slab' : 'detached window'})`, async ({ page }) => {
+			const numbers: string[] = [];
 			for (const width of [280, 390, 420, 700, 1100]) {
 				await open(page, `w=${width}&tags=6&name=64${slab ? '' : '&slab=0'}`, width);
-				const head = page.locator('[data-pdmux-pane="p1"] .pdmux-pane-head');
-				const probe = await head.evaluate((element) => {
-					const box = element.getBoundingClientRect();
-					const inside = (node: Element) => {
-						const rect = node.getBoundingClientRect();
-						return rect.top >= box.top - 0.5 && rect.bottom <= box.bottom + 0.5 && rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5;
-					};
-					// Everything drawn: the measuring row is off screen and hidden on purpose.
-					const drawn = [...element.querySelectorAll('*')].filter((node) => !node.closest('[data-pdmux-tags-measure]') && node.getClientRects().length > 0);
-					const outside = drawn.filter((node) => !inside(node)).map((node) => `${node.className || node.tagName} ${JSON.stringify(node.getBoundingClientRect().toJSON())}`);
-					const caption = element.querySelector<HTMLElement>('.pdmux-pane-caption')!.getBoundingClientRect();
-					const tags = element.querySelector<HTMLElement>('[data-pdmux-tags]');
-					const tagsBox = tags?.getBoundingClientRect();
-					const chips = [...element.querySelectorAll<HTMLElement>('.pdmux-pane-tag:not(.pdmux-pane-tag-more)')].filter((chip) => !chip.closest('[data-pdmux-tags-measure]'));
-					const more = element.querySelector<HTMLElement>('[data-pdmux-tags-more]');
-					const name = element.querySelector<HTMLElement>('.pdmux-pane-name');
-					return {
-						height: box.height,
-						outside,
-						chips: chips.map((chip) => ({ text: chip.textContent, clipped: chip.scrollWidth > chip.clientWidth, height: chip.getBoundingClientRect().height, pastBox: tagsBox ? chip.getBoundingClientRect().right > tagsBox.right + 0.5 || chip.getBoundingClientRect().right > caption.right + 0.5 : false })),
-						more: more ? more.textContent : null,
-						moreInside: more && tagsBox ? more.getBoundingClientRect().right <= Math.min(tagsBox.right, caption.right) + 0.5 : true,
-						nameWidth: name?.getBoundingClientRect().width ?? 0,
-						label: element.getAttribute('aria-label'),
-						title: element.getAttribute('title'),
-						moreLabel: more?.getAttribute('aria-label') ?? null,
-					};
-				});
+				const probe = await probeHead(page);
 				const where = `${slab ? 'slab' : 'detached'} pane ${width}px`;
 				// The slab's head is 28px (`[TC-PDUI-264]`); the detached window's has no fixed height, and
 				// one line of 18px chips and 3px padding is the shape it must keep (two lines were 40px+).
@@ -60,26 +91,51 @@ test.describe('pane head', () => {
 				else expect(probe.height, `${where}: head height`).toBeLessThanOrEqual(28);
 				expect(probe.outside, `${where}: everything is inside the head`).toEqual([]);
 				for (const chip of probe.chips) {
-					expect(chip.clipped, `${where}: chip ${chip.text} is cut`).toBe(false);
 					expect(chip.pastBox, `${where}: chip ${chip.text} runs past its box`).toBe(false);
 					expect(chip.height, `${where}: chip height`).toBe(18);
+					expect(chip.width, `${where}: chip ${chip.text} is within its 120px cap`).toBeLessThanOrEqual(120.5);
+					// A cut is only ever the chip's own ellipsis at the cap, and the full tag is its tooltip.
+					if (chip.ownEllipsis) {
+						expect(chip.width, `${where}: chip ${chip.text} is cut but not at its cap`).toBeGreaterThanOrEqual(119.5);
+						expect(chip.title).toBe(chip.text);
+					}
 				}
 				expect(probe.nameWidth, `${where}: the name keeps its floor`).toBeGreaterThanOrEqual(64);
 				const hidden = 6 - probe.chips.length;
 				if (probe.more !== null) expect(probe.more, `${where}: "+N" counts the hidden tags`).toBe(`+${hidden}`);
-				else expect(hidden, `${where}: tags are hidden without a "+N"`).toBeLessThanOrEqual(6 - probe.chips.length === 0 ? 6 : 0);
+				if (hidden > 0) expect(probe.originalShown, `${where}: the session's own name is gone while a tag is folded`).toBe(false);
 				expect(probe.moreInside, `${where}: "+N" inside its box`).toBe(true);
 				// The full list is in the head's accessible name and tooltip.
-				for (const tag of ['production-eu-west-1', 'needs-review-before-friday']) {
+				for (const tag of ['production-eu-west-1', 'needs-review-before-friday', 'deploy-api-gateway']) {
 					expect(probe.label, `${where}: accessible name lists ${tag}`).toContain(tag);
 					expect(probe.title, `${where}: tooltip lists ${tag}`).toContain(tag);
 				}
 				if (probe.more) expect(probe.moreLabel).toContain('needs-review-before-friday');
+				// The state chip is one of three whole forms: word and details, the word, the icon.
+				const activity = probe.activity!;
+				expect(['full', 'word', 'icon'], `${where}: chip form`).toContain(activity.form);
+				if (activity.form === 'full') expect([activity.wordShown, activity.metaShown], `${where}: full chip`).toEqual([true, true]);
+				if (activity.form === 'word') expect([activity.wordShown, activity.metaShown], `${where}: word-only chip`).toEqual([true, false]);
+				if (activity.form === 'icon') expect(activity.textShown, `${where}: icon-only chip`).toBe(false);
+				expect(activity.wordClipped || activity.metaClipped, `${where}: the chip's text is not cut mid-word`).toBe(false);
+				numbers.push(`${where}: form=${activity.form} tags=${probe.chips.length}${probe.more ? ` ${probe.more}` : ''} name=${Math.round(probe.nameWidth)}px original=${probe.originalShown}`);
 			}
-			// A long name leaves the tags only what is left; a shorter one leaves room for several.
-			await open(page, `w=1100&tags=6&name=24${slab ? '' : '&slab=0'}`, 1100);
-			const shown = await page.locator('[data-pdmux-pane="p1"] [data-pdmux-tags-row] .pdmux-pane-tag:not(.pdmux-pane-tag-more)').count();
-			expect(shown, `${slab ? 'slab' : 'detached'}: tags that fit at 1100px with a 24-character name`).toBeGreaterThanOrEqual(2);
+			console.log(numbers.join('\n'));
+		});
+
+		test(`[TC-NEW-A4] tags win over the muted name and the host: a 40-character name keeps tags at 700 and 420 (${slab ? 'slab' : 'detached window'})`, async ({ page }) => {
+			// The pane is NOT the focused one: a focused head also draws its four buttons (134px), which is
+			// the busiest a line gets and is measured by the test above. A detached window always draws them.
+			const cases = slab ? ([[700, 2], [420, 1]] as const) : ([[1100, 2], [700, 1]] as const);
+			for (const [width, atLeast] of cases) {
+				await open(page, `w=${width}&tags=6&name=40&focus=p3${slab ? '' : '&slab=0'}`, width);
+				const probe = await probeHead(page);
+				const where = `${slab ? 'slab' : 'detached'} pane ${width}px`;
+				expect(probe.chips.length, `${where}: whole tag chips shown`).toBeGreaterThanOrEqual(atLeast);
+				expect(probe.nameWidth, `${where}: the name is never under its floor`).toBeGreaterThanOrEqual(64);
+				if (probe.chips.length < 6) expect(probe.originalShown, `${where}: the session's own name is absent while a tag is folded`).toBe(false);
+				expect(probe.outside, `${where}: everything is inside the head`).toEqual([]);
+			}
 		});
 	}
 
@@ -145,7 +201,7 @@ test.describe('pane head', () => {
 					// Every leaf that carries text or is a control: its colour on the head. A tag chip sits on
 					// its own colour, so it is measured against that; "+N" is an outline on the head.
 					const leaves = [...head.querySelectorAll<HTMLElement>('*')].filter((node) => {
-						if (node.closest('[data-pdmux-tags-measure]') || node.getClientRects().length === 0) return false;
+						if (node.closest('[data-pdmux-measure]') || node.getClientRects().length === 0) return false;
 						if (node instanceof SVGElement) return false;
 						return [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && (child.textContent ?? '').trim() !== '') || node.matches('button');
 					});

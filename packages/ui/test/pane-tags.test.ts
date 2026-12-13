@@ -23,3 +23,54 @@ describe('[TC-NEW-A1] fitPaneTags keeps whole chips and folds the rest', () => {
 		expect(fitPaneTags([], 300, 4, 26)).toEqual({ shown: 0, more: false });
 	});
 });
+
+import { fitPaneHead, type PaneHeadMeasure } from '../src/pane-tags.js';
+
+describe('[TC-NEW-A3] fitPaneHead gives way in the agreed order', () => {
+	// A 40-character display name, a muted session name, a host and six tags.
+	const base: PaneHeadMeasure = {
+		room: 700, gap: 6, labelGap: 6, fixed: 36, fixedCount: 2,
+		name: 270, original: 110, host: 33, chips: [120, 52, 120, 70, 110, 120], more: 28, tagGap: 4, activity: null,
+	};
+	it('shows everything when it all fits', () => {
+		const fit = fitPaneHead({ ...base, room: 1400 });
+		expect(fit).toMatchObject({ original: true, shown: 6, more: false });
+	});
+	it('drops the muted session name before a tag is folded', () => {
+		// Without the session name every tag fits; with it they would not.
+		const fit = fitPaneHead({ ...base, room: 270 + 33 + 36 + 6 * 3 + 6 + 120 + 52 + 120 + 70 + 110 + 120 + 20 + 40 });
+		expect(fit.original).toBe(false);
+		expect(fit.shown).toBe(6);
+	});
+	it('keeps the original absent while any tag is folded', () => {
+		for (const room of [250, 300, 420, 500, 700]) {
+			const fit = fitPaneHead({ ...base, room });
+			if (fit.shown < 6) expect(fit.original, `room ${room}`).toBe(false);
+		}
+	});
+	it('shows two or more tags at 700 and one at 420 with a 40-character name', () => {
+		expect(fitPaneHead({ ...base, room: 700 }).shown).toBeGreaterThanOrEqual(2);
+		expect(fitPaneHead({ ...base, room: 420 }).shown).toBeGreaterThanOrEqual(1);
+	});
+	it('shrinks the name to its share (45%) before tags fold, never below its floor', () => {
+		const fit = fitPaneHead({ ...base, room: 420 });
+		expect(fit.nameMax).toBeGreaterThanOrEqual(64);
+		expect(fit.nameMax).toBeLessThanOrEqual(270);
+		for (const room of [120, 200, 280]) expect(fitPaneHead({ ...base, room }).nameMax, `room ${room}`).toBeGreaterThanOrEqual(64);
+	});
+	it('keeps the host at 48px or its own width', () => {
+		expect(fitPaneHead({ ...base, room: 420 }).hostMax).toBeGreaterThanOrEqual(33);
+		expect(fitPaneHead({ ...base, host: 90, room: 420 }).hostMax).toBeGreaterThanOrEqual(48);
+	});
+	it('steps the state chip down in whole forms as the room shrinks', () => {
+		const activity = { full: 230, word: 70, icon: 26 };
+		const forms = [1400, 700, 420, 300, 200].map((room) => fitPaneHead({ ...base, activity, room }).form);
+		expect(forms[0]).toBe('full');
+		expect(forms.at(-1)).toBe('icon');
+		const order = ['full', 'word', 'icon'];
+		for (let i = 1; i < forms.length; i += 1) expect(order.indexOf(forms[i]!)).toBeGreaterThanOrEqual(order.indexOf(forms[i - 1]!));
+	});
+	it('does not draw tags in a head with none', () => {
+		expect(fitPaneHead({ ...base, chips: [], more: 0 })).toMatchObject({ shown: 0, more: false, tagsWidth: 0 });
+	});
+});

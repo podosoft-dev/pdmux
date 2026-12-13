@@ -43,6 +43,8 @@ export { EchoTerminalAdapter } from './adapters/terminal-adapter.js';
 export type { TerminalAdapter, TerminalConnection, TerminalOpenTarget } from './adapters/terminal-adapter.js';
 export { createXtermSurface } from './adapters/terminal-surface.js';
 export { terminalPalette } from './adapters/terminal-surface.js';
+export { fitPaneTags } from './pane-tags.js';
+export type { PaneTagFit } from './pane-tags.js';
 /**
  * Exported for every "copy this" button in the product, not just the terminal's.
  *

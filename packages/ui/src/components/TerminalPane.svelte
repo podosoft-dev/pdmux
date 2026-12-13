@@ -43,7 +43,7 @@
 	import FocusIcon from '@lucide/svelte/icons/focus';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import ActivityIcon from './ActivityIcon.svelte';
-	import { fitPaneTags } from '../pane-tags.js';
+	import { fitPaneHead, type PaneHeadFit, type PaneHeadMeasure } from '../pane-tags.js';
 	import { activityMeta as metaOf, activityWord as wordOf } from '../activity.js';
 	import { type Translate, translator } from '../i18n.js';
 	import type { TerminalPaneActionContext } from '../types.js';
@@ -265,43 +265,76 @@
 	// A bare shell dies with its connection, so the label warns before you rely on it.
 	const ephemeral = $derived(slot.kind === 'shell');
 	/**
-	 * The head is one line, so the tags are what gives way (see `fitPaneTags`). The widths are what
-	 * the chips measure when drawn, never a character count: `tagFit` holds the room the head left
-	 * and the natural width of every chip, and `visibleTags` is the whole chips that fit.
+	 * The head is one line, so parts give way in a fixed order (`fitPaneHead`): the muted session
+	 * name, then the display name down to a share, then the tags (whole chips, the rest in "+N"), then
+	 * the name to its floor; the state chip steps down in whole forms. The decision is made from
+	 * measured widths, never a character count: `headFit` is the answer for the width the head has
+	 * now, and null where nothing can be measured (a test renderer without layout).
 	 */
 	const paneTags = $derived(slot.tags ?? []);
-	let tagsBox = $state<HTMLElement | null>(null);
-	let tagFit = $state<{ room: number; widths: number[]; more: number } | null>(null);
+	let headingBox = $state<HTMLElement | null>(null);
+	let headFit = $state<PaneHeadFit | null>(null);
 	const TAG_GAP = 4;
-	const tagLayout = $derived(
-		tagFit && tagFit.widths.length === paneTags.length ? fitPaneTags(tagFit.widths, tagFit.room, TAG_GAP, tagFit.more) : null,
-	);
-	const visibleTags = $derived(tagLayout ? paneTags.slice(0, tagLayout.shown) : paneTags);
+	const visibleTags = $derived(headFit ? paneTags.slice(0, headFit.shown) : paneTags);
 	const hiddenTagCount = $derived(paneTags.length - visibleTags.length);
+	const showOriginal = $derived(headFit ? headFit.original : true);
 	const tagsText = $derived(paneTags.length ? tr('pdmux.pane.tags', 'Tags: {tags}').replace('{tags}', paneTags.map((tag) => tag.name).join(', ')) : '');
 	$effect(() => {
-		const box = tagsBox;
-		const count = paneTags.length;
-		if (!box || count === 0) {
-			tagFit = null;
-			return;
-		}
-		const measure = box.querySelector<HTMLElement>('[data-pdmux-tags-measure]');
-		if (!measure) return;
+		const heading = headingBox;
+		// What the head's content depends on: a change to any of these is a new measurement.
+		void [paneTags, slot.label, targetName, hostName, zoomed, focused, ephemeral, slab, activityWord, activityMeta];
+		if (!heading) return;
 		const read = (): void => {
-			const chips = [...measure.children] as HTMLElement[];
-			const more = chips.pop();
-			const widths = chips.map((chip) => chip.getBoundingClientRect().width);
-			const room = box.clientWidth;
-			const next = { room, widths, more: more ? more.getBoundingClientRect().width : 0 };
-			if (!tagFit || tagFit.room !== next.room || tagFit.more !== next.more || tagFit.widths.length !== widths.length || tagFit.widths.some((width, i) => width !== widths[i])) tagFit = next;
+			const measure = heading.querySelector<HTMLElement>('[data-pdmux-measure]');
+			if (!measure) return;
+			const width = (selector: string, root: ParentNode = measure): number => root.querySelector<HTMLElement>(selector)?.getBoundingClientRect().width ?? 0;
+			const label = heading.querySelector<HTMLElement>('.pdmux-pane-label');
+			if (!label) return;
+			const css = (node: Element, property: 'columnGap'): number => Number.parseFloat(getComputedStyle(node)[property]) || 0;
+			const fixedItems = [...label.children].filter((node) => !node.matches('.pdmux-pane-name, .pdmux-pane-original, .pdmux-pane-host') && node.getClientRects().length > 0);
+			const host = label.querySelector<HTMLElement>('.pdmux-pane-host');
+			const hostShown = host !== null && getComputedStyle(host).display !== 'none';
+			const chips = [...measure.querySelectorAll<HTMLElement>('[data-probe="chip"]')].map((chip) => chip.getBoundingClientRect().width);
+			const chipEl = heading.querySelector<HTMLElement>('.pdmux-pane-activity');
+			let activity: PaneHeadMeasure['activity'] = null;
+			if (chipEl) {
+				// Each form drawn for a moment: the forms are measured, not guessed. No paint in between.
+				const saved = chipEl.getAttribute('data-pdmux-activity-form');
+				const forms = { full: 0, word: 0, icon: 0 };
+				for (const form of ['full', 'word', 'icon'] as const) {
+					chipEl.setAttribute('data-pdmux-activity-form', form);
+					forms[form] = chipEl.getBoundingClientRect().width;
+				}
+				if (saved === null) chipEl.removeAttribute('data-pdmux-activity-form');
+				else chipEl.setAttribute('data-pdmux-activity-form', saved);
+				activity = forms;
+			}
+			const pill = heading.querySelector<HTMLElement>('.pdmux-pane-state');
+			const gap = css(heading, 'columnGap');
+			const next = fitPaneHead({
+				room: heading.clientWidth - (pill ? pill.getBoundingClientRect().width + gap : 0),
+				gap,
+				labelGap: css(label, 'columnGap'),
+				fixed: fixedItems.reduce((sum, node) => sum + node.getBoundingClientRect().width, 0),
+				fixedCount: fixedItems.length,
+				name: width('[data-probe="name"]'),
+				original: slot.label ? width('[data-probe="original"]') : 0,
+				host: hostShown ? width('[data-probe="host"]') : 0,
+				chips,
+				more: width('[data-probe="more"]'),
+				tagGap: TAG_GAP,
+				activity,
+			});
+			const same = headFit && headFit.form === next.form && headFit.original === next.original && headFit.shown === next.shown && headFit.more === next.more && Math.abs(headFit.nameMax - next.nameMax) < 0.5 && Math.abs(headFit.hostMax - next.hostMax) < 0.5 && Math.abs(headFit.tagsWidth - next.tagsWidth) < 0.5;
+			if (!same) headFit = next;
 		};
 		read();
 		// A test renderer without layout has no observer; it has no widths to react to either.
 		if (typeof ResizeObserver === 'undefined') return;
 		const observer = new ResizeObserver(read);
-		observer.observe(box);
-		observer.observe(measure);
+		observer.observe(heading);
+		const measure = heading.querySelector('[data-pdmux-measure]');
+		if (measure) observer.observe(measure);
 		return () => observer.disconnect();
 	});
 	/**
@@ -933,9 +966,9 @@
 -->
 {#snippet paneName()}
 	{#if slot.label}
-		<span class="pdmux-pane-alias pdmux-pane-name" style:--pdmux-name-length={slot.label.length} title={slot.label}>{slot.label}</span><span class="pdmux-pane-target pdmux-pane-original">{targetName}</span>
+		<span class="pdmux-pane-alias pdmux-pane-name" style:--pdmux-name-length={slot.label.length} style:max-width={headFit ? `${headFit.nameMax + 1}px` : undefined} title={slot.label}>{slot.label}</span>{#if showOriginal}<span class="pdmux-pane-target pdmux-pane-original" data-pdmux-original>{targetName}</span>{/if}
 	{:else}
-		<span class="pdmux-pane-target pdmux-pane-name" style:--pdmux-name-length={targetName.length}>{targetName}</span>
+		<span class="pdmux-pane-target pdmux-pane-name" style:--pdmux-name-length={targetName.length} style:max-width={headFit ? `${headFit.nameMax + 1}px` : undefined}>{targetName}</span>
 	{/if}
 {/snippet}
 
@@ -961,24 +994,24 @@
 		class="pdmux-pane-head"
 		role="toolbar"
 		tabindex="-1"
-		aria-label={tagsText ? `${label} · ${tagsText}` : label}
+		aria-label={[label, slot.label ? identityLabel : '', tagsText].filter(Boolean).join(' · ')}
 		title={(reachable
 			? tr('pdmux.pane.headerHintZoom', 'Click to zoom or restore · drag to move')
-			: tr('pdmux.pane.unreachable', 'This host is not reachable')) + (tagsText ? `\n${tagsText}` : '')}
+			: tr('pdmux.pane.unreachable', 'This host is not reachable')) + [slot.label ? `\n${identityLabel}` : '', tagsText ? `\n${tagsText}` : ''].join('')}
 		onpointerdown={headerDown}
 	>
-		<span class="pdmux-pane-heading">
+		<span class="pdmux-pane-heading" bind:this={headingBox}>
 			<span class="pdmux-pane-caption">
 			<span class="pdmux-pane-label" title={identityLabel}>
 				{#if slab}
 					<!-- The same number the list's row shows, so that number has something to point at. -->
 					<span class="pdmux-pane-number" data-pdmux-pane-number>{index + 1}</span>
 					{#if activityView?.ai}<SparklesIcon class="pdmux-pane-title-icon" aria-hidden="true" />{:else}<SquareTerminalIcon class="pdmux-pane-title-icon" aria-hidden="true" />{/if}
-					{@render paneName()}<span class="pdmux-pane-host">{hostName}</span>
+					{@render paneName()}<span class="pdmux-pane-host" style:max-width={headFit ? `${headFit.hostMax + 1}px` : undefined}>{hostName}</span>
 				{:else}
 				<SquareTerminalIcon class="pdmux-pane-title-icon" aria-hidden="true" />
 				<span class="pdmux-pane-index">#{index + 1}</span>
-				<span class="pdmux-pane-host">{hostName}</span><span class="pdmux-pane-separator" aria-hidden="true"
+				<span class="pdmux-pane-host" style:max-width={headFit ? `${headFit.hostMax + 1}px` : undefined}>{hostName}</span><span class="pdmux-pane-separator" aria-hidden="true"
 					>·</span
 				>{@render paneName()}
 				{/if}
@@ -992,18 +1025,14 @@
 				>{/if}{/if}
 			</span>
 			{#if paneTags.length}
-				<span class="pdmux-pane-tags" bind:this={tagsBox} data-pdmux-tags data-pdmux-tags-ready={tagLayout ? 'true' : undefined}>
+				<span class="pdmux-pane-tags" data-pdmux-tags data-pdmux-tags-ready={headFit ? 'true' : undefined} style:width={headFit ? `${headFit.tagsWidth}px` : undefined}>
 					<span class="pdmux-pane-tags-row" data-pdmux-tags-row>
 						{#each visibleTags as tag (tag.name + tag.color)}
-							<span class="pdmux-pane-tag" style:background-color={tag.color} style:color={terminalTagForeground(tag.color, tag.textColor)}>{tag.name}</span>
+							<span class="pdmux-pane-tag" title={tag.name} style:background-color={tag.color} style:color={terminalTagForeground(tag.color, tag.textColor)}>{tag.name}</span>
 						{/each}
-						{#if hiddenTagCount > 0 && tagLayout?.more}
+						{#if hiddenTagCount > 0 && headFit?.more}
 							<span class="pdmux-pane-tag pdmux-pane-tag-more" data-pdmux-tags-more role="img" aria-label={tagsText} title={tagsText}>+{hiddenTagCount}</span>
 						{/if}
-					</span>
-					<!-- Every chip at its natural width, drawn off screen: the fit is decided from these. -->
-					<span class="pdmux-pane-tags-measure" data-pdmux-tags-measure aria-hidden="true">
-						{#each paneTags as tag (tag.name + tag.color)}<span class="pdmux-pane-tag-probe">{tag.name}</span>{/each}<span class="pdmux-pane-tag-probe pdmux-pane-tag-more">+{paneTags.length}</span>
 					</span>
 				</span>
 			{/if}
@@ -1011,6 +1040,7 @@
 			{#if activityView}
 				<span
 					class="pdmux-pane-activity"
+					data-pdmux-activity-form={headFit?.form ?? 'full'}
 					data-pdmux-activity={activityView.tone}
 					data-pdmux-activity-source={activity?.source}
 					role="img"
@@ -1043,6 +1073,14 @@
 					<span class="pdmux-pane-state-label">{tr('pdmux.pane.inputTarget', 'Input target')}</span>
 				</span>
 			{/if}
+			<!-- Every part at its natural width, off screen: `fitPaneHead` decides from these. -->
+			<span class="pdmux-pane-measure" data-pdmux-measure aria-hidden="true">
+				<span data-probe="name">{slot.label || targetName}</span>
+				<span data-probe="original">{targetName}</span>
+				<span data-probe="host">{hostName}</span>
+				{#each paneTags as tag (tag.name + tag.color)}<span class="pdmux-pane-tag-probe" data-probe="chip">{tag.name}</span>{/each}
+				<span class="pdmux-pane-tag-probe pdmux-pane-tag-more" data-probe="more">+{paneTags.length}</span>
+			</span>
 		</span>
 		{#if actions}
 			{@render actions(actionContext)}

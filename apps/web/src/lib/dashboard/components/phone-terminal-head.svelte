@@ -26,6 +26,8 @@
   import SessionRowMenu from "./session-row-menu.svelte";
   import NeverConnectedFold from "./never-connected-fold.svelte";
   import { standing } from "#lib/hosts/host-filters.js";
+  import PhoneHeadTags from "./phone-head-tags.svelte";
+  import type { TerminalTag } from "@pdmux/core";
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
   import { SessionRowActions } from "./session-row-actions.svelte.js";
   import { useShellState } from "../shell-state.svelte.js";
@@ -35,6 +37,8 @@
     sessions,
     view,
     notice = null,
+    label = "",
+    tags = [],
     onView,
     onPick,
     onAdd,
@@ -47,6 +51,10 @@
     view: ShellView;
     /** A connection problem to say instead of the session's state. */
     notice?: string | null;
+    /** The display name the person gave the pane on screen, shown in place of the session's name. */
+    label?: string;
+    /** Its tags: the chips that fit follow the name, the rest fold into "+N". */
+    tags?: readonly TerminalTag[];
     onView: (view: ShellView) => void;
     onPick: (session: ListedSession) => void;
     onAdd: (anchor: HTMLElement) => void;
@@ -98,17 +106,19 @@
     variant="ghost"
     class="h-11 min-w-0 flex-1 justify-start gap-2 px-2 font-normal"
     aria-label={current
-      ? [fmt(copy.phone.current, { session: current.name, host: current.hostName }), phase !== "idle" ? i18n.t.pdmux.pane.phase[phase] : "", copy.phone.sessions].filter(Boolean).join(" — ")
+      ? [fmt(copy.phone.current, { session: label || current.name, host: current.hostName }), label ? current.name : "", tags.length ? fmt(i18n.t.pdmux.pane.tags, { tags: tags.map((tag) => tag.name).join(", ") }) : "", phase !== "idle" ? i18n.t.pdmux.pane.phase[phase] : "", copy.phone.sessions].filter(Boolean).join(" — ")
       : copy.phone.sessions}
     aria-haspopup="dialog"
     data-testid="phone-session-button"
     onclick={() => (open = true)}
   >
     {#if current?.activity?.ai}<SparklesIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{:else}<SquareTerminalIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{/if}
-    <span class="flex h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden" data-testid="phone-session-label">
-      <span class="text-foreground max-w-full min-w-0 truncate text-sm leading-5 font-medium" data-testid="phone-session-name">{current?.name ?? copy.phone.noSession}</span>
+    <!-- With tags the name and host keep at most 55% of the button, so the tags have the rest. -->
+    <span class={["flex h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden", tags.length > 0 && "max-w-[55%]"]} data-testid="phone-session-label">
+      <span class="text-foreground max-w-full min-w-0 truncate text-sm leading-5 font-medium" data-testid="phone-session-name">{label || current?.name || copy.phone.noSession}</span>
       {#if current}<span class="text-muted-foreground text-xs leading-5 whitespace-nowrap" data-testid="phone-session-host">{current.hostName}</span>{/if}
     </span>
+    {#if tags.length > 0}<PhoneHeadTags {tags} />{/if}
     <ChevronDownIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
     {#if notice}
       <!-- It gives way before the name does (a long "reconnecting" sentence once pushed the name to 0px). -->

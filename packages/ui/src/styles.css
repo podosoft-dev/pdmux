@@ -2326,6 +2326,7 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-pane-heading {
+	position: relative;
 	display: flex;
 	align-items: center;
 	gap: 6px;
@@ -2354,20 +2355,20 @@ button.pdmux-card-pane:focus-visible {
 	align-items: center;
 	gap: 6px;
 	min-width: 0;
-	flex: 1 1 auto;
+	/* It gets what the state chip and the zoom mark leave: `fitPaneHead` sized both from that. */
+	flex: 1 1 0;
+	overflow: hidden;
 }
 
 .pdmux-pane-label {
 	flex: 0 1 auto;
 }
 
-/* The name: the display name if there is one, else the session's. It is the one thing the line
-   must not lose, so it keeps a floor (about eight characters) and the host, then the session's
-   own name beside a display name, give way before it. */
+/* The name: the display name if there is one, else the session's. It ends in an ellipsis past the
+   width `fitPaneHead` gives it (its share of the line, never under 64px or its own width when
+   less). The session's own name beside a display name is muted and is the first thing to go. */
 .pdmux-pane-name {
 	flex: 0 1 auto;
-	/* The floor is 64px, or the name's own length in `ch` when that is less (set by the pane), so a
-	   short name is not padded out to 64px and pushes the tags away. */
 	min-width: min(64px, calc(var(--pdmux-name-length, 9) * 1ch));
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -2385,22 +2386,18 @@ button.pdmux-card-pane:focus-visible {
 }
 
 /*
- * The tags take what the label leaves, and no more: a box that grows into the free space and has no
- * size of its own (`flex: 1 1 0`; its chips are positioned inside it, so they add nothing to the
- * head's width and the fit cannot feed back into it). `min-width` is the "+N" chip, so the count is
- * always there. The chips are measured at their natural width (`data-pdmux-tags-measure`, off screen)
- * and `fitPaneTags` decides how many whole ones fit; until it has measured, the row stays hidden.
+ * The tags' box is as wide as the chips `fitPaneHead` kept (its `width` is set from the measurement)
+ * and its chips are positioned inside it. Until the first measurement the row stays hidden.
  */
 .pdmux-pane-tags {
 	position: relative;
-	flex: 1 1 0;
-	min-width: 34px;
+	flex: none;
+	min-width: 0;
 	height: 18px;
 	overflow: hidden;
 }
 
-.pdmux-pane-tags-row,
-.pdmux-pane-tags-measure {
+.pdmux-pane-tags-row {
 	position: absolute;
 	top: 0;
 	left: 0;
@@ -2409,9 +2406,6 @@ button.pdmux-card-pane:focus-visible {
 	gap: 4px;
 	width: max-content;
 	height: 18px;
-}
-
-.pdmux-pane-tags-row {
 	visibility: hidden;
 }
 
@@ -2419,9 +2413,29 @@ button.pdmux-card-pane:focus-visible {
 	visibility: visible;
 }
 
-.pdmux-pane-tags-measure {
+/* The same parts, off screen at their natural width, for `fitPaneHead` to measure. */
+.pdmux-pane-measure {
+	position: absolute;
+	top: 0;
+	left: 0;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	width: max-content;
+	height: 0;
+	overflow: hidden;
 	visibility: hidden;
 	pointer-events: none;
+	white-space: nowrap;
+}
+
+.pdmux-pane-measure [data-probe='name'],
+.pdmux-pane-measure [data-probe='host'] {
+	font-weight: 500;
+}
+
+.pdmux-grid[data-pdmux-slab] .pdmux-pane-measure [data-probe='host'] {
+	font-weight: 400;
 }
 
 .pdmux-pane-alias {
@@ -2438,9 +2452,14 @@ button.pdmux-card-pane:focus-visible {
 	flex: none;
 	box-sizing: border-box;
 	height: 18px;
+	/* A chip is whole or ends in its own ellipsis (the full tag is its tooltip); one long tag
+	   cannot push the others out. It is never cut by the head or by a neighbour. */
+	max-width: 120px;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	padding: 0 6px;
 	border-radius: 4px;
-	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--pdmux-fg) 22%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 22%, transparent);
 	font-size: var(--pdmux-text-2xs);
 	font-weight: 500;
 	line-height: 18px;
@@ -2450,8 +2469,8 @@ button.pdmux-card-pane:focus-visible {
 /* "+N": not a tag's colour, the head's own ink, so it never reads as one more tag. */
 .pdmux-pane-tag-more {
 	background: transparent;
-	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--pdmux-fg) 50%, transparent);
-	color: var(--pdmux-fg);
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 50%, transparent);
+	color: inherit;
 	font-variant-numeric: tabular-nums;
 }
 
@@ -2534,10 +2553,8 @@ button.pdmux-card-pane:focus-visible {
 	display: inline-flex;
 	align-items: center;
 	gap: 3px;
-	/* Gives way long before the name does (see .pdmux-pane-caption): its meta truncates first.
-	   Never below its icon — measured in a 258px pane, a zero floor cut the icon in half. */
-	flex: 0 1000 auto;
-	min-width: 26px;
+	/* Never shrinks: `fitPaneHead` picks one of its three forms (see the form rules below). */
+	flex: none;
 	box-sizing: border-box;
 	padding: 2px 6px;
 	border: 1px solid var(--pdmux-line);
@@ -2605,14 +2622,14 @@ button.pdmux-card-pane:focus-visible {
 	50% { background: color-mix(in srgb, var(--pdmux-warning) 26%, transparent); }
 }
 
-@container (max-width: 360px) {
-	.pdmux-pane-activity {
-		flex: none;
-	}
+/* The chip's three forms, chosen by `fitPaneHead` from measured widths: the word with its details
+   (the default), the word only, the icon only. Never a cut word. */
+.pdmux-pane-activity[data-pdmux-activity-form='word'] .pdmux-pane-activity-meta {
+	display: none;
+}
 
-	.pdmux-pane-activity-text {
-		display: none;
-	}
+.pdmux-pane-activity[data-pdmux-activity-form='icon'] .pdmux-pane-activity-text {
+	display: none;
 }
 
 /* The narrowest panes (split9 beside the sidebar and the git dock, ~170px) leave the title
