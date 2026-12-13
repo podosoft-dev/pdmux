@@ -1,7 +1,7 @@
 import { DESKTOP } from "../desktop/desktop.module";
 import { approvalReaderOf } from "../workflows/approval-access";
 import { inlineSafe, mimeOf } from "@pdmux/core";
-import { FS_CAPS, FS_CHUNK_BYTES } from "@pdmux/protocol";
+import { FS_CAPS, FS_CHUNK_BYTES, FS_RESOLVE_CAPS } from "@pdmux/protocol";
 import { AppException } from "@podosoft/podokit-contracts";
 import { Elysia, t } from "elysia";
 import { controlBody, createTransferBody, decisionBody, manifestBody, transferChunkBody } from "../file-transfers/http-schema";
@@ -96,6 +96,25 @@ function requireFilePath(path: string): string {
     throw new AppException("FILE_PATH_REQUIRED", "A file path is required", 400);
   }
   return clean;
+}
+
+/**
+ * `?session=<ref>&path=<p1>&path=<p2>…` for the resolve route.
+ *
+ * Read from the raw search parameters because `path` repeats, and a query parser
+ * that keeps only the last value would silently ask about one path of eight.
+ */
+function resolveQuery(params: URLSearchParams): { sessionRef: string; paths: string[] } {
+  const sessionRef = params.get("session") ?? "";
+  const paths = params.getAll("path");
+  if (sessionRef.length === 0 || sessionRef.length > FS_RESOLVE_CAPS.maxSessionChars) {
+    throw new AppException("FILE_RESOLVE_INVALID", "A terminal session is required", 400);
+  }
+  if (paths.length === 0 || paths.length > FS_RESOLVE_CAPS.maxPaths
+    || paths.some((path) => path.length === 0 || path.length > FS_RESOLVE_CAPS.maxPathChars)) {
+    throw new AppException("FILE_RESOLVE_INVALID", `Between 1 and ${FS_RESOLVE_CAPS.maxPaths} paths are required`, 400);
+  }
+  return { sessionRef, paths };
 }
 
 /** A malformed or multipart range is ignored; valid unsatisfiable ranges return 416. */
@@ -814,6 +833,11 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     .get("/hosts/:hostId/files/content", async ({ request, params, query }) => {
       const session = await sessionFor(services, request);
       return services.agentFiles.read(resolveScopeId(session), params.hostId, requireFilePath(stringValue(query.path)));
+    })
+    .get("/hosts/:hostId/files/resolve", async ({ request, params }) => {
+      const session = await sessionFor(services, request);
+      const { sessionRef, paths } = resolveQuery(new URL(request.url).searchParams);
+      return { entries: await services.agentFiles.resolve(resolveScopeId(session), params.hostId, sessionRef, paths) };
     })
     .get("/hosts/:hostId/files/download", async ({ request, params, query }) => {
       const session = await sessionFor(services, request);

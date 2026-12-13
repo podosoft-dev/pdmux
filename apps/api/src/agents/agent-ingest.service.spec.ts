@@ -138,6 +138,16 @@ describe("AgentIngestService", () => {
     expect((await ctx.hosts.get(ORG, host.id)).lastSeenAt).toBeUndefined();
   });
 
+  it("[TC-NEW-F1-20] hands a resolve answer to the request waiting on it, and stores nothing", async () => {
+    const host = await ctx.hosts.create(ORG, { label: "build-01" });
+    const resolved = { requestId: "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f", entries: [{ path: "a.ts", file: "work/a.ts" }, { path: "/etc/passwd" }] };
+    const outcome = await ctx.ingest.handle(host.id, { type: "fsResolved", resolved });
+    expect(outcome).toEqual({ ok: true, type: "fsResolved" });
+    // An absent `file` arrives as null, never as an empty path that would name the home.
+    expect(ctx.files.listed).toEqual([{ ...resolved, entries: [{ path: "a.ts", file: "work/a.ts" }, { path: "/etc/passwd", file: null }] }]);
+    expect(ctx.published).toHaveLength(0);
+  });
+
   it("[TC-PDAGENT-056] a heartbeat updates the host, stores a sample and reaches the SSE stream", async () => {
     const host = await ctx.hosts.create(ORG, { label: "build-01" });
     const now = Math.floor(Date.now() / 1000);

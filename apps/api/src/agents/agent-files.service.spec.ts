@@ -15,7 +15,7 @@ const flush = async (): Promise<void> => {
   await Promise.resolve();
 };
 
-function build(options: { capabilities?: string[]; enabled?: boolean; online?: boolean } = {}) {
+function build(options: { capabilities?: string[]; enabled?: boolean; online?: boolean; agentVersion?: string | null } = {}) {
   const sent: AgentDownstream[] = [];
   const registry = {
     sendToHost: mock((_hostId: string, frame: AgentDownstream) => {
@@ -28,9 +28,10 @@ function build(options: { capabilities?: string[]; enabled?: boolean; online?: b
       id: HOST,
       enabled: options.enabled ?? true,
       capabilities: options.capabilities ?? ["files"],
+      agentVersion: options.agentVersion === undefined ? "0.1.46" : options.agentVersion,
     })),
   } as unknown as HostsService;
-  return { service: new AgentFilesService(registry, hosts), sent };
+  return { service: new AgentFilesService(registry, hosts), sent, hosts };
 }
 
 describe("[TC-PDTERM-141] a directory answer belongs to the request that asked for it", () => {
@@ -152,5 +153,81 @@ describe("[TC-PDFILE-004] transfer response ownership", (): void => {
     expect(settled).toBe(false);
     ctx.service.settle(answer, HOST);
     await expect(pending).resolves.toMatchObject({ transferId: input.transferId, entryId: input.entryId });
+  });
+});
+
+describe("[TC-NEW-F1-15] which printed paths are files, asked of the host", () => {
+  type ResolveFrame = { type: string; requestId: string; session: string; paths: string[] };
+
+  it("[TC-NEW-F1-15] sends the session and the paths, and answers in the order asked", async () => {
+    const ctx = build();
+    const pending = ctx.service.resolve(ORG, HOST, "$3", ["src/a.ts", "/etc/passwd", "b.md"]);
+    await flush();
+    const frame = ctx.sent[0] as ResolveFrame;
+    expect(frame).toMatchObject({ type: "fsResolve", session: "$3", paths: ["src/a.ts", "/etc/passwd", "b.md"] });
+    // Through the scope gate, like every files request.
+    expect((ctx.hosts.get as ReturnType<typeof mock>).mock.calls[0]).toEqual([ORG, HOST]);
+    ctx.service.settle({
+      requestId: frame.requestId,
+      entries: [
+        { path: "src/a.ts", file: "work/src/a.ts" },
+        { path: "/etc/passwd", file: null },
+        { path: "b.md", file: "work/b.md" },
+      ],
+    }, HOST);
+    expect(await pending).toEqual([
+      { path: "src/a.ts", file: "work/src/a.ts" },
+      { path: "/etc/passwd", file: null },
+      { path: "b.md", file: "work/b.md" },
+    ]);
+  });
+
+  it("[TC-NEW-F1-15] reads an entry that does not match what was asked at its place as null", async () => {
+    const ctx = build();
+    const pending = ctx.service.resolve(ORG, HOST, "$3", ["a.ts", "b.ts", "c.ts"]);
+    await flush();
+    const frame = ctx.sent[0] as ResolveFrame;
+    // Swapped, and one short: neither file may be attached to the other text.
+    ctx.service.settle({ requestId: frame.requestId, entries: [{ path: "b.ts", file: "b.ts" }, { path: "a.ts", file: "a.ts" }] }, HOST);
+    expect(await pending).toEqual([
+      { path: "a.ts", file: null },
+      { path: "b.ts", file: null },
+      { path: "c.ts", file: null },
+    ]);
+  });
+
+  it("[TC-NEW-F1-16] refuses an agent older than the first that answers, and sends it nothing", async () => {
+    for (const agentVersion of ["0.1.45", "0.1.45-dev.9+gabc", null, "garbage"]) {
+      const ctx = build({ agentVersion });
+      await expect(ctx.service.resolve(ORG, HOST, "$3", ["a.ts"])).rejects.toMatchObject({ code: "HOST_FILES_UNSUPPORTED", statusCode: 409 });
+      expect(ctx.sent).toHaveLength(0);
+    }
+    // The capability is still required at any version.
+    const old = build({ agentVersion: "0.2.0", capabilities: ["exec"] });
+    await expect(old.service.resolve(ORG, HOST, "$3", ["a.ts"])).rejects.toMatchObject({ code: "HOST_FILES_UNSUPPORTED" });
+    // A build of the first version, release or not, is asked.
+    for (const agentVersion of ["0.1.46", "0.1.46-dev.3+g1a2b3c", "0.2.0"]) {
+      const ctx = build({ agentVersion });
+      const pending = ctx.service.resolve(ORG, HOST, "$3", ["a.ts"]);
+      await flush();
+      const frame = ctx.sent[0] as ResolveFrame;
+      expect(frame?.type).toBe("fsResolve");
+      ctx.service.settle({ requestId: frame.requestId, entries: [] }, HOST);
+      await pending;
+    }
+  });
+
+  it("[TC-NEW-F1-17] answers null for every path when the host does not answer in time", async () => {
+    const ctx = build();
+    const started = Date.now();
+    const answer = await ctx.service.resolve(ORG, HOST, "$3", ["a.ts", "b.ts"]);
+    expect(answer).toEqual([{ path: "a.ts", file: null }, { path: "b.ts", file: null }]);
+    // Short, because a pointer is waiting on it.
+    expect(Date.now() - started).toBeLessThan(3_000);
+  });
+
+  it("[TC-NEW-F1-17] refuses a disabled or disconnected host like the other files requests", async () => {
+    await expect(build({ enabled: false }).service.resolve(ORG, HOST, "$3", ["a"])).rejects.toMatchObject({ code: "HOST_DISABLED" });
+    await expect(build({ online: false }).service.resolve(ORG, HOST, "$3", ["a"])).rejects.toMatchObject({ code: "HOST_OFFLINE" });
   });
 });

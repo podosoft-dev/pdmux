@@ -165,6 +165,7 @@ export class AgentIngestService {
       case "fsChunk":
       case "fsWrote":
       case "fsRemoved":
+      case "fsResolved":
         // Nothing is stored, for the reason the service records: a directory is
         // true for an instant, so the answer belongs to the request waiting on it
         // rather than to the host's row. A byte slice is the same — it is one
@@ -194,7 +195,7 @@ export class AgentIngestService {
  * answer frame to the contract stops compiling here rather than silently landing
  * in the `default` above, where the request waiting on it would only time out.
  */
-function fsAnswerOf(frame: Extract<AgentUpstream, { type: "fsDir" | "fsFile" | "fsChunk" | "fsWrote" | "fsRemoved" }>): FsAnswer {
+function fsAnswerOf(frame: Extract<AgentUpstream, { type: "fsDir" | "fsFile" | "fsChunk" | "fsWrote" | "fsRemoved" | "fsResolved" }>): FsAnswer {
   switch (frame.type) {
     case "fsDir":
       return frame.dir;
@@ -206,5 +207,7 @@ function fsAnswerOf(frame: Extract<AgentUpstream, { type: "fsDir" | "fsFile" | "
       return frame.wrote;
     case "fsRemoved":
       return frame.removed;
+    case "fsResolved":
+      return frame.resolved;
   }
 }

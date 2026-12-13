@@ -70,6 +70,7 @@ export const PDMUX_HTTP_ROUTES = [
   "POST /fleet/agent/update",
   "GET /hosts/:hostId/files",
   "GET /hosts/:hostId/files/content",
+  "GET /hosts/:hostId/files/resolve",
   "GET /hosts/:hostId/files/download",
   "POST /hosts/:hostId/files/upload",
   "DELETE /hosts/:hostId/files",

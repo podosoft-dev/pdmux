@@ -314,6 +314,52 @@ describe("PDMUX HTTP boundary", () => {
     expect(remove).toHaveBeenCalledTimes(1);
   });
 
+  it("[TC-NEW-F1-18] resolves printed paths in the caller's scope, every repeated path in order", async () => {
+    const resolve = mock(async (_scope: string, _host: string, _session: string, paths: readonly string[]) =>
+      paths.map((path) => ({ path, file: path === "a.ts" ? "work/a.ts" : null })));
+    const member: AuthSession = { user: { id: "user-2", role: "user", name: "U", email: "u@example.com" }, session: { activeOrganizationId: "org-9" } };
+    const app = application({ agentFiles: { resolve } as unknown as PdmuxServices["agentFiles"] }, member);
+    const response = await app.handle(new Request(
+      "http://localhost/hosts/host-1/files/resolve?session=%243&path=a.ts&path=%2Fetc%2Fpasswd&path=%E2%80%A6%2F%ED%95%9C.md",
+    ));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ entries: [
+      { path: "a.ts", file: "work/a.ts" },
+      { path: "/etc/passwd", file: null },
+      { path: "\u2026/\ud55c.md", file: null },
+    ] });
+    expect(resolve).toHaveBeenCalledWith("org-9", "host-1", "$3", ["a.ts", "/etc/passwd", "\u2026/\ud55c.md"]);
+  });
+
+  it("[TC-NEW-F1-18] refuses a resolve with no session, no path, or past the caps, without asking the host", async () => {
+    const resolve = mock(async () => []);
+    const app = application({ agentFiles: { resolve } as unknown as PdmuxServices["agentFiles"] });
+    const nine = Array.from({ length: 9 }, (_, index) => `path=f${index}`).join("&");
+    for (const query of [
+      "path=a.ts",
+      "session=&path=a.ts",
+      `session=${"s".repeat(129)}&path=a.ts`,
+      "session=%243",
+      "session=%243&path=",
+      `session=%243&path=${"p".repeat(513)}`,
+      `session=%243&${nine}`,
+    ]) {
+      const response = await app.handle(new Request(`http://localhost/hosts/host-1/files/resolve?${query}`));
+      expect({ query, status: response.status, body: await response.json() }).toEqual({ query, status: 400, body: { error: { code: "FILE_RESOLVE_INVALID" } } });
+    }
+    expect(resolve).not.toHaveBeenCalled();
+    const eight = Array.from({ length: 8 }, (_, index) => `path=f${index}`).join("&");
+    expect((await app.handle(new Request(`http://localhost/hosts/host-1/files/resolve?session=%243&${eight}&x=${"p".repeat(512)}`))).status).toBe(200);
+  });
+
+  it("[TC-NEW-F1-18] carries the files refusals through unchanged", async () => {
+    const resolve = mock(async () => { throw new AppException("HOST_FILES_UNSUPPORTED", "old agent", 409); });
+    const response = await application({ agentFiles: { resolve } as unknown as PdmuxServices["agentFiles"] })
+      .handle(new Request("http://localhost/hosts/host-1/files/resolve?session=%243&path=a.ts"));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: { code: "HOST_FILES_UNSUPPORTED" } });
+  });
+
   it("passes the complete Web Standard request to the MCP transport", async () => {
     const handle = mock(async (request: Request) => Response.json({ method: request.method }, {
       status: 401,

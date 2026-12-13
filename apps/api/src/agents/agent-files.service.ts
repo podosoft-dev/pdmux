@@ -3,11 +3,14 @@ import { randomUUID } from "node:crypto";
 
 import {
   FS_CHUNK_BYTES,
+  FS_RESOLVE_MIN_AGENT,
+  compareVersionStrings,
   type AgentDownstream,
   type FsChunk,
   type FsDir,
   type FsFile,
   type FsRemoved,
+  type FsResolved,
   type FsWrote,
   type FsTransferRequest,
   type FsTransferResult,
@@ -56,7 +59,20 @@ const CHUNK_TIMEOUT_MS = 30_000;
 const MAX_IN_FLIGHT_PER_HOST = 16;
 
 /** Everything an agent can answer a file request with. */
-export type FsAnswer = FsDir | FsFile | FsChunk | FsWrote | FsRemoved | FsTransferResult;
+export type FsAnswer = FsDir | FsFile | FsChunk | FsWrote | FsRemoved | FsResolved | FsTransferResult;
+
+/**
+ * ⚠ SHORT, BECAUSE A POINTER IS WAITING. The agent answers within its own budget
+ * (`FS_RESOLVE_CAPS.budgetMs`); this adds the round trip and a margin. Past it the
+ * answer is "nothing is a link", which is exactly what the screen showed before.
+ */
+const RESOLVE_TIMEOUT_MS = 2_000;
+
+/** One printed path and the home-relative file it names, or null. */
+export interface ResolvedPath {
+  path: string;
+  file: string | null;
+}
 
 interface Pending<T> {
   resolve: (value: T) => void;
@@ -128,6 +144,35 @@ export class AgentFilesService {
       bytes: 0,
       error: "The host did not answer before the deadline",
     }));
+  }
+
+  /**
+   * Which of these printed paths are files, seen from one terminal session.
+   *
+   * ⚠ THE ANSWER IS RE-KEYED BY POSITION AND CHECKED AGAINST WHAT WAS ASKED. The
+   * agent answers in order; an entry whose path is not the one asked at that
+   * position is read as null rather than trusted, so a confused or hostile agent
+   * cannot attach one candidate's file to another candidate's text.
+   *
+   * ⚠ GATED BY VERSION AS WELL AS `files`. `hello.capabilities` is closed (an older
+   * server refuses a member it does not know), so the first agent that answers
+   * `fsResolve` is known by its version. An older agent would ignore the frame and
+   * this would wait out the timeout for nothing; it is refused before anything is sent.
+   */
+  async resolve(organizationId: string, hostId: string, session: string, paths: readonly string[]): Promise<ResolvedPath[]> {
+    const answer = await this.ask<FsResolved>(
+      organizationId,
+      hostId,
+      (requestId): AgentDownstream => ({ type: "fsResolve", requestId, session, paths: [...paths] }),
+      // A timeout is "nothing is a link", in the same shape as an answer.
+      (requestId) => ({ requestId, entries: [] }),
+      RESOLVE_TIMEOUT_MS,
+      FS_RESOLVE_MIN_AGENT,
+    );
+    return paths.map((path, index) => {
+      const entry = answer.entries[index];
+      return { path, file: entry && entry.path === path ? entry.file : null };
+    });
   }
 
   /**
@@ -217,6 +262,7 @@ export class AgentFilesService {
     build: (requestId: string) => AgentDownstream,
     onTimeout: (requestId: string) => T,
     timeoutMs: number = REQUEST_TIMEOUT_MS,
+    minAgentVersion?: string,
   ): Promise<T> {
     // Through the scope gate, so this cannot reach a host outside the session's.
     const host = await this.hosts.get(organizationId, hostId);
@@ -233,6 +279,13 @@ export class AgentFilesService {
       throw new AppException(
         "HOST_FILES_UNSUPPORTED",
         "This host's agent cannot browse files yet. Update it from the dashboard.",
+        409,
+      );
+    }
+    if (minAgentVersion !== undefined && (compareVersionStrings(host.agentVersion ?? "", minAgentVersion) ?? -1) < 0) {
+      throw new AppException(
+        "HOST_FILES_UNSUPPORTED",
+        "This host's agent cannot do this yet. Update it from the dashboard.",
         409,
       );
     }

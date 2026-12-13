@@ -170,6 +170,18 @@ describe("[TC-NEW-B2-5] a shared host whose own agent is connected", () => {
     expect(view).toMatchObject({ agentVersionState: "current", origin: { direct: false, readOnly: false } });
   });
 
+  it("[TC-NEW-F1-19] relays a path resolve like the other files requests, query intact", async () => {
+    const query = "session=%243&path=src%2Fa.ts&path=b.md";
+    const direct = routed(true).router;
+    expect(await direct.forward(new Request(`http://api.test/hosts/${HOST}/files/resolve?${query}`))).toBeUndefined();
+    const { router, bridged } = routed(false);
+    expect((await router.forward(new Request(`http://api.test/hosts/${HOST}/files/resolve?${query}`)))?.status).toBe(200);
+    expect(bridged).toEqual([`/hosts/${HOST}/files/resolve?${query}`]);
+    const away = routed(false).router;
+    away.close();
+    await expect(away.forward(new Request(`http://api.test/hosts/${HOST}/files/resolve?${query}`))).rejects.toMatchObject({ code: "DESKTOP_OFFLINE", statusCode: 503 });
+  });
+
   it("is offline with neither, and never asks its agent to update", async () => {
     const { router } = routed(true);
     await expect(router.forward(new Request(`http://api.test/hosts/${HOST}/agent/update`, { method: "POST" }))).rejects.toMatchObject({ code: "AGENT_UPDATE_DESKTOP_MANAGED", statusCode: 409 });
