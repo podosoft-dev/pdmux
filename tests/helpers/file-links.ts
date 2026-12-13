@@ -54,13 +54,26 @@ export const PRINTED = {
   locked: "locked.ts",
 } as const;
 
+/** What the mock was asked, and the files the shell has broken since the fixture was written. */
+export type ResolveMock = string[][] & {
+  /** The session reference of each question (the route refuses a session NAME: `sessionId` or `tmuxId` only). */
+  sessions: string[];
+  /** Names (in the fixture folder) that are missing or unreadable right now; the route answers `null` for them. */
+  broken: Set<string>;
+};
+
 /**
- * The resolve route, answered the way its contract says: `{ entries: [{ path, file }] }` in the
- * order asked, `file` home-relative or `null`. Returns the questions it was asked and the session
- * reference each named (the route refuses a session NAME: `sessionId` or `tmuxId` only).
+ * The resolve route, answered the way it really answers: `{ entries: [{ path, file }] }` in the
+ * order asked, `file` home-relative or `null`.
+ *
+ * ⚠ `null` FOR A FILE THAT IS MISSING OR CANNOT BE READ AT THAT MOMENT. Measured on the joined
+ * stack (real route, agent 0.1.46, 2026-12-13): a printed path whose file had been removed or made
+ * unreadable was never confirmed, so it was never a link. An earlier mock confirmed both, and the
+ * spec passed against it while failing against the route. So the spec breaks a file only AFTER its
+ * link was confirmed (`breakFile`), as it happens to a person, and tells this mock which.
  */
-export async function mockResolve(page: Page): Promise<string[][] & { sessions: string[] }> {
-  const asked = Object.assign([] as string[][], { sessions: [] as string[] });
+export async function mockResolve(page: Page): Promise<ResolveMock> {
+  const asked: ResolveMock = Object.assign([] as string[][], { sessions: [] as string[], broken: new Set<string>() });
   if (REAL_RESOLVE) return asked;
   const dir = fixtureDir();
   await page.route(/\/api\/hosts\/[^/]+\/files\/resolve\?/, (route) => {
@@ -69,7 +82,7 @@ export async function mockResolve(page: Page): Promise<string[][] & { sessions: 
     asked.push(paths);
     asked.sessions.push(query.get("session") ?? "");
     const entries = paths.map((path) => {
-      if (path.includes("missing-file")) return { path, file: null };
+      if (path.includes("missing-file") || asked.broken.has(path.split("/").pop() ?? path)) return { path, file: null };
       const at = path.indexOf(`${dir}/`);
       if (at >= 0) return { path, file: path.slice(at) };
       return { path, file: path.startsWith("/") ? null : `${dir}/${path}` };
@@ -131,7 +144,9 @@ async function writeFixture(page: Page, surface: Locator, phone: boolean): Promi
     `printf '# Linked notes\\n\\nSome **bold** words.\\n\\n- one\\n- two\\n' > ${dir}/README.md`,
     `echo plain-text-body > "${dir}/$(printf '${KOREAN_BYTES}').txt"`,
     `echo ${PNG} | base64 -d > ${dir}/logo.png`,
-    `echo secret > ${dir}/locked.ts && chmod 000 ${dir}/locked.ts`,
+    // Both readable: a link is only ever confirmed for a file that is there (see `breakFile`).
+    `echo secret > ${dir}/${PRINTED.locked}`,
+    `echo was-here > ${dir}/${PRINTED.gone}`,
     `cd ${dir}`,
   ].join(" && ");
   // Relative to the session's directory, except two absolute ones.
@@ -190,4 +205,60 @@ export async function clickLink(page: Page, surface: Locator, needle: string): P
   await page.mouse.move(point.x, point.y, { steps: 3 });
   await expect.poll(() => underlined(surface, needle), { timeout: 10_000 }).toBe(true);
   await page.mouse.click(point.x, point.y);
+}
+
+let marks = 0;
+
+/**
+ * Run a command in the pane's shell and wait until it has finished. The keyboard must be the
+ * terminal's (the viewer gives it back on close). The marker is computed by the shell, so the
+ * echoed command line does not satisfy the wait.
+ */
+export async function shell(page: Page, surface: Locator, command: string): Promise<void> {
+  const focused = await page.evaluate(() => document.activeElement?.className ?? "");
+  expect(focused, "the terminal has the keyboard").toContain("xterm-helper-textarea");
+  marks += 1;
+  await page.keyboard.type(`${command}; echo done-$((7000+${marks}))`);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => surface.innerText(), { timeout: 10_000 }).toContain(`done-${7000 + marks}`);
+}
+
+/**
+ * Confirm `name`'s link, then break the file from the shell, as it happens to a person: the link
+ * was drawn while the file was fine, and the file changed before the click.
+ *
+ * - `lock` makes it unreadable for `restoreAfterMs` and then readable again (the viewer is modal,
+ *   so the shell restores it by itself); the click must land inside that window.
+ * - `remove` deletes it.
+ *
+ * The confirmation is remembered for 15 s (`FILE_LINK_CACHE_MS`), so the click that follows still
+ * finds a link. Returns when the click has been made.
+ */
+export async function breakFile(page: Page, surface: Locator, mock: ResolveMock, name: string, how: "lock" | "remove", restoreAfterMs = 4_000): Promise<number> {
+  const point = await textPoint(surface, name);
+  await page.mouse.move(point.x - 30, point.y);
+  await page.mouse.move(point.x, point.y, { steps: 3 });
+  await expect.poll(() => underlined(surface, name), { timeout: 10_000 }).toBe(true);
+  // Off the link while typing, so the click below is a fresh hover answered from the cache.
+  await page.mouse.move(point.x, point.y + 400);
+  const command = how === "lock"
+    ? `chmod 000 ${name} && { (sleep ${restoreAfterMs / 1000}; chmod 644 ${name}) >/dev/null 2>&1 & }`
+    : `rm -f ${name}`;
+  const brokeAt = Date.now();
+  await shell(page, surface, command);
+  mock.broken.add(name);
+  await clickLink(page, surface, name);
+  return brokeAt;
+}
+
+/**
+ * Remove the fixture folder through the product's own files route. In a `finally`: the full
+ * suite's agent copy uses the real home, and two folders were once left there.
+ */
+export async function removeFixture(page: Page, hostId: string): Promise<void> {
+  const base = process.env.E2E_BASE_URL ?? "http://localhost:5001";
+  const response = await page.request.delete(`/api/hosts/${hostId}/files?path=${encodeURIComponent(fixtureDir())}&recursive=1`, {
+    headers: { origin: base },
+  });
+  expect(response.ok(), `remove ${fixtureDir()}: ${response.status()}`).toBeTruthy();
 }

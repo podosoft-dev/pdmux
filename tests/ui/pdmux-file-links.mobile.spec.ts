@@ -2,7 +2,7 @@ import { expect, test } from "../helpers/pdmux-test";
 import { writeLayout } from "../helpers/pdmux-layout";
 import { mockAppearance } from "../helpers/appearance";
 import { expectControlsInside } from "../helpers/geometry";
-import { PRINTED, filesHost, mockResolve, printPaths, textPoint } from "../helpers/file-links";
+import { PRINTED, filesHost, mockResolve, printPaths, removeFixture, textPoint } from "../helpers/file-links";
 
 /**
  * A path a phone's terminal printed opens with a tap, in a viewer that takes the whole screen and
@@ -59,5 +59,6 @@ test("[TC-PDFILE-052] a tap on a printed path opens the full-screen viewer with 
     await expect(viewer).toBeHidden();
   } finally {
     await writeLayout(request, saved);
+    await removeFixture(page, host.id);
   }
 });

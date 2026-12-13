@@ -3,7 +3,7 @@ import { writeLayout } from "../helpers/pdmux-layout";
 import { mockAppearance } from "../helpers/appearance";
 import { text } from "../helpers/catalogue";
 import { expectControlsInside } from "../helpers/geometry";
-import { PRINTED, clickLink, filesHost, fixtureDir, mockResolve, printPaths, printPathsDetached, textPoint, underlined } from "../helpers/file-links";
+import { PRINTED, breakFile, clickLink, filesHost, fixtureDir, mockResolve, printPaths, printPathsDetached, removeFixture, textPoint, underlined } from "../helpers/file-links";
 
 /**
  * A path a terminal printed opens the file in the viewer (the file-links contract, §5 and §6).
@@ -86,15 +86,22 @@ test("[TC-PDFILE-050] a printed path opens the file at its line, and the keyboar
     await shot(page, `viewer-image-1440-${theme}`);
     await page.keyboard.press("Escape");
 
-    // A file that cannot be read says so and offers to try again.
-    await clickLink(page, surface, PRINTED.locked);
+    // A file that became unreadable after its link was confirmed says so and offers to try again;
+    // once the shell has made it readable again, Try again shows it.
+    const restoreMs = 4_000;
+    const lockedAt = await breakFile(page, surface, asked, PRINTED.locked, "lock", restoreMs);
     await expect(page.getByTestId("file-viewer-failed")).toBeVisible();
     await expect(page.getByTestId("file-viewer-retry")).toBeVisible();
     await shot(page, `viewer-failed-1440-${theme}`);
+    await page.waitForTimeout(Math.max(0, lockedAt + restoreMs + 700 - Date.now()));
+    asked.broken.delete(PRINTED.locked);
+    await page.getByTestId("file-viewer-retry").click();
+    await expect(viewer).toContainText("secret");
+    await expect(page.getByTestId("file-viewer-failed")).toHaveCount(0);
     await page.keyboard.press("Escape");
 
-    // A file that went away after the link appeared.
-    await clickLink(page, surface, PRINTED.gone);
+    // A file removed after its link was confirmed.
+    await breakFile(page, surface, asked, PRINTED.gone, "remove");
     await expect(page.getByTestId("file-viewer-gone")).toBeVisible();
     await page.keyboard.press("Escape");
 
@@ -124,6 +131,7 @@ test("[TC-PDFILE-050] a printed path opens the file at its line, and the keyboar
   } finally {
     await page.keyboard.press("Escape").catch(() => undefined);
     await writeLayout(request, saved);
+    await removeFixture(page, host.id);
   }
 });
 
@@ -136,19 +144,20 @@ test("[TC-PDFILE-051] the viewer in Korean, light and dark", async ({ page, requ
   const theme = (process.env.PDMUX_SHOT_THEME as "light" | "dark" | undefined) ?? "dark";
   await mockAppearance(page, { theme, locale: "ko" });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await mockResolve(page);
+  const mock = await mockResolve(page);
   const { saved, surface } = await printPaths(page, request, host);
   try {
     await clickLink(page, surface, "src/app.ts");
     await expect(page.getByTestId("file-viewer-line")).toHaveText(text("ko", "dash.files.viewer.line", { line: 96 }));
     await shot(page, `viewer-code-1440-ko-${theme}`);
     await page.keyboard.press("Escape");
-    await clickLink(page, surface, PRINTED.locked);
+    await breakFile(page, surface, mock, PRINTED.locked, "lock");
     await expect(page.getByTestId("file-viewer-failed")).toContainText(text("ko", "dash.files.viewer.failed"));
     await shot(page, `viewer-failed-1440-ko-${theme}`);
   } finally {
     await page.keyboard.press("Escape").catch(() => undefined);
     await writeLayout(request, saved);
+    await removeFixture(page, host.id);
   }
 });
 
@@ -180,5 +189,6 @@ test("[TC-PDFILE-054] the detached terminal window opens a link in its own viewe
     await expect.poll(() => page.evaluate(() => document.activeElement?.className ?? "")).toContain("xterm-helper-textarea");
   } finally {
     await page.keyboard.press("Escape").catch(() => undefined);
+    await removeFixture(page, host.id);
   }
 });
