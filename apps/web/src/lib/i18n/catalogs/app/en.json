@@ -367,6 +367,7 @@
       "more": "More pane actions",
       "retarget": "Change target",
       "shell": "shell",
+      "tags": "Tags: {tags}",
       "unreachable": "This host is not reachable",
       "reconnecting": "Reconnecting…",
       "zoom": "Toggle zoom",

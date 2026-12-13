@@ -2148,7 +2148,9 @@ button.pdmux-card-pane:focus-visible {
 	--pdmux-slab-surface: var(--pdmux-slab-bg, var(--pdmux-term-bg));
 	--pdmux-slab-ink: var(--pdmux-slab-fg, var(--pdmux-term-fg));
 	gap: 1px;
-	background: color-mix(in oklab, var(--pdmux-slab-ink) 14%, var(--pdmux-slab-surface));
+	/* The rule between cells is the gap showing the grid's own colour. It is stronger than the heads
+	   (14% and 25% ink), or two heads side by side would run into one bar. */
+	background: color-mix(in oklab, var(--pdmux-slab-ink) 36%, var(--pdmux-slab-surface));
 }
 
 .pdmux-grid[data-pdmux-slab] > .pdmux-pane {
@@ -2168,6 +2170,20 @@ button.pdmux-card-pane:focus-visible {
 }
 
 .pdmux-grid[data-pdmux-slab] > .pdmux-pane > .pdmux-pane-head {
+	/*
+	 * Every head is a bar of its own: the terminal's ink mixed into its surface, so a head reads
+	 * as a head whether or not its pane has focus (2026-12-13, production 2x2: three of the four
+	 * heads were the terminal's own colour and the title bar could not be told from the terminal
+	 * above it). The numbers are measured on every built-in terminal theme (`[TC-NEW-A2]`):
+	 * a head is at least 1.30:1 against the terminal, the focused head at least 1.25:1 against an
+	 * unfocused one. Focus is the step in the bar; there is no outline and no accent.
+	 */
+	--pdmux-head-fill: color-mix(in oklab, var(--pdmux-slab-ink) 14%, var(--pdmux-slab-surface));
+	/* The pane's muted text was tuned for the surface (68% ink); the head is lighter, so it has its
+	   own value, and the lines and hover inside the head are mixed from the head. */
+	--pdmux-muted: color-mix(in oklab, var(--pdmux-slab-ink) 90%, var(--pdmux-head-fill));
+	--pdmux-line: color-mix(in oklab, var(--pdmux-slab-ink) 30%, var(--pdmux-head-fill));
+	--pdmux-hover: color-mix(in oklab, var(--pdmux-slab-ink) 14%, var(--pdmux-head-fill));
 	box-sizing: border-box;
 	height: 28px;
 	flex: none;
@@ -2175,16 +2191,15 @@ button.pdmux-card-pane:focus-visible {
 	   pane's last pixel with 2px (2026-12 review, 1440 at 2×2). */
 	padding: 0 8px;
 	font-size: var(--pdmux-text-xs);
-	background: var(--pdmux-slab-surface);
+	background: var(--pdmux-head-fill);
 }
 
-/* Focus is the head one step lighter than the terminal; no outline, no accent. */
 .pdmux-grid[data-pdmux-slab] > .pdmux-pane.pdmux-focused > .pdmux-pane-head {
-	background: color-mix(in oklab, var(--pdmux-slab-ink) 10%, var(--pdmux-slab-surface));
+	--pdmux-head-fill: color-mix(in oklab, var(--pdmux-slab-ink) 25%, var(--pdmux-slab-surface));
 }
 
 .pdmux-grid[data-pdmux-slab] > .pdmux-pane[data-pdmux-attention='true'] > .pdmux-pane-head {
-	background: color-mix(in oklab, var(--pdmux-warning) 16%, var(--pdmux-slab-surface));
+	--pdmux-head-fill: color-mix(in oklab, var(--pdmux-warning) 26%, var(--pdmux-slab-surface));
 }
 
 .pdmux-grid[data-pdmux-slab] .pdmux-pane-label {
@@ -2209,16 +2224,8 @@ button.pdmux-card-pane:focus-visible {
 	line-height: 1;
 }
 
-/* The session's name leads and keeps its room: the host gives way first (it hides below 420px),
-   then the state's words (below 360px, the rule further down), and only then the name. Its floor
-   is eight characters or all of it. */
-.pdmux-grid[data-pdmux-slab] .pdmux-pane-target {
-	flex: 0 1 auto;
-	min-width: 0;
-	color: var(--pdmux-fg);
-	font-weight: 500;
-}
-
+/* The name leads and keeps its room (`.pdmux-pane-name`): the host gives way first (it hides below
+   420px), then the state's words (below 360px, the rule further down), and only then the name. */
 .pdmux-grid[data-pdmux-slab] .pdmux-pane-host {
 	color: var(--pdmux-muted);
 	font-weight: 400;
@@ -2238,6 +2245,12 @@ button.pdmux-card-pane:focus-visible {
 	padding-inline: 2px;
 	font-weight: 400;
 	animation: none;
+}
+
+/* A waiting pane's head is tinted with the warning colour, so the warning-coloured word on it is
+   drawn a little toward the ink: the plain warning text read 4.46:1 on it in the light theme. */
+.pdmux-grid[data-pdmux-slab] .pdmux-pane-activity[data-pdmux-activity='attention'] {
+	color: color-mix(in oklab, var(--pdmux-warning) 60%, var(--pdmux-fg));
 }
 
 /* The pane's actions show where a pointer or the keyboard is, and in the focused pane; a menu they
@@ -2331,37 +2344,115 @@ button.pdmux-card-pane:focus-visible {
 
 /* `1 1 auto`, not `1`: the caption's basis is its own content, so a chip beside it has to
    shrink before it does. With a zero basis the caption got only what the chip left — measured
-   at 522px with the activity chip, the session's name was cut to `m…`. */
+   at 522px with the activity chip, the session's name was cut to `m…`.
+   ONE LINE, always (2026-12-13): the caption used to be a column (the display name and the tags
+   under the label), which put two lines into a 28px head and cut both. Now the label (number,
+   icon, name, the session's own name, host) and the tags sit side by side, and the tags are what
+   gives way. */
 .pdmux-pane-caption {
 	display: flex;
-	flex-direction: column;
-	gap: 2px;
+	align-items: center;
+	gap: 6px;
 	min-width: 0;
 	flex: 1 1 auto;
 }
 
-.pdmux-pane-presentation {
+.pdmux-pane-label {
+	flex: 0 1 auto;
+}
+
+/* The name: the display name if there is one, else the session's. It is the one thing the line
+   must not lose, so it keeps a floor (about eight characters) and the host, then the session's
+   own name beside a display name, give way before it. */
+.pdmux-pane-name {
+	flex: 0 1 auto;
+	/* The floor is 64px, or the name's own length in `ch` when that is less (set by the pane), so a
+	   short name is not padded out to 64px and pushes the tags away. */
+	min-width: min(64px, calc(var(--pdmux-name-length, 9) * 1ch));
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--pdmux-fg);
+	font-weight: 500;
+}
+
+.pdmux-pane-original {
+	flex: 0 100 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--pdmux-muted);
+	font-weight: 400;
+}
+
+/*
+ * The tags take what the label leaves, and no more: a box that grows into the free space and has no
+ * size of its own (`flex: 1 1 0`; its chips are positioned inside it, so they add nothing to the
+ * head's width and the fit cannot feed back into it). `min-width` is the "+N" chip, so the count is
+ * always there. The chips are measured at their natural width (`data-pdmux-tags-measure`, off screen)
+ * and `fitPaneTags` decides how many whole ones fit; until it has measured, the row stays hidden.
+ */
+.pdmux-pane-tags {
+	position: relative;
+	flex: 1 1 0;
+	min-width: 34px;
+	height: 18px;
+	overflow: hidden;
+}
+
+.pdmux-pane-tags-row,
+.pdmux-pane-tags-measure {
+	position: absolute;
+	top: 0;
+	left: 0;
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	min-width: 0;
-	overflow: hidden;
+	width: max-content;
+	height: 18px;
 }
 
-.pdmux-pane-alias,
-.pdmux-pane-tag {
-	overflow: hidden;
-	text-overflow: ellipsis;
+.pdmux-pane-tags-row {
+	visibility: hidden;
+}
+
+.pdmux-pane-tags[data-pdmux-tags-ready] .pdmux-pane-tags-row {
+	visibility: visible;
+}
+
+.pdmux-pane-tags-measure {
+	visibility: hidden;
+	pointer-events: none;
+}
+
+.pdmux-pane-alias {
 	white-space: nowrap;
-	min-width: 0;
 }
 
-.pdmux-pane-alias { font-weight: 500; }
-
-.pdmux-pane-tag {
-	padding: 1px 5px;
+/* (`-probe` is the same chip drawn off screen to be measured; it is not a tag a person sees.)
+   A chip is 18px high with 11px text and is drawn whole or not at all: it never shrinks and has no
+   ellipsis. Its colours are the tag's (the text is the person's choice or black/white by luminance);
+   the ring is the head's ink, so a chip the colour of the head is still a chip. */
+.pdmux-pane-tag,
+.pdmux-pane-tag-probe {
+	display: inline-block;
+	flex: none;
+	box-sizing: border-box;
+	height: 18px;
+	padding: 0 6px;
 	border-radius: 4px;
-	max-width: 110px;
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--pdmux-fg) 22%, transparent);
+	font-size: var(--pdmux-text-2xs);
+	font-weight: 500;
+	line-height: 18px;
+	white-space: nowrap;
+}
+
+/* "+N": not a tag's colour, the head's own ink, so it never reads as one more tag. */
+.pdmux-pane-tag-more {
+	background: transparent;
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--pdmux-fg) 50%, transparent);
+	color: var(--pdmux-fg);
+	font-variant-numeric: tabular-nums;
 }
 
 .pdmux-pane-title-icon,
@@ -2391,13 +2482,6 @@ button.pdmux-card-pane:focus-visible {
 
 .pdmux-pane-separator {
 	flex: none;
-	color: var(--pdmux-muted);
-}
-
-.pdmux-pane-target {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
 	color: var(--pdmux-muted);
 }
 
@@ -2433,7 +2517,9 @@ button.pdmux-card-pane:focus-visible {
 	flex: none;
 }
 
-@container (max-width: 360px) {
+/* 420px, not 360: with a display name and tags in the line, "Input target" at 390px left the name 20px
+   (2026-12-13, the detached window at phone width). The icon says it; the words are in its name. */
+@container (max-width: 420px) {
 	.pdmux-pane-state-label {
 		display: none;
 	}

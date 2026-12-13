@@ -40,6 +40,7 @@
 	import SplitHandle from '../../src/components/SplitHandle.svelte';
 	import TerminalGrid from '../../src/components/TerminalGrid.svelte';
 	import TerminalTargetPicker from '../../src/components/TerminalTargetPicker.svelte';
+	import { terminalPalette } from '../../src/adapters/terminal-surface.js';
 
 	const NOW = Date.now();
 	/**
@@ -97,6 +98,42 @@
 	const lostT = lost === 'ko' ? (key: string, fallback: string): string => lostWords[key] ?? fallback
 		: missing === 'ko' ? (key: string, fallback: string): string => missingWords[key] ?? fallback
 		: activityQuery === 'ko' ? activityT : undefined;
+	// --- ?screen=panehead ---------------------------------------------------------------------
+	const paneHeadWidth = Number(query.get('w') ?? 420);
+	const paneHeadTheme = (['pdmux', 'dracula', 'light'] as const).find((name) => name === query.get('theme')) ?? 'pdmux';
+	const paneHeadPalette = terminalPalette(paneHeadTheme);
+	const paneHeadSlab = query.get('slab') === '0' ? false : { background: paneHeadPalette.background ?? '#2b2b2b', foreground: paneHeadPalette.foreground ?? '#d2d2d2', dark: paneHeadTheme !== 'light' };
+	const paneHeadTagCount = Number(query.get('tags') ?? 6);
+	const paneHeadNameLength = Number(query.get('name') ?? 64);
+	const paneHeadTags = [
+		{ name: 'production-eu-west-1', color: '#e11d48' },
+		{ name: 'on-call', color: '#f59e0b' },
+		{ name: 'customer-facing-checkout', color: '#16a34a' },
+		{ name: 'blue-green', color: '#2563eb' },
+		{ name: 'canary-5-percent', color: '#7c3aed' },
+		{ name: 'needs-review-before-friday', color: '#0f172a' },
+	].slice(0, paneHeadTagCount);
+	const paneHeadHosts: GridHost[] = [
+		{ id: 'h1', name: 'alpha', online: true, sessions: [
+			// One session per tone a head can carry beside its name, so the head's text is measured in each.
+			{ name: 'deploy-api-gateway', attached: 1, windows: 1, activity: { state: 'busy', source: 'hook', profile: 'claude', model: 'Opus 5.5', effort: 'xhigh', since } },
+			{ name: 'main', attached: 1, windows: 1, activity: { state: 'waiting', source: 'hook', profile: 'claude', model: 'Opus 5.5', effort: 'xhigh', since } },
+			{ name: 'build', attached: 1, windows: 1, activity: { state: 'idle', source: 'hook', profile: 'codex', model: 'GPT-6.2-Sol', effort: 'high', since } },
+			{ name: 'spare', attached: 1, windows: 1, activity: { state: 'draft', source: 'hook', profile: 'opencode', since } },
+		] },
+	];
+	const paneHeadSlot = (id: string, session: string, extra: Partial<TerminalLayout['slots'][number] & object> = {}) => ({ id, hostId: 'h1', kind: 'attach' as const, session, backend: 'tmux' as const, ...extra });
+	let paneHeadLayout = $state<TerminalLayout>({
+		...defaultLayout(),
+		mode: 'split4',
+		focusId: 'p1',
+		slots: [
+			paneHeadSlot('p1', 'deploy-api-gateway', { label: 'Checkout API release train for the european storefront and its payment webhooks'.repeat(2).slice(0, paneHeadNameLength), ...(paneHeadTags.length ? { tags: paneHeadTags } : {}) }),
+			paneHeadSlot('p2', 'main'),
+			paneHeadSlot('p3', 'build'),
+			paneHeadSlot('p4', 'spare', { label: 'Spare', tags: [{ name: 'idle', color: '#64748b' }, { name: 'lab', color: '#0ea5e9' }] }),
+		],
+	});
 	const mode = split === 'split2' || split === 'split4' || split === 'split9' ? split : 'split4';
 	const defaultSlots = buildDefaultSlots(hosts, { pad: 2 });
 	let layout = $state<TerminalLayout>({
@@ -628,6 +665,24 @@
 				rowsOrder = next;
 			}}
 			onOpenPane={() => {}}
+		/>
+	</div>
+{:else if screen === 'panehead'}
+	<!--
+		`?screen=panehead&w=<pane width>&theme=pdmux|dracula|light&tags=<0-6>&name=<chars>&slab=0`: the
+		terminal grid as the desktop draws it (a slab, 2x2) with the longest head there is. Pane one is
+		focused and carries a display name of `name` characters and `tags` long tags; pane two is a
+		session waiting for a person; pane three is plain; pane four has a short name and two tags.
+		Every pane is `w` wide, so the head is measured at the width the spec asks for.
+	-->
+	<div class="pdmux" data-harness="panehead" style="width:{paneHeadWidth * 2 + 1}px;height:360px;display:flex;flex-direction:column">
+		<TerminalGrid
+			layout={paneHeadLayout}
+			hosts={paneHeadHosts}
+			{adapter}
+			sweepMs={0}
+			slab={paneHeadSlab}
+			onFocus={(slotId) => (paneHeadLayout = focusSlot(paneHeadLayout, slotId))}
 		/>
 	</div>
 {:else if screen === 'tree'}

@@ -43,6 +43,7 @@
 	import FocusIcon from '@lucide/svelte/icons/focus';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import ActivityIcon from './ActivityIcon.svelte';
+	import { fitPaneTags } from '../pane-tags.js';
 	import { activityMeta as metaOf, activityWord as wordOf } from '../activity.js';
 	import { type Translate, translator } from '../i18n.js';
 	import type { TerminalPaneActionContext } from '../types.js';
@@ -263,6 +264,46 @@
 	);
 	// A bare shell dies with its connection, so the label warns before you rely on it.
 	const ephemeral = $derived(slot.kind === 'shell');
+	/**
+	 * The head is one line, so the tags are what gives way (see `fitPaneTags`). The widths are what
+	 * the chips measure when drawn, never a character count: `tagFit` holds the room the head left
+	 * and the natural width of every chip, and `visibleTags` is the whole chips that fit.
+	 */
+	const paneTags = $derived(slot.tags ?? []);
+	let tagsBox = $state<HTMLElement | null>(null);
+	let tagFit = $state<{ room: number; widths: number[]; more: number } | null>(null);
+	const TAG_GAP = 4;
+	const tagLayout = $derived(
+		tagFit && tagFit.widths.length === paneTags.length ? fitPaneTags(tagFit.widths, tagFit.room, TAG_GAP, tagFit.more) : null,
+	);
+	const visibleTags = $derived(tagLayout ? paneTags.slice(0, tagLayout.shown) : paneTags);
+	const hiddenTagCount = $derived(paneTags.length - visibleTags.length);
+	const tagsText = $derived(paneTags.length ? tr('pdmux.pane.tags', 'Tags: {tags}').replace('{tags}', paneTags.map((tag) => tag.name).join(', ')) : '');
+	$effect(() => {
+		const box = tagsBox;
+		const count = paneTags.length;
+		if (!box || count === 0) {
+			tagFit = null;
+			return;
+		}
+		const measure = box.querySelector<HTMLElement>('[data-pdmux-tags-measure]');
+		if (!measure) return;
+		const read = (): void => {
+			const chips = [...measure.children] as HTMLElement[];
+			const more = chips.pop();
+			const widths = chips.map((chip) => chip.getBoundingClientRect().width);
+			const room = box.clientWidth;
+			const next = { room, widths, more: more ? more.getBoundingClientRect().width : 0 };
+			if (!tagFit || tagFit.room !== next.room || tagFit.more !== next.more || tagFit.widths.length !== widths.length || tagFit.widths.some((width, i) => width !== widths[i])) tagFit = next;
+		};
+		read();
+		// A test renderer without layout has no observer; it has no widths to react to either.
+		if (typeof ResizeObserver === 'undefined') return;
+		const observer = new ResizeObserver(read);
+		observer.observe(box);
+		observer.observe(measure);
+		return () => observer.disconnect();
+	});
 	/**
 	 * The active pane: the one whose keystrokes go somewhere.
 	 *
@@ -885,6 +926,19 @@
 	});
 </script>
 
+<!--
+	The pane's name: the display name when the person set one (the session's own name then follows
+	in the muted colour), else the session's name. One element each, so the line is the same shape
+	with and without a display name.
+-->
+{#snippet paneName()}
+	{#if slot.label}
+		<span class="pdmux-pane-alias pdmux-pane-name" style:--pdmux-name-length={slot.label.length} title={slot.label}>{slot.label}</span><span class="pdmux-pane-target pdmux-pane-original">{targetName}</span>
+	{:else}
+		<span class="pdmux-pane-target pdmux-pane-name" style:--pdmux-name-length={targetName.length}>{targetName}</span>
+	{/if}
+{/snippet}
+
 <div
 	class="pdmux pdmux-pane"
 	class:pdmux-unreachable={!reachable && !connectionLost && !updating}
@@ -907,10 +961,10 @@
 		class="pdmux-pane-head"
 		role="toolbar"
 		tabindex="-1"
-		aria-label={label}
-		title={reachable
+		aria-label={tagsText ? `${label} · ${tagsText}` : label}
+		title={(reachable
 			? tr('pdmux.pane.headerHintZoom', 'Click to zoom or restore · drag to move')
-			: tr('pdmux.pane.unreachable', 'This host is not reachable')}
+			: tr('pdmux.pane.unreachable', 'This host is not reachable')) + (tagsText ? `\n${tagsText}` : '')}
 		onpointerdown={headerDown}
 	>
 		<span class="pdmux-pane-heading">
@@ -920,13 +974,13 @@
 					<!-- The same number the list's row shows, so that number has something to point at. -->
 					<span class="pdmux-pane-number" data-pdmux-pane-number>{index + 1}</span>
 					{#if activityView?.ai}<SparklesIcon class="pdmux-pane-title-icon" aria-hidden="true" />{:else}<SquareTerminalIcon class="pdmux-pane-title-icon" aria-hidden="true" />{/if}
-					<span class="pdmux-pane-target">{targetName}</span><span class="pdmux-pane-host">{hostName}</span>
+					{@render paneName()}<span class="pdmux-pane-host">{hostName}</span>
 				{:else}
 				<SquareTerminalIcon class="pdmux-pane-title-icon" aria-hidden="true" />
 				<span class="pdmux-pane-index">#{index + 1}</span>
 				<span class="pdmux-pane-host">{hostName}</span><span class="pdmux-pane-separator" aria-hidden="true"
 					>·</span
-				><span class="pdmux-pane-target">{targetName}</span>
+				>{@render paneName()}
 				{/if}
 				{#if ephemeral}
 				{#if warning}{@render warning()}{:else}<span
@@ -937,12 +991,20 @@
 					><TriangleAlertIcon aria-hidden="true" /></span
 				>{/if}{/if}
 			</span>
-			{#if slot.label || slot.tags?.length}
-				<span class="pdmux-pane-presentation">
-					{#if slot.label}<span class="pdmux-pane-alias" title={slot.label}>{slot.label}</span>{/if}
-					{#each slot.tags ?? [] as tag}
-						<span class="pdmux-pane-tag" title={tag.name} style:background-color={tag.color} style:color={terminalTagForeground(tag.color, tag.textColor)}>{tag.name}</span>
-					{/each}
+			{#if paneTags.length}
+				<span class="pdmux-pane-tags" bind:this={tagsBox} data-pdmux-tags data-pdmux-tags-ready={tagLayout ? 'true' : undefined}>
+					<span class="pdmux-pane-tags-row" data-pdmux-tags-row>
+						{#each visibleTags as tag (tag.name + tag.color)}
+							<span class="pdmux-pane-tag" style:background-color={tag.color} style:color={terminalTagForeground(tag.color, tag.textColor)}>{tag.name}</span>
+						{/each}
+						{#if hiddenTagCount > 0 && tagLayout?.more}
+							<span class="pdmux-pane-tag pdmux-pane-tag-more" data-pdmux-tags-more role="img" aria-label={tagsText} title={tagsText}>+{hiddenTagCount}</span>
+						{/if}
+					</span>
+					<!-- Every chip at its natural width, drawn off screen: the fit is decided from these. -->
+					<span class="pdmux-pane-tags-measure" data-pdmux-tags-measure aria-hidden="true">
+						{#each paneTags as tag (tag.name + tag.color)}<span class="pdmux-pane-tag-probe">{tag.name}</span>{/each}<span class="pdmux-pane-tag-probe pdmux-pane-tag-more">+{paneTags.length}</span>
+					</span>
 				</span>
 			{/if}
 			</span>

@@ -293,7 +293,9 @@ test.describe("[TC-PDUI-264] the terminals are one dark slab with 28px heads", (
     await page.screenshot({ path: test.info().outputPath("1440-slab-light.png") });
     expect(probe.pageTheme).toContain("light");
     expect(probe.slab).toBe(true);
-    expect(probe.headLuminance, "a head is light on a light page").toBeLessThan(0.05);
+    // The focused head is the terminal's ink mixed in at 25% (luminance about 0.08 on the default
+    // theme); a head that followed the light page would be near 0.9.
+    expect(probe.headLuminance, "a head is dark on a light page").toBeLessThan(0.12);
     for (const height of probe.heads) expect(height).toBe(28);
     expect(probe.gap, "space between the cells").toBeLessThanOrEqual(1);
     // The slab runs to the region's edges: the first cell starts at the toolbar's bottom.
@@ -426,10 +428,10 @@ test.describe("[TC-PDUI-266] a pane's actions show on hover, keyboard focus or i
   });
 });
 
-test.describe("[TC-PDUI-267] the head and the terminal are one surface in the terminal's colours", () => {
+test.describe("[TC-PDUI-267] the head is a bar in the terminal's own colours, one step off the terminal", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("the head wears the terminal theme, the focused head one step lighter, the rule from the same mix", async ({ page, request }) => {
+  test("the head is the terminal's ink mixed into its surface, the focused head a further step, the rule from the same ink", async ({ page, request }) => {
     await mockAppearance(page, { theme: "light", locale: "en" });
     await page.addInitScript(() => localStorage.setItem("mode-watcher-mode", "light"));
     const panes = await twoPanes(page, request);
@@ -448,8 +450,11 @@ test.describe("[TC-PDUI-267] the head and the terminal are one surface in the te
       });
     await expect(panes!.other.locator(".xterm-viewport")).toHaveCount(1);
     const dark = await colours();
-    // Measured before (2026-12-12): the body #2b2b2b under a #09090b head.
-    expect(dark.head, "the head is not the terminal's background").toBe(dark.body);
+    // Measured before (2026-12-12): the body #2b2b2b under a #09090b head. Since 2026-12-13 an
+    // unfocused head is 14% ink over the surface, so it is NOT the terminal's own colour (it was, and
+    // three of four heads in a 2x2 grid could not be told from the terminal above them);
+    // `[TC-NEW-A2]` measures the contrast ratios on every built-in theme.
+    expect(dark.head, "the head is a bar, not the terminal's own colour").not.toBe(dark.body);
     expect(dark.focusedHead).not.toBe(dark.head);
     expect(dark.rule).not.toBe(dark.head);
     expect(dark.dark).toBe(true);
@@ -466,7 +471,7 @@ test.describe("[TC-PDUI-267] the head and the terminal are one surface in the te
       await expect(panes!.other.locator(".xterm-viewport")).toHaveCount(1);
       await expect.poll(async () => (await colours()).dark).toBe(false);
       const light = await colours();
-      expect(light.head).toBe(light.body);
+      expect(light.head).not.toBe(light.body);
       expect(light.head).not.toBe(dark.head);
     } finally {
       await page.evaluate((id) => localStorage.removeItem(`pdmux:terminal-preferences:${id}`), user.user.id);

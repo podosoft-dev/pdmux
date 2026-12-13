@@ -367,6 +367,7 @@
       "more": "패널 작업 더 보기",
       "retarget": "대상 변경",
       "shell": "셸",
+      "tags": "태그: {tags}",
       "unreachable": "이 호스트에 연결할 수 없습니다",
       "reconnecting": "다시 연결하는 중…",
       "zoom": "확대 전환",
