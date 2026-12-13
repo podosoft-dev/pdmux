@@ -306,7 +306,8 @@ acceptable. It runs the Claude Code CLI once, headless, on a host and reads its 
 - **Flags.** The CLI is run with `-p`, `--output-format json`, `--json-schema`,
   `--permission-prompts none` (anything that would prompt is denied, so the run cannot hang on a
   question) and, when set, `--model`. They are the ones Claude Code 2.1.345 lists in
-  `claude --help`.
+  `claude --help`, and the flags and the answer's fields were checked against a real run of
+  Claude Code 2.1.345 on 2026-12-13.
 
 ## 4. Choosing a session
 

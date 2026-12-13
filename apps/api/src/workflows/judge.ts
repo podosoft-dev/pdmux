@@ -26,8 +26,9 @@ export function judgeSchema(ids: readonly string[]): string {
 }
 
 /**
- * The arguments, nothing else. These are the flags Claude Code 2.1.345 lists in
- * `claude --help` (checked 2026-12-13): `-p/--print`, `--output-format json` ("single
+ * The arguments, nothing else. The flags and the result fields read below were checked against
+ * a real run of Claude Code 2.1.345 on 2026-12-13 (fixtures/judge-result.json), not only
+ * against `claude --help`, which lists: `-p/--print`, `--output-format json` ("single
  * result"), `--json-schema <schema>` ("JSON Schema for structured output"),
  * `--permission-prompts none` ("anything that would prompt is denied automatically") and
  * `--model`. The prompt is not here: it goes on standard input, where `ps` cannot see it.

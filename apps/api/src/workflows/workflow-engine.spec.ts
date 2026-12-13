@@ -29,6 +29,8 @@ import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workfl
 import { approvalDecided, EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, requiredTier, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { nodeActs, stepActs } from "./run-acts";
+import { readVerdict } from "./judge";
+import realJudgeResult from "./fixtures/judge-result.json";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
 
 const ORG = "personal:owner";
@@ -2478,6 +2480,14 @@ describe("[TC-PDFLOW-064] agent.judge asks the CLI once and branches on its answ
     const padding = "x".repeat(40_000);
     await h.answer(0, answered({ type: "result", result: JSON.stringify({ choice: "accept", reason: "Fine" }), padding, total_cost_usd: "free" }));
     expect((await h.steps(runId)).get("judge")).toMatchObject({ status: "succeeded", branch: "accept", output: { choice: "accept", costUsd: null } });
+  });
+
+  it("reads the result of a real run of Claude Code 2.1.345 (recorded 2026-12-13)", () => {
+    const stdout = JSON.stringify(realJudgeResult);
+    const expected = { ok: true as const, choice: "yes", reason: realJudgeResult.structured_output.reason, costUsd: 0.0058469, durationMs: 2121 };
+    expect(readVerdict({ exitCode: 0, stdout }, ["yes", "no"])).toEqual(expected);
+    const { structured_output: _dropped, ...withoutStructured } = realJudgeResult;
+    expect(readVerdict({ exitCode: 0, stdout: JSON.stringify(withoutStructured) }, ["yes", "no"])).toEqual(expected);
   });
 
   it("fails with its own code when the CLI errors, exits non-zero, names a choice that is not listed, or gives no answer", async () => {
