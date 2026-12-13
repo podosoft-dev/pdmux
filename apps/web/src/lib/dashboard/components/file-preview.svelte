@@ -5,13 +5,15 @@
   import type { Translate } from "@pdmux/ui";
   import { Button } from "#lib/components/ui/button/index.js";
   import { getI18n } from "#lib/i18n/index.js";
-  import type { FilePreview } from "../files-dock.svelte";
+  import type { FilePreview } from "../file-preview-loader.svelte";
   import type { FsFileView } from "../types";
   import { filesApi } from "../api";
   import MarkdownPreview from "./markdown-preview.svelte";
 
-  let { preview, file, loading, mode, hostId, t, onOpenFile }: {
+  let { preview, file, loading, mode, hostId, line = null, t, onOpenFile }: {
     preview: FilePreview; file: FsFileView | null; loading: boolean; mode: string; hostId: string;
+    /** A line to scroll to and mark in the text view (a terminal link's `:12`). */
+    line?: number | null;
     t?: Translate; onOpenFile: (path: string) => void;
   } = $props();
   const i18n = getI18n();
@@ -36,7 +38,7 @@
 {:else if preview.kind === "markdown" && mode === "preview" && file && !file.error && !file.binary}
   <MarkdownPreview {file} {hostId} {onOpenFile} />
 {:else if preview.kind === "text" || preview.kind === "markdown"}
-  <BlobView blob={file} {loading} {t} />
+  <BlobView blob={file} {loading} {line} {t} />
 {:else if preview.kind === "image"}
   <img class="mx-auto block max-h-full max-w-full object-contain" src={preview.url} alt={preview.path.split("/").pop()} onerror={() => failed = true} data-testid="file-preview-image" />
 {:else if preview.kind === "pdf"}
