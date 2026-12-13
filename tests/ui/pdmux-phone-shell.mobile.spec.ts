@@ -20,6 +20,12 @@ const { defaultBrowserType: _engine, ...iphone } = devices["iPhone 13"];
 void _engine;
 test.use({ ...iphone, locale: "ko-KR" });
 
+// A measured box can come back as 43.99997 for a 44px target (sub-pixel noise), so allow half a pixel.
+const TOUCH_TARGET_MIN = 43.5;
+function expectTouchTarget(size: number, message: string): void {
+  expect(size, message).toBeGreaterThanOrEqual(TOUCH_TARGET_MIN);
+}
+
 interface HostRow { id: string; online: boolean; enabled: boolean }
 
 let saved: SavedLayout | null = null;
@@ -95,7 +101,7 @@ test("[TC-PDWEB-089] a phone's tabs are the places and the terminal header holds
   await expect(sheet.getByTestId("phone-add-terminal")).toBeVisible();
   const rows = await sheet.locator("[data-pdmux-phone-session], [data-testid$='-sheet'], [data-testid='phone-add-terminal']").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height));
   expect(rows.length).toBeGreaterThanOrEqual(3);
-  expect(Math.min(...rows), "a sheet row under 44px").toBeGreaterThanOrEqual(44);
+  expectTouchTarget(Math.min(...rows), "a sheet row under 44px");
   await sheet.getByTestId("phone-toggle-git-sheet").click();
   await expect(shell).toHaveAttribute("data-view", "git");
   await expect(sheet).toBeHidden();
@@ -131,7 +137,7 @@ test("[TC-PDWEB-089] with workflows switched on the bar has four places, each a 
   expect(tabs.map((tab) => tab.id)).toEqual(["shell-tab-home", "shell-tab-terminal", "shell-tab-workflows", "shell-tab-hosts"]);
   for (const tab of tabs) {
     expect(tab.height, `${tab.id} is under 52px`).toBeGreaterThanOrEqual(52);
-    expect(tab.width, `${tab.id} is under 44px wide`).toBeGreaterThanOrEqual(44);
+    expectTouchTarget(tab.width, `${tab.id} is under 44px wide`);
     expect(tab.clear, `${tab.id} is covered`).toBe(true);
   }
   await page.getByTestId("shell-tab-workflows").click();
@@ -195,14 +201,14 @@ test("[TC-PDWEB-113] the session sheet's rows have the list's menu: rename in pl
   // session manager, which is gone.
   await expect(trigger).toBeVisible();
   const box = (await trigger.boundingBox())!;
-  expect(Math.min(box.width, box.height), "the row's menu is under 44px").toBeGreaterThanOrEqual(44);
+  expectTouchTarget(Math.min(box.width, box.height), "the row's menu is under 44px");
 
   await trigger.click();
   const menu = page.getByTestId("session-menu");
   for (const id of ["session-menu-rename", "session-menu-output", "session-menu-terminate"]) {
     const item = menu.getByTestId(id);
     await expect(item, `${id} is not in the sheet's menu`).toBeVisible();
-    expect((await item.boundingBox())!.height, `${id} is under 44px`).toBeGreaterThanOrEqual(44);
+    expectTouchTarget((await item.boundingBox())!.height, `${id} is under 44px`);
   }
   await page.screenshot({ path: test.info().outputPath("sheet-menu.png") });
 
