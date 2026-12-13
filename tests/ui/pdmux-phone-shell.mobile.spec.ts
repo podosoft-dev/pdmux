@@ -4,6 +4,7 @@ import { ready } from "../helpers/hydration";
 import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
 import { readLayout, seedSoloPane, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
 import { inAnyLanguage, text } from "../helpers/catalogue";
+import { mockHost } from "../helpers/fleet";
 
 /**
  * The phone's shell after the 2026-12 redesign (B): four places in the tab bar (home, terminals,
@@ -308,19 +309,28 @@ test("[TC-PDWEB-136] while the relay reconnects the header keeps the session's n
     { name: "on-call", color: "#2563eb" },
     { name: "customer-facing", color: "#2563eb" },
   ];
+  // The session's own name and its host, with no display name and no tags: a listed session on a host
+  // that answers, so the header draws the host beside the name. Measured before the fix (2026-12-13,
+  // the rebuilt stack): at 320 the name had 63 of its 79px beside a 7px stub of a 91px host; at 390
+  // the name was cut by 1px while the host kept 62px.
+  const listed = { name: "nightly-build", backend: "native" as const, sessionId: "00000000-0000-4000-8000-0000000000f3", attached: 0, windows: 1 };
+  const answering = mockHost("tablet-grid-host", { agentVersion: "1.5.0", agentVersionState: "current", sessions: [listed] });
   const cases = [
-    { label: "Checkout API release train for the storefront", tags },
-    { label: undefined, tags: [] },
+    { label: "Checkout API release train for the storefront", tags, slot: { hostId: host!.id, kind: "new", session: workerSession() } },
+    { label: undefined, tags: [], slot: { hostId: answering.id as string, kind: "attach", backend: "native", session: listed.name, sessionId: listed.sessionId } },
   ];
   for (const language of ["en", "ko"] as const) {
     await page.context().addCookies([{ name: "locale", value: language, url: baseURL! }]);
     for (const shape of cases) {
-      const slot = { id: "phone-shell", hostId: host!.id, kind: "new", session: workerSession(), ...(shape.label ? { label: shape.label, tags: shape.tags } : {}) };
+      if (shape.label) await page.unroute("**/api/hosts");
+      else await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [answering] }) : route.fallback()));
+      const slot = { id: "phone-shell", ...shape.slot, ...(shape.label ? { label: shape.label, tags: shape.tags } : {}) };
       await writeLayout(request, { name: saved?.name ?? "default", isDefault: true, payload: { mode: "split4", page: 0, slots: [slot], focusId: slot.id, zoomId: null } });
       for (const [width, height] of [[390, 844], [320, 568]] as const) {
         await page.setViewportSize({ width, height });
         await ready(page, "/terminals");
-        const where = `${language} ${width}px ${shape.tags.length ? "named and tagged" : "session name"}`;
+        const where = `${language} ${width}px ${shape.tags.length ? "named and tagged" : "session and host"}`;
+        if (!shape.label) await expect(page.getByTestId("phone-session-name")).toHaveText(listed.name);
         const notice = page.getByTestId("phone-notice");
         await expect(notice, `${where}: no reconnecting notice to measure`).toBeVisible({ timeout: 20_000 });
         await expect(notice).toHaveAttribute("title", text(language, "dash.terminal.reconnecting"));
@@ -333,7 +343,13 @@ test("[TC-PDWEB-136] while the relay reconnects the header keeps the session's n
           const drawn = [...element.querySelectorAll("*")].filter((node) => !node.closest("[data-tags-measure]") && node.getClientRects().length > 0);
           return {
             name: name.getBoundingClientRect().width,
-            nameWhole: name.scrollWidth <= name.clientWidth + 0.5,
+            // Whole: as wide as its measured text (`scrollWidth` rounds, and hid a 0.3px cut that drew an ellipsis).
+            nameWhole: name.scrollWidth <= name.clientWidth + 0.5 && name.getBoundingClientRect().width >= (element.querySelector("[data-tags-measure] [data-probe='name']")?.getBoundingClientRect().width ?? 0) - 0.1,
+            nameNatural: element.querySelector("[data-tags-measure] [data-probe='name']")?.getBoundingClientRect().width ?? name.scrollWidth,
+            host: (() => {
+              const host = element.querySelector<HTMLElement>("[data-testid='phone-session-host']");
+              return host && host.getClientRects().length > 0 ? { width: host.getBoundingClientRect().width, natural: host.scrollWidth } : null;
+            })(),
             form: notice.getAttribute("data-form"),
             noticeCut: words.some((word) => word.scrollWidth > word.clientWidth + 0.5),
             noticeRight: notice.getBoundingClientRect().right,
@@ -348,6 +364,11 @@ test("[TC-PDWEB-136] while the relay reconnects the header keeps the session's n
         expect(probe.noticeCut, `${where}: the notice is cut (form ${probe.form})`).toBe(false);
         expect(probe.noticeRight, `${where}: the notice runs out of the line`).toBeLessThanOrEqual(probe.right + 0.5);
         if (shape.tags.length) expect(probe.chips, `${where}: the tags are gone, not even "+N"`).toBeGreaterThanOrEqual(1);
+        if (!shape.label) {
+          // The name before the host: whole while the host has room to give, and the host is not a stub.
+          expect(probe.nameWhole, `${where}: the name is cut to ${probe.name.toFixed(1)}px of ${probe.nameNatural.toFixed(1)}px beside a ${(probe.host?.width ?? 0).toFixed(1)}px host`).toBe(true);
+          if (probe.host) expect(probe.host.width, `${where}: the host is a ${probe.host.width.toFixed(1)}px stub of ${probe.host.natural}px`).toBeGreaterThanOrEqual(Math.min(47.5, probe.host.natural));
+        }
         expect(probe.outside.filter((name) => !name.includes("text-muted-foreground")), `${where}: drawn outside the head`).toEqual([]);
         expect(probe.label, `${where}: the button's name carries the notice`).toContain(text(language, "dash.terminal.reconnecting"));
       }

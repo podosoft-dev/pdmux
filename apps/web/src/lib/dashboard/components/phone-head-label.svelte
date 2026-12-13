@@ -3,7 +3,9 @@
    * The phone header's line after the session icon: the name, the host (without tags), the tags, the
    * chevron and a connection notice. How the line is shared is decided by `fitPaneHead` from
    * `@pdmux/ui`, the function the pane's own head uses, over widths measured from probes: the name
-   * keeps its share and never goes under its 64px floor, the tags are whole chips and "+N", and the
+   * keeps its share and never goes under its 64px floor, the host gets what the whole name leaves and
+   * is not drawn under its 48px floor (it, not the name, takes what widths round over the room), the
+   * tags are whole chips and "+N", and the
    * notice steps down in whole forms (sentence, word, icon) before the name gives a pixel. The chevron
    * is the one mark that may go, and only to keep the name at its floor and "+N".
    *
@@ -41,6 +43,7 @@
   const text = $derived(fmt(i18n.t.pdmux.pane.tags, { tags: tags.map((tag) => tag.name).join(", ") }));
   const showHost = $derived(tags.length === 0 && host !== "");
   const noticeForm = $derived(fit?.form ?? "full");
+  const hostDrawn = $derived(showHost && (!fit || fit.hostMax >= 1));
 
   $effect(() => {
     const element = box;
@@ -65,6 +68,8 @@
         tagGap: TAG_GAP,
         activity: notice ? { full: ICON + 6 + width("notice"), word: ICON + 6 + width("notice-word"), icon: ICON } : null,
         spare: [ICON],
+        // The host is in the sheet too: it gets what the whole name leaves, or goes (as without a notice).
+        hostAfterName: true,
       });
       const same =
         fit &&
@@ -85,9 +90,11 @@
 </script>
 
 <span class="relative flex h-5 min-w-0 flex-1 items-center gap-2 overflow-hidden" bind:this={box} data-testid="phone-session-label">
-  <span class="text-foreground min-w-0 truncate text-sm leading-5 font-medium" style:max-width={fit ? `${fit.nameMax + 1}px` : undefined} data-testid="phone-session-name">{name}</span>
-  {#if showHost && (!fit || fit.hostMax >= 1)}
-    <span class="text-muted-foreground min-w-0 truncate text-xs leading-5" style:max-width={fit ? `${fit.hostMax + 1}px` : undefined} data-testid="phone-session-host">{host}</span>
+  <!-- With the host drawn, the host takes what the widths round over the room: its basis is its fitted
+       width (flex shrinks from the content width, so a max-width alone left the overflow to the name). -->
+  <span class={["text-foreground min-w-0 truncate text-sm leading-5 font-medium", hostDrawn && "shrink-0"]} style:max-width={fit ? `${fit.nameMax + 1}px` : undefined} data-testid="phone-session-name">{name}</span>
+  {#if hostDrawn}
+    <span class="text-muted-foreground min-w-0 truncate text-xs leading-5" style:max-width={fit ? `${fit.hostMax + 1}px` : undefined} style:flex-basis={fit ? `${fit.hostMax + 1}px` : undefined} data-testid="phone-session-host">{host}</span>
   {/if}
   {#if tags.length > 0}
     <span class="relative h-[18px] shrink-0 overflow-hidden" style:width={fit ? `${fit.tagsWidth}px` : "0px"} data-testid="phone-session-tags" data-tags-ready={fit ? "true" : undefined}>

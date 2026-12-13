@@ -70,6 +70,27 @@ describe('[TC-PDUI-276] fitPaneHead gives way in the agreed order', () => {
 		const order = ['full', 'word', 'icon'];
 		for (let i = 1; i < forms.length; i += 1) expect(order.indexOf(forms[i]!)).toBeGreaterThanOrEqual(order.indexOf(forms[i - 1]!));
 	});
+	it('never draws the host under its floor: it goes, and its room goes to the name', () => {
+		// A phone's header while the relay reconnects (2026-12-13): the host was 7px of its 91px.
+		const plain: PaneHeadMeasure = { ...base, room: 160, fixed: 16, fixedCount: 1, labelGap: 8, gap: 8, name: 79, original: 0, host: 91, chips: [], more: 0, activity: { full: 230, word: 110, icon: 16 }, spare: [16] };
+		for (const room of [110, 130, 150, 170, 200, 250]) {
+			for (const hostAfterName of [false, true]) {
+				const fit = fitPaneHead({ ...plain, room, hostAfterName });
+				if (fit.hostMax > 0) expect(fit.hostMax, `room ${room}`).toBeGreaterThanOrEqual(48);
+			}
+		}
+	});
+	it('with the host after the name, the name is whole before the host gets a pixel', () => {
+		const plain: PaneHeadMeasure = { ...base, room: 160, fixed: 16, fixedCount: 1, labelGap: 8, gap: 8, name: 79, original: 0, host: 91, chips: [], more: 0, activity: { full: 230, word: 110, icon: 16 }, spare: [16], hostAfterName: true };
+		// 320px: the caption leaves less than the name and the host's floor; the host goes, then the chevron.
+		expect(fitPaneHead({ ...plain, room: 126 })).toMatchObject({ nameMax: 79, hostMax: 0 });
+		// 390px: the name is whole and the host has the rest.
+		const wide = fitPaneHead({ ...plain, room: 196 });
+		expect(wide.nameMax).toBe(79);
+		expect(wide.hostMax).toBeGreaterThanOrEqual(48);
+		// The grid's default keeps the host's floor beside a name cut to its share.
+		expect(fitPaneHead({ ...plain, room: 196, hostAfterName: false, name: 200 }).hostMax).toBeGreaterThanOrEqual(48);
+	});
 	it('does not draw tags in a head with none', () => {
 		expect(fitPaneHead({ ...base, chips: [], more: 0 })).toMatchObject({ shown: 0, more: false, tagsWidth: 0 });
 	});

@@ -67,6 +67,12 @@ export interface PaneHeadMeasure {
 	 * They are the last to give way: only when the name at its floor and "+N" do not fit beside them.
 	 */
 	spare?: readonly number[];
+	/**
+	 * The host ranks below the whole name: it gets what the name leaves, or is not drawn (a phone's
+	 * header, where the host is also in the session sheet). By default the host keeps its floor beside a
+	 * name cut to its share (a grid, where panes of several hosts sit side by side).
+	 */
+	hostAfterName?: boolean;
 }
 
 export interface PaneHeadFit {
@@ -105,7 +111,14 @@ export function fitPaneHead(m: PaneHeadMeasure): PaneHeadFit {
 		return { ...fit, result: { ...fit.result, spared } };
 	});
 	// The fewest spares gone that keeps the name's floor and "+N"; failing that, the name's floor alone.
-	const chosen = tries.find((fit) => fit.keeps) ?? tries.find((fit) => fit.keepsName) ?? tries[tries.length - 1]!;
+	let chosen = tries.find((fit) => fit.keeps) ?? tries.find((fit) => fit.keepsName) ?? tries[tries.length - 1]!;
+	// The name outranks the marks: a mark also goes when that is what draws the name whole (a phone's
+	// header at 320px cut the name by 1px beside its chevron), and never at the cost of a tag.
+	if (chosen.result.nameMax < m.name - 0.5) {
+		const kept = chosen.result;
+		const whole = tries.slice(tries.indexOf(chosen) + 1).find(({ result }) => result.nameMax >= m.name - 0.5 && result.shown >= kept.shown && result.more === kept.more);
+		if (whole) chosen = whole;
+	}
 	return chosen.result;
 }
 
@@ -178,8 +191,14 @@ function fitLine(m: PaneHeadMeasure, form: ActivityForm | null): { result: PaneH
 	const overhead = labelWidth(nameOne, kept, hostOne) - nameOne - hostOne;
 	const avail = captionRoom - tagsPart(tagsWidth) - overhead;
 	const nameKeeps = (tags.shown > 0 || tags.more) && !nameAtFloor ? share(captionRoom) : floorName;
-	const nameMax = Math.min(m.name, Math.max(nameKeeps, avail - hostMin));
-	const hostMax = Math.max(0, Math.min(m.host, avail - nameMax));
+	let nameMax = Math.min(m.name, Math.max(nameKeeps, m.hostAfterName ? avail : avail - hostMin));
+	let hostMax = Math.max(0, Math.min(m.host, avail - nameMax));
+	// ⚠ NEVER A STUB (2026-12-13): a host under its floor is not drawn, and its room and its gap go to
+	// the name. A phone's header drew 7px of a 91px host beside a name cut to 63 of its 79px.
+	if (m.host > 0 && hostMax < Math.min(m.host, PANE_HOST_FLOOR) - 0.5) {
+		hostMax = 0;
+		nameMax = Math.min(m.name, Math.max(nameMax, avail + m.labelGap));
+	}
 	const keepsName = labelWidth(floorName, 0, 0) <= captionRoom;
 	const keeps = keepsName && (hasTags ? tags.shown > 0 || tags.more : true);
 	return { result: { form, original, nameMax, hostMax, shown: tags.shown, more: tags.more, tagsWidth, spared: 0 }, keeps, keepsName };
