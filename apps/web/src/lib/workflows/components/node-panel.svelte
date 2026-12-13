@@ -483,8 +483,8 @@
       {#each rows as row, index (index)}
         <div class="grid gap-1.5 rounded-md border p-2" data-testid="workflow-choice-row">
           <div class="flex items-center gap-2">
-            <Input class="w-24 shrink-0 font-mono text-xs" aria-label={copy.sheet.choiceId} value={row.id} disabled={!editable} oninput={(event) => setChoice(index, "id", event.currentTarget.value)} data-testid="workflow-choice-id" />
-            <Input class="min-w-0 flex-1" aria-label={copy.sheet.choiceLabel} placeholder={row.id} value={row.label ?? ""} disabled={!editable} oninput={(event) => setChoice(index, "label", event.currentTarget.value)} data-testid="workflow-choice-label" />
+            <Input class="min-w-0 flex-1 basis-0 font-mono text-xs" aria-label={copy.sheet.choiceId} value={row.id} disabled={!editable} oninput={(event) => setChoice(index, "id", event.currentTarget.value)} data-testid="workflow-choice-id" />
+            <Input class="min-w-0 flex-1 basis-0" aria-label={copy.sheet.choiceLabel} placeholder={row.id} value={row.label ?? ""} disabled={!editable} oninput={(event) => setChoice(index, "label", event.currentTarget.value)} data-testid="workflow-choice-label" />
             {#if editable}
               <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(copy.sheet.removeChoice, { label: row.label || row.id })} onclick={() => removeChoice(index)}>
                 <XIcon class="size-4" aria-hidden="true" />
