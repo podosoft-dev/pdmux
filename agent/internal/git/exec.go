@@ -93,6 +93,13 @@ type CallOptions struct {
 	// OK lists exit codes that count as success; nil means {0}. `diff --no-index`
 	// exits 1 when the files differ, which is the normal result there.
 	OK []int
+	// Config is `name=value` settings for this call alone (`git -c`), which win
+	// over the repository's own: a check turns off what a repository could
+	// make git run (fsmonitor, a remote's upload-pack).
+	Config []string
+	// Code, when set, receives the exit code: a caller that lists several in OK
+	// needs to know which one it got.
+	Code *int
 }
 
 // Runner runs one read-only git call in a fixed repository.
@@ -141,8 +148,15 @@ func NewRunnerWithBinary(repo, gitBin string) Runner {
 		// them a plain `git status` refreshes the index and takes
 		// `.git/index.lock`, which collides with the human's own `git commit`.
 		// That is a real failure path, not a theoretical one.
-		argv := append([]string{"--no-optional-locks", "-C", repo}, args...)
+		argv := []string{"--no-optional-locks", "-C", repo}
+		for _, setting := range options.Config {
+			argv = append(argv, "-c", setting)
+		}
+		argv = append(argv, args...)
 		result := sys.Run(ctx, gitBin, argv, sys.Options{TimeoutMs: timeout, Env: environ()})
+		if options.Code != nil {
+			*options.Code = result.Code
+		}
 
 		ok := options.OK
 		if len(ok) == 0 {

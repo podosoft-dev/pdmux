@@ -2031,7 +2031,9 @@
       "timeLimitMinutes": "When nobody answers in time, the run goes on along the “When time runs out” branch, without an answer and without granting anything. Leave it empty to wait up to seven days and then fail.",
       "remindAfterMinutes": "Sends the approval's notice again to the same people, with the same buttons, while nobody has answered.",
       "remindTimes": "From 1 to 10. More than one needs the minutes between them.",
-      "max": "1 to 10. A step that asks to go again on the last pass ends the group as out of passes."
+      "max": "1 to 10. A step that asks to go again on the last pass ends the group as out of passes.",
+      "since": "The step that prompted the session. Only what the session did after that prompt counts.",
+      "rules": "Each rule passes or fails on its own. The run continues on one branch: does not pass if any rule failed, no record if the host could not tell, else passes."
     },
     "fields": {
       "cron": "Schedule (cron)",
@@ -2091,7 +2093,9 @@
       "comment": "Comment",
       "prompt": "What to ask",
       "choices": "Answers it may choose",
-      "max": "Most passes"
+      "max": "Most passes",
+      "since": "Counts from",
+      "rules": "Rules"
     },
     "values": {
       "want": {
@@ -2194,6 +2198,9 @@
       "timeout": "When time runs out",
       "done": "When done",
       "exhausted": "When out of passes",
+      "pass": "When it passes",
+      "fail": "When it does not pass",
+      "no-record": "When there is no record",
       "no-result": "When there is no result"
     },
     "nodeTypes": {
@@ -2236,6 +2243,10 @@
       "session.screen": {
         "label": "Read the screen",
         "description": "Reads what the session shows."
+      },
+      "session.check": {
+        "label": "Check what the session did",
+        "description": "Asks the session's host whether the CLI ran the commands you name after a prompt, and how its git folder stands. Goes on when it passes, when it does not, or when the host has no record. It catches mistakes; it is not a security boundary."
       },
       "lease.release": {
         "label": "Release the session",
@@ -2360,6 +2371,9 @@
       "REPEAT_ENTRY": "A repeat group starts every pass at one step: exactly one step inside must have nothing inside leading to it.",
       "REPEAT_IN_CLEANUP": "A clean-up cannot run a repeat group.",
       "TEMPLATE_UNKNOWN_REPEAT": "A repeat group's pass is read only inside the group or after it.",
+      "CHECK_PATTERN_INVALID": "The host cannot run this pattern: it is too long or too big, or it uses lookahead, lookbehind, backreferences or atomic groups.",
+      "CHECK_SINCE_REQUIRED": "Rules about what ran count from a prompt: choose the step that sent it.",
+      "CHECK_SINCE_INVALID": "Choose a step before this one that starts, prompts or answers the same session.",
       "TASK_OUTCOME_NAME": "An outcome's name starts with a lowercase letter and holds lowercase letters, digits and dashes. It cannot be a branch every task has, such as no-result or idle.",
       "TASK_PATTERN_INVALID": "This pattern cannot be used: it is not a regular expression, it is too long, or matching it could take too long (a repeated group with a repeat or a choice inside, a back-reference, or more than 3 repeats).",
       "TASK_RESULT_UNSET": "This setting is for a task that reads a result file. Choose how the result is read first, or clear it.",
@@ -2786,6 +2800,73 @@
     "search": "Find a workflow",
     "noMatch": "No workflow matches.",
     "canvasLoading": "Drawing the graph…",
+    "checkRule": {
+      "add": "Add rule",
+      "remove": "Remove rule {id}",
+      "id": "Rule ID",
+      "kind": "Kind",
+      "kinds": {
+        "ran": "Ran and succeeded",
+        "didNot": "Did not run",
+        "git": "Git state"
+      },
+      "tool": "Tool",
+      "toolHint": "As the CLI names it: Bash for shell commands, or Edit, Write.",
+      "command": "Command pattern",
+      "commandHint": "A regular expression the command line must match, in RE2: no lookahead or backreferences. Empty: any call of the tool.",
+      "atLeast": "At least this many times",
+      "afterLastChange": "Only after the last file change",
+      "test": "What to check",
+      "tests": {
+        "branch": "Branch name",
+        "clean": "No uncommitted changes",
+        "ahead": "Commits ahead of a base",
+        "remoteBranch": "Branch on a remote"
+      },
+      "pattern": "Branch pattern",
+      "base": "Base",
+      "min": "At least",
+      "max": "At most",
+      "remote": "Remote",
+      "branch": "Branch",
+      "exists": "Must exist",
+      "since": "Choose the step"
+    },
+    "check": {
+      "title": "Rules",
+      "passed": "Passed",
+      "notPassed": "Did not pass",
+      "sentences": {
+        "ran": "{tool}: matching calls that succeeded: {count}.",
+        "not-run": "{tool}: no matching call succeeded.",
+        "failed": "{tool}: matching calls ran and failed.",
+        "not-after-change": "{tool}: matching calls succeeded, but none after the last file change.",
+        "not-called": "{tool}: no matching call.",
+        "called": "{tool}: matching calls made: {count}.",
+        "branch-matches": "The branch name matches.",
+        "branch-differs": "The branch name does not match.",
+        "detached": "No branch is checked out.",
+        "clean": "No uncommitted changes.",
+        "dirty": "Files with uncommitted changes: {count}.",
+        "ahead-in-range": "Commits ahead of the base: {count}.",
+        "ahead-out-of-range": "Commits ahead of the base: {count}, outside the range set.",
+        "base-unknown": "The base is not in the repository.",
+        "remote-branch-present": "The remote has the branch.",
+        "remote-branch-absent": "The remote does not have the branch.",
+        "remote-unreachable": "The remote could not be reached.",
+        "not-a-repository": "The session's folder is not a git repository.",
+        "no-folder": "The session's folder could not be found.",
+        "git-failed": "git could not answer.",
+        "no-hook": "No record: the pdmux hooks are not installed for this CLI.",
+        "unsupported-cli": "No record: pdmux does not record this CLI.",
+        "prompt-not-recorded": "No record of the prompt this check counts from.",
+        "record-unreadable": "The record could not be read.",
+        "rule-invalid": "The host could not use this rule.",
+        "pattern-invalid": "The host could not use this pattern.",
+        "time-limit": "The check ran out of time.",
+        "unknown": "The host gave a reason this page does not know."
+      }
+    },
     "typeFieldHints": {
       "agent.task": {
         "text": "Say what to do and where to write the result: name {{ task.resultPath }}, the file this try writes to, and the words for its first line. For example: when you are done, write DONE, BLOCKED or REVIEW on the first line of {{ task.resultPath }}.",

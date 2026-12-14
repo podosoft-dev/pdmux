@@ -764,6 +764,32 @@ server -> agent   { type: 'localResult', result: { requestId, op, code, message,
   handled at once. An agent told `CLAIM_SESSION_NOT_FOUND` sends one fresh heartbeat and asks
   once more, and the server stores that beat before it answers.
 
+## C6-8. Session check frames (`sessionCheck` / `sessionCheckResult`)
+
+Ask the host what a session did since a prompt, as verdicts. The workflow step that sends it is
+`session.check` ([`WORKFLOWS.md`](WORKFLOWS.md) §3.9); the record it reads is in
+[`AUTOMATION.md`](AUTOMATION.md) §2.4.
+
+```
+server -> agent   { type: 'sessionCheck', check: { commandId, backend, sessionId?|tmuxId?, since?,
+                                                   rules[], timeoutMs } }
+agent  -> server  { type: 'sessionCheckResult', result: { commandId, code, message,
+                                                          verdicts[] } }
+```
+
+- `since` is the `commandId` of the dispatch whose prompt the record counts from: the agent
+  writes a mark with that id into the session's record before it pastes or presses keys.
+- `rules[]` holds 1 to 16 rules (`sessionCheckRuleSchema`): `kind` `ran`, `didNot` or `git`,
+  with the fields that kind reads. `command` and `pattern` are RE2 patterns of at most 200
+  characters; `base` and `branch` match `CHECK_REF_PATTERN`, `remote` `CHECK_REMOTE_PATTERN`.
+- `verdicts[]` has one entry per rule: `id`, `passed`, `reason` (`SESSION_CHECK_REASONS`, an
+  open string) and an optional `count`. ⚠ **Codes and counts only**: no command, path, branch
+  name or output leaves the host in a verdict or in `message`.
+- `code` is `ok` with the verdicts, or why nothing was checked (`SESSION_NOT_FOUND`,
+  `AGENT_BUSY`, `CHECK_INVALID`), an open string as a dispatch's is.
+- An agent older than 0.1.49 does not know the frame; a server checks the version first and
+  fails the step with `AGENT_TOO_OLD`.
+
 ---
 
 ## C7. HTTP response conventions

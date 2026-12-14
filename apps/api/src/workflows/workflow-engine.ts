@@ -59,7 +59,7 @@ import {
   WORKFLOW_TRIGGER_EVENTS,
   asksBeforeNothing,
 } from "@pdmux/core";
-import type { DispatchKey, ExecResult, FsDir, FsFile, MuxActivity } from "@pdmux/protocol";
+import type { DispatchKey, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
 
 import type { AuditEntry } from "../audit/audit-events";
 import type { AutomationSlots } from "../automation/automation-slots";
@@ -93,6 +93,8 @@ import type {
 import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "./agent-floor";
 import { dryNotifier, drySender, dryTracker, NotSent, type DryRunOptions } from "./dry-run";
 import { nodeActs, stepActs } from "./run-acts";
+import { checkFailure, checkOutcome, checkRequest, checkRules } from "./session-check-step";
+import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
 
 /** A run's arrival: a webhook delivery, a schedule's firing, a manual start. Deduplicated by delivery id. */
@@ -121,6 +123,8 @@ const LOAD_RECHECK_MS = 30_000;
 const EXEC_TIMEOUT_MS = 120_000;
 /** Past the agent's own deadline and the server's grace, after which a command's fate is unknown. */
 const EXEC_GRACE_MS = 60_000;
+/** Past a check's own limit before nobody answering counts: the server's wait is 5 s past it. */
+const CHECK_GRACE_MS = 30_000;
 const LEASE_TTL_MS = 30 * 60_000;
 const AUTO_RETRY_ATTEMPTS = 3;
 const AUTO_RETRY_DELAY_MS = 5_000;
@@ -289,6 +293,8 @@ export interface EngineDependencies {
     heartbeatReceivedAt(hostId: string): number | null;
   };
   exec: { run(organizationId: string, hostId: string, input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string }): Promise<ExecResult> };
+  /** Asks a host what a session did (`AgentCheckService`); absent, a `session.check` step fails saying so. */
+  checks?: { run(hostId: string, request: SessionCheckRequest): Promise<SessionCheckResult & { sent: boolean }> };
   settings: Pick<FleetSettingsService, "resolve">;
   authority: { ceilingFor(userId: string, scopeId: string): Promise<McpTier | null> };
   queue: FlowQueue;
@@ -2003,8 +2009,9 @@ export class WorkflowEngine {
   private async execute(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<StepResult> {
     if (node.type.startsWith("trigger.") || node.type === CLEANUP_ENTRY_TYPE) return done("succeeded");
     const sessionNode = node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release";
-    // `agent.judge` runs a command and sends no input to a session, so it is not held by this switch.
-    if (sessionNode && node.type !== "lease.release" && node.type !== "agent.judge" && !(await this.deps.flags.automation())) {
+    // `agent.judge` runs a command and `session.check` asks the host a question; neither sends
+    // input to a session, so neither is held by this switch.
+    if (sessionNode && node.type !== "lease.release" && node.type !== "agent.judge" && node.type !== "session.check" && !(await this.deps.flags.automation())) {
       return fail("AUTOMATION_DISABLED", "Automated input is turned off on this server");
     }
     switch (node.type) {
@@ -2022,6 +2029,8 @@ export class WorkflowEngine {
         return this.task(run, definition, node, step);
       case "session.screen":
         return this.sendToSession(run, definition, node, step, "screen", {});
+      case "session.check":
+        return this.sessionCheck(run, definition, node, step);
       case "lease.release":
         return this.releaseLease(run, definition, node);
       case "host.exec":
@@ -2772,6 +2781,70 @@ export class WorkflowEngine {
     if (result.timedOut === true) return fail("EXEC_TIMEOUT", "The command ran past its time limit", "policy", output);
     if (result.exitCode === 0) return done("succeeded", { output });
     return fail("EXIT_NONZERO", `The command exited with ${String(result.exitCode)}`, "policy", output);
+  }
+
+  /**
+   * `session.check`: asks the session's host what the session did since the request the
+   * `since` step sent, and how its git folder stands, and branches on the verdicts.
+   *
+   * ⚠ VERDICTS ONLY COME BACK. The host evaluates the rules against its own record and git;
+   * the step keeps per rule passed, a reason code and a count, never a command or a path.
+   * ⚠ THE PROMPT IS NAMED BY ITS REQUEST'S ID, NOT A TIME. The agent marks its record with the
+   * id of each request it writes into a session, so "since this prompt" compares no clock of
+   * the server's with one of the host's.
+   */
+  private async sessionCheck(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+    if (step.dispatchId) return this.awaitCheck(definition, node, step);
+    const checks = this.deps.checks;
+    if (!checks) return fail("CHECK_UNAVAILABLE", "This server does not check sessions");
+    const session = await this.held(run, definition, node);
+    if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
+    const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
+    if (!agentAtLeast(view.agentVersion, "sessionCheck")) return fail(AGENT_TOO_OLD, agentTooOldMessage("sessionCheck"));
+    let since: string | undefined;
+    if (typeof node.config.since === "string") {
+      since = (await this.sentBy(run, node.config.since)) ?? undefined;
+      if (!since) return fail("CHECK_PROMPT_NOT_SENT", `${node.config.since} sent nothing to the session in this run`);
+    }
+    const request = checkRequest(node.config, session, since);
+    const commandId = randomUUID();
+    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: commandId, hostId: session.hostId, updatedAt: this.date() });
+    if (!recorded.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
+    // ⚠ NOT AWAITED, as a command is not: the answer wakes the step.
+    void checks
+      .run(session.hostId, request)
+      .then((result) => this.finishCheck(step.id, commandId, result))
+      .catch((error: unknown) => this.logger.warn(`Record session check failed step=${step.id}: ${String(error)}`));
+    return { kind: "wait", wakeKind: "exec", wakeKey: commandId, hostId: session.hostId, deadlineAt: this.date(request.timeoutMs + CHECK_GRACE_MS) };
+  }
+
+  /** The request a step of this run sent into its session: the latest pass's, or null when it sent none. */
+  private async sentBy(run: WorkflowRun, nodeId: string): Promise<string | null> {
+    const steps = await this.repos.steps.find({ where: { runId: run.id, nodeId, status: "succeeded" } });
+    const latest = steps.filter((candidate) => candidate.dispatchId).sort((a, b) => b.pass - a.pass)[0];
+    return latest?.dispatchId ?? null;
+  }
+
+  private async finishCheck(stepId: string, commandId: string, result: SessionCheckResult & { sent: boolean }): Promise<void> {
+    const answer = { sent: result.sent, commandId: result.commandId, code: result.code, message: result.message.slice(0, 512), verdicts: result.verdicts };
+    await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { check: answer }, updatedAt: this.date() });
+    await this.wake(stepId);
+  }
+
+  private awaitCheck(definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): StepResult {
+    const answer = isRecord(step.output?.check) ? (step.output.check as unknown as SessionCheckResult & { sent: boolean }) : null;
+    if (!answer) {
+      // A check only reads, so asking again is safe; the node's retry policy decides.
+      if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) return fail("CHECK_UNANSWERED", "No answer arrived from the host", "policy");
+      return { kind: "wait", wakeKind: "exec", wakeKey: step.dispatchId, hostId: step.hostId, deadlineAt: step.deadlineAt };
+    }
+    const outcome = checkOutcome(checkRules(node.config), answer);
+    if (outcome.kind === "fail") return fail(outcome.code, outcome.message, outcome.retry);
+    // ⚠ A BRANCH WITH NO EDGE FAILS THE STEP. Falling through to the success edges would carry
+    // a check that did not pass on as if it had; failing hands it to the failure edge or a default.
+    if (outcome.branch === "pass" || hasBranchEdge(definition, node, outcome.branch)) return done("succeeded", { branch: outcome.branch, output: outcome.output });
+    const failure = checkFailure(outcome.branch, outcome.output);
+    return fail(failure.code, failure.message, "never", outcome.output);
   }
 
   /**

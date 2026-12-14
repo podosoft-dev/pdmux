@@ -3,6 +3,12 @@
 ## Unreleased
 
 - `issue.find` no longer cuts a tracker's text inside a character: text is cut on whole characters, a half of one is replaced before a step's output is stored (PostgreSQL refuses it, and the step waited out its deadline), and a step whose output still cannot be stored ends at once as `ISSUE_RESULT_UNSTORABLE`.
+- A `session.check` workflow step asks the session's host whether the coding CLI did what the
+  rules name since a prompt (tests ran and passed after the last edit, no push) and how its git
+  folder stands (branch, clean tree, commits ahead, a remote branch), and branches `pass`, `fail`
+  or `no-record`. The agent keeps a bounded record of Claude Code's tool calls fed by its hooks,
+  and only verdicts leave the host. It catches mistakes; it is not a security boundary. Needs
+  agent 0.1.49 and `hooks install` run again on the host (#58).
 - Work claims: a session can say which repository, issue, branch, paths and stage it is working
   on (`PUT /claims`, MCP `claim_set`), and pdmux shows where two sessions' paths can touch the
   same file, on the home page and as the `claim.overlap` notification. A claim is a signal, not a

@@ -172,10 +172,15 @@ export function sessionOfNode(definition: Pick<WorkflowDefinition, "nodes" | "ed
 /**
  * Output keys a step's detail does not repeat. A hand-over's `message` is the sentence the run
  * page already says above its steps, and its `from` is the edges that led into it, which only
- * the engine reads (a raw list of objects, never a sentence a person acts on).
+ * the engine reads (a raw list of objects, never a sentence a person acts on). A session check's
+ * verdicts are drawn as sentences of their own.
  */
 export function hiddenOutputKeys(nodeType: string): readonly string[] {
-  return nodeType === HANDOFF_TYPE ? ["from", "message"] : [];
+  if (nodeType === HANDOFF_TYPE) return ["from", "message"];
+  // A check's verdicts are said as one sentence per rule (`checkLines`), not as raw JSON; `check`
+  // is the host's answer as it arrived, which the engine reads once and replaces.
+  if (nodeType === "session.check") return ["verdicts", "passed", "check"];
+  return [];
 }
 
 /** What a handed-over run's page says about the hand-over. */

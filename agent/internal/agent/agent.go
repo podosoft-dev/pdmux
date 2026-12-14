@@ -256,6 +256,8 @@ type Agent struct {
 	dispatchSlots chan struct{}
 	dispatchLocks sessionLocks
 	dispatchOff   bool
+	// checkSlots bounds `sessionCheck` frames run at once; see check.go.
+	checkSlots chan struct{}
 	// temp is read-only access to the agent user's own files under the temporary folder; nil when off or unavailable.
 	temp         *fs.Temp
 	activity     *activity.Observer
@@ -370,6 +372,7 @@ func New(options Options) *Agent {
 		loginPathFn:      options.LoginPath,
 		execPathReady:    make(chan struct{}),
 		dispatchSlots:    make(chan struct{}, dispatchSlots),
+		checkSlots:       make(chan struct{}, checkSlots),
 		dispatchOff:      options.DispatchOff,
 		temp:             tempFor(options),
 		activity:         options.Activity,
@@ -776,6 +779,9 @@ func (a *Agent) onDownstream(frame protocol.DownstreamFrame) {
 		if !a.localWaits.settle(f.Result) {
 			a.logger.Debug("Local answer with nobody waiting", log.F("op", f.Result.Op), log.F("code", f.Result.Code))
 		}
+	case *protocol.SessionCheckFrame:
+		command := f.Check
+		a.spawnPass("sessionCheck", func(ctx context.Context) { a.handleSessionCheck(ctx, command) })
 	}
 }
 

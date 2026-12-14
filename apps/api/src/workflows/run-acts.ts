@@ -22,6 +22,8 @@ const LOOKS: Readonly<Record<string, (config: Record<string, unknown>) => boolea
   "host.exec": (config) => config.readOnly === true,
   // It asks a model for a verdict and changes nothing; it costs model usage, not state.
   "agent.judge": () => true,
+  // It asks a host what a session did and changes nothing.
+  "session.check": () => true,
   // GET is safe by HTTP's own definition; every other method may change the other side.
   "http.request": (config) => config.method === "GET",
   // It changes nothing anywhere: the run's end, which it causes, is announced on its own.

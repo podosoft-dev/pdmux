@@ -10,7 +10,9 @@
   import type { WorkflowNode } from "@pdmux/core";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
-  import { nodeTitle, typeLabel } from "../node-form";
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+  import CircleXIcon from "@lucide/svelte/icons/circle-x";
+  import { checkLines, nodeTitle, typeLabel } from "../node-form";
   import { ACCEPTED_KEYS, acceptedText, approvalTimeText, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, stepElapsedMs, stepShownStatus, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
@@ -73,6 +75,8 @@
   const rows = $derived(outputRows(step?.output ?? null, step?.nodeType ?? "").filter((row) => !step || (wouldSend ? shownHeldBackKey(row.key) : shownOutputKey(step.nodeType, row.key))));
   const taskOutcome = $derived(step ? taskOutcomeText(step.nodeType, step.branch, step.output, copy) : null);
   const accepted = $derived(acceptedText(step?.output ?? null, copy.runView, copy.settings.allowBypass));
+  /** A session check's verdicts, one sentence per rule; the rule's own words come from the node. */
+  const verdicts = $derived(step?.nodeType === "session.check" ? checkLines(node?.config ?? {}, step.output ?? null, copy) : []);
   const waitingWords = $derived(copy.runView.waitingFor as Record<string, string>);
 </script>
 
@@ -127,6 +131,24 @@
             {/each}
           </dl>
           {#if sendCut}<p class="text-muted-foreground text-xs" data-testid="workflow-step-would-send-cut">{sendCut}</p>{/if}
+        </div>
+      {/if}
+      {#if verdicts.length > 0}
+        <div class="grid min-w-0 gap-1">
+          <p class="text-muted-foreground text-xs font-medium uppercase">{copy.check.title}</p>
+          <ul class="grid min-w-0 gap-1 text-xs" data-testid="workflow-check-verdicts">
+            {#each verdicts as line (line.id)}
+              <li class="flex min-w-0 items-start gap-1.5" data-testid="workflow-check-verdict" data-rule-id={line.id} data-passed={line.passed}>
+                {#if line.passed}
+                  <CircleCheckIcon class="text-status-success mt-px size-3.5 shrink-0" aria-label={copy.check.passed} />
+                {:else}
+                  <CircleXIcon class="text-status-danger mt-px size-3.5 shrink-0" aria-label={copy.check.notPassed} />
+                {/if}
+                <span class="text-muted-foreground shrink-0 font-mono">{line.id}</span>
+                <span class="min-w-0 break-words">{line.text}</span>
+              </li>
+            {/each}
+          </ul>
         </div>
       {/if}
       {#if rows.length > 0}

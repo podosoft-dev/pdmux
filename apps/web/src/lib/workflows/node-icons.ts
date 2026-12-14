@@ -40,6 +40,7 @@ export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   "agent.task": ListChecksIcon,
   "agent.judge": ScaleIcon,
   "session.screen": MonitorIcon,
+  "session.check": ListChecksIcon,
   "lease.release": LogOutIcon,
   "host.exec": TerminalIcon,
   approval: UserCheckIcon,

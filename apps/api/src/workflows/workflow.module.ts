@@ -54,6 +54,7 @@ export const workflowModule: PodokitModule = {
       dispatch: pdmux.sessionDispatch,
       hosts: pdmux.hosts,
       exec: pdmux.agentExec,
+      checks: pdmux.agentChecks,
       settings: pdmux.fleetSettings,
       authority,
       queue,

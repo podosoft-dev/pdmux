@@ -36,22 +36,23 @@ import (
 type UpstreamType string
 
 const (
-	UpstreamHello            UpstreamType = "hello"
-	UpstreamHeartbeat        UpstreamType = "heartbeat"
-	UpstreamRepos            UpstreamType = "repos"
-	UpstreamTerminal         UpstreamType = "terminal"
-	UpstreamPong             UpstreamType = "pong"
-	UpstreamUpdateStatus     UpstreamType = "updateStatus"
-	UpstreamExecResult       UpstreamType = "execResult"
-	UpstreamDispatchResult   UpstreamType = "dispatchResult"
-	UpstreamFsDir            UpstreamType = "fsDir"
-	UpstreamFsFile           UpstreamType = "fsFile"
-	UpstreamFsChunk          UpstreamType = "fsChunk"
-	UpstreamFsWrote          UpstreamType = "fsWrote"
-	UpstreamFsRemoved        UpstreamType = "fsRemoved"
-	UpstreamFsResolved       UpstreamType = "fsResolved"
-	UpstreamFsTransferResult UpstreamType = "fsTransferResult"
-	UpstreamLocal            UpstreamType = "local"
+	UpstreamHello              UpstreamType = "hello"
+	UpstreamHeartbeat          UpstreamType = "heartbeat"
+	UpstreamRepos              UpstreamType = "repos"
+	UpstreamTerminal           UpstreamType = "terminal"
+	UpstreamPong               UpstreamType = "pong"
+	UpstreamUpdateStatus       UpstreamType = "updateStatus"
+	UpstreamExecResult         UpstreamType = "execResult"
+	UpstreamDispatchResult     UpstreamType = "dispatchResult"
+	UpstreamSessionCheckResult UpstreamType = "sessionCheckResult"
+	UpstreamFsDir              UpstreamType = "fsDir"
+	UpstreamFsFile             UpstreamType = "fsFile"
+	UpstreamFsChunk            UpstreamType = "fsChunk"
+	UpstreamFsWrote            UpstreamType = "fsWrote"
+	UpstreamFsRemoved          UpstreamType = "fsRemoved"
+	UpstreamFsResolved         UpstreamType = "fsResolved"
+	UpstreamFsTransferResult   UpstreamType = "fsTransferResult"
+	UpstreamLocal              UpstreamType = "local"
 )
 
 // DownstreamType discriminates server -> agent frames.
@@ -70,6 +71,7 @@ const (
 	DownstreamFileContent  DownstreamType = "fileContent"
 	DownstreamExec         DownstreamType = "exec"
 	DownstreamDispatch     DownstreamType = "dispatch"
+	DownstreamSessionCheck DownstreamType = "sessionCheck"
 	DownstreamFsList       DownstreamType = "fsList"
 	DownstreamFsRead       DownstreamType = "fsRead"
 	DownstreamFsGet        DownstreamType = "fsGet"
@@ -226,6 +228,12 @@ type DispatchResultFrame struct {
 	Result DispatchResult `json:"result"`
 }
 
+// SessionCheckResultFrame carries one session check's verdicts back to the server.
+type SessionCheckResultFrame struct {
+	Type   UpstreamType       `json:"type"`
+	Result SessionCheckResult `json:"result"`
+}
+
 // FsDirFrame carries one directory listing back to the server.
 //
 // ⚠ A FRAME OF ITS OWN, NOT A FIELD ON ReposFrame. A repository snapshot is
@@ -329,6 +337,11 @@ func (f *DispatchResultFrame) stampUpstream() UpstreamType {
 	return UpstreamDispatchResult
 }
 
+func (f *SessionCheckResultFrame) stampUpstream() UpstreamType {
+	f.Type = UpstreamSessionCheckResult
+	return UpstreamSessionCheckResult
+}
+
 func (f *UpdateStatusFrame) stampUpstream() UpstreamType {
 	f.Type = UpstreamUpdateStatus
 	return UpstreamUpdateStatus
@@ -380,6 +393,12 @@ type ExecFrame struct {
 type DispatchFrame struct {
 	Type     DownstreamType `json:"type"`
 	Dispatch AgentDispatch  `json:"dispatch"`
+}
+
+// SessionCheckFrame asks the agent to check what a session did.
+type SessionCheckFrame struct {
+	Type  DownstreamType `json:"type"`
+	Check SessionCheck   `json:"check"`
 }
 
 // TerminalDownstream wraps one browser terminal frame on its way to the PTY.
@@ -542,6 +561,11 @@ func (f *ExecFrame) stampDownstream() DownstreamType {
 func (f *DispatchFrame) stampDownstream() DownstreamType {
 	f.Type = DownstreamDispatch
 	return DownstreamDispatch
+}
+
+func (f *SessionCheckFrame) stampDownstream() DownstreamType {
+	f.Type = DownstreamSessionCheck
+	return DownstreamSessionCheck
 }
 
 func (f *TerminalDownstream) stampDownstream() DownstreamType {
@@ -905,6 +929,8 @@ func decodeUpstream(raw []byte) (UpstreamFrame, error) {
 		frame = new(ExecResultFrame)
 	case UpstreamDispatchResult:
 		frame = new(DispatchResultFrame)
+	case UpstreamSessionCheckResult:
+		frame = new(SessionCheckResultFrame)
 	case UpstreamFsResolved:
 		frame = new(FsResolvedFrame)
 	default:
@@ -938,6 +964,8 @@ func decodeDownstream(raw []byte) (DownstreamFrame, error) {
 		frame = new(ExecFrame)
 	case DownstreamDispatch:
 		frame = new(DispatchFrame)
+	case DownstreamSessionCheck:
+		frame = new(SessionCheckFrame)
 	case DownstreamTerminal:
 		frame = new(TerminalDownstream)
 	case DownstreamPing:

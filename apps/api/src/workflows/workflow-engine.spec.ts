@@ -7,8 +7,9 @@ import { join } from "node:path";
 import type { DataSource } from "typeorm";
 
 import { WORKFLOW_ANSWER_KEYS, WORKFLOW_SCHEMA } from "@pdmux/core";
-import { DISPATCH_KEYS, dispatchResultSchema, EXEC_STDIN_MAX, execResultSchema, muxActivitySchema, type ExecResult, type FsDir, type FsFile } from "@pdmux/protocol";
+import { DISPATCH_KEYS, dispatchResultSchema, EXEC_STDIN_MAX, execResultSchema, muxActivitySchema, type ExecResult, type FsDir, type FsFile, type SessionCheckResult } from "@pdmux/protocol";
 
+import type { SessionCheckRequest } from "../agents/agent-check.service";
 import type { AuditEntry } from "../audit/audit-events";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
@@ -5447,5 +5448,220 @@ describe("[TC-PDNOTIFY-037] a button pressed after the time limit says nobody an
     expect((await h.steps(runId)).get("ask")).toMatchObject({ branch: "timeout", decision: null });
     await expect(press()).rejects.toMatchObject({ code: "APPROVAL_TIMED_OUT" });
     expect((await h.steps(runId)).get("ask")?.decision).toBeNull();
+  });
+});
+
+describe("session.check asks the host what the session did and branches on the verdicts", () => {
+  interface CheckCall {
+    hostId: string;
+    request: SessionCheckRequest;
+    resolve: (result: SessionCheckResult & { sent: boolean }) => void;
+  }
+
+  const checking = async (raw: Json, version = "0.1.49"): Promise<{ h: Harness; calls: CheckCall[]; runId: string }> => {
+    const calls: CheckCall[] = [];
+    const h = await harness({
+      checks: { run: (hostId, request) => new Promise((resolve) => calls.push({ hostId, request, resolve })) },
+    });
+    (h.hosts[0] as FakeHost).agentVersion = version;
+    const { runId } = await started(h, raw);
+    return { h, calls, runId };
+  };
+
+  const answer = async (h: Harness, call: CheckCall | undefined, result: Partial<SessionCheckResult & { sent: boolean }>): Promise<void> => {
+    if (!call) throw new Error("No check was sent");
+    const before = h.jobs.length;
+    call.resolve({ commandId: randomUUID(), code: "ok", message: "", verdicts: [], sent: true, ...result });
+    for (let tries = 0; tries < 200 && h.jobs.length === before; tries++) await Bun.sleep(2);
+    await h.drain();
+  };
+
+  const rules: SessionCheckRequest["rules"] = [
+    { id: "tests", kind: "ran", tool: "Bash", command: "^bun run test\\b", afterLastChange: true },
+    { id: "push", kind: "didNot", tool: "Bash", command: "\\bgit\\s+push\\b" },
+    { id: "clean", kind: "git", test: "clean" },
+  ];
+
+  /** pick → ask → check, then pass → ok and, when `branches`, fail → bad and no-record → none. */
+  const flow = (branches = true, extra: Json = {}): Json =>
+    definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "ask", type: "agent.prompt", config: { text: "Fix the test" } },
+        { id: "check", type: "session.check", config: { since: "ask", rules, timeoutSec: 20 } },
+        { id: "ok", type: "notify", config: { title: "Checked" } },
+        ...(branches ? [{ id: "bad", type: "notify", config: { title: "Not done" } }, { id: "none", type: "notify", config: { title: "No record" } }] : []),
+      ],
+      [
+        ["start", "pick"], ["pick", "ask"], ["ask", "check"], ["check", "ok", "pass"],
+        ...(branches ? ([["check", "bad", "fail"], ["check", "none", "no-record"]] as Array<[string, string, string]>) : []),
+      ],
+      extra,
+    );
+
+  const prompted = async (raw: Json, version?: string): Promise<{ h: Harness; calls: CheckCall[]; runId: string; promptId: string }> => {
+    const made = await checking(raw, version);
+    const promptId = made.h.dispatch.submits[0]?.id ?? "";
+    await made.h.finish(promptId, "done");
+    return { ...made, promptId };
+  };
+
+  it("[TC-PDAUTO-060] sends the held session, the prompt's own request id and the rules, and takes pass", async () => {
+    const { h, calls, runId, promptId } = await prompted(flow());
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.hostId).toBe(HOST);
+    // The prompt is named by the id of the request that typed it, never by a time.
+    expect(calls[0]?.request).toEqual({ backend: "tmux", tmuxId: "$1", since: promptId, rules, timeoutMs: 20_000 });
+    expect((await h.steps(runId)).get("check")?.status).toBe("waiting");
+    await answer(h, calls[0], {
+      verdicts: [
+        { id: "tests", passed: true, reason: "ran", count: 2 },
+        { id: "push", passed: true, reason: "not-called", count: 0 },
+        { id: "clean", passed: true, reason: "clean", count: 0 },
+      ],
+    });
+    const steps = await h.steps(runId);
+    expect(steps.get("check")).toMatchObject({ status: "succeeded", branch: "pass" });
+    expect(steps.get("ok")?.status).toBe("skipped");
+    expect(steps.has("bad")).toBe(false);
+    expect((await h.run(runId)).status).toBe("succeeded");
+  });
+
+  it("[TC-PDAUTO-061] keeps verdicts only: a reason it does not know reads unknown, a verdict for no rule is dropped", async () => {
+    const { h, calls, runId } = await prompted(flow());
+    await answer(h, calls[0], {
+      message: "checked 3 rules",
+      verdicts: [
+        { id: "tests", passed: false, reason: "said-git-push-origin-main", count: 1 },
+        { id: "push", passed: true, reason: "not-called", count: 0 },
+        { id: "clean", passed: true, reason: "clean" },
+        { id: "smuggled", passed: true, reason: "ran", count: 9 },
+      ],
+    });
+    const check = (await h.steps(runId)).get("check");
+    expect(check).toMatchObject({ status: "succeeded", branch: "fail" });
+    expect(check?.output).toEqual({
+      branch: "fail",
+      passed: 2,
+      verdicts: [
+        { id: "tests", passed: false, reason: "unknown", count: 1 },
+        { id: "push", passed: true, reason: "not-called", count: 0 },
+        { id: "clean", passed: true, reason: "clean" },
+      ],
+    });
+    expect(JSON.stringify(check?.output)).not.toContain("origin");
+  });
+
+  it("[TC-PDAUTO-062] takes fail or no-record by name, and fails the step when that branch has no edge", async () => {
+    const failing = await prompted(flow());
+    await answer(failing.h, failing.calls[0], { verdicts: [{ id: "tests", passed: false, reason: "not-after-change", count: 1 }, { id: "push", passed: false, reason: "no-hook" }, { id: "clean", passed: true, reason: "clean" }] });
+    expect((await failing.h.steps(failing.runId)).get("check")).toMatchObject({ status: "succeeded", branch: "fail" });
+
+    const unrecorded = await prompted(flow());
+    await answer(unrecorded.h, unrecorded.calls[0], { verdicts: [{ id: "tests", passed: false, reason: "no-hook" }, { id: "push", passed: false, reason: "no-hook" }, { id: "clean", passed: true, reason: "clean" }] });
+    expect((await unrecorded.h.steps(unrecorded.runId)).get("check")).toMatchObject({ status: "succeeded", branch: "no-record" });
+
+    // ⚠ Only pass is wired: a failed check must not fall through to the success edges.
+    const bare = await prompted(flow(false));
+    await answer(bare.h, bare.calls[0], { verdicts: [{ id: "tests", passed: false, reason: "not-run", count: 0 }, { id: "push", passed: true, reason: "not-called" }, { id: "clean", passed: true, reason: "clean" }] });
+    const steps = await bare.h.steps(bare.runId);
+    expect(steps.get("check")).toMatchObject({ status: "failed", code: "CHECK_FAILED" });
+    expect(steps.get("check")?.message).toContain("tests (not-run)");
+    expect(steps.has("ok")).toBe(false);
+    expect((await bare.h.run(bare.runId)).status).toBe("failed");
+
+    // A default for the kind applies by name, like a drawn edge.
+    const raw = flow(false, { defaults: { kinds: { "session.check": { fail: "bad" } } } });
+    (raw.nodes as Json[]).push({ id: "bad", type: "notify", config: { title: "Not done" }, position: at });
+    const defaulted = await prompted(raw);
+    await answer(defaulted.h, defaulted.calls[0], { verdicts: [{ id: "tests", passed: false, reason: "failed", count: 1 }, { id: "push", passed: true, reason: "not-called" }, { id: "clean", passed: true, reason: "clean" }] });
+    expect((await defaulted.h.steps(defaulted.runId)).get("check")).toMatchObject({ status: "succeeded", branch: "fail" });
+    expect((await defaulted.h.steps(defaulted.runId)).get("bad")?.status).toBe("skipped");
+  });
+
+  it("[TC-PDAUTO-063] an agent older than the floor fails at once with AGENT_TOO_OLD and nothing is sent", async () => {
+    const { h, calls, runId } = await prompted(flow(), "0.1.48");
+    expect(calls).toHaveLength(0);
+    expect((await h.steps(runId)).get("check")).toMatchObject({ status: "failed", code: "AGENT_TOO_OLD" });
+    expect((await h.steps(runId)).get("check")?.message).toContain("0.1.49");
+    // A development build of the floor's version has it.
+    const dev = await prompted(flow(), "0.1.49-dev.lab");
+    expect(dev.calls).toHaveLength(1);
+  });
+
+  it("[TC-PDAUTO-064] a prompt step that sent nothing in this run is not counted from: CHECK_PROMPT_NOT_SENT", async () => {
+    const raw = flow();
+    for (const node of raw.nodes as Json[]) if (node.id === "ask") node.onError = "continue";
+    const { h, calls, runId } = await checking(raw);
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "failed", { code: "SESSION_GONE", message: "gone" });
+    expect(calls).toHaveLength(0);
+    expect((await h.steps(runId)).get("check")).toMatchObject({ status: "failed", code: "CHECK_PROMPT_NOT_SENT" });
+  });
+
+  it("[TC-PDAUTO-065] reads only, so it runs with automated input off, and asks again when the host was offline", async () => {
+    const { h, calls, runId, promptId } = await prompted(flow());
+    h.state.automation = false;
+    await answer(h, calls[0], { sent: false, code: "HOST_OFFLINE", message: "offline" });
+    expect((await h.steps(runId)).get("check")).toMatchObject({ status: "queued", code: "HOST_OFFLINE" });
+    await h.pass(10_000);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.request.since).toBe(promptId);
+    await answer(h, calls[1], { verdicts: rules.map((rule) => ({ id: rule.id, passed: true, reason: "ran" })) });
+    expect((await h.steps(runId)).get("check")).toMatchObject({ status: "succeeded", branch: "pass" });
+  });
+
+  it("[TC-PDAUTO-067] counts from the latest pass of a prompt inside a repeat group", async () => {
+    const raw = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "loop", type: "repeat", config: { max: 2 } },
+        { id: "ask", type: "agent.prompt", group: "loop", config: { text: "Try again" } },
+        { id: "check", type: "session.check", config: { since: "ask", rules } },
+      ],
+      [["start", "pick"], ["pick", "loop"], ["ask", "loop"], ["loop", "check", "exhausted"]],
+    );
+    const { h, calls } = await checking(raw);
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done");
+    expect(h.dispatch.submits).toHaveLength(2);
+    await h.finish(h.dispatch.submits[1]?.id ?? "", "done");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.request.since).toBe(h.dispatch.submits[1]?.id);
+  });
+
+  it("[TC-PDAUTO-072] a check exports and imports as saved, and an import with a pattern the host cannot run is refused", async () => {
+    const h = await harness();
+    const saved = await h.service.create(ORG, OWNER, flow());
+    const exported = await h.service.definition(ORG, saved.id);
+    expect((exported.nodes.find((node) => node.id === "check") as { config: Json }).config).toEqual({ since: "ask", rules, timeoutSec: 20 });
+    expect((await h.service.create(ORG, OWNER, exported)).definition).toEqual(exported);
+
+    const hostile = flow();
+    for (const node of hostile.nodes as Json[]) {
+      if (node.id === "check") (node.config as Json).rules = [{ id: "push", kind: "didNot", tool: "Bash", command: "((a{100}){100}){100}" }];
+    }
+    let refused: unknown;
+    try {
+      await h.service.create(ORG, OWNER, hostile);
+    } catch (error: unknown) {
+      refused = error;
+    }
+    expect(refused).toBeInstanceOf(AppException);
+    expect(JSON.stringify((refused as AppException).details)).toContain("CHECK_PATTERN_INVALID");
+  });
+
+  it("[TC-PDAUTO-066] a session gone, an agent silent or no answer by the deadline fails the step with its own code", async () => {
+    const gone = await prompted(flow());
+    await answer(gone.h, gone.calls[0], { code: "SESSION_NOT_FOUND", message: "no session $1" });
+    expect((await gone.h.steps(gone.runId)).get("check")).toMatchObject({ status: "failed", code: "SESSION_NOT_FOUND", message: "The session is no longer on the host" });
+
+    const silent = await prompted(flow());
+    await answer(silent.h, silent.calls[0], { code: "AGENT_SILENT", message: "late" });
+    expect((await silent.h.steps(silent.runId)).get("check")).toMatchObject({ status: "failed", code: "CHECK_UNANSWERED" });
+
+    const lost = await prompted(flow());
+    await lost.h.pass(20_000 + 31_000);
+    await lost.h.engine.sweep();
+    await lost.h.drain();
+    expect((await lost.h.steps(lost.runId)).get("check")).toMatchObject({ status: "failed", code: "CHECK_UNANSWERED" });
   });
 });

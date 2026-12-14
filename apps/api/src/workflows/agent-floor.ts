@@ -21,6 +21,8 @@ export const AGENT_FLOOR = {
   planBypassMode: "0.1.48-0",
   /** `exec` with `stdin`. */
   execStdin: "0.1.47-0",
+  /** `sessionCheck`, and the record of tool calls it reads. */
+  sessionCheck: "0.1.49-0",
 } as const;
 
 export type AgentFloor = keyof typeof AGENT_FLOOR;

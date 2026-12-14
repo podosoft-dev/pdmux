@@ -21,7 +21,11 @@ const historyTailRows = 60
 // annotateActivity sets what each session is doing, over one process snapshot.
 // A tmux session reports its most pressing pane.
 func annotateActivity(ctx context.Context, observer *activity.Observer, client *nativeSession.Client, sessions []protocol.MuxSession, natives map[string]nativeSession.Info) {
-	if observer == nil || len(sessions) == 0 {
+	if observer == nil {
+		return
+	}
+	if len(sessions) == 0 {
+		observer.Forget()
 		return
 	}
 	pass := observer.Begin()
@@ -48,6 +52,7 @@ func annotateActivity(ctx context.Context, observer *activity.Observer, client *
 			if list, ok := activity.ListPanes(ctx, tmux); ok {
 				for _, pane := range list {
 					panes[pane.Session] = append(panes[pane.Session], pane)
+					observer.TmuxServer(pane.Socket, pane.ServerID)
 				}
 			}
 		}
@@ -57,7 +62,7 @@ func annotateActivity(ctx context.Context, observer *activity.Observer, client *
 				continue
 			}
 			judged = append(judged, pass.Observe(activity.Target{
-				Key:      activity.TmuxKey(pane.Socket, pane.ID),
+				Key:      pane.Key(),
 				ShellPID: pane.PID,
 				// tmux keeps the last output time per window, in seconds.
 				Revision:       fmt.Sprintf("%s:%d:%d:%t", pane.Activity, pane.CursorX, pane.CursorY, pane.InMode),

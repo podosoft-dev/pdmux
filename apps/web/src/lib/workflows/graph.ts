@@ -11,6 +11,7 @@
  * without a browser.
  */
 import {
+  CHECK_SHELL_TOOL,
   CLEANUP_ENTRY_TYPE,
   CLEANUP_STEP_TYPES,
   cleanupEntryOf,
@@ -105,6 +106,9 @@ export function defaultConfig(type: string, words?: NodeWords): Record<string, u
         outcomes: [{ name: "done", pattern: "^DONE\\b" }, { name: "blocked", pattern: "^BLOCKED\\b" }],
         ...(words?.taskNudge ? { nudge: words.taskNudge } : {}),
       };
+    case "session.check":
+      // One rule to fill in: a shell command that ran and succeeded, the check's usual question.
+      return { rules: [{ id: "rule1", kind: "ran", tool: CHECK_SHELL_TOOL }] };
     case "condition":
       return { op: "eq" };
     case "delay":

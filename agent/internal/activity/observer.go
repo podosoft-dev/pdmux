@@ -1,6 +1,8 @@
 package activity
 
 import (
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -67,6 +69,10 @@ type Observer struct {
 	// launches are the screens dispatches started a program on, per terminal
 	// key: their rows are not the program's (stale.go).
 	launches map[string]*launchMark
+	// prunedAt is when the tool records last lost the files nobody wrote for a day.
+	prunedAt time.Time
+	// servers is the tmux server last seen on each socket (TmuxServer).
+	servers map[string]string
 }
 
 type window struct{ from, to time.Time }
@@ -111,7 +117,47 @@ func NewObserver(options Options) *Observer {
 	o.started = o.now()
 	o.own = make(map[string][]window)
 	o.launches = make(map[string]*launchMark)
+	o.servers = make(map[string]string)
 	return o
+}
+
+// TmuxServer tells the observer which tmux server answers on socket now
+// (ServerIdentity). The first time, and whenever it is another server than
+// before, the records of every other server on that socket go: one socket has
+// one server at a time, so their sessions no longer exist. Without this they
+// stayed until nobody had written them for a day, and before the server was a
+// part of the key, a new session took them over (TmuxKey).
+func (o *Observer) TmuxServer(socket, server string) {
+	if o.hooks == nil || socket == "" || server == "" {
+		return
+	}
+	o.mu.Lock()
+	known := o.servers[socket] == server
+	o.servers[socket] = server
+	o.mu.Unlock()
+	if known || privateDir(o.hooks.Dir) != nil {
+		return
+	}
+	entries, err := os.ReadDir(o.hooks.Dir)
+	if err != nil {
+		return
+	}
+	ours, current := TmuxSocketPrefix(socket), TmuxKey(socket, server, "")
+	records := ToolRecord{Dir: o.hooks.Dir}
+	for _, entry := range entries {
+		key, kind := strings.TrimSuffix(entry.Name(), ".tools"), "tools"
+		if key == entry.Name() {
+			key, kind = strings.TrimSuffix(entry.Name(), ".json"), "json"
+		}
+		if key == entry.Name() || !strings.HasPrefix(key, ours) || strings.HasPrefix(key, current) {
+			continue
+		}
+		if kind == "tools" {
+			_ = records.Remove(key)
+		} else {
+			_ = o.hooks.Remove(key)
+		}
+	}
 }
 
 // Profiles are the AI profiles this observer judges with.
@@ -246,19 +292,44 @@ func (o *Observer) Begin() *Pass {
 }
 
 // End forgets sessions not seen for a while.
-func (p *Pass) End() {
-	p.o.mu.Lock()
-	defer p.o.mu.Unlock()
-	for key, memory := range p.o.memory {
-		if p.at.Sub(memory.seen) > forgetAfter {
-			delete(p.o.memory, key)
+func (p *Pass) End() { p.o.forget(p.at) }
+
+// Forget is End for a pass with no sessions to judge: the sessions this
+// observer saw are gone, and so, in time, are their records.
+func (o *Observer) Forget() { o.forget(o.now()) }
+
+func (o *Observer) forget(at time.Time) {
+	var gone []string
+	o.mu.Lock()
+	for key, memory := range o.memory {
+		if at.Sub(memory.seen) > forgetAfter {
+			delete(o.memory, key)
+			gone = append(gone, key)
 		}
 	}
-	for key, mark := range p.o.launches {
+	for key, mark := range o.launches {
 		// A launch whose program was never read: a start that failed.
-		if !mark.used && p.at.Sub(mark.at) > forgetAfter {
-			delete(p.o.launches, key)
+		if !mark.used && at.Sub(mark.at) > forgetAfter {
+			delete(o.launches, key)
 		}
+	}
+	prune := at.Sub(o.prunedAt) > time.Hour
+	if prune {
+		o.prunedAt = at
+	}
+	o.mu.Unlock()
+	if o.hooks == nil {
+		return
+	}
+	// A terminal this observer saw and no longer sees is gone, and its tool
+	// record with it. Only keys it saw: another agent on this host may watch
+	// terminals this one never lists.
+	records := ToolRecord{Dir: o.hooks.Dir}
+	for _, key := range gone {
+		_ = records.Remove(key)
+	}
+	if prune {
+		records.Prune(at)
 	}
 }
 

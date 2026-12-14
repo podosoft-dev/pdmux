@@ -341,6 +341,18 @@ describe("[TC-PDFLOW-069] a heartbeat's receipt time is when it arrived, not whe
   });
 });
 
+describe("[TC-PDAUTO-071] a session check's answer goes to the check waiting on it, with the host that sent it", () => {
+  it("[TC-PDAUTO-071] hands the result and the sending host to the checks", async () => {
+    const ctx = build();
+    const host = await ctx.hosts.create(ORG, { label: "checked" });
+    const settled: Array<[string, string]> = [];
+    ctx.ingest.setChecks({ settle: (hostId, result) => void settled.push([hostId, result.commandId]) });
+    const result = { commandId: "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b", code: "ok", message: "", verdicts: [{ id: "push", passed: true, reason: "not-called", count: 0 }] };
+    expect(await ctx.ingest.handle(host.id, { type: "sessionCheckResult", result })).toEqual({ ok: true, type: "sessionCheckResult" });
+    expect(settled).toEqual([[host.id, result.commandId]]);
+  });
+});
+
 describe("[TC-PDCOORD-025] each heartbeat's sessions reach the work claims", () => {
   it("[TC-PDCOORD-025] hands the claims the beat's sessions, and a failing check costs the host nothing", async () => {
     const ctx = build();

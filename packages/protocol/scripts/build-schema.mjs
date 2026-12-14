@@ -84,6 +84,8 @@ const CONSTANT_NAMES = [
 	// The agent cuts notice text and batches to these; over any of them the whole
 	// heartbeat is rejected.
 	'SESSION_NOTICE_CAPS',
+	// The agent keeps a session's tool record to these and refuses a check past them.
+	'SESSION_CHECK_LIMITS',
 	'TERMINAL_WS_PATH',
 ];
 

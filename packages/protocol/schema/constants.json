@@ -24,6 +24,14 @@
   },
   "MIN_SUPPORTED_AGENT": "0.1.0-0",
   "PROTOCOL_VERSION": 1,
+  "SESSION_CHECK_LIMITS": {
+    "ahead": 10000,
+    "calls": 500,
+    "command": 2000,
+    "hours": 24,
+    "pattern": 200,
+    "rules": 16
+  },
   "SESSION_NOTICE_CAPS": {
     "bodyMaxChars": 400,
     "maxPerHeartbeat": 16,

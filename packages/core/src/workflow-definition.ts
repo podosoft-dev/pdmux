@@ -19,6 +19,7 @@ import {
 	ISSUE_PROJECT_PATTERN,
 	ISSUE_STATUS_PATTERN,
 } from './issue-tracker.js';
+import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblems, ruleReadsRecord } from './session-check.js';
 import { templatePaths } from './workflow-template.js';
 import {
 	TASK_FIELD_PATTERN,
@@ -154,7 +155,9 @@ export type WorkflowFieldKind =
 	/** A whole number from `min` to `max`, or a list of 1 to `maxLength` of them. */
 	| 'choices'
 	/** `agent.task`: 1 to `maxLength` outcomes `{ name, pattern }`, each a branch of the node (`taskPatternIssue`). */
-	| 'taskOutcomes';
+	| 'taskOutcomes'
+	/** `session.check`: 1 to `maxLength` rules (`checkRuleProblems`); each id once. */
+	| 'checkRules';
 
 export interface WorkflowField {
 	kind: WorkflowFieldKind;
@@ -446,6 +449,21 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		branches: taskBranches,
 	},
 	'session.screen': { trigger: false, session: true, fields: { session: { kind: 'sessionRef' } } },
+	// Asks the session's host what the session did since a prompt (`since`, an agent.start,
+	// agent.prompt or agent.answer before it on the same session) and what its git folder looks
+	// like. Sends nothing to the session. `pass`, `fail`, or `no-record` when the host has no
+	// record to answer from (`sessionCheckBranch`).
+	'session.check': {
+		trigger: false,
+		session: true,
+		fields: {
+			session: { kind: 'sessionRef' },
+			since: { kind: 'string', maxLength: 64, pattern: ID_PATTERN },
+			rules: { kind: 'checkRules', required: true, maxLength: CHECK_LIMITS.rules },
+			timeoutSec: { kind: 'number', min: 1, max: CHECK_LIMITS.timeoutSec },
+		},
+		branches: () => [...SESSION_CHECK_BRANCHES],
+	},
 	'lease.release': { trigger: false, session: true, fields: { session: { kind: 'sessionRef' } } },
 	'host.exec': {
 		trigger: false,
@@ -1109,6 +1127,29 @@ function parseField(
 			});
 			return;
 		}
+		case 'checkRules': {
+			if (!Array.isArray(value) || value.length === 0 || value.length > max) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must list 1 to ${max} rules`, at);
+				return;
+			}
+			const seen = new Set<string>();
+			value.forEach((rule, index) => {
+				const rulePath = `${fieldPath}[${index}]`;
+				if (!isRecord(rule)) {
+					issues.add(rulePath, 'FIELD_INVALID', 'A rule is { id, kind, … }', at);
+					return;
+				}
+				unknownKeys(rule, checkRuleFields(rule.kind, rule.test), rulePath, issues, at);
+				for (const problem of checkRuleProblems(rule)) {
+					issues.add(problem.field === null ? rulePath : `${rulePath}.${problem.field}`, problem.code, problem.message, at);
+				}
+				if (typeof rule.id === 'string') {
+					if (seen.has(rule.id)) issues.add(`${rulePath}.id`, 'DUPLICATE_ID', `Rule ${rule.id} appears twice`, at);
+					seen.add(rule.id);
+				}
+			});
+			return;
+		}
 		case 'localized': {
 			if (!isRecord(value) || Object.keys(value).length > max) {
 				issues.add(fieldPath, 'FIELD_INVALID', `${name} maps at most ${max} languages to their words`, at);
@@ -1664,6 +1705,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);
 		if (node.type === TASK_TYPE) taskIssues(node.config, path, at, issues);
 		if (node.type === 'approval') approvalTimingIssues(node, path, at, issues);
+		if (node.type === 'session.check') checkSinceIssues(graph, node, byId, ancestors, path, at, issues);
 		if (node.type === 'condition' && node.config.op !== 'exists' && node.config.right === undefined) {
 			issues.add(`${path}.right`, 'FIELD_REQUIRED', 'right is required for this operator', at);
 		}
@@ -1705,6 +1747,43 @@ function taskIssues(config: Record<string, unknown>, path: string, at: { nodeId:
 		if (parsed.ok && !parsed.paths.some(([root]) => root === 'task')) {
 			issues.add(`${path}.text`, 'TASK_PATH_UNNAMED', 'Name {{ task.resultPath }} in the prompt, so the CLI knows where to write its result', at);
 		}
+	}
+}
+
+/** The steps a `session.check` may count from: the ones that write into the session. */
+export const CHECK_SINCE_TYPES = ['agent.start', 'agent.prompt', 'agent.answer'] as const;
+
+/**
+ * A `session.check`'s `since`: required when a rule reads the record of tool calls, and then
+ * a step that writes into the same session and runs before the check. The host counts from
+ * the request that step sent, so neither clock is compared with the other.
+ */
+function checkSinceIssues(
+	graph: WorkflowGraph,
+	node: WorkflowNode,
+	byId: ReadonlyMap<string, WorkflowNode>,
+	ancestors: ReadonlySet<string>,
+	path: string,
+	at: { nodeId: string },
+	issues: Issues,
+): void {
+	const since = node.config.since;
+	const rules = Array.isArray(node.config.rules) ? node.config.rules : [];
+	if (since === undefined) {
+		if (rules.some((rule) => isRecord(rule) && ruleReadsRecord(rule))) {
+			issues.add(`${path}.since`, 'CHECK_SINCE_REQUIRED', 'A ran or didNot rule counts from a prompt: name the step that sent it (since)', at);
+		}
+		return;
+	}
+	if (typeof since !== 'string') return;
+	const step = byId.get(since);
+	if (!step || !(CHECK_SINCE_TYPES as readonly string[]).includes(step.type) || !ancestors.has(since)) {
+		issues.add(`${path}.since`, 'CHECK_SINCE_INVALID', `${since} is not an ${CHECK_SINCE_TYPES.join(', ')} step that runs before this node`, at);
+		return;
+	}
+	const mine = sessionNodeOf(graph, node);
+	if (mine !== null && sessionNodeOf(graph, step) !== mine) {
+		issues.add(`${path}.since`, 'CHECK_SINCE_INVALID', `${since} works on another session`, at);
 	}
 }
 

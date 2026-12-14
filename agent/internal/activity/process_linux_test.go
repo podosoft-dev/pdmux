@@ -5,6 +5,8 @@ package activity
 import (
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -42,6 +44,26 @@ func TestParentOf(t *testing.T) {
 		}
 		if _, ok := ParentOf(1 << 30); ok {
 			t.Error("a process that does not exist has a parent")
+		}
+	})
+}
+
+func TestServerIdentity(t *testing.T) {
+	t.Run("[TC-PDAUTO-076] a server is its pid and its start, so a pid used again is another server", func(t *testing.T) {
+		// Field 22 is starttime; the name before it holds spaces and parentheses.
+		stat := []byte("4100 (tmux: server (x)) S 1 4100 4100 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 987654 9000 300")
+		if started, ok := startField(stat); !ok || started != "987654" {
+			t.Fatalf("start %q %v", started, ok)
+		}
+		if _, ok := startField([]byte("4100 (tmux) S 1 4100")); ok {
+			t.Fatal("a short line gave a start")
+		}
+		self := ServerIdentity(os.Getpid())
+		if !strings.HasPrefix(self, strconv.Itoa(os.Getpid())+".") || self != ServerIdentity(os.Getpid()) {
+			t.Fatalf("identity %q", self)
+		}
+		if ServerIdentity(0) != "" {
+			t.Fatal("no pid named a server")
 		}
 	})
 }

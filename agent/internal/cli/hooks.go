@@ -24,8 +24,8 @@ import (
 // 2.1.340, Codex 0.175): a settings file with an event its CLI does not know
 // may be refused as a whole, taking the person's other settings with it.
 //
-// Claude Code's `Interrupt` and `StopFailure` are in gatedHookEvents, not
-// here: they go in only for a CLI new enough to know them.
+// Claude Code's `Interrupt`, `StopFailure` and `PostToolUseFailure` are in
+// gatedHookEvents, not here: they go in only for a CLI new enough to know them.
 var hookEvents = map[string][]string{
 	"claude": {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Notification", "Stop", "SessionEnd"},
 	"codex":  {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "Interrupt", "SessionEnd"},
@@ -45,8 +45,15 @@ var hookEvents = map[string][]string{
 //
 // Without them a turn that ends in an API error or an interruption sends no
 // end event, and the hook keeps saying busy (activity.judgeAI).
+//
+// `PostToolUseFailure` is how a tool call that failed ends: measured with
+// 2.1.346, a shell command that exits non-zero sends it and no PostToolUse.
+// Without it a session check reads a failed call as one whose outcome is
+// unknown (internal/check). The changelog first names it in 2.1.119 (its
+// `duration_ms`); its arrival is not listed, so 2.1.119 is the earliest
+// version known to have it.
 var gatedHookEvents = map[string][]gatedHookEvent{
-	"claude": {{Name: "StopFailure", Since: "2.1.78"}, {Name: "Interrupt", Since: "2.1.335"}},
+	"claude": {{Name: "StopFailure", Since: "2.1.78"}, {Name: "PostToolUseFailure", Since: "2.1.119"}, {Name: "Interrupt", Since: "2.1.335"}},
 }
 
 type gatedHookEvent struct{ Name, Since string }

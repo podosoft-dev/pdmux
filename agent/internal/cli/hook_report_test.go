@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -82,7 +81,7 @@ func TestHookReportStates(t *testing.T) {
 				t.Errorf("%s with no settings file: %s, want absent", id, got)
 			}
 		}
-		if got := counts(programOf(t, before, "claude")); got != "00/10" {
+		if got := counts(programOf(t, before, "claude")); got != "00/11" {
 			t.Errorf("an absent claude counts %s, want 00/10", got)
 		}
 		if opencode := programOf(t, before, "opencode"); opencode.Found != nil || opencode.Expected != nil {
@@ -99,7 +98,7 @@ func TestHookReportStates(t *testing.T) {
 			}
 		}
 
-		// One event taken out of claude's settings leaves it partial, 9 of 10.
+		// One event taken out of claude's settings leaves it partial, 10 of 11.
 		path := filepath.Join(home, ".claude", "settings.json")
 		data, _ := os.ReadFile(path)
 		mangled := strings.Replace(string(data), `"SessionEnd"`, `"SessionEndGone"`, 1)
@@ -110,7 +109,7 @@ func TestHookReportStates(t *testing.T) {
 			t.Fatal(err)
 		}
 		partial := programOf(t, look(t, reporter, versions), "claude")
-		if partial.State != HookPartial || counts(partial) != "09/10" {
+		if partial.State != HookPartial || counts(partial) != "10/11" {
 			t.Errorf("claude with one event missing: %s %s", partial.State, counts(partial))
 		}
 
@@ -123,12 +122,12 @@ func TestHookReportStates(t *testing.T) {
 			t.Errorf("claude with a broken file: %+v", unreadable)
 		}
 
-		// A settings file with only somebody else's hooks has none of ours: absent, 0 of 10.
+		// A settings file with only somebody else's hooks has none of ours: absent, 0 of 11.
 		if err := os.WriteFile(path, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"notify-send done"}]}]}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		others := programOf(t, look(t, reporter, versions), "claude")
-		if others.State != HookAbsent || counts(others) != "00/10" {
+		if others.State != HookAbsent || counts(others) != "00/11" {
 			t.Errorf("claude with only somebody else's hooks: %s %s", others.State, counts(others))
 		}
 
@@ -153,7 +152,7 @@ func TestHookReportStates(t *testing.T) {
 		// The CLI was updated; no settings file moved. The new events are missing.
 		versions["claude"] = "2.1.346"
 		updated := programOf(t, look(t, reporter, versions), "claude")
-		if updated.State != HookPartial || counts(updated) != "08/10" {
+		if updated.State != HookPartial || counts(updated) != "08/11" {
 			t.Fatalf("claude 2.1.346 with the old install: %s %s", updated.State, counts(updated))
 		}
 		// No version in the agent's look of the installed CLIs: an install that
@@ -199,7 +198,7 @@ func TestHookReportStates(t *testing.T) {
 					t.Errorf("status %q, report installed", line)
 				}
 			case HookPartial:
-				if !strings.Contains(line, "partial (9 of 10 events)") || counts(program) != "09/10" {
+				if !strings.Contains(line, "partial (10 of 11 events)") || counts(program) != "10/11" {
 					t.Errorf("status %q, report %s", line, counts(program))
 				}
 			default:
@@ -246,53 +245,29 @@ func TestHookReportStates(t *testing.T) {
 	})
 }
 
-func TestHookSettingsLimits(t *testing.T) {
-	versions := map[string]string{"claude": "2.1.346"}
-	claudeOf := func(t *testing.T, reporter *HookReporter) protocol.HookProgram {
-		t.Helper()
-		return programOf(t, look(t, reporter, versions), "claude")
-	}
-	withTimeout := func(t *testing.T, what string, fn func()) {
-		t.Helper()
-		done := make(chan struct{})
-		go func() { defer close(done); fn() }()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s hung the reader", what)
-		}
-	}
+// settingsVersions is the CLI the settings limits are read for.
+var settingsVersions = map[string]string{"claude": "2.1.346"}
 
-	t.Run("[TC-PDAGENT-194] a FIFO in the settings path is unknown and does not hang the loop", func(t *testing.T) {
-		reporter, home := reporterIn(t, versions)
-		path := filepath.Join(home, ".claude", "settings.json")
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := syscall.Mkfifo(path, 0o600); err != nil {
-			t.Skipf("no FIFOs here: %v", err)
-		}
-		withTimeout(t, "a FIFO", func() {
-			if got := claudeOf(t, reporter); got.State != HookUnknown || got.Found != nil {
-				t.Errorf("claude behind a FIFO: %+v", got)
-			}
-		})
-		// A writer that is there and has written a valid file's worth: the
-		// handle is still not a regular file, whatever it yields.
-		writer, err := os.OpenFile(path, os.O_RDWR, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer writer.Close()
-		if _, err := writer.WriteString("{}"); err != nil {
-			t.Fatal(err)
-		}
-		withTimeout(t, "a FIFO with a writer", func() {
-			if got := claudeOf(t, reporter); got.State != HookUnknown {
-				t.Errorf("claude behind a FIFO that holds valid JSON: %+v", got)
-			}
-		})
-	})
+// claudeOf is what one look reports of Claude Code.
+func claudeOf(t *testing.T, reporter *HookReporter) protocol.HookProgram {
+	t.Helper()
+	return programOf(t, look(t, reporter, settingsVersions), "claude")
+}
+
+// withTimeout fails the test when fn has not returned in five seconds.
+func withTimeout(t *testing.T, what string, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); fn() }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s hung the reader", what)
+	}
+}
+
+func TestHookSettingsLimits(t *testing.T) {
+	versions := settingsVersions
 
 	t.Run("[TC-PDAGENT-194] a settings file over 1 MiB is unknown, one at the cap is read", func(t *testing.T) {
 		reporter, home := reporterIn(t, versions)
@@ -316,60 +291,6 @@ func TestHookSettingsLimits(t *testing.T) {
 		}
 		if got := claudeOf(t, reporter); got.State != HookAbsent {
 			t.Errorf("a file of exactly 1 MiB with none of our hooks: %+v", got)
-		}
-	})
-
-	t.Run("[TC-PDAGENT-194] a file the account cannot read is unknown, not absent", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("root reads everything")
-		}
-		reporter, home := reporterIn(t, versions)
-		path := filepath.Join(home, ".claude", "settings.json")
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte("{}"), 0o000); err != nil {
-			t.Fatal(err)
-		}
-		if got := claudeOf(t, reporter); got.State != HookUnknown {
-			t.Errorf("claude behind a mode 000 file: %+v", got)
-		}
-	})
-
-	t.Run("[TC-PDAGENT-194] a symlink is followed as `hooks status` follows it, and must lead to a regular file", func(t *testing.T) {
-		reporter, home := reporterIn(t, versions)
-		install(t, home, "2.1.346", "claude")
-		real := filepath.Join(home, ".claude", "settings.json")
-		moved := filepath.Join(home, "dotfiles-settings.json")
-		if err := os.Rename(real, moved); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(moved, real); err != nil {
-			t.Fatal(err)
-		}
-		if got := claudeOf(t, reporter); got.State != HookInstalled {
-			t.Errorf("a symlink to our settings: %+v", got)
-		}
-		var status strings.Builder
-		Main(t.Context(), []string{"hooks", "status", "--provider", "claude"}, Deps{
-			Stdout: &status, Stderr: &strings.Builder{}, Home: home, Executable: reportAgent,
-			Env: map[string]string{}, CLIVersion: func(string) string { return "2.1.346" },
-		})
-		if !strings.Contains(status.String(), "installed") {
-			t.Errorf("hooks status through the same symlink: %q", status.String())
-		}
-		// A link to a directory is not a regular file; a dangling link is absent.
-		for name, target := range map[string]string{"directory": home, "dangling": filepath.Join(home, "nowhere")} {
-			if err := os.Remove(real); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(target, real); err != nil {
-				t.Fatal(err)
-			}
-			want := map[string]string{"directory": HookUnknown, "dangling": HookAbsent}[name]
-			if got := claudeOf(t, reporter); got.State != want {
-				t.Errorf("a %s symlink: %s, want %s", name, got.State, want)
-			}
 		}
 	})
 }
@@ -399,8 +320,8 @@ func TestHookReportUsesTheInstalledProgramsLook(t *testing.T) {
 		if got.Version == nil || *got.Version != "2.1.346" {
 			t.Fatalf("the version in the report: %+v", got.Version)
 		}
-		if got.State != HookPartial || counts(got) != "08/10" {
-			t.Fatalf("an old install under claude 2.1.346 reads %s %s, want partial 08/10", got.State, counts(got))
+		if got.State != HookPartial || counts(got) != "08/11" {
+			t.Fatalf("an old install under claude 2.1.346 reads %s %s, want partial 08/11", got.State, counts(got))
 		}
 
 		// The look found no version: the state is unknown, never installed.

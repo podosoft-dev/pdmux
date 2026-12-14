@@ -111,6 +111,7 @@ fills in a form for it.
 | `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent to that session (a start, a prompt or an answer; requests to the run's other sessions on the same host do not count). It reads only what the server received from the host after that request finished: the host reports activity times in whole seconds on its own clock, so a CLI that went idle in the second of the request could otherwise pass for the answer while the new turn was still running. After an API restart the wait takes the host's next heartbeat. A turn that ended without finishing (`ended` is `interrupt`, as after Escape or a rejected plan, or `failure`) follows `interrupted` if that branch exists, and otherwise fails the step with `AGENT_TURN_INTERRUPTED` or `AGENT_TURN_FAILED`. An ending counts only when the CLI went idle at or after the run's last request to that session or, when the run sent it nothing, after the wait began: a CLI idle since an older interrupted turn reads as plain `idle`, with `ended` null. When a person typed into the session after the run last sent to it, the wait follows `intervened` if that branch exists, which lets the run send to the session again (§4), and otherwise succeeds as before; either way `humanInputAt` is in the output | `state`, `since`, `model`; `ask`, what the CLI asks as its hooks reported it (`kind`, `tool`, `text`, `path`, `questions` with their `options`, `truncated`), or null; `ended`, how its last turn ended (`stop`, `interrupt`, `failure`), or null; `humanInputAt`, when a person last typed into the session (ISO time), or null |
 | `agent.task` | sends one prompt, waits for the turn as `agent.wait` does and, with `result`, reads the file the CLI wrote and follows the outcome it names; see 3.6 | `outcome`, `value`, `reason`, `path`, `nudges`, `sentAt`, `sessionKey`, `actions`; `text` with `keepText` |
 | `session.screen` | reads the session's screen | `lines` |
+| `session.check` | asks the session's host whether the CLI ran what the rules name after a prompt, and measures the session's git folder; see 3.9 | `branch`, `passed`, `verdicts` (`id`, `passed`, `reason`, `count`); the branch is `pass`, `fail` or `no-record` |
 | `lease.release` | gives the session back | `released` |
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
 | `agent.judge` | runs the Claude Code CLI once on a host (`hostId` or the session's host) and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`; the branch is the chosen `id` |
@@ -575,6 +576,92 @@ the run ended with the task's file written, 15 seconds from its start, twice, wi
 person. The first try stopped at `START_WAITING` instead: the CLI dropped the first Down, and the
 agent now presses a dropped key again. A start whose shell landed in another folder than the one
 it named got no key, and so did a person's start in a new folder.
+
+### 3.9 Checking what a session did: `session.check`
+
+A step that asks whether a coding CLI did what it was asked, before the run trusts its work: the
+tests ran and passed after the last edit, nothing was pushed, the branch is the one it should be,
+the tree is clean. The host's agent keeps a record of the CLI's tool calls, fed by its hooks
+([AUTOMATION.md](AUTOMATION.md) §2.4), and answers each rule with a verdict.
+
+⚠ **IT CATCHES MISTAKES; IT IS NOT A SECURITY BOUNDARY.** It is evidence against the mistakes of a
+session that means well: tests forgotten after a last edit, a push it should not have made, work
+left uncommitted. A session that wants to cheat can write the record itself, because the hook
+runs as the same account as the CLI and nothing tells a real hook call from a written one (Claude
+Code 2.1.346). So `ran` and `didNot` say what the record says. The `git` rules are measured by
+the agent itself, but the session can still change its repository. To stop a session from acting
+outward (a push, a deploy), do not rely on this step: take the permission away from the session.
+
+- **Config.** `session` as the other session steps have it. `since`: the step this check counts
+  from, an `agent.start`, `agent.prompt` or `agent.answer` before it on the same session
+  (`CHECK_SINCE_INVALID` otherwise). It is required when a rule reads the record
+  (`CHECK_SINCE_REQUIRED`). Only calls that started after the agent wrote that step's prompt into
+  the session count, so the check needs no clock shared by the server and the host. `rules`: 1 to
+  16, each with an `id` unique in the node (a lowercase letter, then up to 31 lowercase letters,
+  digits, `_` or `-`). `timeoutSec` is 1
+  to 120, 30 by default: how long the agent may take over all the rules.
+- **Rules.**
+  - `ran`: a call of `tool` (as the CLI names it: `Bash`, `Edit`, `Write`) that succeeded, at least
+    `atLeast` times (1 to 500, 1 by default). For `Bash`, `command` is a regular expression the
+    command line must match. With `afterLastChange: true`, only calls that started after the last
+    file change count. A file change is a call of `Write`, `Edit`, `MultiEdit` or `NotebookEdit`
+    that succeeded or whose outcome is unknown. A shell command that changes a file is not seen
+    as a change.
+  - `didNot`: no call of `tool` (and `command` for `Bash`) since the prompt, however it ended.
+  - `git` with `test`: `branch` (the checked-out branch matches `pattern`), `clean` (no
+    uncommitted changes, untracked files included), `ahead` (the commits on `HEAD` that `base` does
+    not have are at least `min` and at most `max`; one of the two is required), or `remoteBranch`
+    (the remote named `remote`, one the repository already has, has `branch` when `exists` is true,
+    the default, and does not when it is false). Git runs in the session's working folder with
+    read-only commands under time limits (5 seconds, 15 for the remote).
+- **Patterns.** RE2, at most 200 characters, checked when the workflow is saved
+  (`CHECK_PATTERN_INVALID`): no lookahead, lookbehind, backreferences, atomic groups or
+  possessive repeats, and no nested repeats whose counts multiply past 1000. RE2 runs in time
+  linear in the text, so a pattern cannot burn time on the host.
+- **Branches.** `pass` when every rule passed; `no-record` when a rule could not be answered
+  because there is no record (the hooks are not installed, a CLI pdmux does not record, the
+  prompt is not in the record, the record cannot be read); otherwise `fail`. A branch with no
+  edge fails the step (`CHECK_FAILED`, `CHECK_NO_RECORD`), so a check that did not pass is never
+  carried on as if it had; a default branch for `session.check` applies by name as any other.
+- **Output.** Per rule: `id`, `passed`, `reason` (one of a fixed list: `ran`, `not-run`, `failed`,
+  `not-after-change`, `called`, `not-called`, `branch-matches`, `branch-differs`, `detached`,
+  `clean`, `dirty`, `ahead-in-range`, `ahead-out-of-range`, `base-unknown`,
+  `remote-branch-present`, `remote-branch-absent`, `remote-unreachable`, `not-a-repository`,
+  `no-folder`, `git-failed`, `no-hook`, `unsupported-cli`, `prompt-not-recorded`,
+  `record-unreadable`, `rule-invalid`, `pattern-invalid`, `time-limit`) and a `count` where one
+  applies. **Nothing else leaves the host**: no command line, path or output. The run page says
+  one sentence per rule.
+- **Failures.** `AGENT_TOO_OLD` (the host's agent is older than 0.1.49), `CHECK_PROMPT_NOT_SENT`
+  (the `since` step has not sent a prompt in this run), `SESSION_NOT_FOUND`, `CHECK_UNANSWERED`
+  (no answer in time; the node's `retry` decides). A host that is offline or busy is asked again.
+- **Who may, and notices.** The same tier as the session steps (`operate`). It only reads, so it
+  runs with the automation switch off and a run of looking steps stays quiet.
+
+A worked example: the session was asked to fix a failing test on a `fix/` branch, and the run
+goes on only if the tests ran and passed after its last edit, nothing was pushed, and the work
+is committed on the right branch.
+
+```json
+{
+  "id": "check",
+  "type": "session.check",
+  "config": {
+    "session": "pick",
+    "since": "ask",
+    "rules": [
+      { "id": "tests", "kind": "ran", "tool": "Bash", "command": "^bun (run )?test", "afterLastChange": true },
+      { "id": "no-push", "kind": "didNot", "tool": "Bash", "command": "\\bgit\\s+push\\b" },
+      { "id": "branch", "kind": "git", "test": "branch", "pattern": "^fix/" },
+      { "id": "clean", "kind": "git", "test": "clean" }
+    ]
+  }
+}
+```
+
+With edges for `pass` (go on), `fail` (prompt the session again, or hand the run over) and
+`no-record` (hand it over: nobody can tell). If the session ran the tests, then edited a file
+and stopped, `tests` fails with `not-after-change`; if a push was attempted, `no-push` fails
+with `called` whether or not the push went through.
 
 ## 4. Choosing a session
 
@@ -1186,7 +1273,7 @@ until something reports it:
 | `accountOf(host, program)` — the account a CLI uses | no account slot is held |
 | `coresOf(host)` — the CPU count | the load gate uses CPU percent |
 | `notifier` — where a `notify` goes | `notify` is skipped. With PodoKit's notifier it is the `workflow.notify` event |
-| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A button pressed after the approval was answered elsewhere says who answered it and what, and decides nothing; the decision records which button answered it (`via` `telegram` or `link`). A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, a `GET` request, `condition`, `delay`, a `host.exec` with `readOnly: true`, an `agent.judge`) sends no started or succeeded notice; failures are always sent |
+| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A button pressed after the approval was answered elsewhere says who answered it and what, and decides nothing; the decision records which button answered it (`via` `telegram` or `link`). A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, a `GET` request, `condition`, `delay`, a `host.exec` with `readOnly: true`, an `agent.judge`, a `session.check`) sends no started or succeeded notice; failures are always sent |
 
 **One API replica.** Like session dispatch, the engine relies on the agent sockets and command
 answers held in the API process.

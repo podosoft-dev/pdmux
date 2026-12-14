@@ -6,6 +6,7 @@ import { HostsService } from "../hosts/hosts.service";
 import { MetricsService } from "../metrics/metrics.service";
 import type { HostEvents } from "../pdmux/host-events";
 import { AgentAckService } from "./agent-ack.service";
+import type { AgentCheckService } from "./agent-check.service";
 import { AgentExecService } from "./agent-exec.service";
 import { AgentFilesService, type FsAnswer } from "./agent-files.service";
 import { AgentRegistryService } from "./agent-registry.service";
@@ -66,6 +67,13 @@ export class AgentIngestService {
    */
   setDispatches(dispatches: IngestDispatches): void {
     this.dispatches = dispatches;
+  }
+
+  private checks: Pick<AgentCheckService, "settle"> | null = null;
+
+  /** Where `sessionCheckResult` frames go. Set once at start-up, beside the dispatches. */
+  setChecks(checks: Pick<AgentCheckService, "settle">): void {
+    this.checks = checks;
   }
 
   private claims: IngestClaims | null = null;
@@ -252,6 +260,11 @@ export class AgentIngestService {
       case "dispatchResult":
         // Settled by host as well as id, so one agent cannot close another's dispatch.
         if (this.dispatches) await this.dispatches.settle(hostId, frame.result);
+        return { ok: true, type: frame.type };
+
+      case "sessionCheckResult":
+        // Nothing is stored here: the verdicts belong to the step waiting on them.
+        this.checks?.settle(hostId, frame.result);
         return { ok: true, type: frame.type };
 
       default:

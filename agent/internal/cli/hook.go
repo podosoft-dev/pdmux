@@ -34,8 +34,10 @@ func commandHook(argv []string, deps Deps) int {
 		}
 		payload, _ = io.ReadAll(io.LimitReader(stdin, hookPayloadMax))
 	}
-	update, ok := activity.ParseHook(adapter, payload)
-	if !ok {
+	now := time.Now()
+	update, parsed := activity.ParseHook(adapter, payload)
+	tool, called := activity.ParseToolHook(adapter, payload, now)
+	if !parsed && !called {
 		return exitOK
 	}
 	getenv := os.Getenv
@@ -46,8 +48,11 @@ func commandHook(argv []string, deps Deps) int {
 	if !ok {
 		return exitOK
 	}
-	store := &activity.HookStore{Dir: activity.DefaultHookDir()}
-	if update.End {
+	dir := activity.DefaultHookDir()
+	store := &activity.HookStore{Dir: dir}
+	if parsed && update.End {
+		// The CLI ended, not the terminal: the tool record stays for a check that
+		// asks about it afterwards, and goes when the terminal does.
 		_ = store.Remove(key)
 		return exitOK
 	}
@@ -55,7 +60,12 @@ func commandHook(argv []string, deps Deps) int {
 	if !ok {
 		return exitOK
 	}
-	_ = store.Apply(key, adapter, update, pid, time.Now().UnixMilli())
+	if called {
+		_ = activity.ToolRecord{Dir: dir}.Append(key, tool, now)
+	}
+	if parsed {
+		_ = store.Apply(key, adapter, update, pid, now.UnixMilli())
+	}
 	return exitOK
 }
 

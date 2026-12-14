@@ -75,3 +75,31 @@ func parseStat(pid int, stat []byte) (Proc, bool) {
 	}
 	return Proc{PID: pid, PPID: ppid, PGID: pgid, TPGID: tpgid, Comm: string(stat[open+1 : closing])}, true
 }
+
+// processStart is when pid started, in clock ticks after boot (the 22nd field
+// of /proc/<pid>/stat): the same for the whole life of the process, and
+// different for a later process given the same pid.
+func processStart(pid int) (string, bool) {
+	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return "", false
+	}
+	return startField(stat)
+}
+
+// startField reads starttime out of a stat line; the command name before it
+// can hold spaces and parentheses, so fields are counted after the last ')'.
+func startField(stat []byte) (string, bool) {
+	closing := bytes.LastIndexByte(stat, ')')
+	if closing < 0 {
+		return "", false
+	}
+	fields := strings.Fields(string(stat[closing+1:]))
+	if len(fields) < 20 {
+		return "", false
+	}
+	if _, err := strconv.ParseUint(fields[19], 10, 64); err != nil {
+		return "", false
+	}
+	return fields[19], true
+}

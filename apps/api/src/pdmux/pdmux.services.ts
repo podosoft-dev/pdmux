@@ -14,6 +14,7 @@ import { AgentDetailRequestService } from "../agents/agent-detail-request.servic
 import { AgentDisconnectService } from "../agents/agent-disconnect.service";
 import { AgentEnrollment } from "../agents/agent-enrollment.entity";
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
+import { AgentCheckService } from "../agents/agent-check.service";
 import { AgentExecService } from "../agents/agent-exec.service";
 import { AgentFilesService } from "../agents/agent-files.service";
 import { AgentIngestService } from "../agents/agent-ingest.service";
@@ -139,6 +140,8 @@ export interface PdmuxServices {
   agentConfig: AgentConfigService;
   agentIngest: AgentIngestService;
   agentExec: AgentExecService;
+  /** Asks a host what a session did (`session.check`): verdicts only. */
+  agentChecks: AgentCheckService;
   agentFiles: AgentFilesService;
   fileTransfers: FileTransfersService;
   agentUpdates: AgentUpdateService;
@@ -229,6 +232,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const agentRegistry = new AgentRegistryService();
   const agentAck = new AgentAckService(git, agentRegistry);
   const agentExec = new AgentExecService(agentRegistry, hosts);
+  const agentChecks = new AgentCheckService(agentRegistry);
   const agentFiles = new AgentFilesService(agentRegistry, hosts);
   const fileTransfers = new FileTransfersService(dataSource, agentFiles, hosts);
   const agentConfig = new AgentConfigService(fleetSettings, hostServices, hostGitRoots, cloudflare, aiPrograms);
@@ -307,6 +311,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   }).catch(() => undefined));
   hosts.addViewExtension(async (_organizationId, views) => sessionDispatch.decorate(views));
   agentIngest.setDispatches(sessionDispatch);
+  agentIngest.setChecks(agentChecks);
 
   const authority = new McpAuthorityService(dataSource);
   const hostMcpKeys = new HostMcpKeysService(dataSource.getRepository(HostMcpKey), hosts);
@@ -464,6 +469,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     agentConfig,
     agentIngest,
     agentExec,
+    agentChecks,
     agentFiles,
     agentUpdates,
     fileTransfers,

@@ -1557,6 +1557,124 @@ export const agentLocalResultSchema = z.object({
 });
 export type AgentLocalResult = z.infer<typeof agentLocalResultSchema>;
 
+/**
+ * The bounds of a session check and of the record it reads.
+ *
+ * The host's agent keeps, per session, a record of the coding CLI's tool calls that the
+ * CLI's own hooks report (`pdmux-agent hook claude`): time, tool name, the command line of a
+ * shell call or the path of a file edit, and how the call ended. `calls` and `hours` bound
+ * that record; `command` is how much of a command line it keeps, in characters.
+ */
+export const SESSION_CHECK_LIMITS = { rules: 16, pattern: 200, calls: 500, hours: 24, command: 2000, ahead: 10_000 } as const;
+
+/**
+ * The reasons a check's verdict gives, one per rule. ⚠ CODES AND COUNTS ONLY: a verdict
+ * never carries a command, a path, a branch name or any output, so nothing a session did
+ * leaves the host but these words.
+ *
+ * - `ran`: `ran` (enough calls succeeded), `not-run`, `failed` (matching calls ran and failed),
+ *   `not-after-change` (they succeeded, but not after the last file change).
+ * - `didNot`: `not-called`, `called`.
+ * - `git`: `branch-matches`, `branch-differs`, `detached`, `clean`, `dirty`, `ahead-in-range`,
+ *   `ahead-out-of-range`, `base-unknown`, `remote-branch-present`, `remote-branch-absent`,
+ *   `remote-unreachable`, `not-a-repository`, `no-folder`, `git-failed`.
+ * - The record could not answer (`SESSION_CHECK_NO_RECORD`): `no-hook`, `unsupported-cli`,
+ *   `prompt-not-recorded`, `record-unreadable`.
+ * - Any rule: `rule-invalid`, `pattern-invalid`, `time-limit`.
+ */
+export const SESSION_CHECK_REASONS = [
+	'ran', 'not-run', 'failed', 'not-after-change',
+	'not-called', 'called',
+	'branch-matches', 'branch-differs', 'detached', 'clean', 'dirty', 'ahead-in-range', 'ahead-out-of-range', 'base-unknown',
+	'remote-branch-present', 'remote-branch-absent', 'remote-unreachable', 'not-a-repository', 'no-folder', 'git-failed',
+	'no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable',
+	'rule-invalid', 'pattern-invalid', 'time-limit',
+] as const;
+export type SessionCheckReason = (typeof SESSION_CHECK_REASONS)[number];
+
+/** The reasons that say the record could not answer, rather than that the session did something wrong. */
+export const SESSION_CHECK_NO_RECORD: readonly SessionCheckReason[] = ['no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable'];
+
+/** A git ref a rule names: a branch or a base. It cannot start like an option. */
+export const CHECK_REF_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/;
+/** A configured remote's name, never a URL or a path. */
+export const CHECK_REMOTE_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
+/** A tool's name as the CLI reports it (`Bash`, `Edit`, `mcp__server__tool`). */
+export const CHECK_TOOL_PATTERN = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/;
+
+/**
+ * One rule of a check. Flat, with `kind` saying which fields it reads:
+ *
+ * - `ran`: a call of `tool` (for `Bash`, its command matching `command`, a regular expression)
+ *   succeeded at least `atLeast` times since the prompt, and with `afterLastChange`, after the
+ *   last file change (a `Write`, `Edit`, `MultiEdit` or `NotebookEdit` call).
+ * - `didNot`: no call of `tool` (matching `command`) since the prompt, however it ended.
+ * - `git`: measured by the agent in the session's working folder with read-only git: `test`
+ *   `branch` (the branch matches `pattern`), `clean`, `ahead` (commits ahead of `base`, between
+ *   `min` and `max`), `remoteBranch` (`remote` has `branch`, or not with `exists: false`).
+ */
+export const sessionCheckRuleSchema = z.object({
+	id: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
+	kind: z.enum(['ran', 'didNot', 'git']),
+	tool: z.string().regex(CHECK_TOOL_PATTERN).optional(),
+	command: z.string().min(1).max(SESSION_CHECK_LIMITS.pattern).optional(),
+	atLeast: z.number().int().min(1).max(SESSION_CHECK_LIMITS.calls).optional(),
+	afterLastChange: z.boolean().optional(),
+	test: z.enum(['branch', 'clean', 'ahead', 'remoteBranch']).optional(),
+	pattern: z.string().min(1).max(SESSION_CHECK_LIMITS.pattern).optional(),
+	base: z.string().regex(CHECK_REF_PATTERN).optional(),
+	min: z.number().int().min(0).max(SESSION_CHECK_LIMITS.ahead).optional(),
+	max: z.number().int().min(0).max(SESSION_CHECK_LIMITS.ahead).optional(),
+	remote: z.string().regex(CHECK_REMOTE_PATTERN).optional(),
+	branch: z.string().regex(CHECK_REF_PATTERN).optional(),
+	exists: z.boolean().optional(),
+});
+export type SessionCheckRule = z.infer<typeof sessionCheckRuleSchema>;
+
+/**
+ * Check what a session did, on its host. The agent reads its record of the session's tool
+ * calls from the dispatch `since` on (the prompt the agent wrote into the session with that
+ * `commandId`), measures git itself, and answers one verdict per rule.
+ *
+ * ⚠ EVIDENCE, NOT A BOUNDARY. The record is fed by the CLI's hook, and a session can run the
+ * hook command itself; `ran` and `didNot` catch the mistakes of a session that means well.
+ */
+export const sessionCheckSchema = z.object({
+	/** The server's id for this request; `sessionCheckResult` echoes it. */
+	commandId: z.guid(),
+	backend: z.enum(['native', 'tmux']),
+	sessionId: z.guid().optional(),
+	tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional(),
+	/** The dispatch whose prompt the `ran` and `didNot` rules count from. */
+	since: z.guid().optional(),
+	rules: z.array(sessionCheckRuleSchema).min(1).max(SESSION_CHECK_LIMITS.rules),
+	timeoutMs: z.number().int().min(1_000).max(120_000).default(30_000),
+});
+export type SessionCheck = z.infer<typeof sessionCheckSchema>;
+
+/** One rule's verdict: whether it passed, why (`SESSION_CHECK_REASONS`, an open string), and a count. */
+export const sessionCheckVerdictSchema = z.object({
+	id: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
+	passed: z.boolean(),
+	reason: z.string().regex(/^[a-z][a-z0-9-]{0,47}$/),
+	/** `ran`: the calls counted; `didNot`: the calls found; `clean`: changed paths; `ahead`: commits. */
+	count: z.number().int().min(0).max(1_000_000).optional(),
+});
+export type SessionCheckVerdict = z.infer<typeof sessionCheckVerdictSchema>;
+
+/**
+ * The outcome of one `sessionCheck`. `code` is `ok` with a verdict per rule, or why nothing
+ * was checked (`SESSION_NOT_FOUND`, `AGENT_BUSY`, `CHECK_INVALID`), an open string as a
+ * dispatch's is. `message` is the agent's own sentence and never quotes the record.
+ */
+export const sessionCheckResultSchema = z.object({
+	commandId: z.guid(),
+	code: z.string().min(1).max(64),
+	message: z.string().max(512).default(''),
+	verdicts: z.array(sessionCheckVerdictSchema).max(SESSION_CHECK_LIMITS.rules).default([]),
+});
+export type SessionCheckResult = z.infer<typeof sessionCheckResultSchema>;
+
 /** Agent -> server. */
 export const agentUpstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('fsTransferResult'), result: fsTransferResultSchema }),
@@ -1568,6 +1686,7 @@ export const agentUpstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('updateStatus'), update: updateStatusSchema }),
 	z.object({ type: z.literal('execResult'), result: execResultSchema }),
 	z.object({ type: z.literal('dispatchResult'), result: dispatchResultSchema }),
+	z.object({ type: z.literal('sessionCheckResult'), result: sessionCheckResultSchema }),
 	/**
 	 * ⚠ FRAMES OF THEIR OWN, NOT A FIELD ON `repos`. A repository snapshot is
 	 * addressed by a checkout path and a sha; this is neither, and folding it in
@@ -1737,6 +1856,7 @@ export const agentDownstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('update'), update: agentUpdateSchema }),
 	z.object({ type: z.literal('exec'), exec: agentExecSchema }),
 	z.object({ type: z.literal('dispatch'), dispatch: agentDispatchSchema }),
+	z.object({ type: z.literal('sessionCheck'), check: sessionCheckSchema }),
 	z.object({ type: z.literal('terminal'), frame: terminalClientFrameSchema }),
 	z.object({ type: z.literal('ping'), ts: epochSeconds }),
 	/**

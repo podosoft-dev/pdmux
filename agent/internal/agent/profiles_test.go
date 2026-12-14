@@ -36,11 +36,20 @@ func TestServerAIProfiles(t *testing.T) {
 		})
 
 		waitUntil(t, "the configuration to be adopted", func() bool { return h.agent.UsageIntervalSec() == 300 })
-		ids := []string{}
-		for _, profile := range observer.Profiles() {
-			ids = append(ids, profile.ID)
+		idsOf := func(profiles []activity.Profile) string {
+			ids := []string{}
+			for _, profile := range profiles {
+				ids = append(ids, profile.ID)
+			}
+			return strings.Join(ids, ",")
 		}
-		if got := strings.Join(ids, ","); got != "claude,codex,opencode,gemini,aider" {
+		// ⚠ applyConfig sets the usage interval before it compiles the profiles,
+		// so the interval alone does not say the profiles are in: this read raced
+		// the agent (1 in 50 under -race, 2026-12-14). Wait for the profiles to
+		// change from the built-ins, then say what they became.
+		builtins := idsOf(activity.Builtin())
+		waitUntil(t, "the server's profiles to be adopted", func() bool { return idsOf(observer.Profiles()) != builtins })
+		if got := idsOf(observer.Profiles()); got != "claude,codex,opencode,gemini,aider" {
 			t.Fatalf("profiles = %s, want the built-ins and the one that compiled", got)
 		}
 		claude, _ := activity.Match(observer.Profiles(), []string{"claude"})

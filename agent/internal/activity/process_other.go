@@ -8,3 +8,7 @@ func Snapshot() (Table, bool) { return nil, false }
 
 // ParentOf cannot read processes on this platform either.
 func ParentOf(int) (int, bool) { return 0, false }
+
+// processStart cannot read a process's start time on this platform: a tmux
+// server is named by its pid alone (ServerIdentity).
+func processStart(int) (string, bool) { return "", false }

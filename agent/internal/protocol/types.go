@@ -1321,6 +1321,56 @@ type AgentLocalResult struct {
 	GrantCheck   *LocalGrantCheckResult   `json:"grantCheck,omitempty"`
 }
 
+// SessionCheckRule is one rule of a SessionCheck. Kind says which fields it
+// reads: ran (Tool, Command, AtLeast, AfterLastChange), didNot (Tool,
+// Command) or git (Test and the fields that test names).
+type SessionCheckRule struct {
+	ID              string  `json:"id"`
+	Kind            string  `json:"kind"`
+	Tool            *string `json:"tool,omitempty"`
+	Command         *string `json:"command,omitempty"`
+	AtLeast         *int    `json:"atLeast,omitempty"`
+	AfterLastChange *bool   `json:"afterLastChange,omitempty"`
+	Test            *string `json:"test,omitempty"`
+	Pattern         *string `json:"pattern,omitempty"`
+	Base            *string `json:"base,omitempty"`
+	Min             *int    `json:"min,omitempty"`
+	Max             *int    `json:"max,omitempty"`
+	Remote          *string `json:"remote,omitempty"`
+	Branch          *string `json:"branch,omitempty"`
+	Exists          *bool   `json:"exists,omitempty"`
+}
+
+// SessionCheck asks what a session did: the tool calls its CLI's hook recorded
+// since the dispatch Since, and git measured in its working folder.
+type SessionCheck struct {
+	CommandID string             `json:"commandId"`
+	Backend   string             `json:"backend"`
+	SessionID *string            `json:"sessionId,omitempty"`
+	TmuxID    *string            `json:"tmuxId,omitempty"`
+	Since     *string            `json:"since,omitempty"`
+	Rules     []SessionCheckRule `json:"rules"`
+	TimeoutMs int                `json:"timeoutMs"`
+}
+
+// SessionCheckVerdict is one rule's answer: a reason code and a count, never
+// anything the record holds.
+type SessionCheckVerdict struct {
+	ID     string `json:"id"`
+	Passed bool   `json:"passed"`
+	Reason string `json:"reason"`
+	Count  *int   `json:"count,omitempty"`
+}
+
+// SessionCheckResult is the outcome of one SessionCheck: Code is "ok" with a
+// verdict per rule, or why nothing was checked.
+type SessionCheckResult struct {
+	CommandID string                `json:"commandId"`
+	Code      string                `json:"code"`
+	Message   string                `json:"message"`
+	Verdicts  []SessionCheckVerdict `json:"verdicts"`
+}
+
 // ExecResult is the outcome of one AgentExec.
 //
 // ExitCode carries sys.Run's own convention through rather than translating it:

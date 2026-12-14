@@ -354,8 +354,8 @@ func TestGatedHookEvents(t *testing.T) {
 		}
 		runHooksFor(t, home, agent, "2.1.346", "install", "--provider", "claude")
 		got := claudeHookEvents(t, file)
-		if got["Interrupt"] != 1 || got["StopFailure"] != 1 || len(got) != len(hookEvents["claude"])+2 {
-			t.Fatalf("2.1.346 got %v, want the %d events and Interrupt and StopFailure", got, len(hookEvents["claude"]))
+		if got["Interrupt"] != 1 || got["StopFailure"] != 1 || got["PostToolUseFailure"] != 1 || len(got) != len(hookEvents["claude"])+3 {
+			t.Fatalf("2.1.346 got %v, want the %d events and Interrupt, StopFailure and PostToolUseFailure", got, len(hookEvents["claude"]))
 		}
 		// Between the two versions: StopFailure only, and the reason is printed.
 		out := runHooksFor(t, home, agent, "2.1.300", "install", "--provider", "claude")
@@ -366,7 +366,7 @@ func TestGatedHookEvents(t *testing.T) {
 		// Not found: neither, and the person's own Interrupt hook stays.
 		out = runHooksFor(t, home, agent, "", "install", "--provider", "claude")
 		got = claudeHookEvents(t, file)
-		if got["Interrupt"] != 0 || got["StopFailure"] != 0 || len(got) != len(hookEvents["claude"]) || !strings.Contains(out, "no claude on PATH answered --version") {
+		if got["Interrupt"] != 0 || got["StopFailure"] != 0 || got["PostToolUseFailure"] != 0 || len(got) != len(hookEvents["claude"]) || !strings.Contains(out, "no claude on PATH answered --version") {
 			t.Fatalf("no CLI got %v, printed %q", got, out)
 		}
 		if data, _ := os.ReadFile(file); !strings.Contains(string(data), "notify-send stopped") {
@@ -380,13 +380,26 @@ func TestGatedHookEvents(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAGENT-206] PostToolUseFailure goes in from Claude Code 2.1.119, so a failed tool call reaches the tool record", func(t *testing.T) {
+		home := t.TempDir()
+		file := filepath.Join(home, ".claude", "settings.json")
+		out := runHooksFor(t, home, agent, "2.1.118", "install", "--provider", "claude")
+		if got := claudeHookEvents(t, file); got["PostToolUseFailure"] != 0 || !strings.Contains(out, "left out PostToolUseFailure (from 2.1.119), Interrupt (from 2.1.335): found 2.1.118") {
+			t.Fatalf("2.1.118 got %v, printed %q", got, out)
+		}
+		runHooksFor(t, home, agent, "2.1.119", "install", "--provider", "claude")
+		if got := claudeHookEvents(t, file); got["PostToolUseFailure"] != 1 {
+			t.Fatalf("2.1.119 got %v, want PostToolUseFailure", got)
+		}
+	})
+
 	t.Run("[TC-PDAGENT-170] status says an install from before the CLI knew Interrupt is partial, and the version is asked of the CLI on the PATH given", func(t *testing.T) {
 		home := t.TempDir()
 		runHooksFor(t, home, agent, "", "install", "--provider", "claude")
 		if out := runHooksFor(t, home, agent, "", "status", "--provider", "claude"); !strings.Contains(out, "claude    installed") {
 			t.Fatalf("status with no CLI found: %q", out)
 		}
-		if out := runHooksFor(t, home, agent, "2.1.346", "status", "--provider", "claude"); !strings.Contains(out, "partial (8 of 10 events)") {
+		if out := runHooksFor(t, home, agent, "2.1.346", "status", "--provider", "claude"); !strings.Contains(out, "partial (8 of 11 events)") {
 			t.Fatalf("status for 2.1.346: %q", out)
 		}
 

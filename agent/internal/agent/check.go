@@ -1,0 +1,194 @@
+package agent
+
+import (
+	"context"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/activity"
+	"github.com/podosoft-dev/pdmux/agent/internal/check"
+	"github.com/podosoft-dev/pdmux/agent/internal/log"
+	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
+	nativeSession "github.com/podosoft-dev/pdmux/agent/internal/session"
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
+	"github.com/podosoft-dev/pdmux/agent/internal/term"
+)
+
+// checkSlots bounds how many session checks run at once; each holds a few git
+// calls at most.
+const checkSlots = 2
+
+// checkTmuxTimeout bounds the one tmux call a check makes.
+const checkTmuxTimeout = 2 * time.Second
+
+// checkTerminal is the terminal a check reads: its tool record's key and its
+// working folder ("" when unknown).
+type checkTerminal struct {
+	key, folder string
+}
+
+// sessionChecker answers session checks. Every dependency is a field so a spec
+// can run it against a private tmux server and a record directory of its own.
+type sessionChecker struct {
+	records activity.ToolRecord
+	native  *nativeSession.Client
+	// tmux runs one tmux command, ok=false when it failed.
+	tmux func(ctx context.Context, args ...string) (string, bool)
+	// newGit measures git in a folder; nil uses check.NewGit.
+	newGit func(dir string) *check.Git
+	now    func() time.Time
+}
+
+// paneFormat names what a check reads of each pane of a tmux session.
+const paneFormat = "#{session_id}\t#{pane_id}\t#{pane_active}\t#{window_active}\t#{socket_path}\t#{pane_current_path}\t#{pid}"
+
+// tmuxTerminals are the panes of the tmux session id, active one first.
+func (c sessionChecker) tmuxTerminals(ctx context.Context, id string) ([]checkTerminal, bool) {
+	if c.tmux == nil || !tmuxSessionID.MatchString(id) {
+		return nil, false
+	}
+	// ⚠ THE TARGET IS THE VALIDATED ID, never a name (see PathResolver.tmuxBase).
+	output, ok := c.tmux(ctx, "list-panes", "-s", "-t", id, "-F", paneFormat)
+	if !ok {
+		return nil, false
+	}
+	var panes []checkTerminal
+	for _, line := range strings.Split(strings.TrimRight(output, "\r\n"), "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) < 7 || fields[0] != id {
+			continue
+		}
+		server, _ := strconv.Atoi(fields[6])
+		pane := checkTerminal{key: activity.TmuxKey(fields[4], activity.ServerIdentity(server), fields[1])}
+		if filepath.IsAbs(fields[5]) {
+			pane.folder = fields[5]
+		}
+		if fields[2] == "1" && fields[3] == "1" {
+			panes = append([]checkTerminal{pane}, panes...)
+		} else {
+			panes = append(panes, pane)
+		}
+	}
+	return panes, len(panes) > 0
+}
+
+// terminal is the terminal a check reads: for tmux, the pane whose record holds
+// the prompt counted from (a person may have moved to another pane since), else
+// the active pane.
+func (c sessionChecker) terminal(ctx context.Context, command protocol.SessionCheck) (checkTerminal, bool) {
+	switch {
+	case command.Backend == "native" && command.SessionID != nil:
+		id := strings.ToLower(*command.SessionID)
+		if !nativeSessionID.MatchString(id) || c.native == nil {
+			return checkTerminal{}, false
+		}
+		folder, ok := PathResolver{Home: term.HomeDir(), Native: c.native}.base(ctx, id)
+		if !ok {
+			return checkTerminal{}, false
+		}
+		return checkTerminal{key: activity.NativeKey(id), folder: folder}, true
+	case command.Backend == "tmux" && command.TmuxID != nil:
+		panes, ok := c.tmuxTerminals(ctx, *command.TmuxID)
+		if !ok {
+			return checkTerminal{}, false
+		}
+		if command.Since != nil {
+			for _, pane := range panes {
+				lines, err := c.records.Read(pane.key, c.now())
+				if err != nil {
+					continue
+				}
+				if _, _, found := check.Since(lines, *command.Since); found {
+					return pane, true
+				}
+			}
+		}
+		return panes[0], true
+	}
+	return checkTerminal{}, false
+}
+
+// run answers one check.
+func (c sessionChecker) run(ctx context.Context, command protocol.SessionCheck) protocol.SessionCheckResult {
+	result := protocol.NewSessionCheckResult()
+	result.CommandID = command.CommandID
+	if len(command.Rules) == 0 || len(command.Rules) > protocol.SessionCheckLimitsRules {
+		result.Code, result.Message = "CHECK_INVALID", "The check has no rules, or more than the contract allows"
+		return result
+	}
+	timeout := time.Duration(command.TimeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	terminal, ok := c.terminal(ctx, command)
+	if !ok {
+		result.Code, result.Message = "SESSION_NOT_FOUND", "The session is not on this host"
+		return result
+	}
+	session := check.Session{}
+	session.Record.Lines, session.Record.Err = c.records.Read(terminal.key, c.now())
+	if runtime.GOOS == "windows" {
+		session.Record.Err = activity.ErrRecordUnreadable
+	}
+	if terminal.folder != "" {
+		if c.newGit != nil {
+			session.Git = c.newGit(terminal.folder)
+		} else {
+			session.Git = check.NewGit(terminal.folder)
+		}
+	}
+	since := ""
+	if command.Since != nil {
+		since = *command.Since
+	}
+	result.Code = "ok"
+	result.Verdicts = check.Evaluate(ctx, session, since, command.Rules)
+	return result
+}
+
+// handleSessionCheck answers one sessionCheck frame, whatever happens: the
+// caller waits on commandId.
+func (a *Agent) handleSessionCheck(ctx context.Context, command protocol.SessionCheck) {
+	if !a.client.Connected() {
+		return
+	}
+	var result protocol.SessionCheckResult
+	select {
+	case a.checkSlots <- struct{}{}:
+		result = a.checker().run(ctx, command)
+		<-a.checkSlots
+	default:
+		result = protocol.NewSessionCheckResult()
+		result.CommandID = command.CommandID
+		result.Code, result.Message = "AGENT_BUSY", "The agent is already running the maximum number of checks"
+	}
+	passed := 0
+	for _, verdict := range result.Verdicts {
+		if verdict.Passed {
+			passed++
+		}
+	}
+	// Counts only: the rules and the record stay on this host.
+	a.logger.Info("Ran session check",
+		log.F("backend", command.Backend),
+		log.F("code", result.Code),
+		log.F("rules", len(command.Rules)),
+		log.F("passed", passed))
+	a.client.Send(&protocol.SessionCheckResultFrame{Result: result})
+}
+
+func (a *Agent) checker() sessionChecker {
+	checker := sessionChecker{native: a.nativeClient, now: time.Now, tmux: func(ctx context.Context, args ...string) (string, bool) {
+		result := sys.Run(ctx, sys.ResolveBinary("tmux", ""), sys.TmuxUTF8(args...), sys.Options{TimeoutMs: int(checkTmuxTimeout / time.Millisecond)})
+		return result.Stdout, result.Code == 0
+	}}
+	if a.activity != nil {
+		checker.records = activity.ToolRecord{Dir: a.activity.HookDir()}
+	}
+	return checker
+}

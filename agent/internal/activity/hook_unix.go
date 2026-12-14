@@ -9,8 +9,12 @@ import (
 )
 
 // private is whether the directory is this user's alone.
-func (s *HookStore) private() error {
-	info, err := os.Lstat(s.Dir)
+func (s *HookStore) private() error { return privateDir(s.Dir) }
+
+// privateDir is whether dir is a directory this user owns and nobody else can
+// read, write or enter.
+func privateDir(dir string) error {
+	info, err := os.Lstat(dir)
 	if err != nil {
 		return err
 	}

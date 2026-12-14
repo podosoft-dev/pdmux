@@ -5,6 +5,7 @@ package activity
 import (
 	"bytes"
 	"encoding/binary"
+	"strconv"
 
 	"golang.org/x/sys/unix"
 )
@@ -72,4 +73,16 @@ func procArgs(pid int) []string {
 		rest = rest[end+1:]
 	}
 	return argv
+}
+
+// processStart is when pid started, from the kernel's process record: the same
+// for the whole life of the process, and different for a later process given
+// the same pid.
+func processStart(pid int) (string, bool) {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || k == nil || int(k.Proc.P_pid) != pid {
+		return "", false
+	}
+	start := k.Proc.P_starttime
+	return strconv.FormatInt(int64(start.Sec), 10) + "." + strconv.FormatInt(int64(start.Usec), 10), true
 }

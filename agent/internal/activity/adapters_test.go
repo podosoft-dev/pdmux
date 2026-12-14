@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -95,7 +96,7 @@ func TestHookPayloads(t *testing.T) {
 	t.Run("[TC-PDAUTO-009] the terminal is the tmux pane first, then the native session", func(t *testing.T) {
 		env := map[string]string{"TMUX": "/tmp/tmux-1000/default,123,0", "TMUX_PANE": "%7", "PDMUX_SESSION_ID": "0b0d7f3e-1c2a-4b5e-8f00-0a1b2c3d4e5f"}
 		key, ok := KeyFromEnv(func(name string) string { return env[name] })
-		if !ok || key != TmuxKey("/tmp/tmux-1000/default", "%7") || key == TmuxKey("/tmp/other/default", "%7") {
+		if !ok || key != TmuxKey("/tmp/tmux-1000/default", ServerIdentity(123), "%7") || key == TmuxKey("/tmp/other/default", ServerIdentity(123), "%7") {
 			t.Fatalf("key %q", key)
 		}
 		delete(env, "TMUX")
@@ -106,6 +107,36 @@ func TestHookPayloads(t *testing.T) {
 		env["PDMUX_SESSION_ID"] = "../../etc"
 		if _, ok := KeyFromEnv(func(name string) string { return env[name] }); ok {
 			t.Fatal("a path escaped into a key")
+		}
+	})
+
+	t.Run("[TC-PDAUTO-076] a tmux server started again on the same socket names its panes anew", func(t *testing.T) {
+		// tmux numbers panes from %0 on every server, and the socket path stays: the key
+		// must carry the server, or a new session's hook writes into an old session's record.
+		first := map[string]string{"TMUX": "/tmp/tmux-1000/default,4100,0", "TMUX_PANE": "%0"}
+		again := map[string]string{"TMUX": "/tmp/tmux-1000/default,4200,0", "TMUX_PANE": "%0"}
+		before, ok1 := KeyFromEnv(func(name string) string { return first[name] })
+		after, ok2 := KeyFromEnv(func(name string) string { return again[name] })
+		if !ok1 || !ok2 || before == after {
+			t.Fatalf("the same key across two servers: %q, %q", before, after)
+		}
+		// The hook and the agent name the same pane alike: the hook from TMUX, the
+		// agent from tmux's own listing of the server's pid.
+		server := os.Getpid()
+		env := map[string]string{"TMUX": "/tmp/tmux-1000/default," + strconv.Itoa(server) + ",3", "TMUX_PANE": "%7"}
+		hook, ok := KeyFromEnv(func(name string) string { return env[name] })
+		listed := ParsePanes("$3\t%7\t100\t0\t0\t0\t0\t1\t/tmp/tmux-1000/default\t" + strconv.Itoa(server) + "\n")
+		if !ok || len(listed) != 1 || listed[0].Server != server {
+			t.Fatalf("hook %q, listed %+v", hook, listed)
+		}
+		listed[0].ServerID = ServerIdentity(listed[0].Server)
+		if agent := listed[0].Key(); agent != hook {
+			t.Fatalf("the hook writes %q and the agent reads %q", hook, agent)
+		}
+		// A TMUX without the server's pid names no terminal rather than a shared one.
+		env["TMUX"] = "/tmp/tmux-1000/default"
+		if key, ok := KeyFromEnv(func(name string) string { return env[name] }); ok {
+			t.Fatalf("a TMUX without a server gave %q", key)
 		}
 	})
 

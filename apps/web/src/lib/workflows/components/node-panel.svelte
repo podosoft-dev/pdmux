@@ -53,6 +53,7 @@
     permissionHint,
     programChoices,
     sessionChoices,
+    sinceChoices,
     tagsOf,
     translationOf,
     typeLabel,
@@ -63,6 +64,7 @@
     type TranslationPart,
   } from "../node-form";
   import { catalogOf, modelChoices } from "../programs";
+  import CheckRulesField from "./check-rules-field.svelte";
   import ModelPicker from "./model-picker.svelte";
   import ProgramPicker from "./program-picker.svelte";
   import ScheduleEditor from "./schedule-editor.svelte";
@@ -428,6 +430,18 @@
         {#each picks as pick (pick)}<Select.Item value={pick}>{pick}</Select.Item>{/each}
       </Select.Content>
     </Select.Root>
+  {:else if spec.widget === "since"}
+    {@const steps = sinceChoices(editor.draft, current)}
+    <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
+      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-since">{text(value) ? titleOf(text(value)) : copy.checkRule.since}</Select.Trigger>
+      <Select.Content>
+        <Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>
+        {#each steps as step (step)}<Select.Item value={step} label={titleOf(step)}>{titleOf(step)}</Select.Item>{/each}
+        {#if text(value) && !steps.includes(text(value))}<Select.Item value={text(value)}>{text(value)}</Select.Item>{/if}
+      </Select.Content>
+    </Select.Root>
+  {:else if spec.widget === "checkRules"}
+    <CheckRulesField {id} {value} issues={problems} {editable} onChange={(rules) => setField(spec.name, rules)} />
   {:else if spec.widget === "program"}
     <ProgramPicker {id} value={text(value)} {catalog} reported={programChoices(hosts, editor.draft, current, catalog.map((program) => program.id))} disabled={!editable} {canManage} clearable={!spec.field.required}
       onChange={(program) => setField(spec.name, program)} onCatalog={(next) => (editor.programs = next)} />

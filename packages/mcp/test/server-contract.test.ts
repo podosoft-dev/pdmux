@@ -1254,6 +1254,30 @@ describe("[TC-PDMCP-116] the workflow tools tell an AI about default branches", 
   });
 });
 
+describe("[TC-PDMCP-135] the workflow tools tell an AI how to check what a session did", () => {
+  it("[TC-PDMCP-135] says what a check counts from, the three kinds of rule, the pattern dialect and the branches", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const definition = JSON.stringify(tools.find((tool) => tool.name === name)?.inputSchema);
+      expect(definition).toMatch(/session\.check step on that session \(config since: the id of the agent\.start, agent\.prompt or agent\.answer step/);
+      expect(definition).toMatch(/kind ran: .* with afterLastChange: true after the last Write or Edit/);
+      expect(definition).toMatch(/kind didNot: no call of tool matching command/);
+      expect(definition).toMatch(/kind git, measured by the host's agent with read-only git/);
+      expect(definition).toMatch(/Patterns are RE2: no lookaround or backreferences/);
+      expect(definition).toMatch(/Its edges are pass, fail, and no-record/);
+      expect(definition).toMatch(/a branch with no edge fails the step/);
+    }
+  });
+
+  it("[TC-PDMCP-136] says it is evidence and not a boundary, and that a run returns verdicts only", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    const definition = JSON.stringify(tools.find((tool) => tool.name === "workflow_create")?.inputSchema);
+    expect(definition).toMatch(/not a security boundary: a session can fake its own hook/);
+    expect(definition).toMatch(/never what the session ran/);
+    expect(tools.find((tool) => tool.name === "workflow_run_get")?.description).toMatch(/session\.check step has output\.branch and output\.verdicts: per rule id, passed, a reason code/);
+  });
+});
+
 describe("[TC-PDMCP-117] the workflow tools tell an AI about repeat groups", () => {
   it("[TC-PDMCP-117] says how to frame steps, how a pass starts and ends, and what the steps inside read", async () => {
     const tools = (await (await connectFleet("operate")).client.listTools()).tools;

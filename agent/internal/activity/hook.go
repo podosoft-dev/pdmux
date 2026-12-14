@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,20 +68,65 @@ func DefaultHookDir() string {
 // NativeKey names a native session's terminal.
 func NativeKey(sessionID string) string { return "n-" + sessionID }
 
-// TmuxKey names a tmux pane. Pane ids restart at %0 on every tmux server, so
-// the server's socket is part of the key.
-func TmuxKey(socket, pane string) string {
-	sum := sha256.Sum256([]byte(socket))
-	return "t-" + hex.EncodeToString(sum[:6]) + "-" + strings.TrimPrefix(pane, "%")
+// TmuxKey names a tmux pane for the life of its server: the socket, the server
+// (ServerIdentity) and the pane id.
+//
+// ⚠ PANE IDS RESTART AT %0 ON EVERY TMUX SERVER, AND THE SOCKET PATH STAYS. A key
+// of the socket and the pane alone outlived its server: a server started again
+// gave a new session the key of an old one, and the new session's hook wrote
+// its commands and paths into the old session's tool record (measured
+// 2026-12-14). Within one server tmux never gives a pane id twice, so the server
+// makes the key unique to the pane's life.
+//
+// The socket stays a part of its own, so the records of a server that is gone
+// can be found by their socket when another server answers on it
+// (Observer.ServerSeen).
+func TmuxKey(socket, server, pane string) string {
+	return TmuxSocketPrefix(socket) + shortHash(server, 4) + "-" + strings.TrimPrefix(pane, "%")
+}
+
+// TmuxSocketPrefix is how every tmux key of one socket starts.
+func TmuxSocketPrefix(socket string) string {
+	return "t-" + shortHash(socket, 6) + "-"
+}
+
+func shortHash(value string, size int) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:size])
+}
+
+// ServerIdentity names one run of a tmux server: its pid and, where this
+// platform can read it, the process's start time, so a pid used again by a
+// later server is still another server. Both sides compute it the same way
+// from the pid alone: the hook from TMUX, which tmux sets to
+// `socket,server pid,session`, and the agent from tmux's `#{pid}`. Neither can
+// read tmux's own `#{start_time}` without running tmux, which a hook must not
+// wait on.
+func ServerIdentity(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	if started, ok := processStart(pid); ok {
+		return strconv.Itoa(pid) + "." + started
+	}
+	return strconv.Itoa(pid)
 }
 
 // KeyFromEnv names the terminal a hook runs in, from the environment its CLI
 // inherited: a tmux pane first, since a tmux client inside a native session
-// puts the CLI in the pane, then a native session. ok is false outside both.
+// puts the CLI in the pane, then a native session. ok is false outside both,
+// and for a TMUX that does not name its server.
 func KeyFromEnv(getenv func(string) string) (string, bool) {
 	if pane, tmux := getenv("TMUX_PANE"), getenv("TMUX"); pane != "" && tmux != "" {
-		socket, _, _ := strings.Cut(tmux, ",")
-		return TmuxKey(socket, pane), true
+		fields := strings.Split(tmux, ",")
+		if len(fields) < 2 {
+			return "", false
+		}
+		pid, err := strconv.Atoi(fields[1])
+		if err != nil || pid <= 0 {
+			return "", false
+		}
+		return TmuxKey(fields[0], ServerIdentity(pid), pane), true
 	}
 	if id := getenv("PDMUX_SESSION_ID"); validKey(id) {
 		return NativeKey(id), true

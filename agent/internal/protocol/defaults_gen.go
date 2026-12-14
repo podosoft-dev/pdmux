@@ -2091,6 +2091,117 @@ func (x *ServiceProbe) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewSessionCheck returns a new SessionCheck, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewSessionCheck() SessionCheck {
+	var value SessionCheck
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero SessionCheck.
+func (x *SessionCheck) applyDefaults() {
+	x.TimeoutMs = 30000
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so SessionCheck inside a list is defaulted exactly like one at the root.
+func (x *SessionCheck) UnmarshalJSON(data []byte) error {
+	*x = SessionCheck{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain SessionCheck
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewSessionCheckResult returns a new SessionCheckResult, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewSessionCheckResult() SessionCheckResult {
+	var value SessionCheckResult
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero SessionCheckResult.
+func (x *SessionCheckResult) applyDefaults() {
+	x.Message = ""
+	x.Verdicts = []SessionCheckVerdict{}
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so SessionCheckResult inside a list is defaulted exactly like one at the root.
+func (x *SessionCheckResult) UnmarshalJSON(data []byte) error {
+	*x = SessionCheckResult{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain SessionCheckResult
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewSessionCheckRule returns a new SessionCheckRule, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewSessionCheckRule() SessionCheckRule {
+	var value SessionCheckRule
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero SessionCheckRule.
+func (x *SessionCheckRule) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so SessionCheckRule inside a list is defaulted exactly like one at the root.
+func (x *SessionCheckRule) UnmarshalJSON(data []byte) error {
+	*x = SessionCheckRule{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain SessionCheckRule
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewSessionCheckVerdict returns a new SessionCheckVerdict, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewSessionCheckVerdict() SessionCheckVerdict {
+	var value SessionCheckVerdict
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero SessionCheckVerdict.
+func (x *SessionCheckVerdict) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so SessionCheckVerdict inside a list is defaulted exactly like one at the root.
+func (x *SessionCheckVerdict) UnmarshalJSON(data []byte) error {
+	*x = SessionCheckVerdict{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain SessionCheckVerdict
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewSessionNotice returns a new SessionNotice, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero

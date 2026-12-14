@@ -10,7 +10,7 @@ import (
 )
 
 // PaneFormat is the tmux format ListPanes parses: one pane per line.
-const PaneFormat = "#{session_id}\t#{pane_id}\t#{pane_pid}\t#{cursor_x}\t#{cursor_y}\t#{pane_dead}\t#{pane_in_mode}\t#{window_activity}\t#{socket_path}"
+const PaneFormat = "#{session_id}\t#{pane_id}\t#{pane_pid}\t#{cursor_x}\t#{cursor_y}\t#{pane_dead}\t#{pane_in_mode}\t#{window_activity}\t#{socket_path}\t#{pid}"
 
 // tmuxTimeoutMs bounds each tmux call: a wedged server costs this pass its
 // activity, never the heartbeat.
@@ -25,6 +25,15 @@ type Pane struct {
 	// Activity is the window's last-output time, which tmux keeps per window.
 	Activity string
 	Socket   string
+	// Server is the tmux server's pid (`#{pid}`), 0 when tmux did not say.
+	Server int
+	// ServerID names the server's run (ServerIdentity); ListPanes fills it.
+	ServerID string
+}
+
+// Key names the pane's terminal as its hooks name it (KeyFromEnv).
+func (p Pane) Key() string {
+	return TmuxKey(p.Socket, p.ServerID, p.ID)
 }
 
 // ListPanes lists every pane of the tmux server the agent talks to.
@@ -33,7 +42,17 @@ func ListPanes(ctx context.Context, tmux string) ([]Pane, bool) {
 	if result.Code != 0 {
 		return nil, false
 	}
-	return ParsePanes(result.Stdout), true
+	panes := ParsePanes(result.Stdout)
+	servers := map[int]string{}
+	for i, pane := range panes {
+		id, ok := servers[pane.Server]
+		if !ok {
+			id = ServerIdentity(pane.Server)
+			servers[pane.Server] = id
+		}
+		panes[i].ServerID = id
+	}
+	return panes, true
 }
 
 // ParsePanes reads ListPanes output, skipping lines it cannot read.
@@ -50,10 +69,14 @@ func ParsePanes(text string) []Pane {
 		}
 		x, _ := strconv.Atoi(parts[3])
 		y, _ := strconv.Atoi(parts[4])
-		panes = append(panes, Pane{
+		pane := Pane{
 			Session: parts[0], ID: parts[1], PID: pid, CursorX: x, CursorY: y,
 			Dead: parts[5] == "1", InMode: parts[6] == "1", Activity: parts[7], Socket: parts[8],
-		})
+		}
+		if len(parts) > 9 {
+			pane.Server, _ = strconv.Atoi(parts[9])
+		}
+		panes = append(panes, pane)
 	}
 	return panes
 }

@@ -428,6 +428,23 @@
         {
           "additionalProperties": true,
           "properties": {
+            "check": {
+              "$ref": "#/$defs/sessionCheck"
+            },
+            "type": {
+              "const": "sessionCheck",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "check"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
             "frame": {
               "$ref": "#/$defs/terminalClientFrame"
             },
@@ -1271,6 +1288,23 @@
             },
             "type": {
               "const": "dispatchResult",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "result": {
+              "$ref": "#/$defs/sessionCheckResult"
+            },
+            "type": {
+              "const": "sessionCheckResult",
               "type": "string"
             }
           },
@@ -3968,6 +4002,191 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "sessionCheck": {
+      "additionalProperties": true,
+      "properties": {
+        "backend": {
+          "enum": [
+            "native",
+            "tmux"
+          ],
+          "type": "string"
+        },
+        "commandId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/sessionCheckRule"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        },
+        "sessionId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "since": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "timeoutMs": {
+          "default": 30000,
+          "maximum": 120000,
+          "minimum": 1000,
+          "type": "integer"
+        },
+        "tmuxId": {
+          "pattern": "^\\$[0-9]{1,16}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "commandId",
+        "backend",
+        "rules"
+      ],
+      "type": "object"
+    },
+    "sessionCheckResult": {
+      "additionalProperties": true,
+      "properties": {
+        "code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "commandId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "message": {
+          "default": "",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "verdicts": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/sessionCheckVerdict"
+          },
+          "maxItems": 16,
+          "type": "array"
+        }
+      },
+      "required": [
+        "commandId",
+        "code"
+      ],
+      "type": "object"
+    },
+    "sessionCheckRule": {
+      "additionalProperties": true,
+      "properties": {
+        "afterLastChange": {
+          "type": "boolean"
+        },
+        "atLeast": {
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "base": {
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$",
+          "type": "string"
+        },
+        "branch": {
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$",
+          "type": "string"
+        },
+        "command": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "exists": {
+          "type": "boolean"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "ran",
+            "didNot",
+            "git"
+          ],
+          "type": "string"
+        },
+        "max": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "min": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pattern": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "remote": {
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$",
+          "type": "string"
+        },
+        "test": {
+          "enum": [
+            "branch",
+            "clean",
+            "ahead",
+            "remoteBranch"
+          ],
+          "type": "string"
+        },
+        "tool": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,63}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "sessionCheckVerdict": {
+      "additionalProperties": true,
+      "properties": {
+        "count": {
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "reason": {
+          "pattern": "^[a-z][a-z0-9-]{0,47}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "passed",
+        "reason"
       ],
       "type": "object"
     },

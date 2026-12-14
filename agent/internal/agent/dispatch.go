@@ -98,6 +98,18 @@ type dispatcher struct {
 	// observer learns of the prompts a dispatch submits and the interrupts and
 	// keys it presses; nil leaves it uninformed.
 	observer *activity.Observer
+	// mark records in a terminal's tool record that this dispatch is about to
+	// write a prompt into it, for the AI profile named; nil records nothing.
+	mark func(key, profile string)
+}
+
+// marked tells the terminal's tool record a prompt of this dispatch goes in
+// now: a session check counts the calls that come after it (internal/check).
+// It goes before the first byte, so no call the prompt causes comes first.
+func (d dispatcher) marked(seen dispatchLook, profile string) {
+	if d.mark != nil && seen.key != "" {
+		d.mark(seen.key, profile)
+	}
 }
 
 func newDispatcher(profiles []activity.Profile) dispatcher {
@@ -239,6 +251,7 @@ func (d dispatcher) send(ctx context.Context, target dispatchTarget, text string
 	// From the paste to the end of its confirmation, a prompt the hooks report
 	// is this one, not a person's.
 	defer d.ownPrompt(seen)()
+	d.marked(seen, seen.profile())
 	if seen, err = d.paste(ctx, target, seen, text, readyForPrompt); err != nil {
 		return seen, err
 	}
@@ -378,6 +391,7 @@ func (d dispatcher) keys(ctx context.Context, target dispatchTarget, keys []stri
 		return seen, refuse("SEND_MULTILINE_UNMARKED", "The program would read each line as a prompt of its own")
 	}
 	before := askSignature(seen)
+	d.marked(seen, seen.profile())
 	for i, key := range keys {
 		if i > 0 {
 			if err := d.wait(ctx, d.keyGap); err != nil {
@@ -527,6 +541,7 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	if err := emptyShell(seen); err != nil {
 		return seen, err
 	}
+	d.marked(seen, program)
 	if seen, err = d.paste(ctx, target, seen, line, emptyShell); err != nil {
 		return seen, err
 	}
@@ -997,6 +1012,10 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 	defer cancel()
 	d := newDispatcher(observer.Profiles())
 	d.observer = observer
+	if dir := observer.HookDir(); dir != "" {
+		records := activity.ToolRecord{Dir: dir}
+		d.mark = func(key, profile string) { _ = records.Mark(key, command.CommandID, profile, time.Now()) }
+	}
 	return d.run(ctx, target, command)
 }
 

@@ -158,9 +158,9 @@ that state stands (`source: hook`) until one of these says the turn is over:
 An end event sets `ended` itself; the notice, the keys and the box end the turn as `interrupt`
 with `source: screen`.
 
-`hooks install` adds `StopFailure` and `Interrupt` only when the `claude` on `PATH` is new enough
-to know them (2.1.78 and 2.1.335): an older CLI shows a blocking warning at every start for an
-event name it does not know. Run `hooks install` again after updating Claude Code; `hooks status`
+`hooks install` adds `StopFailure`, `PostToolUseFailure` and `Interrupt` only when the `claude` on
+`PATH` is new enough to know them (2.1.78, 2.1.119 and 2.1.335): an older CLI shows a blocking
+warning at every start for an event name it does not know. Run `hooks install` again after updating Claude Code; `hooks status`
 says `partial` until then. An agent update does not rewrite a host's hooks: after updating to
 agent 0.1.48, run `pdmux-agent hooks install` again on each host to add the two end events.
 
@@ -212,6 +212,50 @@ A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCom
 - Both keep every check of §2: same foreground process group, same input sequence, and the
   session lock. A native session in an engine older than this feature answers
   `SESSION_ENGINE_UPDATE_REQUIRED`; in tmux the keys go through `send-keys` by name.
+
+### 2.4 What a session did: the record of tool calls
+
+A workflow's `session.check` step ([WORKFLOWS.md](WORKFLOWS.md) §3.9) asks the host whether a
+coding CLI ran what it was asked to after a prompt. The agent answers from a record the CLI's
+hooks keep, and from git.
+
+- **What feeds it.** Claude Code's hooks, through `pdmux-agent hook`: `PreToolUse` before a tool
+  call, `PostToolUse` after one that succeeded, `PostToolUseFailure` after one that failed. A
+  shell command that exits non-zero sends `PostToolUseFailure` and no `PostToolUse`; a call
+  interrupted with Escape sends neither, so its start stays alone and its outcome is unknown
+  (measured with Claude Code 2.1.346, 2026-12-14). Other CLIs keep no record, and a check answers
+  `unsupported-cli` for them. The agent never installs a hook by itself: after updating to agent
+  0.1.49, run `pdmux-agent hooks install` again on the host to add `PostToolUseFailure`.
+- **What it keeps.** Per call: the time, the tool's name, whether it succeeded, failed or has not
+  ended, and for a shell command its command line cut to 2,000 characters, for an edit or a write
+  the file's path. Before the agent pastes a prompt or presses keys into the session, it writes a
+  mark with the request's id, so "since the prompt of step X" is "later in the file than X's
+  mark" and no clock is compared between the server and the host.
+- **Where, and for how long.** `<terminal key>.tools` in the hooks' folder
+  (`~/.cache/pdmux/activity`, readable only by the agent's account), so an agent restart keeps
+  it. At most 500 calls and 24 hours per session. It is removed about 10 minutes after the agent
+  stops seeing the terminal, or after 24 hours with nothing written. A hook never blocks the CLI
+  and never fails it: it answers at once, and a record it cannot write is skipped.
+- **Which terminal.** A tmux pane is named by its socket, its tmux server and its pane id. tmux
+  numbers panes from `%0` again on every server, so the server is a part of the name: its pid
+  and, on Linux and macOS, the time that process started. The hook reads the pid from `TMUX` and
+  the start time from the process table, without running tmux; the agent reads the same from
+  tmux's `#{pid}`. When the agent sees another server on a socket, it removes the records of the
+  one before, whose sessions no longer exist. Records written by an agent before 0.1.49 are
+  among them, so for a session already waiting when the agent is updated, the dashboard reads
+  its screen until the CLI's next hook.
+- **What leaves the host.** Verdicts only: per rule, passed or not, a reason from a fixed list and
+  a count. Never a command line, a path or any output. The command lines can hold secrets, and
+  they stay in the account's own file.
+- **Git rules** are measured by the agent in the session's working folder with read-only git
+  under time limits, not taken from the record.
+
+⚠ **EVIDENCE, NOT A BOUNDARY.** The hook is a command any process in the session can run, with a
+payload of its choosing; a call the CLI made and a line a process wrote look the same. The record
+catches the mistakes of a session that means well (tests forgotten after the last edit, a push it
+was not asked for). It cannot stop a session that wants to cheat, and the git rules read a
+repository the session can change. A session that must not act outward needs that permission
+taken away, not checked after the fact.
 
 ## 3. Holding a session: leases
 

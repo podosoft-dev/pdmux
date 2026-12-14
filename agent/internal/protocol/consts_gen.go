@@ -30,6 +30,12 @@ const (
 	FsResolveCapsMaxSessionChars     = 128
 	MinSupportedAgent                = "0.1.0-0"
 	ProtocolVersion                  = 1
+	SessionCheckLimitsAhead          = 10000
+	SessionCheckLimitsCalls          = 500
+	SessionCheckLimitsCommand        = 2000
+	SessionCheckLimitsHours          = 24
+	SessionCheckLimitsPattern        = 200
+	SessionCheckLimitsRules          = 16
 	SessionNoticeCapsBodyMaxChars    = 400
 	SessionNoticeCapsMaxPerHeartbeat = 16
 	SessionNoticeCapsTitleMaxChars   = 120

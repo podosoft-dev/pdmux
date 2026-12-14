@@ -15,6 +15,10 @@ import {
   approvalGrants,
   approvalOptionLabel,
   approvalWords,
+  CHECK_SHELL_TOOL,
+  CHECK_SINCE_TYPES,
+  checkRuleFields,
+  checkSentence,
   CLEANUP_ENTRY_TYPE,
   eventNamesProgram,
   handoffMessage,
@@ -25,6 +29,8 @@ import {
   TASK_TYPE,
   taskFormat,
   taskOutcomes,
+  type CheckVerdict,
+  type SessionCheckRule,
   WORKFLOW_NODE_TYPES,
   type WorkflowDefinition,
   type WorkflowField,
@@ -38,7 +44,7 @@ import type { Messages } from "#lib/i18n/messages.js";
 import { issueField } from "./graph";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes";
 
 export interface FieldSpec {
   name: string;
@@ -65,6 +71,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   if (name === "tags") return "tags";
   // Keys are short names that hold no comma, typed in order: `down, down, enter`.
   if (name === "keys" && type === "agent.answer") return "keys";
+  // The step a check counts from is one of the steps before it, chosen, never typed.
+  if (name === "since" && type === "session.check") return "since";
   switch (field.kind) {
     case "sessionRef":
       return "session";
@@ -81,6 +89,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
       return "options";
     case "judgeChoices":
       return "judgeChoices";
+    case "checkRules":
+      return "checkRules";
     case "template":
       return (field.maxLength ?? 0) > PARAGRAPH ? "textarea" : "text";
     case "string":
@@ -190,6 +200,97 @@ export function programChoices(hosts: readonly ScopedHost[], definition: Workflo
 export function sessionChoices(definition: WorkflowDefinition, node: WorkflowNode): string[] {
   const before = ancestorsOf(definition, node.id);
   return definition.nodes.filter((candidate) => candidate.type === "session.pick" && before.has(candidate.id)).map((candidate) => candidate.id);
+}
+
+/**
+ * The steps a `session.check` may count from: the ones before it that start, prompt or answer
+ * the session it checks. The parser holds `since` to the same rule (`CHECK_SINCE_INVALID`).
+ */
+export function sinceChoices(definition: WorkflowDefinition, node: WorkflowNode): string[] {
+  const before = ancestorsOf(definition, node.id);
+  const session = sessionNodeOf(definition, node);
+  return definition.nodes
+    .filter((candidate) => (CHECK_SINCE_TYPES as readonly string[]).includes(candidate.type) && before.has(candidate.id))
+    .filter((candidate) => session === null || sessionNodeOf(definition, candidate) === session)
+    .map((candidate) => candidate.id);
+}
+
+/** A check's rules as the form edits them: records, in order. */
+export function checkRulesOf(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.map((rule) => record(rule)) : [];
+}
+
+/** A new rule: a shell command that ran and succeeded, under the first `ruleN` id not taken. */
+export function newCheckRule(rules: readonly Record<string, unknown>[]): Record<string, unknown> {
+  const taken = new Set(rules.map((rule) => rule.id));
+  let n = rules.length + 1;
+  while (taken.has(`rule${n}`)) n++;
+  return { id: `rule${n}`, kind: "ran", tool: CHECK_SHELL_TOOL };
+}
+
+/**
+ * A rule with one field changed. Changing its kind or its git test drops the fields the new
+ * shape does not read (a hidden field the parser refuses is a problem nobody can see) and gives
+ * the new shape its first answer: the shell tool for a call rule, a clean tree for a git rule.
+ * An empty value removes the field.
+ */
+export function ruleWith(rule: Record<string, unknown>, name: string, value: unknown): Record<string, unknown> {
+  let next = withField(rule, name, value);
+  if (name === "kind") {
+    if ((value === "ran" || value === "didNot") && next.tool === undefined) next = { ...next, tool: CHECK_SHELL_TOOL };
+    if (value === "git" && next.test === undefined) next = { ...next, test: "clean" };
+  }
+  if (name === "tool" && value !== CHECK_SHELL_TOOL) next = withField(next, "command", undefined);
+  const allowed = checkRuleFields(next.kind, next.test);
+  for (const key of Object.keys(next)) if (!allowed.includes(key)) delete next[key];
+  return next;
+}
+
+/** The problems the parser filed under rule `index` of a check, by the rule's field (`null` for the rule itself). */
+export function ruleIssues(issues: readonly Pick<WorkflowIssue, "code" | "path">[], index: number): Array<{ field: string | null; code: string }> {
+  const at = `.config.rules[${index}]`;
+  return issues.flatMap((issue) => {
+    const start = issue.path.indexOf(at);
+    if (start < 0) return [];
+    const rest = issue.path.slice(start + at.length);
+    return [{ field: rest === "" ? null : rest.slice(1), code: issue.code }];
+  });
+}
+
+/**
+ * The problems of rule `index` that sit on a field its form draws no box for: a field an import
+ * brought that the rule's kind does not read, or a command on a tool other than the shell. The
+ * form says them under the rule, or the save is refused with nothing on screen to say why.
+ */
+export function strayRuleIssues(issues: readonly Pick<WorkflowIssue, "code" | "path">[], index: number, rule: Record<string, unknown>): Array<{ field: string | null; code: string }> {
+  const boxes = checkRuleFields(rule.kind, rule.test).filter((field) => field !== "command" || rule.tool === CHECK_SHELL_TOOL);
+  return ruleIssues(issues, index).filter((issue) => issue.field !== null && !boxes.includes(issue.field));
+}
+
+/** Whether an issue is about a check's rule list as a whole, not one of its rules. */
+export function isRuleListIssue(issue: Pick<WorkflowIssue, "path">): boolean {
+  return /\.config\.rules$/.test(issue.path);
+}
+
+/** One rule's verdict as the run page says it: the rule's id, whether it passed and one sentence. */
+export interface CheckLine {
+  id: string;
+  passed: boolean;
+  text: string;
+}
+
+/**
+ * The sentences a check's step says, one per verdict, in the reader's language. The words come
+ * from the rule as the author wrote it and the counts the host sent; the host sends nothing else.
+ */
+export function checkLines(config: Record<string, unknown>, output: Record<string, unknown> | null, copy: Copy): CheckLine[] {
+  const verdicts = Array.isArray(output?.verdicts) ? (output.verdicts as CheckVerdict[]) : [];
+  const rules = checkRulesOf(config.rules) as unknown as SessionCheckRule[];
+  const sentences = copy.check.sentences as Record<string, string>;
+  return verdicts.map((verdict) => {
+    const { key, values } = checkSentence(rules.find((rule) => rule.id === verdict.id), verdict);
+    return { id: verdict.id, passed: verdict.passed, text: fmt(sentences[key] ?? "", values) };
+  });
 }
 
 /** A config with `name` set, or removed when the value is empty — absent is how "unset" is written. */
@@ -371,7 +472,8 @@ function badKeyOf(issue: Pick<WorkflowIssue, "code" | "path">, keys: unknown): s
  */
 export function fieldMessages(issues: readonly Pick<WorkflowIssue, "code" | "path">[], node: Pick<WorkflowNode, "type" | "config">, name: string, copy: Copy): string[] {
   const field = WORKFLOW_NODE_TYPES[node.type]?.fields[name];
-  const own = issues.filter((issue) => issueField(issue) === name);
+  // A check's rules carry their problems on the rule they name (`ruleIssues`); under the list, only the list's own.
+  const own = issues.filter((issue) => issueField(issue) === name && (node.type !== "session.check" || name !== "rules" || isRuleListIssue(issue)));
   const keys = node.type === "agent.answer" && name === "keys" ? node.config.keys : undefined;
   const messages: string[] = [];
   const say = (message: string): void => {
@@ -450,6 +552,9 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
       return [text(config.command), ...(Array.isArray(config.args) ? config.args.map(String) : [])].join(" ");
     case "agent.judge":
       return text(config.prompt).replace(/\s+/g, " ");
+    case "session.check":
+      // The rules by id: what the author named them is what they mean to the author.
+      return checkRulesOf(config.rules).map((rule) => text(rule.id)).filter(Boolean).join(", ");
     case "approval":
       // The title in the reader's language, as the card asks it.
       return approvalWords(config, locale).title ?? "";
@@ -491,7 +596,7 @@ export function paletteGroup(type: string): "triggers" | "session" | "agent" | "
   if (type === CLEANUP_ENTRY_TYPE) return "cleanup";
   if (type.startsWith("issue.")) return "issues";
   if (type.startsWith("agent.")) return "agent";
-  if (type === "session.pick" || type === "session.screen" || type === "lease.release") return "session";
+  if (type === "session.pick" || type === "session.screen" || type === "session.check" || type === "lease.release") return "session";
   if (type === "host.exec") return "host";
   return "flow";
 }
