@@ -1,7 +1,6 @@
 import type { ClaimStage } from "@pdmux/core";
 import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
 
-import { WELL_FORMED_JSON } from "../common/text-cut";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { Host } from "../hosts/host.entity";
 
@@ -91,8 +90,11 @@ export class WorkClaim {
   branch!: string | null;
 
   /** Patterns in the claim dialect (`@pdmux/core` `claimPathProblem`); empty is the whole repository. */
-  /** ⚠ A session says these, so they pass `WELL_FORMED_JSON`: `jsonb` refuses a lone surrogate. */
-  @Column({ type: "jsonb", transformer: WELL_FORMED_JSON })
+  /**
+   * ⚠ NOT CLEANED: `jsonb` refuses a lone surrogate, and `claimValue` refuses a pattern with one (or a NUL, an escape, a
+   * direction override) with 400 before anything is stored. A cleaned pattern would match files nobody named.
+   */
+  @Column({ type: "jsonb" })
   paths!: string[];
 
   @Column({ type: "varchar", length: 16 })

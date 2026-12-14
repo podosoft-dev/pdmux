@@ -568,7 +568,7 @@ describe("[TC-PDFLOW-448] a repository frame with a NUL in its text is stored, n
   });
 });
 
-describe("[TC-PDFLOW-449] a session's dispatch answer and work claim with a NUL or a lone surrogate are stored, on PostgreSQL", () => {
+describe("[TC-PDFLOW-449] a session's dispatch answer with a NUL or a lone surrogate is stored and its work claim refused, on PostgreSQL", () => {
   it("settles a dispatch with an agent's code, message, lines and activity", async () => {
     const { db, host } = await frames();
     const ORG_D = host.organizationId;
@@ -599,13 +599,29 @@ describe("[TC-PDFLOW-449] a session's dispatch answer and work claim with a NUL 
     expect(clean((await db.getRepository(SessionDispatch).findOneOrFail({ where: { id: sent.id } })).request)).toBe(true);
   });
 
-  it("stores a claim whose branch, issue and paths a session worded with a NUL or a lone surrogate", async () => {
+  it("refuses a claim whose repository, issue, branch or path a session worded with a NUL or a lone surrogate, 400 by the claim rule, and stores no row", async () => {
     const { db, host } = await frames();
     const ref = { hostId: host.id, backend: "native" as const, sessionKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
     const claims = new ClaimsService(db.getRepository(WorkClaim), { get: async () => ({ id: host.id, label: "l", lastHeartbeat: { sessions: [{ name: "s", backend: "native", sessionId: ref.sessionKey, attached: 0, windows: 0 }] } }), labels: async () => new Map() } as never, { publishClaimsChanged() {} }, null);
-    await claims.set(host.organizationId, ref, { repo: "acme/app", branch: BAD("branch"), issue: BAD("issue"), paths: [`src/${SURROGATE("dir")}`], stage: "implement" } as never);
+    const plain = { repo: "acme/app", branch: "fix/branch", issue: "acme/app#5", paths: ["src/**"], stage: "implement" };
+    // A claim's issue and branch are keys other claims are matched against: a cleaned key would match nothing real, so the
+    // claim rule refuses the raw text and the caller fixes it. The database never sees the character.
+    for (const word of [BAD, SURROGATE]) {
+      for (const [field, value, code] of [
+        ["repo", word("acme/app"), "CLAIM_REPO_INVALID"],
+        ["issue", word("issue"), "CLAIM_ISSUE_INVALID"],
+        ["branch", word("branch"), "CLAIM_BRANCH_INVALID"],
+        ["paths", [`src/${word("dir")}`], "CLAIM_PATH_INVALID"],
+      ] as const) {
+        const refusal = await refused(claims.set(host.organizationId, ref, { ...plain, [field]: value } as never));
+        expect([field, refusal.statusCode, refusal.code]).toEqual([field, 400, code]);
+        expect(await db.getRepository(WorkClaim).count({ where: { hostId: host.id } })).toBe(0);
+      }
+    }
+    // The same claim with plain words is stored: the refusals above are the rule's, not a claim the setup could not make.
+    await claims.set(host.organizationId, ref, plain as never);
     const row = await db.getRepository(WorkClaim).findOneOrFail({ where: { hostId: host.id } });
-    expect([row.branch, row.issue, row.paths]).toEqual([CLEAN("branch"), CLEAN("issue"), [`src/${CLEAN("dir")}`]]);
+    expect([row.branch, row.issue, row.paths]).toEqual([plain.branch, plain.issue, plain.paths]);
   });
 });
 
@@ -1090,6 +1106,26 @@ describe("[TC-PDCOORD-091] two sets racing for one repository, on PostgreSQL", (
     const current = await c.claims.current(c.org, c.ref("$3"));
     expect(current).toHaveLength(10);
     expect(current.every((entry) => entry.overlaps.length === 1)).toBe(true);
+  });
+});
+
+describe("[TC-PDCOORD-108] a note's text and sender name with a NUL or a lone surrogate are cleaned before they are stored, on PostgreSQL", () => {
+  it("[TC-PDCOORD-108] stores the cleaned words, and answers 400 NOTE_EMPTY with no row for a note that cleaning leaves empty", async () => {
+    const c = await coordination(["$3"]);
+    const notes = c.notes();
+    const rows = () => c.db.getRepository(SessionNote).find({ where: { organizationId: c.org } });
+    // A note is read as words by a program and a person, so the notes rule cleans it (`cleanNoteText`): a NUL is dropped and
+    // half of a character becomes U+FFFD. PostgreSQL refuses either in a text column, so without the cleaning this send fails.
+    for (const [word, text, name] of [[BAD, "note", "Ann"], [SURROGATE, CLEAN("note"), CLEAN("Ann")]] as const) {
+      const sent = await notes.send(c.org, c.ref("$3"), { kind: "person", key: `person:${randomUUID()}`, name: word("Ann") }, word("note"));
+      const row = await c.db.getRepository(SessionNote).findOneByOrFail({ id: sent.id });
+      expect([row.text, row.senderName]).toEqual([text, name]);
+      expect(clean([row.text, row.senderName])).toBe(true);
+    }
+    expect(await rows()).toHaveLength(2);
+    const empty = await refused(notes.send(c.org, c.ref("$3"), { kind: "person", key: `person:${randomUUID()}`, name: "Ann" }, NUL_CHAR));
+    expect([empty.code, empty.statusCode]).toEqual(["NOTE_EMPTY", 400]);
+    expect(await rows()).toHaveLength(2);
   });
 });
 

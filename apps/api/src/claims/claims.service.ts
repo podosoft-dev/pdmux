@@ -20,7 +20,6 @@ import { ProductLogger } from "../logging/product-logger";
 import type { PdmuxNotice } from "../notifications/pdmux-notices";
 import { claimOverlapNotice, claimOverlapShape } from "./claim-notices";
 import { WorkClaim } from "./work-claim.entity";
-import { wellFormed } from "../common/text-cut";
 
 export type ClaimBackend = "native" | "tmux";
 
@@ -182,9 +181,13 @@ function refKey(ref: ClaimSessionRef): string {
   return `session:${ref.hostId}/${ref.backend}/${ref.sessionKey}`;
 }
 
+/**
+ * ⚠ NOT CLEANED: an issue and a branch are keys the caller chose and other claims are matched against, so the claim rule
+ * (`claimNameProblem`) refuses a NUL, half of a character, an escape or a direction override in them with 400 and the caller
+ * fixes the key. A cleaned key would be stored and match nothing real.
+ */
 const optional = (value: string | null | undefined): string | null => {
-  // A session's own words: made well-formed before they are checked or stored (PostgreSQL refuses a NUL).
-  const trimmed = value === undefined || value === null ? undefined : wellFormed(value).trim();
+  const trimmed = value?.trim();
   return trimmed ? trimmed : null;
 };
 

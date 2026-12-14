@@ -32,6 +32,10 @@ const EXCEPTIONS: Record<string, string> = {
   "HttpConnection.headerNames": "header names are checked against a token pattern, TC-PDFLOW-460",
   "FleetSetting.value": "numbers, booleans and JSON.stringify output: a NUL or lone surrogate is escaped text, TC-PDFLOW-460",
   "HostMcpKey.scopes": "closed list: the DTO's IsIn refuses any other scope, and the service refuses it too, TC-PDHOST-061",
+  // A session's or a person's words, cleaned by the notes rule; measured on PostgreSQL.
+  "SessionNote.text": "cleaned: SessionNotesService.send runs cleanNoteText (a NUL dropped, half of a character made U+FFFD), TC-PDCOORD-108",
+  // Refused by the claim rule before anything is stored; measured on PostgreSQL.
+  "WorkClaim.paths": "refused: claimValue runs claimPathProblem on every pattern (CLAIM_PATH_INVALID for a NUL or half of a character), TC-PDFLOW-449",
   // Made by the product.
   "Workflow.webhookSecret": "generated token",
   "WorkflowVersion.definition": "JSON.stringify output: a NUL is the six characters \\u0000, not a NUL",
@@ -71,12 +75,12 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "UserLayout.userId", "IntegrationConnection.organizationId", "ServiceExposure.organizationId",
     "HostConnector.organizationId", "FileTransfer.userId", "FileTransfer.organizationId",
     "HttpConnection.organizationId", "HostVm.organizationId", "HostVm.operationRequestedById",
-    "VmProvider.organizationId",
+    "VmProvider.organizationId", "SessionNote.organizationId", "SessionNoteMute.organizationId",
   ],
   "a hash or a prefix of ours": [
     "AgentToken.tokenHash", "AgentEnrollment.codeHash", "HostMcpKey.keyHash",
     "HostMcpKey.keyPrefix", "UserMcpKey.keyHash", "UserMcpKey.keyPrefix",
-    "DesktopLink.tokenHash", "Workflow.webhookTokenHash",
+    "DesktopLink.tokenHash", "Workflow.webhookTokenHash", "SessionNote.dedupeKey",
   ],
   "a word of ours (a status, a kind, a mode)": [
     "HostService.probe", "AgentAuthFailure.sourceIp", "AgentEnrollment.consumedIp",
@@ -92,7 +96,8 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "FileTransfer.state", "FileTransferEntry.kind", "FileTransferEntry.state",
     "HttpConnection.kind", "HttpConnection.deployment", "HostVm.location",
     "HostVm.origin", "HostVm.observedState", "HostVm.operation",
-    "HostVm.operationStep", "VmProvider.kind",
+    "HostVm.operationStep", "VmProvider.kind", "SessionNote.backend",
+    "SessionNote.senderKind", "SessionNote.kind", "SessionNoteMute.backend",
   ],
   "typed text: the service refuses it (assertStorable)": [
     "Host.label", "Host.description", "Host.address",
@@ -125,11 +130,26 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "RepoCommit.sha", "RepoCommit.author", "RepoCommit.subject",
     "RepoRef.name", "RepoRef.sha", "RepoRef.upstream",
   ],
-  "a claim: a NUL is refused (CLAIM_*_INVALID); the lone surrogate is the claims service's own item": [
-    "WorkClaim.ownerName", "WorkClaim.repo", "WorkClaim.repoKey", "WorkClaim.issue", "WorkClaim.branch",
+  "a claim's repository, issue and branch: the claim rule refuses a NUL or half of a character (CLAIM_*_INVALID), TC-PDFLOW-449": [
+    "WorkClaim.repo", "WorkClaim.repoKey", "WorkClaim.issue", "WorkClaim.branch",
+  ],
+  "cleaned: claimOwnerName drops what the claim rule refuses (dropUnsafeText makes half of a character U+FFFD)": [
+    "WorkClaim.ownerName",
   ],
   "a key that must match a session the host reported: a NUL or a lone surrogate matches none, so the claim ends as session not found": [
     "WorkClaim.sessionKey",
+  ],
+  "a note's session: a UUID or a tmux id that SessionNotesService.send finds in its host's last report (assertRunning), else 404": [
+    "SessionNote.sessionKey",
+  ],
+  "a session whose notes are off: the route checks a UUID (native) or a tmux id (MuxSessionDto)": [
+    "SessionNoteMute.sessionKey",
+  ],
+  "a note's sender, made by the server: `session:` with the host id and the checked session key, `person:` with the account id, or null for pdmux": [
+    "SessionNote.senderKey",
+  ],
+  "cleaned: SessionNotesService.send runs cleanNoteText on the sender's name, TC-PDCOORD-108": [
+    "SessionNote.senderName",
   ],
   "a word or id of ours, made from the definition's checked ids": [
     "WorkflowStep.branch", "WorkflowStep.wakeKey", "AutomationSlot.resource",
