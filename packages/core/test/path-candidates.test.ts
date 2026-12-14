@@ -213,6 +213,8 @@ describe('[TC-PDUI-293] text glued to the end of a path', () => {
 		const found = only(`${path}\uc5d0 \uc800\uc7a5`);
 		expect(found.path).toBe(`${path}\uc5d0`);
 		expect(found.alternates).toEqual([path]);
+		// Where the cut ends, so a link made from it covers the path and not the particle.
+		expect(found.cut).toEqual({ path, end: path.length });
 	});
 
 	it('cuts before a particle that a comma follows', () => {
@@ -231,6 +233,7 @@ describe('[TC-PDUI-293] text glued to the end of a path', () => {
 	it('cuts before a `:line-line` suffix, and takes the line from it', () => {
 		const found = only(`${path}:14-17\ub97c \ubd24\ub2e4`);
 		expect(found.alternates).toEqual([path]);
+		expect(found.cut?.end).toBe(path.length + ':14-17'.length);
 		expect(found.line).toBe(14);
 	});
 

@@ -111,6 +111,8 @@ interface Entry {
 	/** The word as printed on this row; `null` when only the join is a candidate (a path that ends in `/`). */
 	own: PathCandidate | null;
 	range: IBufferRange;
+	/** Where the word's path ends when text is glued to it: what a link made from the cut spelling covers. */
+	cutRange?: IBufferRange;
 	join: { candidate: PathCandidate; range: IBufferRange } | null;
 }
 
@@ -244,7 +246,10 @@ export function installFileLinks(
 		}
 		if (entry.own) {
 			const file = fileOf(entry.own);
-			if (file) return { file, candidate: entry.own, range: entry.range };
+			// ⚠ THE LINK IS THE PATH, NOT THE WORD, WHEN THE CUT SPELLING IS THE ONE THAT IS A FILE.
+			// The whole word is asked first, so a cached "no" for it with a "file" for the cut is the cut.
+			const byCut = Boolean(file && entry.cutRange && cached(entry.own.path)?.file === null);
+			if (file) return { file, candidate: entry.own, range: byCut && entry.cutRange ? entry.cutRange : entry.range };
 			if (file === undefined) pending = true;
 		}
 		return pending ? undefined : null;
@@ -306,7 +311,9 @@ export function installFileLinks(
 		const entries: Entry[] = [];
 		for (const candidate of findCandidates(line.text)) {
 			const range = rangeOf(line, candidate);
-			if (range) entries.push({ own: candidate, range, join: null });
+			if (!range) continue;
+			const cutRange = candidate.cut ? rangeOf(line, { ...candidate, end: candidate.cut.end }) : null;
+			entries.push({ own: candidate, range, ...(cutRange ? { cutRange } : {}), join: null });
 		}
 		for (const half of joinsOf(line)) {
 			const own = entries.find((entry) => entry.own?.start === half.start);
@@ -377,7 +384,8 @@ export function installFileLinks(
 					leave: () => {
 						if (hovered?.range === range) hovered = null;
 						stopResting();
-						link.range = range;
+						// ⚠ THE RANGE STAYS WHAT THE HOST CONFIRMED. Giving the whole word back here let xterm, which
+						// looks the line's answers up again at once, take the glued text as the link for one move.
 					},
 				};
 				links.push(link);
@@ -556,15 +564,14 @@ export function installFileLinks(
 		lastTap = performance.now();
 		const cell = cellAt(start.x, start.y);
 		if (!cell) return;
-		const line = lineAt(cell.row);
-		const candidate = findCandidates(line.text).find((one) => {
-			const range = rangeOf(line, one);
-			return range !== null && inRange(range, cell.x + 1, cell.row + 1);
-		});
-		if (!candidate) return;
-		void ask([candidate.path, ...candidate.alternates]).then(() => {
-			const file = fileOf(candidate);
-			if (file) options.onOpenFile(targetOf(candidate, file));
+		// The same entries a hover is offered, so a tap opens what a click opens: a path cut from
+		// glued text, and a path a program split over two rows.
+		const entries = entriesOf(lineAt(cell.row));
+		const entry = entries.find((one) => inRange(one.range, cell.x + 1, cell.row + 1));
+		if (!entry) return;
+		void ask(spellingsOf(entry)).then(() => {
+			const outcome = outcomeOf(entry);
+			if (outcome) options.onOpenFile(targetOf(outcome.candidate, outcome.file));
 		});
 	};
 	host.addEventListener('touchstart', onTouchStart, { passive: true });

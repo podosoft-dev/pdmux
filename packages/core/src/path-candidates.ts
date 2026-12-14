@@ -22,6 +22,12 @@ export interface PathCandidate {
 	path: string;
 	/** Other spellings to ask about: `x` for a diff's `a/x`, the decoded path of a `file://` URL. */
 	alternates: string[];
+	/**
+	 * The path cut where text glued to it starts, when there is one: the spelling that is also asked
+	 * about (it is in `alternates`) and the UTF-16 index just past it, so a link made from it covers
+	 * only the path.
+	 */
+	cut?: { path: string; end: number };
 	line?: number;
 	column?: number;
 }
@@ -140,6 +146,7 @@ function readWord(text: string, raw: string, at: number): PathCandidate | null {
 		end,
 		path: read.path,
 		alternates: read.alternates,
+		...(glued ? { cut: { path: glued.path, end: at + glued.length } } : {}),
 		...(line !== undefined && line > 0 ? { line } : {}),
 		...(column !== undefined && column > 0 ? { column } : {}),
 	};
@@ -161,7 +168,7 @@ const NON_ASCII = /[^\u0000-\u007f]/u;
  * file: an extension, or an extension and a `:line` suffix. That keeps a Korean `.md` name (cut
  * before a name with no extension yet) from adding a question.
  */
-function gluedTail(raw: string): { path: string; line?: number; column?: number } | null {
+function gluedTail(raw: string): { path: string; length: number; line?: number; column?: number } | null {
 	const cutAt = raw.search(NON_ASCII);
 	if (cutAt <= 0) return null;
 	const head = raw.slice(0, cutAt);
@@ -172,6 +179,7 @@ function gluedTail(raw: string): { path: string; line?: number; column?: number 
 	if (!cut || cut.path === raw) return null;
 	return {
 		path: cut.path,
+		length: head.length,
 		...(suffix?.[1] ? { line: Number(suffix[1]) } : {}),
 		...(suffix?.[2] ? { column: Number(suffix[2]) } : {}),
 	};

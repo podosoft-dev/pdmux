@@ -255,7 +255,8 @@ test.describe('[TC-PDUI-293] text glued to the end of a path', () => {
 	test('a Korean particle stuck to the path does not stop it linking', async ({ page }) => {
 		await print(page, [`wrote ${GLUE_PATH}\uc5d0 \uc800\uc7a5\ud588\ub2e4`], { [GLUE_PATH]: 'proj/notes.md' });
 		await hover(page, 20, 0);
-		await expect.poll(() => links(page, (l) => l.underlined())).not.toBe('');
+		// The link is the path: the glued particle is not underlined.
+		await expect.poll(() => links(page, (l) => l.underlined())).toBe(GLUE_PATH);
 		// The whole word and the cut one are asked about in one request.
 		expect((await state(page)).requests).toEqual([[`${GLUE_PATH}\uc5d0`, GLUE_PATH]]);
 		await page.keyboard.down('Control');
@@ -263,6 +264,16 @@ test.describe('[TC-PDUI-293] text glued to the end of a path', () => {
 		await page.mouse.up();
 		await page.keyboard.up('Control');
 		expect((await state(page)).opened).toEqual([{ file: 'proj/notes.md' }]);
+	});
+
+	test('a click on the glued text beside a path is not a click on the link', async ({ page }) => {
+		await print(page, [`wrote ${GLUE_PATH}\uc5d0 \uc800\uc7a5\ud588\ub2e4`], { [GLUE_PATH]: 'proj/notes.md' });
+		await hover(page, 20, 0);
+		await expect.poll(() => links(page, (l) => l.underlined())).toBe(GLUE_PATH);
+		// The cell of the particle, just past the path.
+		await hover(page, 6 + GLUE_PATH.length, 0);
+		await page.waitForTimeout(300);
+		expect(await links(page, (l) => l.pointer())).toBe(false);
 	});
 
 	test('a particle and a comma, full-width punctuation and a line range after the path', async ({ page }) => {
@@ -416,5 +427,33 @@ test.describe('[TC-PDUI-294] a path the program split over two rows', () => {
 		// Asked once; inside the miss window the three words (the join and its two halves) are not asked again.
 		expect((await state(page)).requests).toHaveLength(1);
 		expect((await state(page)).requests.flat()).toContain(WHOLE);
+	});
+});
+
+test.describe('[TC-PDUI-293] [TC-PDUI-294] a tap opens what a click opens', () => {
+	test.skip(!process.env.PDMUX_BROWSER_TEST, 'set PDMUX_BROWSER_TEST=1 to run browser checks');
+	test.use({ hasTouch: true });
+
+	test('a tap on a path with a glued particle opens the path', async ({ page }) => {
+		await open(page);
+		await print(page, [`wrote ${GLUE_PATH}\uc5d0 \uc800\uc7a5`], { [GLUE_PATH]: 'proj/notes.md' });
+		const point = await at(page, 20, 0);
+		await page.touchscreen.tap(point.x, point.y);
+		await expect.poll(async () => (await state(page)).opened).toEqual([{ file: 'proj/notes.md' }]);
+		expect((await state(page)).requests).toEqual([[`${GLUE_PATH}\uc5d0`, GLUE_PATH]]);
+	});
+
+	test('a tap on either half of a path split over two rows opens the joined path', async ({ page }) => {
+		await open(page);
+		const whole = '/tmp/claude-1000/s/scratchpad/auto-1214/claude-home-writes.md';
+		const cut = whole.lastIndexOf('claude-') + 7;
+		await print(page, [`  wrote ${whole.slice(0, cut)}`, `    ${whole.slice(cut)}`], { [whole]: 'proj/home-writes.md' });
+		for (const [col, row] of [[20, 0], [8, 1]] as const) {
+			await links(page, (l) => l.reset());
+			const point = await at(page, col, row);
+			await page.touchscreen.tap(point.x, point.y);
+			await expect.poll(async () => (await state(page)).opened, { message: `row ${row}` }).toEqual([{ file: 'proj/home-writes.md' }]);
+			await page.waitForTimeout(100);
+		}
 	});
 });
