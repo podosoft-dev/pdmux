@@ -759,6 +759,18 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
     expect(approver.service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: true });
   });
 
+  it("[TC-PDMCP-140] starts a dry run when the key asks for one, and audits that it did", async () => {
+    const { gateway, service, audit } = withWorkflows();
+    await gateway.workflowRunStart(WORKFLOW, { prompt: "a secret plan" }, { dryRun: true });
+    expect(service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: false, dryRun: true });
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "workflow_run_start", metadata: expect.objectContaining({ dryRun: true, inputKeys: ["prompt"] }) }));
+    expect(JSON.stringify(audit.mock.calls)).not.toContain("a secret plan");
+    // Asking for none is the start it always was, audit included.
+    await gateway.workflowRunStart(WORKFLOW, {}, { dryRun: false });
+    expect(service.runManual.mock.calls[1]?.[4]).toEqual({ allowDisabled: false });
+    expect(audit.mock.calls.at(-1)?.[0]?.metadata).not.toHaveProperty("dryRun");
+  });
+
   it("[TC-PDMCP-104] answers WORKFLOWS_UNAVAILABLE on a server without the workflow module", async () => {
     const { gateway } = context();
     await expect(gateway.workflowsList()).rejects.toMatchObject({ code: "WORKFLOWS_UNAVAILABLE" });

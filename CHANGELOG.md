@@ -33,6 +33,9 @@
   links as one when the two halves put together are a file: hovering either row underlines both
   and a click opens it once. The halves are asked about as before, and ordinary wrapped text asks
   for nothing extra.
+- A workflow can be started as a dry run, by hand or with a key: issue changes, notifications and
+  requests other than GET or HEAD record what they would have sent and send nothing, while
+  everything on the host runs for real; continuing a dry run and its clean-up stay dry.
 - A workflow can give the coding CLI a task in one step: `agent.task` sends a prompt, waits for
   the turn, reads the result file it names (`{{ task.resultPath }}`, new for every try) and follows
   the outcome its first line or a JSON field matches, reminding the CLI up to `nudges` times before

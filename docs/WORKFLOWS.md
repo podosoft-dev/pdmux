@@ -841,6 +841,53 @@ On the first pass `{{ nodes.check.output.decision }}` reads empty; on the second
 "Go on" leaves the pass with nothing left to run, so the group ends `done` and the run builds. A
 failure anywhere, inside the group or out, reaches the hand-over through the one default.
 
+### 5.6 Dry runs: try a workflow without writing to outside services
+
+A workflow that changes issues, calls an API or notifies people can only be tried against the real
+services: switched off and started by hand, it still writes. A **dry run** is a run that sends none
+of those writes. A person starts one with the *Dry run* switch in the run dialog; a key with
+`dryRun: true` on `POST /workflows/:workflowId/runs` or on MCP's `workflow_run_start`. A schedule,
+a webhook or an event never starts one (`DRY_RUN_MANUAL_ONLY` for anything but a manual start; a
+webhook body that says `dryRun` is a body, not an option).
+
+- **Held back**: `issue.update` (labels, status and comment alike), `http.request` with a method
+  other than `GET` or `HEAD`, and `notify`. Each such step ends **succeeded**, with the fields a
+  real success has, empty where only an answer could fill them, plus `sent: false` and `wouldSend`:
+  what it would have sent, rendered, cut on whole characters at the size a real answer is kept to.
+  `wouldSend` never holds a connection's address, its stored headers or a request's query string:
+  an `http.request` keeps `method`, `path` and `body`; an `issue.update` keeps `key`, `addLabels`,
+  `removeLabels`, `status` and `comment`; a `notify` keeps `title`, `message` and `level`.
+- **What a later step reads.** A held-back `http.request` has `status: null`, `headers: {}`,
+  `bytes: 0` and `text: ""`. A template reads the status as empty text, so `eq`, `ne`, `contains`
+  and `matches` compare against empty text, `exists` is false, and `gt` and `lt` fail with
+  `NOT_A_NUMBER`. The step itself takes its success branch, never a status-dependent one. A held-back
+  `issue.update` has `url`, `status` and `comment` null and `added` and `removed` empty.
+- **Everything else runs for real.** Sessions are taken and typed into, coding CLIs run, `host.exec`
+  runs, reads are sent (`issue.find`, `GET` and `HEAD` requests, a Jira search even though it is a
+  `POST`), and approvals ask a person and notify as usual. **A dry run protects the outside
+  services pdmux writes to, not the host.** The run dialog says so while the switch is on.
+- **A run stays as it started.** The dry state is recorded on the run when it is made and no change
+  to the run, by a person or a key, moves it. Continuing a dry run (§5.2) makes a dry run, and a dry
+  run's clean-up (§5.3) holds back the same writes.
+- **Where it is held.** Every outward step reaches its sender, its tracker client and the
+  notifier through one function of the engine, which wraps them for a dry run; a spec fails if a step
+  reaches them another way. A tracker's reads go out as always; its changes stop at the client's
+  update, since a Jira search is itself a `POST`.
+- **Seen and recorded.** The runs list and the run page show the quiet word *Dry run* beside the
+  status; the timeline says *Not sent (dry run)* on each held-back step, and the step panel shows
+  what it would have sent as fields. Starting a dry run is audited with `dryRun: true`; each held-back
+  write is `workflow.not-sent` (the run, the step, the kind and an HTTP method), never its body.
+
+Test an issue workflow without touching the tracker: start it as a dry run on a project with
+open issues. `issue.find` reads the real issues, so the run picks one as it will when it is on; the
+session steps run for real, so point them at a host kept for trying; and the `issue.update` that would claim the
+issue records `{ "kind": "issue", "key": "acme/app#5", "addLabels": ["working"], ... }` instead of
+sending it. Read each step's *Would have sent* on the run page, then turn the workflow on.
+
+```json
+{ "inputs": {}, "dryRun": true }
+```
+
 ## 6. Safety
 
 - **Authority is read again at every step.** A run records its owner's tier on the MCP ladder
@@ -909,7 +956,7 @@ All except the webhook need a session.
 | `GET` · `PUT { definition }` · `PATCH { enabled }` · `DELETE /workflows/:workflowId` | read; save a new version; turn on or off; delete (no open runs) |
 | `GET /workflows/:workflowId/versions` · `GET …/versions/:version` · `GET …/export` | versions; one version's definition; the current one as a file |
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
-| `POST /workflows/:workflowId/runs` `{ inputs }` | start a run (202). A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
+| `POST /workflows/:workflowId/runs` `{ inputs, dryRun? }` | start a run (202); `dryRun: true` starts a dry run (§5.6). A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
 | `GET /workflows/runs?workflowId=&status=&limit=` · `GET /workflows/runs/:runId` | runs; one run with its steps |
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1) |
@@ -938,7 +985,9 @@ change a person made to a run (`workflow.run.update`·`delete`·`insert`·`pause
 `workflow.run.step.retry`·`skip`: the step and node ids, the names of the settings changed, the
 revision); continuing a run (`workflow.run.continue`: the old run, the node and the new run); a
 clean-up's end (`workflow.run.cleanup`: the run and the outcome) and a person stopping one
-(`workflow.run.cleanup.stop`). A run a hand-over ended is `workflow.run.handed-over`.
+(`workflow.run.cleanup.stop`). A run a hand-over ended is `workflow.run.handed-over`. A dry run's
+start carries `dryRun: true`, and each write it held back is `workflow.not-sent` (the run, the step,
+the kind and an HTTP method), not `workflow.http`.
 **Never** a prompt, an input value, a webhook body or a command's arguments — each can carry a
 secret, and an audit trail that records secrets is a second place they leak from.
 

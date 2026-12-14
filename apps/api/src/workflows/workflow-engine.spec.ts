@@ -4214,3 +4214,320 @@ describe("[TC-PDFLOW-194] one time limit covers the whole task", () => {
     expect((await h.steps(runId)).get("task")).toMatchObject({ status: "failed", code: "WAIT_TIMEOUT" });
   });
 });
+
+// ---------------------------------------------------------------- dry runs
+
+/** Records and starts `raw` as a dry run, as the page's start does with its switch on. */
+async function startedDry(h: Harness, raw: Json, inputs: Json = {}, actor: WorkflowActor = OWNER): Promise<{ workflowId: string; runId: string }> {
+  const workflow = await h.service.create(ORG, actor, raw);
+  const run = await h.service.runManual(ORG, workflow.id, actor, inputs, { dryRun: true });
+  await h.drain();
+  return { workflowId: workflow.id, runId: run.id };
+}
+
+const notSentAudits = (h: Harness): unknown[] => h.audits.filter((entry) => entry.action === "workflow.not-sent").map((entry) => entry.metadata);
+
+describe("[TC-PDFLOW-261] a dry run's http.request records a write and sends only what reads", () => {
+  const servers: Array<{ stop: () => void }> = [];
+  afterEach(() => {
+    for (const server of servers.splice(0)) server.stop();
+  });
+
+  const calls = (): Json =>
+    definition(
+      [
+        { id: "post", type: "http.request", config: { connection: "tracker", method: "POST", path: "/issues/{{ inputs.title }}", body: { title: "{{ inputs.title }}", n: 1 } } },
+        { id: "get", type: "http.request", config: { connection: "tracker", method: "GET", path: "/issues" } },
+        { id: "check", type: "condition", config: { left: "{{ nodes.post.output.status }}", op: "eq", right: "201" } },
+      ],
+      [["start", "post"], ["post", "get"], ["get", "check"]],
+      { inputs: [{ key: "title", label: "Title", type: "string", default: "x" }] },
+    );
+
+  // HEAD is sent too (`DRY_RUN_SENT_METHODS`, dry-run.spec.ts), but no workflow step sends one.
+  it("holds the POST back with what it would send, sends the GET, and a later step reads no status", async () => {
+    const tracker = receiver();
+    servers.push(tracker);
+    const h = await httpHarness([connection("tracker", `${tracker.url}/api`)]);
+    const { runId, workflowId } = await startedDry(h, calls(), { title: "x" });
+    for (let round = 0; round < 4; round++) await settleHttp(h);
+    expect(tracker.hits.map((hit) => hit.method)).toEqual(["GET"]);
+    const steps = await h.steps(runId);
+    // The fields a real answer has, empty; `sent: false`; what would have gone, rendered.
+    expect(steps.get("post")).toMatchObject({ status: "succeeded", code: null });
+    expect(steps.get("post")?.output).toEqual({
+      connection: "tracker",
+      method: "POST",
+      path: "/api/issues/x",
+      status: null,
+      headers: {},
+      bytes: 0,
+      truncated: false,
+      text: "",
+      sent: false,
+      wouldSend: { kind: "http", method: "POST", path: "/api/issues/x", body: '{"title":"x","n":1}' },
+    });
+    expect(steps.get("get")?.output).toMatchObject({ method: "GET", status: 200, json: { ok: true, id: 7 } });
+    expect(steps.get("get")?.output).not.toHaveProperty("sent");
+    // ⚠ NO STATUS TO BRANCH ON: it reads as empty text, so `eq 201` is false.
+    expect(steps.get("check")).toMatchObject({ status: "succeeded", branch: "false", output: { result: false } });
+    expect((await h.run(runId)).status).toBe("succeeded");
+    // Audited as not sent, by kind and method only; the reads are audited as requests.
+    expect(notSentAudits(h)).toEqual([{ workflowId, nodeId: "post", kind: "http", method: "POST" }]);
+    expect(h.audits.filter((entry) => entry.action === "workflow.http").map((entry) => entry.metadata?.method)).toEqual(["GET"]);
+    expect(h.audits.find((entry) => entry.action === "workflow.run.start")?.metadata).toMatchObject({ dryRun: true });
+    // Never the connection's credential, its address or a body in what is kept or audited.
+    const kept = JSON.stringify([...steps.values()].map((step) => step.output));
+    expect(kept).not.toContain("s3cret");
+    expect(kept).not.toContain(tracker.url);
+    expect(JSON.stringify(h.audits)).not.toContain("title");
+  });
+
+  it("holds back PUT, PATCH and DELETE as it does POST, whatever case the method is in", async () => {
+    const tracker = receiver();
+    servers.push(tracker);
+    const h = await httpHarness([connection("tracker", tracker.url, { methods: ["PUT", "PATCH", "DELETE"] })]);
+    const writes = definition(
+      [
+        { id: "put", type: "http.request", config: { connection: "tracker", method: "PUT", path: "/a", body: { a: 1 } } },
+        { id: "patch", type: "http.request", config: { connection: "tracker", method: "PATCH", path: "/b", body: { b: 2 } } },
+        { id: "delete", type: "http.request", config: { connection: "tracker", method: "DELETE", path: "/c" } },
+      ],
+      [["start", "put"], ["put", "patch"], ["patch", "delete"]],
+    );
+    const { runId } = await startedDry(h, writes);
+    for (let round = 0; round < 4; round++) await settleHttp(h);
+    expect(tracker.hits).toEqual([]);
+    const steps = await h.steps(runId);
+    expect(["put", "patch", "delete"].map((id) => steps.get(id)?.output?.wouldSend)).toEqual([
+      { kind: "http", method: "PUT", path: "/a", body: '{"a":1}' },
+      { kind: "http", method: "PATCH", path: "/b", body: '{"b":2}' },
+      { kind: "http", method: "DELETE", path: "/c" },
+    ]);
+    expect((await h.run(runId)).status).toBe("succeeded");
+  });
+});
+
+describe("[TC-PDFLOW-262] a dry run's issue.update records the change and the tracker is only read", () => {
+  const github = (): ResolvedConnection => connection("github", "https://api.github.com", { methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github", internal: false });
+  const ISSUE = { number: 5, title: "Crash on save", body: "Steps", html_url: "https://github.com/acme/app/issues/5", labels: [{ name: "ready" }], state: "open", user: { login: "octo" } };
+  const queue = (): Json =>
+    definition(
+      [
+        { id: "find", type: "issue.find", config: { connection: "github", project: "acme/app", labels: ["ready"] } },
+        { id: "claim", type: "issue.update", config: { connection: "github", issue: "{{ nodes.find.output.key }}", addLabels: ["working"], removeLabels: ["ready"], status: "closed", comment: "Taking {{ nodes.find.output.title }}" } },
+      ],
+      [["start", "find"], ["find", "claim", "found"]],
+    );
+
+  it("finds as the tracker answers, changes nothing, and the step says what it would have changed", async () => {
+    const sent: string[] = [];
+    const h = await httpHarness([github()], async (request) => {
+      sent.push(request.method);
+      return { status: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify(request.method === "GET" ? [ISSUE] : {})), truncated: false, address: "203.0.113.1" };
+    });
+    const { runId, workflowId } = await startedDry(h, queue());
+    for (let round = 0; round < 3; round++) await settleHttp(h);
+    expect(sent).toEqual(["GET"]);
+    const steps = await h.steps(runId);
+    expect(steps.get("find")).toMatchObject({ status: "succeeded", branch: "found", output: { key: "acme/app#5" } });
+    expect(steps.get("claim")?.status).toBe("succeeded");
+    expect(steps.get("claim")?.output).toEqual({
+      key: "acme/app#5",
+      url: null,
+      added: [],
+      removed: [],
+      status: null,
+      comment: null,
+      sent: false,
+      wouldSend: { kind: "issue", key: "acme/app#5", addLabels: ["working"], removeLabels: ["ready"], status: "closed", comment: "Taking Crash on save" },
+    });
+    expect(notSentAudits(h)).toEqual([{ workflowId, nodeId: "claim", kind: "issue" }]);
+    expect(h.audits.filter((entry) => entry.action === "workflow.issue").map((entry) => entry.metadata?.operation)).toEqual(["find"]);
+    expect(JSON.stringify(h.audits)).not.toContain("Crash on save");
+    expect(JSON.stringify(steps.get("claim")?.output)).not.toContain("s3cret");
+  });
+
+  it("still sends Jira's search, which is a POST that reads", async () => {
+    const sent: string[] = [];
+    const jira = connection("jira", "https://acme.atlassian.net", { methods: ["GET", "POST", "PUT"], kind: "jira", internal: false, deployment: "cloud" });
+    const h = await httpHarness([jira], async (request) => {
+      sent.push(`${request.method} ${request.url.pathname}`);
+      return { status: 200, headers: { "content-type": "application/json" }, body: Buffer.from('{"issues":[]}'), truncated: false, address: "203.0.113.1" };
+    });
+    const { runId } = await startedDry(h, definition([{ id: "find", type: "issue.find", config: { connection: "jira", project: "APP" } }], [["start", "find"]]));
+    await settleHttp(h);
+    expect(sent).toEqual(["POST /rest/api/3/search/jql"]);
+    expect((await h.steps(runId)).get("find")).toMatchObject({ status: "succeeded", branch: "none" });
+  });
+});
+
+describe("[TC-PDFLOW-263] a dry run's notify records the notice and sends none", () => {
+  it("holds the notice back and keeps its words on the step, not in the audit", async () => {
+    const h = await harness();
+    const notes: WorkflowNotice[] = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => { notes.push(notice); } } });
+    const flow = definition([{ id: "said", type: "notify", config: { title: "Deploy {{ inputs.name }}", message: "It is {{ inputs.name }}", level: "warning" } }], [["start", "said"]], {
+      inputs: [{ key: "name", label: "Name", type: "string", default: "v1" }],
+    });
+    const { runId, workflowId } = await startedDry(h, flow, { name: "v2" });
+    expect(notes).toEqual([]);
+    expect((await h.steps(runId)).get("said")).toMatchObject({
+      status: "succeeded",
+      output: { title: "Deploy v2", sent: false, wouldSend: { kind: "notify", title: "Deploy v2", message: "It is v2", level: "warning" } },
+    });
+    expect(notSentAudits(h)).toEqual([{ workflowId, nodeId: "said", kind: "notify" }]);
+    expect(JSON.stringify(h.audits)).not.toContain("Deploy v2");
+    // No notifier on the server: a dry run skips it as a real run does.
+    const bare = await harness();
+    const skipped = await startedDry(bare, flow);
+    expect((await bare.steps(skipped.runId)).get("said")).toMatchObject({ status: "skipped", code: "NOTIFIER_UNAVAILABLE" });
+  });
+});
+
+describe("[TC-PDFLOW-264] what a dry run keeps is cut as a real answer is, on whole characters", () => {
+  it("cuts a long body at the answer's limit without splitting an emoji, and says it was cut", async () => {
+    const h = await harness();
+    const notes: WorkflowNotice[] = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => { notes.push(notice); } } });
+    // 16 Ki characters kept, and the last of them is an emoji: a cut in UTF-16 units would split it.
+    const flow = definition([{ id: "said", type: "notify", config: { title: "t", message: "{{ inputs.text }}{{ inputs.text }}{{ inputs.end }}" } }], [["start", "said"]], {
+      inputs: [
+        { key: "text", label: "Text", type: "text", default: "" },
+        { key: "end", label: "End", type: "string", default: "" },
+      ],
+    });
+    const { runId } = await startedDry(h, flow, { text: "a".repeat(8_000), end: `${"b".repeat(16 * 1024 - 16_001)}\u{1F680}tail` });
+    const kept = (await h.steps(runId)).get("said")?.output?.wouldSend as { message: string; truncated?: boolean };
+    expect([...kept.message]).toHaveLength(16 * 1024);
+    expect(kept.message.endsWith("b\u{1F680}")).toBe(true);
+    expect(kept.truncated).toBe(true);
+    expect(notes).toEqual([]);
+  });
+});
+
+describe("[TC-PDFLOW-265] only a person or a key starting by hand starts a dry run", () => {
+  it("refuses a dry run to a schedule, a webhook and an event, and a webhook's body cannot ask for one", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, definition([{ id: "later", type: "delay", config: { ms: 1_000 } }], [["start", "later"]]));
+    const stored = await h.db.getRepository(Workflow).findOneByOrFail({ id: workflow.id });
+    for (const trigger of ["schedule", "webhook", "event", "continue"] as const) {
+      const attempt = h.engine.createRun({ workflow: stored, trigger, inputs: {}, triggerData: null, deliveryId: null, startedBy: null, dryRun: true });
+      expect(await codeOf(attempt), trigger).toBe("DRY_RUN_MANUAL_ONLY");
+    }
+    expect(await h.db.getRepository(WorkflowRun).count()).toBe(0);
+
+    const hook = definition([{ id: "later", type: "delay", config: { ms: 1_000 } }], [["start", "later"]]);
+    (hook.nodes as Json[])[0] = { id: "start", type: "trigger.webhook", config: {}, position: at };
+    const hooked = await h.service.create(ORG, OWNER, hook);
+    const { token } = await h.service.rotateWebhook(ORG, hooked.id, OWNER);
+    const { run } = await h.service.receiveWebhook(token, new Headers(), '{"dryRun":true}', async () => true);
+    expect(run.dryRun).toBe(false);
+  });
+});
+
+describe("[TC-PDFLOW-266] a dry run stays dry when it is continued and in its clean-up", () => {
+  it("continues a dry run as a dry run, and an ordinary one as an ordinary one", async () => {
+    const h = await harness();
+    const notes: WorkflowNotice[] = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => { notes.push(notice); } } });
+    const flow = definition(
+      [
+        { id: "build", type: "host.exec", config: { hostId: HOST, command: "make" } },
+        { id: "said", type: "notify", config: { title: "Built" } },
+      ],
+      [["start", "build"], ["build", "said"]],
+    );
+    const dry = await startedDry(h, flow);
+    await h.answer(0, { exitCode: 1, stderr: "broke" });
+    expect((await h.run(dry.runId)).status).toBe("failed");
+    const next = await h.service.continueRun(ORG, dry.runId, OWNER, { nodeId: "build" });
+    expect(next.dryRun).toBe(true);
+    await h.drain();
+    await h.answer(1, { exitCode: 0 });
+    expect((await h.run(next.id)).dryRun).toBe(true);
+    expect((await h.steps(next.id)).get("said")?.output).toMatchObject({ sent: false });
+    expect(notes).toEqual([]);
+
+    const plain = await started(h, flow);
+    await h.answer(2, { exitCode: 1 });
+    const again = await h.service.continueRun(ORG, plain.runId, OWNER, { nodeId: "build" });
+    expect(again.dryRun).toBeUndefined();
+    expect((await h.run(again.id)).dryRun).toBe(false);
+  });
+
+  it("runs a dry run's clean-up dry", async () => {
+    const h = await harness();
+    const notes: WorkflowNotice[] = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => { notes.push(notice); } } });
+    const made = await startedDry(h, withCleanup());
+    await h.answer(0, { exitCode: 0, stdout: "v1" });
+    await h.answer(1, { exitCode: 1, stderr: "1 failed" });
+    await h.answer(2, { exitCode: 0 });
+    const steps = await h.steps(made.runId);
+    expect(steps.get("said")).toMatchObject({ status: "succeeded", cleanup: true, output: { sent: false, wouldSend: { kind: "notify" } } });
+    expect(notes).toEqual([]);
+    expect(await h.run(made.runId)).toMatchObject({ status: "failed", cleanupStatus: "succeeded", dryRun: true });
+  });
+});
+
+describe("[TC-PDFLOW-267] a run's dry state never changes once it is recorded", () => {
+  it("is left out of every write: a stray update, a person's edit and a key's edit", async () => {
+    const h = await harness();
+    const flow = definition(
+      [
+        { id: "later", type: "delay", config: { ms: 60_000 } },
+        { id: "said", type: "notify", config: { title: "Done" } },
+      ],
+      [["start", "later"], ["later", "said"]],
+    );
+    const dry = await startedDry(h, flow);
+    const runs = h.db.getRepository(WorkflowRun);
+    // An update naming only the dry state has nothing left to write, and TypeORM refuses it.
+    await expect(runs.update({ id: dry.runId }, { dryRun: false })).rejects.toThrow("update values are not defined");
+    await runs.update({ id: dry.runId }, { dryRun: false, message: "stray" });
+    expect(await h.run(dry.runId)).toMatchObject({ dryRun: true, message: "stray" });
+    const before = await h.run(dry.runId);
+    const edit = { revision: before.revision, action: "update" as const, nodeId: "said", node: { config: { title: "Changed" } }, dryRun: false };
+    await h.service.editRun(ORG, dry.runId, OWNER, edit);
+    const key: WorkflowActor = { ...OWNER, viaKey: { id: "key-1", name: "ci" } };
+    await h.service.editRun(ORG, dry.runId, key, { ...edit, revision: (await h.run(dry.runId)).revision, node: { config: { title: "Again" } } });
+    expect((await h.run(dry.runId)).dryRun).toBe(true);
+
+    const plain = await started(h, flow);
+    await runs.update({ id: plain.runId }, { dryRun: true, message: "stray" });
+    expect((await h.run(plain.runId)).dryRun).toBe(false);
+  });
+});
+
+describe("[TC-PDFLOW-268] an ordinary run is as it was before dry runs", () => {
+  const servers: Array<{ stop: () => void }> = [];
+  afterEach(() => {
+    for (const server of servers.splice(0)) server.stop();
+  });
+
+  it("sends every write and leaves no trace of a dry run on its rows, its view or its audit", async () => {
+    const tracker = receiver();
+    servers.push(tracker);
+    const h = await httpHarness([connection("tracker", tracker.url)]);
+    const notes: WorkflowNotice[] = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => { notes.push(notice); } } });
+    const flow = definition(
+      [
+        { id: "post", type: "http.request", config: { connection: "tracker", method: "POST", path: "/x", body: { a: 1 } } },
+        { id: "said", type: "notify", config: { title: "Sent" } },
+      ],
+      [["start", "post"], ["post", "said"]],
+    );
+    const { runId } = await started(h, flow);
+    for (let round = 0; round < 3; round++) await settleHttp(h);
+    expect(tracker.hits.map((hit) => hit.method)).toEqual(["POST"]);
+    expect(notes).toHaveLength(1);
+    const steps = await h.steps(runId);
+    expect(steps.get("said")?.output).toEqual({ title: "Sent" });
+    expect(steps.get("post")?.output).toEqual({ connection: "tracker", method: "POST", path: "/x", status: 200, headers: { "content-type": "application/json;charset=utf-8", "content-length": "18" }, bytes: 18, truncated: false, json: { ok: true, id: 7 } });
+    const view = await h.service.getRun(ORG, runId);
+    const traces = JSON.stringify({ view, audits: h.audits, steps: [...steps.values()].map((step) => step.output) });
+    for (const word of ["dryRun", "wouldSend", "not-sent", '"sent"']) expect(traces, word).not.toContain(word);
+  });
+});

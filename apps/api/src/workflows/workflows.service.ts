@@ -87,6 +87,11 @@ export interface RunView {
    * until `deadlineAt`, then how it went. `status` above stays the run's own end.
    */
   cleanup: { status: WorkflowCleanupStatus; deadlineAt: string | null };
+  /**
+   * A dry run: its writes to outside services were recorded, not sent. Absent on an ordinary
+   * run, whose view is as it was before dry runs existed.
+   */
+  dryRun?: true;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -186,6 +191,7 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>): RunView 
     startedByName: run.startedByName,
     continuedFrom: run.continuedFromRunId ? { runId: run.continuedFromRunId, nodeId: run.continuedFromNodeId ?? "" } : null,
     cleanup: { status: run.cleanupStatus ?? "none", deadlineAt: run.cleanupStatus === "running" ? (run.cleanupDeadlineAt?.toISOString() ?? null) : null },
+    ...(run.dryRun ? { dryRun: true as const } : {}),
     createdAt: run.createdAt.toISOString(),
     startedAt: run.startedAt?.toISOString() ?? null,
     finishedAt: run.finishedAt?.toISOString() ?? null,
@@ -348,8 +354,16 @@ export class WorkflowsService {
    * `allowDisabled`: a signed-in person trying a workflow before turning it on. ⚠ A caller that
    * may not approve must not pass it (an MCP key saves its workflows off so it cannot run them).
    * Schedules and webhooks never come through here, so they stay refused while it is off.
+   *
+   * `dryRun` starts it as a dry run (`WorkflowRun.dryRun`); this is the only start that may.
    */
-  async runManual(organizationId: string, id: string, actor: WorkflowActor, given: Record<string, unknown>, options: { allowDisabled?: boolean } = {}): Promise<RunView> {
+  async runManual(
+    organizationId: string,
+    id: string,
+    actor: WorkflowActor,
+    given: Record<string, unknown>,
+    options: { allowDisabled?: boolean; dryRun?: boolean } = {},
+  ): Promise<RunView> {
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
     if (!workflow.enabled && options.allowDisabled !== true) throw new AppException("WORKFLOW_DISABLED", "This workflow is turned off", 409);
@@ -364,6 +378,7 @@ export class WorkflowsService {
       deliveryId: null,
       startedBy: { id: actor.id, name: actor.name },
       startedViaKeyId: actor.viaKey?.id ?? null,
+      dryRun: options.dryRun === true,
     });
     return runView(run, new Map([[workflow.id, workflow.name]]));
   }

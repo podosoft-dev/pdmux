@@ -249,6 +249,17 @@ export class WorkflowRun {
   @Column({ type: "timestamptz", nullable: true })
   cleanupDeadlineAt!: Date | null;
 
+  /**
+   * A dry run: its steps that write to an outside service through pdmux record what they would
+   * send and do not send it (`WorkflowEngine.outward`). Set when the run is recorded.
+   *
+   * ⚠ NEVER UPDATED (`update: false`): a run that turned real halfway would send the rest of what
+   * its person started it not to send, and one that turned dry would hide what it already sent.
+   * TypeORM leaves the column out of every update and save, so no edit, key or bug can move it.
+   */
+  @Column({ type: "boolean", default: false, update: false })
+  dryRun!: boolean;
+
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;
 

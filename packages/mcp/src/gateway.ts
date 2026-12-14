@@ -676,7 +676,8 @@ export interface PdmuxFleetGateway {
   /** Read-only, like every plan here. */
   workflowDeletePlan(workflowId: string): Promise<DestroyPlan>;
   workflowDelete(workflowId: string): Promise<{ id: string; name: string }>;
-  workflowRunStart(workflowId: string, inputs: Record<string, unknown>): Promise<WorkflowRunStarted>;
+  /** `dryRun`: what writes to an outside service is recorded on the run, not sent. */
+  workflowRunStart(workflowId: string, inputs: Record<string, unknown>, options?: { dryRun?: boolean }): Promise<WorkflowRunStarted>;
   /**
    * Read-only, like every plan here: what continuing the ended run from `nodeId` would do,
    * refused as the continue would be. Null when that step types into no session, so the

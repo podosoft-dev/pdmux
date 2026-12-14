@@ -20,6 +20,11 @@ export class WorkflowRunDto {
   @IsOptional()
   @IsObject()
   inputs?: Record<string, unknown>;
+
+  /** Start it as a dry run: what writes to an outside service is recorded, not sent. */
+  @IsOptional()
+  @IsBoolean()
+  dryRun?: boolean;
 }
 
 export class WorkflowDecisionDto {

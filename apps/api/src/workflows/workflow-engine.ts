@@ -68,7 +68,7 @@ import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
-import { issueTrackerClient, TrackerFailure, type IssueChange, type IssueQuery } from "../issue-trackers";
+import { issueTrackerClient, TrackerFailure, type IssueChange, type IssueQuery, type IssueTrackerClient } from "../issue-trackers";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeSubject, ObservedNotice } from "../notifications/notice-subject";
 import type { McpTier } from "../mcp/mcp-tier";
@@ -86,6 +86,7 @@ import type {
   WorkflowWakeKind,
 } from "./workflow.entity";
 import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "./agent-floor";
+import { dryNotifier, drySender, dryTracker, NotSent, type DryRunOptions } from "./dry-run";
 import { nodeActs, stepActs } from "./run-acts";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
 
@@ -224,6 +225,15 @@ export interface WorkflowPorts {
   coresOf(hostId: string): number | null;
   notifier: WorkflowNotifier | null;
   events: WorkflowEvents | null;
+}
+
+/** Every way a step of one run reaches a service outside pdmux (`WorkflowEngine.outward`). */
+interface Outward {
+  /** Sends a request through a connection; null when this server sends none. */
+  send: EgressSender | null;
+  /** A tracker's client over a connection; null for a connection that is not a tracker. */
+  tracker(connection: ResolvedConnection, timeoutMs: number): IssueTrackerClient | null;
+  notifier: WorkflowNotifier | null;
 }
 
 export interface FlowQueue {
@@ -694,6 +704,43 @@ export class WorkflowEngine {
     }
   }
 
+  /**
+   * Every way a step reaches a service outside pdmux: a request through a connection, a
+   * tracker's client, the notifier.
+   *
+   * ⚠ THE ONLY WAY OUT. No step reads `deps.http`, `ports.notifier` or `issueTrackerClient`
+   * itself (`dry-run.spec.ts` reads this file to hold that), so a step added later cannot
+   * forget a dry run: in one, what would write is recorded and refused with `NotSent` where it
+   * leaves, and a step that does not know `NotSent` fails with nothing sent. What reads still
+   * goes out (`DRY_RUN_SENT_METHODS`, a tracker's find).
+   */
+  private outward(run: WorkflowRun, node: WorkflowNode): Outward {
+    const send = this.deps.http ?? null;
+    const notifier = this.ports.notifier;
+    const tracker = (connection: ResolvedConnection, timeoutMs: number): IssueTrackerClient | null => (send ? issueTrackerClient(connection, send, timeoutMs) : null);
+    if (!run.dryRun) return { send, tracker, notifier };
+    const options: DryRunOptions = {
+      textMax: HTTP_TEXT_KEPT,
+      // ⚠ WHAT KIND AND WHICH METHOD, NEVER WHAT: the body, the comment and the message are the run's.
+      told: (wouldSend) => this.deps.audit({
+        action: "workflow.not-sent",
+        actorId: run.ownerId,
+        actorName: run.ownerName,
+        targetType: "workflow-run",
+        targetId: run.id,
+        metadata: { workflowId: run.workflowId, nodeId: node.id, kind: wouldSend.kind, ...(wouldSend.kind === "http" ? { method: wouldSend.method } : {}) },
+      }),
+    };
+    return {
+      send: send ? drySender(send, options) : null,
+      tracker: (connection, timeoutMs) => {
+        const client = tracker(connection, timeoutMs);
+        return client ? dryTracker(client, options) : null;
+      },
+      notifier: notifier ? dryNotifier(options) : null,
+    };
+  }
+
   /** Told when an organization's workflows or runs change, so screens re-read them. */
   onChange(listener: (organizationId: string) => void): void {
     this.changed = listener;
@@ -757,8 +804,15 @@ export class WorkflowEngine {
     startedBy: { id: string; name: string } | null;
     /** The MCP key whose call started it, if one did. */
     startedViaKeyId?: string | null;
+    /** A dry run (`WorkflowRun.dryRun`): only a manual start, by a person or a key, asks for one. */
+    dryRun?: boolean;
   }): Promise<{ run: WorkflowRun; duplicate: boolean }> {
     const { workflow } = input;
+    // ⚠ A TRIGGER NEVER STARTS A DRY RUN. A schedule, a webhook or an event that did would do
+    // nothing outside every time it fired, and nobody would be watching to notice.
+    if (input.dryRun === true && input.trigger !== "manual") {
+      throw new AppException("DRY_RUN_MANUAL_ONLY", "Only a person or a key starting a run by hand can start a dry run", 400);
+    }
     const version = await this.repos.versions.findOneOrFail({ where: { workflowId: workflow.id, version: workflow.currentVersion } });
     const { definition } = await this.definitionOf(version.id);
     const approval = startApproval(definition, input.trigger);
@@ -785,6 +839,7 @@ export class WorkflowEngine {
       startedViaKeyId: input.startedViaKeyId ?? null,
       continuedFromRunId: null,
       continuedFromNodeId: null,
+      dryRun: input.dryRun === true,
       createdAt: this.date(),
       startedAt: null,
       finishedAt: null,
@@ -895,6 +950,8 @@ export class WorkflowEngine {
       startedViaKeyId: input.startedViaKeyId ?? null,
       continuedFromRunId: from.id,
       continuedFromNodeId: input.nodeId,
+      // A dry run continues dry: its earlier steps sent nothing, and the rest must not either.
+      dryRun: from.dryRun,
       createdAt: this.date(),
       startedAt: null,
       finishedAt: null,
@@ -1075,6 +1132,7 @@ export class WorkflowEngine {
         version: run.version,
         startedById: run.startedById,
         ...(run.continuedFromRunId ? { continuedFromRunId: run.continuedFromRunId, continuedFromNodeId: run.continuedFromNodeId } : {}),
+        ...(run.dryRun ? { dryRun: true } : {}),
       },
     });
     this.changed(run.organizationId);
@@ -2659,8 +2717,9 @@ export class WorkflowEngine {
    */
   private async httpRequest(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
     if (step.dispatchId) return this.awaitHttp(step);
-    const { connections, http } = this.deps;
-    if (!connections || !http) return fail("HTTP_UNAVAILABLE", "This server does not send workflow requests");
+    const { connections } = this.deps;
+    const { send } = this.outward(run, node);
+    if (!connections || !send) return fail("HTTP_UNAVAILABLE", "This server does not send workflow requests");
     const name = String(node.config.connection ?? "");
     const connection = await connections.resolve(run.organizationId, name);
     if (!connection) return fail("CONNECTION_NOT_FOUND", `No connection is named ${name}`);
@@ -2684,7 +2743,7 @@ export class WorkflowEngine {
     const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, updatedAt: this.date() });
     if (!recorded.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
     const request = { connection: connection.name, method, path: target.url.pathname };
-    void http({
+    void send({
       url: target.url,
       method,
       headers: {
@@ -2715,6 +2774,8 @@ export class WorkflowEngine {
     let result: Record<string, unknown>;
     if ("response" in outcome) {
       result = responseOutput(outcome.response);
+    } else if (outcome.error instanceof NotSent) {
+      result = { notSent: outcome.error.wouldSend };
     } else {
       const error = outcome.error;
       const code = error instanceof EgressError ? error.code : "HTTP_FAILED";
@@ -2723,7 +2784,8 @@ export class WorkflowEngine {
     await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: { request, result }, updatedAt: this.date() });
     // ⚠ IDS AND STATUS ONLY. The path and body can carry what a webhook sent, and the
     // response what the other system holds; the run's page shows those to its readers.
-    this.deps.audit({
+    // A request a dry run held back was audited as not sent where it stopped (`outward`).
+    if (!("notSent" in result)) this.deps.audit({
       action: "workflow.http",
       actorId: run.ownerId,
       actorName: run.ownerName,
@@ -2751,6 +2813,10 @@ export class WorkflowEngine {
       }
       return { kind: "wait", wakeKind: "http", wakeKey: step.dispatchId, deadlineAt: step.deadlineAt };
     }
+    if (result.notSent !== undefined) {
+      // ⚠ A LATER STEP READS NO STATUS: `status` is empty, as an answer that never came is.
+      return done("succeeded", { output: { ...request, status: null, headers: {}, bytes: 0, truncated: false, text: "", sent: false, wouldSend: result.notSent } });
+    }
     if (typeof result.code === "string") {
       const output = { ...request, code: result.code, sent: result.sent === true };
       // A refusal is the connection's answer and will not change; anything else is the
@@ -2775,13 +2841,14 @@ export class WorkflowEngine {
    */
   private async issueStep(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
     if (step.dispatchId) return this.awaitIssue(node, step);
-    const { connections, http } = this.deps;
-    if (!connections || !http) return fail("HTTP_UNAVAILABLE", "This server does not send workflow requests");
+    const { connections } = this.deps;
+    const outward = this.outward(run, node);
+    if (!connections || !outward.send) return fail("HTTP_UNAVAILABLE", "This server does not send workflow requests");
     const name = String(node.config.connection ?? "");
     const connection = await connections.resolve(run.organizationId, name);
     if (!connection) return fail("CONNECTION_NOT_FOUND", `No connection is named ${name}`);
     const timeoutMs = Math.min(HTTP_TIMEOUT_MAX_MS, Math.max(1_000, node.timeoutMs ?? HTTP_TIMEOUT_MS));
-    const client = issueTrackerClient(connection, http, timeoutMs);
+    const client = outward.tracker(connection, timeoutMs);
     if (!client) return fail("CONNECTION_NOT_TRACKER", `The connection ${name} is not a GitHub or Jira connection`);
     const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
     const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
@@ -2851,6 +2918,8 @@ export class WorkflowEngine {
     let result: Record<string, unknown>;
     if ("output" in outcome) {
       result = { output: outcome.output };
+    } else if (outcome.error instanceof NotSent) {
+      result = { notSent: outcome.error.wouldSend };
     } else if (outcome.error instanceof TrackerFailure) {
       result = { code: outcome.error.code, message: outcome.error.message.slice(0, 512), retry: outcome.error.retry, status: outcome.error.status };
     } else {
@@ -2860,7 +2929,8 @@ export class WorkflowEngine {
     // surrogate pair, which jsonb refuses; a throw here would leave the step waiting out its deadline unconfirmed.
     result = await this.storeIssueResult(stepId, requestId, request, result);
     // ⚠ IDS AND CODES ONLY, as for a request: the issue's words are the tracker's to keep.
-    this.deps.audit({
+    // A change a dry run held back was audited as not sent where it stopped (`outward`).
+    if (!("notSent" in result)) this.deps.audit({
       action: "workflow.issue",
       actorId: run.ownerId,
       actorName: run.ownerName,
@@ -2890,6 +2960,11 @@ export class WorkflowEngine {
     }
     if (typeof result.code === "string") {
       return fail(result.code, String(result.message ?? result.code), result.retry === "policy" ? "policy" : "never", { ...request, code: result.code, status: result.status ?? null });
+    }
+    if (result.notSent !== undefined) {
+      // What a change answers, empty: the tracker was never asked.
+      const key = typeof request.key === "string" ? request.key : "";
+      return done("succeeded", { output: { key, url: null, added: [], removed: [], status: null, comment: null, sent: false, wouldSend: result.notSent } });
     }
     const output = isRecord(result.output) ? result.output : {};
     if (node.type === "issue.find") return done("succeeded", { branch: output.found === true ? "found" : "none", output });
@@ -2944,7 +3019,7 @@ export class WorkflowEngine {
   }
 
   private async notify(run: WorkflowRun, node: WorkflowNode): Promise<StepResult> {
-    const notifier = this.ports.notifier;
+    const { notifier } = this.outward(run, node);
     // Until PodoKit's notifier is wired in, a notify step says so and the run goes on.
     if (!notifier) return done("skipped", { code: "NOTIFIER_UNAVAILABLE", message: "No notifier is configured on this server" });
     const title = await this.render(run, String(node.config.title ?? ""));
@@ -2952,7 +3027,12 @@ export class WorkflowEngine {
     const message = typeof node.config.message === "string" ? await this.render(run, node.config.message) : { ok: true as const, value: "" };
     if (!message.ok) return message.result;
     const level = node.config.level === "warning" || node.config.level === "error" ? node.config.level : "info";
-    await notifier.notify({ organizationId: run.organizationId, ownerId: run.ownerId, workflowId: run.workflowId, runId: run.id, nodeId: node.id, title: title.value, message: message.value, level });
+    try {
+      await notifier.notify({ organizationId: run.organizationId, ownerId: run.ownerId, workflowId: run.workflowId, runId: run.id, nodeId: node.id, title: title.value, message: message.value, level });
+    } catch (error: unknown) {
+      if (!(error instanceof NotSent)) throw error;
+      return done("succeeded", { output: { title: title.value, sent: false, wouldSend: error.wouldSend } });
+    }
     return done("succeeded", { output: { title: title.value } });
   }
 

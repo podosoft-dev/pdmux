@@ -22,6 +22,7 @@
   import { formatElapsed, stepElapsedMs, stepShownStatus } from "../run-model";
   import { stepSaid } from "../error-words";
   import { taskActions, taskActionText } from "../task-view";
+  import { wouldSendOf } from "../dry-run-view";
   import { formatFlowClock } from "../time";
   import type { WorkflowRunChange, WorkflowStepView } from "../types";
   import StepStatus from "./step-status.svelte";
@@ -92,6 +93,7 @@
         {@const node = nodes.get(step.nodeId)}
         {@const elapsed = stepElapsedMs(step, now)}
         {@const inner = taskActions(step.nodeType, step.output)}
+        {@const heldBack = wouldSendOf(step.output) !== null}
         <li class="min-w-0">
           <Button
             variant="ghost"
@@ -107,6 +109,8 @@
             <!-- A carried step ran in the run this one continues: no time of this run is its own. The width stays, so the names line up. -->
             <span class={["text-muted-foreground shrink-0 font-mono text-2xs tabular-nums", step.carriedFromRunId && "invisible"]}>{clock(step.createdAt)}</span>
             <span class={["min-w-0 flex-1 truncate text-xs", step.carriedFromRunId && "text-muted-foreground"]}>{node ? nodeTitle(node, copy) : typeLabel(step.nodeType, copy)}{#if stepSaid(step, copy.runView.cleanup.codes)} · {stepSaid(step, copy.runView.cleanup.codes)}{/if}</span>
+            <!-- A step a dry run held back says so in words: its success sent nothing. -->
+            {#if heldBack}<span class="text-muted-foreground shrink-0 text-2xs" data-testid="workflow-timeline-not-sent">{copy.dryRun.notSent}</span>{/if}
             <!-- A step in a repeat group runs once per pass: each line says which. -->
             {#if (step.pass ?? 0) > 0}<span class="text-muted-foreground shrink-0 text-2xs tabular-nums" data-testid="workflow-timeline-pass">{fmt(copy.runView.passLabel, { pass: step.pass ?? 0 })}</span>{/if}
             {#if step.carriedFromRunId}

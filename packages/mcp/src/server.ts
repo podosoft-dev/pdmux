@@ -1390,11 +1390,22 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     {
       description:
         "Start a run with the workflow's inputs. Accepted is not finished: poll workflow_run_get. A workflow that asks before each start leaves the run pending until a person approves it — the answer says so and where.",
-      inputSchema: { workflowId: WORKFLOW_ID, inputs: z.record(z.string(), z.unknown()).optional().describe("By input key, as the workflow declares them") },
+      inputSchema: {
+        workflowId: WORKFLOW_ID,
+        inputs: z.record(z.string(), z.unknown()).optional().describe("By input key, as the workflow declares them"),
+        dryRun: z
+          .boolean()
+          .optional()
+          .describe(
+            "Start a dry run, to test a workflow without touching the outside services pdmux writes to: issue.update, notify, and http.request other than GET or HEAD record on each step what they would have sent, and send nothing. " +
+              "Everything else is real: sessions are leased and typed into, coding CLIs run, host.exec runs, reads (issue.find, GET) are sent, approvals ask a person. It protects outside services, not the host. A run stays as it started; continuing a dry run is dry.",
+          ),
+      },
     },
-    ({ workflowId, inputs }) =>
+    ({ workflowId, inputs, dryRun }) =>
       call(async () => {
-        const started = await gateway.workflowRunStart(workflowId, inputs ?? {});
+        // An ordinary start calls the gateway as it always did.
+        const started = dryRun === true ? await gateway.workflowRunStart(workflowId, inputs ?? {}, { dryRun: true }) : await gateway.workflowRunStart(workflowId, inputs ?? {});
         if (started.run.status !== "pending") return started;
         return { ...started, waitingForPerson: true, decideAt: decideAt(started.run.id), note: APPROVAL_GATE_NOTE };
       }),

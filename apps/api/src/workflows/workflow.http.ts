@@ -273,9 +273,10 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       // this route too, and a key is held to what its MCP twin is: a workflow that is off
       // stays off (`WORKFLOW_DISABLED`) until a person turns it on.
       const allowDisabled = apiKeyOfSession(session) === null;
+      const dryRun = input.dryRun === true;
       // Input keys are recorded, their values are not: an input can be a prompt.
       return audit(pdmux, request, session, "workflow.run.request",
-        async () => ({ run: await service.runManual(resolveScopeId(session), params.workflowId, actorOf(session), input.inputs ?? {}, { allowDisabled }) }),
-        (result) => ({ type: "workflow", id: params.workflowId, metadata: { runId: result.run.id, inputKeys: Object.keys(input.inputs ?? {}).slice(0, 32) } }));
+        async () => ({ run: await service.runManual(resolveScopeId(session), params.workflowId, actorOf(session), input.inputs ?? {}, { allowDisabled, dryRun }) }),
+        (result) => ({ type: "workflow", id: params.workflowId, metadata: { runId: result.run.id, inputKeys: Object.keys(input.inputs ?? {}).slice(0, 32), ...(dryRun ? { dryRun } : {}) } }));
     });
 };

@@ -416,6 +416,9 @@ may approve (a person's dashboard run is not held to this, so a workflow can be 
 turned on). `workflow_run_start` on a workflow that asks before each start leaves the run `pending`
 exactly as the dashboard's button does. The answer then adds `waitingForPerson: true` and
 the same `decideAt`, so a model tells the person instead of polling a run that cannot move.
+`workflow_run_start` with `dryRun: true` starts a dry run: issue changes, notifications and requests
+other than `GET` or `HEAD` record what they would have sent and send nothing; everything else, on
+the host included, runs for real ([WORKFLOWS.md](WORKFLOWS.md) §5.6).
 
 `workflow_run_continue` (`runId`, `nodeId`, `confirm`) continues an ended run from one of its steps
 as a new run, at the tier that starts runs and held to the same rule on a turned-off workflow

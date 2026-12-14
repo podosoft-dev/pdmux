@@ -404,6 +404,7 @@
     <!-- On a phone the state takes the second row, and the actions stay on the title's. -->
     <div class="order-last flex min-w-0 basis-full items-center gap-2 pb-1 pl-2 text-xs min-[900px]:order-none min-[900px]:basis-auto min-[900px]:pb-0 min-[900px]:pl-0">
       <RunStatus status={run.status} />
+      {#if run.dryRun}<span class="text-muted-foreground shrink-0" title={copy.dryRun.wordHint} data-testid="workflow-run-dry-word">{copy.dryRun.word}</span>{/if}
       <span class="text-muted-foreground shrink-0 tabular-nums" data-testid="workflow-run-version">{fmt(copy.runView.version, { version: run.version })}</span>
       <span class="text-muted-foreground min-w-0 truncate tabular-nums" data-testid="workflow-run-elapsed">
         {fmt(active ? copy.runView.running : copy.runView.took, { time: formatElapsed(runElapsedMs(run, now), copy.elapsed) })}

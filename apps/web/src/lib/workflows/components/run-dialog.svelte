@@ -6,6 +6,9 @@
    * checks a start with — so a value the form accepts is a value the server accepts.
    * Always a dialog, even with no inputs: a run acts on hosts as the owner, and one
    * press on a list row should not be all it takes.
+   *
+   * The dry run switch says, while it is on, what still runs for real: a dry run holds back
+   * what pdmux writes to outside services, and nothing it does on a host.
    */
   import PlayIcon from "@lucide/svelte/icons/play";
   import PopupIcon from "#lib/components/popup-icon.svelte";
@@ -23,6 +26,7 @@
   import { workflowsApi } from "../api";
   import type { WorkflowRunView } from "../types";
   import { workflowError } from "../wording";
+  import { startedText } from "../dry-run-view";
 
   let {
     open = $bindable(false),
@@ -42,6 +46,7 @@
   const copy = $derived(i18n.t.workflows);
   let values = $state<Record<string, string | boolean>>({});
   let busy = $state(false);
+  let dryRun = $state(false);
   let problems = $state<Record<string, string>>({});
 
   // A reopened dialog starts from the defaults again.
@@ -54,6 +59,7 @@
     }
     values = fresh;
     problems = {};
+    dryRun = false;
   });
 
   async function start(): Promise<void> {
@@ -70,8 +76,8 @@
     }
     busy = true;
     try {
-      const run = await workflowsApi.run(workflowId, resolved.values);
-      toast.success(copy.run.started);
+      const run = await workflowsApi.run(workflowId, resolved.values, { dryRun });
+      toast.success(startedText(dryRun, copy));
       open = false;
       onStarted?.(run);
     } catch (cause) {
@@ -115,9 +121,17 @@
         {/each}
       </form>
     {/if}
+    <div class="grid gap-1.5 border-t pt-3" data-testid="workflow-run-dry">
+      <div class="flex items-center justify-between gap-3">
+        <Label for="run-dry-run">{copy.dryRun.switch}</Label>
+        <Switch id="run-dry-run" checked={dryRun} onCheckedChange={(checked) => (dryRun = checked)} data-testid="workflow-run-dry-switch" />
+      </div>
+      <p class="text-muted-foreground text-xs break-words">{copy.dryRun.switchHint}</p>
+      {#if dryRun}<p class="text-xs break-words" data-testid="workflow-run-dry-real">{copy.dryRun.stillReal}</p>{/if}
+    </div>
     <Dialog.Footer>
       <Button variant="outline" onclick={() => (open = false)}>{i18n.t.dash.form.cancel}</Button>
-      <Button disabled={busy} onclick={start} data-testid="workflow-run-submit">{copy.run.submit}</Button>
+      <Button disabled={busy} onclick={start} data-testid="workflow-run-submit">{dryRun ? copy.dryRun.submit : copy.run.submit}</Button>
     </Dialog.Footer>
     <DialogClose />
   </Dialog.Content>

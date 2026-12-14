@@ -71,7 +71,12 @@
   {#if problem}<p class="text-status-danger text-sm">{problem}</p>{/if}
   <DataTable {columns} rows={runs} getKey={(row) => row.id} empty={copy.runs.empty} ariaLabel={copy.editor.tabs.runs} perPage={25}>
     {#snippet row(run, context)}
-      <Table.Cell><a href={`/workflows/runs/${run.id}`} class="rounded-md" data-testid="workflow-run-link" data-run-id={run.id}><RunStatus status={run.status} /></a></Table.Cell>
+      <Table.Cell>
+        <span class="flex items-center gap-2">
+          <a href={`/workflows/runs/${run.id}`} class="rounded-md" data-testid="workflow-run-link" data-run-id={run.id}><RunStatus status={run.status} /></a>
+          {#if run.dryRun}<span class="text-muted-foreground text-xs whitespace-nowrap" title={copy.dryRun.wordHint} data-testid="workflow-run-dry-word">{copy.dryRun.word}</span>{/if}
+        </span>
+      </Table.Cell>
       <Table.Cell class={context.cellClass("trigger")}>{triggerLabel(run.trigger)}{run.startedByName ? ` · ${run.startedByName}` : ""}</Table.Cell>
       <Table.Cell class="tabular-nums {context.cellClass('version')}">{run.version}</Table.Cell>
       <Table.Cell class="text-muted-foreground text-xs"><a class="hover:underline" href={`/workflows/runs/${run.id}`}>{formatFlowDateTime(run.createdAt, i18n.locale)}</a></Table.Cell>

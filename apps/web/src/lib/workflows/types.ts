@@ -51,6 +51,8 @@ export interface WorkflowRunView {
    * `none` when none ran; `deadlineAt` while it runs.
    */
   cleanup?: { status: WorkflowCleanupStatus; deadlineAt: string | null };
+  /** A dry run: its writes to outside services were recorded, not sent. Absent on any other run. */
+  dryRun?: true;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;

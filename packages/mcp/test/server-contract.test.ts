@@ -211,8 +211,8 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     workflowDeletePlan: (workflowId) =>
       note(`workflowDeletePlan:${workflowId}`, { willDestroy: [{ type: "workflow", id: workflowId, label: "nightly" }], reversible: false, retryWith: { workflowId, confirm: true } }),
     workflowDelete: (workflowId) => note(`workflowDelete:${workflowId}`, { id: workflowId, name: "nightly" }),
-    workflowRunStart: (workflowId) =>
-      note(`workflowRunStart:${workflowId}`, { run: { id: "run-1", status: workflowId === "gated" ? "pending" : "queued", revision: 0, workflowId } }),
+    workflowRunStart: (workflowId, _inputs, options) =>
+      note(`workflowRunStart:${workflowId}${options?.dryRun ? ":dry" : ""}`, { run: { id: "run-1", status: workflowId === "gated" ? "pending" : "queued", revision: 0, workflowId } }),
     // `ask` types into a session and needs confirm; any other step continues at once.
     workflowRunContinuePlan: (runId, nodeId) =>
       note(`workflowRunContinuePlan:${runId}:${nodeId}`, nodeId === "ask"
@@ -924,6 +924,24 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     expect(gated).toMatchObject({ waitingForPerson: true, decideAt: "https://pdmux.example.test/workflows/runs/run-1" });
     const plain = body(await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "plain" } }));
     expect(plain.waitingForPerson).toBeUndefined();
+  });
+});
+
+describe("[TC-PDMCP-139] a dry run through a fleet token", () => {
+  it("[TC-PDMCP-139] starts a dry run only when asked, and says what it protects and what it does not", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "plain", dryRun: true } });
+    await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "plain" } });
+    await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "plain", dryRun: false } });
+    expect(gateway.calls.filter((name) => name.startsWith("workflowRunStart"))).toEqual(["workflowRunStart:plain:dry", "workflowRunStart:plain", "workflowRunStart:plain"]);
+    const start = (await client.listTools()).tools.find((tool) => tool.name === "workflow_run_start");
+    const schema = JSON.stringify(start?.inputSchema);
+    expect(schema).toMatch(/issue\.update, notify, and http\.request other than GET or HEAD/);
+    expect(schema).toMatch(/protects outside services, not the host/);
+    expect(schema).toMatch(/sessions are leased and typed into, coding CLIs run, host\.exec runs/);
+    // The dry state is a run's, not a definition's: the definition's description does not name it.
+    const create = (await client.listTools()).tools.find((tool) => tool.name === "workflow_create");
+    expect(JSON.stringify(create)).not.toMatch(/dryRun/);
   });
 });
 

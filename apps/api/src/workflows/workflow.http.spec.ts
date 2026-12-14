@@ -82,7 +82,7 @@ async function fixture(): Promise<Fixture> {
         await repos.runs.insert({
           id, organizationId: ORG, workflowId: input.workflow.id, versionId: version.id, version: version.version, ownerId: "owner", ownerName: "Owner",
           ownerTier: null, trigger: input.trigger, deliveryId: input.deliveryId, status: "pending", revision: 0, inputs: input.inputs, triggerData: null,
-          code: null, message: null, startedById: null, startedByName: null, startedAt: null, finishedAt: null,
+          code: null, message: null, startedById: null, startedByName: null, startedAt: null, finishedAt: null, dryRun: input.dryRun === true,
         });
       } catch {
         const existing = await repos.runs.findOneOrFail({ where: { workflowId: input.workflow.id, deliveryId: input.deliveryId ?? "" } });
@@ -256,6 +256,36 @@ describe("[TC-PDFLOW-066] a turned-off workflow is tried by hand only by a perso
     expect(key.status).toBe(409);
     expect(await key.json()).toEqual({ error: { code: "WORKFLOW_DISABLED" } });
     expect(f.queued).toHaveLength(1);
+  });
+});
+
+describe("[TC-PDFLOW-271] a person starts a dry run from the start route, and it is audited", () => {
+  it("starts it only when asked, says so on the run and in the audit, and refuses a flag that is not true or false", async () => {
+    const f = await fixture();
+    const owner = { id: "owner", name: "Owner", canManage: true };
+    const workflow = await f.service.create(ORG, owner, {
+      schema: WORKFLOW_SCHEMA,
+      name: "Try",
+      inputs: [],
+      nodes: [{ id: "start", type: "trigger.manual", config: {}, position: at }, { id: "later", type: "delay", config: { ms: 1_000 }, position: at }],
+      edges: [{ id: "e1", from: "start", to: "later", when: "success" }],
+    });
+    const dry = await f.handle(`/workflows/${workflow.id}/runs`, JSON.stringify({ dryRun: true }));
+    expect(dry.status).toBe(202);
+    const { run } = (await dry.json()) as { run: { id: string; dryRun?: boolean } };
+    expect(run.dryRun).toBe(true);
+    expect(f.audited.at(-1)).toEqual({ action: "workflow.run.request", target: { type: "workflow", id: workflow.id, metadata: { runId: run.id, inputKeys: [], dryRun: true } } });
+    const listed = (await (await f.get(`/workflows/runs?workflowId=${workflow.id}`)).json()) as { runs: Array<{ id: string; dryRun?: boolean }> };
+    expect(listed.runs.find((entry) => entry.id === run.id)?.dryRun).toBe(true);
+
+    // Not asked: the start, its answer and its audit are what they always were.
+    const plain = await f.handle(`/workflows/${workflow.id}/runs`, "{}");
+    const ordinary = (await plain.json()) as { run: Record<string, unknown> };
+    expect(ordinary.run).not.toHaveProperty("dryRun");
+    expect(f.audited.at(-1)).toEqual({ action: "workflow.run.request", target: { type: "workflow", id: workflow.id, metadata: { runId: ordinary.run.id, inputKeys: [] } } });
+
+    expect((await f.handle(`/workflows/${workflow.id}/runs`, JSON.stringify({ dryRun: "yes" }))).status).toBe(400);
+    expect(await f.db.getRepository(WorkflowRun).count()).toBe(2);
   });
 });
 

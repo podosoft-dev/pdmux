@@ -15,6 +15,7 @@
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
   import { shownOutputKey, taskOutcomeText } from "../task-view";
+  import { shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
   import SessionActions from "./session-actions.svelte";
   import StepStatus from "./step-status.svelte";
 
@@ -60,7 +61,11 @@
     });
   }
 
-  const rows = $derived(outputRows(step?.output ?? null, step?.nodeType ?? "").filter((row) => !step || shownOutputKey(step.nodeType, row.key)));
+  // A step a dry run held back shows what it would have sent in its own rows, not as raw output.
+  const wouldSend = $derived(step ? wouldSendOf(step.output) : null);
+  const sendRows = $derived(wouldSend ? wouldSendRows(wouldSend, copy) : []);
+  const sendCut = $derived(wouldSend ? wouldSendCut(wouldSend, copy) : null);
+  const rows = $derived(outputRows(step?.output ?? null, step?.nodeType ?? "").filter((row) => !step || (wouldSend ? shownHeldBackKey(row.key) : shownOutputKey(step.nodeType, row.key))));
   const taskOutcome = $derived(step ? taskOutcomeText(step.nodeType, step.branch, step.output, copy) : null);
   const waitingWords = $derived(copy.runView.waitingFor as Record<string, string>);
 </script>
@@ -83,6 +88,7 @@
         {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatFlowDateTime(step.startedAt, i18n.locale) })}</p>{/if}
         {#if step.waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[step.waitingFor] ?? step.waitingFor}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
+        {#if wouldSend}<p class="text-foreground break-words" data-testid="workflow-step-not-sent">{copy.dryRun.notSent}</p>{/if}
         {#if step.decision}<p class="break-words" data-testid="workflow-step-decision" data-via={step.decision.via?.kind ?? "person"}>{decisionText(step.decision, copy.runView, step.output, i18n.locale, copy.approval)}</p>{/if}
       </div>
       {#if step.message || step.code}
@@ -91,6 +97,28 @@
         </p>
       {/if}
       {#if session}<SessionActions {session} />{/if}
+      {#if wouldSend}
+        <!-- Wrapped at word boundaries: a body or a comment is read, not scanned as a line. -->
+        <div class="grid min-w-0 gap-1" data-testid="workflow-step-would-send" data-kind={wouldSend.kind}>
+          <p class="text-muted-foreground text-xs font-medium uppercase">{copy.dryRun.wouldSend}</p>
+          <dl class="grid min-w-0 gap-1 text-xs">
+            {#each sendRows as row (row.key)}
+              {#if row.block}
+                <div class="grid min-w-0 gap-0.5" data-testid="workflow-step-would-send-row" data-key={row.key}>
+                  <dt class="text-muted-foreground">{row.label}</dt>
+                  <dd><pre class="bg-muted max-h-60 overflow-auto rounded-sm p-2 font-mono text-2xs break-words whitespace-pre-wrap select-text">{row.text}</pre></dd>
+                </div>
+              {:else}
+                <div class="flex min-w-0 gap-2" data-testid="workflow-step-would-send-row" data-key={row.key}>
+                  <dt class="text-muted-foreground shrink-0">{row.label}</dt>
+                  <dd class="min-w-0 break-words select-text">{row.text}</dd>
+                </div>
+              {/if}
+            {/each}
+          </dl>
+          {#if sendCut}<p class="text-muted-foreground text-xs" data-testid="workflow-step-would-send-cut">{sendCut}</p>{/if}
+        </div>
+      {/if}
       {#if rows.length > 0}
         <div class="grid min-w-0 gap-1">
           <p class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.output}</p>

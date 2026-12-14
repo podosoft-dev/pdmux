@@ -2768,6 +2768,30 @@
         "folder": "Inside the home folder of the account the agent runs as; left empty, .cache/pdmux-tasks. Every try writes a new file there, and pdmux does not delete them.",
         "maxBytes": "A larger file is not read and counts as no result. 1,024 to 65,536; left empty, 16,384."
       }
+    },
+    "dryRun": {
+      "word": "Dry run",
+      "wordHint": "A dry run: what it would have written to outside services was recorded, not sent.",
+      "switch": "Dry run",
+      "switchHint": "Steps that write to an outside service record what they would send and send nothing: issue changes, notifications, and requests other than GET.",
+      "stillReal": "Everything else runs for real. Sessions are taken and typed into, coding CLIs run, host commands run, issues and GET requests are read, and approvals ask a person. A dry run protects the services pdmux writes to, not the host.",
+      "submit": "Start dry run",
+      "started": "Started a dry run",
+      "notSent": "Not sent (dry run)",
+      "wouldSend": "Would have sent",
+      "cut": "Only the start is kept, as for a real answer.",
+      "rows": {
+        "request": "Request",
+        "body": "Body",
+        "issue": "Issue",
+        "addLabels": "Labels to add",
+        "removeLabels": "Labels to remove",
+        "status": "Status",
+        "comment": "Comment",
+        "title": "Title",
+        "message": "Message",
+        "level": "Level"
+      }
     }
   },
   "notifyEvents": {

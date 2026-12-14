@@ -8,6 +8,7 @@ import { AddWorkflowRunContinue1792710000000 } from "../migrations/1792710000000
 import { AddWorkflowRunCleanup1792720000000 } from "../migrations/1792720000000-AddWorkflowRunCleanup";
 import { AddWorkflowRunHandedOver1792730000000 } from "../migrations/1792730000000-AddWorkflowRunHandedOver";
 import { AddWorkflowStepPass1792740000000 } from "../migrations/1792740000000-AddWorkflowStepPass";
+import { AddWorkflowRunDryRun1792840000000 } from "../migrations/1792840000000-AddWorkflowRunDryRun";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 
 function recordingRunner(queries: string[]): QueryRunner {
@@ -154,5 +155,18 @@ describe("workflow migration", () => {
       'DROP INDEX "IDX_workflow_steps_run_node_pass"',
       'ALTER TABLE "workflow_steps" DROP COLUMN "pass"',
     ]);
+  });
+
+  it("[TC-PDFLOW-272] adds a run's dry state with every existing run ordinary, never updated, and takes it away again", async () => {
+    const up: string[] = [];
+    await new AddWorkflowRunDryRun1792840000000().up(recordingRunner(up));
+    // Additive with a default: the older code never writes it, and every run it records is ordinary.
+    expect(up).toEqual(['ALTER TABLE "workflow_runs" ADD COLUMN "dryRun" boolean NOT NULL DEFAULT false']);
+    const column = getMetadataArgsStorage().columns.find((entry) => entry.target === WorkflowRun && entry.propertyName === "dryRun")?.options;
+    expect(column).toMatchObject({ type: "boolean", default: false, update: false });
+
+    const down: string[] = [];
+    await new AddWorkflowRunDryRun1792840000000().down(recordingRunner(down));
+    expect(down).toEqual(['ALTER TABLE "workflow_runs" DROP COLUMN "dryRun"']);
   });
 });
