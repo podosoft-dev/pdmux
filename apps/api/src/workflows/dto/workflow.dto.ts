@@ -25,6 +25,19 @@ export class WorkflowRunDto {
   @IsOptional()
   @IsBoolean()
   dryRun?: boolean;
+
+  /** The issue this run is about, by the tracker's key (`owner/repo#12`, `ABC-12`); `issue.find` then skips it as an issue this run already has. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  subject?: string;
+
+  /** The page a person opens for it; an http or https address. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  @Matches(/^https?:\/\/\S+$/)
+  subjectUrl?: string;
 }
 
 export class WorkflowDecisionDto {

@@ -18,6 +18,7 @@ import {
   cleanupNodeIds,
   edgeConditions,
   isAgainEdge,
+  ISSUE_SKIP_DEFAULT,
   isTriggerType,
   REPEAT_TYPE,
   TASK_TYPE,
@@ -120,6 +121,9 @@ export function defaultConfig(type: string, words?: NodeWords): Record<string, u
       return { event: "session.waiting" };
     case "http.request":
       return { method: "GET" };
+    case "issue.find":
+      // A queue should not hand the same issue to two runs, or to a run again and again: the default passes those over.
+      return { skip: { ...ISSUE_SKIP_DEFAULT } };
     case "trigger.schedule":
       // Weekday mornings where the person is; stored in UTC like every schedule the editor writes.
       return { ...storedScheduleConfig({ kind: "weekdays", hour: 9, minute: 0 }) };

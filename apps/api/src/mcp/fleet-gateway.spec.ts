@@ -524,7 +524,7 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
         nodeId, nodeType: nodeId === "ask" ? "agent.prompt" : "host.exec", carried: ["pick", "build"], runs: [nodeId], confirm: nodeId === "ask", session: { hostLabel: "build-1", sessionName: "w1" },
       })),
       continueRun: mock(async (scope: string, _runId: string, _actor?: unknown, _input?: unknown, _options?: unknown) => (inScope(scope), { id: "run-2", workflowId: WORKFLOW, status: "queued", revision: 0 })),
-      listRuns: mock(async (scope: string) => (inScope(scope), [{ id: "run-1", status: "succeeded" }])),
+      listRuns: mock(async (scope: string, _filter?: unknown) => (inScope(scope), [{ id: "run-1", status: "succeeded" }])),
       getRun: mock(async (scope: string) => (inScope(scope), run(options.run))),
       editRun: mock(async (scope: string) => (inScope(scope), { run: run({ revision: 5 }), nodeId: "deploy", fields: ["config.title"] })),
       skipStep: mock(async (scope: string) => (inScope(scope), { run: run({ revision: 5 }), nodeId: "deploy" })),
@@ -771,21 +771,31 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
   it("[TC-PDFLOW-054] lets only a key that may approve run what is turned off", async () => {
     const plain = withWorkflows();
     await plain.gateway.workflowRunStart(WORKFLOW, {});
-    expect(plain.service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: false });
+    expect(plain.service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: false, subject: null });
     const approver = withWorkflows("operate", { canApprove: true });
     await approver.gateway.workflowRunStart(WORKFLOW, {});
-    expect(approver.service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: true });
+    expect(approver.service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: true, subject: null });
+  });
+
+  it("[TC-PDMCP-132] a run list asks for one issue by its key, and a run starts about the issue it is given", async () => {
+    const queue = withWorkflows();
+    await queue.gateway.workflowRunsList({ subject: "acme/app#5" });
+    expect(queue.service.listRuns.mock.calls[0]?.[1]).toMatchObject({ subject: "acme/app#5" });
+    await queue.gateway.workflowRunsList({});
+    expect(queue.service.listRuns.mock.calls[1]?.[1]).not.toHaveProperty("subject");
+    await queue.gateway.workflowRunStart(WORKFLOW, {}, { subject: { key: "OPS-7", url: "https://tracker.example/OPS-7" } });
+    expect(queue.service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: false, subject: { key: "OPS-7", url: "https://tracker.example/OPS-7" } });
   });
 
   it("[TC-PDMCP-140] starts a dry run when the key asks for one, and audits that it did", async () => {
     const { gateway, service, audit } = withWorkflows();
     await gateway.workflowRunStart(WORKFLOW, { prompt: "a secret plan" }, { dryRun: true });
-    expect(service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: false, dryRun: true });
+    expect(service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: false, dryRun: true, subject: null });
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "workflow_run_start", metadata: expect.objectContaining({ dryRun: true, inputKeys: ["prompt"] }) }));
     expect(JSON.stringify(audit.mock.calls)).not.toContain("a secret plan");
     // Asking for none is the start it always was, audit included.
     await gateway.workflowRunStart(WORKFLOW, {}, { dryRun: false });
-    expect(service.runManual.mock.calls[1]?.[4]).toEqual({ allowDisabled: false });
+    expect(service.runManual.mock.calls[1]?.[4]).toEqual({ allowDisabled: false, subject: null });
     expect(audit.mock.calls.at(-1)?.[0]?.metadata).not.toHaveProperty("dryRun");
   });
 

@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { CLEANUP_ENTRY_TYPE, isTriggerType, REPEAT_TYPE, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
+  import { CLEANUP_ENTRY_TYPE, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, REPEAT_TYPE, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -40,6 +40,10 @@
     approvalLanguages,
     choicesOf,
     choicesText,
+    skipOf,
+    withSkip,
+    saveOf,
+    withSave,
     configWith,
     constraintText,
     edgeConditionLabel,
@@ -611,6 +615,83 @@
       {/each}
       {#if editable && rows.length < TASK_OUTCOMES_MAX}
         <Button variant="outline" size="sm" class="tap-target w-fit" onclick={addOutcome} data-testid="workflow-outcome-add"><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addOutcome}</Button>
+      {/if}
+    </div>
+  {:else if spec.widget === "skip"}
+    <!--
+      The issue queue's memory: which issues `issue.find` passes over. Off is a node that looks at every issue
+      the search finds; on, it starts from the defaults the API's spec names. The bounds are the spec's.
+    -->
+    {@const rule = skipOf(value)}
+    <div class="grid gap-3" data-testid="workflow-field-skip">
+      <div class="flex items-center gap-2">
+        <Switch id={`${id}-on`} class="tap-area" checked={rule !== null} disabled={!editable} onCheckedChange={(checked) => setField(spec.name, checked ? { ...ISSUE_SKIP_DEFAULT } : undefined)} data-testid="workflow-skip-switch" />
+        <Label for={`${id}-on`}>{copy.sheet.skipOn}</Label>
+      </div>
+      {#if rule}
+        <div class="grid gap-1.5">
+          <Label for={`${id}-held`} class="text-muted-foreground text-xs">{copy.sheet.skipHeld}</Label>
+          <Select.Root type="single" value={rule.held} disabled={!editable} onValueChange={(next) => setField(spec.name, { ...rule, held: next })}>
+            <Select.Trigger id={`${id}-held`} class="tap-target w-full" data-testid="workflow-skip-held">{valueLabel("held", rule.held)}</Select.Trigger>
+            <Select.Content>
+              {#each ISSUE_SKIP_HELD as option (option)}<Select.Item value={option}>{valueLabel("held", option)}</Select.Item>{/each}
+            </Select.Content>
+          </Select.Root>
+        </div>
+        <div class="grid gap-1.5">
+          <Label for={`${id}-attempts`} class="text-muted-foreground text-xs">{copy.sheet.skipAttempts}</Label>
+          <Input class="tap-target" id={`${id}-attempts`} type="number" inputmode="numeric" min={ISSUE_SKIP_LIMITS.maxAttempts.min} max={ISSUE_SKIP_LIMITS.maxAttempts.max} value={rule.maxAttempts === undefined ? "" : String(rule.maxAttempts)} disabled={!editable}
+            oninput={(event) => setField(spec.name, withSkip(rule, "maxAttempts", numberOf(event.currentTarget.value)))} data-testid="workflow-skip-attempts" />
+          <p class="text-muted-foreground text-xs">{copy.sheet.skipAttemptsHint}</p>
+        </div>
+        <div class="grid gap-1.5">
+          <Label for={`${id}-cooldown`} class="text-muted-foreground text-xs">{copy.sheet.skipCooldown}</Label>
+          <Input class="tap-target" id={`${id}-cooldown`} type="number" inputmode="numeric" min={ISSUE_SKIP_LIMITS.cooldownMinutes.min} max={ISSUE_SKIP_LIMITS.cooldownMinutes.max} value={rule.cooldownMinutes === undefined ? "" : String(rule.cooldownMinutes)} disabled={!editable}
+            oninput={(event) => setField(spec.name, withSkip(rule, "cooldownMinutes", numberOf(event.currentTarget.value)))} data-testid="workflow-skip-cooldown" />
+        </div>
+      {:else}
+        <p class="text-muted-foreground text-xs">{copy.sheet.skipOff}</p>
+      {/if}
+    </div>
+  {:else if spec.widget === "save"}
+    <!--
+      Saving the issue to the session's host as files. Off, the node only reads. On, the node needs a session (the field
+      above), and the sentence below says what authority that takes: the same as a command on that host.
+    -->
+    {@const saving = saveOf(value)}
+    <div class="grid gap-3" data-testid="workflow-field-save">
+      <div class="flex items-center gap-2">
+        <Switch id={`${id}-on`} class="tap-area" checked={saving !== null} disabled={!editable} onCheckedChange={(checked) => setField(spec.name, checked ? {} : undefined)} data-testid="workflow-save-switch" />
+        <Label for={`${id}-on`}>{copy.sheet.saveOn}</Label>
+      </div>
+      <p class="text-muted-foreground text-xs" data-testid="workflow-save-gate">{copy.sheet.saveGate}</p>
+      {#if saving}
+        <div class="grid gap-1.5">
+          <Label for={`${id}-folder`} class="text-muted-foreground text-xs">{copy.sheet.saveFolder}</Label>
+          <Input class="tap-target font-mono text-xs" id={`${id}-folder`} value={saving.folder ?? ""} disabled={!editable} oninput={(event) => setField(spec.name, withSave(saving, "folder", event.currentTarget.value.trim()))} data-testid="workflow-save-folder" />
+          <p class="text-muted-foreground text-xs">{copy.sheet.saveFolderHint}</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <Switch id={`${id}-attachments`} class="tap-area" checked={saving.attachments} disabled={!editable} onCheckedChange={(checked) => setField(spec.name, withSave(saving, "attachments", checked))} data-testid="workflow-save-attachments" />
+          <Label for={`${id}-attachments`}>{copy.sheet.saveAttachments}</Label>
+        </div>
+        {#if saving.attachments}
+          <div class="grid grid-cols-2 gap-3">
+            <div class="grid gap-1.5">
+              <Label for={`${id}-file`} class="text-muted-foreground text-xs">{copy.sheet.saveMaxFile}</Label>
+              <Input class="tap-target" id={`${id}-file`} type="number" inputmode="numeric" min={ISSUE_SAVE_LIMITS.maxFileMiB.min} max={ISSUE_SAVE_LIMITS.maxFileMiB.max} placeholder={String(ISSUE_SAVE_LIMITS.maxFileMiB.default)} value={saving.maxFileMiB === undefined ? "" : String(saving.maxFileMiB)} disabled={!editable}
+                oninput={(event) => setField(spec.name, withSave(saving, "maxFileMiB", numberOf(event.currentTarget.value)))} data-testid="workflow-save-max-file" />
+            </div>
+            <div class="grid gap-1.5">
+              <Label for={`${id}-files`} class="text-muted-foreground text-xs">{copy.sheet.saveMaxFiles}</Label>
+              <Input class="tap-target" id={`${id}-files`} type="number" inputmode="numeric" min={ISSUE_SAVE_LIMITS.maxFiles.min} max={ISSUE_SAVE_LIMITS.maxFiles.max} placeholder={String(ISSUE_SAVE_LIMITS.maxFiles.default)} value={saving.maxFiles === undefined ? "" : String(saving.maxFiles)} disabled={!editable}
+                oninput={(event) => setField(spec.name, withSave(saving, "maxFiles", numberOf(event.currentTarget.value)))} data-testid="workflow-save-max-files" />
+            </div>
+          </div>
+          <p class="text-muted-foreground text-xs">{copy.sheet.saveFilesHint}</p>
+        {/if}
+      {:else}
+        <p class="text-muted-foreground text-xs">{copy.sheet.saveOff}</p>
       {/if}
     </div>
   {:else if spec.widget === "localized"}

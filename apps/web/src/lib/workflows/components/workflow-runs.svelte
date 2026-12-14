@@ -9,11 +9,16 @@
   import TagIcon from "@lucide/svelte/icons/tag";
   import ZapIcon from "@lucide/svelte/icons/zap";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
+  import SearchIcon from "@lucide/svelte/icons/search";
+  import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
+  import TicketIcon from "@lucide/svelte/icons/ticket";
   import DataTable, { type DataTableColumn } from "#lib/components/data-table.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
+  import { Input } from "#lib/components/ui/input/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
   import { getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
+  import { subjectHref } from "../queue-text";
   import { workflowsApi } from "../api";
   import type { WorkflowRunView } from "../types";
   import { workflowError } from "../wording";
@@ -27,11 +32,14 @@
   let runs = $state<WorkflowRunView[]>([]);
   let problem = $state("");
   let loading = $state(false);
+  /** What the box holds, and what was asked for: the list is read again when the person submits, not on every key. */
+  let typed = $state("");
+  let subject = $state("");
 
   async function load(): Promise<void> {
     loading = true;
     try {
-      runs = await workflowsApi.runs(workflowId);
+      runs = await workflowsApi.runs(workflowId, 50, subject);
       problem = "";
     } catch (cause) {
       problem = workflowError(cause, copy);
@@ -57,6 +65,7 @@
 
   const columns = $derived<DataTableColumn<WorkflowRunView>[]>([
     { key: "status", icon: CircleDotIcon, label: copy.runs.columns.status, sortable: true },
+    { key: "subject", icon: TicketIcon, label: copy.runs.subject, sortable: true, hideBelow: "sm", value: (row) => row.subject?.key ?? "" },
     { key: "trigger", icon: ZapIcon, label: copy.runs.columns.trigger, sortable: true, hideBelow: "sm" },
     { key: "version", icon: TagIcon, label: copy.runs.columns.version, sortable: true, hideBelow: "md" },
     { key: "createdAt", icon: CalendarIcon, label: copy.runs.columns.created, sortable: true },
@@ -65,17 +74,32 @@
 </script>
 
 <div class="grid max-w-4xl gap-3" data-testid="workflow-runs">
-  <div class="flex items-center justify-end">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <!-- One exact key: the runs about that issue, whichever way they began. -->
+    <form class="flex min-w-0 items-center gap-2" role="search" onsubmit={(event) => { event.preventDefault(); subject = typed.trim(); void load(); }}>
+      <Input class="tap-target w-56 max-w-full" type="search" bind:value={typed} aria-label={copy.runs.searchLabel} placeholder={copy.runs.searchPlaceholder} maxlength={200} data-testid="workflow-runs-search" />
+      <Button type="submit" variant="outline" size="sm" class="pointer-coarse:h-11" data-testid="workflow-runs-search-submit"><SearchIcon class="size-4" aria-hidden="true" />{copy.runs.search}</Button>
+    </form>
     <Button variant="outline" size="sm" disabled={loading} onclick={load}><RefreshCwIcon class="size-4" aria-hidden="true" />{copy.runs.refresh}</Button>
   </div>
   {#if problem}<p class="text-status-danger text-sm">{problem}</p>{/if}
-  <DataTable {columns} rows={runs} getKey={(row) => row.id} empty={copy.runs.empty} ariaLabel={copy.editor.tabs.runs} perPage={25}>
+  <DataTable {columns} rows={runs} getKey={(row) => row.id} empty={subject ? copy.runs.searchEmpty : copy.runs.empty} ariaLabel={copy.editor.tabs.runs} perPage={25}>
     {#snippet row(run, context)}
       <Table.Cell>
         <span class="flex items-center gap-2">
           <a href={`/workflows/runs/${run.id}`} class="rounded-md" data-testid="workflow-run-link" data-run-id={run.id}><RunStatus status={run.status} /></a>
           {#if run.dryRun}<span class="text-muted-foreground text-xs whitespace-nowrap" title={copy.dryRun.wordHint} data-testid="workflow-run-dry-word">{copy.dryRun.word}</span>{/if}
         </span>
+      </Table.Cell>
+      <Table.Cell class="text-xs {context.cellClass('subject')}" data-testid="workflow-run-subject">
+        {#if run.subject}
+          {@const href = subjectHref(run.subject.url)}
+          {#if href}
+            <a class="hover:underline inline-flex max-w-48 items-center gap-1 truncate" {href} target="_blank" rel="noopener noreferrer" title={run.subject.key}>{run.subject.key}<ExternalLinkIcon class="size-3 shrink-0" aria-hidden="true" /></a>
+          {:else}
+            <span class="inline-block max-w-48 truncate" title={run.subject.key}>{run.subject.key}</span>
+          {/if}
+        {/if}
       </Table.Cell>
       <Table.Cell class={context.cellClass("trigger")}>{triggerLabel(run.trigger)}{run.startedByName ? ` · ${run.startedByName}` : ""}</Table.Cell>
       <Table.Cell class="tabular-nums {context.cellClass('version')}">{run.version}</Table.Cell>

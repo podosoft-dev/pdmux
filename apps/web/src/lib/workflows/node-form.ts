@@ -44,7 +44,7 @@ import type { Messages } from "#lib/i18n/messages.js";
 import { issueField } from "./graph";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "skip" | "save";
 
 export interface FieldSpec {
   name: string;
@@ -103,6 +103,10 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
       return "choices";
     case "taskOutcomes":
       return "outcomes";
+    case "skip":
+      return "skip";
+    case "save":
+      return "save";
   }
 }
 
@@ -125,6 +129,8 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
     if (name === "field") return format !== "json";
     return format === null && (TASK_RESULT_FIELDS as readonly string[]).includes(name);
   }
+  // The session an issue is saved to means nothing to a node that does not save.
+  if (type === "issue.get" && name === "session" && config.save === undefined) return true;
   return type === "trigger.event" && name === "program" && !eventNamesProgram(config.event);
 }
 
@@ -601,4 +607,39 @@ export function paletteGroup(type: string): "triggers" | "session" | "agent" | "
   if (type === "session.pick" || type === "session.screen" || type === "session.check" || type === "lease.release") return "session";
   if (type === "host.exec") return "host";
   return "flow";
+}
+
+/** A node's `skip` block as the form draws it, or null when the node has none (it looks at every issue). */
+export function skipOf(value: unknown): { held: string; maxAttempts?: number; cooldownMinutes?: number } | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const block = value as Record<string, unknown>;
+  return {
+    held: typeof block.held === "string" ? block.held : "off",
+    ...(typeof block.maxAttempts === "number" ? { maxAttempts: block.maxAttempts } : {}),
+    ...(typeof block.cooldownMinutes === "number" ? { cooldownMinutes: block.cooldownMinutes } : {}),
+  };
+}
+
+/** A node's `save` block as the form draws it, or null when the node does not save. */
+export function saveOf(value: unknown): { folder?: string; attachments: boolean; maxFileMiB?: number; maxFiles?: number } | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const block = value as Record<string, unknown>;
+  return {
+    ...(typeof block.folder === "string" ? { folder: block.folder } : {}),
+    attachments: block.attachments === true,
+    ...(typeof block.maxFileMiB === "number" ? { maxFileMiB: block.maxFileMiB } : {}),
+    ...(typeof block.maxFiles === "number" ? { maxFiles: block.maxFiles } : {}),
+  };
+}
+
+/** The block with one setting changed, an empty box or a switch that is off taken out (absent is the default). */
+export function withSave(block: NonNullable<ReturnType<typeof saveOf>>, key: "folder" | "attachments" | "maxFileMiB" | "maxFiles", value: string | number | boolean | undefined): Record<string, unknown> {
+  const { [key]: _removed, ...rest } = block;
+  return value === undefined || value === "" || value === false ? rest : { ...rest, [key]: value };
+}
+
+/** The block with one number set, or taken out when the box is empty (an empty box is "no limit", not zero). */
+export function withSkip(rule: NonNullable<ReturnType<typeof skipOf>>, key: "maxAttempts" | "cooldownMinutes", value: number | undefined): Record<string, unknown> {
+  const { [key]: _removed, ...rest } = rule;
+  return value === undefined ? rest : { ...rest, [key]: value };
 }

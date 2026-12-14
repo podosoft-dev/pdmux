@@ -59,6 +59,10 @@ import {
   WORKFLOW_TRIGGER_EVENTS,
   asksBeforeNothing,
   ISSUE_GET_LIMITS,
+  ISSUE_SKIP_LIMITS,
+  type IssueSkipHeld,
+  type IssueSkipReason,
+  type RunSubject,
   ISSUE_RATE_LIMIT_WAIT_MAX_MS,
 } from "@pdmux/core";
 import type { DispatchKey, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
@@ -75,7 +79,7 @@ import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
-import { issueTrackerClient, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient } from "../issue-trackers";
+import { issueTrackerClient, systemClock, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type TrackerClock } from "../issue-trackers";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeSubject, ObservedNotice } from "../notifications/notice-subject";
 import type { McpTier } from "../mcp/mcp-tier";
@@ -92,8 +96,13 @@ import type {
   WorkflowVersion,
   WorkflowWakeKind,
 } from "./workflow.entity";
+import { FILE_TRANSFER_CAPABILITY } from "@pdmux/protocol";
+import { saveIssue, SaveSlots, saveSettings, type SaveContext, type SaveSettings } from "../issue-trackers/issue-save-step";
+import { savedFolder } from "../issue-trackers/issue-save";
+import { SAVE_TIMEOUT_MESSAGE, type SaveTransfers } from "../issue-trackers/issue-save-write";
 import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "./agent-floor";
 import { dryNotifier, drySender, dryTracker, NotSent, type DryRunOptions } from "./dry-run";
+import { cleanSubject, skipIsActive, skipReasons, skipRuleOf, SkipReport, type SkipRule } from "./issue-queue";
 import { nodeActs, stepActs } from "./run-acts";
 import { checkFailure, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
@@ -150,6 +159,8 @@ const HTTP_TIMEOUT_MS = 30_000;
 const HTTP_TIMEOUT_MAX_MS = 120_000;
 /** Past the request's own timeout, after which its fate is unknown (the process may have died). */
 const HTTP_GRACE_MS = 30_000;
+/** What a step that saves is given beyond a read's time: downloads, then the transfer to the host. */
+const ISSUE_SAVE_BUDGET_MS = 5 * 60_000;
 /** The most of a response read; the socket closes past it. */
 export const HTTP_RESPONSE_MAX = 256 * 1024;
 /** What a step keeps of a response that is not JSON, from the start. */
@@ -161,6 +172,8 @@ const HTTP_HEADERS_KEPT = ["content-type", "content-length", "location", "etag",
 const RETRYABLE = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "QUEUE_EXPIRED", "AUTOMATION_PAUSED", "DISPATCH_NOT_SENT"]);
 
 const ACTIVE_STEP: readonly WorkflowStepStatus[] = ["queued", "running", "waiting"];
+/** Rows of run memory read for one `issue.find`; the newest first, so a very busy organization forgets its oldest. */
+const SUBJECT_MEMORY_ROWS = 5_000;
 const OPEN_RUN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
 /**
  * Runs that hold their sessions: renewed by the sweeper until the run ends. A run that
@@ -265,8 +278,11 @@ export interface WorkflowPorts {
 interface Outward {
   /** Sends a request through a connection; null when this server sends none. */
   send: EgressSender | null;
-  /** A tracker's client over a connection; null for a connection that is not a tracker. */
-  tracker(connection: ResolvedConnection, timeoutMs: number): IssueTrackerClient | null;
+  /**
+   * A tracker's client over a connection; null for a connection that is not a tracker. After
+   * `deadlineAt` (ms, on `clock`) it sends no further call.
+   */
+  tracker(connection: ResolvedConnection, timeoutMs: number, deadlineAt?: number, clock?: TrackerClock): IssueTrackerClient | null;
   notifier: WorkflowNotifier | null;
 }
 
@@ -315,6 +331,8 @@ export interface EngineDependencies {
     list(organizationId: string, hostId: string, path: string): Promise<FsDir>;
     read(organizationId: string, hostId: string, path: string): Promise<FsFile>;
   };
+  /** The server's file transfers, which `issue.get` saves through; absent, a step that saves fails saying so. */
+  transfers?: SaveTransfers;
   now?: () => number;
 }
 
@@ -723,6 +741,8 @@ export class WorkflowEngine {
   private readonly runDefinitions = new Map<string, { text: string; definition: WorkflowDefinition }>();
   /** Interrupts a cancel sent, still being answered: a cancel never waits on them. */
   private readonly interrupting = new Set<Promise<void>>();
+  /** Saving steps buffer up to about 51 MiB each: two at a time per organisation in this process. */
+  private readonly saveSlots = new SaveSlots(2);
   private readonly hostOrgs = new Map<string, { organizationId: string; at: number }>();
   private watchedHosts = new Set<string>();
   private watchedOrgs = new Set<string>();
@@ -762,7 +782,8 @@ export class WorkflowEngine {
   private outward(run: WorkflowRun, node: WorkflowNode): Outward {
     const send = this.deps.http ?? null;
     const notifier = this.ports.notifier;
-    const tracker = (connection: ResolvedConnection, timeoutMs: number): IssueTrackerClient | null => (send ? issueTrackerClient(connection, send, timeoutMs) : null);
+    const tracker = (connection: ResolvedConnection, timeoutMs: number, deadlineAt?: number, clock?: TrackerClock): IssueTrackerClient | null =>
+      send ? issueTrackerClient(connection, send, timeoutMs, clock, deadlineAt ?? null) : null;
     if (!run.dryRun) return { send, tracker, notifier };
     const options: DryRunOptions = {
       textMax: HTTP_TEXT_KEPT,
@@ -778,8 +799,8 @@ export class WorkflowEngine {
     };
     return {
       send: send ? drySender(send, options) : null,
-      tracker: (connection, timeoutMs) => {
-        const client = tracker(connection, timeoutMs);
+      tracker: (connection, timeoutMs, deadlineAt, clock) => {
+        const client = tracker(connection, timeoutMs, deadlineAt, clock);
         return client ? dryTracker(client, options) : null;
       },
       notifier: notifier ? dryNotifier(options) : null,
@@ -851,6 +872,8 @@ export class WorkflowEngine {
     startedViaKeyId?: string | null;
     /** A dry run (`WorkflowRun.dryRun`): only a manual start, by a person or a key, asks for one. */
     dryRun?: boolean;
+    /** The issue the run is about, when whoever started it said (a person, or a tool). */
+    subject?: RunSubject | null;
   }): Promise<{ run: WorkflowRun; duplicate: boolean }> {
     const { workflow } = input;
     // ⚠ A TRIGGER NEVER STARTS A DRY RUN. A schedule, a webhook or an event that did would do
@@ -885,6 +908,8 @@ export class WorkflowEngine {
       continuedFromRunId: null,
       continuedFromNodeId: null,
       dryRun: input.dryRun === true,
+      subjectKey: input.subject?.key ?? null,
+      subjectUrl: input.subject?.url ?? null,
       createdAt: this.date(),
       startedAt: null,
       finishedAt: null,
@@ -997,6 +1022,9 @@ export class WorkflowEngine {
       continuedFromNodeId: input.nodeId,
       // A dry run continues dry: its earlier steps sent nothing, and the rest must not either.
       dryRun: from.dryRun,
+      // The same issue: a continued run is another try at it, and its find does not skip it (`skipReasons`).
+      subjectKey: from.subjectKey,
+      subjectUrl: from.subjectUrl,
       createdAt: this.date(),
       startedAt: null,
       finishedAt: null,
@@ -2056,7 +2084,7 @@ export class WorkflowEngine {
       case "issue.find":
       case "issue.get":
       case "issue.update":
-        return this.issueStep(run, node, step);
+        return this.issueStep(run, definition, node, step);
       default:
         return fail("UNKNOWN_NODE_TYPE", `This server cannot run ${node.type}`);
     }
@@ -2075,8 +2103,12 @@ export class WorkflowEngine {
     }
     // How the run ended, which only its clean-up reads: recorded on the clean-up's entry step.
     const end = steps.find((step) => step.cleanup && step.nodeType === CLEANUP_ENTRY_TYPE)?.output;
+    // The subject is set once and never changes, so a run loaded before it was set is read again; one that has it is not.
+    const subject = run.subjectKey !== null && run.subjectKey !== undefined
+      ? { key: run.subjectKey, url: run.subjectUrl ?? null }
+      : await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true, subjectUrl: true } }).then((row) => (row?.subjectKey ? { key: row.subjectKey, url: row.subjectUrl ?? null } : null));
     const groups = steps.filter((step) => step.pass === 0 && !step.cleanup && step.nodeType === REPEAT_TYPE);
-    if (groups.length === 0) return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}) };
+    if (groups.length === 0) return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), ...(subject ? { subject } : {}) };
     const { definition } = await this.runDefinition(run);
     const repeat: NonNullable<TemplateContext["repeat"]> = {};
     const loose: string[] = [];
@@ -2088,7 +2120,7 @@ export class WorkflowEngine {
       // what ran before it), so its steps that have not run yet read as empty, not as missing.
       if (ACTIVE_STEP.includes(group.status)) loose.push(...inside);
     }
-    return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}) };
+    return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}), ...(subject ? { subject } : {}) };
   }
 
   private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task"> = {}): Promise<{ ok: true; value: string } | { ok: false; result: StepResult }> {
@@ -3032,16 +3064,22 @@ export class WorkflowEngine {
    * output, and `finishIssue`'s audit entry names ids and codes only. There is no marking on
    * the output itself: the rule is that nothing here passes it to an audit, a notice or a log.
    */
-  private async issueStep(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+  private async issueStep(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
     if (step.dispatchId) return this.awaitIssue(node, step);
     const { connections } = this.deps;
     const outward = this.outward(run, node);
-    if (!connections || !outward.send) return fail("HTTP_UNAVAILABLE", "This server does not send workflow requests");
+    const send = outward.send;
+    if (!connections || !send) return fail("HTTP_UNAVAILABLE", "This server does not send workflow requests");
     const name = String(node.config.connection ?? "");
     const connection = await connections.resolve(run.organizationId, name);
     if (!connection) return fail("CONNECTION_NOT_FOUND", `No connection is named ${name}`);
     const timeoutMs = Math.min(HTTP_TIMEOUT_MAX_MS, Math.max(1_000, node.timeoutMs ?? HTTP_TIMEOUT_MS));
-    const client = outward.tracker(connection, timeoutMs);
+    // A Jira status change is up to three calls and a comment a fourth: room for each, and for the time a limited
+    // tracker asks the step to wait (at most once per call, 60 s in all). No call is sent after it.
+    // A step that saves also downloads and writes: room for that on top, so the step's deadline does not fall in the middle of it.
+    const budgetMs = timeoutMs * 5 + HTTP_GRACE_MS + ISSUE_RATE_LIMIT_WAIT_MAX_MS + (isRecord(node.config.save) ? ISSUE_SAVE_BUDGET_MS : 0);
+    const requestId = randomUUID();
+    const client = outward.tracker(connection, timeoutMs, this.now() + budgetMs, { ...systemClock, now: () => this.now() });
     if (!client) return fail("CONNECTION_NOT_TRACKER", `The connection ${name} is not a GitHub or Jira connection`);
     const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
     const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
@@ -3055,20 +3093,44 @@ export class WorkflowEngine {
         jql: text(node.config.jql),
         order: node.config.order === "newest" ? "newest" : "oldest",
       };
+      const rule = skipRuleOf(node.config.skip);
+      const limit = ISSUE_SKIP_LIMITS.candidates[connection.kind === "jira" ? "jira" : "github"];
       operation = async () => {
-        const issue = await client.find(query);
-        return issue ? { found: true, ...issue } : { found: false };
+        if (!rule) {
+          const issue = await client.find(query);
+          if (issue) await this.setSubject(run, issue);
+          return issue ? { found: true, ...issue } : { found: false };
+        }
+        return this.findPassingOver(run, client, query, rule, limit);
       };
     } else if (node.type === "issue.get") {
       const issue = await this.render(run, String(node.config.issue ?? ""));
       if (!issue.ok) return issue.result;
       key = issue.value.trim();
+      const block = isRecord(node.config.save) ? node.config.save : null;
+      const listed = node.config.attachments === true;
       const read: IssueRead = {
         comments: typeof node.config.comments === "number" ? node.config.comments : ISSUE_GET_LIMITS.comments.default,
-        attachments: node.config.attachments === true,
+        attachments: listed || block?.attachments === true,
       };
       const target = key;
-      operation = async () => ({ ...(await client.get(target, read)) });
+      let save: { settings: SaveSettings; context: SaveContext } | null = null;
+      if (block) {
+        // ⚠ SAVING IS WRITING TO A HOST, which `host.exec` is too: the same authority (`requiredTier`), the same
+        // host scope (`execTarget`), and no write without the owner's say, which is the run's own tier.
+        // The attachments are fetched through the run's way out: a GET, which a dry run sends as a real run does.
+        const prepared = await this.prepareSave(run, definition, node, block, connection, send, timeoutMs, requestId, budgetMs);
+        if ("result" in prepared) return prepared.result;
+        save = prepared.save;
+      }
+      operation = async () => {
+        const detail = await client.get(target, read);
+        await this.setSubject(run, detail);
+        if (!save) return { ...detail };
+        const context = save.context;
+        const outcome = await this.saveSlots.run(run.organizationId, context.deadlineAt, () => this.now(), (control) => saveIssue(context, detail, save.settings, control));
+        return { ...detail, ...(listed ? {} : { attachments: null, attachmentsOmitted: 0 }), saved: outcome.saved, skipped: outcome.skipped };
+      };
     } else {
       const issue = await this.render(run, String(node.config.issue ?? ""));
       if (!issue.ok) return issue.result;
@@ -3085,17 +3147,58 @@ export class WorkflowEngine {
       const target = key;
       operation = async () => ({ ...(await client.update(target, change)) });
     }
-    const requestId = randomUUID();
     const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, updatedAt: this.date() });
     if (!recorded.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
-    const request = { connection: connection.name, tracker: connection.kind, operation: node.type === "issue.find" ? "find" : node.type === "issue.get" ? "get" : "update", ...(key ? { key } : {}) };
+    const request = { connection: connection.name, tracker: connection.kind, operation: node.type === "issue.find" ? "find" : node.type === "issue.get" ? "get" : "update", ...(key ? { key } : {}), ...(isRecord(node.config.save) ? { save: true } : {}) };
     void operation()
       .then((output) => ({ output }), (error: unknown) => ({ error }))
       .then((outcome) => this.finishIssue(run, step.id, requestId, connection, request, outcome))
       .catch((error: unknown) => this.logger.warn(`Record issue result failed step=${step.id}: ${String(error)}`));
-    // A Jira status change is up to three calls and a comment a fourth: room for each, and for
-    // the time a limited tracker asks the step to wait (at most once per call, 60 s in all).
-    return { kind: "wait", wakeKind: "http", wakeKey: requestId, deadlineAt: this.date(timeoutMs * 5 + HTTP_GRACE_MS + ISSUE_RATE_LIMIT_WAIT_MAX_MS) };
+    return { kind: "wait", wakeKind: "http", wakeKey: requestId, deadlineAt: this.date(budgetMs) };
+  }
+
+  /**
+   * The target, the folder and the writer for an `issue.get` that saves, or the failure that says why it cannot.
+   * Everything that can be refused is refused here, before the tracker is asked for anything.
+   */
+  private async prepareSave(
+    run: WorkflowRun,
+    definition: WorkflowDefinition,
+    node: WorkflowNode,
+    block: Record<string, unknown>,
+    connection: ResolvedConnection,
+    send: EgressSender,
+    timeoutMs: number,
+    requestId: string,
+    budgetMs: number,
+  ): Promise<{ save: { settings: SaveSettings; context: SaveContext } } | { result: StepResult }> {
+    const transfers = this.deps.transfers;
+    if (!transfers) return { result: fail("SAVE_UNAVAILABLE", "This server does not save files to hosts") };
+    const target = await this.execTarget(run, definition, node);
+    if ("result" in target) return target;
+    let view: HostView;
+    try {
+      view = await this.deps.hosts.getView(run.organizationId, target.hostId);
+    } catch {
+      return { result: fail("HOST_NOT_FOUND", "The host this step saves to is not known") };
+    }
+    if (!view.enabled) return { result: fail("HOST_DISABLED", "The host this step saves to is disabled") };
+    if (!view.capabilities.includes(FILE_TRANSFER_CAPABILITY)) return { result: fail(AGENT_TOO_OLD, "This host's agent is too old to receive files. Update the agent from the Hosts screen.") };
+    // The default folder is the attempt's own: two runs, or two attempts, never write to the same place.
+    let folder = `pdmux-issues/${requestId}`;
+    if (typeof block.folder === "string") {
+      const rendered = await this.render(run, block.folder);
+      if (!rendered.ok) return { result: rendered.result };
+      const clean = savedFolder(rendered.value);
+      if (clean === null) return { result: fail("SAVE_FOLDER_INVALID", "The folder is not a path under the home folder: no leading /, no .., no empty part") };
+      folder = clean;
+    }
+    return {
+      save: {
+        settings: saveSettings(block, folder),
+        context: { connection, send, transfers, owner: { userId: run.ownerId, organizationId: run.organizationId, hostId: target.hostId }, timeoutMs, deadlineAt: this.now() + budgetMs, clock: { ...systemClock, now: () => this.now() } },
+      },
+    };
   }
 
   /** Stores an issue step's answer; if the store refuses it, stores a failure in its place. Returns what was stored. */
@@ -3110,6 +3213,109 @@ export class WorkflowEngine {
       await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: { request: wellFormedDeep(request), result: refused }, updatedAt: this.date() });
       return refused;
     }
+  }
+
+  /**
+   * `issue.find` with a `skip` block: the issues a query matches, in order, passing over those
+   * `skipReasons` names, until one can be taken. A candidate that cannot be taken because
+   * another run took it a moment ago is passed over as `held`, and the next one is tried.
+   * It looks at no more than `limit` candidates and says what it passed over (`SkipReport`).
+   */
+  private async findPassingOver(run: WorkflowRun, client: IssueTrackerClient, query: IssueQuery, rule: SkipRule, limit: number): Promise<Record<string, unknown>> {
+    const own = (await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true } }))?.subjectKey ?? null;
+    const reasons = skipIsActive(rule) ? await this.skipMemory(run, rule, own) : new Map();
+    const { issues, leftOut } = client.candidates(query, { limit, exclude: [...reasons.keys()] });
+    const report = new SkipReport(leftOut);
+    let looked = 0;
+    for await (const issue of issues) {
+      looked += 1;
+      const reason = reasons.get(issue.key);
+      if (reason) {
+        report.add(issue.key, reason);
+        continue;
+      }
+      const taken = await this.takeSubject(run, issue, rule.held);
+      if (taken !== true) {
+        report.add(issue.key, taken);
+        continue;
+      }
+      return { found: true, ...issue, ...report.toOutput() };
+    }
+    // ⚠ "NONE" AFTER A SEARCH THAT STOPPED AT ITS BOUND IS NOT "NOTHING TO DO": say the bound was reached.
+    if (looked >= limit) report.reachedBound();
+    return { found: false, ...report.toOutput() };
+  }
+
+  /** The runs that decide what `rule` skips: those still open anywhere in the organization, and this workflow's ended ones. */
+  private async skipMemory(run: WorkflowRun, rule: SkipRule, ownKey: string | null): Promise<Map<string, IssueSkipReason>> {
+    const rows = await this.repos.runs.find({
+      where: [
+        { organizationId: run.organizationId, subjectKey: Not(IsNull()), status: In(OPEN_RUN) },
+        { organizationId: run.organizationId, workflowId: run.workflowId, subjectKey: Not(IsNull()), status: In(FINAL_RUN) },
+      ],
+      select: { id: true, workflowId: true, subjectKey: true, status: true, finishedAt: true },
+      order: { createdAt: "DESC" },
+      take: SUBJECT_MEMORY_ROWS,
+    });
+    return skipReasons(rows, rule, { workflowId: run.workflowId, runId: run.id, ownKey, now: this.now() });
+  }
+
+  /** The issue becomes the run's subject unless the run has one (the first wins). */
+  private async setSubject(run: WorkflowRun, issue: { key: string; url: string | null }): Promise<void> {
+    await this.takeSubject(run, issue, "off");
+  }
+
+  /**
+   * Makes `issue` the run's subject, and says whether the run may work on it.
+   *
+   * ⚠ THE CHECK AND THE WRITE ARE ONE STATEMENT. With `held` `workflow` or `any`, the update sets
+   * the subject only where no other open run (of this workflow, or of the organization) already has
+   * that key, so two runs finding at the same moment cannot both take it: the second statement sees
+   * the first's row and changes nothing, and that run goes on to its next candidate. On PostgreSQL a
+   * statement does not see a row another transaction has not committed, so the update runs in a
+   * transaction that first takes an advisory lock on the key; the second waits for the first to
+   * commit and then reads its row.
+   *
+   * A run that already has a subject keeps it (the first wins). With a hold rule it may then take that issue and no
+   * other, for a second issue would be held by nobody: a plain run could take it too.
+   */
+  private async takeSubject(run: WorkflowRun, issue: { key: string; url: string | null }, held: IssueSkipHeld): Promise<true | "held" | "subject"> {
+    const subject = cleanSubject(issue);
+    if (!subject) return true;
+    const current = await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true } });
+    if (current?.subjectKey) {
+      // ⚠ A RUN WORKS ON ONE ISSUE: with a hold rule, another issue is not its to take (nothing would record the hold), so it
+      // is passed over; its own subject is always its to work on.
+      return held === "off" || current.subjectKey === subject.key ? true : "subject";
+    }
+    const write = async (manager: Repository<WorkflowRun>["manager"]): Promise<number> => {
+      const builder = manager.createQueryBuilder().update(this.repos.runs.target)
+        .set({ subjectKey: subject.key, subjectUrl: subject.url })
+        .where('"id" = :id AND "subjectKey" IS NULL', { id: run.id });
+      if (held !== "off") {
+        builder.andWhere(
+          `NOT EXISTS (SELECT 1 FROM "workflow_runs" "other" WHERE "other"."organizationId" = :org AND "other"."subjectKey" = :key AND "other"."id" <> :id AND "other"."status" IN (:...open)${held === "workflow" ? ' AND "other"."workflowId" = :workflow' : ""})`,
+          { org: run.organizationId, key: subject.key, open: [...OPEN_RUN], workflow: run.workflowId },
+        );
+      }
+      return (await builder.execute()).affected ?? 0;
+    };
+    const manager = this.repos.runs.manager;
+    const affected = held !== "off" && manager.connection.options.type === "postgres"
+      ? await manager.transaction(async (transaction) => {
+          await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${run.organizationId}\u0000${subject.key}`]);
+          return write(transaction);
+        })
+      : await write(manager);
+    if (affected > 0) {
+      this.changed(run.organizationId);
+      return true;
+    }
+    // Nothing was written: another loop gave the run a subject first (then it may go on), or another run holds the issue.
+    const after = await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true } });
+    if (after?.subjectKey == null) return "held";
+    // ⚠ A SUBJECT SET MEANWHILE (a parallel branch) IS ONE ISSUE: under a hold rule the run may take this issue only if it is that one.
+    return held === "off" || after.subjectKey === subject.key ? true : "subject";
   }
 
   private async finishIssue(
@@ -3148,15 +3354,35 @@ export class WorkflowEngine {
         tracker: connection.kind,
         operation: request.operation,
         code: typeof result.code === "string" ? result.code : null,
+        ...this.savedCounts(result),
       },
     });
     await this.wake(stepId);
+  }
+
+  /** What a save adds to the audit row: counts and bytes. Never a folder, a name or a word of the issue. */
+  private savedCounts(result: Record<string, unknown>): Record<string, number> {
+    const output = isRecord(result.output) ? result.output : null;
+    const saved = output && isRecord(output.saved) ? output.saved : null;
+    if (!saved) return {};
+    const files = Array.isArray(saved.files) ? saved.files.length : 0;
+    const skipped = output && Array.isArray(output.skipped) ? output.skipped.length : 0;
+    return { savedFiles: files + 1, skippedFiles: skipped, savedBytes: typeof saved.bytes === "number" ? saved.bytes : 0 };
   }
 
   private awaitIssue(node: WorkflowNode, step: WorkflowStep): StepResult {
     const request = isRecord(step.output?.request) ? step.output.request : {};
     const result = isRecord(step.output?.result) ? step.output.result : null;
     if (!result) {
+      if (step.deadlineAt && step.deadlineAt.getTime() <= this.now() && node.type === "issue.get" && isRecord(node.config.save)) {
+        // ⚠ A SAVE THAT RAN OUT OF TIME MAY HAVE WRITTEN SOME OF ITS FILES: not "nothing was changed", and not retried by itself
+        // (the default folder is new each time, but an explicit one would meet its own files). It writes nothing after this.
+        return fail("SAVE_TIMEOUT", SAVE_TIMEOUT_MESSAGE, "never");
+      }
+      if (step.deadlineAt && step.deadlineAt.getTime() <= this.now() && node.type !== "issue.update") {
+        // A read changes nothing, so running out of time is a failure the retry setting may act on, not a doubt about the issue.
+        return fail("ISSUE_READ_TIMEOUT", "The tracker did not answer in time; nothing was changed", "policy");
+      }
       // ⚠ NO ANSWER IS NOT A FAILURE: the tracker may have changed the issue. A person looks.
       if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) {
         return { kind: "attention", code: "ISSUE_UNCONFIRMED", message: "No answer was recorded; the tracker may or may not have changed the issue" };

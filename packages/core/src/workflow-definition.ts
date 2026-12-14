@@ -16,9 +16,12 @@ import {
 	ISSUE_COMMENT_MAX,
 	ISSUE_FIND_ORDERS,
 	ISSUE_GET_LIMITS,
+	ISSUE_SAVE_LIMITS,
 	ISSUE_LABEL_LIMITS,
 	ISSUE_LABEL_PATTERN,
 	ISSUE_PROJECT_PATTERN,
+	ISSUE_SKIP_HELD,
+	ISSUE_SKIP_LIMITS,
 	ISSUE_STATUS_PATTERN,
 } from './issue-tracker.js';
 import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblems, ruleReadsRecord } from './session-check.js';
@@ -159,7 +162,11 @@ export type WorkflowFieldKind =
 	/** `agent.task`: 1 to `maxLength` outcomes `{ name, pattern }`, each a branch of the node (`taskPatternIssue`). */
 	| 'taskOutcomes'
 	/** `session.check`: 1 to `maxLength` rules (`checkRuleProblems`); each id once. */
-	| 'checkRules';
+	| 'checkRules'
+	/** `issue.find`'s `skip` block: `{ held?, maxAttempts?, cooldownMinutes? }` (`ISSUE_SKIP_LIMITS`). */
+	| 'skip'
+	/** `issue.get`'s `save` block: `{ folder?, attachments?, maxFileMiB?, maxFiles? }` (`ISSUE_SAVE_LIMITS`). */
+	| 'save';
 
 export interface WorkflowField {
 	kind: WorkflowFieldKind;
@@ -287,12 +294,15 @@ export type CleanupWhen = (typeof CLEANUP_WHEN)[number];
  * The kinds a clean-up may hold after its entry. No approval (nobody is asked after the
  * end) and nothing that works on a session (the run gave its sessions back when it ended).
  */
-export const CLEANUP_STEP_TYPES: readonly string[] = ['host.exec', 'http.request', 'notify', 'condition', 'delay'];
+export const CLEANUP_STEP_TYPES: readonly string[] = ['host.exec', 'http.request', 'notify', 'condition', 'delay', 'issue.update'];
 
 /** The whole clean-up's time limit, in seconds: the default and the most a definition may ask for. */
 export const CLEANUP_TIMEOUT_SEC = { default: 300, min: 10, max: 1_800 } as const;
 
 /** What a clean-up step reads as `{{ end.* }}`. */
+/** What a step reads as `{{ subject.* }}`. */
+export const RUN_SUBJECT_KEYS = ['key', 'url'] as const;
+
 export const CLEANUP_END_KEYS = ['status', 'code', 'message', 'nodeId'] as const;
 
 /**
@@ -591,6 +601,8 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			/** Jira only: JQL joined to the rest with AND. Plain text, not a template: a value a webhook sent never becomes query syntax. */
 			jql: { kind: 'string', maxLength: 2_000 },
 			order: { kind: 'enum', values: ISSUE_FIND_ORDERS },
+			/** Which issues to pass over (see `ISSUE_SKIP_LIMITS`); absent, none. */
+			skip: { kind: 'skip' },
 		},
 		// `success` is followed either way; `found` and `none` tell the two apart.
 		branches: () => ['found', 'none'],
@@ -609,6 +621,10 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			comments: { kind: 'number', min: 0, max: ISSUE_GET_LIMITS.comments.max },
 			/** List the attachments (default: no). */
 			attachments: { kind: 'boolean' },
+			/** With `save`: the session whose host receives the files; named as `host.exec` names its own. */
+			session: { kind: 'sessionRef' },
+			/** Save the issue to that host as files (see `ISSUE_SAVE_LIMITS`); absent, nothing is written. */
+			save: { kind: 'save' },
 		},
 	},
 	'issue.update': {
@@ -638,6 +654,21 @@ export const WORKFLOW_LIMITS = { nodes: 100, edges: 200, inputs: 32, name: 120, 
 
 /** Node types that run on a host named by `hostId` or by a session. */
 const HOST_TARGET_TYPES: readonly string[] = ['host.exec', 'agent.judge'];
+
+/** A node that works on a session's host only when it is asked to save: `issue.get` with a `save` block. */
+function savesToSession(node: WorkflowNode): boolean {
+	return node.type === 'issue.get' && node.config.save !== undefined;
+}
+
+/**
+ * Whether a save folder is shaped like a path under the home folder. A template may still render to one that is not;
+ * the engine checks the rendered folder again (`savePath` in the server).
+ */
+function saveFolderShape(folder: string): boolean {
+	// eslint-disable-next-line no-control-regex
+	if (/[\\\x00-\x1f\x7f:]/.test(folder)) return false;
+	return folder.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
+}
 
 /** The branch names an `agent.judge` offers: its choice ids. */
 function judgeChoiceIds(value: unknown): string[] {
@@ -1174,6 +1205,51 @@ function parseField(
 			});
 			return;
 		}
+		case 'skip': {
+			if (!isRecord(value)) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} is { held, maxAttempts, cooldownMinutes }`, at);
+				return;
+			}
+			unknownKeys(value, ['held', 'maxAttempts', 'cooldownMinutes'], fieldPath, issues, at);
+			if (value.held !== undefined && !(ISSUE_SKIP_HELD as readonly unknown[]).includes(value.held)) {
+				issues.add(`${fieldPath}.held`, 'FIELD_INVALID', `held must be one of ${ISSUE_SKIP_HELD.join(', ')}`, at);
+			}
+			const { maxAttempts, cooldownMinutes } = ISSUE_SKIP_LIMITS;
+			if (value.maxAttempts !== undefined && !wholeNumber(value.maxAttempts, maxAttempts.min, maxAttempts.max)) {
+				issues.add(`${fieldPath}.maxAttempts`, 'FIELD_INVALID', `maxAttempts must be a whole number from ${maxAttempts.min} to ${maxAttempts.max}`, at);
+			}
+			if (value.cooldownMinutes !== undefined && !wholeNumber(value.cooldownMinutes, cooldownMinutes.min, cooldownMinutes.max)) {
+				issues.add(`${fieldPath}.cooldownMinutes`, 'FIELD_INVALID', `cooldownMinutes must be a whole number from ${cooldownMinutes.min} to ${cooldownMinutes.max}`, at);
+			}
+			return;
+		}
+		case 'save': {
+			if (!isRecord(value)) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} is { folder, attachments, maxFileMiB, maxFiles }`, at);
+				return;
+			}
+			unknownKeys(value, ['folder', 'attachments', 'maxFileMiB', 'maxFiles'], fieldPath, issues, at);
+			if (value.folder !== undefined) {
+				if (typeof value.folder !== 'string' || value.folder === '' || value.folder.length > ISSUE_SAVE_LIMITS.folder) {
+					issues.add(`${fieldPath}.folder`, 'FIELD_INVALID', `folder is a path of 1 to ${ISSUE_SAVE_LIMITS.folder} characters`, at);
+				} else if (!saveFolderShape(value.folder)) {
+					issues.add(`${fieldPath}.folder`, 'FIELD_INVALID', 'folder is relative to the home folder: no leading /, no .. and no empty part', at);
+				} else {
+					checkTemplate(value.folder, `${fieldPath}.folder`, issues, at);
+				}
+			}
+			if (value.attachments !== undefined && typeof value.attachments !== 'boolean') {
+				issues.add(`${fieldPath}.attachments`, 'FIELD_INVALID', 'attachments is true or false', at);
+			}
+			const { maxFileMiB, maxFiles } = ISSUE_SAVE_LIMITS;
+			if (value.maxFileMiB !== undefined && !wholeNumber(value.maxFileMiB, maxFileMiB.min, maxFileMiB.max)) {
+				issues.add(`${fieldPath}.maxFileMiB`, 'FIELD_INVALID', `maxFileMiB must be a whole number from ${maxFileMiB.min} to ${maxFileMiB.max}`, at);
+			}
+			if (value.maxFiles !== undefined && !wholeNumber(value.maxFiles, maxFiles.min, maxFiles.max)) {
+				issues.add(`${fieldPath}.maxFiles`, 'FIELD_INVALID', `maxFiles must be a whole number from ${maxFiles.min} to ${maxFiles.max}`, at);
+			}
+			return;
+		}
 		case 'localized': {
 			if (!isRecord(value) || Object.keys(value).length > max) {
 				issues.add(fieldPath, 'FIELD_INVALID', `${name} maps at most ${max} languages to their words`, at);
@@ -1697,6 +1773,9 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 					if (root === 'task' && (node.type !== TASK_TYPE || (name !== 'text' && name !== 'nudge') || taskFormat(node.config) === null)) {
 						issues.add(`${path}.${name}`, 'TEMPLATE_TASK_OUTSIDE', 'Only the prompt and the reminder of an agent.task that reads a result file name task.resultPath', at);
 					}
+					if (root === 'subject' && (segments.length !== 2 || !(RUN_SUBJECT_KEYS as readonly string[]).includes(first ?? ''))) {
+						issues.add(`${path}.${name}`, 'TEMPLATE_UNKNOWN_SUBJECT', `subject has ${RUN_SUBJECT_KEYS.join(', ')}`, at);
+					}
 					if (root === 'end' && !cleanup.has(node.id)) {
 						issues.add(`${path}.${name}`, 'TEMPLATE_END_OUTSIDE_CLEANUP', 'Only a clean-up step reads end: how the run ended is known only after it has', at);
 					} else if (root === 'end' && (segments.length !== 2 || !(CLEANUP_END_KEYS as readonly string[]).includes(first ?? ''))) {
@@ -1711,7 +1790,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 			if (node.type === 'host.exec' && node.config.hostId === undefined) {
 				issues.add(`${path}.hostId`, 'CLEANUP_HOST_REQUIRED', 'A clean-up command names its host (hostId): the run gives its sessions back before the clean-up starts', at);
 			}
-		} else if (spec.session || grants || (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId === undefined)) {
+		} else if (spec.session || grants || savesToSession(node) || (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId === undefined)) {
 			const named = node.config.session;
 			const resolved = sessionNodeOf(graph, node);
 			if (typeof named === 'string' && (byId.get(named)?.type !== 'session.pick' || !ancestors.has(named))) {
@@ -1719,6 +1798,9 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 			} else if (resolved === null) {
 				issues.add(`${path}.session`, 'SESSION_REF_REQUIRED', node.type === 'approval' ? 'Name the session.pick node whose lease these permissions go to' : 'Name the session.pick node this works on', at);
 			}
+		}
+		if (node.type === 'issue.get' && node.config.save === undefined && node.config.session !== undefined) {
+			issues.add(`${path}.session`, 'FIELD_INVALID', 'A session is for save: without a save block issue.get reads only', at);
 		}
 		if (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId !== undefined && node.config.session !== undefined) {
 			issues.add(path, 'FIELD_INVALID', `${node.type} names a host or a session, not both`, at);

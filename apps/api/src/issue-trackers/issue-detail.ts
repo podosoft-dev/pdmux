@@ -6,6 +6,61 @@
  * logs, audits or announces any of it; the engine keeps it on the step.
  */
 import { ISSUE_GET_LIMITS, type TrackedAttachment, type TrackedComment } from "@pdmux/core";
+import { cutText } from "../common/text-cut";
+
+/**
+ * The longest each short string a tracker supplies is kept, in characters. A hostile or broken tracker
+ * must not push megabytes into a step through a field nobody thought to cap: every string in an
+ * issue's output is cut here, not only the bodies.
+ */
+export const ISSUE_FIELD_MAX = { title: 500, label: 200, labels: 100, state: 100, person: 200, id: 100, time: 64, url: 2_048 } as const;
+
+/** `value` as a short string, cut on a character; empty stays empty. */
+export function short(value: string, max: number): string {
+  return cutText(value, max).text;
+}
+
+/** `short`, or null for an empty string: a name, a login, a time. */
+export function shortOrNull(value: string, max: number): string | null {
+  const text = short(value, max);
+  return text === "" ? null : text;
+}
+
+/** An address as a person may open it: cut to the URL length cap, or null if cutting would change which address it is. */
+export function shortUrl(value: string): string | null {
+  return value !== "" && value.length <= ISSUE_FIELD_MAX.url ? value : null;
+}
+
+/** Control characters, line separators and the characters that reorder text on screen. */
+const CONTROL = /[\p{Cc}\u2028\u2029]/u;
+const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+
+/**
+ * A file's name for display: the last piece of the path it names (a name may decode to `../../x`),
+ * with control and direction-changing characters taken out, cut on a character. Never empty.
+ */
+export function cleanName(raw: string, max: number = ISSUE_GET_LIMITS.attachmentName): string {
+  const last = raw.split(/[\\/]+/).filter((piece) => piece !== "" && piece !== "." && piece !== "..").pop() ?? "";
+  const plain = last.replace(new RegExp(`${CONTROL.source}|${BIDI.source}`, "gu"), "").trim();
+  return short(plain === "" ? "attachment" : plain, max);
+}
+
+/**
+ * An attachment reference as the step keeps it: the parsed, normalised address, and only `https` without
+ * a login in it. Null for anything else, and for text with a control or direction-changing character,
+ * which a parser would otherwise strip or keep unseen.
+ */
+export function safeRef(raw: string): string | null {
+  if (CONTROL.test(raw) || BIDI.test(raw)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "") return null;
+  return parsed.href.length <= ISSUE_GET_LIMITS.attachmentRef ? parsed.href : null;
+}
 
 /** A comment as a tracker client read it, before any cap. */
 export interface RawComment {
@@ -15,9 +70,8 @@ export interface RawComment {
   body: string;
 }
 
-export function cut(text: string, max: number): { text: string; truncated: boolean } {
-  return text.length > max ? { text: text.slice(0, max), truncated: true } : { text, truncated: false };
-}
+/** Cut on a character, never inside a surrogate pair (`cutText`): the output is stored as JSON, which refuses half of one. */
+export const cut = cutText;
 
 export function descriptionOf(text: string): { body: string; bodyTruncated: boolean } {
   const { text: body, truncated } = cut(text, ISSUE_GET_LIMITS.description);
@@ -46,28 +100,40 @@ export function capComments(raw: RawComment[], wanted: number): { comments: Trac
       continue;
     }
     used += body.text.length;
-    kept.push({ id: comment.id, author: comment.author, createdAt: comment.createdAt, body: body.text, bodyTruncated: body.truncated });
+    kept.push({
+      id: short(comment.id, ISSUE_FIELD_MAX.id),
+      author: comment.author === null ? null : shortOrNull(comment.author, ISSUE_FIELD_MAX.person),
+      createdAt: comment.createdAt === null ? null : shortOrNull(comment.createdAt, ISSUE_FIELD_MAX.time),
+      body: body.text,
+      bodyTruncated: body.truncated,
+    });
   }
   return { comments: kept.reverse(), omitted };
 }
 
 export function capAttachments(list: TrackedAttachment[]): { attachments: TrackedAttachment[]; omitted: number } {
   const seen = new Set<string>();
-  const unique = list.filter((item) => {
-    if (seen.has(item.ref)) return false;
-    seen.add(item.ref);
-    return true;
-  });
-  // A reference cut short would download nothing, so one that is too long is left out and counted.
-  const usable = unique.filter((item) => item.ref.length <= ISSUE_GET_LIMITS.attachmentRef);
+  const unique: TrackedAttachment[] = [];
+  let unusable = 0;
+  for (const item of list) {
+    // A reference that is not an https address, or is too long to keep whole, would download nothing: left out and counted.
+    const ref = safeRef(item.ref);
+    if (ref === null) {
+      unusable++;
+      continue;
+    }
+    if (seen.has(ref)) continue;
+    seen.add(ref);
+    unique.push({
+      ...item,
+      ref,
+      name: cleanName(item.name),
+      mediaType: item.mediaType === null ? null : shortOrNull(item.mediaType, ISSUE_FIELD_MAX.state),
+      commentId: item.commentId === null ? null : short(item.commentId, ISSUE_FIELD_MAX.id),
+    });
+  }
   return {
-    attachments: usable.slice(0, ISSUE_GET_LIMITS.attachments).map((item) => ({ ...item, name: item.name.slice(0, ISSUE_GET_LIMITS.attachmentName) })),
-    omitted: unique.length - Math.min(usable.length, ISSUE_GET_LIMITS.attachments),
+    attachments: unique.slice(0, ISSUE_GET_LIMITS.attachments),
+    omitted: unusable + Math.max(0, unique.length - ISSUE_GET_LIMITS.attachments),
   };
-}
-
-/** The comment count a node asked for: its setting, or the default; never past the maximum. */
-export function wantedComments(value: number | null): number {
-  if (value === null) return ISSUE_GET_LIMITS.comments.default;
-  return Math.max(0, Math.min(ISSUE_GET_LIMITS.comments.max, Math.trunc(value)));
 }

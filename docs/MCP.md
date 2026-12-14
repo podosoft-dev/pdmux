@@ -429,9 +429,14 @@ session or starts a program there (`agent.start`, `agent.prompt`, `agent.answer`
 without it the tool answers with a dry run naming the session, what is carried over and what runs
 again, and `retryWith`. Any other step continues at once. Its refusals are the REST route's.
 
+`workflow_run_start` takes `subject` (an issue's key) and `subjectUrl` to start a run about that issue by
+hand, which is how an issue the queue passes over gets another try; `workflow_runs_list` takes `subject`
+to list the runs about one issue; `workflow_list` carries `outcomes7d`, how each workflow's runs ended
+in the last 7 days ([WORKFLOWS.md](WORKFLOWS.md) §3.10).
+
 A definition may carry a clean-up ([WORKFLOWS.md](WORKFLOWS.md) §5.3): one `cleanup.start` entry
 with nothing leading into it, and after it only `host.exec` (with its `hostId`), `http.request`,
-`notify`, `condition` and `delay`, reading how the run ended as `{{ end.status }}`, `end.code`,
+`notify`, `condition`, `delay` and `issue.update`, reading how the run ended as `{{ end.status }}`, `end.code`,
 `end.message` and `end.nodeId`. `workflow_create` and `workflow_update` say so in their definition's
 description. `workflow_run_get` and `workflow_runs_list` return the clean-up's outcome as
 `cleanup.status` beside the run's own `status`, which the clean-up never changes, and its steps
@@ -564,7 +569,7 @@ connection also takes `deployment` (`cloud` or `datacenter`) and, behind Atlassi
 `siteUrl`; the tracker kinds need every method their issue steps use
 (`CONNECTION_METHODS_TRACKER`). An update that moves a connection off `jira` drops the Jira
 settings with it. `http_connections_list` reports each connection's kind, so a model building
-an `issue.find`, `issue.get` or `issue.update` step can pick a tracker connection by name.
+an `issue.find`, `issue.get` or `issue.update` step can pick a tracker connection by name. An `issue.get` with a `save` block and a `session` writes the issue and, if asked, its attachments to that session's host ([WORKFLOWS.md](WORKFLOWS.md) §3.4); the workflow tools describe its settings, its output and the authority it needs.
 
 **`mcpEnabled` cannot be turned off from here** (`MCP_FLAG_LOCKED`). A key that turns MCP off
 loses the surface it would need to turn it back on, and so does every other key. A person

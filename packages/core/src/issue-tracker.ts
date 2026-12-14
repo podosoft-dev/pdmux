@@ -132,6 +132,94 @@ export const ISSUE_GET_LIMITS = {
 	attachmentRef: 1_024,
 } as const;
 
+/**
+ * What `issue.find` may skip, set by its `skip` block (absent: nothing is skipped, as before).
+ * `held`: an issue that is the subject of an open run of this workflow (`workflow`), of any
+ * workflow of the organization (`any`), or is not looked at (`off`). `maxAttempts` skips an
+ * issue this workflow already ran that many times; `cooldownMinutes` one whose last run ended
+ * less than that ago. Every ended run with the issue as its subject counts, whatever its ending.
+ */
+export const ISSUE_SKIP_HELD = ['workflow', 'any', 'off'] as const;
+export type IssueSkipHeld = (typeof ISSUE_SKIP_HELD)[number];
+export const ISSUE_SKIP_LIMITS = {
+	maxAttempts: { min: 1, max: 20 },
+	cooldownMinutes: { min: 0, max: 1_440 },
+	/**
+	 * Candidates one `issue.find` looks at before it gives up, per tracker. GitHub has no way to leave
+	 * keys out of a query, so it reads up to three pages of 30 and skips in the server; Jira leaves
+	 * the skipped keys out of the query and looks at the first few that remain.
+	 */
+	candidates: { github: 90, jira: 10 },
+	/** Most keys a Jira query leaves out. A longer list leaves out the most recently held first. */
+	excludedKeys: 100,
+	/** Skipped keys named in the output; the counts cover all of them. */
+	reportedKeys: 20,
+} as const;
+/**
+ * What `issue.get` may save to a session's host (its `save` block). The folder is relative to the
+ * account's home; the default is unique to the step, so two runs never share one.
+ * Limits are per step: `maxFileMiB` for each file, `maxFiles` for the attachments, `totalMiB` for all of them.
+ */
+export const ISSUE_SAVE_LIMITS = {
+	maxFileMiB: { min: 1, max: 25, default: 10 },
+	maxFiles: { min: 1, max: 50, default: 10 },
+	totalMiB: 50,
+	/** `issue.md`, in bytes: the description and comments are cut on a character and marked when cut. */
+	markdownBytes: 1_048_576,
+	folder: 200,
+} as const;
+
+/** Why an attachment was not saved. */
+export const ISSUE_SAVE_SKIP_REASONS = ['too-large', 'over-count', 'over-total', 'host-not-allowed', 'fetch-failed', 'blocked-address'] as const;
+export type IssueSaveSkipReason = (typeof ISSUE_SAVE_SKIP_REASONS)[number];
+
+/** What `issue.get` puts in `saved` when it saved: paths are relative to the host account's home, for later templates. */
+export interface IssueSaved {
+	folder: string;
+	/** The path of `issue.md`. */
+	issuePath: string;
+	/** `issue.md` was cut at `ISSUE_SAVE_LIMITS.markdownBytes`. */
+	issueCut: boolean;
+	/** `name` is the attachment's cleaned name, number prefix included. */
+	files: Array<{ name: string; path: string; size: number; mediaType: string | null }>;
+	/** `issue.md` and the files together. */
+	bytes: number;
+}
+
+/** What `issue.get` puts in `skipped`: an attachment it was asked to save and did not, with why. */
+export interface IssueSaveSkipped {
+	name: string;
+	reason: IssueSaveSkipReason;
+}
+
+/** What a new `issue.find` node in the editor starts with. */
+export const ISSUE_SKIP_DEFAULT = { held: 'workflow', maxAttempts: 3, cooldownMinutes: 30 } as const;
+
+/** Why an issue was skipped. `held`: another run holds it (or took it a moment ago). `subject`: nobody holds it, but it is not this run's own subject, which a run with a hold rule works on alone. */
+export const ISSUE_SKIP_REASONS = ['held', 'attempts', 'cooldown', 'subject'] as const;
+export type IssueSkipReason = (typeof ISSUE_SKIP_REASONS)[number];
+
+/** What `issue.find` says it passed over. Absent from the output when nothing was. */
+export interface IssueSkipped {
+	total: number;
+	reasons: Record<IssueSkipReason, number>;
+	/** At most `ISSUE_SKIP_LIMITS.reportedKeys`, in the order they were met. */
+	keys: Array<{ key: string; reason: IssueSkipReason }>;
+	/** Keys a Jira query left out, which are not counted above: they may not have matched it anyway. */
+	leftOut: number;
+	/** Set when `issue.find` stopped at its bound with every issue it looked at passed over: there may be more it did not look at. */
+	boundReached?: boolean;
+}
+
+/** The issue a run is about: set by the first `issue.find` that finds one or the first `issue.get` that reads one, or at the start. */
+export interface RunSubject {
+	/** At most `RUN_SUBJECT_KEY_MAX` characters. */
+	key: string;
+	url: string | null;
+}
+export const RUN_SUBJECT_KEY_MAX = 200;
+export const RUN_SUBJECT_URL_MAX = 2_048;
+
 /** The longest a step waits, in all, for a tracker that says it is rate limited, before it fails and leaves the retry to the node's policy. */
 export const ISSUE_RATE_LIMIT_WAIT_MAX_MS = 60_000;
 

@@ -16,8 +16,8 @@
  */
 import { cutText } from "../common/text-cut";
 import { GITHUB_ISSUE_STATUSES, GITHUB_REPO_PATTERN, ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_BODY_MAX, ISSUE_GET_LIMITS, parseIssueKey, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
-import { capAttachments, capComments, descriptionOf, type RawComment } from "./issue-detail";
-import { isRecord, refusal, stringOf, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type TrackerAnswer, type TrackerCall } from "./tracker";
+import { capAttachments, capComments, cleanName, descriptionOf, ISSUE_FIELD_MAX, safeRef, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
+import { isRecord, refusal, stringOf, TrackerFailure, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type TrackerAnswer, type TrackerCall } from "./tracker";
 
 /** Pages of the list read before deciding there is no issue, only pull requests. */
 const PAGES = 3;
@@ -25,19 +25,21 @@ const PER_PAGE = 30;
 
 function issueOf(owner: string, repo: string, item: Record<string, unknown>): TrackedIssue {
   const body = stringOf(item.body);
-  const labels = Array.isArray(item.labels) ? item.labels.map((label) => (isRecord(label) ? stringOf(label.name) : stringOf(label))).filter(Boolean) : [];
+  const labels = Array.isArray(item.labels)
+    ? item.labels.slice(0, ISSUE_FIELD_MAX.labels).map((label) => short(isRecord(label) ? stringOf(label.name) : stringOf(label), ISSUE_FIELD_MAX.label)).filter(Boolean)
+    : [];
   const number = typeof item.number === "number" ? item.number : 0;
   return {
     kind: "github",
     key: `${owner}/${repo}#${number}`,
     number,
-    title: stringOf(item.title),
+    title: short(stringOf(item.title), ISSUE_FIELD_MAX.title),
     body: cutText(body, ISSUE_BODY_MAX).text,
     bodyTruncated: body.length > ISSUE_BODY_MAX,
-    url: stringOf(item.html_url) || null,
+    url: shortUrl(stringOf(item.html_url)),
     labels,
-    state: stringOf(item.state),
-    author: isRecord(item.user) ? stringOf(item.user.login) || null : null,
+    state: short(stringOf(item.state), ISSUE_FIELD_MAX.state),
+    author: isRecord(item.user) ? shortOrNull(stringOf(item.user.login), ISSUE_FIELD_MAX.person) : null,
   };
 }
 
@@ -73,16 +75,27 @@ export function attachmentsIn(text: string, origin: string | null, source: "desc
     } catch {
       // A name that is not valid percent-encoding is kept as it was written.
     }
-    found.push({ name: labels.get(url) ?? segment, size: null, mediaType: null, ref: url, source, commentId });
+    // The parsed, normalised address, https only; a name is for display and never a path (`cleanName`).
+    const ref = safeRef(url);
+    if (ref === null) continue;
+    found.push({ name: cleanName(labels.get(url) ?? segment), size: null, mediaType: null, ref, source, commentId });
   }
   return found;
 }
 
 function loginOf(value: unknown): string | null {
-  return isRecord(value) ? stringOf(value.login) || null : null;
+  return isRecord(value) ? shortOrNull(stringOf(value.login), ISSUE_FIELD_MAX.person) : null;
 }
 
-export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnswer>): IssueTrackerClient {
+/**
+ * The web origin of the GitHub a connection reaches, from the connection and never from an address in an answer:
+ * `api.github.com` is `https://github.com`; a GitHub Enterprise Server serves its API and its pages from one origin.
+ */
+export function githubWebOrigin(target: { origin: string }): string {
+  return target.origin === "https://api.github.com" ? "https://github.com" : target.origin;
+}
+
+export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnswer>, webOrigin: string | null = null): IssueTrackerClient {
   /** The login the connection's credentials belong to. */
   async function ownLogin(): Promise<string> {
     const answer = await request({ method: "GET", path: "/user" });
@@ -95,20 +108,54 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
   async function latestComments(issuePath: string, total: number, wanted: number): Promise<RawComment[]> {
     const rows = (json: unknown): RawComment[] =>
       (Array.isArray(json) ? json : []).filter(isRecord).map((item) => ({
-        id: String(item.id ?? ""),
+        id: short(String(item.id ?? ""), ISSUE_FIELD_MAX.id),
         author: loginOf(item.user),
-        createdAt: stringOf(item.created_at) || null,
+        createdAt: shortOrNull(stringOf(item.created_at), ISSUE_FIELD_MAX.time),
         body: stringOf(item.body),
       }));
     // Pages of at most `commentPage` comments, so one answer stays well under what a step reads
     // (a comment may be 65,536 characters). Read from the last page back until there are enough.
     const size = Math.min(wanted, ISSUE_GET_LIMITS.commentPage);
     const page = (number: number) => request({ method: "GET", path: `${issuePath}/comments?per_page=${size}&page=${number}` });
+    // ⚠ BOUNDED BY WHAT WAS ASKED, NOT BY WHAT THE TRACKER SAYS: its comment count is its own claim, so
+    // at most the pages `wanted` needs (and one more, for a count that moved) are read, and an empty page is skipped, within that bound.
+    const pages = Math.ceil(wanted / size) + 1;
     let collected: RawComment[] = [];
-    for (let number = Math.ceil(total / size); number >= 1 && collected.length < wanted; number--) {
-      collected = [...rows((await page(number)).json), ...collected];
+    for (let number = Math.ceil(total / size), read = 0; number >= 1 && collected.length < wanted && read < pages; number--, read++) {
+      const got = rows((await page(number)).json);
+      // An empty page is a count that moved (a comment was deleted since): the page before it has the latest ones.
+      if (got.length === 0) continue;
+      collected = [...got, ...collected];
     }
     return collected.slice(-wanted);
+  }
+
+  /** Open issues in the order asked, pull requests left out, a page at a time and no more than `limit`. */
+  async function* candidates(query: IssueQuery, limit: number): AsyncGenerator<TrackedIssue> {
+    if (!query.project || !GITHUB_REPO_PATTERN.test(query.project)) {
+      throw new TrackerFailure("ISSUE_PROJECT_REQUIRED", "A GitHub connection needs project as owner/repo", "never");
+    }
+    if (query.jql) throw new TrackerFailure("ISSUE_QUERY_UNSUPPORTED", "jql is for a Jira connection; GitHub filters by project, labels and author", "never");
+    const [owner = "", repo = ""] = query.project.split("/");
+    const params = [
+      "state=open",
+      ...(query.labels.length > 0 ? [`labels=${query.labels.map(encodeURIComponent).join(",")}`] : []),
+      ...(query.author ? [`creator=${encodeURIComponent(query.author)}`] : []),
+      "sort=created",
+      `direction=${query.order === "newest" ? "desc" : "asc"}`,
+      `per_page=${PER_PAGE}`,
+    ];
+    let yielded = 0;
+    for (let page = 1; page <= PAGES; page++) {
+      const answer = await request({ method: "GET", path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?${params.join("&")}&page=${page}` });
+      if (!Array.isArray(answer.json)) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "GitHub did not answer with a list of issues", "never", answer.status);
+      for (const item of answer.json) {
+        if (!isRecord(item) || "pull_request" in item) continue;
+        yield issueOf(owner, repo, item);
+        if (++yielded >= limit) return;
+      }
+      if (answer.json.length < PER_PAGE) return;
+    }
   }
 
   return {
@@ -124,12 +171,7 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
       const raw = read.comments > 0 && total > 0 ? await latestComments(issuePath, total, read.comments) : [];
       const { comments, omitted } = capComments(raw, read.comments);
       const shown = new Set(comments.map((comment) => comment.id));
-      let origin: string | null = null;
-      try {
-        origin = new URL(issue.url ?? "").origin;
-      } catch {
-        origin = null;
-      }
+      const origin = webOrigin;
       const found = read.attachments
         ? [
             ...attachmentsIn(stringOf(item.body), origin, "description", null),
@@ -150,27 +192,12 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
     },
 
     async find(query: IssueQuery): Promise<TrackedIssue | null> {
-      if (!query.project || !GITHUB_REPO_PATTERN.test(query.project)) {
-        throw new TrackerFailure("ISSUE_PROJECT_REQUIRED", "A GitHub connection needs project as owner/repo", "never");
-      }
-      if (query.jql) throw new TrackerFailure("ISSUE_QUERY_UNSUPPORTED", "jql is for a Jira connection; GitHub filters by project, labels and author", "never");
-      const [owner = "", repo = ""] = query.project.split("/");
-      const params = [
-        "state=open",
-        ...(query.labels.length > 0 ? [`labels=${query.labels.map(encodeURIComponent).join(",")}`] : []),
-        ...(query.author ? [`creator=${encodeURIComponent(query.author)}`] : []),
-        "sort=created",
-        `direction=${query.order === "newest" ? "desc" : "asc"}`,
-        `per_page=${PER_PAGE}`,
-      ];
-      for (let page = 1; page <= PAGES; page++) {
-        const answer = await request({ method: "GET", path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?${params.join("&")}&page=${page}` });
-        if (!Array.isArray(answer.json)) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "GitHub did not answer with a list of issues", "never", answer.status);
-        const issue = answer.json.find((item): item is Record<string, unknown> => isRecord(item) && !("pull_request" in item));
-        if (issue) return issueOf(owner, repo, issue);
-        if (answer.json.length < PER_PAGE) return null;
-      }
+      for await (const issue of candidates(query, 1)) return issue;
       return null;
+    },
+
+    candidates(query: IssueQuery, options: { limit: number; exclude: readonly string[] }): IssueCandidates {
+      return { issues: candidates(query, options.limit), leftOut: 0 };
     },
 
     async update(key: string, change: IssueChange): Promise<IssueUpdateResult> {

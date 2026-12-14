@@ -25,11 +25,11 @@
  *   refuses a label holding a space.
  */
 import { cutText } from "../common/text-cut";
-import { ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_BODY_MAX, ISSUE_GET_LIMITS, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
-import { capAttachments, capComments, descriptionOf, type RawComment } from "./issue-detail";
+import { ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_BODY_MAX, ISSUE_GET_LIMITS, ISSUE_SKIP_LIMITS, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { capAttachments, capComments, descriptionOf, ISSUE_FIELD_MAX, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { adfFromText, textFromAdf, wikiFromText } from "./jira-document";
-import { isRecord, refusal, stringOf, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type TrackerAnswer, type TrackerCall } from "./tracker";
+import { isRecord, refusal, stringOf, TrackerFailure, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type TrackerAnswer, type TrackerCall } from "./tracker";
 
 const PROJECT_KEY = /^[A-Z][A-Z0-9_]{0,254}$/;
 const FIELDS = ["summary", "description", "labels", "status", "reporter"];
@@ -42,7 +42,7 @@ function quoted(value: string): string {
 }
 
 /** The JQL `issue.find` sends: every condition joined with AND, open issues only, in the node's order. */
-export function jiraQuery(query: IssueQuery): string {
+export function jiraQuery(query: IssueQuery, exclude: readonly string[] = []): string {
   const clauses: string[] = [];
   if (query.project) {
     if (!PROJECT_KEY.test(query.project)) throw new TrackerFailure("ISSUE_PROJECT_INVALID", "A Jira project is its key, such as OPS", "never");
@@ -55,6 +55,8 @@ export function jiraQuery(query: IssueQuery): string {
   if (query.author) clauses.push(`reporter = ${quoted(query.author)}`);
   clauses.push("statusCategory != Done");
   if (query.jql && query.jql.trim() !== "") clauses.push(`(${query.jql.trim()})`);
+  // Keys are matched against the key pattern, so nothing but a key reaches the query.
+  if (exclude.length > 0) clauses.push(`key NOT IN (${exclude.join(", ")})`);
   return `${clauses.join(" AND ")} ORDER BY created ${query.order === "newest" ? "DESC" : "ASC"}, key ${query.order === "newest" ? "DESC" : "ASC"}`;
 }
 
@@ -62,7 +64,9 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
   const cloud = connection.deployment !== "datacenter";
   const api = `/rest/api/${cloud ? 3 : 2}`;
   const site = connection.siteUrl ?? (connection.target.origin === GATEWAY_ORIGIN ? null : `${connection.target.origin}${connection.target.basePath}`);
-  const browse = (key: string): string | null => (site ? `${site}/browse/${encodeURIComponent(key)}` : null);
+  const browse = (key: string): string | null => (site ? shortUrl(`${site}/browse/${encodeURIComponent(key)}`) : null);
+  // Attachment addresses are the connection's own: its API origin or its site, never another host an answer names.
+  const ownOrigins = new Set([connection.target.origin, ...(site ? [new URL(site).origin] : [])]);
 
   const issueOf = (item: Record<string, unknown>): TrackedIssue => {
     const fields = isRecord(item.fields) ? item.fields : {};
@@ -72,26 +76,32 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
       kind: "jira",
       key,
       number: null,
-      title: stringOf(fields.summary),
+      title: short(stringOf(fields.summary), ISSUE_FIELD_MAX.title),
       body: cutText(description, ISSUE_BODY_MAX).text,
       bodyTruncated: description.length > ISSUE_BODY_MAX,
       url: browse(key),
-      labels: Array.isArray(fields.labels) ? fields.labels.filter((label): label is string => typeof label === "string") : [],
-      state: isRecord(fields.status) ? stringOf(fields.status.name) : "",
-      author: isRecord(fields.reporter) ? stringOf(fields.reporter.displayName) || null : null,
+      labels: Array.isArray(fields.labels) ? fields.labels.slice(0, ISSUE_FIELD_MAX.labels).filter((label): label is string => typeof label === "string").map((label) => short(label, ISSUE_FIELD_MAX.label)) : [],
+      state: isRecord(fields.status) ? short(stringOf(fields.status.name), ISSUE_FIELD_MAX.state) : "",
+      author: isRecord(fields.reporter) ? shortOrNull(stringOf(fields.reporter.displayName), ISSUE_FIELD_MAX.person) : null,
     };
   };
 
   const commentOf = (item: Record<string, unknown>): RawComment => ({
-    id: String(item.id ?? ""),
-    author: isRecord(item.author) ? stringOf(item.author.displayName) || null : null,
-    createdAt: stringOf(item.created) || null,
+    id: short(String(item.id ?? ""), ISSUE_FIELD_MAX.id),
+    author: isRecord(item.author) ? shortOrNull(stringOf(item.author.displayName), ISSUE_FIELD_MAX.person) : null,
+    createdAt: shortOrNull(stringOf(item.created), ISSUE_FIELD_MAX.time),
     body: cloud ? textFromAdf(item.body) : stringOf(item.body),
   });
 
   const attachmentOf = (item: Record<string, unknown>): TrackedAttachment | null => {
     const ref = stringOf(item.content);
-    if (ref === "") return null;
+    let origin = "";
+    try {
+      origin = new URL(ref).origin;
+    } catch {
+      return null;
+    }
+    if (!ownOrigins.has(origin)) return null;
     return {
       name: stringOf(item.filename) || ref.split("/").pop() || "attachment",
       size: typeof item.size === "number" ? item.size : null,
@@ -101,6 +111,17 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
       commentId: null,
     };
   };
+
+  async function search(query: IssueQuery, limit: number, exclude: readonly string[]): Promise<TrackedIssue[]> {
+    const jql = jiraQuery(query, exclude);
+    const answer = cloud
+      ? await request({ method: "POST", path: `${api}/search/jql`, body: { jql, maxResults: limit, fields: FIELDS } })
+      : await request({ method: "GET", path: `${api}/search?jql=${encodeURIComponent(jql)}&maxResults=${limit}&fields=${FIELDS.join(",")}` });
+    if (!isRecord(answer.json) || !Array.isArray(answer.json.issues)) {
+      throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "Jira did not answer with a list of issues", "never", answer.status);
+    }
+    return answer.json.issues.filter(isRecord).map(issueOf);
+  }
 
   return {
     async get(key: string, read: IssueRead): Promise<TrackedIssueDetail> {
@@ -135,7 +156,7 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
       return {
         ...issue,
         ...descriptionOf(cloud ? textFromAdf(body.description) : stringOf(body.description)),
-        assignee: isRecord(body.assignee) ? stringOf(body.assignee.displayName) || null : null,
+        assignee: isRecord(body.assignee) ? shortOrNull(stringOf(body.assignee.displayName), ISSUE_FIELD_MAX.person) : null,
         commentCount: total,
         comments,
         commentsOmitted: omitted,
@@ -145,15 +166,18 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
     },
 
     async find(query: IssueQuery): Promise<TrackedIssue | null> {
-      const jql = jiraQuery(query);
-      const answer = cloud
-        ? await request({ method: "POST", path: `${api}/search/jql`, body: { jql, maxResults: 1, fields: FIELDS } })
-        : await request({ method: "GET", path: `${api}/search?jql=${encodeURIComponent(jql)}&maxResults=1&fields=${FIELDS.join(",")}` });
-      if (!isRecord(answer.json) || !Array.isArray(answer.json.issues)) {
-        throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "Jira did not answer with a list of issues", "never", answer.status);
-      }
-      const first: unknown = answer.json.issues[0];
-      return isRecord(first) ? issueOf(first) : null;
+      return (await search(query, 1, []))[0] ?? null;
+    },
+
+    candidates(query: IssueQuery, options: { limit: number; exclude: readonly string[] }): IssueCandidates {
+      // ⚠ Left out of the query, not read and skipped: a long list of held issues must not use up the few candidates looked at.
+      const exclude = options.exclude.filter((key) => JIRA_ISSUE_KEY_PATTERN.test(key)).slice(0, ISSUE_SKIP_LIMITS.excludedKeys);
+      return {
+        issues: (async function* (): AsyncGenerator<TrackedIssue> {
+          yield* await search(query, options.limit, exclude);
+        })(),
+        leftOut: exclude.length,
+      };
     },
 
     async update(key: string, change: IssueChange): Promise<IssueUpdateResult> {
@@ -180,6 +204,10 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
         if (answer.status === 400) {
           throw new TrackerFailure("ISSUE_ASSIGNEE_REFUSED", `Jira refused ${who} as the assignee${refusal(answer.json) ? `: ${refusal(answer.json)}` : ""}`, "never", 400);
         }
+        // ⚠ A 204 SAYS JIRA ACCEPTED THE REQUEST, NOT WHO THE ISSUE IS ASSIGNED TO: read it back, as for GitHub, which drops a login it cannot assign without saying so.
+        const read = await request({ method: "GET", path: `${issuePath}?fields=assignee` });
+        const now = isRecord(read.json) && isRecord(read.json.fields) && isRecord(read.json.fields.assignee) ? stringOf(cloud ? read.json.fields.assignee.accountId : read.json.fields.assignee.name) : "";
+        if (now !== who) throw new TrackerFailure("ISSUE_ASSIGNEE_REFUSED", `Jira did not assign ${who}: the issue's assignee is ${now === "" ? "nobody" : "someone else"}`, "never");
         assignee = who;
       }
       let status: IssueUpdateResult["status"] = null;

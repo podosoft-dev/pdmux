@@ -68,6 +68,9 @@ describe("[TC-PDFLOW-269] a dry run's way out sends what reads and records what 
       get: async () => {
         throw new Error("not read here");
       },
+      candidates: () => {
+        throw new Error("not read here");
+      },
       update: async () => {
         throw new Error("a dry run changed an issue");
       },

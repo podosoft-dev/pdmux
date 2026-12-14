@@ -48,8 +48,21 @@ export interface IssueUpdateResult {
   comment: { id: string; url: string | null } | null;
 }
 
+/**
+ * The issues a query matches, in the order `find` would take them, for a caller that may pass
+ * some over (`issue.find`'s `skip`). `issues` reads lazily: GitHub asks for the next page only
+ * when the caller has used the last, and neither tracker yields more than `limit`.
+ * `leftOut` is how many of `exclude` the tracker was asked to leave out of the query itself (Jira);
+ * a tracker that cannot leave keys out (GitHub) says 0 and yields them for the caller to skip.
+ */
+export interface IssueCandidates {
+  issues: AsyncIterable<TrackedIssue>;
+  leftOut: number;
+}
+
 export interface IssueTrackerClient {
   find(query: IssueQuery): Promise<TrackedIssue | null>;
+  candidates(query: IssueQuery, options: { limit: number; exclude: readonly string[] }): IssueCandidates;
   get(key: string, read: IssueRead): Promise<TrackedIssueDetail>;
   update(key: string, change: IssueChange): Promise<IssueUpdateResult>;
 }
@@ -146,10 +159,20 @@ export function rateLimitWait(status: number, headers: Record<string, string | s
  * `ISSUE_TRACKER_RATE_LIMITED`, which the node's retry settings decide on. A call that was
  * limited changed nothing, so trying it again is safe.
  */
-export function trackerRequester(connection: ResolvedConnection, send: EgressSender, timeoutMs: number, clock: TrackerClock = systemClock): (call: TrackerCall) => Promise<TrackerAnswer> {
+export function trackerRequester(
+  connection: ResolvedConnection,
+  send: EgressSender,
+  timeoutMs: number,
+  clock: TrackerClock = systemClock,
+  /** When the step's time is up (epoch ms); no call is sent after it. The step has been judged by then, and a late call would act on an issue nobody is waiting for. */
+  deadlineAt: number | null = null,
+): (call: TrackerCall) => Promise<TrackerAnswer> {
   let waited = 0;
 
   async function sendOnce(call: TrackerCall, url: URL, body: string | undefined): Promise<EgressResponse> {
+    if (deadlineAt !== null && clock.now() >= deadlineAt) {
+      throw new TrackerFailure("ISSUE_STEP_TIME_UP", "The step's time ran out before this call was sent", "policy");
+    }
     try {
       return await send({
         url,

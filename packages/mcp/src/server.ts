@@ -1240,9 +1240,10 @@ const SCHEDULE = z
 const DEFINITION = z
   .record(z.string(), z.unknown())
   .describe(
-    "The whole workflow document (schema, name, inputs, nodes, edges …). Read an existing one with workflow_export for the shape. A refused document comes back with details.issues, each naming its path and node: fix those and call again. To work a queue of GitHub or Jira issues, name a github or jira connection (http_connections_list) in issue.find (project, labels, author, jql for Jira, order; edges when found or none; output key, title, body, url, labels) issue.get (issue such as {{ nodes.find.output.key }}; comments 0 to 50, default 10, the latest ones oldest first; attachments true to list file names and links, nothing is downloaded; output the find fields plus assignee, commentCount, comments [id, author, createdAt, body, bodyTruncated], commentsOmitted, attachments [name, size, mediaType, ref, source] or null, attachmentsOmitted; the description is cut at 32,000 characters and a comment at 8,000, with bodyTruncated saying so; its text may hold a secret and is kept off audits and notices) and issue.update (issue such as {{ nodes.find.output.key }}, addLabels, removeLabels, assignee as a GitHub login, a Jira Cloud account id, a Data Center user name or @me for the connection's own account, status, comment, applied in that order) instead of http.request. An approval may set timeLimitMinutes: when nobody answers in time it takes its timeout branch (draw an edge with when timeout), never choosing an answer; with no such edge it fails with APPROVAL_TIMED_OUT. Reminders resend its notice: remindAfterMinutes, then every remindEveryMinutes, at most remindTimes (1 to 10)." +
+    "The whole workflow document (schema, name, inputs, nodes, edges …). Read an existing one with workflow_export for the shape. A refused document comes back with details.issues, each naming its path and node: fix those and call again. To work a queue of GitHub or Jira issues, name a github or jira connection (http_connections_list) in issue.find (project, labels, author, jql for Jira, order, skip; edges when found or none; output key, title, body, url, labels, and skipped when it passed issues over) issue.get (issue such as {{ nodes.find.output.key }}; comments 0 to 50, default 10, the latest ones oldest first; attachments true to list file names and links, nothing is downloaded unless save is given; save { folder, attachments, maxFileMiB 1-25 default 10, maxFiles 1-50 default 10 } with session (a session.pick node id, named as for host.exec) writes issue.md and, with save.attachments, each attachment to attachments/<number>-<name> in that session's host account under folder (relative to its home, default unique to the run; a file already there fails the step as SAVE_CONFLICT) and adds saved { folder, issuePath, issueCut, files [name, path, size, mediaType], bytes } and skipped [name, reason: too-large, over-count, over-total, host-not-allowed, fetch-failed or blocked-address] to the output, which a later step reads as {{ nodes.get.output.saved.issuePath }}; needs the same authority as host.exec; output the find fields plus assignee, commentCount, comments [id, author, createdAt, body, bodyTruncated], commentsOmitted, attachments [name, size, mediaType, ref, source] or null, attachmentsOmitted; the description is cut at 32,000 characters and a comment at 8,000, with bodyTruncated saying so; its text may hold a secret and is kept off audits and notices) and issue.update (issue such as {{ nodes.find.output.key }}, addLabels, removeLabels, assignee as a GitHub login, a Jira Cloud account id, a Data Center user name or @me for the connection's own account, status, comment, applied in that order) instead of http.request. An approval may set timeLimitMinutes: when nobody answers in time it takes its timeout branch (draw an edge with when timeout), never choosing an answer; with no such edge it fails with APPROVAL_TIMED_OUT. Reminders resend its notice: remindAfterMinutes, then every remindEveryMinutes, at most remindTimes (1 to 10)." +
       "To check what a coding CLI's session did after a prompt, add a session.check step on that session (config since: the id of the agent.start, agent.prompt or agent.answer step that prompted it; rules: up to 16 of { id, kind, … }; timeoutSec 1-120, default 30). kind ran: a call of tool (such as Bash) whose command matches the regular expression command succeeded at least atLeast times (default 1), and with afterLastChange: true after the last Write or Edit. kind didNot: no call of tool matching command at all (such as no git push). kind git, measured by the host's agent with read-only git in the session's folder: test branch (pattern), clean, ahead (base, min, max) or remoteBranch (remote, branch, exists). Patterns are RE2: no lookaround or backreferences. Its edges are pass, fail, and no-record (the host has no record of the session's tool calls: Claude Code without the pdmux hooks installed, or another CLI); a branch with no edge fails the step. Its output is per rule id, passed and reason only, never what the session ran. ran and didNot are evidence against a well-meaning session's mistakes, not a security boundary: a session can fake its own hook. It needs agent 0.1.49 on the host. " +
-      "To undo or report after a run that failed or was cancelled, add one clean-up entry (type cleanup.start; config when: failed, cancelled or both, the default; timeoutSec 10-1800, default 300) with no edge into it, and steps after it: host.exec with its hostId, http.request, notify, condition or delay only. " +
+      "To undo or report after a run that failed or was cancelled, add one clean-up entry (type cleanup.start; config when: failed, cancelled or both, the default; timeoutSec 10-1800, default 300) with no edge into it, and steps after it: host.exec with its hostId, http.request, notify, condition, delay or issue.update only (to put an issue's status back: issue {{ subject.key }}). " +
+        "A run is about one issue (its subject, read as {{ subject.key }} and {{ subject.url }}), set by the first issue.find that finds one or the first issue.get that reads one. issue.find may carry skip { held: workflow | any | off, maxAttempts 1-20, cooldownMinutes 0-1440 } to pass over an issue an open run of this workflow (or of any workflow) holds, one this workflow already ran that many times, or one whose last run ended less than that ago; without skip nothing is skipped. Taking an issue is atomic, so two runs never hold the same one when held is not off. " +
       "Its steps read {{ end.status }}, {{ end.code }}, {{ end.message }} and {{ end.nodeId }} (the step that ended the run) beside inputs and nodes; no edge joins them to the main steps. " +
       "To hand a run over to a person instead of failing it, end a path with a handoff step (config message, and localized: { ko: { message } } for more languages); nothing follows it, it is not a clean-up step, and reaching it ends the run as handed-over with its sessions left as they are and no clean-up. " +
       "To send every step's open branch to one place instead of drawing an edge from each, set defaults: { any: { failure: \"blocked\" }, kinds: { \"agent.wait\": { waiting: \"ask\" } } } (branch name to node id; kinds wins over any, and a step's own edge for that branch wins over both). A default is never for success, never leads to the clean-up or the trigger, and never applies to its target or to a step its target leads to; a run takes it like a drawn edge. Defaults do not count toward the 200-edge limit. " +
@@ -1277,7 +1278,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
 
   server.registerTool(
     "workflow_list",
-    { description: "The organisation's workflows: name, trigger, whether it is on, its owner and version. Read-only.", inputSchema: {} },
+    { description: "The organisation's workflows: name, trigger, whether it is on, its owner and version, and outcomes7d: how many of its runs ended in each way in the last 7 days (succeeded, failed, cancelled, handedOver). Read-only.", inputSchema: {} },
     () => call(() => gateway.workflowsList()),
   );
   server.registerTool(
@@ -1296,10 +1297,11 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_runs_list",
     {
-      description: "Recent runs, newest first, with status and revision. Read-only. needs-attention means a step stopped and waits for a decision; pending means the run waits for its start approval; handed-over means a handoff step ended the run for a person to take on (neither a success nor a failure). A failed or cancelled run may still have cleanup.status running: it holds its place until that ends.",
+      description: "Recent runs, newest first, with status and revision. Read-only. needs-attention means a step stopped and waits for a decision; pending means the run waits for its start approval; handed-over means a handoff step ended the run for a person to take on (neither a success nor a failure). A failed or cancelled run may still have cleanup.status running: it holds its place until that ends. A run has a subject (the issue it is about: key and url) once an issue.find found one, an issue.get read one or it was started with one; pass subject to list the runs about one issue, by its exact key.",
       inputSchema: {
         workflowId: WORKFLOW_ID.optional(),
         status: z.enum(RUN_STATUSES).optional(),
+        subject: z.string().min(1).max(200).optional().describe("An issue's exact key, such as owner/repo#12 or ABC-12"),
         limit: z.number().int().min(1).max(200).default(20),
       },
     },
@@ -1390,10 +1392,14 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     "workflow_run_start",
     {
       description:
-        "Start a run with the workflow's inputs. Accepted is not finished: poll workflow_run_get. A workflow that asks before each start leaves the run pending until a person approves it — the answer says so and where.",
+        "Start a run with the workflow's inputs. Accepted is not finished: poll workflow_run_get. A workflow that asks before each start leaves the run pending until a person approves it — the answer says so and where. " +
+        "Give subject (an issue's key) to start a run about that issue by hand: the workflow's issue.find then does not skip it for being tried too often or too recently, which is how an issue gets another try. " +
+        "dryRun and subject go together: a dry run about an issue reads it and sends nothing to it.",
       inputSchema: {
         workflowId: WORKFLOW_ID,
         inputs: z.record(z.string(), z.unknown()).optional().describe("By input key, as the workflow declares them"),
+        subject: z.string().min(1).max(200).optional().describe("The issue this run is about, by the tracker's key"),
+        subjectUrl: z.string().max(2048).regex(/^https?:\/\/\S+$/).optional().describe("The page a person opens for it"),
         dryRun: z
           .boolean()
           .optional()
@@ -1403,10 +1409,14 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
           ),
       },
     },
-    ({ workflowId, inputs, dryRun }) =>
+    ({ workflowId, inputs, dryRun, subject, subjectUrl }) =>
       call(async () => {
+        const options = {
+          ...(dryRun === true ? { dryRun: true } : {}),
+          ...(subject ? { subject: { key: subject, ...(subjectUrl ? { url: subjectUrl } : {}) } } : {}),
+        };
         // An ordinary start calls the gateway as it always did.
-        const started = dryRun === true ? await gateway.workflowRunStart(workflowId, inputs ?? {}, { dryRun: true }) : await gateway.workflowRunStart(workflowId, inputs ?? {});
+        const started = Object.keys(options).length > 0 ? await gateway.workflowRunStart(workflowId, inputs ?? {}, options) : await gateway.workflowRunStart(workflowId, inputs ?? {});
         if (started.run.status !== "pending") return started;
         return { ...started, waitingForPerson: true, decideAt: decideAt(started.run.id), note: APPROVAL_GATE_NOTE };
       }),

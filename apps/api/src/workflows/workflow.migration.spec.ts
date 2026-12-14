@@ -8,6 +8,7 @@ import { AddWorkflowRunContinue1792710000000 } from "../migrations/1792710000000
 import { AddWorkflowRunCleanup1792720000000 } from "../migrations/1792720000000-AddWorkflowRunCleanup";
 import { AddWorkflowRunHandedOver1792730000000 } from "../migrations/1792730000000-AddWorkflowRunHandedOver";
 import { AddWorkflowStepPass1792740000000 } from "../migrations/1792740000000-AddWorkflowStepPass";
+import { AddWorkflowRunSubject1792800000000 } from "../migrations/1792800000000-AddWorkflowRunSubject";
 import { AddWorkflowRunDryRun1792840000000 } from "../migrations/1792840000000-AddWorkflowRunDryRun";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 
@@ -41,6 +42,7 @@ describe("workflow migration", () => {
     // A later migration that moves a key counts too: the schema is all of them, in order.
     const later: string[] = [];
     await new AddWorkflowStepPass1792740000000().up(recordingRunner(later));
+    await new AddWorkflowRunSubject1792800000000().up(recordingRunner(later));
     const all = [...queries, ...later].join("\n");
     const created = new Set([...all.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g)].map((match) => match[1]));
     for (const match of all.matchAll(/DROP INDEX "([^"]+)"/g)) created.delete(match[1]);
@@ -168,5 +170,30 @@ describe("workflow migration", () => {
     const down: string[] = [];
     await new AddWorkflowRunDryRun1792840000000().down(recordingRunner(down));
     expect(down).toEqual(['ALTER TABLE "workflow_runs" DROP COLUMN "dryRun"']);
+  });
+
+  it("[TC-PDFLOW-166] gives a run a subject: two nullable columns and an index on the organization and key, all additive", async () => {
+    const column = (target: unknown, name: string): unknown => getMetadataArgsStorage().columns.find((entry) => entry.target === target && entry.propertyName === name)?.options;
+    const up: string[] = [];
+    await new AddWorkflowRunSubject1792800000000().up(recordingRunner(up));
+    expect(up).toEqual([
+      'ALTER TABLE "workflow_runs" ADD COLUMN "subjectKey" varchar(200)',
+      'ALTER TABLE "workflow_runs" ADD COLUMN "subjectUrl" varchar(2048)',
+      'CREATE INDEX "IDX_workflow_runs_subject" ON "workflow_runs" ("organizationId", "subjectKey")',
+    ]);
+    // No NOT NULL and no default: the older code inserts runs without them while this is applied first.
+    expect(up.join("\n")).not.toMatch(/NOT NULL|DEFAULT/);
+    expect(column(WorkflowRun, "subjectKey")).toMatchObject({ type: "varchar", length: 200, nullable: true });
+    expect(column(WorkflowRun, "subjectUrl")).toMatchObject({ type: "varchar", length: 2048, nullable: true });
+    const index = getMetadataArgsStorage().indices.find((candidate) => candidate.name === "IDX_workflow_runs_subject");
+    expect(index?.columns).toEqual(["organizationId", "subjectKey"]);
+
+    const down: string[] = [];
+    await new AddWorkflowRunSubject1792800000000().down(recordingRunner(down));
+    expect(down).toEqual([
+      'DROP INDEX "IDX_workflow_runs_subject"',
+      'ALTER TABLE "workflow_runs" DROP COLUMN "subjectUrl"',
+      'ALTER TABLE "workflow_runs" DROP COLUMN "subjectKey"',
+    ]);
   });
 });

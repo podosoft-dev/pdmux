@@ -31,6 +31,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
   import { toast } from "svelte-sonner";
+  import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
   import Minimize2Icon from "@lucide/svelte/icons/minimize-2";
@@ -76,6 +77,7 @@
   import type { WorkflowRunDetail } from "#lib/workflows/types.js";
   import { workflowError } from "#lib/workflows/wording.js";
   import { failureWords } from "#lib/workflows/error-words.js";
+  import { subjectHref } from "#lib/workflows/queue-text.js";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
@@ -145,7 +147,7 @@
   let editing = $state<{ editor: WorkflowEditor; nodeId: string } | null>(null);
   let busy = $state(false);
 
-  const runFailure = $derived(failureWords(run, copy.runView.noReason));
+  const runFailure = $derived(failureWords(run, copy.runView.noReason, {}, copy.runView.codes));
   const active = $derived(isRunActive(run.status));
   const cleanupStatus = $derived(run.cleanup?.status ?? "none");
   const split = $derived(splitCleanupSteps(run.steps));
@@ -405,6 +407,14 @@
     <div class="order-last flex min-w-0 basis-full items-center gap-2 pb-1 pl-2 text-xs min-[900px]:order-none min-[900px]:basis-auto min-[900px]:pb-0 min-[900px]:pl-0">
       <RunStatus status={run.status} />
       {#if run.dryRun}<span class="text-muted-foreground shrink-0" title={copy.dryRun.wordHint} data-testid="workflow-run-dry-word">{copy.dryRun.word}</span>{/if}
+      {#if run.subject}
+        {@const href = subjectHref(run.subject.url)}
+        {#if href}
+          <a class="hover:underline pointer-coarse:min-h-11 inline-flex min-w-0 max-w-48 items-center gap-1 truncate" {href} target="_blank" rel="noopener noreferrer" title={run.subject.key} data-testid="workflow-run-subject">{run.subject.key}<ExternalLinkIcon class="size-3 shrink-0" aria-hidden="true" /></a>
+        {:else}
+          <span class="min-w-0 max-w-48 truncate" title={run.subject.key} data-testid="workflow-run-subject">{run.subject.key}</span>
+        {/if}
+      {/if}
       <span class="text-muted-foreground shrink-0 tabular-nums" data-testid="workflow-run-version">{fmt(copy.runView.version, { version: run.version })}</span>
       <span class="text-muted-foreground min-w-0 truncate tabular-nums" data-testid="workflow-run-elapsed">
         {fmt(active ? copy.runView.running : copy.runView.took, { time: formatElapsed(runElapsedMs(run, now), copy.elapsed) })}

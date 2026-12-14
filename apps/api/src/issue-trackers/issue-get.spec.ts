@@ -169,6 +169,18 @@ describe("[TC-PDFLOW-109] issue.get: the latest N of a paged comment list, howev
     expect(sent.slice(1).map((entry) => entry.path.split("?")[1])).toEqual(["per_page=20&page=3", "per_page=20&page=2", "per_page=20&page=1"]);
   });
 
+  it("an empty last page (a comment was deleted since the count) is skipped, not the end of the read", async () => {
+    // The issue said 7 comments and 3 are wanted: page 3 is asked and is empty now, page 2 still has the latest three.
+    const { send, sent } = fakeTracker({
+      "GET /repos/acme/app/issues/47": { status: 200, json: { ...issue47, comments: 7 } },
+      "GET /repos/acme/app/issues/47/comments?per_page=3&page=3": { status: 200, json: [] },
+      "GET /repos/acme/app/issues/47/comments?per_page=3&page=2": { status: 200, json: many(4, 6) },
+    });
+    const detail = await github(send).get("acme/app#47", { comments: 3, attachments: false });
+    expect(detail.comments.map((entry) => entry.body)).toEqual(["c4", "c5", "c6"]);
+    expect(sent).toHaveLength(3);
+  });
+
   it("returns fewer than asked when the issue has fewer", async () => {
     const { send } = fakeTracker({
       "GET /repos/acme/app/issues/47": { status: 200, json: { ...issue47, comments: 2 } },
@@ -373,21 +385,21 @@ describe("[TC-PDFLOW-113] issue.update assignee on GitHub: by login, by @me, and
 
 describe("[TC-PDFLOW-114] issue.update assignee on Jira: account id on Cloud, user name on Data Center, @me from /myself", () => {
   it("Cloud sets accountId and Data Center sets name, after the labels and before the status", async () => {
-    const cloud = fakeTracker({ "PUT /rest/api/3/issue/OPS-7": { status: 204 }, "PUT /rest/api/3/issue/OPS-7/assignee": { status: 204 } });
+    const cloud = fakeTracker({ "PUT /rest/api/3/issue/OPS-7": { status: 204 }, "PUT /rest/api/3/issue/OPS-7/assignee": { status: 204 }, "GET /rest/api/3/issue/OPS-7?fields=assignee": { status: 200, json: { fields: { assignee: { accountId: "5b10" } } } } });
     const result = await jira(cloud.send).update("OPS-7", { addLabels: ["x"], removeLabels: [], assignee: "5b10", status: null, comment: null });
-    expect(cloud.sent.map((entry) => `${entry.method} ${entry.path}`)).toEqual(["PUT /rest/api/3/issue/OPS-7", "PUT /rest/api/3/issue/OPS-7/assignee"]);
+    expect(cloud.sent.map((entry) => `${entry.method} ${entry.path}`)).toEqual(["PUT /rest/api/3/issue/OPS-7", "PUT /rest/api/3/issue/OPS-7/assignee", "GET /rest/api/3/issue/OPS-7?fields=assignee"]);
     expect(cloud.sent[1]?.body).toEqual({ accountId: "5b10" });
     expect(result.assignee).toBe("5b10");
-    const dc = fakeTracker({ "PUT /rest/api/2/issue/OPS-7/assignee": { status: 204 } });
+    const dc = fakeTracker({ "PUT /rest/api/2/issue/OPS-7/assignee": { status: 204 }, "GET /rest/api/2/issue/OPS-7?fields=assignee": { status: 200, json: { fields: { assignee: { name: "bo" } } } } });
     await jira(dc.send, "datacenter").update("OPS-7", { addLabels: [], removeLabels: [], assignee: "bo", status: null, comment: null });
     expect(dc.sent[0]?.body).toEqual({ name: "bo" });
   });
 
   it("@me reads the connection's own account", async () => {
-    const cloud = fakeTracker({ "GET /rest/api/3/myself": { status: 200, json: { accountId: "5b10", displayName: "Bot" } }, "PUT /rest/api/3/issue/OPS-7/assignee": { status: 204 } });
+    const cloud = fakeTracker({ "GET /rest/api/3/myself": { status: 200, json: { accountId: "5b10", displayName: "Bot" } }, "PUT /rest/api/3/issue/OPS-7/assignee": { status: 204 }, "GET /rest/api/3/issue/OPS-7?fields=assignee": { status: 200, json: { fields: { assignee: { accountId: "5b10" } } } } });
     expect((await jira(cloud.send).update("OPS-7", { addLabels: [], removeLabels: [], assignee: "@me", status: null, comment: null })).assignee).toBe("5b10");
     expect(cloud.sent[1]?.body).toEqual({ accountId: "5b10" });
-    const dc = fakeTracker({ "GET /rest/api/2/myself": { status: 200, json: { name: "bot", key: "JIRAUSER1" } }, "PUT /rest/api/2/issue/OPS-7/assignee": { status: 204 } });
+    const dc = fakeTracker({ "GET /rest/api/2/myself": { status: 200, json: { name: "bot", key: "JIRAUSER1" } }, "PUT /rest/api/2/issue/OPS-7/assignee": { status: 204 }, "GET /rest/api/2/issue/OPS-7?fields=assignee": { status: 200, json: { fields: { assignee: { name: "bot" } } } } });
     await jira(dc.send, "datacenter").update("OPS-7", { addLabels: [], removeLabels: [], assignee: "@me", status: null, comment: null });
     expect(dc.sent[1]?.body).toEqual({ name: "bot" });
   });
@@ -398,6 +410,24 @@ describe("[TC-PDFLOW-114] issue.update assignee on Jira: account id on Cloud, us
     expect([error.code, error.retry, error.status]).toEqual(["ISSUE_ASSIGNEE_REFUSED", "never", 400]);
     expect(error.message).toContain("User 'x' does not exist.");
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("[TC-PDFLOW-226] Jira reads the assignee back, as GitHub does", () => {
+  const change = { addLabels: [], removeLabels: [], assignee: "5b10", status: "Done", comment: "c" };
+  it("[TC-PDFLOW-226] a 204 that left the issue assigned to someone else, or to nobody, is ISSUE_ASSIGNEE_REFUSED and nothing after it is done", async () => {
+    for (const fields of [{ assignee: { accountId: "someone-else" } }, { assignee: null }, {}]) {
+      const { send, sent } = fakeTracker({ "PUT /rest/api/3/issue/OPS-7/assignee": { status: 204 }, "GET /rest/api/3/issue/OPS-7?fields=assignee": { status: 200, json: { fields } } });
+      const error = await failure(jira(send).update("OPS-7", change));
+      expect([error.code, error.retry]).toEqual(["ISSUE_ASSIGNEE_REFUSED", "never"]);
+      // The status and the comment come after the assignee: none was sent.
+      expect(sent.map((entry) => `${entry.method} ${entry.path}`)).toEqual(["PUT /rest/api/3/issue/OPS-7/assignee", "GET /rest/api/3/issue/OPS-7?fields=assignee"]);
+    }
+  });
+
+  it("[TC-PDFLOW-226] Data Center compares the user name", async () => {
+    const { send } = fakeTracker({ "PUT /rest/api/2/issue/OPS-7/assignee": { status: 204 }, "GET /rest/api/2/issue/OPS-7?fields=assignee": { status: 200, json: { fields: { assignee: { name: "other" } } } } });
+    expect((await failure(jira(send, "datacenter").update("OPS-7", { ...change, assignee: "bo" }))).code).toBe("ISSUE_ASSIGNEE_REFUSED");
   });
 });
 
@@ -456,8 +486,150 @@ describe("[TC-PDFLOW-115] a limited tracker: wait as long as it asks, once, then
 
   it("Jira's 429 with Retry-After is waited for too", async () => {
     const clock = fakeClock();
-    const { send } = fakeTracker({ "PUT /rest/api/3/issue/OPS-7/assignee": (_, n) => (n === 0 ? limited({ "retry-after": "5" }) : { status: 204 }) });
+    const { send } = fakeTracker({ "PUT /rest/api/3/issue/OPS-7/assignee": (_, n) => (n === 0 ? limited({ "retry-after": "5" }) : { status: 204 }), "GET /rest/api/3/issue/OPS-7?fields=assignee": { status: 200, json: { fields: { assignee: { accountId: "5b10" } } } } });
     expect((await jira(send, "cloud", undefined, clock).update("OPS-7", { addLabels: [], removeLabels: [], assignee: "5b10", status: null, comment: null })).assignee).toBe("5b10");
     expect(clock.slept).toEqual([5_000]);
+  });
+});
+
+describe("[TC-PDFLOW-216] a tracker's own claims bound nothing: comment paging and the step's time", () => {
+  it("[TC-PDFLOW-216] reads at most the pages the count asked for needs, plus one, however many comments the tracker claims", async () => {
+    // The tracker says 10 million comments and answers every page with one comment: 3 wanted, pages of 3 -> 2 pages at most.
+    const answering = fakeTracker({
+      "GET /repos/acme/app/issues/47": { status: 200, json: { ...issue47, comments: 10_000_000 } },
+      ...Object.fromEntries(Array.from({ length: 50 }, (_, index) => [`GET /repos/acme/app/issues/47/comments?per_page=3&page=${3_333_334 - index}`, { status: 200, json: [comment(index + 1, "2026-12-11T10:00:00Z", `c${index}`)] }])),
+    });
+    await github(answering.send).get("acme/app#47", { comments: 3, attachments: false });
+    expect(answering.sent.length - 1).toBeLessThanOrEqual(Math.ceil(3 / 3) + 1);
+  });
+
+  it("[TC-PDFLOW-217] a count that is not true costs the pages the request needs and one more, and no more", async () => {
+    const empty = (page: number) => [`GET /repos/acme/app/issues/47/comments?per_page=20&page=${page}`, { status: 200, json: [] }] as const;
+    const { send, sent } = fakeTracker({
+      "GET /repos/acme/app/issues/47": { status: 200, json: { ...issue47, comments: 600 } },
+      ...Object.fromEntries([30, 29, 28, 27, 26, 25].map(empty)),
+    });
+    const detail = await github(send).get("acme/app#47", { comments: 50, attachments: false });
+    expect(detail.comments).toEqual([]);
+    expect(sent).toHaveLength(1 + Math.ceil(50 / 20) + 1);
+  });
+
+  it("[TC-PDFLOW-218] sends nothing once the step's time is up, and says so with a code the retry setting acts on", async () => {
+    let now = 1_800_000_000_000;
+    const clock: TrackerClock = { now: () => now, sleep: async () => undefined };
+    const { send, sent } = fakeTracker({
+      "GET /repos/acme/app/issues/47": () => {
+        now += 61_000;
+        return { status: 200, json: { ...issue47, comments: 45 } };
+      },
+      "GET /repos/acme/app/issues/47/comments?per_page=20&page=3": { status: 200, json: [] },
+    });
+    const client = issueTrackerClient(tracker("github", "https://api.github.com"), send, 5_000, clock, 1_800_000_000_000 + 60_000);
+    const failed = await failure(client?.get("acme/app#47", { comments: 10, attachments: false }) ?? Promise.resolve());
+    expect(failed).toMatchObject({ code: "ISSUE_STEP_TIME_UP", retry: "policy" });
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe("[TC-PDFLOW-220] every string a tracker supplies is capped, not only the bodies", () => {
+  const HUGE = "x".repeat(1_000_000);
+
+  it("[TC-PDFLOW-220] GitHub: title, labels, state, author, url, comment id, author and time", async () => {
+    const hostile = { ...issue47, title: HUGE, labels: Array.from({ length: 500 }, () => ({ name: HUGE })), state: HUGE, user: { login: HUGE }, html_url: `https://github.com/${HUGE}`, assignee: { login: HUGE } };
+    const { send } = fakeTracker({
+      "GET /repos/acme/app/issues/47": { status: 200, json: { ...hostile, comments: 1 } },
+      "GET /repos/acme/app/issues/47/comments?per_page=10&page=1": { status: 200, json: [{ id: HUGE, created_at: HUGE, user: { login: HUGE }, body: "b" }] },
+    });
+    const detail = await github(send).get("acme/app#47", { comments: 10, attachments: false });
+    expect(detail.title.length).toBe(500);
+    expect(detail.labels).toHaveLength(100);
+    expect(detail.labels.every((label) => label.length === 200)).toBe(true);
+    expect(detail.state.length).toBe(100);
+    expect(detail.author?.length).toBe(200);
+    expect(detail.assignee?.length).toBe(200);
+    // An address cut short is a different address: it is dropped, not shortened.
+    expect(detail.url).toBeNull();
+    expect(detail.comments[0]?.id.length).toBe(100);
+    expect(detail.comments[0]?.author?.length).toBe(200);
+    expect(detail.comments[0]?.createdAt?.length).toBe(64);
+    expect(JSON.stringify(detail).length).toBeLessThan(40_000);
+  });
+
+  it("[TC-PDFLOW-221] Jira: summary, labels, status, reporter, assignee and comment fields", async () => {
+    const { send } = fakeTracker({
+      "GET /rest/api/3/issue/OPS-1?fields=summary,description,labels,status,reporter,assignee": {
+        status: 200,
+        json: { key: "OPS-1", fields: { summary: HUGE, description: null, labels: [HUGE, HUGE], status: { name: HUGE }, reporter: { displayName: HUGE }, assignee: { displayName: HUGE } } },
+      },
+    });
+    const detail = await jira(send).get("OPS-1", { comments: 0, attachments: false });
+    expect(detail.title.length).toBe(500);
+    expect(detail.labels.map((label) => label.length)).toEqual([200, 200]);
+    expect(detail.state.length).toBe(100);
+    expect(detail.author?.length).toBe(200);
+    expect(detail.assignee?.length).toBe(200);
+  });
+});
+
+describe("[TC-PDFLOW-222] an attachment reference is an https address of the connection's own host, and a name is only a name", () => {
+  const BIDI = "\u202e";
+
+  it("[TC-PDFLOW-222] attachmentsIn keeps only https links, stores the normalised address and cleans a name that decodes to a path", () => {
+    const text = [
+      `https://github.com/user-attachments/files/9/..%2F..%2Fx%0A${encodeURIComponent(BIDI)}.txt`,
+      "http://github.com/user-attachments/files/9/plain.txt",
+      "https://GitHub.com:443/user-attachments/files/9/Kept.TXT?a=1#frag",
+      `https://github.com/user-attachments/files/9/raw${BIDI}name.txt`,
+    ].join("\n");
+    const found = attachmentsIn(text, "https://github.com", "description", null);
+    // The plain http link and the one with a raw direction character are not kept; the rest are the parsed, normalised address.
+    expect(found.map((entry) => [entry.name, entry.ref])).toEqual([
+      ["x.txt", "https://github.com/user-attachments/files/9/..%2F..%2Fx%0A%E2%80%AE.txt"],
+      ["Kept.TXT", "https://github.com/user-attachments/files/9/Kept.TXT?a=1#frag"],
+    ]);
+  });
+
+  it("[TC-PDFLOW-223] a name of ../../x, a newline and U+202E comes out as x, on both trackers, and a raw reference with such a character is dropped", () => {
+    const entry = (name: string, ref: string) => ({ name, size: null, mediaType: null, ref, source: "issue" as const, commentId: null });
+    const capped = capAttachments([
+      entry(`../../x\n${BIDI}`, "https://example.test/a"),
+      entry("C:\\temp\\y.txt", "https://example.test/b"),
+      entry("ok", `https://example.test/c${BIDI}`),
+      entry("ok", "https://example.test/d\n"),
+      entry("ok", "http://example.test/e"),
+      entry("ok", "https://user:pass@example.test/f"),
+      entry("ok", `https://example.test/${"p".repeat(ISSUE_GET_LIMITS.attachmentRef)}`),
+      entry("", "https://Example.TEST:443/g/../h"),
+    ]);
+    expect(capped.attachments.map((item) => [item.name, item.ref])).toEqual([
+      ["x", "https://example.test/a"],
+      ["y.txt", "https://example.test/b"],
+      ["attachment", "https://example.test/h"],
+    ]);
+    expect(capped.omitted).toBe(5);
+  });
+
+  it("[TC-PDFLOW-224] GitHub decides what is its own from the connection, not from the address in the answer", async () => {
+    const own = "https://github.com/user-attachments/files/1/own.log";
+    const other = "https://evil.example/user-attachments/files/1/theirs.log";
+    const { send } = fakeTracker({
+      "GET /repos/acme/app/issues/47": { status: 200, json: { ...issue47, html_url: "https://evil.example/acme/app/issues/47", body: `${own}\n${other}`, comments: 0 } },
+    });
+    const detail = await github(send).get("acme/app#47", { comments: 0, attachments: true });
+    expect(detail.attachments?.map((item) => item.ref)).toEqual([own]);
+  });
+
+  it("[TC-PDFLOW-225] Jira keeps an attachment only when its address is on the connection's own origin", async () => {
+    const { send } = fakeTracker({
+      "GET /rest/api/3/issue/OPS-1?fields=summary,description,labels,status,reporter,assignee,attachment": {
+        status: 200,
+        json: { key: "OPS-1", fields: { summary: "s", description: null, attachment: [
+          { filename: "a.png", content: "https://acme.atlassian.net/rest/api/3/attachment/content/1" },
+          { filename: "b.png", content: "https://evil.example/rest/api/3/attachment/content/2" },
+        ] } },
+      },
+    });
+    const detail = await jira(send).get("OPS-1", { comments: 0, attachments: true });
+    expect(detail.attachments?.map((item) => item.name)).toEqual(["a.png"]);
   });
 });

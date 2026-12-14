@@ -120,8 +120,8 @@ fills in a form for it.
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
 | `delay` | waits `ms` | `waitedMs` |
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
-| `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`; branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author` |
-| `issue.get` | reads one `issue` (a template such as `{{ nodes.find.output.key }}`) in full through a GitHub or Jira connection: `comments` (0 to 50, default 10) of the latest comments and, with `attachments`, the list of attached files (§3.4) | everything `issue.find` gives (without `found`), plus `assignee`, `commentCount`, `comments` (`id`, `author`, `createdAt`, `body`, `bodyTruncated`), `commentsOmitted`, `attachments` (`name`, `size`, `mediaType`, `ref`, `source`, `commentId`; `null` when not asked for) and `attachmentsOmitted` |
+| `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`; with a `skip` block it passes over issues another run holds or this workflow has tried (§3.10); branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author`, and `skipped` when it passed issues over (§3.10) |
+| `issue.get` | reads one `issue` (a template such as `{{ nodes.find.output.key }}`) in full through a GitHub or Jira connection: `comments` (0 to 50, default 10) of the latest comments and, with `attachments`, the list of attached files, and, with `save` and a `session`, the issue and its files written to that session's host (§3.4) | everything `issue.find` gives (without `found`), plus `saved` and `skipped` when it saves (§3.4), `assignee`, `commentCount`, `comments` (`id`, `author`, `createdAt`, `body`, `bodyTruncated`), `commentsOmitted`, `attachments` (`name`, `size`, `mediaType`, `ref`, `source`, `commentId`; `null` when not asked for) and `attachmentsOmitted` |
 | `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, sets the `assignee`, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `assignee`, `status` (`from`, `to`), `comment` (`id`, `url`) |
 | `cleanup.start` | the clean-up's entry: what follows it runs after the run failed or was cancelled (§5.3). `when` is `failed`, `cancelled` or `both` (the default); `timeoutSec` bounds the whole clean-up (10 to 1800, 300 by default) | `status`, `code`, `message`, `nodeId`: how the run ended |
 | `repeat` | a frame around steps it runs again, up to `max` passes (1 to 10, required); the steps in it name it in their `group` (§5.5). It takes no `timeoutMs`, `retry` or `onError`: its steps have their own | `pass`, `max`; when it fails, also `nodeId`, the step inside that failed. Its branches are `done`, `exhausted` and any branch its steps leave without an edge |
@@ -316,6 +316,59 @@ against either tracker by changing only the connection.
   at most 4,084 bytes once filled in, so pass on a field, not the whole description. Comments are
   asked of the tracker 20 at a time, so one answer stays well under the 2 MiB a tracker step reads;
   an answer over that fails the step with `ISSUE_TRACKER_ANSWER_TOO_LARGE`. A Jira Cloud description or comment is flattened to plain text.
+- **Saving the issue to a host (`issue.get` with `save`).** `save` writes the issue to the host of a
+  session (`session`, a `session.pick` node, named as `host.exec` names its own; an `issue.get` without `save` takes none).
+  It writes `issue.md` (title, URL, status, labels, assignee, author, the whole description, then the comments
+  oldest first with author and time; at most 1 MiB, cut on a character and marked when cut) and, with
+  `save.attachments`, each attached file as `attachments/<number>-<cleaned name>`. The folder (`save.folder`, a
+  template) is relative to the host account's home, without `..`; the default is a new folder for each attempt
+  of each run, so two runs never share one. Limits: `maxFileMiB` per file (1 to 25, default 10), `maxFiles` (1 to
+  50, default 10) and 50 MiB in all for the step. The files go through the server's file transfer to the host's
+  agent (so the agent needs the transfer capability, as for the Files screen) and nothing is replaced: a file
+  already in the folder fails the step as `SAVE_CONFLICT`. Other codes: `SAVE_FOLDER_INVALID`, `SAVE_FAILED`,
+  `SAVE_UNAVAILABLE`, `SAVE_LINK` (a folder in the path is a link), `SAVE_TIMEOUT` (the save ran out of time and may be incomplete: it writes nothing after the deadline, is not retried, and a failed save names the files it had written) and `AGENT_TOO_OLD` for an agent without the capability. The output adds
+  `saved` (`folder`, `issuePath`, `issueCut`, `files` of `name`, `path`, `size` and `mediaType`, `bytes`; paths are
+  relative to the home folder, for later templates) and `skipped` (`name` and `reason`: `too-large`, `over-count`,
+  `over-total`, `host-not-allowed`, `fetch-failed` or `blocked-address`). A saved name holds only letters, combining marks,
+  digits, `.`, `_`, `-` and space (every other character becomes `_`; control, zero-width, direction and BOM
+  characters are removed), never starts with a dot, is at most 200 bytes of UTF-8 cut on a character, and starts
+  with the attachment's number. Each part of the folder, after the template is rendered, is cleaned by the same rule (so a rendered value cannot bring in `$`, a backtick, a direction change or a zero-width character) and is refused when it starts with a dot (`.bashrc.d`), is `..`, or the path is absolute.
+  A step that saves has its own time limit: past it nothing more is written and the step fails as `SAVE_TIMEOUT`,
+  never retried by itself. At most two saves per organisation hold their files at once in one API process; a third waits inside its
+  own time limit. At its deadline a save's transfer is cancelled (the agent removes the file it staged) and its place is
+  freed when the cancel returns or after 5 seconds, whichever comes first.
+  - *Who may save.* Saving writes to a host as `host.exec` does and is held to the same thing: the run's owner
+    must be an operator (`operate`), checked again at every step. Neither has a switch of its own or a check when
+    the workflow is saved. The editor says so beside the switch.
+  - *Where an attachment may come from* is decided by the connection, never by the tracker's answer, and is
+    written in one place (`ATTACHMENT_REDIRECT_HOSTS` in `issue-save.ts`). `https` only. GitHub on github.com:
+    its own pages (`https://github.com/user-attachments/...`), then a redirect to `objects.githubusercontent.com`
+    (uploaded files) or `github-production-user-asset-6210df.s3.amazonaws.com` (images), both **measured** on public
+    issues; `private-user-images.githubusercontent.com` and `user-images.githubusercontent.com` are allowed on
+    the strength of GitHub's documentation and were **not measured**. A GitHub Enterprise Server: its own origin
+    only, and there only `/user-attachments/` and the `/<owner>/<repo>/files/` of the issue's own repository. Jira: the connection's origin and its `siteUrl`; Jira Cloud also `api.media.atlassian.com`. **The Jira
+    download path is built from documentation and was not measured** (the sandbox has no attachment), and so
+    was an attachment of a private GitHub repository. At most three redirects, each followed by hand, each to an
+    allowed host, and the private-address check is made again on every hop. The connection's credentials go only with an
+    address the tracker's own API listed (Jira's attachment list), to that API's own paths, and are never sent after a
+    request has gone anywhere else. A link found by scanning text a person wrote (GitHub issue and comment bodies) is
+    fetched without them, whatever its path, so **an attachment of a private GitHub repository is skipped** (as
+    `fetch-failed`: it answers a login or a 404 without the token); GitHub's upload pages are not
+    its API origin, so a GitHub download carries no credentials at all. At most the limit and one byte is read,
+    and a longer body is dropped as too large, whatever length it claims.
+  - *The audit row* carries counts and bytes only (`savedFiles`, `skippedFiles`, `savedBytes`): never a
+    folder, a name or any of the issue's words.
+  - *Example: get the issue, save it, and ask the CLI to read it.*
+
+    ```
+    trigger.manual ─▶ session.pick (want: shell) ─▶ issue.get ─▶ agent.start ─▶ agent.prompt
+    issue.get  config: { connection: "tracker", issue: "{{ inputs.issue }}",
+                         save: { attachments: true, maxFileMiB: 10 } }       # session: "pick" when there are several
+    agent.prompt config: { text: "Read {{ nodes.get.output.saved.issuePath }} and the files beside it in
+                                  attachments/, then fix what it describes." }
+    ```
+
+    The CLI runs on the picked session's host, so the paths in `saved` are paths it can open.
   - *GitHub:* GitHub has no attachment list, so `attachments` are the links to uploaded files and
     images inside the description and the comments returned (`/user-attachments/files/…`,
     `/user-attachments/assets/…`, `/<owner>/<repo>/files/<id>/…`, and GitHub's image hosts); the
@@ -323,7 +376,7 @@ against either tracker by changing only the connection.
     come from the list endpoint's last page or two, found from the issue's comment count.
   - *Jira:* `attachments` are the issue's own attachment entries, with `size` and `mediaType`;
     `ref` is the entry's content URL, which only the connection's credentials open.
-  - **Nothing is downloaded.** `ref` is what a later step will download with. ⚠ The description,
+  - **Nothing is downloaded** unless the step saves (above). `ref` is what a later step will download with. ⚠ The description,
     comments and file names are the tracker's own text and may hold a secret: they stay on the
     step like a command's output and are never copied to an audit entry, a notice or a log. A
     run made only of `issue.find` and `issue.get` only looks and is not announced.
@@ -349,8 +402,13 @@ against either tracker by changing only the connection.
   for a limited tracker must now expect `ISSUE_TRACKER_RATE_LIMITED`; `ISSUE_TRACKER_UNAVAILABLE`
   is left for 408, 425 and 5xx.
   A call that was limited changed nothing, so the call is safe to send again.
-  An answer lost past its deadline makes the step `needs-attention` (`ISSUE_UNCONFIRMED`), as for
-  `http.request`.
+  An answer lost past its deadline makes an `issue.update` step `needs-attention`
+  (`ISSUE_UNCONFIRMED`), as for `http.request`: it may have changed the issue. A read
+  (`issue.find`, `issue.get`) changes nothing, so it fails as `ISSUE_READ_TIMEOUT` ("nothing was
+  changed"), which the node's retry setting acts on. No call is sent after the step's time is up
+  (`ISSUE_STEP_TIME_UP`). If the answer cannot be stored the step fails as
+  `ISSUE_RESULT_UNSTORABLE` at once; text from a tracker is stored with any half of a character
+  replaced by U+FFFD, and every cut of it is made on whole characters.
 - **Recorded.** Each step writes a `workflow.issue` audit entry with the tracker, the operation
   and the outcome's code; issue text is never copied into the audit log.
 - **Who may.** As for `http.request`: the steps need `operate`, and defining the connection needs a
@@ -705,6 +763,73 @@ With edges for `pass` (go on), `fail` (prompt the session again, or hand the run
 and stopped, `tests` fails with `not-after-change`; if a push was attempted, `no-push` fails
 with `called` whether or not the push went through.
 
+### 3.10 The issue queue: a run's subject, and what `issue.find` passes over
+
+A run may be **about one issue**. That issue is the run's *subject* (`{{ subject.key }}`,
+`{{ subject.url }}`; a reference to it is refused as `TEMPLATE_UNKNOWN_SUBJECT` for any other key).
+It is set, once, by the first `issue.find` that finds an issue or the first `issue.get` that reads
+one; a later one does not change it. A person can give it when starting a run by hand (`subject`,
+and `subjectUrl`, on the start route and on the MCP tool `workflow_run_start`), and a run that
+continues another (§5.2) inherits it. A key is at most 200 characters and its URL at most 2048. The
+run list and the run's page show it, with a link to the tracker, and the runs about one issue are
+listed with `GET /workflows/runs?subject=<key>` or the MCP tool `workflow_runs_list`.
+
+`issue.find` may carry a **`skip` block**:
+
+```json
+{ "skip": { "held": "workflow", "maxAttempts": 3, "cooldownMinutes": 30 } }
+```
+
+| Key | Meaning |
+|---|---|
+| `held` | `workflow`: pass over an issue an open run of **this workflow** is about. `any`: an open run of **any workflow** of the organisation. `off`: do not look at open runs |
+| `maxAttempts` | 1 to 20. Pass over an issue this workflow has already run that many times. Empty is no limit |
+| `cooldownMinutes` | 0 to 1440. Pass over an issue whose last run of this workflow ended less than this long ago. 0 is no wait |
+
+Every **ended run of this workflow** about the issue counts as an attempt, however it ended
+(succeeded, failed, cancelled or handed over), and the runs are remembered for 30 days. An issue is
+passed over for the first reason that applies, in this order: `held`, `attempts`, `cooldown`. An
+issue that is **the run's own subject is never passed over**, which is how a person gets another
+try: continue the run (§5.2), or start a run by hand with that issue as its subject.
+
+A stored definition **without** a `skip` block behaves exactly as before: it takes the first
+matching issue, whatever other runs did. The editor gives a **new** `issue.find` node the block
+`held: workflow`, 3 attempts and 30 minutes.
+
+- **How far it looks.** It looks past the issues it passes over, but at a bounded number of
+  candidates: **90 on GitHub** (three pages of 30, read as it goes) and **10 on Jira**. On Jira the
+  issues to pass over (at most 100 keys) are left out of the JQL itself (`key NOT IN (…)`), so a long
+  list of held issues does not use up the 10; `leftOut` says how many. Past the bound the answer is
+  `none`.
+- **What it says.** When it passed issues over, or left some out, the output has
+  `skipped: { total, reasons: { held, attempts, cooldown }, keys: [{ key, reason }], leftOut }`, the
+  keys being the first 20. When the search stopped at its bound and passed over everything it looked
+  at, `skipped.boundReached` is `true`: `none` then means "none among the first ones", not "nothing
+  to do". The run's page says it in a sentence.
+- **Taking an issue is atomic.** The find takes the issue by writing the run's subject in **one
+  conditional update** that applies only if no other open run (of this workflow, or of the
+  organisation with `held: any`) already has that key. On PostgreSQL that update runs in a
+  transaction that first takes an advisory lock on the organisation and key. So two runs finding at
+  the same moment cannot both take an issue: the one that loses goes on to its next candidate.
+  With `held: off` nothing is exclusive.
+- **Putting a status back.** The queue does not restore anything by itself. A step that takes an
+  issue (it sets a status and an assignee with `issue.update`) is paired with a **clean-up**
+  (§5.3) that puts it back when the run fails or is cancelled. On a hand-over nothing runs, so the
+  issue stays as it is for the person who takes it on.
+
+```text
+find (issue.find, skip: held workflow)
+  └─ found → take (issue.update: status "In progress", assignee "@me") → work … → done
+
+clean-up (cleanup.start, when: both)
+  └─ back (issue.update: issue "{{ subject.key }}", status "To do")
+```
+
+- **Counting how runs ended.** `GET /workflows` (and the MCP tool `workflow_list`) carries
+  `outcomes7d` for each workflow: `{ succeeded, failed, cancelled, handedOver }`, the runs that
+  ended in the last 7 days, read in one grouped query. A run still open counts nowhere. The workflow
+  list shows the numbers that are not zero, without colour.
+
 ## 4. Choosing a session
 
 `session.pick` looks at the hosts in the workflow's `hostScope` and the node's own `hostIds`/`tags`,
@@ -982,7 +1107,7 @@ same definition.
   (`CLEANUP_MULTIPLE`, `CLEANUP_NOT_ROOT`), and ordinary steps after it. No edge joins a clean-up
   step and a step of the run (`CLEANUP_CROSSES`). After the entry, only `host.exec` (with its own
   `hostId`, since a clean-up holds no session: `CLEANUP_HOST_REQUIRED`), `http.request`, `notify`,
-  `condition` and `delay`; anything else is refused with a sentence that says what to use instead
+  `condition`, `delay` and `issue.update`; anything else is refused with a sentence that says what to use instead
   (`CLEANUP_KIND`). An approval cannot ask a person after the run ended, and a session step cannot
   use a session the run already gave back.
 - **What it reads.** The inputs, the trigger data, the output of any step of the run that finished,
@@ -1262,8 +1387,8 @@ All except the webhook need a session.
 | `GET` · `PUT { definition }` · `PATCH { enabled }` · `DELETE /workflows/:workflowId` | read; save a new version; turn on or off; delete (no open runs) |
 | `GET /workflows/:workflowId/versions` · `GET …/versions/:version` · `GET …/export` | versions; one version's definition; the current one as a file |
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
-| `POST /workflows/:workflowId/runs` `{ inputs, dryRun? }` | start a run (202); `dryRun: true` starts a dry run (§5.6). A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
-| `GET /workflows/runs?workflowId=&status=&limit=` · `GET /workflows/runs/:runId` | runs; one run with its steps |
+| `POST /workflows/:workflowId/runs` `{ inputs, dryRun?, subject?, subjectUrl? }` | start a run (202); `dryRun: true` starts a dry run (§5.6); `subject` is the issue it is about (§3.10), and the two may be given together. A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
+| `GET /workflows/runs?workflowId=&status=&subject=&limit=` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key; one run with its steps. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) |
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1) |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |

@@ -1,3 +1,4 @@
+import { SaveSlots } from "../issue-trackers/issue-save-step";
 import { afterEach, describe, expect, it as bunIt, setDefaultTimeout, spyOn } from "bun:test";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import { randomUUID } from "node:crypto";
@@ -70,7 +71,7 @@ interface FakeHost {
   load1?: number;
   memPct?: number;
   agentVersion?: string;
-  /** What the agent can do; every fake host reads files unless a test says otherwise. */
+  /** What the agent can do; every fake host reads files and takes file transfers unless a test says otherwise. */
   capabilities?: string[];
 }
 
@@ -279,7 +280,7 @@ function viewOf(host: FakeHost, dispatch: FakeDispatch): HostView {
     enabled: true,
     tags: host.tags,
     agentVersion: host.agentVersion ?? "0.1.47",
-    capabilities: host.capabilities ?? ["files"],
+    capabilities: host.capabilities ?? ["files", "files-transfer-v1"],
     resource: { cpuPct: 5, memPct: host.memPct ?? 20, load1: host.load1 ?? 0.1 },
     sessions: host.sessions.map((session) => ({
       name: session.name,
@@ -2001,11 +2002,12 @@ function connection(name: string, url: string, overrides: Partial<ResolvedConnec
   return { id: randomUUID(), name, target: { origin: parsed.origin, basePath: parsed.pathname.replace(/\/+$/, "") }, methods: ["GET", "POST"], headers: { authorization: "Bearer s3cret" }, internal: true, kind: "http", deployment: null, siteUrl: null, ...overrides };
 }
 
-async function httpHarness(connections: ResolvedConnection[], sender?: EgressSender, resolver?: AddressResolver): Promise<Harness> {
+async function httpHarness(connections: ResolvedConnection[], sender?: EgressSender, resolver?: AddressResolver, extra: Partial<EngineDependencies> = {}): Promise<Harness> {
   const byName = new Map(connections.map((entry) => [entry.name, entry]));
   return harness({
     connections: { resolve: async (_organizationId, name) => byName.get(name) ?? null },
     http: sender ?? createEgressSender(resolver ?? (async () => [{ address: "127.0.0.1", family: 4 }])),
+    ...extra,
   });
 }
 
@@ -2302,6 +2304,8 @@ describe("[TC-PDFLOW-116] issue.get reads an issue in full and keeps its words o
 
   it("is a look, not an act: a run of only issue.get is quiet, and the node is an operator's", async () => {
     expect(nodeActs({ type: "issue.get", config: {} })).toBe(false);
+    // Saving writes files to a host: a run that did it is announced like one that ran a command.
+    expect(nodeActs({ type: "issue.get", config: { save: {} } })).toBe(true);
     expect(requiredTier({ type: "issue.get", config: {} })).toBe("operate");
     const h = await httpHarness([github()], async (request) => (request.url.pathname.endsWith("/comments") ? answer(200, COMMENTS) : answer(200, ISSUE)));
     const { sent: notices } = noticesFor(h);
@@ -5757,5 +5761,543 @@ describe("session.check asks the host what the session did and branches on the v
     await lost.h.engine.sweep();
     await lost.h.drain();
     expect((await lost.h.steps(lost.runId)).get("check")).toMatchObject({ status: "failed", code: "CHECK_UNANSWERED" });
+  });
+});
+
+describe("[TC-PDFLOW-219] a read that runs out of time says nothing was changed; an update that does still asks a person", () => {
+  const github = (): ResolvedConnection => connection("github", "https://api.github.com", { methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github", internal: false });
+  const silent = async () => new Promise<never>(() => undefined);
+  const PAST_DEADLINE = 5_000 * 5 + 30_000 + 60_000 + 1_000;
+
+  for (const [type, config] of [["issue.get", { issue: "acme/app#5" }], ["issue.find", { project: "acme/app" }]] as const) {
+    it(`[TC-PDFLOW-219] ${type}: the step fails as ISSUE_READ_TIMEOUT, which the retry setting can act on`, async () => {
+      const h = await httpHarness([github()], silent);
+      const { runId } = await started(h, definition([{ id: "read", type, config: { connection: "github", ...config }, timeoutMs: 5_000 }], [["start", "read"]]));
+      await h.pass(PAST_DEADLINE);
+      expect((await h.steps(runId)).get("read")).toMatchObject({ status: "failed", code: "ISSUE_READ_TIMEOUT", message: expect.stringContaining("nothing was changed") });
+    });
+  }
+
+  it("[TC-PDFLOW-219] issue.update: no answer past the deadline is still a question for a person", async () => {
+    const h = await httpHarness([github()], silent);
+    const { runId } = await started(h, definition([{ id: "up", type: "issue.update", config: { connection: "github", issue: "acme/app#5", addLabels: ["x"] }, timeoutMs: 5_000 }], [["start", "up"]]));
+    await h.pass(PAST_DEADLINE);
+    expect((await h.steps(runId)).get("up")).toMatchObject({ status: "needs-attention", code: "ISSUE_UNCONFIRMED" });
+  });
+});
+
+describe("[TC-PDFLOW-167] the issue queue: a run's subject and what issue.find passes over", () => {
+  const github = (): ResolvedConnection => connection("github", "https://api.github.com", { methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github", internal: false });
+  const raw = (number: number): Json => ({ number, title: `Issue ${number}`, body: "", html_url: `https://github.com/acme/app/issues/${number}`, labels: [], state: "open", user: { login: "octo" } });
+
+  /** A tracker listing `numbers` (30 to a page); `gate` holds every list request until it resolves. */
+  async function tracker(numbers: () => number[], gate?: () => Promise<void>): Promise<Harness> {
+    return httpHarness([github()], async (request) => {
+      await gate?.();
+      const page = Number(request.url.searchParams.get("page") ?? "1");
+      const slice = numbers().slice((page - 1) * 30, page * 30).map(raw);
+      return { status: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify(slice)), truncated: false, address: "203.0.113.1" };
+    });
+  }
+
+  /** An answer is written, its wake queued and what follows run: two rounds, as the issue specs above do. */
+  const settle = async (h: Harness): Promise<void> => {
+    await settleHttp(h);
+    await settleHttp(h);
+  };
+
+  /** find, then a person is asked (the run stays open, holding what it found). */
+  const queue = (skip?: Json, name = "Queue"): Json =>
+    definition(
+      [
+        { id: "find", type: "issue.find", config: { connection: "github", project: "acme/app", ...(skip ? { skip } : {}) } },
+        { id: "hold", type: "approval", config: { title: "Hold", message: "{{ subject.key }}", options: [{ id: "go", label: "Go" }, { id: "stop", label: "Stop" }] } },
+        { id: "idle", type: "notify", config: { title: "Nothing" } },
+      ],
+      [["start", "find"], ["find", "hold", "found"], ["find", "idle", "none"]],
+      { name },
+    );
+
+  const output = async (h: Harness, runId: string): Promise<Record<string, unknown>> => ((await h.steps(runId)).get("find")?.output ?? {}) as Record<string, unknown>;
+  const subjectOf = async (h: Harness, runId: string): Promise<string | null> => (await h.run(runId)).subjectKey;
+  const again = async (h: Harness, workflowId: string): Promise<string> => {
+    const run = await h.service.runManual(ORG, workflowId, OWNER, {});
+    await settle(h);
+    return run.id;
+  };
+
+  it("[TC-PDFLOW-167] a definition without a skip block behaves as before: a second run takes the same issue, and the first find still names the subject", async () => {
+    const h = await tracker(() => [1, 2]);
+    const first = await started(h, queue());
+    await settle(h);
+    const second = await again(h, first.workflowId);
+    expect((await output(h, first.runId)).key).toBe("acme/app#1");
+    expect((await output(h, second)).key).toBe("acme/app#1");
+    expect((await output(h, second)).skipped).toBeUndefined();
+    expect(await subjectOf(h, first.runId)).toBe("acme/app#1");
+    expect((await h.run(first.runId)).subjectUrl).toBe("https://github.com/acme/app/issues/1");
+  });
+
+  it("[TC-PDFLOW-168] held: workflow passes over an issue another open run of this workflow holds, and says so; another workflow's run does not hold it", async () => {
+    const h = await tracker(() => [1, 2]);
+    const first = await started(h, queue({ held: "workflow" }));
+    await settle(h);
+    const second = await again(h, first.workflowId);
+    expect(await output(h, second)).toMatchObject({ found: true, key: "acme/app#2", skipped: { total: 1, reasons: { held: 1, attempts: 0, cooldown: 0 }, keys: [{ key: "acme/app#1", reason: "held" }], leftOut: 0 } });
+    const other = await started(h, queue({ held: "workflow" }, "Other"));
+    await settle(h);
+    expect((await output(h, other.runId)).key).toBe("acme/app#1");
+  });
+
+  it("[TC-PDFLOW-169] held: any passes over an issue an open run of another workflow holds", async () => {
+    const h = await tracker(() => [1, 2]);
+    await started(h, queue({ held: "workflow" }, "A"));
+    await settle(h);
+    const other = await started(h, queue({ held: "any" }, "B"));
+    await settle(h);
+    expect(await output(h, other.runId)).toMatchObject({ key: "acme/app#2", skipped: { reasons: { held: 1 } } });
+  });
+
+  it("[TC-PDFLOW-170] attempts: every ended run with the subject counts, however it ended, until maxAttempts", async () => {
+    const h = await tracker(() => [1, 2]);
+    const rule = { held: "off", maxAttempts: 2, cooldownMinutes: 0 };
+    const made = await started(h, queue(rule));
+    await settle(h);
+    await h.service.cancelRun(ORG, made.runId, OWNER);
+    await h.drain();
+    const second = await again(h, made.workflowId);
+    expect((await output(h, second)).key).toBe("acme/app#1");
+    await h.service.cancelRun(ORG, second, OWNER);
+    await h.drain();
+    const third = await again(h, made.workflowId);
+    expect(await output(h, third)).toMatchObject({ key: "acme/app#2", skipped: { total: 1, reasons: { attempts: 1 }, keys: [{ key: "acme/app#1", reason: "attempts" }] } });
+  });
+
+  it("[TC-PDFLOW-171] cooldown: an issue whose last try ended less than cooldownMinutes ago waits, then comes back", async () => {
+    const h = await tracker(() => [1, 2]);
+    const made = await started(h, queue({ held: "off", cooldownMinutes: 30 }));
+    await settle(h);
+    await h.service.cancelRun(ORG, made.runId, OWNER);
+    await h.drain();
+    expect(await output(h, await again(h, made.workflowId))).toMatchObject({ key: "acme/app#2", skipped: { reasons: { cooldown: 1 } } });
+    h.clock.now += 31 * 60_000;
+    expect((await output(h, await again(h, made.workflowId))).key).toBe("acme/app#1");
+  });
+
+  it("[TC-PDFLOW-172] a run's own subject is never passed over: starting by hand with the subject, and continuing, is another try", async () => {
+    const h = await tracker(() => [1, 2]);
+    const made = await started(h, queue({ held: "workflow", maxAttempts: 1, cooldownMinutes: 60 }));
+    await settle(h);
+    const own = await h.service.runManual(ORG, made.workflowId, OWNER, {}, { subject: { key: "acme/app#1", url: null } });
+    await settle(h);
+    expect((await output(h, own.id)).key).toBe("acme/app#1");
+    expect(await subjectOf(h, own.id)).toBe("acme/app#1");
+    // Not the same as a run without it: that one is passed over #1.
+    expect((await output(h, await again(h, made.workflowId))).key).toBe("acme/app#2");
+  });
+
+  it("[TC-PDFLOW-244] a run that starts with a subject takes its own issue, not the first one listed: two runs never end up on one issue", async () => {
+    const h = await tracker(() => [2, 1]);
+    const workflow = await h.service.create(ORG, OWNER, queue({ held: "workflow" }));
+    const run = await h.service.runManual(ORG, workflow.id, OWNER, {}, { subject: { key: "acme/app#1", url: null } });
+    const made = { workflowId: workflow.id, runId: run.id };
+    await settle(h);
+    // The tracker lists #2 first and nobody holds it. The run's subject is #1: it finds #1, and says #2 was passed over
+    // because it is not the run's issue (not that it is held: nobody holds it).
+    expect(await output(h, made.runId)).toMatchObject({ found: true, key: "acme/app#1", skipped: { reasons: { held: 0, subject: 1 }, keys: [{ key: "acme/app#2", reason: "subject" }] } });
+    expect((await output(h, made.runId)).skipped as Record<string, unknown>).not.toHaveProperty("boundReached");
+    expect(await subjectOf(h, made.runId)).toBe("acme/app#1");
+    // Before this the run returned #2 and kept #1, and a plain run then took #2 too: both were open at once.
+    const plain = await again(h, made.workflowId);
+    expect(await output(h, plain)).toMatchObject({ found: true, key: "acme/app#2" });
+    expect(new Set([await subjectOf(h, made.runId), await subjectOf(h, plain)]).size).toBe(2);
+  });
+
+  it("[TC-PDFLOW-173] looks past skipped candidates, but at no more than 90 on GitHub, and says what it passed over (20 keys, all counted)", async () => {
+    const numbers = Array.from({ length: 120 }, (_, index) => index + 1);
+    const requested: number[] = [];
+    const h = await httpHarness([github()], async (request) => {
+      const page = Number(request.url.searchParams.get("page") ?? "1");
+      requested.push(page);
+      return { status: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify(numbers.slice((page - 1) * 30, page * 30).map(raw))), truncated: false, address: "203.0.113.1" };
+    });
+    const made = await started(h, queue({ held: "off", maxAttempts: 1 }));
+    await settle(h);
+    // 90 runs have tried the first 90 issues: copies of the first run's row, ended, each with its own key (open ones would wait behind the run cap).
+    const runs = h.db.getRepository(WorkflowRun);
+    const base = await h.run(made.runId);
+    for (let number = 1; number <= 90; number++) await runs.save(runs.create({ ...base, id: randomUUID(), status: "failed", finishedAt: new Date(h.clock.now), subjectKey: `acme/app#${number}`, subjectUrl: null }));
+    requested.length = 0;
+    const next = await again(h, made.workflowId);
+    for (let tries = 0; tries < 50 && (await h.steps(next)).get("find")?.status !== "succeeded"; tries++) {
+      await Bun.sleep(10);
+      await settle(h);
+    }
+    const result = await output(h, next);
+    expect(result).toMatchObject({ found: false, skipped: { total: 90, reasons: { attempts: 90 }, leftOut: 0, boundReached: true } });
+    // The search stopped at its bound with everything passed over: "none" is not "nothing to do".
+    expect((result.skipped as { keys: unknown[] }).keys).toHaveLength(20);
+    expect(Math.max(...requested)).toBe(3);
+    // One candidate past those 90 is not looked at: issue 91 was never a candidate.
+    expect(result.key).toBeUndefined();
+  });
+
+  it("[TC-PDFLOW-244] a subject set by a parallel branch while a take is refused does not let the run take a different issue", async () => {
+    const h = await tracker(() => [1, 2]);
+    // Another open run holds #1; the run's own look at what is held is made to miss it, as a race would.
+    const holder = await started(h, queue({ held: "workflow" }));
+    await settle(h);
+    const workflow = { id: holder.workflowId };
+    const engine = h.engine as unknown as { skipMemory: () => Promise<Map<string, string>>; repos: { runs: { findOne: (...args: unknown[]) => Promise<unknown>; update: (...args: unknown[]) => Promise<unknown> } } };
+    const memory = spyOn(engine, "skipMemory").mockResolvedValue(new Map());
+    const runs = engine.repos.runs;
+    const original = runs.findOne.bind(runs);
+    let reads = 0;
+    const read = spyOn(runs, "findOne").mockImplementation(async (...args: unknown[]) => {
+      const query = args[0] as { where?: { id?: string }; select?: { subjectKey?: boolean } } | undefined;
+      const id = query?.where?.id;
+      if (id && id !== holder.runId && query?.select?.subjectKey) reads += 1;
+      // The run reads its own subject three times: before looking, at the start of the take, and after a refused write.
+      // A parallel branch sets #2 just before the third read.
+      if (reads === 3 && id) { reads += 1; await runs.update({ id }, { subjectKey: "acme/app#2" }); }
+      return original(...args);
+    });
+    const run = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await settle(h);
+    read.mockRestore();
+    memory.mockRestore();
+    const result = await output(h, run.id);
+    // Before: #1 was taken (a subject was set, so "yes") while the run's subject was #2. Now: #1 is not its issue, #2 is.
+    expect(result).toMatchObject({ found: true, key: "acme/app#2", skipped: { keys: [{ key: "acme/app#1", reason: "subject" }] } });
+    expect(await subjectOf(h, run.id)).toBe("acme/app#2");
+  });
+
+  it("[TC-PDFLOW-173] a search that ran out of issues before its bound does not say it reached it", async () => {
+    const h = await tracker(() => [1]);
+    const first = await started(h, queue({ held: "workflow" }));
+    await settle(h);
+    const second = await again(h, first.workflowId);
+    const result = await output(h, second);
+    expect(result).toMatchObject({ found: false, skipped: { total: 1 } });
+    expect((result.skipped as Record<string, unknown>).boundReached).toBeUndefined();
+  });
+
+  it("[TC-PDFLOW-174] taking an issue is atomic: two finds in flight together cannot both hold it, and the loser goes on to the next", async () => {
+    let waiting = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    // Both finds have read their memory (empty) before either list answer arrives: only the take can tell them apart.
+    const h = await tracker(() => [1, 2], async () => {
+      waiting += 1;
+      if (waiting >= 2) release();
+      await gate;
+    });
+    const workflow = await h.service.create(ORG, OWNER, queue({ held: "workflow" }));
+    const [a, b] = await Promise.all([h.service.runManual(ORG, workflow.id, OWNER, {}), h.service.runManual(ORG, workflow.id, OWNER, {})]);
+    await h.drain();
+    await settle(h);
+    await settle(h);
+    const taken = [await subjectOf(h, a.id), await subjectOf(h, b.id)].sort();
+    expect(taken).toEqual(["acme/app#1", "acme/app#2"]);
+    const found = [(await output(h, a.id)).key, (await output(h, b.id)).key].sort();
+    expect(found).toEqual(["acme/app#1", "acme/app#2"]);
+  });
+
+  it("[TC-PDFLOW-175] with held off the take is not exclusive: both runs may hold the issue", async () => {
+    let waiting = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const h = await tracker(() => [1], async () => {
+      waiting += 1;
+      if (waiting >= 2) release();
+      await gate;
+    });
+    const workflow = await h.service.create(ORG, OWNER, queue({ held: "off", maxAttempts: 5 }));
+    const [a, b] = await Promise.all([h.service.runManual(ORG, workflow.id, OWNER, {}), h.service.runManual(ORG, workflow.id, OWNER, {})]);
+    await h.drain();
+    await settle(h);
+    await settle(h);
+    expect([await subjectOf(h, a.id), await subjectOf(h, b.id)]).toEqual(["acme/app#1", "acme/app#1"]);
+  });
+
+  it("[TC-PDFLOW-176] the first subject wins, a later issue.get does not change it, and a continued run inherits it", async () => {
+    const h = await httpHarness([github()], async (request) => {
+      const found = request.url.pathname.endsWith("/issues/9");
+      const body = request.url.pathname.includes("/issues/") ? { ...raw(found ? 9 : 5), comments: 0 } : [raw(5)];
+      return { status: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify(body)), truncated: false, address: "203.0.113.1" };
+    });
+    const flow = definition(
+      [
+        { id: "first", type: "issue.get", config: { connection: "github", issue: "acme/app#9" } },
+        { id: "second", type: "issue.get", config: { connection: "github", issue: "acme/app#5" } },
+      ],
+      [["start", "first"], ["first", "second"]],
+    );
+    const made = await started(h, flow);
+    await settle(h);
+    await settle(h);
+    expect(await subjectOf(h, made.runId)).toBe("acme/app#9");
+    const continued = await h.service.continueRun(ORG, made.runId, OWNER, { nodeId: "second" });
+    expect((await h.run(continued.id)).subjectKey).toBe("acme/app#9");
+  });
+
+  it("[TC-PDFLOW-177] runs are listed by subject, and the workflow list counts how the last week's runs ended", async () => {
+    const h = await tracker(() => [1, 2]);
+    const made = await started(h, queue({ held: "workflow" }));
+    await settle(h);
+    const second = await again(h, made.workflowId);
+    await h.service.cancelRun(ORG, made.runId, OWNER);
+    await h.drain();
+    expect((await h.service.listRuns(ORG, { subject: "acme/app#1" })).map((run) => run.id)).toEqual([made.runId]);
+    expect((await h.service.listRuns(ORG, { subject: "acme/app#2" })).map((run) => run.id)).toEqual([second]);
+    expect(await h.service.listRuns(ORG, { subject: "acme/app#3" })).toEqual([]);
+    expect((await h.service.listRuns(ORG, {})).find((run) => run.id === made.runId)?.subject).toEqual({ key: "acme/app#1", url: "https://github.com/acme/app/issues/1" });
+    const summary = (await h.service.list(ORG)).find((entry) => entry.id === made.workflowId);
+    expect(summary?.outcomes7d).toEqual({ succeeded: 0, failed: 0, cancelled: 1, handedOver: 0 });
+    // A week on, the cancelled run no longer counts.
+    h.clock.now += 8 * 24 * 60 * 60_000;
+    expect((await h.service.list(ORG)).find((entry) => entry.id === made.workflowId)?.outcomes7d).toEqual({ succeeded: 0, failed: 0, cancelled: 0, handedOver: 0 });
+  });
+
+  it("[TC-PDFLOW-178] a clean-up may put a status back with issue.update, reading the subject", async () => {
+    const sent: string[] = [];
+    const h = await httpHarness([github()], async (request) => {
+      sent.push(`${request.method} ${request.url.pathname}${request.url.search}`);
+      const body = request.method === "GET" ? [raw(1)] : [];
+      return { status: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify(body)), truncated: false, address: "203.0.113.1" };
+    });
+    const flow = definition(
+      [
+        { id: "find", type: "issue.find", config: { connection: "github", project: "acme/app" } },
+        { id: "take", type: "issue.update", config: { connection: "github", issue: "{{ subject.key }}", addLabels: ["working"], removeLabels: ["ready"] } },
+        { id: "work", type: "approval", config: { title: "Work", message: "m", options: [{ id: "go", label: "Go" }, { id: "stop", label: "Stop" }] } },
+        { id: "clean", type: "cleanup.start", config: {} },
+        { id: "back", type: "issue.update", config: { connection: "github", issue: "{{ subject.key }}", addLabels: ["ready"], removeLabels: ["working"] } },
+      ],
+      [["start", "find"], ["find", "take", "found"], ["take", "work"], ["clean", "back"]],
+    );
+    const made = await started(h, flow);
+    await settle(h);
+    await settle(h);
+    await h.service.cancelRun(ORG, made.runId, OWNER);
+    await h.drain();
+    await settle(h);
+    await settle(h);
+    expect((await h.steps(made.runId)).get("back")).toMatchObject({ status: "succeeded", cleanup: true });
+    expect(sent.filter((entry) => entry.startsWith("POST"))).toEqual(["POST /repos/acme/app/issues/1/labels", "POST /repos/acme/app/issues/1/labels"]);
+    expect((await h.run(made.runId)).cleanupStatus).toBe("succeeded");
+  });
+});
+
+describe("[TC-PDFLOW-237] issue.get can save the issue to the session's host", () => {
+  const github = (): ResolvedConnection => connection("github", "https://api.github.com", { methods: ["GET"], kind: "github", internal: false });
+  const WORDS = "sk-live-from-the-issue";
+  const ISSUE = { number: 5, title: "Crash on save", body: `Steps with ${WORDS}\n[log](https://github.com/user-attachments/files/9/log.txt)`, html_url: "https://github.com/acme/app/issues/5", labels: [{ name: "ready" }], state: "open", user: { login: "octo" }, assignee: null, assignees: [], comments: 0 };
+  const answer = (status: number, json: unknown) => ({ status, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify(json)), truncated: false, address: "203.0.113.1" });
+  const file = (body: string, status = 200) => ({ status, headers: { "content-type": "text/plain" }, body: Buffer.from(body), truncated: false, address: "203.0.113.2" });
+
+  interface Written { folder: string; path: string; size: number }
+  /** A transfer service that keeps what was written, by folder; `conflict` makes every write find the file already there. */
+  function transfers(conflict = false, hold?: Promise<void>): { api: NonNullable<EngineDependencies["transfers"]>; written: Written[]; owners: unknown[]; calls: string[] } {
+    const written: Written[] = [];
+    const owners: unknown[] = [];
+    const calls: string[] = [];
+    const jobs = new Map<string, { folder: string; entries: Map<string, { path: string; size: number }> }>();
+    const api = {
+      create: async (owner: unknown, input: { id: string; basePath: string }) => { owners.push(owner); jobs.set(input.id, { folder: input.basePath, entries: new Map() }); },
+      manifest: async (_owner: unknown, id: string, items: Array<{ id: string; path: string; size: number }>) => { for (const item of items) jobs.get(id)?.entries.set(item.id, item); },
+      control: async (_owner: unknown, _id: string, action: string) => void calls.push(action),
+      get: async () => ({ state: "running" }),
+      chunk: async () => { await hold; if (conflict) throw new AppException("FILES_TRANSFER_CONFLICT", "exists", 409); },
+      commit: async (_owner: unknown, id: string, entry: string) => {
+        const job = jobs.get(id);
+        const item = job?.entries.get(entry);
+        if (job && item) written.push({ folder: job.folder, path: item.path, size: item.size });
+      },
+    };
+    return { api: api as unknown as NonNullable<EngineDependencies["transfers"]>, written, owners, calls };
+  }
+
+  const flow = (save: Json = {}, read: Json = {}): Json =>
+    definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "read", type: "issue.get", config: { connection: "github", issue: "acme/app#5", comments: 0, save, ...read } },
+        { id: "next", type: "notify", config: { title: "Saved {{ nodes.read.output.saved.issuePath }}" } },
+      ],
+      [["start", "pick"], ["pick", "read"], ["read", "next"]],
+      { inputs: [{ key: "who", label: "Who", type: "string", default: "anna" }] },
+    );
+  const tracker = (fetched: string[] = []): EgressSender => async (request) => {
+    if (request.url.hostname === "api.github.com") return request.url.pathname.endsWith("/comments") ? answer(200, []) : answer(200, ISSUE);
+    fetched.push(request.url.href);
+    return file("file words");
+  };
+  const settle = async (h: Harness): Promise<void> => {
+    for (let round = 0; round < 3; round++) await settleHttp(h);
+    await Bun.sleep(20);
+  };
+
+  it("writes issue.md to the run's own folder on the session's host and gives later steps the paths", async () => {
+    const t = transfers();
+    const h = await httpHarness([github()], tracker(), undefined, { transfers: t.api });
+    const { sent } = noticesFor(h);
+    const first = await started(h, flow());
+    await settle(h);
+    const second = await started(h, flow());
+    await settle(h);
+    const steps = await h.steps(first.runId);
+    const output = steps.get("read")?.output as { saved: { folder: string; issuePath: string; files: unknown[] }; skipped: unknown[]; attachments: unknown };
+    expect(steps.get("read")?.status).toBe("succeeded");
+    expect(output.saved.issuePath).toBe(`${output.saved.folder}/issue.md`);
+    expect(output.saved.folder).toMatch(/^pdmux-issues\/[0-9a-f-]{36}$/);
+    expect(output.saved.files).toEqual([]);
+    expect(output.skipped).toEqual([]);
+    expect(output.attachments).toBeNull();
+    expect(t.owners[0]).toEqual({ userId: "owner", organizationId: ORG, hostId: HOST });
+    expect(t.written.map((entry) => entry.path)).toEqual(["issue.md", "issue.md"]);
+    const other = (await h.steps(second.runId)).get("read")?.output as { saved: { folder: string } };
+    expect(other.saved.folder).not.toBe(output.saved.folder);
+    expect(sent.map((notice) => notice.message ?? "").join(" ")).not.toContain(WORDS);
+  });
+
+  it("downloads attachments when asked, writes them under attachments/, and the audit row holds counts and bytes only", async () => {
+    const t = transfers();
+    const fetched: string[] = [];
+    const h = await httpHarness([github()], tracker(fetched), undefined, { transfers: t.api });
+    const { sent } = noticesFor(h);
+    const { runId } = await started(h, flow({ folder: "notes/{{ inputs.who }}", attachments: true }, {}));
+    await settle(h);
+    const output = ((await h.steps(runId)).get("read")?.output ?? {}) as { saved: { folder: string; files: Array<{ name: string; path: string; size: number; mediaType: string | null }>; bytes: number }; attachments: unknown };
+    expect(output.saved.files).toEqual([{ name: "1-log", path: "notes/anna/attachments/1-log", size: 10, mediaType: "text/plain" }]);
+    expect(output.attachments).toBeNull();
+    expect(fetched).toEqual(["https://github.com/user-attachments/files/9/log.txt"]);
+    expect(t.written.map((entry) => `${entry.folder}:${entry.path}`)).toEqual(["notes/anna:issue.md", "notes/anna:attachments/1-log"]);
+    const audit = h.audits.filter((entry) => entry.action === "workflow.issue").map((entry) => entry.metadata);
+    expect(audit).toEqual([{ runId, workflowId: expect.any(String), stepId: expect.any(String), tracker: "github", operation: "get", code: null, savedFiles: 2, skippedFiles: 0, savedBytes: output.saved.bytes }]);
+    for (const text of [WORDS, "Crash on save", "log", "notes", "anna", "file words", "attachments"]) expect(JSON.stringify(h.audits), `audit holds ${text}`).not.toContain(text);
+    // A notice says what its author's own template says (the path here); none holds the issue's or the files' words.
+    for (const text of [WORDS, "Crash on save", "file words"]) expect(JSON.stringify(sent), `a notice holds ${text}`).not.toContain(text);
+  });
+
+  it("a file already in the folder is SAVE_CONFLICT, not a replace and not a retry", async () => {
+    const t = transfers(true);
+    const h = await httpHarness([github()], tracker(), undefined, { transfers: t.api });
+    const { runId } = await started(h, flow({ folder: "notes/taken" }, {}));
+    await settle(h);
+    expect((await h.steps(runId)).get("read")).toMatchObject({ status: "failed", code: "SAVE_CONFLICT", attempt: 0 });
+    expect(t.calls).toContain("cancel");
+  });
+
+  it("refuses, before asking the tracker for anything: a folder that renders to a bad path, a host without the capability, a server without transfers", async () => {
+    const asked: string[] = [];
+    const watching: EgressSender = async (request) => { asked.push(request.url.href); return answer(200, ISSUE); };
+    const bad = await httpHarness([github()], watching, undefined, { transfers: transfers().api });
+    const run1 = await started(bad, flow({ folder: "notes/{{ inputs.who }}" }, {}), { who: "../x" });
+    await settle(bad);
+    expect((await bad.steps(run1.runId)).get("read")).toMatchObject({ status: "failed", code: "SAVE_FOLDER_INVALID" });
+    const old = await httpHarness([github()], watching, undefined, { transfers: transfers().api });
+    old.hosts[0]!.capabilities = [];
+    const run2 = await started(old, flow());
+    await settle(old);
+    expect((await old.steps(run2.runId)).get("read")).toMatchObject({ status: "failed", code: "AGENT_TOO_OLD" });
+    const none = await httpHarness([github()], watching);
+    const run3 = await started(none, flow());
+    await settle(none);
+    expect((await none.steps(run3.runId)).get("read")).toMatchObject({ status: "failed", code: "SAVE_UNAVAILABLE" });
+    expect(asked).toEqual([]);
+  });
+
+  it("is held to the authority host.exec is held to: an operator's, on the session's host", async () => {
+    expect(requiredTier({ type: "issue.get", config: { save: {} } })).toBe(requiredTier({ type: "host.exec", config: { command: "id" } }));
+    const t = transfers();
+    const h = await httpHarness([github()], tracker(), undefined, { transfers: t.api });
+    h.state.tiers.set("owner", "read");
+    const { runId } = await started(h, flow());
+    await settle(h);
+    expect(t.owners).toEqual([]);
+    expect((await h.steps(runId)).get("read")?.status).not.toBe("succeeded");
+  });
+
+  it("a /files/ link of the issue's own repository in the issue text is saved, and another repository's is not", async () => {
+    const t = transfers();
+    const fetched: string[] = [];
+    const body = "[own](https://github.com/acme/app/files/12/own.txt) [other](https://github.com/acme/secret/files/3/other.txt)";
+    const sender: EgressSender = async (request) => {
+      if (request.url.hostname === "api.github.com") return request.url.pathname.endsWith("/comments") ? answer(200, []) : answer(200, { ...ISSUE, body });
+      fetched.push(request.url.href);
+      return file("file words");
+    };
+    const h = await httpHarness([github()], sender, undefined, { transfers: t.api });
+    const { runId } = await started(h, flow({ attachments: true }, {}));
+    await settle(h);
+    const output = (await h.steps(runId)).get("read")?.output as { saved: { files: Array<{ path: string }> }; skipped: Array<{ name: string; reason: string }> };
+    expect(fetched).toEqual(["https://github.com/acme/app/files/12/own.txt"]);
+    expect(output.saved.files).toHaveLength(1);
+    expect(output.skipped).toEqual([{ name: "2-other", reason: "host-not-allowed" }]);
+  });
+
+  it("a save that runs out of time is SAVE_TIMEOUT, not \"nothing was changed\", is not retried, and writes nothing after the deadline", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const t = transfers(false, held);
+    const h = await httpHarness([github()], tracker(), undefined, { transfers: t.api });
+    const { runId } = await started(h, flow({ folder: "notes/slow" }, {}));
+    await settle(h);
+    await h.pass(60 * 60 * 1000);
+    const step = (await h.steps(runId)).get("read");
+    expect(step).toMatchObject({ status: "failed", code: "SAVE_TIMEOUT", attempt: 0, message: expect.stringContaining("may be incomplete") });
+    expect(step).toMatchObject({ message: expect.not.stringContaining("nothing was changed") });
+    // The held transfer is let go after the deadline: it must not commit anything.
+    release();
+    await settle(h);
+    expect(t.written).toEqual([]);
+  });
+
+  it("at most two saves hold their files at once: a third waits for a place", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const t = transfers(false, held);
+    const creates: string[] = [];
+    const api = { ...t.api, create: async (owner: unknown, input: { id: string; basePath: string }) => { creates.push(input.id); await (t.api as unknown as { create: (o: unknown, i: unknown) => Promise<void> }).create(owner, input); } } as unknown as NonNullable<EngineDependencies["transfers"]>;
+    const h = await httpHarness([github()], tracker(), undefined, { transfers: api });
+    h.hosts[0]?.sessions.push({ name: "w2", tmuxId: "$2", state: "shell" }, { name: "w3", tmuxId: "$3", state: "shell" });
+    const runs = [];
+    for (let index = 0; index < 3; index++) runs.push(await started(h, flow({ folder: `notes/n${index}` }, {})));
+    await settle(h);
+    expect(creates).toHaveLength(2);
+    release();
+    await settle(h);
+    await settle(h);
+    expect(creates).toHaveLength(3);
+    for (const { runId } of runs) expect((await h.steps(runId)).get("read")?.status).toBe("succeeded");
+  });
+
+  it("the places are kept per organisation: the run's organisation id is what keys the slots", async () => {
+    const keys: string[] = [];
+    const spy = spyOn(SaveSlots.prototype, "run").mockImplementation(async function (this: SaveSlots, key: string, ...rest: unknown[]) {
+      keys.push(key);
+      return (rest[2] as (control: { aborted: boolean }) => Promise<unknown>)({ aborted: false });
+    } as never);
+    const t = transfers();
+    const h = await httpHarness([github()], tracker(), undefined, { transfers: t.api });
+    const { runId } = await started(h, flow());
+    await settle(h);
+    spy.mockRestore();
+    expect((await h.steps(runId)).get("read")?.status).toBe("succeeded");
+    expect(keys).toEqual([ORG]);
+  });
+
+  it("an issue.get without save does what it did: no transfer, no host asked, no saved or skipped in the output", async () => {
+    const t = transfers();
+    const h = await httpHarness([github()], tracker(), undefined, { transfers: t.api });
+    const { runId } = await started(h, definition([{ id: "read", type: "issue.get", config: { connection: "github", issue: "acme/app#5", comments: 0 } }], [["start", "read"]]));
+    await settle(h);
+    const step = (await h.steps(runId)).get("read");
+    expect(step?.status).toBe("succeeded");
+    expect(Object.keys(step?.output ?? {})).not.toContain("saved");
+    expect(Object.keys(step?.output ?? {})).not.toContain("skipped");
+    expect(t.owners).toEqual([]);
+    expect(h.audits.filter((entry) => entry.action === "workflow.issue").map((entry) => Object.keys(entry.metadata ?? {}))).toEqual([["runId", "workflowId", "stepId", "tracker", "operation", "code"]]);
   });
 });

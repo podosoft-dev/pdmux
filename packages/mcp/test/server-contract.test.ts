@@ -212,7 +212,7 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
       note(`workflowDeletePlan:${workflowId}`, { willDestroy: [{ type: "workflow", id: workflowId, label: "nightly" }], reversible: false, retryWith: { workflowId, confirm: true } }),
     workflowDelete: (workflowId) => note(`workflowDelete:${workflowId}`, { id: workflowId, name: "nightly" }),
     workflowRunStart: (workflowId, _inputs, options) =>
-      note(`workflowRunStart:${workflowId}${options?.dryRun ? ":dry" : ""}`, { run: { id: "run-1", status: workflowId === "gated" ? "pending" : "queued", revision: 0, workflowId } }),
+      note(`workflowRunStart:${workflowId}${options?.dryRun ? ":dry" : ""}${options?.subject ? `:${options.subject.key}|${options.subject.url ?? ""}` : ""}`, { run: { id: "run-1", status: workflowId === "gated" ? "pending" : "queued", revision: 0, workflowId } }),
     // `ask` types into a session and needs confirm; any other step continues at once.
     workflowRunContinuePlan: (runId, nodeId) =>
       note(`workflowRunContinuePlan:${runId}:${nodeId}`, nodeId === "ask"
@@ -220,7 +220,7 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
         : null),
     workflowRunContinue: (runId, nodeId, confirm) =>
       note(`workflowRunContinue:${runId}:${nodeId}:${String(confirm)}`, { run: { id: "run-2", status: nodeId === "gated" ? "pending" : "queued", revision: 0, workflowId: "w-1" } }),
-    workflowRunsList: () => note("workflowRunsList", { runs: [] }),
+    workflowRunsList: (filter) => note(`workflowRunsList${filter.subject ? `:${filter.subject}` : ""}`, { runs: [] }),
     workflowRunGet: (runId) => note(`workflowRunGet:${runId}`, { id: runId }),
     workflowRunCancel: (runId, revision, interrupt) => note(`workflowRunCancel:${runId}:${String(revision)}:${String(interrupt)}`, {}),
     workflowRunPause: (runId) => note(`workflowRunPause:${runId}`, {}),
@@ -991,7 +991,7 @@ describe("[TC-PDMCP-114] the workflow tools tell an AI about the clean-up after 
     const describe = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";
     const definition = JSON.stringify(tools.find((tool) => tool.name === "workflow_create")?.inputSchema);
     expect(definition).toMatch(/one clean-up entry \(type cleanup\.start; config when: failed, cancelled or both/);
-    expect(definition).toMatch(/host\.exec with its hostId, http\.request, notify, condition or delay only/);
+    expect(definition).toMatch(/host\.exec with its hostId, http\.request, notify, condition, delay or issue\.update only/);
     expect(definition).toMatch(/\{\{ end\.status \}\}, \{\{ end\.code \}\}, \{\{ end\.message \}\} and \{\{ end\.nodeId \}\}/);
     expect(describe("workflow_run_get")).toMatch(/cleanup\.status says how the clean-up .* without changing the run's status; steps with cleanup: true/);
     expect(describe("workflow_step_retry")).toMatch(/CLEANUP_RAN/);
@@ -1013,6 +1013,35 @@ describe("[TC-PDMCP-115] the workflow tools tell an AI about handing a run over 
     expect(describe("workflow_step_skip")).toMatch(/RUN_HANDED_OVER/);
     const list = tools.find((tool) => tool.name === "workflow_runs_list")?.inputSchema as { properties?: { status?: { enum?: string[] } } };
     expect(list.properties?.status?.enum).toContain("handed-over");
+  });
+});
+
+describe("[TC-PDMCP-130] the issue queue through the workflow tools", () => {
+  it("[TC-PDMCP-130] a run list can be asked for one issue, a run started about one, and the workflow list says it counts how runs ended", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    const schema = (name: string) => (tools.find((tool) => tool.name === name)?.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+    expect(Object.keys(schema("workflow_runs_list"))).toContain("subject");
+    expect(Object.keys(schema("workflow_run_start"))).toEqual(expect.arrayContaining(["subject", "subjectUrl"]));
+    const description = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";
+    expect(description("workflow_list")).toMatch(/outcomes7d/);
+    expect(description("workflow_run_start")).toMatch(/another try/);
+  });
+
+  it("[TC-PDMCP-131] passes the subject on to the gateway, and nothing when none is given", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    await client.callTool({ name: "workflow_runs_list", arguments: { subject: "acme/app#5" } });
+    await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "wf-1", subject: "OPS-7", subjectUrl: "https://tracker.example/OPS-7" } });
+    await client.callTool({ name: "workflow_runs_list", arguments: {} });
+    await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "wf-2" } });
+    expect(gateway.calls).toEqual(["workflowRunsList:acme/app#5", "workflowRunStart:wf-1:OPS-7|https://tracker.example/OPS-7", "workflowRunsList", "workflowRunStart:wf-2"]);
+  });
+});
+
+describe("[TC-PDMCP-137] the workflow tools say issue.get can save to a host", () => {
+  it("[TC-PDMCP-137] names the save block, its limits, the paths it returns and the conflict code", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    const text = JSON.stringify(tools.find((tool) => tool.name === "workflow_create")?.inputSchema ?? {});
+    for (const part of ["save { folder, attachments, maxFileMiB 1-25", "maxFiles 1-50", "saved { folder, issuePath", "SAVE_CONFLICT", "over-count", "same authority as host.exec"]) expect(text).toContain(part);
   });
 });
 

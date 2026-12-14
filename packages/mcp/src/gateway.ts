@@ -680,8 +680,11 @@ export interface PdmuxFleetGateway {
   /** Read-only, like every plan here. */
   workflowDeletePlan(workflowId: string): Promise<DestroyPlan>;
   workflowDelete(workflowId: string): Promise<{ id: string; name: string }>;
-  /** `dryRun`: what writes to an outside service is recorded on the run, not sent. */
-  workflowRunStart(workflowId: string, inputs: Record<string, unknown>, options?: { dryRun?: boolean }): Promise<WorkflowRunStarted>;
+  /**
+   * `dryRun`: what writes to an outside service is recorded on the run, not sent. `subject`: the issue the run
+   * is about, so its find does not pass it over for its tries; both may be given.
+   */
+  workflowRunStart(workflowId: string, inputs: Record<string, unknown>, options?: { dryRun?: boolean; subject?: { key: string; url?: string } }): Promise<WorkflowRunStarted>;
   /**
    * Read-only, like every plan here: what continuing the ended run from `nodeId` would do,
    * refused as the continue would be. Null when that step types into no session, so the
@@ -690,7 +693,7 @@ export interface PdmuxFleetGateway {
   workflowRunContinuePlan(runId: string, nodeId: string): Promise<DestroyPlan | null>;
   /** A new run of the ended run's definition and inputs, from `nodeId` on; the steps before it are carried over. */
   workflowRunContinue(runId: string, nodeId: string, confirm: boolean): Promise<WorkflowRunStarted>;
-  workflowRunsList(filter: { workflowId?: string; status?: string; limit?: number }): Promise<unknown>;
+  workflowRunsList(filter: { workflowId?: string; status?: string; subject?: string; limit?: number }): Promise<unknown>;
   workflowRunGet(runId: string): Promise<unknown>;
   /** `interrupt` overrides the workflow's `onCancel`: stop the AI CLIs' turns, never close them. */
   workflowRunCancel(runId: string, revision?: number, interrupt?: boolean): Promise<unknown>;

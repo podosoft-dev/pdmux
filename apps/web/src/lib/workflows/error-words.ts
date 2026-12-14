@@ -4,16 +4,19 @@
  *
  * A code the engine itself writes for a clean-up that was closed (`sentences`) is not one an author
  * branches on, and its message is English only: the catalogue's sentence in the reader's language
- * replaces both, with no code beside it.
+ * replaces both, with no code beside it. A code the product knows (`known`) is said by its catalogue
+ * sentence instead of the server's English message, and keeps the code after it as a detail.
  */
 export function failureWords(
   failure: { message: string | null; code: string | null },
   noReason: string,
   sentences: Readonly<Record<string, string>> = {},
+  known: Readonly<Record<string, string>> = {},
 ): { text: string; detail: string | null } {
-  const sentence = failure.code ? sentences[failure.code] : undefined;
-  if (sentence) return { text: sentence, detail: null };
-  return { text: failure.message || noReason, detail: failure.code || null };
+  const code = failure.code;
+  if (code && Object.hasOwn(sentences, code)) return { text: sentences[code] ?? "", detail: null };
+  const sentence = code !== null && Object.hasOwn(known, code) ? known[code] : undefined;
+  return { text: sentence ?? (failure.message || noReason), detail: code || null };
 }
 
 /** The sentence a step's row carries beside its name: the catalogue's for an engine code, else its message. */

@@ -23,8 +23,8 @@ export const workflowsApi = {
   /** `dryRun` starts a dry run: what writes to an outside service is recorded, not sent. */
   run: async (id: string, inputs: Record<string, string | number | boolean>, options: { dryRun?: boolean } = {}): Promise<WorkflowRunView> =>
     (await api.post<{ run: WorkflowRunView }>(`/workflows/${id}/runs`, { inputs, ...(options.dryRun ? { dryRun: true } : {}) })).run,
-  runs: async (workflowId: string, limit = 50): Promise<WorkflowRunView[]> =>
-    (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?workflowId=${encodeURIComponent(workflowId)}&limit=${limit}`)).runs,
+  runs: async (workflowId: string, limit = 50, subject = ""): Promise<WorkflowRunView[]> =>
+    (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?workflowId=${encodeURIComponent(workflowId)}&limit=${limit}${subject ? `&subject=${encodeURIComponent(subject)}` : ""}`)).runs,
   /** The latest runs of every workflow, newest first (the overview dashboard). */
   recent: async (limit = 50): Promise<WorkflowRunView[]> => (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?limit=${limit}`)).runs,
   runsWith: async (status: WorkflowRunStatus, limit = 50): Promise<WorkflowRunView[]> =>

@@ -2013,6 +2013,21 @@
       "choiceDescription": "When to pick this answer",
       "addChoice": "Add answer",
       "removeChoice": "Remove answer {label}",
+      "skipOn": "Pass over issues already taken or tried",
+      "skipHeld": "Another run holds the issue",
+      "skipAttempts": "Most tries",
+      "skipCooldown": "Wait after a try (minutes)",
+      "skipAttemptsHint": "Every ended run of this workflow about the issue counts, however it ended. Empty is no limit.",
+      "skipOff": "Looks at every issue the search finds.",
+      "saveOn": "Save the issue to a host",
+      "saveOff": "Reads the issue and keeps it in the run only.",
+      "saveGate": "Saving writes files to the session's host, so it needs the same authority as running a command there. A run whose owner may not stops at this step.",
+      "saveFolder": "Folder in the home folder",
+      "saveFolderHint": "Relative to the account's home folder, without .. Empty is a new folder for each run. A file already there stops the step; nothing is replaced.",
+      "saveAttachments": "Also save the attached files",
+      "saveMaxFile": "Largest file (MiB)",
+      "saveMaxFiles": "Most files",
+      "saveFilesHint": "At most 50 MiB in all. Files over a limit are left out and named in the output.",
       "optionGrants": "Permissions answer {label} grants",
       "optionGrantsNone": "Grants nothing",
       "optionGrantsHint": "An answer can grant permissions, such as push-main, to the session below. Separate names with commas. Only a person signed in on the run’s page can choose such an answer, and the permissions end when the run lets go of the session.",
@@ -2029,8 +2044,9 @@
       "readOnly": "A run that did nothing but this step sends no started or succeeded notice. A failure still notifies.",
       "assignee": "Replaces whoever the issue is assigned to. GitHub: a login. Jira Cloud: an account ID. Jira Data Center: a user name. @me is the account the connection signs in as. The step fails if the tracker will not assign that account.",
       "comments": "Reads this many of the latest comments, oldest first. Empty reads 10; the most is 50. A comment is cut at 8,000 characters and all of them together at 64,000.",
-      "attachments": "Lists the names and links of the attached files. Nothing is downloaded. GitHub has no list: these are the uploaded files linked in the description and the comments.",
+      "attachments": "Lists the names and links of the attached files. Nothing is downloaded unless you also save the issue to a host. GitHub has no list: these are the uploaded files linked in the description and the comments.",
       "choices": "The coding CLI answers with one of these IDs; each ID is a branch you connect to a next step. An ID is lowercase letters, digits and dashes. The label is what the graph shows; left empty, it shows the ID.",
+      "skip": "An issue is passed over when another run holds it, when this workflow has tried it as many times as allowed, or when its last try ended too recently. For another try: continue that run, or start a run by hand with the issue as its subject.",
       "timeLimitMinutes": "When nobody answers in time, the run goes on along the “When time runs out” branch, without an answer and without granting anything. Leave it empty to wait up to seven days and then fail.",
       "remindAfterMinutes": "Sends the approval's notice again to the same people, with the same buttons, while nobody has answered.",
       "remindTimes": "From 1 to 10. More than one needs the minutes between them.",
@@ -2099,6 +2115,8 @@
       "comment": "Comment",
       "prompt": "What to ask",
       "choices": "Answers it may choose",
+      "skip": "Pass over issues",
+      "save": "Save to a host",
       "max": "Most passes",
       "since": "Counts from",
       "rules": "Rules"
@@ -2153,6 +2171,11 @@
         "failed": "The run failed",
         "cancelled": "The run was cancelled",
         "both": "The run failed or was cancelled"
+      },
+      "held": {
+        "workflow": "A run of this workflow",
+        "any": "A run of any workflow",
+        "off": "Nothing"
       },
       "result": {
         "line": "Read its first line",
@@ -2288,7 +2311,7 @@
       },
       "issue.get": {
         "label": "Read issue",
-        "description": "Reads one GitHub or Jira issue in full through a tracker connection: its description, the latest comments and, if you ask, the list of attached files. Long text is cut and says so."
+        "description": "Reads one GitHub or Jira issue in full through a tracker connection: its description, the latest comments and, if you ask, the list of attached files. It can also save the issue and the files to a session's host. Long text is cut and says so."
       },
       "issue.update": {
         "label": "Update issue",
@@ -2464,7 +2487,12 @@
         "webhook": "Webhook",
         "event": "Event",
         "continue": "Continued"
-      }
+      },
+      "subject": "Issue",
+      "searchLabel": "Find runs about an issue",
+      "searchPlaceholder": "Issue key, such as OPS-12",
+      "searchEmpty": "No run is about that issue.",
+      "search": "Search"
     },
     "json": {
       "title": "Workflow document",
@@ -2508,6 +2536,17 @@
       "activeCount": "{count} in progress"
     },
     "runView": {
+      "codes": {
+        "ISSUE_READ_TIMEOUT": "The tracker did not answer in time. Nothing was changed, and the step can be tried again.",
+        "ISSUE_STEP_TIME_UP": "The step ran out of time before the next call to the tracker. Nothing more was sent.",
+        "ISSUE_RESULT_UNSTORABLE": "The tracker's answer could not be stored, so the step stopped.",
+        "SAVE_CONFLICT": "A file the issue would be saved as is already in the folder. Nothing was replaced.",
+        "SAVE_FOLDER_INVALID": "The folder is not a path under the home folder.",
+        "SAVE_FAILED": "The host could not take the files.",
+        "SAVE_TIMEOUT": "The save did not finish in time. Some files may have been written; look at the folder before running it again.",
+        "SAVE_LINK": "A folder in the save path is a link. Nothing is written through a link.",
+        "SAVE_UNAVAILABLE": "This server does not save files to hosts."
+      },
       "noReason": "No reason was given.",
       "title": "Run",
       "back": "Back to the workflow",
@@ -2661,6 +2700,7 @@
         "stopWarning": "Clean-up steps that have not started will not run, and a step in progress is stopped. The run's own result does not change.",
         "stopped": "The clean-up was stopped."
       },
+      "subject": "About",
       "passOf": "Pass {pass} of {max}",
       "passLabel": "Pass {pass}",
       "task": {
@@ -2810,6 +2850,37 @@
     "search": "Find a workflow",
     "noMatch": "No workflow matches.",
     "canvasLoading": "Drawing the graph…",
+    "skipped": {
+      "reason": {
+        "held": "{count} held by another run",
+        "attempts": "{count} tried too often",
+        "cooldown": "{count} tried too recently",
+        "subject": "{count} not this run's issue"
+      },
+      "passedOver": "Passed over {count}: {reasons}.",
+      "leftOut": "{count} more were kept out of the search.",
+      "boundReached": "Looked at the first {count} issues only, and there may be more.",
+      "separator": ", ",
+      "title": "Passed over"
+    },
+    "saved": {
+      "done": "Saved to {folder}: issue.md and {count} attached files.",
+      "doneCut": "Saved to {folder}: issue.md, cut at its size limit, and {count} attached files.",
+      "left": "Left out {count}: {reasons}.",
+      "reason": {
+        "too-large": "{count} too large",
+        "over-count": "{count} over the file limit",
+        "over-total": "{count} over the total size",
+        "host-not-allowed": "{count} from an address that is not allowed",
+        "fetch-failed": "{count} could not be downloaded",
+        "blocked-address": "{count} at a private address"
+      },
+      "separator": ", "
+    },
+    "outcomes": {
+      "item": "{count} {status}",
+      "title": "Last 7 days"
+    },
     "checkRule": {
       "add": "Add rule",
       "remove": "Remove rule {id}",

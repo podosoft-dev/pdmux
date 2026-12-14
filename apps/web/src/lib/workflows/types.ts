@@ -19,6 +19,8 @@ export interface WorkflowSummary {
   ownerName: string;
   lastRun: { id: string; status: WorkflowRunStatus; createdAt: string } | null;
   last24h: { succeeded: number; failed: number };
+  /** How the runs that ended in the last 7 days ended; a run still open counts nowhere. */
+  outcomes7d?: { succeeded: number; failed: number; cancelled: number; handedOver: number };
   updatedAt: string;
 }
 
@@ -53,6 +55,8 @@ export interface WorkflowRunView {
   cleanup?: { status: WorkflowCleanupStatus; deadlineAt: string | null };
   /** A dry run: its writes to outside services were recorded, not sent. Absent on any other run. */
   dryRun?: true;
+  /** The issue the run is about, when it is about one. */
+  subject?: { key: string; url: string | null } | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;

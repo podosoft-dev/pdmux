@@ -28,6 +28,13 @@ describe("[TC-PDWEB-118] an internal code never leads the message", () => {
     expect(failureWords({ message: null, code: null }, "n").detail).toBeNull();
   });
 
+  it("a code the catalogue knows is said in the reader's language, not in the server's English message", () => {
+    const known = { ISSUE_READ_TIMEOUT: "The tracker did not answer in time." };
+    expect(failureWords({ message: "The tracker did not answer in time; nothing was changed", code: "ISSUE_READ_TIMEOUT" }, "n", {}, known)).toEqual({ text: "The tracker did not answer in time.", detail: "ISSUE_READ_TIMEOUT" });
+    expect(failureWords({ message: "kept", code: "OTHER" }, "n", {}, known).text).toBe("kept");
+    expect(failureWords({ message: "kept", code: "constructor" }, "n", {}, known).text).toBe("kept");
+  });
+
   it("a machine error with an unknown code says a sentence, and the code follows", () => {
     const words = explainVmError(messages, "VM_SOMETHING_NEW");
     expect(words.text).toBe("The machine change failed.");

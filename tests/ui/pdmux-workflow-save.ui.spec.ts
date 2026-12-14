@@ -1,0 +1,64 @@
+import { test, expect } from "../helpers/pdmux-test";
+import { ready } from "../helpers/hydration";
+
+/**
+ * The editor's save section for `issue.get`: the switch, the settings under it, the session that appears with it,
+ * and the sentence that says what authority saving takes.
+ *
+ * ⚠ NOT YET RUN. Written with the feature and meant to be run once, on a stack nobody is using (it turns the
+ * server-wide workflows switch on and puts it back, so it is exclusive). The workflow is never started, so nothing
+ * is written to a host and no tracker is asked.
+ */
+
+test("[TC-PDWEB-220] the issue.get panel offers save, shows its settings and the gate sentence, and they fit the panel", { tag: "@exclusive" }, async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const capabilities = (await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
+  const flagWas = capabilities.appFlags?.workflowsEnabled ?? false;
+  let workflowId = "";
+  try {
+    expect((await request.put("/api/account/settings", { data: { workflowsEnabled: true } })).ok()).toBe(true);
+    const definition = {
+      schema: "pdmux.workflow/v1",
+      name: `save-${Date.now()}`,
+      inputs: [],
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+        { id: "pick", type: "session.pick", config: { want: "shell" }, position: { x: 0, y: 120 } },
+        { id: "get", type: "issue.get", config: { connection: "tracker", issue: "acme/app#1", save: { attachments: true } }, position: { x: 0, y: 240 } },
+      ],
+      edges: [{ id: "e1", from: "start", to: "pick", when: "success" }, { id: "e2", from: "pick", to: "get", when: "success" }],
+    };
+    const created = await request.post("/api/workflows", { data: { definition } });
+    expect(created.ok(), await created.text()).toBe(true);
+    workflowId = ((await created.json()) as { workflow: { id: string } }).workflow.id;
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ready(page, `/workflows/${workflowId}`);
+    await page.getByTestId("workflow-node").filter({ hasText: "acme/app#1" }).first().click();
+
+    const section = page.getByTestId("workflow-field-save");
+    await expect(section).toBeVisible();
+    await expect(page.getByTestId("workflow-save-switch")).toBeChecked();
+    await expect(page.getByTestId("workflow-save-gate")).toBeVisible();
+    await expect(page.getByTestId("workflow-save-max-file")).toBeVisible();
+    await expect(page.getByTestId("workflow-save-max-files")).toBeVisible();
+
+    // Measured: the section is inside the panel, the two number boxes sit side by side and each is a comfortable target.
+    const panel = await section.boundingBox();
+    const file = await page.getByTestId("workflow-save-max-file").boundingBox();
+    const files = await page.getByTestId("workflow-save-max-files").boundingBox();
+    expect(panel && panel.width).toBeGreaterThan(200);
+    expect(file && files && file.x + file.width <= files.x + 1).toBe(true);
+    expect(file && file.height).toBeGreaterThanOrEqual(32);
+    expect(file && files && Math.abs(file.y - files.y)).toBeLessThan(2);
+    expect(file && panel && file.x >= panel.x && file.x + file.width <= panel.x + panel.width + 1).toBe(true);
+
+    // Off: the settings go, the sentence about reading only stays, and the session field goes with them.
+    await page.getByTestId("workflow-save-switch").click();
+    await expect(page.getByTestId("workflow-save-folder")).toHaveCount(0);
+    await expect(page.getByTestId("workflow-save-gate")).toBeVisible();
+  } finally {
+    if (workflowId) await request.delete(`/api/workflows/${workflowId}`);
+    await request.put("/api/account/settings", { data: { workflowsEnabled: flagWas } });
+  }
+});

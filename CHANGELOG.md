@@ -30,7 +30,6 @@
 - An approval can remind (the same notification again, up to 10 times) and have a time limit,
   after which it takes its `timeout` branch without choosing an answer or granting anything; with
   no such branch it fails with `APPROVAL_TIMED_OUT`. See `docs/WORKFLOWS.md` §3.7.
-
 - A workflow with `allowBypass` starts a coding CLI in `bypass` or `planBypass` with nobody at the
   keys: on a host where the CLI never started in that mode, the start step accepts the CLI's own
   first-time warning (only that dialog, matched whole), records it on the step and writes the
@@ -76,6 +75,19 @@
   "again" is the only way back. Every pass keeps its own step rows (a new `pass` column), templates
   read `repeat.<id>.pass` and `.max`, and continuing from a step inside restarts its pass. The editor
   draws the frame with a return mark for "again"; a run says the pass it is on.
+- `issue.get` can save the issue to the host of a session: `issue.md` (the description and the comments) and, if asked, the attached files, in a folder under the account's home, through the file transfer and without replacing anything. Downloads come only from hosts the connection allows, follow at most three redirects, never send the connection's credentials elsewhere, and are cut at the limits (10 MiB a file, 50 files, 50 MiB in all by default). The run shows where it saved and what it left out.
+- A workflow that works a queue of issues can remember them. A run is about one issue (its
+  subject, read as `{{ subject.key }}`), set by the first `issue.find` or `issue.get` that names
+  one, by hand when starting a run, or inherited when a run is continued. `issue.find` can pass
+  over an issue another run holds, one the workflow has tried too often, or one whose last try
+  ended too recently (`skip`), looking past them to the next, at most 90 candidates on GitHub and
+  10 on Jira, and says what it passed over. Taking an issue is one conditional update, so two runs
+  cannot take the same one. A clean-up may use `issue.update` to put an issue's status back. Runs
+  list and search by their issue, and the workflow list shows how last week's runs ended.
+- Text from an issue tracker is cut on whole characters, so a half of an emoji can no longer stop a
+  step from storing its answer; every short field is capped, a reference to an attachment is an
+  https address of the connection's own host, a Jira assignee is read back after it is set, and a
+  read that runs out of time says nothing was changed.
 - A workflow can name default branches: where a step goes on a branch it has no line for, for
   every step (`defaults.any`, such as every failure to one "blocked" step) or per node type
   (`defaults.kinds`, which wins; a step's own line always wins). A run takes a default like a drawn

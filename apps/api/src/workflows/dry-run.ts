@@ -83,6 +83,8 @@ export function dryTracker(client: IssueTrackerClient, options: DryRunOptions): 
     find: (query) => client.find(query),
     // Reading an issue in full changes nothing on the tracker, so a dry run reads it as a real run does.
     get: (key, read) => client.get(key, read),
+    // The issues a find looks through before it picks one are read the same way.
+    candidates: (query, options) => client.candidates(query, options),
     update: async (key, change) => {
       const comment = change.comment ? cut(change.comment, options.textMax) : null;
       return refuse(options, {

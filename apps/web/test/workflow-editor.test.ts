@@ -348,7 +348,7 @@ describe("issue.get and the assignee in the editor", () => {
 
   it("[TC-PDWEB-162] its form picks a connection, takes the issue as a template, a count and a switch; update gains a one-line assignee", () => {
     const get = Object.fromEntries(nodeFields("issue.get").map((spec) => [spec.name, spec.widget]));
-    expect(get).toEqual({ connection: "connection", issue: "text", comments: "number", attachments: "switch" });
+    expect(get).toEqual({ connection: "connection", issue: "text", comments: "number", attachments: "switch", save: "save" });
     const update = Object.fromEntries(nodeFields("issue.update").map((spec) => [spec.name, spec.widget]));
     expect(update).toMatchObject({ assignee: "text", addLabels: "tags", status: "text", comment: "textarea" });
     // The form keeps the order the server applies the changes in: labels, assignee, status, comment.

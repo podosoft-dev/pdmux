@@ -144,6 +144,7 @@ export type WorkflowTrigger = "manual" | "schedule" | "webhook" | "event" | "con
 @Index("IDX_workflow_runs_organization_status", ["organizationId", "status"])
 @Index("IDX_workflow_runs_owner_status", ["ownerId", "status"])
 @Index("IDX_workflow_runs_status_created", ["status", "createdAt"])
+@Index("IDX_workflow_runs_subject", ["organizationId", "subjectKey"])
 export class WorkflowRun {
   @PrimaryColumn({ type: "uuid" })
   id!: string;
@@ -237,6 +238,17 @@ export class WorkflowRun {
 
   @Column({ type: "varchar", length: 64, nullable: true })
   continuedFromNodeId!: string | null;
+
+  /**
+   * The issue this run is about (`RunSubject`): set by the first `issue.find` that finds one or the
+   * first `issue.get` that reads one, or when the run is started; a run that continues another
+   * inherits it. Null until then, and for a run that never touches an issue.
+   */
+  @Column({ type: "varchar", length: 200, nullable: true })
+  subjectKey!: string | null;
+
+  @Column({ type: "varchar", length: 2048, nullable: true })
+  subjectUrl!: string | null;
 
   /**
    * The clean-up that runs after the run ended failed or cancelled. The run's `status` is its

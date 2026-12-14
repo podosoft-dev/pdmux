@@ -39,6 +39,7 @@
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { Input } from "#lib/components/ui/input/index.js";
   import SearchIcon from "@lucide/svelte/icons/search";
+  import { outcomeParts } from "#lib/workflows/queue-text.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { workflowsApi } from "#lib/workflows/api.js";
@@ -101,6 +102,7 @@
     { key: "enabled", icon: ToggleRightIcon, label: copy.columns.enabled, class: "w-16" },
     { key: "lastRun", icon: CalendarIcon, label: copy.columns.lastRun, sortable: true, hideBelow: "md", value: (row) => row.lastRun?.createdAt ?? "" },
     { key: "last24h", icon: HashIcon, label: copy.columns.last24h, hideBelow: "lg" },
+    { key: "outcomes7d", icon: HashIcon, label: copy.outcomes.title, hideBelow: "xl" },
     { key: "ownerName", icon: UserIcon, label: copy.columns.owner, sortable: true, hideBelow: "lg" },
     { key: "actions", label: copy.columns.actions, class: "w-12 text-right" },
   ]);
@@ -263,6 +265,10 @@
                 </Table.Cell>
                 <Table.Cell class="text-muted-foreground tabular-nums {context.cellClass('last24h')}" data-testid="workflow-row-24h">
                   {fmt(copy.last24h, { ok: workflow.last24h.succeeded, failed: workflow.last24h.failed })}
+                </Table.Cell>
+                <!-- Quiet numbers: no colour, and only what is not zero, so a row that has not run in a week says nothing. -->
+                <Table.Cell class="text-muted-foreground text-xs tabular-nums {context.cellClass('outcomes7d')}" data-testid="workflow-row-7d">
+                  {outcomeParts(workflow.outcomes7d, copy).join(" · ")}
                 </Table.Cell>
                 <Table.Cell class="text-muted-foreground {context.cellClass('ownerName')}">{workflow.ownerName}</Table.Cell>
                 <Table.Cell class="text-right">

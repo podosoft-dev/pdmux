@@ -2013,6 +2013,21 @@
       "choiceDescription": "이 답을 고르는 때",
       "addChoice": "답 추가",
       "removeChoice": "{label} 답 삭제",
+      "skipOn": "이미 맡았거나 해 본 이슈는 건너뛰기",
+      "skipHeld": "다른 실행이 잡고 있는 이슈",
+      "skipAttempts": "시도 횟수 한도",
+      "skipCooldown": "시도 뒤 기다릴 시간(분)",
+      "skipAttemptsHint": "이 워크플로가 그 이슈로 끝낸 실행은 어떻게 끝났든 모두 셉니다. 비우면 한도가 없습니다.",
+      "skipOff": "검색에 나온 이슈를 모두 봅니다.",
+      "saveOn": "이슈를 호스트에 저장",
+      "saveOff": "이슈를 읽기만 하고 실행 안에만 둡니다.",
+      "saveGate": "저장은 세션이 있는 호스트에 파일을 쓰므로, 그 호스트에서 명령을 실행할 때와 같은 권한이 필요합니다. 실행한 사람에게 그 권한이 없으면 이 단계에서 멈춥니다.",
+      "saveFolder": "홈 폴더 안의 폴더",
+      "saveFolderHint": "계정의 홈 폴더 기준이고 ..은 쓸 수 없습니다. 비우면 실행마다 새 폴더를 씁니다. 같은 파일이 이미 있으면 이 단계가 멈추고, 덮어쓰지 않습니다.",
+      "saveAttachments": "첨부 파일도 저장",
+      "saveMaxFile": "파일 하나의 최대 크기(MiB)",
+      "saveMaxFiles": "최대 파일 수",
+      "saveFilesHint": "모두 합쳐 50 MiB까지입니다. 한도를 넘는 파일은 빼고, 결과에 이름을 적습니다.",
       "optionGrants": "{label} 답이 주는 권한",
       "optionGrantsNone": "주는 권한 없음",
       "optionGrantsHint": "답을 고르면 아래 세션에 권한(예: push-main)을 줄 수 있습니다. 이름은 쉼표로 나눕니다. 이런 답은 실행 페이지에 로그인한 사람만 고를 수 있고, 실행이 세션을 놓으면 권한도 끝납니다.",
@@ -2029,8 +2044,9 @@
       "readOnly": "이 단계만 있는 실행은 시작과 성공을 알리지 않습니다. 실패는 알립니다.",
       "assignee": "이슈의 담당자를 이 사람으로 바꿉니다. GitHub 은 로그인 이름, Jira Cloud 는 계정 ID, Jira Data Center 는 사용자 이름을 씁니다. @me 는 연결이 로그인하는 계정입니다. 트래커가 그 계정을 담당자로 받지 않으면 단계가 실패합니다.",
       "comments": "가장 최근 댓글을 이 수만큼 읽고, 오래된 것부터 줍니다. 비우면 10개이고 가장 많게는 50개입니다. 댓글 하나는 8,000자, 전체는 64,000자에서 잘립니다.",
-      "attachments": "첨부 파일의 이름과 주소를 나열합니다. 파일을 내려받지는 않습니다. GitHub 에는 목록이 없어서 설명과 댓글에 링크된 업로드 파일을 보여 줍니다.",
+      "attachments": "첨부 파일의 이름과 주소를 나열합니다. 이슈를 호스트에 저장하도록 하지 않으면 파일을 내려받지 않습니다. GitHub 에는 목록이 없어서 설명과 댓글에 링크된 업로드 파일을 보여 줍니다.",
       "choices": "코딩 CLI 는 이 ID 가운데 하나로 답하고, ID 마다 다음 단계로 이어지는 갈래가 됩니다. ID 는 소문자, 숫자, 줄표로 씁니다. 표시 이름은 그래프에 보이는 말이며, 비우면 ID 가 보입니다.",
+      "skip": "다른 실행이 잡고 있거나, 이 워크플로가 허용한 횟수만큼 해 보았거나, 마지막 시도가 끝난 지 얼마 안 된 이슈는 건너뜁니다. 다시 해 보려면 그 실행을 이어서 하거나, 그 이슈를 대상으로 지정해 직접 실행을 시작합니다.",
       "timeLimitMinutes": "정한 시간 안에 아무도 답하지 않으면 「시간이 다 되면」 갈래로 넘어갑니다. 답을 고르지 않고 권한도 주지 않습니다. 비워 두면 7일까지 기다린 뒤 실패합니다.",
       "remindAfterMinutes": "아무도 답하지 않은 동안 같은 사람에게 같은 단추로 승인 알림을 다시 보냅니다.",
       "remindTimes": "1부터 10까지입니다. 두 번 이상이면 간격도 정해야 합니다.",
@@ -2099,6 +2115,8 @@
       "comment": "댓글",
       "prompt": "물어볼 내용",
       "choices": "고를 수 있는 답",
+      "skip": "건너뛸 이슈",
+      "save": "호스트에 저장",
       "max": "최대 반복 횟수",
       "since": "세기 시작할 단계",
       "rules": "규칙"
@@ -2153,6 +2171,11 @@
         "failed": "실행이 실패했을 때",
         "cancelled": "실행이 취소됐을 때",
         "both": "실행이 실패하거나 취소됐을 때"
+      },
+      "held": {
+        "workflow": "이 워크플로의 실행",
+        "any": "모든 워크플로의 실행",
+        "off": "없음"
       },
       "result": {
         "line": "첫 줄 읽기",
@@ -2288,7 +2311,7 @@
       },
       "issue.get": {
         "label": "이슈 읽기",
-        "description": "트래커 연결로 GitHub 또는 Jira 이슈 하나를 통째로 읽습니다. 설명, 최근 댓글, 원하면 첨부 파일 목록을 줍니다. 긴 글은 잘라서 주고, 잘랐다고 알려 줍니다."
+        "description": "트래커 연결로 GitHub 또는 Jira 이슈 하나를 통째로 읽습니다. 설명, 최근 댓글, 원하면 첨부 파일 목록을 줍니다. 이슈와 파일을 세션이 있는 호스트에 저장할 수도 있습니다. 긴 글은 잘라서 주고, 잘랐다고 알려 줍니다."
       },
       "issue.update": {
         "label": "이슈 바꾸기",
@@ -2464,7 +2487,12 @@
         "webhook": "웹훅",
         "event": "이벤트",
         "continue": "이어서 실행"
-      }
+      },
+      "subject": "이슈",
+      "searchLabel": "이슈로 실행 찾기",
+      "searchPlaceholder": "이슈 키, 예: OPS-12",
+      "searchEmpty": "그 이슈에 대한 실행이 없습니다.",
+      "search": "찾기"
     },
     "json": {
       "title": "워크플로 문서",
@@ -2508,6 +2536,17 @@
       "activeCount": "{count}개 진행 중"
     },
     "runView": {
+      "codes": {
+        "ISSUE_READ_TIMEOUT": "이슈 추적기가 제때 답하지 않았습니다. 바꾼 것은 없고, 이 단계는 다시 시도할 수 있습니다.",
+        "ISSUE_STEP_TIME_UP": "이 단계의 시간이 다해 이슈 추적기에 다음 요청을 보내지 않았습니다.",
+        "ISSUE_RESULT_UNSTORABLE": "이슈 추적기의 답을 저장할 수 없어 이 단계를 멈췄습니다.",
+        "SAVE_CONFLICT": "저장하려는 파일이 폴더에 이미 있습니다. 덮어쓰지 않았습니다.",
+        "SAVE_FOLDER_INVALID": "홈 폴더 안의 경로가 아닙니다.",
+        "SAVE_FAILED": "호스트가 파일을 받지 못했습니다.",
+        "SAVE_TIMEOUT": "제한 시간 안에 저장을 끝내지 못했습니다. 일부 파일은 쓰였을 수 있으니 다시 실행하기 전에 폴더를 확인하세요.",
+        "SAVE_LINK": "저장 경로의 폴더 하나가 링크입니다. 링크를 통해서는 쓰지 않습니다.",
+        "SAVE_UNAVAILABLE": "이 서버는 호스트에 파일을 저장하지 않습니다."
+      },
       "noReason": "이유가 전달되지 않았습니다.",
       "title": "실행",
       "back": "워크플로로 돌아가기",
@@ -2661,6 +2700,7 @@
         "stopWarning": "아직 시작하지 않은 정리 단계는 실행되지 않고, 진행 중인 단계는 중지합니다. 실행의 결과는 바뀌지 않습니다.",
         "stopped": "정리를 중지했습니다."
       },
+      "subject": "대상",
       "passOf": "{max}회 중 {pass}회차",
       "passLabel": "{pass}회차",
       "task": {
@@ -2810,6 +2850,37 @@
     "search": "워크플로 찾기",
     "noMatch": "맞는 워크플로가 없습니다.",
     "canvasLoading": "그래프를 그리는 중…",
+    "skipped": {
+      "reason": {
+        "held": "다른 실행이 잡고 있음 {count}",
+        "attempts": "너무 여러 번 해 봄 {count}",
+        "subject": "{count}개는 이 실행의 이슈가 아님",
+        "cooldown": "얼마 전에 해 봄 {count}"
+      },
+      "passedOver": "{count}개를 건너뛰었습니다: {reasons}.",
+      "leftOut": "{count}개는 검색에서 뺐습니다.",
+      "boundReached": "앞의 {count}개만 살펴봤습니다. 더 있을 수 있습니다.",
+      "separator": ", ",
+      "title": "건너뜀"
+    },
+    "saved": {
+      "done": "{folder}에 저장했습니다: issue.md와 첨부 파일 {count}개.",
+      "doneCut": "{folder}에 저장했습니다: 크기 한도에서 자른 issue.md와 첨부 파일 {count}개.",
+      "left": "{count}개를 뺐습니다: {reasons}.",
+      "reason": {
+        "too-large": "너무 큼 {count}",
+        "over-count": "파일 수 한도를 넘음 {count}",
+        "over-total": "전체 크기를 넘음 {count}",
+        "host-not-allowed": "허용하지 않는 주소 {count}",
+        "fetch-failed": "내려받지 못함 {count}",
+        "blocked-address": "내부 주소 {count}"
+      },
+      "separator": ", "
+    },
+    "outcomes": {
+      "item": "{status} {count}",
+      "title": "최근 7일"
+    },
     "checkRule": {
       "add": "규칙 추가",
       "remove": "규칙 {id} 삭제",

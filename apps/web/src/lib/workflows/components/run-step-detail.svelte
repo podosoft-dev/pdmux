@@ -18,6 +18,7 @@
   import { failureWords } from "../error-words";
   import { shownOutputKey, taskOutcomeText } from "../task-view";
   import { shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
+  import { savedOf, savedSentence, skippedOf, skippedSentence } from "../queue-text";
   import SessionActions from "./session-actions.svelte";
   import StepStatus from "./step-status.svelte";
 
@@ -41,7 +42,7 @@
   const title = $derived(node ? nodeTitle(node, copy) : step ? typeLabel(step.nodeType, copy) : "");
   const granted = $derived(grantedOf(step?.output ?? null));
   const timed = $derived(step?.nodeType === "approval" ? approvalTimeText(step.output, copy.approval) : null);
-  const failure = $derived(failureWords({ message: step?.message ?? null, code: step?.code ?? null }, copy.runView.noReason, copy.runView.cleanup.codes));
+  const failure = $derived(failureWords({ message: step?.message ?? null, code: step?.code ?? null }, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes));
   const elapsed = $derived(step ? stepElapsedMs(step, now) : null);
 
   /** Text longer than this is cut in the panel; the API's own bounds still apply. */
@@ -77,6 +78,16 @@
   const accepted = $derived(acceptedText(step?.output ?? null, copy.runView, copy.settings.allowBypass));
   /** A session check's verdicts, one sentence per rule; the rule's own words come from the node. */
   const verdicts = $derived(step?.nodeType === "session.check" ? checkLines(node?.config ?? {}, step.output ?? null, copy) : []);
+  /** What `issue.find` passed over, in a sentence: the keys, with their reasons, are in the output below. */
+  const passedOver = $derived.by(() => {
+    const skipped = skippedOf(step?.output ?? null);
+    return skipped ? skippedSentence(skipped, copy) : null;
+  });
+  /** What `issue.get` saved to the host, in a sentence; the folder is the run's, the names are in the output below. */
+  const savedWords = $derived.by(() => {
+    const saved = savedOf(step?.output ?? null);
+    return saved ? savedSentence(saved, copy) : null;
+  });
   const waitingWords = $derived(copy.runView.waitingFor as Record<string, string>);
 </script>
 
@@ -110,6 +121,8 @@
           {failure.text}{#if failure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{failure.detail}</span>{/if}
         </p>
       {/if}
+      {#if passedOver}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-skipped">{passedOver}</p>{/if}
+      {#if savedWords}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-saved">{savedWords}</p>{/if}
       {#if session}<SessionActions {session} />{/if}
       {#if wouldSend}
         <!-- Wrapped at word boundaries: a body or a comment is read, not scanned as a line. -->

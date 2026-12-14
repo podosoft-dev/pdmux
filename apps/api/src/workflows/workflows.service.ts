@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { In, MoreThan, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { agentStartIssues, applyRunEdit, asksBeforeNothing, parseWorkflow, resolveInputs, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, applyRunEdit, asksBeforeNothing, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 
 import { AppException } from "../common/app-exception";
 import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type WorkflowEngine } from "./workflow-engine";
@@ -52,6 +52,8 @@ export interface WorkflowSummary {
   ownerName: string;
   lastRun: { id: string; status: WorkflowRunStatus; createdAt: string } | null;
   last24h: { succeeded: number; failed: number };
+  /** Runs that ended in the last 7 days, by how they ended (handed over included). */
+  outcomes7d: { succeeded: number; failed: number; cancelled: number; handedOver: number };
   updatedAt: string;
 }
 
@@ -88,6 +90,8 @@ export interface RunView {
    * run's, on a run's own detail; null there when that run is no longer kept.
    */
   continuedFrom: { runId: string; nodeId: string; createdAt?: string | null } | null;
+  /** The issue the run is about, once it has one: the tracker's key and the page a person opens. */
+  subject: { key: string; url: string | null } | null;
   /**
    * The clean-up after the run ended failed or cancelled: `none` when none ran, `running`
    * until `deadlineAt`, then how it went. `status` above stays the run's own end.
@@ -213,6 +217,7 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>): RunView 
     ownerName: run.ownerName,
     startedByName: run.startedByName,
     continuedFrom: run.continuedFromRunId ? { runId: run.continuedFromRunId, nodeId: run.continuedFromNodeId ?? "" } : null,
+    subject: run.subjectKey ? { key: run.subjectKey, url: run.subjectUrl ?? null } : null,
     cleanup: { status: run.cleanupStatus ?? "none", deadlineAt: run.cleanupStatus === "running" ? (run.cleanupDeadlineAt?.toISOString() ?? null) : null },
     ...(run.dryRun ? { dryRun: true as const } : {}),
     createdAt: run.createdAt.toISOString(),
@@ -388,7 +393,7 @@ export class WorkflowsService {
     id: string,
     actor: WorkflowActor,
     given: Record<string, unknown>,
-    options: { allowDisabled?: boolean; dryRun?: boolean } = {},
+    options: { allowDisabled?: boolean; dryRun?: boolean; subject?: { key: string; url: string | null } | null } = {},
   ): Promise<RunView> {
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
@@ -405,13 +410,15 @@ export class WorkflowsService {
       startedBy: { id: actor.id, name: actor.name },
       startedViaKeyId: actor.viaKey?.id ?? null,
       dryRun: options.dryRun === true,
+      subject: options.subject?.key ? { key: options.subject.key.trim().slice(0, RUN_SUBJECT_KEY_MAX), url: options.subject.url } : null,
     });
     return runView(run, new Map([[workflow.id, workflow.name]]));
   }
 
-  async listRuns(organizationId: string, filter: { workflowId?: string; status?: WorkflowRunStatus; limit?: number }): Promise<RunView[]> {
+  /** `subject` is the issue's exact key; the newest runs about it come first like any list. */
+  async listRuns(organizationId: string, filter: { workflowId?: string; status?: WorkflowRunStatus; subject?: string; limit?: number }): Promise<RunView[]> {
     const rows = await this.repos.runs.find({
-      where: { organizationId, ...(filter.workflowId ? { workflowId: filter.workflowId } : {}), ...(filter.status ? { status: filter.status } : {}) },
+      where: { organizationId, ...(filter.workflowId ? { workflowId: filter.workflowId } : {}), ...(filter.status ? { status: filter.status } : {}), ...(filter.subject ? { subjectKey: filter.subject } : {}) },
       order: { createdAt: "DESC" },
       take: Math.min(200, Math.max(1, filter.limit ?? 50)),
     });
@@ -786,6 +793,7 @@ export class WorkflowsService {
         ?? await this.repos.runs.findOne({ where: { workflowId: row.id }, order: { createdAt: "DESC" } });
       if (run) latest.set(row.id, run);
     }
+    const outcomes = await this.outcomes(rows.map((row) => row.id));
     return rows.map((row) => {
       const mine = recent.filter((run) => run.workflowId === row.id);
       const last = latest.get(row.id);
@@ -800,9 +808,41 @@ export class WorkflowsService {
         ownerName: row.ownerName,
         lastRun: last ? { id: last.id, status: last.status, createdAt: last.createdAt.toISOString() } : null,
         last24h: { succeeded: mine.filter((run) => run.status === "succeeded").length, failed: mine.filter((run) => run.status === "failed").length },
+        outcomes7d: outcomes.get(row.id) ?? { succeeded: 0, failed: 0, cancelled: 0, handedOver: 0 },
         updatedAt: row.updatedAt.toISOString(),
       };
     });
+  }
+
+  /**
+   * How many runs of each workflow ended each way in the last 7 days: ONE grouped query for all of
+   * them, not a read of each workflow's runs. A run counts by when it ended, so a run still open
+   * counts nowhere and a long one counts on the day it finished.
+   */
+  private async outcomes(ids: readonly string[]): Promise<Map<string, WorkflowSummary["outcomes7d"]>> {
+    const since = new Date(this.now() - 7 * 24 * 60 * 60_000);
+    const rows: Array<{ workflowId: string; status: WorkflowRunStatus; count: number | string }> = await this.repos.runs
+      .createQueryBuilder("run")
+      .select("run.workflowId", "workflowId")
+      .addSelect("run.status", "status")
+      .addSelect("COUNT(*)", "count")
+      .where("run.workflowId IN (:...ids)", { ids })
+      .andWhere("run.status IN (:...final)", { final: ["succeeded", "failed", "cancelled", "handed-over"] })
+      .andWhere("run.finishedAt > :since", { since })
+      .groupBy("run.workflowId")
+      .addGroupBy("run.status")
+      .getRawMany();
+    const byWorkflow = new Map<string, WorkflowSummary["outcomes7d"]>();
+    for (const row of rows) {
+      const counts = byWorkflow.get(row.workflowId) ?? { succeeded: 0, failed: 0, cancelled: 0, handedOver: 0 };
+      const count = Number(row.count);
+      if (row.status === "succeeded") counts.succeeded = count;
+      else if (row.status === "failed") counts.failed = count;
+      else if (row.status === "cancelled") counts.cancelled = count;
+      else if (row.status === "handed-over") counts.handedOver = count;
+      byWorkflow.set(row.workflowId, counts);
+    }
+    return byWorkflow;
   }
 
   private async detail(workflow: Workflow): Promise<WorkflowDetail> {

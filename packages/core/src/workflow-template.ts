@@ -1,6 +1,7 @@
 /**
  * Workflow templates: `{{ inputs.title }}`, `{{ trigger.body.issue.number }}`,
- * `{{ nodes.tests.output.exitCode }}`, and in a clean-up `{{ end.code }}`.
+ * `{{ nodes.tests.output.exitCode }}`, `{{ subject.key }}` (the issue a run is about, once it has
+ * one) and in a clean-up `{{ end.code }}`.
  *
  * ⚠ PATH SUBSTITUTION AND NOTHING ELSE. A template names a value; it never computes
  * one. No expressions, no filters, no function calls: a workflow's text can arrive
@@ -32,6 +33,8 @@ export interface TemplateContext {
 	loose?: readonly string[];
 	/** For an `agent.task`'s own prompt and reminder: the file this attempt's result goes in. */
 	task?: { resultPath: string };
+	/** The issue the run is about (`RunSubject`); absent until the run has one, so naming it then is a missing path. */
+	subject?: Record<string, unknown>;
 }
 
 /** Whether a missing `path` reads as empty in `context` (`TemplateContext.loose`). */
@@ -50,7 +53,7 @@ export type TemplatePathsResult =
 	| { ok: false; code: 'TEMPLATE_SYNTAX'; path: string; message: string };
 
 const SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;
-const ROOTS = new Set(['inputs', 'trigger', 'nodes', 'end', 'repeat', 'task']);
+const ROOTS = new Set(['inputs', 'trigger', 'nodes', 'end', 'repeat', 'task', 'subject']);
 /** A template longer than this is not a template somebody wrote by hand. */
 const MAX_TEMPLATE = 64 * 1024;
 
@@ -77,7 +80,7 @@ function tokenize(text: string): { ok: true; tokens: Token[] } | { ok: false; ra
 		const segments = raw.split('.');
 		const [root, ...rest] = segments;
 		if (!root || !ROOTS.has(root) || rest.length === 0 || !segments.every((segment) => SEGMENT.test(segment))) {
-			return { ok: false, raw, message: 'A template names a path under inputs, trigger, nodes, repeat, task or end, and nothing else' };
+			return { ok: false, raw, message: 'A template names a path under inputs, trigger, nodes, repeat, task, subject or end, and nothing else' };
 		}
 		if (root === 'nodes' && (rest.length < 2 || rest[1] !== 'output')) {
 			return { ok: false, raw, message: 'A node is named as nodes.<id>.output' };
