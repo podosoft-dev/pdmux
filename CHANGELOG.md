@@ -28,6 +28,12 @@
 - On a touch screen, the controls of popups, the settings tabs, the host list and a host's page,
   the workflow list, node panel and run timeline, and the phone terminal's input row are 44px
   targets (many were 28 to 40px). Switches and checkboxes keep their look with a 44px hit area.
+- After the agent update, run `pdmux-agent hooks install` again on each host: it adds Claude
+  Code's `StopFailure` and `Interrupt` end hooks when the CLI knows them (2.1.78 and 2.1.335), and
+  the update does not rewrite hooks itself. Without them a plan declined with Escape ends 3 seconds
+  after the input box returns, and a turn that fails on an API error ends at the CLI's idle notice
+  about 60 seconds later as a normal end (or after 90 seconds of an unchanged screen when no hook
+  speaks), never as a failure.
 - Agent 0.1.48: the agent changes above. Hosts receive it when they reconnect to an updated
   server.
 

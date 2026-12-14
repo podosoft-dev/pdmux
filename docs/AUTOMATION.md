@@ -157,9 +157,17 @@ with `source: screen`.
 `hooks install` adds `StopFailure` and `Interrupt` only when the `claude` on `PATH` is new enough
 to know them (2.1.78 and 2.1.335): an older CLI shows a blocking warning at every start for an
 event name it does not know. Run `hooks install` again after updating Claude Code; `hooks status`
-says `partial` until then. Without those two events, a plan a person declines with Escape ends
-by the input box, and a turn that ends in an API error ends by the quiet screen, 90 seconds
-later.
+says `partial` until then. An agent update does not rewrite a host's hooks: after updating to
+agent 0.1.48, run `pdmux-agent hooks install` again on each host to add the two end events.
+
+Without those two events:
+
+- a plan a person declines with Escape ends once the input box has been back for 3 seconds;
+- a turn that ends in an API error ends when the CLI's idle notice (`Notification`,
+  `idle_prompt`) arrives, about 60 seconds later, and it reads as a normal end (`ended: stop`),
+  not a failure: without `StopFailure` nothing tells the two apart (measured on 2.1.346);
+- where no hook speaks at all after that failure, the quiet screen ends the turn 90 seconds
+  later (`source: quiet`).
 
 A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCompact` and no
 `Stop`; `PostCompact` with `trigger: manual` reads as idle.
