@@ -3353,3 +3353,142 @@ describe("[TC-PDFLOW-086] a clean-up survives a lost worker by the ordinary rule
     expect(await codeOf(h.service.continueRun(ORG, runId, OWNER, { nodeId: "reset" }))).toBe("CONTINUE_FROM_CLEANUP");
   });
 });
+
+/**
+ * Pick a shell, then build on its host beside a slow second branch; a failed build hands the run
+ * over to a person. The workflow asks for an interrupt on cancel and has a clean-up, so a hand-over
+ * can be seen to do neither.
+ */
+function handingOver(extra: Json = {}, slow = true): Json {
+  return definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell" } },
+      { id: "build", type: "host.exec", config: { command: "make" } },
+      ...(slow ? [{ id: "slow", type: "host.exec", config: { hostId: HOST, command: "sleep" } }] : []),
+      { id: "person", type: "handoff", config: { message: "The build stopped at {{ nodes.build.output.exitCode }}", localized: { de: { message: "Der Bau hielt bei {{ nodes.build.output.exitCode }}" } } } },
+      { id: "done", type: "notify", config: { title: "Built" } },
+      { id: "clean", type: "cleanup.start" },
+      { id: "reset", type: "host.exec", config: { hostId: HOST, command: "git" } },
+    ],
+    [["start", "pick"], ["pick", "build"], ...(slow ? [["pick", "slow"]] as Array<[string, string]> : []), ["build", "person", "failure"], ["build", "done"], ["clean", "reset"]],
+    { onCancel: "interrupt", ...extra },
+  );
+}
+
+/** A run of `handingOver` whose build failed with exit code 2 while the slow branch still ran. */
+async function handedOver(h: Harness, extra: Json = {}, slow = true): Promise<{ workflowId: string; runId: string }> {
+  const made = await started(h, handingOver(extra, slow));
+  const build = h.execs.findIndex((exec) => exec.command === "make");
+  await h.answer(build, { exitCode: 2, stderr: "1 error" });
+  return made;
+}
+
+describe("[TC-PDFLOW-090] a hand-over ends the run as handed over and leaves its sessions as they are", () => {
+  it("stops the other branches, gives the session back untouched, runs no clean-up, and says which step led there", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const { runId } = await handedOver(h);
+    await h.engine.interruptsSettled();
+    await Bun.sleep(20);
+
+    const run = await h.run(runId);
+    expect(run).toMatchObject({ status: "handed-over", code: null, message: null, cleanupStatus: "none" });
+    expect(run.finishedAt).not.toBeNull();
+    const steps = await h.steps(runId);
+    expect(steps.get("person")).toMatchObject({
+      status: "succeeded",
+      output: { message: "The build stopped at 2", localized: { de: { message: "Der Bau hielt bei 2" } }, from: [{ nodeId: "build", when: "failure" }] },
+    });
+    // The branch still running stops as on a cancel; nothing of the clean-up is made.
+    expect(steps.get("slow")).toMatchObject({ status: "cancelled", code: "RUN_ENDED" });
+    expect(steps.has("clean")).toBe(false);
+    // The lease goes back, and the session hears nothing: no interrupt, whatever onCancel says.
+    expect(h.dispatch.leases.size).toBe(0);
+    expect(h.dispatch.submits.filter((submit) => submit.action === "interrupt")).toEqual([]);
+    expect(h.audits.filter((entry) => entry.action === "workflow.run.handed-over").map((entry) => entry.metadata)).toEqual([{ runId, code: null }]);
+    expect(sent.map((notice) => notice.event)).toEqual(["workflow.run.started", "workflow.step.failed", "workflow.run.handed-over"]);
+    // The notice names the workflow, never the message: that stays on the run's page.
+    const notice = sent.at(-1);
+    expect(`${notice?.title} ${notice?.message}`).not.toContain("stopped at 2");
+
+    const view = await h.service.getRun(ORG, runId);
+    expect(view.status).toBe("handed-over");
+  });
+
+  it("is reached by its own path only: a build that succeeds ends the run as a success", async () => {
+    const h = await harness();
+    const { runId } = await started(h, handingOver());
+    await h.answer(h.execs.findIndex((exec) => exec.command === "make"), { exitCode: 0 });
+    await h.answer(h.execs.findIndex((exec) => exec.command === "sleep"), { exitCode: 0 });
+    expect(await h.run(runId)).toMatchObject({ status: "succeeded" });
+    expect((await h.steps(runId)).has("person")).toBe(false);
+  });
+
+  it("is not itself news: a run that only looked and handed over is announced once, as handed over", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const { runId } = await started(h, definition(
+      [{ id: "check", type: "condition", config: { left: "x", op: "eq", right: "y" } }, { id: "person", type: "handoff", config: { message: "Nothing matched" } }],
+      [["start", "check"], ["check", "person", "false"]],
+    ));
+    await Bun.sleep(20);
+    expect((await h.run(runId)).status).toBe("handed-over");
+    expect(sent.map((notice) => notice.event)).toEqual(["workflow.run.handed-over"]);
+  });
+});
+
+describe("[TC-PDFLOW-091] a handed-over run is not reopened in place, and is continued from a step", () => {
+  it("refuses a retry and a skip, and continues from the step that led to the hand-over", async () => {
+    const h = await harness();
+    // Without the second branch: one cut off by the hand-over would also run in the continued run.
+    const { runId } = await handedOver(h, {}, false);
+    const build = (await h.steps(runId)).get("build")!;
+    const revision = (await h.run(runId)).revision;
+    expect(await codeOf(h.service.retryStep(ORG, runId, build.id, OWNER, revision))).toBe("RUN_HANDED_OVER");
+    expect(await codeOf(h.service.skipStep(ORG, runId, build.id, OWNER, revision))).toBe("RUN_HANDED_OVER");
+    expect(await h.run(runId)).toMatchObject({ status: "handed-over", revision });
+
+    const view = await h.service.continueRun(ORG, runId, OWNER, { nodeId: "build" });
+    await h.drain();
+    expect(view.continuedFrom).toMatchObject({ runId, nodeId: "build" });
+    const steps = await h.steps(view.id);
+    // The old run's ending is not carried: only the pick comes over, and the build runs again.
+    expect(steps.get("pick")?.carriedFromRunId).toBe(runId);
+    expect(steps.has("person")).toBe(false);
+    expect(await h.run(view.id)).toMatchObject({ status: "running" });
+    expect(h.execs.at(-1)).toMatchObject({ command: "make" });
+  });
+});
+
+describe("[TC-PDFLOW-092] a handed-over run has ended: its place under the limits is free, also after a lost worker", () => {
+  it("lets the next queued run start", async () => {
+    const h = await harness();
+    const { workflowId, runId } = await started(h, handingOver({ concurrency: { maxRuns: 1 } }));
+    const next = await h.service.runManual(ORG, workflowId, OWNER, {});
+    await h.drain();
+    expect((await h.run(next.id)).status).toBe("queued");
+    await h.answer(h.execs.findIndex((exec) => exec.command === "make"), { exitCode: 2 });
+    expect((await h.run(runId)).status).toBe("handed-over");
+    expect((await h.run(next.id)).status, "the run behind a handed-over one did not start").toBe("running");
+  });
+
+  it("ends the run when the advance after the hand-over was lost", async () => {
+    const h = await harness();
+    // Nothing else in flight once the hand-over is written, so the sweeper takes the run for stalled.
+    const made = await started(h, handingOver({}, false));
+    const advance = h.engine.advance.bind(h.engine);
+    const lost = spyOn(h.engine, "advance").mockImplementation(async (payload) => {
+      // The worker dies once the hand-over's step is written: the advance after it is lost.
+      if ((await h.steps(made.runId)).get("person")?.status === "succeeded") return;
+      await advance(payload);
+    });
+    await h.answer(h.execs.findIndex((exec) => exec.command === "make"), { exitCode: 2 });
+    lost.mockRestore();
+    expect((await h.run(made.runId)).status).toBe("running");
+    h.jobs.splice(0);
+    h.clock.now += 3 * 60_000;
+    await h.engine.sweep();
+    await h.drain();
+    expect((await h.run(made.runId)).status).toBe("handed-over");
+  });
+});

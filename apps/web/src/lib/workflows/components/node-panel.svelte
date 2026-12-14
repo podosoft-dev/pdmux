@@ -501,8 +501,8 @@
     </div>
   {:else if spec.widget === "localized"}
     <!--
-      The approval's words in other languages: what a reader of that language sees on the card, in
-      the notification and in the run's record. An empty box shows the words above.
+      The approval's (or the hand-over's) words in other languages: what a reader of that language
+      sees on the card, in the notification and in the run's record. An empty box shows the words above.
     -->
     {@const rows = optionsOf(current.config.options)}
     <div class="grid gap-3" data-testid="workflow-field-localized">
@@ -511,11 +511,14 @@
         {@const group = `${id}-${language}`}
         <div class="grid gap-2 rounded-md border p-3" role="group" aria-labelledby={group} data-testid="workflow-language" data-language={language}>
           <p id={group} class="text-sm font-medium">{languageName(language)}</p>
-          <div class="grid gap-1.5">
-            <Label for={`${group}-title`} class="text-muted-foreground text-xs">{fieldLabel("title")}</Label>
-            <Input class="tap-target" id={`${group}-title`} value={translationOf(current.config, language, TITLE)} placeholder={text(current.config.title)} disabled={!editable}
-              oninput={(event) => setTranslation(language, TITLE, event.currentTarget.value)} data-testid="workflow-language-title" />
-          </div>
+          <!-- An approval translates its title and message; a hand-over only its message. -->
+          {#if spec.field.values?.includes("title")}
+            <div class="grid gap-1.5">
+              <Label for={`${group}-title`} class="text-muted-foreground text-xs">{fieldLabel("title")}</Label>
+              <Input class="tap-target" id={`${group}-title`} value={translationOf(current.config, language, TITLE)} placeholder={text(current.config.title)} disabled={!editable}
+                oninput={(event) => setTranslation(language, TITLE, event.currentTarget.value)} data-testid="workflow-language-title" />
+            </div>
+          {/if}
           <div class="grid gap-1.5">
             <Label for={`${group}-message`} class="text-muted-foreground text-xs">{fieldLabel("message")}</Label>
             <Textarea id={`${group}-message`} rows={2} value={translationOf(current.config, language, MESSAGE)} placeholder={text(current.config.message)} disabled={!editable}

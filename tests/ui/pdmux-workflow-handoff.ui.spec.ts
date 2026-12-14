@@ -1,0 +1,130 @@
+import { type APIRequestContext, type Page } from "@playwright/test";
+import { test, expect } from "../helpers/pdmux-test";
+import { ready } from "../helpers/hydration";
+
+/**
+ * A run a hand-over ended: the run page says so with its own word in the attention colour,
+ * shows the author's message and the step that led there, and offers continuing from a step
+ * but never a retry or a skip in place. The editor draws no handle out of the hand-over card.
+ *
+ * Geometry, not presence: the hand-over section sits in the page column above the timeline, its
+ * message wraps instead of overflowing, and nothing reaches past the screen's width.
+ *
+ * ⚠ EXCLUSIVE: a run starts only with the server-wide `workflowsEnabled` flag on. The test turns
+ * it on and puts back what it found.
+ */
+
+type Rect = { left: number; top: number; right: number; bottom: number; width: number; height: number };
+
+const MESSAGE = "The number check failed. Look at the input, fix the issue by hand, and continue the run from the check.";
+
+/** A check that cannot hold fails at `bad`, and its failure branch hands the run over. */
+const definition = (name: string): Record<string, unknown> => ({
+  schema: "pdmux.workflow/v1",
+  name,
+  inputs: [],
+  nodes: [
+    { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+    { id: "bad", type: "condition", name: "Check the number", config: { left: "not a number", op: "gt", right: "1" }, position: { x: 0, y: 110 } },
+    { id: "person", type: "handoff", name: "Ask a person", config: { message: MESSAGE }, position: { x: 0, y: 220 } },
+    { id: "done", type: "notify", name: "Say it went well", config: { title: "Checked" }, position: { x: 240, y: 220 } },
+  ],
+  edges: [
+    { id: "e1", from: "start", to: "bad", when: "success" },
+    { id: "e2", from: "bad", to: "person", when: "failure" },
+    { id: "e3", from: "bad", to: "done", when: "true" },
+  ],
+});
+
+async function withHandedOver(request: APIRequestContext, body: (workflowId: string, runId: string) => Promise<void>): Promise<void> {
+  const capabilities = (await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
+  const flagWas = capabilities.appFlags?.workflowsEnabled ?? false;
+  let workflowId = "";
+  let runId = "";
+  try {
+    expect((await request.put("/api/account/settings", { data: { workflowsEnabled: true } })).ok()).toBe(true);
+    const created = await request.post("/api/workflows", { data: { definition: definition(`run-handoff-${Date.now().toString(36)}`) } });
+    expect(created.status(), await created.text()).toBe(201);
+    workflowId = ((await created.json()) as { id: string }).id;
+    await expect
+      .poll(async () => {
+        const started = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+        if (started.status() === 202) runId = ((await started.json()) as { run: { id: string } }).run.id;
+        return started.status();
+      }, { timeout: 10_000 })
+      .toBe(202);
+    await expect
+      .poll(async () => ((await (await request.get(`/api/workflows/runs/${runId}`)).json()) as { run: { status: string } }).run.status, { timeout: 20_000 })
+      .toBe("handed-over");
+    await body(workflowId, runId);
+  } finally {
+    if (workflowId) await request.delete(`/api/workflows/${workflowId}`);
+    await request.put("/api/account/settings", { data: { workflowsEnabled: flagWas } });
+  }
+}
+
+async function rects(page: Page, ids: Record<string, string>): Promise<Record<string, Rect | null>> {
+  return page.evaluate((selectors) => {
+    const out: Record<string, Rect | null> = {};
+    for (const [key, selector] of Object.entries(selectors)) {
+      const box = document.querySelector(selector)?.getBoundingClientRect();
+      out[key] = box && (box.width > 0 || box.height > 0) ? { left: box.left, top: box.top, right: box.right, bottom: box.bottom, width: box.width, height: box.height } : null;
+    }
+    return out;
+  }, ids);
+}
+
+async function runPage(page: Page, runId: string, width: number): Promise<void> {
+  await ready(page, `/workflows/runs/${runId}`);
+  await expect(page.getByTestId("workflow-run-page")).toHaveAttribute("data-status", "handed-over");
+  const section = page.getByTestId("workflow-run-handoff");
+  await expect(section).toHaveAttribute("data-node-id", "person");
+  await expect(page.getByTestId("workflow-run-handoff-message")).toHaveText(MESSAGE);
+  await expect(page.getByTestId("workflow-run-handoff-from")).toContainText("Check the number");
+  await page.screenshot({ path: test.info().outputPath(`handoff-${width}.png`), fullPage: true });
+
+  // Its own word, in the attention colour: neither the success nor the danger chip.
+  const chip = page.getByTestId("workflow-run-status");
+  await expect(chip).toHaveAttribute("data-status", "handed-over");
+  const chipClasses = await chip.evaluate((element) => element.innerHTML);
+  expect(chipClasses).toMatch(/text-status-warning/);
+  expect(chipClasses).not.toMatch(/text-status-success|text-status-danger/);
+  await expect(page.locator('[data-testid="workflow-node"][data-node-id="person"] [data-testid="workflow-step-status"]')).toHaveAttribute("data-status", "handed-over");
+
+  const box = await rects(page, {
+    main: '[data-testid="workflow-run-main"]',
+    section: '[data-testid="workflow-run-handoff"]',
+    message: '[data-testid="workflow-run-handoff-message"]',
+    timeline: '[data-testid="workflow-run-timeline"]',
+  });
+  for (const key of ["main", "section", "message", "timeline"] as const) expect(box[key], `${key} has no box`).not.toBeNull();
+  expect(box.section!.left).toBeGreaterThanOrEqual(box.main!.left - 0.5);
+  expect(box.section!.right).toBeLessThanOrEqual(box.main!.right + 0.5);
+  expect(box.section!.bottom, "the hand-over is not above the timeline").toBeLessThanOrEqual(box.timeline!.top + 0.5);
+  expect(box.message!.right, "the message runs past its section").toBeLessThanOrEqual(box.section!.right + 0.5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+  // On the step that led there: continue, never retry or skip.
+  await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="bad"]').click();
+  await expect(page.getByTestId("workflow-step-continue")).toBeVisible();
+  await expect(page.getByTestId("workflow-step-retry")).toHaveCount(0);
+  await expect(page.getByTestId("workflow-step-skip")).toHaveCount(0);
+}
+
+test("[TC-PDWEB-153] a handed-over run says so in its own word, with the message and the way on", { tag: "@exclusive" }, async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await withHandedOver(request, async (workflowId, runId) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await runPage(page, runId, 1440);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await runPage(page, runId, 390);
+
+    // The editor: the hand-over card has no handle to draw a line out of it.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ready(page, `/workflows/${workflowId}`);
+    const card = page.locator('.svelte-flow__node[data-id="person"]');
+    await expect(card.locator('[data-testid="workflow-node"]')).toBeVisible();
+    await expect(card.locator(".svelte-flow__handle.source")).toHaveCount(0);
+    await expect(card.locator(".svelte-flow__handle.target")).toHaveCount(1);
+  });
+});

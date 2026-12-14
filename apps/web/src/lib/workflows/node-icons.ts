@@ -7,6 +7,7 @@ import KeyboardIcon from "@lucide/svelte/icons/keyboard";
 import GitBranchIcon from "@lucide/svelte/icons/git-branch";
 import ScaleIcon from "@lucide/svelte/icons/scale";
 import GlobeIcon from "@lucide/svelte/icons/globe";
+import HandHelpingIcon from "@lucide/svelte/icons/hand-helping";
 import HourglassIcon from "@lucide/svelte/icons/hourglass";
 import LogOutIcon from "@lucide/svelte/icons/log-out";
 import MessageSquareIcon from "@lucide/svelte/icons/message-square";
@@ -40,6 +41,7 @@ export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   "host.exec": TerminalIcon,
   approval: UserCheckIcon,
   notify: BellIcon,
+  handoff: HandHelpingIcon,
   condition: GitBranchIcon,
   delay: TimerIcon,
   "http.request": GlobeIcon,

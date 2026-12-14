@@ -15,7 +15,7 @@ import type { WorkflowCleanupStatus, WorkflowRunDetail } from "./types";
 type Copy = Messages["workflows"];
 
 /** The ended runs: only these can be continued. */
-const ENDED = new Set(["succeeded", "failed", "cancelled"]);
+const ENDED = new Set(["succeeded", "failed", "cancelled", "handed-over"]);
 
 /** Step names a sentence lists before it says how many more. */
 const NAMES_SHOWN = 3;

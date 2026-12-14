@@ -25,6 +25,12 @@
   links as one when the two halves put together are a file: hovering either row underlines both
   and a click opens it once. The halves are asked about as before, and ordinary wrapped text asks
   for nothing extra.
+- A workflow path can hand the run over to a person: a `handoff` node with a message (in more
+  languages if wanted) ends the run as `handed-over`, which is neither a success nor a failure.
+  Sessions are left as they are, with no interrupt, and no clean-up runs. Lists, Home, the run's
+  page and the MCP tools say it with its own word; the run's page shows the message, the steps
+  that led there and the session. Such a run is continued from a step, not tried again in place.
+  A new event, `workflow.run.handed-over`, can be sent by notification rules.
 - A workflow can have a clean-up: a `cleanup.start` entry and a few steps after it (a command, an
   HTTP request, a notice, a condition, a delay) that run in the same run after it failed or was
   cancelled, reading how it ended as `end.*`. The run's status stays as it ended; the clean-up has

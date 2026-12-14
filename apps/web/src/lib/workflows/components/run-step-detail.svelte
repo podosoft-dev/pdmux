@@ -11,7 +11,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { nodeTitle, typeLabel } from "../node-form";
-  import { decisionText, formatElapsed, stepElapsedMs, type RunSession } from "../run-model";
+  import { decisionText, formatElapsed, stepElapsedMs, stepShownStatus, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
   import SessionActions from "./session-actions.svelte";
@@ -67,7 +67,7 @@
   {:else}
     <div class="flex min-w-0 flex-wrap items-center gap-2">
       <h2 class="min-w-0 truncate text-sm font-medium" title={title}>{title}</h2>
-      {#if step}<StepStatus status={step.status} />{/if}
+      {#if step}<StepStatus status={stepShownStatus(step.status, step.nodeType)} />{/if}
       {#if elapsed !== null}<span class="text-muted-foreground text-xs tabular-nums" data-testid="workflow-step-elapsed">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
     </div>
     {#if !step}

@@ -1218,7 +1218,7 @@ const REVISION = z
   .int()
   .min(0)
   .describe("The run's revision as you last read it (workflow_run_get). A run that moved on refuses with RUN_REVISION_CHANGED and its revision now: read it again, then decide");
-const RUN_STATUSES = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled"] as const;
+const RUN_STATUSES = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled", "handed-over"] as const;
 const HOUR = z.number().int().min(0).max(23);
 const MINUTE = z.number().int().min(0).max(59);
 const SCHEDULE = z
@@ -1242,7 +1242,8 @@ const DEFINITION = z
   .describe(
     "The whole workflow document (schema, name, inputs, nodes, edges …). Read an existing one with workflow_export for the shape. A refused document comes back with details.issues, each naming its path and node: fix those and call again. To work a queue of GitHub or Jira issues, name a github or jira connection (http_connections_list) in issue.find (project, labels, author, jql for Jira, order; edges when found or none; output key, title, body, url, labels) and issue.update (issue such as {{ nodes.find.output.key }}, addLabels, removeLabels, status, comment, applied in that order) instead of http.request. " +
       "To undo or report after a run that failed or was cancelled, add one clean-up entry (type cleanup.start; config when: failed, cancelled or both, the default; timeoutSec 10-1800, default 300) with no edge into it, and steps after it: host.exec with its hostId, http.request, notify, condition or delay only. " +
-      "Its steps read {{ end.status }}, {{ end.code }}, {{ end.message }} and {{ end.nodeId }} (the step that ended the run) beside inputs and nodes; no edge joins them to the main steps.",
+      "Its steps read {{ end.status }}, {{ end.code }}, {{ end.message }} and {{ end.nodeId }} (the step that ended the run) beside inputs and nodes; no edge joins them to the main steps. " +
+      "To hand a run over to a person instead of failing it, end a path with a handoff step (config message, and localized: { ko: { message } } for more languages); nothing follows it, it is not a clean-up step, and reaching it ends the run as handed-over with its sessions left as they are and no clean-up.",
   );
 
 /**
@@ -1291,7 +1292,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_runs_list",
     {
-      description: "Recent runs, newest first, with status and revision. Read-only. needs-attention means a step stopped and waits for a decision; pending means the run waits for its start approval. A failed or cancelled run may still have cleanup.status running: it holds its place until that ends.",
+      description: "Recent runs, newest first, with status and revision. Read-only. needs-attention means a step stopped and waits for a decision; pending means the run waits for its start approval; handed-over means a handoff step ended the run for a person to take on (neither a success nor a failure). A failed or cancelled run may still have cleanup.status running: it holds its place until that ends.",
       inputSchema: {
         workflowId: WORKFLOW_ID.optional(),
         status: z.enum(RUN_STATUSES).optional(),
@@ -1303,7 +1304,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_run_get",
     {
-      description: "One run: its status, revision, inputs, every step (status, code, message, what it waits for) and the run's own copy of the definition. Read-only. Read it before any change to the run: those take the revision. cleanup.status says how the clean-up after a failed or cancelled run went (none, running, succeeded, failed, cancelled, timed-out) without changing the run's status; steps with cleanup: true are its steps.",
+      description: "One run: its status, revision, inputs, every step (status, code, message, what it waits for) and the run's own copy of the definition. Read-only. Read it before any change to the run: those take the revision. cleanup.status says how the clean-up after a failed or cancelled run went (none, running, succeeded, failed, cancelled, timed-out) without changing the run's status; steps with cleanup: true are its steps. A handed-over run's handoff step has output.message (and output.localized), and output.from: the steps whose edges led there.",
       inputSchema: { runId: RUN_ID },
     },
     ({ runId }) => call(() => gateway.workflowRunGet(runId)),
@@ -1399,7 +1400,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     "workflow_run_continue",
     {
       description:
-        "Continue a run that ended (succeeded, failed or cancelled) from one of its steps, as a NEW run; the old run is not changed. " +
+        "Continue a run that ended (succeeded, failed, cancelled or handed-over) from one of its steps, as a NEW run; the old run is not changed. " +
         "The new run uses the old run's definition and inputs. Carried over, and not run again: every step that finished in the old run " +
         "(succeeded, skipped, or failed with a failure branch the run went on from) and does not come after nodeId; its output is kept for the " +
         "templates that read it, and a session it picked is taken again now. nodeId and every step after it run again. " +
@@ -1454,7 +1455,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_step_retry",
     {
-      description: "Try a step that stopped the run again: one that needs attention, or the failure that ended it. A CLI start that already typed its command is checked on screen first rather than typed twice. Once the run's clean-up ran it is refused (CLEANUP_RAN): continue the run with workflow_run_continue instead.",
+      description: "Try a step that stopped the run again: one that needs attention, or the failure that ended it. A CLI start that already typed its command is checked on screen first rather than typed twice. Once the run's clean-up ran it is refused (CLEANUP_RAN), and a handed-over run is refused (RUN_HANDED_OVER): continue the run with workflow_run_continue instead.",
       inputSchema: { runId: RUN_ID, stepId: STEP_ID, revision: REVISION },
     },
     ({ runId, stepId, revision }) => call(() => gateway.workflowStepRetry(runId, stepId, revision)),
@@ -1462,7 +1463,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_step_skip",
     {
-      description: "Pass over a step that stopped the run; the run goes on past it. An approval step is refused (APPROVAL_NEEDS_PERSON): skipping one is deciding it.",
+      description: "Pass over a step that stopped the run; the run goes on past it. An approval step is refused (APPROVAL_NEEDS_PERSON): skipping one is deciding it. A handed-over run is refused (RUN_HANDED_OVER): a person has it now.",
       inputSchema: { runId: RUN_ID, stepId: STEP_ID, revision: REVISION },
     },
     ({ runId, stepId, revision }) => call(() => gateway.workflowStepSkip(runId, stepId, revision)),

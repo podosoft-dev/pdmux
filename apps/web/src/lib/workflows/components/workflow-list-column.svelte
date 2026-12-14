@@ -48,7 +48,7 @@
   /** A quiet tone for the state: red only for what went wrong, the attention hue for what asks. */
   function tone(status: string | null): string {
     if (status === "failed") return "text-status-danger";
-    if (status === "needs-attention" || status === "pending") return "text-status-warning";
+    if (status === "needs-attention" || status === "pending" || status === "handed-over") return "text-status-warning";
     return "text-muted-foreground";
   }
 </script>

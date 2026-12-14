@@ -73,5 +73,6 @@
       {:else if data.elapsed}<span class="text-muted-foreground truncate text-xs tabular-nums" data-testid="workflow-node-elapsed">{data.elapsed}</span>{/if}
     </div>
   {:else if detail}<p class="text-muted-foreground min-w-0 truncate text-xs" title={detail} data-testid="workflow-node-detail">{detail}</p>{/if}
-  <Handle type="source" position={Position.Bottom} class="!bg-muted-foreground !size-2.5" />
+  <!-- A hand-over ends the run: no handle to draw a line out of it. -->
+  {#if !data.end}<Handle type="source" position={Position.Bottom} class="!bg-muted-foreground !size-2.5" />{/if}
 </div>

@@ -4,7 +4,7 @@
  * itself owns (selection, measured size) is carried over by id so a rebuild does not
  * deselect or re-measure anything.
  */
-import { CLEANUP_ENTRY_TYPE, cleanupNodeIds, edgeConditions, isTriggerType, type WorkflowDefinition } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, cleanupNodeIds, edgeConditions, HANDOFF_TYPE, isTriggerType, type WorkflowDefinition } from "@pdmux/core";
 import type { Edge, Node } from "@xyflow/svelte";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { IssueIndex } from "./graph";
@@ -23,6 +23,8 @@ export type WorkflowNodeData = {
   root?: boolean;
   /** A node of the clean-up graph, which runs after the run ended. */
   cleanup?: boolean;
+  /** Nothing follows it: a hand-over ends the run. */
+  end?: boolean;
   problems: number;
   /** A run's step status, when the canvas shows a run; absent while editing. */
   status?: string;
@@ -93,6 +95,7 @@ export function toFlowNodes(
         trigger: isTriggerType(node.type),
         ...(isTriggerType(node.type) || node.type === CLEANUP_ENTRY_TYPE ? { root: true } : {}),
         ...(cleanup.has(node.id) ? { cleanup: true } : {}),
+        ...(node.type === HANDOFF_TYPE ? { end: true } : {}),
         problems: issues.byNode.get(node.id)?.length ?? 0,
         ...(statuses ? { run: true } : {}),
         ...(mark?.status ? { status: mark.status } : {}),

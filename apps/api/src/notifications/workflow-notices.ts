@@ -288,6 +288,7 @@ const RUN_COPY = {
   "workflow.run.failed": "failed",
   "workflow.run.cancelled": "cancelled",
   "workflow.run.needs-attention": "needsAttention",
+  "workflow.run.handed-over": "handedOver",
 } as const satisfies Record<NonNullable<ReturnType<typeof runEventOf>>, keyof NoticeCopy["workflow"]["run"]>;
 
 /** A sentence, then the error code that ended it when there is one. */
@@ -295,13 +296,17 @@ function withCode(sentence: string, code: string | null, template: string): stri
   return code ? `${sentence} ${fill(template, { code })}` : sentence;
 }
 
-function runEventOf(status: WorkflowRunStatus): "workflow.run.started" | "workflow.run.succeeded" | "workflow.run.failed" | "workflow.run.cancelled" | "workflow.run.needs-attention" | null {
+function runEventOf(
+  status: WorkflowRunStatus,
+): "workflow.run.started" | "workflow.run.succeeded" | "workflow.run.failed" | "workflow.run.cancelled" | "workflow.run.needs-attention" | "workflow.run.handed-over" | null {
   switch (status) {
     case "running": return "workflow.run.started";
     case "succeeded": return "workflow.run.succeeded";
     case "failed": return "workflow.run.failed";
     case "cancelled": return "workflow.run.cancelled";
     case "needs-attention": return "workflow.run.needs-attention";
+    // The run's own words stay on its page: the notice names the workflow, as a failure's does.
+    case "handed-over": return "workflow.run.handed-over";
     default: return null;
   }
 }

@@ -5,7 +5,7 @@
  * Pure, so the rules are unit-tested without a browser; the run view, the status cards
  * and the approval inbox all read a run through these and never decide it twice.
  */
-import { approvalOptionLabel, approvalWords, sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
+import { approvalOptionLabel, approvalWords, HANDOFF_TYPE, handoffMessage, sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { ApprovalOption, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
 
@@ -38,6 +38,14 @@ export function stepTone(status: string | undefined): "active" | "bad" | "done" 
   if (status === "running" || status === "waiting" || status === "queued") return "active";
   if (status === "succeeded") return "done";
   return "quiet";
+}
+
+/**
+ * The status word a step is drawn with. A hand-over step that ran says what it did, the run's
+ * own word, rather than "succeeded": its card, its timeline row and its detail agree with the run.
+ */
+export function stepShownStatus(status: string, nodeType: string | undefined): string {
+  return nodeType === HANDOFF_TYPE && status === "succeeded" ? "handed-over" : status;
 }
 
 /** The newest step of each node — a retry or a second pass makes more than one. Steps arrive oldest first. */
@@ -151,6 +159,50 @@ export function sessionOfNode(definition: Pick<WorkflowDefinition, "nodes" | "ed
   const pickId = node.type === "session.pick" ? node.id : WORKFLOW_NODE_TYPES[node.type]?.session ? sessionNodeOf(definition, node) : null;
   if (!pickId) return null;
   return sessionFromOutput(latestSteps(steps).get(pickId)?.output ?? null);
+}
+
+/** What a handed-over run's page says about the hand-over. */
+export interface HandoffView {
+  nodeId: string;
+  /** The author's message in the reader's language; empty when it rendered to nothing. */
+  message: string;
+  /** The steps whose edges led to the hand-over, and the branch each took. */
+  from: Array<{ nodeId: string; when: string }>;
+  /** The session the work was on, for a person to pick it up; null when the run held none. */
+  session: RunSession | null;
+}
+
+/**
+ * The hand-over that ended `run`, read off its step: the engine wrote the message, its
+ * translations and where it came from into the step's output. Null for any other run.
+ *
+ * The session is the one the step that led there worked on, else the one pick before the
+ * hand-over. The run gave it back untouched, so it is where a person continues.
+ */
+export function handoffOf(
+  run: { status: string; steps: readonly WorkflowStepView[] },
+  definition: Pick<WorkflowDefinition, "nodes" | "edges"> | null,
+  locale: string,
+): HandoffView | null {
+  if (run.status !== "handed-over") return null;
+  const step = run.steps.findLast((candidate) => !candidate.cleanup && !candidate.carriedFromRunId && candidate.nodeType === HANDOFF_TYPE && candidate.status === "succeeded");
+  if (!step) return null;
+  const raw = Array.isArray(step.output?.from) ? (step.output.from as unknown[]) : [];
+  const from = raw.flatMap((entry) => {
+    const edge = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
+    return typeof edge.nodeId === "string" && typeof edge.when === "string" ? [{ nodeId: edge.nodeId, when: edge.when }] : [];
+  });
+  let session: RunSession | null = null;
+  if (definition) {
+    for (const edge of from) {
+      session = sessionOfNode(definition, run.steps, edge.nodeId);
+      if (session) break;
+    }
+    const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
+    const pickId = !session && node ? sessionNodeOf(definition, node) : null;
+    if (pickId) session = sessionFromOutput(latestSteps(run.steps).get(pickId)?.output ?? null);
+  }
+  return { nodeId: step.nodeId, message: handoffMessage(step.output, locale).trim(), from, session };
 }
 
 /** The session a run holds most recently, for a status card: the newest pick that chose one. */
@@ -341,13 +393,17 @@ export function decisionText(
 
 /**
  * Which status chip a run or a step wears (docs/DESIGN.md "Status"). A person is waiting to be
- * asked (`pending`, `waiting`) or has paused it: warning. Under way: info. Failed or stopped
- * for a person to look at: danger. Done: success. Cancelled and skipped are quiet.
+ * asked (`pending`, `waiting`), has paused it, or was handed the run (`handed-over`): warning.
+ * Under way: info. Failed or stopped for a person to look at: danger. Done: success. Cancelled
+ * and skipped are quiet.
+ *
+ * ⚠ A HAND-OVER IS NEITHER DONE NOR FAILED. The run ended on purpose, and a person takes it
+ * from here: the attention hue, never the success or the danger one.
  */
 export function statusKind(status: string | undefined): "success" | "warning" | "danger" | "info" | "idle" {
   if (status === "succeeded") return "success";
   if (status === "failed" || status === "needs-attention") return "danger";
-  if (status === "pending" || status === "waiting" || status === "paused") return "warning";
+  if (status === "pending" || status === "waiting" || status === "paused" || status === "handed-over") return "warning";
   if (status === "running" || status === "queued") return "info";
   return "idle";
 }

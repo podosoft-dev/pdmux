@@ -57,6 +57,7 @@ async function everyNotice(send: (request: NotifyRequest) => Promise<unknown>): 
   workflows.run(RUN, "failed", "EXIT_NONZERO");
   workflows.run(RUN, "cancelled", null);
   workflows.run(RUN, "needs-attention", "SESSION_LOST");
+  workflows.run(RUN, "handed-over", null);
   workflows.stepFailed(RUN, FAILED, "EXIT_NONZERO");
   workflows.approval(RUN, ASK, ASK.output);
   workflows.approval(RUN, START, START.output);

@@ -50,6 +50,7 @@ interface Fixture {
   /** Each audited request: its action and what it named. */
   audited: Array<{ action: string; target: unknown }>;
   handle(path: string, body: string, headers?: Record<string, string>): Promise<Response>;
+  get(path: string): Promise<Response>;
 }
 
 const fixtures: Fixture[] = [];
@@ -130,6 +131,7 @@ async function fixture(): Promise<Fixture> {
   const made: Fixture = {
     db, root, service, state, queued, armed, audited,
     handle: (path, body, headers = {}) => app.handle(new Request(`http://localhost${path}`, { method: "POST", body, headers: { "content-type": "application/json", ...headers } })),
+    get: (path) => app.handle(new Request(`http://localhost${path}`)),
   };
   fixtures.push(made);
   return made;
@@ -326,5 +328,31 @@ describe("[TC-PDFLOW-087] a person stops a run's clean-up through its own route"
     f.state.session = { user: { id: "member", name: "Member", role: "user" }, session: { activeOrganizationId: ORG } };
     expect((await f.handle(`/workflows/runs/${run?.id}/cleanup/stop`, "")).status).toBe(403);
     expect((await runs.findOneOrFail({ where: { id: run?.id ?? "" } })).cleanupStatus).toBe("running");
+  });
+});
+
+describe("[TC-PDFLOW-093] runs handed over to a person are listed by their own status", () => {
+  it("filters the runs list by handed-over, and still refuses a status nobody has", async () => {
+    const f = await fixture();
+    const workflow = await f.service.create(ORG, { id: "owner", name: "Owner", canManage: true }, {
+      schema: WORKFLOW_SCHEMA,
+      name: "Hands over",
+      inputs: [],
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {}, position: at },
+        { id: "person", type: "handoff", config: { message: "Look at the build" }, position: at },
+      ],
+      edges: [{ id: "e1", from: "start", to: "person", when: "success" }],
+    });
+    expect((await f.handle(`/workflows/${workflow.id}/runs`, "{}")).status).toBe(202);
+    expect((await f.handle(`/workflows/${workflow.id}/runs`, "{}")).status).toBe(202);
+    const runs = f.db.getRepository(WorkflowRun);
+    const [first] = await runs.find({ order: { createdAt: "ASC" } });
+    await runs.update({ id: first?.id ?? "" }, { status: "handed-over" });
+
+    const listed = await f.get("/workflows/runs?status=handed-over");
+    expect(listed.status).toBe(200);
+    expect(((await listed.json()) as { runs: Array<{ id: string; status: string }> }).runs.map((run) => [run.id, run.status])).toEqual([[first?.id, "handed-over"]]);
+    expect((await f.get("/workflows/runs?status=handed")).status).toBe(400);
   });
 });

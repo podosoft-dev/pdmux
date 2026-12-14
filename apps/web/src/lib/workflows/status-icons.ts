@@ -4,6 +4,7 @@ import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
 import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
 import CircleDashedIcon from "@lucide/svelte/icons/circle-dashed";
 import CirclePauseIcon from "@lucide/svelte/icons/circle-pause";
+import HandHelpingIcon from "@lucide/svelte/icons/hand-helping";
 import CircleXIcon from "@lucide/svelte/icons/circle-x";
 import ClockIcon from "@lucide/svelte/icons/clock";
 import HourglassIcon from "@lucide/svelte/icons/hourglass";
@@ -30,6 +31,8 @@ const STATUS_ICONS: Readonly<Record<string, LucideIcon>> = {
   cancelled: BanIcon,
   skipped: SkipForwardIcon,
   paused: CirclePauseIcon,
+  // Drawn as the hand-over node is (`node-icons.ts`).
+  "handed-over": HandHelpingIcon,
 };
 
 export function statusIcon(status: string): LucideIcon {

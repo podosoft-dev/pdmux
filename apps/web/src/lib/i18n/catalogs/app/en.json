@@ -1727,7 +1727,8 @@
       "succeeded": "Succeeded",
       "failed": "Failed",
       "cancelled": "Cancelled",
-      "paused": "Paused"
+      "paused": "Paused",
+      "handed-over": "Handed over to a person"
     },
     "errors": {
       "WORKFLOWS_DISABLED": "Workflows are turned off on this server.",
@@ -1749,6 +1750,7 @@
       "RUN_REVISION_CHANGED": "The run moved on while you were looking. It has been read again; check it and try again.",
       "STEP_STARTED": "That step has started and can no longer be changed.",
       "STEP_NOT_RETRYABLE": "Only the step that stopped the run can be tried again or skipped.",
+      "RUN_HANDED_OVER": "A run handed over to a person is not tried again or skipped. Continue it from a step instead.",
       "STEP_NOT_FOUND": "That step is no longer in the run.",
       "NODE_NOT_FOUND": "That step is no longer in the run.",
       "NODE_BRANCHES": "This step branches on its outcome. Change the steps around it in the workflow instead.",
@@ -2097,6 +2099,9 @@
       }
     },
     "typeFields": {
+      "handoff": {
+        "message": "Message for whoever takes over"
+      },
       "agent.answer": {
         "text": "Text to type",
         "submit": "Press Enter after typing"
@@ -2199,6 +2204,10 @@
         "label": "Ask an AI to decide",
         "description": "Runs the Claude Code CLI once on a host, headless, and takes the answer it picks as the branch. The CLI must be installed and signed in there. Each run costs model usage."
       },
+      "handoff": {
+        "label": "Hand over to a person",
+        "description": "Ends the run as handed over, with a message for whoever takes it on. Sessions stay as they are and no clean-up runs."
+      },
       "cleanup.start": {
         "label": "Clean-up",
         "description": "Runs its own steps after the run failed or was cancelled."
@@ -2245,6 +2254,7 @@
       "CLEANUP_NOT_ROOT": "Nothing may lead into the clean-up.",
       "CLEANUP_CROSSES": "A connection may not join the clean-up and the run's own steps.",
       "CLEANUP_KIND": "A clean-up runs only commands, HTTP requests, notices, conditions and delays.",
+      "HANDOFF_IS_END": "A hand-over ends the run, so nothing can follow it.",
       "CLEANUP_HOST_REQUIRED": "A command in the clean-up names its host.",
       "TEMPLATE_END_OUTSIDE_CLEANUP": "Only a clean-up step can read how the run ended (end).",
       "TEMPLATE_UNKNOWN_END": "How the run ended has status, code, message and nodeId only."
@@ -2329,7 +2339,8 @@
       "failed": "Failed",
       "skipped": "Skipped",
       "cancelled": "Cancelled",
-      "needs-attention": "Needs attention"
+      "needs-attention": "Needs attention",
+      "handed-over": "Handed over"
     },
     "elapsed": {
       "seconds": "{s}s",
@@ -2478,6 +2489,11 @@
       "continuedByMore": "and {count} more",
       "carried": "Carried",
       "carriedMark": "Carried over from the run this one continues; not run again",
+      "handoff": {
+        "title": "Handed over to a person",
+        "from": "Came here from {steps}",
+        "noMessage": "The hand-over left no message."
+      },
       "carriedFrom": "Carried over from the run of {time}; not run again.",
       "carriedFromGone": "Carried over from an earlier run; not run again.",
       "cleanup": {
@@ -2635,6 +2651,7 @@
       "workflowRunFailed": "A workflow run failed.",
       "workflowRunCancelled": "A workflow run was cancelled or rejected.",
       "workflowRunNeedsAttention": "A workflow run paused because a step's outcome needs a person.",
+      "workflowRunHandedOver": "A workflow run ended by handing its work over to a person.",
       "workflowStepFailed": "A workflow step failed.",
       "workflowApprovalRequested": "A workflow waits for a decision. The notification's buttons open a page where a signed-in owner or administrator confirms one choice.",
       "workflowApprovalDecided": "Somebody decided a workflow approval.",
@@ -3052,6 +3069,7 @@
     "workflow_run_failed": "Workflow run failed",
     "workflow_run_cancelled": "Workflow run cancelled",
     "workflow_run_needs-attention": "Workflow run needs a person",
+    "workflow_run_handed-over": "Workflow run handed over to a person",
     "workflow_run_cancel": "Cancelled a workflow run",
     "workflow_run_pause": "Paused a workflow run",
     "workflow_run_resume": "Resumed a workflow run",

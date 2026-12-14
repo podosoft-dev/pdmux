@@ -229,6 +229,13 @@ export const CLEANUP_TIMEOUT_SEC = { default: 300, min: 10, max: 1_800 } as cons
 /** What a clean-up step reads as `{{ end.* }}`. */
 export const CLEANUP_END_KEYS = ['status', 'code', 'message', 'nodeId'] as const;
 
+/**
+ * The hand-over: a step that ends the run as `handed-over`, which is neither a success nor a
+ * failure. The run gives its sessions back as they are (nothing is interrupted, no key is
+ * pressed) for a person to take on, and no clean-up runs. Nothing follows it.
+ */
+export const HANDOFF_TYPE = 'handoff';
+
 export const WORKFLOW_HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type WorkflowHttpMethod = (typeof WORKFLOW_HTTP_METHODS)[number];
 /** A connection's name, which a definition names it by so it survives an export to another server. */
@@ -382,6 +389,16 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		},
 		branches: (config) => optionIds(config.options),
 	},
+	// HANDOFF_TYPE: what the person who takes over reads on the run's page, in their language when
+	// the author wrote it in more than one, as an approval's words are.
+	handoff: {
+		trigger: false,
+		session: false,
+		fields: {
+			message: { kind: 'template', required: true, maxLength: 4_000 },
+			localized: { kind: 'localized', values: ['message'], maxLength: WORKFLOW_LANGUAGE_LIMIT },
+		},
+	},
 	notify: {
 		trigger: false,
 		session: false,
@@ -498,7 +515,7 @@ export function jsonStrings(value: unknown): string[] {
 /** The conditions an edge leaving `node` may carry. */
 export function edgeConditions(node: Pick<WorkflowNode, 'type' | 'config'>): string[] {
 	const spec = WORKFLOW_NODE_TYPES[node.type];
-	if (!spec) return [];
+	if (!spec || node.type === HANDOFF_TYPE) return [];
 	if (spec.trigger || node.type === CLEANUP_ENTRY_TYPE) return ['success'];
 	return [...BASE_CONDITIONS, ...(spec.branches?.(node.config) ?? [])];
 }
@@ -561,6 +578,7 @@ export function cleanupLimitMs(entry: Pick<WorkflowNode, 'config'>): number {
 export function cleanupKindRefusal(type: string): string | null {
 	if (CLEANUP_STEP_TYPES.includes(type)) return null;
 	if (type === 'approval') return 'A clean-up cannot ask a person: it runs after the run has ended. Use notify to tell someone instead';
+	if (type === HANDOFF_TYPE) return 'A clean-up runs after the run has ended, so it cannot hand the run over. Use notify to tell someone instead';
 	if (type.startsWith('session.') || type.startsWith('agent.') || type === 'lease.release') {
 		return type === 'agent.judge'
 			? `A clean-up runs ${CLEANUP_STEP_TYPES.join(', ')}; agent.judge is not one of them`
@@ -939,6 +957,8 @@ function parseNode(value: unknown, index: number, issues: Issues): WorkflowNode 
 	if (spec.trigger && (value.timeoutMs !== undefined || retry !== undefined || value.onError !== undefined)) {
 		issues.add(path, 'FIELD_INVALID', 'A trigger has no timeout, retry or onError', at);
 	}
+	// `continue` would follow success edges a hand-over cannot have, and end the run as a success.
+	if (type === HANDOFF_TYPE && value.onError !== undefined) issues.add(`${path}.onError`, 'FIELD_INVALID', 'A hand-over has no onError: nothing follows it', at);
 	return {
 		id,
 		type,
@@ -1019,7 +1039,9 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 		if (!to) issues.add(`${path}.to`, 'EDGE_UNKNOWN_NODE', `No node ${edge.to}`, at);
 		if (!from || !to) return;
 		if (isTriggerType(to.type)) issues.add(`${path}.to`, 'TRIGGER_NOT_ROOT', 'Nothing leads into a trigger', { edgeId: edge.id, nodeId: to.id });
-		if (!edgeConditions(from).includes(edge.when)) {
+		if (from.type === HANDOFF_TYPE) {
+			issues.add(`${path}.from`, 'HANDOFF_IS_END', 'A hand-over ends the run; nothing follows it', { edgeId: edge.id, nodeId: from.id });
+		} else if (!edgeConditions(from).includes(edge.when)) {
 			issues.add(`${path}.when`, 'EDGE_BAD_CONDITION', `An edge from ${from.type} is one of ${edgeConditions(from).join(', ')}`, { edgeId: edge.id, nodeId: from.id });
 		}
 		const pair = `${edge.from}\u0000${edge.to}\u0000${edge.when}`;

@@ -6,6 +6,7 @@ import { AddWorkflows1792600000000 } from "../migrations/1792600000000-AddWorkfl
 import { AddWorkflowRunStartedViaKey1792660000000 } from "../migrations/1792660000000-AddWorkflowRunStartedViaKey";
 import { AddWorkflowRunContinue1792710000000 } from "../migrations/1792710000000-AddWorkflowRunContinue";
 import { AddWorkflowRunCleanup1792720000000 } from "../migrations/1792720000000-AddWorkflowRunCleanup";
+import { AddWorkflowRunHandedOver1792730000000 } from "../migrations/1792730000000-AddWorkflowRunHandedOver";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 
 function recordingRunner(queries: string[]): QueryRunner {
@@ -105,5 +106,21 @@ describe("workflow migration", () => {
       'ALTER TABLE "workflow_runs" DROP COLUMN "cleanupDeadlineAt"',
       'ALTER TABLE "workflow_runs" DROP COLUMN "cleanupStatus"',
     ]);
+  });
+
+  it("[TC-PDFLOW-089] lets a run end handed over, and gives such runs back to the older code as cancelled", async () => {
+    const up: string[] = [];
+    await new AddWorkflowRunHandedOver1792730000000().up(recordingRunner(up));
+    expect(up).toEqual([
+      'ALTER TABLE "workflow_runs" DROP CONSTRAINT "CHK_workflow_runs_status"',
+      `ALTER TABLE "workflow_runs" ADD CONSTRAINT "CHK_workflow_runs_status" CHECK ("status" IN ('pending', 'queued', 'running', 'paused', 'needs-attention', 'succeeded', 'failed', 'cancelled', 'handed-over'))`,
+    ]);
+
+    const down: string[] = [];
+    await new AddWorkflowRunHandedOver1792730000000().down(recordingRunner(down));
+    // A row the older check refuses would stop the constraint from being put back.
+    expect(down[0]).toBe(`UPDATE "workflow_runs" SET "status" = 'cancelled' WHERE "status" = 'handed-over'`);
+    expect(down.at(-1)).toContain(`'failed', 'cancelled'))`);
+    expect(down.at(-1)).not.toContain("handed-over");
   });
 });

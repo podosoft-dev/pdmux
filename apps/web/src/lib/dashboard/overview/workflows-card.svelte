@@ -20,6 +20,7 @@
     failed: "text-status-danger",
     "needs-attention": "text-status-warning",
     paused: "text-status-warning",
+    "handed-over": "text-status-warning",
     running: "text-status-info",
   };
 </script>

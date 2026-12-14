@@ -12,6 +12,8 @@ import {
   cleanupRunsAfter,
   compareCondition,
   connectionRequestUrl,
+  followedEdges,
+  HANDOFF_TYPE,
   hasBranchEdge,
   hostInWorkflowScope,
   httpMethodHasBody,
@@ -142,7 +144,7 @@ export const CANCEL_INTERRUPT_MS = 10_000;
 const CANCEL_INTERRUPT_AGENT_MS = 8_000;
 /** The newest changes a run keeps on its record; the audit log has every one. */
 const CHANGES_KEPT = 200;
-const FINAL_RUN: readonly WorkflowRunStatus[] = ["succeeded", "failed", "cancelled"];
+const FINAL_RUN: readonly WorkflowRunStatus[] = ["succeeded", "failed", "cancelled", "handed-over"];
 /** How a clean-up's open steps are closed when it ends. */
 const CLEANUP_CLOSE: Record<Exclude<WorkflowCleanupStatus, "none" | "running">, { code: string; message: string }> = {
   succeeded: { code: "CLEANUP_ENDED", message: "The clean-up ended before this step finished" },
@@ -1080,6 +1082,14 @@ export class WorkflowEngine {
     if (!run || run.status !== "running") return;
     const { definition } = await this.runDefinition(run);
     const steps = await this.repos.steps.find({ where: { runId } });
+    // ⚠ A HAND-OVER ENDS THE RUN WHERE IT STANDS. Branches still under way stop as on a cancel,
+    // but the sessions go back untouched: no interrupt, whatever the workflow's onCancel says.
+    // It is the end a path chose, so it comes before a failure another branch left unhandled.
+    const handed = steps.find((step) => !step.cleanup && !step.carriedFromRunId && step.nodeType === HANDOFF_TYPE && step.status === "succeeded");
+    if (handed) {
+      await this.finishRun(run, "handed-over", null, null, undefined, handed.nodeId);
+      return;
+    }
     const states = new Map<string, StepState>();
     for (const step of steps) states.set(step.nodeId, { phase: phaseOf(step.status), branch: step.branch });
     const frontier = workflowFrontier(definition, states);
@@ -1451,6 +1461,10 @@ export class WorkflowEngine {
    */
   private async expectRecoverable(run: WorkflowRun, step: WorkflowStep, expected: number): Promise<WorkflowStep[]> {
     this.expectRevision(run, expected);
+    // A person has the run now; reopening it would type into the sessions under their hands.
+    if (run.status === "handed-over") {
+      throw new AppException("RUN_HANDED_OVER", "This run was handed over to a person; continue it from a step instead", 409, { revision: run.revision });
+    }
     // ⚠ A CLEAN-UP CLOSES THE RUN FOR GOOD. It undid what the run did; reopening the run would
     // go on from a state the clean-up has taken away. A continue starts a new run instead.
     if (run.cleanupStatus !== "none") {
@@ -1712,6 +1726,8 @@ export class WorkflowEngine {
         return this.condition(run, node);
       case "delay":
         return this.delay(node, step);
+      case HANDOFF_TYPE:
+        return this.handoff(run, definition, node);
       case "http.request":
         return this.httpRequest(run, node, step);
       case "issue.find":
@@ -2569,6 +2585,21 @@ export class WorkflowEngine {
     const compared = compareCondition(left.value, op, right.value);
     if (!compared.ok) return fail(compared.code, compared.message);
     return done("succeeded", { branch: compared.value ? "true" : "false", output: { result: compared.value } });
+  }
+
+  /**
+   * A hand-over: what the person who takes over reads, rendered as an approval's words are, and
+   * which steps led here. The run's advance ends the run `handed-over` once this has finished.
+   */
+  private async handoff(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<StepResult> {
+    const message = await this.render(run, String(node.config.message ?? ""));
+    if (!message.ok) return message.result;
+    const localized = await this.localizedWords(run, node.config.localized);
+    if (!localized.ok) return localized.result;
+    const steps = await this.repos.steps.find({ where: { runId: run.id, cleanup: false } });
+    const states = new Map<string, StepState>(steps.map((step) => [step.nodeId, { phase: phaseOf(step.status), branch: step.branch }] as const));
+    const from = followedEdges(definition, states).filter((edge) => edge.to === node.id).map((edge) => ({ nodeId: edge.from, when: edge.when }));
+    return done("succeeded", { output: { message: message.value, ...(localized.value ? { localized: localized.value } : {}), from } });
   }
 
   private delay(node: WorkflowNode, step: WorkflowStep): StepResult {

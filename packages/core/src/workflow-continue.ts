@@ -16,6 +16,9 @@
  * is refused (`BRANCH_OPEN`) rather than run without being asked for. Continuing from a
  * step before both runs them.
  *
+ * ⚠ A HAND-OVER IS NOT CARRIED. It was how the old run ended; a branch that reaches it again
+ * in the new run is open (`BRANCH_OPEN`) unless the new run starts before it.
+ *
  * ⚠ THE CLEAN-UP IS NOT CARRIED. Its steps ran after the old run ended, for that end; the new
  * run has a clean-up of its own if it ends that way too. A run does not continue from a
  * clean-up step (`NODE_IN_CLEANUP`).
@@ -23,7 +26,7 @@
  * ⚠ PURE ON PURPOSE, like `workflowFrontier`: the engine refuses with it before anything
  * is written, and the run screen says what will be carried and what runs again from it.
  */
-import { cleanupNodeIds, isTriggerType, nodeTemplateTexts, sessionNodeOf, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowNode } from './workflow-definition.js';
+import { cleanupNodeIds, HANDOFF_TYPE, isTriggerType, nodeTemplateTexts, sessionNodeOf, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowNode } from './workflow-definition.js';
 import { takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
 import { renderTemplate, type TemplateContext } from './workflow-template.js';
 
@@ -87,7 +90,9 @@ function phaseOf(status: string): StepState['phase'] {
  * Whether the old run's step for `node` is one the new run takes over: it finished, and the
  * run went on from it. A cancelled step did not finish; an unhandled failure ended the run.
  */
-function carries(definition: Pick<WorkflowDefinition, 'edges'>, node: WorkflowNode, step: ContinueSourceStep): boolean {
+function carries(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>, node: WorkflowNode, step: ContinueSourceStep): boolean {
+	// The old run's hand-over was its end; carried, it would end the new run before it starts.
+	if (node.type === HANDOFF_TYPE) return false;
 	if (step.status === 'succeeded' || step.status === 'skipped') return true;
 	if (step.status !== 'failed') return false;
 	return !takenEdges(definition, node, { phase: 'failed', branch: step.branch ?? null }).unhandled;

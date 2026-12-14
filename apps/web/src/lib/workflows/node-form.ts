@@ -16,6 +16,7 @@ import {
   approvalWords,
   CLEANUP_ENTRY_TYPE,
   eventNamesProgram,
+  handoffMessage,
   hostInWorkflowScope,
   installedPrograms,
   sessionNodeOf,
@@ -425,6 +426,9 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
       return approvalWords(config, locale).title ?? "";
     case "notify":
       return text(config.title);
+    case "handoff":
+      // The message in the reader's language, as the run page shows it.
+      return handoffMessage(config, locale).replace(/\s+/g, " ");
     case "condition": {
       const op = (copy.values.op as Record<string, string>)[text(config.op)] ?? text(config.op);
       return [text(config.left), op, text(config.right)].filter(Boolean).join(" ");

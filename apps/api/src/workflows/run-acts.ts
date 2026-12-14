@@ -24,6 +24,8 @@ const LOOKS: Readonly<Record<string, (config: Record<string, unknown>) => boolea
   "agent.judge": () => true,
   // GET is safe by HTTP's own definition; every other method may change the other side.
   "http.request": (config) => config.method === "GET",
+  // It changes nothing anywhere: the run's end, which it causes, is announced on its own.
+  handoff: () => true,
 };
 
 /** Whether running `node` does something a person would want to hear a run is doing. */

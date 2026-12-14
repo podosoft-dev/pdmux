@@ -92,7 +92,11 @@ export class WorkflowVersion {
   createdAt!: Date;
 }
 
-export type WorkflowRunStatus = "pending" | "queued" | "running" | "paused" | "needs-attention" | "succeeded" | "failed" | "cancelled";
+/**
+ * `handed-over`: a hand-over step ended the run for a person to take on. Neither a success nor a
+ * failure: no clean-up runs, and its sessions were given back as they were.
+ */
+export type WorkflowRunStatus = "pending" | "queued" | "running" | "paused" | "needs-attention" | "succeeded" | "failed" | "cancelled" | "handed-over";
 
 /** What a person did to a run, as the run keeps it: ids and setting names, never a value. */
 export interface WorkflowRunChange {

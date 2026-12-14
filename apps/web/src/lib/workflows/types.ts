@@ -5,7 +5,8 @@
  */
 import type { WorkflowDefinition, WorkflowNode } from "@pdmux/core";
 
-export type WorkflowRunStatus = "pending" | "queued" | "running" | "paused" | "needs-attention" | "succeeded" | "failed" | "cancelled";
+/** `handed-over`: a hand-over step ended the run for a person to take on; neither a success nor a failure. */
+export type WorkflowRunStatus = "pending" | "queued" | "running" | "paused" | "needs-attention" | "succeeded" | "failed" | "cancelled" | "handed-over";
 
 export interface WorkflowSummary {
   id: string;

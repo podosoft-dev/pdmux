@@ -95,6 +95,7 @@ fills in a form for it.
 | `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`; branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author` |
 | `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `status` (`from`, `to`), `comment` (`id`, `url`) |
 | `cleanup.start` | the clean-up's entry: what follows it runs after the run failed or was cancelled (§5.3). `when` is `failed`, `cancelled` or `both` (the default); `timeoutSec` bounds the whole clean-up (10 to 1800, 300 by default) | `status`, `code`, `message`, `nodeId`: how the run ended |
+| `handoff` | ends the run as `handed-over`: a person takes the work on from here (§5.4). `message` (a template, up to 4000 characters) says what to do, and `localized` adds it in other languages (`{ ko: { message } }`), as an approval's words. Nothing follows it (`HANDOFF_IS_END`), it has no `onError`, and it is not a clean-up step | `message`, `localized`, `from`: the steps whose edges led there and the branch each took |
 
 An approval is read by whoever answers it, in their language. Its author writes the words once
 and may add them in other languages, by language code: `localized` on the node
@@ -490,7 +491,7 @@ the bound, its answer not awaited: the turn may still stop). The audit row `work
 
 ### 5.2 Continuing an ended run from a step
 
-A run that ended — `succeeded`, `failed` or `cancelled` — can be continued from one of its steps.
+A run that ended — `succeeded`, `failed`, `cancelled` or `handed-over` — can be continued from one of its steps.
 Continuing makes a **new run**; the ended run is never reopened or changed. (Trying a step again,
 §5.1, is the other way and reopens a failed run.)
 
@@ -578,6 +579,35 @@ same definition.
 - **Recorded.** `workflow.run.cleanup` with the run and the outcome when a clean-up ends, and
   `workflow.run.cleanup.stop` when a person stops one. There are no new event kinds: a failed
   clean-up step is announced as any failed step is.
+
+### 5.4 Handing a run over to a person
+
+Some paths should not fail the run and should not pretend it succeeded: an issue the workflow
+cannot finish, a CLI that asked something no rule answers. Such a path ends in a `handoff` node,
+and the run ends **`handed-over`**: neither a success nor a failure.
+
+- **The definition.** A `handoff` has a `message` and, like an approval, `localized` words in other
+  languages. No edge leaves it (`HANDOFF_IS_END`) and it takes no `onError`. A clean-up cannot hand
+  over (`CLEANUP_KIND`): the run has already ended there.
+- **What reaching it does.** The step renders the message, records it with its translations and
+  `from` (each step whose edge led there, with the branch it took), and the run ends `handed-over`
+  with no code or message of its own. A hand-over decides the run even when another branch failed
+  unhandled at the same time. Branches still in progress stop as on a cancel (`RUN_ENDED`), but the
+  cancel's `onCancel` does not act: **sessions are left exactly as they are**, with no interrupt
+  and no keys, and their leases are given back so a person can pick them up. **No clean-up runs.**
+- **What it announces.** Audit `workflow.run.handed-over` and the event `workflow.run.handed-over`
+  (severity warning). The notice names the workflow only; the message, which can carry step output,
+  stays on the run's page.
+- **What comes next.** A handed-over run is not tried again or skipped in place
+  (`RUN_HANDED_OVER`, 409); it is continued from a step (§5.2). The hand-over itself is never
+  carried into the new run, so a continued run ends by its own path. Continuing from a step after
+  the one that failed into the hand-over is refused (`CONTINUE_NOT_READY`): continue from the
+  failed step.
+- **Limits.** It has ended: its place under the owner's limit and the workflow's `maxRuns` is
+  free at once, and it is kept and deleted as any ended run.
+- **On screen.** Lists, Home and the run's page say "Handed over to a person" in the attention
+  colour, and the run's page shows the message, the steps that led there and the session to open.
+  The MCP run tools say `handed-over`.
 
 ## 6. Safety
 
@@ -676,7 +706,7 @@ change a person made to a run (`workflow.run.update`·`delete`·`insert`·`pause
 `workflow.run.step.retry`·`skip`: the step and node ids, the names of the settings changed, the
 revision); continuing a run (`workflow.run.continue`: the old run, the node and the new run); a
 clean-up's end (`workflow.run.cleanup`: the run and the outcome) and a person stopping one
-(`workflow.run.cleanup.stop`).
+(`workflow.run.cleanup.stop`). A run a hand-over ended is `workflow.run.handed-over`.
 **Never** a prompt, an input value, a webhook body or a command's arguments — each can carry a
 secret, and an audit trail that records secrets is a second place they leak from.
 

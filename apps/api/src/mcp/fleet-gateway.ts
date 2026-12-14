@@ -184,7 +184,7 @@ export interface FleetWorkflowTools {
   nameOf: (userId: string) => Promise<string | null>;
 }
 
-const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled"];
+const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled", "handed-over"];
 
 /**
  * A whole fleet's view of pdmux, assembled from the same services the dashboard's

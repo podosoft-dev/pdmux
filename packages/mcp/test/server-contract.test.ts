@@ -969,6 +969,23 @@ describe("[TC-PDMCP-114] the workflow tools tell an AI about the clean-up after 
   });
 });
 
+describe("[TC-PDMCP-115] the workflow tools tell an AI about handing a run over to a person", () => {
+  it("[TC-PDMCP-115] says how to end a path with a hand-over, how a run says it, and that only a continue goes on from it", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    const describe = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";
+    const definition = JSON.stringify(tools.find((tool) => tool.name === "workflow_create")?.inputSchema);
+    expect(definition).toMatch(/end a path with a handoff step \(config message, and localized/);
+    expect(definition).toMatch(/ends the run as handed-over with its sessions left as they are and no clean-up/);
+    expect(describe("workflow_runs_list")).toMatch(/handed-over means a handoff step ended the run for a person/);
+    expect(describe("workflow_run_get")).toMatch(/output\.from: the steps whose edges led there/);
+    expect(describe("workflow_run_continue")).toMatch(/succeeded, failed, cancelled or handed-over/);
+    expect(describe("workflow_step_retry")).toMatch(/RUN_HANDED_OVER/);
+    expect(describe("workflow_step_skip")).toMatch(/RUN_HANDED_OVER/);
+    const list = tools.find((tool) => tool.name === "workflow_runs_list")?.inputSchema as { properties?: { status?: { enum?: string[] } } };
+    expect(list.properties?.status?.enum).toContain("handed-over");
+  });
+});
+
 describe("[TC-PDFLOW-061] a cancel through a fleet token may interrupt the AI CLIs", () => {
   it("[TC-PDFLOW-061] passes interrupt through when given, and nothing when not, so the workflow's setting decides", async () => {
     const { client, gateway } = await connectFleet("operate");

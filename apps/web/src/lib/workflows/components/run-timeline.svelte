@@ -16,7 +16,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { nodeTitle, typeLabel } from "../node-form";
   import { changeText, timelineEvents } from "../run-changes";
-  import { formatElapsed, stepElapsedMs } from "../run-model";
+  import { formatElapsed, stepElapsedMs, stepShownStatus } from "../run-model";
   import { stepSaid } from "../error-words";
   import { formatFlowClock } from "../time";
   import type { WorkflowRunChange, WorkflowStepView } from "../types";
@@ -104,7 +104,7 @@
             {#if step.carriedFromRunId}
               <span class="text-muted-foreground shrink-0 text-2xs" title={copy.runView.carriedMark} data-testid="workflow-timeline-carried">{copy.runView.carried}</span>
             {:else if elapsed !== null}<span class="text-muted-foreground shrink-0 text-2xs tabular-nums">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
-            <StepStatus status={step.status} />
+            <StepStatus status={stepShownStatus(step.status, step.nodeType)} />
           </Button>
         </li>
         {/if}

@@ -6,8 +6,9 @@
    * `cleanup` offers the clean-up's entry, which a workflow has at most once and which
    * nothing leads into either. `only` narrows the list to the kinds that may follow where
    * the step goes: after a clean-up step, the few a clean-up runs, with a line saying why.
+   * `ends` is off on an edge too: a hand-over put between two steps would have one after it.
    */
-  import { CLEANUP_ENTRY_TYPE, isTriggerType } from "@pdmux/core";
+  import { CLEANUP_ENTRY_TYPE, HANDOFF_TYPE, isTriggerType } from "@pdmux/core";
   import { Button } from "#lib/components/ui/button/index.js";
   import { getI18n } from "#lib/i18n/index.js";
   import { NODE_TYPE_ORDER } from "../graph";
@@ -17,15 +18,17 @@
   let {
     triggers = true,
     cleanup = false,
+    ends = true,
     only = null,
     onPick,
-  }: { triggers?: boolean; cleanup?: boolean; only?: readonly string[] | null; onPick: (type: string) => void } = $props();
+  }: { triggers?: boolean; cleanup?: boolean; ends?: boolean; only?: readonly string[] | null; onPick: (type: string) => void } = $props();
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
   const GROUPS = ["triggers", "session", "agent", "host", "issues", "flow", "cleanup"] as const;
   function offered(type: string): boolean {
     if (only) return only.includes(type);
     if (type === CLEANUP_ENTRY_TYPE) return cleanup;
+    if (type === HANDOFF_TYPE) return ends;
     return triggers || !isTriggerType(type);
   }
   const groups = $derived(

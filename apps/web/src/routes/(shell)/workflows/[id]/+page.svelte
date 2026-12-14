@@ -16,7 +16,7 @@
   import { page } from "$app/state";
   import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { CLEANUP_ENTRY_TYPE, SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
+  import { CLEANUP_ENTRY_TYPE, HANDOFF_TYPE, SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
   import { toast } from "svelte-sonner";
   import HistoryIcon from "@lucide/svelte/icons/history";
   import PenLineIcon from "@lucide/svelte/icons/pen-line";
@@ -144,9 +144,10 @@
 
   /**
    * What "Add node" offers: the clean-up's entry while the workflow has none; after a selected
-   * clean-up step, only the kinds a clean-up runs.
+   * clean-up step, only the kinds a clean-up runs. Nothing goes after a hand-over: with one
+   * selected, the new node is added on its own.
    */
-  const addAfter = $derived(editor.selected && editor.node(editor.selected) ? editor.selected : undefined);
+  const addAfter = $derived(editor.selected && editor.node(editor.selected) && editor.node(editor.selected)?.type !== HANDOFF_TYPE ? editor.selected : undefined);
   const addKinds = $derived(kindsAfter(editor.draft, addAfter));
   const addCleanup = $derived(canAddCleanup(editor.draft));
 

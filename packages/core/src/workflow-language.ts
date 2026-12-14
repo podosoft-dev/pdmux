@@ -51,3 +51,11 @@ export function approvalWords(output: unknown, locale: string | null | undefined
 		message: text(words.message) ?? (typeof record.message === 'string' ? record.message : ''),
 	};
 }
+
+/**
+ * What a hand-over says to a reader of `locale`, from its step's output: the message the author
+ * wrote in that language, else the one it was written with. Empty when the step has none yet.
+ */
+export function handoffMessage(output: unknown, locale: string | null | undefined): string {
+	return approvalWords(output, locale).message;
+}

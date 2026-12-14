@@ -12,6 +12,10 @@
    * run. Every request names the revision this page read, and a refusal because the run
    * moved on reads it again. The graph and the timeline mark what a person changed.
    *
+   * A HAND-OVER SAYS WHAT A PERSON TAKES ON. A run a hand-over ended shows the author's message,
+   * the steps that led there and the session the work was on. It is not tried again or skipped
+   * in place; it is continued from a step.
+   *
    * THE CLEAN-UP IS ITS OWN GROUP. A run that failed or was cancelled may run its clean-up
    * graph after it ended; the run's status stays as it ended, and the clean-up's steps and
    * outcome are listed under the timeline, apart from the run's own. A person may stop one
@@ -40,6 +44,7 @@
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import ArrowUpToLineIcon from "@lucide/svelte/icons/arrow-up-to-line";
   import ArrowDownToLineIcon from "@lucide/svelte/icons/arrow-down-to-line";
+  import HandHelpingIcon from "@lucide/svelte/icons/hand-helping";
   import type { WorkflowDefinition } from "@pdmux/core";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import ListToggle from "#lib/workflows/components/list-toggle.svelte";
@@ -55,7 +60,7 @@
   import { workflowsApi } from "#lib/workflows/api.js";
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
   import NodePanel from "#lib/workflows/components/node-panel.svelte";
-  import { nodeTitle } from "#lib/workflows/node-form.js";
+  import { edgeConditionLabel, nodeTitle } from "#lib/workflows/node-form.js";
   import { changedNodes, editableNodes, interruptNotices, recoverableStep } from "#lib/workflows/run-changes.js";
   import type { NodeRunMark } from "#lib/workflows/canvas-model.js";
   import ApprovalCard from "#lib/workflows/components/approval-card.svelte";
@@ -65,7 +70,7 @@
   import SessionActions from "#lib/workflows/components/session-actions.svelte";
   import WorkflowCanvas from "#lib/workflows/components/workflow-canvas.svelte";
   import { indexIssues } from "#lib/workflows/graph.js";
-  import { approvalOfStep, cleanupTone, currentSteps, formatElapsed, isRunActive, latestSteps, nodeStates, runElapsedMs, sessionOfNode, splitCleanupSteps } from "#lib/workflows/run-model.js";
+  import { approvalOfStep, cleanupTone, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus } from "#lib/workflows/run-model.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
   import type { WorkflowRunDetail } from "#lib/workflows/types.js";
   import { workflowError } from "#lib/workflows/wording.js";
@@ -147,7 +152,7 @@
       const state = states.get(node.id);
       if (!state && !changed.has(node.id)) continue;
       out.set(node.id, {
-        status: state?.status ?? null,
+        status: state ? stepShownStatus(state.status, node.type) : null,
         elapsed: state?.elapsedMs == null ? null : formatElapsed(state.elapsedMs, copy.elapsed),
         changed: changed.has(node.id),
         carried: Boolean(latest.get(node.id)?.carriedFromRunId),
@@ -182,6 +187,16 @@
     return from.createdAt ? fmt(copy.runView.continuedFrom, { time: formatFlowDateTime(from.createdAt, i18n.locale), step }) : fmt(copy.runView.continuedFromGone, { step });
   });
   const continuedBy = $derived(run.continuedBy ?? []);
+  const handoff = $derived(handoffOf(run, definition, i18n.locale));
+  // Each step that led there, with the branch it took when that was not its plain success.
+  const handoffFrom = $derived.by(() => {
+    if (!handoff || handoff.from.length === 0) return null;
+    const steps = handoff.from.map(({ nodeId, when }) => {
+      const source = definition?.nodes.find((node) => node.id === nodeId);
+      return when === "success" ? titleOf(nodeId) : `${titleOf(nodeId)} (${edgeConditionLabel(source, when, copy, i18n.locale)})`;
+    });
+    return fmt(copy.runView.handoff.from, { steps: steps.join(", ") });
+  });
   const carriedText = $derived.by(() => {
     if (!focusStep?.carriedFromRunId) return null;
     const time = run.continuedFrom?.runId === focusStep.carriedFromRunId ? run.continuedFrom.createdAt : null;
@@ -419,6 +434,17 @@
           <a class="hover:text-foreground underline-offset-4 hover:underline" href={`/workflows/runs/${encodeURIComponent(newest.id)}`}>{fmt(copy.runView.continuedBy, { time: formatFlowDateTime(newest.createdAt, i18n.locale) })}</a>
           {#if continuedBy.length > 1}<span>{" "}{fmt(copy.runView.continuedByMore, { count: continuedBy.length - 1 })}</span>{/if}
         </p>
+      {/if}
+      {#if handoff}
+        <!-- The run's end, in the attention hue: a person takes it from here. -->
+        <section class="bg-card grid min-w-0 shrink-0 gap-2 rounded-lg border p-3" aria-labelledby="workflow-run-handoff-title" data-testid="workflow-run-handoff" data-node-id={handoff.nodeId}>
+          <h2 id="workflow-run-handoff-title" class="text-status-warning flex min-w-0 items-center gap-1.5 text-sm font-medium">
+            <HandHelpingIcon class="size-4 shrink-0" aria-hidden="true" /><span class="truncate">{copy.runView.handoff.title}</span>
+          </h2>
+          <p class={["text-sm break-words whitespace-pre-line select-text", !handoff.message && "text-muted-foreground"]} data-testid="workflow-run-handoff-message">{handoff.message || copy.runView.handoff.noMessage}</p>
+          {#if handoffFrom}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-run-handoff-from">{handoffFrom}</p>{/if}
+          {#if handoff.session}<SessionActions session={handoff.session} />{/if}
+        </section>
       {/if}
       {#if (run.message || run.code) && !active}
         <p class={["shrink-0 text-sm", run.status === "failed" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-run-message">

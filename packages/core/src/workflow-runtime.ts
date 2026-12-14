@@ -6,7 +6,7 @@
  * the same rows and gets the same answer, and the run screen can draw dead branches
  * from the same function.
  */
-import { edgeConditions, isTriggerType, type ConditionOperator, type WorkflowDefinition, type WorkflowNode } from './workflow-definition.js';
+import { edgeConditions, isTriggerType, type ConditionOperator, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from './workflow-definition.js';
 
 export type StepPhase = 'active' | 'succeeded' | 'failed' | 'skipped' | 'paused';
 
@@ -49,6 +49,22 @@ export function takenEdges(definition: Pick<WorkflowDefinition, 'edges'>, node: 
 		if (named.length > 0) return { edges: named.map((edge) => edge.id), unhandled: false };
 	}
 	return { edges: out.filter((edge) => edge.when === 'success').map((edge) => edge.id), unhandled: false };
+}
+
+/**
+ * The edges a run has followed so far: for each step that settled, the edges it took. A step
+ * still under way has taken none. The run screen draws these, and a hand-over records the ones
+ * that led into it.
+ */
+export function followedEdges(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>, states: ReadonlyMap<string, StepState>): WorkflowEdge[] {
+	const followed: WorkflowEdge[] = [];
+	for (const node of definition.nodes) {
+		const state = states.get(node.id);
+		if (!state) continue;
+		const taken = new Set(takenEdges(definition, node, state).edges);
+		for (const edge of definition.edges) if (taken.has(edge.id)) followed.push(edge);
+	}
+	return followed;
 }
 
 /** Kahn's order; the definition was checked acyclic before it was stored. */
