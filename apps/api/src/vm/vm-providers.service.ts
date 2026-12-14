@@ -2,6 +2,7 @@ import { X509Certificate } from "node:crypto";
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
 import { IsNull, LessThan, type Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
+import { assertStorable } from "../common/text-cut";
 import { HostVm } from "./host-vm.entity";
 import { ProxmoxDriver } from "./proxmox/proxmox.driver";
 import {
@@ -168,6 +169,7 @@ export class VmProvidersService {
   }
 
   async create(organizationId: string, input: VmProviderInput): Promise<VmProviderView> {
+    assertStorable({ ...input });
     const name = input.name || (await this.freeName(organizationId, nameFromAddress(input.baseUrl)));
     if (await this.providers.findOne({ where: { organizationId, name } })) {
       throw new AppException("VM_PROVIDER_NAME_TAKEN", "A provider with this name already exists", 409);
@@ -189,6 +191,7 @@ export class VmProvidersService {
 
   /** A blank `tokenSecret` keeps the stored one: the screen never had it to send back. */
   async update(organizationId: string, id: string, patch: Partial<VmProviderInput>): Promise<VmProviderView> {
+    assertStorable({ ...patch });
     const row = await this.row(organizationId, id);
     const merged: VmProviderInput = { ...inputOf(row), ...patch, kind: row.kind };
     if (merged.name !== row.name && await this.providers.findOne({ where: { organizationId, name: merged.name } })) {

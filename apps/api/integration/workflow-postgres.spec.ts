@@ -15,16 +15,72 @@ import { beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DataSource, type DataSourceOptions } from "typeorm";
-import { WORKFLOW_SCHEMA } from "@pdmux/core";
+import { WORKFLOW_JSON_DEPTH, WORKFLOW_SCHEMA } from "@pdmux/core";
 import type { AuditEntry } from "../src/audit/audit-events";
 import { AutomationSlot } from "../src/automation/automation-slot.entity";
 import { AutomationSlots } from "../src/automation/automation-slots";
 import { AppException } from "../src/common/app-exception";
+import { AiProgram } from "../src/ai-programs/ai-program.entity";
+import { AiProgramsService } from "../src/ai-programs/ai-programs.service";
+import { AgentTokensService } from "../src/agents/agent-tokens.service";
+import { HttpConnection } from "../src/http-connections/http-connection.entity";
+import { HttpConnectionsService } from "../src/http-connections/http-connections.service";
+import { IntegrationConnection } from "../src/integrations/integration-connection.entity";
+import { CloudflareClient } from "../src/integrations/cloudflare.client";
+import { CloudflareService } from "../src/integrations/cloudflare.service";
+import { HostConnector } from "../src/integrations/host-connector.entity";
+import { ServiceExposure } from "../src/integrations/service-exposure.entity";
+import { UserMcpKey } from "../src/mcp/user-mcp-key.entity";
+import { UserMcpKeysService } from "../src/mcp/user-mcp-keys.service";
+import { PrefsService } from "../src/prefs/prefs.service";
+import { HostMcpKey } from "../src/mcp/host-mcp-key.entity";
+import { HostMcpKeysService } from "../src/mcp/host-mcp-keys.service";
+import { HostVm } from "../src/vm/host-vm.entity";
+import { VmProvider } from "../src/vm/vm-provider.entity";
+import { VmProvidersService } from "../src/vm/vm-providers.service";
+import { dto } from "../src/common/dto";
+import { CreateHostDto } from "../src/hosts/dto/create-host.dto";
+import { UpdateHostDto } from "../src/hosts/dto/update-host.dto";
+import { CreateHostGitRootDto } from "../src/hosts/dto/host-git-root.dto";
+import { CreateHostServiceDto } from "../src/hosts/dto/host-service.dto";
+import { HostGitRootsService } from "../src/hosts/host-git-roots.service";
+import { HostServicesService } from "../src/hosts/host-services.service";
+import { FileTransferEntry } from "../src/file-transfers/file-transfer.entity";
+import { UserHostPref } from "../src/prefs/user-host-pref.entity";
+import { UserLayout } from "../src/prefs/user-layout.entity";
 import { createAppDataSource, createDataSourceOptions } from "../src/database/app-data-source";
 import { FLEET_SETTING_DEFAULTS } from "../src/fleet/fleet-settings";
 import type { EgressResponse, EgressSender } from "../src/http-connections/http-egress";
 import type { ResolvedConnection } from "../src/http-connections/http-connections.service";
 import { ISSUE_FIELD_MAX } from "../src/issue-trackers/issue-detail";
+import { SQL } from "bun";
+import { MemoryEventBus } from "@podosoft/podokit-runtime";
+import { AgentIngestService } from "../src/agents/agent-ingest.service";
+import { AgentRegistryService } from "../src/agents/agent-registry.service";
+import { AuditService } from "../src/audit/audit.service";
+import { SessionAutomation } from "../src/automation/session-automation.entity";
+import { SessionDispatch } from "../src/automation/session-dispatch.entity";
+import { SessionDispatchService, type DispatchCaller } from "../src/automation/session-dispatch.service";
+import { ClaimsService } from "../src/claims/claims.service";
+import { WorkClaim } from "../src/claims/work-claim.entity";
+import { FleetSetting } from "../src/fleet/fleet-setting.entity";
+import { FleetSettingsService } from "../src/fleet/fleet-settings.service";
+import { GitBlobBufferService } from "../src/git/git-blob-buffer.service";
+import { GitDetailService } from "../src/git/git-detail.service";
+import { GitIngestService } from "../src/git/git-ingest.service";
+import { RepoCommit } from "../src/git/repo-commit.entity";
+import { RepoRef } from "../src/git/repo-ref.entity";
+import { Repo } from "../src/git/repo.entity";
+import { HostGitRoot } from "../src/hosts/host-git-root.entity";
+import { HostService } from "../src/hosts/host-service.entity";
+import { Host } from "../src/hosts/host.entity";
+import { HostsService } from "../src/hosts/hosts.service";
+import { MetricsService } from "../src/metrics/metrics.service";
+import { HostMetricSample } from "../src/metrics/host-metric-sample.entity";
+import { NotifyService } from "../src/notify/notify-service";
+import { HostEvents } from "../src/pdmux/host-events";
+import { fakeAgentReleases } from "../src/testing/fake-agent-releases";
+import { FakeStorage } from "../src/testing/fake-storage";
 import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "../src/workflows/workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "../src/workflows/workflow.entity";
 import { WorkflowsService, type WorkflowActor } from "../src/workflows/workflows.service";
@@ -407,5 +463,523 @@ describe("[TC-PDFLOW-432] a webhook whose body carries a lone surrogate starts i
     expect(body).toEqual({ title: "a\ufffdb", tail: "\ufffd" });
     expect(JSON.stringify(body)).not.toMatch(LONE_SURROGATE);
     expect((await h.run(run.id)).status).toBe("pending");
+  });
+});
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The rest of the database: text that comes from outside the product (a host's agent, a hook, a chat) and text a cut
+// of ours splits. PostgreSQL refuses a NUL in a text column and a lone surrogate in `jsonb`; SQLite accepts both.
+// ---------------------------------------------------------------------------------------------------------------------
+
+const NUL_CHAR = "\u0000";
+const GUID = "11111111-1111-4111-8111-111111111111";
+const SHA_A = "a".repeat(40);
+const SHA_B = "b".repeat(40);
+const BAD = (word: string): string => `${word[0]}${NUL_CHAR}${word.slice(1)}`;
+const SURROGATE = (word: string): string => `${word[0]}\ud800${word.slice(1)}`;
+const CLEAN = (word: string): string => `${word[0]}\ufffd${word.slice(1)}`;
+const clean = (value: unknown): boolean => !/\u0000/.test(JSON.stringify(value)) && !LONE_SURROGATE.test(JSON.stringify(value));
+
+async function frames() {
+  const db = await migrated();
+  const settings = new FleetSettingsService(db.getRepository(FleetSetting));
+  const hosts = new HostsService(db.getRepository(Host), db.getRepository(HostService), db.getRepository(HostGitRoot), settings, fakeAgentReleases(), db);
+  const git = new GitIngestService(db.getRepository(Repo), db.getRepository(RepoRef), db.getRepository(RepoCommit), new GitDetailService(new FakeStorage().asStorage()), new GitBlobBufferService());
+  const ingest = new AgentIngestService(
+    hosts, new MetricsService(db.getRepository(HostMetricSample)), git, settings, new HostEvents(new MemoryEventBus()), new AgentRegistryService(),
+    { ackRepoPaths: async () => 0, ackAllRepos: async () => 0 } as never, { settle: () => 0 } as never, { settle: () => 0 } as never,
+  );
+  const host = await hosts.create(`personal:${randomUUID().slice(0, 8)}`, { label: `h-${randomUUID().slice(0, 8)}` });
+  return { db, hosts, ingest, host };
+}
+
+describe("[TC-PDFLOW-446] an approver's name cut at 255 units keeps a whole character in the lease's grants, on PostgreSQL", () => {
+  it("stores the grants of a name that has an emoji at the cut", async () => {
+    const db = await migrated();
+    const { host } = await frames();
+    const slots = new AutomationSlots(db, db.getRepository(AutomationSlot), () => Date.now(), () => undefined);
+    const holderId = randomUUID();
+    expect(await slots.claim([{ resource: `host:${host.id}:session:${randomUUID()}`, organizationId: host.organizationId, hostId: host.id, kind: "lease", holderId, ownerId: "u", expiresAt: new Date(Date.now() + 60_000) }])).toBe(true);
+    const name = `${"x".repeat(254)}\u{1F600}tail`;
+    const result = await slots.attachGrants(holderId, { runId: randomUUID(), names: ["Bash"], by: { id: "approver", name } });
+    expect(result.ok).toBe(true);
+    const stored = await slots.byHolder(holderId, "lease");
+    const kept = stored?.grants?.by[0]?.name ?? "";
+    // 255 characters, the emoji whole: a cut by UTF-16 unit would have left half of it.
+    expect(kept).toBe(`${"x".repeat(254)}\u{1F600}`);
+    expect(JSON.stringify(stored?.grants)).not.toMatch(LONE_SURROGATE);
+  });
+});
+
+describe("[TC-PDFLOW-447] a host's agent frames with a NUL or a lone surrogate are stored, on PostgreSQL", () => {
+  it("stores a heartbeat, a hello and an update status, cleaned", async () => {
+    const { db, ingest, host } = await frames();
+    const heartbeat = (word: (w: string) => string): unknown => ({ type: "heartbeat", heartbeat: { ts: 1_700_000_000, resource: { cpuPct: 1 },
+      sessions: [{ name: word("main"), backend: "tmux", tmuxId: "$1", attached: 1, windows: 1, activity: { state: "waiting", source: "hook", ask: { kind: "tool", text: word("run it"), questions: [{ text: word("Q"), options: [{ label: word("L") }] }] } } }],
+      usage: [{ provider: "claude", account: word("me"), processes: 1, ts: 1, windows: [] }], diagnostics: [{ level: "warn", code: "X", message: word("diag") }],
+      cloudflared: { state: "failed", version: word("1.0"), errorCode: "E" }, hookState: { checkedAt: 1, programs: [{ id: "claude", state: word("installed"), version: "2" }] } } });
+    for (const word of [BAD, SURROGATE]) expect((await ingest.handle(host.id, heartbeat(word))).ok).toBe(true);
+    const row = await db.getRepository(Host).findOneOrFail({ where: { id: host.id } });
+    expect(JSON.stringify(row.lastHeartbeat)).toContain("\ufffd");
+    expect(clean(row.lastHeartbeat) && clean(row.hookState)).toBe(true);
+    const hello = (word: (w: string) => string): unknown => ({ type: "hello", hello: { protocolVersion: 1, agentVersion: word("0.1.47"), hostname: "h", address: word("10.0.0.1"), os: word("linux"), arch: word("amd64"), capabilities: ["metrics"],
+      connectors: { cloudflared: false }, terminal: { nativeSessions: false, screenProtocol: 0 }, aiPrograms: { checkedAt: 1, programs: [{ id: word("claude"), version: word("1.0"), models: [word("opus")] }] } } });
+    for (const word of [BAD, SURROGATE]) expect((await ingest.handle(host.id, hello(word))).ok).toBe(true);
+    const hello1 = await db.getRepository(Host).findOneOrFail({ where: { id: host.id } });
+    expect([hello1.agentVersion, hello1.os, hello1.arch, hello1.agentAddress]).toEqual([CLEAN("0.1.47"), CLEAN("linux"), CLEAN("amd64"), CLEAN("10.0.0.1")]);
+    expect(clean(hello1.aiPrograms)).toBe(true);
+    for (const word of [BAD, SURROGATE]) {
+      const update = { type: "updateStatus", update: { commandId: GUID, phase: "failed", progressPct: 5, currentVersion: word("0.1.46"), targetVersion: word("0.1.47"), code: word("C"), message: word("msg"), shellPanes: 0, sessionPanes: 0 } };
+      expect((await ingest.handle(host.id, update)).ok).toBe(true);
+    }
+    expect(clean((await db.getRepository(Host).findOneOrFail({ where: { id: host.id } })).lastUpdate)).toBe(true);
+  });
+});
+
+describe("[TC-PDFLOW-448] a repository frame with a NUL in its text is stored, not dropped, on PostgreSQL", () => {
+  it("stores the checkout, its refs and its commits, cleaned", async () => {
+    const { db, ingest, host } = await frames();
+    const frame = (word: (w: string) => string): unknown => ({ type: "repos", ts: 1_700_000_000, repos: [{ path: `/srv/${word("repo")}`, name: word("repo"), ts: 1_700_000_000,
+      head: { branch: word("main"), sha: SHA_A, detached: false, upstream: null }, refs: [{ name: word("main"), kind: "local", sha: SHA_A, upstream: word("origin/main") }],
+      commits: [{ sha: SHA_A, parents: [SHA_B], refs: [word("HEAD -> main")], author: word("Ann"), date: 1_700_000_000, subject: word("subject") }] }] });
+    expect((await ingest.handle(host.id, frame(BAD))).ok).toBe(true);
+    const repo = await db.getRepository(Repo).findOneOrFail({ where: { hostId: host.id } });
+    expect([repo.path, repo.name, repo.headBranch]).toEqual([`/srv/${CLEAN("repo")}`, CLEAN("repo"), CLEAN("main")]);
+    const commit = await db.getRepository(RepoCommit).findOneOrFail({ where: { repoId: repo.id } });
+    expect([commit.author, commit.subject, commit.refs]).toEqual([CLEAN("Ann"), CLEAN("subject"), [CLEAN("HEAD -> main")]]);
+    expect((await db.getRepository(RepoRef).findOneOrFail({ where: { repoId: repo.id } })).name).toBe(CLEAN("main"));
+    const remote = { type: "repos", ts: 1_700_000_001, repos: [{ path: `/srv/${BAD("repo")}`, name: "r", ts: 1_700_000_001, partial: true, remote: { checkedAt: 5, refs: [{ name: SURROGATE("main"), sha: SHA_A, kind: "branch" }], error: BAD("e") } }] };
+    expect((await ingest.handle(host.id, remote)).ok).toBe(true);
+    const after = await db.getRepository(Repo).findOneOrFail({ where: { id: repo.id } });
+    expect(after.remoteError).toBe(CLEAN("e"));
+    expect(clean(after.remoteRefs)).toBe(true);
+  });
+});
+
+describe("[TC-PDFLOW-449] a session's dispatch answer and work claim with a NUL or a lone surrogate are stored, on PostgreSQL", () => {
+  it("settles a dispatch with an agent's code, message, lines and activity", async () => {
+    const { db, host } = await frames();
+    const ORG_D = host.organizationId;
+    const clock = { now: Date.now() };
+    const service = new SessionDispatchService(
+      { dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
+      new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now),
+      { async get() { return { id: host.id, organizationId: ORG_D, enabled: true, agentVersion: "0.1.47" } as Host; } },
+      { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: false }) },
+      { isConnected: () => true, terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, dispatch: true }), sendToHost: () => true },
+      { async enqueue() {} },
+      async () => true,
+      () => clock.now,
+    );
+    const caller: DispatchCaller = { id: "u", name: "Owner", via: "web" };
+    const target = { backend: "native" as const, sessionKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
+    await service.setEnabled(ORG_D, host.id, target, true, caller);
+    for (const word of [BAD, SURROGATE]) {
+      const row = await service.submit({ organizationId: ORG_D, hostId: host.id, target, action: "screen", request: {}, caller: { ...caller, id: "reader" } });
+      await db.getRepository(SessionDispatch).update({ id: row.id }, { status: "sent" });
+      await service.settle(host.id, { commandId: row.id, code: "OK", message: word("message"), lines: [word("line")], activity: { state: word("idle"), source: "hook" } } as never);
+      const stored = await db.getRepository(SessionDispatch).findOneOrFail({ where: { id: row.id } });
+      expect(stored.status).not.toBe("sent");
+      expect([stored.message, stored.lines, stored.activity?.state]).toEqual([CLEAN("message"), [CLEAN("line")], CLEAN("idle")]);
+    }
+    // A request a workflow built from an issue's text is cleaned; what a person typed is refused (TC-PDHOST-064).
+    const sent = await service.submit({ organizationId: ORG_D, hostId: host.id, target, action: "send", request: { text: BAD("text"), submit: true }, caller: { ...caller, via: "flow" } });
+    expect(clean((await db.getRepository(SessionDispatch).findOneOrFail({ where: { id: sent.id } })).request)).toBe(true);
+  });
+
+  it("stores a claim whose branch, issue and paths a session worded with a NUL or a lone surrogate", async () => {
+    const { db, host } = await frames();
+    const ref = { hostId: host.id, backend: "native" as const, sessionKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
+    const claims = new ClaimsService(db.getRepository(WorkClaim), { get: async () => ({ id: host.id, label: "l", lastHeartbeat: { sessions: [{ name: "s", backend: "native", sessionId: ref.sessionKey, attached: 0, windows: 0 }] } }), labels: async () => new Map() } as never, { publishClaimsChanged() {} }, null);
+    await claims.set(host.organizationId, ref, { repo: "acme/app", branch: BAD("branch"), issue: BAD("issue"), paths: [`src/${SURROGATE("dir")}`], stage: "implement" } as never);
+    const row = await db.getRepository(WorkClaim).findOneOrFail({ where: { hostId: host.id } });
+    expect([row.branch, row.issue, row.paths]).toEqual([CLEAN("branch"), CLEAN("issue"), [`src/${CLEAN("dir")}`]]);
+  });
+});
+
+describe("[TC-PDFLOW-450] an audit entry and a notification with a NUL are stored, not lost or failed, on PostgreSQL", () => {
+  it("writes the audit entry and the delivery", async () => {
+    const db = await migrated();
+    const name = (db.options as { database?: string }).database;
+    const sql = new SQL(`postgres://${process.env.POSTGRES_USER}:${process.env.POSTGRES_PASSWORD}@127.0.0.1:${process.env.POSTGRES_PORT}/${name}`);
+    const audit = new AuditService(sql, { dialect: "postgres", enabled: () => true, logger: { warn: () => {} } } as never);
+    const action = `probe.${randomUUID()}`;
+    await audit.record({ action, actorName: BAD("Ann"), targetLabel: BAD("label"), metadata: { note: SURROGATE("note"), nul: BAD("nul") } });
+    const [entry] = await sql`SELECT "actorName", "targetLabel", metadata FROM audit_logs WHERE action = ${action}`;
+    expect(entry?.actorName).toBe(CLEAN("Ann"));
+    expect(entry?.metadata).toEqual({ note: CLEAN("note"), nul: CLEAN("nul") });
+    const notify = new NotifyService({ sql: sql as never, provider: "postgres", jobs: () => null, env: { NOTIFY_LINK_ORIGIN: "https://app.example" }, logger: { warn: () => {} }, audit: () => {}, channels: { webhook: { send: async () => {} } } as never } as never);
+    const target = await notify.createTarget({ name: `t-${randomUUID().slice(0, 8)}`, channel: "webhook", settings: { url: "https://hook.example/x" }, secrets: {}, enabled: true } as never, null);
+    const { deliveryIds } = await notify.notify({ event: "probe.nul", title: BAD("title"), message: BAD("message"), dedupeKey: BAD("key"), targets: [target.name] } as never);
+    expect(deliveryIds).toHaveLength(1);
+    const [delivery] = await sql`SELECT title, "dedupeKey" FROM notify_deliveries WHERE id = ${deliveryIds[0]}`;
+    expect([delivery?.title, delivery?.dedupeKey]).toEqual([CLEAN("title"), CLEAN("key")]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Text a person types is refused, never changed and never a 500; machine state is cleaned.
+// ---------------------------------------------------------------------------------------------------------------------
+
+async function refused(promise: Promise<unknown>): Promise<AppException> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof AppException) return error;
+    throw error;
+  }
+  throw new Error("The write was accepted");
+}
+
+describe("[TC-PDHOST-056] typed text with a NUL or a lone surrogate is answered 400 TEXT_NOT_STORABLE on PostgreSQL, and nothing is stored", () => {
+  it("refuses it in a host, a service, a git root, a notification target and a workflow, after the route's own checks let it through", async () => {
+    const { db, hosts, host } = await frames();
+    const services = new HostServicesService(db.getRepository(HostService), hosts);
+    const roots = new HostGitRootsService(db.getRepository(HostGitRoot), hosts);
+    const name = (db.options as { database?: string }).database;
+    const sql = new SQL(`postgres://${process.env.POSTGRES_USER}:${process.env.POSTGRES_PASSWORD}@127.0.0.1:${process.env.POSTGRES_PORT}/${name}`);
+    const notify = new NotifyService({ sql: sql as never, provider: "postgres", jobs: () => null, env: { NOTIFY_LINK_ORIGIN: "https://app.example" }, logger: { warn: () => {} }, audit: () => {}, channels: { webhook: { send: async () => {} } } as never } as never);
+    const h = await harness(async () => answer("{}"));
+    const org = host.organizationId;
+    for (const bad of [BAD("typed"), SURROGATE("typed")]) {
+      const gate = async (promise: Promise<unknown>): Promise<void> => {
+        const refusal = await refused(promise);
+        expect([refusal.code, refusal.statusCode]).toEqual(["TEXT_NOT_STORABLE", 400]);
+      };
+      const label = `h-${randomUUID().slice(0, 8)}`;
+      await gate(hosts.create(org, dto(CreateHostDto, { label: bad })));
+      await gate(hosts.create(org, dto(CreateHostDto, { label, address: bad })));
+      await gate(hosts.create(org, dto(CreateHostDto, { label, description: bad })));
+      await gate(hosts.create(org, dto(CreateHostDto, { label, tags: [bad] })));
+      await gate(hosts.update(org, host.id, dto(UpdateHostDto, { label: bad })));
+      await gate(hosts.update(org, host.id, dto(UpdateHostDto, { description: bad })));
+      await gate(services.create(org, host.id, dto(CreateHostServiceDto, { label: bad, port: 80 })));
+      await gate(services.create(org, host.id, dto(CreateHostServiceDto, { label: "web", port: 80, path: `/${bad}` })));
+      await gate(roots.create(org, host.id, dto(CreateHostGitRootDto, { path: `/${bad}` })));
+      await gate(notify.createTarget({ name: bad, channel: "webhook", settings: { url: "https://hook.example/x" }, secrets: {}, enabled: true } as never, null));
+      await gate(h.service.create(ORG, OWNER, definition([], [], { name: bad })));
+      await gate(h.service.create(ORG, OWNER, definition([], [], { description: bad })));
+      const flow = await h.service.create(ORG, OWNER, definition([], []));
+      await gate(h.service.update(ORG, flow.id, OWNER, definition([], [], { name: bad })));
+      await gate(h.service.runManual(ORG, flow.id, OWNER, {}, { subject: { key: bad, url: null } }));
+      await gate(h.service.runManual(ORG, flow.id, OWNER, {}, { subject: { key: "OPS-1", url: `https://x.example/${bad}` } }));
+    }
+    expect((await hosts.get(org, host.id)).description).toBeNull();
+    expect(await db.getRepository(HostService).countBy({ hostId: host.id })).toBe(0);
+    expect(await db.getRepository(HostGitRoot).countBy({ hostId: host.id })).toBe(0);
+    await sql.close();
+  });
+});
+
+describe("[TC-PDFLOW-459] a run's starter name and subject with a NUL or a lone surrogate are stored cleaned, on PostgreSQL", () => {
+  it("starts the run for a person whose name carries one", async () => {
+    const h = await harness(async () => answer("{}"));
+    const flow = await h.service.create(ORG, OWNER, definition([], []));
+    const run = await h.service.runManual(ORG, flow.id, { ...OWNER, name: BAD("Ann") }, {});
+    // The cut the run uses drops a NUL and replaces a lone surrogate.
+    expect((await h.run(run.id)).startedByName).toBe("Ann");
+    const other = await h.service.runManual(ORG, flow.id, { ...OWNER, name: SURROGATE("Bo") }, {});
+    expect((await h.run(other.id)).startedByName).toBe(CLEAN("Bo"));
+  });
+});
+
+describe("[TC-PDHOST-057] machine state and answers from outside are stored cleaned on PostgreSQL", () => {
+  it("cleans a saved layout, a host's widgets, a transfer entry's modified time and a host's capabilities", async () => {
+    const { db, host } = await frames();
+    const layout = await db.getRepository(UserLayout).save(db.getRepository(UserLayout).create({
+      userId: `u-${randomUUID().slice(0, 8)}`, name: `l-${randomUUID().slice(0, 8)}`, isDefault: false,
+      payload: { label: "x", cells: [BAD("cell"), { note: SURROGATE("note") }], [BAD("key")]: 1 },
+    }));
+    const stored = await db.getRepository(UserLayout).findOneByOrFail({ id: layout.id });
+    expect(stored.payload).toEqual({ label: "x", cells: [CLEAN("cell"), { note: CLEAN("note") }], [CLEAN("key")]: 1 });
+    const pref = await db.getRepository(UserHostPref).save(db.getRepository(UserHostPref).create({ userId: "u", hostId: host.id, widgets: { [BAD("agents")]: BAD("on") } }));
+    expect((await db.getRepository(UserHostPref).findOneByOrFail({ id: pref.id })).widgets).toEqual({ [CLEAN("agents")]: CLEAN("on") });
+    const entry = await db.getRepository(FileTransferEntry).save(db.getRepository(FileTransferEntry).create({
+      id: randomUUID(), transferId: randomUUID(), path: "a.txt", kind: "file", size: 1, offset: 0, fingerprint: "", modified: BAD("2026-12-14"), state: "pending", replace: false,
+    }));
+    expect((await db.getRepository(FileTransferEntry).findOneByOrFail({ id: entry.id })).modified).toBe(CLEAN("2026-12-14"));
+    await db.getRepository(Host).update({ id: host.id }, { capabilities: [BAD("tmux"), SURROGATE("git")], connectorCapabilities: { [BAD("cloudflared")]: true } as never });
+    const after = await db.getRepository(Host).findOneByOrFail({ id: host.id });
+    expect(after.capabilities).toEqual([CLEAN("tmux"), CLEAN("git")]);
+    expect(after.connectorCapabilities).toEqual({ [CLEAN("cloudflared")]: true } as never);
+  });
+});
+
+const REFUSED = new Set(["TEXT_NOT_STORABLE", "AI_PROGRAM_INVALID", "CONNECTION_INVALID"]);
+
+/** Every string field in turn carries `bad`: each write must be refused (a code of ours, never a database error), and none stored. */
+async function eachRefused(fields: string[], make: (field: string, bad: string) => Promise<unknown>): Promise<void> {
+  for (const f of [BAD, SURROGATE]) {
+    for (const field of fields) {
+      const refusal = await refused(make(field, f("v")));
+      expect([field, refusal.statusCode, REFUSED.has(refusal.code)]).toEqual([field, 400, true]);
+    }
+  }
+}
+
+describe("[TC-PDHOST-059] an AI program with a NUL or a lone surrogate in a string is refused, not a 500, on PostgreSQL", () => {
+  it("refuses every string field of the spec and stores nothing", async () => {
+    const { db, host } = await frames();
+    const ai = new AiProgramsService(db.getRepository(AiProgram));
+    ai.setChangeListener(async () => undefined);
+    const arrays = ["modelArgs", "effortArgs", "efforts", "models", "acceptEditsArgs", "planArgs", "bypassArgs", "planBypassArgs", "processNames", "listModels"];
+    let n = 0;
+    await eachRefused(["id", "label", "command", ...arrays, "readyPattern", "busyPattern", "waitingPattern", "promptPattern"], (field, bad) => {
+      const spec: Record<string, unknown> = { id: `p${n++}`, label: "L", command: "cmd", [field]: arrays.includes(field) ? [bad] : bad };
+      return ai.create(host.organizationId, spec as never);
+    });
+    expect(await ai.list(host.organizationId)).toEqual([]);
+    const fine = await ai.create(host.organizationId, { id: "fine", label: "Caf\u00e9 \u{1F600}", command: "cmd" } as never);
+    await refused(ai.update(host.organizationId, fine.id, { id: "fine", label: BAD("L"), command: "cmd" } as never));
+    expect((await ai.list(host.organizationId))[0]?.spec.label).toBe("Caf\u00e9 \u{1F600}");
+  });
+});
+
+describe("[TC-PDHOST-060] a VM provider with a NUL or a lone surrogate in a string is refused, not a 500, on PostgreSQL", () => {
+  it("refuses every string field on create and on update, and stores nothing", async () => {
+    const { db, host } = await frames();
+    const vm = new VmProvidersService(db.getRepository(VmProvider), db.getRepository(HostVm), (() => ({ test: async () => undefined })) as never);
+    const input = (over: Record<string, unknown>): never => ({ kind: "proxmox", name: `v-${randomUUID().slice(0, 8)}`, baseUrl: "https://pve.example:8006", tokenId: "root@pam!t", tokenSecret: "s", caCertificate: null, defaultNode: null, defaultTemplate: null, defaultStorage: null, defaultPool: null, vmidMin: 100, vmidMax: 200, defaultCores: 2, defaultMemoryMb: 2048, defaultDiskGb: null, fullClone: true, sleepRequiresTag: null, backupBeforeSleep: null, enrollUrl: null, ...over }) as never;
+    const fields = ["name", "baseUrl", "tokenId", "defaultNode", "defaultStorage", "defaultPool", "sleepRequiresTag", "enrollUrl", "backupBeforeSleep"];
+    await eachRefused(fields, (field, bad) => vm.create(host.organizationId, input({ [field]: field === "baseUrl" || field === "enrollUrl" ? `https://pve.example/${bad}` : bad })));
+    expect(await vm.list(host.organizationId)).toEqual([]);
+    const made = await vm.create(host.organizationId, input({ name: `ok-${randomUUID().slice(0, 8)}` }));
+    await eachRefused(fields, (field, bad) => vm.update(host.organizationId, made.id, { [field]: bad } as never));
+  });
+});
+
+describe("[TC-PDHOST-061] a key's label or scope and a token's name with a NUL or a lone surrogate are refused, not a 500, on PostgreSQL", () => {
+  it("refuses them on a host's MCP key, a user's MCP token and an agent token", async () => {
+    const { db, hosts, host } = await frames();
+    const keys = new HostMcpKeysService(db.getRepository(HostMcpKey), hosts);
+    await eachRefused(["label", "scopes"], (field, bad) =>
+      keys.mint(host.organizationId, host.id, { label: field === "label" ? bad : "ok", expiresInDays: 30 as never, scopes: [field === "scopes" ? bad : "session.read"] as never }, null));
+    expect(await keys.list(host.organizationId, host.id)).toEqual([]);
+    const userKeys = new UserMcpKeysService(db.getRepository(UserMcpKey), { ceilingFor: async () => "admin" } as never);
+    await eachRefused(["label"], (_field, bad) => userKeys.mint(host.organizationId, "u-mint", { label: bad, expiresInDays: 30 as never, tier: "read" }));
+    expect(await userKeys.list(host.organizationId, "u-mint")).toEqual([]);
+    const tokens = new AgentTokensService(db.getRepository((await import("../src/agents/agent-token.entity")).AgentToken), hosts);
+    await eachRefused(["name"], (_field, bad) => tokens.mint(host.organizationId, host.id, bad));
+  });
+});
+
+describe("[TC-PDHOST-062] a Cloudflare connection: a typed domain is refused and what Cloudflare answers is stored cleaned, on PostgreSQL", () => {
+  it("refuses a base domain with a NUL, and cleans an account id or policy name that has one", async () => {
+    process.env.BETTER_AUTH_SECRET ||= "cloudflare-service-test-secret-at-least-32-chars";
+    const { db, hosts, host } = await frames();
+    const org = host.organizationId;
+    const named = { account: "account-1", policy: "Team" };
+    const answer = (result: unknown): Response => Response.json({ success: true, result });
+    const send = async (input: string | URL | Request): Promise<Response> => {
+      const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+      if (url.pathname === "/client/v4/zones") return answer([{ id: "zone-1", name: "example.com", account: { id: named.account, name: "Example" } }]);
+      if (url.pathname.endsWith("/access/policies")) return answer([{ id: "policy-1", name: named.policy }]);
+      return answer({});
+    };
+    const cloudflare = new CloudflareService(db.getRepository(IntegrationConnection), db.getRepository(HostConnector), db.getRepository(ServiceExposure), hosts, new HostServicesService(db.getRepository(HostService), hosts), (token) => new CloudflareClient(token, send as typeof fetch));
+    const put = (baseDomain: string) => cloudflare.put(org, { apiToken: "cloudflare-api-token-for-test", zoneId: "zone-1", baseDomain, accessPolicyId: "policy-1" });
+    for (const bad of [BAD("apps"), SURROGATE("apps")]) {
+      const refusal = await refused(put(`${bad}.example.com`));
+      expect([refusal.code, refusal.statusCode]).toEqual(["TEXT_NOT_STORABLE", 400]);
+    }
+    expect(await cloudflare.get(org)).toBeNull();
+    named.account = BAD("account");
+    named.policy = SURROGATE("Team");
+    const view = await put("apps.example.com");
+    expect([view.accountId, view.accessPolicyName]).toEqual([CLEAN("account"), CLEAN("Team")]);
+  });
+});
+
+describe("[TC-PDFLOW-460] an HTTP connection and a fleet setting with a NUL or a lone surrogate are refused or stored as typed, on PostgreSQL", () => {
+  it("refuses the names and methods, keeps a URL percent-encoded and a header value and a path list whole", async () => {
+    const { db, host } = await frames();
+    const org = host.organizationId;
+    const http = new HttpConnectionsService(db.getRepository(HttpConnection));
+    const mk = (over: Record<string, unknown>) => ({ name: `c${randomUUID().slice(0, 8)}`, baseUrl: "https://svc.example/api", methods: ["GET"], headers: [], ...over }) as never;
+    await eachRefused(["name", "methods", "headerName", "siteUrl"], (field, bad) => http.create(org, mk(
+      field === "name" ? { name: bad } : field === "methods" ? { methods: [bad] } : field === "headerName" ? { headers: [{ name: bad, value: "v" }] } : { siteUrl: `https://s.example/${bad}` })));
+    // A URL's NUL becomes %00 and a lone surrogate U+FFFD in the URL parser, before the value is stored: nothing reaches the column raw.
+    for (const bad of [BAD("p"), SURROGATE("p")]) {
+      const made = await http.create(org, mk({ baseUrl: `https://svc.example/${bad}` }));
+      expect(made.baseUrl).not.toMatch(/\u0000|[\ud800-\udfff]/);
+    }
+    // A header value is encrypted JSON: a lone surrogate comes back as typed, and a NUL is already refused as a control character.
+    expect((await refused(http.create(org, mk({ headers: [{ name: "X-Key", value: BAD("v") }] })))).code).toBe("CONNECTION_INVALID");
+    const name = `c${randomUUID().slice(0, 8)}`;
+    await http.create(org, mk({ name, headers: [{ name: "X-Key", value: SURROGATE("v") }] }));
+    expect((await http.resolve(org, name))?.headers["X-Key"]).toBe(SURROGATE("v"));
+    const { FleetSettingsService } = await import("../src/fleet/fleet-settings.service");
+    const fleet = new FleetSettingsService(db.getRepository(FleetSetting));
+    fleet.setChangeListener(async () => undefined);
+    const paths = [`/a${NUL_CHAR}b`, "/c\ud800d"];
+    await fleet.update(org, { gitRoots: paths });
+    expect((await fleet.resolve(org)).gitRoots).toEqual(paths);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The review's findings: what a person types is refused wherever it is typed, and the writers behind it are a net.
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe("[TC-PDHOST-063] a workflow definition with a NUL or a lone surrogate in any string is refused with its path, on PostgreSQL", () => {
+  it("refuses an approval option label on save and on update, and keeps the definition that was saved", async () => {
+    const h = await harness(async () => answer("{}"));
+    const approval = (label: string): Json => definition(
+      [{ id: "ask", type: "approval", config: { title: "Deploy?", message: "Go on?", options: [{ id: "go", label }, { id: "stop", label: "Stop" }] } }],
+      [["start", "ask"]],
+    );
+    for (const bad of [BAD("Go"), SURROGATE("Go")]) {
+      const refusal = await refused(h.service.create(ORG, OWNER, approval(bad)));
+      expect([refusal.code, refusal.statusCode]).toEqual(["TEXT_NOT_STORABLE", 400]);
+      const fields = (refusal.details as { fields?: string[] } | undefined)?.fields ?? [];
+      expect(fields).toHaveLength(1);
+      expect(fields[0]).toMatch(/^definition\.nodes\[1\]\.config\.options\[0\]\.label$/);
+      expect(refusal.message).not.toContain("Go");
+    }
+    const saved = await h.service.create(ORG, OWNER, approval("Go"));
+    await refused(h.service.update(ORG, saved.id, OWNER, approval(BAD("Go"))));
+    expect(JSON.stringify((await h.service.get(ORG, saved.id)).definition)).toContain('"label":"Go"');
+  });
+});
+
+describe("[TC-PDFLOW-525] a notification action label with a NUL is stored cleaned and the notice is not lost, on PostgreSQL", () => {
+  it("delivers a notice whose button label holds a NUL or a lone surrogate", async () => {
+    const db = await migrated();
+    const name = (db.options as { database?: string }).database;
+    const sql = new SQL(`postgres://${process.env.POSTGRES_USER}:${process.env.POSTGRES_PASSWORD}@127.0.0.1:${process.env.POSTGRES_PORT}/${name}`);
+    const notify = new NotifyService({ sql: sql as never, provider: "postgres", jobs: () => null, env: { NOTIFY_LINK_ORIGIN: "https://app.example" }, logger: { warn: () => {} }, audit: () => {}, channels: { webhook: { send: async () => {} } } as never, actionHandlers: new Map([["probe.go", async () => ({})]]) } as never);
+    const target = await notify.createTarget({ name: `t-${randomUUID().slice(0, 8)}`, channel: "webhook", settings: { url: "https://hook.example/x" }, secrets: {}, enabled: true } as never, null);
+    for (const word of [BAD, SURROGATE]) {
+      const { deliveryIds } = await notify.notify({ event: "probe.label", title: "title", message: "message", targets: [target.name], actions: [{ handler: "probe.go", label: word("Go") }] } as never);
+      expect(deliveryIds).toHaveLength(1);
+      const [action] = await sql`SELECT label FROM notify_actions ORDER BY "createdAt" DESC LIMIT 1`;
+      expect(action?.label).toBe(CLEAN("Go"));
+    }
+    await sql.close();
+  });
+});
+
+describe("[TC-PDHOST-064] text typed into a session's send box is refused, and what a workflow step sends is cleaned, on PostgreSQL", () => {
+  it("answers 400 to a web or MCP caller and stores nothing", async () => {
+    const { db, host } = await frames();
+    const clock = { now: Date.now() };
+    const service = new SessionDispatchService(
+      { dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
+      new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now),
+      { async get() { return { id: host.id, organizationId: host.organizationId, enabled: true, agentVersion: "0.1.47" } as Host; } },
+      { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: false }) },
+      { isConnected: () => true, terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, dispatch: true }), sendToHost: () => true },
+      { async enqueue() {} },
+      async () => true,
+      () => clock.now,
+    );
+    const caller: DispatchCaller = { id: "u", name: "Owner", via: "web" };
+    const target = { backend: "native" as const, sessionKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
+    await service.setEnabled(host.organizationId, host.id, target, true, caller);
+    for (const via of ["web", "mcp"] as const) {
+      for (const word of [BAD, SURROGATE]) {
+        const refusal = await refused(service.submit({ organizationId: host.organizationId, hostId: host.id, target, action: "send", request: { text: word("typed"), submit: true }, caller: { ...caller, via } }));
+        expect([refusal.code, refusal.statusCode]).toEqual(["TEXT_NOT_STORABLE", 400]);
+      }
+    }
+    expect(await db.getRepository(SessionDispatch).countBy({ hostId: host.id, action: "send" })).toBe(0);
+    const typed = await service.submit({ organizationId: host.organizationId, hostId: host.id, target, action: "send", request: { text: "caf\u00e9 \u{1F600}", submit: true }, caller });
+    expect((await db.getRepository(SessionDispatch).findOneOrFail({ where: { id: typed.id } })).request.text).toBe("caf\u00e9 \u{1F600}");
+  });
+});
+
+describe("[TC-PDHOST-065] run inputs typed by a person are refused in the manual start, on PostgreSQL", () => {
+  it("refuses a NUL or a lone surrogate in the manual start", async () => {
+    const h = await harness(async () => answer("{}"));
+    const flow = await h.service.create(ORG, OWNER, definition([], [], { inputs: [{ key: "q", label: "Q", type: "text", required: false }] }));
+    for (const bad of [BAD("typed"), SURROGATE("typed")]) {
+      const refusal = await refused(h.service.runManual(ORG, flow.id, OWNER, { q: bad }));
+      expect([refusal.code, refusal.statusCode, (refusal.details as { fields?: string[] }).fields]).toEqual(["TEXT_NOT_STORABLE", 400, ["inputs.q"]]);
+    }
+    const run = await h.service.runManual(ORG, flow.id, OWNER, { q: "fine \u{1F600}" });
+    expect((await h.run(run.id)).inputs).toEqual({ q: "fine \u{1F600}" });
+  });
+});
+
+describe("[TC-PDHOST-066] a layout's name with a NUL or a lone surrogate is refused, not stored changed, on PostgreSQL", () => {
+  it("refuses it on create and on rename", async () => {
+    const { db, hosts } = await frames();
+    const prefs = new PrefsService(db.getRepository(UserLayout), db.getRepository(UserHostPref), hosts);
+    const user = `u-${randomUUID().slice(0, 8)}`;
+    for (const bad of [BAD("Mine"), SURROGATE("Mine")]) {
+      expect((await refused(prefs.createLayout(user, bad, { cells: [] }))).code).toBe("TEXT_NOT_STORABLE");
+    }
+    const made = await prefs.createLayout(user, "Mine \u{1F600}", { cells: [] });
+    for (const bad of [BAD("Yours"), SURROGATE("Yours")]) {
+      expect((await refused(prefs.renameLayout(user, made.name, bad))).code).toBe("TEXT_NOT_STORABLE");
+    }
+    expect(await db.getRepository(UserLayout).countBy({ userId: user })).toBe(1);
+  });
+});
+
+describe("[TC-PDFLOW-526] a run's subject written by the engine is stored cleaned, on PostgreSQL", () => {
+  it("cleans a subject key and URL set by a query builder", async () => {
+    const h = await harness(async () => answer("{}"));
+    const flow = await h.service.create(ORG, OWNER, definition([], []));
+    const run = await h.service.runManual(ORG, flow.id, OWNER, {});
+    await h.db.getRepository(WorkflowRun).createQueryBuilder().update().set({ subjectKey: BAD("ISS-1"), subjectUrl: `https://t.example/${SURROGATE("i")}` }).where("id = :id", { id: run.id }).execute();
+    const stored = await h.run(run.id);
+    expect([stored.subjectKey, stored.subjectUrl]).toEqual([CLEAN("ISS-1"), `https://t.example/${CLEAN("i")}`]);
+  });
+});
+
+describe("[TC-PDHOST-067] the text check never refuses what core's own validation accepts, on PostgreSQL", () => {
+  it("saves the deepest request body core allows and updates a workflow saved that way", async () => {
+    const h = await harness(async () => answer("{}"));
+    let body: unknown = "leaf";
+    for (let level = 0; level < WORKFLOW_JSON_DEPTH; level += 1) body = level % 2 === 0 ? { n: body } : [body];
+    const deepest = (): Json => definition([{ id: "call", type: "http.request", config: { connection: "service", method: "POST", path: "/x", body } }], [["start", "call"]]);
+    const saved = await h.service.create(ORG, OWNER, deepest());
+    await h.service.update(ORG, saved.id, OWNER, { ...deepest(), name: "Renamed deep flow" });
+    expect((await h.service.get(ORG, saved.id)).name).toBe("Renamed deep flow");
+  });
+});
+
+describe("[TC-PDHOST-068] a layout saved with a typed `label` in its payload is refused like a layout name, on PostgreSQL", () => {
+  it("refuses a NUL or a lone surrogate there and stores nothing", async () => {
+    const { db, hosts } = await frames();
+    const prefs = new PrefsService(db.getRepository(UserLayout), db.getRepository(UserHostPref), hosts);
+    const user = `u-${randomUUID().slice(0, 8)}`;
+    for (const bad of [BAD("Mine"), SURROGATE("Mine")]) {
+      expect((await refused(prefs.putLayout(user, "default", { cells: [], label: bad }, undefined))).code).toBe("TEXT_NOT_STORABLE");
+    }
+    expect(await db.getRepository(UserLayout).countBy({ userId: user })).toBe(0);
+    await prefs.putLayout(user, "default", { cells: [], label: "Fine \u{1F600}" }, undefined);
+    expect((await db.getRepository(UserLayout).findOneOrFail({ where: { userId: user } })).payload.label).toBe("Fine \u{1F600}");
+  });
+});
+
+describe("[TC-PDFLOW-544] a run start answers 404 for an unknown workflow before it looks at what was typed", () => {
+  it("answers 404 for an unknown workflow whatever the input holds, and refuses a value past the bound for one that exists", async () => {
+    const h = await harness(async () => answer("{}"));
+    const huge = { q: Array.from({ length: 20_001 }, () => 1) };
+    expect((await refused(h.service.runManual(ORG, randomUUID(), OWNER, huge))).code).toBe("WORKFLOW_NOT_FOUND");
+    const flow = await h.service.create(ORG, OWNER, definition([], []));
+    expect((await refused(h.service.runManual(ORG, flow.id, OWNER, huge))).code).toBe("TEXT_TOO_COMPLEX");
+  });
+});
+
+describe("[TC-PDFLOW-545] a step typed into a run is refused by the rule of a saved definition, on PostgreSQL", () => {
+  it("refuses a NUL or a lone surrogate in a later step's title, and changes nothing", async () => {
+    const h = await harness(async () => answer("{}"));
+    const flow = await h.service.create(ORG, OWNER, definition(
+      [{ id: "ask", type: "approval", config: { title: "Go?", message: "Go on?", options: [{ id: "go", label: "Go" }, { id: "stop", label: "Stop" }] } }, { id: "wait", type: "delay", config: { ms: 5000 } }],
+      [["start", "ask"], ["ask", "wait", "go"]],
+    ));
+    const run = await h.service.runManual(ORG, flow.id, OWNER, {});
+    const before = await h.run(run.id);
+    for (const bad of [BAD("Later"), SURROGATE("Later")]) {
+      const refusal = await refused(h.service.editRun(ORG, run.id, OWNER, { revision: before.revision, action: "update", nodeId: "wait", node: { name: bad, config: { ms: 6000 } } }));
+      expect([refusal.code, refusal.statusCode]).toEqual(["TEXT_NOT_STORABLE", 400]);
+      // [TC-PDFLOW-568] It names the step the way the other writers do: a path under `nodes`, which the screen resolves to the step's title.
+      expect((refusal.details as { fields?: string[] }).fields).toEqual(["definition.nodes[0].name"]);
+    }
+    expect(JSON.stringify((await h.run(run.id)).definition ?? "")).not.toContain("Later");
   });
 });

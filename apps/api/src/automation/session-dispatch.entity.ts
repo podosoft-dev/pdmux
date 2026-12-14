@@ -2,6 +2,7 @@ import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, Primary
 
 import type { DispatchKey, MuxActivity } from "@pdmux/protocol";
 import { Host } from "../hosts/host.entity";
+import { WELL_FORMED_JSON } from "../common/text-cut";
 
 export type DispatchStatus = "queued" | "sent" | "done" | "refused" | "failed" | "needs-attention" | "expired";
 
@@ -71,7 +72,7 @@ export class SessionDispatch {
   @Column({ type: "varchar", length: 16 })
   status!: DispatchStatus;
 
-  @Column({ type: "jsonb", nullable: true })
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   request!: DispatchRequest | null;
 
   @Column({ type: "integer" })
@@ -89,11 +90,11 @@ export class SessionDispatch {
   @Column({ type: "varchar", length: 512, nullable: true })
   message!: string | null;
 
-  @Column({ type: "jsonb", nullable: true })
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   activity!: MuxActivity | null;
 
   /** A `screen` dispatch's rows, kept until the row is pruned. */
-  @Column({ type: "jsonb", nullable: true })
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   lines!: string[] | null;
 
   /** A `start` whose agent pressed accept on the CLI's bypass warning, whatever came after. */

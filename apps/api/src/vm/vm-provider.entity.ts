@@ -1,4 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
+import { WELL_FORMED_TEXT } from "../common/text-cut";
 import type { VmProviderConfig, VmProviderKind } from "./vm-provider";
 
 /**
@@ -32,7 +33,7 @@ export class VmProvider {
   @Column({ type: "timestamptz", nullable: true })
   lastTestedAt!: Date | null;
 
-  @Column({ type: "varchar", length: 64, nullable: true })
+  @Column({ type: "varchar", length: 64, nullable: true, transformer: WELL_FORMED_TEXT })
   lastErrorCode!: string | null;
 
   /** One API replica reconciles a provider at a time; this is its lease. */

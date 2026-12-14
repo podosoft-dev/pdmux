@@ -123,7 +123,7 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
 
   return {
     async get(key: string, read: IssueRead): Promise<TrackedIssueDetail> {
-      if (!JIRA_ISSUE_KEY_PATTERN.test(key)) throw new TrackerFailure("ISSUE_KEY_INVALID", `${key.slice(0, 120)} is not a Jira issue key (ABC-123)`, "never");
+      if (!JIRA_ISSUE_KEY_PATTERN.test(key)) throw new TrackerFailure("ISSUE_KEY_INVALID", `${short(key, 120)} is not a Jira issue key (ABC-123)`, "never");
       const issuePath = `${api}/issue/${encodeURIComponent(key)}`;
       const fields = [...FIELDS, "assignee", ...(read.attachments ? ["attachment"] : [])];
       const answer = await request({ method: "GET", path: `${issuePath}?fields=${fields.join(",")}` });
@@ -179,7 +179,7 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
     },
 
     async update(key: string, change: IssueChange): Promise<IssueUpdateResult> {
-      if (!JIRA_ISSUE_KEY_PATTERN.test(key)) throw new TrackerFailure("ISSUE_KEY_INVALID", `${key.slice(0, 120)} is not a Jira issue key (ABC-123)`, "never");
+      if (!JIRA_ISSUE_KEY_PATTERN.test(key)) throw new TrackerFailure("ISSUE_KEY_INVALID", `${short(key, 120)} is not a Jira issue key (ABC-123)`, "never");
       for (const label of [...change.addLabels, ...change.removeLabels]) {
         if (/\s/.test(label)) throw new TrackerFailure("ISSUE_LABEL_INVALID", "A Jira label holds no spaces", "never");
       }

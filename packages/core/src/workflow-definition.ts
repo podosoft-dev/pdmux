@@ -365,6 +365,8 @@ export const CONNECTION_NAME_PATTERN = /^[a-z][a-z0-9-]{0,47}$/;
 const HTTP_PATH_PATTERN = /^\/(?!\/)[^\\#\r\n\t]*$/;
 /** Nesting deeper than this is not a request body somebody wrote by hand. */
 const JSON_DEPTH = 16;
+/** How deep a `json` field of a step may nest: the one number the API's text check takes its own depth from. */
+export const WORKFLOW_JSON_DEPTH = JSON_DEPTH;
 
 /** A claim step's branches: nobody else claimed what it names, or somebody did. */
 export const CLAIM_BRANCHES = ['clear', 'overlap'] as const;

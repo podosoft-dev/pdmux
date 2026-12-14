@@ -2,7 +2,8 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { In, MoreThan, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { agentStartIssues, applyRunEdit, asksBeforeNothing, cutText, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, applyRunEdit, asksBeforeNothing, cutText, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, WORKFLOW_JSON_DEPTH, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
 import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type WorkflowEngine } from "./workflow-engine";
@@ -259,6 +260,13 @@ function stepView(step: WorkflowStep): StepView {
  * with its owner's authority, so a colleague who could start it would borrow that
  * authority; reading it stays open to the organization, like the fleet itself.
  */
+/**
+ * What the text check walks in a definition, or in a step edited into a run. Core's own validation allows a `json` field of a
+ * step to nest `WORKFLOW_JSON_DEPTH` deep, and the check never refuses what core accepts: it walks that deep and the few levels
+ * that hold it (the definition, `nodes`, a node, its `config`). It counts nothing: the size of the request body bounds the walk.
+ */
+const DEFINITION_WALK: StorableWalk = { depth: WORKFLOW_JSON_DEPTH + 8, count: Number.POSITIVE_INFINITY };
+
 export class WorkflowsService {
   constructor(
     private readonly repos: WorkflowRepositories,
@@ -284,6 +292,8 @@ export class WorkflowsService {
   /** Saves a new workflow, on unless `options.enabled` says otherwise (MCP saves one off for a key that may not approve). */
   async create(organizationId: string, actor: WorkflowActor, raw: unknown, options: { enabled?: boolean } = {}): Promise<WorkflowDetail> {
     const definition = this.check(raw, actor);
+    // A definition is typed text: one string that cannot be stored, anywhere in it, is refused with its path.
+    assertStorable({ definition }, DEFINITION_WALK);
     // ⚠ Only a person on the page writes a grant; a key (an API key here, an MCP key too) does not.
     if (actor.person !== true) assertGrantsKept(NO_WORKFLOW, definition);
     await this.checkPrograms(organizationId, definition);
@@ -313,6 +323,8 @@ export class WorkflowsService {
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
     const definition = this.check(raw, actor);
+    // A definition is typed text: one string that cannot be stored, anywhere in it, is refused with its path.
+    assertStorable({ definition }, DEFINITION_WALK);
     await this.checkPrograms(organizationId, definition);
     const current = await this.repos.versions.findOneOrFail({ where: { workflowId: id, version: workflow.currentVersion } });
     if (actor.person !== true) assertGrantsKept(JSON.parse(current.definition) as WorkflowDefinition, definition);
@@ -395,8 +407,11 @@ export class WorkflowsService {
     given: Record<string, unknown>,
     options: { allowDisabled?: boolean; dryRun?: boolean; subject?: { key: string; url: string | null } | null } = {},
   ): Promise<RunView> {
+    // Existence and access first: an unknown workflow answers 404 whatever the input holds, and nobody is made to pay for walking it.
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
+    // What a person typed into the run dialog or an MCP call. Inputs a program sends (a webhook, a schedule) do not come here: those are cleaned.
+    assertStorable({ inputs: given, subject: options.subject?.key, subjectUrl: options.subject?.url });
     if (!workflow.enabled && options.allowDisabled !== true) throw new AppException("WORKFLOW_DISABLED", "This workflow is turned off", 409);
     const { definition } = await this.current(workflow);
     const inputs = resolveInputs(definition.inputs, given);
@@ -520,6 +535,9 @@ export class WorkflowsService {
     input: { revision: number; action: "update" | "delete" | "insert"; nodeId: string; position?: "before" | "after"; node?: Record<string, unknown> },
   ): Promise<{ run: RunDetail; nodeId: string; fields: string[] }> {
     const run = await this.mayChange(organizationId, runId, actor);
+    // A step somebody typed into a run is typed text like a saved definition: refused by the same rule, with the same sentence.
+    // The step sits under `nodes` as it does in a saved definition, so the refusal names it like any other writer's and a screen can read its title.
+    assertStorable({ definition: { nodes: [input.node] } }, DEFINITION_WALK);
     const edit = this.runEditOf(input);
     // ⚠ THE SAME RULE AS A SAVED VERSION (`check`): a step that starts a CLI asking before
     // nothing is written by somebody who may change the fleet, or editing its prompt in one

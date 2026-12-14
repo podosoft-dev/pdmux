@@ -16,6 +16,7 @@ import { ServiceExposure } from "../integrations/service-exposure.entity";
 import { hostAiFacts, type HostAiFacts } from "./host-ai-facts";
 import { sanitizeHookState } from "./hook-state";
 import type { HostSession, SessionRenames } from "../terminal/session-renames";
+import { assertStorable, wellFormed } from "../common/text-cut";
 
 /** Set by the gateway so the sidebar can distinguish "beat recently" from
  *  "socket is attached right now" without the hosts module importing it. */
@@ -373,6 +374,7 @@ export class HostsService {
   }
 
   async create(organizationId: string, dto: CreateHostDto): Promise<Host> {
+    assertStorable({ label: dto.label, address: dto.address, description: dto.description, tags: dto.tags });
     await this.assertLabelFree(organizationId, dto.label, null);
     const sortOrder = dto.sortOrder ?? (await this.nextSortOrder(organizationId));
     const host = this.hosts.create({
@@ -436,6 +438,10 @@ export class HostsService {
   }
 
   async update(organizationId: string, id: string, dto: UpdateHostDto): Promise<Host> {
+    assertStorable({
+      label: dto.label, address: dto.address, description: dto.description, tags: dto.tags,
+      accountLabels: dto.accountLabels && typeof dto.accountLabels === "object" ? Object.values(dto.accountLabels) : undefined,
+    });
     const host = await this.get(organizationId, id);
     if (dto.label !== undefined && dto.label !== host.label) {
       await this.assertLabelFree(organizationId, dto.label, host.id);
@@ -542,18 +548,19 @@ export class HostsService {
     await this.hosts.update(
       { id: hostId },
       {
-        agentVersion: hello.agentVersion,
+        // ⚠ THE AGENT'S WORDS: PostgreSQL refuses a NUL in these columns and the frame handler would throw.
+        agentVersion: wellFormed(hello.agentVersion),
         // Recorded because the version state treats a wire-contract mismatch as
         // `incompatible`, and only the agent knows which contract it speaks.
         agentProtocolVersion: hello.protocolVersion,
-        os: hello.os,
-        arch: hello.arch,
+        os: wellFormed(hello.os),
+        arch: wellFormed(hello.arch),
         capabilities: hello.capabilities,
         connectorCapabilities: hello.connectors,
         // Empty is what an agent built before this field sends, and it is also a real
         // answer from one that found no routable interface. Either way it is not an
         // address, so it is stored as the absence rather than as "".
-        agentAddress: hello.address.trim() || null,
+        agentAddress: wellFormed(hello.address.trim()) || null,
         // Only a look replaces a look: an agent that has not looked yet (or never
         // will) leaves the last one standing rather than erasing it.
         ...(hello.aiPrograms ? { aiPrograms: hello.aiPrograms } : {}),

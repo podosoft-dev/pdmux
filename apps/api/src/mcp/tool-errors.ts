@@ -2,6 +2,7 @@ import { AppException } from "@podosoft/podokit-contracts";
 import { SQL } from "bun";
 import { TypeORMError } from "typeorm";
 
+import { isUnstorableTextError } from "../common/text-cut";
 import { isDatabaseUnavailable, isInvalidTextRepresentation } from "../database/database";
 import { ProductLogger } from "../logging/product-logger";
 
@@ -42,6 +43,7 @@ function isDatabaseError(error: unknown): boolean {
 export function publicToolError(error: unknown): unknown {
   if (error instanceof AppException) return error;
   if (isInvalidTextRepresentation(error)) return new AppException("VALIDATION_ERROR", "Invalid input value", 400);
+  if (isUnstorableTextError(error)) return new AppException("TEXT_NOT_STORABLE", "The text has a character that cannot be stored", 400);
   if (isDatabaseUnavailable(error)) {
     return new AppException("DATABASE_UNAVAILABLE", "The database is temporarily unavailable", 503);
   }

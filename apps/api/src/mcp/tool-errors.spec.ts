@@ -6,6 +6,15 @@ import { publicToolError, withPublicToolErrors } from "./tool-errors";
 
 const driverError = (code: string, message: string): Error => Object.assign(new Error(message), { code });
 
+describe("[TC-PDFLOW-528] a tool caller's NUL that the database refused is 400 TEXT_NOT_STORABLE", () => {
+  it("maps 22021 and 22P05, wrapped or not", () => {
+    for (const state of ["22021", "22P05"]) {
+      expect(publicToolError(new QueryFailedError("SELECT 1", [], driverError(state, "refused")))).toMatchObject({ code: "TEXT_NOT_STORABLE", statusCode: 400 });
+    }
+    expect(publicToolError(new QueryFailedError("SELECT 1", [], driverError("23505", "dup")))).toMatchObject({ code: "INTERNAL_ERROR" });
+  });
+});
+
 describe("[TC-PDMCP-085] the error a tool caller reads", () => {
   it("is the REST envelope's for the database", () => {
     const malformed = publicToolError(new QueryFailedError("SELECT 1", [], driverError("22P02", "invalid input syntax for type uuid")));

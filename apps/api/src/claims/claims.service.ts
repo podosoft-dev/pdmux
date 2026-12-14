@@ -19,6 +19,7 @@ import { ProductLogger } from "../logging/product-logger";
 import type { PdmuxNotice } from "../notifications/pdmux-notices";
 import { claimOverlapNotice } from "./claim-notices";
 import { WorkClaim } from "./work-claim.entity";
+import { wellFormed } from "../common/text-cut";
 
 export type ClaimBackend = "native" | "tmux";
 
@@ -162,7 +163,8 @@ function refKey(ref: ClaimSessionRef): string {
 }
 
 const optional = (value: string | null | undefined): string | null => {
-  const trimmed = value?.trim();
+  // A session's own words: made well-formed before they are checked or stored (PostgreSQL refuses a NUL).
+  const trimmed = value === undefined || value === null ? undefined : wellFormed(value).trim();
   return trimmed ? trimmed : null;
 };
 

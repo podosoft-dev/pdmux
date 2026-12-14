@@ -2,6 +2,7 @@ import { AI_PROGRAM_LIMITS, aiProgramProblems, type AiProgramSpec, type ProgramC
 import type { AiProfileInput } from "@pdmux/protocol";
 import type { Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
+import { assertStorable } from "../common/text-cut";
 import { ProductLogger } from "../logging/product-logger";
 import { agentProfilesOf, programCatalog } from "./ai-program-profiles";
 import { AiProgram } from "./ai-program.entity";
@@ -132,6 +133,7 @@ export class AiProgramsService {
     const spec = specOf(input);
     const problems = aiProgramProblems(spec);
     if (problems.length > 0) throw new AppException("AI_PROGRAM_INVALID", "The program definition has problems; see details", 400, { problems });
+    assertStorable({ ...spec });
     return spec;
   }
 

@@ -1,4 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
+import { WELL_FORMED_JSON, WELL_FORMED_TEXT } from "../common/text-cut";
 import type { VmAction, VmState } from "./vm-provider";
 
 /** `created`: pdmux made it and may delete it. `linked`: it existed already; pdmux only powers it. */
@@ -36,19 +37,19 @@ export class HostVm {
   location!: string;
 
   /** The provider's id for it: a Proxmox VMID. */
-  @Column({ type: "varchar", length: 128 })
+  @Column({ type: "varchar", length: 128, transformer: WELL_FORMED_TEXT })
   externalId!: string;
 
-  @Column({ type: "varchar", length: 128 })
+  @Column({ type: "varchar", length: 128, transformer: WELL_FORMED_TEXT })
   name!: string;
 
   @Column({ type: "varchar", length: 16 })
   origin!: HostVmOrigin;
 
-  @Column({ type: "jsonb", default: () => "'{}'::jsonb" })
+  @Column({ type: "jsonb", default: () => "'{}'::jsonb", transformer: WELL_FORMED_JSON })
   spec!: { cores?: number; memoryMb?: number; diskGb?: number | null; template?: string; pool?: string | null };
 
-  @Column({ type: "jsonb", default: () => "'[]'::jsonb" })
+  @Column({ type: "jsonb", default: () => "'[]'::jsonb", transformer: WELL_FORMED_JSON })
   tags!: string[];
 
   @Column({ type: "varchar", length: 16, default: "unknown" })
@@ -64,7 +65,7 @@ export class HostVm {
   operationStep!: string | null;
 
   /** The provider's task id (a Proxmox UPID) for the step in flight. */
-  @Column({ type: "varchar", length: 255, nullable: true })
+  @Column({ type: "varchar", length: 255, nullable: true, transformer: WELL_FORMED_TEXT })
   operationTask!: string | null;
 
   @Column({ type: "varchar", length: 128, nullable: true })

@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from "typeorm";
+import { WELL_FORMED_TEXT } from "../common/text-cut";
 import type { IntegrationProvider } from "./integration-connection.entity";
 
 /** One provider-owned connector per host. Cloudflare connectors own a dedicated tunnel. */
@@ -28,10 +29,10 @@ export class HostConnector {
   @Column({ type: "varchar", length: 32 })
   provider!: IntegrationProvider;
 
-  @Column({ type: "varchar", length: 128 })
+  @Column({ type: "varchar", length: 128, transformer: WELL_FORMED_TEXT })
   externalId!: string;
 
-  @Column({ type: "varchar", length: 255 })
+  @Column({ type: "varchar", length: 255, transformer: WELL_FORMED_TEXT })
   name!: string;
 
   /** Envelope-encrypted runtime token consumed only when building agent config. */

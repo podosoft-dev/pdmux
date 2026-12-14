@@ -73,7 +73,8 @@
   import HostGitRootsCard from "#lib/dashboard/components/host-git-roots-card.svelte";
   import { hostLinkSentence, hostStandingWords } from "./standing-words.js";
   import { desktopLink, hostAddress, hostState, serviceUrl } from "#lib/dashboard/map.js";
-  import { causeMessage, agentUpdateMessage } from "#lib/dashboard/wording.js";
+  import { agentUpdateMessage, causeMessage } from "#lib/dashboard/wording.js";
+  import { hostErrorMessage } from "./host-error-words";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import type {
     AgentTokenView,
@@ -225,11 +226,7 @@
   let tokenPage = $state(1);
 
   function message(cause: unknown): string {
-    const code = errorCode(cause);
-    if (code === "FORBIDDEN") return i18n.t.dash.error.forbidden;
-    if (code === "HOST_NOT_FOUND" || code === "HOST_SERVICE_NOT_FOUND") return i18n.t.dash.error.notFound;
-    if (code === "NETWORK_ERROR") return i18n.t.dash.error.offline;
-    return i18n.t.dash.error.generic;
+    return hostErrorMessage(cause, i18n.t);
   }
 
   // --- services -------------------------------------------------------------

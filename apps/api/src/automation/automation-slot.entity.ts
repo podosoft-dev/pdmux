@@ -1,4 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from "typeorm";
+import { WELL_FORMED_JSON } from "../common/text-cut";
 import type { InterventionBasis } from "./intervention";
 
 /** Who holds a slot: a session dispatch, a lease, or a workflow step. */
@@ -76,7 +77,7 @@ export class AutomationSlot {
    * viewer, or a prompt submitted in the CLI. Null while none stands, and when the agent
    * was too old to say.
    */
-  @Column({ type: "jsonb", nullable: true })
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   intervenedBy!: InterventionBasis | null;
 
   /**
@@ -87,7 +88,7 @@ export class AutomationSlot {
   acknowledgedAt!: Date | null;
 
   /** Only on a lease: what a person's approval granted it. Nothing but `AutomationSlots.attachGrants` writes it. */
-  @Column({ type: "jsonb", nullable: true })
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   grants!: LeaseGrants | null;
 
   @CreateDateColumn({ type: "timestamptz" })

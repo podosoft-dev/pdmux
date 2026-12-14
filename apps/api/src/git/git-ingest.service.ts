@@ -1,6 +1,7 @@
 import { ProductLogger } from "../logging/product-logger";
 import { In, IsNull, MoreThan, Not, Repository, type FindOptionsWhere } from "typeorm";
 import type { RepoSnapshot } from "@pdmux/protocol";
+import { wellFormedDeep } from "../common/text-cut";
 import { GitBlobBufferService } from "./git-blob-buffer.service";
 import { GitDetailService } from "./git-detail.service";
 import { isValidSha } from "./git-storage";
@@ -102,7 +103,11 @@ export class GitIngestService {
     private readonly blobs: GitBlobBufferService,
   ) {}
 
-  async ingest(hostId: string, snapshots: RepoSnapshot[]): Promise<GitIngestSummary> {
+  async ingest(hostId: string, frame: RepoSnapshot[]): Promise<GitIngestSummary> {
+    // ⚠ EVERY STRING OF THE FRAME IS MADE WELL-FORMED FIRST (paths, names, branches, authors, subjects, remote refs):
+    // PostgreSQL refuses a NUL in a text column and a lone surrogate in `jsonb`, and the loop below swallows a failed
+    // write, so one such character used to drop a whole checkout from the dashboard without a word.
+    const snapshots = wellFormedDeep(frame);
     const summary: GitIngestSummary = {
       repos: 0,
       newCommits: 0,

@@ -9,6 +9,7 @@ import {
 } from "typeorm";
 import type { AgentConnectorAbility, AiPrograms, Heartbeat, HookState, UpdateStatus } from "@pdmux/protocol";
 import { HostService } from "./host-service.entity";
+import { WELL_FORMED_JSON, WELL_FORMED_TEXT } from "../common/text-cut";
 
 /**
  * A machine the dashboard operates. Rows are owned by a scope (organization or a
@@ -81,11 +82,11 @@ export class Host {
   arch!: string | null;
 
   /** Capabilities the agent announced in `hello` (metrics, terminal, git, …). */
-  @Column({ type: "text", array: true, default: () => "'{}'" })
+  @Column({ type: "text", array: true, default: () => "'{}'", transformer: WELL_FORMED_TEXT })
   capabilities!: string[];
 
   /** Growable connector abilities, kept outside the protocol's closed capability enum. */
-  @Column({ type: "jsonb", default: () => "'{\"cloudflared\":false}'::jsonb" })
+  @Column({ type: "jsonb", default: () => "'{\"cloudflared\":false}'::jsonb", transformer: WELL_FORMED_JSON })
   connectorCapabilities!: AgentConnectorAbility;
 
   /**
@@ -107,7 +108,7 @@ export class Host {
 
   /** Newest heartbeat payload, as received. Kept whole so a new protocol field is
    *  readable by the UI before the server has a column for it. */
-  @Column({ type: "jsonb", nullable: true })
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   lastHeartbeat!: Heartbeat | null;
 
   /**
@@ -116,7 +117,7 @@ export class Host {
    * look that found none. Its own column because a heartbeat carries it only when it
    * changed hands, so `lastHeartbeat` would lose it on the next beat.
    */
-  @Column({ type: "jsonb", nullable: true })
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   aiPrograms!: AiPrograms | null;
 
   /**
@@ -125,7 +126,7 @@ export class Host {
    * which reads as "unknown", never as "absent". Its own column because a heartbeat
    * carries it only when it changed, so `lastHeartbeat` would lose it on the next beat.
    */
-  @Column({ type: "jsonb", nullable: true })
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   hookState!: HookState | null;
 
   /**
@@ -147,7 +148,7 @@ export class Host {
    * a snapshot, not a history — the audit log already records who asked for what,
    * and a per-host job table would be a second source of truth for one row of UI.
    */
-  @Column({ type: "jsonb", nullable: true })
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   lastUpdate!: UpdateStatus | null;
 
   @OneToMany(() => HostService, (service) => service.host)

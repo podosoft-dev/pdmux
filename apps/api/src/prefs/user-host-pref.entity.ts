@@ -7,6 +7,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from "typeorm";
+import { WELL_FORMED_JSON } from "../common/text-cut";
 import { Host } from "../hosts/host.entity";
 
 /**
@@ -32,7 +33,7 @@ export class UserHostPref {
   host?: Host;
 
   /** Opaque widget map, e.g. `{ "agents": true, "resources": false }`. */
-  @Column({ type: "jsonb" })
+  @Column({ type: "jsonb", transformer: WELL_FORMED_JSON })
   widgets!: Record<string, unknown>;
 
   @UpdateDateColumn({ type: "timestamptz" })

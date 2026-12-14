@@ -1,4 +1,5 @@
 import { Column, Entity, Index, PrimaryColumn } from "typeorm";
+import { WELL_FORMED_TEXT } from "../common/text-cut";
 
 export type TransferState = "draft" | "queued" | "running" | "paused" | "ready" | "completed" | "failed" | "cancelled" | "expired";
 export type TransferEntryState = "pending" | "committed" | "skipped";
@@ -37,7 +38,7 @@ export class FileTransferEntry {
   @Column({ type: "double precision", default: 0 }) size!: number;
   @Column({ type: "double precision", default: 0 }) offset!: number;
   @Column({ type: "text", default: "" }) fingerprint!: string;
-  @Column({ type: "text", default: "" }) modified!: string;
+  @Column({ type: "text", default: "", transformer: WELL_FORMED_TEXT }) modified!: string;
   @Column({ type: "varchar", length: 16, default: "pending" }) state!: TransferEntryState;
   @Column({ type: "boolean", default: false }) replace!: boolean;
 }

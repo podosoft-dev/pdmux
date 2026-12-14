@@ -1,0 +1,235 @@
+import { describe, expect, it } from "bun:test";
+import { join } from "node:path";
+import { getMetadataArgsStorage } from "typeorm";
+import { WELL_FORMED_JSON, WELL_FORMED_TEXT } from "./text-cut";
+
+/**
+ * Every entity column that can hold text from outside, and what keeps a NUL or a lone surrogate out of it.
+ *
+ * ⚠ THIS FAILS WHEN A COLUMN IS ADDED. PostgreSQL refuses a NUL in text and a lone surrogate in jsonb, SQLite accepts both,
+ * so a column nobody thought about passes every unit spec and answers 500 (or loses the write in a handler that logs and
+ * moves on) on the database the product runs on. A new `jsonb`, `text`, `simple-json` or text-array column has to be
+ * classified here: give it `WELL_FORMED_JSON` / `WELL_FORMED_TEXT` on the column, or name why it needs neither. Varchar
+ * columns are not walked (there are a hundred and seventy, most of them ids and enums); the ones fed from outside are in
+ * `FED_VARCHARS`, which must carry the transformer.
+ */
+
+/** Columns without a transformer, and why none is needed. A reason names the place that keeps the text out. */
+const EXCEPTIONS: Record<string, string> = {
+  // Typed by a person: refused at the service (`assertStorable`, 400 TEXT_NOT_STORABLE), never changed.
+  "Host.tags": "typed: HostsService.create/update refuse it",
+  "Host.accountLabels": "typed: HostsService.update refuses it",
+  "Workflow.description": "typed: WorkflowsService.create/update refuse it",
+  "FileTransfer.basePath": "typed: `transferPath` refuses a NUL",
+  "FileTransfer.selection": "typed: `transferPath` refuses a NUL",
+  "FileTransfer.exclusions": "built from paths `transferPath` accepted",
+  "FileTransferEntry.path": "typed: `transferPath` refuses a NUL",
+  // Typed configuration: refused at the service, measured on PostgreSQL (`workflow-postgres.spec.ts`).
+  "AiProgram.spec": "typed: AiProgramsService.checked refuses it (`assertStorable`, deep), TC-PDHOST-059",
+  "VmProvider.config": "typed: VmProvidersService.create/update refuse it (`assertStorable`), TC-PDHOST-060",
+  "IntegrationConnection.config": "typed base domain refused, answers from Cloudflare cleaned in CloudflareService.put, TC-PDHOST-062",
+  "HttpConnection.methods": "closed list: `httpConnectionProblems` refuses any other method, TC-PDFLOW-460",
+  "HttpConnection.headerNames": "header names are checked against a token pattern, TC-PDFLOW-460",
+  "FleetSetting.value": "numbers, booleans and JSON.stringify output: a NUL or lone surrogate is escaped text, TC-PDFLOW-460",
+  "HostMcpKey.scopes": "closed list: the DTO's IsIn refuses any other scope, and the service refuses it too, TC-PDHOST-061",
+  // Made by the product.
+  "Workflow.webhookSecret": "generated token",
+  "WorkflowVersion.definition": "JSON.stringify output: a NUL is the six characters \\u0000, not a NUL",
+  "WorkflowRun.definition": "JSON.stringify output: a NUL is the six characters \\u0000, not a NUL",
+  "IntegrationConnection.secret": "encrypted, base64",
+  "HostConnector.secret": "encrypted, base64",
+  "HttpConnection.headerSecret": "encrypted, base64",
+  "VmProvider.secret": "encrypted, base64",
+  "FileTransfer.currentPath": "a path the transfer already holds",
+  "FileTransfer.errorCode": "a code of ours",
+  "FileTransfer.etag": "a hash of ours",
+  "FileTransferEntry.fingerprint": "checked against the digest pattern before it is stored",
+  // Git ingest cleans the whole frame first (`wellFormedDeep` in `GitIngestService.ingest`).
+  "RepoCommit.parents": "cleaned: GitIngestService.ingest",
+  "RepoCommit.refs": "cleaned: GitIngestService.ingest",
+  // The desktop's local SQLite, which accepts both.
+  "DesktopRecord.value": "desktop SQLite",
+  "DesktopRecord.cachedView": "desktop SQLite",
+  "DesktopConnection.state": "desktop SQLite",
+};
+
+/** Every varchar (and string-typed) column that has no cleaning transformer, by the reason it needs none. A new one is not here, so the guard fails until somebody answers the question. */
+const VARCHAR_SAFE: Record<string, string[]> = {
+  "an id the session or the server made": [
+    "Host.organizationId", "AgentEnrollment.createdByUserId", "SessionAutomation.organizationId",
+    "SessionAutomation.enabledById", "AutomationSlot.organizationId", "AutomationSlot.ownerId",
+    "SessionDispatch.organizationId", "SessionDispatch.requestedById", "FleetSetting.organizationId",
+    "HostMcpKey.createdByUserId", "UserMcpKey.organizationId", "UserMcpKey.userId",
+    "DesktopRecord.scopeId", "DesktopRecord.userId", "DesktopLink.scopeId",
+    "DesktopLink.userId", "DesktopLink.deviceId", "DesktopLinkBlock.scopeId",
+    "DesktopLinkBlock.userId", "DesktopConnection.userId", "Workflow.organizationId",
+    "Workflow.ownerId", "WorkflowVersion.allowBypassSetById", "WorkflowVersion.createdById",
+    "WorkflowRun.organizationId", "WorkflowRun.ownerId", "WorkflowRun.deliveryId",
+    "WorkflowRun.startedById", "WorkflowRun.startedViaKeyId", "WorkflowRun.continuedFromNodeId",
+    "WorkflowStep.organizationId", "WorkflowStep.nodeId", "WorkClaim.organizationId",
+    "AiProgram.organizationId", "AiProgram.programId", "UserHostPref.userId",
+    "UserLayout.userId", "IntegrationConnection.organizationId", "ServiceExposure.organizationId",
+    "HostConnector.organizationId", "FileTransfer.userId", "FileTransfer.organizationId",
+    "HttpConnection.organizationId", "HostVm.organizationId", "HostVm.operationRequestedById",
+    "VmProvider.organizationId",
+  ],
+  "a hash or a prefix of ours": [
+    "AgentToken.tokenHash", "AgentEnrollment.codeHash", "HostMcpKey.keyHash",
+    "HostMcpKey.keyPrefix", "UserMcpKey.keyHash", "UserMcpKey.keyPrefix",
+    "DesktopLink.tokenHash", "Workflow.webhookTokenHash",
+  ],
+  "a word of ours (a status, a kind, a mode)": [
+    "HostService.probe", "AgentAuthFailure.sourceIp", "AgentEnrollment.consumedIp",
+    "SessionAutomation.backend", "AutomationSlot.kind", "SessionDispatch.backend",
+    "SessionDispatch.action", "SessionDispatch.status", "SessionDispatch.via",
+    "UserMcpKey.tier", "DesktopRecord.kind", "DesktopRecord.origin",
+    "Workflow.triggerType", "WorkflowRun.ownerTier", "WorkflowRun.trigger",
+    "WorkflowRun.status", "WorkflowRun.cleanupStatus", "WorkflowStep.nodeType",
+    "WorkflowStep.status", "WorkflowStep.wakeKind", "RepoRef.kind",
+    "WorkClaim.backend", "WorkClaim.stage", "IntegrationConnection.provider",
+    "ServiceExposure.provider", "ServiceExposure.mode", "ServiceExposure.originScheme",
+    "ServiceExposure.status", "HostConnector.provider", "FileTransfer.direction",
+    "FileTransfer.state", "FileTransferEntry.kind", "FileTransferEntry.state",
+    "HttpConnection.kind", "HttpConnection.deployment", "HostVm.location",
+    "HostVm.origin", "HostVm.observedState", "HostVm.operation",
+    "HostVm.operationStep", "VmProvider.kind",
+  ],
+  "typed text: the service refuses it (assertStorable)": [
+    "Host.label", "Host.description", "Host.address",
+    "Host.agentAddress", "HostService.label", "HostService.path",
+    "HostService.urlTemplate", "AgentToken.name", "HostMcpKey.label",
+    "UserMcpKey.label", "Workflow.name", "HostGitRoot.path",
+    "HttpConnection.name", "HttpConnection.baseUrl", "HttpConnection.siteUrl",
+    "VmProvider.name",
+  ],
+  "the host's hello, cleaned in HostsService.applyHello": [
+    "Host.agentVersion", "Host.os", "Host.arch",
+  ],
+  "a name the account service keeps (the signed-in account)": [
+    "SessionAutomation.enabledByName", "SessionDispatch.requestedByName", "Workflow.ownerName",
+    "WorkflowVersion.createdByName", "WorkflowRun.ownerName", "HostVm.operationRequestedByName",
+  ],
+  "cut by the shared cut, which drops a NUL (cutText)": [
+    "WorkflowRun.startedByName", "WorkflowRun.code", "WorkflowRun.message",
+    "WorkflowStep.code", "WorkflowStep.message",
+  ],
+  "an agent's answer, cleaned when a dispatch settles": [
+    "SessionDispatch.code", "SessionDispatch.message",
+  ],
+  "a session key checked against the sessions the host reported (cleaned at ingest)": [
+    "SessionAutomation.sessionKey", "SessionDispatch.sessionKey",
+  ],
+  "cleaned: GitIngestService.ingest": [
+    "Repo.path", "Repo.name", "Repo.headBranch",
+    "Repo.headSha", "Repo.error", "Repo.remoteError",
+    "RepoCommit.sha", "RepoCommit.author", "RepoCommit.subject",
+    "RepoRef.name", "RepoRef.sha", "RepoRef.upstream",
+  ],
+  "a claim: a NUL is refused (CLAIM_*_INVALID); the lone surrogate is the claims service's own item": [
+    "WorkClaim.ownerName", "WorkClaim.repo", "WorkClaim.repoKey", "WorkClaim.issue", "WorkClaim.branch",
+  ],
+  "a key that must match a session the host reported: a NUL or a lone surrogate matches none, so the claim ends as session not found": [
+    "WorkClaim.sessionKey",
+  ],
+  "a word or id of ours, made from the definition's checked ids": [
+    "WorkflowStep.branch", "WorkflowStep.wakeKey", "AutomationSlot.resource",
+    "FleetSetting.key", "HostVm.idempotencyKey", "UserLayout.name",
+    "AgentAuthFailure.reason", "HostVm.errorCode",
+  ],
+  "the desktop's local SQLite, which accepts both": [
+    "DesktopRecord.id", "DesktopRecord.key", "DesktopRecord.connectionKey",
+    "DesktopLink.recordKey",
+  ],
+  "a hostname checked against the hostname pattern": [
+    "ServiceExposure.hostname",
+  ],
+};
+
+/** Varchar columns fed from outside (a host, a provider, a chat): each must carry the transformer. */
+const FED_VARCHARS = [
+  "HostVm.externalId", "HostVm.name", "HostVm.operationTask", "HostConnector.externalId", "HostConnector.name", "VmProvider.lastErrorCode",
+  "WorkflowRun.subjectKey", "WorkflowRun.subjectUrl", "ServiceExposure.externalDnsRecordId", "ServiceExposure.externalAccessAppId", "ServiceExposure.errorCode",
+];
+
+const SRC = join(__dirname, "..");
+
+/** The two transformers that clean: any other transformer (a date, a number) says nothing about NUL and surrogates. */
+const CLEANING = [WELL_FORMED_TEXT, WELL_FORMED_JSON];
+
+/** The column types that hold a string a person or a program can fill. `uuid`, numbers, dates and booleans cannot hold a NUL. */
+const STRING_KINDS = new Set(["varchar", "character varying", "char", "character", "citext", "string", "String"]);
+
+const KINDS = new Set(["jsonb", "json", "simple-json", "simple-array", "text"]);
+
+async function columns(): Promise<{ name: string; kind: string; transformer: unknown; string: boolean }[]> {
+  for await (const file of new Bun.Glob("**/*.entity.ts").scan({ cwd: SRC })) {
+    await import(join(SRC, file));
+  }
+  return getMetadataArgsStorage().columns.map((column) => {
+    const type = column.options.type;
+    const kind = typeof type === "string" ? type : (type as { name?: string } | undefined)?.name ?? "";
+    const text = column.options.array === true && kind === "text" ? "text" : kind;
+    // A `@Column()` with no type, or a `String` type, is a string column when its TypeScript type says so.
+    const design: unknown = Reflect.getMetadata("design:type", (column.target as { prototype: object }).prototype, column.propertyName);
+    const string = STRING_KINDS.has(kind) || ((kind === "" || kind === "String") && design === String);
+    return { name: `${(column.target as { name: string }).name}.${column.propertyName}`, kind: text, transformer: column.options.transformer, string };
+  });
+}
+
+describe("[TC-PDHOST-058] every jsonb and text column is classified, so a new one cannot skip the question", () => {
+  it("has a cleaning transformer on each jsonb, json, text and array column, or a reason it needs none", async (): Promise<void> => {
+    const walked = (await columns()).filter((column) => KINDS.has(column.kind));
+    expect(walked.length).toBeGreaterThan(40);
+    const undecided = walked.filter((column) => !CLEANING.includes(column.transformer as never) && !(column.name in EXCEPTIONS)).map((column) => column.name);
+    expect(undecided).toEqual([]);
+  });
+
+  it("keeps no exception for a column that has a transformer, or no longer exists", async (): Promise<void> => {
+    const all = await columns();
+    const known = new Map(all.map((column) => [column.name, column]));
+    const stale = Object.keys(EXCEPTIONS).filter((name) => !known.has(name) || CLEANING.includes(known.get(name)?.transformer as never));
+    expect(stale).toEqual([]);
+  });
+
+  it("leaves no exception open: each names why it is safe", (): void => {
+    expect(Object.entries(EXCEPTIONS).filter(([, reason]) => /^OPEN/.test(reason) || reason.length < 8)).toEqual([]);
+  });
+
+  it("puts the transformer on every varchar fed from outside", async (): Promise<void> => {
+    const all = new Map((await columns()).map((column) => [column.name, column]));
+    const bare = FED_VARCHARS.filter((name) => !CLEANING.includes(all.get(name)?.transformer as never));
+    expect(bare).toEqual([]);
+  });
+
+  it("answers the question for every string-typed column too: a varchar, a citext, a typed string", async (): Promise<void> => {
+    const strings = (await columns()).filter((column) => column.string && !KINDS.has(column.kind));
+    expect(strings.length).toBeGreaterThan(100);
+    const safe = new Set(Object.values(VARCHAR_SAFE).flat());
+    const undecided = strings.filter((column) => !CLEANING.includes(column.transformer as never) && !safe.has(column.name)).map((column) => column.name);
+    expect(undecided).toEqual([]);
+    const gone = [...safe].filter((name) => !strings.some((column) => column.name === name && !CLEANING.includes(column.transformer as never)));
+    expect(gone).toEqual([]);
+  });
+
+  it("recognizes a bare varchar, a bare citext and an untyped string column", (): void => {
+    for (const kind of ["varchar", "citext", "character varying", "char", "string"]) expect(STRING_KINDS.has(kind)).toBe(true);
+    expect(STRING_KINDS.has("uuid")).toBe(false);
+  });
+
+  it("[TC-PDHOST-069] gives WorkClaim.sessionKey the reason that is true of it, not the claim fields' reason", (): void => {
+    const reasons = Object.entries(VARCHAR_SAFE).filter(([, names]) => names.includes("WorkClaim.sessionKey")).map(([reason]) => reason);
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toMatch(/session the host reported/);
+    expect(reasons[0]).not.toMatch(/CLAIM_/);
+  });
+
+  it("does not take another transformer for a cleaning one", (): void => {
+    expect(CLEANING.includes({ to: (value: unknown) => value, from: (value: unknown) => value } as never)).toBe(false);
+  });
+
+  it("makes the transformers clean what they are given", (): void => {
+    expect(WELL_FORMED_TEXT.to("a\u0000b\ud800c")).toBe("a�b�c");
+    expect(WELL_FORMED_TEXT.to(["a\u0000", "ok"])).toEqual(["a�", "ok"]);
+    expect(WELL_FORMED_JSON.to({ "k\u0000": ["x\ud800", 1, null] })).toEqual({ "k�": ["x�", 1, null] });
+  });
+});

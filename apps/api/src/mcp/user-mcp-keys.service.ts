@@ -2,6 +2,7 @@ import { ProductLogger } from "../logging/product-logger";
 import { IsNull, Repository } from "typeorm";
 
 import { AppException } from "../common/app-exception";
+import { assertStorable } from "../common/text-cut";
 import { McpAuthorityService } from "./mcp-authority.service";
 import { minTier, tierAtMost, type McpTier } from "./mcp-tier";
 import { UserMcpKey } from "./user-mcp-key.entity";
@@ -124,6 +125,7 @@ export class UserMcpKeysService {
     userId: string,
     input: { label: string; expiresInDays: McpTokenExpiryDays; tier: McpTier },
   ): Promise<MintedMcpToken> {
+    assertStorable({ label: input.label });
     const ceiling = await this.authority.ceilingFor(userId, organizationId);
     if (ceiling === null) {
       throw new AppException("MCP_FLEET_ADMIN_REQUIRED", "You have no access to this fleet.", 403);

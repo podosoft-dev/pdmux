@@ -204,6 +204,8 @@
       "cancel": "Cancel"
     },
     "error": {
+      "TEXT_NOT_STORABLE": "The text has a character that cannot be stored. Remove it and try again.",
+      "TEXT_TOO_COMPLEX": "Something you entered is nested too deeply or has too many parts to check. Flatten it or split it up, and try again.",
       "VM_TASK_TIMEOUT": "The guest did not respond in time",
       "VM_TASK_TIMEOUT_ADMIN": "The guest did not respond in time — you can force it",
       "VM_BACKUP_FAILED": "The backup before sleep failed, so the machine was not put to sleep",
@@ -706,6 +708,8 @@
       "forbidden": "You do not have permission to do that",
       "notFound": "That is gone — the list has been refreshed",
       "offline": "The server is unreachable",
+      "textNotStorable": "The text has a character that cannot be stored. Remove it and try again.",
+      "textTooComplex": "Something you entered is nested too deeply or has too many parts to check. Flatten it or split it up, and try again.",
       "hostLabel": "A label is required",
       "portRange": "A port is between 1 and 65535"
     },
@@ -1456,6 +1460,7 @@
       "save": "Save",
       "nameTaken": "Another layout already has this name.",
       "nameInvalid": "Enter 1 to {max} characters.",
+      "nameNotStorable": "The name has a character that cannot be stored. Remove it and try again.",
       "failed": "The layout could not be saved. Try again.",
       "deleteTitle": "Delete this layout?",
       "deleteWarning": "\"{name}\" is deleted on every screen. Screens that show it move to the Default layout. The terminals keep running.",
@@ -1751,6 +1756,10 @@
       "handed-over": "Handed over"
     },
     "errors": {
+      "TEXT_NOT_STORABLE": "The text in {field} has a character that cannot be stored. Remove it and try again.",
+      "TEXT_NOT_STORABLE_STEP": "The step \"{step}\" has text with a character that cannot be stored. Remove it and try again.",
+      "TEXT_NOT_STORABLE_ANYWHERE": "The text has a character that cannot be stored. Remove it and try again.",
+      "TEXT_TOO_COMPLEX": "Something you entered is nested too deeply or has too many parts to check. Flatten it or split it up, and try again.",
       "WORKFLOWS_DISABLED": "Workflows are turned off on this server.",
       "WORKFLOW_DISABLED": "This workflow is turned off. Turn it on to run it.",
       "WORKFLOW_INVALID": "The workflow has problems. Fix the ones marked in red.",
@@ -3366,6 +3375,8 @@
       "cancel": "Cancel"
     },
     "errors": {
+      "TEXT_NOT_STORABLE": "The text has a character that cannot be stored. Remove it and try again.",
+      "TEXT_TOO_COMPLEX": "Something you entered is nested too deeply or has too many parts to check. Flatten it or split it up, and try again.",
       "AI_PROGRAM_ID_INVALID": "Use lowercase letters, digits and hyphens, starting with a letter.",
       "AI_PROGRAM_LABEL_INVALID": "Give it a name of up to 64 characters.",
       "AI_PROGRAM_COMMAND_INVALID": "One executable name or path, with no spaces or shell syntax.",

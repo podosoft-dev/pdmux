@@ -3,6 +3,7 @@ import { In, IsNull, LessThan, MoreThan, type DataSource, type Repository } from
 import { recordAudit, type AuditEntry } from "../audit/audit-events";
 import { AutomationSlot, type LeaseGrants, type SlotKind } from "./automation-slot.entity";
 import type { InterventionBasis } from "./intervention";
+import { cutText } from "../common/text-cut";
 
 /** Most grants one lease holds (`LEASE_GRANTS_MAX` of `@pdmux/protocol`). */
 export const LEASE_GRANT_LIMIT = 8;
@@ -211,7 +212,7 @@ export class AutomationSlots {
     }
     if (added.length === 0) return { ok: true, added, names };
     const before = slot.grants && slot.grants.holderId === holderId ? slot.grants.by : [];
-    const by = before.some((person) => person.id === add.by.id) ? before : [...before, { id: add.by.id, name: add.by.name.slice(0, 255) }];
+    const by = before.some((person) => person.id === add.by.id) ? before : [...before, { id: add.by.id, name: cutText(add.by.name, 255).text }];
     const grants: LeaseGrants = { holderId, runId: add.runId, names, by };
     // Conditional on the holder and on the lease still standing, so a row released or taken
     // over between the read and this write gains nothing.

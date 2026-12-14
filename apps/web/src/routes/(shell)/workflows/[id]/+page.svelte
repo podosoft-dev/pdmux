@@ -52,7 +52,7 @@
   import { addNode, autoLayout, canAddCleanup, cleanupEntryPosition, connect, insertBetween, kindsAfter, layoutIfCrowded, moveNodes, positionAfter, REPEAT_STEP_TYPES, removeEdges, removeNodes, setEdgeCondition, setEdgeMain, type NodeWords, type Point } from "#lib/workflows/graph.js";
   import { issueText } from "#lib/workflows/node-form.js";
   import type { WorkflowDetail } from "#lib/workflows/types.js";
-  import { workflowError } from "#lib/workflows/wording.js";
+  import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
@@ -208,7 +208,8 @@
       await Promise.all([invalidate("app:workflow"), invalidate("app:workflows")]);
       listKey++;
     } catch (cause) {
-      toast.error(workflowError(cause, copy), toastPlace);
+      const words = workflowErrorWords(cause, copy, "", editor.draft);
+      toast.error(words.text, { ...toastPlace, ...(words.detail ? { description: words.detail } : {}) });
     } finally {
       saving = false;
     }

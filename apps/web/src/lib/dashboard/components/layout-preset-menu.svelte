@@ -73,6 +73,7 @@
     if (code === "LAYOUT_LABEL_TAKEN") return copy.nameTaken;
     if (code === "LAYOUT_LABEL_INVALID") return fmt(copy.nameInvalid, { max: LAYOUT_LABEL_MAX });
     if (code === "LAYOUT_LIMIT_REACHED") return fmt(copy.limit, { max: LAYOUT_PRESETS_MAX });
+    if (code === "TEXT_NOT_STORABLE") return copy.nameNotStorable;
     return copy.failed;
   }
 

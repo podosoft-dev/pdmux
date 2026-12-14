@@ -6,6 +6,7 @@ import { capAttachments, capComments } from "./issue-detail";
 import { attachmentsIn } from "./github";
 import { issueTrackerClient, TrackerFailure, type TrackerClock } from "./index";
 import { rateLimitWait } from "./tracker";
+import { wellFormed } from "../common/text-cut";
 
 interface Sent {
   method: string;
@@ -312,6 +313,19 @@ describe("[TC-PDFLOW-112] Jira issue.get: description, latest comments and the i
     expect(server).toMatchObject({ body: "Plain *text*", attachments: [] });
     expect(server.comments.map((entry) => entry.body)).toEqual(["wiki older", "wiki newer"]);
     expect((await failure(jira(dc.send).get("acme/app#1", { comments: 1, attachments: false }))).code).toBe("ISSUE_KEY_INVALID");
+  });
+
+  it("[TC-PDFLOW-462] names a refused Jira key cut by character, not through the middle of one", async () => {
+    // 119 letters then an emoji: the 120th character is the emoji, which a cut by UTF-16 unit would split.
+    const key = `${"a".repeat(119)}\u{1F600}tail`;
+    const client = jira(fakeTracker({}).send);
+    const read = await failure(client.get(key, { comments: 0, attachments: false }));
+    const change = await failure(client.update(key, { addLabels: [], removeLabels: [], status: null, comment: null }));
+    for (const refused of [read, change]) {
+      expect(refused.code).toBe("ISSUE_KEY_INVALID");
+      expect(refused.message).toBe(`${"a".repeat(119)}\u{1F600} is not a Jira issue key (ABC-123)`);
+      expect(wellFormed(refused.message)).toBe(refused.message);
+    }
   });
 
   it("reads comments newest first in calls of at most 20 and puts them oldest first", async () => {

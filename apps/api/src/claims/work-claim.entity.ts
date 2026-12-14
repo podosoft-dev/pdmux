@@ -1,8 +1,10 @@
 import type { ClaimStage } from "@pdmux/core";
 import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
 
+import { WELL_FORMED_JSON } from "../common/text-cut";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { Host } from "../hosts/host.entity";
+
 
 /**
  * What one session said it is working on in one repository (`docs/CLAIMS.md`).
@@ -89,7 +91,8 @@ export class WorkClaim {
   branch!: string | null;
 
   /** Patterns in the claim dialect (`@pdmux/core` `claimPathProblem`); empty is the whole repository. */
-  @Column({ type: "jsonb" })
+  /** ⚠ A session says these, so they pass `WELL_FORMED_JSON`: `jsonb` refuses a lone surrogate. */
+  @Column({ type: "jsonb", transformer: WELL_FORMED_JSON })
   paths!: string[];
 
   @Column({ type: "varchar", length: 16 })

@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from "typeorm";
+import { WELL_FORMED_JSON } from "../common/text-cut";
 
 /**
  * A saved dashboard arrangement, owned by one user.
@@ -32,7 +33,7 @@ export class UserLayout {
   @Column({ type: "boolean", default: false })
   isDefault!: boolean;
 
-  @Column({ type: "jsonb" })
+  @Column({ type: "jsonb", transformer: WELL_FORMED_JSON })
   payload!: Record<string, unknown>;
 
   @CreateDateColumn({ type: "timestamptz" })

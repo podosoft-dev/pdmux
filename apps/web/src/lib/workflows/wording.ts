@@ -10,12 +10,62 @@ import type { Messages } from "#lib/i18n/messages.js";
 
 type Copy = Messages["workflows"];
 
-export function workflowError(cause: unknown, copy: Copy, locale = ""): string {
+export function workflowError(cause: unknown, copy: Copy, locale = "", definition?: unknown): string {
+  return workflowErrorWords(cause, copy, locale, definition).text;
+}
+
+/**
+ * A workflow failure as a sentence and, when the code carries one, a raw detail for the muted line after it (the path a
+ * refusal names), the way a code is shown elsewhere. `definition` is what was being saved: when the path lies inside a step,
+ * the sentence names the step by its title and the raw path goes into the detail.
+ */
+export function workflowErrorWords(cause: unknown, copy: Copy, locale = "", definition?: unknown): { text: string; detail: string | null } {
   const answered = answeredBy(cause, locale);
-  if (answered) return fmt(copy.approval.answeredBy, answered);
+  if (answered) return { text: fmt(copy.approval.answeredBy, answered), detail: null };
   const code = errorCode(cause);
   const known = copy.errors as Record<string, string>;
-  return known[code] ?? copy.errors.generic;
+  if (code === "TEXT_NOT_STORABLE") {
+    // The save names the field that holds the character, as a path into the definition.
+    const field = firstField(cause);
+    if (!field) return { text: copy.errors.TEXT_NOT_STORABLE_ANYWHERE, detail: null };
+    const step = stepTitle(definition, field);
+    if (step) return { text: fmt(copy.errors.TEXT_NOT_STORABLE_STEP, { step }), detail: field };
+    return { text: fmt(copy.errors.TEXT_NOT_STORABLE, { field }), detail: null };
+  }
+  return { text: known[code] ?? copy.errors.generic, detail: null };
+}
+
+const STEP_TITLE_MAX = 40;
+const UNSHOWN = /[\p{Cc}\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+/** The title of the step a path like `nodes[2].config.label` points into, cleaned and cut; null when it is not inside a step. */
+function stepTitle(definition: unknown, field: string): string | null {
+  const match = /^nodes\[(\d+)\]/.exec(field);
+  if (!match || typeof definition !== "object" || definition === null || !("nodes" in definition) || !Array.isArray(definition.nodes)) return null;
+  const node: unknown = definition.nodes[Number(match[1])];
+  if (typeof node !== "object" || node === null) return null;
+  const config: unknown = "config" in node ? node.config : null;
+  const candidates: unknown[] = [
+    "name" in node ? node.name : null,
+    typeof config === "object" && config !== null && "title" in config ? config.title : null,
+    "id" in node ? node.id : null,
+  ];
+  const title = candidates.find((value): value is string => typeof value === "string" && value.trim().length > 0);
+  if (!title) return null;
+  // Text the author typed, which is the very text that may hold the bad character: show it the way the product shows outside text
+  // (the same character classes as the API's `cleanName`): no control character, no line separator, no direction override.
+  const clean = Array.from(title.replace(UNSHOWN, "").replace(LONE_SURROGATE, "")).slice(0, STEP_TITLE_MAX).join("").trim();
+  return clean || null;
+}
+
+/** The first field a TEXT_NOT_STORABLE refusal names, without the leading `definition.` every save path starts with. */
+function firstField(cause: unknown): string | null {
+  if (!(cause instanceof ApiError)) return null;
+  const details: unknown = cause.details;
+  if (typeof details !== "object" || details === null || !("fields" in details) || !Array.isArray(details.fields)) return null;
+  const first: unknown = details.fields[0];
+  return typeof first === "string" && first ? first.replace(/^definition\./, "") : null;
 }
 
 /**

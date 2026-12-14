@@ -19,6 +19,7 @@ import {
 } from "./dto/session-dispatch.dto";
 import type { DispatchRequest } from "./session-dispatch.entity";
 import { isFinal, toView, type DispatchAction, type DispatchCaller, type DispatchTarget, type DispatchView } from "./session-dispatch.service";
+import { cutText } from "../common/text-cut";
 
 /** Long enough for a prompt to be pasted and confirmed; short of the web proxy's 30 s. */
 const DEFAULT_WAIT_MS = 20_000;
@@ -33,7 +34,7 @@ export function targetOf(input: MuxSessionDto): DispatchTarget {
 
 export function webCaller(session: AuthSession): DispatchCaller {
   const name = typeof session.user.name === "string" && session.user.name.length > 0 ? session.user.name : String(session.user.email ?? session.user.id);
-  return { id: session.user.id, name: name.slice(0, 255), via: "web" };
+  return { id: session.user.id, name: cutText(name, 255).text, via: "web" };
 }
 
 /**

@@ -1,5 +1,6 @@
 import { Not, Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
+import { assertStorable } from "../common/text-cut";
 import { HostsService } from "../hosts/hosts.service";
 import { UserHostPref } from "./user-host-pref.entity";
 import { UserLayout } from "./user-layout.entity";
@@ -128,6 +129,8 @@ export class PrefsService {
     if (!LAYOUT_NAME.test(name)) {
       throw new AppException("LAYOUT_NAME_INVALID", "Layout name must be 1-64 word characters", 400);
     }
+    // The name a person typed can come in the payload too (`label`): refused here as it is on create and rename.
+    if (LAYOUT_LABEL_KEY in payload) assertStorable({ label: payload[LAYOUT_LABEL_KEY] });
     const existing = await this.layouts.findOne({ where: { userId, name } });
     if (!existing && !createMissing) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
     if (!existing) await this.assertRoom(userId);
@@ -179,6 +182,7 @@ export class PrefsService {
     payload: Record<string, unknown>,
     writer: string | null = null,
   ): Promise<LayoutView> {
+    assertStorable({ label });
     const clean = cleanLayoutLabel(label);
     await this.assertRoom(userId);
     await this.assertLabelFree(userId, clean, null);
@@ -198,6 +202,7 @@ export class PrefsService {
     if (name === DEFAULT_LAYOUT_NAME) throw new AppException("LAYOUT_BUILT_IN", "The built-in layout cannot be renamed", 409);
     const row = await this.layouts.findOne({ where: { userId, name } });
     if (!row) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
+    assertStorable({ label });
     const clean = cleanLayoutLabel(label);
     await this.assertLabelFree(userId, clean, row.id);
     row.payload = { ...row.payload, [LAYOUT_LABEL_KEY]: clean, [LAYOUT_REVISION_KEY]: Date.now() };

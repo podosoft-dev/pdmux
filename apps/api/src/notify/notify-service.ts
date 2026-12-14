@@ -18,6 +18,7 @@ import {
   type TargetSettings,
 } from "./notify-channels";
 import { isLocaleTag, NotifyLocales, notifyStrings, pickLocale } from "./notify-locale";
+import { assertStorable, wellFormed } from "../common/text-cut";
 
 // Targeted notifications: `notify()` records one delivery per target the event's
 // rules select (an outbox) and hands each to the job queue, which retries with
@@ -221,9 +222,10 @@ function registerHandler(map: Map<string, NotifyActionHandler>, name: string, ha
   else map.delete(name);
 }
 
+/** Cut by code point, and made well-formed: what is stored here may come from a host, a hook or a chat user. */
 function truncate(value: string, limit: number): string {
-  const chars = Array.from(value);
-  return chars.length <= limit ? value : `${chars.slice(0, limit - 1).join("")}…`;
+  const chars = Array.from(wellFormed(value));
+  return chars.length <= limit ? chars.join("") : `${chars.slice(0, limit - 1).join("")}…`;
 }
 
 function iso(value: Date | string | null | undefined): string | null {
@@ -435,7 +437,7 @@ function reasonOf(error: unknown, signal?: AbortSignal): string {
   if (error instanceof Error) {
     const code = (error as { code?: unknown }).code;
     // Never the message: a network error can carry the URL, and a URL can carry a token.
-    return typeof code === "string" && code ? code : error.name || "Error";
+    return wellFormed(typeof code === "string" && code ? code : error.name || "Error");
   }
   return "unknown error";
 }
@@ -756,13 +758,13 @@ export class NotifyService {
         INSERT INTO "notify_actions"
           ("id", "tokenHash", "callbackId", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "createdAt",
            "localized")
-        VALUES (${randomUUID()}, ${hashToken(token)}, ${callbackId}, ${groupId}, ${action.handler}, ${action.label.trim()}, ${title},
+        VALUES (${randomUUID()}, ${hashToken(token)}, ${callbackId}, ${groupId}, ${action.handler}, ${wellFormed(action.label.trim())}, ${title},
           ${action.style ?? null}, ${JSON.stringify(action.payload ?? null)}, ${expiresAt}, ${this.stamp()},
           ${Object.keys(texts).length ? JSON.stringify(texts) : null})
       `;
       links.push({
         link: {
-          label: action.label.trim(),
+          label: wellFormed(action.label.trim()),
           url: `${origin}/notify/a/${token}`,
           ...(action.style ? { style: action.style } : {}),
           callback: `${CALLBACK_PREFIX}${callbackId}`,
@@ -782,11 +784,13 @@ export class NotifyService {
     this.validateRequest(request);
     const severity = request.severity ?? "info";
     const title = truncate(request.title.trim() || "Notification", TITLE_LIMIT);
+    // A key a host or a hook may have built from its own text: stored in a column PostgreSQL refuses a NUL in.
+    const dedupeKey = request.dedupeKey === undefined ? undefined : wellFormed(request.dedupeKey);
     const selected = await this.selectTargets(request, severity);
     const chosen: TargetRow[] = [];
     let throttled = 0;
     for (const { target, throttle } of selected) {
-      if (await this.throttled(target.id, request.dedupeKey, throttle)) throttled += 1;
+      if (await this.throttled(target.id, dedupeKey, throttle)) throttled += 1;
       else chosen.push(target);
     }
     if (chosen.length === 0) return { deliveryIds: [], throttled };
@@ -815,7 +819,7 @@ export class NotifyService {
           ("id", "event", "severity", "targetId", "targetName", "channel", "status", "attempts", "title", "payload",
            "dedupeKey", "lastError", "createdAt", "updatedAt", "sentAt")
         VALUES (${id}, ${request.event}, ${severity}, ${target.id}, ${target.name}, ${target.channel}, ${"queued"}, ${0},
-          ${localTitle}, ${payload}, ${request.dedupeKey ?? null}, ${null}, ${at}, ${at}, ${null})
+          ${localTitle}, ${payload}, ${dedupeKey ?? null}, ${null}, ${at}, ${at}, ${null})
       `;
       deliveryIds.push(id);
     }
@@ -1070,6 +1074,7 @@ export class NotifyService {
   }
 
   private validName(name: unknown): string {
+    assertStorable({ name });
     if (typeof name !== "string" || !name.trim() || name.trim().length > 80) invalid("name must be 1 to 80 characters");
     return name.trim();
   }

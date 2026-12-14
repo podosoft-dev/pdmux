@@ -1,5 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
-import { WELL_FORMED_JSON } from "../common/text-cut";
+import { WELL_FORMED_JSON, WELL_FORMED_TEXT } from "../common/text-cut";
 
 /**
  * A workflow: who owns it, whether it runs, and which version is current.
@@ -245,10 +245,10 @@ export class WorkflowRun {
    * first `issue.get` that reads one, or when the run is started; a run that continues another
    * inherits it. Null until then, and for a run that never touches an issue.
    */
-  @Column({ type: "varchar", length: 200, nullable: true })
+  @Column({ type: "varchar", length: 200, nullable: true, transformer: WELL_FORMED_TEXT })
   subjectKey!: string | null;
 
-  @Column({ type: "varchar", length: 2048, nullable: true })
+  @Column({ type: "varchar", length: 2048, nullable: true, transformer: WELL_FORMED_TEXT })
   subjectUrl!: string | null;
 
   /**

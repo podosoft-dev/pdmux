@@ -8,6 +8,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from "typeorm";
+import { WELL_FORMED_JSON } from "../common/text-cut";
 import { Host } from "../hosts/host.entity";
 
 /**
@@ -117,7 +118,7 @@ export class Repo {
    * answered. `remoteCheckedAt` null means never asked — a state the UI says out
    * loud rather than rendering as "up to date".
    */
-  @Column({ type: "jsonb", nullable: true })
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   remoteRefs!: { name: string; sha: string; kind: "branch" | "tag" }[] | null;
 
   @Column({ type: "timestamptz", nullable: true })

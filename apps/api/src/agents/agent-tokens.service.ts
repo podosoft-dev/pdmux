@@ -1,6 +1,7 @@
 import { Repository } from "typeorm";
 import type { AgentRefusalReason } from "@pdmux/protocol";
 import { AppException } from "../common/app-exception";
+import { assertStorable } from "../common/text-cut";
 import { HostsService } from "../hosts/hosts.service";
 import { AgentDisconnectService } from "./agent-disconnect.service";
 import { AgentToken } from "./agent-token.entity";
@@ -94,6 +95,7 @@ export class AgentTokensService {
     name: string,
     expiresInDays: number | null = null,
   ): Promise<MintedAgentToken> {
+    assertStorable({ name });
     const host = await this.hosts.get(organizationId, hostId, true);
     return this.issue(host.id, name, expiresInDays === null ? null : expiryFrom(new Date(), expiresInDays));
   }

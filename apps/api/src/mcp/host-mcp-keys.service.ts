@@ -2,6 +2,7 @@ import { ProductLogger } from "../logging/product-logger";
 import { IsNull, Repository } from "typeorm";
 
 import { AppException } from "../common/app-exception";
+import { assertStorable } from "../common/text-cut";
 import { HostsService } from "../hosts/hosts.service";
 import {
   expiryFrom,
@@ -88,6 +89,7 @@ export class HostMcpKeysService {
     input: { label: string; expiresInDays: McpKeyExpiryDays; scopes: McpKeyScope[] },
     createdByUserId: string | null,
   ): Promise<MintedMcpKey> {
+    assertStorable({ label: input.label, scopes: input.scopes });
     await this.hosts.get(organizationId, hostId);
     const minted = mintMcpKey();
     const row = await this.keys.save(

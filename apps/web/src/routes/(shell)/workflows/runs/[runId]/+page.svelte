@@ -75,7 +75,7 @@
   import { approvalOfStep, cleanupTone, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus } from "#lib/workflows/run-model.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
   import type { WorkflowRunDetail } from "#lib/workflows/types.js";
-  import { workflowError } from "#lib/workflows/wording.js";
+  import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
   import { failureWords } from "#lib/workflows/error-words.js";
   import { subjectHref } from "#lib/workflows/queue-text.js";
   import type { PageData } from "./$types";
@@ -260,7 +260,7 @@
    * One change a person asked for. A refusal because the run moved on says so and reads
    * the run again, so the next try names the revision that is there now.
    */
-  async function change(action: () => Promise<unknown>, done: string): Promise<boolean> {
+  async function change(action: () => Promise<unknown>, done: string, sent?: unknown): Promise<boolean> {
     if (busy) return false;
     busy = true;
     try {
@@ -269,7 +269,9 @@
       await reload();
       return true;
     } catch (cause) {
-      toast.error(workflowError(cause, copy));
+      // `sent` is the step the person typed: a refusal inside it names the step by its title and keeps the path as the muted line.
+      const words = workflowErrorWords(cause, copy, "", sent);
+      toast.error(words.text, words.detail ? { description: words.detail } : undefined);
       if (errorCode(cause) === "RUN_REVISION_CHANGED" || errorCode(cause) === "STEP_STARTED") await reload();
       return false;
     } finally {
@@ -296,7 +298,7 @@
     const node = editing?.editor.node(editing.nodeId);
     if (!editing || !node) return;
     const { id: _id, position: _position, ...settings } = node;
-    if (await change(() => workflowsApi.editRun(run.id, run.revision, { action: "update", nodeId: node.id, node: settings }), copy.runView.edited)) sheetOpen = false;
+    if (await change(() => workflowsApi.editRun(run.id, run.revision, { action: "update", nodeId: node.id, node: settings }), copy.runView.edited, { nodes: [settings] })) sheetOpen = false;
   }
 
   async function insert(position: "before" | "after"): Promise<void> {

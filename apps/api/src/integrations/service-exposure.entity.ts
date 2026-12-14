@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from "typeorm";
+import { WELL_FORMED_TEXT } from "../common/text-cut";
 import type { IntegrationProvider } from "./integration-connection.entity";
 
 export type ExposureMode = "access" | "public";
@@ -55,13 +56,13 @@ export class ServiceExposure {
   @Column({ type: "varchar", length: 16 })
   status!: ExposureStatus;
 
-  @Column({ type: "varchar", length: 128, nullable: true })
+  @Column({ type: "varchar", length: 128, nullable: true, transformer: WELL_FORMED_TEXT })
   externalDnsRecordId!: string | null;
 
-  @Column({ type: "varchar", length: 128, nullable: true })
+  @Column({ type: "varchar", length: 128, nullable: true, transformer: WELL_FORMED_TEXT })
   externalAccessAppId!: string | null;
 
-  @Column({ type: "varchar", length: 64, nullable: true })
+  @Column({ type: "varchar", length: 64, nullable: true, transformer: WELL_FORMED_TEXT })
   errorCode!: string | null;
 
   @CreateDateColumn({ type: "timestamptz" })

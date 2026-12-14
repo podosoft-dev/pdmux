@@ -953,7 +953,7 @@ export class WorkflowEngine {
       code: null,
       message: null,
       startedById: input.startedBy?.id ?? null,
-      startedByName: input.startedBy?.name ?? null,
+      startedByName: input.startedBy ? cutText(input.startedBy.name, 255) : null,
       startedViaKeyId: input.startedViaKeyId ?? null,
       continuedFromRunId: null,
       continuedFromNodeId: null,

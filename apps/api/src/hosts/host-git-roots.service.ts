@@ -1,6 +1,7 @@
 import { ProductLogger } from "../logging/product-logger";
 import { Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
+import { assertStorable } from "../common/text-cut";
 import { CreateHostGitRootDto, UpdateHostGitRootDto } from "./dto/host-git-root.dto";
 import { MAX_GIT_ROOTS_PER_HOST } from "./git-roots";
 import { HostGitRoot } from "./host-git-root.entity";
@@ -43,6 +44,7 @@ export class HostGitRootsService {
   }
 
   async create(organizationId: string, hostId: string, dto: CreateHostGitRootDto, syncId?: string): Promise<HostGitRoot> {
+    assertStorable({ path: dto.path });
     const host = await this.hosts.get(organizationId, hostId);
     if (syncId && await this.roots.existsBy({ id: syncId })) throw new AppException("DESKTOP_ID_CONFLICT", "Setting ID already exists", 409);
     await this.assertPathFree(host.id, dto.path, null);
@@ -68,6 +70,7 @@ export class HostGitRootsService {
     id: string,
     dto: UpdateHostGitRootDto,
   ): Promise<HostGitRoot> {
+    assertStorable({ path: dto.path });
     const root = await this.get(organizationId, hostId, id);
     if (dto.path !== undefined && dto.path !== root.path) {
       await this.assertPathFree(root.hostId, dto.path, root.id);

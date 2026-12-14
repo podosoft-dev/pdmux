@@ -16,6 +16,7 @@ import { aiStartResource, leaseResource, sessionResource, type AutomationSlots }
 import { interventionBasis, interventionMessage, type InterventionBasis } from "./intervention";
 import type { SessionAutomation } from "./session-automation.entity";
 import type { DispatchRequest, DispatchStatus, SessionDispatch } from "./session-dispatch.entity";
+import { assertStorable, cutText, wellFormed } from "../common/text-cut";
 
 /** The queue every dispatch goes through, so order and load are decided in one place. */
 export const DISPATCH_JOB = "pdmux.session.dispatch";
@@ -348,6 +349,9 @@ export class SessionDispatchService {
    * that is offline or cannot take automated input.
    */
   async submit(input: DispatchSubmit): Promise<SessionDispatch> {
+    // What a person or an MCP caller typed is typed into the terminal as it is, so it is refused, not cleaned. A workflow step sends
+    // text its definition and its inputs made, and what an issue or a webhook put in them is cleaned on the way in (`WELL_FORMED_JSON`).
+    if (input.caller.via !== "flow") assertStorable({ request: input.request });
     const textBytes = Buffer.byteLength(input.request.text ?? "", "utf8");
     const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null, readsOnly(input.action));
     if (refusal) throw refusal;
@@ -813,8 +817,9 @@ export class SessionDispatchService {
       { id: row.id, status: from },
       {
         status,
-        code,
-        message: message ? message.slice(0, 512) : null,
+        // The agent's words, cut by code point and made well-formed (PostgreSQL refuses a NUL in a text column).
+        code: wellFormed(code),
+        message: message ? cutText(wellFormed(message), 512).text : null,
         activity,
         lines,
         bypassWarningAccepted: accepted.bypassWarningAccepted,

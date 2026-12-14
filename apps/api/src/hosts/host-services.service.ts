@@ -1,6 +1,7 @@
 import { ProductLogger } from "../logging/product-logger";
 import { Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
+import { assertStorable } from "../common/text-cut";
 import {
   CreateHostServiceDto,
   UpdateHostServiceDto,
@@ -74,6 +75,7 @@ export class HostServicesService {
   }
 
   async create(organizationId: string, hostId: string, dto: CreateHostServiceDto, syncId?: string): Promise<HostService> {
+    assertStorable({ label: dto.label, path: dto.path });
     const host = await this.hosts.get(organizationId, hostId);
     if (syncId && await this.services.existsBy({ id: syncId })) throw new AppException("DESKTOP_ID_CONFLICT", "Setting ID already exists", 409);
     await this.assertLabelFree(host.id, dto.label, null);
@@ -102,6 +104,7 @@ export class HostServicesService {
     id: string,
     dto: UpdateHostServiceDto,
   ): Promise<HostService> {
+    assertStorable({ label: dto.label, path: dto.path });
     const service = await this.get(organizationId, hostId, id);
     if (dto.label !== undefined && dto.label !== service.label) {
       await this.assertLabelFree(service.hostId, dto.label, service.id);

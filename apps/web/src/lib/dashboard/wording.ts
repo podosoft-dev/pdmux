@@ -21,6 +21,8 @@ export function codeMessage(code: string | null, t: Messages): string {
   if (code === "FORBIDDEN") return t.dash.error.forbidden;
   if (code === "HOST_NOT_FOUND") return t.dash.error.notFound;
   if (code === "NETWORK_ERROR") return t.dash.error.offline;
+  if (code === "TEXT_NOT_STORABLE") return t.dash.error.textNotStorable;
+  if (code === "TEXT_TOO_COMPLEX") return t.dash.error.textTooComplex;
   return t.dash.error.generic;
 }
 

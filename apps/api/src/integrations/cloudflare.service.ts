@@ -1,4 +1,5 @@
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
+import { assertStorable, wellFormed } from "../common/text-cut";
 import { Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
 import type { HostService } from "../hosts/host-service.entity";
@@ -102,6 +103,7 @@ export class CloudflareService {
   }
 
   async put(organizationId: string, input: PutCloudflareIntegrationDto): Promise<CloudflareIntegrationView> {
+    assertStorable({ baseDomain: input.baseDomain, zoneId: input.zoneId, accessPolicyId: input.accessPolicyId });
     const discovery = await this.discover(input.apiToken);
     const zone = discovery.zones.find((candidate) => candidate.id === input.zoneId);
     if (!zone) throw new AppException("CLOUDFLARE_ZONE_INVALID", "The selected zone is unavailable", 400);
@@ -125,12 +127,14 @@ export class CloudflareService {
       );
     }
     const config: CloudflareConnectionConfig = {
-      accountId: zone.accountId,
+      // What Cloudflare calls things is not ours to refuse: a name with a NUL in it is stored cleaned.
+      accountId: wellFormed(zone.accountId),
       zoneId: zone.id,
+      // The typed base domain has to end with this name, so a NUL in it is refused above before it can get here.
       zoneName: zone.name,
       baseDomain: input.baseDomain,
       accessPolicyId: policy.id,
-      accessPolicyName: policy.name,
+      accessPolicyName: wellFormed(policy.name),
     };
     const saved = await this.connections.save(this.connections.create({
       ...(current ?? {}),

@@ -8,7 +8,8 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
-  import { cloudflareApi, errorCode, type SettingsTarget } from "#lib/dashboard/api.js";
+  import { cloudflareApi, type SettingsTarget } from "#lib/dashboard/api.js";
+  import { cloudflareFailure } from "#lib/dashboard/cloudflare-error-words.js";
   import { getI18n } from "#lib/i18n/index.js";
   import type {
     CloudflareDiscoveryView,
@@ -43,11 +44,7 @@
   });
 
   function failure(cause: unknown): string {
-    const code = errorCode(cause);
-    if (code === "CLOUDFLARE_IN_USE") return i18n.t.dash.cloudflare.error.inUse;
-    if (code === "FORBIDDEN") return i18n.t.dash.error.forbidden;
-    if (code === "NETWORK_ERROR") return i18n.t.dash.error.offline;
-    return i18n.t.dash.cloudflare.error.generic;
+    return cloudflareFailure(cause, i18n.t);
   }
 
   async function discover(): Promise<void> {
