@@ -543,12 +543,15 @@ describe("[TC-PDFLOW-039] the tidy-up stands the main path in one column and bra
     const definition = autoLayout(issues());
     const routes = routeEdges(definition);
     const route = (from: string, to: string): EdgeRoute | undefined => routes.get(definition.edges.find((edge) => edge.from === from && edge.to === to)!.id);
-    expect(route("prep", "start")).toEqual({ kind: "straight" });
+    expect(route("prep", "start")).toMatchObject({ kind: "straight" });
     // A branch steps out in the gap below its card.
     const out = route("gate", "skip");
     expect(out).toMatchObject({ kind: "step" });
     const gate = placed(definition).get("gate")!;
-    expect(out?.kind === "step" ? out.y : 0).toBe(gate.y + NODE_HEIGHT + ROW_GAP / 2);
+    // (Not in the middle of the gap: the lowest piece is the straight branch's, for its label.)
+    const turn = out?.kind === "step" ? out.y : 0;
+    expect(turn).toBeGreaterThan(gate.y + NODE_HEIGHT);
+    expect(turn).toBeLessThan(gate.y + NODE_HEIGHT + ROW_GAP / 2);
     // A card a person dragged into the lane of "blocked" is gone around, on the right.
     const moved = { ...definition, nodes: definition.nodes.map((node) => (node.id === "ask_screen" ? { ...node, position: { x: pitch.x, y: placed(definition).get("review")!.y } } : node)) };
     expect(crossings(moved)).toEqual([]);
@@ -588,26 +591,31 @@ describe("[TC-PDFLOW-039] a branch's label names the line that turns there", () 
     expect(roundedPath(routePoints({ kind: "straight" }, from, { x: 0, y: 128 })).label).toEqual({ x: 0, y: 64 });
   });
 
-  it("moves a straight branch's label beside its line when a sibling runs across at that height", () => {
+  it("puts a straight branch's label below the turns of its own card's other branches", () => {
     const card = (id: string, x: number, row: number) => ({ id, type: "claim.check", config: {}, position: { x, y: row * (NODE_HEIGHT + ROW_GAP) } });
     const graph = (nodes: ReturnType<typeof card>[], edges: Array<[string, string, string]>) =>
       ({ schema: WORKFLOW_SCHEMA, name: "x", nodes, edges: edges.map(([from, to, when], index) => ({ id: `e${index}`, from, to, when })) }) as unknown as WorkflowDefinition;
     const step = NODE_WIDTH + COLUMN_GAP;
+    /** The straight route's label is below the sibling's run across, by more than half a chip (12px). */
+    const clearOf = (routes: Map<string, EdgeRoute>, straight: string, sibling: string): void => {
+      const own = routes.get(straight);
+      const other = routes.get(sibling);
+      if (own?.kind !== "straight" || own.labelY === undefined || !other || other.kind === "straight") throw new Error(`${straight} is not a straight route with a label place beside a turning ${sibling}`);
+      expect(own.labelY - 12).toBeGreaterThan(other.kind === "step" ? other.y : other.y1);
+    };
     // A claim's two branches: one straight down, one to the next column.
     const right = routeEdges(graph([card("claim", 0, 0), card("look", 0, 1), card("drop", step, 1)], [["claim", "look", "clear"], ["claim", "drop", "overlap"]]));
-    expect(right.get("e0")).toEqual({ kind: "straight", beside: "left" });
     expect(right.get("e1")?.kind).toBe("step");
-    // The other branch going left: beside, on the right.
+    clearOf(right, "e0", "e1");
+    // The other branch going left.
     const left = routeEdges(graph([card("claim", step, 0), card("look", step, 1), card("drop", 0, 1)], [["claim", "look", "clear"], ["claim", "drop", "overlap"]]));
-    expect(left.get("e0")).toEqual({ kind: "straight", beside: "right" });
-    // Around a card in the way, on the right: beside, on the left.
+    clearOf(left, "e0", "e1");
+    // Around a card in the way, on the right.
     const around = routeEdges(graph([card("claim", 0, 0), card("look", 0, 1), card("drop", 0, 2)], [["claim", "look", "clear"], ["claim", "drop", "overlap"], ["look", "drop", "success"]]));
     expect(around.get("e1")?.kind).toBe("detour");
-    expect(around.get("e0")).toEqual({ kind: "straight", beside: "left" });
-    // Alone, from another card, or a `success` line, which shows no label: on its line.
+    clearOf(around, "e0", "e1");
+    // Alone, or from a card with no other branch: in the middle of its line.
     expect(around.get("e2")).toEqual({ kind: "straight" });
-    const plain = routeEdges(graph([card("claim", 0, 0), card("look", 0, 1), card("drop", step, 1)], [["claim", "look", "success"], ["claim", "drop", "failure"]]));
-    expect(plain.get("e0")).toEqual({ kind: "straight" });
     // Another card's line running across at that height is not a sibling.
     const apart = routeEdges(graph([card("a", 0, 0), card("b", 0, 1), card("c", step, 0), card("d", 2 * step, 1)], [["a", "b", "clear"], ["c", "d", "overlap"]]));
     expect(apart.get("e1")?.kind).toBe("step");

@@ -435,6 +435,8 @@ hand, which is how an issue the queue passes over gets another try; `workflow_ru
 to list the runs about one issue; `workflow_list` carries `outcomes7d`, how each workflow's runs ended
 in the last 7 days ([WORKFLOWS.md](WORKFLOWS.md) §3.10).
 
+`workflow_create` and `workflow_update` tell a builder to leave every `position` out and, to keep the cards arranged on every save, to set `"layout": "auto"` ([WORKFLOWS.md](WORKFLOWS.md) §2.1).
+
 A definition may carry a clean-up ([WORKFLOWS.md](WORKFLOWS.md) §5.3): one `cleanup.start` entry
 with nothing leading into it, and after it only `host.exec` (with its `hostId`), `http.request`,
 `notify`, `condition`, `delay` and `issue.update`, reading how the run ended as `{{ end.status }}`, `end.code`,

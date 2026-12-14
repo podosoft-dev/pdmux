@@ -74,6 +74,8 @@ whether a laptop should act on hosts unattended is a decision of its own.
   `DEFAULT_BAD_TARGET` (a trigger), `DEFAULT_CROSSES_CLEANUP`, and `DEFAULT_CYCLE` for a loop only
   the defaults close; a step only a default leads to is not an orphan. A definition without
   `defaults` reads exactly the edges it draws.
+- **Positions are optional** (§2.1): leave them out and pdmux places the cards; set `"layout": "auto"`
+  to keep it that way. An edge may carry `"main": true` to name the main path out of its node.
 - **Repeat groups** (§5.5) run some steps again: a `repeat` node is the frame, and each step in it
   says `"group": "<its id>"`. No edge crosses the frame; an edge from a step inside to the frame
   is that step's "again".
@@ -95,6 +97,67 @@ Limits: 100 nodes (the steps in repeat groups count), 200 edges (default branche
 every step and for each of at most 32 node types. Inputs are `string`, `text`, `number`, `boolean` or
 `select`. A schedule or webhook trigger needs a default for every required input, since nobody
 fills in a form for it.
+
+### 2.1 Positions, automatic layout and the main path
+
+A card needs no `position`. Where a definition says nothing, the server places every card with the
+same rule as the editor's **Tidy up** (`layoutPositions` in `@pdmux/core`), so a script that writes
+a definition does not have to know the card size or how lines are routed. Four cases, decided when the
+definition is saved, imported or edited through MCP or a run edit:
+
+| The definition has | What happens |
+|---|---|
+| a `position` on every node, no `layout` | stored as given |
+| no `position` on any node, no `layout` | every card is placed once; no `layout` is added, so a person can move cards afterwards and keep that |
+| `"layout": "auto"` (the only value) | every save places every card again and ignores the positions given; the key is stored and exported, and the editor shows the workflow as arranged automatically (cards cannot be dragged, Tidy up is not offered) |
+| some positions and not others, no `layout` | refused: `POSITION_MISSING` on each node without one, with the three ways out (give all, give none, or set `layout` to `"auto"`) |
+
+A stored definition therefore always has a position on every node. `layout` and `main` do not exist before the release after 0.22.0: an exported definition that carries either is refused by an older server (`UNKNOWN_FIELD`). Turning **Arrange automatically**
+off in the editor's settings drops `layout` and keeps the cards where they are.
+
+**The main path** is the straight column the rule stands in the first column; every other card steps
+out to its right. From the trigger, each node's main edge is, in order:
+
+1. the edge marked `"main": true` (only `true`; never on a `failure` edge; at most one per node);
+2. at a `condition`, the branch that leads furthest (ties go to `true`, then to the edge written first),
+   because the two sides of a test carry no go-ahead and the longer side is the main one;
+3. at any other node, `success` and the node's first own branch (`idle`, `found`, an approval's first
+   answer) weigh the same: the one that leads furthest, and on a tie the edge written first;
+4. a `failure` edge only when nothing else leaves the node.
+
+Where nothing else decides, placement follows the written order of the nodes and the edges.
+
+In the editor, an edge's menu has a **Main path** item.
+
+For people who write coordinates: a card is **224 by 64** pixels, a row is 160 pixels apart since the automatic placement came (it was 128: **Tidy up** and automatic placement now use the wider pitch, so a tidied graph is about a quarter taller than before; 96 of
+that is the gap lines turn in, and the labels of a card's branches sit in) and a column 288 apart (64 of gap for the lanes); a repeat group's frame
+reaches 16 pixels around its steps and 40 above them. The editor says when cards touch or overlap
+(a gap of 0 counts, a gap of 1 pixel does not), with a Tidy up action.
+
+What a script can write, with no position anywhere (checked by the parser in `workflow-auto-layout.test.ts`):
+
+<!-- generated-example -->
+```json
+{
+  "schema": "pdmux.workflow/v1",
+  "name": "Nightly check",
+  "inputs": [],
+  "layout": "auto",
+  "nodes": [
+    { "id": "start", "type": "trigger.manual", "config": {} },
+    { "id": "pick", "type": "session.pick", "config": { "want": "shell" } },
+    { "id": "check", "type": "condition", "config": { "left": "{{ nodes.pick.output.sessionKey }}", "op": "exists" } },
+    { "id": "again", "type": "notify", "config": { "title": "Check again" } },
+    { "id": "done", "type": "lease.release", "config": {} }
+  ],
+  "edges": [
+    { "id": "e1", "from": "start", "to": "pick", "when": "success" },
+    { "id": "e2", "from": "pick", "to": "check", "when": "success" },
+    { "id": "e3", "from": "check", "to": "again", "when": "true" },
+    { "id": "e4", "from": "check", "to": "done", "when": "false", "main": true }
+  ]
+}
+```
 
 ## 3. Node types
 

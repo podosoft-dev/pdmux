@@ -108,4 +108,13 @@ describe('run edits', () => {
 		expect(JSON.stringify(original)).toBe(copy);
 		expect(at).toEqual({ x: 0, y: 0 });
 	});
+
+	it('[TC-PDFLOW-292] deleting a step keeps the main mark on the edge that now leaves the source', () => {
+		const base = definition();
+		const marked = { ...base, edges: base.edges.map((edge) => (edge.id === 'e2' ? { ...edge, main: true as const } : edge)) };
+		const result = applyRunEdit(marked, { action: 'delete', nodeId: 'hold' }, none);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.definition.edges.filter((edge) => edge.from === 'pick').map((edge) => [edge.to, edge.main])).toEqual([['ask', true]]);
+	});
 });

@@ -176,7 +176,8 @@ export function applyRunEdit(definition: WorkflowDefinition, edit: RunEdit, star
 				return { ok: false, code: 'NODE_BRANCHES', message: `${target.id} branches on its outcome; change the steps around it in the workflow instead` };
 			}
 			const newEdge = nextEdgeId(definition.edges);
-			const joined = incoming.flatMap((into) => outgoing.map((out) => ({ id: newEdge(), from: into.from, to: out.to, when: into.when })));
+			// A mark on an edge into the deleted step stays on the first joined edge leaving that source (a node has at most one).
+			const joined = incoming.flatMap((into) => outgoing.map((out, index) => ({ id: newEdge(), from: into.from, to: out.to, when: into.when, ...(into.main && index === 0 ? { main: true as const } : {}) })));
 			const kept = definition.edges.filter((edge) => edge.from !== target.id && edge.to !== target.id);
 			next = {
 				...definition,

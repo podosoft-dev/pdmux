@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Workflow nodes may leave out `position`: a definition with none is placed with the tidy-up rule when it is saved, `"layout": "auto"` places it again on every save and shows it as arranged automatically, and an edge may carry `"main": true`. The main path now follows the longest side of a `condition` instead of its first one, and the editor says when cards touch or overlap (#68). Tidy up and automatic placement use a wider row pitch (160 px, was 128), so a tidied graph is about a quarter taller than before; a branch's label and plus now sit on its own line only. See `docs/WORKFLOWS.md` §2.1.
 - `issue.find` no longer cuts a tracker's text inside a character: text is cut on whole characters, a half of one is replaced before a step's output is stored (PostgreSQL refuses it, and the step waited out its deadline), and a step whose output still cannot be stored ends at once as `ISSUE_RESULT_UNSTORABLE`.
 - A `session.check` workflow step asks the session's host whether the coding CLI did what the
   rules name since a prompt (tests ran and passed after the last edit, no push) and how its git

@@ -36,6 +36,9 @@
     reveal = null,
     zoomCard = true,
     tools,
+    arranged = false,
+    crowded = 0,
+    onTidy,
     onNodeClick,
     onPaneClick,
     onConnect,
@@ -43,6 +46,7 @@
     onDelete,
     onInsert,
     onEdgeCondition,
+    onEdgeMain,
   }: {
     definition: WorkflowDefinition;
     issues: IssueIndex;
@@ -57,6 +61,11 @@
     zoomCard?: boolean;
     /** The editor's tools, floated in a card at the canvas's top-left. */
     tools?: Snippet;
+    /** The workflow arranges itself: the cards stay where the rule puts them and are not dragged. */
+    arranged?: boolean;
+    /** How many cards touch or overlap another (`crowdedCards`); the controls say so and offer a tidy-up. */
+    crowded?: number;
+    onTidy?: () => void;
     onNodeClick?: (id: string) => void;
     onPaneClick?: () => void;
     onConnect?: (from: string, to: string) => void;
@@ -64,6 +73,7 @@
     onDelete?: (nodeIds: string[], edgeIds: string[]) => void;
     onInsert?: (edgeId: string, type: string) => void;
     onEdgeCondition?: (edgeId: string, when: string) => void;
+    onEdgeMain?: (edgeId: string, on: boolean) => void;
   } = $props();
 
   const i18n = getI18n();
@@ -88,6 +98,7 @@
     },
     insert: (edgeId, type) => onInsert?.(edgeId, type),
     setCondition: (edgeId, when) => onEdgeCondition?.(edgeId, when),
+    setMain: (edgeId, on) => onEdgeMain?.(edgeId, on),
     removeEdge: (edgeId) => onDelete?.([], [edgeId]),
   });
 
@@ -145,7 +156,7 @@
       minZoom={0.2}
       maxZoom={1.5}
       forceColorMode={mode.current === "dark" ? "dark" : "light"}
-      nodesDraggable={editable}
+      nodesDraggable={editable && !arranged}
       nodesConnectable={editable}
       elementsSelectable
       deleteKey={editable ? ["Backspace", "Delete"] : null}
@@ -165,7 +176,7 @@
           </div>
         </Panel>
       {/if}
-      <CanvasControls {fitKey} {initialized} {reveal} {zoomCard} />
+      <CanvasControls {fitKey} {initialized} {reveal} {zoomCard} {arranged} {crowded} {onTidy} {editable} />
     </SvelteFlow>
   </SvelteFlowProvider>
   {/if}

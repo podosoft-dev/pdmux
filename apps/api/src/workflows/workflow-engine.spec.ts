@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { In, type DataSource } from "typeorm";
 
-import { WORKFLOW_ANSWER_KEYS, WORKFLOW_SCHEMA } from "@pdmux/core";
+import { layoutPositions, WORKFLOW_ANSWER_KEYS, WORKFLOW_SCHEMA } from "@pdmux/core";
 import { DISPATCH_KEYS, dispatchResultSchema, EXEC_STDIN_MAX, execResultSchema, muxActivitySchema, type ExecResult, type FsDir, type FsFile, type SessionCheckResult } from "@pdmux/protocol";
 
 import type { SessionCheckRequest } from "../agents/agent-check.service";
@@ -6776,5 +6776,40 @@ describe("[TC-PDFLOW-298] a workflow with claim steps exports and imports as it 
       ["drop", { repo: "acme/app" }],
     ]);
     expect(exported.edges.map((edge) => edge.when)).toEqual(["success", "success", "clear", "overlap", "success"]);
+  });
+});
+
+describe("[TC-PDFLOW-281] a run edit through the service keeps the run's cards where the definition says they go", () => {
+  const cards = (raw: Json): Json => {
+    const nodes = (raw.nodes as Json[]).map((node, index) => ({ ...node, position: { x: 0, y: index * 200 } }));
+    return { ...raw, nodes };
+  };
+  const insertAfterCmd = (h: Harness, runId: string, revision: number) =>
+    h.service.editRun(ORG, runId, OWNER, { revision, action: "insert", nodeId: "cmd", position: "after", node: { type: "notify", config: { title: "Hi" } } });
+
+  it("places every card again by the tidy-up rule when the run's definition arranges itself", async () => {
+    const h = await harness();
+    const { runId } = await started(h, { ...cards(gated()), layout: "auto" });
+    const before = await h.run(runId);
+    const edited = await insertAfterCmd(h, runId, before.revision);
+    const stored = edited.run.definition!;
+    expect(stored.layout).toBe("auto");
+    expect(stored.nodes).toHaveLength(4);
+    const rule = layoutPositions(stored);
+    expect(stored.nodes.map((node) => node.position)).toEqual(stored.nodes.map((node) => rule.get(node.id)!));
+    expect(new Set(stored.nodes.map((node) => `${node.position.x},${node.position.y}`)).size).toBe(4);
+  });
+
+  it("leaves the cards a person put where they are when it does not, and still gives the new card a place", async () => {
+    const h = await harness();
+    const { runId } = await started(h, cards(gated()));
+    const before = await h.service.getRun(ORG, runId);
+    const edited = await insertAfterCmd(h, runId, before.revision);
+    const stored = edited.run.definition!;
+    expect("layout" in stored).toBe(false);
+    // As the person put them: 200px apart, not where the tidy-up rule would stand them.
+    expect(["start", "gate", "cmd"].map((id) => stored.nodes.find((node) => node.id === id)?.position)).toEqual([{ x: 0, y: 0 }, { x: 0, y: 200 }, { x: 0, y: 400 }]);
+    const added = stored.nodes.find((node) => !["start", "gate", "cmd"].includes(node.id))!;
+    expect(Number.isFinite(added.position.x) && Number.isFinite(added.position.y)).toBe(true);
   });
 });

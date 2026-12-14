@@ -110,8 +110,8 @@ describe("[TC-PDWEB-154] the editor marks inherited branches on the card, lists 
     expect(result.ok ? [] : result.issues.map(({ path, code }) => [path, code])).toEqual([["defaults.any.idle", "FIELD_REQUIRED"]]);
   });
 
-  it("says every default problem in words, in English and Korean", () => {
-    for (const code of ["DEFAULT_SUCCESS", "DEFAULT_UNKNOWN_KIND", "DEFAULT_UNKNOWN_BRANCH", "DEFAULT_UNKNOWN_NODE", "DEFAULT_BAD_TARGET", "DEFAULT_CROSSES_CLEANUP", "DEFAULT_CYCLE"]) {
+  it("says every default and layout problem in words, in English and Korean", () => {
+    for (const code of ["DEFAULT_SUCCESS", "DEFAULT_UNKNOWN_KIND", "DEFAULT_UNKNOWN_BRANCH", "DEFAULT_UNKNOWN_NODE", "DEFAULT_BAD_TARGET", "DEFAULT_CROSSES_CLEANUP", "DEFAULT_CYCLE", "POSITION_MISSING", "EDGE_MAIN_ON_FAILURE", "EDGE_MAIN_TWICE"]) {
       expect(issueText({ code }, english.workflows), code).not.toBe(english.workflows.issues.other);
       expect(issueText({ code }, korean.workflows), code).not.toBe(korean.workflows.issues.other);
     }

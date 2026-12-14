@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Elysia } from "elysia";
 import type { DataSource } from "typeorm";
 
-import { WORKFLOW_SCHEMA } from "@pdmux/core";
+import { applyRunEdit, boxesOf, layoutPositions, WORKFLOW_SCHEMA, type WorkflowDefinition } from "@pdmux/core";
 
 import { apiKeySessionRecord } from "../auth/api-key-policy";
 import { AppException } from "../common/app-exception";
@@ -15,6 +15,7 @@ import { ServiceRegistry } from "../core/services";
 import { createAppDataSource } from "../database/app-data-source";
 import { APP_ENTITIES } from "../database/entities";
 import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
+import { ApiFleetGateway } from "../mcp/fleet-gateway";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { WORKFLOW_DOCUMENTED_HTTP_ROUTES, WORKFLOW_HTTP_ROUTES } from "./workflow.contract";
 import type { WorkflowEngine } from "./workflow-engine";
@@ -51,6 +52,7 @@ interface Fixture {
   audited: Array<{ action: string; target: unknown }>;
   handle(path: string, body: string, headers?: Record<string, string>): Promise<Response>;
   get(path: string): Promise<Response>;
+  put(path: string, body: string): Promise<Response>;
 }
 
 const fixtures: Fixture[] = [];
@@ -132,6 +134,7 @@ async function fixture(): Promise<Fixture> {
     db, root, service, state, queued, armed, audited,
     handle: (path, body, headers = {}) => app.handle(new Request(`http://localhost${path}`, { method: "POST", body, headers: { "content-type": "application/json", ...headers } })),
     get: (path) => app.handle(new Request(`http://localhost${path}`)),
+    put: (path, body) => app.handle(new Request(`http://localhost${path}`, { method: "PUT", body, headers: { "content-type": "application/json" } })),
   };
   fixtures.push(made);
   return made;
@@ -525,5 +528,160 @@ describe("[TC-PDFLOW-195] an agent.task is saved, exported and imported with its
     };
     expect(await refusal(task({ outcomes: [{ name: "done", pattern: "(a+)+$" }, { name: "blocked", pattern: "^BLOCKED" }] }))).toEqual(["TASK_PATTERN_INVALID"]);
     expect(await refusal(task({ folder: ".local/state/pdmux" }))).toEqual(["TASK_FOLDER_INVALID"]);
+  });
+});
+
+describe("[TC-PDFLOW-300] the server places a workflow built from the newer kinds, and no two cards touch", () => {
+  it("places a task, a session check, the claim steps, a repeat group, a timed approval, a hand-over and a clean-up", async () => {
+    const f = await fixture();
+    const definition = {
+      schema: WORKFLOW_SCHEMA,
+      name: "Every newer kind",
+      inputs: [],
+      layout: "auto",
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {} },
+        { id: "pick", type: "session.pick", config: { want: "idle" } },
+        { id: "claim", type: "claim.set", config: { repo: "acme/app", issue: "{{ subject.key }}", stage: "implement" } },
+        { id: "work", type: "repeat", config: { max: 3 } },
+        { id: "task", type: "agent.task", group: "work", config: { text: "Fix it. Write DONE or BLOCKED on the first line of {{ task.resultPath }}", result: "line", outcomes: [{ name: "done", pattern: "^DONE\\b" }, { name: "blocked", pattern: "^BLOCKED\\b" }] } },
+        { id: "check", type: "session.check", group: "work", config: { rules: [{ id: "clean", kind: "git", test: "clean" }] } },
+        { id: "look", type: "claim.check", config: { repo: "acme/app", paths: ["src/**"] } },
+        { id: "ship", type: "approval", config: { title: "Push?", options: [{ id: "push", label: "Push" }, { id: "hold", label: "Hold" }], timeLimitMinutes: 60 } },
+        { id: "drop", type: "claim.release", config: {} },
+        { id: "person", type: "handoff", config: { message: "Over to you" } },
+        { id: "clean", type: "cleanup.start", config: {} },
+        { id: "after", type: "claim.check", config: { session: "pick" } },
+        { id: "said", type: "notify", config: { title: "Cleaned up" } },
+      ],
+      edges: [
+        { id: "e1", from: "start", to: "pick", when: "success" },
+        { id: "e2", from: "pick", to: "claim", when: "success" },
+        { id: "e3", from: "claim", to: "work", when: "clear" },
+        { id: "e4", from: "claim", to: "person", when: "overlap" },
+        { id: "e5", from: "task", to: "check", when: "done" },
+        { id: "e6", from: "check", to: "work", when: "fail" },
+        { id: "e7", from: "work", to: "look", when: "done" },
+        { id: "e8", from: "work", to: "person", when: "exhausted" },
+        { id: "e9", from: "look", to: "ship", when: "clear" },
+        { id: "e10", from: "look", to: "person", when: "overlap" },
+        { id: "e11", from: "ship", to: "drop", when: "push" },
+        { id: "e12", from: "ship", to: "person", when: "hold" },
+        { id: "c1", from: "clean", to: "after", when: "success" },
+        { id: "c2", from: "after", to: "said", when: "success" },
+      ],
+    };
+    const created = await f.handle("/workflows", JSON.stringify({ definition }));
+    expect(created.status, await created.clone().text()).toBe(201);
+    const stored = ((await created.json()) as { definition: WorkflowDefinition }).definition;
+    expect(stored.nodes.every((node) => Number.isFinite(node.position?.x) && Number.isFinite(node.position?.y))).toBe(true);
+    // No two boxes touch, in any graph: a card inside the repeat group is only inside its own frame.
+    const boxes = boxesOf(stored);
+    const touching: string[] = [];
+    for (const a of stored.nodes) {
+      for (const b of stored.nodes) {
+        if (a.id >= b.id || a.group === b.id || b.group === a.id) continue;
+        const [x, y] = [boxes.get(a.id)!, boxes.get(b.id)!];
+        if (x.x <= y.x + y.width && y.x <= x.x + x.width && x.y <= y.y + y.height && y.y <= x.y + x.height) touching.push(`${a.id}/${b.id}`);
+      }
+    }
+    expect(touching).toEqual([]);
+    const frame = boxes.get("work")!;
+    for (const id of ["task", "check"]) {
+      const card = boxes.get(id)!;
+      expect(card.x >= frame.x && card.y >= frame.y && card.x + card.width <= frame.x + frame.width && card.y + card.height <= frame.y + frame.height, `${id} is outside its frame`).toBe(true);
+    }
+    expect(stored.nodes.map((node) => node.position)).toEqual(stored.nodes.map((node) => layoutPositions(stored).get(node.id)));
+  });
+});
+
+describe("[TC-PDFLOW-282] a definition without positions is placed by every path that stores one", () => {
+  const owner = { id: "owner", name: "Owner", canManage: true };
+  /** start -> pick -> release, no position anywhere; `layout` as given. */
+  const bare = (name: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    schema: WORKFLOW_SCHEMA,
+    name,
+    inputs: [],
+    nodes: [
+      { id: "start", type: "trigger.manual", config: {} },
+      { id: "pick", type: "session.pick", config: { want: "shell" } },
+      { id: "release", type: "lease.release", config: {} },
+    ],
+    edges: [{ id: "e1", from: "start", to: "pick", when: "success" }, { id: "e2", from: "pick", to: "release", when: "success" }],
+    ...extra,
+  });
+  const positions = (definition: { nodes: Array<{ position: { x: number; y: number } }> }): string[] => definition.nodes.map((node) => `${node.position.x},${node.position.y}`);
+  /** A stored definition always has a position on every node, and the cards do not share a place. */
+  const placed = (definition: WorkflowDefinition): void => {
+    expect(definition.nodes.every((node) => Number.isFinite(node.position?.x) && Number.isFinite(node.position?.y))).toBe(true);
+    expect(new Set(positions(definition)).size).toBe(definition.nodes.length);
+  };
+
+  it("create (POST /workflows) and import place them and keep layout auto through the export", async () => {
+    const f = await fixture();
+    const created = await f.handle("/workflows", JSON.stringify({ definition: bare("Created", { layout: "auto" }) }));
+    expect(created.status).toBe(201);
+    const { id, definition } = (await created.json()) as { id: string; definition: WorkflowDefinition };
+    placed(definition);
+    expect(definition.layout).toBe("auto");
+    const exported = (await (await f.get(`/workflows/${id}/export`)).json()) as WorkflowDefinition;
+    expect(exported.layout).toBe("auto");
+    placed(exported);
+    // Export then import: the same placement again.
+    const again = (await (await f.handle("/workflows/import", JSON.stringify(exported))).json()) as { definition: WorkflowDefinition };
+    expect(positions(again.definition)).toEqual(positions(exported));
+
+    const imported = await f.handle("/workflows/import", JSON.stringify(bare("Imported")));
+    expect(imported.status).toBe(201);
+    const plain = ((await imported.json()) as { definition: WorkflowDefinition }).definition;
+    placed(plain);
+    expect("layout" in plain).toBe(false);
+  });
+
+  it("update (PUT) places a version saved without positions, and refuses some positions and not others", async () => {
+    const f = await fixture();
+    const { id } = (await (await f.handle("/workflows", JSON.stringify({ definition: bare("First") }))).json()) as { id: string };
+    const updated = await f.put(`/workflows/${id}`, JSON.stringify({ definition: bare("Second", { layout: "auto" }) }));
+    expect(updated.status).toBe(200);
+    placed(((await updated.json()) as { definition: WorkflowDefinition }).definition);
+
+    const mixed = bare("Mixed");
+    (mixed.nodes as Array<Record<string, unknown>>)[0]!.position = at;
+    const refused = await f.put(`/workflows/${id}`, JSON.stringify({ definition: mixed }));
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(await refused.json())).toContain("WORKFLOW_INVALID");
+    expect((await f.handle("/workflows", JSON.stringify({ definition: mixed }))).status).toBe(400);
+    expect((await f.handle("/workflows/import", JSON.stringify(mixed))).status).toBe(400);
+  });
+
+  it("the MCP create and update tools place them, and refuse the mixed one with its issues", async () => {
+    const f = await fixture();
+    const gateway = new ApiFleetGateway(
+      { keyId: "tok-1", userId: "owner", organizationId: ORG, tier: "admin", effectiveTier: "admin", keyName: "laptop", canApprove: true, credential: "mcp-token" },
+      { hosts: {} as never, hostServices: {} as never, metrics: {} as never, git: {} as never, enrollments: {} as never, exec: {} as never, updates: {} as never, origin: "https://pdmux.example.test", scopeLabel: "my fleet", audit: () => undefined,
+        workflows: { service: f.service, enabled: async () => true, programs: { catalog: async () => [] } as never, connections: { list: async () => [] } as never, nameOf: async () => "Owner" } },
+    );
+    const created = (await gateway.workflowCreate({ definition: bare("Over MCP") })) as { workflow: { id: string; definition: WorkflowDefinition } };
+    placed(created.workflow.definition);
+    const updated = (await gateway.workflowUpdate(created.workflow.id, { definition: bare("Over MCP again", { layout: "auto" }) })) as { workflow: { definition: WorkflowDefinition } };
+    placed(updated.workflow.definition);
+    expect(updated.workflow.definition.layout).toBe("auto");
+    const mixed = bare("Mixed");
+    (mixed.nodes as Array<Record<string, unknown>>)[2]!.position = at;
+    await expect(gateway.workflowCreate({ definition: mixed })).rejects.toMatchObject({ code: "WORKFLOW_INVALID" });
+    await expect(gateway.workflowUpdate(created.workflow.id, { definition: mixed })).rejects.toMatchObject({ code: "WORKFLOW_INVALID" });
+  });
+
+  it("run edit places the run's definition again when it is arranged automatically", async () => {
+    const f = await fixture();
+    const created = await f.service.create(ORG, owner, bare("Run edit", { layout: "auto" }));
+    const result = applyRunEdit(created.definition, { action: "insert", nodeId: "pick", position: "after", node: { type: "notify", config: { title: "Hi" } } }, new Set());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    placed(result.definition);
+    expect(result.definition.nodes.length).toBe(4);
+    // The cards the tidy-up rule stands, not a card pushed down by a fixed shift.
+    const rule = layoutPositions(result.definition);
+    expect(positions(result.definition)).toEqual(result.definition.nodes.map((node) => `${rule.get(node.id)!.x},${rule.get(node.id)!.y}`));
   });
 });

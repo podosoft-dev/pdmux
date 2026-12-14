@@ -51,7 +51,7 @@
       const [path, x, y] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
       return [path, x, y];
     }
-    const { path, label } = roundedPath(routePoints(route, { x: sourceX, y: sourceY }, { x: targetX, y: targetY }));
+    const { path, label } = roundedPath(routePoints(route, { x: sourceX, y: sourceY }, { x: targetX, y: targetY }), 8, route.kind === "straight" ? route.labelY : undefined);
     return [path, label.x, label.y];
   });
   const when = $derived(data?.when ?? "success");
@@ -62,17 +62,11 @@
   });
   const showChip = $derived(when !== "success" || selected === true || (data?.problems ?? 0) > 0 || data?.inherited === true);
   const label = $derived(data?.inherited ? fmt(copy.runView.defaultBranch, { branch: data.label }) : (data?.label ?? when));
-  // Beside the line instead of on it, clear of a sibling's label (`layout.ts`, `besideSiblings`).
-  const beside = $derived.by((): string | undefined => {
-    const route = data?.route;
-    if (!fits(route) || route.kind !== "straight" || !route.beside) return undefined;
-    return route.beside === "left" ? "translate: calc(-50% - 0.375rem) 0" : "translate: calc(50% + 0.375rem) 0";
-  });
 </script>
 
 <BaseEdge {id} path={geometry[0]} {markerEnd} style={lineStyle} />
 <EdgeLabel x={geometry[1]} y={geometry[2]} class="nodrag nopan" transparent>
-  <div class="flex items-center gap-1" style={beside} data-testid="workflow-edge" data-edge-id={id} data-source={source} data-target={target} data-when={when} data-route={fits(data?.route) ? data?.route?.kind : "curve"} data-inherited={data?.inherited ? "true" : undefined}>
+  <div class="flex items-center gap-1" data-testid="workflow-edge" data-edge-id={id} data-source={source} data-target={target} data-when={when} data-route={fits(data?.route) ? data?.route?.kind : "curve"} data-inherited={data?.inherited ? "true" : undefined}>
     {#if showChip}
       {#if actions.editable}
         <DropdownMenu.Root>
@@ -95,6 +89,10 @@
                 <DropdownMenu.RadioItem value={option.id} data-testid="workflow-edge-condition-option" data-when={option.id}>{option.label}</DropdownMenu.RadioItem>
               {/each}
             </DropdownMenu.RadioGroup>
+            {#if when !== "failure"}
+              <DropdownMenu.Separator />
+              <DropdownMenu.CheckboxItem checked={data?.main === true} onCheckedChange={(on) => actions.setMain(id, on)} data-testid="workflow-edge-main">{copy.editor.edgeMain}</DropdownMenu.CheckboxItem>
+            {/if}
             <DropdownMenu.Separator />
             <DropdownMenu.Item variant="destructive" onSelect={() => actions.removeEdge(id)} data-testid="workflow-edge-delete"><PopupIcon icon={Trash2Icon} />{copy.editor.deleteEdge}</DropdownMenu.Item>
           </DropdownMenu.Content>

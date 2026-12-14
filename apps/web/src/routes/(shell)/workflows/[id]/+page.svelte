@@ -16,7 +16,7 @@
   import { page } from "$app/state";
   import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { CLEANUP_ENTRY_TYPE, HANDOFF_TYPE, SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
+  import { CLEANUP_ENTRY_TYPE, crowdedCards, HANDOFF_TYPE, SHELL_STACK_MAX_WIDTH, WORKFLOW_LAYOUT_AUTO } from "@pdmux/core";
   import { toast } from "svelte-sonner";
   import HistoryIcon from "@lucide/svelte/icons/history";
   import PenLineIcon from "@lucide/svelte/icons/pen-line";
@@ -49,7 +49,7 @@
   import WorkflowRuns from "#lib/workflows/components/workflow-runs.svelte";
   import WorkflowSettings from "#lib/workflows/components/workflow-settings.svelte";
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
-  import { addNode, autoLayout, canAddCleanup, cleanupEntryPosition, connect, insertBetween, kindsAfter, layoutIfCrowded, moveNodes, positionAfter, REPEAT_STEP_TYPES, removeEdges, removeNodes, setEdgeCondition, type NodeWords, type Point } from "#lib/workflows/graph.js";
+  import { addNode, autoLayout, canAddCleanup, cleanupEntryPosition, connect, insertBetween, kindsAfter, layoutIfCrowded, moveNodes, positionAfter, REPEAT_STEP_TYPES, removeEdges, removeNodes, setEdgeCondition, setEdgeMain, type NodeWords, type Point } from "#lib/workflows/graph.js";
   import { issueText } from "#lib/workflows/node-form.js";
   import type { WorkflowDetail } from "#lib/workflows/types.js";
   import { workflowError } from "#lib/workflows/wording.js";
@@ -75,6 +75,9 @@
   /** The shell's phone layout: the header wraps and the node panel docks under the graph. */
   const phone = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`, untrack(() => data.phoneHint));
   const editable = $derived(detail.ownerId === data.user.id || data.canManage);
+  const arranged = $derived(editor.draft.layout === WORKFLOW_LAYOUT_AUTO);
+  // Cards that touch or overlap, for the note beside the canvas controls; a workflow that arranges itself has none to report.
+  const crowdedCount = $derived(arranged ? 0 : crowdedCards(editor.draft).length);
   const problemsLabel = $derived(fmt(copy.editor.problemCount, { count: editor.issues.length }));
   // `?tab=runs` comes back from a run's screen to the list it was opened from.
   const requestedTab = untrack(() => page.url.searchParams.get("tab"));
@@ -331,6 +334,9 @@
         {reveal}
         zoomCard={!(phone.current && panelNode)}
         tools={editable ? canvasTools : undefined}
+        arranged={arranged}
+        crowded={crowdedCount}
+        onTidy={tidy}
         onNodeClick={select}
         onPaneClick={() => (editor.selected = null)}
         onConnect={(from, to) => change(connect(editor.draft, from, to))}
@@ -338,6 +344,7 @@
         onDelete={remove}
         onInsert={insert}
         onEdgeCondition={(edgeId, when) => change(setEdgeCondition(editor.draft, edgeId, when))}
+        onEdgeMain={(edgeId, on) => change(setEdgeMain(editor.draft, edgeId, on))}
       />
       <!-- ⚠ Not while the node panel is open: the panel shrinks the canvas to a strip and the chips then sit on a card's title. Save's state says the same. -->
       {#if phone.current && !panelNode}
@@ -439,7 +446,9 @@
       <NodePalette cleanup={addCleanup && !addKinds} only={addKinds} note={addKinds === REPEAT_STEP_TYPES ? "repeat" : "cleanup"} onPick={add} />
     </Popover.Content>
   </Popover.Root>
-  <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.editor.tidy} title={copy.editor.tidy} onclick={tidy} data-testid="workflow-tidy"><WandSparklesIcon class="size-4" aria-hidden="true" /></Button>
+  {#if !arranged}
+    <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.editor.tidy} title={copy.editor.tidy} onclick={tidy} data-testid="workflow-tidy"><WandSparklesIcon class="size-4" aria-hidden="true" /></Button>
+  {/if}
 {/snippet}
 
 <JsonDialog bind:open={jsonOpen} definition={editor.draft} {editable} onApply={change} />

@@ -22,6 +22,7 @@ import {
   isTriggerType,
   REPEAT_TYPE,
   TASK_TYPE,
+  WORKFLOW_LAYOUT_AUTO,
   WORKFLOW_NODE_TYPES,
   type WorkflowDefinition,
   type WorkflowEdge,
@@ -247,7 +248,8 @@ export function insertBetween(definition: WorkflowDefinition, edgeId: string, ty
   const node: WorkflowNode = { id, type, config: defaultConfig(type, words), position: { ...to.position }, ...(inside ? { group: from.group } : {}) };
   const shifted = shiftDown(definition, to.id, NODE_HEIGHT + RANK_GAP);
   const kept = shifted.edges.filter((candidate) => candidate.id !== edgeId);
-  const first: WorkflowEdge = { id: edge.id, from: edge.from, to: id, when: edge.when };
+  // The mark stays on the half that leaves the original source; the new step's own edge is not marked.
+  const first: WorkflowEdge = { id: edge.id, from: edge.from, to: id, when: edge.when, ...(edge.main ? { main: true as const } : {}) };
   const withFirst: WorkflowDefinition = { ...shifted, nodes: [...shifted.nodes, node], edges: [...kept, first] };
   const second: WorkflowEdge = { id: newEdgeId(withFirst), from: id, to: edge.to, when: nextCondition(withFirst, node) };
   return { definition: { ...withFirst, edges: [...withFirst.edges, second] }, id };
@@ -300,7 +302,15 @@ export function removeEdges(definition: WorkflowDefinition, ids: readonly string
 }
 
 export function setEdgeCondition(definition: WorkflowDefinition, edgeId: string, when: string): WorkflowDefinition {
-  return { ...definition, edges: definition.edges.map((edge) => (edge.id === edgeId ? { ...edge, when } : edge)) };
+  // A failure edge cannot be a node's main path, so the mark goes when the edge becomes one.
+  return {
+    ...definition,
+    edges: definition.edges.map((edge) => {
+      if (edge.id !== edgeId) return edge;
+      const { main: _main, ...rest } = edge;
+      return when === "failure" || !edge.main ? { ...rest, when } : { ...rest, when, main: true as const };
+    }),
+  };
 }
 
 /**
@@ -349,6 +359,37 @@ export function changeTrigger(definition: WorkflowDefinition, id: string, type: 
  */
 export function autoLayout(definition: WorkflowDefinition): WorkflowDefinition {
   return moveNodes(definition, layoutPositions(definition));
+}
+
+/**
+ * A workflow that arranges itself (`layout: "auto"`) is placed again after every change, by the
+ * same rule the server runs when it saves one. Any other workflow is returned as it is.
+ */
+export function withAutoLayout(definition: WorkflowDefinition): WorkflowDefinition {
+  return definition.layout === WORKFLOW_LAYOUT_AUTO ? autoLayout(definition) : definition;
+}
+
+/** Turns "arrange automatically" on, placing every card at once, or off, which keeps the cards where they are. */
+export function setAutoLayout(definition: WorkflowDefinition, on: boolean): WorkflowDefinition {
+  if (!on) {
+    const { layout: _layout, ...rest } = definition;
+    return rest;
+  }
+  return autoLayout({ ...definition, layout: WORKFLOW_LAYOUT_AUTO });
+}
+
+/** Marks an edge as the main path out of its node, which clears the mark on the node's other edges; `on` false clears it. */
+export function setEdgeMain(definition: WorkflowDefinition, edgeId: string, on: boolean): WorkflowDefinition {
+  const target = definition.edges.find((edge) => edge.id === edgeId);
+  if (!target || (on && target.when === "failure")) return definition;
+  return {
+    ...definition,
+    edges: definition.edges.map((edge) => {
+      if (edge.from !== target.from) return edge;
+      const { main: _main, ...rest } = edge;
+      return edge.id === edgeId && on ? { ...rest, main: true as const } : rest;
+    }),
+  };
 }
 
 /** Two boxes overlap on screen. */

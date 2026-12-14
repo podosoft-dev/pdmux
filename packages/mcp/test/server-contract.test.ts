@@ -890,6 +890,16 @@ describe("[TC-PDMCP-104] workflows through a fleet token", () => {
     expect(gateway.calls).toEqual(["workflowDeletePlan:w-1", "workflowDelete:w-1"]);
   });
 
+  it("[TC-PDMCP-142] tells a builder to leave positions out, or to set layout auto, and names main", async () => {
+    const { client } = await connectFleet("operate");
+    const create = (await client.listTools()).tools.find((tool) => tool.name === "workflow_create");
+    const definition = (create?.inputSchema.properties as Record<string, { description?: string }>).definition?.description ?? "";
+    expect(definition).toMatch(/Leave every node's position out/);
+    expect(definition).toContain('layout: "auto"');
+    expect(definition).toContain("main: true");
+    expect(definition).toMatch(/all nodes or on none/);
+  });
+
   it("[TC-PDMCP-104] takes a schedule as a shape and a zone, never a cron the model worked out", async () => {
     const { client } = await connectFleet("operate");
     const create = (await client.listTools()).tools.find((tool) => tool.name === "workflow_create");

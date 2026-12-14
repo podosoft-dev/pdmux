@@ -7,7 +7,7 @@
  */
 import { agentStartIssues, parseWorkflow, type ProgramCaps, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 import type { HttpConnectionRow } from "./connections";
-import { indexIssues, type IssueIndex } from "./graph";
+import { indexIssues, type IssueIndex, withAutoLayout } from "./graph";
 
 export class WorkflowEditor {
   saved: WorkflowDefinition;
@@ -36,8 +36,12 @@ export class WorkflowEditor {
     this.dirty = $derived(JSON.stringify(this.draft) !== JSON.stringify(this.saved));
   }
 
+  /**
+   * Every change to the draft goes through here, so a workflow that arranges itself is placed again after each one,
+   * whichever panel made it: placement also reads the defaults and an approval's answer order, which the canvas does not edit.
+   */
   apply(next: WorkflowDefinition): void {
-    this.draft = next;
+    this.draft = withAutoLayout(next);
   }
 
   /** After a save: what the server stored is the new baseline. */

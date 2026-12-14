@@ -26,6 +26,7 @@
   import { ANY_SCOPE, defaultBranches, defaultRows, defaultScopes, defaultTargets, newDefaultRow, withDefaultRows, type DefaultRow } from "../defaults";
   import { edgeConditionLabel, issueText, nodeTitle, tagsOf, typeLabel, type ScopedHost } from "../node-form";
   import type { WebhookCredentials, WorkflowDetail } from "../types";
+  import { setAutoLayout } from "../graph";
   import { workflowError } from "../wording";
 
   let {
@@ -361,6 +362,13 @@
       </Select.Root>
       <p class="text-muted-foreground text-xs">{copy.settings.onCancelHelp}</p>
       {@render problemList(problemsAt("onCancel"))}
+    </div>
+    <div class="flex items-center justify-between gap-4 rounded-md border p-3">
+      <div class="grid gap-0.5">
+        <Label for="workflow-layout-auto">{copy.settings.layoutAuto}</Label>
+        <p class="text-muted-foreground text-xs">{copy.settings.layoutAutoHelp}</p>
+      </div>
+      <Switch id="workflow-layout-auto" checked={draft.layout === "auto"} disabled={!editable} onCheckedChange={(checked) => editor.apply(setAutoLayout(draft, checked))} data-testid="workflow-settings-layout-auto" />
     </div>
     <div class="flex items-center justify-between gap-4 rounded-md border p-3">
       <div class="grid gap-0.5">

@@ -26,6 +26,7 @@ import {
 } from './issue-tracker.js';
 import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblems, ruleReadsRecord } from './session-check.js';
 import { CLAIM_LIMITS, CLAIM_STAGES, claimNameProblem, claimPathProblem, claimPathsProblem, claimRepoProblem } from './work-claims.js';
+import { layoutPositions } from './workflow-layout.js';
 import { templatePaths } from './workflow-template.js';
 import {
 	TASK_FIELD_PATTERN,
@@ -78,6 +79,8 @@ export interface WorkflowEdge {
 	to: string;
 	/** `success`, `failure`, or one of the source node's branches. */
 	when: string;
+	/** States that the tidy-up's main path leaves the source node by this edge. Only ever `true`. */
+	main?: true;
 }
 
 export interface WorkflowDefinition {
@@ -98,7 +101,15 @@ export interface WorkflowDefinition {
 	onCancel?: WorkflowOnCancel;
 	/** Where steps go on a branch they draw no edge for (`effectiveEdges`). */
 	defaults?: WorkflowDefaults;
+	/**
+	 * `auto`: every parse places every node with the tidy-up rule (`layoutPositions`) and ignores the
+	 * positions it was given. Absent: the positions are the person's own.
+	 */
+	layout?: typeof WORKFLOW_LAYOUT_AUTO;
 }
+
+/** The one value `layout` takes. */
+export const WORKFLOW_LAYOUT_AUTO = 'auto';
 
 /**
  * Default branches: where a step goes on a branch it has no edge of its own for. `kinds` names
@@ -1555,7 +1566,7 @@ function parseInputs(value: unknown, issues: Issues): WorkflowInput[] {
 	return out;
 }
 
-function parseNode(value: unknown, index: number, issues: Issues): WorkflowNode | null {
+function parseNode(value: unknown, index: number, issues: Issues, unplaced: Set<WorkflowNode>): WorkflowNode | null {
 	const path = `nodes[${index}]`;
 	if (!isRecord(value)) {
 		issues.add(path, 'FIELD_INVALID', 'A node is an object');
@@ -1583,7 +1594,9 @@ function parseNode(value: unknown, index: number, issues: Issues): WorkflowNode 
 	unknownKeys(config, Object.keys(spec.fields), `${path}.config`, issues, at);
 	for (const [name, field] of Object.entries(spec.fields)) parseField(name, field, config[name], `${path}.config`, issues, at, spec.fields);
 	const position = value.position;
-	if (!isRecord(position) || !finiteNumber(position.x) || !finiteNumber(position.y)) {
+	if (position === undefined) {
+		// Checked as a whole in `parseWorkflow`: none, all, or `layout: 'auto'`.
+	} else if (!isRecord(position) || !finiteNumber(position.x) || !finiteNumber(position.y)) {
 		issues.add(`${path}.position`, 'FIELD_INVALID', 'position is { x, y }', at);
 	} else {
 		unknownKeys(position, ['x', 'y'], `${path}.position`, issues, at);
@@ -1613,7 +1626,7 @@ function parseNode(value: unknown, index: number, issues: Issues): WorkflowNode 
 	if (type === HANDOFF_TYPE && value.onError !== undefined) issues.add(`${path}.onError`, 'FIELD_INVALID', 'A hand-over has no onError: nothing follows it', at);
 	const group = value.group;
 	if (group !== undefined && (typeof group !== 'string' || !ID_PATTERN.test(group))) issues.add(`${path}.group`, 'FIELD_INVALID', 'group is the id of a repeat node', at);
-	return {
+	const node: WorkflowNode = {
 		id,
 		type,
 		...(typeof value.name === 'string' ? { name: value.name } : {}),
@@ -1624,6 +1637,8 @@ function parseNode(value: unknown, index: number, issues: Issues): WorkflowNode 
 		...(value.onError === 'stop' || value.onError === 'continue' ? { onError: value.onError } : {}),
 		...(typeof group === 'string' && ID_PATTERN.test(group) ? { group } : {}),
 	};
+	if (position === undefined) unplaced.add(node);
+	return node;
 }
 
 function parseEdge(value: unknown, index: number, issues: Issues): WorkflowEdge | null {
@@ -1633,12 +1648,14 @@ function parseEdge(value: unknown, index: number, issues: Issues): WorkflowEdge 
 		return null;
 	}
 	const at = { edgeId: value.id };
-	unknownKeys(value, ['id', 'from', 'to', 'when'], path, issues, at);
+	unknownKeys(value, ['id', 'from', 'to', 'when', 'main'], path, issues, at);
 	if (typeof value.from !== 'string' || typeof value.to !== 'string' || typeof value.when !== 'string') {
 		issues.add(path, 'FIELD_INVALID', 'An edge names from, to and when', at);
 		return null;
 	}
-	return { id: value.id, from: value.from, to: value.to, when: value.when };
+	if (value.main !== undefined && value.main !== true) issues.add(`${path}.main`, 'FIELD_INVALID', 'main is true, or left out', at);
+	if (value.main === true && value.when === 'failure') issues.add(`${path}.main`, 'EDGE_MAIN_ON_FAILURE', 'A failure edge is never the main path: leave main off it', at);
+	return { id: value.id, from: value.from, to: value.to, when: value.when, ...(value.main === true ? { main: true as const } : {}) };
 }
 
 /** Nodes on a cycle, found by depth-first search. */
@@ -1703,6 +1720,13 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 		if (pairs.has(pair)) issues.add(path, 'EDGE_DUPLICATE', 'The same edge appears twice', at);
 		pairs.add(pair);
 		valid.push(edge);
+	});
+
+	const mainFrom = new Set<string>();
+	edges.forEach((edge, index) => {
+		if (edge.main !== true) return;
+		if (mainFrom.has(edge.from)) issues.add(`edges[${index}].main`, 'EDGE_MAIN_TWICE', `More than one edge from ${edge.from} is marked main: a node has one main path`, { edgeId: edge.id });
+		mainFrom.add(edge.from);
 	});
 
 	// ⚠ "AGAIN" IS THE ONLY WAY BACK. It leads from a step inside a repeat group to the group, which
@@ -2159,7 +2183,7 @@ function parseDefaults(value: unknown, issues: Issues): WorkflowDefaults | undef
 export function parseWorkflow(value: unknown): WorkflowParseResult {
 	const issues = new Issues();
 	if (!isRecord(value)) return { ok: false, issues: [{ path: '', code: 'FIELD_INVALID', message: 'A workflow is an object' }] };
-	unknownKeys(value, ['schema', 'name', 'description', 'inputs', 'nodes', 'edges', 'concurrency', 'hostScope', 'allowBypass', 'requireStartApproval', 'onCancel', 'defaults'], '', issues);
+	unknownKeys(value, ['schema', 'name', 'description', 'inputs', 'nodes', 'edges', 'concurrency', 'hostScope', 'allowBypass', 'requireStartApproval', 'onCancel', 'defaults', 'layout'], '', issues);
 	if (value.schema !== WORKFLOW_SCHEMA) issues.add('schema', 'SCHEMA_UNSUPPORTED', `schema must be ${WORKFLOW_SCHEMA}`);
 	const name = typeof value.name === 'string' ? value.name.trim() : '';
 	if (name.length === 0 || name.length > WORKFLOW_LIMITS.name) issues.add('name', 'FIELD_INVALID', `name is 1 to ${WORKFLOW_LIMITS.name} characters`);
@@ -2171,8 +2195,9 @@ export function parseWorkflow(value: unknown): WorkflowParseResult {
 	const rawEdges = value.edges === undefined ? [] : Array.isArray(value.edges) ? value.edges : null;
 	if (!Array.isArray(value.nodes) || rawNodes.length > WORKFLOW_LIMITS.nodes) issues.add('nodes', 'FIELD_INVALID', `nodes is a list of at most ${WORKFLOW_LIMITS.nodes}`);
 	if (rawEdges === null || rawEdges.length > WORKFLOW_LIMITS.edges) issues.add('edges', 'FIELD_INVALID', `edges is a list of at most ${WORKFLOW_LIMITS.edges}`);
+	const unplaced = new Set<WorkflowNode>();
 	const nodes = rawNodes.slice(0, WORKFLOW_LIMITS.nodes).flatMap((node, index) => {
-		const parsed = parseNode(node, index, issues);
+		const parsed = parseNode(node, index, issues, unplaced);
 		return parsed ? [parsed] : [];
 	});
 	const edges = (rawEdges ?? []).slice(0, WORKFLOW_LIMITS.edges).flatMap((edge, index) => {
@@ -2207,6 +2232,14 @@ export function parseWorkflow(value: unknown): WorkflowParseResult {
 	const onCancel = (WORKFLOW_ON_CANCEL as readonly unknown[]).includes(value.onCancel) ? (value.onCancel as WorkflowOnCancel) : undefined;
 	if (value.onCancel !== undefined && !onCancel) issues.add('onCancel', 'FIELD_INVALID', `onCancel is one of ${WORKFLOW_ON_CANCEL.join(', ')}`);
 	const defaults = parseDefaults(value.defaults, issues);
+	if (value.layout !== undefined && value.layout !== WORKFLOW_LAYOUT_AUTO) issues.add('layout', 'FIELD_INVALID', `layout is "${WORKFLOW_LAYOUT_AUTO}", or left out`);
+	const auto = value.layout === WORKFLOW_LAYOUT_AUTO;
+	// ⚠ ALL, NONE, OR AUTO. A few missing positions cannot be placed next to cards a person put where they are.
+	if (!auto && unplaced.size > 0 && unplaced.size < nodes.length) {
+		nodes.forEach((node, index) => {
+			if (unplaced.has(node)) issues.add(`nodes[${index}].position`, 'POSITION_MISSING', `Node ${node.id} has no position while others do: give every node a position, give none, or set layout to "${WORKFLOW_LAYOUT_AUTO}"`, { nodeId: node.id });
+		});
+	}
 	const definition: WorkflowDefinition = {
 		schema: WORKFLOW_SCHEMA,
 		name,
@@ -2220,10 +2253,15 @@ export function parseWorkflow(value: unknown): WorkflowParseResult {
 		...(typeof value.requireStartApproval === 'boolean' ? { requireStartApproval: value.requireStartApproval } : {}),
 		...(onCancel ? { onCancel } : {}),
 		...(defaults ? { defaults } : {}),
+		...(auto ? { layout: WORKFLOW_LAYOUT_AUTO } : {}),
 	};
 	checkGraph(definition, issues);
 	checkReferences(definition, issues);
 	if (issues.list.length > 0) return { ok: false, issues: issues.list };
+	if (auto || (unplaced.size > 0 && unplaced.size === nodes.length)) {
+		const places = layoutPositions(definition);
+		for (const node of definition.nodes) node.position = places.get(node.id) ?? node.position;
+	}
 	return { ok: true, definition };
 }
 

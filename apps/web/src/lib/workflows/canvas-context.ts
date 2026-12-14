@@ -9,6 +9,8 @@ export interface CanvasActions {
   readonly editable: boolean;
   insert(edgeId: string, type: string): void;
   setCondition(edgeId: string, when: string): void;
+  /** Marks the edge as the main path out of its node, or takes the mark off. */
+  setMain(edgeId: string, on: boolean): void;
   removeEdge(edgeId: string): void;
 }
 

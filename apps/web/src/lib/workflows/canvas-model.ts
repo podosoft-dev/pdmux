@@ -92,6 +92,8 @@ export type WorkflowEdgeData = {
   /** Every condition the source can produce, in words, for the condition menu. */
   conditions: Array<{ id: string; label: string }>;
   problems: number;
+  /** The edge is stated as the main path out of its node (`main: true`): nothing on the canvas draws it, only its menu. */
+  main?: boolean;
   /** How the line runs at right angles between the cards where they are; absent, the library's curve. */
   route?: EdgeRoute;
   /** A line inside the clean-up graph: a step put on it is one of the clean-up's kinds. */
@@ -251,6 +253,7 @@ export function toFlowEdges(
         label: edgeConditionLabel(source, edge.when, copy, locale),
         conditions: (source ? edgeConditions(source, definition) : [edge.when]).map((id) => ({ id, label: edgeConditionLabel(source, id, copy, locale) })),
         problems: issues.byEdge.get(edge.id)?.length ?? 0,
+        ...(edge.main === true ? { main: true } : {}),
         ...(route ? { route } : {}),
         ...(cleanup.has(edge.from) ? { cleanup: true } : {}),
         ...(inherited.has(edge.id) ? { inherited: true } : {}),

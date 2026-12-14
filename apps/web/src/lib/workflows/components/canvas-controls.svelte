@@ -20,7 +20,7 @@
   import MinusIcon from "@lucide/svelte/icons/minus";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import { Button } from "#lib/components/ui/button/index.js";
-  import { getI18n } from "#lib/i18n/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
   import { revealOffset } from "../canvas-view";
 
   let {
@@ -28,6 +28,10 @@
     initialized = false,
     reveal = null,
     zoomCard = true,
+    arranged = false,
+    crowded = 0,
+    editable = false,
+    onTidy,
   }: {
     fitKey?: number;
     initialized?: boolean;
@@ -35,6 +39,12 @@
     reveal?: { id: string; key: number } | null;
     /** The zoom card; a phone with the node panel open has no room for it. */
     zoomCard?: boolean;
+    /** The workflow arranges itself: a quiet word says so. */
+    arranged?: boolean;
+    /** Cards that touch or overlap, from `crowdedCards`; 0 says nothing. */
+    crowded?: number;
+    editable?: boolean;
+    onTidy?: () => void;
   } = $props();
   const flow = useSvelteFlow();
   const viewport = useViewport();
@@ -88,7 +98,7 @@
     const height = node.measured.height ?? 0;
     const { x, y } = node.internals.positionAbsolute;
     const card = { left: view.x + x * view.zoom, top: view.y + y * view.zoom, width: width * view.zoom, height: height * view.zoom };
-    const shift = revealOffset(card, { width: box.width, height: box.height }, { left: leftEdge(), top: 16, right: 16, bottom: zoomCard ? 64 : 16 });
+    const shift = revealOffset(card, { width: box.width, height: box.height }, { left: leftEdge(), top: 16, right: 16, bottom: zoomCard ? (editable && (arranged || crowded > 0) ? 96 : 64) : 16 });
     if (shift.x === 0 && shift.y === 0) return;
     await flow.setViewport({ x: view.x + shift.x, y: view.y + shift.y, zoom: view.zoom }, { duration: 200 });
   }
@@ -118,23 +128,29 @@
 <Panel position="bottom-left" class="!m-2">
   <span bind:this={anchor} class="hidden" aria-hidden="true"></span>
   {#if zoomCard}
-  <div
-    class="bg-card flex items-center gap-0.5 rounded-lg border p-0.5 shadow-xs"
-    role="toolbar"
-    aria-label={copy.viewTools}
-    data-testid="workflow-canvas-zoom"
-  >
-    <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.zoomOut} title={copy.zoomOut} data-testid="workflow-zoom-out" onclick={() => flow.zoomOut({ duration: 150 })}>
-      <MinusIcon class="size-4" aria-hidden="true" />
-    </Button>
-    <span class="text-xs min-w-11 text-center tabular-nums" aria-label={copy.zoomLevel} data-testid="workflow-zoom-level">{Math.round(viewport.current.zoom * 100)}%</span>
-    <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.zoomIn} title={copy.zoomIn} data-testid="workflow-zoom-in" onclick={() => flow.zoomIn({ duration: 150 })}>
-      <PlusIcon class="size-4" aria-hidden="true" />
-    </Button>
-    <span class="bg-border mx-0.5 h-4 w-px" aria-hidden="true"></span>
-    <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.fitView} title={copy.fitView} data-testid="workflow-fit" onclick={() => void fit(200)}>
-      <MaximizeIcon class="size-4" aria-hidden="true" />
-    </Button>
+  <!-- The notes are the zoom card's caption, so they have its surface and go with it (a phone with the node panel open hides both). -->
+  <div class="bg-card flex w-fit max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-lg border p-0.5 shadow-xs" data-testid="workflow-canvas-zoom">
+    {#if arranged && editable}
+      <p class="text-muted-foreground px-2 pt-1 text-xs" data-testid="workflow-arranged-note">{copy.arrangedNote}</p>
+    {:else if crowded > 0 && editable}
+      <div class="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 px-2 pt-1 text-xs" data-testid="workflow-crowded-note" data-count={crowded}>
+        <span>{fmt(copy.crowdedNote, { count: crowded })}</span>
+        <Button variant="outline" size="xs" class="pointer-coarse:h-11" onclick={() => onTidy?.()} data-testid="workflow-crowded-tidy">{copy.tidy}</Button>
+      </div>
+    {/if}
+    <div class="flex items-center justify-center gap-0.5" role="toolbar" aria-label={copy.viewTools}>
+      <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.zoomOut} title={copy.zoomOut} data-testid="workflow-zoom-out" onclick={() => flow.zoomOut({ duration: 150 })}>
+        <MinusIcon class="size-4" aria-hidden="true" />
+      </Button>
+      <span class="text-xs min-w-11 text-center tabular-nums" aria-label={copy.zoomLevel} data-testid="workflow-zoom-level">{Math.round(viewport.current.zoom * 100)}%</span>
+      <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.zoomIn} title={copy.zoomIn} data-testid="workflow-zoom-in" onclick={() => flow.zoomIn({ duration: 150 })}>
+        <PlusIcon class="size-4" aria-hidden="true" />
+      </Button>
+      <span class="bg-border mx-0.5 h-4 w-px" aria-hidden="true"></span>
+      <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.fitView} title={copy.fitView} data-testid="workflow-fit" onclick={() => void fit(200)}>
+        <MaximizeIcon class="size-4" aria-hidden="true" />
+      </Button>
+    </div>
   </div>
   {/if}
 </Panel>

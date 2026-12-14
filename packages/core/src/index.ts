@@ -39,6 +39,7 @@ export * from './workflow-template.js';
 export * from './workflow-task.js';
 export * from './session-check.js';
 export * from './workflow-definition.js';
+export * from './workflow-layout.js';
 export * from './workflow-language.js';
 export * from './http-connections.js';
 export * from './issue-tracker.js';

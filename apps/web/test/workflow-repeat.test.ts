@@ -64,7 +64,7 @@ describe("[TC-PDWEB-173] the tidy-up frames a repeat group's steps and keeps the
     const laid = autoLayout(reviewFlow);
     const routes = routeEdges(laid);
     expect(routes.has("e3")).toBe(false);
-    expect(routes.get("e4")).toEqual({ kind: "straight" });
+    expect(routes.get("e4")).toMatchObject({ kind: "straight" });
     expect(routes.get("e2")).toEqual({ kind: "straight" });
   });
 });
