@@ -104,6 +104,22 @@ test("[TC-PDWEB-156] default branches are marked, listed and edited, and a run d
     await expect(taken.getByTestId("workflow-edge-label")).toContainText("(default)");
     await expect(page.locator('[data-testid="workflow-edge"][data-inherited="true"]')).toHaveCount(1);
     expect(await cardsUnder(page, "default:bad:failure", "bad", "person")).toEqual([]);
+    // The card opens on the main path: its column, the leftmost, is whole inside the card and starts at the top;
+    // what does not fit is cut on the right.
+    await page.waitForTimeout(800);
+    const view = await page.evaluate(() => {
+      const frame = document.querySelector('[data-testid="workflow-run-canvas"]')!.getBoundingClientRect();
+      const cards = [...document.querySelectorAll('[data-testid="workflow-run-canvas"] .svelte-flow__node')].map((node) => node.getBoundingClientRect());
+      const left = Math.min(...cards.map((card) => card.left));
+      const column = cards.filter((card) => Math.abs(card.left - left) < 2);
+      return { frame: { left: frame.left, top: frame.top, right: frame.right, bottom: frame.bottom }, column: column.map((card) => ({ left: card.left, top: card.top, right: card.right, bottom: card.bottom })), cards: cards.length };
+    });
+    expect(view.cards).toBeGreaterThan(2);
+    for (const card of view.column) {
+      expect(card.left, `a main-path card is cut at the left: ${JSON.stringify({ card, frame: view.frame })}`).toBeGreaterThanOrEqual(view.frame.left);
+      expect(card.right, "a main-path card is cut at the right").toBeLessThanOrEqual(view.frame.right);
+    }
+    expect(Math.min(...view.column.map((card) => card.top)) - view.frame.top, "the graph does not start at the top of the card").toBeLessThan(64);
     await page.screenshot({ path: test.info().outputPath("defaults-run-1440.png"), fullPage: true });
 
     // The editor: no line for it, a mark on the card inside its title row, and the panel's list.

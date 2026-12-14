@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -502,9 +503,9 @@ func TestClient(t *testing.T) {
 			// schedule — a 502 is not a decision about this host.
 			http.StatusBadGateway: ReasonNone,
 		} {
-			var refused int
+			var refused atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				refused++
+				refused.Add(1)
 				w.WriteHeader(status)
 			}))
 			defer server.Close()
@@ -531,7 +532,7 @@ func TestClient(t *testing.T) {
 					t.Fatalf("status %d reported %q, want no refusal", status, got)
 				default:
 				}
-				if refused == 0 {
+				if refused.Load() == 0 {
 					t.Fatalf("status %d: the client never dialled, so the assertion proved nothing", status)
 				}
 			} else if got := nextRefusal(t, reasons); got != want {

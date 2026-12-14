@@ -10,7 +10,7 @@ import { nodeIcon } from "../src/lib/workflows/node-icons";
 import { nodeFields, nodeSummary } from "../src/lib/workflows/node-form";
 import { recoverableStep } from "../src/lib/workflows/run-changes";
 import { continueOffer } from "../src/lib/workflows/run-continue";
-import { handoffOf, statusKind, stepShownStatus } from "../src/lib/workflows/run-model";
+import { handoffOf, hiddenOutputKeys, statusKind, stepShownStatus } from "../src/lib/workflows/run-model";
 import { statusIcon } from "../src/lib/workflows/status-icons";
 import type { WorkflowRunStatus, WorkflowStepView } from "../src/lib/workflows/types";
 import { runStatusLabel } from "../src/lib/workflows/wording";
@@ -63,7 +63,9 @@ describe("[TC-PDWEB-151] a handed-over run has its own word, its own colour and 
     expect(statusKind("failed")).toBe("danger");
     expect(statusIcon("handed-over")).toBe(nodeIcon("handoff"));
     expect(statusIcon("handed-over")).not.toBe(statusIcon("no-such-status"));
-    expect(runStatusLabel("handed-over", english.workflows)).toBe("Handed over to a person");
+    expect(runStatusLabel("handed-over", english.workflows)).toBe("Handed over");
+    // One word per state: the step and the timeline say the same word as the run's chip, in both languages.
+    for (const catalogue of [english, korean]) expect(catalogue.workflows.stepStatus["handed-over"], "the step word").toBe(catalogue.workflows.status["handed-over"]);
     expect(runStatusLabel("handed-over", korean.workflows)).toBe(korean.workflows.status["handed-over"]);
     expect(korean.workflows.status["handed-over"]).not.toBe(korean.workflows.status.failed);
     // Every run status the API answers has a word in both catalogues.
@@ -108,5 +110,12 @@ describe("[TC-PDWEB-152] the hand-over node in the editor and on the run page", 
     expect(offered({ triggers: false, ends: false })).not.toContain("handoff");
     expect(english.workflows.nodeTypes.handoff.label).toBe("Hand over to a person");
     expect(korean.workflows.nodeTypes.handoff.label.length).toBeGreaterThan(0);
+  });
+});
+
+describe("[TC-PDWEB-151] a hand-over's detail does not repeat what the page says", () => {
+  it("hides the raw `from` and the message for a hand-over, and nothing for other steps", () => {
+    expect(hiddenOutputKeys("handoff")).toEqual(["from", "message"]);
+    expect(hiddenOutputKeys("host.exec")).toEqual([]);
   });
 });

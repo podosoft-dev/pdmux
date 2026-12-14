@@ -161,6 +161,15 @@ export function sessionOfNode(definition: Pick<WorkflowDefinition, "nodes" | "ed
   return sessionFromOutput(latestSteps(steps).get(pickId)?.output ?? null);
 }
 
+/**
+ * Output keys a step's detail does not repeat. A hand-over's `message` is the sentence the run
+ * page already says above its steps, and its `from` is the edges that led into it, which only
+ * the engine reads (a raw list of objects, never a sentence a person acts on).
+ */
+export function hiddenOutputKeys(nodeType: string): readonly string[] {
+  return nodeType === HANDOFF_TYPE ? ["from", "message"] : [];
+}
+
 /** What a handed-over run's page says about the hand-over. */
 export interface HandoffView {
   nodeId: string;

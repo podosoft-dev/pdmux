@@ -74,6 +74,47 @@ async function rects(page: Page, ids: Record<string, string>): Promise<Record<st
   }, ids);
 }
 
+/**
+ * The step's output box wraps between words, and a hand-over's detail shows neither the raw `from`
+ * nor the message the card above already says. The output of the condition step is made long here
+ * (a sentence of many short words) so a break inside a word can be told from a break between them.
+ */
+async function detailChecks(page: Page, runId: string, width: number): Promise<void> {
+  await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as { run: { steps: Array<{ nodeId: string; output: Record<string, unknown> | null }> } };
+    for (const step of body.run.steps) if (step.nodeId === "bad") step.output = { said: Array.from({ length: 30 }, (_, i) => `word${i}x`).join(" "), unbroken: "x".repeat(200) };
+    await route.fulfill({ response, json: body });
+  });
+  await page.setViewportSize({ width, height: 844 });
+  await ready(page, `/workflows/runs/${runId}`);
+  await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="bad"]').click();
+  const box = page.locator('[data-testid="workflow-step-output"] pre').first();
+  await expect(box).toBeVisible();
+  const broken = await box.evaluate((pre) => {
+    const out: string[] = [];
+    const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+    const node = walker.nextNode() as Text;
+    const text = node.textContent ?? "";
+    for (const match of text.matchAll(/word\d+x/g)) {
+      const range = document.createRange();
+      range.setStart(node, match.index!);
+      range.setEnd(node, match.index! + match[0].length);
+      const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
+      if (lines.size > 1) out.push(match[0]);
+    }
+    return { out, over: pre.scrollWidth > pre.clientWidth + 1 };
+  });
+  expect(broken.out, `a word is broken inside at ${width}px`).toEqual([]);
+  expect(broken.over, `the output box scrolls sideways at ${width}px`).toBe(false);
+  // The one word wider than the box does break, inside the box.
+  const lone = page.locator('[data-testid="workflow-step-output"] pre').nth(1);
+  expect(await lone.evaluate((pre) => pre.scrollWidth <= pre.clientWidth + 1), "a single long word runs past the box").toBe(true);
+  await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="person"]').click();
+  await expect(page.getByTestId("workflow-step-output")).toHaveCount(0);
+}
+
 async function runPage(page: Page, runId: string, width: number): Promise<void> {
   await ready(page, `/workflows/runs/${runId}`);
   await expect(page.getByTestId("workflow-run-page")).toHaveAttribute("data-status", "handed-over");
@@ -118,6 +159,24 @@ test("[TC-PDWEB-153] a handed-over run says so in its own word, with the message
     await runPage(page, runId, 1440);
     await page.setViewportSize({ width: 390, height: 844 });
     await runPage(page, runId, 390);
+    for (const width of [390, 320]) await detailChecks(page, runId, width);
+
+    // The list column keeps the name: the short word takes no more room than the longest word another status uses ("Needs attention"), so the name keeps at least as much.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ready(page, `/workflows/runs/${runId}`);
+    const row = page.locator(`[data-pdmux-workflow="${workflowId}"]`);
+    await expect(row).toBeVisible();
+    const widths = await row.evaluate((element) => {
+      const name = element.querySelector("span")!;
+      const chip = element.querySelector("[data-pdmux-workflow-state]")!;
+      const handed = name.getBoundingClientRect().width;
+      const keep = chip.lastChild!.textContent;
+      chip.lastChild!.textContent = "Needs attention";
+      const failed = name.getBoundingClientRect().width;
+      chip.lastChild!.textContent = keep;
+      return { handed, failed, column: element.closest("[data-testid='workflow-list-column']")!.getBoundingClientRect().width };
+    });
+    expect(widths.handed, `the handed-over row leaves the name ${widths.handed}px, a needs-attention row ${widths.failed}px (column ${widths.column}px)`).toBeGreaterThanOrEqual(widths.failed - 0.5);
 
     // The editor: the hand-over card has no handle to draw a line out of it.
     await page.setViewportSize({ width: 1440, height: 900 });

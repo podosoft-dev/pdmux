@@ -1728,7 +1728,7 @@
       "failed": "Failed",
       "cancelled": "Cancelled",
       "paused": "Paused",
-      "handed-over": "Handed over to a person"
+      "handed-over": "Handed over"
     },
     "errors": {
       "WORKFLOWS_DISABLED": "Workflows are turned off on this server.",

@@ -11,7 +11,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { nodeTitle, typeLabel } from "../node-form";
-  import { decisionText, formatElapsed, stepElapsedMs, stepShownStatus, type RunSession } from "../run-model";
+  import { decisionText, formatElapsed, hiddenOutputKeys, stepElapsedMs, stepShownStatus, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
   import SessionActions from "./session-actions.svelte";
@@ -43,9 +43,11 @@
 
   type OutputRow = { key: string; text: string; block: boolean };
 
-  function outputRows(output: Record<string, unknown> | null): OutputRow[] {
+  function outputRows(output: Record<string, unknown> | null, nodeType: string): OutputRow[] {
     if (!output) return [];
+    const hidden = hiddenOutputKeys(nodeType);
     return Object.entries(output).flatMap(([key, value]): OutputRow[] => {
+      if (hidden.includes(key)) return [];
       if (value === null || value === undefined || value === "") return [];
       let text: string;
       if (typeof value === "string") text = value;
@@ -57,7 +59,7 @@
     });
   }
 
-  const rows = $derived(outputRows(step?.output ?? null));
+  const rows = $derived(outputRows(step?.output ?? null, step?.nodeType ?? ""));
   const waitingWords = $derived(copy.runView.waitingFor as Record<string, string>);
 </script>
 
@@ -94,7 +96,7 @@
               {#if row.block}
                 <div class="grid min-w-0 gap-0.5">
                   <dt class="text-muted-foreground font-mono">{row.key}</dt>
-                  <dd><pre class="bg-muted max-h-40 overflow-auto rounded-sm p-2 font-mono text-2xs whitespace-pre-wrap break-all">{row.text}</pre></dd>
+                  <dd><pre class="bg-muted max-h-40 overflow-auto rounded-sm p-2 font-mono text-2xs whitespace-pre-wrap break-words">{row.text}</pre></dd>
                 </div>
               {:else}
                 <div class="flex min-w-0 gap-2">

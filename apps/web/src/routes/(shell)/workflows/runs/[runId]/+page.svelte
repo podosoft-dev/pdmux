@@ -88,14 +88,29 @@
   /** The graph card widened to the page (its 「enlarge」 button); not kept across visits. */
   let graphWide = $state(false);
   /**
-   * The 320px card opens a larger graph at a readable zoom, not shrunk to fit, so the step in
-   * focus is panned into it: on open, on a new focus, and when the card changes size.
+   * ⚠ THE FIRST VIEW IS THE MAIN PATH, NOT THE STEP IN FOCUS. The card opens a larger graph at a
+   * readable zoom from its top and its left, where the main path runs; panning the step in
+   * focus into view on open cut the main path off at the left whenever that step sat in a
+   * column to its right (2026-12-14, a run that ended on a hand-over). The step is revealed
+   * only when a person picks another one, and the card keeps its own opening view when it is
+   * widened (it is rebuilt then).
    */
   let revealKey = $state(0);
+  let focusMoved = $state(false);
+  let focusSeen: string | null | undefined;
   $effect(() => {
-    void focusNode;
+    const now = focusNode;
+    untrack(() => {
+      if (focusSeen !== undefined && now !== focusSeen) {
+        focusMoved = true;
+        revealKey++;
+      }
+      focusSeen = now;
+    });
+  });
+  $effect(() => {
     void graphWide;
-    untrack(() => revealKey++);
+    untrack(() => (focusMoved = false));
   });
   let run = $state<WorkflowRunDetail>(untrack(() => data.run));
   $effect(() => {
@@ -546,7 +561,7 @@
           <div class={["bg-background min-w-0", graphWide ? "h-[max(24rem,calc(100dvh-14rem))]" : "h-80"]} data-testid="workflow-run-canvas">
             {#if definition}
               {#key graphWide}
-                <WorkflowCanvas {definition} issues={noIssues} statuses={marks} {taken} reveal={focusNode ? { id: focusNode, key: revealKey } : null} onNodeClick={(id) => (selected = id)} />
+                <WorkflowCanvas {definition} issues={noIssues} statuses={marks} {taken} reveal={focusNode && focusMoved ? { id: focusNode, key: revealKey } : null} onNodeClick={(id) => (selected = id)} />
               {/key}
             {:else}
               <p class="text-muted-foreground p-4 text-sm">{copy.loadFailed}</p>
