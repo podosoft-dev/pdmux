@@ -62,7 +62,7 @@ import { flagUpdate, type SettingsService } from "../settings/settings.service";
 import type { HeadlessTerminal } from "../terminal/headless-terminal";
 import type { WorkflowRunStatus } from "../workflows/workflow.entity";
 import type { WorkflowActor, WorkflowsService } from "../workflows/workflows.service";
-import { assertGateKept } from "./approval-gate";
+import { assertGateKept, NO_WORKFLOW } from "./approval-gate";
 import { activityBrief, enrollmentReport, metricsReport, sessionsReport, usageReport } from "./host-reports";
 
 /** How long a session tool waits for its outcome before answering with the dispatch id. */
@@ -883,6 +883,16 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
    */
   async workflowCreate(input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown> {
     const { definition, schedule } = withSchedule(input.definition, input.schedule);
+    // A new workflow has no approval to weaken, but it may not bring a grant of its own.
+    const parsed = parseWorkflow(definition);
+    if (parsed.ok) {
+      try {
+        assertGateKept(NO_WORKFLOW, parsed.definition);
+      } catch (error) {
+        this.deps.audit({ tool: "workflow_create", target: { type: "workflow" }, metadata: { refused: "APPROVAL_NEEDS_PERSON" } });
+        throw error;
+      }
+    }
     const enabled = this.identity.canApprove;
     const created = await this.workflows.service.create(this.scope, await this.workflowActor(), definition, { enabled });
     this.deps.audit({ tool: "workflow_create", target: { type: "workflow", id: created.id, label: created.name }, metadata: { version: created.currentVersion, nodes: created.definition.nodes.length, enabled } });

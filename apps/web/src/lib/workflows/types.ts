@@ -137,6 +137,17 @@ export interface ApprovalOption {
   id: string;
   label: string;
   labels?: Record<string, string>;
+  /** Permissions choosing it attaches to the run's lease on a session; only a person on the page chooses it. */
+  grants?: string[];
+}
+
+/** The session an approval's grants go to: the one the run holds a lease on. */
+export interface GrantSessionView {
+  hostId: string;
+  hostLabel: string;
+  backend: "tmux" | "native";
+  sessionKey: string;
+  sessionName: string;
 }
 
 /** A question a run is waiting on: `start` asks whether it may begin, `step` is an approval node. */
@@ -155,6 +166,8 @@ export interface WorkflowApprovalView {
   localized?: Record<string, { title?: string; message?: string }>;
   /** On a start approval, what wants to start the run (`webhook`, `event`, …). */
   trigger?: string;
+  /** Where an answer's grants go, when any answer grants something and the run holds a lease there. */
+  grantsTo?: GrantSessionView;
   ownerName: string;
   createdAt: string;
   deadlineAt: string | null;

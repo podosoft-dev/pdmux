@@ -32,6 +32,7 @@ import { nodeActs, stepActs } from "./run-acts";
 import { readVerdict } from "./judge";
 import realJudgeResult from "./fixtures/judge-result.json";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
+import { actorOf } from "./workflow.http";
 
 // 20 s per test and hook, not bun's 5 s. The pre-push unit step runs every workspace at once,
 // and a starved run took this file's 0.45 s TC-PDFLOW-009 past 5 s on 2026-12-13. It is set
@@ -4529,5 +4530,321 @@ describe("[TC-PDFLOW-268] an ordinary run is as it was before dry runs", () => {
     const view = await h.service.getRun(ORG, runId);
     const traces = JSON.stringify({ view, audits: h.audits, steps: [...steps.values()].map((step) => step.output) });
     for (const word of ["dryRun", "wouldSend", "not-sent", '"sent"']) expect(traces, word).not.toContain(word);
+  });
+});
+
+// ---------------------------------------------------------------- grants
+
+/** A signed-in person on the run's page: the one way an answer that grants is chosen. */
+const PERSON: WorkflowActor = { ...OWNER, person: true };
+
+/**
+ * The fake dispatch keeps its leases in a map; a grant lives on the lease's slot row, so here
+ * each lease also takes its row, as the real one does (`SessionDispatchService.lease`).
+ */
+async function grantHarness(): Promise<Harness & { slots: AutomationSlots; ended: AuditEntry[] }> {
+  const ended: AuditEntry[] = [];
+  let slots: AutomationSlots | null = null;
+  const h = await harness();
+  slots = new AutomationSlots(h.db, h.db.getRepository(AutomationSlot), () => h.clock.now, (entry) => { ended.push(entry); });
+  const real = slots;
+  // The engine and the fake read and release rows through the same store.
+  (h.engine as unknown as { deps: EngineDependencies }).deps.slots = real;
+  (h.dispatch as unknown as { slots: AutomationSlots }).slots = real;
+  const lease = h.dispatch.lease.bind(h.dispatch);
+  h.dispatch.lease = async (organizationId, hostId, target, caller, ttlMs) => {
+    const view = await lease(organizationId, hostId, target, caller, ttlMs);
+    await real.claim([{ resource: `lease:${hostId}/tmux/${target.sessionKey}`, organizationId, hostId, kind: "lease", holderId: view.leaseId, ownerId: "owner", expiresAt: new Date(view.expiresAt) }]);
+    return view;
+  };
+  return Object.assign(h, { slots: real, ended });
+}
+
+/** pick → ask (grants on `ship`) → release. */
+function granting(options: Json[] = [{ id: "ship", label: "Ship", grants: ["push-main", "deploy"] }, { id: "stop", label: "Hold" }], release = true): Json {
+  return definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell" } },
+      { id: "ask", type: "approval", config: { title: "Push?", options } },
+      ...(release ? [{ id: "done", type: "lease.release" }] : []),
+    ],
+    [["start", "pick"], ["pick", "ask"], ...(release ? ([["ask", "done", "ship"], ["ask", "done", "stop"]] as Array<[string, string, string]>) : [])],
+  );
+}
+
+const RESOURCE = `lease:${HOST}/tmux/$1`;
+
+describe("[TC-PDFLOW-156] a person's answer grants its permissions to the run's lease on the session", () => {
+  it("[TC-PDFLOW-156] attaches them, says to which session, and audits who decided", async () => {
+    const h = await grantHarness();
+    const { runId } = await started(h, granting(), {}, PERSON);
+    const [approval] = await h.service.pendingApprovals(ORG, PERSON);
+    // The card can say where an answer's grants go before anyone chooses.
+    expect(approval?.options[0]).toMatchObject({ id: "ship", grants: ["push-main", "deploy"] });
+    expect(approval?.grantsTo).toMatchObject({ hostId: HOST, hostLabel: "build-1", sessionKey: "$1", sessionName: "w1" });
+    expect(await h.slots.grantsOn(RESOURCE)).toEqual({ organizationId: ORG, names: [] });
+
+    // Held while the run goes on: the release step waits behind a pass the spec controls.
+    await h.service.decide(ORG, approval?.stepId ?? "", PERSON, "ship");
+    await h.drain(FLOW_STEP_JOB);
+    const jobs = h.jobs.length;
+    await h.engine.step(h.jobs.find((job) => job.name === FLOW_STEP_JOB)?.payload);
+    expect(h.jobs.length).toBeGreaterThanOrEqual(jobs - 1);
+    const ask = (await h.steps(runId)).get("ask");
+    expect(ask?.status).toBe("succeeded");
+    expect(ask?.output?.granted).toEqual({ names: ["push-main", "deploy"], session: { hostId: HOST, hostLabel: "build-1", backend: "tmux", sessionKey: "$1", sessionName: "w1" } });
+    expect(h.audits.filter((entry) => entry.action === "lease.grant.attached")).toEqual([{
+      action: "lease.grant.attached",
+      actorId: "owner",
+      actorName: "Owner",
+      targetType: "workflow-run",
+      targetId: runId,
+      metadata: { runId, stepId: ask?.id, nodeId: "ask", hostId: HOST, backend: "tmux", session: "$1", grants: ["push-main", "deploy"] },
+    }]);
+  });
+
+  it("[TC-PDFLOW-156] an answer that grants nothing attaches nothing", async () => {
+    const h = await grantHarness();
+    const { runId } = await started(h, granting(undefined, false), {}, PERSON);
+    const [approval] = await h.service.pendingApprovals(ORG, PERSON);
+    await h.service.decide(ORG, approval?.stepId ?? "", { ...OWNER, viaKey: { id: "key-b", name: "bot" } }, "stop");
+    await h.drain();
+    expect((await h.steps(runId)).get("ask")?.output?.granted).toBeUndefined();
+    expect(h.audits.some((entry) => entry.action === "lease.grant.attached")).toBe(false);
+  });
+});
+
+describe("[TC-PDFLOW-157] only a person signed in to the web app chooses an answer that grants", () => {
+  it("[TC-PDFLOW-157] refuses an API key, an MCP key, a notification button, a link and a caller that does not say", async () => {
+    const h = await grantHarness();
+    const { runId } = await started(h, granting(undefined, false), {}, PERSON);
+    const [approval] = await h.service.pendingApprovals(ORG, PERSON);
+    const stepId = approval?.stepId ?? "";
+    const step = (await h.steps(runId)).get("ask") as WorkflowStep;
+    expect(await codeOf(h.service.decide(ORG, stepId, { ...OWNER, person: false }, "ship"))).toBe("APPROVAL_GRANT_NEEDS_PERSON");
+    expect(await codeOf(h.service.decide(ORG, stepId, OWNER, "ship"))).toBe("APPROVAL_GRANT_NEEDS_PERSON");
+    expect(await codeOf(h.service.decide(ORG, stepId, { ...PERSON, viaKey: { id: "key-b", name: "bot" } }, "ship"))).toBe("APPROVAL_GRANT_NEEDS_PERSON");
+    for (const kind of ["telegram", "link"] as const) {
+      expect(await codeOf(h.engine.decide(step, "ship", { id: "owner", name: "Owner", via: { kind }, person: true }))).toBe("APPROVAL_GRANT_NEEDS_PERSON");
+    }
+    expect(await codeOf(h.engine.decide(step, "ship", { id: "owner", name: "Owner" }))).toBe("APPROVAL_GRANT_NEEDS_PERSON");
+    // Nothing was decided: the person can still choose it.
+    expect((await h.steps(runId)).get("ask")?.decision).toBeNull();
+    expect(await h.slots.grantsOn(RESOURCE)).toEqual({ organizationId: ORG, names: [] });
+    // The same keys still answer an option that grants nothing.
+    await h.service.decide(ORG, stepId, { ...OWNER, person: false }, "stop");
+    expect((await h.steps(runId)).get("ask")?.decision?.option).toBe("stop");
+  });
+
+  it("[TC-PDFLOW-157] a time limit chooses nothing: the step fails and grants nothing", async () => {
+    const h = await grantHarness();
+    const { runId } = await started(h, granting(undefined, false), {}, PERSON);
+    // The approval waits seven days at most.
+    await h.pass(7 * 24 * 60 * 60_000 + 1_000);
+    expect((await h.steps(runId)).get("ask")).toMatchObject({ status: "failed", code: "APPROVAL_TIMEOUT" });
+    expect(h.audits.some((entry) => entry.action === "lease.grant.attached")).toBe(false);
+  });
+
+  it("[TC-PDFLOW-157] a key on the HTTP API is not a person", () => {
+    const user = { id: "owner", name: "Owner", email: "o@example.com", role: "admin" } as never;
+    expect(actorOf({ user, session: {} } as never).person).toBe(true);
+    expect(actorOf({ user, session: {}, apiKey: { id: "k", tier: "admin" } } as never).person).toBe(false);
+  });
+});
+
+describe("[TC-PDFLOW-158] an answer that grants, with no lease held at that moment, fails its step", () => {
+  it("[TC-PDFLOW-158] fails with GRANT_NO_LEASE and attaches nothing", async () => {
+    const h = await grantHarness();
+    const { runId } = await started(h, granting(undefined, false), {}, PERSON);
+    const pick = (await h.steps(runId)).get("pick");
+    // The lease ended under the run (it expired, or the session went away).
+    await h.slots.release(String(pick?.output?.leaseId));
+    const [approval] = await h.service.pendingApprovals(ORG, PERSON);
+    await h.service.decide(ORG, approval?.stepId ?? "", PERSON, "ship");
+    await h.drain();
+    expect((await h.steps(runId)).get("ask")).toMatchObject({ status: "failed", code: "GRANT_NO_LEASE" });
+    expect((await h.run(runId)).status).toBe("failed");
+    expect(h.audits.some((entry) => entry.action === "lease.grant.attached")).toBe(false);
+  });
+
+  it("[TC-PDFLOW-158] after the run's own release step, the card names no session and the answer fails", async () => {
+    const h = await grantHarness();
+    const { runId } = await started(h, definition(
+      [{ id: "pick", type: "session.pick", config: { want: "shell" } }, { id: "free", type: "lease.release" }, { id: "ask", type: "approval", config: { session: "pick", title: "Push?", options: [{ id: "ship", label: "Ship", grants: ["deploy"] }] } }],
+      [["start", "pick"], ["pick", "free"], ["free", "ask"]],
+    ), {}, PERSON);
+    const [approval] = await h.service.pendingApprovals(ORG, PERSON);
+    expect(approval?.grantsTo).toBeUndefined();
+    await h.service.decide(ORG, approval?.stepId ?? "", PERSON, "ship");
+    await h.drain();
+    expect((await h.steps(runId)).get("ask")).toMatchObject({ status: "failed", code: "GRANT_NO_LEASE" });
+  });
+});
+
+describe("[TC-PDFLOW-159] a grant ends with its lease, and nothing else writes one", () => {
+  it("[TC-PDFLOW-159] ends at the release step and at the run's end, audited with who decided", async () => {
+    const h = await grantHarness();
+    const { runId } = await started(h, granting(), {}, PERSON);
+    const [approval] = await h.service.pendingApprovals(ORG, PERSON);
+    await h.service.decide(ORG, approval?.stepId ?? "", PERSON, "ship");
+    await h.drain();
+    expect((await h.run(runId)).status).toBe("succeeded");
+    expect(await h.slots.grantsOn(RESOURCE)).toBeNull();
+    expect(h.ended).toEqual([{
+      action: "lease.grant.ended",
+      targetType: "workflow-run",
+      targetId: runId,
+      metadata: { runId, hostId: HOST, session: RESOURCE, grants: ["push-main", "deploy"], reason: "released", decidedBy: ["owner"] },
+    }]);
+  });
+
+  it("[TC-PDFLOW-159] ends when the run is cancelled, and when the lease expires", async () => {
+    const h = await grantHarness();
+    const { runId } = await started(h, granting(undefined, false), {}, PERSON);
+    const [approval] = await h.service.pendingApprovals(ORG, PERSON);
+    await h.service.decide(ORG, approval?.stepId ?? "", PERSON, "ship");
+    await h.drain();
+    // No step after the approval: the run ends, and its leases go back.
+    expect((await h.run(runId)).status).toBe("succeeded");
+    expect(h.ended.map((entry) => entry.metadata?.reason)).toEqual(["released"]);
+
+    const g = await grantHarness();
+    const second = await started(g, definition(
+      [{ id: "pick", type: "session.pick", config: { want: "shell" } }, { id: "ask", type: "approval", config: { title: "Push?", options: [{ id: "ship", label: "Ship", grants: ["deploy"] }] } }, { id: "hold", type: "approval", config: { title: "Wait", options: [{ id: "ok", label: "OK" }] } }],
+      [["start", "pick"], ["pick", "ask"], ["ask", "hold", "ship"]],
+    ), {}, PERSON);
+    const [first] = await g.service.pendingApprovals(ORG, PERSON);
+    await g.service.decide(ORG, first?.stepId ?? "", PERSON, "ship");
+    await g.drain();
+    expect(await g.slots.grantsOn(RESOURCE)).toEqual({ organizationId: ORG, names: ["deploy"] });
+    g.clock.now += 31 * 60_000;
+    await g.slots.expire();
+    expect(await g.slots.grantsOn(RESOURCE)).toBeNull();
+    expect(g.ended.map((entry) => [entry.targetId, entry.metadata?.reason, entry.metadata?.grants])).toEqual([[second.runId, "expired", ["deploy"]]]);
+  });
+
+  it("[TC-PDFLOW-159] a lease that passes to another holder passes without its grants", async () => {
+    const h = await grantHarness();
+    await h.slots.claim([{ resource: RESOURCE, organizationId: ORG, hostId: HOST, kind: "lease", holderId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", expiresAt: new Date(h.clock.now + 60_000) }]);
+    expect(await h.slots.attachGrants("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", { runId: "r", names: ["deploy"], by: { id: "owner", name: "Owner" } })).toMatchObject({ ok: true, added: ["deploy"] });
+    await h.db.getRepository(AutomationSlot).update({ resource: RESOURCE }, { holderId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" });
+    expect(await h.slots.grantsOn(RESOURCE)).toEqual({ organizationId: ORG, names: [] });
+  });
+
+  it("[TC-PDFLOW-159] ends when a lapsed lease row is cleared for a new claim", async () => {
+    const h = await grantHarness();
+    await h.slots.claim([{ resource: RESOURCE, organizationId: ORG, hostId: HOST, kind: "lease", holderId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", expiresAt: new Date(h.clock.now + 60_000) }]);
+    await h.slots.attachGrants("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", { runId: "r", names: ["deploy"], by: { id: "owner", name: "Owner" } });
+    h.clock.now += 61_000;
+    expect(await h.slots.claim([{ resource: RESOURCE, organizationId: ORG, hostId: HOST, kind: "lease", holderId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", expiresAt: new Date(h.clock.now + 60_000) }])).toBe(true);
+    expect(h.ended.map((entry) => [entry.targetId, entry.metadata?.reason, entry.metadata?.grants])).toEqual([["r", "expired", ["deploy"]]]);
+    expect(await h.slots.grantsOn(RESOURCE)).toEqual({ organizationId: ORG, names: [] });
+  });
+
+  it("[TC-PDFLOW-159] a lease that ends or changes hands between the read and the write gains nothing", async () => {
+    for (const change of ["holder", "expiry"] as const) {
+      const h = await grantHarness();
+      const holder = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      await h.slots.claim([{ resource: RESOURCE, organizationId: ORG, hostId: HOST, kind: "lease", holderId: holder, expiresAt: new Date(h.clock.now + 60_000) }]);
+      const rows = h.db.getRepository(AutomationSlot);
+      const slots = h.slots as unknown as { byHolder(holderId: string, kind: string): Promise<AutomationSlot | null> };
+      const read = slots.byHolder.bind(h.slots);
+      // The row as it was read; the change lands before the write.
+      slots.byHolder = async (holderId, kind) => {
+        const row = await read(holderId, kind);
+        if (change === "holder") await rows.update({ resource: RESOURCE }, { holderId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" });
+        else await rows.update({ resource: RESOURCE }, { expiresAt: new Date(h.clock.now - 1) });
+        return row;
+      };
+      expect(await h.slots.attachGrants(holder, { runId: "r", names: ["deploy"], by: { id: "owner", name: "Owner" } })).toMatchObject({ ok: false, code: "GRANT_NO_LEASE" });
+      expect((await rows.findOneOrFail({ where: { resource: RESOURCE } })).grants).toBeNull();
+    }
+  });
+
+  it("[TC-PDFLOW-159] at most eight on one lease", async () => {
+    const h = await grantHarness();
+    await h.slots.claim([{ resource: RESOURCE, organizationId: ORG, hostId: HOST, kind: "lease", holderId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", expiresAt: new Date(h.clock.now + 60_000) }]);
+    const by = { id: "owner", name: "Owner" };
+    expect(await h.slots.attachGrants("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", { runId: "r", names: ["a", "b", "c", "d", "e", "f"], by })).toMatchObject({ ok: true });
+    expect(await h.slots.attachGrants("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", { runId: "r", names: ["a", "g", "h", "i"], by })).toMatchObject({ ok: false, code: "GRANT_LIMIT_REACHED" });
+    expect((await h.slots.grantsOn(RESOURCE))?.names).toEqual(["a", "b", "c", "d", "e", "f"]);
+  });
+
+  it("[TC-PDFLOW-159] no route, tool or command writes a grant: the engine's approval is the one caller", async () => {
+    const { readdir, readFile } = await import("node:fs/promises");
+    const root = join(__dirname, "..");
+    const callers: string[] = [];
+    const writers: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) await walk(path);
+        else if (entry.name.endsWith(".ts") && !entry.name.endsWith(".spec.ts")) {
+          const text = await readFile(path, "utf8");
+          const name = path.slice(root.length + 1);
+          if (text.includes("attachGrants(")) callers.push(name);
+          // A write that names the column: an update, insert or save with `grants` in it.
+          if (/\.(update|insert|save)\([\s\S]{0,400}?\bgrants\b/.test(text) && text.includes("AutomationSlot")) writers.push(name);
+        }
+      }
+    };
+    await walk(root);
+    expect(callers.sort()).toEqual(["automation/automation-slots.ts", "workflows/workflow-engine.ts"]);
+    expect(writers).toEqual(["automation/automation-slots.ts"]);
+  });
+});
+
+describe("[TC-PDFLOW-160] a notification offers the run's page, not a button, for an answer that grants", () => {
+  const settle = (): Promise<void> => Bun.sleep(20);
+
+  it("[TC-PDFLOW-160] leaves that answer's button out, says where to choose it, and refuses a press made by hand", async () => {
+    const h = await grantHarness();
+    const { sent, notices } = noticesFor(h, { owner: "ko-KR" });
+    await started(h, granting(undefined, false), {}, PERSON);
+    await settle();
+    const request = sent.find((notice) => notice.event === "workflow.approval.requested");
+    expect(request?.actions?.map((action) => action.label)).toEqual(["Hold"]);
+    expect(request?.path).toMatch(/^\/workflows\/runs\//);
+    expect(request?.message).toContain("Answers that grant a permission are chosen on the run's page: Ship.");
+    expect(request?.localized?.ko?.message).toContain("권한을 주는 답은 실행 페이지에서 고릅니다: Ship.");
+    const handler = notices.actionHandler();
+    const [approval] = await h.service.pendingApprovals(ORG, PERSON);
+    await expect(handler.run({ userId: "owner", payload: { stepId: approval?.stepId, option: "ship" }, label: "Ship", via: "telegram" })).rejects.toMatchObject({
+      code: "APPROVAL_GRANT_NEEDS_PERSON",
+      details: { reply: "이 답은 권한을 주므로 실행 페이지에서 고릅니다." },
+    });
+  });
+});
+
+describe("[TC-PDMCP-129] a save by a key may not add a grant or send one elsewhere, on any path", () => {
+  const KEY: WorkflowActor = { ...OWNER, viaKey: { id: "key-a", name: "builder bot" } };
+  const API_KEY: WorkflowActor = { ...OWNER, person: false };
+
+  it("[TC-PDMCP-129] refuses a key's new workflow that grants; a person's is saved", async () => {
+    const h = await grantHarness();
+    expect(await codeOf(h.service.create(ORG, KEY, granting()))).toBe("APPROVAL_NEEDS_PERSON");
+    expect(await codeOf(h.service.create(ORG, API_KEY, granting()))).toBe("APPROVAL_NEEDS_PERSON");
+    expect((await h.service.create(ORG, PERSON, granting())).definition.nodes.some((node) => node.id === "ask")).toBe(true);
+  });
+
+  it("[TC-PDMCP-129] refuses a key's update that adds a grant, and allows one that leaves it as it was", async () => {
+    const h = await grantHarness();
+    const plain = await h.service.create(ORG, PERSON, granting([{ id: "ship", label: "Ship" }, { id: "stop", label: "Hold" }]));
+    expect(await codeOf(h.service.update(ORG, plain.id, API_KEY, granting()))).toBe("APPROVAL_NEEDS_PERSON");
+    const saved = await h.service.update(ORG, plain.id, PERSON, granting());
+    const renamed = { ...granting(), name: "Push it" };
+    expect((await h.service.update(ORG, saved.id, KEY, renamed)).name).toBe("Push it");
+  });
+
+  it("[TC-PDMCP-129] refuses a key's run edit that gives a step ahead a grant", async () => {
+    const h = await grantHarness();
+    const { runId } = await started(h, definition(
+      [{ id: "pick", type: "session.pick", config: { want: "shell" } }, { id: "wait", type: "approval", config: { title: "First", options: [{ id: "ok", label: "OK" }] } }, { id: "ask", type: "approval", config: { title: "Push?", options: [{ id: "ship", label: "Ship" }] } }],
+      [["start", "pick"], ["pick", "wait"], ["wait", "ask", "ok"]],
+    ), {}, PERSON);
+    const run = await h.run(runId);
+    const edit = { revision: run.revision, action: "update" as const, nodeId: "ask", node: { config: { title: "Push?", options: [{ id: "ship", label: "Ship", grants: ["deploy"] }] } } };
+    expect(await codeOf(h.service.editRun(ORG, runId, API_KEY, edit))).toBe("APPROVAL_NEEDS_PERSON");
+    expect((await h.service.editRun(ORG, runId, PERSON, edit)).fields).toContain("config.options");
   });
 });

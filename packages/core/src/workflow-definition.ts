@@ -225,6 +225,14 @@ export const WORKFLOW_LANGUAGE_PATTERN = /^[a-z]{2,3}$/;
 /** Most languages one approval is written in. */
 export const WORKFLOW_LANGUAGE_LIMIT = 8;
 const OPTION_LABEL_LIMIT = 80;
+/**
+ * A lease grant's name, as an approval option lists it: what choosing that option attaches to
+ * the lease the run holds on the approval's session. The same rule as the agent's local
+ * question (`LEASE_GRANT_PATTERN` in `@pdmux/protocol`).
+ */
+export const LEASE_GRANT_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+/** Most grants one option attaches, and one lease holds. */
+export const LEASE_GRANTS_MAX = 8;
 const CRON_PATTERN = /^\S+(\s+\S+){4,5}$/;
 const TIMEZONE_PATTERN = /^[A-Za-z_+\-/0-9]{1,64}$/;
 const TAG_PATTERN = /^[^\s]{1,64}$/;
@@ -467,8 +475,11 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 	},
 	approval: {
 		trigger: false,
+		// Not a session step: it types nothing. An option that grants something names the
+		// session its grants go to, as a session step does (`session`, or the one pick before it).
 		session: false,
 		fields: {
+			session: { kind: 'sessionRef' },
 			title: { kind: 'template', required: true, maxLength: 200 },
 			message: { kind: 'template', maxLength: 4_000 },
 			options: { kind: 'options', required: true, maxLength: 8 },
@@ -1009,7 +1020,7 @@ function parseField(
 					issues.add(optionPath, 'FIELD_INVALID', 'An option is { id, label }', at);
 					return;
 				}
-				unknownKeys(option, ['id', 'label', 'labels'], optionPath, issues, at);
+				unknownKeys(option, ['id', 'label', 'labels', 'grants'], optionPath, issues, at);
 				if (typeof option.id !== 'string' || !OPTION_ID_PATTERN.test(option.id) || (BASE_CONDITIONS as readonly string[]).includes(option.id)) {
 					issues.add(`${optionPath}.id`, 'FIELD_INVALID', 'An option id is lowercase letters, digits, - and _, and not success or failure', at);
 				} else if (seen.has(option.id)) {
@@ -1021,6 +1032,7 @@ function parseField(
 					issues.add(`${optionPath}.label`, 'FIELD_INVALID', `An option label is 1 to ${OPTION_LABEL_LIMIT} characters`, at);
 				}
 				if (option.labels !== undefined) optionLabelsIssues(option.labels, `${optionPath}.labels`, issues, at);
+				if (option.grants !== undefined) grantsIssues(option.grants, `${optionPath}.grants`, issues, at);
 			});
 			return;
 		}
@@ -1116,6 +1128,43 @@ function parseField(
 }
 
 /** An option's labels in more languages, by language code: `{ ko: "…" }`. */
+function grantsIssues(grants: unknown, path: string, issues: Issues, at: { nodeId: string }): void {
+	if (!Array.isArray(grants) || grants.length === 0 || grants.length > LEASE_GRANTS_MAX) {
+		issues.add(path, 'GRANTS_INVALID', `An option grants 1 to ${LEASE_GRANTS_MAX} permissions; leave grants out for none`, at);
+		return;
+	}
+	const seen = new Set<string>();
+	grants.forEach((grant, index) => {
+		if (typeof grant !== 'string' || !LEASE_GRANT_PATTERN.test(grant)) {
+			issues.add(`${path}[${index}]`, 'GRANT_NAME_INVALID', 'A permission name is lowercase letters, digits and -, starts with a letter, and is at most 32 characters', at);
+		} else if (seen.has(grant)) {
+			issues.add(`${path}[${index}]`, 'DUPLICATE_ID', `Permission ${grant} appears twice`, at);
+		} else {
+			seen.add(grant);
+		}
+	});
+}
+
+/**
+ * The permissions each option of an approval attaches, by option id; options that grant
+ * nothing are left out. What an approval's config says, checked or not.
+ */
+export function approvalGrants(config: Record<string, unknown>): Map<string, string[]> {
+	const grants = new Map<string, string[]>();
+	if (!Array.isArray(config.options)) return grants;
+	for (const option of config.options) {
+		const names = approvalOptionGrants(option);
+		if (isRecord(option) && typeof option.id === 'string' && names.length > 0) grants.set(option.id, names);
+	}
+	return grants;
+}
+
+/** The permissions one approval option grants; none for anything that is not an option with grants. */
+export function approvalOptionGrants(option: unknown): string[] {
+	if (!isRecord(option) || !Array.isArray(option.grants)) return [];
+	return option.grants.filter((grant): grant is string => typeof grant === 'string');
+}
+
 function optionLabelsIssues(labels: unknown, path: string, issues: Issues, at: { nodeId: string }): void {
 	if (!isRecord(labels) || Object.keys(labels).length > WORKFLOW_LANGUAGE_LIMIT) {
 		issues.add(path, 'FIELD_INVALID', `An option's labels map at most ${WORKFLOW_LANGUAGE_LIMIT} languages to a label`, at);
@@ -1496,18 +1545,19 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 				}
 			}
 		}
+		const grants = node.type === 'approval' && (approvalGrants(node.config).size > 0 || node.config.session !== undefined);
 		if (cleanup.has(node.id)) {
 			// No session reaches a clean-up (CLEANUP_KIND says so for the session kinds), so a command names its host.
 			if (node.type === 'host.exec' && node.config.hostId === undefined) {
 				issues.add(`${path}.hostId`, 'CLEANUP_HOST_REQUIRED', 'A clean-up command names its host (hostId): the run gives its sessions back before the clean-up starts', at);
 			}
-		} else if (spec.session || (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId === undefined)) {
+		} else if (spec.session || grants || (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId === undefined)) {
 			const named = node.config.session;
 			const resolved = sessionNodeOf(graph, node);
 			if (typeof named === 'string' && (byId.get(named)?.type !== 'session.pick' || !ancestors.has(named))) {
 				issues.add(`${path}.session`, 'SESSION_REF_INVALID', `${named} is not a session.pick that runs before this node`, at);
 			} else if (resolved === null) {
-				issues.add(`${path}.session`, 'SESSION_REF_REQUIRED', 'Name the session.pick node this works on', at);
+				issues.add(`${path}.session`, 'SESSION_REF_REQUIRED', node.type === 'approval' ? 'Name the session.pick node whose lease these permissions go to' : 'Name the session.pick node this works on', at);
 			}
 		}
 		if (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId !== undefined && node.config.session !== undefined) {

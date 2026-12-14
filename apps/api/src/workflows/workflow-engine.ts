@@ -29,6 +29,7 @@ import {
   repeatPasses,
   resolveInputs,
   sessionNodeOf,
+  approvalOptionGrants as optionGrants,
   stepHasStarted,
   TASK_NO_RESULT,
   TASK_NUDGE_DEFAULT,
@@ -1500,11 +1501,26 @@ export class WorkflowEngine {
    * An answer to an approval. The answer is written to the step and the step reads it on its
    * next look, so a decision never races the loop looking at it. `via` is the MCP key it came
    * through, kept with the answer so the run view says so.
+   *
+   * ⚠ AN ANSWER THAT GRANTS IS A PERSON'S, ON THE PAGE. `person` is set only by the web app's
+   * signed-in session; any `via` (an MCP key, a notification button or link) is refused for it,
+   * whatever else is true. Callers that do not say are not a person.
    */
-  async decide(step: WorkflowStep, option: string, by: { id: string; name: string; via?: WorkflowDecisionVia }): Promise<void> {
+  async decide(step: WorkflowStep, option: string, by: { id: string; name: string; via?: WorkflowDecisionVia; person?: boolean }): Promise<void> {
     const options = Array.isArray(step.output?.options) ? (step.output.options as unknown[]) : [];
-    if (!options.some((candidate) => isRecord(candidate) && candidate.id === option)) {
+    const chosen = options.find((candidate) => isRecord(candidate) && candidate.id === option);
+    if (!chosen) {
       throw new AppException("APPROVAL_OPTION_INVALID", "That is not one of this approval's options", 400);
+    }
+    // ⚠ FAIL CLOSED: only a caller that says it is a person signed in to the web app (and is
+    // not a key, a button or a link) may choose an answer that grants something. A new way of
+    // deciding is refused here until it is meant to be allowed.
+    if (optionGrants(chosen).length > 0 && (by.person !== true || by.via !== undefined)) {
+      throw new AppException(
+        "APPROVAL_GRANT_NEEDS_PERSON",
+        "This answer grants a permission to a session, so only a person signed in to the web app chooses it, on the run's page",
+        403,
+      );
     }
     const decision = { option, byId: by.id, byName: by.name.slice(0, 255), at: this.date().toISOString(), ...(by.via ? { via: by.via } : {}) };
     const moved = await this.repos.steps.update(
@@ -1973,7 +1989,7 @@ export class WorkflowEngine {
       case "agent.judge":
         return this.judge(run, definition, node, step);
       case "approval":
-        return this.approval(run, node, step);
+        return this.approval(run, definition, node, step);
       case "notify":
         return this.notify(run, node);
       case "condition":
@@ -2971,9 +2987,14 @@ export class WorkflowEngine {
     return done("succeeded", { output });
   }
 
-  private async approval(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+  private async approval(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
     if (step.decision) {
-      return done("succeeded", { branch: step.decision.option, output: { ...(step.output ?? {}), decision: step.decision.option, decidedBy: step.decision.byName, decidedAt: step.decision.at } });
+      const granted = await this.grant(run, definition, node, step, step.decision);
+      if (!granted.ok) return granted.result;
+      return done("succeeded", {
+        branch: step.decision.option,
+        output: { ...(step.output ?? {}), decision: step.decision.option, decidedBy: step.decision.byName, decidedAt: step.decision.at, ...(granted.value ? { granted: granted.value } : {}) },
+      });
     }
     const deadline = this.deadline(step, node, APPROVAL_TIMEOUT_MS);
     if (deadline.getTime() <= this.now()) return fail("APPROVAL_TIMEOUT", "Nobody decided before the approval's timeout");
@@ -2984,13 +3005,69 @@ export class WorkflowEngine {
     const options = Array.isArray(node.config.options) ? node.config.options : [];
     const localized = await this.localizedWords(run, node.config.localized);
     if (!localized.ok) return localized.result;
+    // Which session an answer's grants would go to, so the card can say so before anyone chooses.
+    const grantsTo = options.some((option) => optionGrants(option).length > 0) ? await this.grantSession(run, definition, node) : null;
     return {
       kind: "wait",
       wakeKind: "approval",
       wakeKey: run.organizationId,
       deadlineAt: deadline,
-      output: { title: title.value, message: message.value, options, ...(localized.value ? { localized: localized.value } : {}) },
+      output: { title: title.value, message: message.value, options, ...(localized.value ? { localized: localized.value } : {}), ...(grantsTo ? { grantsTo: grantsTo.view } : {}) },
     };
+  }
+
+  /** The session an approval's grants go to: its pick's, while the run holds that lease. */
+  private async grantSession(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<{ leaseId: string; view: GrantSessionView } | null> {
+    const pickId = sessionNodeOf(definition, node);
+    if (!pickId) return null;
+    const pick = await this.repos.steps.findOne({ where: { runId: run.id, nodeId: pickId } });
+    const output = pick?.status === "succeeded" ? pick.output : null;
+    if (!output || typeof output.hostId !== "string" || typeof output.sessionKey !== "string" || typeof output.leaseId !== "string") return null;
+    const releases = await this.repos.steps.find({ where: { runId: run.id, nodeType: "lease.release", status: "succeeded" } });
+    if (releases.some((release) => release.output?.leaseId === output.leaseId)) return null;
+    return {
+      leaseId: output.leaseId,
+      view: {
+        hostId: output.hostId,
+        hostLabel: typeof output.hostLabel === "string" ? output.hostLabel : output.hostId,
+        backend: output.backend === "native" ? "native" : "tmux",
+        sessionKey: output.sessionKey,
+        sessionName: typeof output.sessionName === "string" ? output.sessionName : output.sessionKey,
+      },
+    };
+  }
+
+  /**
+   * Attaches the chosen answer's grants to the run's lease on the approval's session. A run
+   * that holds no lease there at this moment fails the step with `GRANT_NO_LEASE`: an answer
+   * that was meant to grant something never goes on as if it had.
+   */
+  private async grant(
+    run: WorkflowRun,
+    definition: WorkflowDefinition,
+    node: WorkflowNode,
+    step: WorkflowStep,
+    decision: NonNullable<WorkflowStep["decision"]>,
+  ): Promise<{ ok: true; value: GrantedView | null } | { ok: false; result: StepResult }> {
+    const options = Array.isArray(step.output?.options) ? (step.output.options as unknown[]) : [];
+    const names = optionGrants(options.find((option) => isRecord(option) && option.id === decision.option));
+    if (names.length === 0) return { ok: true, value: null };
+    const session = await this.grantSession(run, definition, node);
+    if (!session) return { ok: false, result: fail("GRANT_NO_LEASE", "The run holds no lease on the approval's session now, so the permission was not granted") };
+    const attached = await this.deps.slots.attachGrants(session.leaseId, { runId: run.id, names, by: { id: decision.byId, name: decision.byName } });
+    if (!attached.ok) return { ok: false, result: fail(attached.code, attached.message) };
+    if (attached.added.length > 0) {
+      this.deps.audit({
+        action: "lease.grant.attached",
+        actorId: decision.byId,
+        actorName: decision.byName,
+        targetType: "workflow-run",
+        targetId: run.id,
+        metadata: { runId: run.id, stepId: step.id, nodeId: node.id, hostId: session.view.hostId, backend: session.view.backend, session: session.view.sessionKey, grants: attached.added },
+      });
+      this.changed(run.organizationId);
+    }
+    return { ok: true, value: { names, session: session.view } };
   }
 
   /**
@@ -3717,4 +3794,19 @@ function phaseOf(status: WorkflowStepStatus): StepState["phase"] {
     default:
       return "active";
   }
+}
+
+/** The session an approval's grants go to, as the run's record names it. */
+export interface GrantSessionView {
+  hostId: string;
+  hostLabel: string;
+  backend: "native" | "tmux";
+  sessionKey: string;
+  sessionName: string;
+}
+
+/** What a decided approval granted, kept on its step's output for the run's record. */
+export interface GrantedView {
+  names: string[];
+  session: GrantSessionView;
 }

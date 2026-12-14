@@ -16,6 +16,11 @@
 - `pdmux-agent claim set|check|release` sets, checks and releases a work claim from a shell inside
   a session, as that session: the running agent finds the session from the calling process and
   asks the server over its own connection, so the command needs no token and no session id.
+- An approval's answer can grant named permissions (`grants`) to the session the run holds a lease
+  on, and `pdmux-agent lease can <grant>` in that session exits 0 only while the lease holds it, so
+  a site's own hook can gate a push or a deploy on a person's answer. Only a person signed in to
+  the web app chooses such an answer, no key can write one into a workflow, and the grant ends with
+  the lease. pdmux enforces nothing on the host itself. See `docs/WORKFLOWS.md` §4.1.
 
 - `agent.start`, the REST and MCP start and an organization's AI program take a `planBypass`
   permission mode: the built-in Claude Code starts in plan mode, and approving the plan with the

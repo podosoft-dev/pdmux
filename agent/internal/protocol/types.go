@@ -1202,6 +1202,12 @@ type LocalClaimRelease struct {
 	Repo string `json:"repo"`
 }
 
+// LocalGrantCheck is the `grantCheck` payload: does this session's lease hold
+// the grant now? It writes nothing.
+type LocalGrantCheck struct {
+	Grant string `json:"grant"`
+}
+
 // AgentLocalRequest is one question from a session on this host. Op selects the
 // payload of the same name; Session is the agent's finding, never the caller's word.
 type AgentLocalRequest struct {
@@ -1211,6 +1217,7 @@ type AgentLocalRequest struct {
 	ClaimSet     *LocalClaimSet     `json:"claimSet,omitempty"`
 	ClaimCheck   *LocalClaimCheck   `json:"claimCheck,omitempty"`
 	ClaimRelease *LocalClaimRelease `json:"claimRelease,omitempty"`
+	GrantCheck   *LocalGrantCheck   `json:"grantCheck,omitempty"`
 }
 
 // LocalClaim is a claim as the session's own answer carries it.
@@ -1263,6 +1270,11 @@ type LocalClaimReleaseResult struct {
 	Claim LocalClaim `json:"claim"`
 }
 
+// LocalGrantCheckResult answers `grantCheck` at the moment of asking.
+type LocalGrantCheckResult struct {
+	Held bool `json:"held"`
+}
+
 // AgentLocalResult is the server's answer to one AgentLocalRequest: Code is "ok"
 // or why not, an open string; only an "ok" carries the payload of its Op.
 type AgentLocalResult struct {
@@ -1273,6 +1285,7 @@ type AgentLocalResult struct {
 	ClaimSet     *LocalClaimSetResult     `json:"claimSet,omitempty"`
 	ClaimCheck   *LocalClaimCheckResult   `json:"claimCheck,omitempty"`
 	ClaimRelease *LocalClaimReleaseResult `json:"claimRelease,omitempty"`
+	GrantCheck   *LocalGrantCheckResult   `json:"grantCheck,omitempty"`
 }
 
 // ExecResult is the outcome of one AgentExec.

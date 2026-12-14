@@ -18,6 +18,7 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import XIcon from "@lucide/svelte/icons/x";
   import ArrowRightIcon from "@lucide/svelte/icons/arrow-right";
+  import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import { tick } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Checkbox } from "#lib/components/ui/checkbox/index.js";
@@ -44,6 +45,7 @@
     edgeConditionLabel,
     fieldLabel as fieldLabelOf,
     fieldMessages,
+    grantsOf,
     issueText,
     linesOf,
     nodeFields,
@@ -224,13 +226,19 @@
     return typeof value === "string" ? value : "";
   }
 
-  // `labels` rides along untouched: renaming an option keeps what it says in other languages.
-  type OptionRow = { id: string; label: string; labels?: unknown };
+  // `labels` and `grants` ride along untouched: renaming an option keeps what it says in other
+  // languages and what it grants.
+  type OptionRow = { id: string; label: string; labels?: unknown; grants?: unknown };
   function optionsOf(value: unknown): OptionRow[] {
     if (!Array.isArray(value)) return [];
     return value.map((option) => {
       const record = option !== null && typeof option === "object" ? (option as Record<string, unknown>) : {};
-      return { id: text(record.id), label: text(record.label), ...(record.labels !== undefined ? { labels: record.labels } : {}) };
+      return {
+        id: text(record.id),
+        label: text(record.label),
+        ...(record.labels !== undefined ? { labels: record.labels } : {}),
+        ...(record.grants !== undefined ? { grants: record.grants } : {}),
+      };
     });
   }
 
@@ -254,6 +262,23 @@
     if (!node) return;
     const rows = optionsOf(node.config.options).map((row, at) => (at === index ? { ...row, [part]: value } : row));
     setField("options", rows);
+  }
+
+  /** The permissions an answer grants, as typed; an empty box grants nothing and writes no key. */
+  function setOptionGrants(index: number, raw: string): void {
+    if (!node) return;
+    const names = grantsOf(raw);
+    const rows = optionsOf(node.config.options).map((row, at) => {
+      if (at !== index) return row;
+      const next: OptionRow = { ...row };
+      delete next.grants;
+      return names.length > 0 ? { ...next, grants: names } : next;
+    });
+    setField("options", rows);
+  }
+
+  function grantsText(value: unknown): string {
+    return Array.isArray(value) ? value.filter((name) => typeof name === "string").join(", ") : "";
   }
 
   function addOption(): void {
@@ -509,16 +534,27 @@
     {@const rows = optionsOf(value)}
     <div class="grid gap-2">
       {#each rows as row, index (index)}
-        <div class="flex items-center gap-2" data-testid="workflow-option-row">
-          <Input class="tap-target w-24 shrink-0 font-mono text-xs" aria-label={copy.sheet.optionId} value={row.id} disabled={!editable} oninput={(event) => setOption(index, "id", event.currentTarget.value)} />
-          <Input class="tap-target min-w-0 flex-1" aria-label={copy.sheet.optionLabel} value={row.label} disabled={!editable} oninput={(event) => setOption(index, "label", event.currentTarget.value)} />
-          {#if editable}
-            <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(copy.sheet.removeOption, { label: row.label || row.id })} onclick={() => removeOption(index)}>
-              <XIcon class="size-4" aria-hidden="true" />
-            </Button>
-          {/if}
+        <div class="grid gap-1.5" data-testid="workflow-option-row">
+          <div class="flex items-center gap-2">
+            <Input class="tap-target w-24 shrink-0 font-mono text-xs" aria-label={copy.sheet.optionId} value={row.id} disabled={!editable} oninput={(event) => setOption(index, "id", event.currentTarget.value)} />
+            <Input class="tap-target min-w-0 flex-1" aria-label={copy.sheet.optionLabel} value={row.label} disabled={!editable} oninput={(event) => setOption(index, "label", event.currentTarget.value)} />
+            {#if editable}
+              <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(copy.sheet.removeOption, { label: row.label || row.id })} onclick={() => removeOption(index)}>
+                <XIcon class="size-4" aria-hidden="true" />
+              </Button>
+            {/if}
+          </div>
+          <!-- What choosing this answer grants the run's session; a person on the run's page is the only one who can choose it. -->
+          <div class="flex items-center gap-2">
+            <KeyRoundIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+            <Input class="tap-target min-w-0 flex-1 font-mono text-xs" aria-label={fmt(copy.sheet.optionGrants, { label: row.label || row.id })} placeholder={copy.sheet.optionGrantsNone}
+              value={grantsText(row.grants)} disabled={!editable} autocapitalize="none" autocomplete="off" spellcheck={false}
+              onchange={(event) => { setOptionGrants(index, event.currentTarget.value); event.currentTarget.value = grantsOf(event.currentTarget.value).join(", "); }}
+              data-testid="workflow-option-grants" data-option={row.id} />
+          </div>
         </div>
       {/each}
+      <p class="text-muted-foreground text-xs" data-testid="workflow-option-grants-hint">{copy.sheet.optionGrantsHint}</p>
       {#if editable}
         <Button variant="outline" size="sm" class="tap-target w-fit" onclick={addOption}><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addOption}</Button>
       {/if}

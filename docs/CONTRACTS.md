@@ -708,14 +708,15 @@ parsing a newer agent's heartbeat:
 ## C6-7. Local request frames (`local` / `localResult`)
 
 A program on the host asks the server something as the session it runs in, through the agent
-(`pdmux-agent claim`, [`CLAIMS.md`](CLAIMS.md) §8). One pair carries every such question; an
+(`pdmux-agent claim`, [`CLAIMS.md`](CLAIMS.md) §8; `pdmux-agent lease can`,
+[`WORKFLOWS.md`](WORKFLOWS.md) §4.1). One pair carries every such question; an
 operation name says which, and its payload sits under the key of the same name.
 
 ```
 agent  -> server  { type: 'local', local: { requestId, op, session: { backend, sessionId?|tmuxId? },
-                                            claimSet?|claimCheck?|claimRelease? } }
+                                            claimSet?|claimCheck?|claimRelease?|grantCheck? } }
 server -> agent   { type: 'localResult', result: { requestId, op, code, message,
-                                                   claimSet?|claimCheck?|claimRelease? } }
+                                                   claimSet?|claimCheck?|claimRelease?|grantCheck? } }
 ```
 
 - ⚠ **`session` is the agent's finding, not the caller's word.** The agent names the session
@@ -723,13 +724,17 @@ server -> agent   { type: 'localResult', result: { requestId, op, code, message,
   anything is sent. The server acts as that session on the host the connection is
   authenticated as; nothing in the frame names a host.
 - `op` is an open name (`LOCAL_OP_PATTERN`, `[a-z][A-Za-z0-9]{0,31}`): `claimSet`,
-  `claimCheck` and `claimRelease` today. A server that knows the frame but not the operation
+  `claimCheck`, `claimRelease` and `grantCheck` today. A server that knows the frame but not the operation
   answers `LOCAL_OP_UNSUPPORTED`. A new question adds an operation and a payload key, not a
   frame.
 - The payloads hold what `PUT /claims`, `POST /claims/check` and a release take, with the same
   bounds (at most 50 patterns of 300 characters). The answers are `{ claim, overlaps[],
   moreOverlaps, created, changed }`, `{ overlaps[], moreOverlaps }` and `{ claim }`; at most
   100 overlaps travel, `moreOverlaps` counts the rest.
+- `grantCheck` carries `{ grant }` (`LEASE_GRANT_PATTERN`, `[a-z][a-z0-9-]{0,31}`) and answers
+  `{ held }`: whether the live lease on the asking session, in the host's organization, holds
+  that grant now. No lease is `held: false`, never an error. It is read every time and not
+  audited.
 - ⚠ **`code` is an open string**: `ok`, the claims service's own codes (`CLAIM_…`),
   `LOCAL_RATE_LIMITED` (60 requests a minute for each host), `LOCAL_REQUEST_INVALID`,
   `HOST_NOT_FOUND` or `LOCAL_FAILED`.

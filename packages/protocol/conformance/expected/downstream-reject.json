@@ -21,6 +21,7 @@
 		"fs-resolve-nine-paths": "paths: Too big: expected array to have <=8 items",
 		"fs-resolve-no-session": "session: Too small: expected string to have >=1 characters",
 		"terminal-resize-take-not-boolean": "frame.take: Invalid input: expected boolean, received string",
-		"local-result-without-code": "result.code: Invalid input: expected string, received undefined"
+		"local-result-without-code": "result.code: Invalid input: expected string, received undefined",
+		"local-result-grant-without-held": "result.grantCheck.held: Invalid input: expected boolean, received undefined"
 	}
 }

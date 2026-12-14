@@ -31,7 +31,7 @@ export interface LocalCaller {
 }
 
 /** An operation's answer, without the request id and operation the service adds. */
-export type LocalAnswer = Pick<AgentLocalResult, "code" | "message" | "claimSet" | "claimCheck" | "claimRelease">;
+export type LocalAnswer = Pick<AgentLocalResult, "code" | "message" | "claimSet" | "claimCheck" | "claimRelease" | "grantCheck">;
 
 export type LocalOperation = (caller: LocalCaller, request: AgentLocalRequest) => Promise<LocalAnswer>;
 

@@ -45,6 +45,8 @@ const en = {
       ended: "This approval has already ended",
       answered: "{person} already answered {option}",
       notAnOption: "That is not one of this approval's answers",
+      onPage: "Answers that grant a permission are chosen on the run's page: {options}.",
+      onPageOnly: "This answer grants a permission, so it is chosen on the run's page",
     },
   },
   session: {
@@ -126,6 +128,8 @@ const ko: NoticeCopy = {
       ended: "이미 끝난 승인입니다.",
       answered: "{person} 님이 이미 「{option}」(으)로 답했습니다.",
       notAnOption: "이 승인의 답이 아닙니다.",
+      onPage: "권한을 주는 답은 실행 페이지에서 고릅니다: {options}.",
+      onPageOnly: "이 답은 권한을 주므로 실행 페이지에서 고릅니다.",
     },
   },
   session: {

@@ -172,6 +172,7 @@ Usage:
   pdmux-agent hooks install|status|uninstall [--provider <cli>] [--project <dir>]
   pdmux-agent link install|remove|status --config <path> [--name <instance>] [--json]
   pdmux-agent claim set|check|release --repo <name> [--path <pattern>]... [--json]
+  pdmux-agent lease can <grant> [--json]
 
 Commands:
   run       Connect to the server and keep reporting (foreground; use a service
@@ -211,6 +212,9 @@ Commands:
             session's claim (release). Asks the running agent, which decides the
             session from this process; ` + "`pdmux-agent claim`" + ` alone prints its flags
             and exit codes.
+  lease     can: exit 0 only if the lease a workflow run holds on this session
+            carries the grant a person's approval attached; asks the server every
+            time. For a hook of your own to decide on; pdmux enforces nothing here.
   verify    Dial the server and exit 0 only if it answered with a welcome frame.
   instances List every agent installed on this machine — its config, its service
             unit and whether a server has ever accepted it — and flag what does

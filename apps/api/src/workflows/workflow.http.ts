@@ -19,7 +19,8 @@ const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "runnin
 
 export function actorOf(session: AuthSession): WorkflowActor {
   const name = typeof session.user.name === "string" && session.user.name.length > 0 ? session.user.name : String(session.user.email ?? session.user.id);
-  return { ...approvalReaderOf(session), name: name.slice(0, 255) };
+  // A personal API key is a program, whoever made it: it may not choose an answer that grants something.
+  return { ...approvalReaderOf(session), name: name.slice(0, 255), person: !session.apiKey };
 }
 
 async function assertEnabled(enabled: () => Promise<boolean>): Promise<void> {

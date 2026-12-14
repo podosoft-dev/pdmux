@@ -1785,6 +1785,60 @@ func (x *LocalClaimSetResult) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewLocalGrantCheck returns a new LocalGrantCheck, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalGrantCheck() LocalGrantCheck {
+	var value LocalGrantCheck
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalGrantCheck.
+func (x *LocalGrantCheck) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalGrantCheck inside a list is defaulted exactly like one at the root.
+func (x *LocalGrantCheck) UnmarshalJSON(data []byte) error {
+	*x = LocalGrantCheck{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalGrantCheck
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalGrantCheckResult returns a new LocalGrantCheckResult, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalGrantCheckResult() LocalGrantCheckResult {
+	var value LocalGrantCheckResult
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalGrantCheckResult.
+func (x *LocalGrantCheckResult) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalGrantCheckResult inside a list is defaulted exactly like one at the root.
+func (x *LocalGrantCheckResult) UnmarshalJSON(data []byte) error {
+	*x = LocalGrantCheckResult{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalGrantCheckResult
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewLocalSession returns a new LocalSession, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero

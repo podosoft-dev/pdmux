@@ -14,12 +14,13 @@
    * ended, read its result, reminded) is listed under its line, smaller, not as steps.
    */
   import type { WorkflowDefinition } from "@pdmux/core";
+  import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import UserPenIcon from "@lucide/svelte/icons/user-pen";
   import { Button } from "#lib/components/ui/button/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { nodeTitle, typeLabel } from "../node-form";
   import { changeText, timelineEvents } from "../run-changes";
-  import { formatElapsed, stepElapsedMs, stepShownStatus } from "../run-model";
+  import { formatElapsed, grantedOf, grantedText, stepElapsedMs, stepShownStatus } from "../run-model";
   import { stepSaid } from "../error-words";
   import { taskActions, taskActionText } from "../task-view";
   import { wouldSendOf } from "../dry-run-view";
@@ -94,6 +95,7 @@
         {@const elapsed = stepElapsedMs(step, now)}
         {@const inner = taskActions(step.nodeType, step.output)}
         {@const heldBack = wouldSendOf(step.output) !== null}
+        {@const granted = grantedOf(step.output)}
         <li class="min-w-0">
           <Button
             variant="ghost"
@@ -127,6 +129,12 @@
                 </li>
               {/each}
             </ol>
+          {/if}
+          {#if granted}
+            <!-- Its own line, not the entry's: which permission went to which session is the whole sentence. -->
+            <p class="text-muted-foreground flex items-start gap-1.5 px-2 pb-1 text-xs break-words" data-testid="workflow-timeline-granted" data-node-id={step.nodeId}>
+              <KeyRoundIcon class="mt-px size-3.5 shrink-0" aria-hidden="true" /><span class="min-w-0">{grantedText(granted, copy.approval)}</span>
+            </p>
           {/if}
         </li>
         {/if}

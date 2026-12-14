@@ -916,6 +916,9 @@
         "claimSet": {
           "$ref": "#/$defs/localClaimSet"
         },
+        "grantCheck": {
+          "$ref": "#/$defs/localGrantCheck"
+        },
         "op": {
           "pattern": "^[a-z][A-Za-z0-9]{0,31}$",
           "type": "string"
@@ -951,6 +954,9 @@
           "maxLength": 64,
           "minLength": 1,
           "type": "string"
+        },
+        "grantCheck": {
+          "$ref": "#/$defs/localGrantCheckResult"
         },
         "message": {
           "default": "",
@@ -3344,6 +3350,31 @@
       },
       "required": [
         "claim"
+      ],
+      "type": "object"
+    },
+    "localGrantCheck": {
+      "additionalProperties": true,
+      "properties": {
+        "grant": {
+          "pattern": "^[a-z][a-z0-9-]{0,31}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grant"
+      ],
+      "type": "object"
+    },
+    "localGrantCheckResult": {
+      "additionalProperties": true,
+      "properties": {
+        "held": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "held"
       ],
       "type": "object"
     },

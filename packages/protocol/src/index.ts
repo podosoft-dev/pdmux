@@ -1368,7 +1368,7 @@ export type DispatchResult = z.infer<typeof dispatchResultSchema>;
  * security boundary: this stops a session from acting as another by mistake.
  *
  * ⚠ ONE PAIR FOR EVERY OPERATION. `op` names what is asked and selects the one payload
- * key of the same name (`claimSet`, `claimCheck`, `claimRelease` today); the answer
+ * key of the same name (`claimSet`, `claimCheck`, `claimRelease`, `grantCheck` today); the answer
  * echoes `op` and carries the result under the same key. A later operation adds a key
  * here, not a frame. `op` is an open string for that reason: a server that knows this
  * frame but not the operation answers `LOCAL_OP_UNSUPPORTED` instead of refusing the
@@ -1418,6 +1418,19 @@ export const localClaimReleaseSchema = z.object({
 });
 export type LocalClaimRelease = z.infer<typeof localClaimReleaseSchema>;
 
+/**
+ * A lease grant's name: a permission a person's approval attached to the lease a workflow run
+ * holds on a session (`deploy`, `push-main`). At most `LEASE_GRANTS_MAX` on one lease.
+ */
+export const LEASE_GRANT_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+export const LEASE_GRANTS_MAX = 8;
+
+/** `grantCheck`: does this session's lease hold this grant now? Writes nothing. */
+export const localGrantCheckSchema = z.object({
+	grant: z.string().regex(LEASE_GRANT_PATTERN),
+});
+export type LocalGrantCheck = z.infer<typeof localGrantCheckSchema>;
+
 /** Agent -> server: one question from a session, answered by one `localResult`. */
 export const agentLocalRequestSchema = z.object({
 	/** The agent's id for this request; `localResult` echoes it. */
@@ -1427,6 +1440,7 @@ export const agentLocalRequestSchema = z.object({
 	claimSet: localClaimSetSchema.optional(),
 	claimCheck: localClaimCheckSchema.optional(),
 	claimRelease: localClaimReleaseSchema.optional(),
+	grantCheck: localGrantCheckSchema.optional(),
 });
 export type AgentLocalRequest = z.infer<typeof agentLocalRequestSchema>;
 
@@ -1492,6 +1506,12 @@ export const localClaimReleaseResultSchema = z.object({
 });
 export type LocalClaimReleaseResult = z.infer<typeof localClaimReleaseResultSchema>;
 
+/** `held` is the answer at the moment of asking; the agent keeps nothing. */
+export const localGrantCheckResultSchema = z.object({
+	held: z.boolean(),
+});
+export type LocalGrantCheckResult = z.infer<typeof localGrantCheckResultSchema>;
+
 /**
  * Server -> agent: the answer to one `local` request. `code` is `ok`, or why not: a
  * claims code such as `CLAIM_LIMIT_REACHED`, `LOCAL_OP_UNSUPPORTED`, `LOCAL_REQUEST_INVALID`
@@ -1506,6 +1526,7 @@ export const agentLocalResultSchema = z.object({
 	claimSet: localClaimSetResultSchema.optional(),
 	claimCheck: localClaimCheckResultSchema.optional(),
 	claimRelease: localClaimReleaseResultSchema.optional(),
+	grantCheck: localGrantCheckResultSchema.optional(),
 });
 export type AgentLocalResult = z.infer<typeof agentLocalResultSchema>;
 

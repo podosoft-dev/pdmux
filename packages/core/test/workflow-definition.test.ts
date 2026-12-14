@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerKeys, asksBeforeNothing, WORKFLOW_ANSWER_KEY_LIMIT, approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
+import { answerKeys, approvalGrants, asksBeforeNothing, LEASE_GRANT_PATTERN, LEASE_GRANTS_MAX, WORKFLOW_ANSWER_KEY_LIMIT, approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
 
 const at = { x: 0, y: 0 };
 
@@ -408,5 +408,61 @@ describe('agent.judge', () => {
 	it('[TC-PDFLOW-065] it names a host or a session, and needs one of them', () => {
 		expect(issuesOf(judged({ hostId: undefined })).map((issue) => issue.code)).toContain('SESSION_REF_REQUIRED');
 		expect(issuesOf(judged({ session: 'pick' })).map((issue) => issue.message).join()).toContain('a host or a session, not both');
+	});
+});
+
+describe('[TC-PDFLOW-155] an approval option may grant permissions to the session the run holds', () => {
+	const merge = (d: { nodes: Record<string, unknown>[] }): Record<string, unknown> => (d.nodes.find((node) => node.id === 'merge') as { config: Record<string, unknown> }).config;
+	const granting = (grants: unknown, extra: (d: Record<string, unknown> & { nodes: Record<string, unknown>[]; edges: Record<string, unknown>[] }) => void = () => undefined) =>
+		mutate((d) => {
+			(merge(d).options as Record<string, unknown>[])[0]!.grants = grants;
+			extra(d);
+		});
+
+	it('[TC-PDFLOW-155] lists 1 to 8 names, and the one pick before it is where they go', () => {
+		const parsed = parseWorkflow(granting(['push-main', 'deploy']));
+		expect(parsed.ok).toBe(true);
+		const definition = (parsed as { definition: WorkflowDefinition }).definition;
+		const node = definition.nodes.find((candidate) => candidate.id === 'merge')!;
+		expect(sessionNodeOf(definition, node)).toBe('pick');
+		expect([...approvalGrants(node.config)]).toEqual([['yes', ['push-main', 'deploy']]]);
+		expect(LEASE_GRANT_PATTERN.source).toBe('^[a-z][a-z0-9-]{0,31}$');
+		expect(LEASE_GRANTS_MAX).toBe(8);
+	});
+
+	it('[TC-PDFLOW-155] refuses a name that is not one, a repeated name, an empty list and more than eight', () => {
+		const codes = (grants: unknown) => issuesOf(granting(grants)).filter((issue) => issue.nodeId === 'merge').map((issue) => [issue.code, issue.path]);
+		expect(codes(['Push'])).toEqual([['GRANT_NAME_INVALID', 'nodes[6].config.options[0].grants[0]']]);
+		expect(codes(['push main'])).toEqual([['GRANT_NAME_INVALID', 'nodes[6].config.options[0].grants[0]']]);
+		expect(codes(['a'.repeat(33)])).toEqual([['GRANT_NAME_INVALID', 'nodes[6].config.options[0].grants[0]']]);
+		expect(codes(['deploy', 'deploy'])).toEqual([['DUPLICATE_ID', 'nodes[6].config.options[0].grants[1]']]);
+		expect(codes([])).toEqual([['GRANTS_INVALID', 'nodes[6].config.options[0].grants']]);
+		expect(codes('deploy')).toEqual([['GRANTS_INVALID', 'nodes[6].config.options[0].grants']]);
+		expect(codes(Array.from({ length: 9 }, (_, index) => `g${index}`))).toEqual([['GRANTS_INVALID', 'nodes[6].config.options[0].grants']]);
+		expect(codes(Array.from({ length: 8 }, (_, index) => `g${index}`))).toEqual([]);
+	});
+
+	it('[TC-PDFLOW-155] with two picks before it, names the one; a name that is no pick before it is refused', () => {
+		const twoPicks = (d: { nodes: Record<string, unknown>[]; edges: Record<string, unknown>[] }) => {
+			d.nodes.push({ id: 'pick2', type: 'session.pick', config: { want: 'idle' }, position: at });
+			d.edges.push({ id: 'e10', from: 'start', to: 'pick2', when: 'success' });
+			d.edges.push({ id: 'e11', from: 'pick2', to: 'merge', when: 'success' });
+		};
+		const unnamed = issuesOf(granting(['deploy'], twoPicks)).filter((issue) => issue.nodeId === 'merge');
+		expect(unnamed.map((issue) => [issue.code, issue.path])).toEqual([['SESSION_REF_REQUIRED', 'nodes[6].config.session']]);
+		expect(unnamed[0]?.message).toMatch(/lease these permissions go to/);
+		expect(issuesOf(granting(['deploy'], (d) => { twoPicks(d); merge(d).session = 'pick2'; })).filter((issue) => issue.nodeId === 'merge')).toEqual([]);
+		expect(issuesOf(granting(['deploy'], (d) => { merge(d).session = 'tests'; })).filter((issue) => issue.nodeId === 'merge').map((issue) => issue.code)).toEqual(['SESSION_REF_INVALID']);
+		// An approval that grants nothing needs no session, as before.
+		expect(issuesOf(mutate(twoPicks)).filter((issue) => issue.nodeId === 'merge')).toEqual([]);
+	});
+
+	it('[TC-PDFLOW-155] an approval with no pick before it cannot grant', () => {
+		const issues = issuesOf(granting(['deploy'], (d) => {
+			d.nodes = d.nodes.filter((node) => node.id === 'start' || node.id === 'merge');
+			d.edges = [{ id: 'e1', from: 'start', to: 'merge', when: 'success' }];
+			merge(d).message = 'ok';
+		}));
+		expect(issues.map((issue) => [issue.code, issue.nodeId])).toEqual([['SESSION_REF_REQUIRED', 'merge']]);
 	});
 });

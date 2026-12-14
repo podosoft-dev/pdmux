@@ -1,4 +1,4 @@
-import { effectiveEdges, REPEAT_TYPE, repeatBody, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
+import { approvalGrants, effectiveEdges, REPEAT_TYPE, repeatBody, sessionNodeOf, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 
 import { AppException } from "../common/app-exception";
@@ -7,6 +7,49 @@ import { AppException } from "../common/app-exception";
 const APPROVAL = "approval";
 
 type Graph = Pick<WorkflowDefinition, "nodes" | "edges" | "requireStartApproval" | "defaults">;
+
+/** Nothing saved yet: what a new workflow is checked against. */
+export const NO_WORKFLOW: Graph = { nodes: [], edges: [] };
+
+/**
+ * Whether a save would add a permission an approval grants, or send one to another session.
+ *
+ * ⚠ A GRANT IS A PERSON'S, END TO END. Only a person on the run's page chooses an answer that
+ * grants something, so a credential an AI holds may not write one either: not a new approval
+ * that grants, not a grant added to an option, and not a grant pointed at another session —
+ * by naming another pick, by giving the approval another pick before it, or by changing what
+ * the pick it grants to picks. An approval that grants stays exactly as a person saved it,
+ * and so does its pick. Taking a grant away is fine: that is less than a person allowed.
+ */
+export function grantChange(before: Graph, after: Graph): { reason: string; approval: string } | null {
+  const was = new Map(before.nodes.map((node) => [node.id, node] as const));
+  for (const node of after.nodes) {
+    if (node.type !== APPROVAL || approvalGrants(node.config).size === 0) continue;
+    const old = was.get(node.id);
+    if (!old || old.type !== APPROVAL) return { reason: `It adds the approval ${node.id}, which grants a permission`, approval: node.id };
+    if (canonical(grantsOf(old)) !== canonical(grantsOf(node))) return { reason: `It changes what the approval ${node.id} grants`, approval: node.id };
+    const pick = sessionNodeOf(after, node);
+    const oldPick = sessionNodeOf(before, old);
+    if (pick !== oldPick) return { reason: `It sends what the approval ${node.id} grants to another session`, approval: node.id };
+    const pickNow = after.nodes.find((candidate) => candidate.id === pick);
+    const pickThen = before.nodes.find((candidate) => candidate.id === oldPick);
+    if (!pickNow || !pickThen || canonical(settingsOf(pickNow)) !== canonical(settingsOf(pickThen))) {
+      return { reason: `It changes which session the approval ${node.id} grants to`, approval: node.id };
+    }
+  }
+  return null;
+}
+
+/** An approval's grants by option, as a list the canonical form compares. */
+function grantsOf(node: WorkflowNode): Array<[string, string[]]> {
+  return [...approvalGrants(node.config)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** Refuses a save that adds or redirects a grant, with the reason and the gate's note. */
+export function assertGrantsKept(before: Graph, after: Graph): void {
+  const changed = grantChange(before, after);
+  if (changed) throw new AppException("APPROVAL_NEEDS_PERSON", `${changed.reason}. ${APPROVAL_GATE_NOTE}`, 403, { approval: changed.approval });
+}
 
 /**
  * Whether a change a credential an AI holds is making would let a run past a person's gate
@@ -32,6 +75,8 @@ export function approvalWeakening(given: Graph, changed: Graph): { reason: strin
   const before = followed(given);
   const after = followed(changed);
   if (asksBeforeStart(before) && !asksBeforeStart(after)) return { reason: "It stops asking a person before a run starts" };
+  const granted = grantChange(before, after);
+  if (granted) return granted;
   const kept = new Map(after.nodes.map((node) => [node.id, node] as const));
   for (const gate of before.nodes.filter((node) => node.type === APPROVAL)) {
     const now = kept.get(gate.id);

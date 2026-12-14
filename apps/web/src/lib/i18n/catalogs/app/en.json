@@ -1781,6 +1781,7 @@
       "SESSION_NOT_READY": "The session is neither the CLI ready for a prompt nor a plain shell. Look at the terminal first.",
       "SESSION_TAKEN": "The session this run used is no longer free.",
       "SESSION_NOT_PICKED": "The session this step works on is no longer held.",
+      "APPROVAL_GRANT_NEEDS_PERSON": "This answer grants a permission, so only a person signed in on the run’s page can choose it.",
       "RUN_NOT_FINISHED": "Only a run that has ended can be continued.",
       "CONTINUE_NOT_READY": "A step before this one did not finish in that run. Continue from an earlier step.",
       "CONTINUE_BRANCH_OPEN": "Another step that did not finish would run too. Continue from a step before it.",
@@ -2011,6 +2012,9 @@
       "choiceDescription": "When to pick this answer",
       "addChoice": "Add answer",
       "removeChoice": "Remove answer {label}",
+      "optionGrants": "Permissions answer {label} grants",
+      "optionGrantsNone": "Grants nothing",
+      "optionGrantsHint": "An answer can grant permissions, such as push-main, to the session below. Separate names with commas. Only a person signed in on the run’s page can choose such an answer, and the permissions end when the run lets go of the session.",
       "outcomeName": "Outcome name",
       "outcomePattern": "Pattern",
       "addOutcome": "Add an outcome",
@@ -2148,6 +2152,9 @@
       "agent.answer": {
         "text": "Text to type",
         "submit": "Press Enter after typing"
+      },
+      "approval": {
+        "session": "Session that gets the permissions"
       },
       "cleanup.start": {
         "when": "Runs after",
@@ -2315,6 +2322,8 @@
       "ANSWER_EMPTY": "Say how to answer: an option number, keys or text.",
       "ANSWER_CHOICES_TEXT": "Several questions are answered by number alone; leave the text out.",
       "ANSWER_TOO_MANY_KEYS": "These option numbers press more than 32 keys, the most one answer can press.",
+      "GRANTS_INVALID": "An answer grants from one to eight permissions. Leave the box empty for none.",
+      "GRANT_NAME_INVALID": "A permission’s name starts with a lowercase letter and has only lowercase letters, digits and hyphens, at most 32.",
       "CLEANUP_MULTIPLE": "A workflow has one clean-up at most.",
       "CLEANUP_NOT_ROOT": "Nothing may lead into the clean-up.",
       "CLEANUP_CROSSES": "A connection may not join the clean-up and the run's own steps.",
@@ -2677,7 +2686,10 @@
       "startReject": "Do not start",
       "expires": "Expires {time}",
       "options": "Answers",
-      "openList": "Open workflows"
+      "openList": "Open workflows",
+      "optionGrants": "Choosing “{option}” grants {grants} to the session {session} on {host}.",
+      "optionGrantsUnnamed": "Choosing “{option}” grants {grants} to the session this run holds.",
+      "granted": "Granted {grants} to the session {session} on {host}, until the run lets go of it."
     },
     "schedule": {
       "repeat": "Repeats",

@@ -2,12 +2,13 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { In, MoreThan, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { agentStartIssues, asksBeforeNothing, parseWorkflow, resolveInputs, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, applyRunEdit, asksBeforeNothing, parseWorkflow, resolveInputs, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 
 import { AppException } from "../common/app-exception";
 import type { ContinuePreview, WorkflowEngine } from "./workflow-engine";
 import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { mayAnswerApproval } from "./approval-access";
+import { assertGrantsKept, NO_WORKFLOW } from "../mcp/approval-gate";
 
 /** The largest webhook body a run keeps; the web proxy refuses more before it gets here. */
 export const WEBHOOK_BODY_MAX = 64 * 1024;
@@ -26,6 +27,11 @@ export interface WorkflowActor {
    * this way remembers the key, and that key is refused on the run's approvals.
    */
   viaKey?: { id: string; name: string };
+  /**
+   * A person signed in to the web app: not a personal API key, not an MCP key. Only this actor
+   * may choose an approval's answer that grants a permission to a session. Absent is no.
+   */
+  person?: boolean;
 }
 
 export interface WorkflowRepositories {
@@ -148,8 +154,13 @@ export interface ApprovalView {
   kind: "start" | "step";
   title: string;
   message: string;
-  /** Each option's `label`, and its `labels` by language when the author wrote them. */
-  options: Array<{ id: string; label: string; labels?: Record<string, string> }>;
+  /**
+   * Each option's `label`, its `labels` by language when the author wrote them, and the
+   * permissions choosing it grants (`grants`), which only a person on the page may choose.
+   */
+  options: Array<{ id: string; label: string; labels?: Record<string, string>; grants?: string[] }>;
+  /** The session an option's grants go to, while the run holds it. */
+  grantsTo?: { hostId: string; hostLabel: string; backend: "native" | "tmux"; sessionKey: string; sessionName: string };
   /** The title and message in the author's other languages (`approvalWords` of `@pdmux/core`). */
   localized?: Record<string, { title?: string; message?: string }>;
   /** On a start approval, what wants to start the run (`webhook`, `event`, …). */
@@ -256,6 +267,8 @@ export class WorkflowsService {
   /** Saves a new workflow, on unless `options.enabled` says otherwise (MCP saves one off for a key that may not approve). */
   async create(organizationId: string, actor: WorkflowActor, raw: unknown, options: { enabled?: boolean } = {}): Promise<WorkflowDetail> {
     const definition = this.check(raw, actor);
+    // ⚠ Only a person on the page writes a grant; a key (an API key here, an MCP key too) does not.
+    if (actor.person !== true) assertGrantsKept(NO_WORKFLOW, definition);
     await this.checkPrograms(organizationId, definition);
     const trigger = triggerOf(definition);
     const workflow: Workflow = this.repos.workflows.create({
@@ -285,6 +298,7 @@ export class WorkflowsService {
     const definition = this.check(raw, actor);
     await this.checkPrograms(organizationId, definition);
     const current = await this.repos.versions.findOneOrFail({ where: { workflowId: id, version: workflow.currentVersion } });
+    if (actor.person !== true) assertGrantsKept(JSON.parse(current.definition) as WorkflowDefinition, definition);
     if (current.definition === JSON.stringify(definition)) return this.detail(workflow);
     const trigger = triggerOf(definition);
     const next = { ...workflow, triggerType: trigger?.type ?? workflow.triggerType };
@@ -488,6 +502,13 @@ export class WorkflowsService {
     if (edit.action !== "delete" && asksBeforeNothing(edit.node.config.permissionMode) && !actor.canManage) {
       throw new AppException("FLEET_ADMIN_REQUIRED", "Only a fleet administrator can set a CLI that asks before nothing", 403);
     }
+    if (actor.person !== true) {
+      // Tried on the run's own copy first, as the MCP tool does: an edit the engine refuses goes on for its own answer.
+      const before = run.definition ? (JSON.parse(run.definition) as WorkflowDefinition) : await this.definition(organizationId, run.workflowId, run.version);
+      const steps = await this.repos.steps.find({ where: { runId: run.id } });
+      const preview = applyRunEdit(before, edit, new Set(steps.filter((step) => stepHasStarted(step)).map((step) => step.nodeId)));
+      if (preview.ok) assertGrantsKept(before, preview.definition);
+    }
     const result = await this.engine.editRun(run, input.revision, edit, actor);
     return { run: await this.getRun(organizationId, runId), nodeId: result.nodeId, fields: result.fields };
   }
@@ -537,6 +558,7 @@ export class WorkflowsService {
         options,
         ...(localized && typeof localized === "object" ? { localized: localized as ApprovalView["localized"] } : {}),
         ...(typeof step.output?.trigger === "string" ? { trigger: step.output.trigger } : {}),
+        ...(step.output?.grantsTo && typeof step.output.grantsTo === "object" ? { grantsTo: step.output.grantsTo as ApprovalView["grantsTo"] } : {}),
         ownerName: run.ownerName,
         createdAt: step.createdAt.toISOString(),
         deadlineAt: step.deadlineAt?.toISOString() ?? null,
@@ -569,6 +591,8 @@ export class WorkflowsService {
       id: actor.id,
       name: actor.name,
       ...(actor.viaKey ? { via: { kind: "mcp" as const, keyId: actor.viaKey.id, keyName: actor.viaKey.name.slice(0, 255) } } : {}),
+      // A key always rides as `via`, and the engine refuses a grant to any answer that has one.
+      person: actor.person === true,
     });
     return { stepId, option, runId: step.run.id };
   }

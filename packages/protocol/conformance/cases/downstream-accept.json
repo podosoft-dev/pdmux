@@ -301,6 +301,23 @@
 			}
 		},
 		{
+			"id": "local-result-grant-check",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A session asks whether the lease a workflow run holds on it carries a grant a person's approval attached: one payload key each way, answered at the moment of asking.",
+			"frame": {
+				"type": "localResult",
+				"result": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "grantCheck",
+					"code": "ok",
+					"grantCheck": {
+						"held": true
+					}
+				}
+			}
+		},
+		{
 			"id": "fs-read-home-by-default",
 			"direction": "downstream",
 			"expect": "accept",

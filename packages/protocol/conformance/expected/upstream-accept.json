@@ -549,11 +549,25 @@
 		},
 		"local-unknown-op": {
 			"local": {
-				"op": "grantCheck",
+				"op": "sessionNote",
 				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
 				"session": {
 					"backend": "native",
 					"sessionId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+				}
+			},
+			"type": "local"
+		},
+		"local-grant-check": {
+			"local": {
+				"grantCheck": {
+					"grant": "push-main"
+				},
+				"op": "grantCheck",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"session": {
+					"backend": "tmux",
+					"tmuxId": "$3"
 				}
 			},
 			"type": "local"

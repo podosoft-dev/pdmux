@@ -1347,7 +1347,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     "workflow_create",
     {
       description:
-        "Save a new workflow, owned by this token's person. A refused document returns its issues. Allowing a CLI that asks before nothing (allowBypass) or a webhook that starts without approval needs an admin token, as in the dashboard. A key without the workflow:approve scope saves it turned off, and a person turns it on.",
+        "Save a new workflow, owned by this token's person. A refused document returns its issues. Allowing a CLI that asks before nothing (allowBypass) or a webhook that starts without approval needs an admin token, as in the dashboard. A key without the workflow:approve scope saves it turned off, and a person turns it on. No key writes an approval option that grants a permission, or points one at another session (APPROVAL_NEEDS_PERSON): a person does that in the editor.",
       inputSchema: { definition: DEFINITION, schedule: SCHEDULE },
     },
     ({ definition, schedule }) => call(() => gateway.workflowCreate({ definition, ...(schedule ? { schedule } : {}) })),
@@ -1486,7 +1486,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     "workflow_approval_decide",
     {
       description:
-        `Answer an approval with one of its options, as the dashboard's buttons do. Only with a key a server administrator gave the workflow:approve scope${canApprove ? "" : " (this one is not: it is refused with APPROVAL_KEY_NOT_ALLOWED)"}, and never on a run the same key started (APPROVAL_STARTED_BY_THIS_KEY). The decision records which key made it. Take stepId and the option id from workflow_approvals_list.`,
+        `Answer an approval with one of its options, as the dashboard's buttons do. Only with a key a server administrator gave the workflow:approve scope${canApprove ? "" : " (this one is not: it is refused with APPROVAL_KEY_NOT_ALLOWED)"}, and never on a run the same key started (APPROVAL_STARTED_BY_THIS_KEY). An option that grants a permission to a session is chosen only by a person on the run's page (APPROVAL_GRANT_NEEDS_PERSON). The decision records which key made it. Take stepId and the option id from workflow_approvals_list.`,
       inputSchema: {
         stepId: z.string().min(1).max(64).describe("The approval's stepId from workflow_approvals_list"),
         option: z.string().min(1).max(64).describe("One of the approval's option ids"),

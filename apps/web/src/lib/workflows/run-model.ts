@@ -7,7 +7,7 @@
  */
 import { approvalOptionLabel, approvalWords, HANDOFF_TYPE, handoffMessage, REPEAT_TYPE, sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
-import type { ApprovalOption, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
+import type { ApprovalOption, GrantSessionView, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
 
 /** Runs that have not finished: the status tab lists these. */
 export const ACTIVE_RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
@@ -284,6 +284,7 @@ export interface PendingApproval {
   options: ApprovalOption[];
   localized?: Record<string, { title?: string; message?: string }>;
   trigger?: string;
+  grantsTo?: GrantSessionView;
   createdAt: string;
   deadlineAt: string | null;
 }
@@ -299,10 +300,13 @@ export function approvalOfStep(step: WorkflowStepView, run: Pick<WorkflowRunView
   const options = Array.isArray(output.options)
     ? output.options.flatMap((option: unknown) => {
         if (typeof option !== "object" || option === null) return [];
-        const { id, label, labels } = option as { id?: unknown; label?: unknown; labels?: unknown };
+        const { id, label, labels, grants } = option as { id?: unknown; label?: unknown; labels?: unknown; grants?: unknown };
         if (typeof id !== "string") return [];
-        const base = { id, label: typeof label === "string" && label.length > 0 ? label : id };
-        return [labels !== null && typeof labels === "object" ? { ...base, labels: labels as Record<string, string> } : base];
+        const base: ApprovalOption = { id, label: typeof label === "string" && label.length > 0 ? label : id };
+        if (labels !== null && typeof labels === "object") base.labels = labels as Record<string, string>;
+        const names = namesOf(grants);
+        if (names.length > 0) base.grants = names;
+        return [base];
       })
     : [];
   const localized = output.localized !== null && typeof output.localized === "object" ? (output.localized as PendingApproval["localized"]) : undefined;
@@ -317,6 +321,7 @@ export function approvalOfStep(step: WorkflowStepView, run: Pick<WorkflowRunView
     options,
     ...(localized ? { localized } : {}),
     ...(typeof output.trigger === "string" ? { trigger: output.trigger } : {}),
+    ...(sessionOf(output.grantsTo) ? { grantsTo: sessionOf(output.grantsTo) as GrantSessionView } : {}),
     createdAt: step.createdAt,
     deadlineAt: step.deadlineAt,
   };
@@ -345,8 +350,12 @@ export function approvalShown(
   approval: Pick<PendingApproval, "kind" | "title" | "message" | "options" | "localized" | "trigger" | "workflowName">,
   locale: string,
   copy: StartApprovalCopy,
-): { title: string; message: string; options: Array<{ id: string; label: string }> } {
-  const options = approval.options.map((option) => ({ id: option.id, label: optionText(option, locale, approval.kind === "start", copy) }));
+): { title: string; message: string; options: Array<{ id: string; label: string; grants?: string[] }> } {
+  const options = approval.options.map((option) => ({
+    id: option.id,
+    label: optionText(option, locale, approval.kind === "start", copy),
+    ...(option.grants && option.grants.length > 0 ? { grants: option.grants } : {}),
+  }));
   if (approval.kind === "start") {
     // A start approval written before the engine kept its trigger keeps the words it was asked with.
     const by = approval.trigger ? copy.startBy[approval.trigger] : undefined;
@@ -373,6 +382,56 @@ function optionLabelOf(output: WorkflowStepView["output"], option: string, local
     return approvalOptionLabel(candidate, locale);
   }
   return option;
+}
+
+/** Grant names as the engine stores them; anything else is no names. */
+function namesOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((name): name is string => typeof name === "string" && name.length > 0) : [];
+}
+
+/** A session an approval's grants go to, as the engine records it; null when the record is not one. */
+function sessionOf(value: unknown): GrantSessionView | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const { hostId, hostLabel, sessionKey, sessionName } = record;
+  if (typeof hostId !== "string" || typeof sessionKey !== "string") return null;
+  return {
+    hostId,
+    hostLabel: typeof hostLabel === "string" && hostLabel ? hostLabel : hostId,
+    backend: record.backend === "native" ? "native" : "tmux",
+    sessionKey,
+    sessionName: typeof sessionName === "string" && sessionName ? sessionName : sessionKey,
+  };
+}
+
+/** What an answered approval granted, from its step's output; null when it granted nothing. */
+export function grantedOf(output: WorkflowStepView["output"]): { names: string[]; session: GrantSessionView } | null {
+  const granted = output?.granted;
+  if (typeof granted !== "object" || granted === null) return null;
+  const names = namesOf((granted as Record<string, unknown>).names);
+  const session = sessionOf((granted as Record<string, unknown>).session);
+  return names.length > 0 && session ? { names, session } : null;
+}
+
+export interface GrantCopy {
+  /** `{option}`, `{grants}`, `{session}`, `{host}`: what choosing an answer attaches, and where. */
+  optionGrants: string;
+  /** The same before the run holds a lease the card can name. */
+  optionGrantsUnnamed: string;
+  /** `{grants}`, `{session}`, `{host}`: what an answer attached, as the run's record says it. */
+  granted: string;
+}
+
+/** The sentence an approval card says under an answer that grants something. */
+export function optionGrantText(option: { label: string; grants: readonly string[] }, session: GrantSessionView | undefined, copy: GrantCopy): string {
+  const grants = option.grants.join(", ");
+  if (!session) return fmt(copy.optionGrantsUnnamed, { option: option.label, grants });
+  return fmt(copy.optionGrants, { option: option.label, grants, session: session.sessionName, host: session.hostLabel });
+}
+
+/** The sentence the run's record says for a step whose answer granted something. */
+export function grantedText(granted: { names: readonly string[]; session: GrantSessionView }, copy: GrantCopy): string {
+  return fmt(copy.granted, { grants: granted.names.join(", "), session: granted.session.sessionName, host: granted.session.hostLabel });
 }
 
 export interface DecisionCopy {

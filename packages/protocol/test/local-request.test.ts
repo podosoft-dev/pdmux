@@ -11,7 +11,11 @@ import {
 	agentUpstreamSchema,
 	localClaimOverlapSchema,
 	localClaimSetResultSchema,
+	localGrantCheckResultSchema,
+	localGrantCheckSchema,
 	localSessionSchema,
+	LEASE_GRANT_PATTERN,
+	LEASE_GRANTS_MAX,
 } from '../src/index.js';
 
 const requestId = '3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
@@ -31,10 +35,10 @@ describe('[TC-PDPROTO-025] a local request is one frame for every operation', ()
 	});
 
 	it('[TC-PDPROTO-025] accepts an operation it does not know, so a server can answer it by name', () => {
-		const parsed = agentLocalRequestSchema.safeParse({ requestId, op: 'grantCheck', session: tmux, grantCheck: { grant: 'x' } });
+		const parsed = agentLocalRequestSchema.safeParse({ requestId, op: 'sessionNote', session: tmux, sessionNote: { text: 'x' } });
 		expect(parsed.success).toBe(true);
 		// The unknown payload is dropped like any unknown field; the server answers LOCAL_OP_UNSUPPORTED.
-		expect(parsed.success && 'grantCheck' in parsed.data).toBe(false);
+		expect(parsed.success && 'sessionNote' in parsed.data).toBe(false);
 	});
 
 	it('[TC-PDPROTO-025] refuses a request with no session, a free-text operation or a payload past its bounds', () => {
@@ -48,7 +52,7 @@ describe('[TC-PDPROTO-025] a local request is one frame for every operation', ()
 	});
 
 	it('[TC-PDPROTO-025] freezes the request key sets', () => {
-		expect(Object.keys(agentLocalRequestSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'op', 'requestId', 'session']);
+		expect(Object.keys(agentLocalRequestSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'grantCheck', 'op', 'requestId', 'session']);
 		expect(Object.keys(localSessionSchema.shape).sort()).toEqual(['backend', 'sessionId', 'tmuxId']);
 	});
 });
@@ -86,7 +90,28 @@ describe('[TC-PDPROTO-026] a local answer echoes the operation and carries its r
 	});
 
 	it('[TC-PDPROTO-026] freezes the answer key sets', () => {
-		expect(Object.keys(agentLocalResultSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'code', 'message', 'op', 'requestId']);
+		expect(Object.keys(agentLocalResultSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'code', 'grantCheck', 'message', 'op', 'requestId']);
 		expect(Object.keys(localClaimSetResultSchema.shape).sort()).toEqual(['changed', 'claim', 'created', 'moreOverlaps', 'overlaps']);
+	});
+});
+
+describe('[TC-PDPROTO-030] a grant check is one name out and one yes or no back', () => {
+	it('[TC-PDPROTO-030] asks with a grant name and nothing else, and refuses what is not a name', () => {
+		const frame = agentUpstreamSchema.parse({ type: 'local', local: { requestId, op: 'grantCheck', session: tmux, grantCheck: { grant: 'push-main' } } });
+		expect(frame.type === 'local' && frame.local.grantCheck).toEqual({ grant: 'push-main' });
+		expect(Object.keys(localGrantCheckSchema.shape)).toEqual(['grant']);
+		for (const grant of ['Push', 'push main', '-push', '1push', 'a'.repeat(33), '']) {
+			expect(localGrantCheckSchema.safeParse({ grant }).success, grant).toBe(false);
+		}
+		expect(localGrantCheckSchema.safeParse({ grant: `a${'b'.repeat(31)}` }).success).toBe(true);
+		expect(LEASE_GRANT_PATTERN.source).toBe('^[a-z][a-z0-9-]{0,31}$');
+		expect(LEASE_GRANTS_MAX).toBe(8);
+	});
+
+	it('[TC-PDPROTO-030] answers held or not, and nothing that could be kept for later', () => {
+		const frame = agentDownstreamSchema.parse({ type: 'localResult', result: { requestId, op: 'grantCheck', code: 'ok', grantCheck: { held: false } } });
+		expect(frame.type === 'localResult' && frame.result.grantCheck).toEqual({ held: false });
+		expect(Object.keys(localGrantCheckResultSchema.shape)).toEqual(['held']);
+		expect(localGrantCheckResultSchema.safeParse({}).success).toBe(false);
 	});
 });

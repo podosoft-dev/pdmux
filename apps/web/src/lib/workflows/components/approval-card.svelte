@@ -7,13 +7,18 @@
    * Answering is the decision itself and is not confirmed again: the options are the
    * workflow author's words, and a wrong click on a branch is what the branch's own steps
    * (or a cancel) are for.
+   *
+   * An answer that grants a permission to a session says so in words under the answers, and its
+   * button points at that sentence: what choosing it attaches, and to which session. This card is
+   * only ever on the app's pages, the one place such an answer is chosen.
    */
+  import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import { toast } from "svelte-sonner";
   import { Button } from "#lib/components/ui/button/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { workflowsApi } from "../api";
-  import { approvalShown, type PendingApproval } from "../run-model";
+  import { approvalShown, optionGrantText, type PendingApproval } from "../run-model";
   import { answeredBy, workflowError } from "../wording";
 
   let {
@@ -35,6 +40,8 @@
   const copy = $derived(i18n.t.workflows);
   // The author's words in the reader's language when they wrote them, pdmux's on a start approval.
   const shown = $derived(approvalShown(approval, i18n.locale, copy.approval));
+  const granting = $derived(shown.options.flatMap((option) => (option.grants ? [{ ...option, grants: option.grants }] : [])));
+  const grantId = (optionId: string): string => `workflow-approval-${approval.stepId}-grants-${optionId}`;
   let busy = $state<string | null>(null);
 
   async function answer(option: { id: string; label: string }): Promise<void> {
@@ -77,12 +84,24 @@
         class="pointer-coarse:h-11"
         disabled={busy !== null}
         onclick={() => answer(option)}
+        aria-describedby={option.grants ? grantId(option.id) : undefined}
         data-testid="workflow-approval-option"
         data-option={option.id}
-      >{option.label}</Button>
+        data-grants={option.grants ? option.grants.join(",") : undefined}
+      >{#if option.grants}<KeyRoundIcon class="size-4" aria-hidden="true" />{/if}{option.label}</Button>
     {/each}
     {#if runLink}
       <Button size="sm" variant="ghost" class="ms-auto pointer-coarse:h-11" href={`/workflows/runs/${approval.runId}`} data-testid="workflow-approval-open">{copy.approval.openRun}</Button>
     {/if}
   </div>
+  {#if granting.length > 0}
+    <ul class="grid gap-1">
+      {#each granting as option (option.id)}
+        <li id={grantId(option.id)} class="text-muted-foreground flex items-start gap-1.5 text-xs break-words" data-testid="workflow-approval-grants" data-option={option.id}>
+          <KeyRoundIcon class="mt-px size-3.5 shrink-0" aria-hidden="true" />
+          <span class="min-w-0">{optionGrantText(option, approval.grantsTo, copy.approval)}</span>
+        </li>
+      {/each}
+    </ul>
+  {/if}
 </div>

@@ -1,6 +1,7 @@
 import { In, type DataSource } from "typeorm";
 import { CLAIMS_SWEEP_JOB, ClaimsService } from "../claims/claims.service";
 import { registerClaimOperations } from "../claims/claims-local";
+import { registerGrantOperations } from "../automation/lease-grants-local";
 import { AgentLocalService } from "../agents/agent-local.service";
 import { WorkClaim } from "../claims/work-claim.entity";
 import { FileTransfersService } from "../file-transfers/file-transfers.service";
@@ -283,9 +284,10 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   // Automated input into sessions. Every request goes through PodoKit's queue and the
   // slots table; the job runs here, in the process that holds the agent sockets.
   const queue = services.resolve(JOBS);
+  const automationSlots = new AutomationSlots(dataSource, dataSource.getRepository(AutomationSlot));
   const sessionDispatch = new SessionDispatchService(
     { dispatches: dataSource.getRepository(SessionDispatch), automations: dataSource.getRepository(SessionAutomation) },
-    new AutomationSlots(dataSource, dataSource.getRepository(AutomationSlot)),
+    automationSlots,
     hosts,
     fleetSettings,
     agentRegistry,
@@ -392,6 +394,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   // Questions a session asks through its agent (`pdmux-agent claim …`), answered as that session.
   const agentLocal = new AgentLocalService(hosts, (hostId, frame) => agentRegistry.sendToHost(hostId, frame));
   registerClaimOperations(agentLocal, claims, recordAudit);
+  registerGrantOperations(agentLocal, automationSlots);
   agentIngest.setLocal(agentLocal);
   agentIngest.setNotices(new SessionNotices(notices, desktop
     // No usage alerts on the desktop: they are an operator event, and it has no notifier.

@@ -113,7 +113,7 @@ type Deps struct {
 	LinkSystem *LinkSystem
 	// Daemon runs the agent for `run`.
 	Daemon DaemonFunc
-	// LocalAsk asks the running agent for `claim`; nil uses its local socket.
+	// LocalAsk asks the running agent for `claim` and `lease`; nil uses its local socket.
 	LocalAsk LocalAsk
 }
 
@@ -172,6 +172,9 @@ func Main(ctx context.Context, argv []string, deps Deps) int {
 	}
 	if len(argv) > 0 && argv[0] == "claim" {
 		return commandClaim(ctx, argv[1:], deps, deps.LocalAsk)
+	}
+	if len(argv) > 0 && argv[0] == "lease" {
+		return commandLease(ctx, argv[1:], deps, deps.LocalAsk)
 	}
 	args := Parse(argv)
 	if len(args.Unknown) > 0 {

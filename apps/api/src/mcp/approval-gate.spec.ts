@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { parseWorkflow, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
 
 import { AppException } from "../common/app-exception";
-import { approvalWeakening, assertGateKept } from "./approval-gate";
+import { approvalWeakening, assertGateKept, assertGrantsKept, grantChange, NO_WORKFLOW } from "./approval-gate";
 
 /**
  * start → build → gate(ship: deploy, stop: note)
@@ -204,5 +204,60 @@ describe("[TC-PDMCP-127] an approval inside a repeat group guards the steps afte
   it("[TC-PDMCP-127] refuses a line inside the frame that reaches the guarded step another way", () => {
     expect(approvalWeakening(looped(), looped([{ id: "x1", from: "draft", to: "deploy", when: "success" }]))?.reason).toBe("It lets deploy run without passing the approval gate");
     expect(approvalWeakening(looped(), looped())).toBeNull();
+  });
+});
+
+/** start → pick → gate(ship grants push-main: deploy, stop: note) */
+function granting(change: (nodes: WorkflowNode[], edges: WorkflowEdge[]) => void = () => undefined): WorkflowDefinition {
+  return flow((nodes, edges) => {
+    nodes.splice(1, 0, { id: "pick", type: "session.pick", config: { want: "shell" }, position: { x: 0, y: 50 } });
+    edges.splice(0, 1, { id: "e0", from: "start", to: "pick", when: "success" }, { id: "e1", from: "pick", to: "build", when: "success" });
+    const options = gate(nodes).config.options as Array<Record<string, unknown>>;
+    options[0] = { ...options[0], grants: ["push-main"] };
+    change(nodes, edges);
+  });
+}
+
+describe("[TC-PDMCP-129] a key cannot write a grant, or send one to another session", () => {
+  it("[TC-PDMCP-129] refuses a new workflow whose approval grants, and a new approval that grants", () => {
+    expect(grantChange(NO_WORKFLOW, granting())).toMatchObject({ approval: "gate", reason: expect.stringMatching(/adds the approval gate, which grants/) });
+    expect(() => assertGateKept(NO_WORKFLOW, granting())).toThrow(AppException);
+    // The same approval saved without a grant first, then with one: a grant added to an option.
+    const plain = granting((nodes) => {
+      const options = gate(nodes).config.options as Array<Record<string, unknown>>;
+      options[0] = { id: "ship", label: "Ship" };
+    });
+    expect(approvalWeakening(plain, granting())?.reason).toMatch(/changes what the approval gate grants/);
+    // A new workflow with an approval that grants nothing is still fine.
+    expect(grantChange(NO_WORKFLOW, flow())).toBeNull();
+  });
+
+  it("[TC-PDMCP-129] refuses another grant name and another session", () => {
+    const renamed = granting((nodes) => {
+      (gate(nodes).config.options as Array<Record<string, unknown>>)[0]!.grants = ["deploy"];
+    });
+    expect(approvalWeakening(granting(), renamed)?.reason).toMatch(/changes what the approval gate grants/);
+    const named = granting((nodes, edges) => {
+      nodes.splice(2, 0, { id: "pick2", type: "session.pick", config: { want: "idle" }, position: { x: 200, y: 50 } });
+      edges.push({ id: "e9", from: "start", to: "pick2", when: "success" }, { id: "e10", from: "pick2", to: "build", when: "success" });
+      gate(nodes).config.session = "pick2";
+    });
+    expect(grantChange(granting(), named)?.reason).toMatch(/sends what the approval gate grants to another session/);
+    const repicked = granting((nodes) => {
+      (nodes.find((node) => node.id === "pick") as WorkflowNode).config = { want: "idle", tags: ["prod"] };
+    });
+    expect(grantChange(granting(), repicked)?.reason).toMatch(/changes which session the approval gate grants to/);
+  });
+
+  it("[TC-PDMCP-129] leaves a grant taken away, and edits elsewhere, alone", () => {
+    const removed = granting((nodes) => {
+      (gate(nodes).config.options as Array<Record<string, unknown>>)[0] = { id: "ship", label: "Ship" };
+    });
+    expect(grantChange(granting(), removed)).toBeNull();
+    const elsewhere = granting((nodes) => {
+      (nodes.find((node) => node.id === "note") as WorkflowNode).config = { title: "stopped for now" };
+    });
+    expect(approvalWeakening(granting(), elsewhere)).toBeNull();
+    expect(() => assertGrantsKept(granting(), elsewhere)).not.toThrow();
   });
 });

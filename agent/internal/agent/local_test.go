@@ -457,3 +457,41 @@ func TestLocalFreshSession(t *testing.T) {
 		}
 	})
 }
+
+func TestLocalGrantCheck(t *testing.T) {
+	grantCheck := func(grant string) local.Request {
+		return local.Request{Op: "grantCheck", GrantCheck: &protocol.LocalGrantCheck{Grant: grant}}
+	}
+
+	t.Run("[TC-PDAGENT-203] asks the server every time and keeps no answer: held, then not held once the server says so", func(t *testing.T) {
+		h, path := localHarness(t, waitFor, tmuxSession("$3"))
+		for i, held := range []bool{true, true, false} {
+			answer := ask(path, grantCheck("push-main"))
+			waitUntil(t, "the grant check frame", func() bool { return len(localFrames(h)) == i+1 })
+			frame := localFrames(h)[i].Local
+			if frame.Op != "grantCheck" || frame.GrantCheck == nil || frame.GrantCheck.Grant != "push-main" || *frame.Session.TmuxID != "$3" {
+				t.Fatalf("frame %+v", frame)
+			}
+			h.session.send(&protocol.LocalResultFrame{Result: protocol.AgentLocalResult{RequestID: frame.RequestID, Op: "grantCheck", Code: "ok", GrantCheck: &protocol.LocalGrantCheckResult{Held: held}}})
+			response := <-answer
+			if response.Code != "ok" || response.GrantCheck == nil || response.GrantCheck.Held != held {
+				t.Fatalf("question %d: %+v, want held=%v", i+1, response, held)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAGENT-203] refuses, without asking, a name past the contract and a caller naming another session", func(t *testing.T) {
+		h, path := localHarness(t, waitFor, tmuxSession("$3"))
+		if response := <-ask(path, grantCheck("Push Main")); response.Code != local.CodeRequestInvalid {
+			t.Errorf("a name past the pattern: %+v", response)
+		}
+		other := grantCheck("push-main")
+		other.Session = "$4"
+		if response := <-ask(path, other); response.Code != local.CodeSessionMismatch {
+			t.Errorf("another session's grant: %+v", response)
+		}
+		if frames := localFrames(h); len(frames) != 0 {
+			t.Errorf("%d frames sent to the server, want none", len(frames))
+		}
+	})
+}

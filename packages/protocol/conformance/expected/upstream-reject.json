@@ -18,6 +18,7 @@
 		"fs-resolved-nine-entries": "resolved.entries: Too big: expected array to have <=8 items",
 		"terminal-size-without-owner": "frame.owner: Invalid input: expected boolean, received undefined",
 		"local-without-session": "local.session: Invalid input: expected object, received undefined",
-		"local-op-not-a-name": "local.op: Invalid string: must match pattern /^[a-z][A-Za-z0-9]{0,31}$/"
+		"local-op-not-a-name": "local.op: Invalid string: must match pattern /^[a-z][A-Za-z0-9]{0,31}$/",
+		"local-grant-not-a-name": "local.grantCheck.grant: Invalid string: must match pattern /^[a-z][a-z0-9-]{0,31}$/"
 	}
 }

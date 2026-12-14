@@ -16,7 +16,7 @@ import {
   removeNodes,
   setEdgeCondition,
 } from "../src/lib/workflows/graph";
-import { answerKeyNames, answerKeysOf, approvalLanguages, choicesOf, choicesText, conditionLabel, configWith, edgeConditionLabel, fieldLabel, fieldMessages, issueText, nodeFields, nodeSummary, paletteGroup, permissionHint, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
+import { answerKeyNames, answerKeysOf, approvalLanguages, choicesOf, choicesText, conditionLabel, configWith, edgeConditionLabel, fieldLabel, fieldMessages, grantsOf, issueText, nodeFields, nodeSummary, paletteGroup, permissionHint, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
 import { COLUMN_GAP, edgePrimacy, mainPath, NODE_WIDTH, ROW_GAP, roundedPath, routeEdges, routePoints, type EdgeRoute } from "../src/lib/workflows/layout";
 import { NODE_ICONS } from "../src/lib/workflows/node-icons";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
@@ -630,5 +630,48 @@ describe("[TC-PDFLOW-073] plan first with bypass on offer is its own mode in the
       for (const chosen of ["", "plan", "bypass"]) expect(permissionHint(chosen, claude, copy)).toBe(copy.sheet.permissionHint);
       expect(permissionHint("planBypass", { label: "Aider", permissions: [] }, copy)).toContain("Aider");
     }
+  });
+});
+
+describe("[TC-PDWEB-187] the editor's approval form edits what each answer grants", () => {
+  const approval = (options: unknown[], extra: Record<string, unknown> = {}) => ({ type: "approval", config: { title: "Push?", options, ...extra } });
+
+  it("[TC-PDWEB-187] asks which session only once an answer grants something, and drops it when none does", () => {
+    expect(nodeFields("approval", approval([{ id: "ship", label: "Ship" }]).config).map((field) => field.name)).not.toContain("session");
+    const granting = approval([{ id: "ship", label: "Ship", grants: ["deploy"] }]).config;
+    const fields = nodeFields("approval", granting);
+    expect(fields.find((field) => field.name === "session")?.widget).toBe("session");
+    expect(fieldLabel("approval", "session", english.workflows)).toBe("Session that gets the permissions");
+    expect(fieldLabel("approval", "session", korean.workflows)).toBe("권한을 받을 세션");
+    // Taking the last grant away takes the session with it: a hidden field the parser still checks is a problem nobody sees.
+    const named = { ...granting, session: "pick" };
+    expect(configWith("approval", named, "options", [{ id: "ship", label: "Ship" }])).toEqual({ title: "Push?", options: [{ id: "ship", label: "Ship" }] });
+  });
+
+  it("[TC-PDWEB-187] takes names as typed, separated by commas or spaces, in lower case", () => {
+    expect(grantsOf(" Push-Main, deploy  tag-release,,")).toEqual(["push-main", "deploy", "tag-release"]);
+    expect(grantsOf("  ")).toEqual([]);
+  });
+
+  it("[TC-PDWEB-187] says what is wrong with a grant under the answers, in both languages", () => {
+    const issuesOf = (grants: string[]) => {
+      const node = { id: "ask", type: "approval", config: { title: "Push?", options: [{ id: "ship", label: "Ship", grants }] }, position: { x: 0, y: 0 } };
+      const parsed = parseWorkflow({
+        schema: WORKFLOW_SCHEMA, name: "g", inputs: [],
+        nodes: [
+          { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+          { id: "pick", type: "session.pick", config: { want: "shell" }, position: { x: 0, y: 0 } },
+          node,
+        ],
+        edges: [{ id: "e1", from: "start", to: "pick", when: "success" }, { id: "e2", from: "pick", to: "ask", when: "success" }],
+      });
+      expect(parsed.ok).toBe(false);
+      return { issues: parsed.ok ? [] : parsed.issues, node };
+    };
+    const many = issuesOf(["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+    expect(fieldMessages(many.issues, many.node, "options", english.workflows)).toEqual([english.workflows.issues.GRANTS_INVALID]);
+    const named = issuesOf(["Push Main"]);
+    expect(fieldMessages(named.issues, named.node, "options", english.workflows)).toEqual([english.workflows.issues.GRANT_NAME_INVALID]);
+    expect(fieldMessages(named.issues, named.node, "options", korean.workflows)).toEqual([korean.workflows.issues.GRANT_NAME_INVALID]);
   });
 });

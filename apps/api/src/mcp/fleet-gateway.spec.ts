@@ -603,6 +603,24 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
     expect(service.create).toHaveBeenCalledTimes(1);
   });
 
+  it("[TC-PDMCP-129] refuses a new workflow whose approval grants a permission, before the service saves anything", async () => {
+    const { gateway, service, audit } = withWorkflows("admin", { canApprove: true });
+    const granting = definition();
+    granting.nodes.splice(1, 0, { id: "pick", type: "session.pick", config: { want: "shell" }, position: { x: 0, y: 50 } });
+    granting.edges = [
+      { id: "e0", from: "start", to: "pick", when: "success" },
+      { id: "e1", from: "pick", to: "gate", when: "success" },
+      { id: "e2", from: "gate", to: "deploy", when: "ship" },
+    ];
+    (granting.nodes[2] as { config: Record<string, unknown> }).config = { title: "Ship it?", options: [{ id: "ship", label: "Ship", grants: ["push-main"] }] };
+    await expect(gateway.workflowCreate({ definition: granting })).rejects.toMatchObject({ code: "APPROVAL_NEEDS_PERSON", details: { approval: "gate" } });
+    expect(service.create).not.toHaveBeenCalled();
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "workflow_create", metadata: { refused: "APPROVAL_NEEDS_PERSON" } }));
+    // Without the grant the same workflow is saved.
+    await gateway.workflowCreate({ definition: definition() });
+    expect(service.create).toHaveBeenCalledTimes(1);
+  });
+
   it("[TC-PDMCP-106] refuses a new version that routes around an approval, before the service saves anything", async () => {
     const { gateway, service, audit } = withWorkflows();
     const around = definition();

@@ -14,14 +14,17 @@ import {
   decisionText,
   findSessionPane,
   formatElapsed,
+  grantedOf,
+  grantedText,
   nodeStates,
+  optionGrantText,
   runSession,
   sessionOfNode,
   sessionSlotTarget,
   stepElapsedMs,
   timeline,
 } from "../src/lib/workflows/run-model";
-import type { WorkflowStepView } from "../src/lib/workflows/types";
+import type { GrantSessionView, WorkflowStepView } from "../src/lib/workflows/types";
 import { answeredBy, workflowError } from "../src/lib/workflows/wording";
 
 const at = { x: 0, y: 0 };
@@ -334,5 +337,54 @@ describe("[TC-PDFLOW-042] an approval in the reader's language", () => {
     expect(answeredBy(late, "ko")).toEqual({ name: "Dana", option: "내보내기" });
     expect(workflowError(late, korean.workflows, "ko")).toBe("Dana 님이 이미 「내보내기」(으)로 답했습니다.");
     expect(answeredBy(late, "en")).toEqual({ name: "Dana", option: "Ship it" });
+  });
+});
+
+describe("[TC-PDWEB-185] an approval card says, in words, what an answer grants and to which session", () => {
+  const grantsTo = { hostId: "h1", hostLabel: "build-1", backend: "tmux", sessionKey: "$1", sessionName: "w1" };
+  const waiting = step({
+    id: "s-ask", nodeId: "review", nodeType: "approval", status: "waiting", waitingFor: "approval",
+    output: { title: "Push?", message: "", options: [{ id: "ship", label: "Ship", grants: ["push-main", "deploy"] }, { id: "stop", label: "Hold" }], grantsTo },
+  });
+  const run = { id: "r1", workflowId: "w1", workflowName: "Flow" };
+
+  it("[TC-PDWEB-185] reads the grants and their session from the waiting step, and keeps them on the shown answers", () => {
+    const approval = approvalOfStep(waiting, run);
+    expect(approval?.options).toEqual([{ id: "ship", label: "Ship", grants: ["push-main", "deploy"] }, { id: "stop", label: "Hold" }]);
+    expect(approval?.grantsTo).toEqual(grantsTo);
+    const shown = approvalShown(approval as NonNullable<typeof approval>, "en", english.workflows.approval);
+    expect(shown.options.map((option) => [option.id, option.grants])).toEqual([["ship", ["push-main", "deploy"]], ["stop", undefined]]);
+  });
+
+  it("[TC-PDWEB-185] one sentence per answer that grants, in English and in plain Korean", () => {
+    const option = { label: "Ship", grants: ["push-main", "deploy"] };
+    expect(optionGrantText(option, grantsTo as GrantSessionView, english.workflows.approval)).toBe("Choosing “Ship” grants push-main, deploy to the session w1 on build-1.");
+    expect(optionGrantText(option, grantsTo as GrantSessionView, korean.workflows.approval)).toBe("「Ship」 답을 고르면 build-1의 w1 세션에 push-main, deploy 권한을 줍니다.");
+    // Before the run holds a lease the card can name.
+    expect(optionGrantText(option, undefined, english.workflows.approval)).toBe("Choosing “Ship” grants push-main, deploy to the session this run holds.");
+  });
+
+  it("[TC-PDWEB-185] grant names that are not names are not drawn", () => {
+    const odd = step({ ...waiting, output: { ...waiting.output, options: [{ id: "ship", label: "Ship", grants: [7, "", "deploy"] }], grantsTo: { hostId: 3 } } });
+    const approval = approvalOfStep(odd, run);
+    expect(approval?.options[0]?.grants).toEqual(["deploy"]);
+    expect(approval?.grantsTo).toBeUndefined();
+  });
+});
+
+describe("[TC-PDWEB-186] the run's record says which permission was granted and to which session, as a sentence", () => {
+  const session = { hostId: "h1", hostLabel: "build-1", backend: "native", sessionKey: "sid-1", sessionName: "work" };
+
+  it("[TC-PDWEB-186] reads what an answered approval granted, and nothing from a step that granted nothing", () => {
+    expect(grantedOf({ granted: { names: ["deploy"], session } })).toEqual({ names: ["deploy"], session });
+    expect(grantedOf({ granted: null })).toBeNull();
+    expect(grantedOf({ granted: { names: [], session } })).toBeNull();
+    expect(grantedOf(null)).toBeNull();
+  });
+
+  it("[TC-PDWEB-186] says it in English and in plain Korean", () => {
+    const granted = { names: ["push-main", "deploy"], session: session as GrantSessionView };
+    expect(grantedText(granted, english.workflows.approval)).toBe("Granted push-main, deploy to the session work on build-1, until the run lets go of it.");
+    expect(grantedText(granted, korean.workflows.approval)).toBe("build-1의 work 세션에 push-main, deploy 권한을 주었습니다. 실행이 세션을 놓으면 권한도 끝납니다.");
   });
 });

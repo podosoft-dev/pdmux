@@ -114,7 +114,7 @@ fills in a form for it.
 | `lease.release` | gives the session back | `released` |
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
 | `agent.judge` | runs the Claude Code CLI once on a host (`hostId` or the session's host) and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`; the branch is the chosen `id` |
-| `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below) | `decision`, `decidedBy` |
+| `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something |
 | `notify` | sends a notification (`title`, `message`, `level`) wherever the notification rules send the `workflow.notify` event (below) | `title` |
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
 | `delay` | waits `ms` | `waitedMs` |
@@ -507,6 +507,72 @@ stepped in. An `agent.wait` that takes its `intervened` branch acknowledges that
 `humanInputAt` it saw: the run's requests to that session are accepted again, and typing after
 that moment stops the lease again. Without an `intervened` branch nothing is acknowledged, and the
 session takes nothing more from the run until the lease is released.
+
+### 4.1 Grants: a person's permission for the session
+
+An approval's answer can **grant** named permissions to the session the run holds a lease on. A
+program in that session asks the host's agent whether it holds one, so a site's own hook can
+gate an outward action (a push, a deploy) on a person's answer.
+
+```json
+{ "id": "ask", "type": "approval", "config": {
+    "title": "Push the release?", "session": "pick",
+    "options": [ { "id": "ship", "label": "Push it", "grants": ["push-main"] },
+                 { "id": "hold", "label": "Hold" } ] } }
+```
+
+- **What a grant is.** A name of 1 to 32 characters, `[a-z][a-z0-9-]{0,31}`; an option lists
+  at most 8, and a lease holds at most 8 (`GRANT_LIMIT_REACHED`). pdmux gives the names no
+  meaning: they mean what the site's hook makes them mean.
+- **Which session.** The approval names its `session.pick` in `session` as other session steps
+  do, or has exactly one before it. An approval whose answers grant something and that has no
+  such pick is refused on save (`SESSION_REF_REQUIRED`).
+- **Who can attach one: a person signed in to the web app, on the run's page or in its
+  approvals inbox.** Choosing such an answer in any other way is refused with
+  `APPROVAL_GRANT_NEEDS_PERSON`: a personal API key, an MCP key (even one with
+  `workflow:approve`), a notification's button or link, another workflow. A time limit chooses
+  nothing; it fails the step with `APPROVAL_TIMEOUT`. A notification for such an approval leaves
+  that answer's button out and says the answer is chosen on the run's page. Saving with a key,
+  over MCP or the personal API key, can neither add a grant to an answer nor send an existing one
+  to another session (another pick, or a change to its pick's settings): it is refused with
+  `APPROVAL_NEEDS_PERSON`. Taking a grant away is allowed.
+- **When it is attached.** When the person chooses the answer, the grants go on the lease the
+  run holds on that session at that moment. If the run holds none there (the lease ended, or a
+  `lease.release` gave it back), the step fails with `GRANT_NO_LEASE`; it never goes on as if the
+  permission had been given.
+- **When it ends: with the lease.** A release (a `lease.release` step, or the run ending in any
+  way), the lease's expiry, or the lease passing to another holder ends every grant on it. Nothing else adds or removes one: no route, MCP tool or command sets a
+  grant. A retried run takes a new lease, without the old grants.
+- **Asking from the session**: `pdmux-agent lease can <grant>` exits 0 only when the lease on the
+  calling session holds the grant (1 not held, 3 the agent or its server cannot be reached, 4 any
+  other error, bad arguments included; `--json` prints the answer). The agent finds the calling
+  session from the process, as for `pdmux-agent claim` ([`CLAIMS.md`](CLAIMS.md) §8), and asks
+  the server every time: no answer is kept on the host, so a grant that ended answers 1 on the
+  next call. A session asks only about its own lease; `--session` naming another is refused
+  (`LOCAL_SESSION_MISMATCH`, exit 4). It needs an agent and a server of this version: an older
+  server answers `LOCAL_SERVER_UNSUPPORTED` (exit 4).
+
+⚠ **pdmux enforces nothing on the host with a grant.** It records a person's answer and answers
+the question. Refusing the action is the site's own hook. For example, a coding CLI's pre-tool
+hook that refuses a push unless the session holds `push-main` (a CLI that blocks a tool when its
+hook exits 2, as Claude Code's `PreToolUse` does):
+
+```sh
+#!/bin/sh
+# The site's own hook, not part of pdmux. The tool's input arrives on stdin.
+input=$(cat)
+case "$input" in
+  *"git push"*)
+    pdmux-agent lease can push-main >/dev/null 2>&1 && exit 0
+    echo "A push needs the push-main permission from a person's approval in pdmux." >&2
+    exit 2 ;;
+esac
+exit 0
+```
+
+Any answer other than 0, including an agent that cannot be reached, refuses. A hook like this
+is a guard against a session acting without a person's answer, not a security boundary: the
+same user can still run the command outside the CLI.
 
 ## 5. How a run executes
 
@@ -985,9 +1051,12 @@ change a person made to a run (`workflow.run.update`·`delete`·`insert`·`pause
 `workflow.run.step.retry`·`skip`: the step and node ids, the names of the settings changed, the
 revision); continuing a run (`workflow.run.continue`: the old run, the node and the new run); a
 clean-up's end (`workflow.run.cleanup`: the run and the outcome) and a person stopping one
-(`workflow.run.cleanup.stop`). A run a hand-over ended is `workflow.run.handed-over`. A dry run's
-start carries `dryRun: true`, and each write it held back is `workflow.not-sent` (the run, the step,
-the kind and an HTTP method), not `workflow.http`.
+(`workflow.run.cleanup.stop`); a grant attached (`lease.grant.attached`: who chose the answer,
+the run, step, host, session and the names) and its end (`lease.grant.ended`: the run, host,
+session, the names, who had decided and whether the lease was released or expired). A run a
+hand-over ended is `workflow.run.handed-over`. A dry run's start carries `dryRun: true`, and each
+write it held back is `workflow.not-sent` (the run, the step, the kind and an HTTP method), not
+`workflow.http`. A `lease can` check is not audited.
 **Never** a prompt, an input value, a webhook body or a command's arguments — each can carry a
 secret, and an audit trail that records secrets is a second place they leak from.
 

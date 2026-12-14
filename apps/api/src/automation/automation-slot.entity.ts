@@ -4,6 +4,21 @@ import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 
 export type SlotKind = "dispatch" | "lease" | "flow";
 
 /**
+ * Permissions a person's approval attached to a workflow run's lease (`grants`).
+ *
+ * ⚠ BOUND TO THE HOLDER, NOT TO THE ROW. They count only while the row's `holderId` is the
+ * one they were attached for, so a lease that passes to another holder passes without them.
+ */
+export interface LeaseGrants {
+  holderId: string;
+  /** The run that held the lease when its approval was decided. */
+  runId: string;
+  names: string[];
+  /** Who decided each approval that attached some of them, first first. */
+  by: Array<{ id: string; name: string }>;
+}
+
+/**
  * One holder of one resource: a session's input, a host's AI start.
  *
  * ⚠ ORDER AND LOAD LIVE HERE, NOT IN THE QUEUE. The queue carries work durably and
@@ -61,6 +76,10 @@ export class AutomationSlot {
    */
   @Column({ type: "timestamptz", nullable: true })
   acknowledgedAt!: Date | null;
+
+  /** Only on a lease: what a person's approval granted it. Nothing but `AutomationSlots.attachGrants` writes it. */
+  @Column({ type: "jsonb", nullable: true })
+  grants!: LeaseGrants | null;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;

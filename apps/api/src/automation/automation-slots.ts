@@ -1,6 +1,33 @@
-import { In, IsNull, LessThan, type DataSource, type Repository } from "typeorm";
+import { In, IsNull, LessThan, MoreThan, type DataSource, type Repository } from "typeorm";
 
-import { AutomationSlot, type SlotKind } from "./automation-slot.entity";
+import { recordAudit, type AuditEntry } from "../audit/audit-events";
+import { AutomationSlot, type LeaseGrants, type SlotKind } from "./automation-slot.entity";
+
+/** Most grants one lease holds (`LEASE_GRANTS_MAX` of `@pdmux/protocol`). */
+export const LEASE_GRANT_LIMIT = 8;
+
+/** What attaching grants to a lease came to. */
+export type GrantAttach =
+  | { ok: true; added: string[]; names: string[] }
+  | { ok: false; code: "GRANT_NO_LEASE" | "GRANT_LIMIT_REACHED"; message: string };
+
+/** The grants a lease row holds now: none when they were attached for another holder. */
+export function liveGrants(slot: Pick<AutomationSlot, "kind" | "holderId" | "grants">): string[] {
+  if (slot.kind !== "lease" || !slot.grants || slot.grants.holderId !== slot.holderId) return [];
+  return slot.grants.names;
+}
+
+/** The audit entry for grants that ended with their lease; the session comes from the resource. */
+export function grantEndedAudit(slot: AutomationSlot, reason: "released" | "expired"): AuditEntry | null {
+  const names = liveGrants(slot);
+  if (names.length === 0 || !slot.grants) return null;
+  return {
+    action: "lease.grant.ended",
+    targetType: "workflow-run",
+    targetId: slot.grants.runId,
+    metadata: { runId: slot.grants.runId, hostId: slot.hostId, session: slot.resource, grants: names, reason, decidedBy: slot.grants.by.map((person) => person.id) },
+  };
+}
 
 export function sessionResource(hostId: string, backend: string, sessionKey: string): string {
   return `session:${hostId}/${backend}/${sessionKey}`;
@@ -42,12 +69,18 @@ export class AutomationSlots {
     private readonly dataSource: DataSource,
     private readonly slots: Repository<AutomationSlot>,
     private readonly now: () => number = Date.now,
+    /** Where the end of a lease's grants is recorded; every path that deletes a row reports here. */
+    private readonly audit: (entry: AuditEntry) => void = (entry) => void recordAudit(entry).catch(() => undefined),
   ) {}
 
   async claim(claims: SlotClaim[]): Promise<boolean> {
     if (claims.length === 0) return true;
     const resources = claims.map((claim) => claim.resource);
-    await this.slots.delete({ resource: In(resources), expiresAt: LessThan(new Date(this.now())) });
+    const lapsed = await this.slots.find({ where: { resource: In(resources), expiresAt: LessThan(new Date(this.now())) } });
+    if (lapsed.length > 0) {
+      await this.slots.delete({ id: In(lapsed.map((slot) => slot.id)) });
+      this.ended(lapsed, "expired");
+    }
     try {
       await this.dataSource.transaction(async (manager) => {
         for (const claim of claims) {
@@ -60,6 +93,7 @@ export class AutomationSlots {
             ownerId: claim.ownerId ?? null,
             expiresAt: claim.expiresAt,
             intervenedAt: null,
+            grants: null,
             // The same clock as `expiresAt`: a lease's start is compared with the
             // time a person typed, and the database's default is whole seconds.
             createdAt: new Date(this.now()),
@@ -89,6 +123,7 @@ export class AutomationSlots {
     const held = await this.slots.find({ where: { holderId } });
     if (held.length === 0) return [];
     await this.slots.delete({ holderId });
+    this.ended(held, "released");
     return held.map((slot) => slot.resource);
   }
 
@@ -134,8 +169,52 @@ export class AutomationSlots {
   /** Expired slots, removed; the sweeper decides what their holders' rows become. */
   async expire(): Promise<AutomationSlot[]> {
     const expired = await this.slots.find({ where: { expiresAt: LessThan(new Date(this.now())) } });
-    if (expired.length > 0) await this.slots.delete({ id: In(expired.map((slot) => slot.id)) });
+    if (expired.length > 0) {
+      await this.slots.delete({ id: In(expired.map((slot) => slot.id)) });
+      this.ended(expired, "expired");
+    }
     return expired;
+  }
+
+  /**
+   * Adds `names` to the grants of the live lease `holderId` holds, for `runId`, as `by` decided.
+   *
+   * ⚠ THE ONLY WRITER OF `grants`. A workflow's approval calls it when a person chose an option
+   * that grants something; no route, tool or command does. Nothing removes a grant: it ends
+   * when its lease row goes, and with a holder that is not the one it was attached for.
+   */
+  async attachGrants(holderId: string, add: { runId: string; names: readonly string[]; by: { id: string; name: string } }): Promise<GrantAttach> {
+    const slot = await this.byHolder(holderId, "lease");
+    if (!slot) return { ok: false, code: "GRANT_NO_LEASE", message: "The run holds no lease on this session now, so there is nothing to grant to" };
+    const held = liveGrants(slot);
+    const added = [...new Set(add.names)].filter((name) => !held.includes(name));
+    const names = [...held, ...added];
+    if (names.length > LEASE_GRANT_LIMIT) {
+      return { ok: false, code: "GRANT_LIMIT_REACHED", message: `A lease holds at most ${LEASE_GRANT_LIMIT} permissions` };
+    }
+    if (added.length === 0) return { ok: true, added, names };
+    const before = slot.grants && slot.grants.holderId === holderId ? slot.grants.by : [];
+    const by = before.some((person) => person.id === add.by.id) ? before : [...before, { id: add.by.id, name: add.by.name.slice(0, 255) }];
+    const grants: LeaseGrants = { holderId, runId: add.runId, names, by };
+    // Conditional on the holder and on the lease still standing, so a row released or taken
+    // over between the read and this write gains nothing.
+    const moved = await this.slots.update({ id: slot.id, holderId, kind: "lease", expiresAt: MoreThan(new Date(this.now())) }, { grants });
+    if (!moved.affected) return { ok: false, code: "GRANT_NO_LEASE", message: "The lease on this session ended before the permission could be attached" };
+    return { ok: true, added, names };
+  }
+
+  /** The grants the live lease on `resource` holds now; empty when there is none. */
+  async grantsOn(resource: string): Promise<{ organizationId: string; names: string[] } | null> {
+    const slot = await this.holder(resource);
+    if (!slot || slot.kind !== "lease") return null;
+    return { organizationId: slot.organizationId, names: liveGrants(slot) };
+  }
+
+  private ended(rows: AutomationSlot[], reason: "released" | "expired"): void {
+    for (const row of rows) {
+      const entry = grantEndedAudit(row, reason);
+      if (entry) this.audit(entry);
+    }
   }
 }
 

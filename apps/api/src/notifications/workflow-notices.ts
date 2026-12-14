@@ -1,4 +1,4 @@
-import { approvalOptionLabel, approvalWords, type NotifySeverity } from "@pdmux/core";
+import { approvalOptionGrants as optionGrants, approvalOptionLabel, approvalWords, type NotifySeverity } from "@pdmux/core";
 import type { Repository } from "typeorm";
 import type { McpTier } from "../mcp/mcp-tier";
 import { refuseAction, type NotifyActionHandler } from "../notify/notify-service";
@@ -22,6 +22,8 @@ interface ApprovalOption {
   id: string;
   label: string;
   labels?: Record<string, unknown>;
+  /** Permissions choosing it grants: such an answer is chosen on the run's page, never with a button. */
+  grants?: string[];
 }
 
 export interface WorkflowNoticeDependencies {
@@ -68,7 +70,13 @@ function optionsOf(output: Record<string, unknown> | null | undefined): Approval
     if (typeof option !== "object" || option === null) return [];
     const { id, label, labels } = option as { id?: unknown; label?: unknown; labels?: unknown };
     if (typeof id !== "string" || typeof label !== "string") return [];
-    return [typeof labels === "object" && labels !== null && !Array.isArray(labels) ? { id, label, labels: labels as Record<string, unknown> } : { id, label }];
+    const grants = optionGrants(option);
+    return [{
+      id,
+      label,
+      ...(typeof labels === "object" && labels !== null && !Array.isArray(labels) ? { labels: labels as Record<string, unknown> } : {}),
+      ...(grants.length > 0 ? { grants } : {}),
+    }];
   });
 }
 
@@ -132,8 +140,13 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
   approval(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null): void {
     void this.withName(run, (name) => {
       const options = optionsOf(output);
-      const actions = options.length > 0 && options.length <= MAX_ACTIONS
-        ? options.map((option): NoticeAction => ({
+      // ⚠ AN ANSWER THAT GRANTS A PERMISSION HAS NO BUTTON. Only a person signed in to the web
+      // app chooses it; the notice's link to the run's page is where. The engine refuses it from
+      // a button anyway (`APPROVAL_GRANT_NEEDS_PERSON`), so a button would only fail.
+      const pressable = options.filter((option) => !option.grants);
+      const onPage = options.filter((option) => option.grants);
+      const actions = pressable.length > 0 && options.length <= MAX_ACTIONS
+        ? pressable.map((option): NoticeAction => ({
           handler: WORKFLOW_DECIDE_ACTION,
           label: optionLabel(output, option, NOTICE_COPY.en, "en"),
           labels: noticeLabels((copy, locale) => optionLabel(output, option, copy, locale)),
@@ -150,9 +163,11 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
           const title = output?.start === true ? approval.start.title : (approvalWords(output, locale).title ?? approval.defaultTitle);
           const answers = options.map((option) => optionLabel(output, option, copy, locale)).join(" / ");
           const values = { workflow: name, title, options: answers };
+          const message = fill(answers ? approval.requested.message : approval.requested.messageOpen, values);
+          const pageOnly = onPage.map((option) => optionLabel(output, option, copy, locale)).join(" / ");
           return {
             title: fill(approval.requested.title, values),
-            message: fill(answers ? approval.requested.message : approval.requested.messageOpen, values),
+            message: pageOnly ? `${message} ${fill(approval.onPage, { options: pageOnly })}` : message,
           };
         }),
         path: `/workflows/runs/${run.id}`,
@@ -204,6 +219,8 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
         if (!target) return approval.ended;
         const chosen = optionsOf(target.step.output).find((option) => option.id === target.option);
         if (!chosen) return approval.notAnOption;
+        // A button left from before, or one made by hand: the page is where this answer is chosen.
+        if (chosen.grants) throw refuseAction(approval.onPageOnly, "APPROVAL_GRANT_NEEDS_PERSON");
         const name = (await this.deps.userName(userId)) ?? userId;
         try {
           // Where the button was pressed goes with the answer, so the run says so as the audit entry does.

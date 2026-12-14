@@ -351,6 +351,7 @@ not become "a daemon that dials nowhere and does not say why".
 | `doctor` | check configuration, tools, PTY and **a real handshake** |
 | `verify` | dial, exit 0 if `welcome` arrives. **Gate 1 of remote update** |
 | `claim` | set, check or release the calling session's work claim through the running agent (below) |
+| `lease can` | exit 0 only if the lease a workflow run holds on the calling session carries a grant (below) |
 
 `verify` is new in the Go version. It is the same probe as `doctor`'s connection check, but
 remote update has to ask **a candidate binary** "can you actually reach the server?", and a
@@ -361,6 +362,8 @@ refused · `4` host disabled · `5` rate-limited.
 
 `claim` has exit codes of its own (`0` done or no overlap · `1` overlap found · `2` usage · `3`
 agent not reachable · `4` refused); [`CLAIMS.md`](CLAIMS.md) §8 lists them with the flags.
+`lease can` has its own too (`0` held · `1` not held · `3` agent not reachable · `4` anything
+else, usage included), so a hook allows only on `0`; [`WORKFLOWS.md`](WORKFLOWS.md) §4.1.
 
 ### Reading the agent user's own files under the temporary folder
 
@@ -416,8 +419,8 @@ temporary home, never the real one.
 
 `run` listens on `agent.sock` in its state directory (`PDMUX_STATE_DIR`, or the directory
 `state.ResolveDir` picks), the folder 0700 and the socket 0600. It is how a program on the host
-asks the server something as the session it runs in; `pdmux-agent claim` is the first command
-that uses it. The code is `internal/local` (the socket, the caller's credentials, the bounds) and
+asks the server something as the session it runs in; `pdmux-agent claim` and `pdmux-agent lease
+can` use it. The code is `internal/local` (the socket, the caller's credentials, the bounds) and
 `internal/agent/local.go` (finding the session, forwarding the question).
 
 - **One JSON request and one JSON answer per connection.** A request is at most 64 KiB and must
@@ -441,6 +444,8 @@ that uses it. The code is `internal/local` (the socket, the caller's credentials
 - **A server that never answered** on the current connection is answered for at once
   (`LOCAL_SERVER_UNSUPPORTED`) instead of costing every caller 5 seconds; the next connection
   starts afresh.
+- **Nothing is kept.** Every `lease can` is a question to the server; the agent caches no
+  answer, so a grant that ended answers "not held" on the next call.
 - A socket left by an agent that died is replaced. One that still answers belongs to a running
   agent and is left alone, so a second agent on the same state directory (an update's candidate)
   has no endpoint. A path that is not a socket is never deleted.

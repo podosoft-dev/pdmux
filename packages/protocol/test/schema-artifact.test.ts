@@ -124,6 +124,8 @@ const EXPECTED_DEFS = [
 	'localClaimReleaseResult',
 	'localClaimSet',
 	'localClaimSetResult',
+	'localGrantCheck',
+	'localGrantCheckResult',
 	'localSession',
 	'muxActivity',
 	'muxAsk',

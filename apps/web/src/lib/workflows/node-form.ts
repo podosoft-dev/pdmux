@@ -12,6 +12,7 @@ import {
   AI_PROGRAM_IDS,
   ancestorsOf,
   answerKeys,
+  approvalGrants,
   approvalOptionLabel,
   approvalWords,
   CLEANUP_ENTRY_TYPE,
@@ -104,15 +105,25 @@ const DERIVED_FIELDS: Readonly<Record<string, readonly string[]>> = { "trigger.s
 /**
  * Fields that mean nothing for the node's other settings: an event trigger's program, for an
  * event about no program; a task's outcomes and reminders, for a task that reads no result
- * file, and its JSON field, for a result read by its first line.
+ * file, and its JSON field, for a result read by its first line; an approval's session, when
+ * no answer grants anything to it.
  */
 function inapplicable(type: string, name: string, config: Record<string, unknown>): boolean {
+  if (type === "approval" && name === "session") return approvalGrants(config).size === 0;
   if (type === TASK_TYPE) {
     const format = taskFormat(config);
     if (name === "field") return format !== "json";
     return format === null && (TASK_RESULT_FIELDS as readonly string[]).includes(name);
   }
   return type === "trigger.event" && name === "program" && !eventNamesProgram(config.event);
+}
+
+/**
+ * An answer's grants as typed: names separated by commas or spaces, in lower case. A name the
+ * contract refuses is kept, so the parser names it under the answers.
+ */
+export function grantsOf(text: string): string[] {
+  return text.split(/[\s,]+/).map((name) => name.trim().toLowerCase()).filter((name) => name.length > 0);
 }
 
 /** The fields a node type's form shows, in the spec's order, given what the node is set to. */

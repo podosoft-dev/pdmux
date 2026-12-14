@@ -140,3 +140,86 @@ func TestClaimCommand(t *testing.T) {
 		}
 	})
 }
+
+func runLease(t *testing.T, answer func(local.Request) (local.Response, error), argv ...string) claimRun {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	run := claimRun{}
+	deps := Deps{
+		Stdout: &stdout, Stderr: &stderr,
+		Env: map[string]string{"PDMUX_STATE_DIR": "/run/pdmux-test-state"},
+		LocalAsk: func(_ context.Context, path string, request local.Request) (local.Response, error) {
+			run.path = path
+			run.asked = append(run.asked, request)
+			return answer(request)
+		},
+	}
+	run.code = Main(context.Background(), append([]string{"lease"}, argv...), deps)
+	run.stdout, run.stderr = stdout.String(), stderr.String()
+	return run
+}
+
+func TestLeaseCanCommand(t *testing.T) {
+	held := func(yes bool) func(local.Request) (local.Response, error) {
+		return answered(local.Response{Code: "ok", Session: session3(), GrantCheck: &protocol.LocalGrantCheckResult{Held: yes}})
+	}
+
+	t.Run("[TC-PDAGENT-204] exits 0 only when the server says held, and asks once per call", func(t *testing.T) {
+		run := runLease(t, held(true), "can", "push-main")
+		if run.code != 0 || !strings.Contains(run.stdout, "held: push-main on session $3") {
+			t.Fatalf("held: exit %d, %q %q", run.code, run.stdout, run.stderr)
+		}
+		if len(run.asked) != 1 || run.asked[0].Op != "grantCheck" || run.asked[0].GrantCheck == nil || run.asked[0].GrantCheck.Grant != "push-main" || run.asked[0].Session != "" {
+			t.Errorf("asked %+v", run.asked)
+		}
+		if run.path != filepath.Join("/run/pdmux-test-state", local.SocketName) {
+			t.Errorf("asked at %s", run.path)
+		}
+		if run := runLease(t, held(false), "can", "push-main"); run.code != 1 || !strings.HasPrefix(run.stdout, "not held: push-main") {
+			t.Errorf("not held: exit %d, %q", run.code, run.stdout)
+		}
+		// An "ok" without a result is not a yes.
+		if run := runLease(t, answered(local.Response{Code: "ok"}), "can", "push-main"); run.code != 4 {
+			t.Errorf("ok without a result: exit %d", run.code)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-205] 3 when the agent or its server cannot be reached, 4 for every other refusal and bad arguments", func(t *testing.T) {
+		if run := runLease(t, func(local.Request) (local.Response, error) { return local.Response{}, fmt.Errorf("no socket") }, "can", "push-main"); run.code != 3 || !strings.Contains(run.stderr, "no agent answered") {
+			t.Errorf("no agent: exit %d, %q", run.code, run.stderr)
+		}
+		for code, want := range map[string]int{
+			local.CodeNotConnected:      3,
+			local.CodeBusy:              3,
+			local.CodeTimeout:           3,
+			local.CodeRequestTimeout:    3,
+			local.CodeServerUnsupported: 4,
+			local.CodeNotInSession:      4,
+			local.CodeSessionMismatch:   4,
+			local.CodeRequestInvalid:    4,
+			"LOCAL_OP_UNKNOWN":          4,
+		} {
+			run := runLease(t, answered(local.Refuse(code, "why")), "can", "push-main")
+			if run.code != want || !strings.Contains(run.stderr, code+": why") {
+				t.Errorf("%s: exit %d, want %d (%q)", code, run.code, want, run.stderr)
+			}
+		}
+		for _, argv := range [][]string{{}, {"grant", "x"}, {"can"}, {"can", "a", "b"}, {"can", "--nope", "x"}} {
+			run := runLease(t, held(true), argv...)
+			if run.code != 4 || len(run.asked) != 0 {
+				t.Errorf("%v: exit %d, asked %d times", argv, run.code, len(run.asked))
+			}
+		}
+	})
+
+	t.Run("[TC-PDAGENT-205] --session and --json go with the question; the JSON is the agent's answer", func(t *testing.T) {
+		run := runLease(t, held(true), "can", "--session", "$3", "push-main", "--json")
+		if run.code != 0 || len(run.asked) != 1 || run.asked[0].Session != "$3" {
+			t.Fatalf("exit %d, asked %+v", run.code, run.asked)
+		}
+		var parsed local.Response
+		if err := json.Unmarshal([]byte(run.stdout), &parsed); err != nil || parsed.GrantCheck == nil || !parsed.GrantCheck.Held {
+			t.Errorf("json %q (%v)", run.stdout, err)
+		}
+	})
+}
