@@ -19,6 +19,7 @@ export class AiProgramDto {
   @IsOptional() @IsArray() @ArrayMaxSize(16) @IsString({ each: true }) acceptEditsArgs?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(16) @IsString({ each: true }) planArgs?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(16) @IsString({ each: true }) bypassArgs?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(16) @IsString({ each: true }) planBypassArgs?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(16) @IsString({ each: true }) processNames?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(8) @IsString({ each: true }) listModels?: string[];
   @IsOptional() @IsString() @MaxLength(1024) readyPattern?: string;

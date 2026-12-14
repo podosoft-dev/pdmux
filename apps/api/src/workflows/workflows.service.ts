@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { In, MoreThan, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { agentStartIssues, parseWorkflow, resolveInputs, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, asksBeforeNothing, parseWorkflow, resolveInputs, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 
 import { AppException } from "../common/app-exception";
 import type { WorkflowEngine } from "./workflow-engine";
@@ -391,7 +391,7 @@ export class WorkflowsService {
     // run would inherit the permission. The engine refuses it at the step anyway when the
     // owner is not an administrator; this refuses the editor, who may be someone else — a
     // fleet token below admin among them (`docs/MCP.md` §11).
-    if (edit.action !== "delete" && edit.node.config.permissionMode === "bypass" && !actor.canManage) {
+    if (edit.action !== "delete" && asksBeforeNothing(edit.node.config.permissionMode) && !actor.canManage) {
       throw new AppException("FLEET_ADMIN_REQUIRED", "Only a fleet administrator can set a CLI that asks before nothing", 403);
     }
     const result = await this.engine.editRun(run, input.revision, edit, actor);

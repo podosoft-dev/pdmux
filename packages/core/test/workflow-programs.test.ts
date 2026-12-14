@@ -114,3 +114,14 @@ describe('[TC-PDFLOW-056] plan mode is a permission a program has arguments for'
 		expect(aiProgramProblems(spec({ planArgs: ['--plan {}'] })).map((problem) => problem.field)).toEqual(['planArgs']);
 	});
 });
+
+describe('[TC-PDFLOW-073] plan first with bypass on offer is a mode of its own', () => {
+	it('is offered where a program has arguments for it, after the others', () => {
+		const both = programCapsOfSpec(spec({ planArgs: ['--plan'], planBypassArgs: ['--plan', '--may-bypass'] }), false);
+		expect(both.permissions).toEqual(['plan', 'bypass', 'planBypass']);
+		expect(programCapsOfSpec(spec({ planArgs: ['--plan'] }), false).permissions).toEqual(['plan', 'bypass']);
+		expect(agentStartIssues(start({ program: 'aider', permissionMode: 'planBypass' }), [both])).toEqual([]);
+		expect(agentStartIssues(start({ program: 'claude', permissionMode: 'planBypass' }), [claude]).map((issue) => issue.code)).toEqual(['PROGRAM_PERMISSION_UNSUPPORTED']);
+		expect(aiProgramProblems(spec({ planBypassArgs: ['--plan {}'] })).map((problem) => problem.field)).toEqual(['planBypassArgs']);
+	});
+});

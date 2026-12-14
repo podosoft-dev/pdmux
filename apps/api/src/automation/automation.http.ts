@@ -1,3 +1,4 @@
+import { asksBeforeNothing } from "@pdmux/core";
 import { Elysia } from "elysia";
 
 import type { AuthSession } from "../auth/auth.service";
@@ -98,7 +99,8 @@ export const automationHttpPlugin: AppPlugin = (context) => {
       const input = dto(SessionStartDto, body);
       // ⚠ A CLI THAT ASKS NOTHING IS AN ADMINISTRATOR'S CALL. It runs whatever the
       // prompt says without stopping, including what a prompt injected into it says.
-      if (input.permissionMode === "bypass") assertCanManageFleet(session);
+      // `planBypass` gets there with one answer to the plan question.
+      if (asksBeforeNothing(input.permissionMode)) assertCanManageFleet(session);
       return submit(request, set, session, params.hostId, "start", input, {
         program: input.program,
         ...(input.model ? { model: input.model } : {}),

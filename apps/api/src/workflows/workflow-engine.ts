@@ -26,6 +26,7 @@ import {
   type WorkflowNode,
   WORKFLOW_EVENT_SEVERITIES,
   WORKFLOW_TRIGGER_EVENTS,
+  asksBeforeNothing,
 } from "@pdmux/core";
 import type { DispatchKey, ExecResult, MuxActivity } from "@pdmux/protocol";
 
@@ -292,7 +293,7 @@ function waitOutput(activity: MuxActivity): Record<string, unknown> {
 
 /** A step's permission mode as the dispatch takes it; anything else is the program's default. */
 function permissionModeOf(value: unknown): NonNullable<DispatchRequest["permissionMode"]> {
-  return value === "bypass" || value === "acceptEdits" || value === "plan" ? value : "default";
+  return value === "bypass" || value === "acceptEdits" || value === "plan" || value === "planBypass" ? value : "default";
 }
 
 /**
@@ -315,7 +316,7 @@ function tierAtLeast(tier: McpTier | null, needed: McpTier): boolean {
 
 /** What a node needs of its owner's authority, on the MCP ladder a long-lived credential uses. */
 export function requiredTier(node: Pick<WorkflowNode, "type" | "config">): McpTier {
-  if (node.type === "agent.start" && node.config.permissionMode === "bypass") return "admin";
+  if (node.type === "agent.start" && asksBeforeNothing(node.config.permissionMode)) return "admin";
   if (node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release" || node.type === "host.exec") return "operate";
   // A request carries the connection's credentials to another system: acting, not reading.
   if (node.type === "http.request" || node.type.startsWith("issue.")) return "operate";
@@ -1523,8 +1524,8 @@ export class WorkflowEngine {
     const mode = permissionModeOf(node.config.permissionMode);
     // ⚠ A CLI THAT ASKS BEFORE NOTHING runs whatever a prompt says, injected text
     // included. Allowed only when a fleet administrator saved this version saying so,
-    // and only while the owner is still one.
-    if (mode === "bypass" && (definition.allowBypass !== true || !version.allowBypassSetById || tier !== "admin")) {
+    // and only while the owner is still one. `planBypass` gets there with one answer.
+    if (asksBeforeNothing(mode) && (definition.allowBypass !== true || !version.allowBypassSetById || tier !== "admin")) {
       return fail("BYPASS_NOT_ALLOWED", "Starting a CLI that asks before nothing needs a fleet administrator's allowBypass");
     }
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);

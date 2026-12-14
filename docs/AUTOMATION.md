@@ -35,8 +35,8 @@ still in a state where writing is safe, and writes nothing otherwise:
   server) or a CLI that is busy, asking a question or holding a draft gets `NOT_READY`. Text is
   never typed into a shell prompt.
 - **`start` goes only to an empty shell**, with the model, effort and permission mode given
-  (`default`, `acceptEdits`, `bypass`). The values become words of a command line, so they are
-  limited to `[A-Za-z0-9._:/@-]`. The agent waits until the CLI is ready for a prompt and
+  (`default`, `acceptEdits`, `plan`, `bypass`, `planBypass`). The values become words of a
+  command line, so they are limited to `[A-Za-z0-9._:/@-]`. The agent waits until the CLI is ready for a prompt and
   reports `START_WAITING` when it stops to ask something first (a trust dialog, for example).
   It judges only the CLI's own rows: the shell output above the command line it typed, which an
   inline CLI such as Claude Code leaves on the screen, is left out until the CLI's output pushes
@@ -253,7 +253,17 @@ All under the authenticated API. Targets are named by id: `{ backend: "native", 
 `send`, `start` and `screen` wait up to `waitMs` (default 20 s) for the outcome and answer 202 with
 the dispatch when it has not arrived yet. A refused request is still a 200 with
 `status: "refused"` and a `code`: the request was handled, the session was not ready. Starting a
-CLI in `bypass` mode, where it asks before nothing, needs a fleet administrator.
+CLI in `bypass` mode, where it asks before nothing, needs a fleet administrator, and so does
+`planBypass`: the CLI starts in plan mode, and in this mode choice 1 of the plan dialog approves
+the plan and switches the session to bypass (Claude Code 2.1.346 starts it with
+`--permission-mode plan --allow-dangerously-skip-permissions`). Without that flag, choice 1 of the
+same dialog is `Yes, and use auto mode`.
+
+On a host where Claude Code's bypass warning has never been accepted (`WARNING: Claude Code running
+in Bypass Permissions mode`, `❯ No, exit` / `Yes, I accept`), `start` in `bypass` or `planBypass`
+answers `needs-attention` with `START_WAITING`, the activity `waiting` from the screen, about
+0.3 seconds after the command line (measured 2026-12-14 on 2.1.346, both modes). Nothing accepts the
+warning for you; a person answers it in the terminal, or a workflow's `agent.answer` does.
 
 The host list (`GET /hosts`) carries `automation: { enabled, lease, pending }` on each session a
 person has allowed.
@@ -265,7 +275,7 @@ person has allowed.
 | `session_find_free` | read | sessions that are allowed, not held, with nothing waiting, in the state asked (`idle` AI CLI or empty `shell`) |
 | `session_dispatch_status` | read | a dispatch's state |
 | `session_send` · `session_screen` · `session_lease` · `session_release` | operate | as the routes above |
-| `session_start_agent` | operate; `bypass` needs admin | as the route above |
+| `session_start_agent` | operate; `bypass` and `planBypass` need admin | as the route above |
 
 | `session_automation_set` | operate | allows or stops automated input into one session, as the pane menu's switch does |
 | `session_create` | operate | opens a named native session, as a new terminal does, and returns its id |

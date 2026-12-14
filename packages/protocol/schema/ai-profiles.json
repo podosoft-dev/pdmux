@@ -44,6 +44,14 @@
               "--dangerously-skip-permissions"
             ],
             "mode": "bypass"
+          },
+          {
+            "args": [
+              "--permission-mode",
+              "plan",
+              "--allow-dangerously-skip-permissions"
+            ],
+            "mode": "planBypass"
           }
         ]
       },

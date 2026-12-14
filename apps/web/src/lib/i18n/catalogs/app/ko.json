@@ -1942,6 +1942,7 @@
       "permissionDefault": "프로그램 기본값",
       "permissionHint": "프로그램 기본값은 권한 플래그를 보내지 않으며, 프로그램이 평소대로 확인을 요청합니다.",
       "permissionLimited": "{program}에는 다른 권한 모드가 없습니다.",
+      "permissionPlanBypass": "이 모드에서는 계획하는 동안에도 대부분의 명령과 편집을 실행하기 전에 묻지 않습니다. 세션을 시작할 때 Claude Code 가 그렇게 알립니다. 계획을 첫 번째 선택지로 승인하면 그 세션은 더는 아무것도 묻지 않습니다.",
       "chooseProgramFirst": "먼저 프로그램을 고르세요.",
       "programNotReportedTag": "범위 안의 호스트가 보고하지 않음",
       "connectionChoose": "연결 고르기",
@@ -2040,7 +2041,8 @@
         "default": "평소처럼 묻기",
         "acceptEdits": "편집 허용",
         "plan": "계획 모드",
-        "bypass": "아무것도 묻지 않기"
+        "bypass": "아무것도 묻지 않기",
+        "planBypass": "계획 먼저, 승인하면 묻지 않기"
       },
       "level": {
         "info": "정보",
@@ -2773,6 +2775,7 @@
       "acceptEditsArgs": "편집 자동 허용 플래그",
       "planArgs": "계획 모드 플래그",
       "bypassArgs": "확인 생략(bypass) 플래그",
+      "planBypassArgs": "계획 승인 뒤 확인 생략 플래그",
       "permissionHint": "비우면 그 모드가 없는 프로그램입니다.",
       "processNames": "프로세스 이름",
       "processNamesHint": "쉼표로 구분합니다. 비우면 명령 이름을 씁니다.",

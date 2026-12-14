@@ -254,7 +254,8 @@
             "default",
             "acceptEdits",
             "plan",
-            "bypass"
+            "bypass",
+            "planBypass"
           ],
           "type": "string"
         },

@@ -44,6 +44,7 @@
     issueText,
     linesOf,
     nodeFields,
+    permissionHint,
     programChoices,
     sessionChoices,
     tagsOf,
@@ -395,7 +396,7 @@
         {#if chosen && !(modes as readonly string[]).includes(chosen)}<Select.Item value={chosen}>{valueLabel(spec.name, chosen)}</Select.Item>{/if}
       </Select.Content>
     </Select.Root>
-    <p class="text-muted-foreground text-xs" data-testid="workflow-permission-hint">{program && modes.length === 0 ? fmt(copy.sheet.permissionLimited, { program: program.label }) : copy.sheet.permissionHint}</p>
+    <p class="text-muted-foreground text-xs" data-testid="workflow-permission-hint">{permissionHint(chosen, program, copy)}</p>
   {:else if spec.widget === "schedule"}
     <ScheduleEditor {id} cron={text(value)} timezone={text(current.config.timezone) || undefined} disabled={!editable}
       onChange={(next) => { if (node) update({ ...node, config: withField(withField(node.config, "cron", next.cron), "timezone", next.timezone) }); }} />

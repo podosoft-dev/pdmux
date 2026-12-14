@@ -152,6 +152,20 @@ function sentIds(h: Harness): string[] {
 }
 
 describe("session dispatch gates", () => {
+  it("[TC-PDFLOW-071] starts in plan mode with bypass on offer only on an agent that knows the mode", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const planBypass = { ...start(A), request: { program: "claude", permissionMode: "planBypass" as const } };
+    h.state.agentVersion = "0.1.47";
+    expect(await refusal(h.service.submit(planBypass))).toBe("AGENT_TOO_OLD");
+    expect(await h.db.getRepository(SessionDispatch).count()).toBe(0);
+    h.state.agentVersion = "0.1.48";
+    const row = await h.service.submit(planBypass);
+    await h.drain();
+    const frame = h.frames.find((candidate) => candidate.type === "dispatch" && candidate.dispatch.commandId === row.id);
+    expect(agentDownstreamSchema.parse(frame)).toMatchObject({ type: "dispatch", dispatch: { action: "start", permissionMode: "planBypass" } });
+  });
+
   it("[TC-PDFLOW-056] starts in plan mode only on an agent that understands it, and refuses an older one before recording anything", async () => {
     const h = await harness();
     await allowed(h, A);

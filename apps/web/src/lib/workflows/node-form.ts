@@ -304,6 +304,18 @@ export function constraintText(field: WorkflowField, copy: Copy): string | null 
 }
 
 /**
+ * The line under the permission select. A program with no mode says so; plan first with
+ * bypass on offer says what its plan mode does not ask about (Claude Code's own start
+ * notice), since "plan" reads as "changes nothing yet" and here it is not held back by
+ * prompts; every other choice keeps the general line about the program default.
+ */
+export function permissionHint(chosen: string, program: { label: string; permissions: readonly string[] } | undefined, copy: Copy): string {
+  if (program && program.permissions.length === 0) return fmt(copy.sheet.permissionLimited, { program: program.label });
+  if (chosen === "planBypass") return copy.sheet.permissionPlanBypass;
+  return copy.sheet.permissionHint;
+}
+
+/**
  * An issue in the reader's language. The code decides the sentence; the field's own
  * constraint is added to a bare "not valid", since the code alone cannot say which bound
  * was crossed.

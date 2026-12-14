@@ -52,8 +52,8 @@ export class SessionStartDto extends SessionTargetDto {
   effort?: string;
 
   @IsOptional()
-  @IsIn(["default", "acceptEdits", "plan", "bypass"])
-  permissionMode?: "default" | "acceptEdits" | "plan" | "bypass";
+  @IsIn(["default", "acceptEdits", "plan", "bypass", "planBypass"])
+  permissionMode?: "default" | "acceptEdits" | "plan" | "bypass" | "planBypass";
 
   @IsOptional()
   @IsString()

@@ -37,7 +37,7 @@ import type {
   WorkflowScheduleInput,
 } from "@pdmux/mcp";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
-import { applyRunEdit, isTimeZone, parseWorkflow, storeSchedule, type RunEdit, type RunEditNode } from "@pdmux/core";
+import { applyRunEdit, asksBeforeNothing, isTimeZone, parseWorkflow, storeSchedule, type RunEdit, type RunEditNode } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
@@ -637,7 +637,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     input: { program: string; model?: string; effort?: string; permissionMode: AgentPermissionMode; cwd?: string; leaseId?: string },
   ): Promise<DispatchOutcome> {
     // A CLI that asks before nothing runs what any prompt says, injected ones included.
-    this.assertTier(input.permissionMode === "bypass" ? "admin" : "operate", "start an AI CLI in that mode");
+    this.assertTier(asksBeforeNothing(input.permissionMode) ? "admin" : "operate", "start an AI CLI in that mode");
     const { leaseId, ...request } = input;
     return this.dispatch("session_start_agent", ref, "start", request, leaseId);
   }

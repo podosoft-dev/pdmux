@@ -38,6 +38,7 @@ export function specOf(input: AiProgramDto): AiProgramSpec {
     acceptEditsArgs: clean(input.acceptEditsArgs),
     planArgs: clean(input.planArgs),
     bypassArgs: clean(input.bypassArgs),
+    planBypassArgs: clean(input.planBypassArgs),
     processNames: clean(input.processNames),
     listModels: clean(input.listModels),
     paste: input.paste === true,

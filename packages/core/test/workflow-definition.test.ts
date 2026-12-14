@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerKeys, WORKFLOW_ANSWER_KEY_LIMIT, approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
+import { answerKeys, asksBeforeNothing, WORKFLOW_ANSWER_KEY_LIMIT, approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
 
 const at = { x: 0, y: 0 };
 
@@ -155,6 +155,18 @@ describe('workflow definition', () => {
 		}));
 		expect(issues.find((issue) => issue.code === 'BYPASS_NOT_ALLOWED')?.nodeId).toBe('launch');
 		expect(issues.find((issue) => issue.nodeId === 'tests')).toMatchObject({ code: 'FIELD_INVALID', path: 'nodes[5].config.command' });
+	});
+
+	it('[TC-PDFLOW-071] plan first with bypass on offer needs allowBypass, as bypass does', () => {
+		const launch = (d: { nodes: Record<string, unknown>[] }): Record<string, unknown> => d.nodes.find((node) => node.id === 'launch')?.config as Record<string, unknown>;
+		const refused = issuesOf(mutate((d) => {
+			d.allowBypass = false;
+			launch(d).permissionMode = 'planBypass';
+		}));
+		expect(refused.map((issue) => [issue.code, issue.nodeId])).toEqual([['BYPASS_NOT_ALLOWED', 'launch']]);
+		expect(issuesOf(mutate((d) => { launch(d).permissionMode = 'planBypass'; }))).toEqual([]);
+		expect(issuesOf(mutate((d) => { d.allowBypass = false; launch(d).permissionMode = 'plan'; }))).toEqual([]);
+		expect([asksBeforeNothing('bypass'), asksBeforeNothing('planBypass'), asksBeforeNothing('plan'), asksBeforeNothing(undefined)]).toEqual([true, true, false, false]);
 	});
 
 	it('[TC-PDNOTIFY-032] a command may say it only checks, and only with a boolean', () => {

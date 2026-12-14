@@ -12,7 +12,7 @@ export interface DispatchRequest {
   program?: string;
   model?: string;
   effort?: string;
-  permissionMode?: "default" | "acceptEdits" | "plan" | "bypass";
+  permissionMode?: "default" | "acceptEdits" | "plan" | "bypass" | "planBypass";
   cwd?: string;
   timeoutMs?: number;
   /** `keys`: what to press, in order, before `text`. */

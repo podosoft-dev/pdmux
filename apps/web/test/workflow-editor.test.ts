@@ -16,7 +16,7 @@ import {
   removeNodes,
   setEdgeCondition,
 } from "../src/lib/workflows/graph";
-import { answerKeyNames, answerKeysOf, approvalLanguages, choicesOf, choicesText, conditionLabel, configWith, edgeConditionLabel, fieldLabel, fieldMessages, issueText, nodeFields, nodeSummary, paletteGroup, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
+import { answerKeyNames, answerKeysOf, approvalLanguages, choicesOf, choicesText, conditionLabel, configWith, edgeConditionLabel, fieldLabel, fieldMessages, issueText, nodeFields, nodeSummary, paletteGroup, permissionHint, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
 import { COLUMN_GAP, edgePrimacy, mainPath, NODE_WIDTH, ROW_GAP, roundedPath, routeEdges, routePoints, type EdgeRoute } from "../src/lib/workflows/layout";
 import { NODE_ICONS } from "../src/lib/workflows/node-icons";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
@@ -599,5 +599,36 @@ describe("[TC-PDFLOW-055] the import says it saves the workflow turned off", () 
   it("speaks of one workflow, as the sentence after it does", () => {
     // "Turn it on" follows, so the subject is one workflow.
     expect(english.workflows.importDialog.savedOff).toMatch(/^An imported workflow is saved turned off\. Turn it on/);
+  });
+});
+
+describe("[TC-PDFLOW-073] plan first with bypass on offer is its own mode in the editor", () => {
+  it("is a mode of the built-in Claude program, named in each language by what approving the plan does", async () => {
+    const { builtinSpec } = await import("../src/lib/workflows/programs");
+    expect(builtinSpec("claude")?.planBypassArgs).toEqual(["--permission-mode", "plan", "--allow-dangerously-skip-permissions"]);
+    expect(builtinSpec("codex")?.planBypassArgs).toEqual([]);
+    for (const catalog of [english, korean]) {
+      const modes = catalog.workflows.values.permissionMode as Record<string, string>;
+      // Its own label, not the plan's or the bypass's, and one that says the approval matters.
+      expect(modes.planBypass).toBeTruthy();
+      expect(new Set([modes.plan, modes.bypass, modes.planBypass]).size).toBe(3);
+      expect(modes.planBypass).toContain(catalog === english ? "after approval" : "승인하면");
+      const dialog = catalog.aiPrograms.dialog;
+      const nouns = new Set([dialog.planArgs, dialog.planBypassArgs].map((label) => label.split(" ").at(catalog === english ? 0 : -1)));
+      expect(nouns.size).toBe(1);
+    }
+  });
+
+  it("says under the select that its plan mode does not ask before commands, in each language", () => {
+    const claude = { label: "Claude Code", permissions: ["acceptEdits", "plan", "bypass", "planBypass"] };
+    for (const catalog of [english, korean]) {
+      const copy = catalog.workflows;
+      const hint = permissionHint("planBypass", claude, copy);
+      expect(hint).toBe(copy.sheet.permissionPlanBypass);
+      expect(hint).toContain(catalog === english ? "does not ask before most commands" : "명령과 편집을 실행하기 전에 묻지 않습니다");
+      // The other choices keep the general line; a program without modes still says so.
+      for (const chosen of ["", "plan", "bypass"]) expect(permissionHint(chosen, claude, copy)).toBe(copy.sheet.permissionHint);
+      expect(permissionHint("planBypass", { label: "Aider", permissions: [] }, copy)).toContain("Aider");
+    }
   });
 });

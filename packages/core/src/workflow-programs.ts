@@ -15,7 +15,7 @@ import type { WorkflowDefinition, WorkflowIssue } from './workflow-definition.js
 import { WORKFLOW_LAUNCH_PATTERN, WORKFLOW_PROGRAM_PATTERN } from './workflow-definition.js';
 
 /** The permission modes beyond the program's own default. */
-export const PROGRAM_PERMISSION_MODES = ['acceptEdits', 'plan', 'bypass'] as const;
+export const PROGRAM_PERMISSION_MODES = ['acceptEdits', 'plan', 'bypass', 'planBypass'] as const;
 export type ProgramPermissionMode = (typeof PROGRAM_PERMISSION_MODES)[number];
 
 /** What a workflow's editor needs to know about one program. */
@@ -96,6 +96,8 @@ export interface AiProgramSpec {
 	/** Arguments that start it in plan mode. Absent in a definition saved before plan mode existed. */
 	planArgs?: string[];
 	bypassArgs: string[];
+	/** Arguments that start it in plan mode with bypass on offer once the plan is approved. Absent before that mode existed. */
+	planBypassArgs?: string[];
 	/** Process names that mean this program is running; the command's base name when empty. */
 	processNames: string[];
 	/** Arguments that make it print its models, one per line. */
@@ -150,6 +152,7 @@ export function aiProgramProblems(spec: AiProgramSpec): AiProgramProblem[] {
 	words('acceptEditsArgs', spec.acceptEditsArgs, AI_PROGRAM_LIMITS.permissionArgs, false);
 	words('planArgs', spec.planArgs ?? [], AI_PROGRAM_LIMITS.permissionArgs, false);
 	words('bypassArgs', spec.bypassArgs, AI_PROGRAM_LIMITS.permissionArgs, false);
+	words('planBypassArgs', spec.planBypassArgs ?? [], AI_PROGRAM_LIMITS.permissionArgs, false);
 	words('listModels', spec.listModels, AI_PROGRAM_LIMITS.args, false);
 	if (spec.efforts.length > AI_PROGRAM_LIMITS.efforts || spec.efforts.some((level) => level.length > 32 || !WORKFLOW_LAUNCH_PATTERN.test(level))) add('efforts', 'AI_PROGRAM_VALUES_INVALID');
 	if (spec.models.length > AI_PROGRAM_LIMITS.models || spec.models.some((model) => model.length > AI_PROGRAM_LIMITS.model || !WORKFLOW_LAUNCH_PATTERN.test(model))) add('models', 'AI_PROGRAM_VALUES_INVALID');
@@ -169,9 +172,10 @@ export function hasScreenRules(spec: Pick<AiProgramSpec, 'readyPattern' | 'busyP
 }
 
 /** The arguments a definition adds for one permission mode. */
-export function permissionArgsOf(spec: Pick<AiProgramSpec, 'acceptEditsArgs' | 'planArgs' | 'bypassArgs'>, mode: ProgramPermissionMode): string[] {
+export function permissionArgsOf(spec: Pick<AiProgramSpec, 'acceptEditsArgs' | 'planArgs' | 'bypassArgs' | 'planBypassArgs'>, mode: ProgramPermissionMode): string[] {
 	if (mode === 'acceptEdits') return spec.acceptEditsArgs;
 	if (mode === 'plan') return spec.planArgs ?? [];
+	if (mode === 'planBypass') return spec.planBypassArgs ?? [];
 	return spec.bypassArgs;
 }
 

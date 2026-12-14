@@ -118,6 +118,11 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 				// Claude Code documents `plan` as a `--permission-mode` value (docs read 2026-12-13).
 				{ mode: 'plan', args: ['--permission-mode', 'plan'] },
 				{ mode: 'bypass', args: ['--dangerously-skip-permissions'] },
+				// Plan first, and let the plan's approval switch the session to bypass: with this
+				// flag, choice 1 of the plan dialog reads `Yes, and switch to BYPASS PERMISSIONS (no
+				// further prompts) for this session` (2.1.346, 2026-12-14). A host that never
+				// accepted bypass shows the bypass warning at start, as `bypass` does.
+				{ mode: 'planBypass', args: ['--permission-mode', 'plan', '--allow-dangerously-skip-permissions'] },
 			],
 			enterDelayMs: 250,
 			paste: true,

@@ -376,6 +376,8 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     await expect(read.gateway.sessionSend(ref, { text: "hi", submit: true })).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
     const operate = withSessions("operate");
     await expect(operate.gateway.sessionStart(ref, { program: "claude", permissionMode: "bypass" })).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
+    // [TC-PDFLOW-071] One answer to the plan question gets planBypass there too.
+    await expect(operate.gateway.sessionStart(ref, { program: "claude", permissionMode: "planBypass" })).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
     expect(operate.dispatcher.submit).not.toHaveBeenCalled();
     await operate.gateway.sessionStart(ref, { program: "claude", permissionMode: "acceptEdits" });
     const admin = withSessions("admin");

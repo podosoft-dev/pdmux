@@ -78,7 +78,7 @@ describe("[TC-PDFLOW-027] an organization's AI programs reach its agents", () =>
     ]);
     expect(catalog.map((program) => [program.id, program.source])).toEqual([["claude", "builtin"], ["codex", "override"], ["opencode", "builtin"], ["gemini", "builtin"], ["zed-ai", "custom"]]);
     expect(catalog[1]).toMatchObject({ label: "Codex (pinned)", effort: false, models: ["o3"], detects: true });
-    expect(catalog[0]).toMatchObject({ effort: true, efforts: ["low", "medium", "high", "xhigh", "max"], permissions: ["acceptEdits", "plan", "bypass"] });
+    expect(catalog[0]).toMatchObject({ effort: true, efforts: ["low", "medium", "high", "xhigh", "max"], permissions: ["acceptEdits", "plan", "bypass", "planBypass"] });
     expect(catalog[3]).toMatchObject({ id: "gemini", startable: false });
     expect(catalog[4]).toMatchObject({ detects: false, startable: true });
   });
@@ -157,6 +157,19 @@ describe("[TC-PDFLOW-028] a start the program cannot take is refused when the wo
       await db.destroy();
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("[TC-PDFLOW-073] plan first with bypass on offer reaches the agent as a mode of its own", () => {
+  it("[TC-PDFLOW-073] sends a definition's arguments for it, and the built-in Claude's", async () => {
+    const { programs } = service();
+    await programs.create(ORG, input({ planArgs: ["--plan"], planBypassArgs: ["--plan", "--may-bypass"] }));
+    const config = buildAgentConfig(FLEET_SETTING_DEFAULTS, [], [], undefined, await programs.profiles(ORG));
+    expect(agentConfigSchema.parse(config).aiProfiles[0]?.launch?.permission).toContainEqual({ mode: "planBypass", args: ["--plan", "--may-bypass"] });
+    const [aider] = programCatalog((await programs.list(ORG)).map((row) => row.spec)).filter((program) => program.id === "aider");
+    expect(aider?.permissions).toEqual(["plan", "bypass", "planBypass"]);
+    const claude = AI_PROFILES.find((profile) => profile.id === "claude");
+    expect(claude?.launch?.permission?.find((entry) => entry.mode === "planBypass")?.args).toEqual(["--permission-mode", "plan", "--allow-dangerously-skip-permissions"]);
   });
 });
 

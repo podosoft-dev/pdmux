@@ -1247,7 +1247,8 @@ export const LAUNCH_VALUE_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
  *
  * - `send` pastes `text` into an AI CLI and, with `submit`, presses Enter.
  * - `start` starts `program` in an empty shell with the model, effort and permission
- *   mode given, and waits until it is ready for a prompt.
+ *   mode given, and waits until it is ready for a prompt. `planBypass` starts it in plan
+ *   mode with bypass on offer: approving the plan can switch the session to bypass.
  * - `screen` returns the session's screen as plain text.
  * - `keys` answers an AI CLI that is `waiting`: it presses `keys` in order, then types
  *   `text` (pasted where the CLI takes a paste) and, with `submit`, presses Enter. It
@@ -1276,7 +1277,7 @@ export const agentDispatchSchema = z.object({
 	program: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
 	model: z.string().max(128).regex(LAUNCH_VALUE_PATTERN).optional(),
 	effort: z.string().max(32).regex(LAUNCH_VALUE_PATTERN).optional(),
-	permissionMode: z.enum(['default', 'acceptEdits', 'plan', 'bypass']).default('default'),
+	permissionMode: z.enum(['default', 'acceptEdits', 'plan', 'bypass', 'planBypass']).default('default'),
 	/** `keys`: the keys to press, in order, before `text`. */
 	keys: z.array(z.enum(DISPATCH_KEYS)).max(32).default([]),
 	/** Where `start` runs the program; absent keeps the shell's directory. */

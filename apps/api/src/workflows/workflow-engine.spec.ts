@@ -706,6 +706,54 @@ describe("[TC-PDFLOW-056] an agent.start in plan mode", () => {
   });
 });
 
+describe("[TC-PDFLOW-071] an agent.start that plans first with bypass on offer", () => {
+  const flow = (extra: Json = { allowBypass: true }): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", permissionMode: "planBypass" } },
+    ],
+    [["start", "pick"], ["pick", "launch"]],
+    extra,
+  );
+
+  it("takes the same permission as bypass: allowBypass, saved by an administrator", async () => {
+    const h = await harness();
+    expect(await codeOf(h.service.create(ORG, OWNER, flow({})))).toBe("WORKFLOW_INVALID");
+    expect(await codeOf(h.service.create(ORG, MEMBER, flow()))).toBe("FLEET_ADMIN_REQUIRED");
+    expect(requiredTier({ type: "agent.start", config: { permissionMode: "planBypass" } })).toBe("admin");
+  });
+
+  it("fails at once on an agent from before the mode, and starts it on one that knows it", async () => {
+    const old = await harness();
+    (old.hosts[0] as FakeHost).agentVersion = "0.1.47";
+    const { runId } = await started(old, flow());
+    expect((await old.steps(runId)).get("launch")).toMatchObject({ status: "failed", code: "AGENT_TOO_OLD" });
+    expect(old.dispatch.submits).toHaveLength(0);
+
+    const h = await harness();
+    (h.hosts[0] as FakeHost).agentVersion = "0.1.48-dev.2+gabc";
+    await started(h, flow());
+    expect(h.dispatch.submits[0]?.request).toStrictEqual({ program: "claude", permissionMode: "planBypass" });
+  });
+
+  it("refuses a run edit that sets it to somebody who may not change the fleet", async () => {
+    const h = await harness();
+    const gate = definition(
+      [
+        { id: "gate", type: "approval", config: { title: "Go?", options: [{ id: "go", label: "Go" }] } },
+        { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+        { id: "launch", type: "agent.start", config: { program: "claude", permissionMode: "default" } },
+      ],
+      [["start", "gate"], ["gate", "pick", "go"], ["pick", "launch"]],
+      { allowBypass: true },
+    );
+    const { runId } = await started(h, gate);
+    const revision = (await h.run(runId)).revision;
+    const node = { config: { program: "claude", permissionMode: "planBypass" } };
+    expect(await codeOf(h.service.editRun(ORG, runId, { ...OWNER, canManage: false }, { revision, action: "update", nodeId: "launch", node }))).toBe("FLEET_ADMIN_REQUIRED");
+  });
+});
+
 describe("[TC-PDFLOW-003] a run keeps the version it started with", () => {
   it("finishes on its version after the workflow is saved again, and export then import gives the same definition", async () => {
     const h = await harness();

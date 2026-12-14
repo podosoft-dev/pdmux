@@ -17,6 +17,8 @@ export const AGENT_FLOOR = {
   dispatchKeys: "0.1.47-0",
   /** `dispatch` `permissionMode: "plan"`. */
   planMode: "0.1.47-0",
+  /** `dispatch` `permissionMode: "planBypass"`. */
+  planBypassMode: "0.1.48-0",
   /** `exec` with `stdin`. */
   execStdin: "0.1.47-0",
 } as const;
@@ -43,5 +45,6 @@ export function agentTooOldMessage(floor: AgentFloor): string {
 export function dispatchFloor(action: string, request: { permissionMode?: string }): AgentFloor | null {
   if (action === "keys" || action === "interrupt") return "dispatchKeys";
   if (action === "start" && request.permissionMode === "plan") return "planMode";
+  if (action === "start" && request.permissionMode === "planBypass") return "planBypassMode";
   return null;
 }

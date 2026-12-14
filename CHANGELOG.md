@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `agent.start`, the REST and MCP start and an organization's AI program take a `planBypass`
+  permission mode: the built-in Claude Code starts in plan mode, and approving the plan with the
+  dialog's first choice switches the session to bypass. It needs what `bypass` needs (`allowBypass`
+  saved by a fleet administrator, an administrator owner, an admin token) and an agent of 0.1.48
+  or newer; an older one fails the step at once with `AGENT_TOO_OLD`.
 - A cancelled run's page lists each session the cancel did not stop (an older session engine, an
   offline host, automated input off, a session another run held, a stop key that went unanswered),
   with its host, a sentence saying the CLI may still be working, and a way to open that terminal.

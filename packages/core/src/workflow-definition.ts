@@ -133,11 +133,22 @@ export interface WorkflowNodeSpec {
 
 /**
  * How `agent.start` lets the CLI act: its own default, accept edits, plan first (it
- * writes a plan and asks before changing anything), or ask before nothing (`bypass`).
- * Mirrors the protocol's `dispatch.permissionMode`.
+ * writes a plan and asks before changing anything), ask before nothing (`bypass`), or
+ * plan first with bypass on offer (`planBypass`: approving the plan with the dialog's
+ * first choice switches the session to bypass). Mirrors the protocol's
+ * `dispatch.permissionMode`.
  */
-export const WORKFLOW_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypass'] as const;
+export const WORKFLOW_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypass', 'planBypass'] as const;
 export type WorkflowPermissionMode = (typeof WORKFLOW_PERMISSION_MODES)[number];
+
+/**
+ * Whether a mode can end with the CLI asking before nothing. `planBypass` asks about the
+ * plan, and one answer to that question turns every later question off, so it takes the
+ * same permission as `bypass`.
+ */
+export function asksBeforeNothing(mode: unknown): boolean {
+	return mode === 'bypass' || mode === 'planBypass';
+}
 
 /**
  * The keys an `agent.answer` may press. Mirrors the protocol's `DISPATCH_KEYS`, a closed
@@ -984,7 +995,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId !== undefined && node.config.session !== undefined) {
 			issues.add(path, 'FIELD_INVALID', `${node.type} names a host or a session, not both`, at);
 		}
-		if (node.type === 'agent.start' && node.config.permissionMode === 'bypass' && definition.allowBypass !== true) {
+		if (node.type === 'agent.start' && asksBeforeNothing(node.config.permissionMode) && definition.allowBypass !== true) {
 			issues.add(`${path}.permissionMode`, 'BYPASS_NOT_ALLOWED', 'Starting a CLI that asks before nothing needs allowBypass on the workflow', at);
 		}
 		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);
