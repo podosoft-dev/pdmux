@@ -1,6 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test } from "../helpers/pdmux-test";
 import { expectControlsInside, expectOnScreen, expectScrollable, expectViewportBound } from "../helpers/geometry";
+import { tickUntil } from "../helpers/fake-clock";
 import { ready } from "../helpers/hydration";
 import { clickUntil } from "../helpers/pdmux-hydration";
 import { collapseSidebar, openSidebar } from "../helpers/shell";
@@ -110,6 +111,32 @@ async function storedSlots(request: APIRequestContext): Promise<string> {
   };
   const layout = prefs.layouts?.find((entry) => entry.isDefault) ?? prefs.layouts?.[0];
   return JSON.stringify(layout?.payload?.slots ?? []);
+}
+
+/** The slice of a saved layout the persistence waits below read. */
+interface SavedLayout {
+  payload?: {
+    cards?: Record<string, { open?: boolean } | undefined>;
+    dockOpen?: boolean;
+    dockRefsHidden?: boolean;
+    dockDetailHeight?: number | null;
+  };
+}
+
+/**
+ * Resolve when the page's debounced layout write reaches the server with a payload that
+ * `accepts`. Register it BEFORE the click that causes the write, then await it where a
+ * reload or the end of the test needs the write to have landed. It replaces a fixed sleep
+ * longer than the debounce: the wait is for the write itself, matched on what it carries,
+ * so an earlier write that is still in flight cannot stand in for the one being waited on.
+ */
+function layoutSaved(page: Page, accepts: (saved: NonNullable<SavedLayout["payload"]>) => boolean): Promise<unknown> {
+  return page.waitForResponse((response) => {
+    const request = response.request();
+    if (request.method() !== "PUT" || !/\/api\/prefs\/layouts\//.test(response.url()) || !response.ok()) return false;
+    const body = request.postDataJSON() as SavedLayout | null;
+    return body?.payload ? accepts(body.payload) : false;
+  });
 }
 
 /**
@@ -270,11 +297,13 @@ test.describe.serial("pdmux dashboard", () => {
     // 0.17.21: every card starts folded and the user opens what they need. The fixture user
     // may have opened it in an earlier run, so start from folded either way.
     if ((await card.getAttribute("data-pdmux-collapsed")) === "false") {
+      const folded = layoutSaved(page, (saved) => saved.cards?.[hostId ?? ""]?.open !== true);
       await card.locator("[data-pdmux-fold]").click();
-      await page.waitForTimeout(1500);
+      await folded;
     }
     await expect(card).toHaveAttribute("data-pdmux-collapsed", "true");
 
+    const opened = layoutSaved(page, (saved) => saved.cards?.[hostId ?? ""]?.open === true);
     await card.locator("[data-pdmux-fold]").click();
     await expect(card).toHaveAttribute("data-pdmux-collapsed", "false");
     const before = await card.locator("[data-pdmux-sessions] > li").count();
@@ -283,7 +312,7 @@ test.describe.serial("pdmux dashboard", () => {
     // Written per host to the server, so another device (and this reload) agrees. The
     // trap this guards is `sanitizeCardPrefs` dropping a key it does not know: the card
     // opens on screen, the row is written, and the reload quietly comes back folded.
-    await page.waitForTimeout(1500);
+    await opened;
     await ready(page, "/terminals");
     const same = page.locator(`[data-pdmux-host='${hostId}']`);
     await expect(same).toHaveAttribute("data-pdmux-collapsed", "false");
@@ -293,9 +322,10 @@ test.describe.serial("pdmux dashboard", () => {
     // exactly what was there — if the fold wrote through the widget switches, this count would drop.
     await same.locator("[data-pdmux-fold]").click();
     await expect(same).toHaveAttribute("data-pdmux-collapsed", "true");
+    const reopened = layoutSaved(page, (saved) => saved.cards?.[hostId ?? ""]?.open === true);
     await same.locator("[data-pdmux-fold]").click();
     await expect(same.locator("[data-pdmux-sessions] > li")).toHaveCount(before);
-    await page.waitForTimeout(1200);
+    await reopened;
   });
 
   test("[TC-PDUI-136] the refs panel sits beside the graph and never lengthens the page", async ({
@@ -393,9 +423,10 @@ test.describe.serial("pdmux dashboard", () => {
 
     // Hiding it is the deliberate act, and the choice is the user's, so it survives a
     // reload (debounced write).
+    const hidden = layoutSaved(page, (saved) => saved.dockRefsHidden === true);
     await page.locator("[data-testid='dock-refs']").click();
     await expect(panel).toHaveCount(0);
-    await page.waitForTimeout(1500);
+    await hidden;
     await ready(page, "/terminals");
     await expect(page.locator("[data-pdmux-refs]")).toHaveCount(0);
 
@@ -405,8 +436,9 @@ test.describe.serial("pdmux dashboard", () => {
 
     // Restore the default (shown) and close the dock, so the next run — and the next
     // person to open this screen — starts where everyone else does.
+    const closed = layoutSaved(page, (saved) => saved.dockOpen === false);
     await page.locator("[data-testid='toggle-dock']").click();
-    await page.waitForTimeout(1200);
+    await closed;
   });
 
   test("[TC-PDUI-235] the default dock with its refs panel open still shows every subject", async ({ page, request }, testInfo) => {
@@ -448,8 +480,9 @@ test.describe.serial("pdmux dashboard", () => {
       expect(row.title).toMatch(/ · [0-9a-f]{7}$/);
     }
 
+    const closed = layoutSaved(page, (saved) => saved.dockOpen === false);
     await page.locator("[data-testid='toggle-dock']").click();
-    await page.waitForTimeout(1200);
+    await closed;
   });
 
   test("[TC-PDUI-144] clicking the open commit row closes its detail", async ({ page, request }) => {
@@ -744,14 +777,15 @@ test.describe.serial("pdmux dashboard", () => {
     const box = await handle.boundingBox();
     expect(box).not.toBeNull();
     if (!box) return;
+    const heightSaved = layoutSaved(page, (saved) => typeof saved.dockDetailHeight === "number");
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2, box.y - 90, { steps: 6 });
     await page.mouse.up();
 
     const resized = await detail.evaluate((el) => Math.round(el.getBoundingClientRect().height));
-    // Wait out the debounced write, then come back to a fresh document.
-    await page.waitForTimeout(1500);
+    // Wait for the debounced write to land, then come back to a fresh document.
+    await heightSaved;
     await ready(page, "/terminals");
     await rows.nth(1).click();
     await expect(detail).toBeVisible();
@@ -1612,6 +1646,10 @@ test("[TC-PDUI-207] gives up on an unanswerable listing instead of asking foreve
   });
 
   await resetDock(page.request);
+  // The client's budget is FILE_POLL_ATTEMPTS (8) polls FILE_POLL_DELAY_MS (600 ms) apart.
+  // The fake clock runs that wait out in steps of the product's own delay rather than in
+  // real time; it is installed before the first navigation so every timer is the fake one.
+  await page.clock.install();
   await page.goto("/terminals");
   await page.waitForSelector("[data-testid='commit-dock']");
   await page.locator(".pdmux-graph-row").first().click();
@@ -1619,14 +1657,17 @@ test("[TC-PDUI-207] gives up on an unanswerable listing instead of asking foreve
   await page.locator("[data-testid='detail-tab-tree']").click();
 
   // It says so rather than spinning: that sentence IS the end state.
-  await expect(page.locator("[data-pdmux-tree-state='unavailable']")).toBeVisible({ timeout: 20_000 });
+  await tickUntil(page, () => expect(page.locator("[data-pdmux-tree-state='unavailable']")).toBeVisible({ timeout: 200 }), { step: 600, timeout: 20_000 });
   const afterGivingUp = treeCalls;
   // The budget is 8 attempts. A handful more would be a slow poll; a hundred is the bug.
   expect(afterGivingUp, "the client polled past its budget").toBeLessThanOrEqual(12);
 
   // ⚠ AND IT STAYS GIVEN UP. This is the half that ran away: the state change that
   // ended the wait used to re-enter the effect and start the whole budget again.
-  await page.waitForTimeout(6000);
+  // Six seconds of fake time fire every timer the page holds, ten times the poll delay, and
+  // the real pause lets a request they started reach the route handler before it is counted.
+  await page.clock.runFor(6_000);
+  await page.waitForTimeout(300);
   expect(treeCalls, "asking resumed after it had given up").toBe(afterGivingUp);
 });
 

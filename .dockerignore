@@ -9,6 +9,10 @@ apps/desktop/resources/services
 apps/desktop/resources/.stage-*
 apps/desktop/release
 apps/desktop/release-agent
+# Built web output and its desktop twin: the dev image runs `vite dev` and the release
+# images build their own, so neither is read (660 MB + 658 MB in a used checkout).
+apps/web/build
+apps/web/build-desktop
 .git
 *.log
 

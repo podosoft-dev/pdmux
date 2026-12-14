@@ -2,6 +2,7 @@ import { devices, type Page } from "@playwright/test";
 import { expect, test } from "../helpers/pdmux-test";
 import { readLayout, writeLayout } from "../helpers/pdmux-layout";
 import { boxFacts, expectOnScreen } from "../helpers/geometry";
+import { tickUntil } from "../helpers/fake-clock";
 import { agentDownstreamSchema, agentUpstreamSchema, commitDetailSchema, gitTreeSchema, gitBlobSchema, workingDiffSchema } from "@pdmux/protocol";
 import { WebSocket } from "ws";
 import { UNCOMMITTED } from "@pdmux/core";
@@ -154,20 +155,27 @@ for (const surface of ["docked", "detached"] as const) {
   });
 }
 
+/** The product's periodic read, `GIT_REFRESH_MS` (5 s), plus half a second of margin. */
+const PAST_ONE_REFRESH = 5_500;
+/** A read the route handler has not counted yet is a few milliseconds away; let it land. */
+const ROUTE_SETTLE = 300;
+
 test("[TC-PDGIT-052] periodic refresh reads data that arrives after its timestamp", async ({ page }) => {
   const state = await mockGit(page);
+  await page.clock.install();
   await page.goto(`/git/h1/${state.graph.repo.id}`);
   await expect(page.locator(`[data-pdmux-sha='${OLD_SHA}']`)).toBeVisible();
   state.graph = graphSnapshot(repository({ lastSnapshotAt: "2026-09-07T01:00:00.000Z" }));
-  await expect(page.getByTestId("dock-freshness")).toHaveAttribute("title", state.graph.repo.lastSnapshotAt ?? "", { timeout: 12_000 });
+  await tickUntil(page, () => expect(page.getByTestId("dock-freshness")).toHaveAttribute("title", state.graph.repo.lastSnapshotAt ?? "", { timeout: 300 }));
   // Ingest can publish the timestamp before the graph. Do not freeze on that timestamp.
   state.graph = graphSnapshot({ ...state.graph.repo, headSha: NEW_SHA });
-  await expect(page.locator(`[data-pdmux-sha='${NEW_SHA}']`)).toBeVisible({ timeout: 12_000 });
+  await tickUntil(page, () => expect(page.locator(`[data-pdmux-sha='${NEW_SHA}']`)).toBeVisible({ timeout: 300 }));
   expect(state.collects).toBe(0);
 });
 
 test("[TC-PDGIT-052] an open working diff refreshes and clears when the tree is clean", async ({ page }) => {
   const state = await mockGit(page);
+  await page.clock.install();
   state.graph = graphSnapshot(repository({ dirtyCount: 1, hasWorkingDiff: true }));
   state.working = workingDiffSchema.parse({ unstaged: [{ path: "old.ts", status: "M", lines: ["+old"] }] });
   await page.goto(`/git/h1/${state.graph.repo.id}`);
@@ -175,10 +183,10 @@ test("[TC-PDGIT-052] an open working diff refreshes and clears when the tree is 
   await expect(page.getByTestId("detail-tab-tree")).toHaveCount(0);
   await expect(page.locator("[data-pdmux-tabpanel='changes']")).toContainText("old.ts");
   state.working = workingDiffSchema.parse({ unstaged: [{ path: "new.ts", status: "M", lines: ["+new"] }] });
-  await expect(page.locator("[data-pdmux-tabpanel='changes']")).toContainText("new.ts", { timeout: 12_000 });
+  await tickUntil(page, () => expect(page.locator("[data-pdmux-tabpanel='changes']")).toContainText("new.ts", { timeout: 300 }));
   state.working = null;
   state.graph = graphSnapshot(repository());
-  await expect(page.locator("[data-pdmux-tabpanel='changes']").getByText("new.ts")).toHaveCount(0, { timeout: 12_000 });
+  await tickUntil(page, () => expect(page.locator("[data-pdmux-tabpanel='changes']").getByText("new.ts")).toHaveCount(0, { timeout: 300 }));
   await expect(page.locator(`[data-pdmux-sha='${UNCOMMITTED}']`)).toHaveCount(0);
   await expect(page.locator(`[data-pdmux-sha='${OLD_SHA}']`)).toBeVisible();
 });
@@ -205,6 +213,7 @@ test("[TC-PDGIT-052] offline and timeout outcomes keep the last graph and allow 
 
 test("[TC-PDGIT-052] hidden browser documents stop reading and resume immediately", async ({ page }) => {
   const state = await mockGit(page);
+  await page.clock.install();
   await page.goto(`/git/h1/${state.graph.repo.id}`);
   await expect(page.locator(`[data-pdmux-sha='${OLD_SHA}']`)).toBeVisible();
   await page.evaluate(() => {
@@ -213,7 +222,10 @@ test("[TC-PDGIT-052] hidden browser documents stop reading and resume immediatel
   });
   await page.waitForTimeout(200);
   const reads = state.reads;
-  await page.waitForTimeout(5_500);
+  // Fake time past one refresh period fires every timer the page holds, so a read that a
+  // hidden document should not make has every chance to happen.
+  await page.clock.runFor(PAST_ONE_REFRESH);
+  await page.waitForTimeout(ROUTE_SETTLE);
   expect(state.reads).toBe(reads);
   state.graph = graphSnapshot(repository({ headSha: NEW_SHA }));
   await page.evaluate(() => {
@@ -225,6 +237,7 @@ test("[TC-PDGIT-052] hidden browser documents stop reading and resume immediatel
 
 test("[TC-PDGIT-052] a stacked dock reads only on the Git tab", async ({ page }) => {
   const state = await mockGit(page);
+  await page.clock.install();
   await page.setViewportSize({ width: 390, height: 844 });
   await inDock(page, state, async () => {
     // Git is a switch in the phone's terminal header now, not a tab (2026-12 redesign).
@@ -236,7 +249,8 @@ test("[TC-PDGIT-052] a stacked dock reads only on the Git tab", async ({ page })
     await expect(git).toHaveAttribute("aria-pressed", "false");
     await page.waitForTimeout(200);
     const reads = state.reads;
-    await page.waitForTimeout(5_500);
+    await page.clock.runFor(PAST_ONE_REFRESH);
+    await page.waitForTimeout(ROUTE_SETTLE);
     expect(state.reads).toBe(reads);
     state.graph = graphSnapshot({ ...state.graph.repo, headSha: NEW_SHA });
     await git.click();
