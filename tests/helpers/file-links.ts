@@ -1,7 +1,7 @@
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect, workerSession } from "./pdmux-test";
 import { readLayout, writeLayout, type SavedLayout } from "./pdmux-layout";
-import { ready } from "./hydration";
+import { ready } from "./pdmux-hydration";
 import { showPhoneView } from "./shell";
 
 /**

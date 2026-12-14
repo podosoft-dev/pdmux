@@ -1,6 +1,8 @@
 import { devices, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
+import { openApprovalInbox } from "../helpers/attention";
+import { fetchRoute } from "../helpers/pdmux-route";
 
 /**
  * An approval's time limit and reminders, as a person meets them (docs/WORKFLOWS.md "Time limit
@@ -91,7 +93,7 @@ async function whole(locator: Locator): Promise<{ cutX: boolean; cutY: boolean; 
 async function remindedInbox(page: Page, runId: string): Promise<void> {
   await page.route((url) => url.pathname === "/api/workflows/approvals", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     const body = (await response.json()) as { approvals: Array<{ runId: string; reminders?: unknown }> };
     for (const approval of body.approvals) if (approval.runId === runId) approval.reminders = { sent: 1, of: 3 };
     await route.fulfill({ response, json: body });
@@ -106,8 +108,7 @@ async function expectTimedCard(page: Page, request: APIRequestContext, runId: st
   expect(real?.deadlineAt).toBeTruthy();
 
   await remindedInbox(page, runId);
-  await ready(page, "/workflows");
-  await page.getByTestId("workflow-inbox").click();
+  await openApprovalInbox(page, width);
   const card = page.getByTestId("workflow-inbox-panel").locator(`[data-testid="workflow-approval"][data-run-id="${runId}"]`);
   await expect(card).toBeVisible();
   const notes = card.getByTestId("workflow-approval-time");

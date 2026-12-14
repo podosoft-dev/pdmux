@@ -1,6 +1,6 @@
 import { devices, type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 
 /**
  * A run's clean-up: after the run fails, its clean-up graph runs in the same run, and the run

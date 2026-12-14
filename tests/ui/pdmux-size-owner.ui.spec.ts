@@ -1,6 +1,6 @@
 import { devices, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { expect, test } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { readLayout, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
 import { ensureWorkerSession, workerSessionSlot } from "../helpers/worker-session";
 

@@ -17,7 +17,7 @@ export type WouldSendView =
   | { kind: "http"; method: string; path: string; body: string | null; truncated: boolean }
   | { kind: "issue"; key: string; addLabels: string[]; removeLabels: string[]; assignee: string | null; status: string | null; comment: string | null; truncated: boolean }
   | { kind: "notify"; title: string; message: string; level: string; truncated: boolean }
-  | { kind: "save"; folder: string; files: Array<{ path: string; size: number }>; skipped: Array<{ name: string; reason: IssueSaveSkipReason }>; truncated: boolean }
+  | { kind: "save"; folder: string; files: Array<{ path: string; size: number | null }>; skipped: Array<{ name: string; reason: IssueSaveSkipReason }>; truncated: boolean }
   | { kind: "claim"; action: "set" | "release"; repo: string | null; issue: string | null; branch: string | null; paths: string[]; stage: string | null; truncated: boolean };
 
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
@@ -47,7 +47,7 @@ export function wouldSendOf(output: Record<string, unknown> | null): WouldSendVi
       if (folder === null) return null;
       const files = (Array.isArray(kept.files) ? kept.files : []).flatMap((entry: unknown) => {
         const file = entry as { path?: unknown; size?: unknown } | null;
-        return typeof file?.path === "string" && typeof file.size === "number" ? [{ path: file.path, size: file.size }] : [];
+        return typeof file?.path === "string" && (typeof file.size === "number" || file.size === null) ? [{ path: file.path, size: file.size }] : [];
       });
       const skipped = (Array.isArray(kept.skipped) ? kept.skipped : []).flatMap((entry: unknown) => {
         const item = entry as { name?: unknown; reason?: unknown } | null;
@@ -132,7 +132,7 @@ export function wouldSendRows(view: WouldSendView, copy: Copy): WouldSendRow[] {
       break;
     case "save":
       add("folder", words.folder, view.folder);
-      add("files", words.files, view.files.map((file) => `${file.path} (${humanSize(file.size)})`).join("\n"), true);
+      add("files", words.files, view.files.map((file) => `${file.path} (${file.size === null ? copy.dryRun.sizeUnknown : humanSize(file.size)})`).join("\n"), true);
       add("left", words.left, view.skipped.map((item) => `${item.name}: ${fmt(copy.saved.reason[item.reason], { count: 1 })}`).join("\n"), true);
       break;
     case "claim":

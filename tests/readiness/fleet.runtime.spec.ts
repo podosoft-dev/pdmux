@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { reserveLoopbackPort } from "../../apps/desktop/src/stack-manager";
 import { test, expect, json, type ReadinessRuntime } from "./fixture";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { publicHttp } from "./public-http";
 
 interface Host { id: string; label: string; online: boolean; connected: boolean; }

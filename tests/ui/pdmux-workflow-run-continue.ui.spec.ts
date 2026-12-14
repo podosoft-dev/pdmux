@@ -1,6 +1,7 @@
 import { devices, type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
+import { fetchRoute } from "../helpers/pdmux-route";
 
 /**
  * Continuing an ended run from one of its steps: a quiet button among the step's own, a
@@ -143,7 +144,7 @@ async function continueFlow(page: Page, runId: string, width: number, touch: boo
   if (slowRead) {
     await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
       if (!slow || route.request().method() !== "GET") return route.fallback();
-      const response = await route.fetch();
+      const response = await fetchRoute(route);
       await new Promise((resolve) => setTimeout(resolve, 2_500));
       await route.fulfill({ response });
     });
@@ -239,7 +240,7 @@ const HELD = { hostId: "00000000-0000-4000-8000-0000000c0de1", hostLabel: "build
 async function sessionConfirm(page: Page, request: APIRequestContext, runId: string, workflowId: string, width: number): Promise<void> {
   await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     const body = (await response.json()) as { run: { status: string; finishedAt?: string | null; steps: Array<Record<string, unknown>> } };
     const at = new Date().toISOString();
     const base = { attempt: 1, branch: "success", waitingFor: null, deadlineAt: null, decision: null, started: true, createdAt: at, startedAt: at, finishedAt: at, code: null, message: null };

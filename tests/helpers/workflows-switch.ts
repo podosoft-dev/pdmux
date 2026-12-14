@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { fetchRoute } from "./pdmux-route";
 
 /**
  * Show the shell as if the server's `workflowsEnabled` switch were `on`, without writing it.
@@ -23,7 +24,7 @@ export async function mockWorkflowsSwitch(page: Page, on: boolean): Promise<void
       const request = route.request();
       const data = request.url().includes("__data.json");
       if (!data && request.resourceType() !== "document") return route.fallback();
-      const response = await route.fetch();
+      const response = await fetchRoute(route);
       const body = await response.text();
       let rewritten = body;
       if (data) {

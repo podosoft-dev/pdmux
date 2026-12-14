@@ -1,6 +1,6 @@
 import { devices, type Page } from "@playwright/test";
 import { expect, test, workerSession } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
 import { readLayout, seedSoloPane, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
 import { inAnyLanguage, text } from "../helpers/catalogue";

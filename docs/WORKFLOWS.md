@@ -403,12 +403,15 @@ against either tracker by changing only the connection.
   never retried by itself. At most two saves per organisation, and at most four in the whole API process whatever the organisations, hold their files at once; the rest wait inside their
   own time limit. At its deadline a save's transfer is cancelled (the agent removes the file it staged) and its place is
   freed when the cancel returns or after 5 seconds, whichever comes first.
+  The files of a save are held whole in memory while it runs (up to about 51 MiB each), and a save freed at its deadline keeps its buffers until the agent's call returns, so the bound of two per organisation and four in the process limits places, not bytes.
   A save that fails leaves its folder on the host, empty or with the files it had written, and nothing removes it.
   - *Who may save.* Saving writes to a host as `host.exec` does and is held to the same thing: the run's owner
     must be an operator (`operate`), checked again at every step. Neither has a switch of its own or a check when
     the workflow is saved. The editor says so beside the switch.
-  - *In a dry run* (§5.6) the issue is read and its attachments fetched as in a run, and nothing is written to the
-    host: the step says what it would have saved (`wouldSend` of kind `save`) and has no `saved`.
+  - *In a dry run* (§5.6) the issue is read as in a run, and nothing is downloaded and nothing is written to the
+    host: the step lists the attachments it would have fetched with the sizes the tracker declares (`size` is `null`, shown as
+    *size not known*, where it declares none; GitHub declares none) and takes no save place. It says what it would have saved
+    (`wouldSend` of kind `save`) and has no `saved` sentence.
   - *Where an attachment may come from* is decided by the connection, never by the tracker's answer, and is
     written in one place (`ATTACHMENT_REDIRECT_HOSTS` in `issue-save.ts`). `https` only. GitHub on github.com:
     its own pages (`https://github.com/user-attachments/...`), then a redirect to `objects.githubusercontent.com`
@@ -1446,7 +1449,7 @@ webhook body that says `dryRun` is a body, not an option).
   its attachments (to know what it would write and how big), then writes nothing to the host: no
   transfer is started and no folder is made. Its output is the issue as read, so later steps can use
   it, with `saved` and `skipped` as a real save would have answered them (the folder, `issue.md`'s
-  path, each file's path and size: pdmux decides these, the host does not), plus `sent: false` and
+  path, each file's path and, for an attachment, the size the tracker declares or `null`: pdmux decides these, the host does not), plus `sent: false` and
   `wouldSend`. A template that reads `nodes.<id>.output.saved.folder` reads the same in a dry run;
   nothing is at that path on the host. Every check a real save makes before it reads (the folder,
   the host's capability, the run owner's tier) is made in a dry run too.

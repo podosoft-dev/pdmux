@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { mockHost, type MockHost } from "../helpers/fleet";
 import { mockAppearance } from "../helpers/appearance";
 

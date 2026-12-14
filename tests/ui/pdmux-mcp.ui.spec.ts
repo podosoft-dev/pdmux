@@ -1,5 +1,5 @@
 import { expect, test } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 
 /**
  * Connecting a coding CLI to a host.

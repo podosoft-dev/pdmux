@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { openSidebar } from "../helpers/shell";
 import { inAnyLanguage, text } from "../helpers/catalogue";
 
@@ -42,10 +42,10 @@ test("[TC-PDFLOW-013] the list makes a workflow from a template, and runs, switc
     await expect(page.getByTestId("workflows-title")).toBeVisible();
     await expect(page.getByTestId("workflows-disabled")).toHaveCount(0);
 
-    // Seven templates; the blank one opens in the editor.
+    // Eight templates; the blank one opens in the editor.
     await page.getByTestId("workflow-new").click();
     const gallery = page.getByTestId("workflow-gallery");
-    await expect(gallery.getByTestId("workflow-template")).toHaveCount(7);
+    await expect(gallery.getByTestId("workflow-template")).toHaveCount(8);
     expect(await gallery.getByTestId("workflow-template").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-template")))).toEqual([
       "blank",
       "issueEndToEnd",

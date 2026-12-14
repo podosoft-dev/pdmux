@@ -1,5 +1,5 @@
 import { expect, test } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { clickUntil } from "../helpers/pdmux-hydration";
 
 test("[TC-PDUI-227] configures the fleet connection without ever rendering the token", async ({ page }) => {

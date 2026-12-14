@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { anonState } from "../helpers/accounts";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 
 test.use({ storageState: anonState });
 

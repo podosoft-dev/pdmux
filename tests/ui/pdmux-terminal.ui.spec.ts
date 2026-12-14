@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test, workerSession } from "../helpers/pdmux-test";
 import { expectOnScreen, expectViewportBound } from "../helpers/geometry";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { openSidebar, openUserMenu, openSettings } from "../helpers/shell";
 import { seedSoloPane } from "../helpers/pdmux-layout";
 import english from "../../apps/web/src/lib/i18n/catalogs/app/en.json";

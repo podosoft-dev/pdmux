@@ -1,6 +1,7 @@
 import { devices, type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
+import { fetchRoute } from "../helpers/pdmux-route";
 
 /**
  * A run's screen reads in the order a person needs it (2026-12 redesign): the question it
@@ -17,13 +18,18 @@ import { ready } from "../helpers/hydration";
 
 type Rect = { left: number; top: number; right: number; bottom: number; width: number; height: number };
 
-const definition = (name: string): Record<string, unknown> => ({
+type Point = { x: number; y: number };
+
+/** Where the question sits: under the trigger, in the main path's column, unless a test moves it. */
+const MAIN_COLUMN: Point = { x: 0, y: 110 };
+
+const definition = (name: string, askAt: Point = MAIN_COLUMN): Record<string, unknown> => ({
   schema: "pdmux.workflow/v1",
   name,
   inputs: [],
   nodes: [
     { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
-    { id: "ask", type: "approval", config: { title: "Ship the build?", options: [{ id: "ship", label: "Ship it" }, { id: "hold", label: "Hold" }] }, position: { x: 0, y: 110 } },
+    { id: "ask", type: "approval", config: { title: "Ship the build?", options: [{ id: "ship", label: "Ship it" }, { id: "hold", label: "Hold" }] }, position: askAt },
     { id: "wait", type: "delay", config: { ms: 1_000 }, position: { x: -140, y: 220 } },
     { id: "held", type: "delay", config: { ms: 1_000 }, position: { x: 140, y: 220 } },
   ],
@@ -35,14 +41,14 @@ const definition = (name: string): Record<string, unknown> => ({
 });
 
 /** Starts a run that waits on its question, and cleans the run, the workflow and the flag up. */
-async function withWaitingRun(request: APIRequestContext, body: (runId: string) => Promise<void>): Promise<void> {
+async function withWaitingRun(request: APIRequestContext, body: (runId: string) => Promise<void>, askAt: Point = MAIN_COLUMN): Promise<void> {
   const capabilities = (await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
   const flagWas = capabilities.appFlags?.workflowsEnabled ?? false;
   let workflowId = "";
   let runId = "";
   try {
     expect((await request.put("/api/account/settings", { data: { workflowsEnabled: true } })).ok()).toBe(true);
-    const created = await request.post("/api/workflows", { data: { definition: definition(`run-layout-${Date.now().toString(36)}`) } });
+    const created = await request.post("/api/workflows", { data: { definition: definition(`run-layout-${Date.now().toString(36)}`, askAt) } });
     expect(created.status(), await created.text()).toBe(201);
     workflowId = ((await created.json()) as { id: string }).id;
     // The switch reaches the run endpoint a moment after the settings answer (measured: a
@@ -90,6 +96,8 @@ const RUN = {
 test("[TC-PDFLOW-049] a run's screen leads with its question and timeline, beside a 320px graph card that widens on request", { tag: "@exclusive" }, async ({ page, request }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
+  // The question sits in a column to the right of the main path, as the hand-over did when `02fed0f8` was made:
+  // opening on the step in focus would then cut the main path off at the card's left.
   await withWaitingRun(request, async (runId) => {
     await ready(page, `/workflows/runs/${runId}`);
     await expect(page.getByTestId("workflow-node")).toHaveCount(4);
@@ -108,10 +116,21 @@ test("[TC-PDFLOW-049] a run's screen leads with its question and timeline, besid
     expect(Math.abs(box.side!.top - box.main!.top)).toBeLessThanOrEqual(1);
     expect(box.canvas!.height).toBeGreaterThanOrEqual(300);
     expect(box.main!.width).toBeGreaterThan(box.side!.width);
-    // The graph opens readable rather than shrunk, so the step the run waits on is panned into the card.
-    const ask = await page.locator('[data-testid="workflow-node"][data-node-id="ask"]').boundingBox();
-    expect(ask!.x, "the waiting step is not in the graph card").toBeGreaterThanOrEqual(box.canvas!.left);
-    expect(ask!.x + ask!.width, "the waiting step is not in the graph card").toBeLessThanOrEqual(box.canvas!.right);
+    // The first view is the graph's top-left at the readable zoom, not a fit and not the step in focus:
+    // `02fed0f8` chose it, because panning to the step in focus cut the main path off at the left.
+    const zoom = await page.locator('[data-testid="workflow-run-canvas"] .svelte-flow__viewport').evaluate((element) => new DOMMatrix(getComputedStyle(element).transform).a);
+    expect(zoom, "the graph is fitted, not opened at the readable zoom").toBeCloseTo(0.75, 2);
+    const cards = await page.locator('[data-testid="workflow-run-canvas"] [data-testid="workflow-node"]').evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect()).map((r) => ({ left: r.left, top: r.top })));
+    expect(Math.min(...cards.map((card) => card.left)), "the leftmost card does not start inside the graph card").toBeGreaterThanOrEqual(box.canvas!.left);
+    expect(Math.min(...cards.map((card) => card.top)), "the topmost card does not start inside the graph card").toBeGreaterThanOrEqual(box.canvas!.top);
+    // A step a person picks is panned whole into the card: another one first, then the one the run waits on.
+    await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="start"]').click();
+    await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="ask"]').click();
+    const waiting = page.locator('[data-testid="workflow-run-canvas"] [data-testid="workflow-node"][data-node-id="ask"]');
+    await expect.poll(async () => {
+      const ask = (await waiting.boundingBox())!;
+      return ask.x >= box.canvas!.left && ask.x + ask.width <= box.canvas!.right && ask.y >= box.canvas!.top && ask.y + ask.height <= box.canvas!.bottom;
+    }, { message: "the picked waiting step is not panned whole into the graph card" }).toBe(true);
 
     // Enlarged, the graph takes the page's width above the rest, and shrinks back.
     const size = page.getByTestId("workflow-run-graph-size");
@@ -128,7 +147,7 @@ test("[TC-PDFLOW-049] a run's screen leads with its question and timeline, besid
     await expect(size).toHaveAttribute("aria-pressed", "false");
     expect(Math.round((await rects(page, { side: RUN.side })).side!.width)).toBe(320);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
-  });
+  }, { x: 560, y: 110 });
 });
 
 /** Starts a two-node run whose condition fails, and cleans up as `withWaitingRun` does. */
@@ -228,7 +247,7 @@ const HELD = { hostId: "00000000-0000-4000-8000-0000000c0de1", hostLabel: "build
 async function expectInterruptNotice(page: Page, runId: string, width: number): Promise<void> {
   await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     const body = (await response.json()) as { run: { status: string; revision?: number; steps: Array<Record<string, unknown>>; changes?: Array<Record<string, unknown>> } };
     if (body.run.status === "cancelled") {
       const at = new Date().toISOString();

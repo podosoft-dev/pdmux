@@ -1,5 +1,5 @@
 import { test, expect } from "../helpers/pdmux-test";
-import { hydrated, ready } from "../helpers/hydration";
+import { hydrated, ready } from "../helpers/pdmux-hydration";
 import { readLayout, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
 import { MENU_COPY, expectMenu, mockAppearance, mockColumnFleet, probeMenu } from "../helpers/shell-column";
 

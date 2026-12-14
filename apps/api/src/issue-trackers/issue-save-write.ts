@@ -40,6 +40,8 @@ export interface SaveFile {
   /** Relative to the folder. */
   path: string;
   data: Buffer;
+  /** What a dry run says the file's size is when it fetched nothing: the tracker's declared size, or null when it declares none. A write never reads it. */
+  size?: number | null;
 }
 
 /** One save's files on their way to the host. */

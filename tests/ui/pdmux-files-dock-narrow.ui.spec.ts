@@ -1,5 +1,5 @@
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { readLayout, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
 
 /**

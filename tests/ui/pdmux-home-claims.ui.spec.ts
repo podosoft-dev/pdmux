@@ -1,6 +1,6 @@
 import { devices, type Browser, type Locator, type Page } from "@playwright/test";
 import { expect, test } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { mockApprovals, QUIET, WAITING } from "../helpers/attention";
 import { e2eOwnerState } from "../helpers/pdmux-accounts";
 

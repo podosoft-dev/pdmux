@@ -1,6 +1,6 @@
 import { devices } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { HEIGHT, SURFACES, expectAttention, expectShape, mockAttention, paintOf } from "../helpers/attention";
 import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
 import { mockAppearance } from "../helpers/appearance";

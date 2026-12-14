@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { mockHost, type MockHost } from "../helpers/fleet";
 import { openSidebar } from "../helpers/shell";
 import { readLayout, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";

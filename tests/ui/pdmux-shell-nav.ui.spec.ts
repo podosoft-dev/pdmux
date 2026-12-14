@@ -1,7 +1,7 @@
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { mockWorkflowsSwitch } from "../helpers/workflows-switch";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { mockAppearance } from "../helpers/appearance";
 import { QUIET, WAITING } from "../helpers/attention";
 import { mockHost } from "../helpers/fleet";

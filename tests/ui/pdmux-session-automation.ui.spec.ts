@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { devices, type Locator } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { readLayout, writeLayout } from "../helpers/pdmux-layout";
 import { parseAgentVersion } from "../../apps/desktop/src/staging";
 

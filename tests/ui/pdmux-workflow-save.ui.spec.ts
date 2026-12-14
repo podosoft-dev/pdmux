@@ -1,5 +1,5 @@
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 
 /**
  * The editor's save section for `issue.get`: the switch, the settings under it, the session that appears with it,

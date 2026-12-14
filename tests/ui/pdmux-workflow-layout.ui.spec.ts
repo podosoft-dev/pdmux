@@ -1,6 +1,6 @@
 import { devices, type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 
 /**
  * The workflow editor gives its room to the graph (2026-12 redesign): one 48px header row

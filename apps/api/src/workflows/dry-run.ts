@@ -31,7 +31,7 @@ export type WouldSend =
   | { kind: "issue"; key: string; addLabels: string[]; removeLabels: string[]; assignee: string | null; status: string | null; comment: string | null; truncated?: true }
   | { kind: "notify"; title: string; message: string; level: string; truncated?: true }
   /** Files a save would have written to a host: paths relative to the folder, sizes in bytes, and what it would have left out. */
-  | { kind: "save"; folder: string; files: Array<{ path: string; size: number }>; skipped: Array<{ name: string; reason: string }> }
+  | { kind: "save"; folder: string; files: Array<{ path: string; size: number | null }>; skipped: Array<{ name: string; reason: string }> }
   /** A claim a set would have made, as it would have been stored. */
   | { kind: "claim"; action: "set"; repo: string; issue: string | null; branch: string | null; paths: string[]; stage: string }
   /** A release of the run's claims, on one repository or (null) all of them. */
@@ -139,7 +139,7 @@ export function dryFileWriter(options: DryRunOptions): FileWriter {
     refuse(options, {
       kind: "save",
       folder,
-      files: files.map((file) => ({ path: file.path, size: file.data.length })),
+      files: files.map((file) => ({ path: file.path, size: file.size === undefined ? file.data.length : file.size })),
       skipped: skipped.map((item) => ({ name: item.name, reason: item.reason })),
     });
 }

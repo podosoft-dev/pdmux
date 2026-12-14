@@ -1,6 +1,6 @@
 import { devices, type Page } from "@playwright/test";
 import { expect, test } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { mockHost, mockUpdate, type MockHost } from "../helpers/fleet";
 import { inAnyLanguage, text } from "../helpers/catalogue";
 

@@ -1,0 +1,40 @@
+import type { APIResponse, Route } from "@playwright/test";
+
+type FetchOptions = Parameters<Route["fetch"]>[0];
+type ContinueOptions = Parameters<Route["continue"]>[0];
+
+/** The longest a reduced line may be. */
+const LINE = 300;
+
+/**
+ * One line for a route call that failed, with no request header in it.
+ *
+ * ⚠ PLAYWRIGHT'S MESSAGE FOR A FAILED `route.fetch()` HOLDS EVERY REQUEST HEADER, THE SESSION COOKIE AMONG THEM.
+ * Its call log lists them under the first line, and a handler still waiting when the test ends ("Test ended") or the
+ * page closes throws that message to the reporter, which writes it into the run's log (2026-12-14, a revert copy of
+ * the grants spec). The first line is Playwright's own sentence; a header-shaped tail is taken out all the same.
+ */
+export function routeFailure(call: string, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const first = (message.split("\n", 1)[0] ?? "").replace(/^"+|"+$/g, "").replace(/^route\.\w+:\s*/, "");
+  const clean = first.replace(/\b(set-cookie|cookie|authorization|x-api-key)\b.*$/i, "[a request header, removed]");
+  return `${call} failed: ${clean}`.slice(0, LINE);
+}
+
+/** `route.fetch()`, whose failure is one line with no request header in it (`routeFailure`). */
+export async function fetchRoute(route: Route, options?: FetchOptions): Promise<APIResponse> {
+  try {
+    return await route.fetch(options);
+  } catch (error) {
+    throw new Error(routeFailure("route.fetch", error));
+  }
+}
+
+/** `route.continue()`, whose failure is one line with no request header in it (`routeFailure`). */
+export async function continueRoute(route: Route, options?: ContinueOptions): Promise<void> {
+  try {
+    await route.continue(options);
+  } catch (error) {
+    throw new Error(routeFailure("route.continue", error));
+  }
+}

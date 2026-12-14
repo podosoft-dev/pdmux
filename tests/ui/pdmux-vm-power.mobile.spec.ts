@@ -1,6 +1,6 @@
 import { expect, test } from "../helpers/pdmux-test";
 import { expectOnScreen } from "../helpers/geometry";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { ASLEEP, type SavedLayout, captureLayout, createHost, layoutOn, machine, restoreLayout, serveMachine, stopServing } from "../helpers/vm-fleet";
 
 /**

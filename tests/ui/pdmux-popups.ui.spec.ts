@@ -1,6 +1,6 @@
 import { e2eWorker } from "../helpers/pdmux-accounts";
 import { expect, test, type Page } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { openSidebar } from "../helpers/shell";
 import { mockHost, mockUpdate, type MockHost } from "../helpers/fleet";
 import { inAnyLanguage, text } from "../helpers/catalogue";

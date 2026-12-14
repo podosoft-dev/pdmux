@@ -1,6 +1,6 @@
 import { devices } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { mockHost } from "../helpers/fleet";
 import { mockApprovals } from "../helpers/attention";
 import { mockWorkflowsSwitch } from "../helpers/workflows-switch";

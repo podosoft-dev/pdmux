@@ -1,5 +1,5 @@
 import { expect, test } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 
 /**
  * The screen that mints a credential reaching every host a person can see.

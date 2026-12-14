@@ -1,5 +1,5 @@
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 
 /**
  * The coding CLI access tab of the settings window. Measured before (2026-12-12, Chromium headless):

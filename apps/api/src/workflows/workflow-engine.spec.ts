@@ -6555,7 +6555,7 @@ describe("[TC-PDFLOW-237] issue.get can save the issue to the session's host", (
     expect(h.audits.filter((entry) => entry.action === "workflow.issue").map((entry) => Object.keys(entry.metadata ?? {}))).toEqual([["runId", "workflowId", "stepId", "tracker", "operation", "code"]]);
   });
 
-  it("[TC-PDFLOW-262] in a dry run, reads the issue and its files and writes nothing to the host: the step says what it would have saved", async () => {
+  it("[TC-PDFLOW-262] in a dry run, reads the issue, downloads and writes nothing: the step says what it would have saved, with the sizes the tracker declares", async () => {
     const t = transfers();
     const fetched: string[] = [];
     const h = await httpHarness([github()], tracker(fetched), undefined, { transfers: t.api });
@@ -6571,20 +6571,69 @@ describe("[TC-PDFLOW-237] issue.get can save the issue to the session's host", (
     await settle(h);
     const step = (await h.steps(runId)).get("read");
     expect(step?.status).toBe("succeeded");
-    // The read is real: the issue's fields are the step's output, and the attachment was fetched to learn its size.
+    // The read is real: the issue's fields are the step's output. The attachment is not downloaded: GitHub declares no size, so it is not known.
     expect(step?.output).toMatchObject({ key: "acme/app#5", title: "Crash on save", sent: false });
-    expect(fetched).toEqual(["https://github.com/user-attachments/files/9/log.txt"]);
+    expect(fetched).toEqual([]);
     const issueBytes = (step?.output?.wouldSend as { files: Array<{ size: number }> } | undefined)?.files[0]?.size;
     // What a save would have answered, written or not: the folder, the paths and the sizes are pdmux's own.
-    expect(step?.output?.saved).toEqual({ folder: "notes/anna", issuePath: "notes/anna/issue.md", issueCut: false, files: [{ name: "1-log", path: "notes/anna/attachments/1-log", size: 10, mediaType: "text/plain" }], bytes: (issueBytes ?? 0) + 10 });
+    expect(step?.output?.saved).toEqual({ folder: "notes/anna", issuePath: "notes/anna/issue.md", issueCut: false, files: [{ name: "1-log", path: "notes/anna/attachments/1-log", size: null, mediaType: null }], bytes: issueBytes ?? 0 });
     expect(step?.output?.skipped).toEqual([]);
-    expect(step?.output?.wouldSend).toEqual({ kind: "save", folder: "notes/anna", files: [{ path: "issue.md", size: issueBytes }, { path: "attachments/1-log", size: 10 }], skipped: [] });
+    expect(step?.output?.wouldSend).toEqual({ kind: "save", folder: "notes/anna", files: [{ path: "issue.md", size: issueBytes }, { path: "attachments/1-log", size: null }], skipped: [] });
     expect(issueBytes).toBeGreaterThan(0);
     // Nothing reached the host: no transfer was created, nothing was written.
     expect(t.owners).toEqual([]);
     expect(t.written).toEqual([]);
     expect(notSentAudits(h)).toEqual([{ workflowId, nodeId: "read", kind: "save" }]);
     for (const text of [WORDS, "Crash on save", "notes", "anna", "log"]) expect(JSON.stringify(notSentAudits(h)), `audit holds ${text}`).not.toContain(text);
+  });
+
+  it("[TC-PDFLOW-473] in a dry run, a signed link is not downloaded and no address in the step's output carries a query or fragment", async () => {
+    const signed = "https://private-user-images.githubusercontent.com/1/pic.png";
+    const fetched: string[] = [];
+    const sender: EgressSender = async (request) => {
+      if (request.url.hostname === "api.github.com") return request.url.pathname.endsWith("/comments") ? answer(200, []) : answer(200, { ...ISSUE, body: `![pic](${signed}?jwt=SECRET-TOKEN&x=1#frag)` });
+      fetched.push(request.url.href);
+      return file("file words");
+    };
+    const t = transfers();
+    const h = await httpHarness([github()], sender, undefined, { transfers: t.api });
+    const dry = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "read", type: "issue.get", config: { connection: "github", issue: "acme/app#5", comments: 0, attachments: true, save: { folder: "notes/one", attachments: true } } },
+      ],
+      [["start", "pick"], ["pick", "read"]],
+    );
+    const { runId } = await startedDry(h, dry);
+    await settle(h);
+    const step = (await h.steps(runId)).get("read");
+    expect(step?.status).toBe("succeeded");
+    expect(fetched).toEqual([]);
+    const output = step?.output as { attachments: Array<{ ref: string }>; saved: unknown; wouldSend: unknown };
+    expect(output.attachments.map((entry) => entry.ref)).toEqual([signed]);
+    // What the step adds to the issue's own text (the list, the saved paths, what it would send) holds no token, query or fragment.
+    expect(JSON.stringify([output.attachments, output.saved, output.wouldSend])).not.toMatch(/SECRET-TOKEN|jwt=|frag/);
+  });
+
+  it("[TC-PDFLOW-444] in a dry run, a save takes no place from the organisation's two and no process place", async () => {
+    const keys: string[] = [];
+    const spy = spyOn(SaveSlots.prototype, "run").mockImplementation(async function (this: SaveSlots, key: string) {
+      keys.push(key);
+      throw new Error("a dry run took a save place");
+    } as never);
+    const h = await httpHarness([github()], tracker(), undefined, { transfers: transfers().api });
+    const dry = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "read", type: "issue.get", config: { connection: "github", issue: "acme/app#5", comments: 0, save: { folder: "notes/a", attachments: true } } },
+      ],
+      [["start", "pick"], ["pick", "read"]],
+    );
+    const { runId } = await startedDry(h, dry);
+    await settle(h);
+    spy.mockRestore();
+    expect((await h.steps(runId)).get("read")?.status).toBe("succeeded");
+    expect(keys).toEqual([]);
   });
 
   it("[TC-PDFLOW-342] in a dry run, a later step reads what the save would have saved, as it reads a real save's", async () => {

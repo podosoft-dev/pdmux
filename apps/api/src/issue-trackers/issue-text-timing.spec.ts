@@ -47,4 +47,13 @@ describe("[TC-PDFLOW-433] text from a tracker is read in time that grows with it
       expect(JSON.stringify([...linkLabels(text)]), JSON.stringify(text)).toBe(reference(text));
     }
   });
+  it("[TC-PDFLOW-472] reads the three cases a random text rarely makes: a newline in a label, a link inside a link's address, any white space before the address", () => {
+    const map = (text: string): Array<[string, string]> => [...linkLabels(text)];
+    // A newline ends the label's chance: no link.
+    expect(map("[a\nb](https://x/y)")).toEqual([]);
+    // The address runs to a space, `)` or `>`: a link written inside it is part of it and is not read again.
+    expect(map("[a](https://x/[b](https://y/z)")).toEqual([["https://x/[b](https://y/z", "a"]]);
+    // Any white space (a tab, a no-break space) may sit between `(` and the address, not only a space.
+    expect(map("[a](\thttps://x/f) [b](\u00a0https://x/g) [c]( <https://x/h)")).toEqual([["https://x/f", "a"], ["https://x/g", "b"], ["https://x/h", "c"]]);
+  });
 });

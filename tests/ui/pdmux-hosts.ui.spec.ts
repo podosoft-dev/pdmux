@@ -1,10 +1,11 @@
 import { expect, test } from "../helpers/pdmux-test";
 import { expectOnScreen, expectViewportBound } from "../helpers/geometry";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { clickUntil } from "../helpers/pdmux-hydration";
 import { collapseSidebar, openSidebar } from "../helpers/shell";
 import { userState } from "../helpers/accounts";
 import { mockHost, mockUpdate, type MockHost } from "../helpers/fleet";
+import { continueRoute } from "../helpers/pdmux-route";
 
 /**
  * Host administration from the screen: the fleet is data in the product, not a
@@ -751,7 +752,7 @@ test.describe.serial("pdmux hosts", () => {
     const deleted: string[] = [];
     await page.route("**/api/hosts", (route) => route.fulfill({ json: hosts }));
     await page.route("**/api/hosts/*", (route) => {
-      if (route.request().method() !== "DELETE") return route.continue();
+      if (route.request().method() !== "DELETE") return continueRoute(route);
       deleted.push(route.request().url().split("/").pop() as string);
       return route.fulfill({ json: { id: "x", label: "x" } });
     });

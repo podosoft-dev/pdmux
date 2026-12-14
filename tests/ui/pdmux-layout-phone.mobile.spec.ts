@@ -1,6 +1,6 @@
 import { devices, type APIRequestContext, type Page } from "@playwright/test";
 import { expect, test } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { writeLayout } from "../helpers/pdmux-layout";
 
 /**

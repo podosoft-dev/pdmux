@@ -1,6 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, workerSession } from "./pdmux-test";
-import { ready } from "./hydration";
+import { ready } from "./pdmux-hydration";
 import { showPhoneView } from "./shell";
 
 /**

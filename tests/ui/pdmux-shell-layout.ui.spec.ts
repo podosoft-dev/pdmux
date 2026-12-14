@@ -1,6 +1,6 @@
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect, workerSession } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { readLayout, writeLayout, type SavedLayout } from "../helpers/pdmux-layout";
 import { mockAppearance } from "../helpers/appearance";
 

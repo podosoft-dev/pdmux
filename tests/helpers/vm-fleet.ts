@@ -7,6 +7,7 @@
  */
 import type { APIRequestContext, BrowserContext } from "@playwright/test";
 import { expect } from "@playwright/test";
+import { fetchRoute } from "./pdmux-route";
 
 export type Vm = Record<string, unknown> & { state: string; operation: unknown; available: Record<string, boolean> };
 
@@ -39,7 +40,7 @@ export interface Fleet {
 /** Serve the shared machine state to a context, and answer its power requests the way the server would. */
 export async function serveMachine(context: BrowserContext, fleet: Fleet): Promise<void> {
   await context.route("**/api/hosts", async (route) => {
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     const hosts = (await response.json()) as Record<string, unknown>[];
     await route.fulfill({
       response,

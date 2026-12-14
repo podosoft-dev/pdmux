@@ -1,6 +1,7 @@
 import { type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
+import { fetchRoute } from "../helpers/pdmux-route";
 
 /**
  * A `session.check` in the browser: the editor's rule list (a box per field the rule's kind
@@ -146,7 +147,7 @@ test("[TC-PDWEB-214] the check's rules are edited per kind and said as one sente
     const runId = ((await started.json()) as { run: { id: string } }).run.id;
     await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
-      const response = await route.fetch();
+      const response = await fetchRoute(route);
       const body = (await response.json()) as { run: { steps: Array<Record<string, unknown>> } };
       const first = body.run.steps[0]!;
       body.run.steps = [

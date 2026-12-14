@@ -1,5 +1,5 @@
 import { PDMUX_NOTIFY_EVENTS } from "@pdmux/core";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { expect, test } from "../helpers/pdmux-test";
 
 /**

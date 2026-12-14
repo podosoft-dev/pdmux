@@ -1,7 +1,8 @@
 import { expect, test } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { clickUntil } from "../helpers/pdmux-hydration";
 import { openSidebar, openUserMenu, openSettings } from "../helpers/shell";
+import { continueRoute } from "../helpers/pdmux-route";
 
 /** A marker written onto a live element; it survives only if the element does. */
 type Marked = HTMLElement & { __pdmuxMark?: number };
@@ -255,7 +256,7 @@ test.describe.serial("pdmux fleet settings", () => {
 
       const bodies: Record<string, unknown>[] = [];
       await page.route("**/api/fleet/settings", async (route) => {
-        if (route.request().method() !== "PUT") return route.continue();
+        if (route.request().method() !== "PUT") return continueRoute(route);
         const sent = route.request().postDataJSON() as Record<string, unknown>;
         bodies.push(sent);
         return route.fulfill({ json: { ...baseline, ...sent } });
@@ -325,7 +326,7 @@ test.describe.serial("pdmux fleet settings", () => {
 
       const bodies: Record<string, unknown>[] = [];
       await page.route("**/api/fleet/settings", async (route) => {
-        if (route.request().method() !== "PUT") return route.continue();
+        if (route.request().method() !== "PUT") return continueRoute(route);
         const sent = route.request().postDataJSON() as Record<string, unknown>;
         bodies.push(sent);
         return route.fulfill({ json: { ...baseline, ...sent } });

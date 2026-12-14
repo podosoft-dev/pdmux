@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 
 /**
  * pdmux owns its users page, so `podo update` never replaces it. It carried the

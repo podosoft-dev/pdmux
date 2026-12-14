@@ -181,7 +181,8 @@ export interface IssueSaved {
 	/** `issue.md` was cut at `ISSUE_SAVE_LIMITS.markdownBytes`. */
 	issueCut: boolean;
 	/** `name` is the attachment's cleaned name, number prefix included. */
-	files: Array<{ name: string; path: string; size: number; mediaType: string | null }>;
+	/** `size` is null only in a dry run, for a file whose size the tracker does not declare: nothing was downloaded to learn it. */
+	files: Array<{ name: string; path: string; size: number | null; mediaType: string | null }>;
 	/** `issue.md` and the files together. */
 	bytes: number;
 }

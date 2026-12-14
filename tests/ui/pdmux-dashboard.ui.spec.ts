@@ -2,10 +2,11 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test } from "../helpers/pdmux-test";
 import { expectControlsInside, expectOnScreen, expectScrollable, expectViewportBound } from "../helpers/geometry";
 import { tickUntil } from "../helpers/fake-clock";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { clickUntil } from "../helpers/pdmux-hydration";
 import { collapseSidebar, openSidebar } from "../helpers/shell";
 import { mockHost, mockUpdate, type MockHost } from "../helpers/fleet";
+import { fetchRoute } from "../helpers/pdmux-route";
 
 /**
  * The dashboard shell, measured rather than queried.
@@ -51,7 +52,7 @@ async function seenOnce(page: Page, ids: () => readonly string[]): Promise<void>
     // any failure the request goes through unpatched: a test that still needs the patch
     // then fails on its own assertion, not here.
     try {
-      const response = await route.fetch();
+      const response = await fetchRoute(route);
       const hosts = (await response.json()) as { id: string; lastSeenAt: string | null }[];
       const wanted = new Set(ids());
       await route.fulfill({ response, json: hosts.map((host) => (wanted.has(host.id) && host.lastSeenAt === null ? { ...host, lastSeenAt: seen } : host)) });

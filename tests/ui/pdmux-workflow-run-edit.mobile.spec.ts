@@ -1,6 +1,6 @@
 import { devices, type APIRequestContext } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { mockAppearance } from "../helpers/appearance";
 
 /**

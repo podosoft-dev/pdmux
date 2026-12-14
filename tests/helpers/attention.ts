@@ -1,6 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 import { mockHost } from "./fleet";
+import { ready } from "./pdmux-hydration";
 
 /**
  * The counts that ask the person to act (TC-PDWEB-068), and how to measure that they are one
@@ -8,6 +9,19 @@ import { mockHost } from "./fleet";
  */
 
 const now = (): number => Math.floor(Date.now() / 1000);
+
+/**
+ * Opens the approvals inbox where it lives: the terminals page's toolbar, and on a phone home's header.
+ * ⚠ NOT `/workflows`: that page has no inbox, and a spec that looks for it there waits out its timeout.
+ */
+export async function openApprovalInbox(page: Page, width: number): Promise<void> {
+  const phone = width < 600;
+  await ready(page, phone ? "/" : "/terminals");
+  const inbox = phone ? page.getByTestId("phone-home-head").getByTestId("workflow-inbox") : page.getByTestId("workflow-inbox");
+  await expect(inbox).toBeVisible();
+  await inbox.click();
+  await expect(page.getByTestId("workflow-inbox-panel")).toBeVisible();
+}
 
 /** A host with one session waiting for an answer: the host row's count and a line on the card. */
 // Both on the newest agent: an update on offer also needs a person, and would add to every count.

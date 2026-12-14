@@ -1,7 +1,8 @@
 import { expect, test } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { mockHost, mockUpdate } from "../helpers/fleet";
 import { captureLayout, createHost, layoutOn, restoreLayout } from "../helpers/vm-fleet";
+import { continueRoute } from "../helpers/pdmux-route";
 
 /**
  * Automatic agent updates restart a host's agent on their own schedule. The screen has two
@@ -53,7 +54,7 @@ test.describe("automatic agent updates", () => {
 
       const bodies: Record<string, unknown>[] = [];
       await page.route("**/api/fleet/settings", async (route) => {
-        if (route.request().method() !== "PUT") return route.continue();
+        if (route.request().method() !== "PUT") return continueRoute(route);
         const sent = route.request().postDataJSON() as Record<string, unknown>;
         bodies.push(sent);
         return route.fulfill({ json: { ...baseline, ...sent } });

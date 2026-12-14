@@ -1,6 +1,6 @@
 import { devices, type APIRequestContext } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 
 /**
  * The issue queue on screen: a run's subject, the run list's search by it, and the workflow
@@ -26,7 +26,8 @@ test("[TC-PDWEB-193] the run list shows each run's subject, finds the runs about
   let workflowId = "";
   try {
     expect((await request.put("/api/account/settings", { data: { workflowsEnabled: true } })).ok()).toBe(true);
-    const created = await request.post("/api/workflows", { data: { definition: { schema: "pdmux.workflow/v1", name: `queue-${Date.now()}`, inputs: [], nodes: [{ id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } }], edges: [] } } });
+    const name = `queue-${Date.now()}`;
+    const created = await request.post("/api/workflows", { data: { definition: { schema: "pdmux.workflow/v1", name, inputs: [], nodes: [{ id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } }], edges: [] } } });
     expect(created.ok(), await created.text()).toBe(true);
     workflowId = ((await created.json()) as { id: string }).id;
     const a = await startAbout(request, workflowId, SUBJECT_A);
@@ -80,7 +81,11 @@ test("[TC-PDWEB-193] the run list shows each run's subject, finds the runs about
     }).toBe(2);
     await ready(page, "/workflows");
     await page.setViewportSize({ width: 1440, height: 900 });
-    const cell = page.locator(`[data-testid="workflow-row-7d"]`).first();
+    // This workflow's own row: the list is shared, and another spec's rows (or a cut-short cleanup) may sort first.
+    await page.getByTestId("workflows-search").fill(name);
+    const own = page.getByRole("row").filter({ has: page.locator(`[data-testid="workflow-row-name"][data-workflow-id="${workflowId}"]`) });
+    await expect(own).toHaveCount(1);
+    const cell = own.getByTestId("workflow-row-7d");
     await expect(cell).toBeVisible();
     await expect(cell).toContainText("2");
     expect(await cell.evaluate((element) => /text-status-/.test(element.className))).toBe(false);

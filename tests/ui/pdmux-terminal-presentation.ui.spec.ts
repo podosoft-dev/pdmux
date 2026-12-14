@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test, expect } from "../helpers/pdmux-test";
-import { hydrated, ready } from "../helpers/hydration";
+import { hydrated, ready } from "../helpers/pdmux-hydration";
 import { openSidebar } from "../helpers/shell";
 import { readLayout, writeLayout } from "../helpers/pdmux-layout";
 import { parseAgentVersion } from "../../apps/desktop/src/staging";

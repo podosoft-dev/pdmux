@@ -23,6 +23,8 @@ export interface SaveContext {
   timeoutMs: number;
   deadlineAt: number | null;
   clock?: TrackerClock;
+  /** A dry run: nothing is downloaded. The attachments are listed with the sizes the tracker declares, and `null` where it declares none. */
+  preview?: boolean;
 }
 
 const MIB = 1024 * 1024;
@@ -73,6 +75,24 @@ export async function saveIssue(
       const left = total - bytes;
       if (left <= 0 || (attachment.size !== null && attachment.size > left)) {
         skip("over-total");
+        continue;
+      }
+      if (context.preview === true) {
+        // A dry run learns nothing by downloading: the address is checked as a download would be, the declared size is the size.
+        const reachable = (() => {
+          try {
+            return policy.allows(new URL(attachment.ref));
+          } catch {
+            return false;
+          }
+        })();
+        if (!reachable) {
+          skip("host-not-allowed");
+          continue;
+        }
+        if (attachment.size !== null) bytes += attachment.size;
+        files.push({ path: `attachments/${name}`, data: Buffer.alloc(0), size: attachment.size });
+        saved.push({ name, path: `${settings.folder}/attachments/${name}`, size: attachment.size, mediaType: attachment.mediaType });
         continue;
       }
       const maxBytes = Math.min(settings.maxFileBytes, left);

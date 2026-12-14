@@ -2613,7 +2613,11 @@
         "SAVE_FAILED": "The host could not take the files.",
         "SAVE_TIMEOUT": "The save did not finish in time. Some files may have been written; look at the folder before running it again.",
         "SAVE_LINK": "A folder in the save path is a link. Nothing is written through a link.",
-        "SAVE_UNAVAILABLE": "This server does not save files to hosts."
+        "SAVE_UNAVAILABLE": "This server does not save files to hosts.",
+        "CANCELLED": "{name} cancelled the run.",
+        "RUN_ENDED": "The run ended before this step finished.",
+        "START_REJECTED": "A person chose not to start this run.",
+        "START_APPROVAL_EXPIRED": "Nobody approved the start in time."
       },
       "noReason": "No reason was given.",
       "title": "Run",
@@ -3057,6 +3061,7 @@
       "notSaved": "Not saved to the host (dry run)",
       "wouldSend": "Would have sent",
       "wouldSave": "Would have saved",
+      "sizeUnknown": "size not known",
       "notClaimed": "Claim not set (dry run)",
       "notReleased": "Claims not released (dry run)",
       "wouldClaim": "Would have claimed",

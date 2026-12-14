@@ -3,7 +3,7 @@ import english from "../../apps/web/src/lib/i18n/catalogs/admin-dashboard/en.jso
 import korean from "../../apps/web/src/lib/i18n/catalogs/admin-dashboard/ko.json";
 import { adminState } from "../helpers/accounts";
 import { mockAppearance } from "../helpers/appearance";
-import { hydrated, ready } from "../helpers/hydration";
+import { hydrated, ready } from "../helpers/pdmux-hydration";
 
 /**
  * The admin console's theme switch, as PodoKit's `theme-mode.ui.spec.ts` checks it, with the

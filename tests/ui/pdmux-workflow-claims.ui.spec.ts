@@ -2,7 +2,8 @@ import { devices, type APIRequestContext, type Locator, type Page } from "@playw
 import { test, expect } from "../helpers/pdmux-test";
 import { mockAppearance } from "../helpers/appearance";
 import { text } from "../helpers/catalogue";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
+import { fetchRoute } from "../helpers/pdmux-route";
 
 /**
  * The claim steps as a person meets them (docs/WORKFLOWS.md "Claims"): the editor's palette
@@ -88,7 +89,7 @@ async function withWaitingRun(request: APIRequestContext, body: (runId: string) 
 async function claimingRun(page: Page, runId: string): Promise<void> {
   await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     const body = (await response.json()) as { run: { steps: Array<Record<string, unknown>> } };
     const ask = body.run.steps.find((step) => step.nodeId === "ask");
     if (ask?.decision) {

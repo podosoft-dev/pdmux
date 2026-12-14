@@ -1,6 +1,8 @@
 import { devices, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
+import { openApprovalInbox } from "../helpers/attention";
+import { fetchRoute } from "../helpers/pdmux-route";
 
 /**
  * An approval's answer that grants a permission to the run's session, as a person meets it:
@@ -89,7 +91,7 @@ async function whole(locator: Locator): Promise<{ cutX: boolean; cutY: boolean; 
 async function grantingInbox(page: Page, runId: string): Promise<void> {
   await page.route((url) => url.pathname === "/api/workflows/approvals", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     const body = (await response.json()) as { approvals: Array<{ runId: string; options: Array<Record<string, unknown>>; grantsTo?: unknown }> };
     for (const approval of body.approvals) {
       if (approval.runId !== runId) continue;
@@ -102,8 +104,7 @@ async function grantingInbox(page: Page, runId: string): Promise<void> {
 
 async function expectGrantingCard(page: Page, runId: string, width: number): Promise<void> {
   await grantingInbox(page, runId);
-  await ready(page, "/workflows");
-  await page.getByTestId("workflow-inbox").click();
+  await openApprovalInbox(page, width);
   const panel = page.getByTestId("workflow-inbox-panel");
   const card = panel.locator(`[data-testid="workflow-approval"][data-run-id="${runId}"]`);
   await expect(card).toBeVisible();
@@ -159,7 +160,7 @@ test("[TC-PDWEB-186] the run's timeline and step say which permission was grante
     // The run's reads after the answer carry what a granting answer records on its step.
     await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
-      const response = await route.fetch();
+      const response = await fetchRoute(route);
       const body = (await response.json()) as { run: { steps: Array<{ nodeId: string; decision: unknown; output: Record<string, unknown> | null }> } };
       for (const step of body.run.steps) {
         if (step.nodeId === "ask" && step.decision) step.output = { ...(step.output ?? {}), granted: { names: GRANTS, session: SESSION } };

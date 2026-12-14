@@ -3178,7 +3178,7 @@ export class WorkflowEngine {
       if (block) {
         // ⚠ SAVING IS WRITING TO A HOST, which `host.exec` is too: the same authority (`requiredTier`), the same
         // host scope (`execTarget`), and no write without the owner's say, which is the run's own tier.
-        // The attachments are fetched through the run's way out: a GET, which a dry run sends as a real run does.
+        // The attachments are fetched through the run's way out; a dry run fetches none (it lists them with the sizes the tracker declares).
         const prepared = await this.prepareSave(run, definition, node, block, connection, send, outward.hostFiles, timeoutMs, requestId, budgetMs);
         if ("result" in prepared) return prepared.result;
         save = prepared.save;
@@ -3194,11 +3194,14 @@ export class WorkflowEngine {
         let outcome: Awaited<ReturnType<typeof saveIssue>>;
         const prepared: { answer?: Awaited<ReturnType<typeof saveIssue>> } = {};
         try {
-          outcome = await this.saveSlots.run(run.organizationId, context.deadlineAt, () => this.now(), (control) =>
-            saveIssue(context, detail, save.settings, control, (answer) => {
-              prepared.answer = answer;
-            }),
-          );
+          // ⚠ A DRY RUN DOWNLOADS NOTHING AND TAKES NO PLACE: it lists the files with the sizes the tracker declares (null where it
+          // declares none), so it holds no files in memory and cannot crowd out a real save.
+          const keep = (answer: Awaited<ReturnType<typeof saveIssue>>): void => {
+            prepared.answer = answer;
+          };
+          outcome = run.dryRun
+            ? await saveIssue({ ...context, preview: true }, detail, save.settings, { aborted: false }, keep)
+            : await this.saveSlots.run(run.organizationId, context.deadlineAt, () => this.now(), (control) => saveIssue(context, detail, save.settings, control, keep));
         } catch (error) {
           // ⚠ A DRY RUN READ THE ISSUE AND ITS FILES AND WROTE NOTHING TO THE HOST: the read is the output, as in a run, so later
           // steps can use it. `saved` and `skipped` are what a save would have answered (the folder, the paths and the sizes

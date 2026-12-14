@@ -1,7 +1,7 @@
 import { expect, test, type Page, type PlaywrightWorkerArgs } from "@playwright/test";
 import { anonState } from "../helpers/accounts";
 import { mockAppearance } from "../helpers/appearance";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { openSettings, openSidebar } from "../helpers/shell";
 
 /**

@@ -1,8 +1,9 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../helpers/pdmux-test";
 import { expectOnScreen } from "../helpers/geometry";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { ASLEEP, RUNNING, type Fleet, type SavedLayout, captureLayout, createHost, layoutOn, machine, restoreLayout, serveMachine, stopServing } from "../helpers/vm-fleet";
+import { fetchRoute } from "../helpers/pdmux-route";
 
 /**
  * Powering a host's machine from its terminal panes, and every pane agreeing about it.
@@ -146,7 +147,7 @@ test.describe.serial("pdmux VM power from terminals", () => {
     await serveMachine(page.context(), fleet);
     // The window reads its one host by id rather than the list the dashboard reads.
     await page.route(`**/api/hosts/${hostId}`, async (route) => {
-      const response = await route.fetch();
+      const response = await fetchRoute(route);
       const host = (await response.json()) as Record<string, unknown>;
       await route.fulfill({ response, json: { ...host, online: fleet.online, connected: fleet.online, vm: fleet.vm } });
     });

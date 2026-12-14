@@ -1,6 +1,7 @@
 import { type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
+import { fetchRoute } from "../helpers/pdmux-route";
 
 /**
  * A run a hand-over ended: the run page says so with its own word in the attention colour,
@@ -82,7 +83,7 @@ async function rects(page: Page, ids: Record<string, string>): Promise<Record<st
 async function detailChecks(page: Page, runId: string, width: number): Promise<void> {
   await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     const body = (await response.json()) as { run: { steps: Array<{ nodeId: string; output: Record<string, unknown> | null }> } };
     for (const step of body.run.steps) if (step.nodeId === "bad") step.output = { said: Array.from({ length: 30 }, (_, i) => `word${i}x`).join(" "), unbroken: "x".repeat(200) };
     await route.fulfill({ response, json: body });

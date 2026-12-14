@@ -101,6 +101,18 @@ describe("[TC-PDWEB-227] a step a dry run held back is read as held back, and no
   });
 });
 
+describe("[TC-PDFLOW-445] a dry run's save lists files it did not download, with size not known where the tracker declares none", () => {
+  it("reads a null size as a file and says so in both languages", () => {
+    const kept = { ...SAVE, wouldSend: { ...SAVE.wouldSend, files: [{ path: "issue.md", size: 412 }, { path: "attachments/1-log.txt", size: null }] } };
+    const view = wouldSendOf(kept)!;
+    expect(view).toMatchObject({ kind: "save", files: [{ path: "issue.md", size: 412 }, { path: "attachments/1-log.txt", size: null }] });
+    const files = (copy: typeof english.workflows): string => wouldSendRows(view, copy).find((row) => row.key === "files")!.text;
+    expect(files(english.workflows)).toContain(`attachments/1-log.txt (${english.workflows.dryRun.sizeUnknown})`);
+    expect(files(korean.workflows)).toContain(`attachments/1-log.txt (${korean.workflows.dryRun.sizeUnknown})`);
+    expect(english.workflows.dryRun.sizeUnknown).toBe("size not known");
+  });
+});
+
 describe("[TC-PDWEB-228] what would have been sent reads as fields, not as a JSON line", () => {
   it("indents a JSON body, keeps any other body as written, and leaves out what is empty", () => {
     const http = wouldSendRows(wouldSendOf(HTTP)!, english.workflows);

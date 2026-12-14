@@ -55,4 +55,12 @@ describe("[TC-PDWEB-118] an internal code never leads the message", () => {
     // A code an author branches on keeps its detail.
     expect(failureWords({ message: "m", code: "NOT_A_NUMBER" }, "n", sentences).detail).toBe("NOT_A_NUMBER");
   });
+
+  it("[TC-PDWEB-306] a run ended by a person is said from the catalogue with the person's name, and no code word follows", () => {
+    const known = { CANCELLED: "{name} cancelled the run.", RUN_ENDED: "The run ended before this step finished." };
+    expect(failureWords({ message: "Cancelled by Ada Lovelace", code: "CANCELLED" }, "n", {}, known)).toEqual({ text: "Ada Lovelace cancelled the run.", detail: null });
+    expect(failureWords({ message: "The run ended before this step finished", code: "RUN_ENDED" }, "n", {}, known)).toEqual({ text: "The run ended before this step finished.", detail: null });
+    // A code that is not an ending keeps its code word.
+    expect(failureWords({ message: "x", code: "SAVE_FAILED" }, "n", {}, { SAVE_FAILED: "No." }).detail).toBe("SAVE_FAILED");
+  });
 });

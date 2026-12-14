@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 
 // The switch is an application flag (APP_FLAG_SETTINGS), so it is on the admin
 // Settings page's Application tab. Turning MCP off changes every caller's /mcp, so

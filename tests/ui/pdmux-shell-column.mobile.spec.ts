@@ -1,6 +1,6 @@
 import { devices } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { MENU_COPY, expectMenu, mockAppearance, mockColumnFleet, probeMenu } from "../helpers/shell-column";
 
 /**

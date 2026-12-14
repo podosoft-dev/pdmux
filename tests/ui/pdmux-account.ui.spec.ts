@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { USER, userState } from "../helpers/accounts";
 import { expectOnScreen, expectViewportBound } from "../helpers/geometry";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 
 /**
  * The account screen, and the way into the platform console.

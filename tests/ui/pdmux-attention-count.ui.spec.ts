@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { openSidebar } from "../helpers/shell";
 import { HEIGHT, SURFACES, expectAttention, expectShape, mockAttention, paintOf, type Paint } from "../helpers/attention";
 import { mockWorkflowsSwitch } from "../helpers/workflows-switch";

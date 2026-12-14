@@ -111,7 +111,7 @@ describe("[TC-PDFLOW-437] a folder part is one a desktop system keeps: at most 2
   });
 
   it("refuses the names Windows reserves, with or without an extension, and a part ending in a dot, and says why", () => {
-    for (const bad of ["notes/CON", "con", "a/Prn.txt", "AUX", "a/nul.tar.gz", "COM1", "x/lpt9", "COM0", "notes/a.", "notes/a ./b", "notes/a../b"]) {
+    for (const bad of ["notes/CON", "COM\u00b9", "lpt\u00b3", "CON .txt", "nul  .txt", "a/Aux .tar.gz", "con", "a/Prn.txt", "AUX", "a/nul.tar.gz", "COM1", "x/lpt9", "COM0", "notes/a.", "notes/a ./b", "notes/a../b"]) {
       expect(savedFolder(bad), bad).toBeNull();
       expect(checkedFolder(bad), bad).toEqual({ problem: expect.any(String) });
     }
@@ -572,6 +572,20 @@ describe("[TC-PDFLOW-236] at most two saves per organisation hold their files at
     expect(running.length).toBe(6);
   });
 
+  it("[TC-PDFLOW-471] a save that gives up waiting for a process place hands back its organisation's place", async () => {
+    // One place per organisation and one in the process: the second organisation's wait for the process place times out. Without
+    // the hand-back its own place is lost for good, and every later save of that organisation waits for nothing.
+    const slots = new SaveSlots(1, 100, 1);
+    let release: () => void = () => {};
+    const holder = slots.run("a", null, Date.now, () => new Promise<void>((resolve) => { release = resolve; }));
+    await Bun.sleep(5);
+    const timedOut = (await slots.run("b", Date.now() + 30, Date.now, async () => "never").catch((caught: unknown) => caught)) as TrackerFailure;
+    expect(timedOut.code).toBe("SAVE_TIMEOUT");
+    release();
+    await holder;
+    expect(await slots.run("b", Date.now() + 500, Date.now, async () => "ran")).toBe("ran");
+  });
+
   it("another organisation's save is not held up by two hung writers", async () => {
     const slots = new SaveSlots(2, 20);
     const hung = (): Promise<void> => new Promise(() => undefined);
@@ -667,6 +681,19 @@ describe("[TC-PDFLOW-236] the limits: per file, count, and the total of a step",
     expect(withoutSizes.skipped.map((entry) => entry.reason)).toEqual(["over-total", "over-total"]);
   });
 
+  it("[TC-PDFLOW-474] a preview holds to the total as a save does: a declared size above what is left is over-total, and counts toward it", async () => {
+    const MIB = 1024 * 1024;
+    const { send, asked } = sender([reply(200, { body: Buffer.from("x") })]);
+    const full = detail(3);
+    full.attachments = full.attachments!.map((entry) => ({ ...entry, size: 24 * MIB }));
+    const outcome = await saveIssue({ ...context(send, fakeTransfers().api), preview: true }, full, saveSettings({ attachments: true, maxFileMiB: 25 }, "f"));
+    expect(asked.length).toBe(0);
+    // The issue and two files of 24 MiB fit in the total; the third is above what is left.
+    expect(outcome.saved.files.length).toBe(2);
+    expect(outcome.skipped).toEqual([{ name: "3-f2.txt", reason: "over-total" }]);
+    expect(outcome.saved.bytes).toBeLessThanOrEqual(ISSUE_SAVE_LIMITS.totalMiB * MIB);
+  });
+
   it("[TC-PDFLOW-439] a body longer than what was left is turned away as over-total, whatever the sender did", async () => {
     // The sender here ignores the limit it was given (a real one reads no more). `fetchAttachment` drops a body past the limit,
     // and a drop for the total's sake is the total's doing, not the file's.
@@ -676,6 +703,37 @@ describe("[TC-PDFLOW-236] the limits: per file, count, and the total of a step",
     expect(outcome.saved.bytes).toBeLessThanOrEqual(ISSUE_SAVE_LIMITS.totalMiB * MIB);
     expect(outcome.saved.files.length).toBe(2);
     expect(outcome.skipped).toEqual([{ name: "3-f2.txt", reason: "over-total" }]);
+  });
+
+  it("[TC-PDFLOW-470] a spent total asks for nothing more: no download, no empty file, for each file that is left", async () => {
+    const MIB = 1024 * 1024;
+    const full = detail(3);
+    const issueBytes = Buffer.byteLength(issueMarkdown(full).text, "utf8");
+    const sizes = [25 * MIB, 25 * MIB - issueBytes];
+    const requested: number[] = [];
+    const exact: EgressSender = async (request) => {
+      requested.push(request.maxBytes);
+      return reply(200, { body: Buffer.alloc(Math.min(sizes[requested.length - 1] ?? 0, request.maxBytes), 1) });
+    };
+    const outcome = await saveIssue(context(exact, fakeTransfers().api), full, saveSettings({ attachments: true, maxFileMiB: 25 }, "f"));
+    expect(outcome.saved.bytes).toBe(ISSUE_SAVE_LIMITS.totalMiB * MIB);
+    // Two were fetched; the third is turned away without a request (a request for 0 bytes would save an empty file).
+    expect(requested.length).toBe(2);
+    expect(outcome.saved.files.map((file) => file.size)).toEqual([25 * MIB, 25 * MIB - issueBytes]);
+    expect(outcome.skipped).toEqual([{ name: "3-f2.txt", reason: "over-total" }]);
+  });
+
+  it("[TC-PDFLOW-443] a preview downloads nothing: it lists each file with the size the tracker declares, and null where it declares none", async () => {
+    const MIB = 1024 * 1024;
+    const { send, asked } = sender([reply(200, { body: Buffer.from("x") })]);
+    const sized = detail(5);
+    const sizes: Array<number | null> = [100, null, 30 * MIB, 40 * MIB, 5];
+    sized.attachments = sized.attachments!.map((entry, index) => ({ ...entry, size: sizes[index]! }));
+    sized.attachments[4] = { ...sized.attachments[4]!, ref: "https://elsewhere.example/f" };
+    const outcome = await saveIssue({ ...context(send, fakeTransfers().api), preview: true }, sized, saveSettings({ attachments: true, maxFileMiB: 25 }, "f"));
+    expect(asked.length).toBe(0);
+    expect(outcome.saved.files.map((file) => [file.name, file.size])).toEqual([["1-f0.txt", 100], ["2-f1.txt", null]]);
+    expect(outcome.skipped).toEqual([{ name: "3-f2.txt", reason: "too-large" }, { name: "4-f3.txt", reason: "too-large" }, { name: "5-f4.txt", reason: "host-not-allowed" }]);
   });
 
   it("reports the folder and the paths for later templates, and no attachment without the switch", async () => {

@@ -3,7 +3,7 @@ import { agentDownstreamSchema, agentUpstreamSchema, type AiPrograms } from "@pd
 import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test } from "../helpers/pdmux-test";
 import { expectControlsInside, expectViewportBound } from "../helpers/geometry";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 
 // The host settings card that lists the AI CLIs a host's agent found and takes the
 // account label each one bills to. The look arrives the way an agent sends it — in the

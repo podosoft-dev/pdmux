@@ -1,7 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test, workerSession } from "../helpers/pdmux-test";
 import { expectControlsInside, expectOnScreen, expectViewportBound } from "../helpers/geometry";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { showPhoneView } from "../helpers/shell";
 import { readLayout, seedSoloPane, writeLayout } from "../helpers/pdmux-layout";
 import { ensureWorkerSession, workerSessionSlot, type SessionHost } from "../helpers/worker-session";

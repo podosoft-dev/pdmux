@@ -64,8 +64,8 @@ export function savedFolder(folder: string): string | null {
 
 /** The longest a folder part is, in bytes of UTF-8: the limit of a name on the common file systems. */
 export const FOLDER_PART_MAX_BYTES = 255;
-/** Names Windows reserves for devices, whatever follows a dot after them (`CON.txt`). A host that is one cannot make them. */
-const RESERVED_PART = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?$/i;
+/** Names Windows reserves for devices, whatever follows a dot after them (`CON.txt`, and `CON .txt` with spaces before the dot) and with a superscript digit (`COM\u00b9`). A host that is one cannot make them. */
+const RESERVED_PART = /^(?:con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(?: *\..*)?$/i;
 
 /**
  * `savedFolder`, with the reason when it is not one, as a sentence the step can say before it asks the tracker for anything:
