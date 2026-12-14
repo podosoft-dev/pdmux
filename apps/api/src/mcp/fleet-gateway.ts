@@ -168,7 +168,7 @@ export interface FleetWorkflowTools {
   service: Pick<
     WorkflowsService,
     | "list" | "get" | "create" | "update" | "setEnabled" | "remove" | "versions" | "definition"
-    | "runManual" | "listRuns" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals"
+    | "runManual" | "continueRun" | "continuePreview" | "listRuns" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals"
     | "decide"
   >;
   /** `workflowsEnabled`: starting anything needs it, as on the routes; reading and changing do not. */
@@ -900,6 +900,39 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     });
     // Input keys are recorded, their values are not: an input can be a prompt.
     this.deps.audit({ tool: "workflow_run_start", target: { type: "workflow", id: workflowId }, metadata: { runId: run.id, status: run.status, inputKeys: Object.keys(inputs).slice(0, 32) } });
+    return { run };
+  }
+
+  /**
+   * What continuing would do, when the step it starts from types into a session; null when it
+   * types into none. Refused as the continue would be (a step not finished, a session gone), so
+   * a model hears the refusal before it asks a person anything.
+   */
+  async workflowRunContinuePlan(runId: string, nodeId: string): Promise<DestroyPlan | null> {
+    const preview = await this.workflows.service.continuePreview(this.scope, runId, await this.workflowActor(), nodeId, { allowDisabled: this.identity.canApprove });
+    if (!preview.confirm) return null;
+    this.deps.audit({ tool: "workflow_run_continue", target: { type: "workflow-run", id: runId }, metadata: { nodeId, dryRun: true, confirmed: false } });
+    const session = preview.session ? `${preview.session.hostLabel ?? "?"} / ${preview.session.sessionName}` : undefined;
+    return {
+      willDestroy: [
+        { type: "session-input", ...(session ? { label: session } : {}), note: `${nodeId} (${preview.nodeType}) types into this session or starts a program there; a person may be using it` },
+        { type: "carried-step", count: preview.carried.length, note: preview.carried.length > 0 ? `not run again: ${preview.carried.join(", ")}` : "nothing is carried over" },
+        { type: "step-run-again", count: preview.runs.length, note: `run again: ${preview.runs.join(", ")}` },
+      ],
+      reversible: false,
+      retryWith: { runId, nodeId, confirm: true },
+    };
+  }
+
+  /** A new run that continues an ended one; the dashboard's button does the same through the same service. */
+  async workflowRunContinue(runId: string, nodeId: string, confirm: boolean): Promise<WorkflowRunStarted> {
+    const { service, enabled } = this.workflows;
+    if (!(await enabled())) throw Object.assign(new Error("Workflows are turned off on this server"), { code: "WORKFLOWS_DISABLED" });
+    const run = await service.continueRun(this.scope, runId, await this.workflowActor(), { nodeId, confirm }, {
+      // ⚠ Only a key that may approve can run what is turned off, as for a start.
+      allowDisabled: this.identity.canApprove,
+    });
+    this.deps.audit({ tool: "workflow_run_continue", target: { type: "workflow-run", id: run.id }, metadata: { workflowId: run.workflowId, fromRunId: runId, nodeId, status: run.status, confirmed: confirm } });
     return { run };
   }
 

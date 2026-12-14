@@ -40,6 +40,11 @@ export interface WorkflowRunView {
   ownerId: string;
   ownerName: string;
   startedByName: string | null;
+  /**
+   * The ended run this one continues and the node it continued from; null for any other run.
+   * `createdAt` is that run's, on a run's detail; null there once that run is no longer kept.
+   */
+  continuedFrom?: { runId: string; nodeId: string; createdAt?: string | null } | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -63,6 +68,8 @@ export interface WorkflowStepView {
   decision: { option: string; byName: string; at: string; via?: WorkflowDecisionVia } | null;
   /** The engine has taken it; a step that has can no longer be changed. */
   started: boolean;
+  /** Carried over, not run, from the run this one continues: that run's id. */
+  carriedFromRunId?: string | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -101,6 +108,8 @@ export interface WorkflowRunDetail extends WorkflowRunView {
   /** The run's own definition once a person changed it; null means its version's. */
   definition: WorkflowDefinition | null;
   changes: WorkflowRunChange[];
+  /** The runs that continue this one, newest first. */
+  continuedBy?: Array<{ id: string; nodeId: string; status: WorkflowRunStatus; createdAt: string }>;
 }
 
 /** A change to a step still ahead in a run, as `POST /workflows/runs/:runId/edits` takes it. */

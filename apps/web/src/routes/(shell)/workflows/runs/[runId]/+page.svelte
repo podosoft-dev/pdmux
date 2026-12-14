@@ -18,6 +18,7 @@
    * times of steps still under way.
    */
   import { onDestroy, onMount, untrack } from "svelte";
+  import { goto } from "$app/navigation";
   import { MediaQuery } from "svelte/reactivity";
   import { SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
   import { toast } from "svelte-sonner";
@@ -25,6 +26,7 @@
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
   import Minimize2Icon from "@lucide/svelte/icons/minimize-2";
   import CircleStopIcon from "@lucide/svelte/icons/circle-stop";
+  import StepForwardIcon from "@lucide/svelte/icons/step-forward";
   import PauseIcon from "@lucide/svelte/icons/pause";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import PlayIcon from "@lucide/svelte/icons/play";
@@ -59,6 +61,7 @@
   import WorkflowCanvas from "#lib/workflows/components/workflow-canvas.svelte";
   import { indexIssues } from "#lib/workflows/graph.js";
   import { approvalOfStep, currentSteps, formatElapsed, isRunActive, latestSteps, nodeStates, runElapsedMs, sessionOfNode } from "#lib/workflows/run-model.js";
+  import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
   import type { WorkflowRunDetail } from "#lib/workflows/types.js";
   import { workflowError } from "#lib/workflows/wording.js";
   import { failureWords } from "#lib/workflows/error-words.js";
@@ -108,6 +111,7 @@
     cancelOpen = true;
   }
   let deleteOpen = $state(false);
+  let continueOpen = $state(false);
   let skipOpen = $state(false);
   let retryOpen = $state(false);
   let sheetOpen = $state(false);
@@ -137,6 +141,7 @@
         status: state?.status ?? null,
         elapsed: state?.elapsedMs == null ? null : formatElapsed(state.elapsedMs, copy.elapsed),
         changed: changed.has(node.id),
+        carried: Boolean(latest.get(node.id)?.carriedFromRunId),
       });
     }
     return out;
@@ -148,6 +153,31 @@
   const focusEditable = $derived(focusNode !== null && editable.has(focusNode));
   const focusRecoverable = $derived(recoverable !== null && recoverable.nodeId === focusNode ? recoverable : null);
   const focusTitle = $derived(focusDef ? nodeTitle(focusDef, copy) : (focusNode ?? ""));
+  function titleOf(nodeId: string): string {
+    const node = definition?.nodes.find((candidate) => candidate.id === nodeId);
+    return node ? nodeTitle(node, copy) : nodeId;
+  }
+  /**
+   * Continuing an ended run from the step in focus: a new run, this one unchanged. Offered to
+   * whoever may change the run; why not, in a sentence, where the plan refuses.
+   */
+  const focusContinue = $derived(mayCancel ? continueOffer(run, definition, focusNode) : null);
+  const focusContinueOk = $derived(focusContinue?.ok ? focusContinue : null);
+  const focusContinueRefusal = $derived(continueRefusalText(focusContinue, titleOf, copy));
+  const continueWords = $derived(focusContinueOk ? continueSummary(focusContinueOk, titleOf, focusSession, copy) : null);
+  // Where this run came from, and the runs that continue it.
+  const continuedFromText = $derived.by(() => {
+    const from = run.continuedFrom;
+    if (!from) return null;
+    const step = titleOf(from.nodeId);
+    return from.createdAt ? fmt(copy.runView.continuedFrom, { time: formatFlowDateTime(from.createdAt, i18n.locale), step }) : fmt(copy.runView.continuedFromGone, { step });
+  });
+  const continuedBy = $derived(run.continuedBy ?? []);
+  const carriedText = $derived.by(() => {
+    if (!focusStep?.carriedFromRunId) return null;
+    const time = run.continuedFrom?.runId === focusStep.carriedFromRunId ? run.continuedFrom.createdAt : null;
+    return time ? fmt(copy.runView.carriedFrom, { time: formatFlowDateTime(time, i18n.locale) }) : copy.runView.carriedFromGone;
+  });
 
   let reading = false;
   let again = false;
@@ -248,6 +278,23 @@
     return ok;
   }
 
+  /** Makes the new run and opens it; the plan was pinned to the step when the dialog opened. */
+  async function continueRun(): Promise<boolean> {
+    const nodeId = focusNode;
+    const plan = focusContinueOk;
+    if (!nodeId || !plan) return false;
+    try {
+      const next = await workflowsApi.continueRun(run.id, nodeId, plan.confirm);
+      toast.success(copy.runView.continueDone);
+      await goto(`/workflows/runs/${encodeURIComponent(next.id)}`);
+      return true;
+    } catch (cause) {
+      toast.error(workflowError(cause, copy));
+      await reload();
+      return false;
+    }
+  }
+
   async function cancel(): Promise<boolean> {
     try {
       await workflowsApi.cancelRun(run.id, run.revision, holdsSessions ? interruptOnCancel : undefined);
@@ -331,6 +378,20 @@
       {#if run.status === "paused"}
         <p class="text-muted-foreground shrink-0 text-sm" data-testid="workflow-run-paused">{copy.runView.pausedNotice}</p>
       {/if}
+      {#if continuedFromText && run.continuedFrom}
+        <p class="text-muted-foreground min-w-0 shrink-0 truncate text-sm" data-testid="workflow-run-continued-from">
+          {#if run.continuedFrom.createdAt}
+            <a class="hover:text-foreground underline-offset-4 hover:underline" href={`/workflows/runs/${encodeURIComponent(run.continuedFrom.runId)}`} title={continuedFromText}>{continuedFromText}</a>
+          {:else}{continuedFromText}{/if}
+        </p>
+      {/if}
+      {#if continuedBy.length > 0}
+        {@const newest = continuedBy[0]}
+        <p class="text-muted-foreground min-w-0 shrink-0 truncate text-sm" data-testid="workflow-run-continued-by">
+          <a class="hover:text-foreground underline-offset-4 hover:underline" href={`/workflows/runs/${encodeURIComponent(newest.id)}`}>{fmt(copy.runView.continuedBy, { time: formatFlowDateTime(newest.createdAt, i18n.locale) })}</a>
+          {#if continuedBy.length > 1}<span>{" "}{fmt(copy.runView.continuedByMore, { count: continuedBy.length - 1 })}</span>{/if}
+        </p>
+      {/if}
       {#if (run.message || run.code) && !active}
         <p class={["shrink-0 text-sm", run.status === "failed" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-run-message">
           {runFailure.text}{#if runFailure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{runFailure.detail}</span>{/if}
@@ -360,8 +421,11 @@
         </section>
       {/if}
         <section class="bg-card grid min-w-0 gap-3 rounded-lg border p-3" aria-label={copy.runView.step} data-testid="workflow-run-step">
-          <RunStepDetail step={focusStep} node={focusDef} session={focusSession} {now} />
-          {#if focusEditable || focusRecoverable}
+          <RunStepDetail step={focusStep} node={focusDef} session={focusSession} {now} carried={carriedText} />
+          {#if focusContinueRefusal}
+            <p class="text-muted-foreground border-t pt-3 text-xs break-words" data-testid="workflow-step-continue-refusal">{focusContinueRefusal}</p>
+          {/if}
+          {#if focusEditable || focusRecoverable || focusContinueOk}
             <div class="flex min-w-0 flex-wrap gap-2 border-t pt-3" role="group" aria-label={copy.runView.changeActions} data-testid="workflow-step-actions">
               {#if focusRecoverable}
                 <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); retryOpen = true; }} data-testid="workflow-step-retry">
@@ -369,6 +433,12 @@
                 </Button>
                 <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); skipOpen = true; }} data-testid="workflow-step-skip">
                   <SkipForwardIcon class="size-4" aria-hidden="true" />{copy.runView.skip}
+                </Button>
+              {/if}
+              {#if focusContinueOk}
+                <!-- Quiet: an outline button among the step's own. The new run is the page that follows. -->
+                <Button size="sm" variant="outline" class="tap-target" disabled={busy} onclick={() => { pin(); continueOpen = true; }} data-testid="workflow-step-continue">
+                  <StepForwardIcon class="size-4" aria-hidden="true" />{copy.runView.continue}
                 </Button>
               {/if}
               {#if focusEditable}
@@ -470,6 +540,27 @@
     return step ? change(() => workflowsApi.skipStep(run.id, step.id, run.revision), copy.runView.skipped) : false;
   }}
 />
+
+<ConfirmDialog
+  bind:open={continueOpen}
+  title={fmt(copy.runView.continueTitle, { step: focusTitle })}
+  warning={copy.runView.continueWarning}
+  confirmLabel={copy.runView.continueConfirm}
+  tone="default"
+  testId="workflow-step-continue-confirm"
+  details={continueWords ? continueDetails : undefined}
+  onConfirm={continueRun}
+/>
+
+{#snippet continueDetails()}
+  {#if continueWords}
+    <div class="grid min-w-0 gap-1 text-sm" data-testid="workflow-step-continue-summary">
+      {#if continueWords.session}<p class="font-medium break-words" data-testid="workflow-step-continue-session">{continueWords.session}</p>{/if}
+      <p class="text-muted-foreground break-words" data-testid="workflow-step-continue-carried">{continueWords.carried}</p>
+      <p class="text-muted-foreground break-words" data-testid="workflow-step-continue-runs">{continueWords.runs}</p>
+    </div>
+  {/if}
+{/snippet}
 
 <ConfirmDialog
   bind:open={retryOpen}

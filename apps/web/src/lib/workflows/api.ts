@@ -36,6 +36,12 @@ export const workflowsApi = {
       ...(revision === undefined ? {} : { revision }),
       ...(interrupt === undefined ? {} : { interrupt }),
     })).run,
+  /**
+   * A new run that continues an ended one from `nodeId`; the old run is not changed. `confirm`
+   * says the person agreed to a step that types into a session.
+   */
+  continueRun: async (runId: string, nodeId: string, confirm: boolean): Promise<WorkflowRunView> =>
+    (await api.post<{ run: WorkflowRunView }>(`${runPath(runId)}/continue`, { nodeId, ...(confirm ? { confirm } : {}) })).run,
   /** A change to a step still ahead; the answer is the run as it is after it. */
   editRun: async (runId: string, revision: number, edit: WorkflowRunEdit): Promise<{ run: WorkflowRunDetail; nodeId: string }> =>
     api.post<{ run: WorkflowRunDetail; nodeId: string }>(`${runPath(runId)}/edits`, { revision, ...edit }),

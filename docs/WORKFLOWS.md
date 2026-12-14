@@ -486,6 +486,44 @@ CLI is in front), `AGENT_TOO_OLD` for a host below agent 0.1.47 (skipped, nothin
 the bound, its answer not awaited: the turn may still stop). The audit row `workflow.run.interrupted` carries counts only
 (`sessions`, `interrupted`), never a screen or a session's text.
 
+### 5.2 Continuing an ended run from a step
+
+A run that ended — `succeeded`, `failed` or `cancelled` — can be continued from one of its steps.
+Continuing makes a **new run**; the ended run is never reopened or changed. (Trying a step again,
+§5.1, is the other way and reopens a failed run.)
+
+- **What the new run is.** The old run's definition (its own copy when a person changed it, else
+  its version), its inputs and its trigger data. Its trigger is `continue`, it records
+  `continuedFromRunId` and `continuedFromNodeId`, and it has no delivery id, so no webhook's or
+  event's de-duplication key is used twice.
+- **Carried over, not run again**: every step of the old run that is not the chosen step or after
+  it, and that finished — `succeeded`, `skipped`, or `failed` with a failure branch the run went on
+  from. Its row in the new run keeps its status, output and branch and names the run it came from
+  (`carriedFromRunId`); templates that read its output resolve as in the old run. A cancelled step
+  or a failure that ended the run is not carried.
+- **Run again**: the chosen step and every step after it, from the start.
+- **Refused, and nothing is made** (409 unless said):
+  - the run has not ended (`RUN_NOT_FINISHED`); the step is the trigger (`NODE_IS_TRIGGER`, 400) or
+    unknown (`NODE_NOT_FOUND`, 404);
+  - a step before it did not finish in the old run (`CONTINUE_NOT_READY`, `details.nodeIds`);
+  - another branch the old run did not finish would run as well (`CONTINUE_BRANCH_OPEN`,
+    `details.nodeIds`): continue from a step before it;
+  - the step reads something neither the inputs, the trigger data nor a carried output has, or
+    works on a session no carried pick chose (`CONTINUE_REFERENCE_UNRESOLVED`, `details.path`);
+  - a session a carried `session.pick` held is gone, held by someone else, or its account is busy
+    (`SESSION_TAKEN`, `details.nodeId`, `details.reason`), or a person typed into it since the old
+    run ended (`LEASE_INTERVENED`). The old run's leases went back when it ended; the new run takes
+    them again **when it is made**, and keeps them while it waits for room or a start approval.
+  - the step types into a session or starts a program there (`agent.start`, `agent.prompt`,
+    `agent.answer`) and the request does not say `confirm: true` (`CONTINUE_CONFIRM_REQUIRED`, 400,
+    with the session's name and host in `details.session`).
+- **An ordinary run otherwise.** Who may continue is who may start the workflow by hand (its owner
+  or a fleet administrator; a turned-off workflow only for a person signed in, or a key that may
+  approve). It waits behind the owner's and the workflow's run limits, waits for a start approval
+  only when the workflow asks before every start (`requireStartApproval: true`), and is audited and
+  announced as any run: it is announced when its own first acting step is created, not by a
+  carried one.
+
 ## 6. Safety
 
 - **Authority is read again at every step.** A run records its owner's tier on the MCP ladder
@@ -560,6 +598,7 @@ All except the webhook need a session.
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1) |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |
 | `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it |
+| `POST /workflows/runs/:runId/continue` `{ nodeId, confirm? }` | a new run that continues an ended one from `nodeId` (202, `{ run }`); the old run is not changed (§5.2). Its detail lists the runs that continue it (`continuedBy`), and a continued run's view says where it came from (`continuedFrom`) |
 | `GET /workflows/approvals` · `POST /workflows/approvals/:stepId { option }` | approvals waiting on me; decide one. An approval somebody already answered is refused with `APPROVAL_DECIDED` (409), whose `details.decision` names who and what ([MCP.md](MCP.md) §11) |
 | `POST /workflows/hooks/:token` | the webhook (§7) |
 | `GET /http-connections` · `POST` · `PUT /http-connections/:id` · `DELETE …/:id` | connections (§3.3): any member lists them (names, address, header names); a fleet administrator changes them |
@@ -579,7 +618,7 @@ each HTTP request (`workflow.http`: the run, step, method and status — never t
 answer); each change to a connection (its origin, whether internal and how many headers); each
 change a person made to a run (`workflow.run.update`·`delete`·`insert`·`pause`·`resume` and
 `workflow.run.step.retry`·`skip`: the step and node ids, the names of the settings changed, the
-revision).
+revision); continuing a run (`workflow.run.continue`: the old run, the node and the new run).
 **Never** a prompt, an input value, a webhook body or a command's arguments — each can carry a
 secret, and an audit trail that records secrets is a second place they leak from.
 
@@ -625,6 +664,12 @@ answers held in the API process.
   asked first. The step that stopped the run offers *Try again* and *Skip*, both asked first. What
   a person changed is marked on its node and in the timeline, by name, with an icon and a word as
   well as the colour. A refusal because the run moved on reads it again.
+- **Continuing an ended run happens on its screen too** (§5.2). The step card offers *Continue from
+  this step* where the API would take it, and says in a sentence why not where it would not. The
+  confirmation says what is carried over, what runs again and, for a step that types into a
+  session, which session; then the new run opens. Its page says which run and step it continued
+  from, with a link, and draws each carried step muted with the word *Carried*; the old run links
+  to the runs that continue it.
 - **The inbox is drawn only where runs can start**: `workflowsEnabled` on, and not in the desktop
   shell, whose local API does not load this module.
 - **The Workflows place stays while `workflowsEnabled` is off.** The rail and the phone's tabs keep

@@ -520,6 +520,10 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
       setEnabled: mock(async (scope: string, id: string) => (inScope(scope), { id, name: "Ship", enabled: false })),
       remove: mock(async (scope: string, id: string) => (inScope(scope), { id, name: "Ship" })),
       runManual: mock(async (scope: string, id: string, _actor?: unknown, _inputs?: unknown, _options?: unknown) => (inScope(scope), { id: "run-1", workflowId: id, status: "pending", revision: 0 })),
+      continuePreview: mock(async (scope: string, _runId: string, _actor: unknown, nodeId: string, _options?: unknown) => (inScope(scope), {
+        nodeId, nodeType: nodeId === "ask" ? "agent.prompt" : "host.exec", carried: ["pick", "build"], runs: [nodeId], confirm: nodeId === "ask", session: { hostLabel: "build-1", sessionName: "w1" },
+      })),
+      continueRun: mock(async (scope: string, _runId: string, _actor?: unknown, _input?: unknown, _options?: unknown) => (inScope(scope), { id: "run-2", workflowId: WORKFLOW, status: "queued", revision: 0 })),
       listRuns: mock(async (scope: string) => (inScope(scope), [{ id: "run-1", status: "succeeded" }])),
       getRun: mock(async (scope: string) => (inScope(scope), run(options.run))),
       editRun: mock(async (scope: string) => (inScope(scope), { run: run({ revision: 5 }), nodeId: "deploy", fields: ["config.title"] })),
@@ -679,6 +683,32 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
     expect(started.run.status).toBe("pending");
     expect(JSON.stringify(audit.mock.calls)).not.toContain("a secret plan");
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "workflow_run_start", metadata: expect.objectContaining({ inputKeys: ["prompt"] }) }));
+  });
+
+  it("[TC-PDMCP-113] continues a run as the token's person, plans only a step that types into a session, and audits no inputs", async () => {
+    const off = withWorkflows("operate", { enabled: false });
+    await expect(off.gateway.workflowRunContinue("run-1", "tests", false)).rejects.toMatchObject({ code: "WORKFLOWS_DISABLED" });
+    expect(off.service.continueRun).not.toHaveBeenCalled();
+
+    const { gateway, service, audit } = withWorkflows();
+    expect(await gateway.workflowRunContinuePlan("run-1", "tests")).toBeNull();
+    const plan = await gateway.workflowRunContinuePlan("run-1", "ask");
+    expect(plan).toMatchObject({
+      willDestroy: [{ type: "session-input", label: "build-1 / w1" }, { type: "carried-step", count: 2 }, { type: "step-run-again", count: 1 }],
+      retryWith: { runId: "run-1", nodeId: "ask", confirm: true },
+    });
+    expect(service.continueRun, "a plan made a run").not.toHaveBeenCalled();
+
+    expect(await gateway.workflowRunContinue("run-1", "ask", true)).toEqual({ run: { id: "run-2", workflowId: WORKFLOW, status: "queued", revision: 0 } });
+    // The page's call, in this token's scope, as its person, naming the key; a key that may not approve cannot run what is turned off.
+    expect(service.continueRun.mock.calls[0]?.slice(0, 2)).toEqual([SCOPE, "run-1"]);
+    expect(service.continueRun.mock.calls[0]?.[2]).toMatchObject({ id: IDENTITY.userId, viaKey: { id: IDENTITY.keyId } });
+    expect(service.continueRun.mock.calls[0]?.slice(3)).toEqual([{ nodeId: "ask", confirm: true }, { allowDisabled: false }]);
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({
+      tool: "workflow_run_continue",
+      target: { type: "workflow-run", id: "run-2" },
+      metadata: { workflowId: WORKFLOW, fromRunId: "run-1", nodeId: "ask", status: "queued", confirmed: true },
+    }));
   });
 
   it("[TC-PDMCP-104] plans a delete without deleting", async () => {

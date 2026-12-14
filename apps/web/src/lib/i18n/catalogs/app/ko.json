@@ -1759,7 +1759,13 @@
       "AGENT_STILL_WAITING": "CLI 가 아직 무언가를 묻고 있습니다. 터미널에서 먼저 답한 뒤 다시 시도하세요.",
       "SESSION_NOT_READY": "세션이 프롬프트를 받을 준비가 된 CLI 도, 빈 셸도 아닙니다. 먼저 터미널을 보세요.",
       "SESSION_TAKEN": "이 실행이 쓰던 세션을 이제 쓸 수 없습니다.",
-      "SESSION_NOT_PICKED": "이 단계가 다루는 세션을 더 이상 잡고 있지 않습니다."
+      "SESSION_NOT_PICKED": "이 단계가 다루는 세션을 더 이상 잡고 있지 않습니다.",
+      "RUN_NOT_FINISHED": "끝난 실행만 이어서 실행할 수 있습니다.",
+      "CONTINUE_NOT_READY": "그 실행에서 이 단계 앞의 단계가 끝나지 않았습니다. 더 앞 단계부터 이어서 실행하세요.",
+      "CONTINUE_BRANCH_OPEN": "끝나지 않은 다른 단계도 함께 실행됩니다. 그 앞 단계부터 이어서 실행하세요.",
+      "CONTINUE_REFERENCE_UNRESOLVED": "이 단계가 읽는 값이 그 실행에 없습니다.",
+      "CONTINUE_CONFIRM_REQUIRED": "이 단계는 세션에 입력합니다. 확인한 뒤 이어서 실행하세요.",
+      "LEASE_INTERVENED": "실행이 끝난 뒤 누군가 그 세션에 입력했습니다. 먼저 터미널을 보세요."
     },
     "gallery": {
       "title": "새 워크플로",
@@ -2278,7 +2284,8 @@
         "manual": "사람",
         "schedule": "일정",
         "webhook": "웹훅",
-        "event": "이벤트"
+        "event": "이벤트",
+        "continue": "이어서 실행"
       }
     },
     "json": {
@@ -2423,7 +2430,29 @@
         "noCli": "{session}에서 작업 중인 코딩 CLI 가 없어 멈춘 것이 없습니다."
       },
       "graphLarge": "크게 보기",
-      "graphSmall": "작게 보기"
+      "graphSmall": "작게 보기",
+      "continue": "이 단계부터 이어서 실행",
+      "continueTitle": "{step} 단계부터 이어서 실행할까요?",
+      "continueWarning": "이 실행의 입력으로 이 단계부터 새 실행을 시작합니다. 이 실행은 바뀌지 않습니다.",
+      "continueConfirm": "이어서 실행",
+      "continueCarried": "다시 실행하지 않고 가져오는 단계 ({count}개): {steps}.",
+      "continueNothingCarried": "가져오는 단계가 없습니다. 모든 단계를 다시 실행합니다.",
+      "continueRuns": "다시 실행하는 단계 ({count}개): {steps}.",
+      "continueMore": "{steps} 외 {count}개",
+      "continueSession": "이 단계는 {host}의 {session} 세션에 입력합니다. 누군가 쓰고 있을 수 있습니다.",
+      "continueNotReady": "여기서부터 이어서 실행할 수 없습니다. 이 실행에서 {steps} 단계가 끝나지 않았습니다.",
+      "continueBranchOpen": "여기서부터 이어서 실행할 수 없습니다. 끝나지 않은 {steps} 단계도 함께 실행됩니다. 그 앞 단계부터 이어서 실행하세요.",
+      "continueUnresolved": "여기서부터 이어서 실행할 수 없습니다. 이 단계가 읽는 {path} 값이 이 실행에 없습니다.",
+      "continueNoSession": "여기서부터 이어서 실행할 수 없습니다. 이 단계가 쓰는 세션을 이 실행이 더는 갖고 있지 않습니다.",
+      "continueDone": "이 단계부터 새 실행을 시작했습니다.",
+      "continuedFrom": "{time} 실행의 {step} 단계부터 이어서 실행했습니다",
+      "continuedFromGone": "더는 보관하지 않는 이전 실행의 {step} 단계부터 이어서 실행했습니다",
+      "continuedBy": "{time} 실행에서 이어서 실행했습니다",
+      "continuedByMore": "외 {count}개",
+      "carried": "가져옴",
+      "carriedMark": "이어받은 실행에서 가져온 단계입니다. 다시 실행하지 않았습니다",
+      "carriedFrom": "{time} 실행에서 가져왔습니다. 다시 실행하지 않았습니다.",
+      "carriedFromGone": "이전 실행에서 가져왔습니다. 다시 실행하지 않았습니다."
     },
     "session": {
       "view": "터미널 보기",
@@ -2449,7 +2478,8 @@
         "webhook": "웹훅이 이 워크플로를 시작하려고 합니다.",
         "event": "이벤트가 이 워크플로를 시작하려고 합니다.",
         "schedule": "일정에 따라 이 워크플로를 시작하려고 합니다.",
-        "manual": "사람이 이 워크플로를 시작하려고 합니다."
+        "manual": "사람이 이 워크플로를 시작하려고 합니다.",
+        "continue": "사람이 이 워크플로의 이전 실행을 이어서 실행하려고 합니다."
       },
       "startApprove": "시작",
       "startReject": "시작하지 않음",
@@ -3025,7 +3055,9 @@
     "mcp_tool_workflow_run_resume": "MCP 워크플로 실행 재개",
     "mcp_tool_workflow_run_cancel": "MCP 워크플로 실행 취소",
     "mcp_tool_workflow_step_retry": "MCP 워크플로 단계 다시 실행",
-    "mcp_tool_workflow_step_skip": "MCP 워크플로 단계 건너뛰기"
+    "mcp_tool_workflow_step_skip": "MCP 워크플로 단계 건너뛰기",
+    "workflow_run_continue": "워크플로 실행을 이어서 실행",
+    "mcp_tool_workflow_run_continue": "MCP 워크플로 실행을 이어서 실행"
   },
   "popups": {
     "close": "닫기",

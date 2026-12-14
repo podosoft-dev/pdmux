@@ -1759,7 +1759,13 @@
       "AGENT_STILL_WAITING": "The CLI is still asking something. Answer it in the terminal first, then try again.",
       "SESSION_NOT_READY": "The session is neither the CLI ready for a prompt nor a plain shell. Look at the terminal first.",
       "SESSION_TAKEN": "The session this run used is no longer free.",
-      "SESSION_NOT_PICKED": "The session this step works on is no longer held."
+      "SESSION_NOT_PICKED": "The session this step works on is no longer held.",
+      "RUN_NOT_FINISHED": "Only a run that has ended can be continued.",
+      "CONTINUE_NOT_READY": "A step before this one did not finish in that run. Continue from an earlier step.",
+      "CONTINUE_BRANCH_OPEN": "Another step that did not finish would run too. Continue from a step before it.",
+      "CONTINUE_REFERENCE_UNRESOLVED": "This step reads a value that run does not have.",
+      "CONTINUE_CONFIRM_REQUIRED": "This step types into a session. Confirm it to continue.",
+      "LEASE_INTERVENED": "A person typed into the session since the run ended. Look at the terminal first."
     },
     "gallery": {
       "title": "New workflow",
@@ -2278,7 +2284,8 @@
         "manual": "A person",
         "schedule": "Schedule",
         "webhook": "Webhook",
-        "event": "Event"
+        "event": "Event",
+        "continue": "Continued"
       }
     },
     "json": {
@@ -2423,7 +2430,29 @@
         "noCli": "No coding CLI was working in {session}, so nothing was stopped."
       },
       "graphLarge": "Enlarge",
-      "graphSmall": "Shrink"
+      "graphSmall": "Shrink",
+      "continue": "Continue from this step",
+      "continueTitle": "Continue from {step}?",
+      "continueWarning": "A new run starts from this step with this run's inputs. This run is not changed.",
+      "continueConfirm": "Continue",
+      "continueCarried": "Carried over and not run again ({count}): {steps}.",
+      "continueNothingCarried": "Nothing is carried over: every step runs again.",
+      "continueRuns": "Runs again ({count}): {steps}.",
+      "continueMore": "{steps} and {count} more",
+      "continueSession": "This step types into {session} on {host}. A person may be using it.",
+      "continueNotReady": "Cannot continue from here: {steps} did not finish in this run.",
+      "continueBranchOpen": "Cannot continue from here: {steps} did not finish and would run too. Continue from a step before it.",
+      "continueUnresolved": "Cannot continue from here: this step reads {path}, which this run does not have.",
+      "continueNoSession": "Cannot continue from here: this run no longer has the session this step works on.",
+      "continueDone": "A new run started from this step.",
+      "continuedFrom": "Continued from the run of {time} at {step}",
+      "continuedFromGone": "Continued from an earlier run that is no longer kept, at {step}",
+      "continuedBy": "Continued in the run of {time}",
+      "continuedByMore": "and {count} more",
+      "carried": "Carried",
+      "carriedMark": "Carried over from the run this one continues; not run again",
+      "carriedFrom": "Carried over from the run of {time}; not run again.",
+      "carriedFromGone": "Carried over from an earlier run; not run again."
     },
     "session": {
       "view": "View terminal",
@@ -2449,7 +2478,8 @@
         "webhook": "A webhook wants to start this workflow.",
         "event": "An event wants to start this workflow.",
         "schedule": "The schedule wants to start this workflow.",
-        "manual": "A person wants to start this workflow."
+        "manual": "A person wants to start this workflow.",
+        "continue": "A person wants to continue an earlier run of this workflow."
       },
       "startApprove": "Start",
       "startReject": "Do not start",
@@ -3025,7 +3055,9 @@
     "mcp_tool_workflow_run_resume": "MCP resumed a workflow run",
     "mcp_tool_workflow_run_cancel": "MCP cancelled a workflow run",
     "mcp_tool_workflow_step_retry": "MCP retried a workflow step",
-    "mcp_tool_workflow_step_skip": "MCP skipped a workflow step"
+    "mcp_tool_workflow_step_skip": "MCP skipped a workflow step",
+    "workflow_run_continue": "Continued a workflow run",
+    "mcp_tool_workflow_run_continue": "MCP continued a workflow run"
   },
   "popups": {
     "close": "Close",

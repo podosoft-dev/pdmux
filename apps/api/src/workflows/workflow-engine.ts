@@ -11,6 +11,7 @@ import {
   hostInWorkflowScope,
   httpMethodHasBody,
   parseWorkflow,
+  planRunContinue,
   renderJsonTemplate,
   renderTemplate,
   resolveInputs,
@@ -19,6 +20,7 @@ import {
   triggerOf,
   workflowFrontier,
   type ConditionOperator,
+  type ContinuePlan,
   type RunEdit,
   type StepState,
   type TemplateContext,
@@ -122,8 +124,12 @@ const RETRYABLE = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_B
 
 const ACTIVE_STEP: readonly WorkflowStepStatus[] = ["queued", "running", "waiting"];
 const OPEN_RUN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
-/** Runs that hold their sessions: renewed by the sweeper until the run ends. */
-const HOLDING_RUN: readonly WorkflowRunStatus[] = ["running", "paused", "needs-attention"];
+/**
+ * Runs that hold their sessions: renewed by the sweeper until the run ends. A run that
+ * continues another holds the sessions it took over from the moment it is made, so one
+ * waiting for its start approval or for room holds them too; any other such run has none.
+ */
+const HOLDING_RUN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
 /** The most a cancel's interrupt waits on one session, from asking the host to its answer. */
 export const CANCEL_INTERRUPT_MS = 10_000;
 /** What the agent is given to see the CLI stop; less than the bound, so its answer arrives within it. */
@@ -132,6 +138,20 @@ const CANCEL_INTERRUPT_AGENT_MS = 8_000;
 const CHANGES_KEPT = 200;
 const FINAL_RUN: readonly WorkflowRunStatus[] = ["succeeded", "failed", "cancelled"];
 const TIER_RANK: Record<McpTier, number> = { read: 0, operate: 1, admin: 2 };
+
+/** What continuing a run from a step would do, as a person is asked to confirm it. */
+export interface ContinuePreview {
+  nodeId: string;
+  nodeType: string;
+  /** Node ids carried over with their outputs, not run again. */
+  carried: string[];
+  /** The chosen node and every node after it. */
+  runs: string[];
+  /** The chosen node types into a session or starts a program: the request needs `confirm`. */
+  confirm: boolean;
+  /** The session the chosen node works on, when it works on one. */
+  session: { hostLabel: string | null; sessionName: string } | null;
+}
 
 /** Notifications, wired to PodoKit's notifier once it is in pdmux. Absent, a notify step is skipped. */
 export interface WorkflowNotice {
@@ -356,6 +376,31 @@ export function eventSubjectKey(subject: NoticeSubject): string {
 }
 
 /** A run's delivery id for an event: the notice's dedupe key, hashed to fit the column. */
+/**
+ * Whether a run waits for a person before it starts.
+ *
+ * ⚠ A WEBHOOK'S BODY IS SOMEBODY ELSE'S TEXT. It can end up in a prompt, so a run it starts
+ * waits for a person unless a fleet administrator saved the workflow saying not to. A run a
+ * person started or continued waits only when the workflow asks before every start.
+ */
+function startApproval(definition: Pick<WorkflowDefinition, "requireStartApproval">, trigger: WorkflowTrigger): boolean {
+  return definition.requireStartApproval ?? trigger === "webhook";
+}
+
+/** How a continue the plan refuses is answered: the same codes on every path, with what to fix. */
+const CONTINUE_REFUSALS: Record<Extract<ContinuePlan, { ok: false }>["code"], { code: string; status: number }> = {
+  NODE_NOT_FOUND: { code: "NODE_NOT_FOUND", status: 404 },
+  NODE_IS_TRIGGER: { code: "NODE_IS_TRIGGER", status: 400 },
+  NODE_NOT_READY: { code: "CONTINUE_NOT_READY", status: 409 },
+  BRANCH_OPEN: { code: "CONTINUE_BRANCH_OPEN", status: 409 },
+  REFERENCE_UNRESOLVED: { code: "CONTINUE_REFERENCE_UNRESOLVED", status: 409 },
+};
+
+function continueRefusal(plan: Extract<ContinuePlan, { ok: false }>): AppException {
+  const { code, status } = CONTINUE_REFUSALS[plan.code];
+  return new AppException(code, plan.message, status, { ...(plan.nodeIds ? { nodeIds: plan.nodeIds } : {}), ...(plan.path ? { path: plan.path } : {}) });
+}
+
 function eventDeliveryId(dedupeKey: string): string {
   return `event:${createHash("sha256").update(dedupeKey).digest("base64url")}`;
 }
@@ -604,9 +649,7 @@ export class WorkflowEngine {
     const { workflow } = input;
     const version = await this.repos.versions.findOneOrFail({ where: { workflowId: workflow.id, version: workflow.currentVersion } });
     const { definition } = await this.definitionOf(version.id);
-    // ⚠ A WEBHOOK'S BODY IS SOMEBODY ELSE'S TEXT. It can end up in a prompt, so a run it
-    // starts waits for a person unless a fleet administrator saved the workflow saying not to.
-    const approval = definition.requireStartApproval ?? input.trigger === "webhook";
+    const approval = startApproval(definition, input.trigger);
     const id = randomUUID();
     const row: Partial<WorkflowRun> = {
       id,
@@ -628,6 +671,8 @@ export class WorkflowEngine {
       startedById: input.startedBy?.id ?? null,
       startedByName: input.startedBy?.name ?? null,
       startedViaKeyId: input.startedViaKeyId ?? null,
+      continuedFromRunId: null,
+      continuedFromNodeId: null,
       createdAt: this.date(),
       startedAt: null,
       finishedAt: null,
@@ -641,34 +686,221 @@ export class WorkflowEngine {
       if (!existing) throw error;
       return { run: existing, duplicate: true };
     }
+    await this.queueStart(row as WorkflowRun, definition, approval);
+    return { run: await this.repos.runs.findOneOrFail({ where: { id } }), duplicate: false };
+  }
+
+  /** A run just recorded waits for its start approval, or goes in line to start. */
+  private async queueStart(row: WorkflowRun, definition: WorkflowDefinition, approval: boolean): Promise<void> {
     const trigger = triggerOf(definition);
     if (approval && trigger) {
       const deadline = this.date(APPROVAL_TIMEOUT_MS);
-      await this.insertStep(row as WorkflowRun, trigger, {
+      await this.insertStep(row, trigger, {
         status: "waiting",
         wakeKind: "approval",
-        wakeKey: workflow.organizationId,
+        wakeKey: row.organizationId,
         deadlineAt: deadline,
         startedAt: this.date(),
         output: {
           title: `Start ${definition.name}?`,
-          message: `A ${input.trigger} wants to start this workflow.`,
+          message: row.trigger === "continue" ? "A person wants to continue an earlier run of this workflow." : `A ${row.trigger} wants to start this workflow.`,
           options: [{ id: "approve", label: "Start" }, { id: "reject", label: "Do not start" }],
           start: true,
           // What asked, so each screen says it in its reader's language rather than this English.
-          trigger: input.trigger,
+          trigger: row.trigger,
         },
       });
-      const step = await this.repos.steps.findOne({ where: { runId: id, nodeId: trigger.id } });
+      const step = await this.repos.steps.findOne({ where: { runId: row.id, nodeId: trigger.id } });
       if (step) {
         await this.wake(step.id, APPROVAL_TIMEOUT_MS);
-        this.event((events) => events.approval(row as WorkflowRun, step, step.output));
+        this.event((events) => events.approval(row, step, step.output));
       }
     } else {
-      await this.enqueue(FLOW_START_JOB, { runId: id }, { deduplicationKey: `start:${workflow.id}:${input.deliveryId ?? id}` });
+      await this.enqueue(FLOW_START_JOB, { runId: row.id }, { deduplicationKey: `start:${row.workflowId}:${row.deliveryId ?? row.id}` });
     }
-    this.changed(workflow.organizationId);
-    return { run: await this.repos.runs.findOneOrFail({ where: { id } }), duplicate: false };
+    this.changed(row.organizationId);
+  }
+
+  /**
+   * A new run of an ended run's definition, from `nodeId` on (`planRunContinue`): the steps
+   * that finished before it are carried over with their outputs and not run again; it and
+   * everything after it run. The ended run is not changed.
+   *
+   * ⚠ NOTHING IS WRITTEN UNTIL EVERYTHING HOLDS. The plan, the confirmation and the sessions
+   * the carried steps held are settled first; the run and its carried steps are then written
+   * in one transaction, so a refusal leaves no run behind and no session held.
+   *
+   * ⚠ THE OLD RUN'S SESSIONS ARE TAKEN AGAIN NOW, NOT WHEN IT STARTS. Its leases went back
+   * when it ended. A session that is gone, held by someone else, or typed into by a person
+   * since the run ended refuses the continue (`SESSION_TAKEN`, `LEASE_INTERVENED`): the
+   * steps after would type into a session that is no longer as the run left it.
+   *
+   * It is otherwise an ordinary run: it waits for room behind its owner's and its
+   * workflow's limits, waits for a start approval when the workflow asks for one, and is
+   * announced and audited as any run is. Its trigger is `continue`, and it has no delivery
+   * id, so no webhook's or event's de-duplication key is used twice.
+   */
+  async continueRun(input: {
+    from: WorkflowRun;
+    workflow: Workflow;
+    nodeId: string;
+    confirm: boolean;
+    startedBy: { id: string; name: string };
+    startedViaKeyId?: string | null;
+  }): Promise<WorkflowRun> {
+    const { from, workflow } = input;
+    const { definition, steps, preview } = await this.continuePlan(from, input.nodeId);
+    if (preview.confirm && !input.confirm) {
+      throw new AppException("CONTINUE_CONFIRM_REQUIRED", `${input.nodeId} types into a session or starts a program there; continue again with confirm: true`, 400, {
+        nodeId: input.nodeId,
+        nodeType: preview.nodeType,
+        ...(preview.session ? { session: preview.session } : {}),
+      });
+    }
+    const carried = new Set(preview.carried);
+    const leases = await this.leaseCarried(from, steps.filter((step) => carried.has(step.nodeId)));
+    const id = randomUUID();
+    const row: Partial<WorkflowRun> = {
+      id,
+      organizationId: from.organizationId,
+      workflowId: from.workflowId,
+      versionId: from.versionId,
+      version: from.version,
+      ownerId: workflow.ownerId,
+      ownerName: workflow.ownerName,
+      ownerTier: null,
+      trigger: "continue",
+      deliveryId: null,
+      status: "queued",
+      revision: 0,
+      inputs: from.inputs,
+      // The old run's own copy of the definition, when a person changed it, else its version's.
+      definition: from.definition,
+      triggerData: from.triggerData,
+      code: null,
+      message: null,
+      startedById: input.startedBy.id,
+      startedByName: input.startedBy.name.slice(0, 255),
+      startedViaKeyId: input.startedViaKeyId ?? null,
+      continuedFromRunId: from.id,
+      continuedFromNodeId: input.nodeId,
+      createdAt: this.date(),
+      startedAt: null,
+      finishedAt: null,
+      updatedAt: this.date(),
+    };
+    const approval = startApproval(definition, "continue");
+    if (approval) row.status = "pending";
+    try {
+      await this.repos.runs.manager.transaction(async (manager) => {
+        await manager.getRepository(this.repos.runs.target).insert(row as QueryDeepPartialEntity<WorkflowRun>);
+        const kept = steps.filter((step) => carried.has(step.nodeId));
+        for (const [index, step] of kept.entries()) {
+          const lease = leases.find((candidate) => candidate.stepId === step.id);
+          await manager.getRepository(this.repos.steps.target).insert(stepPatch({
+            id: randomUUID(),
+            runId: id,
+            organizationId: from.organizationId,
+            nodeId: step.nodeId,
+            nodeType: step.nodeType,
+            status: step.status,
+            attempt: step.attempt,
+            wakes: 0,
+            branch: step.branch,
+            output: lease ? lease.output : step.output,
+            code: step.code,
+            message: step.message,
+            hostId: step.hostId,
+            wakeKind: null,
+            wakeKey: null,
+            deadlineAt: null,
+            wakeAt: null,
+            dispatchId: step.dispatchId,
+            decision: step.decision,
+            carriedFromRunId: from.id,
+            startedAt: step.startedAt,
+            finishedAt: step.finishedAt,
+            // In the order the old run made them, before anything the new run makes.
+            createdAt: this.date(index - kept.length),
+            updatedAt: this.date(),
+          }));
+        }
+      });
+    } catch (error: unknown) {
+      for (const lease of leases) await this.deps.dispatch.releaseLease(from.organizationId, lease.leaseId).catch(() => undefined);
+      throw error;
+    }
+    await this.queueStart(row as WorkflowRun, definition, approval);
+    if (leases.length > 0) await this.refreshWatch();
+    return this.repos.runs.findOneOrFail({ where: { id } });
+  }
+
+  /** What continuing `from` at `nodeId` would carry over and run again; refused as `continueRun` would. Writes nothing. */
+  async continuePreview(from: WorkflowRun, nodeId: string): Promise<ContinuePreview> {
+    return (await this.continuePlan(from, nodeId)).preview;
+  }
+
+  private async continuePlan(from: WorkflowRun, nodeId: string): Promise<{ definition: WorkflowDefinition; steps: WorkflowStep[]; preview: ContinuePreview }> {
+    if (!FINAL_RUN.includes(from.status)) throw new AppException("RUN_NOT_FINISHED", "Only a run that has ended can be continued", 409, { status: from.status });
+    const { definition } = await this.runDefinition(from);
+    const steps = await this.repos.steps.find({ where: { runId: from.id } });
+    const plan = planRunContinue(definition, { steps, inputs: from.inputs, trigger: from.triggerData }, nodeId);
+    if (!plan.ok) throw continueRefusal(plan);
+    const output = plan.sessionNode ? (steps.find((step) => step.nodeId === plan.sessionNode)?.output ?? null) : null;
+    const session = output && typeof output.sessionKey === "string"
+      ? { hostLabel: typeof output.hostLabel === "string" ? output.hostLabel : null, sessionName: typeof output.sessionName === "string" ? output.sessionName : output.sessionKey }
+      : null;
+    const node = definition.nodes.find((candidate) => candidate.id === nodeId);
+    return {
+      definition,
+      steps,
+      preview: { nodeId, nodeType: node?.type ?? "", carried: plan.carried, runs: plan.runs, confirm: plan.confirm, session },
+    };
+  }
+
+  /**
+   * Takes again the sessions the carried steps held when the old run ended, refusing as a
+   * whole: a session gone, held by somebody else, or typed into by a person since the run
+   * ended. An account slot the pick held goes with its session again.
+   */
+  private async leaseCarried(from: WorkflowRun, steps: WorkflowStep[]): Promise<Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }>> {
+    const released = new Set(steps.filter((step) => step.nodeType === "lease.release" && step.status === "succeeded").map((step) => step.output?.leaseId));
+    const ended = (from.finishedAt ?? from.updatedAt).getTime();
+    const taken: Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }> = [];
+    try {
+      for (const pick of steps) {
+        const output = pick.output;
+        if (pick.nodeType !== "session.pick" || pick.status !== "succeeded" || !output) continue;
+        if (typeof output.leaseId !== "string" || typeof output.hostId !== "string" || typeof output.sessionKey !== "string" || released.has(output.leaseId)) continue;
+        const name = String(output.sessionName ?? output.sessionKey);
+        const backend: DispatchBackend = output.backend === "native" ? "native" : "tmux";
+        const view = await this.deps.hosts.getView(from.organizationId, output.hostId).catch(() => null);
+        const found = view?.sessions.find((candidate) => sessionKeyOf(candidate, backend) === output.sessionKey);
+        if (!found) throw new AppException("SESSION_TAKEN", `The session ${name} is gone`, 409, { nodeId: pick.nodeId, reason: "SESSION_GONE" });
+        // Whole seconds, as the agent reports them: a key pressed in the second the run ended counts as after it.
+        const typed = found.activity?.humanInputAt;
+        if (typeof typed === "number" && (typed + 1) * 1000 > ended) {
+          throw new AppException("LEASE_INTERVENED", `A person typed into the session ${name} since the run ended`, 409, { nodeId: pick.nodeId });
+        }
+        let leaseId: string;
+        let expiresAt: string;
+        try {
+          ({ leaseId, expiresAt } = await this.deps.dispatch.lease(from.organizationId, output.hostId, { backend, sessionKey: output.sessionKey }, this.caller(from), LEASE_TTL_MS));
+        } catch (error: unknown) {
+          if (!(error instanceof AppException)) throw error;
+          throw new AppException("SESSION_TAKEN", `The session ${name} is no longer free for a run`, 409, { nodeId: pick.nodeId, reason: error.code });
+        }
+        taken.push({ stepId: pick.id, leaseId, output: { ...output, leaseId } });
+        if (typeof output.account === "string") {
+          const claimed = await this.deps.slots.claim([{ resource: `account:${output.account}`, organizationId: from.organizationId, hostId: output.hostId, kind: "flow", holderId: leaseId, expiresAt: new Date(expiresAt) }]);
+          if (!claimed) throw new AppException("SESSION_TAKEN", `The account the session ${name} works with is busy`, 409, { nodeId: pick.nodeId, reason: "ACCOUNT_BUSY" });
+        }
+      }
+    } catch (error: unknown) {
+      for (const lease of taken) await this.deps.dispatch.releaseLease(from.organizationId, lease.leaseId).catch(() => undefined);
+      throw error;
+    }
+    return taken;
   }
 
   /** The start job: a queued run takes its owner's authority and begins, or keeps waiting for room. */
@@ -720,7 +952,13 @@ export class WorkflowEngine {
       actorName: run.ownerName,
       targetType: "workflow",
       targetId: run.workflowId,
-      metadata: { runId: run.id, trigger: run.trigger, version: run.version, startedById: run.startedById },
+      metadata: {
+        runId: run.id,
+        trigger: run.trigger,
+        version: run.version,
+        startedById: run.startedById,
+        ...(run.continuedFromRunId ? { continuedFromRunId: run.continuedFromRunId, continuedFromNodeId: run.continuedFromNodeId } : {}),
+      },
     });
     this.changed(run.organizationId);
     await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${run.revision + 1}` });
@@ -830,8 +1068,9 @@ export class WorkflowEngine {
       return;
     }
     // ⚠ A RUN IS ANNOUNCED WHEN IT FIRST ACTS, NOT WHEN IT STARTS. A schedule that looks
-    // at an empty queue and stops sends nothing (run-acts.ts); a failure still does.
-    let acted = steps.some((step) => stepActs(step, definition));
+    // at an empty queue and stops sends nothing (run-acts.ts); a failure still does. A step
+    // carried over from the run this one continues acted in that run, not in this one.
+    let acted = steps.some((step) => !step.carriedFromRunId && stepActs(step, definition));
     for (const nodeId of frontier.ready) {
       const node = definition.nodes.find((candidate) => candidate.id === nodeId);
       if (!node) continue;
@@ -2509,11 +2748,11 @@ export class WorkflowEngine {
 
   // ---------------------------------------------------------------- waking
 
-  /** Whether any of a run's steps acted; a definition that cannot be read counts as acted. */
+  /** Whether any of a run's own steps acted (not one it carried over); a definition that cannot be read counts as acted. */
   private async acted(run: WorkflowRun, steps: WorkflowStep[]): Promise<boolean> {
     try {
       const { definition } = await this.runDefinition(run);
-      return steps.some((step) => stepActs(step, definition));
+      return steps.some((step) => !step.carriedFromRunId && stepActs(step, definition));
     } catch {
       return true;
     }
@@ -2542,6 +2781,7 @@ export class WorkflowEngine {
         wakeAt: null,
         dispatchId: null,
         decision: null,
+        carriedFromRunId: null,
         startedAt: null,
         finishedAt: null,
         // Stamped here: slot waiters go in this order, and SQLite's default is whole seconds.

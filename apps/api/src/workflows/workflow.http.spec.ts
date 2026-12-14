@@ -88,6 +88,18 @@ async function fixture(): Promise<Fixture> {
       queued.push(id);
       return { run: await repos.runs.findOneOrFail({ where: { id } }), duplicate: false };
     },
+    // As the real one records a continue: a new run that names the run and the step it continues.
+    continueRun: async (input: Parameters<WorkflowEngine["continueRun"]>[0]) => {
+      const id = crypto.randomUUID();
+      const { workflowId, versionId, version, ownerId, ownerName, inputs } = input.from;
+      await repos.runs.insert({
+        id, organizationId: ORG, workflowId, versionId, version, ownerId, ownerName, ownerTier: null, trigger: "continue", deliveryId: null, status: "queued",
+        revision: 0, inputs, triggerData: null, code: null, message: null, startedById: input.startedBy.id, startedByName: input.startedBy.name,
+        continuedFromRunId: input.from.id, continuedFromNodeId: input.nodeId, startedAt: null, finishedAt: null,
+      });
+      queued.push(id);
+      return repos.runs.findOneOrFail({ where: { id } });
+    },
   } as unknown as WorkflowEngine;
   const service = new WorkflowsService(repos, engine);
   // The person signed in: an administrator of the fleet `ORG`.
@@ -233,5 +245,39 @@ describe("[TC-PDFLOW-066] a turned-off workflow is tried by hand only by a perso
     expect(key.status).toBe(409);
     expect(await key.json()).toEqual({ error: { code: "WORKFLOW_DISABLED" } });
     expect(f.queued).toHaveLength(1);
+  });
+});
+
+describe("[TC-PDFLOW-079] continuing a run is held to who may start the workflow, like a start by hand", () => {
+  it("answers 202 with the new run, refuses a personal API key on a turned-off workflow, and refuses a bad step id", async () => {
+    const f = await fixture();
+    const owner = { id: "owner", name: "Owner", canManage: true };
+    const workflow = await f.service.create(ORG, owner, {
+      schema: WORKFLOW_SCHEMA,
+      name: "Off",
+      inputs: [],
+      nodes: [{ id: "start", type: "trigger.manual", config: {}, position: at }, { id: "later", type: "delay", config: { ms: 1_000 }, position: at }],
+      edges: [{ id: "e1", from: "start", to: "later", when: "success" }],
+    }, { enabled: false });
+    expect((await f.handle(`/workflows/${workflow.id}/runs`, "{}")).status).toBe(202);
+    const runs = f.db.getRepository(WorkflowRun);
+    const [first] = await runs.find();
+    await runs.update({ id: first?.id ?? "" }, { status: "failed" });
+
+    const person = await f.handle(`/workflows/runs/${first?.id}/continue`, JSON.stringify({ nodeId: "later" }));
+    expect(person.status).toBe(202);
+    const { run } = (await person.json()) as { run: { id: string; trigger: string; continuedFrom: unknown } };
+    expect(run).toMatchObject({ trigger: "continue", continuedFrom: { runId: first?.id, nodeId: "later" } });
+    expect((await f.handle(`/workflows/runs/${first?.id}/continue`, JSON.stringify({ nodeId: "{{ x }}" }))).status).toBe(400);
+
+    const keySession = apiKeySessionRecord({ keyId: "key-1", name: "ci", userId: "owner", tier: "write", scopes: [], organizationId: ORG }, new Date(Date.now() + 60_000));
+    f.state.session = { ...f.state.session, session: keySession };
+    const key = await f.handle(`/workflows/runs/${first?.id}/continue`, JSON.stringify({ nodeId: "later" }));
+    expect(key.status).toBe(409);
+    expect(await key.json()).toEqual({ error: { code: "WORKFLOW_DISABLED" } });
+    expect(await runs.count()).toBe(2);
+
+    f.state.enabled = false;
+    expect((await f.handle(`/workflows/runs/${first?.id}/continue`, JSON.stringify({ nodeId: "later" }))).status).toBe(403);
   });
 });

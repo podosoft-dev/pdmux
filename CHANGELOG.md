@@ -17,6 +17,11 @@
   links as one when the two halves put together are a file: hovering either row underlines both
   and a click opens it once. The halves are asked about as before, and ordinary wrapped text asks
   for nothing extra.
+- A run that ended can be continued from one of its steps, on its page, through
+  `POST /workflows/runs/:runId/continue` and with the MCP tool `workflow_run_continue`. It makes a
+  new run of the old run's definition and inputs: the steps that finished before the chosen one
+  are carried over with their outputs, and it and what follows run again. The old run is not
+  changed. A step that types into a session asks first.
 - A cancelled run's page lists each session the cancel did not stop (an older session engine, an
   offline host, automated input off, a session another run held, a stop key that went unanswered),
   with its host, a sentence saying the CLI may still be working, and a way to open that terminal.

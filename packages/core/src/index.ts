@@ -41,6 +41,7 @@ export * from './http-connections.js';
 export * from './issue-tracker.js';
 export * from './workflow-runtime.js';
 export * from './workflow-run-edit.js';
+export * from './workflow-continue.js';
 export * from './notify-events.js';
 export * from './personal-notices.js';
 export * from './workflow-schedule.js';

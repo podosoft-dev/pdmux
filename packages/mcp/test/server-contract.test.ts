@@ -212,6 +212,13 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     workflowDelete: (workflowId) => note(`workflowDelete:${workflowId}`, { id: workflowId, name: "nightly" }),
     workflowRunStart: (workflowId) =>
       note(`workflowRunStart:${workflowId}`, { run: { id: "run-1", status: workflowId === "gated" ? "pending" : "queued", revision: 0, workflowId } }),
+    // `ask` types into a session and needs confirm; any other step continues at once.
+    workflowRunContinuePlan: (runId, nodeId) =>
+      note(`workflowRunContinuePlan:${runId}:${nodeId}`, nodeId === "ask"
+        ? { willDestroy: [{ type: "session-input", label: "build-1 / w1", note: "agent.prompt types into this session" }], reversible: false, retryWith: { runId, nodeId, confirm: true } }
+        : null),
+    workflowRunContinue: (runId, nodeId, confirm) =>
+      note(`workflowRunContinue:${runId}:${nodeId}:${String(confirm)}`, { run: { id: "run-2", status: nodeId === "gated" ? "pending" : "queued", revision: 0, workflowId: "w-1" } }),
     workflowRunsList: () => note("workflowRunsList", { runs: [] }),
     workflowRunGet: (runId) => note(`workflowRunGet:${runId}`, { id: runId }),
     workflowRunCancel: (runId, revision, interrupt) => note(`workflowRunCancel:${runId}:${String(revision)}:${String(interrupt)}`, {}),
@@ -501,6 +508,7 @@ const FLEET_OPERATE_ADDS = [
   "workflow_set_enabled",
   "workflow_delete",
   "workflow_run_start",
+  "workflow_run_continue",
   "workflow_run_cancel",
   "workflow_run_pause",
   "workflow_run_resume",
@@ -830,6 +838,7 @@ const WORKFLOW_OPERATE = [
   "workflow_set_enabled",
   "workflow_delete",
   "workflow_run_start",
+  "workflow_run_continue",
   "workflow_run_cancel",
   "workflow_run_pause",
   "workflow_run_resume",
@@ -906,6 +915,35 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     expect(gated).toMatchObject({ waitingForPerson: true, decideAt: "https://pdmux.example.test/workflows/runs/run-1" });
     const plain = body(await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "plain" } }));
     expect(plain.waitingForPerson).toBeUndefined();
+  });
+});
+
+describe("[TC-PDMCP-112] continuing an ended run through a fleet token", () => {
+  it("[TC-PDMCP-112] continues at once from a step that types into no session, and plans one that does until it is confirmed", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    const plain = body(await client.callTool({ name: "workflow_run_continue", arguments: { runId: "run-1", nodeId: "tests" } }));
+    expect(plain).toMatchObject({ pdmux: "done", result: { run: { id: "run-2" } } });
+    expect(gateway.calls).toEqual(["workflowRunContinuePlan:run-1:tests", "workflowRunContinue:run-1:tests:false"]);
+
+    gateway.calls.length = 0;
+    const planned = body(await client.callTool({ name: "workflow_run_continue", arguments: { runId: "run-1", nodeId: "ask" } }));
+    expect(planned).toMatchObject({ pdmux: "dry-run", willDestroy: [{ type: "session-input", label: "build-1 / w1" }] });
+    expect(gateway.calls, "a dry run made a run").toEqual(["workflowRunContinuePlan:run-1:ask"]);
+    await client.callTool({ name: "workflow_run_continue", arguments: planned.retryWith as Record<string, unknown> });
+    expect(gateway.calls).toEqual(["workflowRunContinuePlan:run-1:ask", "workflowRunContinue:run-1:ask:true"]);
+
+    const gated = body(await client.callTool({ name: "workflow_run_continue", arguments: { runId: "run-1", nodeId: "gated" } }));
+    expect(gated.result).toMatchObject({ waitingForPerson: true, decideAt: "https://pdmux.example.test/workflows/runs/run-2" });
+  });
+
+  it("[TC-PDMCP-112] says what is carried over and what runs again, and is not a read tool", async () => {
+    const read = (await (await connectFleet("read")).client.listTools()).tools.map((tool) => tool.name);
+    expect(read).not.toContain("workflow_run_continue");
+    const tool = (await (await connectFleet("operate")).client.listTools()).tools.find((candidate) => candidate.name === "workflow_run_continue");
+    expect(tool?.description).toMatch(/as a NEW run; the old run is not changed/);
+    expect(tool?.description).toMatch(/Carried over, and not run again/);
+    expect(tool?.description).toMatch(/nodeId and every step after it run again/);
+    expect(tool?.description).toMatch(/needs confirm/);
   });
 });
 

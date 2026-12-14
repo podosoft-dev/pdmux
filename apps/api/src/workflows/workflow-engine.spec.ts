@@ -2868,3 +2868,256 @@ describe("[TC-PDFLOW-065] agent.judge only looks", () => {
     expect(nodeActs({ type: "agent.prompt", config: {} })).toBe(true);
   });
 });
+
+/**
+ * A run that picks a shell, builds, tests what it built, and then asks the CLI to fix it.
+ * `tests` reads the build's output, so a run that continues from it needs `build` carried.
+ */
+function buildAndTest(extra: Json = {}): Json {
+  return definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell" } },
+      { id: "build", type: "host.exec", config: { command: "make" } },
+      { id: "tests", type: "host.exec", config: { command: "check", args: ["{{ nodes.build.output.stdout }}"] } },
+      { id: "ask", type: "agent.prompt", config: { text: "Fix {{ inputs.issue }}" } },
+    ],
+    [["start", "pick"], ["pick", "build"], ["build", "tests"], ["tests", "ask"]],
+    { inputs: [{ key: "issue", label: "Issue", type: "text", required: true }], ...extra },
+  );
+}
+
+/** A run of `buildAndTest` that built `v1` and failed its tests. */
+async function failedAtTests(h: Harness, extra: Json = {}): Promise<{ workflowId: string; runId: string }> {
+  const made = await started(h, buildAndTest(extra), { issue: "the sort" });
+  await h.answer(0, { exitCode: 0, stdout: "v1" });
+  await h.answer(1, { exitCode: 1, stderr: "1 failed" });
+  expect((await h.run(made.runId)).status).toBe("failed");
+  return made;
+}
+
+describe("[TC-PDFLOW-075] a run continues an ended one from a step, carrying what finished before it", () => {
+  it("carries the steps before it with their outputs, runs it and what follows, and leaves the old run as it was", async () => {
+    const h = await harness();
+    const { runId: oldId } = await failedAtTests(h);
+    const old = await h.run(oldId);
+    const oldSteps = await h.steps(oldId);
+    expect(h.dispatch.leases.size, "the ended run let its session go").toBe(0);
+
+    const view = await h.service.continueRun(ORG, oldId, OWNER, { nodeId: "tests" });
+    expect(view).toMatchObject({ trigger: "continue", continuedFrom: { runId: oldId, nodeId: "tests" } });
+    await h.drain();
+    const steps = await h.steps(view.id);
+    // Carried: the rows say where they came from and keep what they returned; nothing ran again.
+    expect(steps.get("pick")).toMatchObject({ status: "succeeded", carriedFromRunId: oldId });
+    expect(steps.get("build")).toMatchObject({ status: "succeeded", carriedFromRunId: oldId, output: { stdout: "v1" } });
+    expect(steps.get("tests")).toMatchObject({ status: "waiting", carriedFromRunId: null });
+    expect(h.execs.map((exec) => [exec.command, exec.args])).toEqual([["make", []], ["check", ["v1"]], ["check", ["v1"]]]);
+    // The session the old run held is held again, under a new lease the carried pick now names.
+    const lease = String(steps.get("pick")?.output?.leaseId);
+    expect(lease).not.toBe(String(oldSteps.get("pick")?.output?.leaseId));
+    expect(h.dispatch.leases.has(lease)).toBe(true);
+
+    await h.answer(2, { exitCode: 0 });
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done");
+    expect((await h.run(view.id)).status).toBe("succeeded");
+    expect(h.dispatch.submits[0]?.request).toEqual({ text: "Fix the sort", submit: true });
+    expect(h.dispatch.leases.size).toBe(0);
+
+    // The old run is not reopened or changed; its detail links to the run that continues it.
+    const after = await h.run(oldId);
+    expect({ status: after.status, revision: after.revision, updatedAt: after.updatedAt }).toEqual({ status: old.status, revision: old.revision, updatedAt: old.updatedAt });
+    expect((await h.steps(oldId)).size).toBe(oldSteps.size);
+    expect((await h.service.getRun(ORG, oldId)).continuedBy).toEqual([{ id: view.id, nodeId: "tests", status: "succeeded", createdAt: expect.any(String) }]);
+    expect((await h.service.getRun(ORG, view.id)).continuedFrom).toEqual({ runId: oldId, nodeId: "tests", createdAt: old.createdAt.toISOString() });
+    expect((await h.service.getRun(ORG, view.id)).steps.filter((step) => step.carriedFromRunId === oldId).map((step) => step.nodeId).sort()).toEqual(["build", "pick"]);
+  });
+
+  it("uses the old run's definition and inputs, not the workflow's newer version", async () => {
+    const h = await harness();
+    const { workflowId, runId: oldId } = await failedAtTests(h);
+    const changed = buildAndTest();
+    ((changed.nodes as Json[])[3] as Json).config = { command: "check-v2", args: ["{{ nodes.build.output.stdout }}"] };
+    await h.service.update(ORG, workflowId, OWNER, changed);
+    const view = await h.service.continueRun(ORG, oldId, OWNER, { nodeId: "tests" });
+    await h.drain();
+    expect(view.version).toBe(1);
+    expect(h.execs.at(-1)?.command).toBe("check");
+    expect((await h.run(view.id)).inputs).toEqual({ issue: "the sort" });
+  });
+});
+
+describe("[TC-PDFLOW-076] a continue that cannot run is refused and makes nothing", () => {
+  it("refuses an open run, the trigger, an unknown step, a step whose earlier steps did not finish, and a reference nothing fills", async () => {
+    const h = await harness();
+    const runs = (): Promise<number> => h.db.getRepository(WorkflowRun).count();
+    const raw = buildAndTest();
+    ((raw.nodes as Json[])[3] as Json).config = { command: "check", args: ["{{ nodes.build.output.version }}"] };
+    const { runId: openId } = await started(h, raw, { issue: "x" });
+    expect(await codeOf(h.service.continueRun(ORG, openId, OWNER, { nodeId: "build" }))).toBe("RUN_NOT_FINISHED");
+    await h.answer(0, { exitCode: 0, stdout: "v1" });
+    // `tests` reads a field the build never returned: the run failed there, and continuing there cannot fill it either.
+    const ended = await h.run(openId);
+    expect(ended.status).toBe("failed");
+    const before = await runs();
+
+    expect(await codeOf(h.service.continueRun(ORG, openId, OWNER, { nodeId: "start" }))).toBe("NODE_IS_TRIGGER");
+    expect(await codeOf(h.service.continueRun(ORG, openId, OWNER, { nodeId: "nope" }))).toBe("NODE_NOT_FOUND");
+    expect(await codeOf(h.service.continueRun(ORG, openId, OWNER, { nodeId: "ask" }))).toBe("CONTINUE_NOT_READY");
+    await expect(h.service.continueRun(ORG, openId, OWNER, { nodeId: "tests" })).rejects.toMatchObject({
+      code: "CONTINUE_REFERENCE_UNRESOLVED",
+      statusCode: 409,
+      details: { path: "nodes.build.output.version" },
+    });
+    expect(await runs()).toBe(before);
+    expect(h.dispatch.leases.size).toBe(0);
+    // From the build, the reference is filled by the build it runs again.
+    expect((await h.service.continueRun(ORG, openId, OWNER, { nodeId: "build" })).trigger).toBe("continue");
+  });
+});
+
+describe("[TC-PDFLOW-077] a continue takes the old run's sessions again, or makes nothing", () => {
+  const refused = async (h: Harness, oldId: string): Promise<unknown> => {
+    try {
+      await h.service.continueRun(ORG, oldId, OWNER, { nodeId: "tests" });
+    } catch (error: unknown) {
+      if (error instanceof AppException) return { code: error.code, details: error.details };
+      throw error;
+    }
+    return "none";
+  };
+
+  it("refuses a session that is gone, held by someone else, or typed into since the run ended", async () => {
+    const h = await harness();
+    const { runId: oldId } = await failedAtTests(h);
+    const runs = (): Promise<number> => h.db.getRepository(WorkflowRun).count();
+    const session = h.hosts[0]?.sessions[0] as FakeSession;
+
+    h.hosts[0]!.sessions = [];
+    expect(await refused(h, oldId)).toEqual({ code: "SESSION_TAKEN", details: { nodeId: "pick", reason: "SESSION_GONE" } });
+    h.hosts[0]!.sessions = [session];
+
+    const other = await h.dispatch.lease(ORG, HOST, { sessionKey: "$1" }, null, 60_000);
+    expect(await refused(h, oldId)).toEqual({ code: "SESSION_TAKEN", details: { nodeId: "pick", reason: "SESSION_LEASED" } });
+    await h.dispatch.releaseLease(ORG, other.leaseId);
+
+    // A key pressed in the second the run ended counts as after it.
+    const ended = Math.floor((await h.run(oldId)).finishedAt!.getTime() / 1000);
+    session.activity = { state: "shell", source: "process", humanInputAt: ended };
+    expect(await refused(h, oldId)).toEqual({ code: "LEASE_INTERVENED", details: { nodeId: "pick" } });
+    expect(await runs()).toBe(1);
+    expect(h.dispatch.leases.size).toBe(0);
+
+    // Typing before the run ended is what the run already saw.
+    session.activity = { state: "shell", source: "process", humanInputAt: ended - 5 };
+    expect(await refused(h, oldId)).toBe("none");
+    expect(await runs()).toBe(2);
+  });
+
+  it("keeps the session held while the new run waits to start, and lets it go when that run is turned down", async () => {
+    const h = await harness();
+    const { runId: oldId } = await started(h, buildAndTest({ requireStartApproval: true }), { issue: "the sort" });
+    const [first] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, first?.stepId ?? "", OWNER, "approve");
+    await h.drain();
+    await h.answer(0, { exitCode: 0, stdout: "v1" });
+    await h.answer(1, { exitCode: 1 });
+    expect((await h.run(oldId)).status).toBe("failed");
+    const view = await h.service.continueRun(ORG, oldId, OWNER, { nodeId: "tests" });
+    await h.drain();
+    expect((await h.run(view.id)).status).toBe("pending");
+    expect(h.dispatch.leases.size).toBe(1);
+    const renewed = spyOn(h.dispatch, "renewLease");
+    await h.engine.sweep();
+    expect(renewed, "the sweeper let a waiting run's session lapse").toHaveBeenCalled();
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, approval?.stepId ?? "", OWNER, "reject");
+    await h.drain();
+    expect((await h.run(view.id)).status).not.toBe("pending");
+    expect(h.dispatch.leases.size).toBe(0);
+  });
+});
+
+describe("[TC-PDFLOW-078] continuing from a step that types into a session asks first", () => {
+  it("refuses without confirm, naming the session, and continues with it", async () => {
+    const h = await harness();
+    const { runId: oldId } = await failedAtTests(h);
+    const runs = (): Promise<number> => h.db.getRepository(WorkflowRun).count();
+    // `ask` follows `tests`, which failed: from `ask`, `tests` has not finished.
+    expect(await codeOf(h.service.continueRun(ORG, oldId, OWNER, { nodeId: "ask" }))).toBe("CONTINUE_NOT_READY");
+    const next = await h.service.continueRun(ORG, oldId, OWNER, { nodeId: "tests" });
+    await h.drain();
+    await h.answer(2, { exitCode: 0 });
+    await h.service.cancelRun(ORG, next.id, OWNER);
+    await h.drain();
+    expect((await h.run(next.id)).status).toBe("cancelled");
+    const before = await runs();
+
+    expect(await h.service.continuePreview(ORG, next.id, OWNER, "ask")).toEqual({
+      nodeId: "ask",
+      nodeType: "agent.prompt",
+      carried: ["pick", "build", "tests"],
+      runs: ["ask"],
+      confirm: true,
+      session: { hostLabel: "build-1", sessionName: "w1" },
+    });
+    await expect(h.service.continueRun(ORG, next.id, OWNER, { nodeId: "ask" })).rejects.toMatchObject({
+      code: "CONTINUE_CONFIRM_REQUIRED",
+      details: { nodeId: "ask", nodeType: "agent.prompt", session: { hostLabel: "build-1", sessionName: "w1" } },
+    });
+    expect(await runs()).toBe(before);
+    expect(h.dispatch.leases.size).toBe(0);
+    const third = await h.service.continueRun(ORG, next.id, OWNER, { nodeId: "ask", confirm: true });
+    await h.drain();
+    // A step carried twice names the run it was carried from: the one this run continues.
+    expect((await h.steps(third.id)).get("build")?.carriedFromRunId).toBe(next.id);
+    expect(h.dispatch.submits.at(-1)?.request).toEqual({ text: "Fix the sort", submit: true });
+  });
+});
+
+describe("[TC-PDFLOW-079] a continued run is an ordinary run: limits, permissions, audit and notices", () => {
+  it("waits behind the workflow's run limit, and is refused to someone who may not start the workflow", async () => {
+    const h = await harness();
+    const { workflowId, runId: oldId } = await failedAtTests(h, { concurrency: { maxRuns: 1 } });
+    // Another run holds the only slot, on another shell.
+    h.hosts[0]!.sessions.push({ name: "w2", tmuxId: "$2", state: "shell" });
+    const aside = await h.dispatch.lease(ORG, HOST, { sessionKey: "$1" }, null, 60_000);
+    const busy = await h.service.runManual(ORG, workflowId, OWNER, { issue: "y" });
+    await h.drain();
+    await h.dispatch.releaseLease(ORG, aside.leaseId);
+    expect((await h.run(busy.id)).status).toBe("running");
+    const view = await h.service.continueRun(ORG, oldId, OWNER, { nodeId: "tests" });
+    await h.drain();
+    expect((await h.run(view.id)).status).toBe("queued");
+    await h.service.cancelRun(ORG, busy.id, OWNER);
+    await h.drain();
+    expect((await h.run(view.id)).status).toBe("running");
+
+    expect(await codeOf(h.service.continueRun(ORG, oldId, MEMBER, { nodeId: "tests" }))).toBe("WORKFLOW_FORBIDDEN");
+    await h.service.setEnabled(ORG, workflowId, OWNER, false);
+    expect(await codeOf(h.service.continueRun(ORG, oldId, OWNER, { nodeId: "tests" }))).toBe("WORKFLOW_DISABLED");
+  });
+
+  it("is audited and announced when it first acts, and uses no delivery's key", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const { runId: oldId } = await failedAtTests(h);
+    sent.length = 0;
+    const view = await h.service.continueRun(ORG, oldId, OWNER, { nodeId: "tests" });
+    await h.drain();
+    expect((await h.run(view.id)).deliveryId).toBeNull();
+    expect(h.audits.filter((entry) => entry.action === "workflow.run.start").at(-1)?.metadata).toEqual({
+      runId: view.id,
+      trigger: "continue",
+      version: 1,
+      startedById: "owner",
+      continuedFromRunId: oldId,
+      continuedFromNodeId: "tests",
+    });
+    await Bun.sleep(20);
+    // The carried build acted in the old run; this run is announced by its own first step that acts.
+    expect(sent.map((notice) => notice.event)).toEqual(["workflow.run.started"]);
+    await h.answer(2, { exitCode: 1 });
+    await Bun.sleep(20);
+    expect(sent.map((notice) => notice.event)).toEqual(["workflow.run.started", "workflow.step.failed", "workflow.run.failed"]);
+  });
+});

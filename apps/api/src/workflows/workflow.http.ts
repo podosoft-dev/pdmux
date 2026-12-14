@@ -10,7 +10,7 @@ import { resolveScopeId } from "../fleet/session-scope";
 import { approvalReaderOf } from "./approval-access";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
-import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunRevisionDto, WorkflowSaveDto } from "./dto/workflow.dto";
+import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunRevisionDto, WorkflowSaveDto } from "./dto/workflow.dto";
 import type { WorkflowRunStatus } from "./workflow.entity";
 import { WORKFLOWS } from "./workflow.module-key";
 import { WEBHOOK_BODY_MAX, type WorkflowActor } from "./workflows.service";
@@ -153,6 +153,18 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       return audit(pdmux, request, session, "workflow.run.resume",
         async () => ({ run: await service.resumeRun(resolveScopeId(session), params.runId, actorOf(session), input.revision) }),
         (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, revision: result.run.revision } }));
+    })
+    // A new run that continues an ended one from a step. Starting a run needs workflows on,
+    // and a key is held to a turned-off workflow as on the start route below.
+    .post("/workflows/runs/:runId/continue", async ({ request, params, body, set }) => {
+      const session = await sessionFor(pdmux, request);
+      await assertEnabled(enabled);
+      const input = dto(WorkflowRunContinueDto, body);
+      const allowDisabled = apiKeyOfSession(session) === null;
+      set.status = 202;
+      return audit(pdmux, request, session, "workflow.run.continue",
+        async () => ({ run: await service.continueRun(resolveScopeId(session), params.runId, actorOf(session), input, { allowDisabled }) }),
+        (result) => ({ type: "workflow-run", id: result.run.id, metadata: { workflowId: result.run.workflowId, fromRunId: params.runId, nodeId: input.nodeId, confirmed: input.confirm === true } }));
     })
     .post("/workflows/runs/:runId/steps/:stepId/retry", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);

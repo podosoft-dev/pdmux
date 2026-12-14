@@ -14,7 +14,7 @@ import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workfl
 import { setNotifyActionHandler } from "../notify/notify-service";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, FLOW_SWEEP_JOB, WorkflowEngine } from "./workflow-engine";
-import { WORKFLOW_HOOK_BUDGET, WORKFLOW_HOOK_ROUTE, WORKFLOW_RUN_BUDGET } from "./workflow.contract";
+import { WORKFLOW_CONTINUE_BUDGET, WORKFLOW_HOOK_BUDGET, WORKFLOW_HOOK_ROUTE, WORKFLOW_RUN_BUDGET } from "./workflow.contract";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { workflowHttpPlugin } from "./workflow.http";
 import { WORKFLOWS } from "./workflow.module-key";
@@ -101,6 +101,7 @@ export const workflowModule: PodokitModule = {
     const budgets = services.tryResolve(RATE_LIMIT_ROUTES);
     budgets?.register(WORKFLOW_HOOK_BUDGET);
     budgets?.register(WORKFLOW_RUN_BUDGET);
+    budgets?.register(WORKFLOW_CONTINUE_BUDGET);
 
     // A step that sent something wakes when it settles, not on a timer.
     pdmux.sessionDispatch.onOutcome((row) => void engine.noteDispatch(row).catch((error: unknown) => {

@@ -173,6 +173,7 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `vm_delete` | always | the machine is deleted at its provider with its disks, then its host as `host_delete` would; the plan's `retryWith` carries the machine's name and the server compares it — the tool's form of typing the name on the screen. Machines pdmux only linked are refused (`VM_NOT_CREATED_BY_PDMUX`) |
 | `vm_power` | `stop`/`reset` always; the others when they cut someone off | a forced change loses unsaved work in the guest (and needs an **admin** token). `shutdown`/`reboot` end the machine's sessions, `hibernate` cuts open terminals until it is woken — a model cannot see who is working on a machine, so those are described first. A change that cuts nobody off runs at once, and `start` never asks |
 | `vm_create` | no | it adds a machine and a host; `vm_delete` takes them back. Admin only, and asks for a label instead of inventing one |
+| `workflow_run_continue` | when the step types into a session | the new run's first step types into a session or starts a program in it, and a person may be using that session now; a step that types nothing continues at once |
 | `workflow_delete` | always | the workflow goes with every version and every run's history; one with open runs is refused (`WORKFLOW_RUNNING`), and the plan counts them |
 | `http_connection_delete` | always | its saved header values go with it and only a person can set them again; a workflow step that names it then fails |
 | `notify_targets_delete` | always | its rules go with it, and so do its stored secrets (a bot token, a webhook URL), which only a person can set again. The plan counts both |
@@ -413,6 +414,15 @@ may approve (a person's dashboard run is not held to this, so a workflow can be 
 turned on). `workflow_run_start` on a workflow that asks before each start leaves the run `pending`
 exactly as the dashboard's button does. The answer then adds `waitingForPerson: true` and
 the same `decideAt`, so a model tells the person instead of polling a run that cannot move.
+
+`workflow_run_continue` (`runId`, `nodeId`, `confirm`) continues an ended run from one of its steps
+as a new run, at the tier that starts runs and held to the same rule on a turned-off workflow
+([WORKFLOWS.md](WORKFLOWS.md) §5.2). The old run is not changed. Steps that finished and do not come
+after `nodeId` are carried over with their outputs and not run again, and the sessions they picked
+are taken again at once; `nodeId` and every step after it run again. A `nodeId` that types into a
+session or starts a program there (`agent.start`, `agent.prompt`, `agent.answer`) needs `confirm`:
+without it the tool answers with a dry run naming the session, what is carried over and what runs
+again, and `retryWith`. Any other step continues at once. Its refusals are the REST route's.
 
 `workflow_run_cancel` takes an optional `interrupt` that overrides the workflow's `onCancel` for
 that cancel, as the REST cancel does: with it, the AI CLI's turn in each session the run held is

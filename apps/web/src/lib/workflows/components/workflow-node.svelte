@@ -37,6 +37,7 @@
     tone === "active" && !selected && "ring-primary/20 ring-2",
     data.trigger && "border-t-primary border-t-4",
     data.run && !onRun && "opacity-60",
+    data.carried && "opacity-70",
   ]}
   data-testid="workflow-node"
   data-node-id={data.id}
@@ -44,6 +45,7 @@
   data-problems={data.problems}
   data-status={data.status}
   data-changed={data.changed ? "true" : undefined}
+  data-carried={data.carried ? "true" : undefined}
 >
   {#if !data.trigger}<Handle type="target" position={Position.Top} class="!bg-muted-foreground !size-2.5" />{/if}
   <div class="flex min-w-0 items-center gap-2">
@@ -62,7 +64,10 @@
   {#if onRun}
     <div class="flex min-w-0 items-center gap-1.5" data-testid="workflow-node-run">
       <StepStatus status={data.status ?? ""} />
-      {#if data.elapsed}<span class="text-muted-foreground truncate text-xs tabular-nums" data-testid="workflow-node-elapsed">{data.elapsed}</span>{/if}
+      {#if data.carried}
+        <!-- One word, not a time: the step ran in the run this one continues. -->
+        <span class="text-muted-foreground truncate text-xs" title={i18n.t.workflows.runView.carriedMark} data-testid="workflow-node-carried">{i18n.t.workflows.runView.carried}</span>
+      {:else if data.elapsed}<span class="text-muted-foreground truncate text-xs tabular-nums" data-testid="workflow-node-elapsed">{data.elapsed}</span>{/if}
     </div>
   {:else if detail}<p class="text-muted-foreground min-w-0 truncate text-xs" title={detail} data-testid="workflow-node-detail">{detail}</p>{/if}
   <Handle type="source" position={Position.Bottom} class="!bg-muted-foreground !size-2.5" />

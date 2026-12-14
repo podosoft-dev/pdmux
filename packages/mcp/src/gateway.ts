@@ -630,6 +630,14 @@ export interface PdmuxFleetGateway {
   workflowDeletePlan(workflowId: string): Promise<DestroyPlan>;
   workflowDelete(workflowId: string): Promise<{ id: string; name: string }>;
   workflowRunStart(workflowId: string, inputs: Record<string, unknown>): Promise<WorkflowRunStarted>;
+  /**
+   * Read-only, like every plan here: what continuing the ended run from `nodeId` would do,
+   * refused as the continue would be. Null when that step types into no session, so the
+   * continue needs no confirm.
+   */
+  workflowRunContinuePlan(runId: string, nodeId: string): Promise<DestroyPlan | null>;
+  /** A new run of the ended run's definition and inputs, from `nodeId` on; the steps before it are carried over. */
+  workflowRunContinue(runId: string, nodeId: string, confirm: boolean): Promise<WorkflowRunStarted>;
   workflowRunsList(filter: { workflowId?: string; status?: string; limit?: number }): Promise<unknown>;
   workflowRunGet(runId: string): Promise<unknown>;
   /** `interrupt` overrides the workflow's `onCancel`: stop the AI CLIs' turns, never close them. */

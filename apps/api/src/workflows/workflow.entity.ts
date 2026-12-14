@@ -122,7 +122,8 @@ export interface WorkflowRunInterrupt {
   sessionKey: string;
   outcome: string;
 }
-export type WorkflowTrigger = "manual" | "schedule" | "webhook" | "event";
+/** What started a run. `continue`: a person continued an ended run from one of its steps. */
+export type WorkflowTrigger = "manual" | "schedule" | "webhook" | "event" | "continue";
 
 /**
  * One run. `revision` moves with every change of state, so two loops that both saw
@@ -216,6 +217,16 @@ export class WorkflowRun {
    */
   @Column({ type: "varchar", length: 64, nullable: true })
   startedViaKeyId!: string | null;
+
+  /**
+   * The ended run this one continues, and the node it continued from; null for a run that
+   * continues none. The earlier run is not changed: its screen finds this run by this column.
+   */
+  @Column({ type: "uuid", nullable: true })
+  continuedFromRunId!: string | null;
+
+  @Column({ type: "varchar", length: 64, nullable: true })
+  continuedFromNodeId!: string | null;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;
@@ -325,6 +336,10 @@ export class WorkflowStep {
    */
   @Column({ type: "jsonb", nullable: true })
   decision!: { option: string; byId: string; byName: string; at: string; via?: WorkflowDecisionVia } | null;
+
+  /** On a step this run took over from the run it continues, without running it: that run's id. */
+  @Column({ type: "uuid", nullable: true })
+  carriedFromRunId!: string | null;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;

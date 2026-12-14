@@ -1066,6 +1066,13 @@ export function answerKeys(config: Record<string, unknown>): string[] {
 	return Array.isArray(config.keys) ? config.keys.filter((key): key is string => typeof key === 'string') : [];
 }
 
+/** The template texts a node's settings hold, each with the setting it is in. */
+export function nodeTemplateTexts(node: Pick<WorkflowNode, 'type' | 'config'>): Array<{ field: string; text: string }> {
+	const spec = WORKFLOW_NODE_TYPES[node.type];
+	if (!spec) return [];
+	return Object.entries(spec.fields).flatMap(([name, field]) => templateTexts(field, node.config[name]).map((text) => ({ field: name, text })));
+}
+
 /** The template texts a field holds, by its kind. */
 function templateTexts(field: WorkflowField, value: unknown): string[] {
 	if (field.kind === 'template') return typeof value === 'string' ? [value] : [];

@@ -95,10 +95,14 @@
             data-testid="workflow-timeline-entry"
             data-node-id={step.nodeId}
             data-status={step.status}
+            data-carried={step.carriedFromRunId ? "true" : undefined}
           >
-            <span class="text-muted-foreground shrink-0 font-mono text-2xs tabular-nums">{clock(step.createdAt)}</span>
-            <span class="min-w-0 flex-1 truncate text-xs">{node ? nodeTitle(node, copy) : typeLabel(step.nodeType, copy)}{step.message ? ` · ${step.message}` : ""}</span>
-            {#if elapsed !== null}<span class="text-muted-foreground shrink-0 text-2xs tabular-nums">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
+            <!-- A carried step ran in the run this one continues: no time of this run is its own. The width stays, so the names line up. -->
+            <span class={["text-muted-foreground shrink-0 font-mono text-2xs tabular-nums", step.carriedFromRunId && "invisible"]}>{clock(step.createdAt)}</span>
+            <span class={["min-w-0 flex-1 truncate text-xs", step.carriedFromRunId && "text-muted-foreground"]}>{node ? nodeTitle(node, copy) : typeLabel(step.nodeType, copy)}{step.message ? ` · ${step.message}` : ""}</span>
+            {#if step.carriedFromRunId}
+              <span class="text-muted-foreground shrink-0 text-2xs" title={copy.runView.carriedMark} data-testid="workflow-timeline-carried">{copy.runView.carried}</span>
+            {:else if elapsed !== null}<span class="text-muted-foreground shrink-0 text-2xs tabular-nums">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
             <StepStatus status={step.status} />
           </Button>
         </li>

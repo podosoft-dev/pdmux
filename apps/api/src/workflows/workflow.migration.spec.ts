@@ -4,6 +4,7 @@ import { getMetadataArgsStorage } from "typeorm";
 
 import { AddWorkflows1792600000000 } from "../migrations/1792600000000-AddWorkflows";
 import { AddWorkflowRunStartedViaKey1792660000000 } from "../migrations/1792660000000-AddWorkflowRunStartedViaKey";
+import { AddWorkflowRunContinue1792710000000 } from "../migrations/1792710000000-AddWorkflowRunContinue";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 
 function recordingRunner(queries: string[]): QueryRunner {
@@ -57,5 +58,28 @@ describe("workflow migration", () => {
     const down: string[] = [];
     await new AddWorkflowRunStartedViaKey1792660000000().down(recordingRunner(down));
     expect(down).toEqual(['ALTER TABLE "workflow_runs" DROP COLUMN "startedViaKeyId"']);
+  });
+
+  it("[TC-PDFLOW-075] adds where a run continues from and which steps it carried as nullable columns, and takes them away again", async () => {
+    const up: string[] = [];
+    await new AddWorkflowRunContinue1792710000000().up(recordingRunner(up));
+    // Additive and nullable: every existing run continues none, every existing step ran in its own run.
+    expect(up).toEqual([
+      'ALTER TABLE "workflow_runs" ADD COLUMN "continuedFromRunId" uuid',
+      'ALTER TABLE "workflow_runs" ADD COLUMN "continuedFromNodeId" varchar(64)',
+      'ALTER TABLE "workflow_steps" ADD COLUMN "carriedFromRunId" uuid',
+    ]);
+    const column = (target: unknown, name: string): unknown => getMetadataArgsStorage().columns.find((entry) => entry.target === target && entry.propertyName === name)?.options;
+    expect(column(WorkflowRun, "continuedFromRunId")).toMatchObject({ type: "uuid", nullable: true });
+    expect(column(WorkflowRun, "continuedFromNodeId")).toMatchObject({ type: "varchar", length: 64, nullable: true });
+    expect(column(WorkflowStep, "carriedFromRunId")).toMatchObject({ type: "uuid", nullable: true });
+
+    const down: string[] = [];
+    await new AddWorkflowRunContinue1792710000000().down(recordingRunner(down));
+    expect(down).toEqual([
+      'ALTER TABLE "workflow_steps" DROP COLUMN "carriedFromRunId"',
+      'ALTER TABLE "workflow_runs" DROP COLUMN "continuedFromNodeId"',
+      'ALTER TABLE "workflow_runs" DROP COLUMN "continuedFromRunId"',
+    ]);
   });
 });

@@ -9,6 +9,7 @@ export const WORKFLOW_HTTP_ROUTES = [
   "POST /workflows/runs/:runId/edits",
   "POST /workflows/runs/:runId/pause",
   "POST /workflows/runs/:runId/resume",
+  "POST /workflows/runs/:runId/continue",
   "POST /workflows/runs/:runId/steps/:stepId/retry",
   "POST /workflows/runs/:runId/steps/:stepId/skip",
   "GET /workflows/approvals",
@@ -43,6 +44,13 @@ export const WORKFLOW_RUN_BUDGET = {
   method: "POST",
   pathPrefix: "/workflows/:workflowId/runs",
   profile: { name: "workflow-runs", limit: 30, ttlSeconds: 60 },
+} as const;
+
+/** Continuing an ended run makes a run too, and is held to the same budget's size. */
+export const WORKFLOW_CONTINUE_BUDGET = {
+  method: "POST",
+  pathPrefix: "/workflows/runs/:runId/continue",
+  profile: { name: "workflow-continues", limit: 30, ttlSeconds: 60 },
 } as const;
 
 export const WORKFLOW_DOCUMENTED_HTTP_ROUTES = WORKFLOW_HTTP_ROUTES.map((route) => route.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, "{$1}"));

@@ -1299,6 +1299,39 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
       }),
   );
   server.registerTool(
+    "workflow_run_continue",
+    {
+      description:
+        "Continue a run that ended (succeeded, failed or cancelled) from one of its steps, as a NEW run; the old run is not changed. " +
+        "The new run uses the old run's definition and inputs. Carried over, and not run again: every step that finished in the old run " +
+        "(succeeded, skipped, or failed with a failure branch the run went on from) and does not come after nodeId; its output is kept for the " +
+        "templates that read it, and a session it picked is taken again now. nodeId and every step after it run again. " +
+        "Refused, making nothing: a step before nodeId did not finish (CONTINUE_NOT_READY), another branch the old run did not finish would run " +
+        "(CONTINUE_BRANCH_OPEN), nodeId reads something nothing carried supplies (CONTINUE_REFERENCE_UNRESOLVED), or a carried session is gone or " +
+        "held by someone else (SESSION_TAKEN) or a person typed into it since the run ended (LEASE_INTERVENED). " +
+        "A nodeId that types into a session or starts a program there needs confirm — without it you get the session it would type into and the " +
+        "arguments to confirm with. Accepted is not finished: poll workflow_run_get.",
+      inputSchema: {
+        runId: RUN_ID,
+        nodeId: z.string().min(1).max(64).describe("The step to continue from, by its node id in the run's definition (workflow_run_get's steps[].nodeId)"),
+        confirm: z.boolean().optional(),
+      },
+    },
+    (input) =>
+      guard(() =>
+        destructive(
+          "workflow_run_continue",
+          input,
+          () => gateway.workflowRunContinuePlan(input.runId, input.nodeId),
+          async () => {
+            const started = await gateway.workflowRunContinue(input.runId, input.nodeId, input.confirm === true);
+            if (started.run.status !== "pending") return started;
+            return { ...started, waitingForPerson: true, decideAt: decideAt(started.run.id), note: APPROVAL_GATE_NOTE };
+          },
+        ),
+      ),
+  );
+  server.registerTool(
     "workflow_run_cancel",
     {
       description:
@@ -1391,6 +1424,7 @@ const WORKFLOW_OPERATE_TOOLS = [
   "workflow_set_enabled",
   "workflow_delete",
   "workflow_run_start",
+  "workflow_run_continue",
   "workflow_run_cancel",
   "workflow_run_pause",
   "workflow_run_resume",

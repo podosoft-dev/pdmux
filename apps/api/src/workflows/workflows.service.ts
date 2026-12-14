@@ -5,7 +5,7 @@ import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
 import { agentStartIssues, asksBeforeNothing, parseWorkflow, resolveInputs, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 
 import { AppException } from "../common/app-exception";
-import type { WorkflowEngine } from "./workflow-engine";
+import type { ContinuePreview, WorkflowEngine } from "./workflow-engine";
 import type { Workflow, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { mayAnswerApproval } from "./approval-access";
 
@@ -77,6 +77,11 @@ export interface RunView {
   ownerId: string;
   ownerName: string;
   startedByName: string | null;
+  /**
+   * The ended run this one continues, and the node it continued from. `createdAt` is that
+   * run's, on a run's own detail; null there when that run is no longer kept.
+   */
+  continuedFrom: { runId: string; nodeId: string; createdAt?: string | null } | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -98,6 +103,8 @@ export interface StepView {
   decision: WorkflowStep["decision"];
   /** Whether the engine has taken it: a step that has can no longer be changed. */
   started: boolean;
+  /** On a step this run took over from the run it continues, without running it: that run's id. */
+  carriedFromRunId: string | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -110,6 +117,8 @@ export interface RunDetail extends RunView {
   definition: WorkflowDefinition | null;
   /** What people changed in it, oldest first. */
   changes: WorkflowRunChange[];
+  /** The runs that continue this one, newest first: this run is not changed by them. */
+  continuedBy: Array<{ id: string; nodeId: string; status: WorkflowRunStatus; createdAt: string }>;
 }
 
 /** What a person may send as a step's settings in a run edit. */
@@ -166,6 +175,7 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>): RunView 
     ownerId: run.ownerId,
     ownerName: run.ownerName,
     startedByName: run.startedByName,
+    continuedFrom: run.continuedFromRunId ? { runId: run.continuedFromRunId, nodeId: run.continuedFromNodeId ?? "" } : null,
     createdAt: run.createdAt.toISOString(),
     startedAt: run.startedAt?.toISOString() ?? null,
     finishedAt: run.finishedAt?.toISOString() ?? null,
@@ -188,6 +198,7 @@ function stepView(step: WorkflowStep): StepView {
     deadlineAt: step.deadlineAt?.toISOString() ?? null,
     decision: step.decision,
     started: stepHasStarted(step),
+    carriedFromRunId: step.carriedFromRunId ?? null,
     createdAt: step.createdAt.toISOString(),
     startedAt: step.startedAt?.toISOString() ?? null,
     finishedAt: step.finishedAt?.toISOString() ?? null,
@@ -205,7 +216,7 @@ function stepView(step: WorkflowStep): StepView {
 export class WorkflowsService {
   constructor(
     private readonly repos: WorkflowRepositories,
-    private readonly engine: Pick<WorkflowEngine, "createRun" | "cancel" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep">,
+    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep">,
     private readonly now: () => number = Date.now,
     /** The programs a scope can start (`AiProgramsService.catalog`); absent, starts are not checked. */
     private readonly programs?: (organizationId: string) => Promise<readonly ProgramCaps[]>,
@@ -358,13 +369,62 @@ export class WorkflowsService {
     const run = await this.findRun(organizationId, runId);
     const steps = await this.repos.steps.find({ where: { runId }, order: { createdAt: "ASC" } });
     const workflow = await this.repos.workflows.findOne({ where: { id: run.workflowId } });
+    // Found by the workflow first: its index keeps this a short read without one of its own.
+    const continuations = await this.repos.runs.find({
+      where: { workflowId: run.workflowId, continuedFromRunId: run.id },
+      select: { id: true, continuedFromNodeId: true, status: true, createdAt: true },
+      order: { createdAt: "DESC" },
+      take: 20,
+    });
+    const earlier = run.continuedFromRunId ? await this.repos.runs.findOne({ where: { id: run.continuedFromRunId, organizationId }, select: { id: true, createdAt: true } }) : null;
+    const view = runView(run, new Map(workflow ? [[workflow.id, workflow.name]] : []));
     return {
-      ...runView(run, new Map(workflow ? [[workflow.id, workflow.name]] : [])),
+      ...view,
+      continuedFrom: view.continuedFrom ? { ...view.continuedFrom, createdAt: earlier?.createdAt.toISOString() ?? null } : null,
       inputs: run.inputs,
       steps: steps.map(stepView),
       definition: run.definition ? (JSON.parse(run.definition) as WorkflowDefinition) : null,
       changes: run.changes ?? [],
+      continuedBy: continuations.map((next) => ({ id: next.id, nodeId: next.continuedFromNodeId ?? "", status: next.status, createdAt: next.createdAt.toISOString() })),
     };
+  }
+
+  /**
+   * A new run that continues an ended one from `nodeId`: the steps that finished before it
+   * are carried over, it and what follows run again. Who may, and when, is as for starting
+   * the workflow (`runManual`); a step that types into a session needs `confirm`.
+   */
+  async continueRun(
+    organizationId: string,
+    runId: string,
+    actor: WorkflowActor,
+    input: { nodeId: string; confirm?: boolean },
+    options: { allowDisabled?: boolean } = {},
+  ): Promise<RunView> {
+    const { from, workflow } = await this.continuable(organizationId, runId, actor, options);
+    const run = await this.engine.continueRun({
+      from,
+      workflow,
+      nodeId: input.nodeId,
+      confirm: input.confirm === true,
+      startedBy: { id: actor.id, name: actor.name },
+      startedViaKeyId: actor.viaKey?.id ?? null,
+    });
+    return runView(run, new Map([[workflow.id, workflow.name]]));
+  }
+
+  /** What `continueRun` would carry over and run again, refused as it would be. Changes nothing. */
+  async continuePreview(organizationId: string, runId: string, actor: WorkflowActor, nodeId: string, options: { allowDisabled?: boolean } = {}): Promise<ContinuePreview> {
+    const { from } = await this.continuable(organizationId, runId, actor, options);
+    return this.engine.continuePreview(from, nodeId);
+  }
+
+  private async continuable(organizationId: string, runId: string, actor: WorkflowActor, options: { allowDisabled?: boolean }): Promise<{ from: WorkflowRun; workflow: Workflow }> {
+    const from = await this.findRun(organizationId, runId);
+    const workflow = await this.find(organizationId, from.workflowId);
+    this.assertMay(workflow, actor);
+    if (!workflow.enabled && options.allowDisabled !== true) throw new AppException("WORKFLOW_DISABLED", "This workflow is turned off", 409);
+    return { from, workflow };
   }
 
   /** `interrupt` overrides the workflow's `onCancel` for this cancel (`WorkflowEngine.cancel`). */

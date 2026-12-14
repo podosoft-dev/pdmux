@@ -37,6 +37,21 @@ export class WorkflowRunRevisionDto {
 }
 
 /**
+ * Continuing an ended run from a step: the node to start from, and `confirm` when that step
+ * types into a session or starts a program there (refused with CONTINUE_CONFIRM_REQUIRED without it).
+ */
+export class WorkflowRunContinueDto {
+  @IsString()
+  @MaxLength(64)
+  @Matches(/^[A-Za-z0-9_-]{1,64}$/)
+  nodeId!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  confirm?: boolean;
+}
+
+/**
  * Cancelling names the revision when it comes from a screen; a script may leave it out.
  * `interrupt` overrides the workflow's `onCancel` for this cancel only.
  */

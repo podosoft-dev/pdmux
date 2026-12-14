@@ -17,7 +17,20 @@
   import SessionActions from "./session-actions.svelte";
   import StepStatus from "./step-status.svelte";
 
-  let { step, node, session, now }: { step: WorkflowStepView | null; node: WorkflowNode | null; session: RunSession | null; now: number } = $props();
+  let {
+    step,
+    node,
+    session,
+    now,
+    carried = null,
+  }: {
+    step: WorkflowStepView | null;
+    node: WorkflowNode | null;
+    session: RunSession | null;
+    now: number;
+    /** For a step carried over from the run this one continues: where it came from, in a sentence. */
+    carried?: string | null;
+  } = $props();
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
@@ -61,6 +74,7 @@
       <p class="text-muted-foreground text-sm" data-testid="workflow-step-unreached">{copy.runView.notReached}</p>
     {:else}
       <div class="text-muted-foreground grid gap-0.5 text-xs">
+        {#if carried}<p data-testid="workflow-step-carried">{carried}</p>{/if}
         {#if step.attempt > 1}<p>{fmt(copy.runView.attempt, { attempt: step.attempt })}</p>{/if}
         {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatFlowDateTime(step.startedAt, i18n.locale) })}</p>{/if}
         {#if step.waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[step.waitingFor] ?? step.waitingFor}</p>{/if}
