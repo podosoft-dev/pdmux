@@ -57,10 +57,98 @@ describe("[TC-PDWEB-118] an internal code never leads the message", () => {
   });
 
   it("[TC-PDWEB-306] a run ended by a person is said from the catalogue with the person's name, and no code word follows", () => {
-    const known = { CANCELLED: "{name} cancelled the run.", RUN_ENDED: "The run ended before this step finished." };
-    expect(failureWords({ message: "Cancelled by Ada Lovelace", code: "CANCELLED" }, "n", {}, known)).toEqual({ text: "Ada Lovelace cancelled the run.", detail: null });
+    const known = { CANCELLED: "{name} cancelled the run.", CANCELLED_UNNAMED: "The run was cancelled.", RUN_ENDED: "The run ended before this step finished." };
+    expect(failureWords({ message: "Cancelled by Ada Lovelace", code: "CANCELLED" }, "n", {}, known)).toEqual({ text: "\u2068Ada Lovelace\u2069 cancelled the run.", detail: null });
     expect(failureWords({ message: "The run ended before this step finished", code: "RUN_ENDED" }, "n", {}, known)).toEqual({ text: "The run ended before this step finished.", detail: null });
     // A code that is not an ending keeps its code word.
     expect(failureWords({ message: "x", code: "SAVE_FAILED" }, "n", {}, { SAVE_FAILED: "No." }).detail).toBe("SAVE_FAILED");
+  });
+
+  it("[TC-PDWEB-319] a cancelled run is said whole in en and ko whatever its name: none, an emoji, a direction override", async () => {
+    const en = (await import("../src/lib/i18n/catalogs/app/en.json")).default.workflows.runView;
+    const ko = (await import("../src/lib/i18n/catalogs/app/ko.json")).default.workflows.runView;
+    for (const copy of [en, ko]) {
+      const said = (message: string | null) => failureWords({ message, code: "CANCELLED" }, copy.noReason, {}, copy.codes);
+      // No name known (an empty one, or only marks): the sentence that needs none, with no gap where a name was.
+      for (const message of ["Cancelled by ", "Cancelled by \u202e\u200f", null]) {
+        expect(said(message)).toEqual({ text: copy.codes.CANCELLED_UNNAMED, detail: null });
+      }
+      // A name with no visible character is no name: fillers, tag characters, variation selectors, a soft hyphen, zero-width marks.
+      for (const hollow of ["\u3164\u3164", "\u{e0041}\u{e0042}", "\ufe0f\ufe0e", "\u00ad", "\u200b\u200d\u200c", " \u2800 ", "\u034f\u115f\u1160"]) {
+        expect(said(`Cancelled by ${hollow}`), JSON.stringify(hollow)).toEqual({ text: copy.codes.CANCELLED_UNNAMED, detail: null });
+      }
+      // A joiner between two visible characters stays (a family emoji, a Persian name with its half space); elsewhere it goes.
+      const family = "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}";
+      expect(said(`Cancelled by ${family}`).text).toContain(`\u2068${family}\u2069`);
+      const persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645";
+      expect(said(`Cancelled by ${persian}`).text).toContain(`\u2068${persian}\u2069`);
+      expect(said("Cancelled by \u200dAda\u200d \u200d").text).toContain("\u2068Ada\u2069");
+      expect(said("Cancelled by Ada\u200d\u200dLee").text).toContain("\u2068Ada\u200dLee\u2069");
+      // An emoji keeps its selector, and a heart with a selector then a joiner keeps both.
+      expect(said("Cancelled by \u2764\ufe0f\u200d\u{1f525}").text).toContain("\u2068\u2764\ufe0f\u200d\u{1f525}\u2069");
+      const named = said("Cancelled by Ada \u202e\u{1f419}").text;
+      // The override is gone, the emoji stays whole, and the name sits in one direction isolate.
+      expect(named).not.toMatch(/[\u202a-\u202e]/u);
+      expect(named).toContain("\u2068Ada \u{1f419}\u2069");
+      expect(named.trimStart()).toBe(named);
+      expect(named.startsWith(" ")).toBe(false);
+      // A name cut at the limit is cut by code point: never half an emoji.
+      const long = said(`Cancelled by ${"\u{1f419}".repeat(200)}`).text;
+      const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u;
+      expect(long).not.toMatch(lone);
+      // The assertion can fail: a cut by code unit (what `slice` does) of the same name leaves half an emoji.
+      expect("\u{1f419}".repeat(200).slice(0, 81)).toMatch(lone);
+    }
+    // Every way a run ends says a sentence in both languages, and none is the server's English or a code.
+    for (const code of ["START_REJECTED", "START_APPROVAL_EXPIRED", "OWNER_UNAUTHORIZED", "OWNER_AUTHORITY_REDUCED", "RUN_ENDED"]) {
+      for (const copy of [en, ko]) {
+        const words = failureWords({ message: "English from the server", code }, copy.noReason, {}, copy.codes);
+        expect(words, code).toEqual({ text: (copy.codes as Record<string, string>)[code], detail: null });
+      }
+    }
+    // The Korean sentence for a named cancel puts the particle after the name, and the unnamed one has none.
+    expect(ko.codes.CANCELLED.startsWith("{name}")).toBe(true);
+    expect(ko.codes.CANCELLED_UNNAMED).not.toContain("{name}");
+  });
+
+  it("[TC-PDWEB-305] a code the engine writes on a step, and a refusal a person meets while continuing or editing, is said whole in en and ko", async () => {
+    const en = (await import("../src/lib/i18n/catalogs/app/en.json")).default.workflows;
+    const ko = (await import("../src/lib/i18n/catalogs/app/ko.json")).default.workflows;
+    // Recorded on a step or a run: the run view's own sentences.
+    const onSteps = [
+      "APPROVAL_TIMED_OUT", "CHECK_FAILED", "CHECK_NO_RECORD", "CHECK_PROMPT_NOT_SENT", "CHECK_UNANSWERED", "CHECK_UNAVAILABLE", "CLAIMS_UNAVAILABLE",
+      "GRANT_NO_LEASE", "HOST_DISABLED", "HOST_NOT_FOUND", "REPEAT_ENTRY", "REPEAT_MAX_INVALID", "TASK_RESULT_UNSUPPORTED", "CLAIM_NO_LEASE", "OWNER_UNAUTHORIZED",
+    ];
+    for (const code of onSteps) {
+      for (const [language, copy] of [["en", en], ["ko", ko]] as const) {
+        const sentence = (copy.runView.codes as Record<string, string>)[code];
+        expect(sentence, `${language} ${code}`).toBeTruthy();
+        expect(sentence, `${language} ${code} is a whole sentence, not a code or a template`).not.toMatch(/[{}]|^[A-Z_]+$/u);
+        expect(sentence.trim().endsWith("."), `${language} ${code} ends its sentence`).toBe(true);
+        expect(sentence, `${language} ${code} joins no words with a middle dot`).not.toMatch(/\S·\S/u);
+      }
+      // The page shows it instead of the server's English message, with the code after it for an author to branch on.
+      const words = failureWords({ message: "English from the server", code }, en.runView.noReason, {}, en.runView.codes);
+      // An ending (the owner losing access) shows no code word; the rest keep theirs.
+      expect(words).toEqual({ text: (en.runView.codes as Record<string, string>)[code], detail: code === "OWNER_UNAUTHORIZED" ? null : code });
+    }
+    // The host sentences speak of any step that uses a host, not only a save; a sentence that stops at "not available" gives a person a next step.
+    for (const code of ["HOST_DISABLED", "HOST_NOT_FOUND"]) expect(en.runView.codes[code], code).not.toMatch(/saves/u);
+    for (const code of ["CHECK_UNAVAILABLE", "CLAIMS_UNAVAILABLE", "GRANT_NO_LEASE", "HOST_NOT_FOUND", "OWNER_UNAUTHORIZED"]) {
+      expect(en.runView.codes[code].split(/(?<=\.)\s/u).length, `en ${code} says what to do next`).toBeGreaterThan(1);
+      expect(ko.runView.codes[code].split(/(?<=\.)\s/u).length, `ko ${code} says what to do next`).toBeGreaterThan(1);
+    }
+    // Korean uses the product's own words, taken from the catalogue and not retyped here.
+    const claimWord = ko.nodeTypes["claim.set"].label.split(" ").slice(0, 2).join(" ");
+    expect(ko.runView.codes.CLAIMS_UNAVAILABLE).toContain(claimWord);
+    expect(ko.runView.codes.CLAIM_NO_LEASE).not.toContain(ko.nodeTypes["claim.release"].label);
+    for (const code of ["REPEAT_ENTRY", "REPEAT_MAX_INVALID"]) expect(ko.runView.codes[code]).toContain(ko.nodeTypes.repeat.label);
+    expect(ko.runView.codes.APPROVAL_TIMED_OUT).toContain(ko.conditions.timeout);
+    for (const code of ["CHECK_UNAVAILABLE", "CHECK_FAILED"]) expect(ko.runView.codes[code]).toContain(ko.nodeTypes["session.check"].label);
+    // Only a refusal: shown by the refusal catalogue, which already has them in both languages.
+    for (const code of ["CONTINUE_BRANCH_OPEN", "CONTINUE_FROM_CLEANUP", "CONTINUE_NOT_READY", "CONTINUE_REFERENCE_UNRESOLVED", "NODE_IS_TRIGGER", "NODE_NOT_FOUND"]) {
+      expect((en.errors as Record<string, string>)[code], `en ${code}`).toBeTruthy();
+      expect((ko.errors as Record<string, string>)[code], `ko ${code}`).toBeTruthy();
+    }
   });
 });

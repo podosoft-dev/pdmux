@@ -257,21 +257,63 @@ The full guide is [`docs/DESIGN.md`](docs/DESIGN.md); read it before UI work, an
 
 ## Adding a workflow node kind
 
-A new kind in `WORKFLOW_NODE_TYPES` (`packages/core/src/workflow-definition.ts`) is not done until each of these holds.
-Each line names the test that enforces it where one exists; where none does, check it by hand in the review.
+A new kind in `WORKFLOW_NODE_TYPES` (`packages/core/src/workflow-definition.ts`) is done when every line below holds; each
+names where the thing lives and its test (no test: check it by hand in review). The models are the 0.23 kinds (the claim
+steps, `session.check`, `handoff`, `cleanup.start`, `issue.get`'s save); where two differ, the line names the one to copy.
 
-- **Branches**: every branch the kind takes is declared in its spec (`branches`), so a save refuses an edge on any other (`[TC-PDFLOW-001]`, `EDGE_BAD_CONDITION`).
-- **Acting or looking**: the kind is classed in `apps/api/src/workflows/run-acts.ts`; a kind not listed there counts as acting (`[TC-PDNOTIFY-032]`).
-- **Dry run**: what it does in a dry run is stated in `docs/WORKFLOWS.md` §5.6 and tested: nothing sent, nothing counted, nothing held; anything that reaches outside goes through the engine's `outward()` (`[TC-PDFLOW-270]`).
-- **Clean-up and repeat**: decide whether it may run in a clean-up graph (`CLEANUP_STEP_TYPES`, `[TC-PDFLOW-080]`) and inside a repeat group (`[TC-PDFLOW-101]`).
-- **Text from outside**: cut with the shared code-point `cutText` of `@pdmux/core`, never `slice` or `substring`; test the cut with an emoji at the cut point, and run what it stores on PostgreSQL (`apps/api/integration/workflow-postgres.spec.ts`).
-- **Patterns**: a pattern a workflow supplies is evaluated through the shared condition evaluator in `@pdmux/core`, never with a `RegExp` of the kind's own on the server's main thread.
-- **Layout**: the automatic layout places it without two cards touching (`[TC-PDFLOW-300]`).
-- **Tools**: the MCP tools' definition description (`DEFINITION` in `packages/mcp/src/server.ts`) says what it takes and which branches it has.
-- **Docs**: a row in the node table of `docs/WORKFLOWS.md` §3, and a section of its own when the row cannot say it all.
-- **Copy**: English and Korean in the same commit (`[TC-PDWEB-054]`, `[TC-PDWEB-055]`), the Korean in plain words (`[TC-PDWEB-071]`).
-- **Sentences, not codes**: where a person reads why a step stopped, they read a sentence; an internal code never leads it (`[TC-PDWEB-118]`).
-- **Touch**: every control it adds is a 44px target on a touch screen, measured in the screen's spec (as `[TC-PDWEB-146]` does for the clean-up).
+**Definition**
+- **Save-time validation**: the spec's `fields`, `session` and `branches` in `WORKFLOW_NODE_TYPES`. `parseWorkflow`
+  refuses an unknown field, a bad plain value and an edge on a branch the kind does not have (`EDGE_BAD_CONDITION`,
+  `[TC-PDFLOW-001]`). A value the run fills from a template is held to the same rule when the run renders it: copy the
+  claim steps (`[TC-PDFLOW-297]`).
+- **Clean-up**: whether it may run in a clean-up graph is `CLEANUP_STEP_TYPES` (`[TC-PDFLOW-080]`). A kind that does
+  must work after the run's own state has ended: `claim.check` compares by the run's pick (`[TC-PDCOORD-079]`).
+- **Repeat**: any kind but a trigger, `cleanup.start` and `repeat` may sit inside a repeat group (`REPEAT_BAD_STEP`,
+  `[TC-PDFLOW-101]`). Decide what its second pass does and test it: `claim.set` sets the same claim again under the same
+  lease (`[TC-PDCOORD-078]`), `session.check` counts from the current pass (`[TC-PDAUTO-078]`).
+- **A session**: a kind with `session: true` works on a picked session under the run's lease, and fails without one
+  (`[TC-PDCOORD-048]`).
+
+**Engine** (`apps/api/src/workflows/`)
+- **Acting or looking**: the kind is classed in `run-acts.ts` (`LOOKS`); a kind not listed acts (`[TC-PDNOTIFY-032]`).
+  The run's notices read it: a run that only looked is quiet. A kind that only looks in some configurations gets a
+  function there, as `issue.get` (without `save`) and `host.exec` (`readOnly`) have.
+- **Dry run**: anything that leaves the run (a service, a host's files, the work claims, the notifier) goes through the
+  engine's `outward()` and is wrapped in `dry-run.ts` (`[TC-PDFLOW-270]`). A dry run changes nothing outside itself: it
+  sends, stores and tells nothing, and holds no issue. Its step ends as a real one would, with `sent: false` and `wouldSend`; copy the
+  claim steps (`dryClaims`, `[TC-PDFLOW-345]`). The web shows `wouldSend` in `apps/web/src/lib/workflows/dry-run-view.ts`.
+  State what it does in `docs/WORKFLOWS.md` §5.6.
+- **Trace**: the trace (`packages/core/src/workflow-trace.ts`) never chooses one of a kind's named branches; the path
+  stops there and names the step (`[TC-PDFLOW-538]`). If later templates read the kind's output, decide whether the
+  trace can work it out without a host, as it does for the folder `issue.get` saves to.
+- **Failure codes**: written with `fail("CODE", …)` in this folder, so the ratchet sees them (`engine-codes.spec.ts`,
+  `[TC-PDFLOW-463]`). A code that comes from another folder (the dispatch gate, the claims service) is not seen: list it in
+  `FOUND_BY_REVIEW` there.
+- **Audit**: a kind that changes something outside the run writes one row through the engine's `audit`, with names and
+  counts and never the content: copy `claimAuditMetadata` (`apps/api/src/claims/claim-audit.ts`, `[TC-PDCOORD-046]`);
+  `issue.get` keeps the issue's words out (`[TC-PDFLOW-116]`). A dry run's held write is `workflow.not-sent`, no body.
+- **Real database**: a kind that stores, holds or claims something runs on PostgreSQL in
+  `apps/api/integration/workflow-postgres.spec.ts` (run by `bun run test:migrations`); SQLite accepts what PostgreSQL
+  refuses (a NUL, a lone surrogate). Text from outside is cut with `cutText` of `@pdmux/core`, never `slice`.
+- **Patterns**: a pattern a workflow supplies goes through the shared condition evaluator of `@pdmux/core`.
+
+**Editor and run page** (`apps/web/src/lib/workflows/`)
+- **Add menu**: its group in `paletteGroup` (`node-form.ts`), an icon in `node-icons.ts`, a starting config in
+  `defaultConfig` (`graph.ts`), its fields in `node-form.ts` (`[TC-PDWEB-161]` is the model).
+- **Layout**: ports come from the spec's `branches`; the automatic layout places it without two cards touching
+  (`[TC-PDFLOW-300]`, which lists every newer kind: add the new one there). Branch labels sit where
+  the layout puts them (`docs/WORKFLOWS.md` §2.1).
+- **Run page**: what the step did is said in sentences (`claimLines` in `run-model.ts`); output keys only the engine
+  reads are in `hiddenOutputKeys`. Every control it adds is 44px on a touch screen, measured as `[TC-PDWEB-146]` does.
+
+**Words and docs**
+- **Copy**: English and Korean in the same commit (`[TC-PDWEB-054]`, `[TC-PDWEB-055]`), the Korean in plain words and
+  the product's own terms (`[TC-PDWEB-071]`): `workflows.nodeTypes.<kind>` (label, description),
+  `workflows.conditions.<branch>`, `runView.codes.<CODE>` (a whole sentence that says what to do next; a code never
+  leads it, `[TC-PDWEB-118]`) and `auditActions.<action_with_underscores>`.
+- **Tools**: the MCP definition description (`DEFINITION` in `packages/mcp/src/server.ts`) says what it takes and its
+  branches, with a test in `packages/mcp/test/server-contract.test.ts` (`[TC-PDMCP-143]` for the claims).
+- **Docs**: a row in the node table of `docs/WORKFLOWS.md` §3, and a §3.x section when the row cannot say it all.
 
 ## PodoKit tooling & file ownership
 

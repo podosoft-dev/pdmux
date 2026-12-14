@@ -1,5 +1,44 @@
 /** Codes that say how a run was ended by a person or by time: the state chip already says it, so no code word follows the sentence. */
-const ENDING_CODES: ReadonlySet<string> = new Set(["CANCELLED", "RUN_ENDED", "START_REJECTED", "START_APPROVAL_EXPIRED"]);
+const ENDING_CODES: ReadonlySet<string> = new Set(["CANCELLED", "RUN_ENDED", "START_REJECTED", "START_APPROVAL_EXPIRED", "OWNER_UNAUTHORIZED", "OWNER_AUTHORITY_REDUCED"]);
+
+/**
+ * What a person's name may not carry into a sentence, whatever is around it: controls, the marks that reorder text
+ * (direction overrides, embeddings, isolates), and everything that draws nothing (zero-width space, soft hyphen,
+ * the filler letters, the blank braille cell, tag characters, the invisible operators, combining grapheme joiner).
+ */
+const NAME_INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/gu;
+const JOINER = /^[\u200c\u200d]$/u;
+const SELECTOR = /^[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]$/u;
+const VISIBLE = /[\p{L}\p{N}\p{P}\p{S}\p{Extended_Pictographic}]/u;
+const NAME_MAX = 80;
+
+/**
+ * A person's name as a sentence may hold it: cleaned (what draws nothing removed, white space collapsed), cut by code
+ * point at `NAME_MAX`, and wrapped in a direction isolate so a right-to-left name cannot reorder the words around it.
+ * A joiner is kept only between two visible characters (a family emoji, a Persian name with its half space), a
+ * variation selector only after one; elsewhere they are dropped. Null when no visible character is left, so the
+ * sentence that needs no name is said instead of an empty isolate.
+ */
+export function isolatedName(raw: string): string | null {
+  const tokens = Array.from(raw.replace(NAME_INVISIBLE, "").replace(/\s+/gu, " ").trim());
+  const kept: string[] = [];
+  for (const [index, token] of tokens.entries()) {
+    // The last character that draws something: a selector after an emoji does not hide the emoji from a joiner after it.
+    const last = kept.findLast((entry) => !SELECTOR.test(entry));
+    if (JOINER.test(token)) {
+      const next = tokens[index + 1];
+      if (last !== undefined && VISIBLE.test(last) && next !== undefined && VISIBLE.test(next)) kept.push(token);
+    } else if (SELECTOR.test(token)) {
+      if (kept.length > 0 && VISIBLE.test(kept.at(-1) ?? "")) kept.push(token);
+    } else {
+      kept.push(token);
+    }
+  }
+  const cut = kept.slice(0, NAME_MAX);
+  while (cut.length > 0 && (JOINER.test(cut.at(-1) ?? "") || cut.at(-1) === " ")) cut.pop();
+  if (!cut.some((token) => VISIBLE.test(token))) return null;
+  return `\u2068${cut.join("")}\u2069`;
+}
 
 /**
  * What a failed run or step says: its message first, a catalogue sentence when it has none, and the
@@ -20,11 +59,19 @@ export function failureWords(
   const code = failure.code;
   if (code && Object.hasOwn(sentences, code)) return { text: sentences[code] ?? "", detail: null };
   const sentence = code !== null && Object.hasOwn(known, code) ? known[code] : undefined;
-  // "Cancelled by <name>": the name is the person's, the rest is the catalogue's.
-  const who = /^Cancelled by ([\s\S]+)$/.exec(failure.message ?? "")?.[1] ?? "";
-  const text = sentence?.replace("{name}", who) ?? (failure.message || noReason);
+  const text = code === "CANCELLED" ? cancelledWords(failure.message, known) ?? failure.message ?? noReason : (sentence ?? (failure.message || noReason));
   const quiet = sentence !== undefined && code !== null && ENDING_CODES.has(code);
   return { text, detail: quiet ? null : code || null };
+}
+
+/**
+ * The kind is the code; only the person's name comes out of the message (`Cancelled by <name>`, written by
+ * the engine), because no other place records who cancelled. With no name, the sentence that needs none.
+ */
+function cancelledWords(message: string | null, known: Readonly<Record<string, string>>): string | null {
+  const name = isolatedName(/^Cancelled by ([\s\S]*)$/u.exec(message ?? "")?.[1] ?? "");
+  const sentence = name === null ? known.CANCELLED_UNNAMED : known.CANCELLED;
+  return sentence === undefined ? null : sentence.replace("{name}", name ?? "");
 }
 
 /** The sentence a step's row carries beside its name: the catalogue's for an engine code, else its message. */

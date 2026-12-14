@@ -7364,3 +7364,62 @@ describe("[TC-PDFLOW-281] a run edit through the service keeps the run's cards w
     expect(Number.isFinite(added.position.x) && Number.isFinite(added.position.y)).toBe(true);
   });
 });
+
+describe("[TC-PDFLOW-530] every way a run is stopped records a code and a message the run page can say", () => {
+  const ask = (): Json => definition([{ id: "ask", type: "approval", config: { title: "Go?", options: [{ id: "go", label: "Go" }] } }], [["start", "ask"]]);
+  const ended = async (h: Harness, runId: string): Promise<[string, string | null, string | null]> => {
+    const run = await h.run(runId);
+    return [run.status, run.code, run.message];
+  };
+
+  it("a person, an API key and a name with an emoji or a direction override are stored as 'Cancelled by <name>'; an empty name is stored without one", async () => {
+    const h = await harness();
+    const rows: Array<[string, string | null, string | null]> = [];
+    for (const actor of [OWNER, { ...OWNER, name: "Ada Lovelace", person: false }, { ...OWNER, name: "Ada ‮\u{1f419}" }, { ...OWNER, name: "" }]) {
+      const { runId } = await started(h, ask());
+      await h.service.cancelRun(ORG, runId, actor);
+      rows.push(await ended(h, runId));
+    }
+    expect(rows).toEqual([
+      ["cancelled", "CANCELLED", "Cancelled by Owner"],
+      ["cancelled", "CANCELLED", "Cancelled by Ada Lovelace"],
+      ["cancelled", "CANCELLED", "Cancelled by Ada ‮\u{1f419}"],
+      ["cancelled", "CANCELLED", "Cancelled by "],
+    ]);
+  });
+
+  it("a declined start, a start nobody approved, a demoted owner and a stopped clean-up each have a code of their own", async () => {
+    const h = await harness();
+    const hook = definition([{ id: "later", type: "delay", config: { ms: 1_000 } }], [["start", "later"]]);
+    (hook.nodes as Json[])[0] = { id: "start", type: "trigger.webhook", config: {}, position: at };
+    const workflow = await h.service.create(ORG, OWNER, hook);
+    const { token } = await h.service.rotateWebhook(ORG, workflow.id, OWNER);
+    const rejected = (await h.service.receiveWebhook(token, new Headers(), "{}", async () => true)).run;
+    const [pending] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, pending?.stepId ?? "", OWNER, "reject");
+    expect(await ended(h, rejected.id)).toEqual(["cancelled", "START_REJECTED", "A person chose not to start this run"]);
+
+    const waited = (await h.service.receiveWebhook(token, new Headers(), "{}", async () => true)).run;
+    for (let day = 0; day < 7; day++) {
+      h.clock.now += 24 * 60 * MIN;
+      await h.engine.sweep();
+      await h.drain();
+    }
+    expect(await ended(h, waited.id)).toEqual(["cancelled", "START_APPROVAL_EXPIRED", "Nobody approved the start in time"]);
+
+    const { runId } = await started(h, definition(
+      [{ id: "pick", type: "session.pick", config: { want: "shell" } }, { id: "ask", type: "approval", config: { title: "Go?", options: [{ id: "go", label: "Go" }] } }],
+      [["start", "pick"], ["pick", "ask"]],
+    ));
+    h.state.tiers.set("owner", "operate");
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, approval?.stepId ?? "", OWNER, "go");
+    await h.drain();
+    expect(await ended(h, runId)).toEqual(["failed", "OWNER_AUTHORITY_REDUCED", "The workflow's owner lost authority while it ran"]);
+
+    const cleanup = await failedWithCleanup(h);
+    await h.service.stopCleanup(ORG, cleanup.runId, OWNER);
+    const step = (await h.steps(cleanup.runId)).get("reset");
+    expect([step?.status, step?.code, step?.message]).toEqual(["cancelled", "CLEANUP_STOPPED", "A person stopped the clean-up"]);
+  });
+});
