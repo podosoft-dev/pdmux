@@ -1,4 +1,5 @@
 import { asksBeforeNothing } from "@pdmux/core";
+import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import { Elysia } from "elysia";
 
 import type { AuthSession } from "../auth/auth.service";
@@ -82,6 +83,7 @@ export const automationHttpPlugin: AppPlugin = (context) => {
 
   return new Elysia({ name: "pdmux.automation.http" })
     .onBeforeHandle(() => pdmux.database.assertReady())
+    .onBeforeHandle(refuseUnstorableInput)
     .post("/terminal/:hostId/sessions/automation", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(SessionAutomationDto, body);

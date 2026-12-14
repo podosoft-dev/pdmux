@@ -1,5 +1,6 @@
 import { IsNull, type Repository } from "typeorm";
-import { recordAudit, type AuditEntry } from "../audit/audit-events";
+import type { AuditEntry } from "../audit/audit-events";
+import { recordAudit } from "../common/audit-text";
 import { AppException } from "../common/app-exception";
 import { ProductLogger } from "../logging/product-logger";
 import type { HostEvents } from "../pdmux/host-events";

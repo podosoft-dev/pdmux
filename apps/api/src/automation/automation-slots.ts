@@ -1,6 +1,7 @@
 import { In, IsNull, LessThan, MoreThan, type DataSource, type Repository } from "typeorm";
 
-import { recordAudit, type AuditEntry } from "../audit/audit-events";
+import type { AuditEntry } from "../audit/audit-events";
+import { recordAudit } from "../common/audit-text";
 import { AutomationSlot, type LeaseGrants, type SlotKind } from "./automation-slot.entity";
 import type { InterventionBasis } from "./intervention";
 import { cutText } from "../common/text-cut";

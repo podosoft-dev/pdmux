@@ -1,5 +1,5 @@
 import { isPersonalNoticeKind, isPersonalOnlyKind, notifySeverityOf, type NotifySeverity, type PdmuxNotifyEvent, type PersonalNoticeSession, type PersonalOnlyKind } from "@pdmux/core";
-import { cutText } from "../common/text-cut";
+import { cutText, wellFormedDeep } from "../common/text-cut";
 import { ProductLogger } from "../logging/product-logger";
 import { notify, notifyLinkOrigin, type NotifyActionRequest, type NotifyRequest } from "../notify/notify-service";
 import type { NoticeObserver, NoticeSubject } from "./notice-subject";
@@ -14,8 +14,9 @@ export function noticeDedupeKey(key: string): string {
   return cutText(key, NOTICE_DEDUPE_MAX).text;
 }
 
-/** PodoKit's notifier keeps titles to this length. */
+/** PodoKit's notifier keeps titles and messages to these lengths. */
 const TITLE_MAX = 250;
+const MESSAGE_MAX = 4000;
 
 /** How a notice reaches PodoKit's notifier; `notify` outside tests. */
 export type NoticeSender = (request: NotifyRequest) => Promise<unknown>;
@@ -113,7 +114,7 @@ export class PdmuxNotices {
     const link = notice.link ?? "open";
     const words = (locale: NoticeLocale, text: NoticeText) => ({
       title: cutText(text.title, TITLE_MAX).text,
-      message: text.message,
+      message: cutText(text.message, MESSAGE_MAX).text,
       ...(notice.path ? { urlTitle: NOTICE_COPY[locale].link[link] } : {}),
     });
     const request: NotifyRequest = {
@@ -123,7 +124,7 @@ export class PdmuxNotices {
       localized: Object.fromEntries(NOTICE_LOCALES.map((locale) => [locale, words(locale, notice.localized[locale])])),
       ...(notice.path ? { url: `${this.origin()}${notice.path}` } : {}),
       ...(notice.dedupeKey ? { dedupeKey: noticeDedupeKey(notice.dedupeKey) } : {}),
-      ...(notice.actions?.length ? { actions: notice.actions } : {}),
+      ...(notice.actions?.length ? { actions: wellFormedDeep(notice.actions) } : {}),
       ...(notice.actionTtlSeconds ? { actionTtlSeconds: notice.actionTtlSeconds } : {}),
     };
     try {

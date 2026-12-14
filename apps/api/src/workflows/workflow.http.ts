@@ -1,4 +1,5 @@
 import { cutText } from "@pdmux/core";
+import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import { Elysia } from "elysia";
 
 import { apiKeyOfSession } from "../auth/api-key-policy";
@@ -80,6 +81,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
 
   return new Elysia({ name: "pdmux.workflows.http" })
     .onBeforeHandle(() => pdmux.database.assertReady())
+    .onBeforeHandle(refuseUnstorableInput)
     .get("/workflows", async ({ request }) => {
       const session = await sessionFor(pdmux, request);
       return { workflows: await service.list(resolveScopeId(session)) };

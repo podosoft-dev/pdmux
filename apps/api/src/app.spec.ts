@@ -297,16 +297,6 @@ describe("errors of a request the client got wrong", () => {
     expect(body.error).toMatchObject({ code: "VALIDATION_ERROR", message: "Invalid input value" });
   });
 
-  it("[TC-PDFLOW-527] answers a NUL the database refused as 400 TEXT_NOT_STORABLE, through Bun SQL and pg", () => {
-    const bun = new SQL.PostgresError("invalid byte sequence", { code: "ERR_POSTGRES_SERVER_ERROR", errno: "22021" });
-    const pg = new QueryFailedError('SELECT 1', ["x"], Object.assign(new Error("unsupported Unicode escape sequence"), { code: "22P05" }));
-    for (const failure of [bun, pg]) {
-      const set: ErrorResponseState = { headers: {} };
-      const body = renderError("UNKNOWN", failure, "/workflows/runs", set);
-      expect([set.status, body.error.code]).toEqual([400, "TEXT_NOT_STORABLE"]);
-    }
-  });
-
   it("leaves other query failures at 500", () => {
     const set: ErrorResponseState = { headers: {} };
     const duplicate = new SQL.PostgresError("duplicate key", { code: "ERR_POSTGRES_SERVER_ERROR", errno: "23505" });

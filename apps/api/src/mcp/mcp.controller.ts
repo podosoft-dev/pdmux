@@ -21,7 +21,7 @@ import {
   type FleetWorkflowTools,
 } from "./fleet-gateway";
 import { ApiHostGateway } from "./host-gateway";
-import { recordAudit } from "../audit/audit-events";
+import { recordAudit } from "../common/audit-text";
 import { clientAddressOf } from "../core/client-address";
 import type { McpIdentity } from "./host-mcp-keys.service";
 import { McpAuthService } from "./mcp-auth.service";

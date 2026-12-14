@@ -15,7 +15,6 @@ import {
   type PodokitModule,
   type ServiceRegistry,
 } from "./core/services";
-import { isUnstorableTextError } from "./common/text-cut";
 import { isDatabaseUnavailable, isInvalidTextRepresentation } from "./database/database";
 import { healthPlugin } from "./health/health.plugin";
 // podokit:begin:imports
@@ -221,10 +220,6 @@ function clientError(code: unknown, error: unknown): PublicError | undefined {
   // a malformed uuid. The query and the value stay out of the response.
   if (isInvalidTextRepresentation(error)) {
     return { statusCode: 400, code: "VALIDATION_ERROR", message: "Invalid input value" };
-  }
-  // A NUL in a filter or a body field that no service checked: the same mistake, answered the same way.
-  if (isUnstorableTextError(error)) {
-    return { statusCode: 400, code: "TEXT_NOT_STORABLE", message: "The text has a character that cannot be stored" };
   }
   // A handler threw Elysia's status() with a client error.
   if (typeof code === "number" && code >= 400 && code < 500) {

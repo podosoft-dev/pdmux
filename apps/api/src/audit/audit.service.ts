@@ -4,7 +4,6 @@ import type { DatabaseProviderName } from "@podosoft/podokit-runtime";
 import type { AuthSession } from "../auth/auth.service";
 import { clientAddressOf } from "../core/client-address";
 import { setAuditRecorder, type AuditEntry } from "./audit-events";
-import { wellFormed, wellFormedDeep } from "../common/text-cut";
 
 export interface AuditLogView extends AuditEntry {
   id: string;
@@ -327,21 +326,17 @@ export class AuditService {
   }
 
   private row(entry: AuditEntry): AuditRow {
-    // ⚠ EVERY CALLER'S TEXT IS MADE WELL-FORMED HERE: an entry carries names and labels that came from a host, a
-    // tracker or a person, PostgreSQL refuses a NUL in text and a lone surrogate in `jsonb`, and this writer
-    // swallows the failure, so one such character used to cost the whole entry without a word.
-    const metadata = entry.metadata === undefined || entry.metadata === null ? null : wellFormedDeep(entry.metadata);
-    const text = (value: string | null | undefined): string | null => (value === undefined || value === null ? null : wellFormed(value));
+    const metadata = entry.metadata ?? null;
     return {
       id: crypto.randomUUID(),
-      action: wellFormed(entry.action),
-      actorId: text(entry.actorId),
-      actorName: text(entry.actorName),
-      actorEmail: text(entry.actorEmail),
-      targetType: text(entry.targetType),
-      targetId: text(entry.targetId),
-      targetLabel: text(entry.targetLabel),
-      ip: text(entry.ip),
+      action: entry.action,
+      actorId: entry.actorId ?? null,
+      actorName: entry.actorName ?? null,
+      actorEmail: entry.actorEmail ?? null,
+      targetType: entry.targetType ?? null,
+      targetId: entry.targetId ?? null,
+      targetLabel: entry.targetLabel ?? null,
+      ip: entry.ip ?? null,
       // Bun encodes a bound value as JSON for a jsonb column, so a pre-serialized
       // string would be stored as a JSON string. SQLite keeps the text column.
       metadata: metadata === null || this.dialect === "postgres" ? metadata : JSON.stringify(metadata),

@@ -1,6 +1,6 @@
 import { ProductLogger } from "../logging/product-logger";
 import { LessThan, Repository } from "typeorm";
-import { recordAudit } from "../audit/audit-events";
+import { recordAudit } from "../common/audit-text";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { Host } from "./host.entity";
 import { staleCutoff } from "./stale-hosts";

@@ -6,7 +6,7 @@ import {
   type TerminalClientFrame,
   type TerminalServerFrame,
 } from "@pdmux/protocol";
-import { recordAudit } from "../audit/audit-events";
+import { recordAudit } from "../common/audit-text";
 import { AgentRegistryService } from "../agents/agent-registry.service";
 import type { TerminalPrincipal } from "./terminal-auth";
 

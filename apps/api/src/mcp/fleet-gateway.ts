@@ -37,6 +37,7 @@ import type {
   WorkflowRunStarted,
   WorkflowScheduleInput,
 } from "@pdmux/mcp";
+import { assertStorable } from "../common/text-cut";
 import { hostHooksReport } from "./host-hooks-report";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 import { applyRunEdit, asksBeforeNothing, cutText, isTimeZone, parseWorkflow, storeSchedule, textLength, type RunEdit, type RunEditNode } from "@pdmux/core";
@@ -1515,6 +1516,8 @@ function assertNoSecret(settings: Record<string, string | null> | undefined, cha
 }
 
 function targetInput(input: NotifyTargetInput): NotifyTargetInput {
+  // A name typed here is stored in a column PostgreSQL refuses a NUL in: refuse it in words, not as a 500.
+  assertStorable({ name: input.name });
   return {
     ...(input.name !== undefined ? { name: input.name } : {}),
     ...(input.channel !== undefined ? { channel: input.channel } : {}),

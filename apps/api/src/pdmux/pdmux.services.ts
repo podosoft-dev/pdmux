@@ -35,7 +35,7 @@ import type { AuditService } from "../audit/audit.service";
 import type { AuthService } from "../auth/auth.service";
 import { AUTH, SETTINGS } from "../auth/auth.module";
 import { EVENTS, JOBS, OBJECT_STORAGE } from "@podosoft/podokit-runtime";
-import { recordAudit } from "../audit/audit-events";
+import { guardedAudit, recordAudit } from "../common/audit-text";
 import { automationEnabled } from "../automation/automation-enabled";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
@@ -177,7 +177,8 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const storage = services.resolve(OBJECT_STORAGE);
   const events = new HostEvents(services.resolve(EVENTS));
   const auth = services.resolve(AUTH);
-  const audit = services.resolve(AUDIT);
+  // ⚠ Every audit write of app code goes through the guard: see `common/audit-text.ts`.
+  const audit = guardedAudit(services.resolve(AUDIT));
   // What the API starts in the background (maintenance schedules, notification sweeps)
   // and stops on shutdown.
   const background = { stops: [] as (() => void | Promise<void>)[] };

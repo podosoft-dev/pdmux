@@ -10,10 +10,26 @@ import { hostErrorMessage } from "../src/lib/hosts/host-error-words";
 import { explainVmError } from "../src/lib/vm/error-words";
 import { workflowError, workflowErrorWords } from "../src/lib/workflows/wording";
 
-const CATALOGS = [
-  [en, "cannot be stored", "too deeply"],
-  [ko, "저장할 수 없는", "너무 깊게"],
-] as const;
+/** The longest run of characters two sentences share: the words a screen's own sentence has in common with the catalogue's. */
+function shared(a: string, b: string): string {
+  let best = "";
+  for (let i = 0; i < a.length; i += 1) {
+    for (let j = i + best.length + 1; j <= a.length; j += 1) {
+      if (b.includes(a.slice(i, j))) best = a.slice(i, j);
+      else break;
+    }
+  }
+  return best.trim();
+}
+
+/**
+ * The words a refusal sentence must hold, read from the catalogue by key, never written here (the public repository takes
+ * no prose of another language in a test): what the character sentence and the step sentence share, and the whole
+ * too-big sentence. A key that resolves to another sentence (the generic one) holds neither.
+ */
+const wordsOf = (catalog: typeof en): readonly [typeof en, string, string] =>
+  [catalog, shared(catalog.dash.error.textNotStorable, catalog.workflows.errors.TEXT_NOT_STORABLE_STEP), catalog.dash.error.textTooComplex];
+const CATALOGS = [wordsOf(en), wordsOf(ko as typeof en)] as const;
 
 describe("[TC-PDWEB-304] a refused text that cannot be stored is said in a sentence, in both languages", () => {
   it("answers the API's TEXT_NOT_STORABLE with its own sentence, not the generic one and not the code", () => {

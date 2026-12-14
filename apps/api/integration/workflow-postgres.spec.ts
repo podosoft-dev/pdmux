@@ -65,6 +65,8 @@ import { MemoryEventBus } from "@podosoft/podokit-runtime";
 import { AgentIngestService } from "../src/agents/agent-ingest.service";
 import { AgentRegistryService } from "../src/agents/agent-registry.service";
 import { AuditService } from "../src/audit/audit.service";
+import { guardedAudit } from "../src/common/audit-text";
+import { PdmuxNotices, type PdmuxNotice } from "../src/notifications/pdmux-notices";
 import { SessionAutomation } from "../src/automation/session-automation.entity";
 import { SessionDispatch } from "../src/automation/session-dispatch.entity";
 import { SessionDispatchService, type DispatchCaller } from "../src/automation/session-dispatch.service";
@@ -630,7 +632,7 @@ describe("[TC-PDFLOW-450] an audit entry and a notification with a NUL are store
     const db = await migrated();
     const name = (db.options as { database?: string }).database;
     const sql = new SQL(`postgres://${process.env.POSTGRES_USER}:${process.env.POSTGRES_PASSWORD}@127.0.0.1:${process.env.POSTGRES_PORT}/${name}`);
-    const audit = new AuditService(sql, { dialect: "postgres", enabled: () => true, logger: { warn: () => {} } } as never);
+    const audit = guardedAudit(new AuditService(sql, { dialect: "postgres", enabled: () => true, logger: { warn: () => {} } } as never));
     const action = `probe.${randomUUID()}`;
     await audit.record({ action, actorName: BAD("Ann"), targetLabel: BAD("label"), metadata: { note: SURROGATE("note"), nul: BAD("nul") } });
     const [entry] = await sql`SELECT "actorName", "targetLabel", metadata FROM audit_logs WHERE action = ${action}`;
@@ -638,10 +640,14 @@ describe("[TC-PDFLOW-450] an audit entry and a notification with a NUL are store
     expect(entry?.metadata).toEqual({ note: CLEAN("note"), nul: CLEAN("nul") });
     const notify = new NotifyService({ sql: sql as never, provider: "postgres", jobs: () => null, env: { NOTIFY_LINK_ORIGIN: "https://app.example" }, logger: { warn: () => {} }, audit: () => {}, channels: { webhook: { send: async () => {} } } as never } as never);
     const target = await notify.createTarget({ name: `t-${randomUUID().slice(0, 8)}`, channel: "webhook", settings: { url: "https://hook.example/x" }, secrets: {}, enabled: true } as never, null);
-    const { deliveryIds } = await notify.notify({ event: "probe.nul", title: BAD("title"), message: BAD("message"), dedupeKey: BAD("key"), targets: [target.name] } as never);
+    // What app code sends goes through the notices: that is where outside text is cut and cleaned.
+    let deliveryIds: string[] = [];
+    const notices = new PdmuxNotices(async (request) => { deliveryIds = (await notify.notify({ ...request, targets: [target.name] })).deliveryIds; }, () => "https://app.example");
+    await notices.emit({ event: "probe.nul", title: BAD("title"), message: BAD("message"), localized: { en: { title: BAD("title"), message: BAD("message") }, ko: { title: BAD("title"), message: BAD("message") } }, dedupeKey: BAD("key") } as unknown as PdmuxNotice);
     expect(deliveryIds).toHaveLength(1);
     const [delivery] = await sql`SELECT title, "dedupeKey" FROM notify_deliveries WHERE id = ${deliveryIds[0]}`;
-    expect([delivery?.title, delivery?.dedupeKey]).toEqual([CLEAN("title"), CLEAN("key")]);
+    // The notice cut drops a NUL (the shared cut), so a title and a key lose it; nothing else is lost.
+    expect([delivery?.title, delivery?.dedupeKey]).toEqual(["title", "key"]);
   });
 });
 
@@ -660,13 +666,10 @@ async function refused(promise: Promise<unknown>): Promise<AppException> {
 }
 
 describe("[TC-PDHOST-056] typed text with a NUL or a lone surrogate is answered 400 TEXT_NOT_STORABLE on PostgreSQL, and nothing is stored", () => {
-  it("refuses it in a host, a service, a git root, a notification target and a workflow, after the route's own checks let it through", async () => {
+  it("refuses it in a host, a service, a git root and a workflow, after the route's own checks let it through", async () => {
     const { db, hosts, host } = await frames();
     const services = new HostServicesService(db.getRepository(HostService), hosts);
     const roots = new HostGitRootsService(db.getRepository(HostGitRoot), hosts);
-    const name = (db.options as { database?: string }).database;
-    const sql = new SQL(`postgres://${process.env.POSTGRES_USER}:${process.env.POSTGRES_PASSWORD}@127.0.0.1:${process.env.POSTGRES_PORT}/${name}`);
-    const notify = new NotifyService({ sql: sql as never, provider: "postgres", jobs: () => null, env: { NOTIFY_LINK_ORIGIN: "https://app.example" }, logger: { warn: () => {} }, audit: () => {}, channels: { webhook: { send: async () => {} } } as never } as never);
     const h = await harness(async () => answer("{}"));
     const org = host.organizationId;
     for (const bad of [BAD("typed"), SURROGATE("typed")]) {
@@ -684,7 +687,6 @@ describe("[TC-PDHOST-056] typed text with a NUL or a lone surrogate is answered 
       await gate(services.create(org, host.id, dto(CreateHostServiceDto, { label: bad, port: 80 })));
       await gate(services.create(org, host.id, dto(CreateHostServiceDto, { label: "web", port: 80, path: `/${bad}` })));
       await gate(roots.create(org, host.id, dto(CreateHostGitRootDto, { path: `/${bad}` })));
-      await gate(notify.createTarget({ name: bad, channel: "webhook", settings: { url: "https://hook.example/x" }, secrets: {}, enabled: true } as never, null));
       await gate(h.service.create(ORG, OWNER, definition([], [], { name: bad })));
       await gate(h.service.create(ORG, OWNER, definition([], [], { description: bad })));
       const flow = await h.service.create(ORG, OWNER, definition([], []));
@@ -695,7 +697,6 @@ describe("[TC-PDHOST-056] typed text with a NUL or a lone surrogate is answered 
     expect((await hosts.get(org, host.id)).description).toBeNull();
     expect(await db.getRepository(HostService).countBy({ hostId: host.id })).toBe(0);
     expect(await db.getRepository(HostGitRoot).countBy({ hostId: host.id })).toBe(0);
-    await sql.close();
   });
 });
 
@@ -878,7 +879,9 @@ describe("[TC-PDFLOW-525] a notification action label with a NUL is stored clean
     const notify = new NotifyService({ sql: sql as never, provider: "postgres", jobs: () => null, env: { NOTIFY_LINK_ORIGIN: "https://app.example" }, logger: { warn: () => {} }, audit: () => {}, channels: { webhook: { send: async () => {} } } as never, actionHandlers: new Map([["probe.go", async () => ({})]]) } as never);
     const target = await notify.createTarget({ name: `t-${randomUUID().slice(0, 8)}`, channel: "webhook", settings: { url: "https://hook.example/x" }, secrets: {}, enabled: true } as never, null);
     for (const word of [BAD, SURROGATE]) {
-      const { deliveryIds } = await notify.notify({ event: "probe.label", title: "title", message: "message", targets: [target.name], actions: [{ handler: "probe.go", label: word("Go") }] } as never);
+      let deliveryIds: string[] = [];
+      const notices = new PdmuxNotices(async (request) => { deliveryIds = (await notify.notify({ ...request, targets: [target.name] })).deliveryIds; }, () => "https://app.example");
+      await notices.emit({ event: "probe.label", title: "title", message: "message", localized: { en: { title: "title", message: "message" }, ko: { title: "title", message: "message" } }, actions: [{ handler: "probe.go", label: word("Go"), labels: { en: word("Go"), ko: word("Go") } }] } as unknown as PdmuxNotice);
       expect(deliveryIds).toHaveLength(1);
       const [action] = await sql`SELECT label FROM notify_actions ORDER BY "createdAt" DESC LIMIT 1`;
       expect(action?.label).toBe(CLEAN("Go"));

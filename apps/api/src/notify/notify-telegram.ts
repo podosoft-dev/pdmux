@@ -4,7 +4,6 @@ import { AppException } from "@podosoft/podokit-contracts";
 import { DEFAULT_TELEGRAM_API_URL } from "./notify-channels";
 import { actionReplyOf, CALLBACK_PREFIX, hashToken, type AuditNote, type NotifyLogger, type NotifyService } from "./notify-service";
 import { notifyStrings, type NotifyStrings } from "./notify-locale";
-import { wellFormed } from "../common/text-cut";
 
 // Telegram buttons that decide in the chat. One process at a time reads a bot's
 // updates (getUpdates long polling) under a lease in notify_telegram_bots, which
@@ -81,10 +80,9 @@ export type TelegramUpdatesOptions = {
 type BotRow = { updateOffset: number | string; username: string | null; failures: number | string };
 type AppUser = { name: string; active: boolean };
 
-/** Cut by code point, and made well-formed: what is stored here may come from a host, a hook or a chat user. */
 function truncate(value: string, limit: number): string {
-  const chars = Array.from(wellFormed(value));
-  return chars.length <= limit ? chars.join("") : `${chars.slice(0, limit - 1).join("")}…`;
+  const chars = Array.from(value);
+  return chars.length <= limit ? value : `${chars.slice(0, limit - 1).join("")}…`;
 }
 
 function iso(value: Date | string | null | undefined): string | null {
@@ -100,7 +98,7 @@ function reasonOf(error: unknown): string {
   }
   if (error instanceof Error) {
     const code = (error as { code?: unknown }).code;
-    return wellFormed(typeof code === "string" && code ? code : error.name || "Error");
+    return typeof code === "string" && code ? code : error.name || "Error";
   }
   return "unknown error";
 }

@@ -32,6 +32,27 @@ describe("[TC-PDNOTIFY-044] a notice cut to its limit never ends inside a charac
     expect(noticeDedupeKey(key)).toBe(request.dedupeKey ?? "");
   });
 
+  it("[TC-PDNOTIFY-044] sends a notice whose title, message, key and button labels hold a NUL or a lone surrogate cleaned, and a message cut by code point", async (): Promise<void> => {
+    const bad = "a\u0000b\ud800c";
+    const sent: NotifyRequest[] = [];
+    const notices = new PdmuxNotices(async (request) => { sent.push(request); }, () => "https://pdmux.test");
+    // 3,999 letters and then an emoji: a cut by UTF-16 unit at 4,000 would split it.
+    const message = `${"m".repeat(3_999)}${EMOJI}tail`;
+    await notices.emit({
+      event: "host.offline", title: bad, message: bad,
+      localized: { en: { title: bad, message }, ko: { title: bad, message: bad } },
+      dedupeKey: bad,
+      actions: [{ handler: "h.go", label: bad, labels: { en: bad, ko: bad } }],
+    } as unknown as PdmuxNotice);
+    const request = sent[0];
+    if (!request) throw new Error("nothing was sent");
+    const texts = [request.title, request.message, request.dedupeKey, request.actions?.[0]?.label, ...Object.values(request.localized ?? {}).flatMap((words) => [words.title, words.message])];
+    for (const said of texts) expect(whole(said ?? "")).toBe(true);
+    expect(request.localized?.en?.message ? Array.from(request.localized.en.message) : []).toHaveLength(4_000);
+    expect(request.localized?.en?.message?.endsWith(EMOJI)).toBe(true);
+    expect(whole(JSON.stringify(request.actions))).toBe(true);
+  });
+
   it("cuts the title of a personal feed item the same way", (): void => {
     const feed = new PersonalFeed({ epoch: "e1" });
     const title = `${"a".repeat(249)}${EMOJI}tail`;

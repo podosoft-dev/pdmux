@@ -1,4 +1,5 @@
 import { Elysia } from "elysia";
+import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import type { AppPlugin } from "../core/services";
 import { assertCanManageFleet, assertCanOperateHostPower, resolveScopeId } from "../fleet/session-scope";
 import { dto } from "../common/dto";
@@ -83,6 +84,7 @@ export const vmHttpPlugin: AppPlugin = (context) => {
   const vm = context.services.resolve(VM);
   return new Elysia({ name: "pdmux.vm.http" })
     .onBeforeHandle(() => pdmux.database.assertReady())
+    .onBeforeHandle(refuseUnstorableInput)
     .get("/vm/providers", async ({ request }) => {
       const session = await sessionFor(pdmux, request);
       return vm.providers.list(resolveScopeId(session));

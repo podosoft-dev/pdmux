@@ -223,6 +223,16 @@ describe("[TC-PDMCP-076] notification targets and rules, without their secrets",
     expect(telegram?.fields).toContainEqual({ key: "botToken", kind: "secret", required: true, secret: true });
   });
 
+  it("[TC-PDFLOW-585] refuses a notification target name with a NUL or a lone surrogate, in words, and stores nothing", async () => {
+    const { gateway, notify } = setup();
+    for (const bad of ["ops\u0000", "ops\ud800"]) {
+      expect(await refusal(gateway.notifyTargetCreate({ name: bad, channel: "email", settings: { recipients: "ops@example.test" } }))).toMatchObject({ code: "TEXT_NOT_STORABLE" });
+      expect((await refusal(gateway.notifyTargetUpdate(TARGET, { name: bad }))).code).toBe("TEXT_NOT_STORABLE");
+    }
+    expect(notify.createTarget).not.toHaveBeenCalled();
+    expect(notify.updateTarget).not.toHaveBeenCalled();
+  });
+
   it("[TC-PDMCP-076] refuses a secret setting on create and update, whatever its value, and passes the rest to the service as the token's person", async () => {
     const { gateway, notify, audit } = setup();
     expect(await refusal(gateway.notifyTargetCreate({ name: "ops", channel: "telegram", settings: { chatId: "-1", botToken: "123:abc" } }))).toMatchObject({ code: "NOTIFY_SECRET_NOT_ACCEPTED", details: { secret: ["botToken"] } });

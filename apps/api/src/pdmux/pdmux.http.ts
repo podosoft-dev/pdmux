@@ -1,4 +1,5 @@
 import { DESKTOP } from "../desktop/desktop.module";
+import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import { approvalReaderOf } from "../workflows/approval-access";
 import { inlineSafe, mimeOf } from "@pdmux/core";
 import { FS_CAPS, FS_CHUNK_BYTES, FS_RESOLVE_CAPS } from "@pdmux/protocol";
@@ -279,6 +280,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     // Every route below needs pdmux's database. Elysia applies this hook only to
     // routes registered after it, in this plugin.
     .onBeforeHandle(() => services.database.assertReady())
+    .onBeforeHandle(refuseUnstorableInput)
     .onBeforeHandle(({ request, body }) => desktop?.forward(request, body))
     .onAfterResponse(({ request }) => desktop?.release(request))
     .onError(({ request }) => { desktop?.release(request); })

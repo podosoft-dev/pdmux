@@ -1,5 +1,6 @@
 import { Elysia } from "elysia";
 
+import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import { AppException } from "../common/app-exception";
 import { dto } from "../common/dto";
 import type { AppPlugin } from "../core/services";
@@ -33,6 +34,7 @@ export const claimsHttpPlugin: AppPlugin = (context) => {
 
   return new Elysia({ name: "pdmux.claims.http" })
     .onBeforeHandle(() => pdmux.database.assertReady())
+    .onBeforeHandle(refuseUnstorableInput)
     .get("/claims", async ({ request }) => {
       const session = await sessionFor(pdmux, request);
       return { claims: await pdmux.claims.list(resolveScopeId(session)) };

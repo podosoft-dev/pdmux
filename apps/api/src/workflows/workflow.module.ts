@@ -1,7 +1,7 @@
 import { JOBS, RATE_LIMIT_ROUTES, type Unsubscribe } from "@podosoft/podokit-runtime";
 import { Elysia } from "elysia";
 
-import { recordAudit } from "../audit/audit-events";
+import { recordAudit } from "../common/audit-text";
 import { automationEnabled } from "../automation/automation-enabled";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
