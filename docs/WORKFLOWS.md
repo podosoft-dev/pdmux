@@ -123,6 +123,9 @@ fills in a form for it.
 | `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`; with a `skip` block it passes over issues another run holds or this workflow has tried (§3.10); branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author`, and `skipped` when it passed issues over (§3.10) |
 | `issue.get` | reads one `issue` (a template such as `{{ nodes.find.output.key }}`) in full through a GitHub or Jira connection: `comments` (0 to 50, default 10) of the latest comments and, with `attachments`, the list of attached files, and, with `save` and a `session`, the issue and its files written to that session's host (§3.4) | everything `issue.find` gives (without `found`), plus `saved` and `skipped` when it saves (§3.4), `assignee`, `commentCount`, `comments` (`id`, `author`, `createdAt`, `body`, `bodyTruncated`), `commentsOmitted`, `attachments` (`name`, `size`, `mediaType`, `ref`, `source`, `commentId`; `null` when not asked for) and `attachmentsOmitted` |
 | `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, sets the `assignee`, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `assignee`, `status` (`from`, `to`), `comment` (`id`, `url`) |
+| `claim.set` | says what the run's session works on: `repo`, `issue`, `branch`, `paths`, `stage` (§3.11); branch `overlap` or `clear`, and the claim is set either way | `claimId`, the claim's fields, `created`, `changed`, `adopted`, `overlaps` (at most 10), `overlapCount` |
+| `claim.check` | compares `paths` in `repo`, or the session's own claims, with the organization's other claims; sets nothing (§3.11) | `repo`, `claims` (the session's, when no `repo`), `overlaps`, `overlapCount` |
+| `claim.release` | releases the claims the run set on the session, on `repo` or all of them; succeeds when there are none (§3.11) | `released` (`claimId`, `repo`), `kept` |
 | `cleanup.start` | the clean-up's entry: what follows it runs after the run failed or was cancelled (§5.3). `when` is `failed`, `cancelled` or `both` (the default); `timeoutSec` bounds the whole clean-up (10 to 1800, 300 by default) | `status`, `code`, `message`, `nodeId`: how the run ended |
 | `repeat` | a frame around steps it runs again, up to `max` passes (1 to 10, required); the steps in it name it in their `group` (§5.5). It takes no `timeoutMs`, `retry` or `onError`: its steps have their own | `pass`, `max`; when it fails, also `nodeId`, the step inside that failed. Its branches are `done`, `exhausted` and any branch its steps leave without an edge |
 | `handoff` | ends the run as `handed-over`: a person takes the work on from here (§5.4). `message` (a template, up to 4000 characters) says what to do, and `localized` adds it in other languages (`{ ko: { message } }`), as an approval's words. Nothing follows it (`HANDOFF_IS_END`), it has no `onError`, and it is not a clean-up step | `message`, `localized`, `from`: the steps whose edges led there and the branch each took |
@@ -832,6 +835,59 @@ clean-up (cleanup.start, when: both)
   ended in the last 7 days, read in one grouped query. A run still open counts nowhere. The workflow
   list shows the numbers that are not zero, without colour.
 
+### 3.11 Claims from a workflow
+
+⚠ **Nothing is blocked.** A claim step says what the run's session works on, the way a person's
+session does with `pdmux-agent claim set` ([CLAIMS.md](CLAIMS.md)), so two pieces of work on the
+same files show up on the home page without anybody remembering to claim. An overlap is a branch
+the run may take, never a refusal: the claim is set either way, and no step, approval, push or
+deploy reads claims.
+
+```json
+{ "id": "claim", "type": "claim.set", "config": {
+    "session": "pick", "repo": "github.com/acme/app", "issue": "{{ nodes.find.output.key }}",
+    "branch": "fix/{{ nodes.find.output.number }}", "paths": [ "src/billing/**" ], "stage": "implement" } }
+```
+
+with edges `claim → work` when `clear` and `claim → tell` when `overlap`, where `tell` is a
+`notify` that names `{{ nodes.claim.output.overlaps.0.session }}`.
+
+- **Fields.** The claim's own fields and limits ([CLAIMS.md](CLAIMS.md) §1), as templates; `stage`
+  is chosen from the four. A value without a template is checked when the workflow is saved (the
+  same codes as a claim: `CLAIM_REPO_INVALID`, `CLAIM_PATH_INVALID`, `CLAIM_PATHS_TOO_MANY`,
+  `CLAIM_ISSUE_INVALID`, `CLAIM_BRANCH_INVALID`); a template is checked when the run fills it in,
+  and the step fails with the code. A template that fills in empty is left out of `paths` and
+  is no issue or branch, but a `repo` that fills in empty fails.
+- **Issue.** A `claim.set` added in the editor starts with `issue` set to `{{ subject.key }}`: the
+  issue the run is about (§3.10). A run with no subject renders it empty, and its claim names no
+  issue. A subject key longer than a claim's 64 characters fails the step with `CLAIM_ISSUE_INVALID`.
+- **Session.** The step names a session pick, like every session step, and `claim.set` needs the
+  run's lease on that session: after `lease.release` it fails with `CLAIM_NO_LEASE`.
+- **Output.** At most 10 overlapping claims of the run's own organization, each with the fields
+  the home page shows (`session`, `host`, `issue`, `branch`, `stage`, the pattern `pairs`), and
+  `overlapCount` for all of them. The run's view says it in sentences.
+- **Lifetime.** A claim the run set ends when the run's lease on the session ends (`lease.release`,
+  the run's end, the lease's expiry, a cancel, automation turned off), when `claim.release` runs, or
+  when the session ends, whichever comes first.
+- **In a clean-up** (§5.3) the run's claims have already ended with its lease, so a clean-up refuses
+  `claim.set` and `claim.release`. It may hold `claim.check`, naming the run's pick in `session`,
+  to compare a repository's claims with what the run was about to do.
+- ⚠ **A claim the session already had is not the run's.** When a person or a tool set a claim on
+  the same session and repository before the run, `claim.set` updates it and says so
+  (`adopted: true`, also in the audit log), but the claim stays the session's: the end of the lease
+  and `claim.release` leave it. A claim a run created that a person then sets again is still the
+  run's and ends with the lease.
+- `claim.check` takes `repo` and `paths`, or neither: then it compares each claim the session has.
+  `paths` without `repo` is refused (`CLAIM_PATHS_NEED_REPO`). It needs no lease and only looks.
+- `claim.release` takes `repo` or nothing (every claim the run set on the session) and needs no
+  lease: after the lease ended there is nothing of the run's left, and it succeeds. `kept` counts
+  the session's claims it left because the run did not set them.
+- **In a repeat group** (§5.5) a `claim.set` sets the same claim on each pass: a later pass updates
+  the claim the run set (`created: false`, not `adopted`), and it still ends with the lease. A
+  `claim.release` inside the pass ends it, and the next pass sets a new one.
+- `claim.set` and `claim.release` are audited as `claim.set` and `claim.release` with the run, the
+  node and `via: "workflow"`, and need `operate`; `claim.check` needs `read`.
+
 ## 4. Choosing a session
 
 `session.pick` looks at the hosts in the workflow's `hostScope` and the node's own `hostIds`/`tags`,
@@ -1109,9 +1165,11 @@ same definition.
   (`CLEANUP_MULTIPLE`, `CLEANUP_NOT_ROOT`), and ordinary steps after it. No edge joins a clean-up
   step and a step of the run (`CLEANUP_CROSSES`). After the entry, only `host.exec` (with its own
   `hostId`, since a clean-up holds no session: `CLEANUP_HOST_REQUIRED`), `http.request`, `notify`,
-  `condition`, `delay` and `issue.update`; anything else is refused with a sentence that says what to use instead
+  `condition`, `delay`, `issue.update` and `claim.check`; anything else is refused with a sentence that says what to use instead
   (`CLEANUP_KIND`). An approval cannot ask a person after the run ended, and a session step cannot
-  use a session the run already gave back.
+  use a session the run already gave back. A `claim.check` names one of the run's picks in
+  `session` (`SESSION_REF_REQUIRED`, `SESSION_REF_INVALID`), as does any clean-up step that takes
+  a session; `claim.set` and `claim.release` are refused (§3.11).
 - **What it reads.** The inputs, the trigger data, the output of any step of the run that finished,
   and how the run ended: `{{ end.status }}` (`failed` or `cancelled`), `{{ end.code }}`,
   `{{ end.message }}` and `{{ end.nodeId }}` (the step that ended it, empty when none did). `end`
@@ -1451,7 +1509,7 @@ until something reports it:
 | `accountOf(host, program)` — the account a CLI uses | no account slot is held |
 | `coresOf(host)` — the CPU count | the load gate uses CPU percent |
 | `notifier` — where a `notify` goes | `notify` is skipped. With PodoKit's notifier it is the `workflow.notify` event |
-| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A button pressed after the approval was answered elsewhere says who answered it and what, and decides nothing; the decision records which button answered it (`via` `telegram` or `link`). A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, `issue.get`, a `GET` request, `condition`, `delay`, a `host.exec` with `readOnly: true`, an `agent.judge`, a `session.check`) sends no started or succeeded notice; failures are always sent |
+| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A button pressed after the approval was answered elsewhere says who answered it and what, and decides nothing; the decision records which button answered it (`via` `telegram` or `link`). A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, `issue.get`, `claim.check`, a `GET` request, `condition`, `delay`, a `host.exec` with `readOnly: true`, an `agent.judge`, a `session.check`) sends no started or succeeded notice; failures are always sent |
 
 **One API replica.** Like session dispatch, the engine relies on the agent sockets and command
 answers held in the API process.

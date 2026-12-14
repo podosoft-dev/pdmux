@@ -27,8 +27,10 @@ what is being worked on, never how. A request with any other field is refused
 (`VALIDATION_ERROR`). The session's name is copied when the claim is set and follows a
 rename on the next heartbeat.
 
-A workflow run as an owner is reserved in the table (exactly one owner kind per row) and not
-used yet.
+A workflow sets its session's claim with a `claim.set` step ([WORKFLOWS.md](WORKFLOWS.md) §3.11):
+the claim is the session's, like one its CLI set, and a claim the run created ends with the run's
+lease on that session. A run as an owner of its own, with no session, is reserved in the table
+(exactly one owner kind per row) and not used.
 
 ## 2. Path patterns and overlap
 

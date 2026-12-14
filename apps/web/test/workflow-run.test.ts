@@ -12,6 +12,7 @@ import {
   approvalShown,
   approvalTimeText,
   approvalWaitNotes,
+  claimLines,
   currentSteps,
   decisionText,
   findSessionPane,
@@ -21,6 +22,7 @@ import {
   nodeStates,
   optionGrantText,
   runSession,
+  saidKeys,
   sessionOfNode,
   sessionSlotTarget,
   stepElapsedMs,
@@ -431,5 +433,50 @@ describe("[TC-PDWEB-222] the run's record says an approval reminded and ran out 
     const late = new ApiError("APPROVAL_TIMED_OUT", "Nobody answered", 409);
     expect(workflowError(late, english.workflows, "en")).toBe("Nobody answered within this approval's time limit, so it takes no answer now.");
     expect(workflowError(late, korean.workflows, "ko")).toBe("정한 시간 안에 아무도 답하지 않아서 이제는 답할 수 없습니다.");
+  });
+});
+
+describe("[TC-PDWEB-243] a claim step's record says what it claimed, released and overlaps, as sentences", () => {
+  const en = english.workflows;
+  const ko = korean.workflows;
+  const overlap = (n: number) => ({ claimId: `c${n}`, repo: "acme/app", issue: n === 1 ? "PD-3" : null, branch: null, stage: "plan", session: `w${n}`, host: "build-2", pairs: [], truncated: false });
+
+  it("[TC-PDWEB-243] names the claim, each overlap, and the ones it leaves out", () => {
+    const set = { claimId: "c0", repo: "acme/app", issue: "PD-7", branch: "fix/sort", paths: ["src/**"], stage: "implement", created: true, changed: true, adopted: false, overlaps: [overlap(1), overlap(2), overlap(3)], overlapCount: 12 };
+    expect(claimLines("claim.set", set, en.claimRun, en.values.stage)).toEqual([
+      "Claimed acme/app for this session: PD-7, fix/sort, Implementing.",
+      "Overlaps with w1 on build-2 in acme/app: PD-3, Planning.",
+      "Overlaps with w2 on build-2 in acme/app: Planning.",
+      "Overlaps with w3 on build-2 in acme/app: Planning.",
+      "Overlapping claims not listed here: 9.",
+    ]);
+    // The timeline names fewer, and counts the rest.
+    expect(claimLines("claim.set", set, en.claimRun, en.values.stage, 1).slice(1)).toEqual(["Overlaps with w1 on build-2 in acme/app: PD-3, Planning.", "Overlapping claims not listed here: 11."]);
+    expect(claimLines("claim.set", set, ko.claimRun, ko.values.stage, 1)).toEqual([
+      "이 세션이 acme/app 저장소에서 하는 작업을 알렸습니다: PD-7, fix/sort, 구현.",
+      "acme/app 저장소에서 build-2의 w1 세션과 겹칩니다: PD-3, 계획.",
+      "여기 나오지 않은 겹치는 맡은 작업: 11개.",
+    ]);
+    expect(claimLines("claim.set", { ...set, adopted: true, overlaps: [], overlapCount: 0 }, en.claimRun, en.values.stage)).toEqual([
+      "Updated the claim this session already had on acme/app: PD-7, fix/sort, Implementing. The run did not set it, so it stays when the run ends.",
+      "No other claim overlaps.",
+    ]);
+  });
+
+  it("[TC-PDWEB-243] a check says what the session holds when it names no repository, and a release what it let go", () => {
+    expect(claimLines("claim.check", { repo: null, claims: [{ repo: "acme/app" }, { repo: "acme/web" }], overlaps: [], overlapCount: 0 }, en.claimRun, en.values.stage)).toEqual(["This session's claims: acme/app, acme/web.", "No other claim overlaps."]);
+    expect(claimLines("claim.check", { repo: null, claims: [], overlaps: [], overlapCount: 0 }, ko.claimRun, ko.values.stage)).toEqual(["이 세션이 맡은 작업이 없습니다.", "겹치는 다른 맡은 작업이 없습니다."]);
+    expect(claimLines("claim.check", { repo: "acme/app", claims: [], overlaps: [overlap(4)], overlapCount: 1 }, en.claimRun, en.values.stage)).toEqual(["Overlaps with w4 on build-2 in acme/app: Planning."]);
+    expect(claimLines("claim.release", { released: [{ claimId: "c0", repo: "acme/app" }], kept: 2 }, en.claimRun, en.values.stage)).toEqual(["Released the run's claim on acme/app.", "Claims the run did not set, left as they were: 2."]);
+    expect(claimLines("claim.release", { released: [], kept: 0 }, ko.claimRun, ko.values.stage)).toEqual(["이 실행이 여기에 알린 작업이 없어 해제할 것이 없었습니다."]);
+    // Other steps, and a step that has no output yet, say nothing here.
+    expect(claimLines("notify", { repo: "x", overlaps: [] }, en.claimRun, en.values.stage)).toEqual([]);
+    expect(claimLines("claim.set", null, en.claimRun, en.values.stage)).toEqual([]);
+  });
+
+  it("[TC-PDWEB-243] the detail does not list again as JSON what the sentences say", () => {
+    expect([...saidKeys("claim.set")].sort()).toEqual(["claims", "overlaps", "released"]);
+    expect(saidKeys("claim.release").has("released")).toBe(true);
+    expect(saidKeys("http.request").size).toBe(0);
   });
 });

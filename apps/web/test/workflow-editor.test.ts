@@ -11,13 +11,14 @@ import {
   indexIssues,
   insertBetween,
   issueField,
+  kindsAfter,
   NODE_HEIGHT,
   NODE_TYPE_ORDER,
   nextCondition,
   removeNodes,
   setEdgeCondition,
 } from "../src/lib/workflows/graph";
-import { answerKeyNames, answerKeysOf, approvalLanguages, choicesOf, choicesText, conditionLabel, configWith, edgeConditionLabel, fieldLabel, fieldMessages, grantsOf, issueText, nodeFields, nodeSummary, paletteGroup, permissionHint, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
+import { answerKeyNames, answerKeysOf, approvalLanguages, choicesOf, choicesText, conditionLabel, configWith, constraintText, edgeConditionLabel, fieldLabel, fieldMessages, grantsOf, issueText, nodeFields, nodeSummary, paletteGroup, permissionHint, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
 import { COLUMN_GAP, edgePrimacy, mainPath, NODE_WIDTH, ROW_GAP, roundedPath, routeEdges, routePoints, type EdgeRoute } from "../src/lib/workflows/layout";
 import { NODE_ICONS } from "../src/lib/workflows/node-icons";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
@@ -152,6 +153,24 @@ describe("[TC-PDFLOW-014] the settings form reads the node spec", () => {
     const definition = addNode(base(), "agent.wait", { position: at, after: "release" }).definition;
     expect(sessionChoices(definition, definition.nodes.at(-1)!)).toEqual(["pick"]);
     expect(sessionChoices(definition, definition.nodes[0]!)).toEqual([]);
+  });
+
+  it("[TC-PDCOORD-079] a clean-up offers claim.check, not claim.set or claim.release, and its session field offers the run's picks", () => {
+    const definition: WorkflowDefinition = {
+      ...base(),
+      nodes: [
+        ...base().nodes,
+        { id: "clean", type: "cleanup.start", config: {}, position: { x: 300, y: 0 } },
+        { id: "look", type: "claim.check", config: { session: "pick" }, position: { x: 300, y: 120 } },
+      ],
+      edges: [...base().edges, { id: "c1", from: "clean", to: "look", when: "success" }],
+    };
+    expect(parseWorkflow(definition).ok).toBe(true);
+    const offered = kindsAfter(definition, "clean") ?? [];
+    expect(offered).toContain("claim.check");
+    expect(offered.filter((kind) => kind === "claim.set" || kind === "claim.release")).toEqual([]);
+    // No pick runs in a clean-up: the step names one of the run's.
+    expect(sessionChoices(definition, definition.nodes.at(-1)!)).toEqual(["pick"]);
   });
 
   it("clearing a field removes it, so a required one reads as missing", () => {
@@ -568,6 +587,33 @@ describe("[TC-PDFLOW-039] a branch's label names the line that turns there", () 
     expect(roundedPath(routePoints({ kind: "step", y: 32 }, from, { x: 100, y: 128 })).label).toEqual({ x: 50, y: 32 });
     expect(roundedPath(routePoints({ kind: "straight" }, from, { x: 0, y: 128 })).label).toEqual({ x: 0, y: 64 });
   });
+
+  it("moves a straight branch's label beside its line when a sibling runs across at that height", () => {
+    const card = (id: string, x: number, row: number) => ({ id, type: "claim.check", config: {}, position: { x, y: row * (NODE_HEIGHT + ROW_GAP) } });
+    const graph = (nodes: ReturnType<typeof card>[], edges: Array<[string, string, string]>) =>
+      ({ schema: WORKFLOW_SCHEMA, name: "x", nodes, edges: edges.map(([from, to, when], index) => ({ id: `e${index}`, from, to, when })) }) as unknown as WorkflowDefinition;
+    const step = NODE_WIDTH + COLUMN_GAP;
+    // A claim's two branches: one straight down, one to the next column.
+    const right = routeEdges(graph([card("claim", 0, 0), card("look", 0, 1), card("drop", step, 1)], [["claim", "look", "clear"], ["claim", "drop", "overlap"]]));
+    expect(right.get("e0")).toEqual({ kind: "straight", beside: "left" });
+    expect(right.get("e1")?.kind).toBe("step");
+    // The other branch going left: beside, on the right.
+    const left = routeEdges(graph([card("claim", step, 0), card("look", step, 1), card("drop", 0, 1)], [["claim", "look", "clear"], ["claim", "drop", "overlap"]]));
+    expect(left.get("e0")).toEqual({ kind: "straight", beside: "right" });
+    // Around a card in the way, on the right: beside, on the left.
+    const around = routeEdges(graph([card("claim", 0, 0), card("look", 0, 1), card("drop", 0, 2)], [["claim", "look", "clear"], ["claim", "drop", "overlap"], ["look", "drop", "success"]]));
+    expect(around.get("e1")?.kind).toBe("detour");
+    expect(around.get("e0")).toEqual({ kind: "straight", beside: "left" });
+    // Alone, from another card, or a `success` line, which shows no label: on its line.
+    expect(around.get("e2")).toEqual({ kind: "straight" });
+    const plain = routeEdges(graph([card("claim", 0, 0), card("look", 0, 1), card("drop", step, 1)], [["claim", "look", "success"], ["claim", "drop", "failure"]]));
+    expect(plain.get("e0")).toEqual({ kind: "straight" });
+    // Another card's line running across at that height is not a sibling.
+    const apart = routeEdges(graph([card("a", 0, 0), card("b", 0, 1), card("c", step, 0), card("d", 2 * step, 1)], [["a", "b", "clear"], ["c", "d", "overlap"]]));
+    expect(apart.get("e1")?.kind).toBe("step");
+    expect(apart.get("e0")).toEqual({ kind: "straight" });
+    expect(routeEdges(graph([card("a", 0, 0), card("b", 0, 1)], [["a", "b", "success"]])).get("e0")).toEqual({ kind: "straight" });
+  });
 });
 
 describe("[TC-PDFLOW-042] an approval's other languages in the editor", () => {
@@ -799,5 +845,73 @@ describe("[TC-PDWEB-223] the editor's approval form sets a time limit and remind
     expect(edgeConditionLabel(source, "timeout", korean.workflows)).toBe("시간이 다 되면");
     expect(WORKFLOW_NODE_TYPES.approval?.branches?.(source.config)).toContain("timeout");
     expect(WORKFLOW_NODE_TYPES.approval?.branches?.({ ...source.config, timeLimitMinutes: undefined })).not.toContain("timeout");
+  });
+});
+
+describe("[TC-PDWEB-241] the claim steps in the editor", () => {
+  it("[TC-PDWEB-241] take text, a list of paths and a stage to choose, sit in their own group, and start implementing", () => {
+    const set = Object.fromEntries(nodeFields("claim.set").map((spec) => [spec.name, spec.widget]));
+    expect(set).toEqual({ session: "session", repo: "text", issue: "text", branch: "text", paths: "lines", stage: "select" });
+    expect(Object.fromEntries(nodeFields("claim.check").map((spec) => [spec.name, spec.widget]))).toEqual({ session: "session", repo: "text", paths: "lines" });
+    expect(Object.fromEntries(nodeFields("claim.release").map((spec) => [spec.name, spec.widget]))).toEqual({ session: "session", repo: "text" });
+    for (const type of ["claim.set", "claim.check", "claim.release"]) {
+      expect(paletteGroup(type)).toBe("claims");
+      expect(NODE_ICONS[type]).toBeDefined();
+    }
+    expect(new Set([NODE_ICONS["claim.set"], NODE_ICONS["claim.check"], NODE_ICONS["claim.release"]]).size).toBe(3);
+    // The issue key is the run's subject, when it has one; the stage the work usually is in starts chosen.
+    const added = addNode(base(), "claim.set", { position: at, after: "pick" });
+    expect(added.definition.nodes.find((node) => node.id === added.id)?.config).toEqual({ issue: "{{ subject.key }}", stage: "implement" });
+  });
+
+  it("[TC-PDWEB-241] a card names the repository, the issue and the stage in the reader's words", () => {
+    const node = { id: "claim", type: "claim.set", config: { repo: "acme/app", issue: "PD-7", stage: "review" }, position: at };
+    expect(nodeSummary(node, english.workflows, "en")).toBe("acme/app · PD-7 · Reviewing");
+    expect(nodeSummary(node, korean.workflows, "ko")).toBe("acme/app · PD-7 · 검토");
+    expect(nodeSummary({ ...node, type: "claim.check", config: { repo: "acme/app", paths: ["src/**", "lib/**"] } }, english.workflows, "en")).toBe("acme/app · src/** lib/**");
+    expect(nodeSummary({ ...node, type: "claim.release", config: {} }, english.workflows, "en")).toBe("");
+    // An empty repository means a different thing on a check and on a release, and its label says which.
+    expect(fieldLabel("claim.check", "repo", english.workflows)).toBe("Repository (empty: this session's claims)");
+    expect(fieldLabel("claim.release", "repo", korean.workflows)).toBe(korean.workflows.typeFields["claim.release"].repo);
+    expect(fieldLabel("claim.set", "repo", english.workflows)).toBe("Repository");
+  });
+
+  it("[TC-PDWEB-241] the length under a field is the claim rule, not the longer room its template has", () => {
+    const limits = (type: string) => Object.fromEntries(nodeFields(type).map((spec) => [spec.name, constraintText(spec.field, english.workflows)]));
+    expect(limits("claim.set")).toMatchObject({ repo: "Up to 200 characters", issue: "Up to 64 characters", branch: "Up to 200 characters" });
+    expect(limits("claim.check").repo).toBe("Up to 200 characters");
+    expect(limits("claim.release").repo).toBe("Up to 200 characters");
+    // A field without a shorter value rule still names its own bound.
+    expect(constraintText({ kind: "template", maxLength: 512 }, english.workflows)).toBe("Up to 512 characters");
+    // The list widget says "one per line" under every list; the paths hint does not say it again.
+    for (const catalog of [english, korean]) expect(catalog.workflows.fieldHints.paths).not.toContain(catalog.workflows.sheet.onePerLine);
+  });
+});
+
+describe("[TC-PDWEB-242] every claim word, in both languages", () => {
+  it("[TC-PDWEB-242] names the steps, their fields, stages and branches, and says each problem the definition can have", () => {
+    const definition = addNode(base(), "claim.check", { position: at, after: "pick" }).definition;
+    const node = definition.nodes.at(-1)!;
+    const parsed = parseWorkflow({ ...definition, nodes: definition.nodes.map((entry) => (entry.id === node.id ? { ...entry, config: { paths: ["/etc"] } } : entry)) });
+    const codes = parsed.ok ? [] : parsed.issues.map((issue) => issue.code);
+    expect(codes).toContain("CLAIM_PATHS_NEED_REPO");
+    for (const catalog of [english, korean]) {
+      const words = catalog.workflows;
+      for (const type of ["claim.set", "claim.check", "claim.release"]) {
+        const entry = (words.nodeTypes as Record<string, { label: string; description: string }>)[type];
+        expect(entry?.label && entry.description, type).toBeTruthy();
+      }
+      for (const field of ["repo", "issue", "branch", "paths", "stage"]) expect((words.fields as Record<string, string>)[field], field).toBeTruthy();
+      expect(Object.keys(words.values.stage).sort()).toEqual(["implement", "merge", "plan", "review"]);
+      expect(words.conditions.clear && words.conditions.overlap).toBeTruthy();
+      expect(words.editor.groups.claims).toBeTruthy();
+      for (const code of ["CLAIM_REPO_INVALID", "CLAIM_PATH_INVALID", "CLAIM_PATHS_TOO_MANY", "CLAIM_ISSUE_INVALID", "CLAIM_BRANCH_INVALID", "CLAIM_PATHS_NEED_REPO"]) {
+        expect(issueText({ code }, words), code).not.toBe(words.issues.other);
+      }
+      // Nothing is blocked: the step that sets a claim says so where a person picks it.
+      expect(words.nodeTypes["claim.set"].description).toMatch(catalog === english ? /Nothing is blocked/ : /막히는 것은 없습니다/);
+    }
+    expect(english.workflows.values.stage).toEqual(english.claims.stage);
+    expect(korean.workflows.values.stage).toEqual(korean.claims.stage);
   });
 });

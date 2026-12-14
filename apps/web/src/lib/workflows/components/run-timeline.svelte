@@ -15,6 +15,7 @@
    */
   import type { WorkflowDefinition } from "@pdmux/core";
   import BellRingIcon from "@lucide/svelte/icons/bell-ring";
+  import FlagIcon from "@lucide/svelte/icons/flag";
   import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import TimerOffIcon from "@lucide/svelte/icons/timer-off";
   import UserPenIcon from "@lucide/svelte/icons/user-pen";
@@ -22,13 +23,16 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { nodeTitle, typeLabel } from "../node-form";
   import { changeText, timelineEvents } from "../run-changes";
-  import { approvalTimeText, formatElapsed, grantedOf, grantedText, stepElapsedMs, stepShownStatus } from "../run-model";
+  import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, stepElapsedMs, stepShownStatus } from "../run-model";
   import { stepSaid } from "../error-words";
   import { taskActions, taskActionText } from "../task-view";
   import { heldBackWords, wouldSendOf } from "../dry-run-view";
   import { formatFlowClock } from "../time";
   import type { WorkflowRunChange, WorkflowStepView } from "../types";
   import StepStatus from "./step-status.svelte";
+
+  /** Overlaps a timeline entry names; the step's own detail names every one the step kept. */
+  const TIMELINE_OVERLAPS = 2;
 
   let {
     steps,
@@ -100,6 +104,7 @@
         {@const heldBack = heldView !== null}
         {@const granted = grantedOf(step.output)}
         {@const timed = step.nodeType === "approval" ? approvalTimeText(step.output, copy.approval) : null}
+        {@const claimed = claimLines(step.nodeType, step.output, copy.claimRun, copy.values.stage, TIMELINE_OVERLAPS)}
         <li class="min-w-0">
           <Button
             variant="ghost"
@@ -150,6 +155,11 @@
               <TimerOffIcon class="mt-px size-3.5 shrink-0" aria-hidden="true" /><span class="min-w-0">{timed.timedOut}</span>
             </p>
           {/if}
+          {#each claimed as line, index (index)}
+            <p class="text-muted-foreground flex items-start gap-1.5 px-2 pb-1 text-xs break-words" data-testid="workflow-timeline-claim" data-node-id={step.nodeId}>
+              <FlagIcon class={["mt-px size-3.5 shrink-0", index > 0 && "invisible"]} aria-hidden="true" /><span class="min-w-0">{line}</span>
+            </p>
+          {/each}
         </li>
         {/if}
       {/each}

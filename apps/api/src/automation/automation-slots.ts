@@ -73,6 +73,17 @@ export class AutomationSlots {
     private readonly audit: (entry: AuditEntry) => void = (entry) => void recordAudit(entry).catch(() => undefined),
   ) {}
 
+  private readonly endedListeners: Array<(rows: AutomationSlot[]) => void> = [];
+
+  /**
+   * Hears every slot row this store deleted, after the delete: released, expired, or cleared
+   * as lapsed. A run's claims go with its lease row in the database; the claims service listens
+   * here to tell the screens.
+   */
+  onEnded(listener: (rows: AutomationSlot[]) => void): void {
+    this.endedListeners.push(listener);
+  }
+
   async claim(claims: SlotClaim[]): Promise<boolean> {
     if (claims.length === 0) return true;
     const resources = claims.map((claim) => claim.resource);
@@ -215,6 +226,7 @@ export class AutomationSlots {
       const entry = grantEndedAudit(row, reason);
       if (entry) this.audit(entry);
     }
+    for (const listener of this.endedListeners) listener(rows);
   }
 }
 

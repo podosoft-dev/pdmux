@@ -47,7 +47,7 @@ export function isClaimStage(value: unknown): value is ClaimStage {
 
 /** Why a value was refused: a stable code and a sentence that names the rule. */
 export interface ClaimProblem {
-	code: 'CLAIM_REPO_INVALID' | 'CLAIM_PATH_INVALID' | 'CLAIM_PATHS_TOO_MANY';
+	code: 'CLAIM_REPO_INVALID' | 'CLAIM_PATH_INVALID' | 'CLAIM_PATHS_TOO_MANY' | 'CLAIM_ISSUE_INVALID' | 'CLAIM_BRANCH_INVALID';
 	message: string;
 	/** The pattern's place in the list, for a path. */
 	index?: number;
@@ -79,6 +79,15 @@ export function claimRepoProblem(repo: string): ClaimProblem | null {
 		return problem('The repository name looks like a remote with a user name or password in it; write it without them, such as github.com/owner/name or owner/name.');
 	}
 	return null;
+}
+
+/** Why an issue key or a branch name, trimmed, cannot be part of a claim, or null. Empty is none. */
+export function claimNameProblem(kind: 'issue' | 'branch', value: string): ClaimProblem | null {
+	const length = value.trim().length;
+	if (kind === 'issue') {
+		return length > CLAIM_LIMITS.issue ? { code: 'CLAIM_ISSUE_INVALID', message: `The issue key is longer than ${CLAIM_LIMITS.issue} characters.` } : null;
+	}
+	return length > CLAIM_LIMITS.branch ? { code: 'CLAIM_BRANCH_INVALID', message: `The branch name is longer than ${CLAIM_LIMITS.branch} characters.` } : null;
 }
 
 /** Why `pattern` is outside the dialect, or null. */

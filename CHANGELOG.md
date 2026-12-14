@@ -19,6 +19,11 @@
   list show one chip for a connected host that is behind, and MCP `host_detail` carries the same
   under `hooks`. The agent reads the hook state with the code `hooks status` uses and reports it
   in the heartbeat; it never writes a hook, and an older agent shows as unknown (#65).
+- Workflow steps `claim.set`, `claim.check` and `claim.release` set, compare and release the run's
+  session's work claim, with `overlap` and `clear` branches; a claim the run set ends with its lease
+  on the session, and a claim the session already had is updated and left. A clean-up may compare
+  claims with `claim.check`, by one of the run's picks, and cannot set or release any. A new
+  `claim.set` names the run's subject as its issue. See `docs/WORKFLOWS.md` §3.11.
 - `pdmux-agent claim set|check|release` sets, checks and releases a work claim from a shell inside
   a session, as that session: the running agent finds the session from the calling process and
   asks the server over its own connection, so the command needs no token and no session id.

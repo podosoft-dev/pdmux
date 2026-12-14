@@ -64,6 +64,8 @@ import {
   type IssueSkipReason,
   type RunSubject,
   ISSUE_RATE_LIMIT_WAIT_MAX_MS,
+  CLAIM_STEP_OVERLAPS,
+  type ClaimStage,
 } from "@pdmux/core";
 import type { DispatchKey, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
 
@@ -73,6 +75,8 @@ import type { DispatchAction, DispatchBackend, DispatchTarget, SessionDispatchSe
 import { isFinal, sessionKeyOf } from "../automation/session-dispatch.service";
 import type { DispatchRequest, SessionDispatch } from "../automation/session-dispatch.entity";
 import { wellFormedDeep } from "../common/text-cut";
+import { claimAuditMetadata } from "../claims/claim-audit";
+import type { ClaimOverlapView, ClaimSessionRef, ClaimsService, ClaimView } from "../claims/claims.service";
 import { AppException } from "../common/app-exception";
 import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { hostAiFacts } from "../hosts/host-ai-facts";
@@ -335,6 +339,8 @@ export interface EngineDependencies {
   };
   /** The server's file transfers, which `issue.get` saves through; absent, a step that saves fails saying so. */
   transfers?: SaveTransfers;
+  /** Work claims (`docs/CLAIMS.md`); absent, a claim step fails saying so. */
+  claims?: Pick<ClaimsService, "setForRun" | "check" | "current" | "releaseForRun">;
   now?: () => number;
 }
 
@@ -470,6 +476,27 @@ function taskReadOutput(reading: TaskReading): Record<string, unknown> {
   return { outcome: null, reason: reading.reason, ...(reading.value !== undefined ? { value: reading.value } : {}), ...text };
 }
 
+/**
+ * The claims a claim step's output lists: at most `CLAIM_STEP_OVERLAPS`, each with what the home
+ * page shows of it, and how many there were. Only the run's organization's claims reach here.
+ */
+function claimOverlapsOutput(views: readonly ClaimOverlapView[]): { overlaps: Record<string, unknown>[]; overlapCount: number } {
+  return {
+    overlaps: views.slice(0, CLAIM_STEP_OVERLAPS).map((view) => ({
+      claimId: view.claimId,
+      repo: view.repo,
+      issue: view.issue,
+      branch: view.branch,
+      stage: view.stage,
+      session: view.owner.name,
+      host: view.owner.hostLabel,
+      pairs: view.pairs,
+      truncated: view.truncated,
+    })),
+    overlapCount: views.length,
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -521,6 +548,8 @@ export function requiredTier(node: Pick<WorkflowNode, "type" | "config">): McpTi
   if (node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release" || node.type === "host.exec") return "operate";
   // A request carries the connection's credentials to another system: acting, not reading.
   if (node.type === "http.request" || node.type.startsWith("issue.")) return "operate";
+  // As the claim tools: setting and releasing are `operate`, checking is reading.
+  if (node.type === "claim.set" || node.type === "claim.release") return "operate";
   return "read";
 }
 
@@ -2090,6 +2119,10 @@ export class WorkflowEngine {
       case "issue.get":
       case "issue.update":
         return this.issueStep(run, definition, node, step);
+      case "claim.set":
+      case "claim.check":
+      case "claim.release":
+        return this.claimStep(run, definition, node);
       default:
         return fail("UNKNOWN_NODE_TYPE", `This server cannot run ${node.type}`);
     }
@@ -3414,6 +3447,103 @@ export class WorkflowEngine {
     const output = isRecord(result.output) ? result.output : {};
     if (node.type === "issue.find") return done("succeeded", { branch: output.found === true ? "found" : "none", output });
     return done("succeeded", { output });
+  }
+
+  /**
+   * Says what the run's session works on (`docs/CLAIMS.md`), as `pdmux-agent claim` says it
+   * from inside one, through the same service, rules and overlap notices.
+   *
+   * ⚠ A CLAIM IS A SIGNAL, NOT A LOCK. An overlap is the `overlap` branch, never a failure, and
+   * the claim is set all the same. Only the run's own organization's claims are compared.
+   *
+   * ⚠ A SET NEEDS THE RUN'S LEASE ON THE SESSION, and a claim it creates goes with that lease
+   * (`WorkClaim.leaseSlotId`): released, expired, the run's end or the session's. A check needs
+   * none; a release removes only what the run set, so it needs none either.
+   */
+  private async claimStep(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<StepResult> {
+    const claims = this.deps.claims;
+    if (!claims) return fail("CLAIMS_UNAVAILABLE", "This server keeps no work claims");
+    const session = await this.held(run, definition, node);
+    if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
+    const ref: ClaimSessionRef = { hostId: session.hostId, backend: session.backend, sessionKey: session.sessionKey };
+    const rendered = await this.claimFields(run, node);
+    if (!rendered.ok) return rendered.result;
+    const { repo, issue, branch, paths } = rendered.value;
+    const audited = (action: string, claim: ClaimView, extra: Record<string, unknown> = {}): void => this.deps.audit({
+      action,
+      actorId: run.ownerId,
+      actorName: run.ownerName,
+      targetType: "claim",
+      targetId: claim.id,
+      metadata: { ...claimAuditMetadata(claim), hostId: ref.hostId, backend: ref.backend, session: ref.sessionKey, ...extra, via: "workflow", runId: run.id, nodeId: node.id },
+    });
+    try {
+      if (node.type === "claim.set") {
+        const lease = await this.deps.slots.byHolder(session.leaseId, "lease");
+        // The definition was parsed before the run took it: the stage is one of `CLAIM_STAGES`.
+        const stage = node.config.stage as ClaimStage;
+        const result = await claims.setForRun(run.organizationId, ref, { repo: repo ?? "", issue, branch, paths, stage }, lease?.id ?? null);
+        audited("claim.set", result.claim, { created: result.created, adopted: result.adopted });
+        const { claim } = result;
+        return done("succeeded", {
+          branch: result.overlaps.length > 0 ? "overlap" : "clear",
+          output: {
+            claimId: claim.id, repo: claim.repo, issue: claim.issue, branch: claim.branch, paths: claim.paths, stage: claim.stage,
+            created: result.created, changed: result.changed, adopted: result.adopted,
+            ...claimOverlapsOutput(result.overlaps),
+          },
+        });
+      }
+      if (node.type === "claim.check") {
+        if (repo !== null) {
+          const overlaps = await claims.check(run.organizationId, { repo, paths, asking: ref });
+          return done("succeeded", { branch: overlaps.length > 0 ? "overlap" : "clear", output: { repo, claims: [], ...claimOverlapsOutput(overlaps) } });
+        }
+        const current = await claims.current(run.organizationId, ref);
+        const overlaps = current.flatMap((entry) => entry.overlaps);
+        return done("succeeded", {
+          branch: overlaps.length > 0 ? "overlap" : "clear",
+          output: { repo: null, claims: current.map(({ claim }) => ({ claimId: claim.id, repo: claim.repo, issue: claim.issue, branch: claim.branch, stage: claim.stage })), ...claimOverlapsOutput(overlaps) },
+        });
+      }
+      const lease = await this.deps.slots.byHolder(session.leaseId, "lease");
+      const { released, kept } = await claims.releaseForRun(run.organizationId, ref, lease?.id ?? null, repo ?? undefined);
+      for (const claim of released) audited("claim.release", claim);
+      return done("succeeded", { output: { released: released.map((claim) => ({ claimId: claim.id, repo: claim.repo })), kept } });
+    } catch (error: unknown) {
+      if (error instanceof AppException) return fail(error.code, error.message);
+      throw error;
+    }
+  }
+
+  /** A claim step's fields, rendered. An empty repository is none; a pattern that renders empty is left out. */
+  private async claimFields(run: WorkflowRun, node: WorkflowNode): Promise<
+    { ok: true; value: { repo: string | null; issue: string | null; branch: string | null; paths: string[] } } | { ok: false; result: StepResult }
+  > {
+    const text = async (name: string): Promise<{ ok: true; value: string | null } | { ok: false; result: StepResult }> => {
+      const raw = node.config[name];
+      // Not given (the editor drops an emptied field): a check or a release reads the session's claims.
+      if (typeof raw !== "string") return { ok: true, value: null };
+      const rendered = await this.render(run, raw, name === "repo" ? "error" : "empty");
+      if (!rendered.ok) return rendered;
+      // ⚠ A TEMPLATE THAT RENDERS BLANK STAYS BLANK. The claim rules refuse a blank repository;
+      // made "not given" here, a check would quietly read the session's own claims instead.
+      return { ok: true, value: rendered.value };
+    };
+    const repo = await text("repo");
+    if (!repo.ok) return repo;
+    const issue = await text("issue");
+    if (!issue.ok) return issue;
+    const branch = await text("branch");
+    if (!branch.ok) return branch;
+    const paths: string[] = [];
+    for (const raw of Array.isArray(node.config.paths) ? node.config.paths : []) {
+      if (typeof raw !== "string") continue;
+      const rendered = await this.render(run, raw, "empty");
+      if (!rendered.ok) return rendered;
+      if (rendered.value.trim() !== "") paths.push(rendered.value);
+    }
+    return { ok: true, value: { repo: repo.value, issue: issue.value, branch: branch.value, paths } };
   }
 
   private async approval(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {

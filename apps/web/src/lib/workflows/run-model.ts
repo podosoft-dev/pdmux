@@ -555,3 +555,80 @@ export function statusKind(status: string | undefined): "success" | "warning" | 
   if (status === "running" || status === "queued") return "info";
   return "idle";
 }
+
+export interface ClaimRunCopy {
+  /** `{repo}`, `{details}`: a claim the run set on its session. */
+  claimed: string;
+  /** `{repo}`, `{details}`: a claim the session had before the run, which the run updated and leaves. */
+  claimedFound: string;
+  /** `{session}`, `{host}`, `{repo}`, `{details}`: one claim that overlaps. */
+  overlap: string;
+  /** `{n}`: overlapping claims the sentences above leave out. */
+  overlapMore: string;
+  clear: string;
+  /** `{repos}`: the repositories the session's own claims are on, for a check that names none. */
+  holds: string;
+  holdsNone: string;
+  /** `{repo}`: a claim the run released. */
+  released: string;
+  releasedNone: string;
+  /** `{n}`: claims on the session the run did not set, which a release leaves. */
+  kept: string;
+}
+
+const CLAIM_STEP_TYPES: ReadonlySet<string> = new Set(["claim.set", "claim.check", "claim.release"]);
+
+function textOf(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function countOf(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+function recordsOf(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null && !Array.isArray(item)) : [];
+}
+
+/** A claim's issue, branch and stage, as a run's sentences name them. */
+function claimDetails(record: Record<string, unknown>, stages: Readonly<Record<string, string>>): string {
+  return [textOf(record.issue), textOf(record.branch), stages[textOf(record.stage)] ?? textOf(record.stage)].filter(Boolean).join(", ");
+}
+
+/**
+ * What a claim step did, as sentences: what it claimed, released or found, and which claims it
+ * overlaps, never its output's JSON. The timeline passes a smaller `overlaps` and counts the
+ * rest; the step's own detail names every overlap the step kept.
+ */
+export function claimLines(nodeType: string, output: WorkflowStepView["output"], copy: ClaimRunCopy, stages: Readonly<Record<string, string>>, overlaps = Number.POSITIVE_INFINITY): string[] {
+  if (!CLAIM_STEP_TYPES.has(nodeType) || !output) return [];
+  if (nodeType === "claim.release") {
+    const released = recordsOf(output.released).map((claim) => fmt(copy.released, { repo: textOf(claim.repo) }));
+    const kept = countOf(output.kept);
+    return [...(released.length > 0 ? released : [copy.releasedNone]), ...(kept > 0 ? [fmt(copy.kept, { n: kept })] : [])];
+  }
+  const lines: string[] = [];
+  if (nodeType === "claim.set") {
+    lines.push(fmt(output.adopted === true ? copy.claimedFound : copy.claimed, { repo: textOf(output.repo), details: claimDetails(output, stages) }));
+  } else if (output.repo === null) {
+    const repos = recordsOf(output.claims).map((claim) => textOf(claim.repo)).filter(Boolean);
+    lines.push(repos.length > 0 ? fmt(copy.holds, { repos: repos.join(", ") }) : copy.holdsNone);
+  }
+  const listed = recordsOf(output.overlaps);
+  const shown = listed.slice(0, Math.max(0, overlaps));
+  for (const claim of shown) {
+    lines.push(fmt(copy.overlap, { session: textOf(claim.session), host: textOf(claim.host), repo: textOf(claim.repo), details: claimDetails(claim, stages) }));
+  }
+  const more = countOf(output.overlapCount) - shown.length;
+  if (more > 0) lines.push(fmt(copy.overlapMore, { n: more }));
+  if (listed.length === 0) lines.push(copy.clear);
+  return lines;
+}
+
+const CLAIM_SAID: ReadonlySet<string> = new Set(["overlaps", "claims", "released"]);
+const NOTHING_SAID: ReadonlySet<string> = new Set();
+
+/** Output keys a step's sentences already say, which its detail does not list again as JSON. */
+export function saidKeys(nodeType: string): ReadonlySet<string> {
+  return CLAIM_STEP_TYPES.has(nodeType) ? CLAIM_SAID : NOTHING_SAID;
+}

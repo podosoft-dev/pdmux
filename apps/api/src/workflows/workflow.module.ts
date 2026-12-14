@@ -64,6 +64,7 @@ export const workflowModule: PodokitModule = {
       http: createEgressSender(),
       files: pdmux.agentFiles,
       transfers: pdmux.fileTransfers,
+      claims: pdmux.claims,
     });
     engine.onChange((organizationId) => pdmux.hostEvents.publishWorkflowsChanged(organizationId));
     // Notify nodes, transitions and approval buttons go through PodoKit's notifier; its

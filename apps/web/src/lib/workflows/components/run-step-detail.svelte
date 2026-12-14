@@ -13,7 +13,7 @@
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CircleXIcon from "@lucide/svelte/icons/circle-x";
   import { checkLines, nodeTitle, typeLabel } from "../node-form";
-  import { ACCEPTED_KEYS, acceptedText, approvalTimeText, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, stepElapsedMs, stepShownStatus, type RunSession } from "../run-model";
+  import { ACCEPTED_KEYS, acceptedText, approvalTimeText, claimLines, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, saidKeys, stepElapsedMs, stepShownStatus, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
   import { shownOutputKey, taskOutcomeText } from "../task-view";
@@ -42,6 +42,7 @@
   const title = $derived(node ? nodeTitle(node, copy) : step ? typeLabel(step.nodeType, copy) : "");
   const granted = $derived(grantedOf(step?.output ?? null));
   const timed = $derived(step?.nodeType === "approval" ? approvalTimeText(step.output, copy.approval) : null);
+  const claimed = $derived(step ? claimLines(step.nodeType, step.output, copy.claimRun, copy.values.stage) : []);
   const failure = $derived(failureWords({ message: step?.message ?? null, code: step?.code ?? null }, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes));
   const elapsed = $derived(step ? stepElapsedMs(step, now) : null);
 
@@ -56,8 +57,10 @@
   function outputRows(output: Record<string, unknown> | null, nodeType: string): OutputRow[] {
     if (!output) return [];
     const hidden = hiddenOutputKeys(nodeType);
+    // A claim step's fields are said as sentences above (`claimLines`), not as rows.
+    const said = saidKeys(nodeType);
     return Object.entries(output).flatMap(([key, value]): OutputRow[] => {
-      if (hidden.includes(key)) return [];
+      if (hidden.includes(key) || said.has(key)) return [];
       if (value === null || value === undefined || value === "" || SAID.has(key)) return [];
       let text: string;
       if (typeof value === "string") text = value;
@@ -122,6 +125,8 @@
         {#if timed?.reminded}<p class="break-words" data-testid="workflow-step-reminded">{timed.reminded}</p>{/if}
         {#if timed?.timedOut}<p class="break-words" data-testid="workflow-step-timed-out">{timed.timedOut}</p>{/if}
         {#each accepted as sentence (sentence)}<p class="break-words" data-testid="workflow-step-accepted">{sentence}</p>{/each}
+        <!-- `wrap-anywhere`, not `break-words`: an issue key is one long word, and only this lets the grid narrow below it. -->
+        {#each claimed as line, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-claim">{line}</p>{/each}
       </div>
       {#if step.message || step.code}
         <p class={["text-ui break-words", step.status === "failed" || step.status === "needs-attention" ? "text-status-danger" : ""]} data-testid="workflow-step-message">

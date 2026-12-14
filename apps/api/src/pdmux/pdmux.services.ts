@@ -394,6 +394,9 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     notices,
   );
   claimsOf = claims;
+  // ⚠ THIS STORE IS THE ONE THAT ENDS LEASES: the dispatch service takes, releases and expires
+  // every lease row through it; the workflow engine's own store never deletes one.
+  automationSlots.onEnded((rows) => claims.leasesEnded(rows));
   agentIngest.setClaims(claims);
   mcp.setClaimTools(claims);
   // Questions a session asks through its agent (`pdmux-agent claim …`), answered as that session.

@@ -11,6 +11,7 @@
 import {
   AI_PROGRAM_IDS,
   ancestorsOf,
+  cleanupNodeIds,
   answerKeys,
   approvalGrants,
   approvalOptionLabel,
@@ -202,10 +203,16 @@ export function programChoices(hosts: readonly ScopedHost[], definition: Workflo
   return { programs: ordered, unknown: false };
 }
 
-/** The `session.pick` nodes that run before `node`, which its `session` may name. */
+/**
+ * The `session.pick` nodes that run before `node`, which its `session` may name. No pick runs in
+ * a clean-up, so a clean-up step names one of the run's (the parser holds it to that).
+ */
 export function sessionChoices(definition: WorkflowDefinition, node: WorkflowNode): string[] {
-  const before = ancestorsOf(definition, node.id);
-  return definition.nodes.filter((candidate) => candidate.type === "session.pick" && before.has(candidate.id)).map((candidate) => candidate.id);
+  const cleanup = cleanupNodeIds(definition);
+  const before = cleanup.has(node.id) ? null : ancestorsOf(definition, node.id);
+  return definition.nodes
+    .filter((candidate) => candidate.type === "session.pick" && (before ? before.has(candidate.id) : !cleanup.has(candidate.id)))
+    .map((candidate) => candidate.id);
 }
 
 /**
@@ -434,7 +441,9 @@ type Copy = Messages["workflows"];
 export function constraintText(field: WorkflowField, copy: Copy): string | null {
   if (field.kind === "number") return fmt(copy.sheet.constraintNumber, { min: field.min ?? 0, max: field.max ?? Number.MAX_SAFE_INTEGER });
   if (field.kind === "enum") return copy.sheet.constraintChoice;
-  if ((field.kind === "string" || field.kind === "template") && field.maxLength) return fmt(copy.sheet.constraintText, { max: field.maxLength });
+  // A claim's issue key is 64 characters whatever its template's length: name the value's limit.
+  const max = field.valueMax ?? field.maxLength;
+  if ((field.kind === "string" || field.kind === "template") && max) return fmt(copy.sheet.constraintText, { max });
   return null;
 }
 
@@ -588,6 +597,12 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
       return [text(config.connection), text(config.issue)].filter(Boolean).join(" · ");
     case "issue.update":
       return [labelList(config.addLabels, "+"), labelList(config.removeLabels, "−"), text(config.assignee) ? `@${text(config.assignee).replace(/^@/, "")}` : "", text(config.status) ? `→ ${text(config.status)}` : ""].filter(Boolean).join(" ");
+    case "claim.set":
+      return [text(config.repo), text(config.issue), (copy.values.stage as Record<string, string>)[text(config.stage)] ?? ""].filter(Boolean).join(" · ");
+    case "claim.check":
+      return [text(config.repo), labelList(config.paths)].filter(Boolean).join(" · ");
+    case "claim.release":
+      return text(config.repo);
     default:
       return "";
   }
@@ -599,10 +614,11 @@ function labelList(value: unknown, mark = ""): string {
 }
 
 /** The palette's groups, by what a node acts on; the clean-up's entry is a group of its own. */
-export function paletteGroup(type: string): "triggers" | "session" | "agent" | "host" | "issues" | "flow" | "cleanup" {
+export function paletteGroup(type: string): "triggers" | "session" | "agent" | "host" | "issues" | "claims" | "flow" | "cleanup" {
   if (type.startsWith("trigger.")) return "triggers";
   if (type === CLEANUP_ENTRY_TYPE) return "cleanup";
   if (type.startsWith("issue.")) return "issues";
+  if (type.startsWith("claim.")) return "claims";
   if (type.startsWith("agent.")) return "agent";
   if (type === "session.pick" || type === "session.screen" || type === "session.check" || type === "lease.release") return "session";
   if (type === "host.exec") return "host";

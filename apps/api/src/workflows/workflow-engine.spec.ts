@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DataSource } from "typeorm";
+import { In, type DataSource } from "typeorm";
 
 import { WORKFLOW_ANSWER_KEYS, WORKFLOW_SCHEMA } from "@pdmux/core";
 import { DISPATCH_KEYS, dispatchResultSchema, EXEC_STDIN_MAX, execResultSchema, muxActivitySchema, type ExecResult, type FsDir, type FsFile, type SessionCheckResult } from "@pdmux/protocol";
@@ -15,11 +15,14 @@ import type { AuditEntry } from "../audit/audit-events";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
+import { ClaimsService, type ClaimSessionRef } from "../claims/claims.service";
+import { WorkClaim } from "../claims/work-claim.entity";
 import { AppException } from "../common/app-exception";
 import { createAppDataSource } from "../database/app-data-source";
 import { APP_ENTITIES } from "../database/entities";
 import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
+import { Host } from "../hosts/host.entity";
 import type { HostView } from "../hosts/host-view";
 import type { McpTier } from "../mcp/mcp-tier";
 import { createEgressSender, type AddressResolver, type EgressSender } from "../http-connections/http-egress";
@@ -6329,5 +6332,449 @@ describe("[TC-PDFLOW-237] issue.get can save the issue to the session's host", (
     expect(t.written).toEqual([]);
     expect(notSentAudits(h)).toEqual([{ workflowId, nodeId: "read", kind: "save" }]);
     for (const text of [WORDS, "Crash on save", "notes", "anna", "log"]) expect(JSON.stringify(notSentAudits(h)), `audit holds ${text}`).not.toContain(text);
+  });
+});
+
+const ELSEWHERE = "33333333-3333-4333-8333-333333333333";
+const OTHER_ORG = "personal:stranger";
+/** The session the runs below pick: the harness host's `$1`, named `w1`. */
+const W1: ClaimSessionRef = { hostId: HOST, backend: "tmux", sessionKey: "$1" };
+/** A person's session on the second host; automation is off there, so no pick takes it. */
+const W7: ClaimSessionRef = { hostId: HOST2, backend: "tmux", sessionKey: "$7" };
+
+/**
+ * The grant harness with a real claims service over the same database: the hosts as rows (a
+ * claim names its host), a second host whose sessions no pick may take, a host of another
+ * organization, and the lease store telling the claims when a lease ends, as on the server.
+ */
+async function claimHarness(options: { claims?: boolean } = {}): Promise<Harness & { slots: AutomationSlots; ended: AuditEntry[]; claims: ClaimsService; published: string[]; notices: PdmuxNotice[]; reportOther(sessions: string[]): void }> {
+  const h = await grantHarness();
+  const rows = h.db.getRepository(Host);
+  await rows.insert([
+    { id: HOST, organizationId: ORG, label: "build-1" },
+    { id: HOST2, organizationId: ORG, label: "build-2" },
+    { id: ELSEWHERE, organizationId: OTHER_ORG, label: "elsewhere" },
+  ]);
+  h.hosts.push({ id: HOST2, label: "build-2", online: true, tags: [], sessions: [{ name: "w7", tmuxId: "$7", state: "shell", enabled: false }] });
+  const elsewhere: FakeSession[] = [];
+  const published: string[] = [];
+  const notices: PdmuxNotice[] = [];
+  const claims = new ClaimsService(
+    h.db.getRepository(WorkClaim),
+    {
+      async get(organizationId, hostId) {
+        const row = await rows.findOne({ where: { id: hostId, organizationId } });
+        if (!row) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+        const sessions = hostId === ELSEWHERE ? elsewhere : (h.hosts.find((host) => host.id === hostId)?.sessions ?? []);
+        return { id: row.id, label: row.label, lastHeartbeat: { sessions: sessions.map((session) => ({ name: session.name, tmuxId: session.tmuxId, attached: 0, windows: 1 })) } };
+      },
+      async labels(ids) {
+        const found = await rows.find({ where: { id: In([...ids]) } });
+        return new Map(found.map((row) => [row.id, row.label]));
+      },
+    },
+    { publishClaimsChanged: (scope) => published.push(scope) },
+    { emit: async (notice) => { notices.push(notice); } },
+    () => h.clock.now,
+  );
+  h.slots.onEnded((ended) => claims.leasesEnded(ended));
+  if (options.claims !== false) (h.engine as unknown as { deps: EngineDependencies }).deps.claims = claims;
+  return Object.assign(h, {
+    claims,
+    published,
+    notices,
+    reportOther(sessions: string[]) {
+      elsewhere.splice(0, elsewhere.length, ...sessions.map((tmuxId) => ({ name: `x${tmuxId.slice(1)}`, tmuxId })));
+    },
+  });
+}
+
+/** start → pick → the nodes given, in a line unless edges are given. */
+function claimFlow(nodes: Json[], edges?: Array<[string, string, string?]>, pick: Json = {}): Json {
+  const ids = ["pick", ...nodes.map((node) => String(node.id))];
+  return definition(
+    [{ id: "pick", type: "session.pick", config: { want: "shell", ...pick } }, ...nodes],
+    edges ?? [["start", "pick"], ...ids.slice(1).map((id, index) => [ids[index], id] as [string, string])],
+    { inputs: [{ key: "repo", label: "Repository", type: "text" }, { key: "area", label: "Area", type: "text" }, { key: "issue", label: "Issue", type: "text" }] },
+  );
+}
+
+/** A pause the spec ends with `h.pass(60_000)`, so a test can look while the run holds the session. */
+const HOLD: Json = { id: "hold", type: "delay", config: { ms: 60_000 } };
+
+describe("[TC-PDCOORD-046] claim.set says what the run's session works on, under the run's lease", () => {
+  it("[TC-PDCOORD-046] creates the session's claim, takes clear, and audits it without the patterns", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow([
+      { id: "claim", type: "claim.set", config: { repo: "acme/app", issue: "PD-7", branch: "fix/sort", paths: ["src/**"], stage: "implement" } },
+      HOLD,
+    ]));
+    const step = (await h.steps(runId)).get("claim");
+    expect(step).toMatchObject({ status: "succeeded", branch: "clear" });
+    const [row] = await h.db.getRepository(WorkClaim).find();
+    expect(step?.output).toEqual({
+      claimId: row?.id, repo: "acme/app", issue: "PD-7", branch: "fix/sort", paths: ["src/**"], stage: "implement",
+      created: true, changed: true, adopted: false, overlaps: [], overlapCount: 0,
+    });
+    // The session's claim, as a person's session would have it, held under the run's lease.
+    const lease = await h.slots.holder(RESOURCE);
+    expect(row).toMatchObject({ hostId: HOST, backend: "tmux", sessionKey: "$1", ownerName: "w1", runId: null, leaseSlotId: lease?.id });
+    expect((await h.claims.list(ORG)).map((claim) => [claim.repo, claim.owner.name, claim.owner.hostLabel])).toEqual([["acme/app", "w1", "build-1"]]);
+    expect(h.audits.filter((entry) => entry.action.startsWith("claim."))).toEqual([{
+      action: "claim.set",
+      actorId: "owner",
+      actorName: "Owner",
+      targetType: "claim",
+      targetId: row?.id,
+      metadata: { repo: "acme/app", issue: "PD-7", stage: "implement", patterns: 1, hostId: HOST, backend: "tmux", session: "$1", created: true, adopted: false, via: "workflow", runId, nodeId: "claim" },
+    }]);
+    expect(JSON.stringify(h.audits)).not.toContain("src/**");
+  });
+});
+
+describe("[TC-PDCOORD-047] an overlap is a branch the run takes, and the claim is set all the same", () => {
+  it("[TC-PDCOORD-047] takes overlap with the other claim as the home page shows it, from its own organization only", async () => {
+    const h = await claimHarness();
+    await h.claims.set(ORG, W7, { repo: "acme/app", issue: "PD-3", paths: ["src/**"], stage: "plan" });
+    h.reportOther(["$9"]);
+    await h.claims.set(OTHER_ORG, { hostId: ELSEWHERE, backend: "tmux", sessionKey: "$9" }, { repo: "acme/app", stage: "implement" });
+    const { runId } = await started(h, claimFlow(
+      [
+        { id: "claim", type: "claim.set", config: { repo: "Acme/App", paths: ["src/lib/**"], stage: "implement" } },
+        { id: "warn", type: "condition", config: { left: "{{ nodes.claim.output.overlaps.0.session }}", op: "eq", right: "w7" } },
+        HOLD,
+        { id: "stay", type: "delay", config: { ms: 60_000 } },
+      ],
+      [["start", "pick"], ["pick", "claim"], ["claim", "warn", "overlap"], ["claim", "hold", "clear"], ["warn", "stay"]],
+    ));
+    const steps = await h.steps(runId);
+    expect(steps.get("claim")).toMatchObject({ status: "succeeded", branch: "overlap" });
+    // What the step lists is there for the next step to read.
+    expect(steps.get("warn")).toMatchObject({ status: "succeeded", branch: "true" });
+    expect(steps.get("hold")?.status ?? "skipped").toBe("skipped");
+    expect(steps.get("claim")?.output).toMatchObject({
+      created: true,
+      overlapCount: 1,
+      overlaps: [{ repo: "acme/app", issue: "PD-3", branch: null, stage: "plan", session: "w7", host: "build-2", pairs: [{ mine: "src/lib/**", theirs: "src/**" }], truncated: false }],
+    });
+    expect(JSON.stringify(steps.get("claim")?.output)).not.toContain("elsewhere");
+    // Set all the same, and announced as a session's own claim would be.
+    expect((await h.claims.list(ORG)).map((claim) => claim.owner.name).sort()).toEqual(["w1", "w7"]);
+    expect(h.notices.map((notice) => notice.event)).toEqual(["claim.overlap"]);
+  });
+});
+
+describe("[TC-PDCOORD-059] a claim step lists ten overlapping claims at most, and says how many there were", () => {
+  it("[TC-PDCOORD-059] keeps the first ten and counts all twelve", async () => {
+    const h = await claimHarness();
+    const host2 = h.hosts.find((host) => host.id === HOST2);
+    host2?.sessions.splice(0, 1, ...Array.from({ length: 12 }, (_, index) => ({ name: `w${index + 10}`, tmuxId: `$${index + 10}`, state: "shell", enabled: false })));
+    for (let index = 0; index < 12; index++) {
+      await h.claims.set(ORG, { hostId: HOST2, backend: "tmux", sessionKey: `$${index + 10}` }, { repo: "acme/app", stage: "plan" });
+    }
+    const { runId } = await started(h, claimFlow([{ id: "claim", type: "claim.set", config: { repo: "acme/app", stage: "implement" } }, HOLD]));
+    const output = (await h.steps(runId)).get("claim")?.output as { overlaps: unknown[]; overlapCount: number };
+    expect([output.overlaps.length, output.overlapCount]).toEqual([10, 12]);
+  });
+});
+
+describe("[TC-PDCOORD-048] a set needs the run's lease, and a claim step a picked session", () => {
+  it("[TC-PDCOORD-048] after the run let go of the session, a set fails and claims nothing", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow([
+      { id: "let", type: "lease.release" },
+      { id: "claim", type: "claim.set", config: { repo: "acme/app", stage: "implement" } },
+    ]));
+    expect((await h.steps(runId)).get("claim")).toMatchObject({ status: "failed", code: "CLAIM_NO_LEASE" });
+    expect((await h.run(runId)).status).toBe("failed");
+    expect(await h.db.getRepository(WorkClaim).count()).toBe(0);
+  });
+
+  it("[TC-PDCOORD-048] a pick that found nothing leaves the step no session, and a server without claims says so", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell", tags: ["nowhere"] }, timeoutMs: 1_000, onError: "continue" },
+        { id: "claim", type: "claim.check", config: {} },
+      ],
+      [["start", "pick"], ["pick", "claim"]],
+    ));
+    await h.pass(2_000);
+    expect((await h.steps(runId)).get("claim")).toMatchObject({ status: "failed", code: "SESSION_NOT_PICKED" });
+
+    const bare = await claimHarness({ claims: false });
+    const second = await started(bare, claimFlow([{ id: "claim", type: "claim.set", config: { repo: "acme/app", stage: "plan" } }]));
+    expect((await bare.steps(second.runId)).get("claim")).toMatchObject({ status: "failed", code: "CLAIMS_UNAVAILABLE" });
+  });
+});
+
+describe("[TC-PDCOORD-049] a claim the run set ends when its lease on the session ends", () => {
+  const claimed = (h: Harness) => h.db.getRepository(WorkClaim).find();
+
+  it("[TC-PDCOORD-049] with lease.release, and the screens are told", async () => {
+    const h = await claimHarness();
+    await started(h, claimFlow([
+      { id: "claim", type: "claim.set", config: { repo: "acme/app", stage: "implement" } },
+      HOLD,
+      { id: "let", type: "lease.release" },
+      { id: "after", type: "delay", config: { ms: 60_000 } },
+    ]));
+    expect(await claimed(h)).toHaveLength(1);
+    h.published.length = 0;
+    await h.pass(60_000);
+    expect(await claimed(h)).toEqual([]);
+    expect(h.published).toEqual([ORG]);
+  });
+
+  it("[TC-PDCOORD-049] with the run's end, and with the lease's expiry", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow([{ id: "claim", type: "claim.set", config: { repo: "acme/app", stage: "implement" } }]));
+    expect((await h.run(runId)).status).toBe("succeeded");
+    expect(await claimed(h)).toEqual([]);
+
+    const k = await claimHarness();
+    await started(k, claimFlow([{ id: "claim", type: "claim.set", config: { repo: "acme/app", stage: "implement" } }, { id: "long", type: "delay", config: { ms: 600_000 } }], undefined, { leaseTtlSec: 60 }));
+    expect(await claimed(k)).toHaveLength(1);
+    k.clock.now += 61_000;
+    await k.slots.expire();
+    expect(await claimed(k)).toEqual([]);
+  });
+
+  it("[TC-PDCOORD-049] with the session", async () => {
+    const h = await claimHarness();
+    await started(h, claimFlow([{ id: "claim", type: "claim.set", config: { repo: "acme/app", stage: "implement" } }, HOLD]));
+    await h.claims.noteHeartbeat(HOST, []);
+    expect(await claimed(h)).toEqual([]);
+  });
+});
+
+describe("[TC-PDCOORD-050] a claim the session had before the run is updated, said to be found, and left", () => {
+  it("[TC-PDCOORD-050] the run's end leaves it, with what the run set, and a release in the run leaves it too", async () => {
+    const h = await claimHarness();
+    await h.claims.set(ORG, W1, { repo: "acme/app", issue: "PD-1", paths: ["docs/**"], stage: "plan" });
+    const { runId } = await started(h, claimFlow([
+      { id: "claim", type: "claim.set", config: { repo: "acme/app", issue: "PD-1", paths: ["src/**"], stage: "review" } },
+      { id: "drop", type: "claim.release", config: {} },
+    ]));
+    const steps = await h.steps(runId);
+    expect(steps.get("claim")?.output).toMatchObject({ created: false, changed: true, adopted: true });
+    expect(steps.get("drop")?.output).toEqual({ released: [], kept: 1 });
+    expect(h.audits.find((entry) => entry.action === "claim.set")?.metadata).toMatchObject({ created: false, adopted: true });
+    expect((await h.run(runId)).status).toBe("succeeded");
+    expect((await h.db.getRepository(WorkClaim).find()).map((row) => [row.sessionKey, row.stage, row.paths, row.leaseSlotId])).toEqual([["$1", "review", ["src/**"], null]]);
+  });
+});
+
+describe("[TC-PDCOORD-051] claim.check compares and sets nothing", () => {
+  it("[TC-PDCOORD-051] named paths leave the session's own claim out; the session's claims as they stand; with or without the lease", async () => {
+    const h = await claimHarness();
+    await h.claims.set(ORG, W7, { repo: "acme/app", paths: ["src/**"], stage: "plan" });
+    const { runId } = await started(h, claimFlow([
+      { id: "claim", type: "claim.set", config: { repo: "acme/app", paths: ["lib/**"], stage: "implement" } },
+      { id: "named", type: "claim.check", config: { repo: "acme/app", paths: ["src/lib/**", "lib/**"] } },
+      { id: "own", type: "claim.check", config: {} },
+      { id: "let", type: "lease.release" },
+      { id: "after", type: "claim.check", config: {} },
+    ]));
+    const steps = await h.steps(runId);
+    expect(steps.get("claim")?.branch).toBe("clear");
+    expect(steps.get("named")).toMatchObject({ branch: "overlap", output: { repo: "acme/app", claims: [], overlapCount: 1, overlaps: [{ session: "w7", pairs: [{ mine: "src/lib/**", theirs: "src/**" }] }] } });
+    const claimId = steps.get("claim")?.output?.claimId;
+    expect(steps.get("own")).toMatchObject({ branch: "clear", output: { repo: null, claims: [{ claimId, repo: "acme/app", issue: null, branch: null, stage: "implement" }], overlaps: [], overlapCount: 0 } });
+    // The lease went, and the run's claim with it: nothing of the session's is left to compare.
+    expect(steps.get("after")).toMatchObject({ status: "succeeded", branch: "clear", output: { claims: [] } });
+    expect((await h.claims.list(ORG)).map((claim) => claim.owner.name)).toEqual(["w7"]);
+    expect(h.audits.filter((entry) => entry.action.startsWith("claim.")).map((entry) => entry.action)).toEqual(["claim.set"]);
+  });
+
+  it("[TC-PDCOORD-051] the session's own claim that overlaps takes overlap", async () => {
+    const h = await claimHarness();
+    await h.claims.set(ORG, W7, { repo: "acme/app", paths: ["src/**"], stage: "plan" });
+    const { runId } = await started(h, claimFlow([
+      { id: "claim", type: "claim.set", config: { repo: "acme/app", paths: ["src/a.ts"], stage: "implement" } },
+      { id: "own", type: "claim.check", config: {} },
+      HOLD,
+    ]));
+    expect((await h.steps(runId)).get("own")).toMatchObject({ branch: "overlap", output: { overlapCount: 1, overlaps: [{ session: "w7", repo: "acme/app" }] } });
+  });
+});
+
+describe("[TC-PDCOORD-052] claim.release removes what the run set, and succeeds when there is nothing", () => {
+  it("[TC-PDCOORD-052] one repository, then the rest, then nothing", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow([
+      { id: "app", type: "claim.set", config: { repo: "acme/app", stage: "implement" } },
+      { id: "web", type: "claim.set", config: { repo: "acme/web", stage: "implement" } },
+      { id: "one", type: "claim.release", config: { repo: "ACME/web" } },
+      { id: "rest", type: "claim.release", config: {} },
+      { id: "none", type: "claim.release", config: {} },
+      HOLD,
+    ]));
+    const steps = await h.steps(runId);
+    expect(steps.get("one")?.output).toEqual({ released: [{ claimId: steps.get("web")?.output?.claimId, repo: "acme/web" }], kept: 0 });
+    expect(steps.get("rest")?.output).toEqual({ released: [{ claimId: steps.get("app")?.output?.claimId, repo: "acme/app" }], kept: 0 });
+    expect(steps.get("none")).toMatchObject({ status: "succeeded", output: { released: [], kept: 0 } });
+    expect(await h.db.getRepository(WorkClaim).count()).toBe(0);
+    expect(h.audits.filter((entry) => entry.action === "claim.release").map((entry) => [entry.metadata?.repo, entry.metadata?.via, entry.metadata?.nodeId])).toEqual([
+      ["acme/web", "workflow", "one"],
+      ["acme/app", "workflow", "rest"],
+    ]);
+  });
+});
+
+describe("[TC-PDCOORD-078] claim steps inside a repeat group: each pass sets the same claim again, under the same lease", () => {
+  /** pick → work [claim → (drop) → ask ─(again)→ work] ─(done)→ hold */
+  const looping = (drop: boolean): Json => claimFlow(
+    [
+      { id: "work", type: "repeat", config: { max: 3 } },
+      { id: "claim", type: "claim.set", group: "work", config: { repo: "acme/app", issue: "PD-{{ repeat.work.pass }}", stage: "implement" } },
+      ...(drop ? [{ id: "drop", type: "claim.release", group: "work", config: {} }] : []),
+      { id: "ask", type: "approval", group: "work", config: { title: "Again?", options: [{ id: "ok", label: "OK" }, { id: "again", label: "Again" }] } },
+      HOLD,
+    ],
+    [["start", "pick"], ["pick", "work"], ...(drop ? [["claim", "drop"], ["drop", "ask"]] as Array<[string, string]> : [["claim", "ask"]] as Array<[string, string]>), ["ask", "work", "again"], ["work", "hold", "done"]],
+  );
+  async function answer(h: Harness, option: string): Promise<void> {
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, approval?.stepId ?? "", OWNER, option);
+    await h.drain();
+  }
+  const passes = async (h: Harness, runId: string, nodeId: string) =>
+    (await h.db.getRepository(WorkflowStep).find({ where: { runId, nodeId }, order: { pass: "ASC" } })).map((row) => row.output);
+
+  it("[TC-PDCOORD-078] a later pass updates the run's own claim: not created, not found, still the run's", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, looping(false));
+    await answer(h, "again");
+    await answer(h, "ok");
+    const [first, second] = await passes(h, runId, "claim");
+    expect(first).toMatchObject({ issue: "PD-1", created: true, adopted: false });
+    expect(second).toMatchObject({ claimId: first?.claimId, issue: "PD-2", created: false, changed: true, adopted: false });
+    const lease = await h.slots.holder(RESOURCE);
+    expect((await h.db.getRepository(WorkClaim).find()).map((row) => [row.issue, row.leaseSlotId])).toEqual([["PD-2", lease?.id ?? null]]);
+    // Still the run's, so it ends with the run's lease.
+    await h.pass(60_000);
+    expect((await h.run(runId)).status).toBe("succeeded");
+    expect(await h.db.getRepository(WorkClaim).count()).toBe(0);
+  });
+
+  it("[TC-PDCOORD-078] a release inside the pass ends it, and the next pass sets a new one", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, looping(true));
+    await answer(h, "again");
+    await answer(h, "ok");
+    const [first, second] = await passes(h, runId, "claim");
+    expect([first?.created, second?.created]).toEqual([true, true]);
+    expect(second?.claimId).not.toBe(first?.claimId);
+    expect((await passes(h, runId, "drop")).map((output) => (output?.released as unknown[]).length)).toEqual([1, 1]);
+    expect(await h.db.getRepository(WorkClaim).count()).toBe(0);
+  });
+});
+
+describe("[TC-PDCOORD-079] a clean-up compares claims by the run's pick, after the run's own claims ended", () => {
+  it("[TC-PDCOORD-079] the run's claim is gone when the clean-up runs; a check by the pick still compares a repository", async () => {
+    const h = await claimHarness();
+    await h.claims.set(ORG, W7, { repo: "acme/app", paths: ["src/**"], stage: "plan" });
+    const { runId } = await started(h, claimFlow(
+      [
+        { id: "claim", type: "claim.set", config: { repo: "acme/app", paths: ["lib/**"], stage: "implement" } },
+        // Fails: the run is started without the repository, so it ends failed and its clean-up runs.
+        { id: "boom", type: "claim.set", config: { repo: "{{ inputs.repo }}", stage: "implement" } },
+        { id: "clean", type: "cleanup.start", config: { when: "failed" } },
+        { id: "own", type: "claim.check", config: { session: "pick" } },
+        { id: "named", type: "claim.check", config: { session: "pick", repo: "acme/app", paths: ["src/lib/**"] } },
+      ],
+      [["start", "pick"], ["pick", "claim"], ["claim", "boom"], ["clean", "own"], ["own", "named"]],
+    ));
+    const run = await h.run(runId);
+    expect([run.status, run.cleanupStatus]).toEqual(["failed", "succeeded"]);
+    const steps = await h.steps(runId);
+    expect(steps.get("claim")?.output).toMatchObject({ created: true });
+    // The lease ended with the run, before the clean-up, and the run's claim with it.
+    expect(steps.get("own")).toMatchObject({ status: "succeeded", cleanup: true, branch: "clear", output: { repo: null, claims: [] } });
+    expect(steps.get("named")).toMatchObject({ status: "succeeded", cleanup: true, branch: "overlap", output: { overlapCount: 1, overlaps: [{ session: "w7" }] } });
+    expect((await h.claims.list(ORG)).map((claim) => claim.owner.name)).toEqual(["w7"]);
+  });
+});
+
+describe("[TC-PDCOORD-080] a new claim.set names the run's subject as its issue, and none when the run has no subject", () => {
+  it("[TC-PDCOORD-080] the subject's key is the issue; without a subject the claim has no issue", async () => {
+    const h = await claimHarness();
+    const workflow = await h.service.create(ORG, OWNER, claimFlow([
+      { id: "claim", type: "claim.set", config: { repo: "acme/app", issue: "{{ subject.key }}", stage: "implement" } },
+      { id: "drop", type: "claim.release", config: {} },
+    ]));
+    const about = await h.service.runManual(ORG, workflow.id, OWNER, {}, { subject: { key: "PD-7", url: null } });
+    await h.drain();
+    expect((await h.steps(about.id)).get("claim")).toMatchObject({ status: "succeeded", output: { issue: "PD-7" } });
+    const plain = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.drain();
+    expect((await h.steps(plain.id)).get("claim")).toMatchObject({ status: "succeeded", output: { issue: null } });
+  });
+});
+
+describe("[TC-PDCOORD-053] a claim step's templates are rendered, then held to the claim rules", () => {
+  it("[TC-PDCOORD-053] reads inputs, leaves out a pattern that renders empty, and an empty issue is none", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow([
+      { id: "claim", type: "claim.set", config: { repo: "{{ inputs.repo }}", issue: "{{ inputs.issue }}", paths: ["{{ inputs.area }}", "docs/**"], stage: "plan" } },
+      HOLD,
+    ]), { repo: "acme/app" });
+    expect((await h.steps(runId)).get("claim")?.output).toMatchObject({ repo: "acme/app", issue: null, paths: ["docs/**"] });
+  });
+
+  it("[TC-PDCOORD-053] a rendered value the rules refuse fails the step with the rule's code, and nothing is stored", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow([{ id: "claim", type: "claim.set", config: { repo: "{{ inputs.repo }}", stage: "plan" } }]), { repo: "https://x-access-token:abc@github.com/acme/app" });
+    expect((await h.steps(runId)).get("claim")).toMatchObject({ status: "failed", code: "CLAIM_REPO_INVALID" });
+    expect(await h.db.getRepository(WorkClaim).count()).toBe(0);
+    const empty = await started(h, claimFlow([{ id: "claim", type: "claim.set", config: { repo: "{{ inputs.repo }}", stage: "plan" } }]), { repo: "  " });
+    expect((await h.steps(empty.runId)).get("claim")).toMatchObject({ status: "failed", code: "CLAIM_REPO_INVALID" });
+  });
+
+  it("[TC-PDCOORD-053] a repository that does not render, or renders blank, fails, rather than turning a check into one of the session's own claims", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow([{ id: "look", type: "claim.check", config: { repo: "{{ inputs.repo }}" } }]));
+    expect((await h.steps(runId)).get("look")).toMatchObject({ status: "failed", output: null });
+    expect((await h.steps(runId)).get("look")?.code).toMatch(/^TEMPLATE_/);
+    const blank = await started(h, claimFlow([
+      { id: "look", type: "claim.check", config: { repo: "{{ inputs.repo }}" } },
+    ]), { repo: " " });
+    expect((await h.steps(blank.runId)).get("look")).toMatchObject({ status: "failed", code: "CLAIM_REPO_INVALID" });
+  });
+});
+
+describe("[TC-PDFLOW-299] a check only looks; a set and a release act and need operate", () => {
+  it("[TC-PDFLOW-299] reads each claim step as the run's announcements and the owner's authority do", () => {
+    expect(nodeActs({ type: "claim.check", config: {} })).toBe(false);
+    expect(nodeActs({ type: "claim.set", config: {} })).toBe(true);
+    expect(nodeActs({ type: "claim.release", config: {} })).toBe(true);
+    expect(requiredTier({ type: "claim.check", config: {} })).toBe("read");
+    expect(requiredTier({ type: "claim.set", config: {} })).toBe("operate");
+    expect(requiredTier({ type: "claim.release", config: {} })).toBe("operate");
+  });
+});
+
+describe("[TC-PDFLOW-298] a workflow with claim steps exports and imports as it was", () => {
+  it("[TC-PDFLOW-298] keeps every claim field and branch through an export and an import", async () => {
+    const h = await claimHarness();
+    const raw = claimFlow(
+      [
+        { id: "claim", type: "claim.set", config: { repo: "{{ inputs.repo }}", issue: "PD-1", branch: "fix/x", paths: ["src/**", "{{ inputs.area }}"], stage: "review" } },
+        { id: "look", type: "claim.check", config: { repo: "acme/app", paths: ["lib/**"] } },
+        { id: "drop", type: "claim.release", config: { repo: "acme/app" } },
+      ],
+      [["start", "pick"], ["pick", "claim"], ["claim", "look", "clear"], ["claim", "drop", "overlap"], ["look", "drop"]],
+    );
+    const workflow = await h.service.create(ORG, OWNER, raw);
+    const exported = await h.service.definition(ORG, workflow.id);
+    const imported = await h.service.create(ORG, OWNER, exported);
+    expect(imported.definition).toEqual(exported);
+    expect(exported.nodes.filter((node) => node.type.startsWith("claim.")).map((node) => [node.id, node.config])).toEqual([
+      ["claim", { repo: "{{ inputs.repo }}", issue: "PD-1", branch: "fix/x", paths: ["src/**", "{{ inputs.area }}"], stage: "review" }],
+      ["look", { repo: "acme/app", paths: ["lib/**"] }],
+      ["drop", { repo: "acme/app" }],
+    ]);
+    expect(exported.edges.map((edge) => edge.when)).toEqual(["success", "success", "clear", "overlap", "success"]);
   });
 });

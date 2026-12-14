@@ -124,6 +124,9 @@ export function defaultConfig(type: string, words?: NodeWords): Record<string, u
     case "issue.find":
       // A queue should not hand the same issue to two runs, or to a run again and again: the default passes those over.
       return { skip: { ...ISSUE_SKIP_DEFAULT } };
+    case "claim.set":
+      // The issue the run is about, when it has one (a queue's run, or one started on an issue); empty otherwise.
+      return { issue: "{{ subject.key }}", stage: "implement" };
     case "trigger.schedule":
       // Weekday mornings where the person is; stored in UTC like every schedule the editor writes.
       return { ...storedScheduleConfig({ kind: "weekdays", hour: 9, minute: 0 }) };

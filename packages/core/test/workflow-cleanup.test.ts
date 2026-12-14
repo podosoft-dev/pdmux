@@ -117,6 +117,42 @@ describe('[TC-PDFLOW-080] a workflow holds at most one clean-up, a graph of its 
 	});
 });
 
+describe('[TC-PDCOORD-079] a clean-up compares claims, by a pick of the run, and sets or releases none', () => {
+	/** The run picks a session and claims; its clean-up compares what overlaps. */
+	const claiming = (cleanupStep: Record<string, unknown>): ReturnType<typeof withCleanup> => changed((d) => {
+		d.nodes.push(
+			{ id: 'pick', type: 'session.pick', config: { want: 'shell' }, position: at },
+			{ id: 'claim', type: 'claim.set', config: { repo: 'acme/app', stage: 'implement' }, position: at },
+			{ id: 'look', position: at, ...cleanupStep },
+		);
+		d.edges.push({ id: 'e3', from: 'tests', to: 'pick', when: 'success' }, { id: 'e4', from: 'pick', to: 'claim', when: 'success' }, { id: 'c3', from: 'said', to: 'look', when: 'success' });
+	});
+
+	it('takes claim.check naming the run\'s pick', () => {
+		expect(codes(claiming({ type: 'claim.check', config: { session: 'pick', repo: 'acme/app', paths: ['src/**'] } }))).toEqual([]);
+		expect(cleanupKindRefusal('claim.check')).toBeNull();
+	});
+
+	it('asks for the pick by name, and only a pick of the run', () => {
+		const unnamed = issuesOf(claiming({ type: 'claim.check', config: {} }));
+		expect(unnamed.map((issue) => [issue.code, issue.path])).toEqual([['SESSION_REF_REQUIRED', 'nodes[8].config.session']]);
+		expect(unnamed[0]?.message).toMatch(/names the run's session\.pick.*no pick runs in the clean-up/);
+		expect(codes(claiming({ type: 'claim.check', config: { session: 'claim' } }))).toEqual(['SESSION_REF_INVALID']);
+		expect(codes(claiming({ type: 'claim.check', config: { session: 'nowhere' } }))).toEqual(['SESSION_REF_INVALID']);
+		// Every clean-up step that takes a session is held to it, not only a claim step.
+		expect(codes(changed((d) => (node(d, 'reset').config.session = 'build')))).toContain('SESSION_REF_INVALID');
+	});
+
+	it('refuses claim.set and claim.release, saying why', () => {
+		const set = issuesOf(claiming({ type: 'claim.set', config: { session: 'pick', repo: 'acme/app', stage: 'implement' } }));
+		expect(set.map((issue) => [issue.code, issue.nodeId])).toEqual([['CLEANUP_KIND', 'look']]);
+		expect(set[0]?.message).toMatch(/cannot set a claim.*lease ended with the run.*claim\.check/);
+		const release = issuesOf(claiming({ type: 'claim.release', config: { session: 'pick' } }));
+		expect(release.map((issue) => [issue.code, issue.nodeId])).toEqual([['CLEANUP_KIND', 'look']]);
+		expect(release[0]?.message).toMatch(/no claim to release.*ended with its lease.*before the clean-up started/);
+	});
+});
+
 describe('[TC-PDFLOW-081] when a clean-up runs, for how long, and what a continue makes of it', () => {
 	it('runs after failed or cancelled as asked, never after succeeded, within its limit', () => {
 		const after = (when: unknown, status: string): boolean => cleanupRunsAfter({ config: when === undefined ? {} : { when } }, status);

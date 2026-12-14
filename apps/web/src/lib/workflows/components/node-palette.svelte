@@ -33,7 +33,7 @@
   } = $props();
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
-  const GROUPS = ["triggers", "session", "agent", "host", "issues", "flow", "cleanup"] as const;
+  const GROUPS = ["triggers", "session", "agent", "host", "issues", "claims", "flow", "cleanup"] as const;
   function offered(type: string): boolean {
     // Nothing follows a hand-over, so it is never put on a line: not even inside a group.
     if (only) return only.includes(type) && (ends || type !== HANDOFF_TYPE);

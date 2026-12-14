@@ -409,7 +409,7 @@
   {:else if spec.widget === "switch"}
     <Switch {id} class="tap-area" checked={value === true} disabled={!editable} onCheckedChange={(checked) => setField(spec.name, checked)} data-testid="workflow-field-input" />
   {:else if spec.widget === "lines"}
-    <Textarea {id} rows={3} class="font-mono text-xs" value={Array.isArray(value) ? value.join("\n") : ""} disabled={!editable} oninput={(event) => setField(spec.name, linesOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+    <Textarea {id} rows={3} class="max-h-60 font-mono text-xs" value={Array.isArray(value) ? value.join("\n") : ""} disabled={!editable} oninput={(event) => setField(spec.name, linesOf(event.currentTarget.value))} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs">{copy.sheet.onePerLine}</p>
   {:else if spec.widget === "tags"}
     <Input class="tap-target" {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} onchange={(event) => setField(spec.name, tagsOf(event.currentTarget.value))} data-testid="workflow-field-input" />

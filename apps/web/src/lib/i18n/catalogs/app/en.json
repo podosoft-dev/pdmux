@@ -1899,6 +1899,7 @@
         "host": "Host",
         "flow": "Flow",
         "issues": "Issues",
+        "claims": "Claims",
         "cleanup": "Clean-up"
       },
       "insertHere": "Insert a node here",
@@ -2050,6 +2051,8 @@
       "timeLimitMinutes": "When nobody answers in time, the run goes on along the “When time runs out” branch, without an answer and without granting anything. Leave it empty to wait up to seven days and then fail.",
       "remindAfterMinutes": "Sends the approval's notice again to the same people, with the same buttons, while nobody has answered.",
       "remindTimes": "From 1 to 10. More than one needs the minutes between them.",
+      "repo": "owner/name or host/owner/name, as the home page lists it. An address that holds a password or a token is refused.",
+      "paths": "From the repository root. ** as a whole segment matches any depth (src/**), * matches inside one segment (*.ts). Empty means the whole repository.",
       "max": "1 to 10. A step that asks to go again on the last pass ends the group as out of passes.",
       "since": "The step that prompted the session. Only what the session did after that prompt counts.",
       "rules": "Each rule passes or fails on its own. The run continues on one branch: does not pass if any rule failed, no record if the host could not tell, else passes."
@@ -2115,6 +2118,10 @@
       "comment": "Comment",
       "prompt": "What to ask",
       "choices": "Answers it may choose",
+      "repo": "Repository",
+      "branch": "Branch",
+      "paths": "Paths",
+      "stage": "Stage",
       "skip": "Pass over issues",
       "save": "Save to a host",
       "max": "Most passes",
@@ -2167,6 +2174,12 @@
         "oldest": "Oldest first",
         "newest": "Newest first"
       },
+      "stage": {
+        "plan": "Planning",
+        "implement": "Implementing",
+        "review": "Reviewing",
+        "merge": "Merging"
+      },
       "when": {
         "failed": "The run failed",
         "cancelled": "The run was cancelled",
@@ -2197,6 +2210,12 @@
         "remindEveryMinutes": "Then remind every (minutes)",
         "remindTimes": "Reminders at most"
       },
+      "claim.check": {
+        "repo": "Repository (empty: this session's claims)"
+      },
+      "claim.release": {
+        "repo": "Repository (empty: all the run set)"
+      },
       "cleanup.start": {
         "when": "Runs after",
         "timeoutSec": "Time limit for the whole clean-up (seconds)"
@@ -2225,6 +2244,8 @@
       "found": "When found",
       "none": "When there is none",
       "timeout": "When time runs out",
+      "clear": "When nothing overlaps",
+      "overlap": "When it overlaps",
       "done": "When done",
       "exhausted": "When out of passes",
       "pass": "When it passes",
@@ -2321,6 +2342,18 @@
         "label": "Ask an AI to decide",
         "description": "Runs the Claude Code CLI once on a host, headless, and takes the answer it picks as the branch. The CLI must be installed and signed in there. Each run costs model usage."
       },
+      "claim.set": {
+        "label": "Claim work",
+        "description": "Says what the picked session works on: a repository, an issue, a branch, paths and a stage. Goes on along “When it overlaps” or “When nothing overlaps”; the claim is set either way. Nothing is blocked by it."
+      },
+      "claim.check": {
+        "label": "Check claims",
+        "description": "Compares paths in a repository, or the session's own claims, with the other claims in the organization. Sets nothing."
+      },
+      "claim.release": {
+        "label": "Release claim",
+        "description": "Releases the claims this run set on the session. Succeeds when there are none. A claim the session had before the run stays."
+      },
       "handoff": {
         "label": "Hand over to a person",
         "description": "Ends the run as handed over, with a message for whoever takes it on. Sessions stay as they are and no clean-up runs."
@@ -2381,6 +2414,12 @@
       "REMIND_INCOMPLETE": "Say when the first reminder goes out, and how many minutes apart they are when there is more than one.",
       "REMIND_AFTER_LIMIT": "The first reminder would go out after the approval stops waiting.",
       "TIMEOUT_OPTION_ID": "With a time limit, “timeout” is the branch the approval takes when time runs out. Give this answer another ID.",
+      "CLAIM_REPO_INVALID": "Not a repository a claim can name: owner/name or host/owner/name, without a password or token.",
+      "CLAIM_PATH_INVALID": "Not a path pattern a claim can hold: relative, no . or .. segments, ** only as a whole segment.",
+      "CLAIM_PATHS_TOO_MANY": "Too many patterns for one claim. Claim a folder with ** instead of listing its files.",
+      "CLAIM_ISSUE_INVALID": "The issue key is too long for a claim.",
+      "CLAIM_BRANCH_INVALID": "The branch name is too long for a claim.",
+      "CLAIM_PATHS_NEED_REPO": "Paths are compared within a repository. Name the repository, or leave the paths empty to check the session's own claims.",
       "CLEANUP_MULTIPLE": "A workflow has one clean-up at most.",
       "CLEANUP_NOT_ROOT": "Nothing may lead into the clean-up.",
       "CLEANUP_CROSSES": "A connection may not join the clean-up and the run's own steps.",
@@ -2772,6 +2811,18 @@
       "optionGrants": "Choosing “{option}” grants {grants} to the session {session} on {host}.",
       "optionGrantsUnnamed": "Choosing “{option}” grants {grants} to the session this run holds.",
       "granted": "Granted {grants} to the session {session} on {host}, until the run lets go of it."
+    },
+    "claimRun": {
+      "claimed": "Claimed {repo} for this session: {details}.",
+      "claimedFound": "Updated the claim this session already had on {repo}: {details}. The run did not set it, so it stays when the run ends.",
+      "overlap": "Overlaps with {session} on {host} in {repo}: {details}.",
+      "overlapMore": "Overlapping claims not listed here: {n}.",
+      "clear": "No other claim overlaps.",
+      "holds": "This session's claims: {repos}.",
+      "holdsNone": "This session holds no claim.",
+      "released": "Released the run's claim on {repo}.",
+      "releasedNone": "The run held no claim here, so there was nothing to release.",
+      "kept": "Claims the run did not set, left as they were: {n}."
     },
     "schedule": {
       "repeat": "Repeats",

@@ -1,5 +1,6 @@
 import {
   CLAIM_LIMITS,
+  claimNameProblem,
   claimOverlap,
   claimPathsProblem,
   claimRepoKey,
@@ -89,6 +90,21 @@ export interface ClaimSetResult {
   changed: boolean;
 }
 
+/** A workflow run's set (`setForRun`): the same, and whether the claim was there before the run's lease. */
+export interface ClaimRunSetResult extends ClaimSetResult {
+  /**
+   * The session's claim on this repository existed and was not set under this lease: a person
+   * or a tool set it. The run updated it and it stays theirs, so the lease's end leaves it.
+   */
+  adopted: boolean;
+}
+
+/** A session's claim as it stands, with the claims it overlaps. */
+export interface ClaimWithOverlaps {
+  claim: ClaimView;
+  overlaps: ClaimOverlapView[];
+}
+
 /** What the service reads of a host: the scoped lookup (404 out of scope) and names for display. */
 export interface ClaimHosts {
   get(organizationId: string, hostId: string): Promise<{ id: string; label: string; lastHeartbeat: { sessions?: MuxSession[] } | null }>;
@@ -127,6 +143,14 @@ function pairKey(a: WorkClaim, b: WorkClaim): string {
   return `${a.id}@${a.revision}|${b.id}@${b.revision}`;
 }
 
+/** PostgreSQL's 23503, or SQLite's FOREIGN KEY constraint failure: here, a lease row that is gone. */
+function isForeignKeyViolation(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const driver = (error as { driverError?: { code?: unknown } }).driverError;
+  const code = (error as { code?: unknown }).code ?? driver?.code;
+  return code === "23503" || code === "SQLITE_CONSTRAINT_FOREIGNKEY" || /FOREIGN KEY constraint failed|violates foreign key constraint/i.test(error.message);
+}
+
 /** An owner as one string, for `claimOverlap` and for comparing two claims' owners. */
 function ownerKeyOf(row: Pick<WorkClaim, "hostId" | "backend" | "sessionKey" | "runId">): string {
   return row.runId ? `run:${row.runId}` : `session:${row.hostId}/${row.backend}/${row.sessionKey}`;
@@ -162,8 +186,9 @@ function claimValue(input: ClaimInput): ClaimValue {
   }
   const issue = optional(input.issue);
   const branch = optional(input.branch);
-  if (issue && issue.length > CLAIM_LIMITS.issue) throw new AppException("CLAIM_ISSUE_INVALID", `The issue key is longer than ${CLAIM_LIMITS.issue} characters.`, 400);
-  if (branch && branch.length > CLAIM_LIMITS.branch) throw new AppException("CLAIM_BRANCH_INVALID", `The branch name is longer than ${CLAIM_LIMITS.branch} characters.`, 400);
+  for (const problem of [claimNameProblem("issue", issue ?? ""), claimNameProblem("branch", branch ?? "")]) {
+    if (problem) throw new AppException(problem.code, problem.message, 400);
+  }
   return { repo: input.repo.trim(), repoKey: claimRepoKey(input.repo), issue, branch, paths, stage: input.stage };
 }
 
@@ -218,6 +243,25 @@ export class ClaimsService {
    * its name is taken from there.
    */
   async set(organizationId: string, ref: ClaimSessionRef, input: ClaimInput): Promise<ClaimSetResult> {
+    const { claim, overlaps, created, changed } = await this.write(organizationId, ref, input, null);
+    return { claim, overlaps, created, changed };
+  }
+
+  /**
+   * A workflow run's `claim.set`: sets the session's claim as `set` does, under the lease row
+   * `leaseSlotId` the run holds on that session.
+   *
+   * ⚠ ONLY A CLAIM THIS CREATES GOES WITH THE LEASE. One that was there (`adopted`) is a person's
+   * or a tool's: it is updated and keeps no lease, so the run's end leaves it. No lease (`null`),
+   * or a lease row that goes while this writes, refuses the set (`CLAIM_NO_LEASE`): a run holds
+   * no claim for a session it does not hold.
+   */
+  async setForRun(organizationId: string, ref: ClaimSessionRef, input: ClaimInput, leaseSlotId: string | null): Promise<ClaimRunSetResult> {
+    if (leaseSlotId === null) throw new AppException("CLAIM_NO_LEASE", "The run no longer holds this session, so it cannot claim work for it.", 409);
+    return this.write(organizationId, ref, input, leaseSlotId);
+  }
+
+  private async write(organizationId: string, ref: ClaimSessionRef, input: ClaimInput, leaseSlotId: string | null): Promise<ClaimRunSetResult> {
     const value = claimValue(input);
     const ttlSec = input.ttlSec ?? CLAIM_LIMITS.ttlDefaultSec;
     if (!Number.isInteger(ttlSec) || ttlSec < CLAIM_LIMITS.ttlMinSec || ttlSec > CLAIM_LIMITS.ttlMaxSec) {
@@ -245,7 +289,8 @@ export class ClaimsService {
         }
       }
       const changed = !existing || !sameContent(existing, value);
-      const row = existing ?? this.claims.create({ organizationId, hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey, runId: null, revision: 1 });
+      const adopted = leaseSlotId !== null && existing !== null && existing.leaseSlotId !== leaseSlotId;
+      const row = existing ?? this.claims.create({ organizationId, hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey, runId: null, leaseSlotId, revision: 1 });
       Object.assign(row, { ...value, ownerName, expiresAt, revision: existing && changed ? existing.revision + 1 : row.revision });
       let saved: WorkClaim;
       try {
@@ -253,6 +298,10 @@ export class ClaimsService {
       } catch (error) {
         // Two sets for one session and repository at once: the second updates the first.
         if (!existing && attempt === 0 && isUniqueViolation(error)) continue;
+        // The lease row went while this ran, and the claim with it: read again, as a new claim.
+        if (attempt === 0 && isForeignKeyViolation(error)) continue;
+        // Read again and still refused: the run's own lease row is the one that is gone.
+        if (isForeignKeyViolation(error)) throw new AppException("CLAIM_NO_LEASE", "The run's lease on this session ended, so it holds no claim for it.", 409);
         throw error;
       }
       const others = await this.liveInRepo(organizationId, saved.repoKey, saved.id);
@@ -260,8 +309,60 @@ export class ClaimsService {
       const overlaps = this.overlapsOf(saved, others, labels);
       if (changed) this.announce(saved, others, overlaps, labels);
       this.events.publishClaimsChanged(organizationId);
-      return { claim: this.view(saved, labels), overlaps, created: !existing, changed };
+      return { claim: this.view(saved, labels), overlaps, created: !existing, changed, adopted };
     }
+  }
+
+  /** The session's live claims, each with the claims it overlaps now. Sets nothing. */
+  async current(organizationId: string, ref: ClaimSessionRef): Promise<ClaimWithOverlaps[]> {
+    const rows = await this.claims.find({
+      where: { organizationId, hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey, expiresAt: MoreThan(new Date(this.now())) },
+      order: { repoKey: "ASC" },
+    });
+    const result: ClaimWithOverlaps[] = [];
+    for (const row of rows) {
+      const others = await this.liveInRepo(organizationId, row.repoKey, row.id);
+      const labels = await this.hosts.labels([row.hostId, ...others.map((other) => other.hostId)].filter((id): id is string => id !== null));
+      result.push({ claim: this.view(row, labels), overlaps: this.overlapsOf(row, others, labels) });
+    }
+    return result;
+  }
+
+  /**
+   * A workflow run's `claim.release`: removes the session's claims set under the lease row
+   * `leaseSlotId` (on `repo`, or all of them), and counts the ones it leaves, which a person or
+   * a tool set. No lease (`null`) releases nothing: the run's claims went with it.
+   */
+  async releaseForRun(organizationId: string, ref: ClaimSessionRef, leaseSlotId: string | null, repo?: string): Promise<{ released: ClaimView[]; kept: number }> {
+    if (repo !== undefined) {
+      const problem = claimRepoProblem(repo);
+      if (problem) throw new AppException(problem.code, problem.message, 400);
+    }
+    const rows = await this.claims.find({
+      where: {
+        organizationId,
+        hostId: ref.hostId,
+        backend: ref.backend,
+        sessionKey: ref.sessionKey,
+        expiresAt: MoreThan(new Date(this.now())),
+        ...(repo !== undefined ? { repoKey: claimRepoKey(repo) } : {}),
+      },
+    });
+    const mine = rows.filter((row) => leaseSlotId !== null && row.leaseSlotId === leaseSlotId);
+    if (mine.length === 0) return { released: [], kept: rows.length };
+    const labels = await this.hosts.labels([ref.hostId]);
+    await this.claims.delete({ id: In(mine.map((row) => row.id)) });
+    this.events.publishClaimsChanged(organizationId);
+    return { released: mine.map((row) => this.view(row, labels)), kept: rows.length - mine.length };
+  }
+
+  /**
+   * Leases ended (`AutomationSlots.onEnded`). The claims a run set under them went with their
+   * rows in the same statement (`ON DELETE CASCADE`), so there is nothing to delete here; this
+   * tells the screens of those organizations to read the claims again.
+   */
+  leasesEnded(rows: ReadonlyArray<{ kind: string; organizationId: string }>): void {
+    for (const scope of new Set(rows.filter((row) => row.kind === "lease").map((row) => row.organizationId))) this.events.publishClaimsChanged(scope);
   }
 
   /**

@@ -1,6 +1,7 @@
 import type { ClaimStage } from "@pdmux/core";
 import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
 
+import { AutomationSlot } from "../automation/automation-slot.entity";
 import { Host } from "../hosts/host.entity";
 
 /**
@@ -18,6 +19,9 @@ import { Host } from "../hosts/host.entity";
  * automation permissions and leases use), or a workflow run (`runId`, reserved for a later
  * phase; nothing writes it yet). The CHECK constraint holds that rule in the database.
  * `ownerName` is the session's name when the claim was last set, kept for display.
+ *
+ * A workflow run's `claim.set` writes a session's claim too, and then `leaseSlotId` names the
+ * lease the run held: the claim goes with that lease row (`AddClaimLeases1792850000000`).
  */
 @Entity("work_claims")
 @Check("CHK_work_claims_owner", `("hostId" IS NOT NULL AND "backend" IS NOT NULL AND "sessionKey" IS NOT NULL AND "runId" IS NULL) OR ("hostId" IS NULL AND "backend" IS NULL AND "sessionKey" IS NULL AND "runId" IS NOT NULL)`)
@@ -27,6 +31,7 @@ import { Host } from "../hosts/host.entity";
 @Index("IDX_work_claims_organization_repo", ["organizationId", "repoKey"])
 @Index("IDX_work_claims_expires", ["expiresAt"])
 @Index("IDX_work_claims_host", ["hostId"])
+@Index("IDX_work_claims_lease_slot", ["leaseSlotId"])
 export class WorkClaim {
   @PrimaryGeneratedColumn("uuid")
   id!: string;
@@ -51,6 +56,19 @@ export class WorkClaim {
   /** Reserved: a workflow run that owns the claim. No foreign key until a phase writes it. */
   @Column({ type: "uuid", nullable: true })
   runId!: string | null;
+
+  /**
+   * The lease row a workflow run held when its `claim.set` created this session's claim; null
+   * for a claim a person or a tool set. ⚠ THE CLAIM GOES WITH THAT ROW (`ON DELETE CASCADE`), so
+   * whichever path ends the lease ends the claim. Only creating the claim sets it: a claim that
+   * was there before the run keeps null, and stays when the lease ends.
+   */
+  @Column({ type: "uuid", nullable: true })
+  leaseSlotId!: string | null;
+
+  @ManyToOne(() => AutomationSlot, { onDelete: "CASCADE", nullable: true })
+  @JoinColumn({ name: "leaseSlotId" })
+  leaseSlot?: AutomationSlot | null;
 
   @Column({ type: "varchar", length: 255 })
   ownerName!: string;

@@ -20,6 +20,8 @@ const LOOKS: Readonly<Record<string, (config: Record<string, unknown>) => boolea
   "issue.find": () => true,
   // Reading changes nothing; saving writes files to a host, which a person would want to hear a run did.
   "issue.get": (config) => config.save === undefined,
+  // It compares the session's claims with the others and sets nothing.
+  "claim.check": () => true,
   // A command its author says only checks (`readOnly`); the engine cannot tell, so the author does.
   "host.exec": (config) => config.readOnly === true,
   // It asks a model for a verdict and changes nothing; it costs model usage, not state.

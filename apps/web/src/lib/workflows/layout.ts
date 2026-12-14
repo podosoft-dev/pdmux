@@ -323,7 +323,8 @@ function placeGraph(definition: WorkflowDefinition): Map<string, Point> {
  * no route and the canvas draws its usual curve.
  */
 export type EdgeRoute =
-  | { kind: "straight" }
+  /** `beside`: the label sits beside the line, on that side, clear of a sibling's run across. */
+  | { kind: "straight"; beside?: "left" | "right" }
   | { kind: "step"; y: number }
   | { kind: "detour"; y1: number; x: number; y2: number };
 
@@ -410,7 +411,37 @@ export function routeEdges(definition: WorkflowDefinition): Map<string, EdgeRout
     }
     routes.set(edge.id, best);
   }
+  besideSiblings(definition, byId, routes);
   return routes;
+}
+
+/** A label chip's height on a touch screen, the taller of the two. */
+const LABEL_HEIGHT = 36;
+
+/**
+ * A straight branch's label sits in the middle of its line, and that is the height where a
+ * branch of the same card that steps aside runs across. Both labels then sit on the same
+ * row and the wider one covers the other (a claim's "When nothing overlaps" and "When it
+ * overlaps", measured on 2026-12-14). The straight one moves beside its line, on the side
+ * the other does not go. A `success` line shows no label, only its "+", and stays on its line.
+ */
+function besideSiblings(definition: WorkflowDefinition, byId: ReadonlyMap<string, WorkflowNode>, routes: Map<string, EdgeRoute>): void {
+  for (const edge of definition.edges) {
+    if (edge.when === "success" || routes.get(edge.id)?.kind !== "straight") continue;
+    const source = byId.get(edge.from);
+    const target = byId.get(edge.to);
+    if (!source || !target) continue;
+    const middle = (source.position.y + NODE_HEIGHT + target.position.y) / 2;
+    for (const other of definition.edges) {
+      const sibling = routes.get(other.id);
+      const goesTo = byId.get(other.to);
+      if (other.from !== edge.from || !sibling || sibling.kind === "straight" || !goesTo) continue;
+      const across = sibling.kind === "step" ? sibling.y : sibling.y1;
+      if (Math.abs(across - middle) >= LABEL_HEIGHT) continue;
+      const right = sibling.kind === "detour" || goesTo.position.x > source.position.x;
+      routes.set(edge.id, { kind: "straight", beside: right ? "left" : "right" });
+    }
+  }
 }
 
 /** How far before its turn toward the target a label sits on a run across. */

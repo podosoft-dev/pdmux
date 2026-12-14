@@ -25,6 +25,7 @@ import {
 	ISSUE_STATUS_PATTERN,
 } from './issue-tracker.js';
 import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblems, ruleReadsRecord } from './session-check.js';
+import { CLAIM_LIMITS, CLAIM_STAGES, claimNameProblem, claimPathProblem, claimPathsProblem, claimRepoProblem } from './work-claims.js';
 import { templatePaths } from './workflow-template.js';
 import {
 	TASK_FIELD_PATTERN,
@@ -175,6 +176,12 @@ export interface WorkflowField {
 	max?: number;
 	/** Longest string, or most items. */
 	maxLength?: number;
+	/**
+	 * A template field whose rendered value has a shorter limit of its own (a claim's issue key):
+	 * the value's limit, which the editor names instead of `maxLength`. `maxLength` still bounds
+	 * the template as written, which may be longer than what it renders into.
+	 */
+	valueMax?: number;
 	values?: readonly string[];
 	pattern?: RegExp;
 }
@@ -294,7 +301,7 @@ export type CleanupWhen = (typeof CLEANUP_WHEN)[number];
  * The kinds a clean-up may hold after its entry. No approval (nobody is asked after the
  * end) and nothing that works on a session (the run gave its sessions back when it ended).
  */
-export const CLEANUP_STEP_TYPES: readonly string[] = ['host.exec', 'http.request', 'notify', 'condition', 'delay', 'issue.update'];
+export const CLEANUP_STEP_TYPES: readonly string[] = ['host.exec', 'http.request', 'notify', 'condition', 'delay', 'issue.update', 'claim.check'];
 
 /** The whole clean-up's time limit, in seconds: the default and the most a definition may ask for. */
 export const CLEANUP_TIMEOUT_SEC = { default: 300, min: 10, max: 1_800 } as const;
@@ -347,6 +354,18 @@ export const CONNECTION_NAME_PATTERN = /^[a-z][a-z0-9-]{0,47}$/;
 const HTTP_PATH_PATTERN = /^\/(?!\/)[^\\#\r\n\t]*$/;
 /** Nesting deeper than this is not a request body somebody wrote by hand. */
 const JSON_DEPTH = 16;
+
+/** A claim step's branches: nobody else claimed what it names, or somebody did. */
+export const CLAIM_BRANCHES = ['clear', 'overlap'] as const;
+
+/**
+ * A claim field's text as a definition holds it. A plain value is bounded by `CLAIM_LIMITS`;
+ * this leaves room for a template that renders into one.
+ */
+const CLAIM_TEMPLATE_MAX = 512;
+
+/** The most overlapping claims a claim step's output lists; `overlapCount` says how many there were. */
+export const CLAIM_STEP_OVERLAPS = 10;
 
 export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 	'trigger.manual': { trigger: true, session: false, fields: {} },
@@ -648,7 +667,47 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			comment: { kind: 'template', maxLength: ISSUE_COMMENT_MAX },
 		},
 	},
+	// ⚠ A CLAIM IS A SIGNAL, NOT A LOCK (`docs/CLAIMS.md`). These say what the run's session
+	// works on, as `pdmux-agent claim` does from inside one; nothing refuses, waits or stops
+	// because of a claim, and `overlap` is a branch to take, not a refusal. Plain values are
+	// checked here with the claim rules of `work-claims.ts` (`claimIssues`), rendered ones by
+	// the same rules when the step runs.
+	'claim.set': {
+		trigger: false,
+		session: true,
+		fields: {
+			session: { kind: 'sessionRef' },
+			repo: { kind: 'template', required: true, maxLength: CLAIM_TEMPLATE_MAX, valueMax: CLAIM_LIMITS.repo },
+			issue: { kind: 'template', maxLength: CLAIM_TEMPLATE_MAX, valueMax: CLAIM_LIMITS.issue },
+			branch: { kind: 'template', maxLength: CLAIM_TEMPLATE_MAX, valueMax: CLAIM_LIMITS.branch },
+			/** Empty: the whole repository. A pattern that renders empty is left out. */
+			paths: { kind: 'templates', maxLength: CLAIM_LIMITS.paths },
+			stage: { kind: 'enum', required: true, values: CLAIM_STAGES },
+		},
+		branches: () => [...CLAIM_BRANCHES],
+	},
+	'claim.check': {
+		trigger: false,
+		session: true,
+		fields: {
+			session: { kind: 'sessionRef' },
+			/** Empty: compares the session's own claims as they stand, and then takes no paths. */
+			repo: { kind: 'template', maxLength: CLAIM_TEMPLATE_MAX, valueMax: CLAIM_LIMITS.repo },
+			paths: { kind: 'templates', maxLength: CLAIM_LIMITS.paths },
+		},
+		branches: () => [...CLAIM_BRANCHES],
+	},
+	'claim.release': {
+		trigger: false,
+		session: true,
+		fields: {
+			session: { kind: 'sessionRef' },
+			/** Empty: every claim the run set on the session. */
+			repo: { kind: 'template', maxLength: CLAIM_TEMPLATE_MAX, valueMax: CLAIM_LIMITS.repo },
+		},
+	},
 };
+
 
 export const WORKFLOW_LIMITS = { nodes: 100, edges: 200, inputs: 32, name: 120, description: 2_000 } as const;
 
@@ -827,12 +886,37 @@ export function cleanupKindRefusal(type: string): string | null {
 	if (CLEANUP_STEP_TYPES.includes(type)) return null;
 	if (type === 'approval') return 'A clean-up cannot ask a person: it runs after the run has ended. Use notify to tell someone instead';
 	if (type === HANDOFF_TYPE) return 'A clean-up runs after the run has ended, so it cannot hand the run over. Use notify to tell someone instead';
+	// ⚠ THE RUN'S CLAIMS ARE GONE BY THEN. Its leases end with the run, before the clean-up starts,
+	// and a claim the run set ends with its lease: there is nothing to set it under, or to release.
+	if (type === 'claim.set') return 'A clean-up cannot set a claim: a claim needs the run\'s lease on the session, and the lease ended with the run. Use claim.check to compare instead';
+	if (type === 'claim.release') return 'A clean-up has no claim to release: the claims the run set ended with its lease on the session, before the clean-up started';
 	if (type.startsWith('session.') || type.startsWith('agent.') || type === 'lease.release') {
 		return type === 'agent.judge'
 			? `A clean-up runs ${CLEANUP_STEP_TYPES.join(', ')}; agent.judge is not one of them`
 			: 'A clean-up cannot use a session: the run gives its sessions back when it ends. Run a command on a host (host.exec with hostId) instead';
 	}
 	return `A clean-up runs ${CLEANUP_STEP_TYPES.join(', ')}; ${type} is not one of them`;
+}
+
+/**
+ * A clean-up step's `session`: required where the step reads a session, and then a
+ * `session.pick` of the run, never of the clean-up. The run gave the session back when it ended,
+ * so the step reads it by name only: `claim.check` compares its claims, with no lease.
+ */
+function cleanupSessionIssues(
+	node: WorkflowNode,
+	cleanup: ReadonlySet<string>,
+	byId: ReadonlyMap<string, WorkflowNode>,
+	path: string,
+	at: { nodeId: string },
+	issues: Issues,
+): void {
+	const named = node.config.session;
+	if (named === undefined) {
+		issues.add(`${path}.session`, 'SESSION_REF_REQUIRED', 'A clean-up step names the run\'s session.pick it reads (session): no pick runs in the clean-up', at);
+	} else if (typeof named === 'string' && (byId.get(named)?.type !== 'session.pick' || cleanup.has(named))) {
+		issues.add(`${path}.session`, 'SESSION_REF_INVALID', `${named} is not a session.pick of the run`, at);
+	}
 }
 
 /** A graph as the run reads it: its nodes, its drawn edges and the default branches it declares. */
@@ -1789,6 +1873,10 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 			// No session reaches a clean-up (CLEANUP_KIND says so for the session kinds), so a command names its host.
 			if (node.type === 'host.exec' && node.config.hostId === undefined) {
 				issues.add(`${path}.hostId`, 'CLEANUP_HOST_REQUIRED', 'A clean-up command names its host (hostId): the run gives its sessions back before the clean-up starts', at);
+			} else if (cleanupKindRefusal(node.type) === null && (spec.session || node.config.session !== undefined)) {
+				// No pick runs in a clean-up, so a step that reads a session names one of the run's; a
+				// kind the clean-up refuses has already been told so (CLEANUP_KIND).
+				cleanupSessionIssues(node, cleanup, byId, path, at, issues);
 			}
 		} else if (spec.session || grants || savesToSession(node) || (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId === undefined)) {
 			const named = node.config.session;
@@ -1821,6 +1909,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (node.type === 'http.request' && node.config.body !== undefined && !httpMethodHasBody(node.config.method)) {
 			issues.add(`${path}.body`, 'HTTP_BODY_NOT_ALLOWED', `${String(node.config.method)} sends no body`, at);
 		}
+		if (node.type.startsWith('claim.')) claimIssues(node, path, at, issues);
 		if (node.type === 'issue.update') issueUpdateIssues(node.config, path, at, issues);
 		if (node.type === 'issue.find' && typeof node.config.jql === 'string' && /\border\s+by\b/i.test(node.config.jql)) {
 			issues.add(`${path}.jql`, 'ISSUE_QUERY_ORDER', 'The node orders the matches itself (order); leave ORDER BY out of the JQL', at);
@@ -1891,6 +1980,40 @@ function checkSinceIssues(
 	if (mine !== null && sessionNodeOf(graph, step) !== mine) {
 		issues.add(`${path}.since`, 'CHECK_SINCE_INVALID', `${since} works on another session`, at);
 	}
+}
+
+/** A value with no `{{ … }}` in it: what it says now is what the step will use. */
+function plainText(value: unknown): value is string {
+	return typeof value === 'string' && !value.includes('{{');
+}
+
+/**
+ * What the claim rules of `work-claims.ts` refuse in a claim step's plain values, under the
+ * field that holds them. A value with a template is the step's to check once rendered.
+ */
+function claimIssues(node: WorkflowNode, path: string, at: { nodeId: string }, issues: Issues): void {
+	const { repo, issue, branch, paths } = node.config;
+	if (plainText(repo)) {
+		const problem = claimRepoProblem(repo);
+		if (problem) issues.add(`${path}.repo`, problem.code, problem.message, at);
+	}
+	for (const [name, value] of [['issue', issue], ['branch', branch]] as const) {
+		const problem = plainText(value) ? claimNameProblem(name, value) : null;
+		if (problem) issues.add(`${path}.${name}`, problem.code, problem.message, at);
+	}
+	if (!Array.isArray(paths)) return;
+	if (node.type === 'claim.check' && repo === undefined && paths.length > 0) {
+		issues.add(`${path}.paths`, 'CLAIM_PATHS_NEED_REPO', 'Paths are compared within a repository; name it, or leave both empty to compare the session\'s own claims', at);
+	}
+	if (paths.every(plainText)) {
+		const problem = claimPathsProblem(paths);
+		if (problem) issues.add(problem.index === undefined ? `${path}.paths` : `${path}.paths[${problem.index}]`, problem.code, problem.message, at);
+		return;
+	}
+	paths.forEach((pattern, index) => {
+		const message = plainText(pattern) ? claimPathProblem(pattern) : null;
+		if (message) issues.add(`${path}.paths[${index}]`, 'CLAIM_PATH_INVALID', message, at);
+	});
 }
 
 /** What is wrong with an `issue.update` as a whole: it changes nothing, or adds and removes one label. */

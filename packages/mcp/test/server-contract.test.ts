@@ -929,6 +929,53 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     expect(said("workflow_approval_decide")).toMatch(/Past its time limit an approval takes no answer \(APPROVAL_TIMED_OUT\)/);
   });
 
+  it("[TC-PDMCP-143] tells the model how a run's session claims work, and that the claim blocks nothing", async () => {
+    const { client } = await connectFleet("operate");
+    const tools = (await client.listTools()).tools;
+    const create = JSON.stringify(tools.find((tool) => tool.name === "workflow_create"));
+    expect(create).toMatch(/claim\.set \(session: the pick's id; repo, issue, branch, paths, stage plan\|implement\|review\|merge; templates allowed\)/);
+    expect(create).toMatch(/takes its overlap branch when another claim in the organization overlaps, clear otherwise; the claim is set either way and nothing is ever blocked/);
+    expect(create).toMatch(/adopted \(true when the session already had this claim: the run updates it and leaves it\)/);
+    expect(create).toMatch(/claim\.release \(repo, or none\) releases the claims the run set and succeeds when there are none/);
+    expect(create).toMatch(/A claim the run set ends with its lease: lease\.release, the run's end, expiry or the session's end/);
+    // The same document is what workflow_update takes.
+    expect(JSON.stringify(tools.find((tool) => tool.name === "workflow_update"))).toMatch(/claim\.check \(repo and paths, or neither for the session's own claims\)/);
+  });
+
+  it("[TC-PDMCP-144] passes a document with claim steps through unchanged, both ways", async () => {
+    const document = {
+      schema: "pdmux.workflow/v1",
+      name: "claims",
+      inputs: [{ key: "repo", label: "Repository", type: "text" }],
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+        { id: "pick", type: "session.pick", config: { want: "shell" }, position: { x: 0, y: 110 } },
+        { id: "claim", type: "claim.set", config: { session: "pick", repo: "{{ inputs.repo }}", issue: "PD-7", branch: "fix/x", paths: ["src/**"], stage: "review" }, position: { x: 0, y: 220 } },
+        { id: "look", type: "claim.check", config: { session: "pick" }, position: { x: 0, y: 330 } },
+        { id: "drop", type: "claim.release", config: { session: "pick", repo: "acme/app" }, position: { x: 0, y: 440 } },
+      ],
+      edges: [
+        { id: "e1", from: "start", to: "pick", when: "success" },
+        { id: "e2", from: "pick", to: "claim", when: "success" },
+        { id: "e3", from: "claim", to: "look", when: "clear" },
+        { id: "e4", from: "claim", to: "drop", when: "overlap" },
+      ],
+    };
+    const gateway = fakeFleetGateway();
+    const sent: unknown[] = [];
+    gateway.workflowUpdate = (workflowId, input) => (sent.push(input), Promise.resolve({ id: workflowId }));
+    gateway.workflowExport = () => Promise.resolve(structuredClone(document));
+    const server = createPdmuxMcpServer({ mode: "fleet", gateway, scopeLabel: "my fleet", origin: "https://pdmux.example.test", tier: "operate" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "contract", version: "1.0.0" });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const exported = body(await client.callTool({ name: "workflow_export", arguments: { workflowId: "w1" } }));
+    expect(exported).toEqual(document);
+    const updated = await client.callTool({ name: "workflow_update", arguments: { workflowId: "w1", definition: exported } });
+    expect(updated.isError).toBeFalsy();
+    expect(sent).toEqual([{ definition: document }]);
+  });
+
   it("[TC-PDMCP-105] says a run that waits for its start approval waits for a person, and where", async () => {
     const { client } = await connectFleet("operate");
     const gated = body(await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "gated" } }));
@@ -992,7 +1039,8 @@ describe("[TC-PDMCP-114] the workflow tools tell an AI about the clean-up after 
     const describe = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";
     const definition = JSON.stringify(tools.find((tool) => tool.name === "workflow_create")?.inputSchema);
     expect(definition).toMatch(/one clean-up entry \(type cleanup\.start; config when: failed, cancelled or both/);
-    expect(definition).toMatch(/host\.exec with its hostId, http\.request, notify, condition, delay or issue\.update only/);
+    expect(definition).toMatch(/host\.exec with its hostId, http\.request, notify, condition, delay, issue\.update .* or claim\.check \(session: one of the run's session\.pick ids\) only/);
+    expect(definition).toMatch(/claims end with its lease before the clean-up, so claim\.set and claim\.release are refused there/);
     expect(definition).toMatch(/\{\{ end\.status \}\}, \{\{ end\.code \}\}, \{\{ end\.message \}\} and \{\{ end\.nodeId \}\}/);
     expect(describe("workflow_run_get")).toMatch(/cleanup\.status says how the clean-up .* without changing the run's status; steps with cleanup: true/);
     expect(describe("workflow_step_retry")).toMatch(/CLEANUP_RAN/);

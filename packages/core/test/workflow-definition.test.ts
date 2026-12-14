@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerKeys, approvalGrants, approvalTiming, APPROVAL_MINUTES_MAX, APPROVAL_REMINDERS_MAX, APPROVAL_TIMEOUT_BRANCH, asksBeforeNothing, nextApprovalReminder, LEASE_GRANT_PATTERN, LEASE_GRANTS_MAX, WORKFLOW_ANSWER_KEY_LIMIT, approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
+import { answerKeys, approvalGrants, CLAIM_BRANCHES, approvalTiming, APPROVAL_MINUTES_MAX, APPROVAL_REMINDERS_MAX, APPROVAL_TIMEOUT_BRANCH, asksBeforeNothing, nextApprovalReminder, LEASE_GRANT_PATTERN, LEASE_GRANTS_MAX, WORKFLOW_ANSWER_KEY_LIMIT, approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
 
 const at = { x: 0, y: 0 };
 
@@ -616,5 +616,84 @@ describe('[TC-PDFLOW-248] reminders go out on their schedule, at most their coun
 		// The one sent on return is the first; the second is a spacing after it, not on its old schedule.
 		expect(nextApprovalReminder({ ...reminders, times: 5 }, start, 1, back)).toBe(back + 20 * minute);
 		expect(nextApprovalReminder({ ...reminders, times: 5 }, start, 1, back)! > back).toBe(true);
+	});
+});
+
+/** start → pick → set → check → release, with `config` merged into one of them. */
+function claiming(change: Partial<Record<'set' | 'check' | 'release', Record<string, unknown>>> = {}): Record<string, unknown> {
+	return {
+		schema: WORKFLOW_SCHEMA,
+		name: 'Claims',
+		inputs: [{ key: 'repo', label: 'Repository', type: 'text' }],
+		nodes: [
+			{ id: 'start', type: 'trigger.manual', config: {}, position: at },
+			{ id: 'pick', type: 'session.pick', config: { want: 'shell' }, position: at },
+			{ id: 'set', type: 'claim.set', config: { repo: 'acme/app', issue: 'PD-1', branch: 'fix/sort', paths: ['src/**'], stage: 'implement', ...change.set }, position: at },
+			{ id: 'check', type: 'claim.check', config: { ...change.check }, position: at },
+			{ id: 'release', type: 'claim.release', config: { ...change.release }, position: at },
+		],
+		edges: [
+			{ id: 'e1', from: 'start', to: 'pick', when: 'success' },
+			{ id: 'e2', from: 'pick', to: 'set', when: 'success' },
+			{ id: 'e3', from: 'set', to: 'check', when: 'clear' },
+			{ id: 'e4', from: 'set', to: 'check', when: 'overlap' },
+			{ id: 'e5', from: 'check', to: 'release', when: 'success' },
+		],
+	};
+}
+
+describe('[TC-PDFLOW-296] the claim steps work on a picked session and branch on overlap', () => {
+	it('[TC-PDFLOW-296] a set and a check branch clear or overlap; a release has only success and failure', () => {
+		const parsed = parseWorkflow(claiming());
+		expect(parsed.ok ? [] : parsed.issues).toEqual([]);
+		const nodes = (parsed as { definition: WorkflowDefinition }).definition.nodes;
+		const node = (id: string) => nodes.find((candidate) => candidate.id === id)!;
+		expect(edgeConditions(node('set'))).toEqual(['success', 'failure', ...CLAIM_BRANCHES]);
+		expect(edgeConditions(node('check'))).toEqual(['success', 'failure', 'clear', 'overlap']);
+		expect(edgeConditions(node('release'))).toEqual(['success', 'failure']);
+	});
+
+	it('[TC-PDFLOW-296] each names a session pick before it, and a set needs a repository and a stage', () => {
+		const alone = claiming();
+		(alone.nodes as Record<string, unknown>[]).splice(1, 1);
+		(alone.edges as Record<string, unknown>[]).splice(0, 2, { id: 'e1', from: 'start', to: 'set', when: 'success' });
+		expect(issuesOf(alone).map((issue) => [issue.code, issue.nodeId])).toEqual([
+			['SESSION_REF_REQUIRED', 'set'],
+			['SESSION_REF_REQUIRED', 'check'],
+			['SESSION_REF_REQUIRED', 'release'],
+		]);
+		const bare = issuesOf(claiming({ set: { repo: undefined, stage: undefined } })).map((issue) => [issue.code, issue.path]);
+		expect(bare).toEqual([['FIELD_REQUIRED', 'nodes[2].config.repo'], ['FIELD_REQUIRED', 'nodes[2].config.stage']]);
+		expect(issuesOf(claiming({ set: { stage: 'ship' } })).map((issue) => issue.code)).toEqual(['FIELD_INVALID']);
+	});
+});
+
+describe('[TC-PDFLOW-297] a claim step\'s plain values are held to the claim rules; templates wait for the run', () => {
+	const codes = (value: unknown) => issuesOf(value).map((issue) => [issue.code, issue.path]);
+
+	it('[TC-PDFLOW-297] refuses a remote with a password, a long key or branch, and a pattern outside the dialect', () => {
+		expect(codes(claiming({ set: { repo: 'https://x-access-token:abc@github.com/acme/app' } }))).toEqual([['CLAIM_REPO_INVALID', 'nodes[2].config.repo']]);
+		expect(codes(claiming({ release: { repo: 'git@github.com:acme/app' } }))).toEqual([['CLAIM_REPO_INVALID', 'nodes[4].config.repo']]);
+		expect(codes(claiming({ set: { issue: 'K'.repeat(65) } }))).toEqual([['CLAIM_ISSUE_INVALID', 'nodes[2].config.issue']]);
+		expect(codes(claiming({ set: { issue: 'K'.repeat(64), branch: 'b'.repeat(200) } }))).toEqual([]);
+		expect(codes(claiming({ set: { branch: 'b'.repeat(201) } }))).toEqual([['CLAIM_BRANCH_INVALID', 'nodes[2].config.branch']]);
+		expect(codes(claiming({ set: { paths: ['src/**', '/etc/passwd'] } }))).toEqual([['CLAIM_PATH_INVALID', 'nodes[2].config.paths[1]']]);
+		expect(codes(claiming({ check: { repo: 'acme/app', paths: ['a**b'] } }))).toEqual([['CLAIM_PATH_INVALID', 'nodes[3].config.paths[0]']]);
+		// The segment bound counts all the patterns together, as a claim does.
+		expect(codes(claiming({ set: { paths: Array.from({ length: 50 }, () => Array.from({ length: 11 }, () => 'd').join('/')) } }))).toEqual([['CLAIM_PATHS_TOO_MANY', 'nodes[2].config.paths']]);
+	});
+
+	it('[TC-PDFLOW-297] a value with a template is checked once rendered, and a plain pattern beside one still is', () => {
+		// Longer than an issue key as written, and not a pattern of the dialect: only rendered they are.
+		const long = '{{ inputs.repo }}-{{ inputs.repo }}-{{ inputs.repo }}-{{ inputs.repo }}';
+		const templated = claiming({ set: { repo: '{{ inputs.repo }}', issue: long, branch: `${long}${long}${long}`, paths: ['/{{ inputs.repo }}', 'lib/**'] } });
+		expect(codes(templated)).toEqual([]);
+		expect(codes(claiming({ set: { paths: ['{{ inputs.repo }}', '../up'] } }))).toEqual([['CLAIM_PATH_INVALID', 'nodes[2].config.paths[1]']]);
+	});
+
+	it('[TC-PDFLOW-297] a check compares paths within a repository it names, or the session\'s own claims with neither', () => {
+		expect(codes(claiming({ check: { paths: ['src/**'] } }))).toEqual([['CLAIM_PATHS_NEED_REPO', 'nodes[3].config.paths']]);
+		expect(codes(claiming({ check: { repo: 'acme/app', paths: ['src/**'] } }))).toEqual([]);
+		expect(codes(claiming({ check: {} }))).toEqual([]);
 	});
 });

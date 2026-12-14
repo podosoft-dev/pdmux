@@ -5,7 +5,10 @@ import { getMetadataArgsStorage, type QueryRunner } from "typeorm";
 import { AppException } from "../common/app-exception";
 import { NOTICE_COPY } from "../notifications/notice-copy";
 import { Host } from "../hosts/host.entity";
+import { AutomationSlot } from "../automation/automation-slot.entity";
+import { AutomationSlots } from "../automation/automation-slots";
 import { AddWorkClaims1792750000000 } from "../migrations/1792750000000-AddWorkClaims";
+import { AddClaimLeases1792850000000 } from "../migrations/1792850000000-AddClaimLeases";
 import { claimOverlapKey } from "./claim-notices";
 import { CLAIMS_PER_ORGANIZATION, HEARTBEAT_SESSIONS_MAX, type ClaimCompare, type ClaimSessionRef } from "./claims.service";
 import {
@@ -54,6 +57,7 @@ describe("[TC-PDCOORD-007] the migration builds the table the entity declares", 
     const queries: string[] = [];
     const runner = { query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])) } as unknown as QueryRunner;
     await new AddWorkClaims1792750000000().up(runner);
+    await new AddClaimLeases1792850000000().up(runner);
     const sql = queries.join("\n");
     const created = [...sql.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g)].map((match) => match[1] ?? "").sort();
     const declared = getMetadataArgsStorage().indices.filter((index) => index.target === WorkClaim).map((index) => index.name ?? "").sort();
@@ -65,8 +69,30 @@ describe("[TC-PDCOORD-007] the migration builds the table the entity declares", 
     // Names only: no column for a description, a note or a file's content.
     const columns = [...sql.matchAll(/^\s+"(\w+)" /gm)].map((match) => match[1]);
     expect(columns).toEqual(["id", "organizationId", "hostId", "backend", "sessionKey", "runId", "ownerName", "repo", "repoKey", "issue", "branch", "paths", "stage", "revision", "createdAt", "updatedAt", "expiresAt"]);
+    expect(sql).toContain('ADD COLUMN "leaseSlotId" uuid');
     await new AddWorkClaims1792750000000().down(runner);
     expect(queries.at(-1)).toBe('DROP TABLE "work_claims"');
+  });
+
+  it("[TC-PDCOORD-054] adds the lease a run's claim goes with, removed with its row, and takes it away again", async () => {
+    const queries: string[] = [];
+    const runner = { query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])) } as unknown as QueryRunner;
+    await new AddClaimLeases1792850000000().up(runner);
+    expect(queries).toEqual([
+      'ALTER TABLE "work_claims" ADD COLUMN "leaseSlotId" uuid',
+      'ALTER TABLE "work_claims" ADD CONSTRAINT "FK_work_claims_lease_slot" FOREIGN KEY ("leaseSlotId") REFERENCES "automation_slots"("id") ON DELETE CASCADE',
+      'CREATE INDEX "IDX_work_claims_lease_slot" ON "work_claims" ("leaseSlotId")',
+    ]);
+    // The entity declares the same rule, so a database built from it (SQLite here) holds it too.
+    const relation = getMetadataArgsStorage().relations.find((entry) => entry.target === WorkClaim && entry.propertyName === "leaseSlot");
+    expect(relation?.options).toMatchObject({ onDelete: "CASCADE", nullable: true });
+    queries.length = 0;
+    await new AddClaimLeases1792850000000().down(runner);
+    expect(queries).toEqual([
+      'DROP INDEX "IDX_work_claims_lease_slot"',
+      'ALTER TABLE "work_claims" DROP CONSTRAINT "FK_work_claims_lease_slot"',
+      'ALTER TABLE "work_claims" DROP COLUMN "leaseSlotId"',
+    ]);
   });
 });
 
@@ -422,5 +448,154 @@ describe("[TC-PDCOORD-027] the list compares a pair of claims once per pair of r
     expect(await count()).toBe(0);
     await h.service.set(ORG, refs[3] as ClaimSessionRef, { repo: "org/app", paths: ["docs/x.md"], stage: "plan" });
     expect(await count()).toBe(3);
+  });
+});
+
+/** A live lease row on `ref`, as the dispatch service takes one; its holder id is the lease's id. */
+async function leaseOn(h: ClaimsHarness, ref: ClaimSessionRef, organizationId = ORG): Promise<{ slots: AutomationSlots; holderId: string; slotId: string }> {
+  const slots = new AutomationSlots(h.db, h.db.getRepository(AutomationSlot), () => h.clock.now, () => undefined);
+  const holderId = crypto.randomUUID();
+  await slots.claim([{ resource: `lease:${ref.hostId}/${ref.backend}/${ref.sessionKey}`, organizationId, hostId: ref.hostId, kind: "lease", holderId, expiresAt: new Date(h.clock.now + 3_600_000) }]);
+  const slot = await slots.byHolder(holderId, "lease");
+  if (!slot) throw new Error("no lease");
+  return { slots, holderId, slotId: slot.id };
+}
+
+describe("[TC-PDCOORD-055] a claim a run creates goes with the run's lease row", () => {
+  it("[TC-PDCOORD-055] keeps the lease on the row, and the database removes the claim with the lease", async () => {
+    const h = await harness();
+    await h.report(HOST_A, [tmux("$3", "w3")]);
+    const lease = await leaseOn(h, A3);
+    const set = await h.service.setForRun(ORG, A3, { repo: "acme/app", paths: ["src/**"], stage: "implement" }, lease.slotId);
+    expect(set).toMatchObject({ created: true, adopted: false, claim: { repo: "acme/app", owner: { name: "w3", runId: null } } });
+    expect((await h.rows()).map((row) => row.leaseSlotId)).toEqual([lease.slotId]);
+    // A second set under the same lease is the run's own claim again, not one it found.
+    expect(await h.service.setForRun(ORG, A3, { repo: "acme/app", paths: ["src/**"], stage: "review" }, lease.slotId)).toMatchObject({ created: false, adopted: false, changed: true });
+    // Any path that ends the lease deletes its row; nothing here deletes the claim.
+    await lease.slots.release(lease.holderId);
+    expect(await h.rows()).toEqual([]);
+  });
+
+  it("[TC-PDCOORD-055] a lease that ended before the set refuses it, and stores nothing", async () => {
+    const h = await harness();
+    await h.report(HOST_A, [tmux("$3", "w3")]);
+    const lease = await leaseOn(h, A3);
+    await lease.slots.release(lease.holderId);
+    expect(await refusal(h.service.setForRun(ORG, A3, { repo: "acme/app", stage: "plan" }, lease.slotId))).toMatchObject({ code: "CLAIM_NO_LEASE", status: 409 });
+    expect(await refusal(h.service.setForRun(ORG, A3, { repo: "acme/app", stage: "plan" }, null))).toMatchObject({ code: "CLAIM_NO_LEASE", status: 409 });
+    expect(await h.rows()).toEqual([]);
+  });
+
+  it("[TC-PDCOORD-055] a set that meets a lease ending under it reads the claim again", async () => {
+    const h = await harness();
+    await h.report(HOST_A, [tmux("$3", "w3")]);
+    const repository = h.db.getRepository(WorkClaim);
+    const save = repository.save.bind(repository);
+    let failed = 0;
+    // As the database answers when the run's lease row went between the read and the write.
+    (repository as unknown as { save: unknown }).save = async (...args: Parameters<typeof save>) => {
+      if (failed++ === 0) throw Object.assign(new Error("FOREIGN KEY constraint failed"), { code: "SQLITE_CONSTRAINT_FOREIGNKEY" });
+      return save(...args);
+    };
+    expect(await h.service.set(ORG, A3, { repo: "acme/app", stage: "plan" })).toMatchObject({ created: true });
+    expect(failed).toBe(2);
+  });
+});
+
+describe("[TC-PDCOORD-056] a claim that was there before the run stays its owner's", () => {
+  it("[TC-PDCOORD-056] is updated and said to be found, keeps no lease, and outlives it; a run's release leaves it", async () => {
+    const h = await harness();
+    await h.report(HOST_A, [tmux("$3", "w3")]);
+    await h.service.set(ORG, A3, { repo: "acme/app", issue: "PD-1", paths: ["docs/**"], stage: "plan" });
+    const lease = await leaseOn(h, A3);
+    const set = await h.service.setForRun(ORG, A3, { repo: "ACME/app", issue: "PD-1", paths: ["src/**"], stage: "implement" }, lease.slotId);
+    expect(set).toMatchObject({ created: false, changed: true, adopted: true, claim: { paths: ["src/**"], stage: "implement", revision: 2 } });
+    expect((await h.rows()).map((row) => row.leaseSlotId)).toEqual([null]);
+    expect(await h.service.releaseForRun(ORG, A3, lease.slotId)).toEqual({ released: [], kept: 1 });
+    await lease.slots.release(lease.holderId);
+    expect((await h.rows()).map((row) => [row.repo, row.stage])).toEqual([["ACME/app", "implement"]]);
+  });
+});
+
+describe("[TC-PDCOORD-057] a run releases only what it set, on the session it names", () => {
+  it("[TC-PDCOORD-057] releases the run's claims, on one repository when named, and counts the ones it leaves", async () => {
+    const h = await harness();
+    await h.report(HOST_A, [tmux("$3", "w3")]);
+    await h.report(HOST_B, [tmux("$5", "w5")]);
+    const lease = await leaseOn(h, A3);
+    await h.service.setForRun(ORG, A3, { repo: "acme/app", stage: "implement" }, lease.slotId);
+    await h.service.setForRun(ORG, A3, { repo: "acme/web", stage: "implement" }, lease.slotId);
+    await h.service.set(ORG, A3, { repo: "acme/docs", stage: "plan" });
+    await h.service.set(ORG, B5, { repo: "acme/app", stage: "plan" });
+    h.published.length = 0;
+    const one = await h.service.releaseForRun(ORG, A3, lease.slotId, "acme/web");
+    expect([one.released.map((claim) => claim.repo), one.kept]).toEqual([["acme/web"], 0]);
+    expect(h.published).toEqual([ORG]);
+    const rest = await h.service.releaseForRun(ORG, A3, lease.slotId);
+    expect([rest.released.map((claim) => claim.repo), rest.kept]).toEqual([["acme/app"], 1]);
+    // No lease, nothing of the run's: the claims went with it.
+    expect(await h.service.releaseForRun(ORG, A3, null)).toEqual({ released: [], kept: 1 });
+    expect((await h.rows()).map((row) => [row.repo, row.sessionKey])).toEqual([["acme/app", "$5"], ["acme/docs", "$3"]]);
+    // Another organization's session is not this one's to name.
+    expect(await h.service.releaseForRun(OTHER_ORG, A3, lease.slotId)).toEqual({ released: [], kept: 0 });
+    expect(await refusal(h.service.releaseForRun(ORG, A3, lease.slotId, "git@github.com:acme/app"))).toMatchObject({ code: "CLAIM_REPO_INVALID" });
+  });
+
+  it("[TC-PDCOORD-057] lists the session's own claims with what each overlaps now, in its organization only", async () => {
+    const h = await harness();
+    await h.report(HOST_A, [tmux("$3", "w3")]);
+    await h.report(HOST_B, [tmux("$5", "w5")]);
+    await h.report(HOST_X, [tmux("$9", "w9")]);
+    await h.service.set(ORG, A3, { repo: "acme/app", paths: ["src/**"], stage: "implement" });
+    await h.service.set(ORG, A3, { repo: "acme/web", stage: "plan" });
+    await h.service.set(ORG, B5, { repo: "acme/app", paths: ["src/lib/**"], stage: "review" });
+    await h.service.set(OTHER_ORG, { hostId: HOST_X, backend: "tmux", sessionKey: "$9" }, { repo: "acme/app", stage: "plan" });
+    const current = await h.service.current(ORG, A3);
+    expect(current.map((entry) => [entry.claim.repo, entry.overlaps.map((overlap) => [overlap.owner.name, overlap.owner.hostLabel])])).toEqual([
+      ["acme/app", [["w5", "build-02"]]],
+      ["acme/web", []],
+    ]);
+    expect(await h.service.current(OTHER_ORG, A3)).toEqual([]);
+    // A claim whose lifetime ended is not the session's any more, swept or not.
+    await h.service.set(ORG, A3, { repo: "acme/old", stage: "plan", ttlSec: 60 });
+    const lease = await leaseOn(h, A3);
+    await h.service.setForRun(ORG, A3, { repo: "acme/run", stage: "plan", ttlSec: 60 }, lease.slotId);
+    h.clock.now += 61_000;
+    expect((await h.service.current(ORG, A3)).map((entry) => entry.claim.repo)).toEqual(["acme/app", "acme/web"]);
+    expect(await h.service.releaseForRun(ORG, A3, lease.slotId)).toEqual({ released: [], kept: 2 });
+  });
+});
+
+describe("[TC-PDCOORD-058] the screens hear that a lease ended, whichever path ended it", () => {
+  it("[TC-PDCOORD-058] the slot store reports released, expired and lapsed rows, and only leases reach the claims", async () => {
+    const h = await harness();
+    const slots = new AutomationSlots(h.db, h.db.getRepository(AutomationSlot), () => h.clock.now, () => undefined);
+    const heard: string[][] = [];
+    slots.onEnded((rows) => {
+      heard.push(rows.map((row) => row.resource));
+      h.service.leasesEnded(rows);
+    });
+    const take = (resource: string, kind: "lease" | "dispatch", organizationId = ORG) =>
+      slots.claim([{ resource, organizationId, hostId: HOST_A, kind, holderId: crypto.randomUUID(), expiresAt: new Date(h.clock.now + 60_000) }]);
+    await take("lease:a/tmux/$1", "lease");
+    await take("session:a/tmux/$2", "dispatch", OTHER_ORG);
+    await slots.release((await slots.holder("lease:a/tmux/$1"))?.holderId ?? "");
+    expect(heard).toEqual([["lease:a/tmux/$1"]]);
+    expect(h.published).toEqual([ORG]);
+    // A dispatch slot is not a lease: it ends, and no screen is told about claims.
+    await slots.release((await slots.holder("session:a/tmux/$2"))?.holderId ?? "");
+    expect(heard.at(-1)).toEqual(["session:a/tmux/$2"]);
+    expect(h.published).toEqual([ORG]);
+    await take("lease:a/tmux/$3", "lease", OTHER_ORG);
+    h.clock.now += 120_000;
+    await slots.expire();
+    expect(heard.at(-1)).toEqual(["lease:a/tmux/$3"]);
+    expect(h.published).toEqual([ORG, OTHER_ORG]);
+    await take("lease:a/tmux/$4", "lease");
+    h.clock.now += 120_000;
+    // A take of an expired resource clears it first, and that is an end too.
+    await take("lease:a/tmux/$4", "lease");
+    expect(heard.at(-1)).toEqual(["lease:a/tmux/$4"]);
+    expect(h.published).toEqual([ORG, OTHER_ORG, ORG]);
   });
 });

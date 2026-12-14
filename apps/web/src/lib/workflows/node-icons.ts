@@ -3,10 +3,13 @@ import BellIcon from "@lucide/svelte/icons/bell";
 import BotIcon from "@lucide/svelte/icons/bot";
 import BrushCleaningIcon from "@lucide/svelte/icons/brush-cleaning";
 import ClockIcon from "@lucide/svelte/icons/clock";
+import FlagIcon from "@lucide/svelte/icons/flag";
+import FlagOffIcon from "@lucide/svelte/icons/flag-off";
 import KeyboardIcon from "@lucide/svelte/icons/keyboard";
 import ListChecksIcon from "@lucide/svelte/icons/list-checks";
 import GitBranchIcon from "@lucide/svelte/icons/git-branch";
 import ScaleIcon from "@lucide/svelte/icons/scale";
+import ScanSearchIcon from "@lucide/svelte/icons/scan-search";
 import GlobeIcon from "@lucide/svelte/icons/globe";
 import HandHelpingIcon from "@lucide/svelte/icons/hand-helping";
 import HourglassIcon from "@lucide/svelte/icons/hourglass";
@@ -55,6 +58,9 @@ export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   "issue.update": TicketCheckIcon,
   "cleanup.start": BrushCleaningIcon,
   repeat: RepeatIcon,
+  "claim.set": FlagIcon,
+  "claim.check": ScanSearchIcon,
+  "claim.release": FlagOffIcon,
 };
 
 export function nodeIcon(type: string): NodeIcon {
