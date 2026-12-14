@@ -236,7 +236,23 @@ func (s *HookStore) Write(key string, record HookRecord) error {
 // atMs (Unix milliseconds), keeping what the previous record of the same run
 // still says: the time of the last prompt, and a question that this event is
 // part of the same wait for.
+//
+// ⚠ TWO HOOKS OF ONE TERMINAL CAN RUN AT ONCE (a prompt and the event before
+// it), and each reads, changes and replaces the record. Without the lock the
+// second replace put back a record that never saw the first one's mark: 157 of
+// 300 tries lost a prompt mark. The lock is waited on for hookLockWait at most,
+// as the CLI runs a hook under a 3 s timeout; past that the write goes ahead
+// unlocked, as it did before.
 func (s *HookStore) Apply(key, adapter string, update HookUpdate, pid int, atMs int64) error {
+	if _, err := s.path(key); err != nil {
+		return err
+	}
+	if err := s.ensure(); err != nil {
+		return err
+	}
+	if unlock, err := s.lock(key, hookLockWait); err == nil {
+		defer unlock()
+	}
 	record := HookRecord{
 		Adapter: adapter, State: update.State, Event: update.Event, At: atMs,
 		PID: pid, Model: update.Model, Effort: update.Effort, Ended: update.Ended,
@@ -277,6 +293,21 @@ func holdsAskFor(record HookRecord, update HookUpdate) bool {
 		return false
 	}
 	return record.AskID == "" || update.AskID == "" || record.AskID == update.AskID
+}
+
+// hookLockWait bounds how long a hook waits on another hook's lock. A hook
+// holds it for the milliseconds a read and a rename take, and the CLI kills a
+// hook that runs 3 s (hookTimeoutSeconds in internal/cli), which frees its lock.
+const hookLockWait = time.Second
+
+// lockPath is the file a terminal's hooks lock, beside its record. It is never
+// replaced: the record is, by a rename, and a lock on it would be on a file the
+// next reader no longer opens.
+func (s *HookStore) lockPath(key string) (string, error) {
+	if _, err := s.path(key); err != nil {
+		return "", err
+	}
+	return filepath.Join(s.Dir, key+".lock"), nil
 }
 
 // Remove drops a terminal's record, as when its CLI ends.

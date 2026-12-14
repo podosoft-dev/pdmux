@@ -91,10 +91,12 @@ type Options struct {
 	// way) and nothing may be concluded from it. nil uses the host's tmux, but
 	// only with the real Spawn, for the same reason as Tmux.
 	TmuxSessions func() (sessions map[string]string, ok bool)
-	// Typed hears a person type into a session through a viewer: what
-	// session.Typing counts. id is a tmux session's `$id`, and "" for a native
-	// session, whose engine stamps the key itself. nil hears nothing.
-	Typed           func(tmuxID string, at time.Time)
+	// Typed hears a person type into a tmux session through a viewer, by the
+	// session's `$id`: what session.Typing counts. nil hears nothing.
+	Typed func(tmuxID string, at time.Time)
+	// NativeTyped hears the same for a native session, by its id. The engine
+	// stamps the key itself; this only tells the agent. nil hears nothing.
+	NativeTyped     func(sessionID string, at time.Time)
 	FlushInterval   time.Duration
 	MaxPendingBytes int
 	MaxTerminals    int
@@ -121,6 +123,7 @@ type Manager struct {
 	// concludes that it does not.
 	tmuxSessions func() (map[string]string, bool)
 	typed        func(tmuxID string, at time.Time)
+	nativeTyped  func(sessionID string, at time.Time)
 
 	// windowMu orders the per-session viewer count with the save and restore it
 	// triggers, so a viewer that opens during the last one's restore saves again
@@ -220,6 +223,7 @@ func NewManager(options Options) *Manager {
 		tmux:            options.Tmux,
 		tmuxSessions:    options.TmuxSessions,
 		typed:           options.Typed,
+		nativeTyped:     options.NativeTyped,
 		viewers:         make(map[string]int),
 		tmuxOwners:      make(map[string]*tmuxSession),
 		ownerGrace:      session.OwnerGrace,
@@ -330,8 +334,8 @@ func (m *Manager) Handle(frame protocol.TerminalClientFrame) {
 			}
 			if session.Typing(f.Data, source) {
 				m.nativeUse(f.TermID, nil, false)
-				if m.typed != nil {
-					m.typed("", time.Now())
+				if m.nativeTyped != nil && attachment.Info.ID != "" {
+					m.nativeTyped(attachment.Info.ID, time.Now())
 				}
 			}
 			_ = attachment.Send(session.Request{Action: "input", Data: f.Data, Source: source})

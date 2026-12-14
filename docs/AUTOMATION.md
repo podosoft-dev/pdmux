@@ -171,7 +171,14 @@ the transcript's path and the prompt id in its record. The agent, not the hook, 
   that second is over. A prompt that starts with a known tag needs no wait.
 - the hook's record keeps the last 8 prompts of a run of the CLI, and each is judged by its own
   row. A prompt the CLI submits right after a person's, or a run's own prompt, does not hide the
-  person's. A prompt pushed out of the 8 before the agent read its row counts by the tag rule.
+  person's. A prompt pushed out of the 8 before the agent read its row counts by the tag rule:
+  nine or more untagged prompts of the CLI within one heartbeat therefore read as a person's,
+  which stops a hold rather than missing one. Two hooks of one terminal that write at once take
+  turns on a lock file beside the record (`<key>.lock`), so neither loses the other's prompt; a
+  hook waits for it at most a second, within the CLI's 3-second hook timeout, and then writes
+  anyway.
+- a prompt submitted after the agent's last heartbeat and before the agent restarts is not
+  reported: the agent reports only prompts newer than its own start.
 - `system` makes the prompt the CLI's own. A missing row, an unknown value, a renamed field, a row
   longer than the 64 KiB read, or an unreadable file falls back to the tag rule, so an unreadable
   transcript never turns a person's prompt into the CLI's.
@@ -350,11 +357,17 @@ source and the tag only.
 One function in the agent judges both: keys only, not the wheel, mouse reports, focus reports or
 the terminal's own replies, and not what pdmux itself sends for a run (a dispatch to tmux goes
 through `tmux send-keys`, never through a terminal). Looking, scrolling, resizing, attaching and
-"fit to this screen" type nothing. A typed key asks for an early heartbeat, as a hook's prompt
-does, so a hold stops within the early beat's 2-second minimum gap rather than at the next regular
-beat. In a tmux session the time of a key lives in the agent's memory until a heartbeat carries
-it: an agent that restarts right after a key can lose it, and the hold then stops at the next key
-or prompt. A native session's engine keeps its own.
+"fit to this screen" type nothing. In a session a dispatch named in the last 24 hours, a typed key
+asks for an early heartbeat, as a hook's prompt does, so a hold stops within the early beat's
+2-second minimum gap rather than at the next regular beat. The agent is not told which sessions a
+run holds; a run that starts the CLI or sends it a prompt names the session that way. A session a
+run only picked and waits on is not named, and there, as everywhere else, a key waits for the
+regular heartbeat, as typing in every session would otherwise raise the beats from 12 to up to 30 a
+minute (about 1.8 KB a beat, plus 0.3 KB a session, measured on one host). The list of named
+sessions lives in the agent's memory: after a restart, a session has the early beat again from its
+next dispatch. In a tmux session the time of a key lives in the agent's memory until a heartbeat
+carries it: an agent that restarts right after a key can lose it, and the hold then stops at the
+next key or prompt. A native session's engine keeps its own.
 
 ⚠ **Behaviour change in 0.1.49.** On a tmux session a run holds, a person's first typed key in a
 pdmux terminal now stops the lease, and a wait that settles after it takes `intervened`. Before,

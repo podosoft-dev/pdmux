@@ -255,7 +255,10 @@ type Agent struct {
 	// dispatch* run `dispatch` frames; see dispatch.go.
 	dispatchSlots chan struct{}
 	dispatchLocks sessionLocks
-	dispatchOff   bool
+	// dispatched are the sessions a dispatch named lately: a typed key there
+	// asks for an early heartbeat (typedKey).
+	dispatched  dispatchedSessions
+	dispatchOff bool
 	// checkSlots bounds `sessionCheck` frames run at once; see check.go.
 	checkSlots chan struct{}
 	// temp is read-only access to the agent user's own files under the temporary folder; nil when off or unavailable.
@@ -486,7 +489,8 @@ func New(options Options) *Agent {
 		},
 		MaxPendingBytes: config.TerminalBufferBytes,
 		Spawn:           options.SpawnPTY,
-		Typed:           a.typedKey(tmuxTyped(options.Activity)),
+		Typed:           a.typedKey("tmux", tmuxTyped(options.Activity)),
+		NativeTyped:     a.typedKey("native", nil),
 	})
 	hello := BuildHello(options.Hostname, version, options.URL, ability())
 	if options.NativeSessions != nil {

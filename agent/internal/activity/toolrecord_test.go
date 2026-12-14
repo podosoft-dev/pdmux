@@ -228,6 +228,14 @@ func TestTmuxServerRecords(t *testing.T) {
 		if err := hooks.Write(old0, HookRecord{Event: "Stop", At: now.UnixMilli()}); err != nil {
 			t.Fatal(err)
 		}
+		// The hooks' locks (HookStore.lock) of a terminal on each server.
+		for _, key := range []string{old0, current} {
+			unlock, err := hooks.lock(key, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unlock()
+		}
 
 		o := NewObserver(Options{Hooks: hooks, Now: func() time.Time { return now }})
 		o.TmuxServer(socket, "4200.91")
@@ -236,12 +244,12 @@ func TestTmuxServerRecords(t *testing.T) {
 			_, err := os.Lstat(filepath.Join(dir, name))
 			return err == nil
 		}
-		for _, gone := range []string{old0 + ".tools", old1 + ".tools", old0 + ".json", legacy + ".tools"} {
+		for _, gone := range []string{old0 + ".tools", old1 + ".tools", old0 + ".json", old0 + ".lock", legacy + ".tools"} {
 			if exists(gone) {
 				t.Errorf("%s of the server before is still there", gone)
 			}
 		}
-		for _, kept := range []string{current + ".tools", elsewhere + ".tools", native + ".tools"} {
+		for _, kept := range []string{current + ".tools", current + ".lock", elsewhere + ".tools", native + ".tools"} {
 			if !exists(kept) {
 				t.Errorf("%s was removed", kept)
 			}

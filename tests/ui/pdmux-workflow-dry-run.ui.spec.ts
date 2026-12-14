@@ -81,7 +81,7 @@ test("[TC-PDWEB-231] the run dialog's dry run switch says what still runs for re
       await expect(page.getByTestId("workflow-run-dry-real")).toHaveCount(0);
       await page.getByTestId("workflow-run-dry-switch").click();
       await expect(page.getByTestId("workflow-run-dry-real")).toBeVisible();
-      await expect(page.getByTestId("workflow-run-dry-real")).toContainText("not the host");
+      await expect(page.getByTestId("workflow-run-dry-real")).toContainText("it does not stop what runs on the host");
       await page.screenshot({ path: test.info().outputPath(`dry-dialog-${width}.png`) });
       const box = await rects(page, { dialog: '[data-testid="workflow-run-dialog"]', section: '[data-testid="workflow-run-dry"]', real: '[data-testid="workflow-run-dry-real"]', submit: '[data-testid="workflow-run-submit"]' });
       for (const key of Object.keys(box)) expect(box[key], `${key} has no box at ${width}`).not.toBeNull();

@@ -269,17 +269,26 @@ func (o *Observer) TmuxServer(socket, server string) {
 	ours, current := TmuxSocketPrefix(socket), TmuxKey(socket, server, "")
 	records := ToolRecord{Dir: o.hooks.Dir}
 	for _, entry := range entries {
-		key, kind := strings.TrimSuffix(entry.Name(), ".tools"), "tools"
-		if key == entry.Name() {
-			key, kind = strings.TrimSuffix(entry.Name(), ".json"), "json"
+		key, kind := "", ""
+		for _, suffix := range []string{".tools", ".json", ".lock"} {
+			if trimmed := strings.TrimSuffix(entry.Name(), suffix); trimmed != entry.Name() {
+				key, kind = trimmed, suffix
+				break
+			}
 		}
-		if key == entry.Name() || !strings.HasPrefix(key, ours) || strings.HasPrefix(key, current) {
+		if key == "" || !strings.HasPrefix(key, ours) || strings.HasPrefix(key, current) {
 			continue
 		}
-		if kind == "tools" {
+		switch kind {
+		case ".tools":
 			_ = records.Remove(key)
-		} else {
+		case ".json":
 			_ = o.hooks.Remove(key)
+		default:
+			// A hook's lock (HookStore.lock): nobody locks a gone server's terminal.
+			if file, err := o.hooks.lockPath(key); err == nil {
+				_ = os.Remove(file)
+			}
 		}
 	}
 }

@@ -111,7 +111,7 @@ func TestTmuxHumanInput(t *testing.T) {
 		waitUntil(t, "the agent's viewer to tell its observer", func() bool { return viewer.TmuxTypedAt(sessionID) > 0 })
 	})
 
-	t.Run("[TC-PDAGENT-281] a key typed into a tmux session through the agent's viewer brings the heartbeat forward", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-281] a key typed into a tmux session a dispatch named brings the heartbeat forward", func(t *testing.T) {
 		newSession("beat")
 		t.Cleanup(func() { _, _ = exec.Command(wrapper, "kill-session", "-t", "=beat").CombinedOutput() })
 		viewer := activity.NewObserver(activity.Options{})
@@ -125,14 +125,36 @@ func TestTmuxHumanInput(t *testing.T) {
 		target.Cols, target.Rows = 80, 24
 		h.session.send(&protocol.TerminalDownstream{Frame: &protocol.TerminalOpen{Type: protocol.TermOpen, TermID: "t9", Target: target}})
 		waitUntil(t, "the terminal to open", func() bool { return h.agent.terminals.Count() == 1 })
-		// Past the early beat's minimum gap, so the key's beat is not held back by it.
-		time.Sleep(minEarlyGap + 500*time.Millisecond)
-		before := countFrames[*protocol.HeartbeatFrame](h)
-		typed := time.Now()
-		h.session.send(&protocol.TerminalDownstream{Frame: &protocol.TerminalInput{Type: protocol.TermInput, TermID: "t9", Data: "y"}})
-		waitUntil(t, "a heartbeat after the key", func() bool { return countFrames[*protocol.HeartbeatFrame](h) > before })
-		if took := time.Since(typed); took > time.Second {
-			t.Fatalf("the heartbeat came %v after the key", took)
+		lookAt(h, "tmux", sessionID)
+		if took, beat := keyBeat(h, "t9"); !beat || took > time.Second {
+			t.Fatalf("the heartbeat came %v after the key (one came: %v)", took, beat)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-289] a key typed into a tmux session no dispatch named waits for the regular heartbeat", func(t *testing.T) {
+		newSession("quiet")
+		t.Cleanup(func() { _, _ = exec.Command(wrapper, "kill-session", "-t", "=quiet").CombinedOutput() })
+		viewer := activity.NewObserver(activity.Options{})
+		h := start(t, func(options *Options) { options.Activity = viewer })
+		h.welcome(func(config *protocol.AgentConfig) { config.HeartbeatSec = 3600 })
+		waitUntil(t, "the first heartbeat", func() bool { return countFrames[*protocol.HeartbeatFrame](h) == 1 })
+		target := protocol.NewTerminalTarget()
+		target.Kind = protocol.TerminalSession
+		name, sessionID := "quiet", "$8"
+		target.Session, target.TmuxID = &name, &sessionID
+		target.Cols, target.Rows = 80, 24
+		h.session.send(&protocol.TerminalDownstream{Frame: &protocol.TerminalOpen{Type: protocol.TermOpen, TermID: "t8", Target: target}})
+		waitUntil(t, "the terminal to open", func() bool { return h.agent.terminals.Count() == 1 })
+		if _, beat := keyBeat(h, "t8"); beat {
+			t.Fatal("a key in a session no dispatch named brought a heartbeat forward")
+		}
+		// A dispatch to another session does not name this one.
+		lookAt(h, "tmux", "$7")
+		if _, beat := keyBeat(h, "t8"); beat {
+			t.Fatal("a dispatch to $7 brought $8's heartbeat forward")
+		}
+		if waited := viewer.TmuxTypedAt(sessionID); waited == 0 {
+			t.Fatal("the observer did not hear the key: it still counts as a person's")
 		}
 	})
 

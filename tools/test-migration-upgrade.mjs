@@ -66,7 +66,19 @@ try {
   }
   process.exitCode = failed;
 } finally {
-  // This unique container is the only disposable data owned by this check.
+  // This unique container and its data volume are the only disposable data owned by this check.
+  // ⚠ THE IMAGE DECLARES ITS DATA FOLDER A VOLUME, and `rm --force` alone leaves that anonymous
+  // volume behind (50 to 80 MB a run), where no label finds it: `--volumes` removes it with the
+  // container, and the check below fails a run that still left one.
   const id = docker(["ps", "--all", "--quiet", "--filter", `name=^/${name}$`, "--filter", "label=io.pdmux.test=migration-upgrade"]);
-  if (id) docker(["rm", "--force", id]);
+  if (id) {
+    const volumes = docker(["inspect", id, "--format", '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}'])
+      .split(" ").filter(Boolean);
+    docker(["rm", "--force", "--volumes", id]);
+    const left = volumes.filter((volume) => spawnSync("docker", ["--context", "default", "volume", "inspect", volume], { stdio: "ignore" }).status === 0);
+    if (left.length > 0) {
+      console.error(`The check left its database volume behind: ${left.join(", ")}`);
+      process.exitCode = process.exitCode || 1;
+    }
+  }
 }

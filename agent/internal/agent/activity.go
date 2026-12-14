@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
@@ -125,17 +126,62 @@ func nativeTarget(ctx context.Context, client *nativeSession.Client, info native
 	return target
 }
 
-// typedKey hears a person's key through a viewer: it tells the observer
-// (tell, for a tmux session) and asks for an early heartbeat, as a hook's
-// prompt does, so a run's hold stops within the early beat's minimum gap and
-// not up to a whole interval later.
-func (a *Agent) typedKey(tell func(string, time.Time)) func(string, time.Time) {
+// typedKey hears a person's key through a viewer, in a session of backend: it
+// tells the observer (tell, for a tmux session) and, in a session a dispatch
+// named lately, asks for an early heartbeat, as a hook's prompt does, so a
+// run's hold stops within the early beat's minimum gap and not up to a whole
+// interval later.
+//
+// ⚠ ONLY THERE. A typed key comes with every keystroke, and the early beat is
+// one heartbeat per minEarlyGap while anyone types: 30 a minute against the
+// default 12, about 1.8 KB and 0.3 KB per session each (measured 2026-12-14).
+// The agent is not told which sessions a run holds; a session a dispatch named
+// in the last dispatchedFor is the nearest it knows. Elsewhere the key reaches
+// the server with the next regular heartbeat.
+func (a *Agent) typedKey(backend string, tell func(string, time.Time)) func(string, time.Time) {
 	return func(id string, at time.Time) {
 		if tell != nil {
 			tell(id, at)
 		}
-		a.requestHeartbeat()
+		if a.dispatched.named(backend+":"+id, at) {
+			a.requestHeartbeat()
+		}
 	}
+}
+
+// dispatchedFor is how long a session a dispatch named keeps the early beat on
+// a typed key: a run that holds a session dispatches to it at least when it
+// starts and prompts the CLI, and may then wait for hours. As long as the tool
+// record keeps a dispatch's mark.
+const dispatchedFor = activity.ToolRecordMaxAge
+
+// dispatchedSessions are the sessions dispatches named, by dispatchKey, with
+// when the last one did. In memory: after a restart a session has the early
+// beat again from its next dispatch.
+type dispatchedSessions struct {
+	mu sync.Mutex
+	at map[string]time.Time
+}
+
+func (d *dispatchedSessions) note(key string, now time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.at == nil {
+		d.at = map[string]time.Time{}
+	}
+	for old, at := range d.at {
+		if now.Sub(at) >= dispatchedFor {
+			delete(d.at, old)
+		}
+	}
+	d.at[key] = now
+}
+
+func (d *dispatchedSessions) named(key string, now time.Time) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	at, ok := d.at[key]
+	return ok && now.Sub(at) < dispatchedFor
 }
 
 // tmuxTyped tells the observer of a person typing into a tmux session through a

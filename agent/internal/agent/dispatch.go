@@ -930,6 +930,7 @@ func (a *Agent) handleDispatch(ctx context.Context, command protocol.AgentDispat
 	if !a.client.Connected() {
 		return
 	}
+	a.dispatched.note(dispatchKey(command), time.Now())
 	seen, err := a.runDispatch(ctx, command)
 	result := dispatchResult(command, seen, err)
 	a.logger.Info("Ran dispatch",
@@ -956,6 +957,11 @@ func (a *Agent) answeredCount() uint64 {
 	return a.answered.Load()
 }
 
+// dispatchKey names the session a dispatch is for: its backend and its id.
+func dispatchKey(command protocol.AgentDispatch) string {
+	return command.Backend + ":" + deref(command.SessionID) + deref(command.TmuxID)
+}
+
 func (a *Agent) runDispatch(ctx context.Context, command protocol.AgentDispatch) (dispatchLook, error) {
 	if a.dispatchOff {
 		return dispatchLook{}, refuse("DISPATCH_DISABLED", "This host's agent config turns automated input off")
@@ -966,7 +972,7 @@ func (a *Agent) runDispatch(ctx context.Context, command protocol.AgentDispatch)
 	default:
 		return dispatchLook{}, refuse("AGENT_BUSY", "The agent is already running the maximum number of dispatches")
 	}
-	key := command.Backend + ":" + deref(command.SessionID) + deref(command.TmuxID)
+	key := dispatchKey(command)
 	if !a.dispatchLocks.claim(key) {
 		return dispatchLook{}, refuse("SESSION_BUSY", "Another dispatch is working in this session")
 	}
