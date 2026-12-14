@@ -7,6 +7,16 @@
   dialog's first choice switches the session to bypass. It needs what `bypass` needs (`allowBypass`
   saved by a fleet administrator, an administrator owner, an admin token) and an agent of 0.1.48
   or newer; an older one fails the step at once with `AGENT_TOO_OLD`.
+- The agent's tmux calls no longer depend on the service's locale. With no UTF-8 locale tmux 3.4
+  printed a tab and every non-ASCII letter as `_`, so the file links, the pane activity reading and
+  session names with non-ASCII letters were wrong on a host whose service had no `LANG`.
+- A path with text glued to its end (a Korean particle, full-width punctuation, `:14-17` and then a
+  particle) is also asked about cut where the glued text starts, so it links; a file with a
+  non-ASCII name still links as the whole word. At most one more question per path.
+- A path a program split over two rows (a coding CLI's own wrap, with an indent or a margin bar)
+  links as one when the two halves put together are a file: hovering either row underlines both
+  and a click opens it once. The halves are asked about as before, and ordinary wrapped text asks
+  for nothing extra.
 - A cancelled run's page lists each session the cancel did not stop (an older session engine, an
   offline host, automated input off, a session another run held, a stop key that went unanswered),
   with its host, a sentence saying the CLI may still be working, and a way to open that terminal.

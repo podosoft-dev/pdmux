@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
 	PATH_CANDIDATE_LINE_MAX,
 	PATH_CANDIDATES_PER_LINE,
+	findJoinedPathCandidate,
 	findPathCandidates,
+	pathContinuationOf,
+	pathFragmentAtEnd,
 	type PathCandidate,
 } from '../src/path-candidates.js';
 
@@ -200,5 +203,108 @@ describe('[TC-PDFILE-045] terminal output: which words are asked about as files'
 			expect(findPathCandidates(text)).toEqual([]);
 			expect(findPathCandidates(text.slice(0, PATH_CANDIDATE_LINE_MAX))).toHaveLength(1);
 		});
+	});
+});
+
+describe('[TC-PDUI-293] text glued to the end of a path', () => {
+	const path = '/tmp/s/notes.md';
+
+	it('keeps the whole word and adds the path cut before a Korean particle', () => {
+		const found = only(`${path}\uc5d0 \uc800\uc7a5`);
+		expect(found.path).toBe(`${path}\uc5d0`);
+		expect(found.alternates).toEqual([path]);
+	});
+
+	it('cuts before a particle that a comma follows', () => {
+		const found = only(`wrote ${path}\ub97c, then`);
+		expect(found.path).toBe(`${path}\ub97c`);
+		expect(found.alternates).toEqual([path]);
+	});
+
+	it('cuts before full-width punctuation', () => {
+		for (const mark of ['\u3002', '\uff0c', '\u300d', '\uff09']) {
+			const found = only(`${path}${mark}`);
+			expect(found.alternates, mark).toEqual([path]);
+		}
+	});
+
+	it('cuts before a `:line-line` suffix, and takes the line from it', () => {
+		const found = only(`${path}:14-17\ub97c \ubd24\ub2e4`);
+		expect(found.alternates).toEqual([path]);
+		expect(found.line).toBe(14);
+	});
+
+	it('takes the line and column of a `:line:col` suffix', () => {
+		const found = only(`${path}:14:5\uc5d0\uc11c`);
+		expect(found.alternates).toEqual([path]);
+		expect(found).toMatchObject({ line: 14, column: 5 });
+	});
+
+	it('adds nothing to a real non-ASCII name', () => {
+		for (const real of ['/home/me/\uba54\ubaa8/\uacc4\ud68d.md', '~/\ud55c\uae00.md', 'src/\uc571.ts:3']) {
+			expect(only(real).alternates, real).toEqual([]);
+		}
+	});
+
+	it('adds nothing when the ASCII part is not a file yet', () => {
+		expect(only('/home/me/notes\uc5d0.md').alternates).toEqual([]);
+	});
+
+	it('adds nothing to a path that ends where the word does', () => {
+		expect(only(`see ${path}, ok`).alternates).toEqual([]);
+	});
+
+	it('asks at most three spellings of one word, so a line stays under 24 questions', () => {
+		const found = only('a/src/x.ts\uc744');
+		expect(found.alternates).toEqual(['src/x.ts\uc744', 'a/src/x.ts']);
+		expect(1 + found.alternates.length).toBeLessThanOrEqual(3);
+	});
+});
+
+describe('[TC-PDUI-294] a path a program split over two rows', () => {
+	const whole = '/tmp/claude-1000/s/scratchpad/auto-1214/claude-home-writes.md';
+
+	it('finds the fragment that ends a row', () => {
+		expect(pathFragmentAtEnd('  wrote /tmp/claude-1000/s/scratchpad/auto-1214/claude-  ')).toEqual({
+			text: '/tmp/claude-1000/s/scratchpad/auto-1214/claude-',
+			start: 8,
+		});
+		expect(pathFragmentAtEnd('wrote dir/sub/')).toMatchObject({ text: 'dir/sub/' });
+		expect(pathFragmentAtEnd('wrote ./x-')).toMatchObject({ text: './x-' });
+		expect(pathFragmentAtEnd('wrote ~/x-')).toMatchObject({ text: '~/x-' });
+	});
+
+	it('takes no fragment from a row that ends in an ordinary word', () => {
+		expect(pathFragmentAtEnd('this is plain prose')).toBeNull();
+		expect(pathFragmentAtEnd('')).toBeNull();
+	});
+
+	it('reads the continuation after an indent and one margin mark', () => {
+		expect(pathContinuationOf('    home-writes.md')).toEqual({ text: 'home-writes.md', start: 4 });
+		expect(pathContinuationOf('\u2502   home-writes.md more')).toEqual({ text: 'home-writes.md', start: 4 });
+		expect(pathContinuationOf('| home-writes.md')).toEqual({ text: 'home-writes.md', start: 2 });
+		// Only one mark is skipped.
+		expect(pathContinuationOf('\u2502 \u2502 x.md')?.text).toBe('\u2502');
+	});
+
+	it('joins a split after a dash', () => {
+		const joined = findJoinedPathCandidate('/tmp/claude-1000/s/scratchpad/auto-1214/claude-', 'home-writes.md');
+		expect(joined?.path).toBe(whole);
+	});
+
+	it('joins a split right after a slash', () => {
+		expect(findJoinedPathCandidate('/tmp/claude-1000/s/scratchpad/auto-1214/', 'claude-home-writes.md')?.path).toBe(whole);
+	});
+
+	it('keeps a line suffix on the second row', () => {
+		const joined = findJoinedPathCandidate('src/lib/very-long-', 'name.ts:12:3');
+		expect(joined).toMatchObject({ path: 'src/lib/very-long-name.ts', line: 12, column: 3 });
+	});
+
+	it('offers nothing for a false join', () => {
+		expect(findJoinedPathCandidate('/tmp/claude-1000/s/scratchpad/auto-1214/', 'The')).toBeNull();
+		expect(findJoinedPathCandidate('/tmp/x/a.md', 'and')).toBeNull();
+		expect(findJoinedPathCandidate('plain', 'home-writes.md')).toBeNull();
+		expect(findJoinedPathCandidate('/tmp/x/', '')).toBeNull();
 	});
 });

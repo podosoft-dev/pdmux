@@ -229,6 +229,13 @@ and absolute paths, `~/`, `file://`, `a/`/`b/` diff prefixes, `:12`, `:12:5`, `(
 line only after the pointer has rested on it for 120 ms. Nothing is drawn until the host
 confirms a path. Answers are cached 15 s, misses 3 s.
 
+Two shapes get one more question, never a replacement: text glued to the end of a path (`…/a.md`
+then a non-ASCII particle, with or without a `:14-17` suffix) is also asked cut before the glued
+text; and a path a program split over two rows (the row ends at a word that starts like a path, the
+next row starts, after its indent and one margin mark, with the rest) is also asked joined, when
+the join ends in a known file type. A confirmed join is one link over both rows. Touch taps do not
+join rows.
+
 - **Click** opens after 300 ms (`FILE_LINK_DOUBLE_CLICK_MS`; a slower double click opens the viewer); a second press in that time cancels it, so a double click still
   selects a word. A drag still selects. Ctrl+click (Cmd on a Mac) opens at once. Shift and Alt are
   left to selection.

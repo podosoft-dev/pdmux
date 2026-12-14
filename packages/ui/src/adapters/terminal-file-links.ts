@@ -69,6 +69,17 @@ const RESOLVE_BATCH = 8;
 
 type FindCandidates = (text: string) => PathCandidate[];
 
+/**
+ * What the link layer needs to recognise a path a program split over two rows. They live in
+ * `@pdmux/core` next to `findPathCandidates` and are handed in the same way, so this file stays
+ * free of a runtime import.
+ */
+export interface PathJoinFinders {
+	fragmentAtEnd(row: string): { text: string; start: number } | null;
+	continuationOf(row: string): { text: string; start: number } | null;
+	findJoined(fragment: string, next: string): PathCandidate | null;
+}
+
 /** What the pointer is over: something that can say which file it opens. */
 interface Hovered {
 	range: IBufferRange;
@@ -87,6 +98,27 @@ interface LogicalLine {
 	text: string;
 	/** One entry per UTF-16 code unit of `text`. */
 	cells: Cell[];
+	/** The first and last buffer row of the line. */
+	top: number;
+	bottom: number;
+}
+
+/**
+ * One thing on a line the pointer can rest on: a printed path, and, when a program split a path
+ * over two rows, the join of this row's half with the other row's.
+ */
+interface Entry {
+	/** The word as printed on this row; `null` when only the join is a candidate (a path that ends in `/`). */
+	own: PathCandidate | null;
+	range: IBufferRange;
+	join: { candidate: PathCandidate; range: IBufferRange } | null;
+}
+
+/** What an entry opens: the file, the candidate it came from and the range that is the link. */
+interface Outcome {
+	file: string;
+	candidate: PathCandidate;
+	range: IBufferRange;
 }
 
 function rangeOf(line: LogicalLine, candidate: PathCandidate): IBufferRange | null {
@@ -109,6 +141,7 @@ export function installFileLinks(
 	options: FileLinkOptions,
 	findCandidates: FindCandidates,
 	mac: boolean,
+	joins?: PathJoinFinders,
 ): () => void {
 	const cache = new Map<string, { file: string | null; at: number }>();
 	const inflight = new Map<string, Promise<string | null>>();
@@ -190,7 +223,7 @@ export function installFileLinks(
 				text += chars;
 			}
 		}
-		return { text, cells };
+		return { text, cells, top, bottom };
 	};
 
 	let hovered: Hovered | null = null;
@@ -201,6 +234,95 @@ export function installFileLinks(
 		restTimer = null;
 	};
 
+	/** What an entry opens once the host has answered: the join if it is a file, else the word itself. */
+	const outcomeOf = (entry: Entry): Outcome | null | undefined => {
+		let pending = false;
+		if (entry.join) {
+			const file = fileOf(entry.join.candidate);
+			if (file) return { file, candidate: entry.join.candidate, range: entry.join.range };
+			if (file === undefined) pending = true;
+		}
+		if (entry.own) {
+			const file = fileOf(entry.own);
+			if (file) return { file, candidate: entry.own, range: entry.range };
+			if (file === undefined) pending = true;
+		}
+		return pending ? undefined : null;
+	};
+
+	const spellingsOf = (entry: Entry): string[] => [
+		...(entry.own ? [entry.own.path, ...entry.own.alternates] : []),
+		...(entry.join ? [entry.join.candidate.path, ...entry.join.candidate.alternates] : []),
+	];
+
+	const cellRange = (first: Cell | undefined, last: Cell | undefined): IBufferRange | null =>
+		first && last ? { start: { x: first.x + 1, y: first.row + 1 }, end: { x: last.x + last.width, y: last.row + 1 } } : null;
+
+	/**
+	 * The two halves of a path a program split over two rows, as the entry each half is on THIS line.
+	 *
+	 * ⚠ A JOIN IS ASKED ABOUT IN ADDITION, NEVER INSTEAD. Both halves stay what they were (a word that
+	 * is a file by itself still links), and the joined path is one more spelling on each half. Only a
+	 * first half that ends at its row's last non-blank cell is a candidate for it, and only a join that
+	 * reads as a file the tables know (`findJoinedPathCandidate`), so ordinary wrapped prose adds no
+	 * questions. The link is the two halves' own range until the host confirms the join; then it
+	 * becomes the range from the first half to the end of the second, so hovering either underlines
+	 * both and a click on either opens the file once.
+	 */
+	const joinsOf = (line: LogicalLine): { start: number; end: number; join: NonNullable<Entry['join']> }[] => {
+		if (!joins) return [];
+		const buffer = term.buffer.active;
+		const found: { start: number; end: number; join: NonNullable<Entry['join']> }[] = [];
+		const lastCell = (row: LogicalLine, index: number): Cell | undefined => row.cells[index];
+		const tail = joins.fragmentAtEnd(line.text);
+		if (tail && buffer.getLine(line.bottom + 1)) {
+			const next = lineAt(line.bottom + 1);
+			const cont = joins.continuationOf(next.text);
+			const endCell = lastCell(line, tail.start + tail.text.length - 1);
+			if (cont && endCell?.row === line.bottom && next.cells[cont.start]?.row === next.top) {
+				const candidate = joins.findJoined(tail.text, cont.text);
+				const cells = [...line.cells.slice(tail.start, tail.start + tail.text.length), ...next.cells.slice(cont.start, cont.start + cont.text.length)];
+				const range = candidate ? cellRange(cells[0], cells[candidate.end - 1]) : null;
+				if (candidate && range) found.push({ start: tail.start, end: tail.start + tail.text.length, join: { candidate, range } });
+			}
+		}
+		const head = line.top > 0 ? joins.continuationOf(line.text) : null;
+		if (head && line.cells[head.start]?.row === line.top) {
+			const before = lineAt(line.top - 1);
+			const frag = joins.fragmentAtEnd(before.text);
+			const fragEnd = frag ? lastCell(before, frag.start + frag.text.length - 1) : undefined;
+			if (frag && fragEnd?.row === before.bottom) {
+				const candidate = joins.findJoined(frag.text, head.text);
+				const cells = [...before.cells.slice(frag.start, frag.start + frag.text.length), ...line.cells.slice(head.start, head.start + head.text.length)];
+				const range = candidate ? cellRange(cells[0], cells[candidate.end - 1]) : null;
+				if (candidate && range) found.push({ start: head.start, end: head.start + head.text.length, join: { candidate, range } });
+			}
+		}
+		return found;
+	};
+
+	/** The entries of a line: its candidates, each with the join it is half of, and the halves that are only a join. */
+	const entriesOf = (line: LogicalLine): Entry[] => {
+		const entries: Entry[] = [];
+		for (const candidate of findCandidates(line.text)) {
+			const range = rangeOf(line, candidate);
+			if (range) entries.push({ own: candidate, range, join: null });
+		}
+		for (const half of joinsOf(line)) {
+			const own = entries.find((entry) => entry.own?.start === half.start);
+			if (own) {
+				own.join = half.join;
+				continue;
+			}
+			const range = cellRange(line.cells[half.start], line.cells[half.end - 1]);
+			// A half that overlaps a candidate of its own is left to that candidate: xterm keeps only the first of two links that share a cell.
+			if (range && !entries.some((entry) => entry.own && entry.own.start < half.end && entry.own.end > half.start)) {
+				entries.push({ own: null, range, join: half.join });
+			}
+		}
+		return entries;
+	};
+
 	/**
 	 * ⚠ EVERY CANDIDATE IS HANDED TO XTERM AT ONCE, UNDECORATED, AND DECORATED WHEN CONFIRMED.
 	 *
@@ -209,30 +331,34 @@ export function installFileLinks(
 	 * line on, so a link confirmed while the pointer rested on it would stay plain until the
 	 * pointer moved again. Answering at once with every candidate and turning the underline on
 	 * when the host confirms is xterm's documented way to change a link after it was provided.
+	 *
+	 * ⚠ A JOIN'S RANGE IS SET WHEN IT IS CONFIRMED, ON THE LINK XTERM ALREADY HOLDS. xterm reads
+	 * `link.range` when it draws the underline, and keeps only the first of two links that share a
+	 * cell, so the halves are offered apart and the longer range is taken only once it is known.
 	 */
 	const provider = term.registerLinkProvider({
 		provideLinks(bufferLineNumber, callback): void {
 			const line = lineAt(bufferLineNumber - 1);
-			const candidates = findCandidates(line.text);
+			const entries = entriesOf(line);
 			const links: ILink[] = [];
-			for (const candidate of candidates) {
-				const range = rangeOf(line, candidate);
-				if (!range) continue;
+			for (const entry of entries) {
+				const range = entry.range;
 				const link: ILink = {
 					range,
-					text: candidate.path,
+					text: entry.own?.path ?? entry.join?.candidate.path ?? '',
 					decorations: { underline: false, pointerCursor: false },
 					activate: () => undefined,
 					hover: () => {
-						const decorate = (file: string): void => {
+						const decorate = (outcome: Outcome): void => {
 							if (hovered?.range !== range) return;
+							link.range = outcome.range;
 							link.decorations = link.decorations ?? { underline: false, pointerCursor: false };
 							link.decorations.pointerCursor = true;
 							link.decorations.underline = true;
-							hovered = { range, armed: true, open: () => Promise.resolve(targetOf(candidate, file)) };
+							hovered = { range, armed: true, open: () => Promise.resolve(targetOf(outcome.candidate, outcome.file)) };
 						};
 						hovered = { range, armed: false, open: () => Promise.resolve(null) };
-						const known = fileOf(candidate);
+						const known = outcomeOf(entry);
 						stopResting();
 						if (known !== undefined) {
 							// xterm installs its decoration setters after this callback returns.
@@ -242,15 +368,16 @@ export function installFileLinks(
 						// The rest timer is shared, so a sweep across many rows asks once, where it stops.
 						restTimer = setTimeout(() => {
 							restTimer = null;
-							void ask(candidates.flatMap((one) => [one.path, ...one.alternates])).then(() => {
-								const file = fileOf(candidate);
-								if (file) decorate(file);
+							void ask(entries.flatMap(spellingsOf)).then(() => {
+								const outcome = outcomeOf(entry);
+								if (outcome) decorate(outcome);
 							});
 						}, FILE_LINK_REST_MS);
 					},
 					leave: () => {
 						if (hovered?.range === range) hovered = null;
 						stopResting();
+						link.range = range;
 					},
 				};
 				links.push(link);

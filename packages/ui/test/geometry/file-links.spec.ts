@@ -242,3 +242,179 @@ test.describe('[TC-PDFILE-047] a tap on a printed file path opens it', () => {
 		expect((await state(page)).requests).toEqual([]);
 	});
 });
+
+const GLUE_PATH = '/tmp/claude-1000/s/scratchpad/auto-1214/notes.md';
+
+test.describe('[TC-PDUI-293] text glued to the end of a path', () => {
+	test.skip(!process.env.PDMUX_BROWSER_TEST, 'set PDMUX_BROWSER_TEST=1 to run browser checks');
+
+	test.beforeEach(async ({ page }) => {
+		await open(page);
+	});
+
+	test('a Korean particle stuck to the path does not stop it linking', async ({ page }) => {
+		await print(page, [`wrote ${GLUE_PATH}\uc5d0 \uc800\uc7a5\ud588\ub2e4`], { [GLUE_PATH]: 'proj/notes.md' });
+		await hover(page, 20, 0);
+		await expect.poll(() => links(page, (l) => l.underlined())).not.toBe('');
+		// The whole word and the cut one are asked about in one request.
+		expect((await state(page)).requests).toEqual([[`${GLUE_PATH}\uc5d0`, GLUE_PATH]]);
+		await page.keyboard.down('Control');
+		await page.mouse.down();
+		await page.mouse.up();
+		await page.keyboard.up('Control');
+		expect((await state(page)).opened).toEqual([{ file: 'proj/notes.md' }]);
+	});
+
+	test('a particle and a comma, full-width punctuation and a line range after the path', async ({ page }) => {
+		const lines = [
+			`a ${GLUE_PATH}\ub97c, b`,
+			`b ${GLUE_PATH}\u3002`,
+			`c ${GLUE_PATH}:14-17\ub97c \ubd24\ub2e4`,
+		];
+		await print(page, lines, { [GLUE_PATH]: 'proj/notes.md' });
+		for (let row = 0; row < lines.length; row += 1) {
+			await hover(page, 20, row);
+			await expect.poll(() => links(page, (l) => l.underlined()), { message: `row ${row}` }).not.toBe('');
+			await page.keyboard.down('Control');
+			await page.mouse.down();
+			await page.mouse.up();
+			await page.keyboard.up('Control');
+			await page.mouse.move(0, 400);
+			await page.waitForTimeout(50);
+		}
+		expect((await state(page)).opened).toEqual([
+			{ file: 'proj/notes.md' },
+			{ file: 'proj/notes.md' },
+			{ file: 'proj/notes.md', line: 14 },
+		]);
+	});
+
+	test('a file with a Korean name still links as the whole word', async ({ page }) => {
+		const real = '~/\uba54\ubaa8/\uacc4\ud68d.md';
+		await print(page, [`see ${real} now`], { [real]: '\uba54\ubaa8/\uacc4\ud68d.md' });
+		await hover(page, 10, 0);
+		await expect.poll(() => links(page, (l) => l.underlined())).toBe(real);
+		// Nothing was added to ask about.
+		expect((await state(page)).requests).toEqual([[real]]);
+	});
+});
+
+test.describe('[TC-PDUI-294] a path the program split over two rows', () => {
+	test.skip(!process.env.PDMUX_BROWSER_TEST, 'set PDMUX_BROWSER_TEST=1 to run browser checks');
+
+	const WHOLE = '/tmp/claude-1000/s/scratchpad/auto-1214/claude-home-writes.md';
+	const dash = WHOLE.lastIndexOf('claude-') + 7;
+	const slash = WHOLE.lastIndexOf('/') + 1;
+
+	test.beforeEach(async ({ page }) => {
+		await open(page);
+	});
+
+	async function opensOnce(page: Page, col: number, row: number): Promise<void> {
+		await hover(page, col, row);
+		await expect.poll(() => links(page, (l) => l.underlined())).not.toBe('');
+		const text = await links(page, (l) => l.underlined());
+		expect(text, 'both halves are underlined').toContain('home-writes.md'.slice(-8));
+		await page.keyboard.down('Control');
+		await page.mouse.down();
+		await page.mouse.up();
+		await page.keyboard.up('Control');
+		await page.waitForTimeout(100);
+		expect((await state(page)).opened).toEqual([{ file: 'proj/home-writes.md' }]);
+	}
+
+	const shapes: [string, string[]][] = [
+		['a split after a dash, with an indent', [`  wrote ${WHOLE.slice(0, dash)}`, `    ${WHOLE.slice(dash)}`]],
+		['a split right after a slash', [`  wrote ${WHOLE.slice(0, slash)}`, `    ${WHOLE.slice(slash)}`]],
+		['a continuation behind a gutter bar', [`  wrote ${WHOLE.slice(0, dash)}`, `  \u2502 ${WHOLE.slice(dash)}`]],
+		['a continuation with no indent', [`  wrote ${WHOLE.slice(0, dash)}`, WHOLE.slice(dash)]],
+	];
+	for (const [name, rows] of shapes) {
+		test(`${name} is one link, from either row`, async ({ page }) => {
+			await print(page, rows, { [WHOLE]: 'proj/home-writes.md' });
+			await opensOnce(page, 20, 0);
+			await links(page, (l) => l.reset());
+			await page.mouse.move(0, 400);
+			await page.waitForTimeout(100);
+			await print(page, [], {});
+			await hover(page, 8, 1);
+			await expect.poll(() => links(page, (l) => l.underlined())).toContain('home-writes.md'.slice(-8));
+			expect(await links(page, (l) => l.underlined())).toContain('claude-');
+			await page.keyboard.down('Control');
+			await page.mouse.down();
+			await page.mouse.up();
+			await page.keyboard.up('Control');
+			await page.waitForTimeout(100);
+			expect((await state(page)).opened, 'one open for one click').toEqual([{ file: 'proj/home-writes.md' }]);
+		});
+	}
+
+	test('the halves are asked about alone as well as joined', async ({ page }) => {
+		await print(page, [`  wrote ${WHOLE.slice(0, dash)}`, `    ${WHOLE.slice(dash)}`], { [WHOLE]: 'proj/home-writes.md' });
+		await hover(page, 20, 0);
+		await expect.poll(() => links(page, (l) => l.underlined())).not.toBe('');
+		const asked = (await state(page)).requests.flat();
+		expect(asked).toContain(WHOLE);
+		expect(asked).toContain(WHOLE.slice(0, dash));
+	});
+
+	test('a false join offers nothing and a half that is a file by itself still links', async ({ page }) => {
+		await print(page, [`  see ${WHOLE.slice(0, slash)}`, '    The next sentence', 'README.md'], { 'README.md': 'proj/README.md' });
+		await hover(page, 12, 0);
+		await page.waitForTimeout(500);
+		expect(await links(page, (l) => l.underlined())).toBe('');
+		expect((await state(page)).requests.flat()).not.toContain(`${WHOLE.slice(0, slash)}The`);
+		await hover(page, 3, 2);
+		await expect.poll(() => links(page, (l) => l.underlined())).toBe('README.md');
+	});
+
+	test('a half that is a file by itself next to a row that would join keeps its own link', async ({ page }) => {
+		await print(page, ['  dir/', '  README.md'], { 'README.md': 'proj/README.md' });
+		await hover(page, 5, 1);
+		await expect.poll(() => links(page, (l) => l.underlined())).toBe('README.md');
+		expect((await state(page)).requests.flat()).toContain('dir/README.md');
+	});
+
+	test('the terminal\'s own soft wrap is unchanged: one request, one link', async ({ page }) => {
+		const cols = await links(page, (l) => l.cols);
+		const path = `${'deep-directory/'.repeat(Math.ceil((cols + 10) / 15))}end.ts`;
+		await print(page, [path], { [path]: 'proj/end.ts' });
+		await hover(page, 2, 1);
+		await expect.poll(() => links(page, (l) => l.underlined())).toBe(path);
+		expect((await state(page)).requests).toEqual([[path]]);
+	});
+
+	test('rows of ordinary prose that end in a path-like word ask for nothing extra', async ({ page }) => {
+		const rows = [
+			'the agent reads the settings from docs/',
+			'and then compares it with src/',
+			'which takes a minute and ends in read/write',
+			'while the next row is plain words',
+		];
+		await print(page, rows, {});
+		for (let row = 0; row < rows.length; row += 1) {
+			for (let col = 2; col < 60; col += 5) {
+				await hover(page, col, row);
+				await page.waitForTimeout(150);
+			}
+		}
+		// Only the words that were candidates before; no half is joined to the first word of the next row.
+		expect((await state(page)).requests.flat()).toEqual(['read/write']);
+	});
+
+	test('a miss for a join is remembered, as any miss is', async ({ page }) => {
+		await print(page, [`  wrote ${WHOLE.slice(0, dash)}`, `    ${WHOLE.slice(dash)}`], {});
+		const visit = async (): Promise<void> => {
+			await hover(page, 2, 5);
+			await page.waitForTimeout(50);
+			await hover(page, 20, 0);
+			await page.waitForTimeout(450);
+		};
+		await visit();
+		await visit();
+		await visit();
+		// Asked once; inside the miss window the three words (the join and its two halves) are not asked again.
+		expect((await state(page)).requests).toHaveLength(1);
+		expect((await state(page)).requests.flat()).toContain(WHOLE);
+	});
+});
