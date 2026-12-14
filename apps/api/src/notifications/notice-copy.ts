@@ -80,6 +80,15 @@ const en = {
   host: {
     offline: { title: "{host} is offline", message: "{host} has not reported for {minutes} min." },
   },
+  claim: {
+    overlap: {
+      title: "{repo}: overlapping claims",
+      message: "Two sessions claimed overlapping paths in {repo}: {first} and {second}. Overlapping: {pairs}. A claim is only a signal; nothing was stopped.",
+    },
+    side: "{session} on {host}",
+    sideIssue: "{session} on {host} ({issue})",
+    more: "and more",
+  },
 };
 
 /** Every language has every key: a missing or extra one is a type error. */
@@ -150,6 +159,15 @@ const ko: NoticeCopy = {
   },
   host: {
     offline: { title: "{host} 호스트 오프라인", message: "{host} 호스트가 {minutes}분 동안 보고하지 않았습니다." },
+  },
+  claim: {
+    overlap: {
+      title: "{repo}: 맡은 작업이 겹침",
+      message: "{repo} 저장소에서 두 세션이 맡은 경로가 겹칩니다: {first}, {second}. 겹치는 경로: {pairs}. 알리기만 하고 아무것도 막지 않았습니다.",
+    },
+    side: "{host} 호스트의 {session} 세션",
+    sideIssue: "{host} 호스트의 {session} 세션({issue})",
+    more: "그 밖에 더 있음",
   },
 };
 

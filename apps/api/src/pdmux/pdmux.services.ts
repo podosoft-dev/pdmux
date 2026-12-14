@@ -1,4 +1,6 @@
-import type { DataSource } from "typeorm";
+import { In, type DataSource } from "typeorm";
+import { CLAIMS_SWEEP_JOB, ClaimsService } from "../claims/claims.service";
+import { WorkClaim } from "../claims/work-claim.entity";
 import { FileTransfersService } from "../file-transfers/file-transfers.service";
 import { AgentAckService } from "../agents/agent-ack.service";
 import { AgentAuthFailure } from "../agents/agent-auth-failure.entity";
@@ -150,6 +152,8 @@ export interface PdmuxServices {
   cloudflare: CloudflareService;
   hostEvents: HostEvents;
   sessionDispatch: SessionDispatchService;
+  /** Work claims (`docs/CLAIMS.md`): signals of what sessions are working on, never locks. */
+  claims: ClaimsService;
 }
 
 export const PDMUX = Symbol("pdmux") as ServiceKey<PdmuxServices>;
@@ -180,7 +184,15 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     dataSource,
     dataSource.getRepository(ServiceExposure),
   );
-  hosts.setListChangeListener((change) => events.publish(change));
+  // Late-bound: the claims service needs the notices, which are built further down.
+  let claimsOf: ClaimsService | null = null;
+  hosts.setListChangeListener((change) => {
+    events.publish(change);
+    // A claim never leaves its organization: a host that moves to another scope ends its
+    // claims in the old one, and a removed host's claims went with the row.
+    if (change.type === "host.moved") void claimsOf?.hostLeft(change.hostId, change.scopeId).catch(() => undefined);
+    else if (change.type === "host.removed" || change.type === "host.edited") events.publishClaimsChanged(change.scopeId);
+  });
   const hostServices = new HostServicesService(dataSource.getRepository(HostService), hosts);
   const hostGitRoots = new HostGitRootsService(dataSource.getRepository(HostGitRoot), hosts);
   const aiPrograms = new AiProgramsService(dataSource.getRepository(AiProgram));
@@ -358,6 +370,23 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
       afterSec: envInteger(process.env.PDMUX_NOTIFY_OFFLINE_AFTER_SEC, 300, 60, 7 * 24 * 60 * 60),
       isConnected: (hostId) => agentRegistry.isConnected(hostId),
     });
+  // Work claims, on both runtimes: they need only the database and the notices.
+  const claims = new ClaimsService(
+    dataSource.getRepository(WorkClaim),
+    {
+      get: (organizationId, hostId) => hosts.get(organizationId, hostId),
+      labels: async (ids) => {
+        if (ids.length === 0) return new Map();
+        const rows = await dataSource.getRepository(Host).find({ where: { id: In([...ids]) }, select: { id: true, label: true } });
+        return new Map(rows.map((row) => [row.id, row.label]));
+      },
+    },
+    events,
+    notices,
+  );
+  claimsOf = claims;
+  agentIngest.setClaims(claims);
+  mcp.setClaimTools(claims);
   agentIngest.setNotices(new SessionNotices(notices, desktop
     // No usage alerts on the desktop: they are an operator event, and it has no notifier.
     ? { usagePct: 0 }
@@ -385,6 +414,8 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     void queue.process(DISPATCH_JOB, (payload) => sessionDispatch.run(payload));
     void queue.process(DISPATCH_SWEEP_JOB, () => sessionDispatch.sweep());
     void queue.schedule(DISPATCH_SWEEP_JOB, DISPATCH_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
+    void queue.process(CLAIMS_SWEEP_JOB, async () => { await claims.sweep(); });
+    void queue.schedule(CLAIMS_SWEEP_JOB, CLAIMS_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
     void startMaintenance(queue, [
       { id: STALE_HOSTS_JOB, name: STALE_HOSTS_QUEUE, cron: STALE_HOSTS_CRON, intervalMs: 24 * 60 * 60_000, run: () => staleHosts.runOnce() },
       { id: METRICS_PRUNE_JOB, name: METRICS_QUEUE, cron: METRICS_PRUNE_CRON, intervalMs: 60 * 60_000, run: () => metricsRetention.runOnce() },
@@ -440,6 +471,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     cloudflare,
     hostEvents: events,
     sessionDispatch,
+    claims,
   };
   services.register(PDMUX, result);
   return result;

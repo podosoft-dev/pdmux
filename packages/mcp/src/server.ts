@@ -4,6 +4,7 @@ import { z } from "zod";
 import { destructive, needsInput } from "./confirm.js";
 import {
   APPROVAL_GATE_NOTE,
+  CLAIM_STAGE_NAMES,
   SESSION_KEYS,
   SESSION_KEYS_MAX,
   VM_POWER_ACTIONS,
@@ -302,6 +303,7 @@ function whoami(options: { tier: PdmuxTier; scopeLabel: string; origin: string; 
         ? "This key may decide workflow approvals (workflow_approval_decide), except on a run it started itself."
         : "This key may not decide workflow approvals: tell the person where to decide (decideAt) and wait.",
       "app_flags_set and the notify_* tools change the whole server, not only this fleet: they also need the token's person to be a server administrator (ADMIN_REQUIRED otherwise). No tool takes or returns a secret — header values, bot tokens and webhook URLs are set by a person.",
+      CLAIM_NOTE,
     ],
   };
 }
@@ -461,6 +463,7 @@ function registerFleetTools(
   );
 
   registerWorkflowTools(server, gateway, tier, options.origin, options.canApprove);
+  registerClaimTools(server, gateway, tier);
 
   if (!allows(tier, "operate")) {
     // `run_command` alone keeps the register-and-refuse shape — see the comment above.
@@ -917,6 +920,98 @@ function registerSessionTools(server: McpServer, gateway: PdmuxFleetGateway, tie
   );
 }
 
+/**
+ * What every claim tool repeats, because a model that reads one tool's description has not
+ * read the others: a claim is a signal, and pdmux acts on nothing because of it.
+ */
+const CLAIM_NOTE =
+  "Work claims (claims_list, claim_check, claim_set, claim_release) say what a session is working on: a repository, an issue key, a branch, path patterns and a stage. A claim is a SIGNAL, not a lock and not an approval: pdmux never blocks, merges or stops anything because of one, and approvals, pushes and deploys ignore them. Find your own session id with `echo $PDMUX_SESSION_ID` in a native session, or `tmux display-message -p '#{session_id}'` in tmux.";
+
+const CLAIM_REPO = z
+  .string()
+  .min(1)
+  .max(200)
+  .describe("The repository's name as everyone writes it, such as github.com/owner/name or owner/name. Compared without letter case. Never a remote URL with a user name or token in it.");
+const CLAIM_PATHS = z
+  .array(z.string().min(1).max(300))
+  .max(50)
+  .default([])
+  .describe("Path patterns relative to the repository root: segments separated by /, ** as a whole segment for any depth (src/**), * inside a segment (*.ts). No leading /, no . or .. segments. Empty claims the whole repository.");
+
+/**
+ * Work claims: a session says what it is working on, so that other people and sessions can
+ * see overlapping work before it collides. Reading is for every tier; setting and releasing
+ * act on a session, so they need the tier that already acts on sessions.
+ *
+ * ⚠ THE SESSION IS AN ARGUMENT, AND THE OWN-SESSION RULE IS A CONVENTION. Any token in the
+ * scope can name any of its sessions; what keeps it honest is that every set and release is
+ * audited with the token's person. A forced release of another session's claim is not here:
+ * it is an administrator's action on the dashboard (and its REST route).
+ */
+function registerClaimTools(server: McpServer, gateway: PdmuxFleetGateway, tier: PdmuxTier): void {
+  server.registerTool(
+    "claims_list",
+    {
+      description: `Every live work claim in this fleet, by repository: the session and host that set it, its issue key, branch, stage, path patterns, when it was updated, and the claims it overlaps with the pattern pairs that can name the same file. Read-only. ${CLAIM_NOTE}`,
+      inputSchema: {},
+    },
+    () => call(() => gateway.claimsList()),
+  );
+
+  server.registerTool(
+    "claim_check",
+    {
+      description: `Which claims a set of paths would overlap in a repository, without claiming anything. Pass your own session (hostId, backend, sessionId or tmuxId) to leave your own claim out. Read-only. ${CLAIM_NOTE}`,
+      inputSchema: {
+        repo: CLAIM_REPO,
+        paths: CLAIM_PATHS,
+        hostId: HOST_ID.optional(),
+        backend: SESSION_REF.backend.optional(),
+        sessionId: SESSION_REF.sessionId,
+        tmuxId: SESSION_REF.tmuxId,
+      },
+    },
+    ({ repo, paths, hostId, backend, sessionId, tmuxId }) =>
+      call(() => gateway.claimCheck({ repo, paths, ...(hostId && backend ? { asking: { hostId, backend, sessionId, tmuxId } } : {}) })),
+  );
+
+  if (!allows(tier, "operate")) return;
+
+  server.registerTool(
+    "claim_set",
+    {
+      description: `Say what your session is working on in a repository, or update it: one claim per session and repository, set again to change the stage or paths. Answers with the claim and the claims it overlaps; a new overlap is announced once through the server's notifications. A claim ends when your session ends, when you release it, or after ttlSec (24 h unless given, at most 7 days) without being set again. Only names are stored: no file contents, no diffs, no free text. The session must be running and reported by its host (CLAIM_SESSION_NOT_FOUND otherwise). ${CLAIM_NOTE}`,
+      inputSchema: {
+        hostId: HOST_ID,
+        backend: SESSION_REF.backend,
+        sessionId: SESSION_REF.sessionId,
+        tmuxId: SESSION_REF.tmuxId,
+        repo: CLAIM_REPO,
+        issue: z.string().min(1).max(64).optional().describe("The issue key, such as PD-42 or #42"),
+        branch: z.string().min(1).max(200).optional(),
+        paths: CLAIM_PATHS,
+        stage: z.enum(CLAIM_STAGE_NAMES).describe("plan, implement, review or merge"),
+        ttlSec: z.number().int().min(60).max(604_800).optional(),
+      },
+    },
+    ({ hostId, backend, sessionId, tmuxId, ...input }) => call(() => gateway.claimSet({ hostId, backend, sessionId, tmuxId }, input)),
+  );
+
+  server.registerTool(
+    "claim_release",
+    {
+      description: `Release your session's claim on a repository when the work is done or dropped. Only the claim of the session you name; another session's claim stays. ${CLAIM_NOTE}`,
+      inputSchema: {
+        hostId: HOST_ID,
+        backend: SESSION_REF.backend,
+        sessionId: SESSION_REF.sessionId,
+        tmuxId: SESSION_REF.tmuxId,
+        repo: CLAIM_REPO,
+      },
+    },
+    ({ hostId, backend, sessionId, tmuxId, repo }) => call(() => gateway.claimRelease({ hostId, backend, sessionId, tmuxId }, repo)),
+  );
+}
 
 const NOTIFY_SEVERITY = z.enum(["info", "warning", "critical"]);
 const NOTIFY_SETTINGS = z
@@ -1436,6 +1531,8 @@ const WORKFLOW_OPERATE_TOOLS = [
   "workflow_approval_decide",
 ] as const;
 const SESSION_OPERATE_TOOLS = ["session_automation_set", "session_create", "session_send_keys"] as const;
+const CLAIM_READ_TOOLS = ["claims_list", "claim_check"] as const;
+const CLAIM_OPERATE_TOOLS = ["claim_set", "claim_release"] as const;
 const ADMIN_TOOLS = [
   "app_flags_get",
   "app_flags_set",
@@ -1477,6 +1574,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "session_find_free",
     "session_dispatch_status",
     ...WORKFLOW_READ_TOOLS,
+    ...CLAIM_READ_TOOLS,
   ],
   operate: [
     "pdmux_whoami",
@@ -1506,6 +1604,8 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...SESSION_OPERATE_TOOLS,
     ...WORKFLOW_READ_TOOLS,
     ...WORKFLOW_OPERATE_TOOLS,
+    ...CLAIM_READ_TOOLS,
+    ...CLAIM_OPERATE_TOOLS,
   ],
   admin: [
     "pdmux_whoami",
@@ -1539,6 +1639,8 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     ...SESSION_OPERATE_TOOLS,
     ...WORKFLOW_READ_TOOLS,
     ...WORKFLOW_OPERATE_TOOLS,
+    ...CLAIM_READ_TOOLS,
+    ...CLAIM_OPERATE_TOOLS,
     ...ADMIN_TOOLS,
   ],
 };

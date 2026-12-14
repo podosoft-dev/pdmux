@@ -1,4 +1,5 @@
 import { AUTOMATION_DOCUMENTED_HTTP_ROUTES } from "../automation/automation.contract";
+import { CLAIMS_DOCUMENTED_HTTP_ROUTES } from "../claims/claims.contract";
 import { DESKTOP_HTTP_ROUTES } from "../desktop/desktop.module";
 import { PDMUX_DOCUMENTED_HTTP_ROUTES } from "../pdmux/pdmux.contract";
 import { VM_DOCUMENTED_HTTP_ROUTES } from "../vm/vm.contract";
@@ -12,6 +13,7 @@ import { WORKFLOW_DOCUMENTED_HTTP_ROUTES } from "../workflows/workflow.contract"
 export const APP_DOCUMENTED_ROUTES: readonly string[] = [
   ...PDMUX_DOCUMENTED_HTTP_ROUTES,
   ...AUTOMATION_DOCUMENTED_HTTP_ROUTES,
+  ...CLAIMS_DOCUMENTED_HTTP_ROUTES,
   ...DESKTOP_HTTP_ROUTES,
   ...VM_DOCUMENTED_HTTP_ROUTES,
   ...WORKFLOW_DOCUMENTED_HTTP_ROUTES,

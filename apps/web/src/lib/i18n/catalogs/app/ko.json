@@ -2638,7 +2638,8 @@
       "workflowStepFailed": "워크플로 단계가 실패했습니다.",
       "workflowApprovalRequested": "워크플로가 결정을 기다립니다. 알림의 버튼은 로그인한 소유자나 관리자가 선택 하나를 확정하는 화면을 엽니다.",
       "workflowApprovalDecided": "누군가 워크플로 승인을 결정했습니다.",
-      "workflowNotify": "워크플로의 알림 단계입니다. 작성자가 적은 제목, 내용, 수준으로 보냅니다."
+      "workflowNotify": "워크플로의 알림 단계입니다. 작성자가 적은 제목, 내용, 수준으로 보냅니다.",
+      "claimOverlap": "한 저장소에서 두 세션이 맡은 경로가 같은 파일일 수 있습니다. 두 작업 가운데 하나가 바뀌거나 끝날 때까지 한 번 보냅니다. 알리기만 하고 아무것도 막지 않습니다."
     }
   },
   "shellNav": {
@@ -3106,7 +3107,12 @@
     "workflow_run_continue": "워크플로 실행을 이어서 실행",
     "mcp_tool_workflow_run_continue": "MCP 워크플로 실행을 이어서 실행",
     "workflow_run_cleanup": "워크플로 실행의 정리가 끝남",
-    "workflow_run_cleanup_stop": "워크플로 실행의 정리 멈춤"
+    "workflow_run_cleanup_stop": "워크플로 실행의 정리 멈춤",
+    "claim_set": "맡은 작업 알림",
+    "claim_release": "맡은 작업 해제",
+    "claim_release_force": "다른 세션이 맡은 작업 해제",
+    "mcp_tool_claim_set": "MCP 맡은 작업 알림",
+    "mcp_tool_claim_release": "MCP 맡은 작업 해제"
   },
   "popups": {
     "close": "닫기",
@@ -3210,5 +3216,32 @@
     },
     "unsupportedDesktop": "이 컴퓨터는 알림을 보여 줄 수 없습니다.",
     "operator": "채팅 앱과 이메일로 가는 알림은 관리자용 기능이며 관리자 설정의 알림에서 정합니다."
+  },
+  "claims": {
+    "title": "맡은 작업",
+    "hint": "세션이 지금 하고 있다고 알린 작업을 저장소별로 보여 줍니다. 알리기만 할 뿐, 이것 때문에 pdmux 가 막거나 병합하거나 멈추는 것은 없고 승인도 이것을 보지 않습니다.",
+    "count": "{n}개",
+    "owner": "{session} ({host})",
+    "stage": {
+      "plan": "계획",
+      "implement": "구현",
+      "review": "검토",
+      "merge": "병합"
+    },
+    "paths": "경로 {n}개",
+    "wholeRepo": "저장소 전체",
+    "pathsTitle": "맡은 경로",
+    "updated": "{age} 바뀜",
+    "overlapsOne": "{session} 세션과 겹침",
+    "overlapsMore": "{session} 세션 외 {n}개와 겹침",
+    "overlapTitle": "같은 파일일 수 있는 경로",
+    "overlapWith": "{session} ({host})",
+    "overlapMorePairs": "그 밖에 더 있음",
+    "showAll": "모두 보기 ({n})",
+    "release": "해제",
+    "releaseLabel": "{session} 세션이 맡은 작업 해제",
+    "releaseTitle": "맡은 작업을 해제할까요?",
+    "releaseWarning": "{repo} 저장소에서 {session} 세션이 맡은 작업이 모든 화면에서 사라집니다. 세션은 계속 실행되고 다른 것은 바뀌지 않습니다. 해제한 기록은 감사 로그에 남습니다.",
+    "releaseFailed": "맡은 작업을 해제하지 못했습니다. 다시 시도하세요."
   }
 }

@@ -340,3 +340,25 @@ describe("[TC-PDFLOW-069] a heartbeat's receipt time is when it arrived, not whe
     expect(receivedAt).toBeLessThan(settledAt);
   });
 });
+
+describe("[TC-PDCOORD-025] each heartbeat's sessions reach the work claims", () => {
+  it("[TC-PDCOORD-025] hands the claims the beat's sessions, and a failing check costs the host nothing", async () => {
+    const ctx = build();
+    const host = await ctx.hosts.create(ORG, { label: "build-01" });
+    const seen: Array<{ hostId: string; sessions: unknown[] }> = [];
+    let fail = false;
+    ctx.ingest.setClaims({
+      noteHeartbeat: async (hostId, sessions) => {
+        seen.push({ hostId, sessions });
+        if (fail) throw new Error("database down");
+      },
+    });
+    const beat = { ...heartbeat(1_800_000_000, 5), sessions: [{ name: "api", tmuxId: "$3", attached: 0, windows: 1 }] };
+    expect(await ctx.ingest.handle(host.id, { type: "heartbeat", heartbeat: beat })).toMatchObject({ ok: true, type: "heartbeat" });
+    expect(seen).toEqual([{ hostId: host.id, sessions: beat.sessions }]);
+    fail = true;
+    expect(await ctx.ingest.handle(host.id, { type: "heartbeat", heartbeat: { ...beat, ts: 1_800_000_060 } })).toMatchObject({ ok: true, type: "heartbeat" });
+    expect(seen).toHaveLength(2);
+    expect((await ctx.hosts.get(ORG, host.id)).lastHeartbeat?.ts).toBe(1_800_000_060);
+  });
+});

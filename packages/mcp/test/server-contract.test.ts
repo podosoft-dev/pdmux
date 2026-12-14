@@ -255,6 +255,10 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     sessionAutomationSet: (ref, enabled) => note(`sessionAutomationSet:${ref.hostId}:${ref.sessionId ?? ref.tmuxId ?? ""}:${enabled}`, { enabled }),
     sessionCreate: (hostId, name) => note(`sessionCreate:${hostId}:${name}`, { hostId, backend: "native", sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name }),
     sessionSendKeys: (hostId, sessionId, keys) => note(`sessionSendKeys:${hostId}:${sessionId}:${keys.join(",")}`, { hostId, sessionId, sent: keys.length, cols: 120, rows: 40 }),
+    claimsList: () => note("claimsList", { claims: [] }),
+    claimCheck: (input) => note(`claimCheck:${JSON.stringify(input)}`, { overlaps: [] }),
+    claimSet: (ref, input) => note(`claimSet:${JSON.stringify(ref)}:${JSON.stringify(input)}`, { claim: { id: "c-1" }, overlaps: [] }),
+    claimRelease: (ref, repo) => note(`claimRelease:${JSON.stringify(ref)}:${repo}`, { released: true, claimId: "c-1" }),
     run: (hostId, input) => {
       calls.push(`run:${hostId}`);
       return Promise.resolve({
@@ -488,6 +492,8 @@ const FLEET_READ_TOOLS = [
   "workflow_approvals_list",
   "ai_programs_list",
   "http_connections_list",
+  "claims_list",
+  "claim_check",
 ];
 const FLEET_OPERATE_ADDS = [
   "host_create",
@@ -516,6 +522,8 @@ const FLEET_OPERATE_ADDS = [
   "workflow_step_skip",
   "workflow_run_edit",
   "workflow_approval_decide",
+  "claim_set",
+  "claim_release",
 ];
 const FLEET_ADMIN_ADDS = [
   "fleet_agent_update",
@@ -1131,5 +1139,57 @@ describe("[TC-PDMCP-079] keys are pressed from a short list, and said to count a
     const tool = (await (await connectFleet("operate")).client.listTools()).tools.find((candidate) => candidate.name === "session_send_keys");
     expect(tool?.description).toMatch(/TYPES AS A PERSON WOULD/);
     expect(tool?.description).toMatch(/LEASE_INTERVENED/);
+  });
+});
+
+describe("[TC-PDMCP-118] work claims are read by every tier and set only by the tier that acts on sessions", () => {
+  it("[TC-PDMCP-118] a read token lists and checks claims, and is not offered set or release", async () => {
+    const read = (await (await connectFleet("read")).client.listTools()).tools.map((tool) => tool.name);
+    expect(read).toEqual(expect.arrayContaining(["claims_list", "claim_check"]));
+    expect(read).not.toContain("claim_set");
+    expect(read).not.toContain("claim_release");
+    const operate = (await (await connectFleet("operate")).client.listTools()).tools.map((tool) => tool.name);
+    expect(operate).toEqual(expect.arrayContaining(["claims_list", "claim_check", "claim_set", "claim_release"]));
+  });
+
+  it("[TC-PDMCP-118] every claim tool says a claim is a signal, not a lock or an approval, and how a CLI finds its session", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools.filter((tool) => /^claims?_/.test(tool.name));
+    expect(tools.map((tool) => tool.name).sort()).toEqual(["claim_check", "claim_release", "claim_set", "claims_list"]);
+    for (const tool of tools) {
+      expect(tool.description, tool.name).toMatch(/SIGNAL, not a lock and not an approval/);
+      expect(tool.description, tool.name).toContain("PDMUX_SESSION_ID");
+      expect(tool.description, tool.name).toContain("tmux display-message -p '#{session_id}'");
+    }
+    const who = body(await (await connectFleet("read")).client.callTool({ name: "pdmux_whoami", arguments: {} })) as { notes: string[] };
+    expect(who.notes.some((note) => /SIGNAL, not a lock/.test(note))).toBe(true);
+  });
+});
+
+describe("[TC-PDMCP-119] the claim tools name the session explicitly and pass only names", () => {
+  const session = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+  it("[TC-PDMCP-119] sets, checks and releases with the session as an argument", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    await client.callTool({ name: "claim_set", arguments: { hostId: HOST_A, backend: "native", sessionId: session, repo: "org/app", issue: "PD-1", paths: ["src/**"], stage: "implement" } });
+    await client.callTool({ name: "claim_check", arguments: { repo: "org/app", paths: ["src/a.ts"] } });
+    await client.callTool({ name: "claim_check", arguments: { repo: "org/app", hostId: HOST_A, backend: "tmux", tmuxId: "$3" } });
+    await client.callTool({ name: "claim_release", arguments: { hostId: HOST_A, backend: "native", sessionId: session, repo: "org/app" } });
+    expect(gateway.calls).toEqual([
+      `claimSet:${JSON.stringify({ hostId: HOST_A, backend: "native", sessionId: session })}:${JSON.stringify({ repo: "org/app", issue: "PD-1", paths: ["src/**"], stage: "implement" })}`,
+      `claimCheck:${JSON.stringify({ repo: "org/app", paths: ["src/a.ts"] })}`,
+      `claimCheck:${JSON.stringify({ repo: "org/app", paths: [], asking: { hostId: HOST_A, backend: "tmux", tmuxId: "$3" } })}`,
+      `claimRelease:${JSON.stringify({ hostId: HOST_A, backend: "native", sessionId: session })}:org/app`,
+    ]);
+  });
+
+  it("[TC-PDMCP-119] refuses a stage outside the four and a field the claim does not store, before the gateway", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    const base = { hostId: HOST_A, backend: "native", sessionId: session, repo: "org/app" };
+    expect((await client.callTool({ name: "claim_set", arguments: { ...base, stage: "deploy" } })).isError).toBe(true);
+    expect((await client.callTool({ name: "claim_set", arguments: { ...base, stage: "plan", paths: Array.from({ length: 51 }, (_, i) => `f${i}`) } })).isError).toBe(true);
+    // A free-text field is not part of the tool: it is dropped, never stored.
+    await client.callTool({ name: "claim_set", arguments: { ...base, stage: "plan", note: "secret plan" } });
+    expect(gateway.calls).toHaveLength(1);
+    expect(gateway.calls[0]).not.toContain("secret plan");
   });
 });

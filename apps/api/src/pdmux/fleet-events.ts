@@ -49,6 +49,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
   const pendingScopes = new Set<string>();
   const workflowScopes = new Set<string>();
   const noticeScopes = new Set<string>();
+  const claimScopes = new Set<string>();
   /** The latest notice per layout name, for this stream's own user only. */
   const layouts = new Map<string, LayoutNotice>();
   let layoutsOverflowed = false;
@@ -82,6 +83,12 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
       if (scopeId !== null && (noticeScopes.size < PENDING_LIMIT || noticeScopes.has(scopeId))) noticeScopes.add(scopeId);
       return;
     }
+    if (event.type === "claims.changed") {
+      // Scoped the same way: only the organization whose claims changed hears it, and nothing of a claim.
+      const scopeId = "scopeId" in event && typeof event.scopeId === "string" ? event.scopeId : null;
+      if (scopeId !== null && (claimScopes.size < PENDING_LIMIT || claimScopes.has(scopeId))) claimScopes.add(scopeId);
+      return;
+    }
     if (!("hostId" in event)) return;
     if (typeof event.type !== "string" || !event.type.startsWith("host.") || typeof event.hostId !== "string") return;
     const scopeId = "scopeId" in event && typeof event.scopeId === "string" ? event.scopeId : null;
@@ -103,6 +110,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
     pendingScopes.clear();
     workflowScopes.clear();
     noticeScopes.clear();
+    claimScopes.clear();
     layouts.clear();
     request.signal.removeEventListener("abort", closeStream);
   };
@@ -117,7 +125,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
       };
       const flush = async (): Promise<void> => {
         const quiet = pending.size === 0 && pendingScopes.size === 0 && workflowScopes.size === 0 && noticeScopes.size === 0
-          && layouts.size === 0 && !overflowed && !layoutsOverflowed;
+          && claimScopes.size === 0 && layouts.size === 0 && !overflowed && !layoutsOverflowed;
         if (closed || busy || (!resync && quiet && Date.now() - lastHeartbeat < 5_000)) return;
         busy = true;
         const changed = new Set(pending);
@@ -125,12 +133,14 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
         const overflow = overflowed;
         const changedWorkflows = new Set(workflowScopes);
         const changedNotices = new Set(noticeScopes);
+        const changedClaims = new Set(claimScopes);
         const changedLayouts = [...layouts.values()];
         const layoutOverflow = layoutsOverflowed;
         layouts.clear();
         layoutsOverflowed = false;
         pending.clear();
         noticeScopes.clear();
+        claimScopes.clear();
         pendingScopes.clear();
         workflowScopes.clear();
         overflowed = false;
@@ -153,6 +163,7 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
             }
             if (changedWorkflows.has(scope)) send("workflows.changed");
             if (changedNotices.has(scope)) send("notifications.changed");
+            if (changedClaims.has(scope)) send("claims.changed");
             // Without a name the screen reads every layout again.
             if (layoutOverflow) send("layout.changed");
             else for (const notice of changedLayouts) send("layout.changed", { ...notice });

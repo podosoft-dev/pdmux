@@ -15,6 +15,7 @@ import {
   type FleetAdminTools,
   type FleetSessionTools,
   type FleetTerminalTools,
+  type FleetClaimTools,
   type FleetVmTools,
   type FleetWorkflowTools,
 } from "./fleet-gateway";
@@ -125,6 +126,13 @@ export class McpController {
   /** The headless terminal, for session_create and session_send_keys. Set once by the composition root. */
   setTerminalTools(tools: FleetTerminalTools): void {
     this.terminalTools = tools;
+  }
+
+  private claimTools: FleetClaimTools | null = null;
+
+  /** The work claims service, for the claim tools. Set once by the composition root. */
+  setClaimTools(tools: FleetClaimTools): void {
+    this.claimTools = tools;
   }
 
   private adminTools: FleetAdminTools | null = null;
@@ -238,6 +246,7 @@ export class McpController {
             workflows: this.workflowTools,
             admin: this.adminTools,
             terminal: this.terminalTools,
+            claims: this.claimTools,
           }),
         ),
         scopeLabel: identity.organizationId.startsWith("personal:") ? "your machines" : identity.organizationId,

@@ -2638,7 +2638,8 @@
       "workflowStepFailed": "A workflow step failed.",
       "workflowApprovalRequested": "A workflow waits for a decision. The notification's buttons open a page where a signed-in owner or administrator confirms one choice.",
       "workflowApprovalDecided": "Somebody decided a workflow approval.",
-      "workflowNotify": "A workflow's Notify step, with the title, message and level its author wrote."
+      "workflowNotify": "A workflow's Notify step, with the title, message and level its author wrote.",
+      "claimOverlap": "Two sessions claimed paths that can be the same file in one repository. Once per pair of claims until either changes or ends. A claim is only a signal; nothing is stopped."
     }
   },
   "shellNav": {
@@ -3106,7 +3107,12 @@
     "workflow_run_continue": "Continued a workflow run",
     "mcp_tool_workflow_run_continue": "MCP continued a workflow run",
     "workflow_run_cleanup": "A workflow run's clean-up ended",
-    "workflow_run_cleanup_stop": "Stopped a workflow run's clean-up"
+    "workflow_run_cleanup_stop": "Stopped a workflow run's clean-up",
+    "claim_set": "Set a work claim",
+    "claim_release": "Released a work claim",
+    "claim_release_force": "Released another session's work claim",
+    "mcp_tool_claim_set": "MCP set a work claim",
+    "mcp_tool_claim_release": "MCP released a work claim"
   },
   "popups": {
     "close": "Close",
@@ -3210,5 +3216,32 @@
     },
     "unsupportedDesktop": "This computer cannot show notifications.",
     "operator": "Alerts to chat apps and email are a separate feature for administrators, set up under the admin settings' notifications."
+  },
+  "claims": {
+    "title": "Work claims",
+    "hint": "What sessions say they are working on, by repository. A claim is only a signal: pdmux blocks, merges and stops nothing because of it, and approvals do not read it.",
+    "count": "{n}",
+    "owner": "{session} on {host}",
+    "stage": {
+      "plan": "Planning",
+      "implement": "Implementing",
+      "review": "Reviewing",
+      "merge": "Merging"
+    },
+    "paths": "Paths: {n}",
+    "wholeRepo": "Whole repository",
+    "pathsTitle": "Claimed paths",
+    "updated": "Updated {age}",
+    "overlapsOne": "Overlaps {session}",
+    "overlapsMore": "Overlaps {session} +{n}",
+    "overlapTitle": "Paths that can be the same file",
+    "overlapWith": "{session} on {host}",
+    "overlapMorePairs": "and more",
+    "showAll": "Show all ({n})",
+    "release": "Release",
+    "releaseLabel": "Release the claim of {session}",
+    "releaseTitle": "Release this claim?",
+    "releaseWarning": "The claim of {session} on {repo} disappears from every screen. The session keeps running and nothing else changes. The release is recorded in the audit log.",
+    "releaseFailed": "Could not release the claim. Try again."
   }
 }

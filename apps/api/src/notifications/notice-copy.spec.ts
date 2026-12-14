@@ -10,6 +10,7 @@ import { NotifyActionLocales1792400000000 } from "../migrations/1792400000000-No
 import { TARGET_CHANNELS } from "../notify/notify-channels";
 import { NotifyService, type NotifyRequest } from "../notify/notify-service";
 import type { Workflow, WorkflowRun, WorkflowStep } from "../workflows/workflow.entity";
+import { claimOverlapNotice } from "../claims/claim-notices";
 import { HostOfflineNotices } from "./host-offline-notices";
 import { fill, NOTICE_COPY, NOTICE_LOCALES, noticeLocale, resetsIn } from "./notice-copy";
 import { PdmuxNotices } from "./pdmux-notices";
@@ -78,6 +79,15 @@ async function everyNotice(send: (request: NotifyRequest) => Promise<unknown>): 
 
   const hosts = { find: async () => [{ id: "h1", label: "build-1", lastSeenAt: new Date(NOW - 30_000) }] } as unknown as Pick<Repository<Host>, "find">;
   await new HostOfflineNotices(hosts, notices, { afterSec: 300, isConnected: () => false, now: () => NOW }).sweep();
+
+  const side = (claimId: string, session: string, host: string, issue: string | null) => ({ claimId, revision: 1, session, host, issue });
+  await notices.emit(claimOverlapNotice({
+    repo: "org/app",
+    mine: side("c-2", "docs", "build-2", null),
+    theirs: side("c-1", "api", "build-1", "PD-1"),
+    pairs: [{ mine: "src/a.ts", theirs: "src/**" }, { mine: "docs/*", theirs: "docs/x.md" }, { mine: "a", theirs: "*" }, { mine: "b", theirs: "*" }],
+    truncated: false,
+  }));
   await Bun.sleep(10);
 }
 
@@ -168,6 +178,23 @@ describe("[TC-PDNOTIFY-009] pdmux's notices carry English and Korean", () => {
     expect(await run("ko", ASK.id, "nope")).toBe("이 승인의 답이 아닙니다.");
     expect(await run(null, START.id, "approve")).toBe("Chose Start");
     expect(await run("fr", ASK.id, "go")).toBe("Chose Ship");
+  });
+
+  it("[TC-PDNOTIFY-033] names the two sessions, their hosts, the repository, the issue keys and three pattern pairs", async () => {
+    const requests: NotifyRequest[] = [];
+    await everyNotice(async (request) => { requests.push(request); });
+    const overlap = requests.find((request) => request.event === "claim.overlap");
+    expect(overlap).toMatchObject({
+      severity: "warning",
+      title: "org/app: overlapping claims",
+      message: "Two sessions claimed overlapping paths in org/app: docs on build-2 and api on build-1 (PD-1). Overlapping: src/a.ts ↔ src/**, docs/* ↔ docs/x.md, a ↔ *, and more. A claim is only a signal; nothing was stopped.",
+      url: `${ORIGIN}/`,
+      dedupeKey: "claim.overlap:c-1@1:c-2@1",
+    });
+    expect(overlap?.localized?.ko).toMatchObject({
+      title: "org/app: 맡은 작업이 겹침",
+      message: "org/app 저장소에서 두 세션이 맡은 경로가 겹칩니다: build-2 호스트의 docs 세션, build-1 호스트의 api 세션(PD-1). 겹치는 경로: src/a.ts ↔ src/**, docs/* ↔ docs/x.md, a ↔ *, 그 밖에 더 있음. 알리기만 하고 아무것도 막지 않았습니다.",
+    });
   });
 
   it("fills placeholders once, so a name with braces stays a name", () => {

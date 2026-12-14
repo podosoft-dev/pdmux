@@ -25,6 +25,8 @@
   import AttentionCount from "../components/attention-count.svelte";
   import HomeHosts from "./home-hosts.svelte";
   import HomeSessions from "./home-sessions.svelte";
+  import HomeClaims from "#lib/claims/components/home-claims.svelte";
+  import type { ClaimListItem } from "#lib/claims/types.js";
   import type { HostIssue, NeedsYouItem, SessionGroups } from "./overview-model";
 
   let {
@@ -38,6 +40,8 @@
     desktopStatus,
     workflows,
     hostsRead,
+    claims,
+    onClaimsReleased,
     needsBody,
     onOpenSession,
     onOpenTerminals,
@@ -52,6 +56,9 @@
     desktopStatus?: DesktopStatusView;
     workflows: boolean;
     hostsRead: boolean;
+    /** The organization's work claims: a quiet section, drawn only when there is one. */
+    claims: ClaimListItem[];
+    onClaimsReleased: () => void;
     /** The waiting list with its loading, error and empty looks, drawn by the home page. */
     needsBody: Snippet<["cards" | "rows"]>;
     onOpenSession: (slot: TerminalSlot) => void;
@@ -83,6 +90,16 @@
   </section>
 
   <HomeSessions {groups} variant="rows" {onOpenSession} {onOpenTerminals} />
+
+  {#if claims.length > 0}
+    <section class="border-line-soft border-b" data-pdmux-home-group="claims" data-testid="phone-home-claims">
+      <h2 class={LABEL} data-pdmux-home-group-label="claims">
+        {i18n.t.claims.title}
+        <span class="tabular-nums" data-testid="phone-home-claims-count">{fmt(i18n.t.claims.count, { n: claims.length })}</span>
+      </h2>
+      <div class="pb-1"><HomeClaims {claims} {now} {canManage} variant="rows" onReleased={onClaimsReleased} /></div>
+    </section>
+  {/if}
 
   <section data-pdmux-home-group="hosts" data-testid="phone-home-hosts">
     <h2 class={LABEL} data-pdmux-home-group-label="hosts">

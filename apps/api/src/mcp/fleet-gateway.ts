@@ -1,6 +1,7 @@
 import type {
   AgentPermissionMode,
   AppFlagsReport,
+  ClaimSetInput,
   CreateHostInput,
   DestroyPlan,
   DispatchOutcome,
@@ -50,6 +51,7 @@ import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import type { SessionDispatchService } from "../automation/session-dispatch.service";
 import { AppException } from "../common/app-exception";
 import type { AiProgramsService } from "../ai-programs/ai-programs.service";
+import type { ClaimsService } from "../claims/claims.service";
 import { dto } from "../common/dto";
 import { HttpConnectionDto } from "../http-connections/dto/http-connection.dto";
 import type { HttpConnectionsService, HttpConnectionView } from "../http-connections/http-connections.service";
@@ -160,6 +162,9 @@ export interface FleetVmTools {
   remove(scope: string, hostId: string, confirmName: string, actor: VmToolActor): Promise<{ name: string }>;
 }
 
+/** Work claims for the claim tools: the service the REST routes call. */
+export type FleetClaimTools = Pick<ClaimsService, "list" | "check" | "set" | "releaseOwn">;
+
 /**
  * Workflows for the workflow_* tools, when this server runs the workflow module: the same
  * service the dashboard's routes call, and the two lists an author needs beside it.
@@ -229,6 +234,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       admin?: FleetAdminTools | null;
       /** `null` until the composition root provides it; session_create and session_send_keys then answer TERMINAL_UNAVAILABLE. */
       terminal?: FleetTerminalTools | null;
+      /** `null` until the composition root provides it; the claim tools then answer CLAIMS_UNAVAILABLE. */
+      claims?: FleetClaimTools | null;
     },
   ) {}
 
@@ -707,6 +714,58 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     const sent = await this.terminal.client.pressKeys(await this.terminalCaller(), hostId, sessionId, bytes as string[], watched);
     this.deps.audit({ tool: "session_send_keys", target: { type: "host", id: hostId }, metadata: { backend: "native", sessionKey: sessionId, keyCount: keys.length, cols: sent.cols, rows: sent.rows } });
     return { hostId, sessionId, sent: sent.sent, cols: sent.cols, rows: sent.rows };
+  }
+
+  /*
+   * Work claims (`docs/CLAIMS.md`). Every call passes `this.scope`: a session or claim in
+   * another scope answers the same 404 as one that does not exist. Setting and releasing
+   * act on a session, so they need the operate tier, and are audited with the repository,
+   * the issue key, the stage and the number of patterns, never the patterns.
+   */
+  async claimsList(): Promise<unknown> {
+    return { claims: await this.claimTools.list(this.scope) };
+  }
+
+  async claimCheck(input: { repo: string; paths: string[]; asking?: SessionRef }): Promise<unknown> {
+    const asking = input.asking ? { hostId: input.asking.hostId, ...sessionTarget(input.asking) } : null;
+    return { overlaps: await this.claimTools.check(this.scope, { repo: input.repo, paths: input.paths, asking }) };
+  }
+
+  async claimSet(ref: SessionRef, input: ClaimSetInput): Promise<unknown> {
+    this.assertTier("operate", "set a work claim");
+    const owner = { hostId: ref.hostId, ...sessionTarget(ref) };
+    const result = await this.claimTools.set(this.scope, owner, {
+      repo: input.repo,
+      issue: input.issue ?? null,
+      branch: input.branch ?? null,
+      paths: input.paths,
+      stage: input.stage,
+      ...(input.ttlSec !== undefined ? { ttlSec: input.ttlSec } : {}),
+    });
+    this.deps.audit({
+      tool: "claim_set",
+      target: { type: "claim", id: result.claim.id },
+      metadata: { repo: result.claim.repo, issue: result.claim.issue, stage: result.claim.stage, patterns: result.claim.paths.length, hostId: ref.hostId, created: result.created },
+    });
+    return result;
+  }
+
+  async claimRelease(ref: SessionRef, repo: string): Promise<{ released: boolean; claimId: string }> {
+    this.assertTier("operate", "release a work claim");
+    const released = await this.claimTools.releaseOwn(this.scope, { hostId: ref.hostId, ...sessionTarget(ref) }, repo);
+    this.deps.audit({
+      tool: "claim_release",
+      target: { type: "claim", id: released.id },
+      metadata: { repo: released.repo, issue: released.issue, stage: released.stage, patterns: released.paths.length, hostId: ref.hostId },
+    });
+    return { released: true, claimId: released.id };
+  }
+
+  private get claimTools(): FleetClaimTools {
+    if (!this.deps.claims) {
+      throw Object.assign(new Error("Work claims are not available on this server"), { code: "CLAIMS_UNAVAILABLE" });
+    }
+    return this.deps.claims;
   }
 
   private get terminal(): FleetTerminalTools {

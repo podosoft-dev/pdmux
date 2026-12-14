@@ -583,3 +583,12 @@ reaches. So:
 pane: open a new named terminal, press a few keys, flip the pane menu's switch. The reasoning
 and the limits are in [`AUTOMATION.md`](AUTOMATION.md) §6.1, beside the dispatch tools they
 differ from.
+
+## 14. Work claims: a signal between sessions
+
+`claims_list` and `claim_check` (read), `claim_set` and `claim_release` (operate) let a CLI
+say what it is working on and see where another session's work can touch the same files. A
+claim is a signal, not a lock or an approval: nothing in pdmux waits for it or refuses
+anything because of it. The session is always an explicit argument, and the rule that only a
+claim's own session changes it is a convention, audited on every change, not a security
+boundary. The record, the overlap rule and the reasoning are in [`CLAIMS.md`](CLAIMS.md).

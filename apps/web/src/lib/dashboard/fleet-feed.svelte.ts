@@ -62,6 +62,7 @@ export class FleetFeed {
   private readonly events: FleetEvents;
   private readonly workflowListeners = new Set<() => void>();
   private readonly noticeListeners = new Set<() => void>();
+  private readonly claimListeners = new Set<() => void>();
   /** Whether the stream stays open while the page is hidden; the notice presenter sets it. */
   keepStreamWhileHidden: () => boolean = () => false;
   private readonly layoutListeners = new Set<(notice: LayoutNotice | null) => void>();
@@ -76,6 +77,9 @@ export class FleetFeed {
       },
       notifications: () => {
         for (const listener of this.noticeListeners) listener();
+      },
+      claims: () => {
+        for (const listener of this.claimListeners) listener();
       },
       keepWhileHidden: () => this.keepStreamWhileHidden(),
       layouts: (notice) => {
@@ -113,6 +117,14 @@ export class FleetFeed {
     this.noticeListeners.add(listener);
     return () => {
       this.noticeListeners.delete(listener);
+    };
+  }
+
+  /** Hear `claims.changed` (and `ready`/`resync`) on the same stream. Returns the way to stop listening. */
+  onClaimsChanged(listener: () => void): () => void {
+    this.claimListeners.add(listener);
+    return () => {
+      this.claimListeners.delete(listener);
     };
   }
 

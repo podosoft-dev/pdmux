@@ -27,6 +27,11 @@ export interface IngestDispatches {
   noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void>;
 }
 
+/** The work claims (`claims/claims.service.ts`): a claim ends with its session. */
+export interface IngestClaims {
+  noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void>;
+}
+
 /** The session and usage detectors (`notifications/session-notices.ts`). */
 export interface IngestNotices {
   /** `programNotices` is the beat's `notices` (`SessionNotice`), absent from agents older than the field. */
@@ -56,6 +61,13 @@ export class AgentIngestService {
    */
   setDispatches(dispatches: IngestDispatches): void {
     this.dispatches = dispatches;
+  }
+
+  private claims: IngestClaims | null = null;
+
+  /** Where each beat's sessions go so that the claims of ended sessions end. */
+  setClaims(claims: IngestClaims): void {
+    this.claims = claims;
   }
 
   private notices: IngestNotices | null = null;
@@ -120,6 +132,10 @@ export class AgentIngestService {
         // Best effort: a failed lease check must not cost the host its heartbeat.
         await this.dispatches?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? []).catch((error: unknown) => {
           this.logger.warn(`Check leases failed host=${hostId}: ${String(error)}`);
+        });
+        // A claim ends with its session; the same rules as the automation above, and best effort too.
+        await this.claims?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? []).catch((error: unknown) => {
+          this.logger.warn(`Check claims failed host=${hostId}: ${String(error)}`);
         });
         // Best effort too: a notification is never worth a heartbeat.
         await this.notices?.noteHeartbeat(host, frame.heartbeat.sessions ?? [], frame.heartbeat.usage ?? [], frame.heartbeat.notices).catch((error: unknown) => {

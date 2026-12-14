@@ -242,6 +242,24 @@ describe("[TC-PDNOTIFY-018] a new personal notice reaches its organization only"
   });
 });
 
+describe("[TC-PDCOORD-024] claim changes reach their organization only", () => {
+  it("[TC-PDCOORD-024] sends claims.changed to the scope whose claims changed, and nothing of the claim", async (): Promise<void> => {
+    const state = fixture();
+    const abort = new AbortController();
+    const response = await fleetEventResponse(new Request("http://localhost/fleet/events", { signal: abort.signal }), state.dependencies);
+    const reader = response.body!.getReader();
+    const decode = new TextDecoder();
+    try {
+      await reader.read();
+      state.publish({ type: "claims.changed", scopeId: "personal:someone-else" });
+      const next = reader.read();
+      expect(await Promise.race([next.then(() => "leak"), Bun.sleep(350).then(() => "quiet")])).toBe("quiet");
+      state.publish({ type: "claims.changed", scopeId: "personal:owner", repo: "must-not-leak" });
+      expect(decode.decode((await next).value)).toBe('data: {"type":"claims.changed"}\n\n');
+    } finally { abort.abort(); await reader.cancel(); }
+  });
+});
+
 describe("[TC-PDWEB-124] layout changes reach their own user only", () => {
   it("sends the layout's name, revision and writer to the owner, and nothing to anyone else", async (): Promise<void> => {
     const state = fixture();

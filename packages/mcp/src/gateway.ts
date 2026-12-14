@@ -92,6 +92,21 @@ export interface SessionRef {
   tmuxId?: string;
 }
 
+/** The stages a work claim names; a copy of `CLAIM_STAGES` in `@pdmux/core`, which this package does not depend on. */
+export const CLAIM_STAGE_NAMES = ["plan", "implement", "review", "merge"] as const;
+export type ClaimStageName = (typeof CLAIM_STAGE_NAMES)[number];
+
+/** What `claim_set` sends: names only, never file contents or free text (`docs/CLAIMS.md`). */
+export interface ClaimSetInput {
+  repo: string;
+  issue?: string;
+  branch?: string;
+  /** Path patterns in the claim dialect; empty claims the whole repository. */
+  paths: string[];
+  stage: ClaimStageName;
+  ttlSec?: number;
+}
+
 /** A session a dispatch could go to now. */
 export interface FreeSession extends SessionRef {
   hostLabel: string;
@@ -689,4 +704,17 @@ export interface PdmuxFleetGateway {
   sessionCreate(hostId: string, name: string): Promise<SessionCreated>;
   /** Types as a person would, through a terminal: a lease on the session sees it as a person stepping in. */
   sessionSendKeys(hostId: string, sessionId: string, keys: SessionKey[]): Promise<SessionKeysSent>;
+
+  /*
+   * Work claims (docs/CLAIMS.md): what a session says it is working on. A signal, never a lock
+   * or an approval. The service the REST routes call, in the token's scope.
+   */
+  /** Every live claim in the scope, by repository, each with the claims it overlaps. */
+  claimsList(): Promise<unknown>;
+  /** The claims a set would overlap; nothing is written. `asking` is left out of the comparison. */
+  claimCheck(input: { repo: string; paths: string[]; asking?: SessionRef }): Promise<unknown>;
+  /** Creates or updates the session's claim on a repository, and answers with its overlaps. */
+  claimSet(ref: SessionRef, input: ClaimSetInput): Promise<unknown>;
+  /** Releases the session's own claim on a repository. */
+  claimRelease(ref: SessionRef, repo: string): Promise<{ released: boolean; claimId: string }>;
 }

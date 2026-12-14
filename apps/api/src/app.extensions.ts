@@ -3,6 +3,7 @@ import { initializeDesktopRuntime } from "./desktop/local-auth";
 import { SETTINGS } from "./auth/auth.module";
 import { RATE_LIMIT_ROUTES } from "@podosoft/podokit-runtime";
 import { FILE_RESOLVE_BUDGET } from "./agents/file-resolve-budget";
+import { CLAIMS_BUDGET } from "./claims/claims.contract";
 import { API_KEY_SCOPES, type PodokitModule, type ServiceRegistry } from "./core/services";
 import { FILE_TRANSFER_BUDGET } from "./file-transfers/file-transfer-budget";
 import { registerPdmuxKeyScopes } from "./mcp/podokit-key-identity";
@@ -22,6 +23,7 @@ export function configureServices(services: ServiceRegistry): void {
   const budgets = services.tryResolve(RATE_LIMIT_ROUTES);
   budgets?.register(FILE_TRANSFER_BUDGET);
   budgets?.register(FILE_RESOLVE_BUDGET);
+  budgets?.register(CLAIMS_BUDGET);
   const keyScopes = services.tryResolve(API_KEY_SCOPES);
   if (keyScopes) registerPdmuxKeyScopes(keyScopes);
 }

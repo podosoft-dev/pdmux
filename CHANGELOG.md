@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Work claims: a session can say which repository, issue, branch, paths and stage it is working
+  on (`PUT /claims`, MCP `claim_set`), and pdmux shows where two sessions' paths can touch the
+  same file, on the home page and as the `claim.overlap` notification. A claim is a signal, not a
+  lock: nothing waits for it or is refused because of it. See `docs/CLAIMS.md`.
 - `agent.start`, the REST and MCP start and an organization's AI program take a `planBypass`
   permission mode: the built-in Claude Code starts in plan mode, and approving the plan with the
   dialog's first choice switches the session to bypass. It needs what `bypass` needs (`allowBypass`

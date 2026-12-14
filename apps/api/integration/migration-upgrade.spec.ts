@@ -7,12 +7,13 @@ import { createAppDataSource, createDataSourceOptions } from "../src/database/ap
 import { assertMigrationsApplied, initializeApplicationDataSource } from "../src/database/schema-readiness";
 import { Host } from "../src/hosts/host.entity";
 import { FileTransfer, FileTransferEntry } from "../src/file-transfers/file-transfer.entity";
+import { WorkClaim } from "../src/claims/work-claim.entity";
 
 if (process.env.PDMUX_MIGRATION_TEST_ISOLATED !== "1" || process.env.POSTGRES_HOST !== "127.0.0.1") {
   throw new Error("Run this destructive fixture only through bun run test:migrations");
 }
 
-describe("[TC-PDHOST-030][TC-PDHOST-026] published migration upgrade path", () => {
+describe("[TC-PDHOST-030][TC-PDHOST-026][TC-PDCOORD-026] published migration upgrade path", () => {
   it("preserves an installed schema, relaxes the account issuer, rolls back failures, and tolerates old clients and reruns", async () => {
     const directory = mkdtempSync(join(tmpdir(), "pdmux-upgrade-bundle-"));
     // The image's layout without its source: the bundle and the compiled migrations with their list.
@@ -172,6 +173,21 @@ describe("[TC-PDHOST-030][TC-PDHOST-026] published migration upgrade path", () =
         id: "00000000-0000-4000-8000-000000000003", transferId: transfer.id, path: "file",
         kind: "file", size: 5 * 1024 ** 3, offset: 4 * 1024 ** 3,
       });
+
+      // Work claims on PostgreSQL: the paths come back as a list, the checks hold exactly one
+      // owner kind and the four stages, one claim per session and repository, and a claim goes
+      // with its host.
+      const claimHost = "00000000-0000-4000-8000-000000000009";
+      await source.query(`INSERT INTO hosts (id, "organizationId", label) VALUES ('${claimHost}', 'podokit', 'claims-host')`);
+      const claims = runtime.getRepository(WorkClaim);
+      const claim = { organizationId: "podokit", hostId: claimHost, backend: "tmux" as const, sessionKey: "$3", runId: null, ownerName: "api", repo: "Org/App", repoKey: "org/app", paths: ["src/**", "docs/*.md"], stage: "implement" as const, expiresAt: new Date(Date.now() + 3_600_000) };
+      const saved = await claims.save(claims.create(claim));
+      expect((await claims.findOneByOrFail({ id: saved.id })).paths).toEqual(["src/**", "docs/*.md"]);
+      await expect(claims.insert({ ...claim, repoKey: "org/two", runId: "00000000-0000-4000-8000-00000000000a" })).rejects.toThrow("CHK_work_claims_owner");
+      await expect(claims.insert({ ...claim, repoKey: "org/three", stage: "deploy" as never })).rejects.toThrow("CHK_work_claims_stage");
+      await expect(claims.insert(claim)).rejects.toThrow("IDX_work_claims_session_repo");
+      await source.query(`DELETE FROM hosts WHERE id = '${claimHost}'`);
+      expect(await claims.countBy({ hostId: claimHost })).toBe(0);
 
       // An old API can still INSERT without the new column and update its existing fields.
       await source.query(`INSERT INTO hosts ("organizationId", label) VALUES ('podokit', 'localhost')`);

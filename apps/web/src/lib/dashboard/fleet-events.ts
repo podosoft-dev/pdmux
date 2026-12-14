@@ -25,6 +25,12 @@ export interface FleetEventsOptions {
    */
   notifications?: () => void;
   /**
+   * `claims.changed`: a work claim of this organization was set, released or ended. The notice
+   * carries nothing of the claim, so the listener reads `GET /claims`. Also called on `ready`
+   * and `resync`.
+   */
+  claims?: () => void;
+  /**
    * True while a hidden page must keep listening: a person who wants notifications gets them
    * exactly when the page is not in front of them. Otherwise the stream closes while hidden.
    */
@@ -146,6 +152,7 @@ export class FleetEvents {
       else if ((data.type === "hosts.changed" || data.type === "ready") && !recovered) void this.refresh();
       if (data.type === "workflows.changed" || data.type === "ready" || data.type === "resync") this.options.workflows?.();
       if (data.type === "notifications.changed" || data.type === "ready" || data.type === "resync") this.options.notifications?.();
+      if (data.type === "claims.changed" || data.type === "ready" || data.type === "resync") this.options.claims?.();
       if (data.type === "layout.changed") this.options.layouts?.(layoutNotice(data));
       else if (data.type === "ready" || data.type === "resync") this.options.layouts?.(null);
     };

@@ -289,6 +289,10 @@ person has allowed.
 | `session_create` | operate | opens a named native session, as a new terminal does, and returns its id |
 | `session_send_keys` | operate | presses up to 16 keys from a fixed list in a native session |
 
+A session can also say what it is working on with a work claim (`claim_set`, `claim_check`),
+which other sessions and people see on the home page. A claim is a signal between sessions and
+puts nothing into a terminal: see [`CLAIMS.md`](CLAIMS.md).
+
 A host outside the token's scope is not found, never forbidden. `host_sessions` reports each
 session's id, what runs in it and whether automated input is allowed, so a model can pick a
 target without guessing.

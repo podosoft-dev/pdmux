@@ -40,6 +40,16 @@ export interface NotificationsChangedEvent {
 }
 
 /**
+ * An organization's work claims changed (set, released, ended or expired). Like
+ * `workflows.changed` it carries no detail: `/fleet/events` sends `claims.changed` to that
+ * scope only, and the screen re-reads `GET /claims`.
+ */
+export interface ClaimsChangedEvent {
+  type: "claims.changed";
+  scopeId: string;
+}
+
+/**
  * One of a user's saved layouts changed. Same topic, same stream: `/fleet/events` passes it
  * to that user's own streams only, and the screen re-reads the layout over REST.
  */
@@ -72,6 +82,14 @@ export class HostEvents {
     const event: WorkflowsChangedEvent = { type: "workflows.changed", scopeId };
     void this.bus.publish(HOST_EVENTS_TOPIC, event).catch((error: unknown) => {
       this.logger.warn(`Publish workflow event failed scope=${scopeId}: ${String(error)}`);
+    });
+  }
+
+  /** Best-effort, like `publish`: a screen that misses it re-reads on its next reconnect. */
+  publishClaimsChanged(scopeId: string): void {
+    const event: ClaimsChangedEvent = { type: "claims.changed", scopeId };
+    void this.bus.publish(HOST_EVENTS_TOPIC, event).catch((error: unknown) => {
+      this.logger.warn(`Publish claim event failed scope=${scopeId}: ${String(error)}`);
     });
   }
 

@@ -201,3 +201,21 @@ describe("[TC-PDNOTIFY-020] the stream for personal notices", () => {
     events.stop();
   });
 });
+
+describe("[TC-PDWEB-147] the stream re-reads the work claims", () => {
+  it("[TC-PDWEB-147] calls the claims listener on claims.changed and after a reconnect, and on nothing else", (): void => {
+    vi.stubGlobal("document", new TestDocument());
+    vi.stubGlobal("EventSource", TestSource);
+    const claims = vi.fn();
+    const events = new FleetEvents(async (): Promise<void> => {}, async (): Promise<void> => {}, { claims });
+    events.start();
+    const source = TestSource.instances[0]!;
+    source.send('{"type":"ready"}');
+    source.send('{"type":"claims.changed"}');
+    source.send('{"type":"hosts.changed"}');
+    source.send('{"type":"workflows.changed"}');
+    source.send('{"type":"resync"}');
+    expect(claims).toHaveBeenCalledTimes(3);
+    events.stop();
+  });
+});

@@ -1,0 +1,483 @@
+import {
+  CLAIM_LIMITS,
+  claimOverlap,
+  claimPathsProblem,
+  claimRepoKey,
+  claimRepoProblem,
+  type ClaimPatternPair,
+  type ClaimStage,
+} from "@pdmux/core";
+import type { MuxSession } from "@pdmux/protocol";
+import { In, LessThanOrEqual, MoreThan, type Repository } from "typeorm";
+
+import { AppException } from "../common/app-exception";
+import { isUniqueViolation } from "../automation/automation-slots";
+import { sessionKeyOf } from "../automation/session-dispatch.service";
+import { ProductLogger } from "../logging/product-logger";
+import type { PdmuxNotice } from "../notifications/pdmux-notices";
+import { claimOverlapNotice } from "./claim-notices";
+import { WorkClaim } from "./work-claim.entity";
+
+export type ClaimBackend = "native" | "tmux";
+
+/** A session, as automation permissions and leases name it: the native UUID or the tmux id. */
+export interface ClaimSessionRef {
+  hostId: string;
+  backend: ClaimBackend;
+  sessionKey: string;
+}
+
+export interface ClaimInput {
+  repo: string;
+  issue?: string | null;
+  branch?: string | null;
+  paths?: readonly string[];
+  stage: ClaimStage;
+  /** Seconds until it ends unless set again; `CLAIM_LIMITS.ttlDefaultSec` when absent. */
+  ttlSec?: number;
+}
+
+export interface ClaimOwnerView {
+  hostId: string | null;
+  /** The host's name now; null for a run, or a host this scope no longer has. */
+  hostLabel: string | null;
+  backend: ClaimBackend | null;
+  sessionId: string | null;
+  tmuxId: string | null;
+  runId: string | null;
+  /** The session's name when the claim was last set. */
+  name: string;
+}
+
+export interface ClaimView {
+  id: string;
+  repo: string;
+  issue: string | null;
+  branch: string | null;
+  paths: string[];
+  stage: ClaimStage;
+  revision: number;
+  owner: ClaimOwnerView;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string;
+}
+
+/** Another claim that overlaps, from the side of the claim it is listed under. */
+export interface ClaimOverlapView {
+  claimId: string;
+  repo: string;
+  issue: string | null;
+  branch: string | null;
+  stage: ClaimStage;
+  owner: ClaimOwnerView;
+  /** `mine` is the listed (or asking) claim's pattern, `theirs` the other one's. */
+  pairs: ClaimPatternPair[];
+  truncated: boolean;
+}
+
+export interface ClaimListItem extends ClaimView {
+  overlaps: ClaimOverlapView[];
+}
+
+export interface ClaimSetResult {
+  claim: ClaimView;
+  overlaps: ClaimOverlapView[];
+  /** A new claim, as opposed to setting an existing one again. */
+  created: boolean;
+  /** The issue, branch, paths or stage changed (or the claim is new); a refresh is false. */
+  changed: boolean;
+}
+
+/** What the service reads of a host: the scoped lookup (404 out of scope) and names for display. */
+export interface ClaimHosts {
+  get(organizationId: string, hostId: string): Promise<{ id: string; label: string; lastHeartbeat: { sessions?: MuxSession[] } | null }>;
+  labels(hostIds: readonly string[]): Promise<Map<string, string>>;
+}
+
+export interface ClaimEvents {
+  publishClaimsChanged(scopeId: string): void;
+}
+
+/**
+ * The live claims one organization may hold. A safety bound, far above use: listing compares
+ * every pair of claims in a repository.
+ */
+export const CLAIMS_PER_ORGANIZATION = 500;
+
+/**
+ * The most sessions a heartbeat carries (`heartbeat.sessions` in `@pdmux/protocol`). A list
+ * at the cap may have been cut, so it proves nothing about which sessions ended.
+ */
+export const HEARTBEAT_SESSIONS_MAX = 256;
+
+export const CLAIMS_SWEEP_JOB = "pdmux.claims.sweep";
+
+/**
+ * Organizations whose pairwise answers the list keeps (least recently listed goes first). Each
+ * keeps only the pairs of its live claims, so the memory follows the claims that exist.
+ */
+export const CLAIM_LIST_CACHE_ORGANIZATIONS = 64;
+
+/** Compares two claims; `claimOverlap` from `@pdmux/core`, replaceable so a spec can count calls. */
+export type ClaimCompare = typeof claimOverlap;
+
+/** A pair of claim revisions as one key: the answer for it never changes, so it is computed once. */
+function pairKey(a: WorkClaim, b: WorkClaim): string {
+  return `${a.id}@${a.revision}|${b.id}@${b.revision}`;
+}
+
+/** An owner as one string, for `claimOverlap` and for comparing two claims' owners. */
+function ownerKeyOf(row: Pick<WorkClaim, "hostId" | "backend" | "sessionKey" | "runId">): string {
+  return row.runId ? `run:${row.runId}` : `session:${row.hostId}/${row.backend}/${row.sessionKey}`;
+}
+
+function refKey(ref: ClaimSessionRef): string {
+  return `session:${ref.hostId}/${ref.backend}/${ref.sessionKey}`;
+}
+
+const optional = (value: string | null | undefined): string | null => {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+};
+
+interface ClaimValue {
+  repo: string;
+  repoKey: string;
+  issue: string | null;
+  branch: string | null;
+  paths: string[];
+  stage: ClaimStage;
+}
+
+/** The input as it is stored, or 400 with the rule it broke. */
+function claimValue(input: ClaimInput): ClaimValue {
+  const repoProblem = claimRepoProblem(input.repo);
+  if (repoProblem) throw new AppException(repoProblem.code, repoProblem.message, 400);
+  const paths = [...(input.paths ?? [])];
+  const pathProblem = claimPathsProblem(paths);
+  if (pathProblem) {
+    const where = pathProblem.index === undefined ? "" : ` (pattern ${pathProblem.index + 1})`;
+    throw new AppException(pathProblem.code, `${pathProblem.message}${where}`, 400);
+  }
+  const issue = optional(input.issue);
+  const branch = optional(input.branch);
+  if (issue && issue.length > CLAIM_LIMITS.issue) throw new AppException("CLAIM_ISSUE_INVALID", `The issue key is longer than ${CLAIM_LIMITS.issue} characters.`, 400);
+  if (branch && branch.length > CLAIM_LIMITS.branch) throw new AppException("CLAIM_BRANCH_INVALID", `The branch name is longer than ${CLAIM_LIMITS.branch} characters.`, 400);
+  return { repo: input.repo.trim(), repoKey: claimRepoKey(input.repo), issue, branch, paths, stage: input.stage };
+}
+
+function sameContent(row: WorkClaim, value: ClaimValue): boolean {
+  return row.issue === value.issue && row.branch === value.branch && row.stage === value.stage
+    && row.paths.length === value.paths.length && row.paths.every((path, index) => path === value.paths[index]);
+}
+
+/**
+ * Work claims: what sessions say they are working on, and where those claims overlap
+ * (`docs/CLAIMS.md`).
+ *
+ * ⚠ A CLAIM IS A SIGNAL, NOT A LOCK. Nothing in pdmux reads a claim to refuse, merge, block
+ * or stop anything, approvals and dispatches included. This service stores, compares and
+ * announces; what to do about an overlap is a person's call.
+ *
+ * ⚠ SCOPED LIKE EVERYTHING ELSE. Every read and write takes the caller's organization; a
+ * claim in another one answers the same 404 as a claim that does not exist.
+ *
+ * A claim ends when its owner sets nothing for its lifetime (`sweep`), when its session ends
+ * (`noteHeartbeat`), when it is released, and with its host.
+ */
+export class ClaimsService {
+  private readonly logger = new ProductLogger(ClaimsService.name);
+
+  constructor(
+    private readonly claims: Repository<WorkClaim>,
+    private readonly hosts: ClaimHosts,
+    private readonly events: ClaimEvents,
+    private readonly notices: { emit(notice: PdmuxNotice): Promise<void> } | null,
+    private readonly now: () => number = Date.now,
+    private readonly compare: ClaimCompare = claimOverlap,
+  ) {}
+
+  /**
+   * ⚠ THE LIST DOES NOT COMPARE EVERY PAIR ON EVERY READ. A crafted pair of claims that cannot
+   * overlap costs about 6.5 ms to compare (measured 2026-12-14, Bun 1.4.4, 50 patterns of
+   * alternating `**` and `x*y` segments each), and the list is read on every claim change by
+   * every open home page. The answer for two claims depends only on their paths, which only a
+   * new revision changes, so it is kept per pair of revisions: a list compares only the pairs
+   * that a set, a new claim or a restart made new. Pairs of claims that are gone are dropped
+   * on the next list.
+   */
+  private readonly listed = new Map<string, Map<string, ReturnType<ClaimCompare>>>();
+
+  /**
+   * Sets the session's claim on a repository: creates it, or updates the one it has. Every
+   * set refreshes the lifetime; only a change of issue, branch, paths or stage raises the
+   * revision, and only a new or changed claim announces its overlaps.
+   *
+   * The session must be in the host's last heartbeat: a claim names a running session, and
+   * its name is taken from there.
+   */
+  async set(organizationId: string, ref: ClaimSessionRef, input: ClaimInput): Promise<ClaimSetResult> {
+    const value = claimValue(input);
+    const ttlSec = input.ttlSec ?? CLAIM_LIMITS.ttlDefaultSec;
+    if (!Number.isInteger(ttlSec) || ttlSec < CLAIM_LIMITS.ttlMinSec || ttlSec > CLAIM_LIMITS.ttlMaxSec) {
+      throw new AppException("CLAIM_TTL_INVALID", `A claim lives between ${CLAIM_LIMITS.ttlMinSec} seconds and 7 days.`, 400);
+    }
+    const host = await this.hosts.get(organizationId, ref.hostId);
+    const session = (host.lastHeartbeat?.sessions ?? []).find((candidate) => sessionKeyOf(candidate, ref.backend) === ref.sessionKey);
+    if (!session) {
+      throw new AppException("CLAIM_SESSION_NOT_FOUND", "The session is not in the host's last report. A claim names a running session; try again after the next heartbeat.", 404);
+    }
+    const now = this.now();
+    const expiresAt = new Date(now + ttlSec * 1000);
+    const ownerName = session.name.slice(0, 255);
+    for (let attempt = 0; ; attempt += 1) {
+      let existing = await this.claims.findOne({ where: { hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey, repoKey: value.repoKey } });
+      // Ended but not swept yet: a new claim, as far as anybody can tell.
+      if (existing && existing.expiresAt.getTime() <= now) {
+        await this.claims.delete({ id: existing.id });
+        existing = null;
+      }
+      if (!existing) {
+        const live = await this.claims.count({ where: { organizationId, expiresAt: MoreThan(new Date(now)) } });
+        if (live >= CLAIMS_PER_ORGANIZATION) {
+          throw new AppException("CLAIM_LIMIT_REACHED", `An organization has at most ${CLAIMS_PER_ORGANIZATION} claims at a time; release the ones that are done.`, 409);
+        }
+      }
+      const changed = !existing || !sameContent(existing, value);
+      const row = existing ?? this.claims.create({ organizationId, hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey, runId: null, revision: 1 });
+      Object.assign(row, { ...value, ownerName, expiresAt, revision: existing && changed ? existing.revision + 1 : row.revision });
+      let saved: WorkClaim;
+      try {
+        saved = await this.claims.save(row);
+      } catch (error) {
+        // Two sets for one session and repository at once: the second updates the first.
+        if (!existing && attempt === 0 && isUniqueViolation(error)) continue;
+        throw error;
+      }
+      const others = await this.liveInRepo(organizationId, saved.repoKey, saved.id);
+      const labels = await this.hosts.labels([saved.hostId, ...others.map((other) => other.hostId)].filter((id): id is string => id !== null));
+      const overlaps = this.overlapsOf(saved, others, labels);
+      if (changed) this.announce(saved, others, overlaps, labels);
+      this.events.publishClaimsChanged(organizationId);
+      return { claim: this.view(saved, labels), overlaps, created: !existing, changed };
+    }
+  }
+
+  /**
+   * The claims a set would overlap, without writing anything. `asking` is the asker's own
+   * session, whose claims are not compared with themselves.
+   */
+  async check(organizationId: string, input: { repo: string; paths?: readonly string[]; asking?: ClaimSessionRef | null }): Promise<ClaimOverlapView[]> {
+    const value = claimValue({ repo: input.repo, paths: input.paths ?? [], stage: "plan" });
+    if (input.asking) await this.hosts.get(organizationId, input.asking.hostId);
+    const owner = input.asking ? refKey(input.asking) : "check";
+    const others = await this.liveInRepo(organizationId, value.repoKey, null);
+    const labels = await this.hosts.labels(others.map((other) => other.hostId).filter((id): id is string => id !== null));
+    const overlaps: ClaimOverlapView[] = [];
+    for (const other of others) {
+      const overlap = claimOverlap({ owner, repo: value.repo, paths: value.paths }, { owner: ownerKeyOf(other), repo: other.repo, paths: other.paths });
+      if (overlap) overlaps.push(this.overlapView(other, overlap.pairs, overlap.truncated, labels));
+    }
+    return overlaps;
+  }
+
+  /**
+   * Releases a claim. Without `force` the caller names the owning session, and a claim of
+   * another session is refused (`CLAIM_OWNER_MISMATCH`). `force` is for an administrator,
+   * which the caller has checked.
+   */
+  async release(organizationId: string, claimId: string, by: { owner: ClaimSessionRef } | { force: true }): Promise<ClaimView> {
+    const row = await this.claims.findOne({ where: { id: claimId, organizationId } });
+    if (!row) throw new AppException("CLAIM_NOT_FOUND", "Claim not found", 404);
+    if ("owner" in by && ownerKeyOf(row) !== refKey(by.owner)) {
+      throw new AppException("CLAIM_OWNER_MISMATCH", "This claim belongs to another session. Only its own session releases it; an administrator can release it with force.", 403);
+    }
+    return this.remove(organizationId, row);
+  }
+
+  /** Releases the session's own claim on a repository. */
+  async releaseOwn(organizationId: string, ref: ClaimSessionRef, repo: string): Promise<ClaimView> {
+    const problem = claimRepoProblem(repo);
+    if (problem) throw new AppException(problem.code, problem.message, 400);
+    await this.hosts.get(organizationId, ref.hostId);
+    const row = await this.claims.findOne({ where: { organizationId, hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey, repoKey: claimRepoKey(repo) } });
+    if (!row) throw new AppException("CLAIM_NOT_FOUND", "Claim not found", 404);
+    return this.remove(organizationId, row);
+  }
+
+  /** Every live claim of the organization, by repository, each with the claims it overlaps. */
+  async list(organizationId: string): Promise<ClaimListItem[]> {
+    const rows = await this.claims.find({
+      where: { organizationId, expiresAt: MoreThan(new Date(this.now())) },
+      order: { repoKey: "ASC", updatedAt: "DESC", id: "ASC" },
+    });
+    const labels = await this.hosts.labels([...new Set(rows.map((row) => row.hostId).filter((id): id is string => id !== null))]);
+    const byRepo = new Map<string, WorkClaim[]>();
+    for (const row of rows) byRepo.set(row.repoKey, [...(byRepo.get(row.repoKey) ?? []), row]);
+    const overlaps = new Map<string, ClaimOverlapView[]>(rows.map((row) => [row.id, []]));
+    const known = this.listed.get(organizationId) ?? new Map<string, ReturnType<ClaimCompare>>();
+    const kept = new Map<string, ReturnType<ClaimCompare>>();
+    for (const group of byRepo.values()) {
+      // Each pair once; the answer for the other side swaps the pattern pairs.
+      for (let i = 0; i < group.length; i += 1) {
+        for (let j = i + 1; j < group.length; j += 1) {
+          const a = group[i] as WorkClaim;
+          const b = group[j] as WorkClaim;
+          // Kept with the lower id as "mine", so the key does not depend on the list's order.
+          const [low, high] = a.id < b.id ? [a, b] : [b, a];
+          const key = pairKey(low, high);
+          const stored = known.has(key)
+            ? (known.get(key) ?? null)
+            : this.compare({ owner: ownerKeyOf(low), repo: low.repo, paths: low.paths }, { owner: ownerKeyOf(high), repo: high.repo, paths: high.paths });
+          kept.set(key, stored);
+          const overlap = stored && low !== a ? { ...stored, pairs: stored.pairs.map((pair) => ({ mine: pair.theirs, theirs: pair.mine })) } : stored;
+          if (!overlap) continue;
+          overlaps.get(a.id)?.push(this.overlapView(b, overlap.pairs, overlap.truncated, labels));
+          overlaps.get(b.id)?.push(this.overlapView(a, overlap.pairs.map((pair) => ({ mine: pair.theirs, theirs: pair.mine })), overlap.truncated, labels));
+        }
+      }
+    }
+    // Only the live pairs stay, and the organization listed last moves to the end of the queue.
+    this.listed.delete(organizationId);
+    this.listed.set(organizationId, kept);
+    while (this.listed.size > CLAIM_LIST_CACHE_ORGANIZATIONS) this.listed.delete(this.listed.keys().next().value as string);
+    return rows.map((row) => ({ ...this.view(row, labels), overlaps: overlaps.get(row.id) ?? [] }));
+  }
+
+  /**
+   * A claim ends with its session. A heartbeat that does not report a session ends its
+   * claims, with the rules the automation permissions use and one more:
+   *
+   * - tmux: the agent keeps sending the last list it read while tmux does not answer, so a
+   *   stalled tmux ends nothing, and a list without the session means it ended (a replaced
+   *   tmux server reuses `$0`, so its old claims must not pass to the new session).
+   * - native: the agent leaves native sessions out of a beat when the engine does not
+   *   answer, with nothing to say so. A beat proves the engine answered only when it lists
+   *   at least one native session; only such a beat ends a native claim. Otherwise the
+   *   claim ends with its lifetime.
+   * - a list at the protocol's cap (256) may have been cut, so it ends nothing.
+   *
+   * It also keeps the session's name current: a renamed session's claims show the new name.
+   */
+  async noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void> {
+    const rows = await this.claims.find({ where: { hostId } });
+    if (rows.length === 0) return;
+    const live = new Map<string, MuxSession>();
+    for (const session of sessions) {
+      for (const backend of ["tmux", "native"] as const) {
+        const key = sessionKeyOf(session, backend);
+        if (key !== null) live.set(`${backend}/${key}`, session);
+      }
+    }
+    const cut = sessions.length >= HEARTBEAT_SESSIONS_MAX;
+    const nativeAnswered = sessions.some((session) => sessionKeyOf(session, "native") !== null);
+    const ended: WorkClaim[] = [];
+    const renamed: WorkClaim[] = [];
+    for (const row of rows) {
+      const session = live.get(`${row.backend}/${row.sessionKey}`);
+      if (session) {
+        if (session.name && session.name.slice(0, 255) !== row.ownerName) renamed.push(Object.assign(row, { ownerName: session.name.slice(0, 255) }));
+        continue;
+      }
+      if (cut) continue;
+      if (row.backend === "tmux" || (row.backend === "native" && nativeAnswered)) ended.push(row);
+    }
+    if (ended.length > 0) await this.claims.delete({ id: In(ended.map((row) => row.id)) });
+    // `update`, not `save`: a rename is not the owner setting the claim, so `updatedAt` stays.
+    for (const row of renamed) await this.claims.update({ id: row.id }, { ownerName: row.ownerName, updatedAt: row.updatedAt });
+    if (ended.length > 0) this.logger.log(`Ended sessions lost their claims host=${hostId} claims=${ended.length}`);
+    for (const scope of new Set([...ended, ...renamed].map((row) => row.organizationId))) this.events.publishClaimsChanged(scope);
+  }
+
+  /** Removes the claims whose lifetime ended; returns how many. */
+  async sweep(): Promise<number> {
+    const expired = await this.claims.find({ where: { expiresAt: LessThanOrEqual(new Date(this.now())) }, select: { id: true, organizationId: true } });
+    if (expired.length === 0) return 0;
+    await this.claims.delete({ id: In(expired.map((row) => row.id)) });
+    for (const scope of new Set(expired.map((row) => row.organizationId))) this.events.publishClaimsChanged(scope);
+    return expired.length;
+  }
+
+  /**
+   * A host left `organizationId` (moved to another scope): its claims there end, since a claim
+   * never leaves its organization. A removed host's claims went with the row (`ON DELETE
+   * CASCADE`); this only tells the screen.
+   */
+  async hostLeft(hostId: string, organizationId: string): Promise<void> {
+    const result = await this.claims.delete({ hostId, organizationId });
+    if ((result.affected ?? 0) > 0) this.logger.log(`A host left its organization with claims host=${hostId} claims=${String(result.affected)}`);
+    this.events.publishClaimsChanged(organizationId);
+  }
+
+  private async remove(organizationId: string, row: WorkClaim): Promise<ClaimView> {
+    const labels = await this.hosts.labels(row.hostId ? [row.hostId] : []);
+    const view = this.view(row, labels);
+    await this.claims.delete({ id: row.id });
+    this.events.publishClaimsChanged(organizationId);
+    return view;
+  }
+
+  private async liveInRepo(organizationId: string, repoKey: string, except: string | null): Promise<WorkClaim[]> {
+    const rows = await this.claims.find({ where: { organizationId, repoKey, expiresAt: MoreThan(new Date(this.now())) }, order: { updatedAt: "DESC", id: "ASC" } });
+    return except ? rows.filter((row) => row.id !== except) : rows;
+  }
+
+  private overlapsOf(claim: WorkClaim, others: WorkClaim[], labels: Map<string, string>): ClaimOverlapView[] {
+    const result: ClaimOverlapView[] = [];
+    for (const other of others) {
+      const overlap = claimOverlap({ owner: ownerKeyOf(claim), repo: claim.repo, paths: claim.paths }, { owner: ownerKeyOf(other), repo: other.repo, paths: other.paths });
+      if (overlap) result.push(this.overlapView(other, overlap.pairs, overlap.truncated, labels));
+    }
+    return result;
+  }
+
+  /** One notice per overlapping claim; the dedupe key keeps it to one per pair of revisions. */
+  private announce(claim: WorkClaim, others: WorkClaim[], overlaps: ClaimOverlapView[], labels: Map<string, string>): void {
+    if (!this.notices) return;
+    for (const overlap of overlaps) {
+      const other = others.find((row) => row.id === overlap.claimId);
+      if (!other) continue;
+      const side = (row: WorkClaim) => ({
+        claimId: row.id,
+        revision: row.revision,
+        session: row.ownerName,
+        host: (row.hostId ? labels.get(row.hostId) : null) ?? "?",
+        issue: row.issue,
+      });
+      void this.notices.emit(claimOverlapNotice({ repo: claim.repo, mine: side(claim), theirs: side(other), pairs: overlap.pairs, truncated: overlap.truncated }));
+    }
+  }
+
+  private owner(row: WorkClaim, labels: Map<string, string>): ClaimOwnerView {
+    return {
+      hostId: row.hostId,
+      hostLabel: row.hostId ? labels.get(row.hostId) ?? null : null,
+      backend: row.backend,
+      sessionId: row.backend === "native" ? row.sessionKey : null,
+      tmuxId: row.backend === "tmux" ? row.sessionKey : null,
+      runId: row.runId,
+      name: row.ownerName,
+    };
+  }
+
+  private view(row: WorkClaim, labels: Map<string, string>): ClaimView {
+    return {
+      id: row.id,
+      repo: row.repo,
+      issue: row.issue,
+      branch: row.branch,
+      paths: [...row.paths],
+      stage: row.stage,
+      revision: row.revision,
+      owner: this.owner(row, labels),
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+      expiresAt: row.expiresAt.toISOString(),
+    };
+  }
+
+  private overlapView(other: WorkClaim, pairs: ClaimPatternPair[], truncated: boolean, labels: Map<string, string>): ClaimOverlapView {
+    return { claimId: other.id, repo: other.repo, issue: other.issue, branch: other.branch, stage: other.stage, owner: this.owner(other, labels), pairs, truncated };
+  }
+}

@@ -8,6 +8,7 @@ import { AgentAuthFailure } from "../agents/agent-auth-failure.entity";
 import { AgentEnrollment } from "../agents/agent-enrollment.entity";
 import { AgentToken } from "../agents/agent-token.entity";
 import { AutomationSlot } from "../automation/automation-slot.entity";
+import { WorkClaim } from "../claims/work-claim.entity";
 import { SessionAutomation } from "../automation/session-automation.entity";
 import { SessionDispatch } from "../automation/session-dispatch.entity";
 import { FileTransfer, FileTransferEntry } from "../file-transfers/file-transfer.entity";
@@ -73,4 +74,5 @@ export const APP_ENTITIES = [
   WorkflowVersion,
   WorkflowRun,
   WorkflowStep,
+  WorkClaim,
 ] satisfies AppEntities;
