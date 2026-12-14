@@ -2,6 +2,7 @@ package activity
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
@@ -25,7 +26,8 @@ type HookUpdate struct {
 	// Ended is how a turn ended (EndedStop, EndedInterrupt, EndedFailure), ""
 	// when this event says nothing about it.
 	Ended string
-	// Prompt says a prompt was submitted (UserPromptSubmit).
+	// Prompt says a person submitted a prompt (UserPromptSubmit, less the
+	// prompts the CLI submits itself: automaticPrompt).
 	Prompt bool
 }
 
@@ -75,7 +77,14 @@ func ParseHook(adapter string, payload []byte) (HookUpdate, bool) {
 			}
 		case "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "PreCompact", "PostCompact":
 			update.State = StateBusy
-			update.Prompt = update.Event == "UserPromptSubmit"
+			if update.Event == "PostCompact" && stringOf(raw["trigger"]) == "manual" {
+				// `/compact` typed at the prompt sends PreCompact, SessionStart and
+				// PostCompact (`trigger: manual`), and no Stop: the CLI is back at
+				// its prompt (Claude Code 2.1.346, 2026-12-13). A compaction inside
+				// a turn (`trigger: auto`) is followed by the rest of the turn.
+				update.State = StateIdle
+			}
+			update.Prompt = update.Event == "UserPromptSubmit" && !automaticPrompt(adapter, stringOf(raw["prompt"]))
 			if ask, id := askOf(update.Event, raw); ask != nil {
 				// The CLI is about to ask the person and wait for the answer.
 				update.State, update.Ask, update.AskID = StateWaiting, ask, id
@@ -113,6 +122,31 @@ func ParseHook(adapter string, payload []byte) (HookUpdate, bool) {
 	}
 	update.Event = bounded(update.Event, 64)
 	return update, true
+}
+
+// claudeAutomaticPrompt is the start of a prompt Claude Code submits itself.
+// It raises UserPromptSubmit exactly as a typed prompt does, with the same
+// keys (session_id, transcript_path, cwd, scratchpad_dir, prompt_id,
+// permission_mode, hook_event_name, prompt): only the text tells them apart.
+//
+// Measured with Claude Code 2.1.346 (2026-12-14): a background command or a
+// background subagent that finishes delivers `<task-notification>` and a
+// newline, after its turn or between two tool calls of one. The other names
+// are read from the 2.1.346 binary, not measured: the CLI's own pattern for
+// the messages it delivers itself (`wake`, `relay`, `system-reminder`,
+// `system-note`, `task-notification`, `cross-session-message` from another
+// session, `agent-message`, after an optional `[…]` lead), and two wrappers
+// it writes, `teammate-message teammate_id="…"` and `channel source="…"` (a
+// channel plugin's message).
+//
+// Only the start counts: a person's prompt that quotes a tag further on is
+// still theirs.
+var claudeAutomaticPrompt = regexp.MustCompile(`^(?:\[[^\]]{1,80}\][ \t]*)?<(?:task-notification|cross-session-message|teammate-message|agent-message|channel|wake|relay|system-reminder|system-note)(?:[\s>]|$)`)
+
+// automaticPrompt is whether a submitted prompt came from the CLI rather than
+// a person. It still starts or continues a turn; it is not human input.
+func automaticPrompt(adapter, prompt string) bool {
+	return adapter == "claude" && claudeAutomaticPrompt.MatchString(prompt)
 }
 
 func stringOf(raw json.RawMessage) string {

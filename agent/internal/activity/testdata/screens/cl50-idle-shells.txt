@@ -1,0 +1,39 @@
+# cursor 2 35 Claude Code 2.1.346, 50 columns, idle after a turn, two background shells running, 2026-12-14
+  because Earth itself is being pulled slightly
+  toward the Moon, leaving the far-side water
+  relatively behind. As Earth rotates through
+  these two bulges, most coastlines experience two
+  high tides and two low tides roughly every 24
+  hours and 50 minutes, which is why tides arrive
+  about 50 minutes later each day. When the Sun,
+  Moon, and Earth line up during new and full
+  moons, their combined gravity produces unusually
+  high spring tides. When the Sun and Moon sit at
+  right angles to each other during the first and
+  third quarter phases, their effects partially
+  cancel, producing weaker neap tides. The size of
+  a tide also depends on local geography. Wide,
+  shallow bays and estuaries can amplify the range
+  dramatically, as seen in the Bay of Fundy,
+  where differences between high and low water can
+  exceed 15 meters. Narrow coastlines, deep open
+  ocean, and enclosed seas typically show much
+  smaller changes. Tides matter well beyond their
+  physics. They shape coastal ecosystems by
+  determining which intertidal zones are exposed
+  to air and which stay submerged, influence
+  navigation and port operations, and affect the
+  timing of fishing and shoreline activities.
+  Engineers account for tides when designing
+  harbors, seawalls, and tidal power projects, and
+  scientists track long-term changes in tidal
+  patterns as sea levels shift with climate
+  change.
+
+✻ Crunched for 16s · done 5:01 AM · 2 shells still
+  running
+
+──────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 2 shells · ↓ to ma…

@@ -44,7 +44,8 @@ func TestServerAIProfiles(t *testing.T) {
 			t.Fatalf("profiles = %s, want the built-ins and the one that compiled", got)
 		}
 		claude, _ := activity.Match(observer.Profiles(), []string{"claude"})
-		if claude.Launch == nil || len(claude.Rules) != 4 {
+		builtin, _ := activity.Match(activity.Builtin(), []string{"claude"})
+		if claude.Launch == nil || len(claude.Rules) != len(builtin.Rules) || len(claude.Rules) == 1 {
 			t.Fatalf("claude = %+v, want the built-in kept over the override that did not compile", claude)
 		}
 

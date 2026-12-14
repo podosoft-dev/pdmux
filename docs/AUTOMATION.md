@@ -105,12 +105,14 @@ A session's activity carries `source`, the evidence its `state` came from:
 | `screen` | the profile's screen rules matched what the terminal shows |
 | `hook` | the screen rules matched nothing, and the CLI's own hook record (`pdmux-agent hooks install`) said what it is doing |
 | `process` | neither: the foreground process alone (a shell, another program, or an AI CLI in `unknown`) |
+| `quiet` | the hook said a turn runs, but the screen read idle and did not change for 90 seconds (below) |
 
 **The screen decides whenever it can.** A hook record is a report of the past; the screen is
 what a person sees now. So a tmux pane whose CLI writes fresh hook records still reports
 `source: screen` as long as its profile recognises the screen: the record is read, but it
 does not set the state. A record counts only when its process is in the pane's foreground
-process group, so a record left by a CLI that has exited is ignored.
+process group, so a record left by a CLI that has exited is ignored. The one exception is an
+idle-looking screen during a turn, below.
 
 **The hooks supply what a screen cannot say**, whatever `source` is:
 
@@ -121,17 +123,46 @@ process group, so a record left by a CLI that has exited is ignored.
   request for the same tool; that request is the same question, not a permission.
 - `ended`, once the state is `idle`: `stop` for a turn that finished, `failure`, or `interrupt`.
 - `humanInputAt`: the latest prompt a person submitted. Prompts the agent itself pasted are
-  left out.
+  left out, and so are prompts Claude Code submits itself: a background command or subagent
+  that finishes, and a message from another session, arrive as a prompt starting with
+  `<task-notification>` or a similar tag (measured on 2.1.346). They still mark the turn busy.
 
-⚠ **An interrupted turn has no end event on most hosts.** Escape in the middle of a turn fires
-Claude Code's `Interrupt` event and no `Stop` (measured on 2.1.345). `hooks install` does not
-install `Interrupt`, because an older CLI shows a blocking warning at every start for an event
-name it does not know. So when the screen turns idle while the last hook still says busy or
-waiting, the hook's state stands (`source: hook`) for three seconds, in case the `Stop` is on
-its way; after that the screen's `idle` stands with `ended: interrupt`. An `interrupt` dispatch
-skips the wait, and so does a `keys` dispatch: keys that reject a plan fire no hook at all (the
-hook keeps saying `waiting`, with the plan as its `ask`), so an idle screen after keys the agent
-pressed is an ended turn at once (measured on 2.1.346).
+⚠ **An idle-looking screen does not end a turn the hook says is running.** In a narrow pane
+Claude Code cuts its status line: with a background shell, `esc to interrupt` becomes
+`esc to i…` or `esc to …` at 50 columns (measured on 2.1.346). The built-in Claude profile reads
+that cut hint and the spinner row above it (`✶ Pollinating… (2s · ↓ 198 tokens)`) as busy, but a
+profile without those rules, or a frame caught while the CLI redraws, reads the input row as
+idle in the middle of a turn. So while the last Claude Code or Codex hook says busy or waiting,
+that state stands (`source: hook`) until one of these says the turn is over:
+
+- an end event: `Stop`, `StopFailure` or `Interrupt` (Escape, or a declined permission or
+  plan; these fire no `Stop`);
+- the CLI's own `Interrupted ·` notice as the last thing above its input box;
+- keys the agent pressed (an `interrupt` or `keys` dispatch) after the last hook event;
+- while the hook says `waiting`: the CLI's input box, idle, for 3 seconds. A question, a
+  permission or a plan dialog takes the box's place while it is open, so the box coming back
+  means the dialog closed. The box is the prompt row with the box's top border right above it;
+  a prompt's echo in the scrollback has no border, and at 50 columns the plan dialog's footer
+  wraps so the waiting rule does not see it (measured on 2.1.346);
+- while the hook says `busy`: a screen that reads idle and has not changed for 90 seconds,
+  with no hook event in that time. It ends as `interrupt` with `source: quiet`. During a
+  four-minute turn at 50 columns, with a background shell and a foreground tool call, the
+  screen never stood still for more than 0.42 seconds (sampled every 0.05 seconds; tmux's
+  window activity moved at least every 1.2 seconds), because the spinner's timer redraws every
+  second (2.1.346, 2026-12-14).
+
+An end event sets `ended` itself; the notice, the keys and the box end the turn as `interrupt`
+with `source: screen`.
+
+`hooks install` adds `StopFailure` and `Interrupt` only when the `claude` on `PATH` is new enough
+to know them (2.1.78 and 2.1.335): an older CLI shows a blocking warning at every start for an
+event name it does not know. Run `hooks install` again after updating Claude Code; `hooks status`
+says `partial` until then. Without those two events, a plan a person declines with Escape ends
+by the input box, and a turn that ends in an API error ends by the quiet screen, 90 seconds
+later.
+
+A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCompact` and no
+`Stop`; `PostCompact` with `trigger: manual` reads as idle.
 
 ### 2.3 Keys and interrupt
 

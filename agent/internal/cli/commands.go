@@ -101,6 +101,9 @@ type Deps struct {
 	ExecDirWritable func(dir, serviceUser string) bool
 	Which           func(command string) bool
 	Probe           func(ctx context.Context, url, token string) ProbeResult
+	// CLIVersion is the version an AI CLI on PATH reports ("" when none is
+	// found or it does not say); nil asks the real one (`hooks install`).
+	CLIVersion func(provider string) string
 	// InstallIO applies an install plan; nil writes to the real filesystem.
 	InstallIO *InstallIO
 	// LinkSystem runs `link` commands; nil acts on this machine.

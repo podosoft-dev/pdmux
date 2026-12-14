@@ -93,6 +93,45 @@ func TestRecordedScreens(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAUTO-047] a narrow pane's cut status line and the spinner row read busy; idle screens at 50, 80 and 120 columns do not", func(t *testing.T) {
+		claude := profileNamed(t, "claude")
+		// Claude Code 2.1.346 at 50 columns with background shells (2026-12-14): the
+		// hint is `esc to i…` or `esc to …`, and the spinner row is drawn above it.
+		for _, name := range []string{"cl50-busy-stream-shell", "cl50-busy-tool-shells", "cl50-busy-below-notice"} {
+			if got := ReadScreen(claude, loadScreen(t, name)); got.State != StateBusy {
+				t.Errorf("%s: read %q, want busy", name, got.State)
+			}
+		}
+		for _, name := range []string{"cl50-idle-shell", "cl50-idle-shells", "cl80-idle-shell", "cl120-idle-shell", "cl-idle", "cl-done", "clw-cancelled", "cl50-interrupted-tool", "cl50-interrupted-stream", "cl50-interrupted-permission"} {
+			if got := ReadScreen(claude, loadScreen(t, name)); got.State != StateIdle {
+				t.Errorf("%s: read %q, want idle", name, got.State)
+			}
+		}
+		lines := map[string]bool{
+			"  ⏵⏵ bypass permissions on · 1 shell · esc to i…": true,
+			"  ⏵⏵ bypass permissions on · 2 shells · esc to …": true,
+			"  ⏵⏵ bypass permissions on · e…":                  true,
+			"  esc to interr…":                                 true,
+			"✶ Pollinating… (2s · ↓ 198 tokens)":               true,
+			"✢ Perusing…":                                      true,
+			"* Compacting conversation… (3s · ↓ 1.2k tokens)":  true,
+			"  ⏵⏵ bypass permissions on · 1 shell · ↓ to man…": false,
+			"  ⏵⏵ bypass permissions on · /tasks to see suba…": false,
+			"  ⏵⏵ bypass permissions on · esc again to cl…":    false,
+			"✻ Baked for 4s · done 4:25 AM":                    false,
+			"✻ Crunched for 6s · done 4:45 AM · 1 shell still": false,
+			"  ✶ Pollinating… (2s)":                            false,
+			"  An answer that trails off…":                     false,
+			"❯ a prompt about esc to i…":                       false,
+		}
+		for line, busy := range lines {
+			got := ReadScreen(claude, Screen{Lines: []string{line}, CursorY: 5})
+			if (got.State == StateBusy) != busy {
+				t.Errorf("%q: read %q, want busy %v", line, got.State, busy)
+			}
+		}
+	})
+
 	t.Run("[TC-PDAUTO-003] a screen no rule knows is not called idle", func(t *testing.T) {
 		got := ReadScreen(profileNamed(t, "claude"), Screen{Lines: []string{"$ ls", "README.md"}, CursorY: 1})
 		if got.State != "" {

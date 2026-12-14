@@ -89,6 +89,20 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 			{ state: 'waiting', pattern: '^\\s*Do you want to proceed\\?' },
 			// The status line while a turn runs, wide or narrow.
 			{ state: 'busy', pattern: '\\besc to interrupt\\b' },
+			// ⚠ A NARROW PANE CUTS THAT HINT. Claude Code 2.1.346 at 50 columns with a background
+			// shell (2026-12-14): `⏵⏵ bypass permissions on · 1 shell · esc to i…` and
+			// `· 2 shells · esc to …`. The cut hint is a prefix of `esc to interrupt` and the
+			// ellipsis at the end of the line; the idle line cut the same way reads
+			// `· 1 shell · ↓ to man…`, which this does not match.
+			{
+				state: 'busy',
+				pattern: '(?:^\\s*|\\s·\\s)e(?:s(?:c(?:\\s+(?:t(?:o(?:\\s+(?:i(?:n(?:t(?:e(?:r(?:r(?:u(?:pt?)?)?)?)?)?)?)?)?)?)?)?)?)?)?…$',
+			},
+			// The spinner row while the model works, at any width: a glyph at column 0, a verb
+			// and an ellipsis (`✶ Pollinating… (2s · ↓ 198 tokens)`, `✢ Perusing…`,
+			// `✻ Compacting conversation…`). The row a finished turn leaves has no ellipsis
+			// (`✻ Baked for 4s · done 4:25 AM`), and the answer's own rows are indented.
+			{ state: 'busy', pattern: '^[·✢✳✶✻✽*] \\p{Lu}[^…]{0,48}…(?:\\s|$)' },
 			// The prompt is `❯` and a space, which is a no-break space while the placeholder shows.
 			{ state: 'idle', pattern: '^❯[ \\x{00A0}]' },
 		],

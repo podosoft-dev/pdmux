@@ -1,6 +1,7 @@
 package activity
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -106,17 +107,24 @@ func TestHookAndScreen(t *testing.T) {
 		clock := now
 		observer := observerAt(t, table, &clock, store)
 		got := observer.Begin().Observe(Target{Key: "n-s", ShellPID: 100, Screen: func() (Screen, bool) { return idle, true }})
-		// [TC-PDAUTO-033] An idle screen under a busy hook waits out the grace first.
+		// [TC-PDAUTO-040] An idle-looking screen under a busy hook leaves the hook's
+		// state standing, however long it lasts.
 		if got.State != StateBusy || got.Source != SourceHook || got.Ended != nil {
-			t.Fatalf("within the grace: %+v", got)
+			t.Fatalf("an idle screen under a busy hook: %+v", got)
 		}
-		clock = clock.Add(interruptGrace)
+		clock = clock.Add(10 * time.Minute)
 		got = observer.Begin().Observe(Target{Key: "n-s", ShellPID: 100, Screen: func() (Screen, bool) { return idle, true }})
+		if got.State != StateBusy || got.Source != SourceHook || got.Ended != nil {
+			t.Fatalf("ten minutes on: %+v", got)
+		}
+		// The CLI's interrupt notice last above the input is the evidence.
+		interrupted := Screen{Lines: []string{"  Opus 5.5 with high effort · Max", "  ⎿  Interrupted · What should Claude do instead?", "", "────", "❯ "}, CursorX: 2, CursorY: 4}
+		got = observer.Begin().Observe(Target{Key: "n-s", ShellPID: 100, Screen: func() (Screen, bool) { return interrupted, true }})
 		if got.State != StateIdle || got.Source != SourceScreen || *got.Model != "Opus 5.5" || *got.Effort != "high" {
 			t.Fatalf("screen verdict: %+v", got)
 		}
 		if got.Ended == nil || *got.Ended != EndedInterrupt {
-			t.Fatalf("a missed Stop after the grace is not an interrupt: %+v", got.Ended)
+			t.Fatalf("the notice did not end the turn as an interrupt: %+v", got.Ended)
 		}
 		got = observer.Begin().Observe(Target{Key: "n-s", ShellPID: 100, Screen: func() (Screen, bool) { return unknown, true }})
 		if got.State != StateBusy || got.Source != SourceHook {
@@ -132,7 +140,7 @@ func TestHookAndScreen(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-PDAUTO-033] how a turn ended: the hook's word, an expired grace, or the agent's own interrupt", func(t *testing.T) {
+	t.Run("[TC-PDAUTO-033] how a turn ended: the hook's word or the agent's own interrupt", func(t *testing.T) {
 		clock := now
 		observer := observerAt(t, table, &clock, store)
 		target := Target{Key: "n-e", ShellPID: 100, Screen: func() (Screen, bool) { return idle, true }}
@@ -149,15 +157,15 @@ func TestHookAndScreen(t *testing.T) {
 			}
 			return *got
 		}
-		// A Stop that lands within the grace ends it as a stop.
+		// A Stop that lands after the screen turned idle ends it as a stop.
 		write(HookRecord{Adapter: "claude", State: StateBusy, Event: "PreToolUse", At: clock.UnixMilli()})
 		if got := observer.Begin().Observe(target); got.State != StateBusy || got.Source != SourceHook {
-			t.Fatalf("grace: %+v", got)
+			t.Fatalf("before the Stop: %+v", got)
 		}
-		clock = clock.Add(time.Second)
+		clock = clock.Add(5 * time.Second)
 		write(HookRecord{Adapter: "claude", State: StateIdle, Event: "Stop", Ended: EndedStop, At: clock.UnixMilli()})
 		if got := observer.Begin().Observe(target); got.State != StateIdle || got.Source != SourceScreen || ended(got.Ended) != EndedStop {
-			t.Fatalf("stop within the grace: %+v %q", got, ended(got.Ended))
+			t.Fatalf("a late Stop: %+v %q", got, ended(got.Ended))
 		}
 		// A failure, and a session that only started, say so or nothing.
 		write(HookRecord{Adapter: "claude", State: StateIdle, Event: "StopFailure", Ended: EndedFailure, At: clock.UnixMilli()})
@@ -174,7 +182,7 @@ func TestHookAndScreen(t *testing.T) {
 		if got := observer.Begin().Observe(Target{Key: "n-e", ShellPID: 100, Screen: func() (Screen, bool) { return busyScreen, true }}); got.State != StateBusy || got.Ended != nil {
 			t.Fatalf("busy: %+v", got)
 		}
-		// The agent pressed the interrupt key itself: no grace to wait out.
+		// The agent pressed the interrupt key itself: an idle screen is the end.
 		clock = clock.Add(time.Second)
 		observer.NoteInterrupt("n-e")
 		if got := observer.Begin().Observe(target); got.State != StateIdle || ended(got.Ended) != EndedInterrupt {
@@ -182,7 +190,7 @@ func TestHookAndScreen(t *testing.T) {
 		}
 		// An answer's keys that ended the turn with no hook (a rejected plan): the
 		// hook still says waiting, and the idle screen after the keys is an ended
-		// turn at once, not the plan still asked for the grace.
+		// turn at once, not the plan still asked.
 		clock = clock.Add(time.Second)
 		write(HookRecord{Adapter: "claude", State: StateWaiting, Event: "PermissionRequest", At: clock.UnixMilli(), Ask: &protocol.MuxAsk{Kind: "plan", Text: "Create hello.txt", Questions: []protocol.MuxAskQuestion{}}})
 		clock = clock.Add(time.Second)
@@ -196,7 +204,7 @@ func TestHookAndScreen(t *testing.T) {
 		if got := observer.Begin().Observe(target); got.State != StateWaiting || got.Source != SourceHook {
 			t.Fatalf("keys before the hook's report: %+v", got)
 		}
-		// A CLI whose hooks do not report every turn's end gets no grace.
+		// A CLI whose hooks do not report every turn's end: the screen decides.
 		write(HookRecord{Adapter: "opencode", State: StateBusy, Event: "session.status", At: clock.UnixMilli()})
 		other := observerAt(t, table, &clock, store)
 		if got := other.Begin().Observe(target); got.State != StateIdle || got.Source != SourceScreen || got.Ended != nil {
@@ -323,6 +331,181 @@ func TestHookAndScreen(t *testing.T) {
 		clock = clock.Add(2 * time.Second)
 		if got := observer.Begin().Observe(target); got.State != StateBusy || reads != 4 {
 			t.Fatalf("after a newer report: reads %d %+v", reads, got)
+		}
+	})
+}
+
+// TestRecordedTurnEnds plays screens recorded from Claude Code 2.1.346 at 50
+// columns against the hook record each was recorded under.
+func TestRecordedTurnEnds(t *testing.T) {
+	now := time.Unix(1_784_000_000, 0)
+	shell := Proc{PID: 100, PPID: 1, PGID: 100, TPGID: 600, Comm: "bash"}
+	claude := Proc{PID: 600, PPID: 100, PGID: 600, TPGID: 600, Comm: "claude"}
+	table := fakeTable{procs: []Proc{shell, claude}}
+	store := &HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+	ended := func(got *string) string {
+		if got == nil {
+			return ""
+		}
+		return *got
+	}
+
+	t.Run("[TC-PDAUTO-040] a working turn whose screen looks idle stays busy while the hook says so", func(t *testing.T) {
+		builtin := profileNamed(t, "claude")
+		// The same profile without the rules for a cut hint and the spinner row: what an
+		// agent from before them, or a server's claude profile without them, reads.
+		var older Profile = builtin
+		older.Rules = nil
+		for _, rule := range builtin.Rules {
+			if rule.State != StateBusy || rule.Pattern.String() == `\besc to interrupt\b` {
+				older.Rules = append(older.Rules, rule)
+			}
+		}
+		cases := []struct {
+			name    string
+			profile Profile
+		}{
+			// Captured while the answer streamed and the rows under the input were being
+			// redrawn: it looks idle with every rule there is.
+			{"cl80-busy-redraw", builtin},
+			{"cl50-busy-stream-shell", older},
+			{"cl50-busy-tool-shells", older},
+			{"cl50-busy-below-notice", older},
+		}
+		for i, c := range cases {
+			screen, key := loadScreen(t, c.name), fmt.Sprintf("n-b%d", i)
+			// The frame must still look idle for this to test anything.
+			if got := ReadScreen(c.profile, screen); got.State != StateIdle {
+				t.Fatalf("%s now reads %q: keep a frame that looks idle while the turn works", c.name, got.State)
+			}
+			clock := now
+			observer := NewObserver(Options{Profiles: []Profile{c.profile}, Snapshot: table.snapshot, Hooks: store, Now: func() time.Time { return clock }})
+			if err := store.Write(key, HookRecord{Adapter: "claude", State: StateBusy, Event: "PreToolUse", PID: 600, At: clock.UnixMilli()}); err != nil {
+				t.Fatal(err)
+			}
+			target := Target{Key: key, ShellPID: 100, Screen: func() (Screen, bool) { return screen, true }}
+			for _, after := range []time.Duration{0, 3 * time.Second, 2 * time.Minute} {
+				clock = now.Add(after)
+				// The screen changes: the quiet-screen ending is a separate case.
+				target.Revision = fmt.Sprint(after)
+				got := observer.Begin().Observe(target)
+				if got.State != StateBusy || got.Source != SourceHook || got.Ended != nil {
+					t.Fatalf("%s after %v: state %s source %s ended %q, want the hook's busy", c.name, after, got.State, got.Source, ended(got.Ended))
+				}
+			}
+		}
+	})
+
+	t.Run("[TC-PDAUTO-043] a question the hook says is open ends once the input box stands idle for three seconds", func(t *testing.T) {
+		// Escape on Claude Code 2.1.346's plan dialog at 50 columns: the box comes
+		// back with no notice above it, and a hook from before the Interrupt event
+		// still says waiting.
+		declined := loadScreen(t, "cl50-plan-declined")
+		open := loadScreen(t, "cl50-plan-open")
+		// The open dialog with a prompt's echo still on screen: the idle rule
+		// matches the echo, and only the missing box says the dialog is up.
+		echoed := Screen{Lines: append([]string{"❯ Make a plan to create hi.txt"}, open.Lines[1:]...), CursorX: open.CursorX, CursorY: open.CursorY}
+		if got := ReadScreen(profileNamed(t, "claude"), echoed); got.State != StateIdle {
+			t.Fatalf("the echoed dialog reads %q: it has to look idle to test the box", got.State)
+		}
+		cases := []struct {
+			name   string
+			screen Screen
+			hook   string
+			want   map[time.Duration]string
+		}{
+			{"declined", declined, StateWaiting, map[time.Duration]string{0: StateWaiting, 2 * time.Second: StateWaiting, 3 * time.Second: StateIdle}},
+			{"open with an echo", echoed, StateWaiting, map[time.Duration]string{0: StateWaiting, 3 * time.Second: StateWaiting, 10 * time.Minute: StateWaiting}},
+			{"declined while the hook says busy", declined, StateBusy, map[time.Duration]string{0: StateBusy, 3 * time.Second: StateBusy, 30 * time.Second: StateBusy}},
+		}
+		for i, c := range cases {
+			key := fmt.Sprintf("n-w%d", i)
+			clock := now
+			observer := observerAt(t, table, &clock, store)
+			if err := store.Write(key, HookRecord{Adapter: "claude", State: c.hook, Event: "PermissionRequest", PID: 600, At: clock.UnixMilli()}); err != nil {
+				t.Fatal(err)
+			}
+			target := Target{Key: key, ShellPID: 100, Screen: func() (Screen, bool) { return c.screen, true }}
+			for _, after := range []time.Duration{0, 2 * time.Second, 3 * time.Second, 30 * time.Second, 10 * time.Minute} {
+				want, ok := c.want[after]
+				if !ok {
+					continue
+				}
+				clock = now.Add(after)
+				// The revision moves: this is not the quiet-screen ending.
+				target.Revision = fmt.Sprint(after)
+				got := observer.Begin().Observe(target)
+				if got.State != want {
+					t.Fatalf("%s after %v: state %s source %s, want %s", c.name, after, got.State, got.Source, want)
+				}
+				if want == StateIdle && (got.Source != SourceScreen || ended(got.Ended) != EndedInterrupt) {
+					t.Fatalf("%s after %v: source %s ended %q, want the screen's interrupt", c.name, after, got.Source, ended(got.Ended))
+				}
+			}
+		}
+	})
+
+	t.Run("[TC-PDAUTO-046] a running turn whose idle-looking screen does not change for 90 seconds ends, marked quiet", func(t *testing.T) {
+		screen := loadScreen(t, "cl50-idle-shell")
+		type pass struct {
+			after    time.Duration
+			revision string
+			want     string
+		}
+		cases := []struct {
+			name   string
+			screen Screen
+			hook   time.Duration
+			passes []pass
+		}{
+			{"unchanged", screen, 0, []pass{{0, "a", StateBusy}, {60 * time.Second, "a", StateBusy}, {85 * time.Second, "a", StateBusy}, {90 * time.Second, "a", StateIdle}}},
+			{"changed at a minute", screen, 0, []pass{{0, "a", StateBusy}, {60 * time.Second, "b", StateBusy}, {120 * time.Second, "b", StateBusy}, {150 * time.Second, "b", StateIdle}}},
+			{"the hook spoke late", screen, 80 * time.Second, []pass{{0, "a", StateBusy}, {90 * time.Second, "a", StateBusy}, {170 * time.Second, "a", StateIdle}}},
+			{"no revision", screen, 0, []pass{{0, "", StateBusy}, {10 * time.Minute, "", StateBusy}}},
+			{"the spinner row", loadScreen(t, "cl50-busy-stream-shell"), 0, []pass{{0, "a", StateBusy}, {10 * time.Minute, "a", StateBusy}}},
+		}
+		for i, c := range cases {
+			key := fmt.Sprintf("n-q%d", i)
+			clock := now
+			observer := observerAt(t, table, &clock, store)
+			if err := store.Write(key, HookRecord{Adapter: "claude", State: StateBusy, Event: "PreToolUse", PID: 600, At: now.Add(c.hook).UnixMilli()}); err != nil {
+				t.Fatal(err)
+			}
+			for _, step := range c.passes {
+				clock = now.Add(step.after)
+				target := Target{Key: key, ShellPID: 100, Revision: step.revision, Screen: func() (Screen, bool) { return c.screen, true }}
+				got := observer.Begin().Observe(target)
+				if got.State != step.want {
+					t.Fatalf("%s after %v: state %s source %s, want %s", c.name, step.after, got.State, got.Source, step.want)
+				}
+				if step.want == StateIdle && (got.Source != SourceQuiet || ended(got.Ended) != EndedInterrupt) {
+					t.Fatalf("%s after %v: source %s ended %q, want quiet and interrupt", c.name, step.after, got.Source, ended(got.Ended))
+				}
+			}
+		}
+	})
+
+	t.Run("[TC-PDAUTO-041] the CLI's interrupt notice ends a running or waiting turn at once", func(t *testing.T) {
+		cases := []struct {
+			name, state, event string
+		}{
+			{"cl50-interrupted-tool", StateBusy, "PreToolUse"},
+			{"cl50-interrupted-stream", StateBusy, "UserPromptSubmit"},
+			{"cl50-interrupted-permission", StateWaiting, "PermissionRequest"},
+		}
+		for i, c := range cases {
+			screen, key := loadScreen(t, c.name), fmt.Sprintf("n-i%d", i)
+			clock := now
+			observer := observerAt(t, table, &clock, store)
+			ask := protocol.NewMuxAsk()
+			ask.Kind, ask.Text = AskPermission, "touch probe-file.txt"
+			if err := store.Write(key, HookRecord{Adapter: "claude", State: c.state, Event: c.event, PID: 600, At: clock.UnixMilli(), Ask: &ask}); err != nil {
+				t.Fatal(err)
+			}
+			got := observer.Begin().Observe(Target{Key: key, ShellPID: 100, Screen: func() (Screen, bool) { return screen, true }})
+			if got.State != StateIdle || got.Source != SourceScreen || ended(got.Ended) != EndedInterrupt || got.Ask != nil {
+				t.Fatalf("%s: state %s source %s ended %q, want idle from the screen, ended interrupt", c.name, got.State, got.Source, ended(got.Ended))
+			}
 		}
 	})
 }

@@ -1,0 +1,39 @@
+# cursor 2 35 Claude Code 2.1.346, 50 columns, the next turn thinking below an earlier interrupt notice, two background shells, 2026-12-14
+  rivers have a remarkable capacity to recover
+  when given room, and restoration projects across
+  the world have brought salmon back to streams
+  and wetlands back to life. The river responds to
+  care in a way few other resources do.
+
+  Finally, rivers stir something in the human
+  imagination. Poets have compared them to time,
+  to life, and to the passage from youth to age.
+  Children learn to skip stones on them, and
+  adults return to them for solitude. Whether a
+  river runs through a great city or a quiet
+  valley, it offers the same lesson: things that
+  flow are not lost, but are carried onward,
+  reshaping everything they touch along the way.
+
+✻ Crunched for 6s · done 4:45 AM
+
+❯ Use the Bash tool with run_in_background true
+  to run: sleep 120. Then use the Bash tool in
+  the foreground (not in the background) to run:
+  python3 -c 'import time; time.sleep(30)'
+
+● Bash(sleep 120)
+  ⎿  Running in the background (↓ to manage)
+
+● Bash(python3 -c 'import time; time.sleep(30)')
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ Think it over, then write a 400-word essay
+  about rivers.
+
+✶ Swooping… (1s · ↓ 34 tokens · thinking)
+
+──────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 2 shells · esc to …

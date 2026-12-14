@@ -17,16 +17,21 @@ var shells = map[string]bool{
 // forgetAfter drops what the observer remembers of a session it has not seen.
 const forgetAfter = 10 * time.Minute
 
-// interruptGrace is how long an idle screen waits for the hook to say the turn
-// ended before the agent concludes it was interrupted (see judgeAI).
-const interruptGrace = 3 * time.Second
-
 // ownPromptMargin is how far outside the agent's own submitting a prompt the
 // hooks report has to be to count as a person's.
 const ownPromptMargin = 2 * time.Second
 
 // ownWindowsMax bounds the windows remembered per terminal.
 const ownWindowsMax = 32
+
+// waitingGrace is how long the CLI's input box has to stand, idle, before it
+// ends a turn whose hook says a question is open. The question's dialog takes
+// the box's place while it is open (inputRow).
+const waitingGrace = 3 * time.Second
+
+// quietTurnEnd is how long a screen that reads idle must stay unchanged before
+// it ends a turn whose hook says it runs. See judgeAI.
+const quietTurnEnd = 90 * time.Second
 
 // screenReuse is how long a screen verdict stands while the session reports
 // no output, no typing and no cursor move — the facts that would change it.
@@ -74,12 +79,18 @@ type remembered struct {
 	revision  string
 	verdict   ScreenVerdict
 	verdictAt time.Time
-	aiPID     int
-	model     string
-	effort    string
-	// graceFrom is the first pass that saw the screen idle while the hook still
-	// said busy or waiting; zero when that is not the case.
-	graceFrom time.Time
+	// notice is whether that screen showed the CLI's interrupt notice last
+	// (interruptedOnScreen), and box whether it showed the CLI's input box
+	// (inputRow).
+	notice, box bool
+	// changed is the first pass that saw the target's current Revision.
+	changed time.Time
+	// boxFrom is the first pass that saw the input box, idle, while the hook
+	// said a question was open; zero when the last pass did not.
+	boxFrom time.Time
+	aiPID   int
+	model   string
+	effort  string
 	// pressedAt is when a dispatch last pressed keys here: the interrupt key,
 	// or the keys of an answer.
 	pressedAt time.Time
@@ -154,8 +165,7 @@ func (o *Observer) OwnPrompt(key string) (done func()) {
 }
 
 // NoteInterrupt records that a dispatch pressed the interrupt key in the
-// terminal key: an idle screen after it is an interrupted turn at once, with no
-// grace to wait out.
+// terminal key: an idle screen after it is an interrupted turn at once.
 func (o *Observer) NoteInterrupt(key string) { o.notePressed(key) }
 
 // NoteKeys records that a dispatch pressed an answer's keys in the terminal
@@ -164,8 +174,8 @@ func (o *Observer) NoteInterrupt(key string) { o.notePressed(key) }
 //
 // ⚠ A REJECTED PLAN FIRES NO HOOK. Measured with Claude Code 2.1.346: the keys
 // that reject a plan bring back the idle prompt within 50 ms, and the hook
-// still says waiting, with the plan as its ask. Within the grace the answer
-// looked unanswered, so text meant for the plan went in as a new prompt. Keys
+// still says waiting, with the plan as its ask, so the answer looked
+// unanswered and text meant for the plan went in as a new prompt. Keys
 // that answer and let the turn go on (an approval, a choice) drew the running
 // turn at once, with no idle screen in between at 10 ms sampling.
 func (o *Observer) NoteKeys(key string) { o.notePressed(key) }
@@ -362,14 +372,35 @@ type aiJudgement struct {
 // decides when the screen is unreadable or unrecognised, and fills in the model
 // when the screen no longer shows it.
 //
-// ⚠ ONE EXCEPTION, FOR THE ENDING. An idle screen while the hook of a CLI whose
-// hooks report every turn's end (Claude Code, Codex) still says busy or waiting
-// is either a Stop that has not landed yet or a turn interrupted without one.
-// For interruptGrace from the first such pass the hook's state stands (source
-// hook); an idle event in that time ends it as usual, and when the grace runs
-// out the screen's idle stands with ended `interrupt`. A dispatch that pressed
-// the interrupt key or an answer's keys after the hook last spoke
-// (NoteInterrupt, NoteKeys) skips the grace.
+// ⚠ ONE EXCEPTION, FOR THE ENDING: AN IDLE-LOOKING SCREEN DOES NOT END A TURN
+// THE HOOK SAYS RUNS. While the hook of a CLI whose hooks report every turn's
+// end (Claude Code, Codex) says busy or waiting, an idle screen leaves the
+// hook's state standing (source hook) until there is evidence the turn
+// stopped: an idle event from the hook (Stop, StopFailure, Interrupt), the
+// CLI's own interrupt notice as the last thing on screen
+// (interruptedOnScreen), keys a dispatch pressed after the hook last spoke
+// (NoteInterrupt, NoteKeys), and two that bound a turn whose end sent no hook
+// (a CLI without the StopFailure and Interrupt events):
+//
+//   - hook waiting: the CLI's input box, idle, for waitingGrace. The open
+//     dialog takes the box's place (inputRow), so the box means it closed.
+//   - hook busy: a screen that reads idle and whose Revision has not moved for
+//     quietTurnEnd, with no hook event in that time either; source quiet. A
+//     running Claude Code redraws its spinner's timer every second: over a
+//     four-minute turn at 50 columns with a background shell and a foreground
+//     tool call, the longest unchanged stretch was 0.42 s, and tmux's window
+//     activity moved at least every 1.2 s (2.1.346, 2026-12-14). Without a
+//     Revision nothing is known about change, and the hook stands.
+//
+// All of these but the hook's own end event end it as `interrupt`.
+//
+// Measured with Claude Code 2.1.346 at 50 columns (2026-12-14): with a
+// background shell running, the status line reads `· 1 shell · esc to i…` or
+// `· 2 shells · esc to …`, the busy rule finds no `esc to interrupt`, and the
+// prompt row below matches the idle rule, so a turn that was thinking or
+// running a tool read idle. When idle won after three seconds, a working
+// session was reported `ended: interrupt` and a workflow took its
+// `interrupted` branch while the turn went on.
 func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc) aiJudgement {
 	var state, source, model, effort, ended string
 	var hook *HookRecord
@@ -382,19 +413,22 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 	p.o.mu.Lock()
 	memory := p.o.memory[target.Key]
 	var cached *ScreenVerdict
+	var cachedNotice, cachedBox bool
 	if memory != nil && reusable(memory, target, aiPID, hook, p.at) {
 		verdict := memory.verdict
-		cached = &verdict
+		cached, cachedNotice, cachedBox = &verdict, memory.notice, memory.box
 	}
 	p.o.mu.Unlock()
 
 	var verdict ScreenVerdict
+	var notice, box bool
 	switch {
 	case cached != nil:
-		verdict = *cached
+		verdict, notice, box = *cached, cachedNotice, cachedBox
 	case target.Screen != nil:
 		if screen, ok := target.Screen(); ok {
-			verdict = ReadScreen(profile, p.o.ownRows(target.Key, screen))
+			own := p.o.ownRows(target.Key, screen)
+			verdict, notice, box = ReadScreen(profile, own), interruptedOnScreen(profile, own), inputRow(profile, own) >= 0
 		}
 	}
 
@@ -406,29 +440,40 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 		p.o.memory[target.Key] = memory
 	}
 
+	if target.Revision == "" || target.Revision != memory.revision || memory.changed.IsZero() {
+		memory.changed = p.at
+	}
+	waitingBox := verdict.State == StateIdle && box && hook != nil && hook.State == StateWaiting && turnRunning(hook)
+	if !waitingBox || hook.At > memory.boxFrom.UnixMilli() {
+		memory.boxFrom = time.Time{}
+	}
+	if waitingBox && memory.boxFrom.IsZero() {
+		memory.boxFrom = p.at
+	}
+
 	switch {
 	case verdict.State != "":
 		state, source = verdict.State, SourceScreen
 		if verdict.State != StateIdle || !turnRunning(hook) {
-			memory.graceFrom = time.Time{}
 			break
 		}
-		if memory.graceFrom.IsZero() || hook.At > memory.graceFrom.UnixMilli() {
-			// The first idle screen since the hook last spoke.
-			memory.graceFrom = p.at
-		}
 		pressed := !memory.pressedAt.IsZero() && memory.pressedAt.UnixMilli() >= hook.At
-		if pressed || p.at.Sub(memory.graceFrom) >= interruptGrace {
+		quiet := hook.State == StateBusy && target.Revision != "" && p.at.Sub(memory.changed) >= quietTurnEnd &&
+			p.at.Sub(time.UnixMilli(hook.At)) >= quietTurnEnd
+		switch {
+		case pressed || notice:
 			ended = EndedInterrupt
-		} else {
+		case waitingBox && p.at.Sub(memory.boxFrom) >= waitingGrace:
+			ended = EndedInterrupt
+		case quiet:
+			ended, source = EndedInterrupt, SourceQuiet
+		default:
 			state, source = hook.State, SourceHook
 		}
 	case hook != nil:
 		state, source = hook.State, SourceHook
-		memory.graceFrom = time.Time{}
 	default:
 		state, source = StateUnknown, SourceProcess
-		memory.graceFrom = time.Time{}
 	}
 	switch state {
 	case StateIdle:
@@ -455,7 +500,7 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 	}
 	memory.aiPID = aiPID
 	if cached == nil {
-		memory.revision, memory.verdict, memory.verdictAt = target.Revision, verdict, p.at
+		memory.revision, memory.verdict, memory.verdictAt, memory.notice, memory.box = target.Revision, verdict, p.at, notice, box
 	}
 	model, effort = verdict.Model, verdict.Effort
 	if model == "" && hook != nil {

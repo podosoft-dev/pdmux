@@ -1,0 +1,26 @@
+# cursor 2 22 Claude Code 2.1.346, 50 columns, Escape at a permission question, 2026-12-14
+
+● The background sleep 120 (task bs2qz5g84)
+  finished with exit code 0.
+
+  Your interrupt stopped the 1–1500 list at 580,
+  so it is incomplete. Do you want me to resume it
+  from 581?
+
+✻ Cogitated for 1s · done 4:38 AM
+
+∷ Session was started with bypass
+  permissions, so plan mode won't ask
+  before most edits or commands. Start a
+  new session without bypass permissions
+  for prompts in plan mode.
+
+❯ Use the Bash tool to run: touch probe-file.txt
+
+● Bash(touch probe-file.txt)
+  ⎿  Interrupted · What should Claude do instead?
+
+──────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

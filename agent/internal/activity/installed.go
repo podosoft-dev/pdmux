@@ -129,7 +129,7 @@ func FindInstalled(ctx context.Context, profiles []Profile, options InstallOptio
 		program := protocol.NewAiProgram()
 		program.ID = profile.ID
 		result := run(ctx, binary, []string{"--version"}, sys.Options{TimeoutMs: int(VersionTimeout / time.Millisecond), Env: childEnv, MaxOutput: 4096})
-		if version := parseVersion(result); version != "" {
+		if version := ParseVersion(result); version != "" {
 			program.Version = &version
 		}
 		if len(profile.ListModels) > 0 {
@@ -144,9 +144,9 @@ func FindInstalled(ctx context.Context, profiles []Profile, options InstallOptio
 	return out
 }
 
-// parseVersion is the version a `--version` printed, or "" when it printed none
+// ParseVersion is the version a `--version` printed, or "" when it printed none
 // or did not finish.
-func parseVersion(result sys.Result) string {
+func ParseVersion(result sys.Result) string {
 	if result.TimedOut || result.NotFound {
 		return ""
 	}

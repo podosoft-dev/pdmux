@@ -1,0 +1,37 @@
+# cursor 2 33 Claude Code 2.1.346, 50 columns, Escape during a foreground tool, 2026-12-14
+     shorter sleeps to work around this block.
+
+● The foreground sleep 30 was blocked by the
+  harness, so I'm running it in the background, as
+  I did for the earlier sleep 60.
+
+● Bash(sleep 30)
+  ⎿  Running in the background (↓ to manage)
+
+● I started sleep 30 in the background (task
+  b96kh6faf), and I'll be notified when it
+  finishes. The foreground version was blocked by
+  the harness, which asks for a background run or
+  a Monitor loop for waiting.
+
+✻ Sautéed for 3s · done 4:30 AM
+
+● Background command "Sleep 30 seconds in
+  background" completed (exit code 0)
+
+● The background sleep 30 (task b96kh6faf)
+  finished with exit code 0.
+
+✻ Crunched for 0s · done 4:30 AM
+
+❯ Use the Bash tool in the foreground (not in the
+  background) to run: python3 -c 'import time;
+  time.sleep(25)'
+
+● Bash(python3 -c 'import time; time.sleep(25)')
+  ⎿  Interrupted · What should Claude do instead?
+
+──────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

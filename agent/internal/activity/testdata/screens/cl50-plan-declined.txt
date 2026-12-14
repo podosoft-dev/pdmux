@@ -1,0 +1,40 @@
+# cursor 2 36 Claude Code 2.1.346, 50 columns, after Escape declined the plan; the hook still says waiting, 2026-12-14
+
+● Bash(touch probe-a.txt)
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ Make a plan to create a file named hi.txt that
+  contains the word hi. Two steps at most. Then
+  present the plan for approval.
+
+● Updated plan
+  ⎿  /plan to preview
+  ⎿  Rejected Claude's plan:
+     ╭───────────────────────────────────────────╮
+     │ Plan: create hi.txt                       │
+     │                                           │
+     │ Context                                   │
+     │                                           │
+     │ The user wants a file named hi.txt        │
+     │ containing the word "hi" in the working   │
+     │ directory (/home/dev/projects/sample-app/ │
+     │ docs/notes/plans/today/pw).               │
+     │                                           │
+     │ Steps                                     │
+     │                                           │
+     │ 1. Create hi.txt in the working directory │
+     │    with the content hi (using the Write   │
+     │    tool).                                 │
+     │ 2. Verify by reading the file back and    │
+     │    confirming it contains hi.             │
+     │                                           │
+     │ Verification                              │
+     │                                           │
+     │ Read hi.txt and confirm its content is    │
+     │ hi.                                       │
+     ╰───────────────────────────────────────────╯
+
+──────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle)

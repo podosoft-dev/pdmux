@@ -1,0 +1,40 @@
+# cursor 2 36 Claude Code 2.1.346, 50 columns, answer streaming, one background shell, 2026-12-14
+  A prime number is a whole number greater than
+  one whose only divisors are one and itself. The
+  definition is simple enough for a child to
+  memorize, yet the primes have occupied
+  mathematicians for more than two thousand years,
+  and many of their deepest questions remain
+  unanswered.
+
+  The first primes are 2, 3, 5, 7, 11, 13, and so
+  on. Every other whole number greater than one is
+  composite, meaning it can be built by
+  multiplying primes together. This is the content
+  of the Fundamental Theorem of Arithmetic: every
+  integer above one has exactly one way to be
+  written as a product of primes, ignoring order.
+  Primes are therefore the atoms of the integers.
+  Just as chemistry rests on a finite table of
+  elements combining in countless ways, number
+  theory rests on the primes combining to form
+  every other integer.
+
+  Euclid proved around 300 BCE that there are
+  infinitely many primes. His argument is still a
+  model of elegance. Suppose a finite list of
+  primes existed. Multiply them all together and
+  add one. The result is not divisible by any
+  prime on the list, since each would leave a
+  remainder of one. So either this new number is
+  itself prime, or there is a prime missing from
+  the list. Either way the list was incomplete,
+  and the primes never run out.
+
+  Despite their simple definition, primes behave
+  irregularly. There is no formula that produces
+
+──────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell · esc to i…

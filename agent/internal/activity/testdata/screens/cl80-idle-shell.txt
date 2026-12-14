@@ -1,0 +1,40 @@
+# cursor 2 36 Claude Code 2.1.346, 80 columns, idle after a turn, one background shell running, 2026-12-14
+  them together and add one. The new number leaves a remainder of one when
+  divided by each prime on the list, so it is either prime itself or divisible
+  by a prime missing from the list. Either way, the list was incomplete.
+
+  Despite their clear definition, primes behave irregularly. No formula produces
+  the nth prime, and the gaps between them grow and shrink without an obvious
+  pattern. Twin primes, such as 11 and 13 or 17 and 19, appear often among small
+  numbers, but no one has proven that infinitely many such pairs exist. The
+  Twin Prime Conjecture remains open. In 2013, Yitang Zhang proved that some
+  fixed gap between primes recurs infinitely often, and later work narrowed that
+  gap considerably, but closing it to two is still unresolved.
+
+  The Prime Number Theorem, proven independently by Hadamard and de la Vallée
+  Poussin in 1896, describes their overall distribution. The number of primes up
+  to x is roughly x divided by the natural logarithm of x. Individual primes
+  are unpredictable, yet their overall thinning follows a smooth law.
+
+  That law connects to the Riemann Hypothesis, proposed in 1859. Bernhard
+  Riemann linked the distribution of primes to the zeros of the Riemann zeta
+  function. If the hypothesis is true, primes are distributed as regularly as
+  possible. It is one of the Clay Mathematics Institute's Millennium Prize
+  Problems, carrying a one-million-dollar reward.
+
+  Primes also matter in practice. Public-key cryptography, which protects online
+  banking and private messages, depends on the difficulty of factoring large
+  numbers. Multiplying two large primes is easy, but recovering them from their
+  product is extraordinarily hard with known methods. A question that once
+  seemed purely abstract now secures everyday communication.
+
+  Primes reward curiosity at every level. A student can find them with a simple
+  sieve, while a researcher can spend a career on their deepest structure. They
+  show that the most elementary ideas can hide the most profound puzzles.
+
+✻ Baked for 6s · done 4:41 AM · 1 shell still running
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage

@@ -294,3 +294,115 @@ func mustJSON(value any) []byte {
 	data, _ := json.Marshal(value)
 	return data
 }
+
+// runHooksFor runs `hooks` with the Claude Code version the command finds.
+func runHooksFor(t *testing.T, home, executable, version string, argv ...string) string {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code := Main(t.Context(), append([]string{"hooks"}, argv...), Deps{
+		Stdout: &out, Stderr: &errOut, Home: home, Executable: executable, Env: map[string]string{},
+		CLIVersion: func(string) string { return version },
+	})
+	if code != 0 {
+		t.Fatalf("hooks %v: %d %s%s", argv, code, out.String(), errOut.String())
+	}
+	return out.String()
+}
+
+// claudeHookEvents are the events of a settings file that run this agent.
+func claudeHookEvents(t *testing.T, file string) map[string]int {
+	t.Helper()
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	ours := map[string]int{}
+	for event, groups := range settings.Hooks {
+		for _, group := range groups {
+			for _, hook := range group.Hooks {
+				if strings.HasSuffix(hook.Command, " hook claude") {
+					ours[event]++
+				}
+			}
+		}
+	}
+	return ours
+}
+
+func TestGatedHookEvents(t *testing.T) {
+	const agent = "/opt/pdmux/bin/pdmux-agent"
+
+	t.Run("[TC-PDAGENT-169] Interrupt and StopFailure go in only for a Claude Code that knows them, and come out again for one that does not", func(t *testing.T) {
+		home := t.TempDir()
+		file := filepath.Join(home, ".claude", "settings.json")
+		// A person's own Interrupt hook, which is never ours to take out.
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(`{"hooks":{"Interrupt":[{"hooks":[{"type":"command","command":"notify-send stopped"}]}]}}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runHooksFor(t, home, agent, "2.1.346", "install", "--provider", "claude")
+		got := claudeHookEvents(t, file)
+		if got["Interrupt"] != 1 || got["StopFailure"] != 1 || len(got) != len(hookEvents["claude"])+2 {
+			t.Fatalf("2.1.346 got %v, want the %d events and Interrupt and StopFailure", got, len(hookEvents["claude"]))
+		}
+		// Between the two versions: StopFailure only, and the reason is printed.
+		out := runHooksFor(t, home, agent, "2.1.300", "install", "--provider", "claude")
+		got = claudeHookEvents(t, file)
+		if got["Interrupt"] != 0 || got["StopFailure"] != 1 || !strings.Contains(out, "left out Interrupt (from 2.1.335): found 2.1.300") {
+			t.Fatalf("2.1.300 got %v, printed %q", got, out)
+		}
+		// Not found: neither, and the person's own Interrupt hook stays.
+		out = runHooksFor(t, home, agent, "", "install", "--provider", "claude")
+		got = claudeHookEvents(t, file)
+		if got["Interrupt"] != 0 || got["StopFailure"] != 0 || len(got) != len(hookEvents["claude"]) || !strings.Contains(out, "no claude on PATH answered --version") {
+			t.Fatalf("no CLI got %v, printed %q", got, out)
+		}
+		if data, _ := os.ReadFile(file); !strings.Contains(string(data), "notify-send stopped") {
+			t.Fatalf("the person's own Interrupt hook went:\n%s", data)
+		}
+		// Uninstall takes out every entry of ours, gated or not.
+		runHooksFor(t, home, agent, "2.1.346", "install", "--provider", "claude")
+		runHooksFor(t, home, agent, "", "uninstall", "--provider", "claude")
+		if got = claudeHookEvents(t, file); len(got) != 0 {
+			t.Fatalf("uninstall left %v", got)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-170] status says an install from before the CLI knew Interrupt is partial, and the version is asked of the CLI on the PATH given", func(t *testing.T) {
+		home := t.TempDir()
+		runHooksFor(t, home, agent, "", "install", "--provider", "claude")
+		if out := runHooksFor(t, home, agent, "", "status", "--provider", "claude"); !strings.Contains(out, "claude    installed") {
+			t.Fatalf("status with no CLI found: %q", out)
+		}
+		if out := runHooksFor(t, home, agent, "2.1.346", "status", "--provider", "claude"); !strings.Contains(out, "partial (8 of 10 events)") {
+			t.Fatalf("status for 2.1.346: %q", out)
+		}
+
+		bin := t.TempDir()
+		script := filepath.Join(bin, "claude")
+		if err := os.WriteFile(script, []byte("#!/bin/sh\necho '2.1.346 (Claude Code)'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := cliVersion("claude", Deps{}, func(name string) string { return map[string]string{"PATH": "relative:" + bin}[name] }); got != "2.1.346" {
+			t.Fatalf("version from the PATH given: %q", got)
+		}
+		if got := cliVersion("claude", Deps{}, func(string) string { return "" }); got != "" {
+			t.Fatalf("version with no PATH: %q", got)
+		}
+		if got := cliVersion("opencode", Deps{}, func(string) string { return bin }); got != "" {
+			t.Fatalf("a CLI with no gated events was asked: %q", got)
+		}
+	})
+}

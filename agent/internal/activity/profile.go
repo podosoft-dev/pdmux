@@ -37,6 +37,9 @@ const (
 	SourceHook    = "hook"
 	SourceScreen  = "screen"
 	SourceProcess = "process"
+	// SourceQuiet ends a turn the hook says runs, after the screen read idle and
+	// did not change for quietTurnEnd (judgeAI).
+	SourceQuiet = "quiet"
 )
 
 // Profile describes one AI CLI: how to recognise its process and read its

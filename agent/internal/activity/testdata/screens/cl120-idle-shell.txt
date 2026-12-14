@@ -1,0 +1,40 @@
+# cursor 2 36 Claude Code 2.1.346, 120 columns, idle after a turn, one background shell running, 2026-12-14
+  appear frequently among small numbers, yet no one has proven that infinitely many such pairs exist. The Twin Prime
+  Conjecture remains one of the great open problems. In 2013, Yitang Zhang proved that some fixed gap between primes
+  occurs infinitely often, and subsequent collaborative work reduced that gap considerably. Closing it all the way to
+  two, however, is still unresolved.
+
+  The Prime Number Theorem, proven independently by Jacques Hadamard and Charles-Jean de la Vallée Poussin in 1896,
+  describes their overall distribution. The number of primes up to a value x is approximately x divided by the natural
+  logarithm of x. Individual primes are unpredictable, but their overall thinning follows a smooth and precise law. This
+  is a striking example of order emerging from apparent randomness.
+
+  That law connects to the Riemann Hypothesis, proposed by Bernhard Riemann in 1859. Riemann linked the distribution of
+  primes to the zeros of a complex function now called the Riemann zeta function. If his hypothesis is true, the primes
+  are distributed as regularly as the laws of probability allow. It is one of the Clay Mathematics Institute's
+  Millennium Prize Problems, and a correct proof carries a reward of one million dollars. More than a century and a half
+  after it was posed, it remains unsolved.
+
+  Primes also matter far beyond pure mathematics. Public-key cryptography, which protects online banking, online
+  shopping, and private messages, depends on the difficulty of factoring very large numbers. Multiplying two large
+  primes is easy, but recovering those primes from their product is extraordinarily hard with known methods. A question
+  that once seemed purely abstract now quietly secures much of everyday digital communication.
+
+  Primes reward curiosity at every level. A student can discover them with a simple sieve, crossing out multiples of
+  each number in turn, while a researcher can spend a career probing their deepest structure. They are a reminder that
+  the most elementary ideas, understood by almost anyone, can hide some of the most profound puzzles humanity has ever
+  faced.
+
+✻ Crunched for 7s · done 4:41 AM
+
+● Background command "Sleep 60 seconds in background" completed (exit code 0)
+
+● The background sleep 60 from the previous batch (task b22zyj6hr) finished with exit code 0. The current 60-second
+  background sleep (brpydgt5o) is still running.
+
+✻ Brewed for 1s · done 4:41 AM · 1 shell still running
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage

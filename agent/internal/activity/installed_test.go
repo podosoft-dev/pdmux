@@ -198,11 +198,11 @@ func TestParseVersion(t *testing.T) {
 		"0.1.0-dev+g1a2b3c":       "0.1.0-dev+g1a2b3c",
 		"no version here":         "",
 	} {
-		if got := parseVersion(sys.Result{Stdout: output}); got != want {
+		if got := ParseVersion(sys.Result{Stdout: output}); got != want {
 			t.Errorf("[TC-PDAUTO-008] %q -> %q, want %q", output, got, want)
 		}
 	}
-	if got := parseVersion(sys.Result{Stderr: "tool 1.2.3"}); got != "1.2.3" {
+	if got := ParseVersion(sys.Result{Stderr: "tool 1.2.3"}); got != "1.2.3" {
 		t.Errorf("[TC-PDAUTO-008] a version on stderr -> %q", got)
 	}
 }

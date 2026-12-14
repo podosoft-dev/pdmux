@@ -44,6 +44,39 @@ func TestHookPayloads(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAUTO-042] a compact typed at the prompt leaves the record idle; one inside a turn leaves it busy", func(t *testing.T) {
+		// The events `/compact` sent, in order (Claude Code 2.1.346, 2026-12-13),
+		// with the fields that matter: no Stop follows them.
+		manual := []string{
+			`{"hook_event_name":"PreCompact","trigger":"manual","custom_instructions":null}`,
+			`{"hook_event_name":"SessionStart","source":"compact","model":"claude-haiku-5-5"}`,
+			`{"hook_event_name":"PostCompact","trigger":"manual","compact_summary":"<summary>…</summary>"}`,
+		}
+		auto := []string{
+			`{"hook_event_name":"PreToolUse","tool_name":"Bash"}`,
+			`{"hook_event_name":"PostCompact","trigger":"auto","compact_summary":"<summary>…</summary>"}`,
+		}
+		for _, c := range []struct {
+			name     string
+			payloads []string
+			want     string
+		}{{"manual", manual, StateIdle}, {"auto", auto, StateBusy}} {
+			store := &HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+			for i, payload := range c.payloads {
+				update, ok := ParseHook("claude", []byte(payload))
+				if !ok {
+					t.Fatalf("%s: %s not read", c.name, payload)
+				}
+				if err := store.Apply("n-c", "claude", update, 600, int64(1000+i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, _ := store.Read("n-c"); got.State != c.want {
+				t.Errorf("%s compact: the record says %s, want %s", c.name, got.State, c.want)
+			}
+		}
+	})
+
 	t.Run("[TC-PDAUTO-009] a model and effort are read in either shape and bounded", func(t *testing.T) {
 		got, _ := ParseHook("claude", []byte(`{"hook_event_name":"SessionStart","model":{"id":"claude-opus-5-5","display_name":"Opus 5.5"},"effort":{"level":"xhigh"}}`))
 		if got.Model != "Opus 5.5" || got.Effort != "xhigh" {
@@ -264,6 +297,81 @@ func TestPanes(t *testing.T) {
 		}
 		if pick := Strongest([]*protocol.MuxActivity{{State: StateShell}, {State: StateProgram}}); pick.State != StateProgram {
 			t.Fatalf("a session with a program running read as %s", pick.State)
+		}
+	})
+}
+
+// Prompts recorded from Claude Code 2.1.346 hooks (2026-12-14), output paths
+// shortened. The payloads carried no other key than a typed prompt's.
+var (
+	shellDoneAfterTurn = "<task-notification>\n<task-id>bh98ta3md</task-id>\n<tool-use-id>toolu_01Vg4XQNGuBymDWjzNSkGapm</tool-use-id>\n<output-file>/tmp/claude-1000/proj/tasks/bh98ta3md.output</output-file>\n<status>completed</status>\n<summary>Background command \"Sleep 120 seconds in background\" completed (exit code 0)</summary>\n</task-notification>"
+	shellDoneInTurn    = "<task-notification>\n<task-id>b3lffwb48</task-id>\n<tool-use-id>toolu_01EdeCxJwCrRs61BWFe8884y</tool-use-id>\n<output-file>/tmp/claude-1000/proj/tasks/b3lffwb48.output</output-file>\n<status>completed</status>\n<summary>Background command \"Sleep 4 seconds in background\" completed (exit code 0)</summary>\n</task-notification>"
+	agentDone          = "<task-notification>\n<task-id>a9431ef51b4cca73b</task-id>\n<tool-use-id>toolu_01TphbQ8eb2WUssRXp6ucxht</tool-use-id>\n<output-file>/tmp/claude-1000/proj/tasks/a9431ef51b4cca73b.output</output-file>\n<status>completed</status>\n<summary>Agent \"Reply with pong\" finished</summary>\n<result>pong</result>\n</task-notification>"
+)
+
+func promptPayload(prompt string) []byte {
+	payload, _ := json.Marshal(map[string]string{
+		"session_id": "s", "transcript_path": "/tmp/t.jsonl", "cwd": "/tmp/p", "scratchpad_dir": "/tmp/s",
+		"prompt_id": "p", "permission_mode": "bypassPermissions", "hook_event_name": "UserPromptSubmit", "prompt": prompt,
+	})
+	return payload
+}
+
+func TestAutomaticPrompts(t *testing.T) {
+	t.Run("[TC-PDAUTO-044] a prompt Claude Code submits itself starts a turn but is not a person's", func(t *testing.T) {
+		automatic := []string{
+			shellDoneAfterTurn, shellDoneInTurn, agentDone,
+			// Read from the 2.1.346 binary, not recorded.
+			`<cross-session-message from="build">done</cross-session-message>`,
+			`<teammate-message teammate_id="reviewer" color="blue">ok</teammate-message>`,
+			`<channel source="ci">failed</channel>`,
+			"[12:01] <task-notification>\n<task-id>x</task-id>",
+		}
+		for _, prompt := range automatic {
+			update, ok := ParseHook("claude", promptPayload(prompt))
+			if !ok || update.State != StateBusy || update.Prompt {
+				t.Errorf("%.40q: state %q prompt %v, want busy and not a person's prompt", prompt, update.State, update.Prompt)
+			}
+		}
+		typed := []string{
+			"Use the Bash tool with run_in_background true to run: sleep 4.",
+			"Why did <task-notification> arrive twice?",
+			" <task-notification> is what I pasted",
+			"<task-notifications are odd",
+		}
+		for _, prompt := range typed {
+			if update, ok := ParseHook("claude", promptPayload(prompt)); !ok || !update.Prompt {
+				t.Errorf("%q: not read as a person's prompt", prompt)
+			}
+		}
+		// Codex writes no such wrappers; its prompts are left as they are.
+		if update, _ := ParseHook("codex", promptPayload(shellDoneAfterTurn)); !update.Prompt {
+			t.Error("a Codex prompt was read as automatic")
+		}
+	})
+
+	t.Run("[TC-PDAUTO-045] a finished background task leaves the time of the person's last prompt as it was", func(t *testing.T) {
+		store := &HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		apply := func(payload []byte, at int64) {
+			t.Helper()
+			update, _ := ParseHook("claude", payload)
+			if err := store.Apply("n-a", "claude", update, 600, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The order the hooks came in: the prompt, the tools, the notice inside
+		// the turn, Stop, then a subagent's notice after it.
+		apply(promptPayload("Use the Bash tool with run_in_background true to run: sleep 4."), 1000)
+		apply([]byte(`{"hook_event_name":"PreToolUse","tool_name":"Bash"}`), 2000)
+		apply(promptPayload(shellDoneInTurn), 3000)
+		apply([]byte(`{"hook_event_name":"Stop"}`), 4000)
+		apply(promptPayload(agentDone), 5000)
+		got, _ := store.Read("n-a")
+		if got.PromptAt != 1000 {
+			t.Fatalf("the last person's prompt moved to %d, want 1000", got.PromptAt)
+		}
+		if got.State != StateBusy || got.Event != "UserPromptSubmit" {
+			t.Fatalf("the notice's turn: %+v", got)
 		}
 	})
 }

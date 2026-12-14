@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +11,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/activity"
+	"github.com/podosoft-dev/pdmux/agent/internal/semver"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
@@ -19,17 +23,76 @@ import (
 // 2.1.340, Codex 0.175): a settings file with an event its CLI does not know
 // may be refused as a whole, taking the person's other settings with it.
 //
-// ⚠ CLAUDE CODE GETS NO `Interrupt` AND NO `StopFailure`, ON PURPOSE. Measured
-// with Claude Code 2.1.345 on 2026-12-13: a hook event name the CLI does not
-// know makes it show a blocking "Settings Warning" dialog at every start. That
-// version knows both names, but an older CLI on the same host would stop on
-// them. So an Escape mid-turn (which fires `Interrupt` and no `Stop`) reaches
-// the agent as nothing at all, and the observer's grace is what reports
-// `ended: interrupt` (activity.judgeAI). A record with an `Interrupt` event,
-// from someone who installed it by hand, still reads as `interrupt`.
+// Claude Code's `Interrupt` and `StopFailure` are in gatedHookEvents, not
+// here: they go in only for a CLI new enough to know them.
 var hookEvents = map[string][]string{
 	"claude": {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Notification", "Stop", "SessionEnd"},
 	"codex":  {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "Interrupt", "SessionEnd"},
+}
+
+// gatedHookEvents are events a CLI knows only from some version on. install
+// asks the CLI on PATH for its version and adds an event only when it is that
+// version or later; otherwise it leaves the event out, taking out an entry an
+// earlier install made for it.
+//
+// ⚠ AN EVENT NAME THE CLI DOES NOT KNOW STOPS IT AT EVERY START. Measured with
+// Claude Code 2.1.345 (2026-12-13): it shows a blocking "Settings Warning"
+// dialog. The versions are the CLI's own changelog, read from 2.1.346 on
+// 2026-12-14: `StopFailure` arrived in 2.1.78, `Interrupt` in 2.1.335. 2.1.346
+// started with both and no warning, and sent `Interrupt` for Escape (`reason:
+// stop`) and for a declined permission (`permission_denied`), with no Stop.
+//
+// Without them a turn that ends in an API error or an interruption sends no
+// end event, and the hook keeps saying busy (activity.judgeAI).
+var gatedHookEvents = map[string][]gatedHookEvent{
+	"claude": {{Name: "StopFailure", Since: "2.1.78"}, {Name: "Interrupt", Since: "2.1.335"}},
+}
+
+type gatedHookEvent struct{ Name, Since string }
+
+// hookCommands are the executables whose version decides the gated events.
+var hookCommands = map[string]string{"claude": "claude", "codex": "codex"}
+
+// installableEvents are the events install writes for provider with the CLI
+// at version, and the gated ones it leaves out.
+func installableEvents(provider, version string) (events []string, left []gatedHookEvent) {
+	events = append(events, hookEvents[provider]...)
+	for _, gated := range gatedHookEvents[provider] {
+		if order, ok := semver.CompareStrings(version, gated.Since); ok && order >= 0 {
+			events = append(events, gated.Name)
+		} else {
+			left = append(left, gated)
+		}
+	}
+	return events, left
+}
+
+// cliVersion asks the CLI a provider's hooks are for for its version, on the
+// PATH this command was given. "" when there are no gated events to decide,
+// no CLI on PATH, or no version in what it printed.
+func cliVersion(provider string, deps Deps, getenv func(string) string) string {
+	if len(gatedHookEvents[provider]) == 0 {
+		return ""
+	}
+	if deps.CLIVersion != nil {
+		return deps.CLIVersion(provider)
+	}
+	path := ""
+	for _, dir := range filepath.SplitList(getenv("PATH")) {
+		candidate := filepath.Join(dir, hookCommands[provider])
+		if info, err := os.Stat(candidate); dir != "" && filepath.IsAbs(dir) && err == nil && !info.IsDir() && info.Mode().Perm()&0o111 != 0 {
+			path = candidate
+			break
+		}
+	}
+	if path == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), activity.VersionTimeout)
+	defer cancel()
+	return activity.ParseVersion(sys.Run(ctx, path, []string{"--version"}, sys.Options{
+		TimeoutMs: int(activity.VersionTimeout / time.Millisecond), Env: sys.ChildEnv(),
+	}))
 }
 
 // hookGroup and hookEntry are the shape Claude Code and Codex both read, in the
@@ -76,6 +139,8 @@ making them.
 type hookFile struct {
 	provider string
 	path     string
+	// events are the events install writes and status expects.
+	events []string
 }
 
 func commandHooks(argv []string, deps Deps) int {
@@ -128,6 +193,9 @@ func commandHooks(argv []string, deps Deps) int {
 	failed := false
 	for _, provider := range providers {
 		file := hookFileFor(provider, project, deps.Home, getenv)
+		version := cliVersion(provider, deps, getenv)
+		var left []gatedHookEvent
+		file.events, left = installableEvents(provider, version)
 		// The status line is the account's, not a project's: only your own settings carry it.
 		wrapStatusline := provider == "claude" && project == ""
 		var err error
@@ -140,6 +208,9 @@ func commandHooks(argv []string, deps Deps) int {
 			continue
 		case "install":
 			err = applyHooks(file, deps.Executable, true, dryRun, deps.Stdout)
+			if err == nil && len(left) > 0 {
+				fmt.Fprintf(deps.Stdout, "%-9s %s\n", provider, leftOut(provider, version, left))
+			}
 			switch {
 			case err != nil || !wrapStatusline:
 			case noStatusline:
@@ -169,6 +240,19 @@ func commandHooks(argv []string, deps Deps) int {
 		return exitFailed
 	}
 	return exitOK
+}
+
+// leftOut says which gated events install left out, and why.
+func leftOut(provider, version string, left []gatedHookEvent) string {
+	names := make([]string, 0, len(left))
+	for _, gated := range left {
+		names = append(names, gated.Name+" (from "+gated.Since+")")
+	}
+	found := "no " + hookCommands[provider] + " on PATH answered --version"
+	if version != "" {
+		found = "found " + version
+	}
+	return "left out " + strings.Join(names, ", ") + ": " + found + "; run install again after updating the CLI"
 }
 
 func hookFileFor(provider, project, home string, getenv func(string) string) hookFile {
@@ -235,7 +319,7 @@ func hookStatus(file hookFile, executable string) string {
 	}
 	found := 0
 	hooks, _ := parseObject(settings.get("hooks"))
-	for _, event := range hookEvents[file.provider] {
+	for _, event := range file.events {
 		if hooks == nil {
 			break
 		}
@@ -258,8 +342,8 @@ func hookStatus(file hookFile, executable string) string {
 	switch {
 	case found == 0:
 		return "not installed"
-	case found < len(hookEvents[file.provider]):
-		return fmt.Sprintf("partial (%d of %d events)", found, len(hookEvents[file.provider]))
+	case found < len(file.events):
+		return fmt.Sprintf("partial (%d of %d events)", found, len(file.events))
 	case file.provider == "codex":
 		return "installed (trust it with /hooks in Codex)"
 	}
@@ -283,7 +367,7 @@ func applyHooks(file hookFile, executable string, install, dryRun bool, out io.W
 			after = []byte(opencodePlugin(executable))
 		}
 	} else {
-		after, err = mergeHooks(before, file.provider, executable, install)
+		after, err = mergeHooks(before, file.provider, executable, file.events, install)
 		if err != nil {
 			return err
 		}
@@ -314,10 +398,12 @@ func applyHooks(file hookFile, executable string, install, dryRun bool, out io.W
 	return nil
 }
 
-// mergeHooks returns the settings with this agent's hook entries added or
-// removed. Other keys keep their order and values; an object or list this
-// removal empties is dropped, and a file left holding nothing is removed (nil).
-func mergeHooks(before []byte, provider, executable string, install bool) ([]byte, error) {
+// mergeHooks returns the settings with this agent's hook entries added for
+// events, or removed. Other keys keep their order and values; an object or
+// list this removal empties is dropped, and a file left holding nothing is
+// removed (nil). Install also removes this agent's entry from a gated event
+// not in events: an earlier install may have written it for a newer CLI.
+func mergeHooks(before []byte, provider, executable string, events []string, install bool) ([]byte, error) {
 	settings := &orderedObject{values: map[string]json.RawMessage{}}
 	if len(bytes.TrimSpace(before)) > 0 {
 		parsed, err := parseObject(before)
@@ -334,11 +420,20 @@ func mergeHooks(before []byte, provider, executable string, install bool) ([]byt
 		}
 		hooks = parsed
 	}
-	events := hookEvents[provider]
-	if !install {
-		events = hooks.keys
+	wanted := make(map[string]bool, len(events))
+	for _, event := range events {
+		wanted[event] = true
 	}
-	for _, event := range append([]string(nil), events...) {
+	visit := append([]string(nil), events...)
+	for _, gated := range gatedHookEvents[provider] {
+		if !wanted[gated.Name] {
+			visit = append(visit, gated.Name)
+		}
+	}
+	if !install {
+		visit = append([]string(nil), hooks.keys...)
+	}
+	for _, event := range visit {
 		var groups []json.RawMessage
 		if raw := hooks.get(event); raw != nil {
 			if err := json.Unmarshal(raw, &groups); err != nil {
@@ -355,7 +450,7 @@ func mergeHooks(before []byte, provider, executable string, install bool) ([]byt
 				kept = append(kept, stripped)
 			}
 		}
-		if install {
+		if install && wanted[event] {
 			entry, _ := json.Marshal(hookGroup{Hooks: []hookEntry{{
 				Type: "command", Command: hookCommand(executable, provider), Timeout: hookTimeoutSeconds,
 			}}})
