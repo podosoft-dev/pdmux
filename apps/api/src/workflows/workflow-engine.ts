@@ -5,6 +5,8 @@ import {
   aiStartBlocked,
   answerKeys,
   applyRunEdit,
+  APPROVAL_TIMEOUT_BRANCH,
+  approvalTiming,
   CLEANUP_ENTRY_TYPE,
   cleanupEntryOf,
   cleanupGraph,
@@ -18,6 +20,7 @@ import {
   hasBranchEdge,
   hostInWorkflowScope,
   httpMethodHasBody,
+  nextApprovalReminder,
   parseWorkflow,
   planRunContinue,
   renderJsonTemplate,
@@ -42,6 +45,7 @@ import {
   taskResultPath,
   triggerOf,
   workflowFrontier,
+  type ApprovalReminders,
   type ConditionOperator,
   type ContinuePlan,
   type RunEdit,
@@ -212,7 +216,30 @@ export interface WorkflowEvents {
   run(run: WorkflowRun, status: WorkflowRunStatus, code: string | null): void;
   stepFailed(run: WorkflowRun, step: WorkflowStep, code: string | null): void;
   approval(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null): void;
+  /** An approval still unanswered when its reminder came due: the same notice again, saying so. */
+  reminded(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null, reminder: ApprovalReminder): void;
   decided(run: WorkflowRun, step: WorkflowStep, option: string, by: { id: string; name: string }): void;
+}
+
+/** Which reminder this is (`n` of `of`) and how long the approval has waited. */
+export interface ApprovalReminder {
+  n: number;
+  of: number;
+  waitedMs: number;
+}
+
+/** How many reminders an approval sent, as its step's output records it, and when the last went. */
+export interface ApprovalReminderRecord {
+  sent: number;
+  of: number;
+  lastAt?: string;
+}
+
+function reminderRecordOf(output: Record<string, unknown> | null | undefined): { sent: number; lastAt: number | null } {
+  const record = output?.reminders;
+  if (!isRecord(record) || typeof record.sent !== "number" || !Number.isInteger(record.sent) || record.sent < 0) return { sent: 0, lastAt: null };
+  const lastAt = typeof record.lastAt === "string" ? Date.parse(record.lastAt) : Number.NaN;
+  return { sent: record.sent, lastAt: Number.isNaN(lastAt) ? null : lastAt };
 }
 
 /**
@@ -619,6 +646,11 @@ export function pickCandidates(
     }
   }
   return out;
+}
+
+/** An answer that came after the approval's time limit: the run went on, or will, without one. */
+export function approvalTimedOut(): AppException {
+  return new AppException("APPROVAL_TIMED_OUT", "Nobody answered within this approval's time limit, so it takes no answer now", 409);
 }
 
 /**
@@ -1522,15 +1554,19 @@ export class WorkflowEngine {
         403,
       );
     }
+    // ⚠ PAST ITS TIME LIMIT AN APPROVAL TAKES NO ANSWER, even before the engine has looked: the
+    // write is conditional on the limit, so an answer and the limit never both win.
+    const limited = step.output?.timeLimit === true && step.deadlineAt !== null;
     const decision = { option, byId: by.id, byName: by.name.slice(0, 255), at: this.date().toISOString(), ...(by.via ? { via: by.via } : {}) };
     const moved = await this.repos.steps.update(
-      { id: step.id, decision: IsNull(), status: In(["waiting", "running"]) },
+      { id: step.id, decision: IsNull(), status: In(["waiting", "running"]), ...(limited ? { deadlineAt: MoreThan(this.date()) } : {}) },
       { decision, updatedAt: this.date() },
     );
     if (!moved.affected) {
       // Somebody answered first, between the read and this write: say who and how.
       const now = await this.repos.steps.findOne({ where: { id: step.id } });
       if (now?.decision) throw approvalDecided(now);
+      if (limited && now?.deadlineAt && now.deadlineAt.getTime() <= this.now()) throw approvalTimedOut();
       throw new AppException("APPROVAL_CLOSED", "This approval was already decided or has ended", 409);
     }
     const run = await this.repos.runs.findOneOrFail({ where: { id: step.runId } });
@@ -2988,16 +3024,26 @@ export class WorkflowEngine {
   }
 
   private async approval(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
-    if (step.decision) {
-      const granted = await this.grant(run, definition, node, step, step.decision);
+    const timing = approvalTiming(node.config);
+    const limitMs = timing.limitMs;
+    const deadline = limitMs === null ? this.deadline(step, node, APPROVAL_TIMEOUT_MS) : (step.deadlineAt ?? new Date((step.startedAt ?? this.date()).getTime() + limitMs));
+    const late = deadline.getTime() <= this.now();
+    // An answer written just before the time limit, after this look read the step, still counts:
+    // `decide` refuses one once the limit has passed, so a fresh read here is the last word.
+    const decision = step.decision ?? (late && limitMs !== null ? ((await this.repos.steps.findOne({ where: { id: step.id } }))?.decision ?? null) : null);
+    if (decision) {
+      const granted = await this.grant(run, definition, node, step, decision);
       if (!granted.ok) return granted.result;
       return done("succeeded", {
-        branch: step.decision.option,
-        output: { ...(step.output ?? {}), decision: step.decision.option, decidedBy: step.decision.byName, decidedAt: step.decision.at, ...(granted.value ? { granted: granted.value } : {}) },
+        branch: decision.option,
+        output: { ...(step.output ?? {}), decision: decision.option, decidedBy: decision.byName, decidedAt: decision.at, ...(granted.value ? { granted: granted.value } : {}) },
       });
     }
-    const deadline = this.deadline(step, node, APPROVAL_TIMEOUT_MS);
-    if (deadline.getTime() <= this.now()) return fail("APPROVAL_TIMEOUT", "Nobody decided before the approval's timeout");
+    if (late) {
+      // ⚠ A STORED APPROVAL WITHOUT A TIME LIMIT FAILS AS IT ALWAYS DID.
+      if (limitMs === null) return fail("APPROVAL_TIMEOUT", "Nobody decided before the approval's timeout");
+      return this.timedOut(definition, node, step);
+    }
     const title = await this.render(run, String(node.config.title ?? ""));
     if (!title.ok) return title.result;
     const message = typeof node.config.message === "string" ? await this.render(run, node.config.message) : { ok: true as const, value: "" };
@@ -3007,12 +3053,74 @@ export class WorkflowEngine {
     if (!localized.ok) return localized.result;
     // Which session an answer's grants would go to, so the card can say so before anyone chooses.
     const grantsTo = options.some((option) => optionGrants(option).length > 0) ? await this.grantSession(run, definition, node) : null;
+    const output: Record<string, unknown> = {
+      title: title.value,
+      message: message.value,
+      options,
+      ...(localized.value ? { localized: localized.value } : {}),
+      ...(grantsTo ? { grantsTo: grantsTo.view } : {}),
+      // The card says "waits until" rather than "expires" for an approval that takes `timeout`.
+      ...(limitMs !== null ? { timeLimit: true } : {}),
+    };
+    const reminded = timing.reminders ? await this.remind(run, step, timing.reminders, deadline, output) : null;
     return {
       kind: "wait",
       wakeKind: "approval",
       wakeKey: run.organizationId,
       deadlineAt: deadline,
-      output: { title: title.value, message: message.value, options, ...(localized.value ? { localized: localized.value } : {}), ...(grantsTo ? { grantsTo: grantsTo.view } : {}) },
+      // The next reminder is the step's own wake; none left clears it, so the sweeper does not look every minute.
+      ...(reminded ? { wakeAt: reminded.next } : {}),
+      output: { ...output, ...(reminded ? { reminders: reminded.record } : {}) },
+    };
+  }
+
+  /**
+   * The time limit passed and nobody answered. ⚠ IT CHOOSES NO ANSWER AND GRANTS NOTHING. The step
+   * takes `timeout` where the approval has an edge for it (its own, or a default branch by that
+   * name), and otherwise fails with `APPROVAL_TIMED_OUT`, which the run handles as any failure.
+   */
+  private timedOut(definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): StepResult {
+    const output = { ...(step.output ?? {}), timedOut: true };
+    if (hasBranchEdge(definition, node, APPROVAL_TIMEOUT_BRANCH)) return done("succeeded", { branch: APPROVAL_TIMEOUT_BRANCH, output });
+    return fail("APPROVAL_TIMED_OUT", "Nobody answered within the approval's time limit, and it has no timeout branch", "never", output);
+  }
+
+  /**
+   * Sends the approval's next reminder when it is due, and says when the one after is.
+   *
+   * ⚠ RECORDED BEFORE IT IS SENT, AND ONLY WHILE NOBODY HAS ANSWERED. The count is written to the
+   * step on the condition that it has no decision and is still this loop's, so an answer or the
+   * run's end that came first sends nothing. One reminder per look at most, and the schedule keeps
+   * them apart (`nextApprovalReminder`), so a server back from downtime sends one late reminder.
+   */
+  private async remind(
+    run: WorkflowRun,
+    step: WorkflowStep,
+    reminders: ApprovalReminders,
+    deadline: Date,
+    output: Record<string, unknown>,
+  ): Promise<{ next: Date | null; record: ApprovalReminderRecord }> {
+    const startedAt = (step.startedAt ?? this.date()).getTime();
+    let { sent, lastAt } = reminderRecordOf(step.output);
+    const due = nextApprovalReminder(reminders, startedAt, sent, lastAt);
+    if (due !== null && due <= this.now()) {
+      const record: ApprovalReminderRecord = { sent: sent + 1, of: reminders.times, lastAt: this.date().toISOString() };
+      const moved = await this.repos.steps.update(
+        { id: step.id, status: "running", decision: IsNull() },
+        stepPatch({ output: { ...(step.output ?? {}), ...output, reminders: record }, updatedAt: this.date() }),
+      );
+      if (moved.affected) {
+        sent = record.sent;
+        lastAt = this.now();
+        const reminder: ApprovalReminder = { n: sent, of: reminders.times, waitedMs: this.now() - startedAt };
+        this.event((events) => events.reminded(run, { ...step, deadlineAt: deadline }, { ...output, reminders: record }, reminder));
+      }
+    }
+    const next = nextApprovalReminder(reminders, startedAt, sent, lastAt);
+    return {
+      // None after the wait ends: the time limit decides then.
+      next: next !== null && next < deadline.getTime() ? new Date(next) : null,
+      record: { sent, of: reminders.times, ...(lastAt !== null ? { lastAt: new Date(lastAt).toISOString() } : {}) },
     };
   }
 
@@ -3211,7 +3319,8 @@ export class WorkflowEngine {
             wakeKey: result.wakeKey ?? null,
             ...(result.hostId !== undefined ? { hostId: result.hostId } : {}),
             deadlineAt: result.deadlineAt ?? step.deadlineAt,
-            wakeAt: due ? (result.wakeAt ?? null) : step.wakeAt,
+            // An explicit null says there is nothing left to wake for (an approval's last reminder went out).
+            wakeAt: result.wakeAt === null ? null : due ? (result.wakeAt ?? null) : step.wakeAt,
             ...(result.output ? { output: result.output } : {}),
             updatedAt: this.date(),
           }),

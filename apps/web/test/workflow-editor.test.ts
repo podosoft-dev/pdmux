@@ -1,4 +1,4 @@
-import { parseWorkflow, WORKFLOW_SCHEMA, WORKFLOW_TRIGGER_EVENTS, type WorkflowDefinition } from "@pdmux/core";
+import { parseWorkflow, WORKFLOW_NODE_TYPES, WORKFLOW_SCHEMA, WORKFLOW_TRIGGER_EVENTS, type WorkflowDefinition } from "@pdmux/core";
 import { DISPATCH_KEYS } from "@pdmux/protocol";
 import { describe, expect, it } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
@@ -673,5 +673,50 @@ describe("[TC-PDWEB-187] the editor's approval form edits what each answer grant
     const named = issuesOf(["Push Main"]);
     expect(fieldMessages(named.issues, named.node, "options", english.workflows)).toEqual([english.workflows.issues.GRANT_NAME_INVALID]);
     expect(fieldMessages(named.issues, named.node, "options", korean.workflows)).toEqual([korean.workflows.issues.GRANT_NAME_INVALID]);
+  });
+});
+
+describe("[TC-PDWEB-223] the editor's approval form sets a time limit and reminders, and says what is wrong under each", () => {
+  const timed = (config: Record<string, unknown>, own: Record<string, unknown> = {}) => {
+    const node = { id: "ask", type: "approval", config: { title: "Ship?", options: [{ id: "go", label: "Ship" }], ...config }, position: { x: 0, y: 0 }, ...own };
+    const parsed = parseWorkflow({
+      schema: WORKFLOW_SCHEMA, name: "t", inputs: [],
+      nodes: [{ id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } }, node],
+      edges: [{ id: "e1", from: "start", to: "ask", when: "success" }],
+    });
+    return { issues: parsed.ok ? [] : parsed.issues, node };
+  };
+
+  it("[TC-PDWEB-223] offers the four settings as numbers, named in both languages, with a hint", () => {
+    const fields = nodeFields("approval", { title: "Ship?", options: [] });
+    const names = ["timeLimitMinutes", "remindAfterMinutes", "remindEveryMinutes", "remindTimes"];
+    expect(fields.filter((field) => names.includes(field.name)).map((field) => [field.name, field.widget])).toEqual(names.map((name) => [name, "number"]));
+    expect(names.map((name) => fieldLabel("approval", name, english.workflows))).toEqual(["Time limit (minutes)", "First reminder after (minutes)", "Then remind every (minutes)", "Reminders at most"]);
+    expect(names.map((name) => fieldLabel("approval", name, korean.workflows))).toEqual(["답을 기다리는 시간(분)", "첫 다시 알림까지(분)", "그다음 다시 알림 간격(분)", "다시 알림 횟수"]);
+    expect(english.workflows.fieldHints.timeLimitMinutes).toMatch(/without an answer and without granting anything/);
+    expect(korean.workflows.fieldHints.timeLimitMinutes).toMatch(/답을 고르지 않고 권한도 주지 않습니다/);
+  });
+
+  it("[TC-PDWEB-223] each problem lands under its own field, in both languages", () => {
+    const incomplete = timed({ remindEveryMinutes: 30 });
+    expect(fieldMessages(incomplete.issues, incomplete.node, "remindAfterMinutes", english.workflows)).toEqual([english.workflows.issues.REMIND_INCOMPLETE]);
+    expect(fieldMessages(incomplete.issues, incomplete.node, "remindAfterMinutes", korean.workflows)).toEqual(["첫 다시 알림까지의 시간을 정하고, 두 번 이상이면 간격도 정하세요."]);
+    const late = timed({ timeLimitMinutes: 30, remindAfterMinutes: 30 });
+    expect(fieldMessages(late.issues, late.node, "remindAfterMinutes", english.workflows)).toEqual(["The first reminder would go out after the approval stops waiting."]);
+    const both = timed({ timeLimitMinutes: 30 }, { timeoutMs: 60_000 });
+    expect(fieldMessages(both.issues, both.node, "timeLimitMinutes", english.workflows)).toEqual([english.workflows.issues.TIME_LIMIT_WITH_TIMEOUT]);
+    const bounds = timed({ remindAfterMinutes: 5, remindTimes: 11, remindEveryMinutes: 1 });
+    expect(fieldMessages(bounds.issues, bounds.node, "remindTimes", english.workflows)[0]).toMatch(/10/);
+    expect(fieldMessages(bounds.issues, bounds.node, "remindEveryMinutes", english.workflows)[0]).toMatch(/5/);
+    const named = timed({ timeLimitMinutes: 30, options: [{ id: "timeout", label: "Later" }] });
+    expect(fieldMessages(named.issues, named.node, "options", korean.workflows)).toEqual([korean.workflows.issues.TIMEOUT_OPTION_ID]);
+  });
+
+  it("[TC-PDWEB-223] names the timeout branch on its edge, and only an approval with a time limit offers it", () => {
+    const source = { type: "approval", config: { title: "Ship?", timeLimitMinutes: 30, options: [{ id: "go", label: "Ship" }] } };
+    expect(edgeConditionLabel(source, "timeout", english.workflows)).toBe("When time runs out");
+    expect(edgeConditionLabel(source, "timeout", korean.workflows)).toBe("시간이 다 되면");
+    expect(WORKFLOW_NODE_TYPES.approval?.branches?.(source.config)).toContain("timeout");
+    expect(WORKFLOW_NODE_TYPES.approval?.branches?.({ ...source.config, timeLimitMinutes: undefined })).not.toContain("timeout");
   });
 });

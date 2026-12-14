@@ -1240,7 +1240,7 @@ const SCHEDULE = z
 const DEFINITION = z
   .record(z.string(), z.unknown())
   .describe(
-    "The whole workflow document (schema, name, inputs, nodes, edges …). Read an existing one with workflow_export for the shape. A refused document comes back with details.issues, each naming its path and node: fix those and call again. To work a queue of GitHub or Jira issues, name a github or jira connection (http_connections_list) in issue.find (project, labels, author, jql for Jira, order; edges when found or none; output key, title, body, url, labels) and issue.update (issue such as {{ nodes.find.output.key }}, addLabels, removeLabels, status, comment, applied in that order) instead of http.request. " +
+    "The whole workflow document (schema, name, inputs, nodes, edges …). Read an existing one with workflow_export for the shape. A refused document comes back with details.issues, each naming its path and node: fix those and call again. To work a queue of GitHub or Jira issues, name a github or jira connection (http_connections_list) in issue.find (project, labels, author, jql for Jira, order; edges when found or none; output key, title, body, url, labels) and issue.update (issue such as {{ nodes.find.output.key }}, addLabels, removeLabels, status, comment, applied in that order) instead of http.request. An approval may set timeLimitMinutes: when nobody answers in time it takes its timeout branch (draw an edge with when timeout), never choosing an answer; with no such edge it fails with APPROVAL_TIMED_OUT. Reminders resend its notice: remindAfterMinutes, then every remindEveryMinutes, at most remindTimes (1 to 10)." +
       "To undo or report after a run that failed or was cancelled, add one clean-up entry (type cleanup.start; config when: failed, cancelled or both, the default; timeoutSec 10-1800, default 300) with no edge into it, and steps after it: host.exec with its hostId, http.request, notify, condition or delay only. " +
       "Its steps read {{ end.status }}, {{ end.code }}, {{ end.message }} and {{ end.nodeId }} (the step that ended the run) beside inputs and nodes; no edge joins them to the main steps. " +
       "To hand a run over to a person instead of failing it, end a path with a handoff step (config message, and localized: { ko: { message } } for more languages); nothing follows it, it is not a clean-up step, and reaching it ends the run as handed-over with its sessions left as they are and no clean-up. " +
@@ -1315,7 +1315,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_approvals_list",
     {
-      description: "Approvals waiting on a person: what each asks and its options. Read-only. Only a key a server administrator gave the workflow:approve scope decides one (workflow_approval_decide, never on a run the same key started); otherwise tell the person where (decideAt) and wait.",
+      description: "Approvals waiting on a person: what each asks and its options. Read-only. deadlineAt is when it stops waiting: with timeLimit true it then takes its timeout branch and the run goes on without an answer, otherwise it fails. reminders says how many reminders went out, of how many. Only a key a server administrator gave the workflow:approve scope decides one (workflow_approval_decide, never on a run the same key started); otherwise tell the person where (decideAt) and wait.",
       inputSchema: {},
     },
     () =>
@@ -1486,7 +1486,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     "workflow_approval_decide",
     {
       description:
-        `Answer an approval with one of its options, as the dashboard's buttons do. Only with a key a server administrator gave the workflow:approve scope${canApprove ? "" : " (this one is not: it is refused with APPROVAL_KEY_NOT_ALLOWED)"}, and never on a run the same key started (APPROVAL_STARTED_BY_THIS_KEY). An option that grants a permission to a session is chosen only by a person on the run's page (APPROVAL_GRANT_NEEDS_PERSON). The decision records which key made it. Take stepId and the option id from workflow_approvals_list.`,
+        `Answer an approval with one of its options, as the dashboard's buttons do. Only with a key a server administrator gave the workflow:approve scope${canApprove ? "" : " (this one is not: it is refused with APPROVAL_KEY_NOT_ALLOWED)"}, and never on a run the same key started (APPROVAL_STARTED_BY_THIS_KEY). An option that grants a permission to a session is chosen only by a person on the run's page (APPROVAL_GRANT_NEEDS_PERSON). Past its time limit an approval takes no answer (APPROVAL_TIMED_OUT). The decision records which key made it. Take stepId and the option id from workflow_approvals_list.`,
       inputSchema: {
         stepId: z.string().min(1).max(64).describe("The approval's stepId from workflow_approvals_list"),
         option: z.string().min(1).max(64).describe("One of the approval's option ids"),

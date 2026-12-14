@@ -1764,6 +1764,7 @@
       "RUN_FINISHED": "이미 끝난 실행입니다.",
       "APPROVAL_NOT_FOUND": "이미 답했거나 더 이상 없는 승인입니다.",
       "APPROVAL_CLOSED": "이미 답했거나 끝난 승인입니다.",
+      "APPROVAL_TIMED_OUT": "정한 시간 안에 아무도 답하지 않아서 이제는 답할 수 없습니다.",
       "APPROVAL_DECIDED": "이미 다른 사람이 답한 승인입니다.",
       "APPROVAL_OPTION_INVALID": "이 승인의 답이 아닙니다.",
       "RUN_REVISION_CHANGED": "보는 동안 실행이 진행됐습니다. 다시 읽어 왔으니 확인하고 다시 시도하세요.",
@@ -2027,6 +2028,9 @@
       "keepFree": "자동 입력을 허용했고 지금 비어 있는 세션만 셉니다. 호스트에 그런 세션이 이 수보다 많아야 그 호스트를 고릅니다. 그래서 1이면 그런 세션이 하나뿐인 호스트는 고르지 않습니다. 자동 입력을 허용하지 않은 세션은 고르지도 세지도 않습니다.",
       "readOnly": "이 단계만 있는 실행은 시작과 성공을 알리지 않습니다. 실패는 알립니다.",
       "choices": "코딩 CLI 는 이 ID 가운데 하나로 답하고, ID 마다 다음 단계로 이어지는 갈래가 됩니다. ID 는 소문자, 숫자, 줄표로 씁니다. 표시 이름은 그래프에 보이는 말이며, 비우면 ID 가 보입니다.",
+      "timeLimitMinutes": "정한 시간 안에 아무도 답하지 않으면 「시간이 다 되면」 갈래로 넘어갑니다. 답을 고르지 않고 권한도 주지 않습니다. 비워 두면 7일까지 기다린 뒤 실패합니다.",
+      "remindAfterMinutes": "아무도 답하지 않은 동안 같은 사람에게 같은 단추로 승인 알림을 다시 보냅니다.",
+      "remindTimes": "1부터 10까지입니다. 두 번 이상이면 간격도 정해야 합니다.",
       "max": "1부터 10까지입니다. 마지막 회차에서 다시 하라고 하면 반복은 횟수를 다 쓴 것으로 끝납니다."
     },
     "fields": {
@@ -2154,7 +2158,11 @@
         "submit": "입력한 뒤 Enter 누르기"
       },
       "approval": {
-        "session": "권한을 받을 세션"
+        "session": "권한을 받을 세션",
+        "timeLimitMinutes": "답을 기다리는 시간(분)",
+        "remindAfterMinutes": "첫 다시 알림까지(분)",
+        "remindEveryMinutes": "그다음 다시 알림 간격(분)",
+        "remindTimes": "다시 알림 횟수"
       },
       "cleanup.start": {
         "when": "실행 조건",
@@ -2183,6 +2191,7 @@
       "false": "거짓이면",
       "found": "찾으면",
       "none": "없으면",
+      "timeout": "시간이 다 되면",
       "done": "다 끝나면",
       "exhausted": "횟수를 다 쓰면",
       "no-result": "결과가 없으면"
@@ -2324,6 +2333,10 @@
       "ANSWER_TOO_MANY_KEYS": "이 번호대로 누르면 키가 32개를 넘습니다. 한 번의 답은 키를 32개까지 누릅니다.",
       "GRANTS_INVALID": "답 하나가 주는 권한은 1개에서 8개까지입니다. 주지 않으려면 칸을 비워 두세요.",
       "GRANT_NAME_INVALID": "권한 이름은 영어 소문자로 시작하고, 영어 소문자와 숫자와 하이픈만 32자까지 씁니다.",
+      "TIME_LIMIT_WITH_TIMEOUT": "답을 기다리는 시간과 아래의 단계 제한 시간 가운데 하나만 정하세요.",
+      "REMIND_INCOMPLETE": "첫 다시 알림까지의 시간을 정하고, 두 번 이상이면 간격도 정하세요.",
+      "REMIND_AFTER_LIMIT": "첫 다시 알림이 승인이 기다림을 마친 뒤에 가게 됩니다.",
+      "TIMEOUT_OPTION_ID": "기다리는 시간을 정하면 「timeout」은 시간이 다 됐을 때 가는 갈래입니다. 이 답에는 다른 ID 를 쓰세요.",
       "CLEANUP_MULTIPLE": "정리는 워크플로에 하나만 둘 수 있습니다.",
       "CLEANUP_NOT_ROOT": "정리로 들어오는 연결은 둘 수 없습니다.",
       "CLEANUP_CROSSES": "정리와 실행의 단계를 잇는 연결은 둘 수 없습니다.",
@@ -2685,6 +2698,9 @@
       "startApprove": "시작",
       "startReject": "시작하지 않음",
       "expires": "{time} 만료",
+      "waitsUntil": "{time}까지 답을 기다립니다",
+      "remindersSent": "다시 알림을 {of}번 가운데 {sent}번 보냈습니다",
+      "timedOut": "정한 시간 안에 아무도 답하지 않아서 아무 답도 고르지 않았습니다.",
       "options": "답",
       "openList": "워크플로 열기",
       "optionGrants": "「{option}」 답을 고르면 {host}의 {session} 세션에 {grants} 권한을 줍니다.",

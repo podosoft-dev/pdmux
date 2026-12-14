@@ -261,3 +261,35 @@ describe("[TC-PDMCP-129] a key cannot write a grant, or send one to another sess
     expect(() => assertGrantsKept(granting(), elsewhere)).not.toThrow();
   });
 });
+
+describe("[TC-PDMCP-138] a key cannot give an approval a time limit or a way out when it runs out", () => {
+  it("[TC-PDMCP-138] refuses a time limit, reminders, or a timeout edge added to an approval that is there", () => {
+    const limit = flow((nodes) => {
+      gate(nodes).config = { ...gate(nodes).config, timeLimitMinutes: 1 };
+    });
+    expect(approvalWeakening(flow(), limit)).toMatchObject({ approval: "gate", reason: expect.stringMatching(/changes the approval gate/) });
+    // A time limit with a timeout edge onward is a way past the approval that nobody decides.
+    const onward = flow((nodes, edges) => {
+      gate(nodes).config = { ...gate(nodes).config, timeLimitMinutes: 1 };
+      edges.push({ id: "e6", from: "gate", to: "deploy", when: "timeout" });
+    });
+    expect(approvalWeakening(flow(), onward)?.approval).toBe("gate");
+    expect(() => assertGateKept(flow(), onward)).toThrow(AppException);
+    // Even a reminder changes what a person saved.
+    const reminder = flow((nodes) => {
+      gate(nodes).config = { ...gate(nodes).config, remindAfterMinutes: 30 };
+    });
+    expect(approvalWeakening(flow(), reminder)?.reason).toMatch(/changes the approval gate/);
+    // Taking a person's time limit away, or moving its timeout edge, is refused the same way.
+    const timed = flow((nodes, edges) => {
+      gate(nodes).config = { ...gate(nodes).config, timeLimitMinutes: 60 };
+      edges.push({ id: "e6", from: "gate", to: "note", when: "timeout" });
+    });
+    const moved = flow((nodes, edges) => {
+      gate(nodes).config = { ...gate(nodes).config, timeLimitMinutes: 60 };
+      edges.push({ id: "e6", from: "gate", to: "deploy", when: "timeout" });
+    });
+    expect(approvalWeakening(timed, moved)?.reason).toMatch(/reconnects the approval gate/);
+    expect(approvalWeakening(timed, flow())?.reason).toMatch(/changes the approval gate/);
+  });
+});

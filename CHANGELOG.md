@@ -21,6 +21,9 @@
   a site's own hook can gate a push or a deploy on a person's answer. Only a person signed in to
   the web app chooses such an answer, no key can write one into a workflow, and the grant ends with
   the lease. pdmux enforces nothing on the host itself. See `docs/WORKFLOWS.md` §4.1.
+- An approval can remind (the same notification again, up to 10 times) and have a time limit,
+  after which it takes its `timeout` branch without choosing an answer or granting anything; with
+  no such branch it fails with `APPROVAL_TIMED_OUT`. See `docs/WORKFLOWS.md` §3.7.
 
 - `agent.start`, the REST and MCP start and an organization's AI program take a `planBypass`
   permission mode: the built-in Claude Code starts in plan mode, and approving the plan with the

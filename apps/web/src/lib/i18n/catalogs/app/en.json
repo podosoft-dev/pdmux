@@ -1764,6 +1764,7 @@
       "RUN_FINISHED": "This run has already finished.",
       "APPROVAL_NOT_FOUND": "This approval was already answered or no longer exists.",
       "APPROVAL_CLOSED": "This approval was already answered or has ended.",
+      "APPROVAL_TIMED_OUT": "Nobody answered within this approval's time limit, so it takes no answer now.",
       "APPROVAL_DECIDED": "Someone already answered this approval.",
       "APPROVAL_OPTION_INVALID": "That is not one of this approval’s answers.",
       "RUN_REVISION_CHANGED": "The run moved on while you were looking. It has been read again; check it and try again.",
@@ -2027,6 +2028,9 @@
       "keepFree": "Counts only sessions that allow automated input and are free right now. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. Sessions that do not allow automated input are never picked and never counted.",
       "readOnly": "A run that did nothing but this step sends no started or succeeded notice. A failure still notifies.",
       "choices": "The coding CLI answers with one of these IDs; each ID is a branch you connect to a next step. An ID is lowercase letters, digits and dashes. The label is what the graph shows; left empty, it shows the ID.",
+      "timeLimitMinutes": "When nobody answers in time, the run goes on along the “When time runs out” branch, without an answer and without granting anything. Leave it empty to wait up to seven days and then fail.",
+      "remindAfterMinutes": "Sends the approval's notice again to the same people, with the same buttons, while nobody has answered.",
+      "remindTimes": "From 1 to 10. More than one needs the minutes between them.",
       "max": "1 to 10. A step that asks to go again on the last pass ends the group as out of passes."
     },
     "fields": {
@@ -2154,7 +2158,11 @@
         "submit": "Press Enter after typing"
       },
       "approval": {
-        "session": "Session that gets the permissions"
+        "session": "Session that gets the permissions",
+        "timeLimitMinutes": "Time limit (minutes)",
+        "remindAfterMinutes": "First reminder after (minutes)",
+        "remindEveryMinutes": "Then remind every (minutes)",
+        "remindTimes": "Reminders at most"
       },
       "cleanup.start": {
         "when": "Runs after",
@@ -2183,6 +2191,7 @@
       "false": "If false",
       "found": "When found",
       "none": "When there is none",
+      "timeout": "When time runs out",
       "done": "When done",
       "exhausted": "When out of passes",
       "no-result": "When there is no result"
@@ -2324,6 +2333,10 @@
       "ANSWER_TOO_MANY_KEYS": "These option numbers press more than 32 keys, the most one answer can press.",
       "GRANTS_INVALID": "An answer grants from one to eight permissions. Leave the box empty for none.",
       "GRANT_NAME_INVALID": "A permission’s name starts with a lowercase letter and has only lowercase letters, digits and hyphens, at most 32.",
+      "TIME_LIMIT_WITH_TIMEOUT": "Set the time limit here or the step timeout below, not both.",
+      "REMIND_INCOMPLETE": "Say when the first reminder goes out, and how many minutes apart they are when there is more than one.",
+      "REMIND_AFTER_LIMIT": "The first reminder would go out after the approval stops waiting.",
+      "TIMEOUT_OPTION_ID": "With a time limit, “timeout” is the branch the approval takes when time runs out. Give this answer another ID.",
       "CLEANUP_MULTIPLE": "A workflow has one clean-up at most.",
       "CLEANUP_NOT_ROOT": "Nothing may lead into the clean-up.",
       "CLEANUP_CROSSES": "A connection may not join the clean-up and the run's own steps.",
@@ -2685,6 +2698,9 @@
       "startApprove": "Start",
       "startReject": "Do not start",
       "expires": "Expires {time}",
+      "waitsUntil": "Waits for an answer until {time}",
+      "remindersSent": "Sent {sent} of {of} reminders",
+      "timedOut": "Nobody answered within the time limit, so no answer was chosen.",
       "options": "Answers",
       "openList": "Open workflows",
       "optionGrants": "Choosing “{option}” grants {grants} to the session {session} on {host}.",

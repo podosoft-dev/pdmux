@@ -11,7 +11,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { nodeTitle, typeLabel } from "../node-form";
-  import { decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, stepElapsedMs, stepShownStatus, type RunSession } from "../run-model";
+  import { approvalTimeText, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, stepElapsedMs, stepShownStatus, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
   import { shownOutputKey, taskOutcomeText } from "../task-view";
@@ -38,6 +38,7 @@
   const copy = $derived(i18n.t.workflows);
   const title = $derived(node ? nodeTitle(node, copy) : step ? typeLabel(step.nodeType, copy) : "");
   const granted = $derived(grantedOf(step?.output ?? null));
+  const timed = $derived(step?.nodeType === "approval" ? approvalTimeText(step.output, copy.approval) : null);
   const failure = $derived(failureWords({ message: step?.message ?? null, code: step?.code ?? null }, copy.runView.noReason, copy.runView.cleanup.codes));
   const elapsed = $derived(step ? stepElapsedMs(step, now) : null);
 
@@ -92,6 +93,8 @@
         {#if wouldSend}<p class="text-foreground break-words" data-testid="workflow-step-not-sent">{copy.dryRun.notSent}</p>{/if}
         {#if step.decision}<p class="break-words" data-testid="workflow-step-decision" data-via={step.decision.via?.kind ?? "person"}>{decisionText(step.decision, copy.runView, step.output, i18n.locale, copy.approval)}</p>{/if}
         {#if granted}<p class="break-words" data-testid="workflow-step-granted">{grantedText(granted, copy.approval)}</p>{/if}
+        {#if timed?.reminded}<p class="break-words" data-testid="workflow-step-reminded">{timed.reminded}</p>{/if}
+        {#if timed?.timedOut}<p class="break-words" data-testid="workflow-step-timed-out">{timed.timedOut}</p>{/if}
       </div>
       {#if step.message || step.code}
         <p class={["text-ui break-words", step.status === "failed" || step.status === "needs-attention" ? "text-status-danger" : ""]} data-testid="workflow-step-message">

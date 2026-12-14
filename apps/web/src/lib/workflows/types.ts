@@ -170,7 +170,17 @@ export interface WorkflowApprovalView {
   grantsTo?: GrantSessionView;
   ownerName: string;
   createdAt: string;
+  /** When it stops waiting: with `timeLimit` it then takes its `timeout` branch, otherwise it fails. */
   deadlineAt: string | null;
+  /** The approval has its own time limit: nobody answering by `deadlineAt` sends the run on without an answer. */
+  timeLimit?: true;
+  /** Reminders sent so far, of how many it sends at most. */
+  reminders?: ApprovalRemindersView;
+}
+
+export interface ApprovalRemindersView {
+  sent: number;
+  of: number;
 }
 
 export interface WebhookCredentials {

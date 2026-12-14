@@ -18,7 +18,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { workflowsApi } from "../api";
-  import { approvalShown, optionGrantText, type PendingApproval } from "../run-model";
+  import { approvalShown, approvalWaitNotes, optionGrantText, type PendingApproval } from "../run-model";
   import { answeredBy, workflowError } from "../wording";
 
   let {
@@ -41,6 +41,8 @@
   // The author's words in the reader's language when they wrote them, pdmux's on a start approval.
   const shown = $derived(approvalShown(approval, i18n.locale, copy.approval));
   const granting = $derived(shown.options.flatMap((option) => (option.grants ? [{ ...option, grants: option.grants }] : [])));
+  // Until when it waits, and the reminders sent: quiet, under the question, in the site's time zone.
+  const notes = $derived(approvalWaitNotes(approval, copy.approval, (time) => formatFlowDateTime(time, i18n.locale)));
   const grantId = (optionId: string): string => `workflow-approval-${approval.stepId}-grants-${optionId}`;
   let busy = $state<string | null>(null);
 
@@ -72,9 +74,9 @@
     {#if shown.message}
       <p class={["text-muted-foreground text-ui break-words whitespace-pre-line", compact && "line-clamp-3"]} data-testid="workflow-approval-message">{shown.message}</p>
     {/if}
-    {#if approval.deadlineAt}
-      <p class="text-muted-foreground text-xs">{fmt(copy.approval.expires, { time: formatFlowDateTime(approval.deadlineAt, i18n.locale) })}</p>
-    {/if}
+    {#each notes as note, index (index)}
+      <p class="text-muted-foreground text-xs" data-testid="workflow-approval-time">{note}</p>
+    {/each}
   </div>
   <div class="flex flex-wrap items-center gap-2" role="group" aria-label={copy.approval.options}>
     {#each shown.options as option, index (option.id)}

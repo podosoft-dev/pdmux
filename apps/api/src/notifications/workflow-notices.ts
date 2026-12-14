@@ -3,9 +3,9 @@ import type { Repository } from "typeorm";
 import type { McpTier } from "../mcp/mcp-tier";
 import { refuseAction, type NotifyActionHandler } from "../notify/notify-service";
 import { AppException } from "../common/app-exception";
-import type { WorkflowEvents, WorkflowNotice, WorkflowNotifier } from "../workflows/workflow-engine";
+import type { ApprovalReminder, WorkflowEvents, WorkflowNotice, WorkflowNotifier } from "../workflows/workflow-engine";
 import type { Workflow, WorkflowDecisionVia, WorkflowRun, WorkflowRunStatus, WorkflowStep } from "../workflows/workflow.entity";
-import { fill, NOTICE_COPY, noticeLabels, noticeLocale, noticeText, type NoticeCopy, type NoticeLocale } from "./notice-copy";
+import { durationText, fill, NOTICE_COPY, noticeLabels, noticeLocale, noticeText, type NoticeCopy, type NoticeLocale } from "./notice-copy";
 import type { NoticeAction, PdmuxNotices } from "./pdmux-notices";
 
 /** The notifier action an approval's buttons run. */
@@ -138,6 +138,21 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
   }
 
   approval(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null): void {
+    this.sendApproval(run, step, output, null);
+  }
+
+  /**
+   * A reminder is the approval's notice again: the same event, so the same rules and targets hear
+   * it, the same buttons (so an answer that grants still has none), and words saying which reminder
+   * it is and how long the approval has waited. Its own dedupe key, so a throttle on the first
+   * notice does not swallow it. ⚠ NOTHING NEW LEAVES THE SERVER: the same names and answers as the
+   * first notice, and a duration.
+   */
+  reminded(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null, reminder: ApprovalReminder): void {
+    this.sendApproval(run, step, output, reminder);
+  }
+
+  private sendApproval(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null, reminder: ApprovalReminder | null): void {
     void this.withName(run, (name) => {
       const options = optionsOf(output);
       // ⚠ AN ANSWER THAT GRANTS A PERMISSION HAS NO BUTTON. Only a person signed in to the web
@@ -162,17 +177,18 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
           // The engine's start approval stores English words of its own; say them in this language.
           const title = output?.start === true ? approval.start.title : (approvalWords(output, locale).title ?? approval.defaultTitle);
           const answers = options.map((option) => optionLabel(output, option, copy, locale)).join(" / ");
-          const values = { workflow: name, title, options: answers };
-          const message = fill(answers ? approval.requested.message : approval.requested.messageOpen, values);
+          const values = { workflow: name, title, options: answers, ...(reminder ? { n: reminder.n, of: reminder.of, waited: durationText(reminder.waitedMs, copy) } : {}) };
+          const words = reminder ? approval.reminder : approval.requested;
+          const message = fill(answers ? words.message : words.messageOpen, values);
           const pageOnly = onPage.map((option) => optionLabel(output, option, copy, locale)).join(" / ");
           return {
-            title: fill(approval.requested.title, values),
+            title: fill(words.title, values),
             message: pageOnly ? `${message} ${fill(approval.onPage, { options: pageOnly })}` : message,
           };
         }),
         path: `/workflows/runs/${run.id}`,
         link: "run",
-        dedupeKey: `workflow.approval.requested:${step.id}`,
+        dedupeKey: reminder ? `workflow.approval.requested:${step.id}:reminder:${reminder.n}` : `workflow.approval.requested:${step.id}`,
         // In the personal feed only for the people who may answer it, as `GET /workflows/approvals` decides.
         personal: { organizationId: run.organizationId, hostId: null, hostName: null, session: null, audience: { approvalOwnerId: run.ownerId } },
         actions,
@@ -230,6 +246,7 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
           // and what, and leave this notification's buttons unanswered rather than claim a choice.
           const first = decisionOf(error);
           if (first) throw this.answered(target.step, first, copy, locale);
+          if (error instanceof AppException && error.code === "APPROVAL_TIMED_OUT") throw refuseAction(approval.timedOut, "APPROVAL_TIMED_OUT");
           throw error;
         }
         return fill(approval.chose, { option: optionLabel(target.step.output, chosen, copy, locale) });
@@ -255,8 +272,8 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
     const parsed = payloadOf(payload);
     if (!parsed) return null;
     const step = await this.deps.steps.findOne({ where: { id: parsed.stepId }, relations: { run: true } });
-    // A decided approval stays one, so a late press can hear who answered it.
-    if (!step?.run || (step.wakeKind !== "approval" && !step.decision)) return null;
+    // A decided approval stays one, so a late press can hear who answered it; one that ran out of time says so.
+    if (!step?.run || (step.wakeKind !== "approval" && !step.decision && step.output?.timedOut !== true)) return null;
     return { step, run: step.run, option: parsed.option };
   }
 

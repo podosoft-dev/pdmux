@@ -114,7 +114,7 @@ fills in a form for it.
 | `lease.release` | gives the session back | `released` |
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
 | `agent.judge` | runs the Claude Code CLI once on a host (`hostId` or the session's host) and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`; the branch is the chosen `id` |
-| `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something |
+| `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1). It may remind and have a time limit, after which it takes the branch `timeout` (§3.7) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something; `reminders` (`sent`, `of`) when it reminds; `timedOut` when its time limit passed |
 | `notify` | sends a notification (`title`, `message`, `level`) wherever the notification rules send the `workflow.notify` event (below) | `title` |
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
 | `delay` | waits `ms` | `waitedMs` |
@@ -476,6 +476,52 @@ reminded once per try, then the group ends `no-result`. Each try writes its own 
 (`work-p1-a1.txt`, `work-p2-a1.txt`, …), so a `REVIEW` left by the first try is never read as the
 second's answer.
 
+### 3.7 An approval's time limit and reminders
+
+Only the run's owner or a fleet administrator can answer an approval. When that person is away
+the run waits, and holds its session's lease, until somebody answers. Two settings on the
+approval make that wait bounded and noticed:
+
+```json
+{ "id": "ask", "type": "approval", "config": {
+    "title": "Ship it?", "options": [ { "id": "ship", "label": "Ship" }, { "id": "hold", "label": "Hold" } ],
+    "timeLimitMinutes": 240,
+    "remindAfterMinutes": 30, "remindEveryMinutes": 60, "remindTimes": 3 } }
+```
+
+- **Reminders.** The first goes out `remindAfterMinutes` after the approval began waiting, then
+  one every `remindEveryMinutes`, at most `remindTimes` (1 to 10, 1 by default; more than one
+  needs `remindEveryMinutes`, at least 5). A reminder is the approval's notification again: the
+  same `workflow.approval.requested` event, so the same rules send it to the same people, with
+  the same buttons (an answer that grants still has none, §4.1), and words saying which
+  reminder it is (2 of 3) and how long the approval has waited. It carries nothing the first
+  notification did not. None goes out once the approval is answered or its run has ended, and
+  none at or after the time limit. After the server was down, one late reminder goes out, not
+  one for each that came due meanwhile; the next keeps its spacing from that one. The step
+  records how many went out (`reminders`), and the card and the inbox show it.
+- **Time limit.** `timeLimitMinutes` (1 to 43200, 30 days) is how long it waits for an answer.
+  When it passes with no answer, the step takes the branch `timeout`. ⚠ **It chooses no answer
+  and attaches no grant**: `decision` stays empty and the step's output says `timedOut`. Draw an
+  edge `when: "timeout"` from the approval to say what happens then, for example a hand-over to
+  somebody else. A default branch named `timeout` on the workflow applies to every approval with a
+  time limit and no `timeout` edge of its own, like any default branch. With neither, the step
+  fails with `APPROVAL_TIMED_OUT`, which the run handles as any other failure: a `failure` edge or
+  `onError: continue` takes it, and otherwise the run fails at once and gives back its sessions.
+  An answer after the limit is refused with `APPROVAL_TIMED_OUT`, on the page, through a
+  notification's button and over MCP alike; an answer written just before the limit counts.
+  With a time limit an option may not have the id `timeout`, and a time limit and the node's own
+  `timeoutMs` are not set together.
+- **Without either setting** an approval behaves as before: it waits up to its `timeoutMs`, seven
+  days by default, then fails with `APPROVAL_TIMEOUT`, and sends no reminder.
+- A run that is paused still reminds, and its approval still runs out of time; what comes after
+  starts when the run resumes.
+- The **start approval** of a webhook's run (§6) is a different wait and keeps its own rule: it
+  expires after seven days and cancels the run (`START_APPROVAL_EXPIRED`). It has no time limit
+  branch and sends no reminder; the settings above are on approval steps only.
+- A key saving over MCP or the personal API key cannot add a time limit, reminders or a `timeout`
+  edge to an approval that is already there (`APPROVAL_NEEDS_PERSON`, §6): the time limit is a way
+  past the approval that nobody decides.
+
 ## 4. Choosing a session
 
 `session.pick` looks at the hosts in the workflow's `hostScope` and the node's own `hostIds`/`tags`,
@@ -531,7 +577,7 @@ gate an outward action (a push, a deploy) on a person's answer.
   approvals inbox.** Choosing such an answer in any other way is refused with
   `APPROVAL_GRANT_NEEDS_PERSON`: a personal API key, an MCP key (even one with
   `workflow:approve`), a notification's button or link, another workflow. A time limit chooses
-  nothing; it fails the step with `APPROVAL_TIMEOUT`. A notification for such an approval leaves
+  nothing: it takes the approval's `timeout` branch or fails the step (§3.7). A notification for such an approval leaves
   that answer's button out and says the answer is chosen on the run's page. Saving with a key,
   over MCP or the personal API key, can neither add a grant to an answer nor send an existing one
   to another session (another pick, or a change to its pick's settings): it is refused with
@@ -973,7 +1019,7 @@ sending it. Read each step's *Would have sent* on the run page, then turn the wo
   2026-12-14). Where Claude Code shows its bypass warning at start (it has never been accepted
   there), both modes answer `START_WAITING` at that warning ([AUTOMATION.md](AUTOMATION.md) §2).
 - **A webhook's run waits for a person.** It starts `pending` with a start approval; rejecting or
-  letting it expire (7 days) cancels it. Only a fleet administrator can save a webhook workflow
+  letting it expire (7 days) cancels it. An approval step's time limit (§3.7) does not apply to it. Only a fleet administrator can save a webhook workflow
   with `requireStartApproval: false`.
 - **Who may do what.** Any member of the organization can read its workflows and runs. Changing,
   deleting, starting, cancelling, deciding approvals and rotating a webhook are the owner's or a

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerKeys, approvalGrants, asksBeforeNothing, LEASE_GRANT_PATTERN, LEASE_GRANTS_MAX, WORKFLOW_ANSWER_KEY_LIMIT, approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
+import { answerKeys, approvalGrants, approvalTiming, APPROVAL_MINUTES_MAX, APPROVAL_REMINDERS_MAX, APPROVAL_TIMEOUT_BRANCH, asksBeforeNothing, nextApprovalReminder, LEASE_GRANT_PATTERN, LEASE_GRANTS_MAX, WORKFLOW_ANSWER_KEY_LIMIT, approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
 
 const at = { x: 0, y: 0 };
 
@@ -464,5 +464,110 @@ describe('[TC-PDFLOW-155] an approval option may grant permissions to the sessio
 			merge(d).message = 'ok';
 		}));
 		expect(issues.map((issue) => [issue.code, issue.nodeId])).toEqual([['SESSION_REF_REQUIRED', 'merge']]);
+	});
+});
+
+describe('[TC-PDFLOW-246] an approval may set a time limit and reminders; one without them is as it was', () => {
+	const merge = (d: { nodes: Record<string, unknown>[] }): Record<string, unknown> & { config: Record<string, unknown> } =>
+		d.nodes.find((node) => node.id === 'merge') as Record<string, unknown> & { config: Record<string, unknown> };
+	const timed = (config: Record<string, unknown>, extra: (d: Record<string, unknown> & { nodes: Record<string, unknown>[]; edges: Record<string, unknown>[] }) => void = () => undefined) =>
+		mutate((d) => {
+			Object.assign(merge(d).config, config);
+			extra(d);
+		});
+
+	it('[TC-PDFLOW-246] a stored approval without them has only its answers as branches and no timing', () => {
+		const node = (parseWorkflow(lab()) as { definition: WorkflowDefinition }).definition.nodes.find((candidate) => candidate.id === 'merge')!;
+		expect(edgeConditions(node)).toEqual(['success', 'failure', 'yes', 'no']);
+		expect(approvalTiming(node.config)).toEqual({ limitMs: null, reminders: null });
+		// An edge on `timeout` from it is refused, as any branch it does not have.
+		expect(issuesOf(mutate((d) => { d.edges.push({ id: 'e9', from: 'merge', to: 'done', when: 'timeout' }); })).map((issue) => issue.code)).toEqual(['EDGE_BAD_CONDITION']);
+	});
+
+	it('[TC-PDFLOW-246] a time limit adds the timeout branch, and the settings read as milliseconds', () => {
+		const value = timed({ timeLimitMinutes: 120, remindAfterMinutes: 30, remindEveryMinutes: 20, remindTimes: 3 }, (d) => {
+			d.edges.push({ id: 'e9', from: 'merge', to: 'done', when: 'timeout' });
+		});
+		const parsed = parseWorkflow(value);
+		expect(parsed.ok).toBe(true);
+		const node = (parsed as { definition: WorkflowDefinition }).definition.nodes.find((candidate) => candidate.id === 'merge')!;
+		expect(edgeConditions(node)).toEqual(['success', 'failure', 'yes', 'no', APPROVAL_TIMEOUT_BRANCH]);
+		expect(approvalTiming(node.config)).toEqual({ limitMs: 120 * 60_000, reminders: { firstMs: 30 * 60_000, everyMs: 20 * 60_000, times: 3 } });
+		// One reminder needs no spacing; reminders alone set no limit and add no branch.
+		const once = (parseWorkflow(timed({ remindAfterMinutes: 30 })) as { definition: WorkflowDefinition }).definition.nodes.find((candidate) => candidate.id === 'merge')!;
+		expect(approvalTiming(once.config)).toEqual({ limitMs: null, reminders: { firstMs: 30 * 60_000, everyMs: null, times: 1 } });
+		expect(edgeConditions(once)).not.toContain(APPROVAL_TIMEOUT_BRANCH);
+	});
+});
+
+describe('[TC-PDFLOW-247] an approval refuses time settings that cannot work together', () => {
+	const merge = (d: { nodes: Record<string, unknown>[] }): Record<string, unknown> & { config: Record<string, unknown> } =>
+		d.nodes.find((node) => node.id === 'merge') as Record<string, unknown> & { config: Record<string, unknown> };
+	const timed = (config: Record<string, unknown>, own: Record<string, unknown> = {}) =>
+		mutate((d) => {
+			Object.assign(merge(d).config, config);
+			Object.assign(merge(d), own);
+		});
+	const codes = (value: unknown) => issuesOf(value).filter((issue) => issue.nodeId === 'merge').map((issue) => [issue.code, issue.path]);
+
+	it('[TC-PDFLOW-247] keeps each number in its bounds, at most ten reminders', () => {
+		expect(codes(timed({ timeLimitMinutes: 0 }))).toEqual([['FIELD_INVALID', 'nodes[6].config.timeLimitMinutes']]);
+		expect(codes(timed({ timeLimitMinutes: APPROVAL_MINUTES_MAX + 1 }))).toEqual([['FIELD_INVALID', 'nodes[6].config.timeLimitMinutes']]);
+		expect(codes(timed({ timeLimitMinutes: 1.5 }))).toEqual([['FIELD_INVALID', 'nodes[6].config.timeLimitMinutes']]);
+		expect(codes(timed({ remindAfterMinutes: 10, remindEveryMinutes: 4, remindTimes: 2 }))).toEqual([['FIELD_INVALID', 'nodes[6].config.remindEveryMinutes']]);
+		expect(codes(timed({ remindAfterMinutes: 10, remindEveryMinutes: 5, remindTimes: APPROVAL_REMINDERS_MAX + 1 }))).toEqual([['FIELD_INVALID', 'nodes[6].config.remindTimes']]);
+		expect(codes(timed({ remindAfterMinutes: 10, remindEveryMinutes: 5, remindTimes: APPROVAL_REMINDERS_MAX }))).toEqual([]);
+		expect(APPROVAL_REMINDERS_MAX).toBe(10);
+	});
+
+	it('[TC-PDFLOW-247] a reminder needs its first time, and more than one needs the time between', () => {
+		expect(codes(timed({ remindEveryMinutes: 30 }))).toEqual([['REMIND_INCOMPLETE', 'nodes[6].config.remindAfterMinutes']]);
+		expect(codes(timed({ remindTimes: 2, remindEveryMinutes: 30 }))).toEqual([['REMIND_INCOMPLETE', 'nodes[6].config.remindAfterMinutes']]);
+		expect(codes(timed({ remindAfterMinutes: 10, remindTimes: 2 }))).toEqual([['REMIND_INCOMPLETE', 'nodes[6].config.remindEveryMinutes']]);
+		expect(codes(timed({ remindAfterMinutes: 10, remindTimes: 1 }))).toEqual([]);
+	});
+
+	it('[TC-PDFLOW-247] the first reminder comes before the wait ends: the time limit, the step timeout or seven days', () => {
+		expect(codes(timed({ timeLimitMinutes: 30, remindAfterMinutes: 30 }))).toEqual([['REMIND_AFTER_LIMIT', 'nodes[6].config.remindAfterMinutes']]);
+		expect(codes(timed({ timeLimitMinutes: 30, remindAfterMinutes: 29 }))).toEqual([]);
+		expect(codes(timed({ remindAfterMinutes: 10 }, { timeoutMs: 600_000 }))).toEqual([['REMIND_AFTER_LIMIT', 'nodes[6].config.remindAfterMinutes']]);
+		expect(codes(timed({ remindAfterMinutes: 7 * 24 * 60 }))).toEqual([['REMIND_AFTER_LIMIT', 'nodes[6].config.remindAfterMinutes']]);
+		expect(codes(timed({ remindAfterMinutes: 7 * 24 * 60 - 1 }))).toEqual([]);
+	});
+
+	it('[TC-PDFLOW-247] a time limit and the step timeout are not both set, and no answer is called timeout', () => {
+		expect(codes(timed({ timeLimitMinutes: 30 }, { timeoutMs: 60_000 }))).toEqual([['TIME_LIMIT_WITH_TIMEOUT', 'nodes[6].config.timeLimitMinutes']]);
+		const answer = mutate((d) => {
+			Object.assign(merge(d).config, { timeLimitMinutes: 30 });
+			(merge(d).config.options as Record<string, unknown>[])[1]!.id = 'timeout';
+			d.edges = d.edges.filter((edge) => edge.when !== 'no');
+		});
+		expect(codes(answer)).toEqual([['TIMEOUT_OPTION_ID', 'nodes[6].config.options[1].id']]);
+		// Without a time limit an answer may still be called timeout, as before.
+		expect(codes(mutate((d) => { (merge(d).config.options as Record<string, unknown>[])[1]!.id = 'timeout'; d.edges = d.edges.filter((edge) => edge.when !== 'no'); }))).toEqual([]);
+	});
+});
+
+describe('[TC-PDFLOW-248] reminders go out on their schedule, at most their count, never in a burst', () => {
+	const start = Date.parse('2026-12-14T00:00:00Z');
+	const minute = 60_000;
+	const reminders = { firstMs: 30 * minute, everyMs: 20 * minute, times: 3 };
+
+	it('[TC-PDFLOW-248] the first after its minutes, then every spacing, and none past the count', () => {
+		expect(nextApprovalReminder(reminders, start, 0, null)).toBe(start + 30 * minute);
+		expect(nextApprovalReminder(reminders, start, 1, start + 30 * minute)).toBe(start + 50 * minute);
+		expect(nextApprovalReminder(reminders, start, 2, start + 50 * minute)).toBe(start + 70 * minute);
+		expect(nextApprovalReminder(reminders, start, 3, start + 70 * minute)).toBeNull();
+		expect(nextApprovalReminder({ ...reminders, everyMs: null, times: 1 }, start, 1, start + 30 * minute)).toBeNull();
+	});
+
+	it('[TC-PDFLOW-248] after a server was down through three of them, one goes out and the next keeps its spacing', () => {
+		const back = start + 95 * minute;
+		const due = nextApprovalReminder({ ...reminders, times: 5 }, start, 0, null);
+		expect(due).not.toBeNull();
+		expect(due! <= back).toBe(true);
+		// The one sent on return is the first; the second is a spacing after it, not on its old schedule.
+		expect(nextApprovalReminder({ ...reminders, times: 5 }, start, 1, back)).toBe(back + 20 * minute);
+		expect(nextApprovalReminder({ ...reminders, times: 5 }, start, 1, back)! > back).toBe(true);
 	});
 });

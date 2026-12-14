@@ -10,6 +10,8 @@ import { indexIssues } from "../src/lib/workflows/graph";
 import {
   approvalOfStep,
   approvalShown,
+  approvalTimeText,
+  approvalWaitNotes,
   currentSteps,
   decisionText,
   findSessionPane,
@@ -386,5 +388,48 @@ describe("[TC-PDWEB-186] the run's record says which permission was granted and 
     const granted = { names: ["push-main", "deploy"], session: session as GrantSessionView };
     expect(grantedText(granted, english.workflows.approval)).toBe("Granted push-main, deploy to the session work on build-1, until the run lets go of it.");
     expect(grantedText(granted, korean.workflows.approval)).toBe("build-1의 work 세션에 push-main, deploy 권한을 주었습니다. 실행이 세션을 놓으면 권한도 끝납니다.");
+  });
+});
+
+describe("[TC-PDWEB-221] an approval card says quietly until when it waits and how many reminders went out", () => {
+  const run = { id: "r1", workflowId: "w1", workflowName: "Flow" };
+  const time = (value: string): string => `<${value}>`;
+  const timed = step({
+    id: "s-ask", nodeId: "review", nodeType: "approval", status: "waiting", waitingFor: "approval", deadlineAt: "2026-12-14T12:00:00.000Z",
+    output: { title: "Ship?", message: "", options: [{ id: "go", label: "Ship" }], timeLimit: true, reminders: { sent: 2, of: 3, lastAt: "2026-12-14T11:00:00.000Z" } },
+  });
+
+  it("[TC-PDWEB-221] reads the time limit and the reminders from the waiting step", () => {
+    const approval = approvalOfStep(timed, run);
+    expect(approval).toMatchObject({ timeLimit: true, reminders: { sent: 2, of: 3 }, deadlineAt: "2026-12-14T12:00:00.000Z" });
+    const plain = approvalOfStep(step({ ...timed, output: { title: "Ship?", message: "", options: [{ id: "go", label: "Ship" }] } }), run);
+    expect(plain).not.toHaveProperty("timeLimit");
+    expect(plain).not.toHaveProperty("reminders");
+    // A record that is not one is not drawn.
+    expect(approvalOfStep(step({ ...timed, output: { ...timed.output, reminders: { sent: "2", of: 3 } } }), run)).not.toHaveProperty("reminders");
+  });
+
+  it("[TC-PDWEB-221] waits until, with a time limit; expires, without; reminders once one went out", () => {
+    const approval = approvalOfStep(timed, run) as NonNullable<ReturnType<typeof approvalOfStep>>;
+    expect(approvalWaitNotes(approval, english.workflows.approval, time)).toEqual(["Waits for an answer until <2026-12-14T12:00:00.000Z>", "Sent 2 of 3 reminders"]);
+    expect(approvalWaitNotes(approval, korean.workflows.approval, time)).toEqual(["<2026-12-14T12:00:00.000Z>까지 답을 기다립니다", "다시 알림을 3번 가운데 2번 보냈습니다"]);
+    expect(approvalWaitNotes({ ...approval, timeLimit: undefined, reminders: { sent: 0, of: 3 } }, english.workflows.approval, time)).toEqual(["Expires <2026-12-14T12:00:00.000Z>"]);
+    expect(approvalWaitNotes({ deadlineAt: null }, english.workflows.approval, time)).toEqual([]);
+  });
+});
+
+describe("[TC-PDWEB-222] the run's record says an approval reminded and ran out of time, as sentences", () => {
+  it("[TC-PDWEB-222] in English and in plain Korean, and nothing for an approval that did neither", () => {
+    const output = { reminders: { sent: 3, of: 3 }, timedOut: true };
+    expect(approvalTimeText(output, english.workflows.approval)).toEqual({ reminded: "Sent 3 of 3 reminders", timedOut: "Nobody answered within the time limit, so no answer was chosen." });
+    expect(approvalTimeText(output, korean.workflows.approval)).toEqual({ reminded: "다시 알림을 3번 가운데 3번 보냈습니다", timedOut: "정한 시간 안에 아무도 답하지 않아서 아무 답도 고르지 않았습니다." });
+    expect(approvalTimeText({ decision: "go", reminders: { sent: 0, of: 2 } }, english.workflows.approval)).toEqual({ reminded: null, timedOut: null });
+    expect(approvalTimeText(null, english.workflows.approval)).toEqual({ reminded: null, timedOut: null });
+  });
+
+  it("[TC-PDWEB-222] a late answer says the approval ran out of time", () => {
+    const late = new ApiError("APPROVAL_TIMED_OUT", "Nobody answered", 409);
+    expect(workflowError(late, english.workflows, "en")).toBe("Nobody answered within this approval's time limit, so it takes no answer now.");
+    expect(workflowError(late, korean.workflows, "ko")).toBe("정한 시간 안에 아무도 답하지 않아서 이제는 답할 수 없습니다.");
   });
 });

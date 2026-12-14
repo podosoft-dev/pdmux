@@ -14,13 +14,15 @@
    * ended, read its result, reminded) is listed under its line, smaller, not as steps.
    */
   import type { WorkflowDefinition } from "@pdmux/core";
+  import BellRingIcon from "@lucide/svelte/icons/bell-ring";
   import KeyRoundIcon from "@lucide/svelte/icons/key-round";
+  import TimerOffIcon from "@lucide/svelte/icons/timer-off";
   import UserPenIcon from "@lucide/svelte/icons/user-pen";
   import { Button } from "#lib/components/ui/button/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { nodeTitle, typeLabel } from "../node-form";
   import { changeText, timelineEvents } from "../run-changes";
-  import { formatElapsed, grantedOf, grantedText, stepElapsedMs, stepShownStatus } from "../run-model";
+  import { approvalTimeText, formatElapsed, grantedOf, grantedText, stepElapsedMs, stepShownStatus } from "../run-model";
   import { stepSaid } from "../error-words";
   import { taskActions, taskActionText } from "../task-view";
   import { wouldSendOf } from "../dry-run-view";
@@ -96,6 +98,7 @@
         {@const inner = taskActions(step.nodeType, step.output)}
         {@const heldBack = wouldSendOf(step.output) !== null}
         {@const granted = grantedOf(step.output)}
+        {@const timed = step.nodeType === "approval" ? approvalTimeText(step.output, copy.approval) : null}
         <li class="min-w-0">
           <Button
             variant="ghost"
@@ -134,6 +137,16 @@
             <!-- Its own line, not the entry's: which permission went to which session is the whole sentence. -->
             <p class="text-muted-foreground flex items-start gap-1.5 px-2 pb-1 text-xs break-words" data-testid="workflow-timeline-granted" data-node-id={step.nodeId}>
               <KeyRoundIcon class="mt-px size-3.5 shrink-0" aria-hidden="true" /><span class="min-w-0">{grantedText(granted, copy.approval)}</span>
+            </p>
+          {/if}
+          {#if timed?.reminded}
+            <p class="text-muted-foreground flex items-start gap-1.5 px-2 pb-1 text-xs break-words" data-testid="workflow-timeline-reminded" data-node-id={step.nodeId}>
+              <BellRingIcon class="mt-px size-3.5 shrink-0" aria-hidden="true" /><span class="min-w-0">{timed.reminded}</span>
+            </p>
+          {/if}
+          {#if timed?.timedOut}
+            <p class="text-muted-foreground flex items-start gap-1.5 px-2 pb-1 text-xs break-words" data-testid="workflow-timeline-timed-out" data-node-id={step.nodeId}>
+              <TimerOffIcon class="mt-px size-3.5 shrink-0" aria-hidden="true" /><span class="min-w-0">{timed.timedOut}</span>
             </p>
           {/if}
         </li>

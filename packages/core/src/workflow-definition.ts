@@ -233,6 +233,14 @@ const OPTION_LABEL_LIMIT = 80;
 export const LEASE_GRANT_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 /** Most grants one option attaches, and one lease holds. */
 export const LEASE_GRANTS_MAX = 8;
+/** The longest an approval's time limit or reminder spacing may be, in minutes: thirty days, as a step's timeout. */
+export const APPROVAL_MINUTES_MAX = 30 * 24 * 60;
+/** Most reminders one approval sends. */
+export const APPROVAL_REMINDERS_MAX = 10;
+/** The branch an approval with a time limit takes when nobody answered in time. */
+export const APPROVAL_TIMEOUT_BRANCH = 'timeout';
+/** How long an approval without a time limit or a step timeout waits before it fails (`APPROVAL_TIMEOUT`). */
+export const APPROVAL_DEFAULT_WAIT_MS = 7 * 24 * 60 * 60_000;
 const CRON_PATTERN = /^\S+(\s+\S+){4,5}$/;
 const TIMEZONE_PATTERN = /^[A-Za-z_+\-/0-9]{1,64}$/;
 const TAG_PATTERN = /^[^\s]{1,64}$/;
@@ -484,8 +492,15 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			message: { kind: 'template', maxLength: 4_000 },
 			options: { kind: 'options', required: true, maxLength: 8 },
 			localized: { kind: 'localized', values: ['title', 'message'], maxLength: WORKFLOW_LANGUAGE_LIMIT },
+			// When nobody has answered by then, the step takes `timeout`; it never chooses an answer.
+			timeLimitMinutes: { kind: 'number', min: 1, max: APPROVAL_MINUTES_MAX },
+			// Reminders go out as the first notice did: the first after this, then every `remindEveryMinutes`.
+			remindAfterMinutes: { kind: 'number', min: 1, max: APPROVAL_MINUTES_MAX },
+			remindEveryMinutes: { kind: 'number', min: 5, max: APPROVAL_MINUTES_MAX },
+			remindTimes: { kind: 'number', min: 1, max: APPROVAL_REMINDERS_MAX },
 		},
-		branches: (config) => optionIds(config.options),
+		// `timeout` only where a time limit is set, so a stored approval without one has the branches it had.
+		branches: (config) => [...optionIds(config.options), ...(config.timeLimitMinutes !== undefined ? [APPROVAL_TIMEOUT_BRANCH] : [])],
 	},
 	// HANDOFF_TYPE: what the person who takes over reads on the run's page, in their language when
 	// the author wrote it in more than one, as an approval's words are.
@@ -1165,6 +1180,86 @@ export function approvalOptionGrants(option: unknown): string[] {
 	return option.grants.filter((grant): grant is string => typeof grant === 'string');
 }
 
+/** When an approval reminds people, in milliseconds from when it started waiting. */
+export interface ApprovalReminders {
+	firstMs: number;
+	/** Between one reminder and the next; null when it sends one. */
+	everyMs: number | null;
+	times: number;
+}
+
+/** What an approval's config says about time: its own time limit, and its reminders. Null for each it does not set. */
+export interface ApprovalTiming {
+	limitMs: number | null;
+	reminders: ApprovalReminders | null;
+}
+
+function minutes(value: unknown): number | null {
+	return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value * 60_000 : null;
+}
+
+/**
+ * An approval's time limit and reminders, as its config sets them. ⚠ AN APPROVAL WITHOUT EITHER
+ * IS ONE STORED BEFORE THEY EXISTED: it waits as it always did (`timeoutMs`, else seven days),
+ * sends one notice and fails with `APPROVAL_TIMEOUT`. `remindTimes` is one when not given.
+ */
+export function approvalTiming(config: Record<string, unknown>): ApprovalTiming {
+	const firstMs = minutes(config.remindAfterMinutes);
+	const times = typeof config.remindTimes === 'number' && Number.isInteger(config.remindTimes) && config.remindTimes > 0 ? Math.min(config.remindTimes, APPROVAL_REMINDERS_MAX) : 1;
+	const everyMs = minutes(config.remindEveryMinutes);
+	return {
+		limitMs: minutes(config.timeLimitMinutes),
+		reminders: firstMs === null ? null : { firstMs, everyMs: times > 1 ? everyMs : null, times: times > 1 && everyMs === null ? 1 : times },
+	};
+}
+
+/**
+ * When reminder `sent + 1` is due, in epoch milliseconds, or null when there is none to send.
+ *
+ * ⚠ NEVER A BURST. Each reminder is due on its schedule (`startedAt + firstMs + n × everyMs`) but
+ * never sooner than `everyMs` after the last one went out, so after a server was down through
+ * several of them one late reminder goes out and the next keeps its spacing from that one.
+ */
+export function nextApprovalReminder(reminders: ApprovalReminders, startedAt: number, sent: number, lastAt: number | null): number | null {
+	if (sent >= reminders.times) return null;
+	if (sent === 0) return startedAt + reminders.firstMs;
+	if (reminders.everyMs === null) return null;
+	const scheduled = startedAt + reminders.firstMs + sent * reminders.everyMs;
+	return lastAt === null ? scheduled : Math.max(scheduled, lastAt + reminders.everyMs);
+}
+
+/**
+ * What is wrong with an approval's time settings together: each is in bounds on its own, but a
+ * time limit beside the step's own timeout, a reminder without its first time or its spacing, a
+ * first reminder no earlier than the wait ends, and an answer called `timeout` are not.
+ */
+function approvalTimingIssues(node: WorkflowNode, path: string, at: { nodeId: string }, issues: Issues): void {
+	const config = node.config;
+	const positive = (value: unknown): number | null => (typeof value === 'number' && value >= 1 ? value : null);
+	const limit = positive(config.timeLimitMinutes);
+	if (limit !== null && node.timeoutMs !== undefined) {
+		issues.add(`${path}.timeLimitMinutes`, 'TIME_LIMIT_WITH_TIMEOUT', 'Set the approval\'s time limit or the step\'s timeoutMs, not both', at);
+	}
+	const after = positive(config.remindAfterMinutes);
+	if (config.remindAfterMinutes === undefined && (config.remindEveryMinutes !== undefined || config.remindTimes !== undefined)) {
+		issues.add(`${path}.remindAfterMinutes`, 'REMIND_INCOMPLETE', 'Say when the first reminder goes out (remindAfterMinutes)', at);
+	}
+	if (typeof config.remindTimes === 'number' && config.remindTimes > 1 && config.remindEveryMinutes === undefined) {
+		issues.add(`${path}.remindEveryMinutes`, 'REMIND_INCOMPLETE', 'More than one reminder needs the minutes between them (remindEveryMinutes)', at);
+	}
+	const waits = limit ?? (node.timeoutMs !== undefined ? node.timeoutMs / 60_000 : APPROVAL_DEFAULT_WAIT_MS / 60_000);
+	if (after !== null && after >= waits) {
+		issues.add(`${path}.remindAfterMinutes`, 'REMIND_AFTER_LIMIT', 'The first reminder would go out after the approval stops waiting', at);
+	}
+	if (limit !== null && Array.isArray(config.options)) {
+		config.options.forEach((option, index) => {
+			if (isRecord(option) && option.id === APPROVAL_TIMEOUT_BRANCH) {
+				issues.add(`${path}.options[${index}].id`, 'TIMEOUT_OPTION_ID', 'With a time limit, timeout is the branch it takes; name this answer something else', at);
+			}
+		});
+	}
+}
+
 function optionLabelsIssues(labels: unknown, path: string, issues: Issues, at: { nodeId: string }): void {
 	if (!isRecord(labels) || Object.keys(labels).length > WORKFLOW_LANGUAGE_LIMIT) {
 		issues.add(path, 'FIELD_INVALID', `An option's labels map at most ${WORKFLOW_LANGUAGE_LIMIT} languages to a label`, at);
@@ -1568,6 +1663,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		}
 		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);
 		if (node.type === TASK_TYPE) taskIssues(node.config, path, at, issues);
+		if (node.type === 'approval') approvalTimingIssues(node, path, at, issues);
 		if (node.type === 'condition' && node.config.op !== 'exists' && node.config.right === undefined) {
 			issues.add(`${path}.right`, 'FIELD_REQUIRED', 'right is required for this operator', at);
 		}

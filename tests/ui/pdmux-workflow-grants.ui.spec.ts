@@ -140,8 +140,11 @@ test("[TC-PDWEB-185] the approval card says in words what an answer grants and t
   await withWaitingRun(request, (runId) => expectGrantingCard(page, runId, 1440));
 });
 
+// Without the preset's browser type: a describe group may not ask for another worker.
+const { defaultBrowserType: _engine, ...pixel } = devices["Pixel 7"];
+
 test.describe("on a phone", () => {
-  test.use({ ...devices["Pixel 7"] });
+  test.use(pixel);
 
   test("[TC-PDWEB-185] the sentence fits the card and the answer stays a 44px target", { tag: "@exclusive" }, async ({ page, request }) => {
     test.setTimeout(90_000);

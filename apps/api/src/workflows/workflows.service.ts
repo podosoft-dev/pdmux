@@ -5,7 +5,7 @@ import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
 import { agentStartIssues, applyRunEdit, asksBeforeNothing, parseWorkflow, resolveInputs, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 
 import { AppException } from "../common/app-exception";
-import type { ContinuePreview, WorkflowEngine } from "./workflow-engine";
+import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type WorkflowEngine } from "./workflow-engine";
 import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { mayAnswerApproval } from "./approval-access";
 import { assertGrantsKept, NO_WORKFLOW } from "../mcp/approval-gate";
@@ -167,7 +167,19 @@ export interface ApprovalView {
   trigger?: string;
   ownerName: string;
   createdAt: string;
+  /** When it stops waiting: with `timeLimit` it then takes `timeout`, else it fails (it expires). */
   deadlineAt: string | null;
+  /** The approval has its own time limit: nobody answering by `deadlineAt` sends the run on its `timeout` branch. */
+  timeLimit?: true;
+  /** Reminders sent so far, of how many it sends at most. */
+  reminders?: { sent: number; of: number };
+}
+
+/** The reminders an approval's step records, as the views give them: how many went out, of how many. */
+export function remindersView(output: Record<string, unknown> | null | undefined): { sent: number; of: number } | undefined {
+  const record = output?.reminders as Partial<ApprovalReminderRecord> | undefined;
+  if (!record || typeof record !== "object" || typeof record.sent !== "number" || typeof record.of !== "number") return undefined;
+  return { sent: record.sent, of: record.of };
 }
 
 function invalid(issues: WorkflowIssue[]): AppException {
@@ -562,6 +574,8 @@ export class WorkflowsService {
         ownerName: run.ownerName,
         createdAt: step.createdAt.toISOString(),
         deadlineAt: step.deadlineAt?.toISOString() ?? null,
+        ...(step.output?.timeLimit === true ? { timeLimit: true as const } : {}),
+        ...(remindersView(step.output) ? { reminders: remindersView(step.output) } : {}),
       };
     });
   }
@@ -577,7 +591,11 @@ export class WorkflowsService {
     const step = await this.repos.steps.findOne({ where: { id: stepId, organizationId }, relations: { run: true } });
     // A decided approval goes on to the engine, which says who answered it; only somebody who could
     // have answered gets that far.
-    if (!step?.run || (step.wakeKind !== "approval" && !step.decision)) throw new AppException("APPROVAL_NOT_FOUND", "Approval not found", 404);
+    if (!step?.run || (step.wakeKind !== "approval" && !step.decision)) {
+      // One that ran out of time says so to whoever could have answered it, rather than "not found".
+      if (step?.run && step.output?.timedOut === true && mayAnswerApproval(step.run.ownerId, actor)) throw approvalTimedOut();
+      throw new AppException("APPROVAL_NOT_FOUND", "Approval not found", 404);
+    }
     if (!mayAnswerApproval(step.run.ownerId, actor)) throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner or a fleet administrator can do this", 403);
     if (actor.viaKey && step.run.startedViaKeyId === actor.viaKey.id) {
       throw new AppException(

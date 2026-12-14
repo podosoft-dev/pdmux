@@ -4848,3 +4848,424 @@ describe("[TC-PDMCP-129] a save by a key may not add a grant or send one elsewhe
     expect((await h.service.editRun(ORG, runId, PERSON, edit)).fields).toContain("config.options");
   });
 });
+
+const MIN = 60_000;
+
+/** One approval, Ship or Hold, with the time settings given; more nodes and edges after it. */
+function timedApproval(config: Json, nodes: Json[] = [], edges: Array<[string, string, string?]> = [], ask: Json = {}): Json {
+  return definition(
+    [{ id: "ask", type: "approval", config: { title: "Ship?", options: [{ id: "go", label: "Ship" }, { id: "stop", label: "Hold" }], ...config }, ...ask }, ...nodes],
+    [["start", "ask"], ...edges],
+  );
+}
+
+describe("[TC-PDFLOW-249] an approval stored without a time limit or reminders waits as it did", () => {
+  const settle = (): Promise<void> => Bun.sleep(20);
+
+  it("[TC-PDFLOW-249] one notice, nothing to wake for, no new words on its step, and APPROVAL_TIMEOUT at seven days", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const { runId } = await started(h, timedApproval({}));
+    await settle();
+    const ask = (await h.steps(runId)).get("ask");
+    expect(ask?.wakeAt).toBeNull();
+    expect(Object.keys(ask?.output ?? {}).sort()).toEqual(["message", "options", "title"]);
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    expect(approval).not.toHaveProperty("timeLimit");
+    expect(approval).not.toHaveProperty("reminders");
+    const wakes = ask?.wakes;
+    for (let day = 0; day < 6; day++) {
+      h.clock.now += 24 * 60 * MIN;
+      await h.engine.sweep();
+      await h.drain();
+    }
+    await settle();
+    expect(sent.filter((notice) => notice.event === "workflow.approval.requested")).toHaveLength(1);
+    // Nothing woke it while it waited: no reminder schedule, and the sweeper leaves it alone.
+    expect((await h.steps(runId)).get("ask")?.wakes).toBe(wakes);
+    await h.pass(24 * 60 * MIN + 1_000);
+    expect((await h.steps(runId)).get("ask")).toMatchObject({ status: "failed", code: "APPROVAL_TIMEOUT" });
+  });
+});
+
+describe("[TC-PDFLOW-250] reminders go out on their schedule, at most their count, through the approval's notice", () => {
+  const settle = (): Promise<void> => Bun.sleep(20);
+
+  it("[TC-PDFLOW-250] after 30 minutes, then every 20, three at most, and then nothing wakes the step", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const { runId } = await started(h, timedApproval({ remindAfterMinutes: 30, remindEveryMinutes: 20, remindTimes: 3 }));
+    const requested = () => sent.filter((notice) => notice.event === "workflow.approval.requested");
+    await settle();
+    expect(requested()).toHaveLength(1);
+    await h.pass(29 * MIN);
+    await settle();
+    expect(requested()).toHaveLength(1);
+    await h.pass(MIN);
+    await settle();
+    expect(requested()).toHaveLength(2);
+    const stepId = (await h.steps(runId)).get("ask")?.id;
+    expect(requested()[1]).toMatchObject({
+      title: "Reminder 1 of 3: Flow: Ship?",
+      message: "Flow has waited 30 min for an answer: Ship / Hold.",
+      dedupeKey: `workflow.approval.requested:${stepId}:reminder:1`,
+    });
+    expect(requested()[1]?.localized.ko.title).toBe("다시 알림(3번 가운데 1번째): Flow: Ship?");
+    expect(requested()[1]?.localized.ko.message).toBe("Flow 워크플로가 30분 동안 답을 기다렸습니다: Ship / Hold.");
+    const [first] = await h.service.pendingApprovals(ORG, OWNER);
+    expect(first?.reminders).toEqual({ sent: 1, of: 3 });
+    await h.pass(19 * MIN);
+    await settle();
+    expect(requested()).toHaveLength(2);
+    await h.pass(MIN);
+    await settle();
+    expect(requested()).toHaveLength(3);
+    expect(requested()[2]?.message).toBe("Flow has waited 50 min for an answer: Ship / Hold.");
+    await h.pass(20 * MIN);
+    await settle();
+    expect(requested().map((notice) => notice.title)).toEqual(["Flow: Ship?", "Reminder 1 of 3: Flow: Ship?", "Reminder 2 of 3: Flow: Ship?", "Reminder 3 of 3: Flow: Ship?"]);
+    const ask = (await h.steps(runId)).get("ask");
+    expect(ask?.output?.reminders).toMatchObject({ sent: 3, of: 3 });
+    // The last one sent, nothing is left to wake for: the sweeper does not look at it every minute.
+    expect(ask?.wakeAt).toBeNull();
+    for (let minute = 0; minute < 5; minute++) {
+      h.clock.now += 10 * MIN;
+      await h.engine.sweep();
+      await h.drain();
+    }
+    await settle();
+    expect(requested()).toHaveLength(4);
+    expect((await h.steps(runId)).get("ask")?.wakes).toBe(ask?.wakes);
+    expect((await h.steps(runId)).get("ask")?.status).toBe("waiting");
+  });
+
+  it("[TC-PDFLOW-250] none falls at or after the time limit", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const { runId } = await started(h, timedApproval({ timeLimitMinutes: 45, remindAfterMinutes: 30, remindEveryMinutes: 15, remindTimes: 5 }, [{ id: "later", type: "notify", config: { title: "Late" } }], [["ask", "later", "timeout"]]));
+    await h.pass(30 * MIN);
+    await settle();
+    expect((await h.steps(runId)).get("ask")?.wakeAt).toBeNull();
+    await h.pass(15 * MIN);
+    await settle();
+    expect(sent.filter((notice) => notice.event === "workflow.approval.requested")).toHaveLength(2);
+    expect((await h.steps(runId)).get("ask")?.branch).toBe("timeout");
+  });
+});
+
+describe("[TC-PDFLOW-251] no reminder after the approval was answered or its run ended", () => {
+  const settle = (): Promise<void> => Bun.sleep(20);
+  const reminding = { remindAfterMinutes: 30, remindEveryMinutes: 20, remindTimes: 3 };
+
+  it("[TC-PDFLOW-251] an answer or a cancel before the reminder is due sends none", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const answered = await started(h, timedApproval(reminding));
+    const cancelled = await started(h, timedApproval(reminding));
+    await h.pass(10 * MIN);
+    const [approval] = (await h.service.pendingApprovals(ORG, OWNER)).filter((candidate) => candidate.runId === answered.runId);
+    await h.service.decide(ORG, approval?.stepId ?? "", OWNER, "go");
+    await h.service.cancelRun(ORG, cancelled.runId, OWNER);
+    await h.pass(90 * MIN);
+    await settle();
+    expect(sent.filter((notice) => notice.event === "workflow.approval.requested").map((notice) => notice.title)).toEqual(["Flow: Ship?", "Flow: Ship?"]);
+    expect((await h.run(answered.runId)).status).toBe("succeeded");
+    expect((await h.run(cancelled.runId)).status).toBe("cancelled");
+  });
+
+  it("[TC-PDFLOW-251] an answer written while the reminder's look is under way wins, and nothing is sent", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const { runId } = await started(h, timedApproval(reminding));
+    const repo = h.db.getRepository(WorkflowStep);
+    const update = repo.update.bind(repo);
+    let answered = false;
+    repo.update = (async (criteria: Json, patch: Json) => {
+      const output = patch.output as Json | undefined;
+      if (!answered && criteria.status === "running" && "decision" in criteria && output?.reminders) {
+        answered = true;
+        const row = await repo.findOneByOrFail({ id: String(criteria.id) });
+        await h.engine.decide(row, "go", { id: "owner", name: "Owner" });
+      }
+      return update(criteria as never, patch as never);
+    }) as unknown as typeof repo.update;
+    await h.pass(30 * MIN);
+    await h.drain();
+    await settle();
+    repo.update = update as typeof repo.update;
+    expect(answered).toBe(true);
+    expect(sent.filter((notice) => notice.event === "workflow.approval.requested")).toHaveLength(1);
+    expect((await h.steps(runId)).get("ask")).toMatchObject({ status: "succeeded", branch: "go" });
+    expect((await h.steps(runId)).get("ask")?.output?.reminders).toMatchObject({ sent: 0 });
+  });
+});
+
+describe("[TC-PDFLOW-252] after downtime one late reminder goes out, not a burst", () => {
+  const settle = (): Promise<void> => Bun.sleep(20);
+
+  it("[TC-PDFLOW-252] the sweeper finds it, one is sent, and the next keeps its spacing from that one", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const { runId } = await started(h, timedApproval({ remindAfterMinutes: 30, remindEveryMinutes: 20, remindTimes: 5 }));
+    const requested = () => sent.filter((notice) => notice.event === "workflow.approval.requested");
+    await h.pass(10 * MIN);
+    // Down from minute 10 to minute 100: the queued wakes are lost, three reminders came due meanwhile.
+    h.jobs.length = 0;
+    h.clock.now += 90 * MIN;
+    await h.engine.sweep();
+    await h.drain();
+    await settle();
+    expect(requested().map((notice) => notice.title)).toEqual(["Flow: Ship?", "Reminder 1 of 5: Flow: Ship?"]);
+    expect(requested()[1]?.message).toBe("Flow has waited 1 h 40 min for an answer: Ship / Hold.");
+    await h.engine.sweep();
+    await h.drain();
+    await h.pass(19 * MIN);
+    await settle();
+    expect(requested()).toHaveLength(2);
+    await h.pass(MIN);
+    await settle();
+    expect(requested().at(-1)?.title).toBe("Reminder 2 of 5: Flow: Ship?");
+    expect((await h.steps(runId)).get("ask")?.output?.reminders).toMatchObject({ sent: 2, of: 5 });
+  });
+});
+
+describe("[TC-PDFLOW-253] at its time limit an approval takes timeout: it chooses nothing and grants nothing", () => {
+  it("[TC-PDFLOW-253] the step takes timeout with no decision, no grant, and the timeout path runs", async () => {
+    const h = await grantHarness();
+    const { runId } = await started(h, definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "ask", type: "approval", config: { title: "Push?", timeLimitMinutes: 60, options: [{ id: "ship", label: "Ship", grants: ["push-main"] }, { id: "stop", label: "Hold" }] } },
+        { id: "done", type: "lease.release" },
+      ],
+      [["start", "pick"], ["pick", "ask"], ["ask", "done", "ship"], ["ask", "done", "stop"], ["ask", "done", "timeout"]],
+    ), {}, PERSON);
+    const [approval] = await h.service.pendingApprovals(ORG, PERSON);
+    expect(approval?.timeLimit).toBe(true);
+    expect(Date.parse(approval?.deadlineAt ?? "")).toBe(h.clock.now + 60 * MIN);
+    await h.pass(59 * MIN);
+    expect((await h.steps(runId)).get("ask")?.status).toBe("waiting");
+    await h.pass(MIN);
+    const ask = (await h.steps(runId)).get("ask");
+    expect(ask).toMatchObject({ status: "succeeded", branch: "timeout", decision: null });
+    expect(ask?.output?.timedOut).toBe(true);
+    expect(ask?.output?.granted).toBeUndefined();
+    expect(h.audits.some((entry) => entry.action === "lease.grant.attached")).toBe(false);
+    expect((await h.steps(runId)).get("done")?.status).toBe("succeeded");
+    expect((await h.run(runId)).status).toBe("succeeded");
+  });
+});
+
+describe("[TC-PDFLOW-254] with no timeout edge the time limit fails the step with its own code, and the lease goes back then", () => {
+  it("[TC-PDFLOW-254] APPROVAL_TIMED_OUT ends the run as an unhandled failure, releasing the session at that look", async () => {
+    const h = await grantHarness();
+    const { runId } = await started(h, definition(
+      [{ id: "pick", type: "session.pick", config: { want: "shell" } }, { id: "ask", type: "approval", config: { title: "Push?", timeLimitMinutes: 30, options: [{ id: "ship", label: "Ship" }] } }],
+      [["start", "pick"], ["pick", "ask"]],
+    ), {}, PERSON);
+    const ask = (await h.steps(runId)).get("ask");
+    // The limit is the step's own deadline wake, queued for exactly then.
+    expect(h.jobs.some((job) => job.name === FLOW_STEP_JOB && (job.payload as Json).stepId === ask?.id && job.dueAt === Date.parse(ask?.deadlineAt?.toISOString() ?? ""))).toBe(true);
+    expect(h.dispatch.leases.size).toBe(1);
+    await h.pass(30 * MIN);
+    expect((await h.steps(runId)).get("ask")).toMatchObject({ status: "failed", code: "APPROVAL_TIMED_OUT", decision: null });
+    expect(await h.run(runId)).toMatchObject({ status: "failed", code: "APPROVAL_TIMED_OUT" });
+    expect(h.dispatch.leases.size).toBe(0);
+  });
+
+  it("[TC-PDFLOW-254] a failure edge takes it as it takes any failure", async () => {
+    const h = await harness();
+    const { runId } = await started(h, timedApproval({ timeLimitMinutes: 30 }, [{ id: "tell", type: "notify", config: { title: "Nobody answered" } }], [["ask", "tell", "failure"]]));
+    await h.pass(30 * MIN);
+    expect((await h.steps(runId)).get("ask")).toMatchObject({ status: "failed", code: "APPROVAL_TIMED_OUT" });
+    // Reached: with no notifier configured here, a notify step says so and is skipped.
+    expect((await h.steps(runId)).get("tell")).toMatchObject({ status: "skipped", code: "NOTIFIER_UNAVAILABLE" });
+    expect((await h.run(runId)).status).toBe("succeeded");
+  });
+});
+
+describe("[TC-PDFLOW-255] past its time limit an approval takes no answer; one written just before still counts", () => {
+  it("[TC-PDFLOW-255] refuses an answer once the limit passed, before and after the engine looks", async () => {
+    const h = await harness();
+    const { runId } = await started(h, timedApproval({ timeLimitMinutes: 30 }));
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    h.clock.now += 30 * MIN;
+    expect(await codeOf(h.service.decide(ORG, approval?.stepId ?? "", OWNER, "go"))).toBe("APPROVAL_TIMED_OUT");
+    // A caller that read the step before the limit is refused by the write itself.
+    const row = (await h.steps(runId)).get("ask") as WorkflowStep;
+    expect(await codeOf(h.engine.decide({ ...row, deadlineAt: new Date(h.clock.now + MIN) }, "go", { id: "owner", name: "Owner" }))).toBe("APPROVAL_TIMED_OUT");
+    expect((await h.steps(runId)).get("ask")?.decision).toBeNull();
+    await h.drain();
+    expect((await h.steps(runId)).get("ask")).toMatchObject({ status: "failed", code: "APPROVAL_TIMED_OUT" });
+    // Afterwards the person hears that it ran out of time, not that it is not there.
+    expect(await codeOf(h.service.decide(ORG, approval?.stepId ?? "", OWNER, "go"))).toBe("APPROVAL_TIMED_OUT");
+    expect(await codeOf(h.service.decide(ORG, approval?.stepId ?? "", MEMBER, "go"))).toBe("APPROVAL_NOT_FOUND");
+  });
+
+  it("[TC-PDFLOW-255] an answer written before the limit, after a look read the step, is taken", async () => {
+    const h = await harness();
+    const { runId } = await started(h, timedApproval({ timeLimitMinutes: 30 }, [{ id: "tell", type: "notify", config: { title: "Shipped" } }], [["ask", "tell", "go"]]));
+    const repo = h.db.getRepository(WorkflowStep);
+    const stale = (await h.steps(runId)).get("ask") as WorkflowStep;
+    h.clock.now += 30 * MIN - 1_000;
+    await h.engine.decide(stale, "go", { id: "owner", name: "Owner" });
+    h.clock.now += 1_000;
+    // The look read the step as it was before the answer.
+    const findOne = repo.findOne.bind(repo);
+    let served = false;
+    repo.findOne = (async (options: Parameters<typeof repo.findOne>[0]) => {
+      const where = options.where as Json;
+      if (!served && where?.id === stale.id) {
+        served = true;
+        return { ...(await findOne(options)), decision: null };
+      }
+      return findOne(options);
+    }) as typeof repo.findOne;
+    await h.engine.step({ stepId: stale.id });
+    repo.findOne = findOne;
+    expect(served).toBe(true);
+    expect((await h.steps(runId)).get("ask")).toMatchObject({ status: "succeeded", branch: "go" });
+  });
+});
+
+describe("[TC-PDNOTIFY-034] a reminder is the approval's notice again, to the same people, with the same buttons", () => {
+  const settle = (): Promise<void> => Bun.sleep(20);
+
+  it("[TC-PDNOTIFY-034] same event, audience, link and buttons; its own dedupe key; the link lives until the limit; nothing the run captured", async () => {
+    const h = await harness();
+    const { sent, notices } = noticesFor(h);
+    const { runId } = await started(h, definition(
+      [
+        { id: "cmd", type: "host.exec", config: { hostId: HOST, command: "make" } },
+        { id: "ask", type: "approval", config: { title: "Ship it?", message: "{{ nodes.cmd.output.stdout }}", timeLimitMinutes: 120, remindAfterMinutes: 30, options: [{ id: "go", label: "Ship" }, { id: "stop", label: "Hold" }] } },
+      ],
+      [["start", "cmd"], ["cmd", "ask"]],
+    ));
+    await h.answer(0, { exitCode: 0, stdout: "token=sk-live-456 build ok" });
+    await settle();
+    await h.pass(30 * MIN);
+    await settle();
+    const [first, reminder] = sent.filter((notice) => notice.event === "workflow.approval.requested");
+    expect(reminder).toBeDefined();
+    const stepId = (await h.steps(runId)).get("ask")?.id;
+    expect(reminder?.dedupeKey).toBe(`workflow.approval.requested:${stepId}:reminder:1`);
+    expect(first?.dedupeKey).toBe(`workflow.approval.requested:${stepId}`);
+    expect(reminder?.personal).toEqual(first?.personal);
+    expect(reminder?.path).toBe(first?.path);
+    expect(reminder?.actions).toEqual(first?.actions);
+    // Its buttons last until the approval stops waiting: 90 minutes left of 120.
+    expect(first?.actionTtlSeconds).toBe(120 * 60);
+    expect(reminder?.actionTtlSeconds).toBe(90 * 60);
+    expect(JSON.stringify(sent)).not.toContain("sk-live-456");
+    // A button on the reminder answers it as the first one's does.
+    const handler = notices.actionHandler();
+    expect(await handler.run({ userId: "owner", payload: reminder?.actions?.[0]?.payload, label: "Ship", via: "telegram" })).toBe("Chose Ship");
+    await h.drain();
+    expect((await h.run(runId)).status).toBe("succeeded");
+  });
+});
+
+describe("[TC-PDNOTIFY-035] a reminder has no button for an answer that grants, as the first notice has none", () => {
+  const settle = (): Promise<void> => Bun.sleep(20);
+
+  it("[TC-PDNOTIFY-035] only the answers that grant nothing are buttons, and it says where to choose the other", async () => {
+    const h = await grantHarness();
+    const { sent } = noticesFor(h, { owner: "ko-KR" });
+    await started(h, definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "ask", type: "approval", config: { title: "Push?", remindAfterMinutes: 30, options: [{ id: "ship", label: "Ship", grants: ["push-main"] }, { id: "stop", label: "Hold" }] } },
+      ],
+      [["start", "pick"], ["pick", "ask"]],
+    ), {}, PERSON);
+    await h.pass(30 * MIN);
+    await settle();
+    const reminder = sent.filter((notice) => notice.event === "workflow.approval.requested")[1];
+    expect(reminder?.title).toBe("Reminder 1 of 1: Flow: Push?");
+    expect(reminder?.actions?.map((action) => action.label)).toEqual(["Hold"]);
+    expect(reminder?.message).toContain("Answers that grant a permission are chosen on the run's page: Ship.");
+    expect(reminder?.localized.ko.message).toContain("권한을 주는 답은 실행 페이지에서 고릅니다: Ship.");
+  });
+});
+
+describe("[TC-PDNOTIFY-036] the start approval keeps its own seven days and sends no reminders", () => {
+  const settle = (): Promise<void> => Bun.sleep(20);
+
+  it("[TC-PDNOTIFY-036] one notice, then cancelled at seven days", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const hook = definition([{ id: "later", type: "delay", config: { ms: 1_000 } }], [["start", "later"]]);
+    (hook.nodes as Json[])[0] = { id: "start", type: "trigger.webhook", config: {}, position: at };
+    const workflow = await h.service.create(ORG, OWNER, hook);
+    const { token } = await h.service.rotateWebhook(ORG, workflow.id, OWNER);
+    const { run } = await h.service.receiveWebhook(token, new Headers(), "{}", async () => true);
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    expect(approval).toMatchObject({ kind: "start" });
+    expect(approval).not.toHaveProperty("timeLimit");
+    expect(approval).not.toHaveProperty("reminders");
+    for (let day = 0; day < 7; day++) {
+      h.clock.now += 24 * 60 * MIN;
+      await h.engine.sweep();
+      await h.drain();
+    }
+    await settle();
+    expect(sent.filter((notice) => notice.event === "workflow.approval.requested")).toHaveLength(1);
+    expect(await h.run(run.id)).toMatchObject({ status: "cancelled", code: "START_APPROVAL_EXPIRED" });
+  });
+});
+
+describe("[TC-PDFLOW-257] a paused run still reminds and still runs out of time; what follows starts on resume", () => {
+  const settle = (): Promise<void> => Bun.sleep(20);
+
+  it("[TC-PDFLOW-257] the reminder goes out and the step takes timeout while paused; the next step waits for resume", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const { runId } = await started(h, timedApproval({ timeLimitMinutes: 60, remindAfterMinutes: 30 }, [{ id: "later", type: "delay", config: { ms: 1_000 } }], [["ask", "later", "timeout"]]));
+    const run = await h.run(runId);
+    await h.service.pauseRun(ORG, runId, OWNER, run.revision);
+    await h.pass(30 * MIN);
+    await settle();
+    expect(sent.filter((notice) => notice.event === "workflow.approval.requested")).toHaveLength(2);
+    await h.pass(30 * MIN);
+    expect((await h.steps(runId)).get("ask")).toMatchObject({ status: "succeeded", branch: "timeout" });
+    expect((await h.steps(runId)).has("later")).toBe(false);
+    const paused = await h.run(runId);
+    expect(paused.status).toBe("paused");
+    await h.service.resumeRun(ORG, runId, OWNER, paused.revision);
+    await h.drain();
+    await h.pass(1_000);
+    expect((await h.steps(runId)).get("later")?.status).toBe("succeeded");
+    expect((await h.run(runId)).status).toBe("succeeded");
+  });
+});
+
+describe("[TC-PDFLOW-256] export and import keep an approval's time limit, reminders and timeout edge", () => {
+  it("[TC-PDFLOW-256] the exported document saves again as the same definition", async () => {
+    const h = await harness();
+    const raw = timedApproval({ timeLimitMinutes: 90, remindAfterMinutes: 30, remindEveryMinutes: 20, remindTimes: 2 }, [{ id: "tell", type: "notify", config: { title: "Nobody answered" } }], [["ask", "tell", "timeout"]]);
+    const saved = await h.service.create(ORG, OWNER, raw);
+    const exported = await h.service.definition(ORG, saved.id);
+    const ask = exported.nodes.find((node) => node.id === "ask");
+    expect(ask?.config).toMatchObject({ timeLimitMinutes: 90, remindAfterMinutes: 30, remindEveryMinutes: 20, remindTimes: 2 });
+    expect(exported.edges).toContainEqual(expect.objectContaining({ from: "ask", to: "tell", when: "timeout" }));
+    const imported = await h.service.create(ORG, OWNER, JSON.parse(JSON.stringify(exported)) as Json);
+    expect(await h.service.definition(ORG, imported.id)).toEqual(exported);
+  });
+});
+
+describe("[TC-PDNOTIFY-037] a button pressed after the time limit says nobody answered in time", () => {
+  it("[TC-PDNOTIFY-037] before and after the engine looks, in the presser's language, and chooses nothing", async () => {
+    const h = await harness();
+    const { sent, notices } = noticesFor(h, { owner: "ko-KR" });
+    const { runId } = await started(h, timedApproval({ timeLimitMinutes: 30 }, [{ id: "tell", type: "notify", config: { title: "Nobody answered" } }], [["ask", "tell", "timeout"]]));
+    await Bun.sleep(20);
+    const request = sent.find((notice) => notice.event === "workflow.approval.requested");
+    const press = () => notices.actionHandler().run({ userId: "owner", payload: request?.actions?.[0]?.payload, label: "Ship", via: "telegram" });
+    h.clock.now += 30 * MIN;
+    await expect(press()).rejects.toMatchObject({ code: "APPROVAL_TIMED_OUT", details: { reply: "정한 시간 안에 아무도 답하지 않아서 이제는 답할 수 없습니다." } });
+    await h.drain();
+    expect((await h.steps(runId)).get("ask")).toMatchObject({ branch: "timeout", decision: null });
+    await expect(press()).rejects.toMatchObject({ code: "APPROVAL_TIMED_OUT" });
+    expect((await h.steps(runId)).get("ask")?.decision).toBeNull();
+  });
+});

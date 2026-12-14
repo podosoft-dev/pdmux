@@ -38,11 +38,17 @@ const en = {
         message: "{workflow} is waiting for an answer: {options}.",
         messageOpen: "{workflow} is waiting for an answer. Open the run to answer it.",
       },
+      reminder: {
+        title: "Reminder {n} of {of}: {workflow}: {title}",
+        message: "{workflow} has waited {waited} for an answer: {options}.",
+        messageOpen: "{workflow} has waited {waited} for an answer. Open the run to answer it.",
+      },
       defaultTitle: "Approval",
       start: { title: "Start this run?", approve: "Start", reject: "Do not start" },
       decided: { title: "{workflow}: {person} chose {option}", message: "{person} chose {option} for {workflow}." },
       chose: "Chose {option}",
       ended: "This approval has already ended",
+      timedOut: "Nobody answered within this approval's time limit, so it takes no answer now",
       answered: "{person} already answered {option}",
       notAnOption: "That is not one of this approval's answers",
       onPage: "Answers that grant a permission are chosen on the run's page: {options}.",
@@ -118,6 +124,11 @@ const ko: NoticeCopy = {
         message: "{workflow} 워크플로가 답을 기다립니다: {options}.",
         messageOpen: "{workflow} 워크플로가 답을 기다립니다. 실행을 열어 답하세요.",
       },
+      reminder: {
+        title: "다시 알림({of}번 가운데 {n}번째): {workflow}: {title}",
+        message: "{workflow} 워크플로가 {waited} 동안 답을 기다렸습니다: {options}.",
+        messageOpen: "{workflow} 워크플로가 {waited} 동안 답을 기다렸습니다. 실행을 열어 답하세요.",
+      },
       defaultTitle: "승인",
       start: { title: "이 실행을 시작할까요?", approve: "시작", reject: "시작하지 않음" },
       decided: {
@@ -126,6 +137,7 @@ const ko: NoticeCopy = {
       },
       chose: "「{option}」(으)로 답했습니다.",
       ended: "이미 끝난 승인입니다.",
+      timedOut: "정한 시간 안에 아무도 답하지 않아서 이제는 답할 수 없습니다.",
       answered: "{person} 님이 이미 「{option}」(으)로 답했습니다.",
       notAnOption: "이 승인의 답이 아닙니다.",
       onPage: "권한을 주는 답은 실행 페이지에서 고릅니다: {options}.",
@@ -219,10 +231,15 @@ export function noticeLocale(tag: string | null | undefined): NoticeLocale {
  */
 export function resetsIn(ms: number, copy: NoticeCopy): string {
   if (ms < 60_000) return copy.usage.threshold.resetsSoon;
-  return fill(copy.usage.threshold.resets, { duration: durationText(Math.ceil(ms / 60_000), copy) });
+  return fill(copy.usage.threshold.resets, { duration: minutesText(Math.ceil(ms / 60_000), copy) });
 }
 
-function durationText(totalMinutes: number, copy: NoticeCopy): string {
+/** A span such as "2 h 15 min", rounded down to the minute, never below one minute. */
+export function durationText(ms: number, copy: NoticeCopy): string {
+  return minutesText(Math.max(1, Math.floor(ms / 60_000)), copy);
+}
+
+function minutesText(totalMinutes: number, copy: NoticeCopy): string {
   const days = Math.floor(totalMinutes / 1440);
   const hours = Math.floor((totalMinutes % 1440) / 60);
   const minutes = totalMinutes % 60;

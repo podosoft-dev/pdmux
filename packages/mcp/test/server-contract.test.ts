@@ -918,6 +918,17 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     expect(JSON.stringify(edit?.inputSchema)).toMatch(/config: \{ ALL the step's settings \}/);
   });
 
+  it("[TC-PDMCP-138] says an approval's time limit takes its timeout branch, chooses nothing, and takes no late answer", async () => {
+    const { client } = await connectFleet("operate");
+    const tools = (await client.listTools()).tools;
+    const said = (name: string): string => JSON.stringify(tools.find((tool) => tool.name === name));
+    expect(said("workflow_create")).toMatch(/timeLimitMinutes: when nobody answers in time it takes its timeout branch/);
+    expect(said("workflow_create")).toMatch(/never choosing an answer; with no such edge it fails with APPROVAL_TIMED_OUT/);
+    expect(said("workflow_create")).toMatch(/remindAfterMinutes, then every remindEveryMinutes, at most remindTimes \(1 to 10\)/);
+    expect(said("workflow_approvals_list")).toMatch(/with timeLimit true it then takes its timeout branch/);
+    expect(said("workflow_approval_decide")).toMatch(/Past its time limit an approval takes no answer \(APPROVAL_TIMED_OUT\)/);
+  });
+
   it("[TC-PDMCP-105] says a run that waits for its start approval waits for a person, and where", async () => {
     const { client } = await connectFleet("operate");
     const gated = body(await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "gated" } }));

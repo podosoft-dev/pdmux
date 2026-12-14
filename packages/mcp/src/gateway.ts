@@ -458,7 +458,11 @@ export interface WorkflowApprovalBrief {
   options: { id: string; label: string }[];
   ownerName: string;
   createdAt: string;
+  /** When it stops waiting: with `timeLimit` it then takes its `timeout` branch, otherwise it fails. */
   deadlineAt: string | null;
+  timeLimit?: true;
+  /** Reminders sent so far, of how many it sends at most. */
+  reminders?: { sent: number; of: number };
 }
 
 /**

@@ -7,7 +7,7 @@
  */
 import { approvalOptionLabel, approvalWords, HANDOFF_TYPE, handoffMessage, REPEAT_TYPE, sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
-import type { ApprovalOption, GrantSessionView, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
+import type { ApprovalOption, ApprovalRemindersView, GrantSessionView, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
 
 /** Runs that have not finished: the status tab lists these. */
 export const ACTIVE_RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
@@ -287,6 +287,8 @@ export interface PendingApproval {
   grantsTo?: GrantSessionView;
   createdAt: string;
   deadlineAt: string | null;
+  timeLimit?: true;
+  reminders?: ApprovalRemindersView;
 }
 
 /**
@@ -324,6 +326,50 @@ export function approvalOfStep(step: WorkflowStepView, run: Pick<WorkflowRunView
     ...(sessionOf(output.grantsTo) ? { grantsTo: sessionOf(output.grantsTo) as GrantSessionView } : {}),
     createdAt: step.createdAt,
     deadlineAt: step.deadlineAt,
+    ...(output.timeLimit === true ? { timeLimit: true as const } : {}),
+    ...(remindersOf(output) ? { reminders: remindersOf(output) as ApprovalRemindersView } : {}),
+  };
+}
+
+/** How many reminders an approval's step sent, of how many; null when it has none to send. */
+export function remindersOf(output: WorkflowStepView["output"]): ApprovalRemindersView | null {
+  const record = output?.reminders;
+  if (typeof record !== "object" || record === null) return null;
+  const { sent, of } = record as { sent?: unknown; of?: unknown };
+  return typeof sent === "number" && typeof of === "number" && Number.isInteger(sent) && Number.isInteger(of) && sent >= 0 && of > 0 ? { sent, of } : null;
+}
+
+export interface ApprovalTimeCopy {
+  /** `{time}`: when an approval without its own time limit fails unanswered. */
+  expires: string;
+  /** `{time}`: when an approval with a time limit stops waiting and goes on without an answer. */
+  waitsUntil: string;
+  /** `{sent}`, `{of}`: the reminders that went out. */
+  remindersSent: string;
+  /** Nobody answered within the time limit: no answer was chosen. */
+  timedOut: string;
+}
+
+/**
+ * The quiet lines under an approval's question: until when an answer is awaited, and how many
+ * reminders went out once any did. `time` formats an instant in the site's time zone.
+ */
+export function approvalWaitNotes(approval: Pick<PendingApproval, "deadlineAt" | "timeLimit" | "reminders">, copy: ApprovalTimeCopy, time: (iso: string) => string): string[] {
+  const notes: string[] = [];
+  if (approval.deadlineAt) notes.push(fmt(approval.timeLimit ? copy.waitsUntil : copy.expires, { time: time(approval.deadlineAt) }));
+  if (approval.reminders && approval.reminders.sent > 0) notes.push(fmt(copy.remindersSent, { sent: approval.reminders.sent, of: approval.reminders.of }));
+  return notes;
+}
+
+/**
+ * What an approval's time settings did, as the run's record says it: the reminders that went out,
+ * and that it ran out of time. Nothing for a step that did neither.
+ */
+export function approvalTimeText(output: WorkflowStepView["output"], copy: ApprovalTimeCopy): { reminded: string | null; timedOut: string | null } {
+  const reminders = remindersOf(output);
+  return {
+    reminded: reminders && reminders.sent > 0 ? fmt(copy.remindersSent, { sent: reminders.sent, of: reminders.of }) : null,
+    timedOut: output?.timedOut === true ? copy.timedOut : null,
   };
 }
 
