@@ -3551,3 +3551,43 @@ describe("[TC-PDFLOW-098] a run takes a default branch as it takes a drawn edge"
     expect((await waiting.steps(waitRun)).get("wait")?.status).toBe("waiting");
   });
 });
+
+describe("[TC-PDFLOW-124] an issue step stores a well-formed answer, and a store that refuses it ends the step", () => {
+  const github = (): ResolvedConnection => connection("github", "https://api.github.com", { methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github", internal: false });
+  // An issue whose title ends in half of an emoji, as text cut by a unit count would.
+  const ISSUE = { number: 5, title: "Crash \ud83d", body: "ok", html_url: "https://github.com/acme/app/issues/5", labels: [], state: "open", user: { login: "octo" } };
+  const tracker = async () => ({ status: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify([ISSUE])), truncated: false, address: "203.0.113.1" });
+  const find = (): Json => definition([{ id: "find", type: "issue.find", config: { connection: "github", project: "acme/app" } }], [["start", "find"]]);
+
+  it("[TC-PDFLOW-124] replaces a lone surrogate in what a tracker said before it is stored", async () => {
+    const h = await httpHarness([github()], tracker);
+    const { runId } = await started(h, find());
+    await settleHttp(h);
+    await Bun.sleep(20);
+    const step = (await h.steps(runId)).get("find");
+    expect(step?.status).toBe("succeeded");
+    expect((step?.output as { title: string }).title).toBe("Crash \ufffd");
+  });
+
+  it("[TC-PDFLOW-125] a store that throws ends the step as ISSUE_RESULT_UNSTORABLE at once, not at its deadline", async () => {
+    const h = await httpHarness([github()], tracker);
+    const steps = h.db.getRepository(WorkflowStep);
+    const update = steps.update.bind(steps);
+    let thrown = false;
+    const refused = spyOn(steps, "update").mockImplementation(((criteria: unknown, patch: Record<string, unknown>) => {
+      // The way PostgreSQL refuses a half pair: only the write that carries an answer fails, once.
+      if (patch.output && typeof patch.output === "object" && "result" in patch.output && "output" in (patch.output as { result: object }).result && !thrown) {
+        thrown = true;
+        throw new Error("Unicode low surrogate must follow a high surrogate");
+      }
+      return update(criteria as never, patch as never);
+    }) as never);
+    const { runId } = await started(h, find());
+    await settleHttp(h);
+    await Bun.sleep(20);
+    const step = (await h.steps(runId)).get("find");
+    refused.mockRestore();
+    expect(step).toMatchObject({ status: "failed", code: "ISSUE_RESULT_UNSTORABLE" });
+    expect((await h.run(runId)).status).toBe("failed");
+  });
+});

@@ -44,6 +44,7 @@ import type { AutomationSlots } from "../automation/automation-slots";
 import type { DispatchAction, DispatchBackend, DispatchTarget, SessionDispatchService } from "../automation/session-dispatch.service";
 import { isFinal, sessionKeyOf } from "../automation/session-dispatch.service";
 import type { DispatchRequest, SessionDispatch } from "../automation/session-dispatch.entity";
+import { wellFormedDeep } from "../common/text-cut";
 import { AppException } from "../common/app-exception";
 import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { hostAiFacts } from "../hosts/host-ai-facts";
@@ -2462,6 +2463,20 @@ export class WorkflowEngine {
     return { kind: "wait", wakeKind: "http", wakeKey: requestId, deadlineAt: this.date(timeoutMs * 5 + HTTP_GRACE_MS) };
   }
 
+  /** Stores an issue step's answer; if the store refuses it, stores a failure in its place. Returns what was stored. */
+  private async storeIssueResult(stepId: string, requestId: string, request: Record<string, unknown>, result: Record<string, unknown>): Promise<Record<string, unknown>> {
+    try {
+      const stored = wellFormedDeep({ request, result });
+      await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: stored, updatedAt: this.date() });
+      return result;
+    } catch (error: unknown) {
+      this.logger.warn(`Store issue result failed step=${stepId}: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`);
+      const refused = { code: "ISSUE_RESULT_UNSTORABLE", message: "The tracker's answer could not be stored", retry: "never", status: null };
+      await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: { request: wellFormedDeep(request), result: refused }, updatedAt: this.date() });
+      return refused;
+    }
+  }
+
   private async finishIssue(
     run: WorkflowRun,
     stepId: string,
@@ -2478,7 +2493,9 @@ export class WorkflowEngine {
     } else {
       result = { code: "ISSUE_TRACKER_FAILED", message: (outcome.error instanceof Error ? outcome.error.message : String(outcome.error)).slice(0, 512), retry: "policy", status: null };
     }
-    await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: { request, result }, updatedAt: this.date() });
+    // ⚠ WHAT IS STORED IS WELL-FORMED, AND A REFUSAL TO STORE IS A RESULT: a tracker's text can hold half of a
+    // surrogate pair, which jsonb refuses; a throw here would leave the step waiting out its deadline unconfirmed.
+    result = await this.storeIssueResult(stepId, requestId, request, result);
     // ⚠ IDS AND CODES ONLY, as for a request: the issue's words are the tracker's to keep.
     this.deps.audit({
       action: "workflow.issue",

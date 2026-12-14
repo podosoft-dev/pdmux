@@ -10,6 +10,7 @@ import {
   type MuxSession,
   type UpdateStatus,
 } from "@pdmux/protocol";
+import { cutText } from "../common/text-cut";
 import { normalizeAccountLabels, withAccounts } from "@pdmux/core";
 import type { Host } from "./host.entity";
 import type { HostService, ProbeKind } from "./host-service.entity";
@@ -276,13 +277,7 @@ function browserAsk(ask: Record<string, unknown>): Record<string, unknown> {
   const text = typeof ask.text === "string" ? ask.text : "";
   const questions = Array.isArray(ask.questions) ? ask.questions : [];
   if (questions.length === 0 && text.length <= BROWSER_ASK_TEXT_MAX) return ask;
-  // Cut on a code point, never inside a surrogate pair.
-  let cut = "";
-  for (const char of text) {
-    if (cut.length + char.length > BROWSER_ASK_TEXT_MAX) break;
-    cut += char;
-  }
-  return { ...ask, text: cut, questions: [], truncated: true };
+  return { ...ask, text: cutText(text, BROWSER_ASK_TEXT_MAX).text, questions: [], truncated: true };
 }
 
 /**

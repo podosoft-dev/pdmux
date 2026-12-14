@@ -8,6 +8,7 @@
  * - Closing takes a reason: `closed` is completed, `closed:not_planned` is not planned.
  *   https://docs.github.com/en/rest/issues/issues
  */
+import { cutText } from "../common/text-cut";
 import { GITHUB_ISSUE_STATUSES, GITHUB_REPO_PATTERN, ISSUE_BODY_MAX, parseIssueKey, type TrackedIssue } from "@pdmux/core";
 import { isRecord, stringOf, TrackerFailure, type IssueChange, type IssueQuery, type IssueTrackerClient, type IssueUpdateResult, type TrackerAnswer, type TrackerCall } from "./tracker";
 
@@ -24,7 +25,7 @@ function issueOf(owner: string, repo: string, item: Record<string, unknown>): Tr
     key: `${owner}/${repo}#${number}`,
     number,
     title: stringOf(item.title),
-    body: body.slice(0, ISSUE_BODY_MAX),
+    body: cutText(body, ISSUE_BODY_MAX).text,
     bodyTruncated: body.length > ISSUE_BODY_MAX,
     url: stringOf(item.html_url) || null,
     labels,

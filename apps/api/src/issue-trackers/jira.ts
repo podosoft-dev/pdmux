@@ -13,6 +13,7 @@
  * - Labels are added and removed with `update` verbs, without reading them first; Jira
  *   refuses a label holding a space.
  */
+import { cutText } from "../common/text-cut";
 import { ISSUE_BODY_MAX, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedIssue } from "@pdmux/core";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { adfFromText, textFromAdf, wikiFromText } from "./jira-document";
@@ -60,7 +61,7 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
       key,
       number: null,
       title: stringOf(fields.summary),
-      body: description.slice(0, ISSUE_BODY_MAX),
+      body: cutText(description, ISSUE_BODY_MAX).text,
       bodyTruncated: description.length > ISSUE_BODY_MAX,
       url: browse(key),
       labels: Array.isArray(fields.labels) ? fields.labels.filter((label): label is string => typeof label === "string") : [],

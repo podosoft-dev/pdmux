@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `issue.find` no longer cuts a tracker's text inside a character: text is cut on whole characters, a half of one is replaced before a step's output is stored (PostgreSQL refuses it, and the step waited out its deadline), and a step whose output still cannot be stored ends at once as `ISSUE_RESULT_UNSTORABLE`.
 - Work claims: a session can say which repository, issue, branch, paths and stage it is working
   on (`PUT /claims`, MCP `claim_set`), and pdmux shows where two sessions' paths can touch the
   same file, on the home page and as the `claim.overlap` notification. A claim is a signal, not a
