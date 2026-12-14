@@ -591,7 +591,7 @@ describe("[TC-PDFLOW-300] the server places a workflow built from the newer kind
       const card = boxes.get(id)!;
       expect(card.x >= frame.x && card.y >= frame.y && card.x + card.width <= frame.x + frame.width && card.y + card.height <= frame.y + frame.height, `${id} is outside its frame`).toBe(true);
     }
-    expect(stored.nodes.map((node) => node.position)).toEqual(stored.nodes.map((node) => layoutPositions(stored).get(node.id)));
+    expect(Object.fromEntries(stored.nodes.map((node) => [node.id, node.position]))).toEqual(Object.fromEntries(layoutPositions(stored)));
   });
 });
 

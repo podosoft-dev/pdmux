@@ -2557,7 +2557,8 @@
       "skipped": "건너뜀",
       "cancelled": "취소됨",
       "needs-attention": "확인 필요",
-      "handed-over": "사람에게 넘김"
+      "handed-over": "사람에게 넘김",
+      "out-of-passes": "횟수를 다 쓰면"
     },
     "elapsed": {
       "seconds": "{s}초",

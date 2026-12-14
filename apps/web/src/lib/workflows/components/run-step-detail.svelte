@@ -107,7 +107,7 @@
   {:else}
     <div class="flex min-w-0 flex-wrap items-center gap-2">
       <h2 class="min-w-0 truncate text-sm font-medium" title={title}>{title}</h2>
-      {#if step}<StepStatus status={stepShownStatus(step.status, step.nodeType)} />{/if}
+      {#if step}<StepStatus status={stepShownStatus(step.status, step.nodeType, step.branch)} />{/if}
       {#if elapsed !== null}<span class="text-muted-foreground text-xs tabular-nums" data-testid="workflow-step-elapsed">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
     </div>
     {#if !step}

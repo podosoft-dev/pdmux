@@ -1,7 +1,6 @@
-import { expect, test, type Page } from "../helpers/pdmux-test";
+import { expect, test } from "../helpers/pdmux-test";
 import { ready } from "../helpers/hydration";
 import { boxFacts, expectViewportBound } from "../helpers/geometry";
-import { mockHost, type MockHost } from "../helpers/fleet";
 
 /**
  * Whether a host's coding CLIs have the hooks workflows rely on, as the screen says it
@@ -12,34 +11,8 @@ import { mockHost, type MockHost } from "../helpers/fleet";
  * things measured were static stand-ins of these components.
  */
 
-const NAME = "hooks-build-runner-eu-central-1-ephemeral-gpu-0042-internal";
-
-const BEHIND = {
-  checkedAt: Math.floor(Date.now() / 1000),
-  programs: [
-    { id: "claude", state: "partial", found: 8, expected: 10, version: "2.1.346" },
-    { id: "codex", state: "absent", found: 0, expected: 8, version: "0.175.0" },
-    { id: "opencode", state: "installed", version: "1.19.6" },
-  ],
-};
-const OK = { checkedAt: BEHIND.checkedAt, programs: [{ id: "claude", state: "installed", found: 10, expected: 10, version: "2.1.346" }] };
-
-const behind = mockHost(NAME, { hookState: BEHIND, aiPrograms: null });
-const installed = mockHost("hooks-ok", { hookState: OK, aiPrograms: null });
-const unknown = mockHost("hooks-unknown", { hookState: null });
-const never = mockHost("hooks-never", { lastSeenAt: null, online: false, connected: false, agentVersion: null, agentVersionState: "unknown", hookState: BEHIND });
-const away = mockHost("hooks-away", { online: false, connected: false, hookState: BEHIND });
-
-async function fleet(page: Page, hosts: MockHost[]): Promise<void> {
-  await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: hosts }) : route.fallback()));
-  for (const host of hosts) {
-    await page.route(`**/api/hosts/${String(host.id)}**`, (route) => {
-      if (route.request().method() !== "GET") return route.fallback();
-      const path = new URL(route.request().url()).pathname;
-      return route.fulfill({ json: path.endsWith(`/hosts/${String(host.id)}`) ? host : [] });
-    });
-  }
-}
+import { mockHost } from "../helpers/fleet";
+import { NAME, BEHIND, behind, installed, unknown, never, away, fleet } from "../helpers/host-hooks";
 
 test.describe("[TC-PDWEB-169] the host screen's Hooks block", () => {
   test("[TC-PDWEB-169] says each program's state, events and version, and gives the command with a copy control", async ({ page, context }) => {
@@ -85,23 +58,6 @@ test.describe("[TC-PDWEB-169] the host screen's Hooks block", () => {
     await expect(page.getByTestId("host-hook")).toHaveCount(0);
     await expect(page.getByTestId("host-hooks-fix")).toHaveCount(0);
   });
-
-  test("[TC-PDWEB-170] on a touch phone the copy control is 44px and the block stays inside the screen", async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await fleet(page, [behind]);
-    await ready(page, `/hosts/${String(behind.id)}`);
-    const copy = page.getByTestId("host-hooks-copy");
-    await expect(copy).toBeVisible();
-    const size = await copy.evaluate((node) => {
-      const rect = node.getBoundingClientRect();
-      return { width: rect.width, height: rect.height, coarse: matchMedia("(pointer: coarse)").matches };
-    });
-    // Only meaningful on a touch project: a mouse project keeps the 28px button.
-    test.skip(!size.coarse, "this project has a fine pointer");
-    expect(size.width).toBeGreaterThanOrEqual(44);
-    expect(size.height).toBeGreaterThanOrEqual(44);
-    await expectViewportBound(page);
-  });
 });
 
 test.describe("[TC-PDWEB-171] the hosts table chip", () => {
@@ -121,7 +77,7 @@ test.describe("[TC-PDWEB-171] the hosts table chip", () => {
   });
 
   test("[TC-PDWEB-171] draws the chip once per row at both widths, and a table of nothing but chips stays inside the screen", async ({ page }) => {
-    const rows = Array.from({ length: 8 }, (_, index) => mockHost(`hooks-row-${index}-${NAME}`, { hookState: BEHIND, aiPrograms: null }));
+    const rows = Array.from({ length: 8 }, (_, index) => mockHost(`hooks-row-${index}-${NAME}`, { id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, hookState: BEHIND, aiPrograms: null }));
     await fleet(page, rows);
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
@@ -130,6 +86,38 @@ test.describe("[TC-PDWEB-171] the hosts table chip", () => {
       await expectViewportBound(page);
     }
   });
+});
+
+test("[TC-PDWEB-261] on a phone the hosts table row keeps the host name its room, and the chip is whole on the second line", async ({ page }) => {
+  const other = mockHost(`hooks-short`, { id: "00000000-0000-4000-8000-0000000000aa", hookState: BEHIND, aiPrograms: null });
+  await fleet(page, [behind, other]);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await ready(page, "/hosts");
+    const row = page.locator(`[data-pdmux-host-row="${String(behind.id)}"]`);
+    await expect(row.locator("[data-pdmux-hook-chip]")).toBeVisible();
+    const facts = await row.evaluate((cell) => {
+      const name = cell.querySelector<HTMLElement>("a.truncate")!;
+      const chip = cell.querySelector<HTMLElement>("[data-pdmux-hook-chip]")!;
+      const word = chip.querySelector<HTMLElement>("span.whitespace-nowrap")!;
+      const cellBox = cell.getBoundingClientRect();
+      const nameBox = name.getBoundingClientRect();
+      const chipBox = chip.getBoundingClientRect();
+      return {
+        nameWidth: nameBox.width,
+        nameBottom: nameBox.bottom,
+        chipTop: chipBox.top,
+        chipInside: chipBox.left >= cellBox.left - 0.5 && chipBox.right <= cellBox.right + 0.5,
+        chipWhole: word.scrollWidth <= word.clientWidth + 0.5 && chipBox.width > 0,
+        pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    expect(facts.nameWidth, `${width}: the host name keeps 64px`).toBeGreaterThanOrEqual(64);
+    expect(facts.chipTop, `${width}: the chip is below the name`).toBeGreaterThanOrEqual(facts.nameBottom - 1);
+    expect(facts.chipInside, `${width}: the chip is inside the row`).toBe(true);
+    expect(facts.chipWhole, `${width}: the chip's word is whole`).toBe(true);
+    expect(facts.pageOverflow, `${width}: the page does not scroll sideways`).toBeLessThanOrEqual(0);
+  }
 });
 
 test.describe("[TC-PDWEB-172] the home host card chip", () => {

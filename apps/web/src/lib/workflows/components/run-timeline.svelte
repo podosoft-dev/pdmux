@@ -127,7 +127,7 @@
             {#if step.carriedFromRunId}
               <span class="text-muted-foreground shrink-0 text-2xs" title={copy.runView.carriedMark} data-testid="workflow-timeline-carried">{copy.runView.carried}</span>
             {:else if elapsed !== null}<span class="text-muted-foreground shrink-0 text-2xs tabular-nums">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
-            <StepStatus status={stepShownStatus(step.status, step.nodeType)} />
+            <StepStatus status={stepShownStatus(step.status, step.nodeType, step.branch)} />
           </Button>
           {#if inner.length > 0}
             <ol class="text-muted-foreground ms-[4.5rem] grid min-w-0 gap-0.5 border-s ps-2 text-2xs" data-testid="workflow-timeline-actions" aria-label={copy.runView.task.actions}>

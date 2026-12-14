@@ -175,7 +175,7 @@
       const pass = repeatPassOf(latest.get(node.id));
       out.set(node.id, {
         ...(pass ? { pass } : {}),
-        status: state ? stepShownStatus(state.status, node.type) : null,
+        status: state ? stepShownStatus(state.status, node.type, latest.get(node.id)?.branch) : null,
         elapsed: state?.elapsedMs == null ? null : formatElapsed(state.elapsedMs, copy.elapsed),
         changed: changed.has(node.id),
         carried: Boolean(latest.get(node.id)?.carriedFromRunId),

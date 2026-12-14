@@ -9,6 +9,7 @@ import CircleXIcon from "@lucide/svelte/icons/circle-x";
 import ClockIcon from "@lucide/svelte/icons/clock";
 import HourglassIcon from "@lucide/svelte/icons/hourglass";
 import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
+import RepeatIcon from "@lucide/svelte/icons/repeat";
 import SkipForwardIcon from "@lucide/svelte/icons/skip-forward";
 import UserCheckIcon from "@lucide/svelte/icons/user-check";
 
@@ -33,6 +34,8 @@ const STATUS_ICONS: Readonly<Record<string, LucideIcon>> = {
   paused: CirclePauseIcon,
   // Drawn as the hand-over node is (`node-icons.ts`).
   "handed-over": HandHelpingIcon,
+  // A repeat group that left by its out-of-passes branch: the group's own icon, not a tick.
+  "out-of-passes": RepeatIcon,
 };
 
 export function statusIcon(status: string): LucideIcon {

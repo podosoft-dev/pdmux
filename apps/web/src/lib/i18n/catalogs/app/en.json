@@ -2557,7 +2557,8 @@
       "skipped": "Skipped",
       "cancelled": "Cancelled",
       "needs-attention": "Needs attention",
-      "handed-over": "Handed over"
+      "handed-over": "Handed over",
+      "out-of-passes": "When out of passes"
     },
     "elapsed": {
       "seconds": "{s}s",

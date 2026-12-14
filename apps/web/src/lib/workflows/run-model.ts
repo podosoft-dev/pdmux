@@ -44,8 +44,12 @@ export function stepTone(status: string | undefined): "active" | "bad" | "done" 
  * The status word a step is drawn with. A hand-over step that ran says what it did, the run's
  * own word, rather than "succeeded": its card, its timeline row and its detail agree with the run.
  */
-export function stepShownStatus(status: string, nodeType: string | undefined): string {
-  return nodeType === HANDOFF_TYPE && status === "succeeded" ? "handed-over" : status;
+export function stepShownStatus(status: string, nodeType: string | undefined, branch?: string | null): string {
+  if (nodeType === HANDOFF_TYPE && status === "succeeded") return "handed-over";
+  // A repeat group that left by its out-of-passes branch did not succeed at what it repeated: it says so, in the
+  // branch's own word. The run's state, not this chip, is what calls a person.
+  if (nodeType === REPEAT_TYPE && status === "succeeded" && branch === "exhausted") return "out-of-passes";
+  return status;
 }
 
 /** A repeat group's pass and its most passes, from its step's output; null for any other step. */
