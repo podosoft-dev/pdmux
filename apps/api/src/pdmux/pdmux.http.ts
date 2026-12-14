@@ -100,6 +100,14 @@ function requireFilePath(path: string): string {
 }
 
 /**
+ * `?root=temp` on a read: `path` is an absolute path under the host's temporary folder, as a resolve
+ * answer's `temp` named it. Only the two reading routes take it; any other value is the home.
+ */
+function fileRoot(value: unknown): boolean {
+  return value === "temp";
+}
+
+/**
  * `?session=<ref>&path=<p1>&path=<p2>…` for the resolve route.
  *
  * Read from the raw search parameters because `path` repeats, and a query parser
@@ -164,6 +172,7 @@ function fileDownload(
   hostId: string,
   path: string,
   inline: boolean,
+  temp: boolean,
 ): Promise<Response> {
   return (async () => {
     const scope = resolveScopeId(session);
@@ -176,7 +185,7 @@ function fileDownload(
     const requestedEnd = requested?.[2] ? Number(requested[2]) : null;
     const firstLength = requestedEnd !== null && Number.isSafeInteger(requestedEnd) && requestedEnd >= from
       ? Math.min(FS_CHUNK_BYTES, requestedEnd - from + 1) : FS_CHUNK_BYTES;
-    const first = await services.agentFiles.chunk(scope, hostId, clean, from, firstLength);
+    const first = await services.agentFiles.chunk(scope, hostId, clean, from, firstLength, temp);
     if (first.error) throw new AppException("FILE_READ_FAILED", first.error, 502);
     const range = fileRange(request.headers.get("range"), first.size);
     if (!range) return new Response(null, { status: 416, headers: { "content-range": `bytes */${first.size}`, "accept-ranges": "bytes" } });
@@ -190,7 +199,7 @@ function fileDownload(
       async pull(controller): Promise<void> {
         if (stopped || offset > range.end) { stop(); controller.close(); return; }
         try {
-          const current = slice ?? await services.agentFiles.chunk(scope, hostId, clean, offset, Math.min(FS_CHUNK_BYTES, range.end - offset + 1));
+          const current = slice ?? await services.agentFiles.chunk(scope, hostId, clean, offset, Math.min(FS_CHUNK_BYTES, range.end - offset + 1), temp);
           slice = null;
           if (stopped) { controller.close(); return; }
           if (current.error) throw new Error(current.error);
@@ -833,7 +842,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .get("/hosts/:hostId/files/content", async ({ request, params, query }) => {
       const session = await sessionFor(services, request);
-      return services.agentFiles.read(resolveScopeId(session), params.hostId, requireFilePath(stringValue(query.path)));
+      return services.agentFiles.read(resolveScopeId(session), params.hostId, requireFilePath(stringValue(query.path)), fileRoot(query.root));
     })
     .get("/hosts/:hostId/files/resolve", async ({ request, params }) => {
       const session = await sessionFor(services, request);
@@ -842,7 +851,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .get("/hosts/:hostId/files/download", async ({ request, params, query }) => {
       const session = await sessionFor(services, request);
-      return fileDownload(services, request, session, params.hostId, stringValue(query.path), query.inline === "1");
+      return fileDownload(services, request, session, params.hostId, stringValue(query.path), query.inline === "1", fileRoot(query.root));
     })
     .post("/hosts/:hostId/files/upload", async ({ request, params, query }) => {
       const session = await sessionFor(services, request);

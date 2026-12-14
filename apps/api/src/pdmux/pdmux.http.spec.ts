@@ -347,19 +347,37 @@ describe("PDMUX HTTP boundary", () => {
 
   it("[TC-PDFILE-040] resolves printed paths in the caller's scope, every repeated path in order", async () => {
     const resolve = mock(async (_scope: string, _host: string, _session: string, paths: readonly string[]) =>
-      paths.map((path) => ({ path, file: path === "a.ts" ? "work/a.ts" : null })));
+      paths.map((path) => ({ path, file: path === "a.ts" ? "work/a.ts" : null, temp: path === "/tmp/s/b.md" ? path : null })));
     const member: AuthSession = { user: { id: "user-2", role: "user", name: "U", email: "u@example.com" }, session: { activeOrganizationId: "org-9" } };
     const app = application({ agentFiles: { resolve } as unknown as PdmuxServices["agentFiles"] }, member);
     const response = await app.handle(new Request(
-      "http://localhost/hosts/host-1/files/resolve?session=%243&path=a.ts&path=%2Fetc%2Fpasswd&path=%E2%80%A6%2F%ED%95%9C.md",
+      "http://localhost/hosts/host-1/files/resolve?session=%243&path=a.ts&path=%2Fetc%2Fpasswd&path=%E2%80%A6%2F%ED%95%9C.md&path=%2Ftmp%2Fs%2Fb.md",
     ));
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ entries: [
-      { path: "a.ts", file: "work/a.ts" },
-      { path: "/etc/passwd", file: null },
-      { path: "\u2026/\ud55c.md", file: null },
+      { path: "a.ts", file: "work/a.ts", temp: null },
+      { path: "/etc/passwd", file: null, temp: null },
+      { path: "\u2026/\ud55c.md", file: null, temp: null },
+      { path: "/tmp/s/b.md", file: null, temp: "/tmp/s/b.md" },
     ] });
-    expect(resolve).toHaveBeenCalledWith("org-9", "host-1", "$3", ["a.ts", "/etc/passwd", "\u2026/\ud55c.md"]);
+    expect(resolve).toHaveBeenCalledWith("org-9", "host-1", "$3", ["a.ts", "/etc/passwd", "\u2026/\ud55c.md", "/tmp/s/b.md"]);
+  });
+
+  it("[TC-PDWEB-157] reads under the temporary folder only when the request says root=temp", async () => {
+    const read = mock(async (_scope: string, _host: string, path: string, _temp?: boolean) => ({ path, lines: ["x"], binary: false, truncated: false, bytes: 1, error: null }));
+    const chunk = mock(async (_scope: string, _host: string, _path: string, _offset: number, _length: number, _temp?: boolean) => ({
+      data: Buffer.from("ab").toString("base64"), size: 2, eof: true, error: null,
+    }));
+    const app = application({ agentFiles: { read, chunk } as unknown as PdmuxServices["agentFiles"] });
+    await app.handle(new Request("http://localhost/hosts/host-1/files/content?path=%2Ftmp%2Fs%2Fa.md&root=temp"));
+    await app.handle(new Request("http://localhost/hosts/host-1/files/content?path=a.md"));
+    await app.handle(new Request("http://localhost/hosts/host-1/files/content?path=a.md&root=elsewhere"));
+    expect(read.mock.calls.map((call) => [call[2], call[3]])).toEqual([["/tmp/s/a.md", true], ["a.md", false], ["a.md", false]]);
+    const download = await app.handle(new Request("http://localhost/hosts/host-1/files/download?path=%2Ftmp%2Fs%2Fa.md&root=temp&inline=1"));
+    expect(download.status).toBe(200);
+    expect(chunk.mock.calls[0]?.[5]).toBe(true);
+    await app.handle(new Request("http://localhost/hosts/host-1/files/download?path=a.md"));
+    expect(chunk.mock.calls[1]?.[5]).toBe(false);
   });
 
   it("[TC-PDFILE-040] refuses a resolve with no session, no path, or past the caps, without asking the host", async () => {

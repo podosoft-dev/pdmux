@@ -530,13 +530,25 @@ A terminal asks which of the paths a program printed are files the files view ca
 
 ```
 server -> agent   { type: 'fsResolve',  requestId, session, paths[] }
-agent  -> server  { type: 'fsResolved', resolved: { requestId, entries: [{ path, file }] } }
+agent  -> server  { type: 'fsResolved', resolved: { requestId, entries: [{ path, file, temp }] } }
 ```
 
 `session` is the reference a terminal pane attaches with: a native session id (a UUID) or a
 tmux session id (`$3`). A session name is not accepted. `paths` are the candidates as printed,
 1 to `FS_RESOLVE_CAPS.maxPaths` (8), each up to `maxPathChars` (512). The answer has one entry
 per path, in order; `file` is the home-relative path `fsRead` accepts, or `null`.
+
+⚠ **`temp` IS ADDITIVE AND OPTIONAL (default `null`).** An absolute path outside the home that
+is the agent user's own regular file under the system temporary folder is answered with
+`file: null` and `temp: <the cleaned absolute path>`. It is a separate field, and `file` stays
+`null`, so a server that does not know `temp` strips it and reads "not a file": an older server
+with a newer agent draws no link. To read it, `fsRead` and `fsGet` carry `temp: true` (default
+`false`) and then address `path` as that absolute path under the temporary folder; no other
+frame takes the flag. A newer server with an older agent never sees `temp`, and an older agent
+ignores a `temp` it does not know and would read the path as home-relative, which refuses an
+absolute path, so nothing opens. The agent's rules are in `AGENT_GO.md` (the temporary folder);
+`"tempFiles": false` in its config turns the answer off. HTTP: `GET .../files/content` and
+`GET .../files/download` take `root=temp` for the flag; any other value is the home.
 
 ⚠ **THE ONE FILES REQUEST WHOSE PATHS ARE NOT HOME-RELATIVE.** A program prints paths
 relative to where it runs, which only the host knows. The agent reads a relative candidate

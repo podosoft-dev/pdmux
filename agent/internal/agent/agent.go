@@ -177,6 +177,9 @@ type Options struct {
 	Activity *activity.Observer
 	// DispatchOff refuses dispatch frames: the host's own config said so.
 	DispatchOff bool
+	// TempFilesOff stops resolving and reading files under the system temporary
+	// folder: the host's own config said so.
+	TempFilesOff bool
 	// Programs looks for the installed AI CLIs (activity.FindInstalled). nil
 	// reports none — the key stays out of hello and heartbeat — which is what a
 	// spec wants: a look runs the real host's login shell.
@@ -235,8 +238,10 @@ type Agent struct {
 	dispatchSlots chan struct{}
 	dispatchLocks sessionLocks
 	dispatchOff   bool
-	activity      *activity.Observer
-	nativeClient  *nativeSession.Client
+	// temp is read-only access to the agent user's own files under the temporary folder; nil when off or unavailable.
+	temp         *fs.Temp
+	activity     *activity.Observer
+	nativeClient *nativeSession.Client
 	// notices wait here for a heartbeat (notices.go); noticeReader reads the
 	// native helpers' and tmuxBells watches tmux's bell flags.
 	notices      noticeQueue
@@ -336,6 +341,7 @@ func New(options Options) *Agent {
 		execPathReady:    make(chan struct{}),
 		dispatchSlots:    make(chan struct{}, dispatchSlots),
 		dispatchOff:      options.DispatchOff,
+		temp:             tempFor(options),
 		activity:         options.Activity,
 		nativeClient:     options.NativeSessions,
 		findPrograms:     options.Programs,
@@ -677,14 +683,14 @@ func (a *Agent) onDownstream(frame protocol.DownstreamFrame) {
 		id, path := f.RequestID, f.Path
 		a.spawnPass("fsList", func(ctx context.Context) { a.fsListPass(ctx, id, path) })
 	case *protocol.FsReadFrame:
-		id, path := f.RequestID, f.Path
-		a.spawnPass("fsRead", func(ctx context.Context) { a.fsReadPass(ctx, id, path) })
+		id, path, temp := f.RequestID, f.Path, f.Temp
+		a.spawnPass("fsRead", func(ctx context.Context) { a.fsReadPass(ctx, id, path, temp) })
 	case *protocol.FsResolveFrame:
 		id, session, paths := f.RequestID, f.Session, slices.Clone(f.Paths)
 		a.spawnPass("fsResolve", func(ctx context.Context) { a.fsResolvePass(ctx, id, session, paths) })
 	case *protocol.FsGetFrame:
-		id, path, offset, length := f.RequestID, f.Path, f.Offset, f.Length
-		a.spawnPass("fsGet", func(ctx context.Context) { a.fsGetPass(ctx, id, path, offset, length) })
+		id, path, offset, length, temp := f.RequestID, f.Path, f.Offset, f.Length, f.Temp
+		a.spawnPass("fsGet", func(ctx context.Context) { a.fsGetPass(ctx, id, path, offset, length, temp) })
 	case *protocol.FsPutFrame:
 		id, path, offset, data, create := f.RequestID, f.Path, f.Offset, f.Data, f.Create
 		a.spawnPass("fsPut", func(ctx context.Context) { a.fsPutPass(ctx, id, path, offset, data, create) })
@@ -1014,4 +1020,13 @@ func clip(text string, limit int) string {
 		return text
 	}
 	return text[:limit]
+}
+
+// tempFor is the temporary-folder access this agent offers: none when the host's
+// config turned it off, and none on a platform where the owner cannot be checked.
+func tempFor(options Options) *fs.Temp {
+	if options.TempFilesOff {
+		return nil
+	}
+	return fs.DefaultTemp()
 }

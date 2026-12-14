@@ -32,7 +32,7 @@ func TestTmuxOutputWithoutLocale(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
 	home := filepath.Join(tmp, "h")
-	work := filepath.Join(home, "한글 폴더")
+	work := filepath.Join(home, "\uD55C\uAE00 \uD3F4\uB354")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -51,20 +51,20 @@ func TestTmuxOutputWithoutLocale(t *testing.T) {
 		cmd.Env = os.Environ()
 		return cmd
 	}
-	if out, err := server("new-session", "-d", "-s", "세션", "-c", work, "sleep 300").CombinedOutput(); err != nil {
+	if out, err := server("new-session", "-d", "-s", "\uC138\uC158", "-c", work, "sleep 300").CombinedOutput(); err != nil {
 		t.Fatalf("tmux new-session: %v: %s", err, out)
 	}
 	t.Cleanup(func() { _ = server("kill-server").Run() })
 
-	id := strings.TrimSpace(mustRun(t, server("-u", "display-message", "-p", "-t", "세션", "#{session_id}")))
+	id := strings.TrimSpace(mustRun(t, server("-u", "display-message", "-p", "-t", "\uC138\uC158", "#{session_id}")))
 	ctx := context.Background()
 
 	t.Run("[TC-PDAGENT-172] a path inside the home resolves", func(t *testing.T) {
 		resolver := PathResolver{Home: home, Tmux: HostTmux}
-		entries := resolver.Resolve(ctx, id, []string{"note.md", filepath.Join(work, "note.md"), "~/한글 폴더/note.md"})
+		entries := resolver.Resolve(ctx, id, []string{"note.md", filepath.Join(work, "note.md"), "~/\uD55C\uAE00 \uD3F4\uB354/note.md"})
 		for _, entry := range entries {
-			if entry.File == nil || *entry.File != "한글 폴더/note.md" {
-				t.Errorf("%q resolved to %v, want 한글 폴더/note.md", entry.Path, entry.File)
+			if entry.File == nil || *entry.File != "\uD55C\uAE00 \uD3F4\uB354/note.md" {
+				t.Errorf("%q resolved to %v, want \uD55C\uAE00 \uD3F4\uB354/note.md", entry.Path, entry.File)
 			}
 		}
 	})
@@ -76,8 +76,8 @@ func TestTmuxOutputWithoutLocale(t *testing.T) {
 	})
 	t.Run("[TC-PDAGENT-172] a session name keeps its letters", func(t *testing.T) {
 		reading := collect.ReadSessions(ctx, 4_000)
-		if len(reading.Sessions) != 1 || reading.Sessions[0].Name != "세션" {
-			t.Errorf("ReadSessions = %+v, want one session named 세션", reading.Sessions)
+		if len(reading.Sessions) != 1 || reading.Sessions[0].Name != "\uC138\uC158" {
+			t.Errorf("ReadSessions = %+v, want one session named \uC138\uC158", reading.Sessions)
 		}
 	})
 }

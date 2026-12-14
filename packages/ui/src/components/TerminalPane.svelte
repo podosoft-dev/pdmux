@@ -54,7 +54,7 @@
 	import TerminalHistory from './TerminalHistory.svelte';
 	import type { TerminalAdapter, TerminalConnection, TerminalSize } from '../adapters/terminal-adapter.js';
 	import { sizeOffer, sizeText } from '../pane-size.js';
-	import type { FileLinkTarget } from '../adapters/terminal-file-links.js';
+	import type { FileLinkAnswer, FileLinkTarget } from '../adapters/terminal-file-links.js';
 	import {
 		type GestureInfo,
 		type TerminalSurface,
@@ -187,7 +187,7 @@
 		 * the terminal behaves exactly as before — the package cannot open a file itself
 		 * (`[TC-PDUI-030]` keeps fetches and dialogs out of it).
 		 */
-		resolveFiles?: (slot: TerminalSlot, paths: string[]) => Promise<(string | null)[]>;
+		resolveFiles?: (slot: TerminalSlot, paths: string[]) => Promise<(FileLinkAnswer | null)[]>;
 		/** A confirmed file link was clicked or tapped. The app shows the file. */
 		onOpenFile?: (slot: TerminalSlot, target: FileLinkTarget) => void;
 		/**

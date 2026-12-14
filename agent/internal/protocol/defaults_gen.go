@@ -910,6 +910,7 @@ func NewFsResolvedEntry() FsResolvedEntry {
 // applyDefaults writes the contract's defaults over a zero FsResolvedEntry.
 func (x *FsResolvedEntry) applyDefaults() {
 	x.File = nil
+	x.Temp = nil
 }
 
 // UnmarshalJSON seeds the defaults and then lets the incoming object write over

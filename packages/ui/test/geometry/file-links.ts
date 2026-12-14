@@ -9,7 +9,7 @@ import { createXtermSurface } from '../../src/adapters/terminal-surface.js';
 import type { FileLinkTarget } from '../../src/adapters/terminal-file-links.js';
 
 const host = document.getElementById('term') as HTMLElement;
-const answers: Record<string, string> = {};
+const answers: Record<string, string | { temp: string }> = {};
 const requests: string[][] = [];
 const opened: FileLinkTarget[] = [];
 const sent: string[] = [];

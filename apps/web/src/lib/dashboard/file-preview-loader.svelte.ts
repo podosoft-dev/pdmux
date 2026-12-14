@@ -10,7 +10,8 @@ import { previewableAs, type FilePreviewKind } from "@pdmux/core";
 import type { FsFileView } from "./types";
 import { filesApi } from "./api";
 
-export interface FilePreview { path: string; url: string; kind: FilePreviewKind | null }
+/** `temp`: `path` is absolute, under the host's temporary folder, and every read of it says so. */
+export interface FilePreview { path: string; url: string; kind: FilePreviewKind | null; temp?: true }
 
 export class FilePreviewLoader {
   preview = $state<FilePreview | null>(null);
@@ -34,12 +35,12 @@ export class FilePreviewLoader {
   }
 
   /** Show a file. The promise settles when a text read has (a URL-loaded kind settles at once). */
-  open(hostId: string, path: string): Promise<void> {
+  open(hostId: string, path: string, temp = false): Promise<void> {
     this.close();
     const kind = previewableAs(path.split("/").pop() ?? path);
-    this.preview = { path, kind, url: this.#api.url(hostId, path, true) };
+    this.preview = { path, kind, url: this.#api.url(hostId, path, true, temp), ...(temp ? { temp: true as const } : {}) };
     this.image = kind === "image" ? { path, url: this.preview.url } : null;
-    return kind === "text" || kind === "markdown" ? this.#read(hostId, path) : Promise.resolve();
+    return kind === "text" || kind === "markdown" ? this.#read(hostId, path, temp) : Promise.resolve();
   }
 
   close(): void {
@@ -50,12 +51,12 @@ export class FilePreviewLoader {
     this.image = null;
   }
 
-  async #read(hostId: string, path: string): Promise<void> {
+  async #read(hostId: string, path: string, temp: boolean): Promise<void> {
     const ticket = ++this.#request;
     this.fileLoading = true;
     this.file = null;
     try {
-      const file = await this.#api.read(hostId, path);
+      const file = await this.#api.read(hostId, path, temp);
       if (ticket === this.#request) {
         this.file = file;
         this.fileLoading = false;

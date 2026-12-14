@@ -506,11 +506,13 @@
 				"entries": [
 					{
 						"file": "work/project/src/main.go",
-						"path": "src/main.go"
+						"path": "src/main.go",
+						"temp": null
 					},
 					{
 						"file": null,
-						"path": "/etc/passwd"
+						"path": "/etc/passwd",
+						"temp": null
 					}
 				],
 				"requestId": "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f"
@@ -526,6 +528,24 @@
 				"type": "size"
 			},
 			"type": "terminal"
+		},
+		"fs-resolved-temp-entry": {
+			"resolved": {
+				"entries": [
+					{
+						"file": null,
+						"path": "/tmp/work/notes.md",
+						"temp": "/tmp/work/notes.md"
+					},
+					{
+						"file": "proj/src/a.ts",
+						"path": "src/a.ts",
+						"temp": null
+					}
+				],
+				"requestId": "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f"
+			},
+			"type": "fsResolved"
 		}
 	},
 	"rejected": {}

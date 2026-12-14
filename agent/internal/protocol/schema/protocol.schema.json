@@ -588,6 +588,10 @@
               "format": "uuid",
               "type": "string"
             },
+            "temp": {
+              "default": false,
+              "type": "boolean"
+            },
             "type": {
               "const": "fsRead",
               "type": "string"
@@ -720,6 +724,10 @@
             "requestId": {
               "format": "uuid",
               "type": "string"
+            },
+            "temp": {
+              "default": false,
+              "type": "boolean"
             },
             "type": {
               "const": "fsGet",
@@ -2091,6 +2099,18 @@
         "path": {
           "maxLength": 512,
           "type": "string"
+        },
+        "temp": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [

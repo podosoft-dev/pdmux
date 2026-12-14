@@ -39,7 +39,7 @@
 	import type { TerminalPaneActionContext } from '../types.js';
 	import type { TerminalAdapter } from '../adapters/terminal-adapter.js';
 	import type { TerminalSurfaceFactory } from '../adapters/terminal-surface.js';
-	import type { FileLinkTarget } from '../adapters/terminal-file-links.js';
+	import type { FileLinkAnswer, FileLinkTarget } from '../adapters/terminal-file-links.js';
 	import EmptyCell from './EmptyCell.svelte';
 	import TerminalPane from './TerminalPane.svelte';
 
@@ -115,7 +115,7 @@
 			slot: TerminalSlot,
 		) => Promise<{ lines: HistoryLine[]; scrollback: boolean; screenOnly?: boolean } | null>;
 		/** Passed straight to every pane: printed file paths as links. See `TerminalPane`. */
-		resolveFiles?: (slot: TerminalSlot, paths: string[]) => Promise<(string | null)[]>;
+		resolveFiles?: (slot: TerminalSlot, paths: string[]) => Promise<(FileLinkAnswer | null)[]>;
 		onOpenFile?: (slot: TerminalSlot, target: FileLinkTarget) => void;
 	}
 

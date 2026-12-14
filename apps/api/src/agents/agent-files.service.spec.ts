@@ -170,16 +170,43 @@ describe("[TC-PDFILE-037] which printed paths are files, asked of the host", () 
     ctx.service.settle({
       requestId: frame.requestId,
       entries: [
-        { path: "src/a.ts", file: "work/src/a.ts" },
-        { path: "/etc/passwd", file: null },
-        { path: "b.md", file: "work/b.md" },
+        { path: "src/a.ts", file: "work/src/a.ts", temp: null },
+        { path: "/etc/passwd", file: null, temp: null },
+        { path: "b.md", file: "work/b.md", temp: null },
       ],
     }, HOST);
     expect(await pending).toEqual([
-      { path: "src/a.ts", file: "work/src/a.ts" },
-      { path: "/etc/passwd", file: null },
-      { path: "b.md", file: "work/b.md" },
+      { path: "src/a.ts", file: "work/src/a.ts", temp: null },
+      { path: "/etc/passwd", file: null, temp: null },
+      { path: "b.md", file: "work/b.md", temp: null },
     ]);
+  });
+
+  it("[TC-PDWEB-157] carries a temp path through, and reads and slices with the temp flag", async () => {
+    const ctx = build();
+    const pending = ctx.service.resolve(ORG, HOST, "$3", ["/tmp/s/a.md", "b.md"]);
+    await flush();
+    const frame = ctx.sent[0] as ResolveFrame;
+    // An older agent's entries have no `temp` at all: that reads as null, never as undefined.
+    ctx.service.settle({ requestId: frame.requestId, entries: [{ path: "/tmp/s/a.md", file: null, temp: "/tmp/s/a.md" }, { path: "b.md", file: "b.md" }] } as never, HOST);
+    expect(await pending).toEqual([
+      { path: "/tmp/s/a.md", file: null, temp: "/tmp/s/a.md" },
+      { path: "b.md", file: "b.md", temp: null },
+    ]);
+
+    const read = ctx.service.read(ORG, HOST, "/tmp/s/a.md", true);
+    await flush();
+    expect(ctx.sent[1]).toMatchObject({ type: "fsRead", path: "/tmp/s/a.md", temp: true });
+    const plain = ctx.service.read(ORG, HOST, "a.md");
+    await flush();
+    expect(ctx.sent[2]).toMatchObject({ type: "fsRead", path: "a.md", temp: false });
+    const slice = ctx.service.chunk(ORG, HOST, "/tmp/s/a.md", 0, 10, true);
+    await flush();
+    expect(ctx.sent[3]).toMatchObject({ type: "fsGet", path: "/tmp/s/a.md", temp: true });
+    for (const [i, one] of [read, plain, slice].entries()) {
+      ctx.service.settle({ requestId: (ctx.sent[i + 1] as ResolveFrame).requestId, path: "x", lines: [], binary: false, truncated: false, bytes: 0, error: null, data: "", size: 0, offset: 0, eof: true } as never, HOST);
+      await one;
+    }
   });
 
   it("[TC-PDFILE-037] reads an entry that does not match what was asked at its place as null", async () => {
@@ -188,11 +215,11 @@ describe("[TC-PDFILE-037] which printed paths are files, asked of the host", () 
     await flush();
     const frame = ctx.sent[0] as ResolveFrame;
     // Swapped, and one short: neither file may be attached to the other text.
-    ctx.service.settle({ requestId: frame.requestId, entries: [{ path: "b.ts", file: "b.ts" }, { path: "a.ts", file: "a.ts" }] }, HOST);
+    ctx.service.settle({ requestId: frame.requestId, entries: [{ path: "b.ts", file: "b.ts", temp: null }, { path: "a.ts", file: "a.ts", temp: null }] }, HOST);
     expect(await pending).toEqual([
-      { path: "a.ts", file: null },
-      { path: "b.ts", file: null },
-      { path: "c.ts", file: null },
+      { path: "a.ts", file: null, temp: null },
+      { path: "b.ts", file: null, temp: null },
+      { path: "c.ts", file: null, temp: null },
     ]);
   });
 
@@ -221,7 +248,7 @@ describe("[TC-PDFILE-037] which printed paths are files, asked of the host", () 
     const ctx = build();
     const started = Date.now();
     const answer = await ctx.service.resolve(ORG, HOST, "$3", ["a.ts", "b.ts"]);
-    expect(answer).toEqual([{ path: "a.ts", file: null }, { path: "b.ts", file: null }]);
+    expect(answer).toEqual([{ path: "a.ts", file: null, temp: null }, { path: "b.ts", file: null, temp: null }]);
     // Short, because a pointer is waiting on it.
     expect(Date.now() - started).toBeLessThan(3_000);
   });

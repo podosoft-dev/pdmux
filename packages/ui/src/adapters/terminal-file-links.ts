@@ -28,16 +28,27 @@
 import type { IBufferRange, ILink, ILinkHandler, Terminal } from '@xterm/xterm';
 import type { PathCandidate } from '@pdmux/core';
 
+/**
+ * What a host answers for a printed path: a home-relative file, or `{ temp }` for an absolute file
+ * under the host's temporary folder (read as that, not as a home path), or `null`.
+ *
+ * ⚠ AN OBJECT AND NOT A BARE STRING, BECAUSE A STRING IS ALREADY "HOME-RELATIVE". A consumer that
+ * answers only strings (an older one) keeps working: a temp path is simply not a link there.
+ */
+export type FileLinkAnswer = string | { temp: string };
+
 export interface FileLinkTarget {
-	/** Home-relative path, what the files routes accept. */
+	/** Home-relative path, what the files routes accept; an absolute path when `temp` is true. */
 	file: string;
+	/** `file` is an absolute path under the host's temporary folder, to be read with `root=temp`. */
+	temp?: true;
 	line?: number;
 	column?: number;
 }
 
 export interface FileLinkOptions {
 	/** Ask the host about printed paths; the answer is the openable file or `null`, in order. */
-	resolveFiles: (paths: string[]) => Promise<(string | null)[]>;
+	resolveFiles: (paths: string[]) => Promise<(FileLinkAnswer | null)[]>;
 	onOpenFile: (target: FileLinkTarget) => void;
 }
 
@@ -118,7 +129,7 @@ interface Entry {
 
 /** What an entry opens: the file, the candidate it came from and the range that is the link. */
 interface Outcome {
-	file: string;
+	file: FileLinkAnswer;
 	candidate: PathCandidate;
 	range: IBufferRange;
 }
@@ -145,11 +156,11 @@ export function installFileLinks(
 	mac: boolean,
 	joins?: PathJoinFinders,
 ): () => void {
-	const cache = new Map<string, { file: string | null; at: number }>();
-	const inflight = new Map<string, Promise<string | null>>();
+	const cache = new Map<string, { file: FileLinkAnswer | null; at: number }>();
+	const inflight = new Map<string, Promise<FileLinkAnswer | null>>();
 	const now = (): number => Date.now();
 
-	const cached = (path: string): { file: string | null } | undefined => {
+	const cached = (path: string): { file: FileLinkAnswer | null } | undefined => {
 		const entry = cache.get(path);
 		if (!entry) return undefined;
 		if (now() - entry.at > (entry.file === null ? FILE_LINK_MISS_MS : FILE_LINK_CACHE_MS)) {
@@ -167,7 +178,7 @@ export function installFileLinks(
 			const batch = fresh.slice(index, index + RESOLVE_BATCH);
 			const answer = options.resolveFiles(batch).then(
 				(files) => files,
-				(): (string | null)[] => batch.map(() => null),
+				(): (FileLinkAnswer | null)[] => batch.map(() => null),
 			);
 			batch.forEach((path, position) => {
 				const one = answer.then((files) => {
@@ -180,12 +191,12 @@ export function installFileLinks(
 			});
 			batches.push(answer.then(() => undefined));
 		}
-		const waiting = paths.map((path) => inflight.get(path)).filter((one): one is Promise<string | null> => one !== undefined);
+		const waiting = paths.map((path) => inflight.get(path)).filter((one): one is Promise<FileLinkAnswer | null> => one !== undefined);
 		return Promise.all([...batches, ...waiting]).then(() => undefined);
 	};
 
 	/** The file a candidate opens, if every one of its spellings has an answer. */
-	const fileOf = (candidate: PathCandidate): string | null | undefined => {
+	const fileOf = (candidate: PathCandidate): FileLinkAnswer | null | undefined => {
 		let pending = false;
 		for (const path of [candidate.path, ...candidate.alternates]) {
 			const entry = cached(path);
@@ -195,8 +206,11 @@ export function installFileLinks(
 		return pending ? undefined : null;
 	};
 
-	const targetOf = (candidate: PathCandidate, file: string): FileLinkTarget => ({
-		file,
+	const answerTarget = (answer: FileLinkAnswer): FileLinkTarget =>
+		typeof answer === 'string' ? { file: answer } : { file: answer.temp, temp: true };
+
+	const targetOf = (candidate: PathCandidate, answer: FileLinkAnswer): FileLinkTarget => ({
+		...answerTarget(answer),
 		...(candidate.line !== undefined ? { line: candidate.line } : {}),
 		...(candidate.column !== undefined ? { column: candidate.column } : {}),
 	});
@@ -412,7 +426,7 @@ export function installFileLinks(
 				open: async () => {
 					await ask([path]);
 					const file = cached(path)?.file ?? null;
-					return file ? { file } : null;
+					return file ? answerTarget(file) : null;
 				},
 			};
 		},

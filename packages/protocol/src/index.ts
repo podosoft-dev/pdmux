@@ -832,6 +832,15 @@ export const FS_RESOLVE_MIN_AGENT = '0.1.46-0';
 export const fsResolvedEntrySchema = z.object({
 	path: z.string().max(FS_RESOLVE_CAPS.maxPathChars),
 	file: z.string().max(FS_CAPS.maxPathChars).nullable().default(null),
+	/**
+	 * An ABSOLUTE path of a file under the system temporary folder, when `file` is `null` and the
+	 * path is one the agent's own user owns there (`temp: true` in `fsRead` and `fsGet` opens it).
+	 *
+	 * ⚠ A SEPARATE FIELD, NOT A SECOND MEANING OF `file`, so that an older server, which drops a key
+	 * it does not know, reads `file: null` and draws no link. A temp path with `file` set would reach
+	 * an older server as an address `fsRead` cannot open. Absent (`null`) for everything else.
+	 */
+	temp: z.string().max(FS_CAPS.maxPathChars).nullable().default(null),
 });
 export type FsResolvedEntry = z.infer<typeof fsResolvedEntrySchema>;
 
@@ -1534,6 +1543,15 @@ export const agentDownstreamSchema = z.discriminatedUnion('type', [
 		type: z.literal('fsRead'),
 		requestId: z.guid(),
 		path: z.string().max(FS_CAPS.maxPathChars),
+		/**
+		 * `true` addresses `path` as an absolute path under the system temporary folder, the one an
+		 * `fsResolved` entry's `temp` named, instead of a path relative to the home.
+		 *
+		 * ⚠ ONLY `fsRead` AND `fsGet` TAKE IT: nothing under the temporary folder is listed, written or
+		 * deleted. An agent that does not know the field reads the absolute path as a home-relative one,
+		 * which it refuses.
+		 */
+		temp: z.boolean().default(false),
 	}),
 	/**
 	 * "Which of these printed paths are files, seen from this session?"
@@ -1602,6 +1620,15 @@ export const agentDownstreamSchema = z.discriminatedUnion('type', [
 		type: z.literal('fsGet'),
 		requestId: z.guid(),
 		path: z.string().max(FS_CAPS.maxPathChars),
+		/**
+		 * `true` addresses `path` as an absolute path under the system temporary folder, the one an
+		 * `fsResolved` entry's `temp` named, instead of a path relative to the home.
+		 *
+		 * ⚠ ONLY `fsRead` AND `fsGet` TAKE IT: nothing under the temporary folder is listed, written or
+		 * deleted. An agent that does not know the field reads the absolute path as a home-relative one,
+		 * which it refuses.
+		 */
+		temp: z.boolean().default(false),
 		offset: z.number().int().nonnegative().default(0),
 		/**
 		 * How many bytes to send. **0 means "as much as you allow"**, which is the

@@ -181,3 +181,37 @@ describe("[TC-PDFILE-053] the gone state follows what the routes really answer",
     expect(directory.gone).toBe(false);
   });
 });
+
+describe("[TC-PDWEB-158] a file under the temporary folder is asked, read and downloaded as one", () => {
+  it("answers a temp path as `{ temp }`, a home file as a string, and never believes a relative temp", async () => {
+    const resolve = vi.fn(async (_host: string, _session: string, paths: readonly string[]) => ({
+      entries: [
+        { path: paths[0] ?? "", file: null, temp: "/tmp/s/a.md" },
+        { path: paths[1] ?? "", file: "proj/b.md", temp: "/tmp/s/b.md" },
+        { path: paths[2] ?? "", file: null, temp: "relative/c.md" },
+        // An older server sends no `temp`.
+        { path: paths[3] ?? "", file: null },
+      ],
+    }));
+    const resolver = new FileLinkResolver(() => host(), { resolve });
+    expect(await resolver.resolve(own, ["/tmp/s/a.md", "b.md", "c.md", "/tmp/s/d.md"])).toEqual([{ temp: "/tmp/s/a.md" }, "proj/b.md", null, null]);
+  });
+
+  it("reads and links a temp file with the temp flag, and never lists the home to call it gone", async () => {
+    const read = vi.fn(async (_host: string, path: string, _temp?: boolean) => ({ path, lines: [], binary: false, truncated: false, bytes: 0, error: "denied" }) as FsFileView);
+    const url = vi.fn((_host: string, path: string, _inline?: boolean, temp?: boolean) => `/u?${path}${temp ? "&root=temp" : ""}`);
+    const list = vi.fn(async () => { throw new Error("must not list"); });
+    const viewer = new FileViewerState({ read, url, list } as never);
+    viewer.show("h1", { file: "/tmp/s/a.md", temp: true });
+    await vi.waitFor(() => expect(viewer.loader.file?.error).toBe("denied"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(read.mock.calls[0]).toEqual(["h1", "/tmp/s/a.md", true]);
+    expect(viewer.loader.preview?.temp).toBe(true);
+    expect(viewer.loader.preview?.url).toContain("&root=temp");
+    expect(list).not.toHaveBeenCalled();
+    expect(viewer.gone).toBe(false);
+    // A home file is read as before.
+    viewer.show("h1", { file: "proj/a.md" });
+    await vi.waitFor(() => expect(read.mock.calls.at(-1)).toEqual(["h1", "proj/a.md", false]));
+  });
+});

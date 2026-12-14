@@ -27,6 +27,7 @@ import {
 	execResultSchema,
 	EXEC_OUTPUT_MAX,
 	FS_RESOLVE_CAPS,
+	fsResolvedEntrySchema,
 	FS_RESOLVE_MIN_AGENT,
 	compareVersionStrings,
 	gitRefSchema,
@@ -581,7 +582,7 @@ describe('[TC-PDFILE-043] asking which printed paths are files', () => {
 			expect(agentDownstreamSchema.safeParse(frame).success).toBe(false);
 		}
 		const answer = agentUpstreamSchema.parse({ type: 'fsResolved', resolved: { requestId, entries: [{ path: 'a.ts' }] } });
-		expect(answer).toEqual({ type: 'fsResolved', resolved: { requestId, entries: [{ path: 'a.ts', file: null }] } });
+		expect(answer).toEqual({ type: 'fsResolved', resolved: { requestId, entries: [{ path: 'a.ts', file: null, temp: null }] } });
 	});
 
 	it('[TC-PDFILE-043] is known by version: every build of 0.1.46 and later, nothing before', () => {
@@ -593,5 +594,40 @@ describe('[TC-PDFILE-043] asking which printed paths are files', () => {
 		}
 		// Not a capability: the closed enum an older server checks stays as it was.
 		expect(agentCapabilitySchema.options).not.toContain('fsResolve');
+	});
+});
+
+describe('[TC-PDPROTO-024] reading a file under the temporary folder', () => {
+	const requestId = '9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f';
+
+	it('[TC-PDPROTO-024] names a temp file in its own field and leaves `file` null', () => {
+		const answer = agentUpstreamSchema.parse({
+			type: 'fsResolved',
+			resolved: { requestId, entries: [{ path: '/tmp/a.md', temp: '/tmp/a.md' }, { path: 'b.md', file: 'w/b.md' }] },
+		});
+		expect(answer).toEqual({
+			type: 'fsResolved',
+			resolved: {
+				requestId,
+				entries: [
+					{ path: '/tmp/a.md', file: null, temp: '/tmp/a.md' },
+					{ path: 'b.md', file: 'w/b.md', temp: null },
+				],
+			},
+		});
+		// What an older server does with it: it drops the key it does not know and reads `file: null`.
+		const older = fsResolvedEntrySchema.pick({ path: true, file: true }).parse({ path: '/tmp/a.md', file: null, temp: '/tmp/a.md' });
+		expect(older).toEqual({ path: '/tmp/a.md', file: null });
+	});
+
+	it('[TC-PDPROTO-024] `fsRead` and `fsGet` address the home unless they say `temp`', () => {
+		expect(agentDownstreamSchema.parse({ type: 'fsRead', requestId, path: 'a.ts' })).toMatchObject({ temp: false });
+		expect(agentDownstreamSchema.parse({ type: 'fsGet', requestId, path: 'a.ts' })).toMatchObject({ temp: false });
+		expect(agentDownstreamSchema.parse({ type: 'fsRead', requestId, path: '/tmp/a.ts', temp: true })).toMatchObject({ temp: true });
+		expect(agentDownstreamSchema.safeParse({ type: 'fsRead', requestId, path: '/tmp/a.ts', temp: 'yes' }).success).toBe(false);
+		// Only reading takes it: nothing else is addressed outside the home.
+		for (const type of ['fsList', 'fsDelete']) {
+			expect(agentDownstreamSchema.parse({ type, requestId, path: 'a', temp: true })).not.toHaveProperty('temp');
+		}
 	});
 });

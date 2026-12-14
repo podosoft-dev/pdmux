@@ -6,9 +6,10 @@ import { FILE_LINK_DOUBLE_CLICK_MS } from '../../src/adapters/terminal-file-link
  * events), with the host stubbed in `file-links.ts`. Each behaviour of the contract is checked
  * by what was asked, opened, copied and sent — a link that does nothing passes no test here.
  */
-type Target = { file: string; line?: number; column?: number };
+type Target = { file: string; temp?: true; line?: number; column?: number };
+type Answers = Record<string, string | { temp: string }>;
 type Links = {
-	answers: Record<string, string>;
+	answers: Answers;
 	requests: string[][];
 	opened: Target[];
 	sent: string[];
@@ -33,8 +34,8 @@ async function open(page: Page): Promise<void> {
 	await page.waitForSelector('body[data-ready="true"]');
 }
 
-async function print(page: Page, lines: string[], answers: Record<string, string> = {}): Promise<void> {
-	await links(page, (l, arg: { lines: string[]; answers: Record<string, string> }) => {
+async function print(page: Page, lines: string[], answers: Answers = {}): Promise<void> {
+	await links(page, (l, arg: { lines: string[]; answers: Answers }) => {
 		Object.assign(l.answers, arg.answers);
 		return l.write(arg.lines.join('\r\n'));
 	}, { lines, answers });
@@ -455,5 +456,46 @@ test.describe('[TC-PDUI-293] [TC-PDUI-294] a tap opens what a click opens', () =
 			await expect.poll(async () => (await state(page)).opened, { message: `row ${row}` }).toEqual([{ file: 'proj/home-writes.md' }]);
 			await page.waitForTimeout(100);
 		}
+	});
+});
+
+const TEMP_PATH = '/tmp/claude-1000/s/scratchpad/auto-1214/notes.md';
+
+test.describe('[TC-PDUI-295] [TC-PDUI-296] [TC-PDUI-297] a file under the temporary folder', () => {
+	test.skip(!process.env.PDMUX_BROWSER_TEST, 'set PDMUX_BROWSER_TEST=1 to run browser checks');
+
+	test('[TC-PDUI-295] an absolute path the host names as a temp file is a link that opens it as one', async ({ page }) => {
+		await open(page);
+		await print(page, [`wrote ${TEMP_PATH}`], { [TEMP_PATH]: { temp: TEMP_PATH } });
+		await hover(page, 20, 0);
+		await expect.poll(() => links(page, (l) => l.underlined())).toBe(TEMP_PATH);
+		await page.keyboard.down('Control');
+		await page.mouse.down();
+		await page.mouse.up();
+		await page.keyboard.up('Control');
+		// The FULL absolute path, flagged: the viewer must read it from the temporary folder, not the home.
+		expect((await state(page)).opened).toEqual([{ file: TEMP_PATH, temp: true }]);
+	});
+
+	test('[TC-PDUI-296] the same path with no answer from the host is not a link', async ({ page }) => {
+		await open(page);
+		await print(page, [`wrote ${TEMP_PATH}`]);
+		await hover(page, 20, 0);
+		await expect.poll(async () => (await state(page)).requests).toEqual([[TEMP_PATH]]);
+		await page.waitForTimeout(200);
+		expect(await links(page, (l) => l.underlined())).toBe('');
+		expect(await links(page, (l) => l.pointer())).toBe(false);
+	});
+
+	test.describe('on touch', () => {
+		test.use({ hasTouch: true });
+
+		test('[TC-PDUI-297] a tap opens a temp file the way a click does', async ({ page }) => {
+			await open(page);
+			await print(page, [`wrote ${TEMP_PATH}`], { [TEMP_PATH]: { temp: TEMP_PATH } });
+			const point = await at(page, 20, 0);
+			await page.touchscreen.tap(point.x, point.y);
+			await expect.poll(async () => (await state(page)).opened).toEqual([{ file: TEMP_PATH, temp: true }]);
+		});
 	});
 });

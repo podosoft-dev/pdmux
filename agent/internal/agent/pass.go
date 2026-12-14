@@ -308,20 +308,35 @@ func (a *Agent) fsListPass(_ context.Context, id string, path string) {
 // are opened and closed inside the pass, so a download the browser abandons
 // leaves nothing on this host — no handle, no timer, nothing to reap. The cost is
 // one open per megabyte, which is nothing beside the transfer itself.
-func (a *Agent) fsGetPass(_ context.Context, id string, path string, offset int, length int) {
-	root, err := fs.Open(term.HomeDir())
-	if err != nil {
-		chunk := protocol.NewFsChunk()
-		chunk.RequestID = id
-		chunk.Path = path
-		chunk.Offset = offset
-		a.client.Send(protocol.NewFsChunkFrame(fsFailedChunk(chunk, err)))
-		return
-	}
-	defer root.Close()
-	chunk := fs.Chunk(root, path, int64(offset), length)
+func (a *Agent) fsGetPass(_ context.Context, id string, path string, offset int, length int, temp bool) {
+	chunk := chunkFile(term.HomeDir(), a.temp, path, int64(offset), length, temp)
 	chunk.RequestID = id
 	a.client.Send(protocol.NewFsChunkFrame(chunk))
+}
+
+// chunkFile is one slice of a file: under the temporary folder when the frame says
+// `temp`, else under the home. The two never mix: a `temp` frame is never read from
+// the home and a home frame is never read from the temporary folder.
+func chunkFile(home string, temp *fs.Temp, path string, offset int64, length int, useTemp bool) protocol.FsChunk {
+	if useTemp {
+		if fs.InHome(fs.HomeSpellings(home), path) {
+			// The home decides a path inside it, alone: never under the temp rules (the temp root may contain the home).
+			chunk := protocol.NewFsChunk()
+			chunk.Path = path
+			chunk.Offset = int(offset)
+			return fsFailedChunk(chunk, errors.New("not a temporary file"))
+		}
+		return temp.Chunk(path, offset, length)
+	}
+	root, err := fs.Open(home)
+	if err != nil {
+		chunk := protocol.NewFsChunk()
+		chunk.Path = path
+		chunk.Offset = int(offset)
+		return fsFailedChunk(chunk, err)
+	}
+	defer root.Close()
+	return fs.Chunk(root, path, offset, length)
 }
 
 // fsPutPass writes one slice of an upload.
@@ -402,19 +417,33 @@ func (a *Agent) fsDeletePass(_ context.Context, id string, path string, recursiv
 // the listing for the reason `blobPass` records: a person opens a handful of
 // files out of a directory, and sending every file's contents would be the
 // largest frame in the protocol for content nobody renders.
-func (a *Agent) fsReadPass(_ context.Context, id string, path string) {
-	root, err := fs.Open(term.HomeDir())
-	if err != nil {
-		file := protocol.NewFsFile()
-		file.RequestID = id
-		file.Path = path
-		a.client.Send(protocol.NewFsFileFrame(fsFailedFile(file, err)))
-		return
-	}
-	defer root.Close()
-	file := fs.Read(root, path)
+func (a *Agent) fsReadPass(_ context.Context, id string, path string, temp bool) {
+	file := readFile(term.HomeDir(), a.temp, path, temp)
 	file.RequestID = id
 	a.client.Send(protocol.NewFsFileFrame(file))
+}
+
+// readFile is one file's lines, from the same two places as chunkFile.
+//
+// ⚠ A NIL `temp` (the host's setting is off) IS ANSWERED BY THE SAME REFUSAL AS A FILE
+// THAT IS NOT THE USER'S: the methods of `fs.Temp` are safe on nil.
+func readFile(home string, temp *fs.Temp, path string, useTemp bool) protocol.FsFile {
+	if useTemp {
+		if fs.InHome(fs.HomeSpellings(home), path) {
+			file := protocol.NewFsFile()
+			file.Path = path
+			return fsFailedFile(file, errors.New("not a temporary file"))
+		}
+		return temp.Read(path)
+	}
+	root, err := fs.Open(home)
+	if err != nil {
+		file := protocol.NewFsFile()
+		file.Path = path
+		return fsFailedFile(file, err)
+	}
+	defer root.Close()
+	return fs.Read(root, path)
 }
 
 func fsFailedDir(dir protocol.FsDir, err error) protocol.FsDir {

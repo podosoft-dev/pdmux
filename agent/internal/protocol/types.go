@@ -767,6 +767,10 @@ type FsRemoved struct {
 type FsResolvedEntry struct {
 	Path string  `json:"path"`
 	File *string `json:"file"`
+	// Temp is an absolute path of a file under the system temporary folder, with
+	// File nil: `temp: true` in FsReadFrame and FsGetFrame opens it. Its own field,
+	// so an older server (which drops a key it does not know) reads File nil.
+	Temp *string `json:"temp"`
 }
 
 // FsResolved answers one fsResolve: one entry per asked path, in order.

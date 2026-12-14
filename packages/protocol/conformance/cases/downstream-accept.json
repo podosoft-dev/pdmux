@@ -40,7 +40,11 @@
 			"frame": {
 				"type": "welcome",
 				"hostId": "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f",
-				"config": { "gitRoots": ["/srv"] }
+				"config": {
+					"gitRoots": [
+						"/srv"
+					]
+				}
 			}
 		},
 		{
@@ -67,7 +71,11 @@
 				"frame": {
 					"type": "open",
 					"termId": "t-02",
-					"target": { "session": "main-1_x", "cols": 120, "rows": 40 }
+					"target": {
+						"session": "main-1_x",
+						"cols": 120,
+						"rows": 40
+					}
 				}
 			}
 		},
@@ -243,6 +251,29 @@
 						"passive": true
 					}
 				}
+			}
+		},
+		{
+			"id": "fs-read-home-by-default",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A request from a server that does not know the `temp` field is addressed to the home, as it always was: absent is false.",
+			"frame": {
+				"type": "fsRead",
+				"requestId": "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f",
+				"path": "proj/a.ts"
+			}
+		},
+		{
+			"id": "fs-get-temp",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "`temp: true` addresses an absolute path under the system temporary folder; length and offset keep their defaults.",
+			"frame": {
+				"type": "fsGet",
+				"requestId": "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f",
+				"path": "/tmp/work/notes.md",
+				"temp": true
 			}
 		}
 	]

@@ -25,7 +25,10 @@ var nativeSessionID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-f
 // (`fsResolve`). Every dependency is a field so a spec can run it against a
 // private tmux server and an engine of its own.
 type PathResolver struct {
-	Home   string
+	Home string
+	// Temp answers absolute paths outside the home that are the agent user's own
+	// files under the system temporary folder; nil when the host's setting is off.
+	Temp   *fs.Temp
 	Native *nativeSession.Client
 	// Tmux runs one tmux command and returns its standard output; ok=false when
 	// it failed, which includes "no such session".
@@ -41,6 +44,7 @@ type PathResolver struct {
 func (a *Agent) fsResolvePass(ctx context.Context, id, session string, paths []string) {
 	r := PathResolver{
 		Home:   term.HomeDir(),
+		Temp:   a.temp,
 		Native: a.nativeClient,
 		Tmux:   HostTmux,
 	}
@@ -78,6 +82,7 @@ func (r PathResolver) Resolve(ctx context.Context, session string, paths []strin
 
 	var mu sync.Mutex
 	answers := make([]*string, len(paths))
+	temps := make([]*string, len(paths))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -99,6 +104,16 @@ func (r PathResolver) Resolve(ctx context.Context, session string, paths []strin
 				mu.Lock()
 				answers[i] = &name
 				mu.Unlock()
+				continue
+			}
+			// ⚠ THE HOME DECIDES A PATH INSIDE IT, ALONE. Only a path outside the home goes on to the
+			// temporary folder, so one path never has two answers from two sets of rules.
+			if r.Temp != nil && !fs.InHome(homes, path) {
+				if abs, ok := r.Temp.Resolve(path); ok {
+					mu.Lock()
+					temps[i] = &abs
+					mu.Unlock()
+				}
 			}
 		}
 	}()
@@ -110,6 +125,7 @@ func (r PathResolver) Resolve(ctx context.Context, session string, paths []strin
 	defer mu.Unlock()
 	for i, answer := range answers {
 		entries[i].File = answer
+		entries[i].Temp = temps[i]
 	}
 	return entries
 }

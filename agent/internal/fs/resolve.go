@@ -80,6 +80,17 @@ func Resolve(root Opener, homes []string, base, candidate string) (string, bool)
 	return name, true
 }
 
+// InHome reports whether an absolute candidate is inside the home by name. It is
+// how a caller knows a path belongs to the home's rules (which then decide alone)
+// before it looks at any other root: the home keeps precedence.
+func InHome(homes []string, candidate string) bool {
+	if !filepath.IsAbs(candidate) {
+		return false
+	}
+	_, ok := insideHome(homes, filepath.Clean(candidate))
+	return ok
+}
+
 // insideHome is target relative to the first home that contains it, by name only.
 func insideHome(homes []string, target string) (string, bool) {
 	for _, home := range homes {

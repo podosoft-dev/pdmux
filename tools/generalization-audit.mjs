@@ -283,7 +283,6 @@ const PATTERN_ALLOW = [
 	{ file: 'agent/internal/git/tree_test.go', ids: ['korean'] },
 	// ⚠ Korean as a NON-ASCII PATH AND SESSION NAME. tmux with no UTF-8 locale printed every
 	// non-ASCII letter as `_`; an ASCII fixture cannot fail the way that bug did.
-	{ file: 'agent/internal/agent/resolve_locale_test.go', ids: ['korean'] },
 	// ⚠ THE EVIDENCE ITSELF. This document's whole argument is a log of what a real
 	// device sent while somebody typed Korean; paraphrasing it in English would delete
 	// the measurement and leave an assertion.

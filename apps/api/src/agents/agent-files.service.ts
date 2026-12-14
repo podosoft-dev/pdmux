@@ -68,10 +68,14 @@ export type FsAnswer = FsDir | FsFile | FsChunk | FsWrote | FsRemoved | FsResolv
  */
 const RESOLVE_TIMEOUT_MS = 2_000;
 
-/** One printed path and the home-relative file it names, or null. */
+/**
+ * One printed path and what it names: the home-relative file, or an absolute file under the
+ * temporary folder (`temp`, with `file` null), or neither.
+ */
 export interface ResolvedPath {
   path: string;
   file: string | null;
+  temp: string | null;
 }
 
 interface Pending<T> {
@@ -134,8 +138,9 @@ export class AgentFilesService {
     }));
   }
 
-  read(organizationId: string, hostId: string, path: string): Promise<FsFile> {
-    return this.ask<FsFile>(organizationId, hostId, (requestId) => ({ type: "fsRead", requestId, path }), (requestId) => ({
+  /** `temp` addresses `path` as an absolute path under the temporary folder, as `resolve` named it. */
+  read(organizationId: string, hostId: string, path: string, temp = false): Promise<FsFile> {
+    return this.ask<FsFile>(organizationId, hostId, (requestId) => ({ type: "fsRead", requestId, path, temp }), (requestId) => ({
       requestId,
       path,
       lines: [],
@@ -171,7 +176,8 @@ export class AgentFilesService {
     );
     return paths.map((path, index) => {
       const entry = answer.entries[index];
-      return { path, file: entry && entry.path === path ? entry.file : null };
+      const own = entry && entry.path === path ? entry : null;
+      return { path, file: own?.file ?? null, temp: own?.temp ?? null };
     });
   }
 
@@ -183,12 +189,12 @@ export class AgentFilesService {
    * downloads — it knows about one question and one answer, and the controller
    * that owns the response owns the loop.
    */
-  chunk(organizationId: string, hostId: string, path: string, offset: number, length: number): Promise<FsChunk> {
+  chunk(organizationId: string, hostId: string, path: string, offset: number, length: number, temp = false): Promise<FsChunk> {
     const want = Math.max(0, Math.min(Math.trunc(length), FS_CHUNK_BYTES));
     return this.ask<FsChunk>(
       organizationId,
       hostId,
-      (requestId): AgentDownstream => ({ type: "fsGet", requestId, path, offset, length: want }),
+      (requestId): AgentDownstream => ({ type: "fsGet", requestId, path, temp, offset, length: want }),
       (requestId) => ({
         requestId,
         path,

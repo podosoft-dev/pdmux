@@ -178,7 +178,12 @@ func Read(root *os.Root, name string) protocol.FsFile {
 		return failedFile(file, err)
 	}
 	defer handle.Close()
+	return readHandle(file, handle)
+}
 
+// readHandle reads an opened file into `file` (its Path already set). The caps
+// are the same whichever root the handle came from.
+func readHandle(file protocol.FsFile, handle *os.File) protocol.FsFile {
 	info, err := handle.Stat()
 	if err != nil {
 		return failedFile(file, err)
@@ -253,7 +258,12 @@ func Chunk(root *os.Root, name string, offset int64, length int) protocol.FsChun
 		return failedChunk(chunk, err)
 	}
 	defer handle.Close()
+	return chunkHandle(chunk, handle, offset, length)
+}
 
+// chunkHandle reads one slice of an opened file into `chunk` (Path and Offset
+// already set, `offset` and `length` already checked).
+func chunkHandle(chunk protocol.FsChunk, handle *os.File, offset int64, length int) protocol.FsChunk {
 	info, err := handle.Stat()
 	if err != nil {
 		return failedChunk(chunk, err)

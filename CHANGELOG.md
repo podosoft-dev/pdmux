@@ -7,6 +7,10 @@
   dialog's first choice switches the session to bypass. It needs what `bypass` needs (`allowBypass`
   saved by a fleet administrator, an administrator owner, an admin token) and an agent of 0.1.48
   or newer; an older one fails the step at once with `AGENT_TOO_OLD`.
+- A path to a file under the system temporary folder (a coding CLI's scratch file) is a terminal link when
+  it is the agent user's own regular file: no symlink on the way, never another account's file, same
+  size limits as the home, opened in the viewer by its full path (#63). Read only; `"tempFiles": false` in
+  the agent's config turns it off.
 - The agent's tmux calls no longer depend on the service's locale. With no UTF-8 locale tmux 3.4
   printed a tab and every non-ASCII letter as `_`, so the file links, the pane activity reading and
   session names with non-ASCII letters were wrong on a host whose service had no `LANG`.

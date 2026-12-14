@@ -33,7 +33,7 @@
 {#if failed || !supported || preview.kind === null}
   <div class="space-y-3 p-3 text-sm" data-testid="file-preview-fallback">
     <p class="text-muted-foreground">{i18n.t.dash.files.preview.unavailable}</p>
-    <Button size="sm" variant="outline" href={filesApi.url(hostId, preview.path)}>{i18n.t.dash.files.downloadLabel}</Button>
+    <Button size="sm" variant="outline" href={filesApi.url(hostId, preview.path, false, preview.temp === true)}>{i18n.t.dash.files.downloadLabel}</Button>
   </div>
 {:else if preview.kind === "markdown" && mode === "preview" && file && !file.error && !file.binary}
   <MarkdownPreview {file} {hostId} {onOpenFile} />
@@ -43,7 +43,7 @@
   <img class="mx-auto block max-h-full max-w-full object-contain" src={preview.url} alt={preview.path.split("/").pop()} onerror={() => failed = true} data-testid="file-preview-image" />
 {:else if preview.kind === "pdf"}
   <object data={preview.url} type="application/pdf" class="h-full min-h-0 w-full" aria-label={preview.path} data-testid="file-preview-pdf">
-    <a href={filesApi.url(hostId, preview.path)}>{i18n.t.dash.files.downloadLabel}</a>
+    <a href={filesApi.url(hostId, preview.path, false, preview.temp === true)}>{i18n.t.dash.files.downloadLabel}</a>
   </object>
 {:else if preview.kind === "audio"}
   <div class="p-3"><audio class="w-full" src={preview.url} controls preload="metadata" onerror={() => failed = true} data-testid="file-preview-audio"></audio></div>

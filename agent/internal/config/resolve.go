@@ -60,6 +60,9 @@ type FileConfig struct {
 	// Dispatch false refuses automated input into this host's sessions, whatever
 	// the server asks. Absent allows it.
 	Dispatch *bool `json:"dispatch,omitempty"`
+	// TempFiles false stops the file viewer opening the agent user's own files under
+	// the system temporary folder. Absent allows it.
+	TempFiles *bool `json:"tempFiles,omitempty"`
 	// SessionRoot is the native session engine root to use instead of the
 	// per-config default. Absolute only.
 	SessionRoot string `json:"sessionRoot,omitempty"`
@@ -118,6 +121,9 @@ type Resolved struct {
 	// DispatchOff is the config file's `"dispatch": false`: this host takes no
 	// automated input, which no server setting overrides.
 	DispatchOff bool
+	// TempFilesOff is the file's `"tempFiles": false`: the viewer does not open
+	// files under the temporary folder, and such a path answers as it did before.
+	TempFilesOff bool
 	// SessionRoot is the file's `sessionRoot`, empty when it named none or an
 	// unusable one (a warning says which).
 	SessionRoot string
@@ -237,6 +243,15 @@ func parseFile(text string) (FileConfig, error) {
 		config.Dispatch = &off
 		config.warning = joinWarning(config.warning, `"dispatch" must be true or false; automated input stays off`)
 	}
+	// Only a real boolean counts. A value that is not one turns the feature off and says so: the
+	// narrower reading is the safe one for something that opens files.
+	if value, ok := record["tempFiles"].(bool); ok {
+		config.TempFiles = &value
+	} else if _, present := record["tempFiles"]; present {
+		off := false
+		config.TempFiles = &off
+		config.warning = joinWarning(config.warning, `"tempFiles" must be true or false; files under the temporary folder stay unreadable`)
+	}
 	return config, nil
 }
 
@@ -323,9 +338,10 @@ func Resolve(in Input) Resolved {
 		ConfigPath: configPath,
 		// No flag or environment layer: turning automated input off is a decision
 		// recorded in the host's own file, where `doctor` shows it.
-		DispatchOff: file.Dispatch != nil && !*file.Dispatch,
-		SessionRoot: file.SessionRoot,
-		Role:        file.Role,
+		DispatchOff:  file.Dispatch != nil && !*file.Dispatch,
+		TempFilesOff: file.TempFiles != nil && !*file.TempFiles,
+		SessionRoot:  file.SessionRoot,
+		Role:         file.Role,
 		Sources: Sources{
 			Server:   serverSource,
 			Token:    tokenSource,

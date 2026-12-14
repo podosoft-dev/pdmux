@@ -335,14 +335,17 @@ export const terminalApi = {
 export const filesApi = {
   list: (hostId: string, path: string): Promise<FsDirView> =>
     api.get<FsDirView>(`/hosts/${hostId}/files?path=${encodeURIComponent(path)}`),
-  read: (hostId: string, path: string): Promise<FsFileView> =>
-    api.get<FsFileView>(`/hosts/${hostId}/files/content?path=${encodeURIComponent(path)}`),
+  /** `temp`: `path` is absolute, under the host's temporary folder, as `resolve` named it. */
+  read: (hostId: string, path: string, temp = false): Promise<FsFileView> =>
+    api.get<FsFileView>(`/hosts/${hostId}/files/content?path=${encodeURIComponent(path)}${temp ? "&root=temp" : ""}`),
   /**
    * Which printed paths are files a terminal session can open. `session` is the reference the
-   * pane attached with; each answer is a home-relative path for `read`, or `null`.
+   * pane attached with; each answer is a home-relative path for `read`, or `temp` (an absolute
+   * path under the host's temporary folder, for `read` and `url` with `temp`), or neither. An older
+   * server sends no `temp` at all, which is the same as `null`.
    */
-  resolve: (hostId: string, session: string, paths: readonly string[]): Promise<{ entries: { path: string; file: string | null }[] }> =>
-    api.get<{ entries: { path: string; file: string | null }[] }>(
+  resolve: (hostId: string, session: string, paths: readonly string[]): Promise<{ entries: { path: string; file: string | null; temp?: string | null }[] }> =>
+    api.get<{ entries: { path: string; file: string | null; temp?: string | null }[] }>(
       `/hosts/${hostId}/files/resolve?session=${encodeURIComponent(session)}${paths.map((path) => `&path=${encodeURIComponent(path)}`).join("")}`,
     ),
   /**
@@ -355,8 +358,8 @@ export const filesApi = {
    * preview. `inline` is a REQUEST, not a decision: the server renders only what
    * is on its allowlist.
    */
-  url: (hostId: string, path: string, inline = false): string =>
-    `/api/hosts/${hostId}/files/download?path=${encodeURIComponent(path)}${inline ? "&inline=1" : ""}`,
+  url: (hostId: string, path: string, inline = false, temp = false): string =>
+    `/api/hosts/${hostId}/files/download?path=${encodeURIComponent(path)}${inline ? "&inline=1" : ""}${temp ? "&root=temp" : ""}`,
   /**
    * Upload one file, reporting progress.
    *

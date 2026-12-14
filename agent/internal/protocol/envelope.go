@@ -423,6 +423,9 @@ type FsReadFrame struct {
 	Type      DownstreamType `json:"type"`
 	RequestID string         `json:"requestId"`
 	Path      string         `json:"path"`
+	// Temp addresses Path as an absolute path under the system temporary folder
+	// instead of one relative to the home. Absent is false: the home.
+	Temp bool `json:"temp"`
 }
 
 // FsResolveFrame asks which of these printed paths are files, seen from one
@@ -475,8 +478,11 @@ type FsGetFrame struct {
 	Type      DownstreamType `json:"type"`
 	RequestID string         `json:"requestId"`
 	Path      string         `json:"path"`
-	Offset    int            `json:"offset"`
-	Length    int            `json:"length"`
+	// Temp addresses Path as an absolute path under the system temporary folder
+	// instead of one relative to the home. Absent is false: the home.
+	Temp   bool `json:"temp"`
+	Offset int  `json:"offset"`
+	Length int  `json:"length"`
 }
 
 // DetailAckFrame says "I have these". Details are immutable per sha, so an agent

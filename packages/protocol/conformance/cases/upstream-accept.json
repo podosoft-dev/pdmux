@@ -8,7 +8,9 @@
 			"why": "The smallest legal heartbeat: a host that can only read its clock still produces a full object - resource all-null (measurement failed) and four empty arrays, never zeros.",
 			"frame": {
 				"type": "heartbeat",
-				"heartbeat": { "ts": 1784000000 }
+				"heartbeat": {
+					"ts": 1784000000
+				}
 			}
 		},
 		{
@@ -25,10 +27,26 @@
 							"name": "work",
 							"backend": "native",
 							"sessionId": "0b0d7f3e-1c2a-4b5e-8f00-0a1b2c3d4e5f",
-							"activity": { "state": "busy", "source": "hook", "profile": "claude", "program": "claude", "since": 1783999990, "model": "opus", "effort": "high" }
+							"activity": {
+								"state": "busy",
+								"source": "hook",
+								"profile": "claude",
+								"program": "claude",
+								"since": 1783999990,
+								"model": "opus",
+								"effort": "high"
+							}
 						},
-						{ "name": "build", "activity": { "state": "compacting", "source": "screen" } },
-						{ "name": "plain" }
+						{
+							"name": "build",
+							"activity": {
+								"state": "compacting",
+								"source": "screen"
+							}
+						},
+						{
+							"name": "plain"
+						}
 					]
 				}
 			}
@@ -42,15 +60,24 @@
 				"type": "heartbeat",
 				"heartbeat": {
 					"ts": 1784000000,
-					"resource": { "cpuPct": 0, "memPct": 61, "load1": 0 },
+					"resource": {
+						"cpuPct": 0,
+						"memPct": 61,
+						"load1": 0
+					},
 					"usage": [
 						{
 							"provider": "claude",
 							"processes": 0,
 							"ts": 1784000000,
 							"windows": [
-								{ "key": "session", "usedPct": 0 },
-								{ "key": "weekly" }
+								{
+									"key": "session",
+									"usedPct": 0
+								},
+								{
+									"key": "weekly"
+								}
 							]
 						}
 					]
@@ -68,7 +95,10 @@
 				"heartbeat": {
 					"ts": 1784000000,
 					"gpuPct": 71,
-					"resource": { "cpuPct": 12, "thermalThrottled": true }
+					"resource": {
+						"cpuPct": 12,
+						"thermalThrottled": true
+					}
 				}
 			}
 		},
@@ -85,7 +115,12 @@
 					"hostname": "build-01",
 					"os": "linux",
 					"arch": "amd64",
-					"capabilities": ["metrics", "sessions", "terminal", "git"]
+					"capabilities": [
+						"metrics",
+						"sessions",
+						"terminal",
+						"git"
+					]
 				}
 			}
 		},
@@ -146,7 +181,12 @@
 						"uncommitted": {
 							"unstaged": 1,
 							"total": 1,
-							"files": [{ "path": "packages/protocol/src/index.ts", "y": "M" }]
+							"files": [
+								{
+									"path": "packages/protocol/src/index.ts",
+									"y": "M"
+								}
+							]
 						}
 					}
 				]
@@ -168,7 +208,13 @@
 						"uncommitted": {
 							"unstaged": 1,
 							"total": 1,
-							"files": [{ "path": "packages/protocol/src/index.ts", "x": "", "y": "M" }]
+							"files": [
+								{
+									"path": "packages/protocol/src/index.ts",
+									"x": "",
+									"y": "M"
+								}
+							]
 						}
 					}
 				]
@@ -340,6 +386,28 @@
 					"cols": 132,
 					"rows": 43,
 					"owner": false
+				}
+			}
+		},
+		{
+			"id": "fs-resolved-temp-entry",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "A file under the system temporary folder is named in `temp` with `file` null, so an older server that drops the key reads a path that is not a file. Absent `temp` is null.",
+			"frame": {
+				"type": "fsResolved",
+				"resolved": {
+					"requestId": "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f",
+					"entries": [
+						{
+							"path": "/tmp/work/notes.md",
+							"temp": "/tmp/work/notes.md"
+						},
+						{
+							"path": "src/a.ts",
+							"file": "proj/src/a.ts"
+						}
+					]
 				}
 			}
 		}

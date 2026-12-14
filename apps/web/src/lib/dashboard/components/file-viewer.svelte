@@ -41,7 +41,12 @@
   const copy = $derived(i18n.t.dash.files.viewer);
   const path = $derived(viewer.target?.file ?? "");
   const name = $derived(path.split("/").pop() ?? path);
-  const directory = $derived(path.includes("/") ? `~/${path.slice(0, path.lastIndexOf("/"))}` : "~");
+  // A file under the temporary folder is shown by its FULL absolute path: it is not under `~`, and
+  // "where is this" is the one thing the header must not guess.
+  const temp = $derived(viewer.target?.temp === true);
+  const directory = $derived(temp
+    ? path.slice(0, Math.max(1, path.lastIndexOf("/")))
+    : path.includes("/") ? `~/${path.slice(0, path.lastIndexOf("/"))}` : "~");
   const line = $derived(viewer.target?.line ?? null);
   const loader = $derived(viewer.loader);
   const markdown = $derived(loader.preview?.kind === "markdown");
@@ -131,13 +136,13 @@
               <Tabs.Trigger value="source" class="px-2 text-xs">{i18n.t.dash.files.preview.source}</Tabs.Trigger>
             </Tabs.List>
           {/if}
-          {#if onShowInFiles}
+          {#if onShowInFiles && !temp}
             <Button variant="ghost" size="icon" class={ICON_BUTTON} title={copy.openInFiles} aria-label={copy.openInFiles} onclick={showInFiles} data-testid="file-viewer-show-in-files">
               <FolderOpenIcon class="size-4" aria-hidden="true" />
             </Button>
           {/if}
           {#if viewer.hostId && path}
-            <Button variant="ghost" size="icon" class={ICON_BUTTON} href={filesApi.url(viewer.hostId, path)} title={i18n.t.dash.files.downloadLabel} aria-label={i18n.t.dash.files.downloadLabel} data-testid="file-viewer-download">
+            <Button variant="ghost" size="icon" class={ICON_BUTTON} href={filesApi.url(viewer.hostId, path, false, temp)} title={i18n.t.dash.files.downloadLabel} aria-label={i18n.t.dash.files.downloadLabel} data-testid="file-viewer-download">
               <DownloadIcon class="size-4" aria-hidden="true" />
             </Button>
           {/if}

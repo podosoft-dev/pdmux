@@ -358,6 +358,37 @@ check that exists only inside a seven-line report cannot be called from a script
 Exit codes are a contract: `0` done · `1` failed · `2` argument refused · `3` enrollment code
 refused · `4` host disabled · `5` rate-limited.
 
+### Reading the agent user's own files under the temporary folder
+
+A coding CLI prints the scratch files it writes, and many live under the system temporary
+folder, outside the home. The file viewer a terminal link opens reads such a file when it is
+**the agent user's own**, and nothing else under that folder.
+
+| | |
+|---|---|
+| Roots | the agent process's `os.TempDir()` (it follows `TMPDIR`) and, on Unix, `/tmp`; each cleaned and symlink-resolved once at start |
+| A path qualifies when | it is absolute and, cleaned, lexically inside a root (the root itself does not qualify); the home decides a path inside the home, alone |
+| Walked | one component at a time through `os.Root`; a symlink on the way or as the file itself is refused |
+| Opened | only a regular file (a FIFO, device or socket is never opened); the opened handle's owner must be the agent's effective uid, checked with fstat on the handle |
+| Limits | the home's: size, line, binary and chunk caps |
+| Not offered | listing, creating, changing, deleting; the files explorer; Windows (no owner check, so it is off) |
+| Off switch | `"tempFiles": false` in the agent's config file (default on); `doctor` shows the state. A temp path then answers `null` exactly as before |
+
+**Who can read what this makes readable:** anyone who can already open that host's files in
+pdmux (a member of the organization scope), and only files this agent's user owns in that
+folder, which that person could already `cat` in a terminal on the host. Another account's
+files are refused even when world-readable. A host where the temporary folder holds secrets of
+the agent's user that members of the scope must not read should set `"tempFiles": false`.
+
+Two known limits, both reasons to set `"tempFiles": false` on a shared host: a filesystem another
+user mounted under the temporary folder that never answers can hold a read forever (possible only
+where the host lets users mount for other users); and where the system does not protect hard
+links, another user can give one of the agent user's own reachable files a second name there.
+
+Not tested on macOS: its temporary folder is a per-user directory under `/var/folders/...`
+reached through the `/var` to `/private/var` symlink, which the root resolution is meant for
+but which only a Mac can prove.
+
 `install` **does not call `systemctl`/`launchctl` itself.** Activating a unit needs privileges
 the installer may not have, and **a half-finished install that has already declared success**
 is worse than printing two lines to paste.

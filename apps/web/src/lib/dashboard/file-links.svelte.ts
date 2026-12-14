@@ -8,7 +8,7 @@
  */
 import { getContext, setContext } from "svelte";
 import type { TerminalSlot } from "@pdmux/core";
-import type { FileLinkTarget } from "@pdmux/ui";
+import type { FileLinkAnswer, FileLinkTarget } from "@pdmux/ui";
 import { ApiError } from "@podosoft/podokit-api-client";
 import { errorCode, filesApi } from "./api";
 import { FilePreviewLoader } from "./file-preview-loader.svelte";
@@ -64,7 +64,7 @@ export class FileLinkResolver {
     return false;
   }
 
-  resolve = async (slot: TerminalSlot, paths: string[]): Promise<(string | null)[]> => {
+  resolve = async (slot: TerminalSlot, paths: string[]): Promise<(FileLinkAnswer | null)[]> => {
     const none = paths.map(() => null);
     const session = sessionRef(slot);
     if (!session || paths.length === 0 || !this.supports(slot.hostId)) return none;
@@ -72,7 +72,11 @@ export class FileLinkResolver {
       const answer = await this.#api.resolve(slot.hostId, session, paths);
       return paths.map((path, index) => {
         const entry = answer.entries[index];
-        return entry && entry.path === path ? entry.file : null;
+        if (!entry || entry.path !== path) return null;
+        // A home file wins; `temp` is the answer only when there is no home file, and only an
+        // absolute path (a server that sent anything else is not believed).
+        if (entry.file) return entry.file;
+        return typeof entry.temp === "string" && entry.temp.startsWith("/") ? { temp: entry.temp } : null;
       });
     } catch (cause) {
       const code = errorCode(cause);
@@ -151,7 +155,8 @@ export class FileViewerState {
     if (!hostId || !target) return;
     const ticket = ++this.#ticket;
     this.gone = false;
-    void this.loader.open(hostId, target.file).then(() => this.#checkGone(ticket, hostId, target.file));
+    const temp = target.temp === true;
+    void this.loader.open(hostId, target.file, temp).then(() => this.#checkGone(ticket, hostId, target.file, temp));
   }
 
   /**
@@ -164,8 +169,10 @@ export class FileViewerState {
    * same way. The sentence is not a contract, so this never reads it. It asks the listing instead:
    * the nearest folder that lists, and whether the next name on the way is in it.
    */
-  async #checkGone(ticket: number, hostId: string, file: string): Promise<void> {
-    if (ticket !== this.#ticket || !this.loader.file?.error) return;
+  async #checkGone(ticket: number, hostId: string, file: string, temp: boolean): Promise<void> {
+    // ⚠ NOT FOR A TEMP FILE: the listing is the home's and the temporary folder is never listed, so
+    // there is nothing to compare with. A failed read stays "could not be read" with a retry.
+    if (temp || ticket !== this.#ticket || !this.loader.file?.error) return;
     const gone = await missingOnHost(this.#api, hostId, file);
     if (ticket === this.#ticket && gone) this.gone = true;
   }
@@ -204,7 +211,7 @@ export interface FileLinks {
   viewer: FileViewerState;
   resolver: FileLinkResolver;
   /** `TerminalGrid`'s `resolveFiles`. */
-  resolveFiles: (slot: TerminalSlot, paths: string[]) => Promise<(string | null)[]>;
+  resolveFiles: (slot: TerminalSlot, paths: string[]) => Promise<(FileLinkAnswer | null)[]>;
   /** `TerminalGrid`'s `onOpenFile`. */
   openFile: (slot: TerminalSlot, target: FileLinkTarget) => void;
 }

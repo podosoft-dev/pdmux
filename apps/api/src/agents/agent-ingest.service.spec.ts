@@ -144,7 +144,7 @@ describe("AgentIngestService", () => {
     const outcome = await ctx.ingest.handle(host.id, { type: "fsResolved", resolved });
     expect(outcome).toEqual({ ok: true, type: "fsResolved" });
     // An absent `file` arrives as null, never as an empty path that would name the home.
-    expect(ctx.files.listed).toEqual([{ ...resolved, entries: [{ path: "a.ts", file: "work/a.ts" }, { path: "/etc/passwd", file: null }] }]);
+    expect(ctx.files.listed).toEqual([{ ...resolved, entries: [{ path: "a.ts", file: "work/a.ts", temp: null }, { path: "/etc/passwd", file: null, temp: null }] }]);
     expect(ctx.published).toHaveLength(0);
   });
 

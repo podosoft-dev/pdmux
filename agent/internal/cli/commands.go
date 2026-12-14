@@ -65,6 +65,8 @@ type DaemonConfig struct {
 	ConfigPath string
 	// DispatchOff refuses automated input into this host's sessions.
 	DispatchOff bool
+	// TempFilesOff stops the file viewer opening files under the temporary folder.
+	TempFilesOff bool
 	// SessionRoot is the config's explicit engine root, empty for the default.
 	SessionRoot string
 	// Role is config.RoleLink for the desktop's server link, empty otherwise.
@@ -263,10 +265,11 @@ func commandRun(ctx context.Context, args Args, deps Deps) int {
 		// The RESOLVED path, not the flag: a host configured entirely by
 		// /etc/pdmux/agent.json passes no --config, and that file is exactly the one
 		// a candidate binary has to prove it can still read.
-		ConfigPath:  resolved.ConfigPath,
-		DispatchOff: resolved.DispatchOff,
-		SessionRoot: resolved.SessionRoot,
-		Role:        resolved.Role,
+		ConfigPath:   resolved.ConfigPath,
+		DispatchOff:  resolved.DispatchOff,
+		TempFilesOff: resolved.TempFilesOff,
+		SessionRoot:  resolved.SessionRoot,
+		Role:         resolved.Role,
 	})
 	if err != nil && ctx.Err() == nil {
 		logger.Error("Agent stopped", log.F("error", err))
@@ -424,14 +427,15 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 		}
 	}
 	checks := RunDoctor(DoctorInput{
-		Server:      resolved.Server,
-		Token:       resolved.Token,
-		ConfigPath:  resolved.ConfigPath,
-		Sources:     resolved.Sources,
-		Warnings:    warnings,
-		WSURL:       wsURL,
-		DispatchOff: resolved.DispatchOff,
-		Which:       deps.Which,
+		Server:       resolved.Server,
+		Token:        resolved.Token,
+		ConfigPath:   resolved.ConfigPath,
+		Sources:      resolved.Sources,
+		Warnings:     warnings,
+		WSURL:        wsURL,
+		DispatchOff:  resolved.DispatchOff,
+		TempFilesOff: resolved.TempFilesOff,
+		Which:        deps.Which,
 		Connect: func(url, token string) ProbeResult {
 			return deps.Probe(ctx, url, token)
 		},
