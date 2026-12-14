@@ -8,6 +8,7 @@ import {
   type ClaimPatternPair,
   type ClaimStage,
   cutText,
+  dropUnsafeText,
 } from "@pdmux/core";
 import type { MuxSession } from "@pdmux/protocol";
 import { In, LessThanOrEqual, MoreThan, type Repository } from "typeorm";
@@ -17,7 +18,7 @@ import { isUniqueViolation } from "../automation/automation-slots";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
 import { ProductLogger } from "../logging/product-logger";
 import type { PdmuxNotice } from "../notifications/pdmux-notices";
-import { claimOverlapNotice } from "./claim-notices";
+import { claimOverlapNotice, claimOverlapShape } from "./claim-notices";
 import { WorkClaim } from "./work-claim.entity";
 import { wellFormed } from "../common/text-cut";
 
@@ -129,6 +130,15 @@ export const CLAIMS_PER_ORGANIZATION = 500;
  */
 export const HEARTBEAT_SESSIONS_MAX = 256;
 
+/**
+ * The session notes (`notes/session-notes.service.ts`): an overlap leaves one for the other side,
+ * `about` the session whose claim overlaps it, so a newer overlap with that session replaces it.
+ * `shape` is what the overlap is (`claimOverlapShape`): only a new shape marks the note unread again.
+ */
+export interface ClaimNotes {
+  leaveOverlap(organizationId: string, to: ClaimSessionRef, text: string, shape: string, about: string): Promise<void>;
+}
+
 export const CLAIMS_SWEEP_JOB = "pdmux.claims.sweep";
 
 /**
@@ -154,6 +164,16 @@ function isForeignKeyViolation(error: unknown): boolean {
 }
 
 /** An owner as one string, for `claimOverlap` and for comparing two claims' owners. */
+/**
+ * A session's name as a claim keeps and shows it. The session chose it, so it is not refused; but
+ * every session of the organization reads it, on the home page, in the overlap notification and
+ * in `pdmux-agent claim check`, so what a claim's other texts refuse is removed (`dropUnsafeText`).
+ * Cleaned when read too: a row an older server stored passes here on its way out.
+ */
+export function claimOwnerName(name: string): string {
+  return cutText(dropUnsafeText(name, { lines: false }), 255);
+}
+
 function ownerKeyOf(row: Pick<WorkClaim, "hostId" | "backend" | "sessionKey" | "runId">): string {
   return row.runId ? `run:${row.runId}` : `session:${row.hostId}/${row.backend}/${row.sessionKey}`;
 }
@@ -277,7 +297,7 @@ export class ClaimsService {
     }
     const now = this.now();
     const expiresAt = new Date(now + ttlSec * 1000);
-    const ownerName = cutText(session.name, 255);
+    const ownerName = claimOwnerName(session.name);
     for (let attempt = 0; ; attempt += 1) {
       let existing = await this.claims.findOne({ where: { hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey, repoKey: value.repoKey } });
       // Ended but not swept yet: a new claim, as far as anybody can tell.
@@ -400,6 +420,14 @@ export class ClaimsService {
     return this.remove(organizationId, row);
   }
 
+  /** The session that holds a live claim: where a note "to the holder of this claim" goes. */
+  async holderOf(organizationId: string, claimId: string): Promise<ClaimSessionRef> {
+    const row = await this.claims.findOne({ where: { id: claimId, organizationId, expiresAt: MoreThan(new Date(this.now())) } });
+    // A claim no session holds (the reserved run owner) has nobody to leave a note for.
+    if (!row?.hostId || !row.backend || !row.sessionKey) throw new AppException("CLAIM_NOT_FOUND", "Claim not found", 404);
+    return { hostId: row.hostId, backend: row.backend, sessionKey: row.sessionKey };
+  }
+
   /** Releases the session's own claim on a repository. */
   async releaseOwn(organizationId: string, ref: ClaimSessionRef, repo: string): Promise<ClaimView> {
     const problem = claimRepoProblem(repo);
@@ -481,7 +509,7 @@ export class ClaimsService {
     for (const row of rows) {
       const session = live.get(`${row.backend}/${row.sessionKey}`);
       if (session) {
-        if (session.name && cutText(session.name, 255) !== row.ownerName) renamed.push(Object.assign(row, { ownerName: cutText(session.name, 255) }));
+        if (session.name && claimOwnerName(session.name) !== row.ownerName) renamed.push(Object.assign(row, { ownerName: claimOwnerName(session.name) }));
         continue;
       }
       if (cut) continue;
@@ -537,19 +565,35 @@ export class ClaimsService {
   }
 
   /** One notice per overlapping claim; the dedupe key keeps it to one per pair of revisions. */
+  private notes: ClaimNotes | null = null;
+
+  /** Where the note to the other session of a new overlap goes (`notes/`); set at start-up. */
+  setNotes(notes: ClaimNotes): void {
+    this.notes = notes;
+  }
+
+  /**
+   * A new or changed claim overlaps others: a notification for the people, and a note for
+   * each session whose claim was there first, so the program in it can read who overlaps it.
+   * Both once per pair of claim revisions.
+   */
   private announce(claim: WorkClaim, others: WorkClaim[], overlaps: ClaimOverlapView[], labels: Map<string, string>): void {
-    if (!this.notices) return;
     for (const overlap of overlaps) {
       const other = others.find((row) => row.id === overlap.claimId);
       if (!other) continue;
       const side = (row: WorkClaim) => ({
         claimId: row.id,
         revision: row.revision,
-        session: row.ownerName,
+        session: claimOwnerName(row.ownerName),
         host: (row.hostId ? labels.get(row.hostId) : null) ?? "?",
         issue: row.issue,
       });
-      void this.notices.emit(claimOverlapNotice({ repo: claim.repo, mine: side(claim), theirs: side(other), pairs: overlap.pairs, truncated: overlap.truncated }));
+      const notice = claimOverlapNotice({ repo: claim.repo, mine: side(claim), theirs: side(other), pairs: overlap.pairs, truncated: overlap.truncated });
+      if (this.notices) void this.notices.emit(notice);
+      if (this.notes && other.hostId && other.backend && other.sessionKey) {
+        const shape = claimOverlapShape(claim.repo, overlap.pairs, overlap.truncated);
+        void this.notes.leaveOverlap(other.organizationId, { hostId: other.hostId, backend: other.backend, sessionKey: other.sessionKey }, notice.message, shape, ownerKeyOf(claim));
+      }
     }
   }
 
@@ -561,7 +605,7 @@ export class ClaimsService {
       sessionId: row.backend === "native" ? row.sessionKey : null,
       tmuxId: row.backend === "tmux" ? row.sessionKey : null,
       runId: row.runId,
-      name: row.ownerName,
+      name: claimOwnerName(row.ownerName),
     };
   }
 

@@ -38,6 +38,7 @@ import { hostsApi, prefsApi } from "./api";
  *  route rendered, so `/hosts` and `/account` need no tab of their own. */
 export type ShellView = "terminal" | "git" | "files" | "page";
 import { FleetFeed } from "./fleet-feed.svelte";
+import { NoteCounts } from "#lib/notes/notes-counts.svelte.js";
 import { FilesDock } from "./files-dock.svelte";
 import { GitDock } from "./git-dock.svelte";
 import { gridHosts } from "./map";
@@ -127,6 +128,9 @@ export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh:
 
 export class ShellState {
   readonly feed: FleetFeed;
+  /** Unread session notes, for the session rows and menus (`docs/SESSION-NOTES.md`). */
+  readonly notes = new NoteCounts();
+  private stopNotes: (() => void) | null = null;
   readonly dock = new GitDock();
   readonly files = new FilesDock();
   readonly relay: TerminalRelay;
@@ -483,6 +487,7 @@ export class ShellState {
   }
 
   start(): void {
+    this.stopNotes = this.notes.listen(this.feed);
     this.feed.start();
     this.stopLayoutEvents = this.feed.onLayoutChanged(this.layoutChanged);
     if (browser) {
@@ -495,6 +500,8 @@ export class ShellState {
   stop(): void {
     this.stopLayoutEvents?.();
     this.stopLayoutEvents = null;
+    this.stopNotes?.();
+    this.stopNotes = null;
     this.feed.stop();
     if (browser) {
       window.removeEventListener("pageshow", this.wake);

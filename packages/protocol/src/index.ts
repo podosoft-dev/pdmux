@@ -1479,6 +1479,52 @@ export const localGrantCheckSchema = z.object({
 });
 export type LocalGrantCheck = z.infer<typeof localGrantCheckSchema>;
 
+/**
+ * Session notes: short text a session, a run, a person or pdmux leaves for a session,
+ * read with `pdmux-agent note list`. ⚠ NEVER TERMINAL INPUT AND NEVER AN INSTRUCTION:
+ * a note is untrusted text for the program that reads it, and carries no permission.
+ * The server applies the note rules (`NOTE_LIMITS` in `@pdmux/core`: code points,
+ * lines, live notes, rate); these bounds only keep a frame small. `text` is bounded in
+ * UTF-16 units, so twice the code points the server allows.
+ */
+export const LOCAL_NOTES_MAX = 20;
+const localNoteText = z.string().min(1).max(2000);
+
+/** `noteList`: this session's live notes, oldest first. `limit: 0` is the count alone, with no note. */
+export const localNoteListSchema = z.object({
+	unreadOnly: z.boolean().optional(),
+	limit: z.number().int().min(0).max(LOCAL_NOTES_MAX).optional(),
+});
+export type LocalNoteList = z.infer<typeof localNoteListSchema>;
+
+/** `noteAck`: mark these notes of this session read. */
+export const localNoteAckSchema = z.object({
+	ids: z.array(z.guid()).min(1).max(LOCAL_NOTES_MAX),
+});
+export type LocalNoteAck = z.infer<typeof localNoteAckSchema>;
+
+/**
+ * Who a note is for: a session (`backend` with `sessionId` or `tmuxId`, on the asking
+ * session's host unless `hostId` names another host of the same organisation), or the
+ * session that holds `claimId`. One object rather than a union, so the Go mirror needs
+ * no branch table; the server refuses a target that is both or neither.
+ */
+export const localNoteTargetSchema = z.object({
+	backend: z.enum(['native', 'tmux']).optional(),
+	sessionId: z.guid().optional(),
+	tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional(),
+	hostId: z.guid().optional(),
+	claimId: z.guid().optional(),
+});
+export type LocalNoteTarget = z.infer<typeof localNoteTargetSchema>;
+
+/** `noteSend`: leave a note for another session, as this session. */
+export const localNoteSendSchema = z.object({
+	to: localNoteTargetSchema,
+	text: localNoteText,
+});
+export type LocalNoteSend = z.infer<typeof localNoteSendSchema>;
+
 /** Agent -> server: one question from a session, answered by one `localResult`. */
 export const agentLocalRequestSchema = z.object({
 	/** The agent's id for this request; `localResult` echoes it. */
@@ -1489,6 +1535,9 @@ export const agentLocalRequestSchema = z.object({
 	claimCheck: localClaimCheckSchema.optional(),
 	claimRelease: localClaimReleaseSchema.optional(),
 	grantCheck: localGrantCheckSchema.optional(),
+	noteList: localNoteListSchema.optional(),
+	noteAck: localNoteAckSchema.optional(),
+	noteSend: localNoteSendSchema.optional(),
 });
 export type AgentLocalRequest = z.infer<typeof agentLocalRequestSchema>;
 
@@ -1560,6 +1609,39 @@ export const localGrantCheckResultSchema = z.object({
 });
 export type LocalGrantCheckResult = z.infer<typeof localGrantCheckResultSchema>;
 
+/** One note as its session reads it. The sender's kind and name are the server's, never the sender's word. */
+export const localNoteSchema = z.object({
+	id: z.guid(),
+	/** `kind` is `session`, `run`, `person` or `pdmux`; an open string, like `code`. */
+	from: z.object({ kind: z.string().min(1).max(16), name: z.string().max(255) }),
+	/** `text`, or `overlap` for the note pdmux leaves when two claims start to overlap. */
+	kind: z.string().min(1).max(16),
+	text: localNoteText,
+	/** ISO-8601. */
+	createdAt: z.string().max(40),
+});
+export type LocalNote =z.infer<typeof localNoteSchema>;
+
+export const localNoteListResultSchema = z.object({
+	notes: z.array(localNoteSchema).max(LOCAL_NOTES_MAX).default([]),
+	/** Unread live notes of the session, listed or not. */
+	unread: z.number().int().nonnegative(),
+	/** Notes the filter matched that `notes` leaves out. */
+	more: z.number().int().nonnegative().default(0),
+});
+export type LocalNoteListResult = z.infer<typeof localNoteListResultSchema>;
+
+export const localNoteAckResultSchema = z.object({
+	/** Notes this answer marked; one already read, gone or not this session's is not counted. */
+	marked: z.number().int().nonnegative(),
+});
+export type LocalNoteAckResult = z.infer<typeof localNoteAckResultSchema>;
+
+export const localNoteSendResultSchema = z.object({
+	id: z.guid(),
+});
+export type LocalNoteSendResult = z.infer<typeof localNoteSendResultSchema>;
+
 /**
  * Server -> agent: the answer to one `local` request. `code` is `ok`, or why not: a
  * claims code such as `CLAIM_LIMIT_REACHED`, `LOCAL_OP_UNSUPPORTED`, `LOCAL_REQUEST_INVALID`
@@ -1575,6 +1657,9 @@ export const agentLocalResultSchema = z.object({
 	claimCheck: localClaimCheckResultSchema.optional(),
 	claimRelease: localClaimReleaseResultSchema.optional(),
 	grantCheck: localGrantCheckResultSchema.optional(),
+	noteList: localNoteListResultSchema.optional(),
+	noteAck: localNoteAckResultSchema.optional(),
+	noteSend: localNoteSendResultSchema.optional(),
 });
 export type AgentLocalResult = z.infer<typeof agentLocalResultSchema>;
 

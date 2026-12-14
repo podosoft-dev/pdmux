@@ -3512,7 +3512,7 @@ export class WorkflowEngine {
       actorName: run.ownerName,
       targetType: "claim",
       targetId: claim.id,
-      metadata: { ...claimAuditMetadata(claim), hostId: ref.hostId, backend: ref.backend, session: ref.sessionKey, ...extra, via: "workflow", runId: run.id, nodeId: node.id },
+      metadata: claimAuditMetadata(claim, { hostId: ref.hostId, backend: ref.backend, session: ref.sessionKey, ...extra, via: "workflow", runId: run.id, nodeId: node.id }),
     });
     try {
       if (node.type === "claim.set") {

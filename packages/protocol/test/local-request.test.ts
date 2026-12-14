@@ -13,6 +13,14 @@ import {
 	localClaimSetResultSchema,
 	localGrantCheckResultSchema,
 	localGrantCheckSchema,
+	localNoteAckResultSchema,
+	localNoteAckSchema,
+	localNoteListResultSchema,
+	localNoteListSchema,
+	localNoteSchema,
+	localNoteSendResultSchema,
+	localNoteSendSchema,
+	LOCAL_NOTES_MAX,
 	localSessionSchema,
 	LEASE_GRANT_PATTERN,
 	LEASE_GRANTS_MAX,
@@ -52,7 +60,7 @@ describe('[TC-PDPROTO-025] a local request is one frame for every operation', ()
 	});
 
 	it('[TC-PDPROTO-025] freezes the request key sets', () => {
-		expect(Object.keys(agentLocalRequestSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'grantCheck', 'op', 'requestId', 'session']);
+		expect(Object.keys(agentLocalRequestSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'grantCheck', 'noteAck', 'noteList', 'noteSend', 'op', 'requestId', 'session']);
 		expect(Object.keys(localSessionSchema.shape).sort()).toEqual(['backend', 'sessionId', 'tmuxId']);
 	});
 });
@@ -90,7 +98,7 @@ describe('[TC-PDPROTO-026] a local answer echoes the operation and carries its r
 	});
 
 	it('[TC-PDPROTO-026] freezes the answer key sets', () => {
-		expect(Object.keys(agentLocalResultSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'code', 'grantCheck', 'message', 'op', 'requestId']);
+		expect(Object.keys(agentLocalResultSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'code', 'grantCheck', 'message', 'noteAck', 'noteList', 'noteSend', 'op', 'requestId']);
 		expect(Object.keys(localClaimSetResultSchema.shape).sort()).toEqual(['changed', 'claim', 'created', 'moreOverlaps', 'overlaps']);
 	});
 });
@@ -137,5 +145,69 @@ describe('[TC-PDFLOW-343] a claim frame carries any issue key the server allows'
 		expect([set({ repo: emoji(200) }), set({ repo: emoji(201) })]).toEqual([true, false]);
 		expect([set({ branch: emoji(200) }), set({ branch: emoji(201) })]).toEqual([true, false]);
 		expect([set({ paths: [emoji(300)] }), set({ paths: [emoji(301)] })]).toEqual([true, false]);
+	});
+});
+
+describe('[TC-PDPROTO-036] a note list can ask for the count alone, and lists at most twenty notes', () => {
+	const note = { id: requestId, from: { kind: 'session', name: 'w1 (build-2)' }, kind: 'text', text: 'Rebased main; pull before you push.', createdAt: '2026-12-14T10:00:00.000Z' };
+
+	it('[TC-PDPROTO-036] asks with a filter and a limit from 0 (the count, no note) to 20', () => {
+		const frame = agentUpstreamSchema.parse({ type: 'local', local: { requestId, op: 'noteList', session: tmux, noteList: { unreadOnly: true, limit: 0 } } });
+		expect(frame.type === 'local' && frame.local.noteList).toEqual({ unreadOnly: true, limit: 0 });
+		expect(Object.keys(localNoteListSchema.shape).sort()).toEqual(['limit', 'unreadOnly']);
+		expect(LOCAL_NOTES_MAX).toBe(20);
+		expect(localNoteListSchema.safeParse({}).success).toBe(true);
+		for (const limit of [-1, 21, 1.5]) expect(localNoteListSchema.safeParse({ limit }).success, String(limit)).toBe(false);
+	});
+
+	it('[TC-PDPROTO-036] answers the notes, the unread count and how many more there are', () => {
+		const frame = agentDownstreamSchema.parse({ type: 'localResult', result: { requestId, op: 'noteList', code: 'ok', noteList: { notes: [note], unread: 3 } } });
+		expect(frame.type === 'localResult' && frame.result.noteList).toEqual({ notes: [note], unread: 3, more: 0 });
+		expect(Object.keys(localNoteListResultSchema.shape).sort()).toEqual(['more', 'notes', 'unread']);
+		expect(Object.keys(localNoteSchema.shape).sort()).toEqual(['createdAt', 'from', 'id', 'kind', 'text']);
+		expect(localNoteListResultSchema.safeParse({ notes: Array.from({ length: 21 }, () => note), unread: 21 }).success).toBe(false);
+		expect(localNoteListResultSchema.safeParse({ notes: [] }).success, 'the count is never left out').toBe(false);
+		// Two UTF-16 units for each of the 1000 code points the server allows.
+		expect(localNoteSchema.safeParse({ ...note, text: '😀'.repeat(1000) }).success).toBe(true);
+		expect(localNoteSchema.safeParse({ ...note, text: 'a'.repeat(2001) }).success).toBe(false);
+	});
+});
+
+describe('[TC-PDPROTO-037] a note ack names up to twenty notes and answers how many it marked', () => {
+	it('[TC-PDPROTO-037] takes 1 to 20 note ids, nothing else', () => {
+		const frame = agentUpstreamSchema.parse({ type: 'local', local: { requestId, op: 'noteAck', session: tmux, noteAck: { ids: [requestId] } } });
+		expect(frame.type === 'local' && frame.local.noteAck).toEqual({ ids: [requestId] });
+		expect(Object.keys(localNoteAckSchema.shape)).toEqual(['ids']);
+		expect(localNoteAckSchema.safeParse({ ids: [] }).success).toBe(false);
+		expect(localNoteAckSchema.safeParse({ ids: Array.from({ length: 21 }, () => requestId) }).success).toBe(false);
+		expect(localNoteAckSchema.safeParse({ ids: ['not-an-id'] }).success).toBe(false);
+	});
+
+	it('[TC-PDPROTO-037] answers a count', () => {
+		const frame = agentDownstreamSchema.parse({ type: 'localResult', result: { requestId, op: 'noteAck', code: 'ok', noteAck: { marked: 1 } } });
+		expect(frame.type === 'localResult' && frame.result.noteAck).toEqual({ marked: 1 });
+		expect(Object.keys(localNoteAckResultSchema.shape)).toEqual(['marked']);
+	});
+});
+
+describe('[TC-PDPROTO-038] a note is sent to a session or to the session that holds a claim', () => {
+	it('[TC-PDPROTO-038] names a session, on this host or another, or a claim', () => {
+		for (const to of [{ backend: 'tmux', tmuxId: '$4' }, { backend: 'native', sessionId: requestId, hostId: requestId }, { claimId: requestId }]) {
+			const frame = agentUpstreamSchema.parse({ type: 'local', local: { requestId, op: 'noteSend', session: tmux, noteSend: { to, text: 'hello' } } });
+			expect(frame.type === 'local' && frame.local.noteSend?.to, JSON.stringify(to)).toEqual(to);
+		}
+		expect(Object.keys(localNoteSendSchema.shape).sort()).toEqual(['text', 'to']);
+		// Both or neither is the server's refusal (NOTE_TARGET_INVALID); the frame only bounds each field.
+		for (const to of [{ backend: 'screen' }, { claimId: 'c1' }, { backend: 'tmux', tmuxId: '4' }, { hostId: 'h1' }]) {
+			expect(localNoteSendSchema.safeParse({ to, text: 'x' }).success, JSON.stringify(to)).toBe(false);
+		}
+		expect(localNoteSendSchema.safeParse({ to: { claimId: requestId }, text: '' }).success).toBe(false);
+		expect(localNoteSendSchema.safeParse({ to: { claimId: requestId }, text: 'a'.repeat(2001) }).success).toBe(false);
+	});
+
+	it('[TC-PDPROTO-038] answers the note id and nothing about the target', () => {
+		const frame = agentDownstreamSchema.parse({ type: 'localResult', result: { requestId, op: 'noteSend', code: 'ok', noteSend: { id: requestId } } });
+		expect(frame.type === 'localResult' && frame.result.noteSend).toEqual({ id: requestId });
+		expect(Object.keys(localNoteSendResultSchema.shape)).toEqual(['id']);
 	});
 });

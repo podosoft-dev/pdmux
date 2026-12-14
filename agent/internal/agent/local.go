@@ -182,6 +182,7 @@ func (a *Agent) askServer(ctx context.Context, request local.Request, session pr
 		RequestID: id, Op: request.Op, Session: session,
 		ClaimSet: request.ClaimSet, ClaimCheck: request.ClaimCheck, ClaimRelease: request.ClaimRelease,
 		GrantCheck: request.GrantCheck,
+		NoteList:   request.NoteList, NoteAck: request.NoteAck, NoteSend: request.NoteSend,
 	}}
 	// Checked here, not left to Send: Send drops an invalid frame and says only
 	// "not sent", which would read as a lost connection.
@@ -207,6 +208,7 @@ func (a *Agent) askServer(ctx context.Context, request local.Request, session pr
 		response := local.Refuse(result.Code, result.Message)
 		response.ClaimSet, response.ClaimCheck, response.ClaimRelease = result.ClaimSet, result.ClaimCheck, result.ClaimRelease
 		response.GrantCheck = result.GrantCheck
+		response.NoteList, response.NoteAck, response.NoteSend = result.NoteList, result.NoteAck, result.NoteSend
 		return response
 	case <-timer.C:
 		a.localWaits.noteSilence(conn)

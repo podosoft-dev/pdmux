@@ -589,6 +589,54 @@
 				"requestId": "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f"
 			},
 			"type": "fsResolved"
+		},
+		"local-note-list-count-only": {
+			"local": {
+				"noteList": {
+					"limit": 0,
+					"unreadOnly": true
+				},
+				"op": "noteList",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"session": {
+					"backend": "tmux",
+					"tmuxId": "$3"
+				}
+			},
+			"type": "local"
+		},
+		"local-note-send-to-claim": {
+			"local": {
+				"noteSend": {
+					"text": "I rebased main; pull before you push.",
+					"to": {
+						"claimId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+					}
+				},
+				"op": "noteSend",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"session": {
+					"backend": "tmux",
+					"tmuxId": "$3"
+				}
+			},
+			"type": "local"
+		},
+		"local-note-ack": {
+			"local": {
+				"noteAck": {
+					"ids": [
+						"3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+					]
+				},
+				"op": "noteAck",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"session": {
+					"backend": "tmux",
+					"tmuxId": "$3"
+				}
+			},
+			"type": "local"
 		}
 	},
 	"rejected": {}

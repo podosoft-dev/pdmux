@@ -1,4 +1,5 @@
 import type { ClaimPatternPair } from "@pdmux/core";
+import { createHash } from "node:crypto";
 
 import { fill, noticeText, type NoticeCopy } from "../notifications/notice-copy";
 import type { PdmuxNotice } from "../notifications/pdmux-notices";
@@ -22,6 +23,16 @@ export interface ClaimNoticeSide {
 export function claimOverlapKey(a: Pick<ClaimNoticeSide, "claimId" | "revision">, b: Pick<ClaimNoticeSide, "claimId" | "revision">): string {
   const [first, second] = [a, b].sort((x, y) => (x.claimId < y.claimId ? -1 : x.claimId > y.claimId ? 1 : 0));
   return `claim.overlap:${first?.claimId}@${first?.revision}:${second?.claimId}@${second?.revision}`;
+}
+
+/**
+ * What an overlap is, for the note it leaves: the repository and the set of pattern pairs. A
+ * claim changed without changing these (its issue, its stage, a refresh) leaves the same shape,
+ * so the note about it is not marked unread again. A hash, so it fits the note's key column.
+ */
+export function claimOverlapShape(repo: string, pairs: readonly ClaimPatternPair[], truncated: boolean): string {
+  const set = [...new Set(pairs.map((pair) => JSON.stringify([pair.mine, pair.theirs])))].sort();
+  return `overlap:${createHash("sha256").update(JSON.stringify([repo, set, truncated])).digest("hex").slice(0, 32)}`;
 }
 
 /**

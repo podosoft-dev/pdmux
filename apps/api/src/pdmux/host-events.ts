@@ -50,6 +50,15 @@ export interface ClaimsChangedEvent {
 }
 
 /**
+ * An organization's session notes changed (left, read, gone, or a session's notes turned off
+ * or on). No detail, never a word of a note: the screen re-reads `GET /notes`.
+ */
+export interface NotesChangedEvent {
+  type: "notes.changed";
+  scopeId: string;
+}
+
+/**
  * One of a user's saved layouts changed. Same topic, same stream: `/fleet/events` passes it
  * to that user's own streams only, and the screen re-reads the layout over REST.
  */
@@ -90,6 +99,14 @@ export class HostEvents {
     const event: ClaimsChangedEvent = { type: "claims.changed", scopeId };
     void this.bus.publish(HOST_EVENTS_TOPIC, event).catch((error: unknown) => {
       this.logger.warn(`Publish claim event failed scope=${scopeId}: ${String(error)}`);
+    });
+  }
+
+  /** Best-effort, like `publish`: a screen that misses it re-reads on its next reconnect. */
+  publishNotesChanged(scopeId: string): void {
+    const event: NotesChangedEvent = { type: "notes.changed", scopeId };
+    void this.bus.publish(HOST_EVENTS_TOPIC, event).catch((error: unknown) => {
+      this.logger.warn(`Publish note event failed scope=${scopeId}: ${String(error)}`);
     });
   }
 

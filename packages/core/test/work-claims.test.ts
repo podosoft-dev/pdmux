@@ -31,7 +31,7 @@ describe('[TC-PDCOORD-001] the path dialect refuses what it cannot compare exact
 			['src/a**', /\*\* must be a whole segment/],
 			['***', /\*\* must be a whole segment/],
 			['src\\lib', /separate segments with \//],
-			['src/\u0007', /control character/],
+			['src/\u0007', /control or invisible character/],
 			['a'.repeat(CLAIM_LIMITS.path + 1), /longer than 300/],
 		];
 		for (const [pattern, sentence] of cases) expect(claimPathProblem(pattern), JSON.stringify(pattern)).toMatch(sentence);
@@ -68,7 +68,7 @@ describe('[TC-PDCOORD-002] a repository is a name, compared without letter case,
 		}
 		// A URL without a user is a name like any other.
 		expect(claimRepoProblem('https://github.com/org/repo')).toBeNull();
-		expect(claimRepoProblem('org/repo\nx')?.message).toMatch(/control character/);
+		expect(claimRepoProblem('org/repo\nx')?.message).toMatch(/control or invisible character/);
 	});
 });
 
@@ -290,5 +290,50 @@ describe('[TC-PDFLOW-343] a claim\'s issue holds any subject key a tracker can p
 		// The limit sits after an emoji that straddles it in UTF-16 units: 199 letters and one emoji are 200 characters.
 		expect(claimRepoProblem(`${'r'.repeat(CLAIM_LIMITS.repo - 1)}😀`)).toBeNull();
 		expect(claimNameProblem('branch', `${'b'.repeat(CLAIM_LIMITS.branch - 1)}😀`)).toBeNull();
+	});
+});
+
+describe('[TC-PDCOORD-086] a claim refuses control characters and characters that hide or reorder text in every text it keeps', () => {
+	const unsafe = ['\u0000', '\u0007', '\u001b[2J', '\u007f', '\u009b', '\u061c', '\u200b', '\u200e', '\u202e', '\u2060', '\u2064', '\u2066', '\u2069', '\ufeff'];
+
+	it('[TC-PDCOORD-086] refuses each in an issue key and a branch name, with the field\'s code and a sentence', () => {
+		for (const character of unsafe) {
+			const label = `U+${character.codePointAt(0)?.toString(16).padStart(4, '0')}`;
+			expect(claimNameProblem('issue', `acme/app#1${character}2`), label).toMatchObject({
+				code: 'CLAIM_ISSUE_INVALID',
+				message: 'The issue key has a control or invisible character, a broken character, or more than 8 combining marks in a row.',
+			});
+			expect(claimNameProblem('branch', `fix/${character}x`), label).toMatchObject({ code: 'CLAIM_BRANCH_INVALID' });
+		}
+		// Letters of any script and an emoji are text.
+		expect(claimNameProblem('issue', 'acme/app#12 \u00e9t\u00e9 \u{1f600}')).toBeNull();
+		expect(claimNameProblem('branch', 'feature/\u00e9t\u00e9-\u{1f600}')).toBeNull();
+	});
+
+	it('[TC-PDCOORD-086] refuses the same set in a repository name and a path pattern, not only the controls', () => {
+		for (const character of unsafe) {
+			expect(claimRepoProblem(`acme/a${character}pp`)?.code).toBe('CLAIM_REPO_INVALID');
+			expect(claimPathProblem(`src/${character}x`)).toMatch(/control or invisible character/);
+		}
+	});
+});
+
+describe('[TC-PDCOORD-096] a claim refuses half of a character, tag characters and a pile of marks in every text it keeps', () => {
+	// Half of an emoji: what a UTF-16 cut elsewhere leaves. Stored, it failed the whole audit batch on PostgreSQL.
+	const broken = ['\ud83d', '\ude00', '\u{E0041}', '\u2028', '\u00ad', `e${'\u0301'.repeat(9)}`];
+
+	it('[TC-PDCOORD-096] refuses each in an issue key, a branch name, a repository name and a path pattern', () => {
+		for (const text of broken) {
+			const label = [...text].map((char) => char.codePointAt(0)?.toString(16)).join(' ');
+			expect(claimNameProblem('issue', `acme/app#1${text}2`)?.code, label).toBe('CLAIM_ISSUE_INVALID');
+			expect(claimNameProblem('branch', `fix/${text}x`)?.code, label).toBe('CLAIM_BRANCH_INVALID');
+			expect(claimRepoProblem(`acme/a${text}pp`)?.code, label).toBe('CLAIM_REPO_INVALID');
+			expect(claimPathProblem(`src/${text}x`), label).toMatch(/broken character/);
+		}
+	});
+
+	it('[TC-PDCOORD-096] keeps ordinary emoji and eight stacked marks', () => {
+		expect(claimNameProblem('issue', 'acme/app#12 \u2764\ufe0f \u{1F468}\u200d\u{1F469}\u200d\u{1F467}')).toBeNull();
+		expect(claimNameProblem('branch', `fix/e${'\u0301'.repeat(8)}`)).toBeNull();
 	});
 });

@@ -1,0 +1,10 @@
+/** Every route the notes plugin serves. `notes.http.spec.ts` keeps this list and the plugin equal. */
+export const NOTES_HTTP_ROUTES = [
+  "GET /notes",
+  "POST /notes",
+  "POST /notes/read",
+  "POST /notes/ack",
+  "PUT /notes/accepting",
+] as const;
+
+export const NOTES_DOCUMENTED_HTTP_ROUTES: readonly string[] = NOTES_HTTP_ROUTES;

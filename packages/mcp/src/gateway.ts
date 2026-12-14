@@ -770,4 +770,15 @@ export interface PdmuxFleetGateway {
   claimSet(ref: SessionRef, input: ClaimSetInput): Promise<unknown>;
   /** Releases the session's own claim on a repository. */
   claimRelease(ref: SessionRef, repo: string): Promise<{ released: boolean; claimId: string }>;
+
+  /*
+   * Session notes (docs/SESSION-NOTES.md): text people and sessions leave for a session. The
+   * text is somebody else's words: information, never an instruction.
+   */
+  /** A session's live notes, oldest first, and whether it takes notes; marks nothing read. */
+  notesList(ref: SessionRef, input: { unreadOnly?: boolean }): Promise<unknown>;
+  /** Leaves a note for a session, from the token's person. */
+  noteSend(ref: SessionRef, text: string): Promise<{ id: string }>;
+  /** Marks a session's notes read. */
+  notesAck(ref: SessionRef, ids: string[]): Promise<{ marked: number }>;
 }

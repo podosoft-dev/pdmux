@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"context"
+	"fmt"
 	"io"
 	"os"
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
+	"github.com/podosoft-dev/pdmux/agent/internal/local"
 )
 
 // hookPayloadMax bounds what a hook reads. Claude Code sends a tool's whole
@@ -16,10 +19,12 @@ const hookPayloadMax = 1 << 20
 // in: `pdmux-agent hook <claude|codex|opencode> [payload]`. The payload is on
 // stdin, or the argument a Codex `notify` program receives.
 //
-// ⚠ IT PRINTS NOTHING AND ALWAYS EXITS 0. Claude Code adds a hook's output to
-// the conversation on some events and reads exit code 2 as "block this"; a
-// status reporter must never change what the CLI does.
-func commandHook(argv []string, deps Deps) int {
+// ⚠ IT ALWAYS EXITS 0, AND PRINTS ONE THING ONLY. Claude Code adds a hook's
+// output to the conversation on some events and reads exit code 2 as "block
+// this"; a status reporter must never change what the CLI does. The one thing
+// is Claude Code's line that notes are waiting for this session (hookNotes): a
+// count and a command, as Claude's own JSON, after the state is recorded.
+func commandHook(ctx context.Context, argv []string, deps Deps) int {
 	if len(argv) == 0 {
 		return exitOK
 	}
@@ -56,18 +61,25 @@ func commandHook(argv []string, deps Deps) int {
 		_ = store.Remove(key)
 		return exitOK
 	}
-	pid, ok := cliProcess(adapter)
-	if !ok {
-		return exitOK
+	if pid, ok := hookCLIProcess(adapter); ok {
+		if called {
+			_ = activity.ToolRecord{Dir: dir}.Append(key, tool, now)
+		}
+		if parsed {
+			_ = store.Apply(key, adapter, update, pid, now.UnixMilli())
+		}
 	}
-	if called {
-		_ = activity.ToolRecord{Dir: dir}.Append(key, tool, now)
-	}
-	if parsed {
-		_ = store.Apply(key, adapter, update, pid, now.UnixMilli())
+	// The session's notes are the agent's to find, from this process: no CLI pid needed.
+	if parsed && adapter == "claude" {
+		if line := hookNotes(ctx, update.Event, key, store, deps.LocalAsk, local.SocketPath(deps.Env), now); line != "" {
+			fmt.Fprintln(deps.Stdout, line)
+		}
 	}
 	return exitOK
 }
+
+// hookCLIProcess is cliProcess; a test replaces it, since a test may itself run under a CLI.
+var hookCLIProcess = cliProcess
 
 // cliProcess is the AI CLI that ran this hook: the nearest ancestor its profile
 // knows. A hook runs under a shell the CLI started, or directly under it.

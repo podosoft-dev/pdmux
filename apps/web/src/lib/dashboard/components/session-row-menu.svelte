@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
-   * A session row's `⋯` menu: rename (in place), open or go to its pane, show output, open in a
-   * window (not on a phone, which has no windows), and terminate after a separator. The desktop
+   * A session row's `⋯` menu: rename (in place), open or go to its pane, show output, its notes
+   * (with the unread count), open in a window (not on a phone, which has no windows), and
+   * terminate after a separator. The desktop
    * list and the phone's session sheet draw this one menu with one set of handlers
    * (`SessionRowActions`), so a session is managed the same way wherever its row is.
    */
@@ -11,6 +12,7 @@
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
   import SquarePlusIcon from "@lucide/svelte/icons/square-plus";
+  import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
   import XIcon from "@lucide/svelte/icons/x";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -33,13 +35,15 @@
     phone?: boolean;
     triggerClass?: string | (string | false | null | undefined)[];
     /** Called before an item acts: the sheet closes itself first, except to rename in place. */
-    onBeforeAction?: (kind: "rename" | "open" | "output" | "terminate") => void;
+    onBeforeAction?: (kind: "rename" | "open" | "output" | "notes" | "terminate") => void;
   } = $props();
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.shellNav.list);
   const renamable = $derived(canRename(session.slot));
-  const act = (kind: "rename" | "open" | "output" | "terminate", run: () => void): void => {
+  const notable = $derived(actions.noteRef(session) !== null);
+  const unread = $derived(actions.unreadNotes(session));
+  const act = (kind: "rename" | "open" | "output" | "notes" | "terminate", run: () => void): void => {
     onBeforeAction?.(kind);
     run();
   };
@@ -78,6 +82,11 @@
     <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => act("output", () => void actions.showOutput(session))} data-testid="session-menu-output">
       <ScrollTextIcon aria-hidden="true" />{i18n.t.pdmux.pane.history}
     </DropdownMenu.Item>
+    {#if notable}
+      <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => act("notes", () => actions.openNotes(session))} data-testid="session-menu-notes" data-pdmux-notes-unread={unread}>
+        <StickyNoteIcon aria-hidden="true" />{unread > 0 ? fmt(i18n.t.notes.menuCount, { n: unread }) : i18n.t.notes.menu}
+      </DropdownMenu.Item>
+    {/if}
     {#if !phone}
       <DropdownMenu.Item onSelect={() => window.open(terminalWindowUrl(session.slot), "_blank", "noopener")} data-testid="session-menu-window">
         <ExternalLinkIcon aria-hidden="true" />{i18n.t.pdmux.pane.detach}

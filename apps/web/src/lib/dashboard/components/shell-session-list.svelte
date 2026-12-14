@@ -37,6 +37,7 @@
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import SparklesIcon from "@lucide/svelte/icons/sparkles";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
+  import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import type { RelativeAge } from "@pdmux/core";
   import type { Translate } from "@pdmux/ui";
@@ -58,6 +59,7 @@
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
   import SessionRenameForm from "./session-rename-form.svelte";
   import SessionRowMenu from "./session-row-menu.svelte";
+  import SessionNotesPanel from "#lib/notes/components/session-notes-panel.svelte";
   import { SessionRowActions } from "./session-row-actions.svelte.js";
   import ReachDot from "./reach-dot.svelte";
   import { barTone, pctWords } from "../load-bar";
@@ -231,6 +233,7 @@
   </div>
 </aside>
 
+<SessionNotesPanel bind:open={rowActions.notesOpen} session={rowActions.notesFor?.name ?? ""} ref={rowActions.notesFor ? rowActions.noteRef(rowActions.notesFor) : null} now={shell.feed.now} listen={rowActions.onNotesChanged} />
 <SessionTerminateDialog bind:open={rowActions.terminateOpen} slot={rowActions.terminating?.slot ?? null} hostName={rowActions.terminating?.hostName} onTerminated={() => shell.feed.refresh()} />
 
 {#snippet statusMark(session: ListedSession)}
@@ -244,6 +247,13 @@
       {/if}
       <span class="sr-only" data-pdmux-phase-word>{i18n.t.pdmux.pane.phase[sessionPhase(activity)]}</span>
       {age(activity.age)}
+    </span>
+  {/if}
+  {@const notes = shell.notes.unread(session.slot)}
+  {#if notes > 0}
+    <!-- Muted: a note is information, not a person being asked for something (not in the needs-you count). -->
+    <span class="text-muted-foreground flex shrink-0 items-center gap-0.5 text-2xs tabular-nums" title={notes === 1 ? i18n.t.notes.rowMarkOne : fmt(i18n.t.notes.rowMark, { n: notes })} data-pdmux-notes={notes}>
+      <StickyNoteIcon class="size-3" aria-hidden="true" /><span aria-hidden="true">{notes}</span><span class="sr-only">{notes === 1 ? i18n.t.notes.rowMarkOne : fmt(i18n.t.notes.rowMark, { n: notes })}</span>
     </span>
   {/if}
   {#if session.pane}

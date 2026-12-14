@@ -6,6 +6,8 @@ import { revealSession, sessionCell } from "../reveal-session.js";
 import type { ListedSession } from "../session-list.js";
 import { renameSession } from "../session-rename.js";
 import type { ShellState } from "../shell-state.svelte.js";
+import { noteRef } from "#lib/notes/notes-model.js";
+import type { NoteSessionRef } from "#lib/notes/types.js";
 
 /**
  * What a session's row menu does, shared by the desktop list and the phone's session sheet so the
@@ -19,6 +21,9 @@ export class SessionRowActions {
   renameBusy = $state(false);
   terminating = $state<ListedSession | null>(null);
   terminateOpen = $state(false);
+  /** The session whose notes panel is open (`docs/SESSION-NOTES.md`). */
+  notesFor = $state<ListedSession | null>(null);
+  notesOpen = $state(false);
 
   constructor(
     private readonly shell: ShellState,
@@ -73,6 +78,23 @@ export class SessionRowActions {
     const slotId = this.shell.layout.slots[sessionCell(this.shell.layout.slots, session.slot)]?.id;
     if (slotId) await openPaneOutput(slotId);
   }
+
+  /** Null for a session the notes routes cannot name (no session id yet). */
+  noteRef(session: ListedSession): NoteSessionRef | null {
+    return noteRef(session.slot);
+  }
+
+  unreadNotes(session: ListedSession): number {
+    return this.shell.notes.unread(session.slot);
+  }
+
+  openNotes(session: ListedSession): void {
+    this.notesFor = session;
+    this.notesOpen = true;
+  }
+
+  /** `notes.changed` on the shell's stream, for the open panel. */
+  readonly onNotesChanged = (listener: () => void): (() => void) => this.shell.feed.onNotesChanged(listener);
 
   terminate(session: ListedSession): void {
     this.terminating = session;

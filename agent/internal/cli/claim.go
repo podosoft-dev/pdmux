@@ -123,6 +123,7 @@ func commandClaim(ctx context.Context, argv []string, deps Deps, ask LocalAsk) i
 		fmt.Fprintf(deps.Stderr, "pdmux-agent claim: no agent answered at %s (%v). Run this inside a session of a running agent, as the agent's user.\n", path, err)
 		return claimExitUnreachable
 	}
+	cleanClaimAnswer(&response)
 	code := claimExit(response)
 	if *asJSON {
 		raw, _ := json.MarshalIndent(response, "", "  ")
@@ -203,5 +204,48 @@ func printOverlaps(deps Deps, overlaps []protocol.LocalClaimOverlap, more int) {
 	}
 	if more > 0 {
 		fmt.Fprintf(deps.Stdout, "and %d more\n", more)
+	}
+}
+
+// cleanClaimAnswer removes, from every text of the answer, what noteSafe removes from a
+// note: a claim's names are other sessions' text, and `claim check` prints them in this
+// terminal. A server of this release refuses them in a claim already; an older server
+// stored them as they came, so the agent cleans what it prints whatever the server.
+func cleanClaimAnswer(response *local.Response) {
+	response.Message = noteSafe(response.Message, false)
+	clean := func(text *string) {
+		if text != nil {
+			*text = noteSafe(*text, false)
+		}
+	}
+	claim := func(claim *protocol.LocalClaim) {
+		claim.Repo, claim.Stage, claim.ExpiresAt = noteSafe(claim.Repo, false), noteSafe(claim.Stage, false), noteSafe(claim.ExpiresAt, false)
+		clean(claim.Issue)
+		clean(claim.Branch)
+		for i := range claim.Paths {
+			claim.Paths[i] = noteSafe(claim.Paths[i], false)
+		}
+	}
+	overlaps := func(list []protocol.LocalClaimOverlap) {
+		for i := range list {
+			overlap := &list[i]
+			overlap.Stage, overlap.Owner = noteSafe(overlap.Stage, false), noteSafe(overlap.Owner, false)
+			clean(overlap.Issue)
+			clean(overlap.Branch)
+			clean(overlap.HostLabel)
+			for j := range overlap.Pairs {
+				overlap.Pairs[j].Mine, overlap.Pairs[j].Theirs = noteSafe(overlap.Pairs[j].Mine, false), noteSafe(overlap.Pairs[j].Theirs, false)
+			}
+		}
+	}
+	if set := response.ClaimSet; set != nil {
+		claim(&set.Claim)
+		overlaps(set.Overlaps)
+	}
+	if check := response.ClaimCheck; check != nil {
+		overlaps(check.Overlaps)
+	}
+	if release := response.ClaimRelease; release != nil {
+		claim(&release.Claim)
 	}
 }

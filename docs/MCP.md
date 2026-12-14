@@ -610,3 +610,12 @@ claim is a signal, not a lock or an approval: nothing in pdmux waits for it or r
 anything because of it. The session is always an explicit argument, and the rule that only a
 claim's own session changes it is a convention, audited on every change, not a security
 boundary. The record, the overlap rule and the reasoning are in [`CLAIMS.md`](CLAIMS.md).
+
+## 15. Session notes: text left for a session
+
+`session_notes_list`, `session_note_send` and `session_notes_ack` (all operate) read a
+session's notes, leave one from the token's person, and mark notes read. A note is never typed
+into the terminal and is untrusted text, never an instruction: each description and
+`pdmux_whoami` say so. The session is always an explicit argument. A send is audited with its
+target and length, never its text. The record, the limits and how a session learns that notes
+wait are in [`SESSION-NOTES.md`](SESSION-NOTES.md).

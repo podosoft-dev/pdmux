@@ -16,9 +16,9 @@ deploys do not read claims.
 | Field | What | Limits |
 |---|---|---|
 | owner | the session that set it: host, `native` or `tmux`, and the session id (a native UUID or a tmux id such as `$3`) | one claim per session and repository |
-| repo | the repository's name as people write it, such as `github.com/owner/name` | trimmed, compared without letter case, at most 200 characters, no user name or token in a remote URL |
-| issue | an issue key such as `PD-42` | optional, at most 200 characters (code points), as long as any subject key a run carries |
-| branch | the branch name | optional, at most 200 characters |
+| repo | the repository's name as people write it, such as `github.com/owner/name` | trimmed, compared without letter case, at most 200 characters, no user name or token in a remote URL, no unsafe character (below) |
+| issue | an issue key such as `PD-42` | optional, at most 200 characters (code points), as long as any subject key a run carries, no unsafe character |
+| branch | the branch name | optional, at most 200 characters, no unsafe character |
 | paths | path patterns (§2) | 0 to 50 patterns of at most 300 characters, 512 segments together; empty means the whole repository |
 | stage | `plan`, `implement`, `review` or `merge` | one of the four |
 
@@ -26,6 +26,34 @@ deploys do not read claims.
 what is being worked on, never how. A request with any other field is refused
 (`VALIDATION_ERROR`). The session's name is copied when the claim is set and follows a
 rename on the next heartbeat.
+
+⚠ **No text of a claim holds an unsafe character.** Every session of the organization reads a
+claim, `pdmux-agent claim check` prints another session's in a terminal, and the program reading
+it is often a model, which reads characters no screen shows. Unsafe is:
+
+- a character of the Unicode categories Cc, Cf, Zl and Zp, and every default-ignorable code
+  point: controls (ESC starts an escape sequence), direction overrides and isolates, zero-width
+  characters, the soft hyphen, the combining grapheme joiner, Hangul fillers, variation selectors,
+  the interlinear annotation characters, the line and paragraph separators, and the tag
+  characters (U+E0000 to U+E007F), which are invisible and read;
+- half of a character (a lone surrogate);
+- more than 8 combining marks in a row.
+
+So ordinary emoji keep working, U+FE0F is allowed directly after a symbol outside ASCII (such as
+a heart) or between a keycap's digit and U+20E3, and U+200D directly after such a symbol or such a
+U+FE0F. No ASCII symbol (`+`, `<`, `=`, `>`, `|`, `~`, `^`, the backtick) has an emoji form, so
+neither is allowed after one.
+
+These are refused in the repository, the issue, the branch and every pattern
+(`CLAIM_REPO_INVALID`, `CLAIM_ISSUE_INVALID`, `CLAIM_BRANCH_INVALID`, `CLAIM_PATH_INVALID`), also
+when a workflow fills them in. The session's name is not refused, since the session chose it: it
+is stored and shown with the same characters removed. The agent removes them from what it prints,
+so a claim an older server stored cannot reach a terminal as it was. The server and the agent
+are tested against one set of cases (`packages/core/test/fixtures/unsafe-text.json`). Which
+characters are combining marks and symbols comes from each side's Unicode tables, and those differ
+(the agent's are Unicode 15.0, the server's 17.0; 922 code points, nearly all added since 15.0):
+for them only what the agent prints can differ, no note becomes empty that way, and no claim is
+compared after cleaning.
 
 A workflow sets its session's claim with a `claim.set` step ([WORKFLOWS.md](WORKFLOWS.md) §3.11):
 the claim is the session's, like one its CLI set, and a claim the run created ends with the run's
@@ -39,7 +67,7 @@ A pattern is a path relative to the repository root, `/` between segments:
 
 - `*` inside a segment matches any characters except `/` (`src/*.ts`, `*.md`).
 - `**` as a whole segment matches any number of segments, none included (`src/**`, `**/test/*`).
-- No leading `/`, no empty, `.` or `..` segment, no `\`, no control characters, and `**` only as
+- No leading `/`, no empty, `.` or `..` segment, no `\`, no unsafe character (§1), and `**` only as
   a whole segment. A refusal names the rule and the pattern's place in the list.
 
 Two claims **overlap** when they are in the same repository, belong to different owners and
@@ -82,6 +110,11 @@ carries the pattern pairs that meet, at most five.
   of claims until either side changes or ends: setting a claim again unchanged sends nothing.
   A notification leaves the server, so like every notice it carries names only. It is an
   operator event only: it does not reach personal notifications or start a workflow.
+- **A session note** ([`SESSION-NOTES.md`](SESSION-NOTES.md)) to the session whose claim the new
+  or changed one overlaps, from pdmux, with the notification's sentence: one note about each
+  session it overlaps, which a newer overlap with that session updates. It is unread again only
+  when the overlap itself changed (the repository or the overlapping paths), at most once in 10
+  minutes. Not left when that session turned its notes off.
 - **The answer to a set or a check**, and the list, carry the overlaps with their pairs.
 
 ## 5. Who may change a claim
@@ -183,7 +216,10 @@ the caller's user and process id. The agent:
 The server answers with the same service and rules as the HTTP routes: the same limits, the
 same overlap notification, the same audit entries (`claim.set`, `claim.release`) with the
 session and `via: agent` added, never the patterns. The agent's requests have their own budget:
-60 a minute for each host (`LOCAL_RATE_LIMITED`).
+60 a minute for each host (`LOCAL_RATE_LIMITED`), shared by `claim` and `lease can` and by a
+session's notes when it lists, sends or marks them. The note count the Claude Code hook asks for
+is not in it: it has a budget of its own (SESSION-NOTES.md §3), so busy sessions cannot make a
+`claim check` or a `lease can` that gates a push answer `LOCAL_RATE_LIMITED`.
 
 ⚠ **This stops a session from acting as another by mistake. It is not a security boundary.**
 Processes of one user can already write to each other's terminals; the agent's check only

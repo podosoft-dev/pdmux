@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -492,6 +493,50 @@ func TestLocalGrantCheck(t *testing.T) {
 		}
 		if frames := localFrames(h); len(frames) != 0 {
 			t.Errorf("%d frames sent to the server, want none", len(frames))
+		}
+	})
+}
+
+func TestLocalNotes(t *testing.T) {
+	t.Run("[TC-PDAGENT-237] asks the server for a session's notes as that session, and hands back each answer", func(t *testing.T) {
+		h, path := localHarness(t, waitFor, tmuxSession("$3"))
+		unreadOnly, none, to := true, 0, "$4"
+		requests := []local.Request{
+			{Op: "noteList", NoteList: &protocol.LocalNoteList{UnreadOnly: &unreadOnly, Limit: &none}},
+			{Op: "noteAck", NoteAck: &protocol.LocalNoteAck{IDs: []string{testHostID}}},
+			{Op: "noteSend", NoteSend: &protocol.LocalNoteSend{To: protocol.LocalNoteTarget{TmuxID: &to}, Text: "wait for me"}},
+		}
+		results := []protocol.AgentLocalResult{
+			{Op: "noteList", Code: "ok", NoteList: &protocol.LocalNoteListResult{Notes: []protocol.LocalNote{}, Unread: 2, More: 2}},
+			{Op: "noteAck", Code: "ok", NoteAck: &protocol.LocalNoteAckResult{Marked: 1}},
+			{Op: "noteSend", Code: "ok", NoteSend: &protocol.LocalNoteSendResult{ID: testHostID}},
+		}
+		for i, request := range requests {
+			answer := ask(path, request)
+			select {
+			case early := <-answer:
+				t.Fatalf("answered %d without asking: %+v", i, early)
+			case <-time.After(300 * time.Millisecond):
+			}
+			waitUntil(t, "the note frame", func() bool { return len(localFrames(h)) == i+1 })
+			frame := localFrames(h)[i].Local
+			if frame.Op != request.Op || *frame.Session.TmuxID != "$3" {
+				t.Fatalf("frame %d %+v", i, frame)
+			}
+			sent, _ := json.Marshal([]any{frame.NoteList, frame.NoteAck, frame.NoteSend})
+			want, _ := json.Marshal([]any{request.NoteList, request.NoteAck, request.NoteSend})
+			if string(sent) != string(want) {
+				t.Errorf("frame %d carries %s, want %s", i, sent, want)
+			}
+			result := results[i]
+			result.RequestID = frame.RequestID
+			h.session.send(&protocol.LocalResultFrame{Result: result})
+			response := <-answer
+			got, _ := json.Marshal([]any{response.Code, response.NoteList, response.NoteAck, response.NoteSend})
+			want, _ = json.Marshal([]any{"ok", result.NoteList, result.NoteAck, result.NoteSend})
+			if string(got) != string(want) || local.SessionKey(*response.Session) != "$3" {
+				t.Errorf("answer %d %s, want %s", i, got, want)
+			}
 		}
 	})
 }

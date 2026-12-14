@@ -471,6 +471,72 @@
 					]
 				}
 			}
+		},
+		{
+			"id": "local-note-list-count-only",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "A session reads, marks and sends notes through its agent: never terminal input, one payload key each way, and a list that can ask for the count alone.",
+			"frame": {
+				"type": "local",
+				"local": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteList",
+					"session": {
+						"backend": "tmux",
+						"tmuxId": "$3"
+					},
+					"noteList": {
+						"unreadOnly": true,
+						"limit": 0
+					}
+				}
+			}
+		},
+		{
+			"id": "local-note-send-to-claim",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "A session reads, marks and sends notes through its agent: never terminal input, one payload key each way, and a list that can ask for the count alone.",
+			"frame": {
+				"type": "local",
+				"local": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteSend",
+					"session": {
+						"backend": "tmux",
+						"tmuxId": "$3"
+					},
+					"noteSend": {
+						"to": {
+							"claimId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+						},
+						"text": "I rebased main; pull before you push."
+					}
+				}
+			}
+		},
+		{
+			"id": "local-note-ack",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "A session reads, marks and sends notes through its agent: never terminal input, one payload key each way, and a list that can ask for the count alone.",
+			"frame": {
+				"type": "local",
+				"local": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteAck",
+					"session": {
+						"backend": "tmux",
+						"tmuxId": "$3"
+					},
+					"noteAck": {
+						"ids": [
+							"3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+						]
+					}
+				}
+			}
 		}
 	]
 }

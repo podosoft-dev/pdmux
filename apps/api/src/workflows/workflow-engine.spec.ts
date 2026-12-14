@@ -6725,6 +6725,18 @@ function claimFlow(nodes: Json[], edges?: Array<[string, string, string?]>, pick
 /** A pause the spec ends with `h.pass(60_000)`, so a test can look while the run holds the session. */
 const HOLD: Json = { id: "hold", type: "delay", config: { ms: 60_000 } };
 
+describe("[TC-PDCOORD-086] a claim.set that renders outside text with a control character into its issue fails by the claim rule", () => {
+  it("[TC-PDCOORD-086] fails with CLAIM_ISSUE_INVALID, not a database error, and sets nothing", async () => {
+    // A NUL does not get this far: a run's inputs are stored well-formed, with U+FFFD in its place.
+    for (const issue of ["PD-7\u001b[2J", "PD-\u202e7"]) {
+      const h = await claimHarness();
+      const { runId } = await started(h, claimFlow([{ id: "claim", type: "claim.set", config: { repo: "acme/app", issue: "{{ inputs.issue }}", stage: "implement" } }]), { issue });
+      expect((await h.steps(runId)).get("claim"), JSON.stringify(issue)).toMatchObject({ status: "failed", code: "CLAIM_ISSUE_INVALID" });
+      expect(await h.db.getRepository(WorkClaim).count()).toBe(0);
+    }
+  });
+});
+
 describe("[TC-PDCOORD-046] claim.set says what the run's session works on, under the run's lease", () => {
   it("[TC-PDCOORD-046] creates the session's claim, takes clear, and audits it without the patterns", async () => {
     const h = await claimHarness();

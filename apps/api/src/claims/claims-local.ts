@@ -43,14 +43,14 @@ function payload<T>(value: T | undefined, op: string): T {
 }
 
 /** What the audit trail keeps of a local claim change: the REST fields, and which session on which host. */
-function auditOf(action: string, caller: LocalCaller, claim: ClaimView, extra: Record<string, unknown> = {}): AuditEntry {
+export function localClaimAudit(action: string, caller: LocalCaller, claim: ClaimView, extra: Record<string, unknown> = {}): AuditEntry {
   return {
     action,
     actorId: null,
     actorName: cutText(`${claim.owner.name} (${caller.hostLabel})`, 255),
     targetType: "claim",
     targetId: claim.id,
-    metadata: { ...claimAuditMetadata(claim), hostId: caller.hostId, ...extra, via: "agent", backend: caller.backend, session: caller.sessionKey },
+    metadata: claimAuditMetadata(claim, { hostId: caller.hostId, ...extra, via: "agent", backend: caller.backend, session: caller.sessionKey }),
   };
 }
 
@@ -67,7 +67,7 @@ export function registerClaimOperations(local: AgentLocalService, claims: ClaimO
       stage: input.stage,
       ...(input.ttlSec !== undefined ? { ttlSec: input.ttlSec } : {}),
     });
-    await audit(auditOf("claim.set", caller, result.claim, { created: result.created }));
+    await audit(localClaimAudit("claim.set", caller, result.claim, { created: result.created }));
     return { code: "ok", message: "", claimSet: { claim: claimOf(result.claim), ...overlapsOf(result.overlaps), created: result.created, changed: result.changed } };
   });
 
@@ -80,7 +80,7 @@ export function registerClaimOperations(local: AgentLocalService, claims: ClaimO
   local.register("claimRelease", async (caller, request) => {
     const input = payload(request.claimRelease, "claimRelease");
     const released = await claims.releaseOwn(caller.organizationId, refOf(caller), input.repo);
-    await audit(auditOf("claim.release", caller, released));
+    await audit(localClaimAudit("claim.release", caller, released));
     return { code: "ok", message: "", claimRelease: { claim: claimOf(released) } };
   });
 }

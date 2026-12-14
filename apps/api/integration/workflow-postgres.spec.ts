@@ -14,11 +14,17 @@
 import { beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { DataSource, type DataSourceOptions } from "typeorm";
+import { DataSource, In, type DataSourceOptions } from "typeorm";
 import { WORKFLOW_JSON_DEPTH, WORKFLOW_SCHEMA } from "@pdmux/core";
+import type { MuxSession } from "@pdmux/protocol";
 import type { AuditEntry } from "../src/audit/audit-events";
+import { AuditService } from "../src/audit/audit.service";
 import { AutomationSlot } from "../src/automation/automation-slot.entity";
 import { AutomationSlots } from "../src/automation/automation-slots";
+import { claimAuditMetadata } from "../src/claims/claim-audit";
+import { localClaimAudit } from "../src/claims/claims-local";
+import { ClaimsService, type ClaimView } from "../src/claims/claims.service";
+import { WorkClaim } from "../src/claims/work-claim.entity";
 import { AppException } from "../src/common/app-exception";
 import { AiProgram } from "../src/ai-programs/ai-program.entity";
 import { AiProgramsService } from "../src/ai-programs/ai-programs.service";
@@ -50,6 +56,7 @@ import { UserHostPref } from "../src/prefs/user-host-pref.entity";
 import { UserLayout } from "../src/prefs/user-layout.entity";
 import { createAppDataSource, createDataSourceOptions } from "../src/database/app-data-source";
 import { FLEET_SETTING_DEFAULTS } from "../src/fleet/fleet-settings";
+import { Host } from "../src/hosts/host.entity";
 import type { EgressResponse, EgressSender } from "../src/http-connections/http-egress";
 import type { ResolvedConnection } from "../src/http-connections/http-connections.service";
 import { ISSUE_FIELD_MAX } from "../src/issue-trackers/issue-detail";
@@ -61,8 +68,6 @@ import { AuditService } from "../src/audit/audit.service";
 import { SessionAutomation } from "../src/automation/session-automation.entity";
 import { SessionDispatch } from "../src/automation/session-dispatch.entity";
 import { SessionDispatchService, type DispatchCaller } from "../src/automation/session-dispatch.service";
-import { ClaimsService } from "../src/claims/claims.service";
-import { WorkClaim } from "../src/claims/work-claim.entity";
 import { FleetSetting } from "../src/fleet/fleet-setting.entity";
 import { FleetSettingsService } from "../src/fleet/fleet-settings.service";
 import { GitBlobBufferService } from "../src/git/git-blob-buffer.service";
@@ -73,7 +78,6 @@ import { RepoRef } from "../src/git/repo-ref.entity";
 import { Repo } from "../src/git/repo.entity";
 import { HostGitRoot } from "../src/hosts/host-git-root.entity";
 import { HostService } from "../src/hosts/host-service.entity";
-import { Host } from "../src/hosts/host.entity";
 import { HostsService } from "../src/hosts/hosts.service";
 import { MetricsService } from "../src/metrics/metrics.service";
 import { HostMetricSample } from "../src/metrics/host-metric-sample.entity";
@@ -81,6 +85,10 @@ import { NotifyService } from "../src/notify/notify-service";
 import { HostEvents } from "../src/pdmux/host-events";
 import { fakeAgentReleases } from "../src/testing/fake-agent-releases";
 import { FakeStorage } from "../src/testing/fake-storage";
+import { AddClaimLeases1792850000000 } from "../src/migrations/1792850000000-AddClaimLeases";
+import { AddSessionNotes1792860000000 } from "../src/migrations/1792860000000-AddSessionNotes";
+import { SessionNote, SessionNoteMute } from "../src/notes/session-note.entity";
+import { noteLockKey, SessionNotesService, type NoteSender, type NoteSessionRef } from "../src/notes/session-notes.service";
 import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "../src/workflows/workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "../src/workflows/workflow.entity";
 import { WorkflowsService, type WorkflowActor } from "../src/workflows/workflows.service";
@@ -106,26 +114,29 @@ beforeEach(() => {
 const HTTP_TEXT_KEPT = 16 * 1024;
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 
-/** One database for the whole file, made from the product's migrations, as a server's is. */
+/** A database of its own, made from the product's migrations, as a server's is. */
+async function newMigrated(prefix: string): Promise<DataSource> {
+  const base = createDataSourceOptions(process.env) as DataSourceOptions & { database?: string };
+  const name = `${prefix}_${randomUUID().replaceAll("-", "")}`;
+  const admin = new DataSource({ ...base, entities: [], migrations: [] } as DataSourceOptions);
+  await admin.initialize();
+  await admin.query(`CREATE DATABASE "${name}"`);
+  await admin.destroy();
+  // As a server's is made: the Better Auth schema, then the product's migrations, by the same runner.
+  const child = Bun.spawn([process.execPath, "scripts/run-migrations.mjs"], {
+    cwd: join(__dirname, ".."), env: { ...process.env, POSTGRES_DB: name }, stdout: "pipe", stderr: "pipe",
+  });
+  const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  if (code !== 0) throw new Error(`The migrations did not apply (${code}): ${stderr.slice(-2_000)}`);
+  const source = createAppDataSource({ ...base, database: name } as DataSourceOptions);
+  await source.initialize();
+  return source;
+}
+
+/** One database for the whole file. */
 let database: Promise<DataSource> | null = null;
 function migrated(): Promise<DataSource> {
-  database ??= (async () => {
-    const base = createDataSourceOptions(process.env) as DataSourceOptions & { database?: string };
-    const name = `pdmux_engine_${randomUUID().replaceAll("-", "")}`;
-    const admin = new DataSource({ ...base, entities: [], migrations: [] } as DataSourceOptions);
-    await admin.initialize();
-    await admin.query(`CREATE DATABASE "${name}"`);
-    await admin.destroy();
-    // As a server's is made: the Better Auth schema, then the product's migrations, by the same runner.
-    const child = Bun.spawn([process.execPath, "scripts/run-migrations.mjs"], {
-      cwd: join(__dirname, ".."), env: { ...process.env, POSTGRES_DB: name }, stdout: "pipe", stderr: "pipe",
-    });
-    const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
-    if (code !== 0) throw new Error(`The migrations did not apply (${code}): ${stderr.slice(-2_000)}`);
-    const source = createAppDataSource({ ...base, database: name } as DataSourceOptions);
-    await source.initialize();
-    return source;
-  })();
+  database ??= newMigrated("pdmux_engine");
   return database;
 }
 
@@ -983,3 +994,226 @@ describe("[TC-PDFLOW-545] a step typed into a run is refused by the rule of a sa
     expect(JSON.stringify((await h.run(run.id)).definition ?? "")).not.toContain("Later");
   });
 });
+
+/**
+ * Claims and notes on PostgreSQL: an organization and a host of their own per test (the tests share one database),
+ * the host reporting `sessions`, and the services as the server builds them. `notes()` is one more server process.
+ */
+async function coordination(sessions: string[], db?: DataSource) {
+  const source = db ?? (await migrated());
+  const org = `org-${randomUUID().slice(0, 8)}`;
+  const hostId = randomUUID();
+  const hosts = source.getRepository(Host);
+  await hosts.insert({ id: hostId, organizationId: org, label: "build-01", lastHeartbeat: { sessions: sessions.map((tmuxId): MuxSession => ({ name: `w${tmuxId.slice(1)}`, tmuxId, attached: 0, windows: 1 })) } as never });
+  const clock = { now: Date.now() };
+  const lookup = {
+    async get(organizationId: string, id: string) {
+      const host = await hosts.findOne({ where: { id, organizationId } });
+      if (!host) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+      return host;
+    },
+  };
+  const claims = new ClaimsService(
+    source.getRepository(WorkClaim),
+    { ...lookup, labels: async (ids) => new Map((await hosts.findBy({ id: In([...ids]) })).map((row) => [row.id, row.label])) },
+    { publishClaimsChanged: () => undefined },
+    null,
+    () => clock.now,
+  );
+  const notes = (): SessionNotesService => new SessionNotesService(source.getRepository(SessionNote), source.getRepository(SessionNoteMute), lookup, { publishNotesChanged: () => undefined }, () => clock.now);
+  const slots = new AutomationSlots(source, source.getRepository(AutomationSlot), () => clock.now);
+  const ref = (tmuxId: string): NoteSessionRef => ({ hostId, backend: "tmux", sessionKey: tmuxId });
+  const lease = async (tmuxId: string): Promise<{ holderId: string; slotId: string }> => {
+    const holderId = randomUUID();
+    if (!(await slots.claim([{ resource: `lease:${hostId}/tmux/${tmuxId}`, organizationId: org, hostId, kind: "lease", holderId, expiresAt: new Date(clock.now + 3_600_000) }]))) throw new Error("The lease was not taken");
+    const slot = await slots.byHolder(holderId, "lease");
+    if (!slot) throw new Error("The lease has no row");
+    return { holderId, slotId: slot.id };
+  };
+  const claimRows = () => source.getRepository(WorkClaim).find({ where: { organizationId: org } });
+  return { db: source, org, hostId, clock, claims, notes, slots, ref, lease, claimRows };
+}
+
+const refusalOf = async (promise: Promise<unknown>): Promise<string> => {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof AppException) return error.code;
+    throw error;
+  }
+  throw new Error("expected a refusal");
+};
+
+describe("[TC-PDCOORD-090] a claim a run sets under its lease goes with the lease, on PostgreSQL", () => {
+  it("[TC-PDCOORD-090] is deleted with the lease row by the foreign key, and a set under a lease that is gone is refused as CLAIM_NO_LEASE", async () => {
+    const c = await coordination(["$3"]);
+    const { holderId, slotId } = await c.lease("$3");
+    const set = await c.claims.setForRun(c.org, c.ref("$3"), { repo: "acme/app", paths: ["src/**"], stage: "implement" }, slotId);
+    expect(set.created).toBe(true);
+    expect((await c.claimRows()).map((row) => row.leaseSlotId)).toEqual([slotId]);
+    // A claim a person set on the same session stays: it holds no lease.
+    await c.claims.set(c.org, c.ref("$3"), { repo: "acme/docs", stage: "plan" });
+    await c.slots.release(holderId);
+    expect((await c.claimRows()).map((row) => row.repo)).toEqual(["acme/docs"]);
+    // The lease row is gone: the foreign key refuses the insert (23503), which the service reads as the run's lease ending.
+    expect(await refusalOf(c.claims.setForRun(c.org, c.ref("$3"), { repo: "acme/app", paths: ["src/**"], stage: "implement" }, slotId))).toBe("CLAIM_NO_LEASE");
+    expect((await c.claimRows()).map((row) => row.repo)).toEqual(["acme/docs"]);
+  });
+});
+
+describe("[TC-PDCOORD-091] two sets racing for one repository, on PostgreSQL", () => {
+  it("[TC-PDCOORD-091] for one session: both answer, one creates and the other updates it, and one row is kept", async () => {
+    const c = await coordination(["$3"]);
+    for (let round = 0; round < 10; round++) {
+      const repo = `acme/race-${round}`;
+      const answers = await Promise.all([
+        c.claims.set(c.org, c.ref("$3"), { repo, paths: ["src/**"], stage: "implement" }),
+        c.claims.set(c.org, c.ref("$3"), { repo, paths: ["lib/**"], stage: "implement" }),
+      ]);
+      expect(answers.filter((answer) => answer.created)).toHaveLength(1);
+      expect((await c.claimRows()).filter((row) => row.repo === repo)).toHaveLength(1);
+    }
+  });
+
+  it("[TC-PDCOORD-091] from two runs' sessions: at least one of the two answers names the other, and each session's claim then shows the overlap", async () => {
+    const c = await coordination(["$3", "$4"]);
+    const three = await c.lease("$3");
+    const four = await c.lease("$4");
+    for (let round = 0; round < 10; round++) {
+      const repo = `acme/both-${round}`;
+      const [first, second] = await Promise.all([
+        c.claims.setForRun(c.org, c.ref("$3"), { repo, paths: ["src/**"], stage: "implement" }, three.slotId),
+        c.claims.setForRun(c.org, c.ref("$4"), { repo, paths: ["src/a.ts"], stage: "implement" }, four.slotId),
+      ]);
+      expect(first.overlaps.length + second.overlaps.length).toBeGreaterThanOrEqual(1);
+    }
+    const current = await c.claims.current(c.org, c.ref("$3"));
+    expect(current).toHaveLength(10);
+    expect(current.every((entry) => entry.overlaps.length === 1)).toBe(true);
+  });
+});
+
+describe("[TC-PDCOORD-092] the note limit holds across server processes, on PostgreSQL", () => {
+  const from = (c: { hostId: string }): NoteSender => ({ kind: "session", key: `session:${c.hostId}/tmux/$4`, name: "w4 (build-01)" });
+
+  it("[TC-PDCOORD-092] a send waits while another process holds the session's lock, and goes on once it is let go", async () => {
+    // Deterministic, where the race below is not: without the lock the send would be written at once.
+    const c = await coordination(["$3", "$4"]);
+    const notes = () => c.db.getRepository(SessionNote).countBy({ hostId: c.hostId, sessionKey: "$3" });
+    const other = c.db.createQueryRunner();
+    await other.connect();
+    await other.startTransaction();
+    try {
+      await other.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [noteLockKey(c.org, c.ref("$3"))]);
+      let sent = false;
+      const sending = c.notes().send(c.org, c.ref("$3"), from(c), "after the other process").then(() => {
+        sent = true;
+      });
+      await Bun.sleep(750);
+      expect(sent).toBe(false);
+      expect(await notes()).toBe(0);
+      await other.commitTransaction();
+      await sending;
+      expect(sent).toBe(true);
+      expect(await notes()).toBe(1);
+    } finally {
+      if (other.isTransactionActive) await other.rollbackTransaction();
+      await other.release();
+    }
+  });
+
+  it("[TC-PDCOORD-092] thirty parallel sends from one sender through two servers take exactly ten, and refuse the rest by the limit", async () => {
+    const c = await coordination(["$3", "$4"]);
+    const servers = [c.notes(), c.notes()];
+    const outcomes = await Promise.allSettled(Array.from({ length: 30 }, (_, index) => servers[index % 2]!.send(c.org, c.ref("$3"), from(c), `p${index} \u{1f600}`)));
+    const refused = outcomes.flatMap((outcome) => (outcome.status === "rejected" ? [outcome.reason instanceof AppException ? outcome.reason.code : String(outcome.reason)] : []));
+    // What was taken, not what was kept: a sender's room trims what it keeps to ten whatever the limit did.
+    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(10);
+    expect(refused).toEqual(Array.from({ length: 20 }, () => "NOTE_RATE_LIMITED"));
+    // The lock key is safe for any text: Postgres refuses a text parameter with a NUL, and takes the key made of it.
+    const odd: NoteSessionRef = { hostId: c.hostId, backend: "tmux", sessionKey: "$\u0000x\ud800" };
+    const lock = (key: string) => c.db.transaction((transaction) => transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key]));
+    await expect(lock(`notes|${c.org}|${odd.hostId}|${odd.backend}|${odd.sessionKey}`)).rejects.toThrow();
+    await lock(noteLockKey(c.org, odd));
+  });
+});
+
+describe("[TC-PDCOORD-100] one overlap note about each other session, on PostgreSQL", () => {
+  it("[TC-PDCOORD-100] ten overlaps about one session sent through two servers at once leave one note about it, beside a person's", async () => {
+    const c = await coordination(["$3", "$4"]);
+    const servers = [c.notes(), c.notes()];
+    await servers[0]!.send(c.org, c.ref("$3"), { kind: "person", key: "person:u1", name: "Pat" }, "read me first");
+    const about = `session:${c.hostId}/tmux/$4`;
+    await Promise.all(Array.from({ length: 10 }, (_, index) => servers[index % 2]!.leaveOverlap(c.org, c.ref("$3"), `overlap ${index}`, `claim.overlap:c4@${index + 1}:c3@1`, about)));
+    // The clock stands still here, so the two rows share a time: compare them by kind, not by order.
+    const rows = await c.db.getRepository(SessionNote).find({ where: { hostId: c.hostId, sessionKey: "$3" }, order: { senderKind: "ASC" } });
+    expect(rows.map((row) => row.senderKind)).toEqual(["pdmux", "person"]);
+    expect(rows[1]?.text).toBe("read me first");
+    expect(rows[0]?.dedupeKey).toMatch(/^about:[0-9a-f]{32}\|claim\.overlap:c4@\d+:c3@1$/);
+  });
+});
+
+describe("[TC-PDCOORD-097] a claim's audit entry leaves the other entries of its batch, on PostgreSQL", () => {
+  it("[TC-PDCOORD-097] writes a claim entry whose claim held half of a character, and its neighbour, in one batch", async () => {
+    const db = await migrated();
+    const { host, port, username, password, database: name } = db.options as { host: string; port: number; username: string; password: string; database: string };
+    const sql = new Bun.SQL(`postgres://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${port}/${name}`);
+    try {
+      const audit = new AuditService(sql, { dialect: "postgres", enabled: async () => true, queue: { flushIntervalMs: 60_000 } });
+      const marker = randomUUID();
+      // What an older server stored, or a frame carried: half of an emoji in the issue, the session and the host's label.
+      const claim = { id: marker, repo: "acme/app", issue: "PD-7 \ud83d", stage: "plan", paths: ["src/**"], owner: { name: "w3" } } as unknown as ClaimView;
+      audit.recordLater({ action: "claim.set", targetType: "claim", targetId: marker, metadata: claimAuditMetadata(claim, { session: "$3\ude00" }) });
+      audit.recordLater(localClaimAudit("claim.release", { hostId: randomUUID(), hostLabel: "build \ud83d", organizationId: "o", backend: "tmux", sessionKey: "$3" }, claim));
+      audit.recordLater({ action: "host.update", targetType: "host", targetId: marker, metadata: { label: "build-01" } });
+      await audit.flush();
+      const rows = await sql<{ action: string; actorName: string | null; metadata: Record<string, unknown> }[]>`
+        SELECT "action", "actorName", "metadata" FROM "audit_logs" WHERE "targetId" = ${marker} ORDER BY "action"`;
+      expect(rows.map((row) => row.action)).toEqual(["claim.release", "claim.set", "host.update"]);
+      expect(rows[1]?.metadata).toMatchObject({ issue: "PD-7 \ufffd", session: "$3\ufffd" });
+      expect(rows[0]?.actorName).toBe("w3 (build \ufffd)");
+    } finally {
+      await sql.close();
+    }
+  });
+});
+
+describe("[TC-PDCOORD-093] the claim-lease and session-note migrations go down and up again, on PostgreSQL", () => {
+  it("[TC-PDCOORD-093] with rows in place: down removes what each added and keeps the rest, up puts it back as the entities declare", async () => {
+    const db = await newMigrated("pdmux_coord_migrations");
+    const runner = db.createQueryRunner();
+    const exists = async (table: string): Promise<boolean> => (await runner.query(`SELECT to_regclass($1) IS NOT NULL AS "found"`, [`public.${table}`]))[0].found === true;
+    const column = async (): Promise<boolean> => (await runner.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'work_claims' AND column_name = 'leaseSlotId'`)).length === 1;
+    const indexes = async (table: string): Promise<string[]> => (await runner.query(`SELECT indexname FROM pg_indexes WHERE tablename = $1 ORDER BY indexname`, [table])).map((row: { indexname: string }) => row.indexname);
+    try {
+      const c = await coordination(["$3"], db);
+      const { slotId } = await c.lease("$3");
+      await c.claims.setForRun(c.org, c.ref("$3"), { repo: "acme/app", stage: "implement" }, slotId);
+      await c.notes().send(c.org, c.ref("$3"), { kind: "person", key: "person:u1", name: "Pat" }, "before the round trip");
+
+      await new AddSessionNotes1792860000000().down(runner);
+      expect([await exists("session_notes"), await exists("session_note_mutes")]).toEqual([false, false]);
+      await new AddClaimLeases1792850000000().down(runner);
+      expect(await column()).toBe(false);
+      // Read without the entity, which names the column that is gone.
+      expect(await runner.query(`SELECT "repo" FROM "work_claims" WHERE "organizationId" = $1`, [c.org])).toEqual([{ repo: "acme/app" }]);
+
+      await new AddClaimLeases1792850000000().up(runner);
+      expect(await column()).toBe(true);
+      const cascade = await runner.query(`SELECT confdeltype FROM pg_constraint WHERE conname = 'FK_work_claims_lease_slot'`);
+      expect(cascade).toEqual([{ confdeltype: "c" }]);
+      expect(await indexes("work_claims")).toContain("IDX_work_claims_lease_slot");
+      await new AddSessionNotes1792860000000().up(runner);
+      expect(await indexes("session_notes")).toEqual(expect.arrayContaining(["IDX_session_notes_dedupe", "IDX_session_notes_expires", "IDX_session_notes_sender", "IDX_session_notes_target"]));
+      // What the entities declare works on the tables the migration made again.
+      const sent = await c.notes().send(c.org, c.ref("$3"), { kind: "person", key: "person:u1", name: "Pat" }, "after the round trip \u{1f600}");
+      expect((await c.notes().list(c.org, c.ref("$3"))).notes.map((note) => note.id)).toEqual([sent.id]);
+      await c.notes().setAccepting(c.org, c.ref("$3"), false);
+      expect((await c.notes().read(c.org, c.ref("$3"))).accepting).toBe(false);
+    } finally {
+      await runner.release();
+      await db.destroy();
+    }
+  });
+});
+

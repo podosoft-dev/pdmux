@@ -113,7 +113,8 @@ type Deps struct {
 	LinkSystem *LinkSystem
 	// Daemon runs the agent for `run`.
 	Daemon DaemonFunc
-	// LocalAsk asks the running agent for `claim` and `lease`; nil uses its local socket.
+	// LocalAsk asks the running agent for `claim`, `lease`, `note` and the hook's note
+	// count; nil uses its local socket.
 	LocalAsk LocalAsk
 }
 
@@ -159,7 +160,7 @@ func Main(ctx context.Context, argv []string, deps Deps) int {
 		return commandSessions(ctx, argv[1:], deps)
 	}
 	if len(argv) > 0 && argv[0] == "hook" {
-		return commandHook(argv[1:], deps)
+		return commandHook(ctx, argv[1:], deps)
 	}
 	if len(argv) > 0 && argv[0] == "hooks" {
 		return commandHooks(argv[1:], deps)
@@ -175,6 +176,9 @@ func Main(ctx context.Context, argv []string, deps Deps) int {
 	}
 	if len(argv) > 0 && argv[0] == "lease" {
 		return commandLease(ctx, argv[1:], deps, deps.LocalAsk)
+	}
+	if len(argv) > 0 && argv[0] == "note" {
+		return commandNote(ctx, argv[1:], deps, deps.LocalAsk)
 	}
 	args := Parse(argv)
 	if len(args.Unknown) > 0 {

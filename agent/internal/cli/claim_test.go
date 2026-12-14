@@ -107,6 +107,62 @@ func TestClaimCommand(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAGENT-291] prints another session's claim without a control character or a character that reorders text, also as JSON", func(t *testing.T) {
+		// What an older server, which did not refuse them, could have stored.
+		issue, branch, host := "PD-7\x1b]0;owned\x07", "fix/\u202ex", "build\u2066-01"
+		overlap := protocol.LocalClaimOverlap{ClaimID: "c", Issue: &issue, Branch: &branch, Stage: "review", Owner: "api\x1b[2J", HostLabel: &host,
+			Pairs: []protocol.LocalClaimPair{{Mine: "src/**", Theirs: "src/\u200ba\ufeff.ts"}}}
+		answer := local.Response{Code: "ok", ClaimCheck: &protocol.LocalClaimCheckResult{Overlaps: []protocol.LocalClaimOverlap{overlap}}}
+		printed := runClaim(t, answered(answer), "check", "--repo", "org/app")
+		if !strings.Contains(printed.stdout, "overlaps api[2J on build-01 (PD-7]0;owned, review): src/** ~ src/a.ts") {
+			t.Errorf("printed: %q", printed.stdout)
+		}
+		asJSON := runClaim(t, answered(answer), "check", "--repo", "org/app", "--json")
+		set := runClaim(t, answered(local.Response{Code: "ok", ClaimSet: &protocol.LocalClaimSetResult{
+			Claim: protocol.LocalClaim{Repo: "org/\u202eapp", Issue: &issue, Stage: "plan", Paths: []string{"src/\u009b**"}}, Overlaps: []protocol.LocalClaimOverlap{overlap}}}), "set", "--repo", "org/app", "--stage", "plan", "--json")
+		refused := runClaim(t, answered(local.Response{Code: "CLAIM_REPO_INVALID", Message: "bad \x1b[31mname"}), "check", "--repo", "org/app")
+		if !strings.Contains(refused.stderr, "bad [31mname") || strings.Contains(refused.stderr, "\x1b") {
+			t.Errorf("refusal: %q", refused.stderr)
+		}
+		// The escapes JSON writes for controls are no way around it: the decoded text is clean as well.
+		var decoded local.Response
+		if err := json.Unmarshal([]byte(set.stdout), &decoded); err != nil || decoded.ClaimSet.Claim.Repo != "org/app" || *decoded.ClaimSet.Claim.Issue != "PD-7]0;owned" || decoded.ClaimSet.Claim.Paths[0] != "src/**" {
+			t.Errorf("--json decoded: %v %+v", err, decoded.ClaimSet)
+		}
+		if !strings.Contains(asJSON.stdout, `"owner": "api[2J"`) || !strings.Contains(asJSON.stdout, `"theirs": "src/a.ts"`) || !strings.Contains(asJSON.stdout, `"hostLabel": "build-01"`) {
+			t.Errorf("--json: %s", asJSON.stdout)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-291] prints each of the server's cases, in every field of a claim, as the server cleans it", func(t *testing.T) {
+		var overlaps []protocol.LocalClaimOverlap
+		var cases []unsafeTextCase
+		for _, c := range readUnsafeTextCases(t).Cases {
+			// A claim's names are one line: a tab or a line feed becomes a space, which the note's rule leaves alone.
+			if strings.ContainsAny(c.Input, "\t\n") {
+				continue
+			}
+			text := c.Input
+			cases = append(cases, c)
+			overlaps = append(overlaps, protocol.LocalClaimOverlap{ClaimID: c.Name, Issue: &text, Branch: &text, Stage: text, Owner: text, HostLabel: &text,
+				Pairs: []protocol.LocalClaimPair{{Mine: text, Theirs: text}}})
+		}
+		answer := local.Response{Code: "ok", ClaimCheck: &protocol.LocalClaimCheckResult{Overlaps: overlaps}}
+		var decoded local.Response
+		if err := json.Unmarshal([]byte(runClaim(t, answered(answer), "check", "--repo", "org/app", "--json").stdout), &decoded); err != nil || decoded.ClaimCheck == nil {
+			t.Fatalf("--json: %v", err)
+		}
+		for i, c := range cases {
+			got := decoded.ClaimCheck.Overlaps[i]
+			for field, value := range map[string]string{"owner": got.Owner, "stage": got.Stage, "issue": *got.Issue, "branch": *got.Branch, "host": *got.HostLabel,
+				"mine": got.Pairs[0].Mine, "theirs": got.Pairs[0].Theirs} {
+				if value != c.Cleaned {
+					t.Errorf("%s, %s: printed %+q, want %+q", c.Name, field, value, c.Cleaned)
+				}
+			}
+		}
+	})
+
 	t.Run("[TC-PDAGENT-190] exits 2 on bad arguments without asking, 3 when the agent cannot be reached, 4 on a refusal with its code", func(t *testing.T) {
 		never := func(local.Request) (local.Response, error) {
 			t.Error("asked the agent on bad arguments")

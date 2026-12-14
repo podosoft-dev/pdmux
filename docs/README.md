@@ -13,6 +13,7 @@ to the rules they produced — so a future reader can weigh a rule instead of gu
 | [`OPERATIONS.md`](OPERATIONS.md) | deployment shape, agent onboarding, retention, backups, states you see often |
 | [`AUTOMATION.md`](AUTOMATION.md) | automated input into sessions: the switches, the agent's compare-then-write, leases, the dispatch queue and its slots |
 | [`CLAIMS.md`](CLAIMS.md) | work claims: a session saying what it works on, how overlaps are found and shown, why a claim is a signal and not a lock |
+| [`SESSION-NOTES.md`](SESSION-NOTES.md) | session notes: short text left for a session, how a session learns they wait, why a note is information and never an instruction |
 | [`WORKFLOWS.md`](WORKFLOWS.md) | workflows: the `pdmux.workflow/v1` definition, node types, how a run executes and resumes, why an unconfirmed step pauses, webhooks |
 | [`VM-PROVIDERS.md`](VM-PROVIDERS.md) | a VM provider (Proxmox VE): token privileges, linking, power changes every pane agrees on, creating from a template that enrolls itself, deleting |
 | [`AGENT_GO.md`](AGENT_GO.md) | the Go agent's layout, generated versus hand-written, the `go generate` procedure |

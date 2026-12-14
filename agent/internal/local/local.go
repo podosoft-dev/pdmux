@@ -87,6 +87,9 @@ type Request struct {
 	ClaimCheck   *protocol.LocalClaimCheck   `json:"claimCheck,omitempty"`
 	ClaimRelease *protocol.LocalClaimRelease `json:"claimRelease,omitempty"`
 	GrantCheck   *protocol.LocalGrantCheck   `json:"grantCheck,omitempty"`
+	NoteList     *protocol.LocalNoteList     `json:"noteList,omitempty"`
+	NoteAck      *protocol.LocalNoteAck      `json:"noteAck,omitempty"`
+	NoteSend     *protocol.LocalNoteSend     `json:"noteSend,omitempty"`
 }
 
 // Response is the answer: Code is "ok", one of the agent's codes above, or the
@@ -99,6 +102,9 @@ type Response struct {
 	ClaimCheck   *protocol.LocalClaimCheckResult   `json:"claimCheck,omitempty"`
 	ClaimRelease *protocol.LocalClaimReleaseResult `json:"claimRelease,omitempty"`
 	GrantCheck   *protocol.LocalGrantCheckResult   `json:"grantCheck,omitempty"`
+	NoteList     *protocol.LocalNoteListResult     `json:"noteList,omitempty"`
+	NoteAck      *protocol.LocalNoteAckResult      `json:"noteAck,omitempty"`
+	NoteSend     *protocol.LocalNoteSendResult     `json:"noteSend,omitempty"`
 }
 
 // Refuse is a response with a code and a message.

@@ -19,6 +19,8 @@
 		"terminal-size-without-owner": "frame.owner: Invalid input: expected boolean, received undefined",
 		"local-without-session": "local.session: Invalid input: expected object, received undefined",
 		"local-op-not-a-name": "local.op: Invalid string: must match pattern /^[a-z][A-Za-z0-9]{0,31}$/",
-		"local-grant-not-a-name": "local.grantCheck.grant: Invalid string: must match pattern /^[a-z][a-z0-9-]{0,31}$/"
+		"local-grant-not-a-name": "local.grantCheck.grant: Invalid string: must match pattern /^[a-z][a-z0-9-]{0,31}$/",
+		"local-note-list-past-limit": "local.noteList.limit: Too big: expected number to be <=20",
+		"local-note-send-empty-text": "local.noteSend.text: Too small: expected string to have >=1 characters"
 	}
 }

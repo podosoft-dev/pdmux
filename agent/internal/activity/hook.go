@@ -310,16 +310,74 @@ func (s *HookStore) lockPath(key string) (string, error) {
 	return filepath.Join(s.Dir, key+".lock"), nil
 }
 
-// Remove drops a terminal's record, as when its CLI ends.
+// Remove drops a terminal's record and its note mark, as when its CLI ends.
 func (s *HookStore) Remove(key string) error {
 	file, err := s.path(key)
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	for _, path := range []string{file, notePath(file)} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
+}
+
+// NoteMark is what a terminal's CLI was last told about its session's notes: the
+// unread count, and when the hook last asked (Unix milliseconds).
+type NoteMark struct {
+	Unread  int   `json:"unread"`
+	AskedAt int64 `json:"askedAt"`
+}
+
+func notePath(record string) string { return strings.TrimSuffix(record, ".json") + ".notes" }
+
+// ReadNoteMark is a terminal's note mark; the zero mark when there is none to trust.
+func (s *HookStore) ReadNoteMark(key string) NoteMark {
+	file, err := s.path(key)
+	if err != nil || s.private() != nil {
+		return NoteMark{}
+	}
+	// A regular file only: reading a FIFO somebody put there would hold the CLI's hook.
+	info, err := os.Stat(notePath(file))
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 256 {
+		return NoteMark{}
+	}
+	data, err := os.ReadFile(notePath(file))
+	if err != nil {
+		return NoteMark{}
+	}
+	var mark NoteMark
+	if json.Unmarshal(data, &mark) != nil || mark.Unread < 0 {
+		return NoteMark{}
+	}
+	return mark
+}
+
+// WriteNoteMark replaces a terminal's note mark.
+func (s *HookStore) WriteNoteMark(key string, mark NoteMark) error {
+	file, err := s.path(key)
+	if err != nil {
+		return err
+	}
+	if err := s.ensure(); err != nil {
+		return err
+	}
+	data, _ := json.Marshal(mark)
+	temporary, err := os.CreateTemp(s.Dir, ".notes-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporary.Name())
+	if _, err := temporary.Write(data); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporary.Name(), notePath(file))
 }
 
 // Read is a terminal's record. ok is false when there is none, or none to trust.

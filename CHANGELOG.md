@@ -26,6 +26,13 @@
   (a task from its prompt, in a repeat group the current pass's). The agent keeps a bounded record of Claude Code's tool calls fed by its hooks,
   and only verdicts leave the host. It catches mistakes; it is not a security boundary. Needs
   agent 0.1.49 and `hooks install` run again on the host (#58).
+- Session notes: a person (from the session's menu), another session (`pdmux-agent note send`)
+  or pdmux (when two work claims start to overlap) can leave short text for a session; its row
+  shows the unread count and the program in it reads them with `pdmux-agent note list`. A note
+  is never typed into the terminal and is untrusted information, never an instruction. The
+  pdmux hook tells Claude Code how many wait, and a project's instructions decide whether it
+  reads them. MCP tools `session_notes_list`, `session_note_send` and `session_notes_ack`. See
+  `docs/SESSION-NOTES.md`.
 - Work claims: a session can say which repository, issue, branch, paths and stage it is working
   on (`PUT /claims`, MCP `claim_set`), and pdmux shows where two sessions' paths can touch the
   same file, on the home page and as the `claim.overlap` notification. A claim is a signal, not a

@@ -31,6 +31,12 @@ export interface FleetEventsOptions {
    */
   claims?: () => void;
   /**
+   * `notes.changed`: a session note of this organization was left, read or ended, or a session's
+   * notes were turned off or on. The notice carries no text, so the listener reads `GET /notes`.
+   * Also called on `ready` and `resync`.
+   */
+  notes?: () => void;
+  /**
    * True while a hidden page must keep listening: a person who wants notifications gets them
    * exactly when the page is not in front of them. Otherwise the stream closes while hidden.
    */
@@ -153,6 +159,7 @@ export class FleetEvents {
       if (data.type === "workflows.changed" || data.type === "ready" || data.type === "resync") this.options.workflows?.();
       if (data.type === "notifications.changed" || data.type === "ready" || data.type === "resync") this.options.notifications?.();
       if (data.type === "claims.changed" || data.type === "ready" || data.type === "resync") this.options.claims?.();
+      if (data.type === "notes.changed" || data.type === "ready" || data.type === "resync") this.options.notes?.();
       if (data.type === "layout.changed") this.options.layouts?.(layoutNotice(data));
       else if (data.type === "ready" || data.type === "resync") this.options.layouts?.(null);
     };

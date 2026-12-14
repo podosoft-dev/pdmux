@@ -50,7 +50,7 @@ export const claimsHttpPlugin: AppPlugin = (context) => {
           stage: input.stage,
           ...(input.ttlSec !== undefined ? { ttlSec: input.ttlSec } : {}),
         }),
-        (result) => ({ type: "claim", id: result.claim.id, metadata: { ...claimAuditMetadata(result.claim), hostId: owner.hostId, created: result.created } }));
+        (result) => ({ type: "claim", id: result.claim.id, metadata: claimAuditMetadata(result.claim, { hostId: owner.hostId, created: result.created }) }));
     })
     .post("/claims/check", async ({ request, body }) => {
       const session = await sessionFor(pdmux, request);
@@ -70,13 +70,13 @@ export const claimsHttpPlugin: AppPlugin = (context) => {
         assertCanManageFleet(session);
         const claim = await audit(pdmux, request, session, "claim.release.force",
           () => pdmux.claims.release(scope, params.claimId, { force: true }),
-          (released) => ({ type: "claim", id: released.id, metadata: { ...claimAuditMetadata(released), hostId: released.owner.hostId } }));
+          (released) => ({ type: "claim", id: released.id, metadata: claimAuditMetadata(released, { hostId: released.owner.hostId }) }));
         return { released: true, claimId: claim.id };
       }
       const owner = claimSessionOf(input);
       const claim = await audit(pdmux, request, session, "claim.release",
         () => pdmux.claims.release(scope, params.claimId, { owner }),
-        (released) => ({ type: "claim", id: released.id, metadata: { ...claimAuditMetadata(released), hostId: owner.hostId } }));
+        (released) => ({ type: "claim", id: released.id, metadata: claimAuditMetadata(released, { hostId: owner.hostId }) }));
       return { released: true, claimId: claim.id };
     });
 };

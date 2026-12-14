@@ -16,7 +16,11 @@
  * An empty list claims the whole repository, which is the pattern `**`.
  */
 
+import { hasUnsafeText, MAX_MARKS } from './unsafe-text.js';
 import { textLength } from './workflow-task.js';
+
+/** What a refusal says of text `hasUnsafeText` finds, after the field's name. */
+const UNSAFE_WORDS = `has a control or invisible character, a broken character, or more than ${MAX_MARKS} combining marks in a row.`;
 
 export const CLAIM_STAGES = ['plan', 'implement', 'review', 'merge'] as const;
 export type ClaimStage = (typeof CLAIM_STAGES)[number];
@@ -64,8 +68,6 @@ export interface ClaimProblem {
 	index?: number;
 }
 
-/** C0, DEL and C1 control characters. */
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 /** `https://user:secret@host/...`, `ssh://git@host/...`: a URL whose authority carries a user. */
 const URL_USERINFO = /^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i;
 /** `git@host:owner/name`: the scp form, whose part before `@` is a user. */
@@ -82,7 +84,7 @@ export function claimRepoProblem(repo: string): ClaimProblem | null {
 	const problem = (message: string): ClaimProblem => ({ code: 'CLAIM_REPO_INVALID', message });
 	if (value.length === 0) return problem('The repository name is empty.');
 	if (textLength(value) > CLAIM_LIMITS.repo) return problem(`The repository name is longer than ${CLAIM_LIMITS.repo} characters.`);
-	if (CONTROL.test(value)) return problem('The repository name has a control character.');
+	if (hasUnsafeText(value)) return problem(`The repository name ${UNSAFE_WORDS}`);
 	// ⚠ A CREDENTIAL MUST NOT BECOME A NAME. A remote copied from a config can carry a token
 	// (`https://x-access-token:…@github.com/…`), and a claim is shown to everyone in the
 	// organization, written to the audit trail and sent in notifications.
@@ -92,20 +94,30 @@ export function claimRepoProblem(repo: string): ClaimProblem | null {
 	return null;
 }
 
-/** Why an issue key or a branch name, trimmed, cannot be part of a claim, or null. Empty is none. */
+/**
+ * Why an issue key or a branch name, trimmed, cannot be part of a claim, or null. Empty is none.
+ *
+ * ⚠ THE SAME CHARACTERS AS A REPOSITORY AND A PATH ARE REFUSED (`hasUnsafeText`). A workflow
+ * fills these in from a tracker's text, every session of the organization reads them, and
+ * `pdmux-agent claim check` prints another session's issue in a terminal: an escape sequence
+ * or a right-to-left override must not get that far. A NUL or half of a character would also
+ * fail the write, and the audit entry of the change with it (`jsonb` refuses both).
+ */
 export function claimNameProblem(kind: 'issue' | 'branch', value: string): ClaimProblem | null {
-	const length = textLength(value.trim());
-	if (kind === 'issue') {
-		return length > CLAIM_LIMITS.issue ? { code: 'CLAIM_ISSUE_INVALID', message: `The issue key is longer than ${CLAIM_LIMITS.issue} characters.` } : null;
-	}
-	return length > CLAIM_LIMITS.branch ? { code: 'CLAIM_BRANCH_INVALID', message: `The branch name is longer than ${CLAIM_LIMITS.branch} characters.` } : null;
+	const trimmed = value.trim();
+	const code = kind === 'issue' ? 'CLAIM_ISSUE_INVALID' : 'CLAIM_BRANCH_INVALID';
+	const what = kind === 'issue' ? 'The issue key' : 'The branch name';
+	const limit = kind === 'issue' ? CLAIM_LIMITS.issue : CLAIM_LIMITS.branch;
+	if (textLength(trimmed) > limit) return { code, message: `${what} is longer than ${limit} characters.` };
+	if (hasUnsafeText(trimmed)) return { code, message: `${what} ${UNSAFE_WORDS}` };
+	return null;
 }
 
 /** Why `pattern` is outside the dialect, or null. */
 export function claimPathProblem(pattern: string): string | null {
 	if (pattern.length === 0) return 'A path pattern is empty; leave the list empty to claim the whole repository.';
 	if (textLength(pattern) > CLAIM_LIMITS.path) return `A path pattern is longer than ${CLAIM_LIMITS.path} characters.`;
-	if (CONTROL.test(pattern)) return 'A path pattern has a control character.';
+	if (hasUnsafeText(pattern)) return `A path pattern ${UNSAFE_WORDS}`;
 	if (pattern.includes('\\')) return 'A path pattern has a \\; separate segments with /.';
 	if (pattern.startsWith('/')) return 'A path pattern starts with /; patterns are relative to the repository root, such as src/lib/**.';
 	for (const segment of pattern.split('/')) {

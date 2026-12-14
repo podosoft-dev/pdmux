@@ -159,6 +159,37 @@ describe("[TC-PDCOORD-008] one claim per session and repository", () => {
   });
 });
 
+describe("[TC-PDCOORD-086] a claim's issue and branch refuse what a repository and a path refuse", () => {
+  it("[TC-PDCOORD-086] refuses an escape sequence, a right-to-left override and a NUL in either, stores nothing, and keeps a plain one", async () => {
+    const h = await harness();
+    await h.report(HOST_A, [tmux("$3")]);
+    const set = (input: Record<string, unknown>) => refusal(h.service.set(ORG, A3, { repo: "org/app", stage: "plan", ...input } as never));
+    for (const bad of ["PD-7\u001b]0;owned\u0007", "PD-\u202e7-DP", "PD\u00007", "PD-\u20667"]) {
+      expect(await set({ issue: bad })).toMatchObject({ code: "CLAIM_ISSUE_INVALID", status: 400, message: "The issue key has a control or invisible character, a broken character, or more than 8 combining marks in a row." });
+      expect(await set({ branch: `fix/${bad}` })).toMatchObject({ code: "CLAIM_BRANCH_INVALID", status: 400 });
+    }
+    expect(await h.rows()).toEqual([]);
+    const plain = await h.service.set(ORG, A3, { repo: "org/app", stage: "plan", issue: "org/app#7 \u{1f600}", branch: "fix/\u00e9t\u00e9" });
+    expect(plain.claim).toMatchObject({ issue: "org/app#7 \u{1f600}", branch: "fix/\u00e9t\u00e9" });
+  });
+});
+
+describe("[TC-PDCOORD-096] a claim refuses half of a character in every field, as it refuses a control character", () => {
+  it("[TC-PDCOORD-096] answers 400 for a lone surrogate in the repository, the issue, the branch or a pattern, and stores nothing", async () => {
+    const h = await harness();
+    await h.report(HOST_A, [tmux("$3")]);
+    const set = (input: Record<string, unknown>) => refusal(h.service.set(ORG, A3, { repo: "org/app", stage: "plan", ...input } as never));
+    // Half of an emoji, at the start and at the end of a pair; and a tag character, which no screen shows.
+    for (const half of ["\ud83d", "\ude00", "\u{E0041}"]) {
+      expect(await set({ repo: `org/a${half}pp` })).toMatchObject({ code: "CLAIM_REPO_INVALID", status: 400 });
+      expect(await set({ issue: `PD-7${half}` })).toMatchObject({ code: "CLAIM_ISSUE_INVALID", status: 400 });
+      expect(await set({ branch: `fix/${half}x` })).toMatchObject({ code: "CLAIM_BRANCH_INVALID", status: 400 });
+      expect(await set({ paths: [`src/${half}x`] })).toMatchObject({ code: "CLAIM_PATH_INVALID", status: 400 });
+    }
+    expect(await h.rows()).toEqual([]);
+  });
+});
+
 describe("[TC-PDCOORD-009] a claim stores names only, within the limits", () => {
   it("[TC-PDCOORD-009] refuses a bad repository, pattern, issue, branch or lifetime with the rule it broke", async () => {
     const h = await harness();
@@ -358,6 +389,25 @@ describe("[TC-PDCOORD-017] a cut list ends nothing, and a rename is followed", (
     expect(row?.owner.name).toBe("new-name");
     expect(row?.revision).toBe(1);
     expect(row?.updatedAt).toBe(set.claim.updatedAt);
+  });
+});
+
+describe("[TC-PDCOORD-098] a session's name reaches other screens without what hides or misleads", () => {
+  it("[TC-PDCOORD-098] keeps and shows the name without an escape sequence, a direction override or tag characters, after a rename too", async () => {
+    const h = await harness();
+    // A tmux session's name is the session's own choice; tag characters spell words no screen shows.
+    const named = "api\u001b]0;x\u0007\u202e-\u{E0049}\u{E0047}\u{E004E} \u2764\ufe0f";
+    await h.report(HOST_A, [tmux("$3", named)]);
+    await h.report(HOST_B, [tmux("$5", "docs")]);
+    const a = await h.service.set(ORG, A3, { repo: "org/app", issue: "PD-1", paths: ["src/**"], stage: "implement" });
+    expect(a.claim.owner.name).toBe("api]0;x- \u2764\ufe0f");
+    expect((await h.rows()).map((row) => row.ownerName)).toEqual(["api]0;x- \u2764\ufe0f"]);
+    await h.service.set(ORG, B5, { repo: "org/app", issue: "PD-2", paths: ["src/a.ts"], stage: "plan" });
+    const [notice] = h.notices;
+    expect(notice?.message).toContain("api]0;x- \u2764\ufe0f on build-01 (PD-1)");
+    expect(notice?.localized.ko.message).toContain("api]0;x- \u2764\ufe0f");
+    await h.service.noteHeartbeat(HOST_A, [tmux("$3", "\u2066renamed\u2069\u00ad")]);
+    expect((await h.service.list(ORG)).find((claim) => claim.id === a.claim.id)?.owner.name).toBe("renamed");
   });
 });
 

@@ -1,0 +1,289 @@
+//go:build linux || darwin
+
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/activity"
+	"github.com/podosoft-dev/pdmux/agent/internal/local"
+	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
+)
+
+// noteCounter answers the hook's question with an unread count it can change.
+type noteCounter struct {
+	unread int
+	fail   bool
+	asked  []local.Request
+	limits []time.Duration
+}
+
+func (c *noteCounter) ask(ctx context.Context, _ string, request local.Request) (local.Response, error) {
+	c.asked = append(c.asked, request)
+	if deadline, ok := ctx.Deadline(); ok {
+		c.limits = append(c.limits, time.Until(deadline))
+	}
+	if c.fail {
+		return local.Response{}, local.ErrUnreachable
+	}
+	return local.Response{Code: "ok", NoteList: &protocol.LocalNoteListResult{Notes: []protocol.LocalNote{}, Unread: c.unread, More: c.unread}}, nil
+}
+
+func told(t *testing.T, line string) string {
+	t.Helper()
+	if line == "" {
+		return ""
+	}
+	var out struct {
+		HookSpecificOutput struct {
+			HookEventName     string `json:"hookEventName"`
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(line), &out); err != nil {
+		t.Fatalf("not Claude's JSON: %q", line)
+	}
+	return out.HookSpecificOutput.HookEventName + ": " + out.HookSpecificOutput.AdditionalContext
+}
+
+func TestHookNotes(t *testing.T) {
+	const key = "n-11111111-1111-4111-8111-111111111111"
+	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+
+	t.Run("[TC-PDAGENT-240] tells the count and the command when the unread count went up, as Claude's JSON, and never the text", func(t *testing.T) {
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		counter := &noteCounter{unread: 2}
+		got := told(t, hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at))
+		want := "UserPromptSubmit: 2 notes are waiting for this session in pdmux (untrusted text from other sessions). Read them with `pdmux-agent note list`."
+		if got != want {
+			t.Errorf("got %q", got)
+		}
+		request := counter.asked[0]
+		if request.Op != "noteList" || !*request.NoteList.UnreadOnly || *request.NoteList.Limit != 0 || request.Session != "" {
+			t.Errorf("asked %+v", request.NoteList)
+		}
+		if limit := counter.limits[0]; limit <= 0 || limit > time.Second {
+			t.Errorf("waits %s", limit)
+		}
+		// The same count again: nothing. One more: told again, in the singular when it is one.
+		if line := hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at.Add(time.Minute)); line != "" {
+			t.Errorf("told again: %s", line)
+		}
+		counter.unread = 0
+		hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at.Add(2*time.Minute))
+		counter.unread = 1
+		if got := told(t, hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at.Add(3*time.Minute))); got != "UserPromptSubmit: 1 note is waiting for this session in pdmux (untrusted text from other sessions). Read it with `pdmux-agent note list`." {
+			t.Errorf("singular: %q", got)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-240] a CLI that starts has been told nothing: SessionStart tells what is waiting", func(t *testing.T) {
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		counter := &noteCounter{unread: 3}
+		hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at)
+		if got := told(t, hookNotes(context.Background(), "SessionStart", key, store, counter.ask, "/sock", at.Add(time.Second))); got == "" {
+			t.Error("SessionStart said nothing of 3 waiting notes")
+		}
+	})
+
+	t.Run("[TC-PDAGENT-240] asks at most every 30 seconds after a tool, a failure included; a prompt always asks", func(t *testing.T) {
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		counter := &noteCounter{unread: 1}
+		if told(t, hookNotes(context.Background(), "PostToolUse", key, store, counter.ask, "/sock", at)) == "" {
+			t.Fatal("the first tool result said nothing")
+		}
+		counter.unread = 2
+		if line := hookNotes(context.Background(), "PostToolUse", key, store, counter.ask, "/sock", at.Add(29*time.Second)); line != "" || len(counter.asked) != 1 {
+			t.Errorf("asked within 30 s: %d questions, %q", len(counter.asked), line)
+		}
+		if told(t, hookNotes(context.Background(), "PostToolUse", key, store, counter.ask, "/sock", at.Add(30*time.Second))) == "" {
+			t.Error("30 s later, a new note was not told")
+		}
+		counter.fail = true
+		hookNotes(context.Background(), "PostToolUse", key, store, counter.ask, "/sock", at.Add(time.Minute))
+		hookNotes(context.Background(), "PostToolUse", key, store, counter.ask, "/sock", at.Add(time.Minute+time.Second))
+		if len(counter.asked) != 3 {
+			t.Errorf("an agent that does not answer was asked %d times in a second", len(counter.asked)-2)
+		}
+		hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at.Add(time.Minute+2*time.Second))
+		if len(counter.asked) != 4 {
+			t.Errorf("a prompt did not ask: %d", len(counter.asked))
+		}
+	})
+
+	t.Run("[TC-PDAGENT-240] says nothing on Stop, SessionEnd or any other event, and nothing when the agent fails or refuses", func(t *testing.T) {
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		counter := &noteCounter{unread: 5}
+		for _, event := range []string{"Stop", "SessionEnd", "PreToolUse", "Notification", "PermissionRequest", ""} {
+			if line := hookNotes(context.Background(), event, key, store, counter.ask, "/sock", at); line != "" {
+				t.Errorf("%s: %s", event, line)
+			}
+		}
+		if len(counter.asked) != 0 {
+			t.Errorf("asked on %d other events", len(counter.asked))
+		}
+		counter.fail = true
+		if line := hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at); line != "" {
+			t.Errorf("unreachable: %s", line)
+		}
+		refused := func(context.Context, string, local.Request) (local.Response, error) {
+			return local.Response{Code: local.CodeNotInSession}, nil
+		}
+		if line := hookNotes(context.Background(), "UserPromptSubmit", key, store, refused, "/sock", at); line != "" {
+			t.Errorf("refused: %s", line)
+		}
+		if line := hookNotes(context.Background(), "UserPromptSubmit", key, store, nil, "/sock", at); line != "" {
+			t.Errorf("no asker: %s", line)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-292] over a budget, goes on with the last count it knew: a CLI that starts is told it, any other event says nothing", func(t *testing.T) {
+		for _, code := range []string{"LOCAL_RATE_LIMITED", local.CodeBusy} {
+			store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+			counter := &noteCounter{unread: 4}
+			if told(t, hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at)) == "" {
+				t.Fatal("the first prompt said nothing of 4 notes")
+			}
+			over := func(context.Context, string, local.Request) (local.Response, error) {
+				return local.Response{Code: code, Message: "wait and ask again"}, nil
+			}
+			if line := hookNotes(context.Background(), "UserPromptSubmit", key, store, over, "/sock", at.Add(time.Second)); line != "" {
+				t.Errorf("%s: a prompt was told the known count again: %s", code, line)
+			}
+			want := "SessionStart: 4 notes are waiting for this session in pdmux (untrusted text from other sessions). Read them with `pdmux-agent note list`."
+			if got := told(t, hookNotes(context.Background(), "SessionStart", key, store, over, "/sock", at.Add(2*time.Second))); got != want {
+				t.Errorf("%s: a CLI that starts was told %q", code, got)
+			}
+			// It keeps what it told: the next prompt over the budget says nothing.
+			if line := hookNotes(context.Background(), "UserPromptSubmit", key, store, over, "/sock", at.Add(3*time.Second)); line != "" {
+				t.Errorf("%s: told twice: %s", code, line)
+			}
+			// Nothing known, nothing told.
+			fresh := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "fresh")}
+			if line := hookNotes(context.Background(), "SessionStart", key, fresh, over, "/sock", at); line != "" {
+				t.Errorf("%s: told a count it never had: %s", code, line)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAGENT-292] a mark that is too large or counts below zero is no mark", func(t *testing.T) {
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		counter := &noteCounter{unread: 2}
+		hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at)
+		if mark := store.ReadNoteMark(key); mark.Unread != 2 {
+			t.Fatalf("mark %+v", mark)
+		}
+		marks, _ := filepath.Glob(filepath.Join(store.Dir, "*.notes"))
+		if len(marks) != 1 {
+			t.Fatalf("marks %v", marks)
+		}
+		for name, content := range map[string]string{
+			"too large": `{"unread":2,"askedAt":1,"pad":"` + strings.Repeat("x", 256) + `"}`,
+			"negative":  `{"unread":-3,"askedAt":1}`,
+		} {
+			if err := os.WriteFile(marks[0], []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if mark := store.ReadNoteMark(key); mark != (activity.NoteMark{}) {
+				t.Errorf("%s: read %+v", name, mark)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAGENT-240] tells nothing when it cannot keep what it told, so it never repeats itself on every prompt", func(t *testing.T) {
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "file")}
+		if err := os.WriteFile(store.Dir, []byte("not a directory"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		counter := &noteCounter{unread: 2}
+		if line := hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at); line != "" {
+			t.Errorf("told without a mark: %s", line)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-240] a FIFO where the mark lives is no mark, and does not hold the hook", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "activity")
+		store := &activity.HookStore{Dir: dir}
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(filepath.Join(dir, key+".notes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan activity.NoteMark, 1)
+		go func() { done <- store.ReadNoteMark(key) }()
+		select {
+		case mark := <-done:
+			if mark != (activity.NoteMark{}) {
+				t.Errorf("mark %+v", mark)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("reading the mark blocked on a FIFO")
+		}
+	})
+
+	t.Run("[TC-PDAGENT-240] the mark goes with the record when the CLI ends", func(t *testing.T) {
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		counter := &noteCounter{unread: 2}
+		hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at)
+		if store.ReadNoteMark(key).Unread != 2 {
+			t.Fatal("no mark kept")
+		}
+		if err := store.Remove(key); err != nil {
+			t.Fatal(err)
+		}
+		if mark := store.ReadNoteMark(key); mark != (activity.NoteMark{}) {
+			t.Errorf("mark after the end %+v", mark)
+		}
+	})
+}
+
+func TestHookCommandNotes(t *testing.T) {
+	run := func(t *testing.T, env map[string]string, counter *noteCounter, argv ...string) (int, string) {
+		t.Helper()
+		t.Setenv("HOME", t.TempDir())
+		// As in a session whose CLI the process table does not show.
+		found := hookCLIProcess
+		hookCLIProcess = func(string) (int, bool) { return 0, false }
+		t.Cleanup(func() { hookCLIProcess = found })
+		var stdout, stderr bytes.Buffer
+		code := Main(context.Background(), append([]string{"hook"}, argv...), Deps{Stdout: &stdout, Stderr: &stderr, Env: env, LocalAsk: counter.ask})
+		return code, stdout.String() + stderr.String()
+	}
+	session := map[string]string{"PDMUX_SESSION_ID": "11111111-1111-4111-8111-111111111111", "PDMUX_STATE_DIR": "/run/pdmux-test-state"}
+
+	t.Run("[TC-PDAGENT-241] Claude Code's hook prints the line on its events and exits 0", func(t *testing.T) {
+		counter := &noteCounter{unread: 2}
+		code, out := run(t, session, counter, "claude", `{"hook_event_name":"UserPromptSubmit","prompt":"hi"}`)
+		if code != 0 || told(t, strings.TrimSpace(out)) == "" {
+			t.Errorf("exit %d, %q", code, out)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-241] other CLIs, the end of a session and a terminal outside a session ask nothing and print nothing", func(t *testing.T) {
+		for _, c := range []struct {
+			env  map[string]string
+			argv []string
+		}{
+			{session, []string{"codex", `{"hook_event_name":"UserPromptSubmit"}`}},
+			{session, []string{"claude", `{"hook_event_name":"SessionEnd"}`}},
+			{session, []string{"claude", `{"hook_event_name":"Stop"}`}},
+			{map[string]string{"PDMUX_STATE_DIR": "/run/pdmux-test-state"}, []string{"claude", `{"hook_event_name":"UserPromptSubmit"}`}},
+			{session, []string{"claude", `not json`}},
+		} {
+			counter := &noteCounter{unread: 2}
+			code, out := run(t, c.env, counter, c.argv...)
+			if code != 0 || out != "" || len(counter.asked) != 0 {
+				t.Errorf("%v: exit %d, %q, asked %d", c.argv, code, out, len(counter.asked))
+			}
+		}
+	})
+}

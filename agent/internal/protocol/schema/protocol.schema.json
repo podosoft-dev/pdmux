@@ -944,6 +944,15 @@
         "grantCheck": {
           "$ref": "#/$defs/localGrantCheck"
         },
+        "noteAck": {
+          "$ref": "#/$defs/localNoteAck"
+        },
+        "noteList": {
+          "$ref": "#/$defs/localNoteList"
+        },
+        "noteSend": {
+          "$ref": "#/$defs/localNoteSend"
+        },
         "op": {
           "pattern": "^[a-z][A-Za-z0-9]{0,31}$",
           "type": "string"
@@ -987,6 +996,15 @@
           "default": "",
           "maxLength": 512,
           "type": "string"
+        },
+        "noteAck": {
+          "$ref": "#/$defs/localNoteAckResult"
+        },
+        "noteList": {
+          "$ref": "#/$defs/localNoteListResult"
+        },
+        "noteSend": {
+          "$ref": "#/$defs/localNoteSendResult"
         },
         "op": {
           "pattern": "^[a-z][A-Za-z0-9]{0,31}$",
@@ -3481,6 +3499,187 @@
       "required": [
         "held"
       ],
+      "type": "object"
+    },
+    "localNote": {
+      "additionalProperties": true,
+      "properties": {
+        "createdAt": {
+          "maxLength": 40,
+          "type": "string"
+        },
+        "from": {
+          "additionalProperties": true,
+          "properties": {
+            "kind": {
+              "maxLength": 16,
+              "minLength": 1,
+              "type": "string"
+            },
+            "name": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "kind": {
+          "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "from",
+        "kind",
+        "text",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "localNoteAck": {
+      "additionalProperties": true,
+      "properties": {
+        "ids": {
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "type": "object"
+    },
+    "localNoteAckResult": {
+      "additionalProperties": true,
+      "properties": {
+        "marked": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "marked"
+      ],
+      "type": "object"
+    },
+    "localNoteList": {
+      "additionalProperties": true,
+      "properties": {
+        "limit": {
+          "maximum": 20,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unreadOnly": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "localNoteListResult": {
+      "additionalProperties": true,
+      "properties": {
+        "more": {
+          "default": 0,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "notes": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/localNote"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "unread": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "unread"
+      ],
+      "type": "object"
+    },
+    "localNoteSend": {
+      "additionalProperties": true,
+      "properties": {
+        "text": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "to": {
+          "$ref": "#/$defs/localNoteTarget"
+        }
+      },
+      "required": [
+        "to",
+        "text"
+      ],
+      "type": "object"
+    },
+    "localNoteSendResult": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "localNoteTarget": {
+      "additionalProperties": true,
+      "properties": {
+        "backend": {
+          "enum": [
+            "native",
+            "tmux"
+          ],
+          "type": "string"
+        },
+        "claimId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "hostId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "sessionId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "tmuxId": {
+          "pattern": "^\\$[0-9]{1,16}$",
+          "type": "string"
+        }
+      },
       "type": "object"
     },
     "localSession": {

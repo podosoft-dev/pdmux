@@ -39,7 +39,7 @@ import type {
 } from "@pdmux/mcp";
 import { hostHooksReport } from "./host-hooks-report";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
-import { applyRunEdit, asksBeforeNothing, cutText, isTimeZone, parseWorkflow, storeSchedule, type RunEdit, type RunEditNode } from "@pdmux/core";
+import { applyRunEdit, asksBeforeNothing, cutText, isTimeZone, parseWorkflow, storeSchedule, textLength, type RunEdit, type RunEditNode } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
@@ -53,6 +53,7 @@ import type { SessionDispatchService } from "../automation/session-dispatch.serv
 import { AppException } from "../common/app-exception";
 import type { AiProgramsService } from "../ai-programs/ai-programs.service";
 import type { ClaimsService } from "../claims/claims.service";
+import type { SessionNotesService } from "../notes/session-notes.service";
 import { dto } from "../common/dto";
 import { HttpConnectionDto } from "../http-connections/dto/http-connection.dto";
 import type { HttpConnectionsService, HttpConnectionView } from "../http-connections/http-connections.service";
@@ -166,6 +167,12 @@ export interface FleetVmTools {
 /** Work claims for the claim tools: the service the REST routes call. */
 export type FleetClaimTools = Pick<ClaimsService, "list" | "check" | "set" | "releaseOwn">;
 
+/** Session notes for the note tools: the service the REST routes call, and the person's name. */
+export interface FleetNoteTools {
+  service: Pick<SessionNotesService, "read" | "send" | "ack">;
+  nameOf: (userId: string) => Promise<string | null>;
+}
+
 /**
  * Workflows for the workflow_* tools, when this server runs the workflow module: the same
  * service the dashboard's routes call, and the two lists an author needs beside it.
@@ -237,6 +244,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       terminal?: FleetTerminalTools | null;
       /** `null` until the composition root provides it; the claim tools then answer CLAIMS_UNAVAILABLE. */
       claims?: FleetClaimTools | null;
+      /** `null` until the composition root provides it; the note tools then answer NOTES_UNAVAILABLE. */
+      notes?: FleetNoteTools | null;
     },
   ) {}
 
@@ -761,6 +770,42 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       metadata: { repo: released.repo, issue: released.issue, stage: released.stage, patterns: released.paths.length, hostId: ref.hostId },
     });
     return { released: true, claimId: released.id };
+  }
+
+  /*
+   * Session notes (`docs/SESSION-NOTES.md`), in `this.scope` as everything here. They read and
+   * write text left for one session, so all three need the operate tier. A note goes as the
+   * token's person, and its audit names the session, the kind and the length: ⚠ NEVER THE TEXT.
+   */
+  async notesList(ref: SessionRef, input: { unreadOnly?: boolean }): Promise<unknown> {
+    this.assertTier("operate", "read a session's notes");
+    return this.noteTools.service.read(this.scope, { hostId: ref.hostId, ...sessionTarget(ref) }, input);
+  }
+
+  async noteSend(ref: SessionRef, text: string): Promise<{ id: string }> {
+    this.assertTier("operate", "leave a note for a session");
+    const target = { hostId: ref.hostId, ...sessionTarget(ref) };
+    const name = (await this.noteTools.nameOf(this.identity.userId)) ?? "MCP";
+    const note = await this.noteTools.service.send(this.scope, target, { kind: "person", key: `person:${this.identity.userId}`, name }, text);
+    this.deps.audit({
+      tool: "session_note_send",
+      target: { type: "session", id: `${target.hostId}/${target.backend}/${target.sessionKey}` },
+      metadata: { hostId: target.hostId, kind: note.kind, length: textLength(note.text) },
+    });
+    return { id: note.id };
+  }
+
+  async notesAck(ref: SessionRef, ids: string[]): Promise<{ marked: number }> {
+    this.assertTier("operate", "mark a session's notes read");
+    // Not audited, as the dashboard's mark-read is not: it changes what a count says, nothing else.
+    return { marked: await this.noteTools.service.ack(this.scope, { hostId: ref.hostId, ...sessionTarget(ref) }, ids) };
+  }
+
+  private get noteTools(): FleetNoteTools {
+    if (!this.deps.notes) {
+      throw Object.assign(new Error("Session notes are not available on this server"), { code: "NOTES_UNAVAILABLE" });
+    }
+    return this.deps.notes;
   }
 
   private get claimTools(): FleetClaimTools {

@@ -16,6 +16,7 @@ import {
   type FleetSessionTools,
   type FleetTerminalTools,
   type FleetClaimTools,
+  type FleetNoteTools,
   type FleetVmTools,
   type FleetWorkflowTools,
 } from "./fleet-gateway";
@@ -135,6 +136,13 @@ export class McpController {
     this.claimTools = tools;
   }
 
+  private noteTools: FleetNoteTools | null = null;
+
+  /** The session notes service, for the note tools. Set once by the composition root. */
+  setNoteTools(tools: FleetNoteTools): void {
+    this.noteTools = tools;
+  }
+
   private adminTools: FleetAdminTools | null = null;
 
   /** Connections, switches and notifications, for the admin settings tools. Set once by the composition root. */
@@ -247,6 +255,7 @@ export class McpController {
             admin: this.adminTools,
             terminal: this.terminalTools,
             claims: this.claimTools,
+            notes: this.noteTools,
           }),
         ),
         scopeLabel: identity.organizationId.startsWith("personal:") ? "your machines" : identity.organizationId,

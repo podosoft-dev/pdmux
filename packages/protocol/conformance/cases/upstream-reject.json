@@ -297,6 +297,49 @@
 					}
 				}
 			}
+		},
+		{
+			"id": "local-note-list-past-limit",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "A session reads, marks and sends notes through its agent: never terminal input, one payload key each way, and a list that can ask for the count alone.",
+			"frame": {
+				"type": "local",
+				"local": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteList",
+					"session": {
+						"backend": "tmux",
+						"tmuxId": "$3"
+					},
+					"noteList": {
+						"limit": 21
+					}
+				}
+			}
+		},
+		{
+			"id": "local-note-send-empty-text",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "A session reads, marks and sends notes through its agent: never terminal input, one payload key each way, and a list that can ask for the count alone.",
+			"frame": {
+				"type": "local",
+				"local": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteSend",
+					"session": {
+						"backend": "tmux",
+						"tmuxId": "$3"
+					},
+					"noteSend": {
+						"to": {
+							"claimId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+						},
+						"text": ""
+					}
+				}
+			}
 		}
 	]
 }

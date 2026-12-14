@@ -219,3 +219,21 @@ describe("[TC-PDWEB-147] the stream re-reads the work claims", () => {
     events.stop();
   });
 });
+
+describe("[TC-PDWEB-250] the stream re-reads the session note counts", () => {
+  it("[TC-PDWEB-250] calls the notes listener on notes.changed and after a reconnect, and on nothing else", (): void => {
+    vi.stubGlobal("document", new TestDocument());
+    vi.stubGlobal("EventSource", TestSource);
+    const notes = vi.fn();
+    const events = new FleetEvents(async (): Promise<void> => {}, async (): Promise<void> => {}, { notes });
+    events.start();
+    const source = TestSource.instances.at(-1)!;
+    source.send('{"type":"ready"}');
+    source.send('{"type":"notes.changed"}');
+    source.send('{"type":"claims.changed"}');
+    source.send('{"type":"hosts.changed"}');
+    source.send('{"type":"resync"}');
+    expect(notes).toHaveBeenCalledTimes(3);
+    events.stop();
+  });
+});

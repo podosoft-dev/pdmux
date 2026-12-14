@@ -1,6 +1,9 @@
 import { In, type DataSource } from "typeorm";
 import { CLAIMS_SWEEP_JOB, ClaimsService } from "../claims/claims.service";
 import { registerClaimOperations } from "../claims/claims-local";
+import { registerNoteOperations } from "../notes/notes-local";
+import { SessionNote, SessionNoteMute } from "../notes/session-note.entity";
+import { NOTES_SWEEP_JOB, SessionNotesService } from "../notes/session-notes.service";
 import { registerGrantOperations } from "../automation/lease-grants-local";
 import { AgentLocalService } from "../agents/agent-local.service";
 import { WorkClaim } from "../claims/work-claim.entity";
@@ -161,6 +164,8 @@ export interface PdmuxServices {
   sessionDispatch: SessionDispatchService;
   /** Work claims (`docs/CLAIMS.md`): signals of what sessions are working on, never locks. */
   claims: ClaimsService;
+  /** Session notes (`docs/SESSION-NOTES.md`): text left for a session, read by the program in it. */
+  notes: SessionNotesService;
 }
 
 export const PDMUX = Symbol("pdmux") as ServiceKey<PdmuxServices>;
@@ -193,11 +198,15 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   );
   // Late-bound: the claims service needs the notices, which are built further down.
   let claimsOf: ClaimsService | null = null;
+  let notesOf: SessionNotesService | null = null;
   hosts.setListChangeListener((change) => {
     events.publish(change);
     // A claim never leaves its organization: a host that moves to another scope ends its
     // claims in the old one, and a removed host's claims went with the row.
-    if (change.type === "host.moved") void claimsOf?.hostLeft(change.hostId, change.scopeId).catch(() => undefined);
+    if (change.type === "host.moved") {
+      void claimsOf?.hostLeft(change.hostId, change.scopeId).catch(() => undefined);
+      void notesOf?.hostLeft(change.hostId, change.scopeId).catch(() => undefined);
+    }
     else if (change.type === "host.removed" || change.type === "host.edited") events.publishClaimsChanged(change.scopeId);
   });
   const hostServices = new HostServicesService(dataSource.getRepository(HostService), hosts);
@@ -403,11 +412,23 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   // every lease row through it; the workflow engine's own store never deletes one.
   automationSlots.onEnded((rows) => claims.leasesEnded(rows));
   agentIngest.setClaims(claims);
+  // Session notes, on both runtimes: the database and the host reports, nothing else.
+  const notes = new SessionNotesService(
+    dataSource.getRepository(SessionNote),
+    dataSource.getRepository(SessionNoteMute),
+    { get: (organizationId, hostId) => hosts.get(organizationId, hostId) },
+    events,
+  );
+  notesOf = notes;
+  claims.setNotes(notes);
+  agentIngest.setNotes(notes);
   mcp.setClaimTools(claims);
+  mcp.setNoteTools({ service: notes, nameOf: personName });
   // Questions a session asks through its agent (`pdmux-agent claim …`), answered as that session.
   const agentLocal = new AgentLocalService(hosts, (hostId, frame) => agentRegistry.sendToHost(hostId, frame));
   registerClaimOperations(agentLocal, claims, recordAudit);
   registerGrantOperations(agentLocal, automationSlots);
+  registerNoteOperations(agentLocal, notes, claims, recordAudit);
   agentIngest.setLocal(agentLocal);
   agentIngest.setNotices(new SessionNotices(notices, desktop
     // No usage alerts on the desktop: they are an operator event, and it has no notifier.
@@ -438,6 +459,8 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     void queue.schedule(DISPATCH_SWEEP_JOB, DISPATCH_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
     void queue.process(CLAIMS_SWEEP_JOB, async () => { await claims.sweep(); });
     void queue.schedule(CLAIMS_SWEEP_JOB, CLAIMS_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
+    void queue.process(NOTES_SWEEP_JOB, async () => { await notes.sweep(); });
+    void queue.schedule(NOTES_SWEEP_JOB, NOTES_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
     void startMaintenance(queue, [
       { id: STALE_HOSTS_JOB, name: STALE_HOSTS_QUEUE, cron: STALE_HOSTS_CRON, intervalMs: 24 * 60 * 60_000, run: () => staleHosts.runOnce() },
       { id: METRICS_PRUNE_JOB, name: METRICS_QUEUE, cron: METRICS_PRUNE_CRON, intervalMs: 60 * 60_000, run: () => metricsRetention.runOnce() },
@@ -495,6 +518,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     hostEvents: events,
     sessionDispatch,
     claims,
+    notes,
   };
   services.register(PDMUX, result);
   return result;

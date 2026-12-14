@@ -376,7 +376,7 @@ test("[TC-PDWEB-113] the session sheet's rows have the list's menu: rename in pl
 
   await trigger.click();
   const menu = page.getByTestId("session-menu");
-  for (const id of ["session-menu-rename", "session-menu-output", "session-menu-terminate"]) {
+  for (const id of ["session-menu-rename", "session-menu-output", "session-menu-notes", "session-menu-terminate"]) {
     const item = menu.getByTestId(id);
     await expect(item, `${id} is not in the sheet's menu`).toBeVisible();
     expectTouchTarget((await item.boundingBox())!.height, `${id} is under 44px`);

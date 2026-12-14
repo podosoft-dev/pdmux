@@ -1255,6 +1255,35 @@ type LocalGrantCheck struct {
 	Grant string `json:"grant"`
 }
 
+// LocalNoteList is the `noteList` payload: this session's live notes, oldest
+// first. Limit 0 asks for the unread count alone, with no note.
+type LocalNoteList struct {
+	UnreadOnly *bool `json:"unreadOnly,omitempty"`
+	Limit      *int  `json:"limit,omitempty"`
+}
+
+// LocalNoteAck is the `noteAck` payload: mark these notes of this session read.
+type LocalNoteAck struct {
+	IDs []string `json:"ids"`
+}
+
+// LocalNoteTarget names who a note is for: a session (Backend with SessionID or
+// TmuxID, on this host unless HostID names another), or the session that holds
+// ClaimID. The server refuses a target that is both or neither.
+type LocalNoteTarget struct {
+	Backend   *string `json:"backend,omitempty"`
+	SessionID *string `json:"sessionId,omitempty"`
+	TmuxID    *string `json:"tmuxId,omitempty"`
+	HostID    *string `json:"hostId,omitempty"`
+	ClaimID   *string `json:"claimId,omitempty"`
+}
+
+// LocalNoteSend is the `noteSend` payload: leave a note for another session.
+type LocalNoteSend struct {
+	To   LocalNoteTarget `json:"to"`
+	Text string          `json:"text"`
+}
+
 // AgentLocalRequest is one question from a session on this host. Op selects the
 // payload of the same name; Session is the agent's finding, never the caller's word.
 type AgentLocalRequest struct {
@@ -1265,6 +1294,9 @@ type AgentLocalRequest struct {
 	ClaimCheck   *LocalClaimCheck   `json:"claimCheck,omitempty"`
 	ClaimRelease *LocalClaimRelease `json:"claimRelease,omitempty"`
 	GrantCheck   *LocalGrantCheck   `json:"grantCheck,omitempty"`
+	NoteList     *LocalNoteList     `json:"noteList,omitempty"`
+	NoteAck      *LocalNoteAck      `json:"noteAck,omitempty"`
+	NoteSend     *LocalNoteSend     `json:"noteSend,omitempty"`
 }
 
 // LocalClaim is a claim as the session's own answer carries it.
@@ -1322,6 +1354,41 @@ type LocalGrantCheckResult struct {
 	Held bool `json:"held"`
 }
 
+// LocalNoteFrom is who left a note, as the server knows it: Kind is session,
+// run, person or pdmux (an open string).
+type LocalNoteFrom struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+// LocalNote is one note as its session reads it. ⚠ Text is untrusted: whoever
+// prints it strips control characters and says it is not an instruction.
+type LocalNote struct {
+	ID        string        `json:"id"`
+	From      LocalNoteFrom `json:"from"`
+	Kind      string        `json:"kind"`
+	Text      string        `json:"text"`
+	CreatedAt string        `json:"createdAt"`
+}
+
+// LocalNoteListResult answers `noteList`: the notes, the session's unread count,
+// and how many notes the filter matched beyond Notes.
+type LocalNoteListResult struct {
+	Notes  []LocalNote `json:"notes"`
+	Unread int         `json:"unread"`
+	More   int         `json:"more"`
+}
+
+// LocalNoteAckResult answers `noteAck` with how many notes it marked.
+type LocalNoteAckResult struct {
+	Marked int `json:"marked"`
+}
+
+// LocalNoteSendResult answers `noteSend` with the new note's id.
+type LocalNoteSendResult struct {
+	ID string `json:"id"`
+}
+
 // AgentLocalResult is the server's answer to one AgentLocalRequest: Code is "ok"
 // or why not, an open string; only an "ok" carries the payload of its Op.
 type AgentLocalResult struct {
@@ -1333,6 +1400,9 @@ type AgentLocalResult struct {
 	ClaimCheck   *LocalClaimCheckResult   `json:"claimCheck,omitempty"`
 	ClaimRelease *LocalClaimReleaseResult `json:"claimRelease,omitempty"`
 	GrantCheck   *LocalGrantCheckResult   `json:"grantCheck,omitempty"`
+	NoteList     *LocalNoteListResult     `json:"noteList,omitempty"`
+	NoteAck      *LocalNoteAckResult      `json:"noteAck,omitempty"`
+	NoteSend     *LocalNoteSendResult     `json:"noteSend,omitempty"`
 }
 
 // SessionCheckRule is one rule of a SessionCheck. Kind says which fields it

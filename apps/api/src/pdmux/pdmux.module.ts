@@ -3,6 +3,7 @@ import { Elysia } from "elysia";
 import { ACCESS_POLICY, type PodokitModule } from "../core/services";
 import { automationHttpPlugin } from "../automation/automation.http";
 import { claimsHttpPlugin } from "../claims/claims.http";
+import { notesHttpPlugin } from "../notes/notes.http";
 import { pdmuxHttpPlugin } from "./pdmux.http";
 import { createPdmuxServices } from "./pdmux.services";
 import { PdmuxGateway } from "./pdmux.gateway";
@@ -27,5 +28,6 @@ export const pdmuxModule: PodokitModule = {
     .use(pdmuxHttpPlugin(context))
     .use(automationHttpPlugin(context))
     .use(claimsHttpPlugin(context))
+    .use(notesHttpPlugin(context))
     .use(pdmuxWsPlugin(context)),
 };

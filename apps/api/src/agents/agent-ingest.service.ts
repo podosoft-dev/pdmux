@@ -83,6 +83,13 @@ export class AgentIngestService {
     this.claims = claims;
   }
 
+  private notes: IngestClaims | null = null;
+
+  /** Where each beat's sessions go so that the notes of ended sessions go too (`notes/`). */
+  setNotes(notes: IngestClaims): void {
+    this.notes = notes;
+  }
+
   private local: IngestLocal | null = null;
 
   /** Where `local` frames go: questions a session asks through its agent. */
@@ -181,6 +188,10 @@ export class AgentIngestService {
         // A claim ends with its session; the same rules as the automation above, and best effort too.
         await this.claims?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? []).catch((error: unknown) => {
           this.logger.warn(`Check claims failed host=${hostId}: ${String(error)}`);
+        });
+        // A session's notes go with it; best effort, like the claims.
+        await this.notes?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? []).catch((error: unknown) => {
+          this.logger.warn(`Check notes failed host=${hostId}: ${error instanceof Error ? error.name : "unknown"}`);
         });
         // Best effort too: a notification is never worth a heartbeat.
         await this.notices?.noteHeartbeat(host, frame.heartbeat.sessions ?? [], frame.heartbeat.usage ?? [], frame.heartbeat.notices).catch((error: unknown) => {

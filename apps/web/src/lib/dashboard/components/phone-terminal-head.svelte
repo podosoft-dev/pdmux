@@ -14,6 +14,7 @@
   import XIcon from "@lucide/svelte/icons/x";
   import SparklesIcon from "@lucide/svelte/icons/sparkles";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
+  import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Sheet from "#lib/components/ui/sheet/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -29,6 +30,7 @@
   import PhoneHeadLabel from "./phone-head-label.svelte";
   import type { TerminalTag } from "@pdmux/core";
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
+  import SessionNotesPanel from "#lib/notes/components/session-notes-panel.svelte";
   import { SessionRowActions } from "./session-row-actions.svelte.js";
   import { useShellState } from "../shell-state.svelte.js";
 
@@ -169,6 +171,7 @@
     <ul class="py-1" data-testid="phone-session-list">
       {#each sessions as session (session.key)}
         {@const rowPhase = sessionPhase(session.activity)}
+        {@const notes = shell.notes.unread(session.slot)}
         {@const Icon = session.activity?.ai ? SparklesIcon : SquareTerminalIcon}
         <li class={["flex min-w-0 items-center pe-1", session.selected ? "bg-state-selected" : ""]}>
           {#if rowActions.renaming === session.key}
@@ -192,6 +195,11 @@
                 <span class="text-muted-foreground truncate text-xs">{session.hostName}{session.pane ? ` · ${fmt(copy.list.pane, { n: session.pane })}` : ""}</span>
               </span>
               {#if rowPhase !== "idle"}<SessionPhaseMark phase={rowPhase} age={session.activity?.age} />{/if}
+              {#if notes > 0}
+                <span class="text-muted-foreground flex shrink-0 items-center gap-0.5 text-xs tabular-nums" data-pdmux-notes={notes}>
+                  <StickyNoteIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{notes}</span><span class="sr-only">{notes === 1 ? i18n.t.notes.rowMarkOne : fmt(i18n.t.notes.rowMark, { n: notes })}</span>
+                </span>
+              {/if}
             </button>
             {#if session.online}
               <!-- The desktop row's menu (2026-12 review, g): with the session manager gone, this
@@ -237,4 +245,5 @@
   </Sheet.Content>
 </Sheet.Root>
 
+<SessionNotesPanel bind:open={rowActions.notesOpen} session={rowActions.notesFor?.name ?? ""} ref={rowActions.notesFor ? rowActions.noteRef(rowActions.notesFor) : null} now={shell.feed.now} listen={rowActions.onNotesChanged} />
 <SessionTerminateDialog bind:open={rowActions.terminateOpen} slot={rowActions.terminating?.slot ?? null} hostName={rowActions.terminating?.hostName} onTerminated={() => shell.feed.refresh()} />
