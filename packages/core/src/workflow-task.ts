@@ -1,0 +1,295 @@
+/**
+ * `agent.task`: one prompt to a session, the turn it starts, and optionally a result file the
+ * CLI writes, read into a named outcome. The engine sends and waits as `agent.prompt` and
+ * `agent.wait` do; what is decided here is pure (the result's path, what a file means, whether
+ * a pattern is safe to run), so the editor, the API's save check and the run agree.
+ *
+ * ⚠ THE FILE'S CONTENT IS CAPTURED TEXT. It is what a program on somebody's host wrote, and may
+ * hold anything that program read. It stays on the step's output (what a later template reads)
+ * and never goes to an audit row, a notification or a log.
+ */
+
+export const TASK_TYPE = 'agent.task';
+
+/** How the result file is read: its first line, or one field of the JSON it holds. */
+export const TASK_RESULT_FORMATS = ['line', 'json'] as const;
+export type TaskResultFormat = (typeof TASK_RESULT_FORMATS)[number];
+
+/** The fields only a task that reads a result file has: the editor hides them, and the parser refuses them, without one. */
+export const TASK_RESULT_FIELDS = ['field', 'outcomes', 'keepText', 'nudges', 'nudge', 'folder', 'maxBytes'] as const;
+
+/** An outcome's name: what its branch is called. */
+export const TASK_OUTCOME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+export const TASK_OUTCOMES_MAX = 8;
+
+/** The branch for "the turn ended and nothing the author listed was in the result file". */
+export const TASK_NO_RESULT = 'no-result';
+
+/**
+ * The branches a task shares with `agent.wait`. `idle` is one only for a task that reads no
+ * result: one that does turns an ended turn into an outcome or `no-result`.
+ */
+export const TASK_WAIT_BRANCHES = ['waiting', 'interrupted', 'intervened'] as const;
+
+/** Reminders sent when the turn ended with no outcome. */
+export const TASK_NUDGES = { min: 0, max: 5, default: 1 } as const;
+
+/** The most of the result file read, in bytes. */
+export const TASK_RESULT_BYTES = { min: 1_024, max: 65_536, default: 16_384 } as const;
+
+/**
+ * Where result files go by default, relative to the home of the account the host's agent runs
+ * as: outside any repository, and beside, never inside, the agent's own folders
+ * (`TASK_RESERVED_FOLDERS`). Each run writes into a folder of its own (`taskResultPath`).
+ */
+export const TASK_RESULT_FOLDER = '.cache/pdmux-tasks';
+
+/** The agent's own state and activity folders, relative to the home: a result folder is never in one. */
+export const TASK_RESERVED_FOLDERS = ['.local/state/pdmux', '.cache/pdmux'] as const;
+
+/** A folder relative to the home: segments of letters, digits, `.`, `_` and `-`, never `.` or `..`. */
+export const TASK_FOLDER_PATTERN = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+){0,15}$/;
+
+/** A JSON field as a dot path: `status`, `result.state`, `checks.0.name`. */
+export const TASK_FIELD_PATTERN = /^[A-Za-z0-9_-]{1,64}(?:\.[A-Za-z0-9_-]{1,64}){0,7}$/;
+
+/**
+ * The longest first line (or field value) a pattern is run on and the output keeps, in
+ * characters. Bounding the input is half of what keeps a pattern from burning time; the save
+ * check (`taskPatternIssue`) is the other half.
+ */
+export const TASK_LINE_MAX = 200;
+
+/** The most of the file's text the output keeps when the author asks for it (`keepText`). */
+export const TASK_TEXT_MAX = 4_000;
+
+/** The longest pattern, and the most repeating quantifiers one may hold. */
+export const TASK_PATTERN_MAX = 200;
+export const TASK_PATTERN_QUANTIFIERS = 3;
+
+/**
+ * The time limit of the whole node when it sets none: the prompt, every turn and every
+ * reminder. An `agent.wait` gives one turn 30 minutes; a task gives itself and its reminders
+ * twice that, and its own `timeoutMs` replaces both.
+ */
+export const TASK_TIMEOUT_MS = 60 * 60_000;
+
+/**
+ * The reminder a task sends when it sets none. It names the file, as every reminder should:
+ * the CLI may have written its answer to the screen and nowhere else.
+ */
+export const TASK_NUDGE_DEFAULT = 'Write the result of your task to {{ task.resultPath }} now, as the task asked. Create its folder if it is missing.';
+
+/** One outcome as the author lists it: its name, and the pattern that picks it. */
+export interface TaskOutcome {
+	name: string;
+	pattern: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The result format a task reads, or null when it reads no result file. */
+export function taskFormat(config: Record<string, unknown>): TaskResultFormat | null {
+	return (TASK_RESULT_FORMATS as readonly unknown[]).includes(config.result) ? (config.result as TaskResultFormat) : null;
+}
+
+/** The outcomes listed, in order; an entry that is not one is left out. */
+export function taskOutcomes(config: Record<string, unknown>): TaskOutcome[] {
+	if (!Array.isArray(config.outcomes)) return [];
+	return config.outcomes.flatMap((item) => (isRecord(item) && typeof item.name === 'string' && typeof item.pattern === 'string' ? [{ name: item.name, pattern: item.pattern }] : []));
+}
+
+/** The branches of a task: its outcomes and `no-result` when it reads a result, `idle` when not, and those of a wait. */
+export function taskBranches(config: Record<string, unknown>): string[] {
+	if (taskFormat(config) === null) return ['idle', ...TASK_WAIT_BRANCHES];
+	return [...taskOutcomes(config).map((outcome) => outcome.name), TASK_NO_RESULT, ...TASK_WAIT_BRANCHES];
+}
+
+/** Reminders the task sends at most. */
+export function taskNudges(config: Record<string, unknown>): number {
+	const value = config.nudges;
+	return typeof value === 'number' && Number.isInteger(value) && value >= TASK_NUDGES.min && value <= TASK_NUDGES.max ? value : TASK_NUDGES.default;
+}
+
+/** The most bytes of the result file read. */
+export function taskMaxBytes(config: Record<string, unknown>): number {
+	const value = config.maxBytes;
+	return typeof value === 'number' && Number.isInteger(value) && value >= TASK_RESULT_BYTES.min && value <= TASK_RESULT_BYTES.max ? value : TASK_RESULT_BYTES.default;
+}
+
+/** The folder result files go in, relative to the home. */
+export function taskFolder(config: Record<string, unknown>): string {
+	return typeof config.folder === 'string' && config.folder.length > 0 ? config.folder.replace(/\/+$/, '') : TASK_RESULT_FOLDER;
+}
+
+/** Why a result folder cannot be used, or null. */
+export function taskFolderIssue(folder: string): string | null {
+	if (!TASK_FOLDER_PATTERN.test(folder)) return 'A result folder is a path inside the home, such as .cache/pdmux-tasks: no leading /, ~, . or .. parts';
+	for (const reserved of TASK_RESERVED_FOLDERS) {
+		if (folder === reserved || folder.startsWith(`${reserved}/`) || reserved.startsWith(`${folder}/`)) {
+			return `A result folder is not ${reserved} or a folder around it: the host's agent keeps its own files there`;
+		}
+	}
+	return null;
+}
+
+/**
+ * The result file of one attempt of one step, relative to the home.
+ *
+ * ⚠ NEW FOR EVERY RUN, NODE, PASS AND ATTEMPT. A file left by an earlier attempt, an earlier
+ * pass of a repeat group or another run is at another path, so it can never be read as this
+ * one's answer. The node chooses the path; the author only names the folder.
+ */
+export function taskResultPath(config: Record<string, unknown>, at: { runId: string; nodeId: string; pass: number; attempt: number }): string {
+	const extension = taskFormat(config) === 'json' ? 'json' : 'txt';
+	return `${taskFolder(config)}/${at.runId}/${at.nodeId}-p${at.pass}-a${at.attempt}.${extension}`;
+}
+
+/**
+ * `value` cut to `max` characters, counted in code points, and made safe to store: never cut
+ * inside a character, no NUL and no lone surrogate.
+ *
+ * ⚠ A STRING POSTGRES REFUSES FAILS THE WHOLE WRITE. `jsonb` refuses `\u0000`, and a UTF-16 cut
+ * inside an emoji leaves half a surrogate pair, which it refuses as well. Every string a task
+ * stores from a file passes through here.
+ */
+export function cutText(value: string, max: number): string {
+	let out = '';
+	let count = 0;
+	for (const char of value) {
+		if (count >= max) break;
+		if (char === '\u0000') continue;
+		const code = char.codePointAt(0) ?? 0;
+		out += char.length === 1 && code >= 0xd800 && code <= 0xdfff ? '\ufffd' : char;
+		count++;
+	}
+	return out;
+}
+
+/**
+ * Why a pattern may not be used, or null.
+ *
+ * ⚠ A PATTERN RUNS ON TEXT A PROGRAM WROTE, so one that backtracks without end would hold the
+ * engine. Bounding the input (`TASK_LINE_MAX`) does not stop that alone: `(a+)+$` takes 2^n
+ * steps. So the save refuses what makes backtracking grow faster than a small power of the
+ * input: a repeated group that repeats or alternates inside, a back-reference, and more than
+ * `TASK_PATTERN_QUANTIFIERS` repeating quantifiers (200 characters to the third power is a few
+ * million steps).
+ */
+export function taskPatternIssue(pattern: string): string | null {
+	if (pattern.length === 0 || pattern.length > TASK_PATTERN_MAX) return `A pattern is 1 to ${TASK_PATTERN_MAX} characters`;
+	try {
+		new RegExp(pattern, 'u');
+	} catch {
+		return 'This is not a regular expression';
+	}
+	// One frame per open group: whether something inside it repeats or alternates.
+	const frames: Array<{ risky: boolean }> = [{ risky: false }];
+	let closed: { risky: boolean } | null = null;
+	let repeating = 0;
+	for (let at = 0; at < pattern.length; at++) {
+		const char = pattern[at];
+		const last: { risky: boolean } | null = closed;
+		closed = null;
+		if (char === '\\') {
+			const next = pattern[at + 1] ?? '';
+			if (/[1-9]/.test(next) || next === 'k') return 'A pattern may not refer back to a group (\\1, \\k<name>)';
+			at++;
+			continue;
+		}
+		if (char === '[') {
+			// A class is one character whatever is in it; skip to its end.
+			for (at++; at < pattern.length && pattern[at] !== ']'; at++) if (pattern[at] === '\\') at++;
+			continue;
+		}
+		if (char === '(') {
+			frames.push({ risky: false });
+			continue;
+		}
+		if (char === ')') {
+			const frame = frames.pop() ?? { risky: false };
+			const parent = frames[frames.length - 1];
+			if (parent && frame.risky) parent.risky = true;
+			closed = frame;
+			continue;
+		}
+		const top = frames[frames.length - 1] ?? { risky: false };
+		if (char === '|') {
+			top.risky = true;
+			continue;
+		}
+		const brace = char === '{' ? /^\{(\d+)(,(\d*))?\}/.exec(pattern.slice(at)) : null;
+		if (char === '*' || char === '+' || char === '?' || brace) {
+			const once = char === '?' || (brace !== null && (brace[2] === undefined || brace[3] === '1' || brace[3] === '0') && Number(brace[1]) <= 1);
+			if (!once) {
+				if (last?.risky) return 'A repeated group may not repeat or choose inside it, as in (a+)+ or (a|b)*';
+				repeating++;
+				if (repeating > TASK_PATTERN_QUANTIFIERS) return `A pattern holds at most ${TASK_PATTERN_QUANTIFIERS} repeats (*, + or {n,m})`;
+				top.risky = true;
+			}
+			if (brace) at += brace[0].length - 1;
+			// A lazy or possessive mark belongs to the quantifier before it.
+			if (pattern[at + 1] === '?') at++;
+			continue;
+		}
+	}
+	return null;
+}
+
+/** Why a task read no result: each says what was wrong with the file, never what was in it. */
+export type TaskNoResult = 'missing' | 'not-file' | 'empty' | 'too-large' | 'unreadable' | 'not-text' | 'not-json' | 'no-field' | 'no-match';
+
+/** What one read of the result file came to. */
+export type TaskReading =
+	| { kind: 'outcome'; outcome: string; value: string; text?: string }
+	| { kind: 'none'; reason: TaskNoResult; value?: string; text?: string };
+
+function fieldValue(value: unknown, path: string): unknown {
+	let current = value;
+	for (const segment of path.split('.')) {
+		if (Array.isArray(current) && /^[0-9]+$/.test(segment)) current = current[Number(segment)];
+		else if (isRecord(current) && Object.hasOwn(current, segment)) current = current[segment];
+		else return undefined;
+	}
+	return current;
+}
+
+/**
+ * The outcome a result file's lines name. The first outcome whose pattern matches wins. In
+ * `line` format a pattern sees the first line; in `json` it sees the named field's value as
+ * text. Either is cut to `TASK_LINE_MAX` characters before any pattern runs.
+ *
+ * `truncated` is the reader's: a line it cut makes JSON unreadable, and leaves a first line
+ * as long as the patterns ever see.
+ */
+export function taskReading(config: Record<string, unknown>, lines: readonly string[], truncated: boolean): TaskReading {
+	const keep = config.keepText === true ? { text: cutText(lines.join('\n'), TASK_TEXT_MAX) } : {};
+	let input: string;
+	if (taskFormat(config) === 'json') {
+		let parsed: unknown;
+		try {
+			if (truncated) throw new Error('cut');
+			parsed = JSON.parse(lines.join('\n'));
+		} catch {
+			return { kind: 'none', reason: 'not-json', ...keep };
+		}
+		const value = fieldValue(parsed, typeof config.field === 'string' ? config.field : '');
+		if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return { kind: 'none', reason: 'no-field', ...keep };
+		input = String(value);
+	} else {
+		input = (lines[0] ?? '').replace(/^\ufeff/, '');
+	}
+	const value = cutText(input, TASK_LINE_MAX);
+	for (const outcome of taskOutcomes(config)) {
+		let pattern: RegExp;
+		try {
+			pattern = new RegExp(outcome.pattern, 'u');
+		} catch {
+			continue;
+		}
+		if (pattern.test(value)) return { kind: 'outcome', outcome: outcome.name, value, ...keep };
+	}
+	return { kind: 'none', reason: 'no-match', value, ...keep };
+}

@@ -20,6 +20,23 @@ import {
 	ISSUE_STATUS_PATTERN,
 } from './issue-tracker.js';
 import { templatePaths } from './workflow-template.js';
+import {
+	TASK_FIELD_PATTERN,
+	TASK_FOLDER_PATTERN,
+	TASK_NO_RESULT,
+	TASK_NUDGES,
+	TASK_OUTCOME_PATTERN,
+	TASK_OUTCOMES_MAX,
+	TASK_RESULT_BYTES,
+	TASK_RESULT_FIELDS,
+	TASK_RESULT_FORMATS,
+	TASK_TYPE,
+	TASK_WAIT_BRANCHES,
+	taskBranches,
+	taskFolderIssue,
+	taskFormat,
+	taskPatternIssue,
+} from './workflow-task.js';
 
 export const WORKFLOW_SCHEMA = 'pdmux.workflow/v1';
 
@@ -135,7 +152,9 @@ export type WorkflowFieldKind =
 	 */
 	| 'localized'
 	/** A whole number from `min` to `max`, or a list of 1 to `maxLength` of them. */
-	| 'choices';
+	| 'choices'
+	/** `agent.task`: 1 to `maxLength` outcomes `{ name, pattern }`, each a branch of the node (`taskPatternIssue`). */
+	| 'taskOutcomes';
 
 export interface WorkflowField {
 	kind: WorkflowFieldKind;
@@ -390,6 +409,25 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		// `interrupted`: the turn ended without finishing (stopped, or failed). `intervened`:
 		// a person typed into the session since the run last sent to it.
 		branches: () => ['idle', 'waiting', 'interrupted', 'intervened'],
+	},
+	// One prompt, the turn it starts, and optionally the result file the CLI writes, read into a
+	// named outcome (`workflow-task.ts`). `nudges` reminders go when the turn ends with none.
+	[TASK_TYPE]: {
+		trigger: false,
+		session: true,
+		fields: {
+			session: { kind: 'sessionRef' },
+			text: { kind: 'template', required: true, maxLength: 16_384 },
+			result: { kind: 'enum', values: TASK_RESULT_FORMATS },
+			field: { kind: 'string', maxLength: 200, pattern: TASK_FIELD_PATTERN },
+			outcomes: { kind: 'taskOutcomes', maxLength: TASK_OUTCOMES_MAX },
+			keepText: { kind: 'boolean' },
+			nudges: { kind: 'number', min: TASK_NUDGES.min, max: TASK_NUDGES.max },
+			nudge: { kind: 'template', maxLength: 4_000 },
+			folder: { kind: 'string', maxLength: 200, pattern: TASK_FOLDER_PATTERN },
+			maxBytes: { kind: 'number', min: TASK_RESULT_BYTES.min, max: TASK_RESULT_BYTES.max },
+		},
+		branches: taskBranches,
 	},
 	'session.screen': { trigger: false, session: true, fields: { session: { kind: 'sessionRef' } } },
 	'lease.release': { trigger: false, session: true, fields: { session: { kind: 'sessionRef' } } },
@@ -1018,6 +1056,32 @@ function parseField(
 			});
 			return;
 		}
+		case 'taskOutcomes': {
+			if (!Array.isArray(value) || value.length === 0 || value.length > max) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must list 1 to ${max} outcomes`, at);
+				return;
+			}
+			const seen = new Set<string>();
+			const builtIn: readonly string[] = [...BASE_CONDITIONS, TASK_NO_RESULT, 'idle', ...TASK_WAIT_BRANCHES];
+			value.forEach((outcome, index) => {
+				const outcomePath = `${fieldPath}[${index}]`;
+				if (!isRecord(outcome)) {
+					issues.add(outcomePath, 'FIELD_INVALID', 'An outcome is { name, pattern }', at);
+					return;
+				}
+				unknownKeys(outcome, ['name', 'pattern'], outcomePath, issues, at);
+				if (typeof outcome.name !== 'string' || !TASK_OUTCOME_PATTERN.test(outcome.name) || builtIn.includes(outcome.name)) {
+					issues.add(`${outcomePath}.name`, 'TASK_OUTCOME_NAME', `An outcome's name is lowercase letters, digits and -, starts with a letter, is at most 32 characters, and is not ${builtIn.join(', ')}`, at);
+				} else if (seen.has(outcome.name)) {
+					issues.add(`${outcomePath}.name`, 'DUPLICATE_ID', `Outcome ${outcome.name} appears twice`, at);
+				} else {
+					seen.add(outcome.name);
+				}
+				const problem = typeof outcome.pattern === 'string' ? taskPatternIssue(outcome.pattern) : 'An outcome has a pattern';
+				if (problem) issues.add(`${outcomePath}.pattern`, 'TASK_PATTERN_INVALID', problem, at);
+			});
+			return;
+		}
 		case 'localized': {
 			if (!isRecord(value) || Object.keys(value).length > max) {
 				issues.add(fieldPath, 'FIELD_INVALID', `${name} maps at most ${max} languages to their words`, at);
@@ -1420,6 +1484,10 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 					if (root === 'repeat' && first !== undefined && (byId.get(first)?.type !== REPEAT_TYPE || (node.group !== first && !ancestors.has(first)))) {
 						issues.add(`${path}.${name}`, 'TEMPLATE_UNKNOWN_REPEAT', `${first} is not a repeat group this node runs in or after`, at);
 					}
+					// The result file is the task's own, chosen per attempt: only its prompt and reminder name it.
+					if (root === 'task' && (node.type !== TASK_TYPE || (name !== 'text' && name !== 'nudge') || taskFormat(node.config) === null)) {
+						issues.add(`${path}.${name}`, 'TEMPLATE_TASK_OUTSIDE', 'Only the prompt and the reminder of an agent.task that reads a result file name task.resultPath', at);
+					}
 					if (root === 'end' && !cleanup.has(node.id)) {
 						issues.add(`${path}.${name}`, 'TEMPLATE_END_OUTSIDE_CLEANUP', 'Only a clean-up step reads end: how the run ended is known only after it has', at);
 					} else if (root === 'end' && (segments.length !== 2 || !(CLEANUP_END_KEYS as readonly string[]).includes(first ?? ''))) {
@@ -1449,6 +1517,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 			issues.add(`${path}.permissionMode`, 'BYPASS_NOT_ALLOWED', 'Starting a CLI that asks before nothing needs allowBypass on the workflow', at);
 		}
 		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);
+		if (node.type === TASK_TYPE) taskIssues(node.config, path, at, issues);
 		if (node.type === 'condition' && node.config.op !== 'exists' && node.config.right === undefined) {
 			issues.add(`${path}.right`, 'FIELD_REQUIRED', 'right is required for this operator', at);
 		}
@@ -1463,6 +1532,34 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 			issues.add(`${path}.jql`, 'ISSUE_QUERY_ORDER', 'The node orders the matches itself (order); leave ORDER BY out of the JQL', at);
 		}
 	});
+}
+
+/**
+ * What is wrong with an `agent.task` as a whole: result settings without a result to read,
+ * a result with no outcome or no field to read, a folder it may not use, or a prompt that
+ * never tells the CLI where to write.
+ */
+function taskIssues(config: Record<string, unknown>, path: string, at: { nodeId: string }, issues: Issues): void {
+	const format = taskFormat(config);
+	if (format === null) {
+		for (const name of TASK_RESULT_FIELDS) {
+			if (config[name] !== undefined) issues.add(`${path}.${name}`, 'TASK_RESULT_UNSET', `${name} is for a task that reads a result file: set result first`, at);
+		}
+		return;
+	}
+	if (config.outcomes === undefined) issues.add(`${path}.outcomes`, 'FIELD_REQUIRED', 'A task that reads a result file lists the outcomes it can name', at);
+	if (format === 'json' && config.field === undefined) issues.add(`${path}.field`, 'FIELD_REQUIRED', 'Name the JSON field the outcomes are read from', at);
+	if (format === 'line' && config.field !== undefined) issues.add(`${path}.field`, 'TASK_RESULT_UNSET', 'field is for a JSON result; a line result is read from its first line', at);
+	if (typeof config.folder === 'string' && TASK_FOLDER_PATTERN.test(config.folder)) {
+		const problem = taskFolderIssue(config.folder);
+		if (problem) issues.add(`${path}.folder`, 'TASK_FOLDER_INVALID', problem, at);
+	}
+	if (typeof config.text === 'string') {
+		const parsed = templatePaths(config.text);
+		if (parsed.ok && !parsed.paths.some(([root]) => root === 'task')) {
+			issues.add(`${path}.text`, 'TASK_PATH_UNNAMED', 'Name {{ task.resultPath }} in the prompt, so the CLI knows where to write its result', at);
+		}
+	}
 }
 
 /** What is wrong with an `issue.update` as a whole: it changes nothing, or adds and removes one label. */

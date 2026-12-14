@@ -19,6 +19,7 @@ import {
   isAgainEdge,
   isTriggerType,
   REPEAT_TYPE,
+  TASK_TYPE,
   WORKFLOW_NODE_TYPES,
   type WorkflowDefinition,
   type WorkflowEdge,
@@ -75,12 +76,13 @@ export function newEdgeId(definition: Pick<WorkflowDefinition, "edges">): string
  * nothing else. A required text stays absent so the node shows "required" until a
  * person fills it in — a placeholder value would save and then do the wrong thing.
  */
-/** The words a new node starts with in the editor's language: an approval's two answers, and a judge's. */
+/** The words a new node starts with in the editor's language: an approval's two answers, a judge's, and a task's reminder. */
 export interface NodeWords {
   approve: string;
   reject: string;
   yes: string;
   no: string;
+  taskNudge?: string;
 }
 
 export function defaultConfig(type: string, words?: NodeWords): Record<string, unknown> {
@@ -94,6 +96,15 @@ export function defaultConfig(type: string, words?: NodeWords): Record<string, u
       // Two answers to describe; a description left empty is the problem a person is shown. The
       // ids are what the model answers with, the labels what a person reads on the branches.
       return { choices: [{ id: "yes", ...(words ? { label: words.yes } : {}), description: "" }, { id: "no", ...(words ? { label: words.no } : {}), description: "" }] };
+    case TASK_TYPE:
+      // The prompt stays absent: it is the task, and only its author knows it. The result is read
+      // from the first line, with the two outcomes most tasks start from; the reminder is in the
+      // editor's language, where the engine's own default is English.
+      return {
+        result: "line",
+        outcomes: [{ name: "done", pattern: "^DONE\\b" }, { name: "blocked", pattern: "^BLOCKED\\b" }],
+        ...(words?.taskNudge ? { nudge: words.taskNudge } : {}),
+      };
     case "condition":
       return { op: "eq" };
     case "delay":

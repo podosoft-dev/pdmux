@@ -30,6 +30,8 @@ export interface TemplateContext {
 	 * a step reads what the pass before left (`nodes.<id>.output` is the latest pass's).
 	 */
 	loose?: readonly string[];
+	/** For an `agent.task`'s own prompt and reminder: the file this attempt's result goes in. */
+	task?: { resultPath: string };
 }
 
 /** Whether a missing `path` reads as empty in `context` (`TemplateContext.loose`). */
@@ -48,7 +50,7 @@ export type TemplatePathsResult =
 	| { ok: false; code: 'TEMPLATE_SYNTAX'; path: string; message: string };
 
 const SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;
-const ROOTS = new Set(['inputs', 'trigger', 'nodes', 'end', 'repeat']);
+const ROOTS = new Set(['inputs', 'trigger', 'nodes', 'end', 'repeat', 'task']);
 /** A template longer than this is not a template somebody wrote by hand. */
 const MAX_TEMPLATE = 64 * 1024;
 
@@ -75,13 +77,16 @@ function tokenize(text: string): { ok: true; tokens: Token[] } | { ok: false; ra
 		const segments = raw.split('.');
 		const [root, ...rest] = segments;
 		if (!root || !ROOTS.has(root) || rest.length === 0 || !segments.every((segment) => SEGMENT.test(segment))) {
-			return { ok: false, raw, message: 'A template names a path under inputs, trigger, nodes, repeat or end, and nothing else' };
+			return { ok: false, raw, message: 'A template names a path under inputs, trigger, nodes, repeat, task or end, and nothing else' };
 		}
 		if (root === 'nodes' && (rest.length < 2 || rest[1] !== 'output')) {
 			return { ok: false, raw, message: 'A node is named as nodes.<id>.output' };
 		}
 		if (root === 'repeat' && (rest.length !== 2 || (rest[1] !== 'pass' && rest[1] !== 'max'))) {
 			return { ok: false, raw, message: 'A repeat group is named as repeat.<id>.pass or repeat.<id>.max' };
+		}
+		if (root === 'task' && (rest.length !== 1 || rest[0] !== 'resultPath')) {
+			return { ok: false, raw, message: 'A task names its result file as task.resultPath' };
 		}
 		tokens.push({ literal: '', path: segments, raw });
 		at = close + 2;

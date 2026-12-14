@@ -137,9 +137,9 @@
     closePanel();
   }
 
-  /** A new approval's answers, in the language the person is editing in. */
+  /** A new approval's answers, a judge's and a task's reminder, in the language the person is editing in. */
   function newNodeWords(): NodeWords {
-    return { approve: copy.sheet.defaultApprove, reject: copy.sheet.defaultReject, yes: copy.sheet.defaultJudgeYes, no: copy.sheet.defaultJudgeNo };
+    return { approve: copy.sheet.defaultApprove, reject: copy.sheet.defaultReject, yes: copy.sheet.defaultJudgeYes, no: copy.sheet.defaultJudgeNo, taskNudge: copy.sheet.defaultTaskNudge };
   }
 
   /**

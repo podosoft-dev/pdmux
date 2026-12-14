@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { DataSource } from "typeorm";
 
 import { WORKFLOW_ANSWER_KEYS, WORKFLOW_SCHEMA } from "@pdmux/core";
-import { DISPATCH_KEYS, dispatchResultSchema, EXEC_STDIN_MAX, execResultSchema, muxActivitySchema, type ExecResult } from "@pdmux/protocol";
+import { DISPATCH_KEYS, dispatchResultSchema, EXEC_STDIN_MAX, execResultSchema, muxActivitySchema, type ExecResult, type FsDir, type FsFile } from "@pdmux/protocol";
 
 import type { AuditEntry } from "../audit/audit-events";
 import { AutomationSlot } from "../automation/automation-slot.entity";
@@ -68,6 +68,8 @@ interface FakeHost {
   load1?: number;
   memPct?: number;
   agentVersion?: string;
+  /** What the agent can do; every fake host reads files unless a test says otherwise. */
+  capabilities?: string[];
 }
 
 interface Job {
@@ -275,6 +277,7 @@ function viewOf(host: FakeHost, dispatch: FakeDispatch): HostView {
     enabled: true,
     tags: host.tags,
     agentVersion: host.agentVersion ?? "0.1.47",
+    capabilities: host.capabilities ?? ["files"],
     resource: { cpuPct: 5, memPct: host.memPct ?? 20, load1: host.load1 ?? 0.1 },
     sessions: host.sessions.map((session) => ({
       name: session.name,
@@ -3797,5 +3800,417 @@ describe("[TC-PDFLOW-129] continuing from a step inside a group restarts its pas
     await h.answer(2, { exitCode: 0 });
     const [second] = await h.service.pendingApprovals(ORG, OWNER);
     expect(second?.message).toBe("Pass 2, before: again");
+  });
+});
+
+// ---------------------------------------------------------------- agent.task (#54)
+
+/** One entry of a host's home as the fake file browser holds it. */
+interface FakeFile {
+  text?: string;
+  dir?: boolean;
+  symlink?: boolean;
+  /** Bytes on disk, when it is not the text's own length. */
+  size?: number;
+  binary?: boolean;
+  error?: string;
+  truncated?: boolean;
+}
+
+/** A host's files as `AgentFilesService` answers for them: what a task's result read sees. */
+class FakeFiles {
+  readonly entries = new Map<string, FakeFile>();
+  readonly lists: string[] = [];
+  readonly reads: string[] = [];
+  /** Set to make every listing fail as the service does when the host refuses. */
+  refuse: AppException | null = null;
+
+  async list(_organizationId: string, _hostId: string, path: string): Promise<FsDir> {
+    this.lists.push(path);
+    if (this.refuse) throw this.refuse;
+    const prefix = `${path}/`;
+    const entries = [...this.entries]
+      .filter(([key]) => key.startsWith(prefix) && !key.slice(prefix.length).includes("/"))
+      .map(([key, file]) => ({ name: key.slice(prefix.length), dir: file.dir ?? false, symlink: file.symlink ?? false, size: file.size ?? Buffer.byteLength(file.text ?? ""), modified: 0, mode: 0o644 }));
+    const missing = entries.length === 0 ? "open: no such file or directory" : null;
+    return { requestId: randomUUID(), path, home: "", entries, dropped: 0, truncated: false, error: missing } as FsDir;
+  }
+
+  async read(_organizationId: string, _hostId: string, path: string): Promise<FsFile> {
+    this.reads.push(path);
+    const file = this.entries.get(path);
+    const text = file?.text ?? "";
+    return {
+      requestId: randomUUID(),
+      path,
+      lines: file?.binary ? [] : text.replace(/\n$/, "").split("\n"),
+      binary: file?.binary ?? false,
+      truncated: file?.truncated ?? false,
+      bytes: file?.size ?? Buffer.byteLength(text),
+      error: file ? (file.error ?? null) : "no such file",
+    } as FsFile;
+  }
+}
+
+const TASK_PROMPT = "Fix the bug. Write DONE, BLOCKED or REVIEW on the first line of {{ task.resultPath }}";
+const TASK_OUTCOMES = [{ name: "done", pattern: "^DONE\\b" }, { name: "blocked", pattern: "^BLOCKED\\b" }, { name: "review", pattern: "^REVIEW\\b" }];
+
+function taskFlow(task: Json = {}, after: Json[] = [], edges: Array<[string, string, string?]> = [], node: Json = {}): Json {
+  return definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } },
+      { id: "task", type: "agent.task", config: { text: TASK_PROMPT, result: "line", outcomes: TASK_OUTCOMES, ...task }, ...node },
+      ...after,
+    ],
+    [["start", "pick"], ["pick", "task"], ...edges],
+  );
+}
+
+/** Starts `raw` on an idle Claude session; returns the harness, the files the task reads and the session. */
+async function tasked(raw: Json, extra: Partial<EngineDependencies> = {}): Promise<{ h: Harness; files: FakeFiles; runId: string; session: FakeSession }> {
+  const files = new FakeFiles();
+  const h = await harness({ files, ...extra });
+  const session = h.hosts[0]?.sessions[0] as FakeSession;
+  Object.assign(session, { state: "idle", profile: "claude", since: Math.floor(h.clock.now / 1000) - 60 });
+  const { runId } = await started(h, raw);
+  return { h, files, runId, session };
+}
+
+/** The latest prompt or reminder is delivered; the CLI works on it and ends its turn as `activity` says. */
+async function taskTurn(h: Harness, session: FakeSession, activity: Json = {}): Promise<void> {
+  const last = h.dispatch.submits[h.dispatch.submits.length - 1];
+  await h.finish(last?.id ?? "", "done");
+  h.clock.now += 2_000;
+  session.activity = { state: "busy", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+  await h.heartbeat();
+  h.clock.now += 2_000;
+  session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000), ...activity };
+  await h.heartbeat();
+}
+
+const resultPath = (runId: string, extra: { attempt?: number; pass?: number; node?: string } = {}): string =>
+  `.cache/pdmux-tasks/${runId}/${extra.node ?? "task"}-p${extra.pass ?? 0}-a${extra.attempt ?? 0}.txt`;
+
+const whats = (output: Json | null | undefined): string[] =>
+  ((output?.actions as Array<{ what: string; outcome: string; reason?: string }> | undefined) ?? []).map((action) => `${action.what}:${action.outcome}${action.reason ? `:${action.reason}` : ""}`);
+
+describe("[TC-PDFLOW-186] agent.task sends one prompt, waits for the turn and reads the outcome", () => {
+  it("names the result file in the prompt, reads the first line and takes the outcome's branch", async () => {
+    const { h, files, runId, session } = await tasked(taskFlow({}, [{ id: "next", type: "delay", config: { ms: 1_000 } }], [["task", "next", "done"]]));
+    const path = resultPath(runId);
+    expect(h.dispatch.submits).toHaveLength(1);
+    expect(h.dispatch.submits[0]?.request).toEqual({ text: `Fix the bug. Write DONE, BLOCKED or REVIEW on the first line of ${path}`, submit: true });
+    files.entries.set(path, { text: "DONE all tests pass\nmore notes\n" });
+    await taskTurn(h, session);
+    const task = (await h.steps(runId)).get("task");
+    expect(task).toMatchObject({ status: "succeeded", branch: "done" });
+    expect(task?.output).toMatchObject({ outcome: "done", value: "DONE all tests pass", path, nudges: 0, state: "idle", sessionKey: "$1" });
+    expect(task?.output).not.toHaveProperty("text");
+    expect(task?.output).not.toHaveProperty("phase");
+    expect(whats(task?.output)).toEqual(["prompt:sent", "turn:idle", "read:done"]);
+    expect((await h.steps(runId)).get("next")).toMatchObject({ status: "waiting", nodeType: "delay" });
+  });
+
+  it("keeps the file's text for later steps only when asked, cut to 4,000 characters", async () => {
+    const { h, files, runId, session } = await tasked(taskFlow({ keepText: true }));
+    files.entries.set(resultPath(runId), { text: `REVIEW\n${"x".repeat(5_000)}` });
+    await taskTurn(h, session);
+    const output = (await h.steps(runId)).get("task")?.output;
+    expect(output).toMatchObject({ outcome: "review" });
+    expect(String(output?.text).length).toBe(4_000);
+  });
+
+  it("without a result file it is a prompt and a wait, on the wait's branches", async () => {
+    const { h, files, runId, session } = await tasked(taskFlow({ text: "Tidy the README", result: undefined, outcomes: undefined }));
+    await taskTurn(h, session);
+    expect((await h.steps(runId)).get("task")).toMatchObject({ status: "succeeded", branch: "idle" });
+    expect(files.lists).toEqual([]);
+  });
+
+  it("fails before it sends anything when the host's agent cannot read files", async () => {
+    const files = new FakeFiles();
+    const h = await harness({ files });
+    Object.assign(h.hosts[0]!, { capabilities: [] });
+    Object.assign(h.hosts[0]!.sessions[0]!, { state: "idle", profile: "claude" });
+    const { runId } = await started(h, taskFlow());
+    expect((await h.steps(runId)).get("task")).toMatchObject({ status: "failed", code: "TASK_RESULT_UNSUPPORTED" });
+    expect(h.dispatch.submits).toHaveLength(0);
+  });
+});
+
+describe("[TC-PDFLOW-187] agent.task reminds the CLI when the turn ends without an outcome", () => {
+  it("sends the reminder, waits again and takes the outcome read then", async () => {
+    const { h, files, runId, session } = await tasked(taskFlow({ nudge: "Please write {{ task.resultPath }} now" }));
+    const path = resultPath(runId);
+    await taskTurn(h, session);
+    expect(h.dispatch.submits).toHaveLength(2);
+    expect(h.dispatch.submits[1]?.request).toEqual({ text: `Please write ${path} now`, submit: true });
+    expect((await h.steps(runId)).get("task")).toMatchObject({ status: "waiting" });
+    files.entries.set(path, { text: "REVIEW the migration" });
+    await taskTurn(h, session);
+    const task = (await h.steps(runId)).get("task");
+    expect(task).toMatchObject({ status: "succeeded", branch: "review" });
+    expect(task?.output).toMatchObject({ outcome: "review", nudges: 1 });
+    expect(whats(task?.output)).toEqual(["prompt:sent", "turn:idle", "read:no-result:missing", "nudge:sent", "turn:idle", "read:review"]);
+  });
+
+  it("uses the default reminder, which names the file, when the node sets none", async () => {
+    const { h, runId, session } = await tasked(taskFlow());
+    await taskTurn(h, session);
+    expect(String(h.dispatch.submits[1]?.request.text)).toContain(resultPath(runId));
+  });
+
+  it("reminds when the file names no outcome, and then follows no-result", async () => {
+    const { h, files, runId, session } = await tasked(taskFlow());
+    files.entries.set(resultPath(runId), { text: "maybe later" });
+    await taskTurn(h, session);
+    await taskTurn(h, session);
+    const task = (await h.steps(runId)).get("task");
+    expect(task).toMatchObject({ status: "succeeded", branch: "no-result" });
+    expect(task?.output).toMatchObject({ outcome: null, reason: "no-match", value: "maybe later", nudges: 1 });
+    expect(h.dispatch.submits).toHaveLength(2);
+  });
+});
+
+describe("[TC-PDFLOW-188] agent.task sends no more reminders than it is told", () => {
+  for (const nudges of [0, 2]) {
+    it(`sends ${nudges} and then follows no-result`, async () => {
+      const { h, runId, session } = await tasked(taskFlow({ nudges }));
+      for (let turn = 0; turn <= nudges; turn++) await taskTurn(h, session);
+      const task = (await h.steps(runId)).get("task");
+      expect(task).toMatchObject({ status: "succeeded", branch: "no-result" });
+      expect(task?.output).toMatchObject({ reason: "missing", nudges });
+      expect(h.dispatch.submits).toHaveLength(1 + nudges);
+    });
+  }
+});
+
+describe("[TC-PDFLOW-189] every way of finding no result is a reason, not a failure", () => {
+  const cases: Array<[string, (path: string, files: FakeFiles) => void, string, Json?]> = [
+    ["no file", () => undefined, "missing"],
+    ["a folder", (path, files) => files.entries.set(path, { dir: true, size: 4_096 }), "not-file"],
+    ["a link", (path, files) => files.entries.set(path, { symlink: true, text: "DONE" }), "not-file"],
+    ["an empty file, or a pipe", (path, files) => files.entries.set(path, { text: "" }), "empty"],
+    ["a file over the cap", (path, files) => files.entries.set(path, { text: "DONE", size: 16_385 }), "too-large"],
+    ["a file that grew past the cap", (path, files) => files.entries.set(path, { text: "DONE", size: 4 }), "too-large"],
+    ["a file the host could not read", (path, files) => files.entries.set(path, { text: "DONE", error: "permission denied" }), "unreadable"],
+    ["a binary file", (path, files) => files.entries.set(path, { text: "x", binary: true }), "not-text"],
+    ["a host that refused", (_path, files) => { files.refuse = new AppException("HOST_FILES_BUSY", "Busy", 429); }, "unreadable"],
+    ["JSON that is not JSON", (path, files) => files.entries.set(path.replace(/txt$/, "json"), { text: "DONE" }), "not-json", { result: "json", field: "status" }],
+    ["JSON without the field", (path, files) => files.entries.set(path.replace(/txt$/, "json"), { text: '{"state":"done"}' }), "no-field", { result: "json", field: "status" }],
+  ];
+  for (const [name, arrange, reason, config] of cases) {
+    it(`${name}: no-result, ${reason}`, async () => {
+      const { h, files, runId, session } = await tasked(taskFlow({ nudges: 0, ...config }));
+      arrange(resultPath(runId), files);
+      // The listing is what saw a file grow: it reports a small size and the read a large one.
+      if (name === "a file that grew past the cap") Object.assign(files, { read: async (...args: [string, string, string]) => ({ ...(await FakeFiles.prototype.read.apply(files, args)), bytes: 16_385 }) });
+      await taskTurn(h, session);
+      const task = (await h.steps(runId)).get("task");
+      expect(task).toMatchObject({ status: "succeeded", branch: "no-result" });
+      expect(task?.output).toMatchObject({ reason });
+    });
+  }
+
+  it("keeps the cause apart from an outcome of the same name", async () => {
+    const outcomes = [{ name: "empty", pattern: "^EMPTY" }];
+    const named = await tasked(taskFlow({ nudges: 0, outcomes }));
+    named.files.entries.set(resultPath(named.runId), { text: "EMPTY" });
+    await taskTurn(named.h, named.session);
+    expect(whats((await named.h.steps(named.runId)).get("task")?.output)).toEqual(["prompt:sent", "turn:idle", "read:empty"]);
+    const blank = await tasked(taskFlow({ nudges: 0, outcomes }));
+    blank.files.entries.set(resultPath(blank.runId), { text: "" });
+    await taskTurn(blank.h, blank.session);
+    expect(whats((await blank.h.steps(blank.runId)).get("task")?.output)).toEqual(["prompt:sent", "turn:idle", "read:no-result:empty"]);
+  });
+
+  it("opens no folder, link, empty entry or file over the cap", async () => {
+    for (const file of [{ dir: true, size: 1 }, { symlink: true, text: "DONE" }, { text: "" }, { text: "DONE", size: 70_000 }]) {
+      const { h, files, runId, session } = await tasked(taskFlow({ nudges: 0 }));
+      files.entries.set(resultPath(runId), file);
+      await taskTurn(h, session);
+      expect(files.reads, JSON.stringify(file)).toEqual([]);
+    }
+  });
+
+  it("reads up to the cap the node sets", async () => {
+    const { h, files, runId, session } = await tasked(taskFlow({ nudges: 0, maxBytes: 65_536 }));
+    files.entries.set(resultPath(runId), { text: "DONE", size: 40_000 });
+    await taskTurn(h, session);
+    expect((await h.steps(runId)).get("task")).toMatchObject({ branch: "done" });
+  });
+});
+
+describe("[TC-PDFLOW-190] agent.task never reads a file an earlier attempt left", () => {
+  it("names a new file when the step is tried again", async () => {
+    const { h, files, runId, session } = await tasked(taskFlow({ nudges: 0 }));
+    // The first attempt's prompt never went out; its file is there, written by somebody else.
+    files.entries.set(resultPath(runId), { text: "DONE from before" });
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "expired", { code: "QUEUE_EXPIRED" });
+    await h.pass(60_000);
+    expect(h.dispatch.submits).toHaveLength(2);
+    expect(String(h.dispatch.submits[1]?.request.text)).toContain(resultPath(runId, { attempt: 1 }));
+    await taskTurn(h, session);
+    const task = (await h.steps(runId)).get("task");
+    expect(task).toMatchObject({ attempt: 1, branch: "no-result" });
+    expect(task?.output).toMatchObject({ reason: "missing", path: resultPath(runId, { attempt: 1 }) });
+    expect(files.reads).toEqual([]);
+  });
+});
+
+describe("[TC-PDFLOW-191] agent.task sends no reminder while the CLI asks or after a person typed", () => {
+  it("ends on waiting when the CLI asks, and reads nothing", async () => {
+    const { h, files, runId, session } = await tasked(taskFlow({}, [{ id: "ask", type: "delay", config: { ms: 1_000 } }], [["task", "ask", "waiting"]]));
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done");
+    h.clock.now += 2_000;
+    session.activity = { state: "waiting", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000), ask: { kind: "permission", text: "Run tests?" } };
+    await h.heartbeat();
+    const task = (await h.steps(runId)).get("task");
+    expect(task).toMatchObject({ status: "succeeded", branch: "waiting" });
+    expect(task?.output).toMatchObject({ state: "waiting", outcome: null });
+    expect(files.lists).toEqual([]);
+    expect(h.dispatch.submits).toHaveLength(1);
+  });
+
+  it("after a person typed, reads the file but sends no reminder", async () => {
+    const { h, runId, session } = await tasked(taskFlow());
+    await taskTurn(h, session, { humanInputAt: Math.floor(h.clock.now / 1000) });
+    const task = (await h.steps(runId)).get("task");
+    expect(task).toMatchObject({ status: "succeeded", branch: "no-result" });
+    expect(task?.output).toMatchObject({ reason: "missing", nudges: 0 });
+    expect(h.dispatch.submits).toHaveLength(1);
+  });
+
+  it("follows intervened when the node has it, as a wait does", async () => {
+    const raw = taskFlow({}, [{ id: "person", type: "delay", config: { ms: 1_000 } }], [["task", "person", "intervened"]]);
+    const { h, files, runId, session } = await tasked(raw);
+    await taskTurn(h, session, { humanInputAt: Math.floor(h.clock.now / 1000) });
+    expect((await h.steps(runId)).get("task")).toMatchObject({ status: "succeeded", branch: "intervened" });
+    expect(files.lists).toEqual([]);
+    expect(h.dispatch.submits).toHaveLength(1);
+  });
+
+  it("fails as a wait does when the turn was interrupted", async () => {
+    const { h, runId, session } = await tasked(taskFlow());
+    await taskTurn(h, session, { ended: "interrupt" });
+    const task = (await h.steps(runId)).get("task");
+    expect(task).toMatchObject({ status: "failed", code: "AGENT_TURN_INTERRUPTED" });
+    expect(whats(task?.output)).toEqual(["prompt:sent", "turn:AGENT_TURN_INTERRUPTED"]);
+    expect(h.dispatch.submits).toHaveLength(1);
+  });
+});
+
+describe("[TC-PDFLOW-192] nothing from the result file reaches an audit row, a notice or a log", () => {
+  it("keeps the file's words on the step's output only", async () => {
+    const SECRET = "sk-task-7781";
+    const logged: string[] = [];
+    const spies = (["log", "warn", "error", "debug"] as const).map((level) => spyOn(ProductLogger.prototype, level).mockImplementation((message: string) => { logged.push(message); }));
+    try {
+      const raw = taskFlow({ keepText: true }, [{ id: "tell", type: "notify", config: { title: "The task ended", message: "{{ nodes.task.output.outcome }}" } }], [["task", "tell", "done"]]);
+      const files = new FakeFiles();
+      const h = await harness({ files });
+      const { sent, notices } = noticesFor(h);
+      h.engine.setPorts({ notifier: notices, events: notices });
+      const session = h.hosts[0]?.sessions[0] as FakeSession;
+      Object.assign(session, { state: "idle", profile: "claude", since: Math.floor(h.clock.now / 1000) - 60 });
+      const { runId } = await started(h, raw);
+      files.entries.set(resultPath(runId), { text: `DONE ${SECRET}\nthe key is ${SECRET}` });
+      await taskTurn(h, session);
+      expect(JSON.stringify((await h.steps(runId)).get("task")?.output)).toContain(SECRET);
+      expect((await h.steps(runId)).get("tell")).toMatchObject({ status: "succeeded" });
+      expect(sent.length).toBeGreaterThan(0);
+      expect(JSON.stringify(sent)).not.toContain(SECRET);
+      expect(JSON.stringify(h.audits)).not.toContain(SECRET);
+      expect(logged.join("\n")).not.toContain(SECRET);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+});
+
+describe("[TC-PDFLOW-193] agent.task inside a repeat group reads each pass's own file", () => {
+  it("tries again on review, and the group ends done when a pass reads done", async () => {
+    const raw = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } },
+        { id: "tries", type: "repeat", config: { max: 3 } },
+        { id: "task", type: "agent.task", group: "tries", config: { session: "pick", text: `Pass {{ repeat.tries.pass }}. ${TASK_PROMPT}`, result: "line", outcomes: TASK_OUTCOMES, nudges: 0 } },
+        { id: "next", type: "delay", config: { ms: 1_000 } },
+        { id: "person", type: "handoff", config: { message: "Over to you" } },
+      ],
+      [["start", "pick"], ["pick", "tries"], ["task", "tries", "review"], ["tries", "next", "done"], ["tries", "person", "exhausted"], ["tries", "person", "no-result"]],
+    );
+    const { h, files, runId, session } = await tasked(raw);
+    files.entries.set(resultPath(runId, { pass: 1 }), { text: "REVIEW once more" });
+    // The second pass's file is written before its prompt: only the pass's own path is read.
+    files.entries.set(resultPath(runId, { pass: 2 }), { text: "DONE" });
+    await taskTurn(h, session);
+    expect(h.dispatch.submits).toHaveLength(2);
+    expect(String(h.dispatch.submits[1]?.request.text)).toBe(`Pass 2. Fix the bug. Write DONE, BLOCKED or REVIEW on the first line of ${resultPath(runId, { pass: 2 })}`);
+    await taskTurn(h, session);
+    const rows = await h.db.getRepository(WorkflowStep).find({ where: { runId, nodeId: "task" }, order: { pass: "ASC" } });
+    expect(rows.map((row) => [row.pass, row.branch, row.output?.path])).toEqual([
+      [1, "review", resultPath(runId, { pass: 1 })],
+      [2, "done", resultPath(runId, { pass: 2 })],
+    ]);
+    expect((await h.steps(runId)).get("tries")).toMatchObject({ status: "succeeded", branch: "done" });
+    expect(files.reads).toEqual([resultPath(runId, { pass: 1 }), resultPath(runId, { pass: 2 })]);
+  });
+
+  it("hands over when no pass names an outcome", async () => {
+    const raw = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } },
+        { id: "tries", type: "repeat", config: { max: 2 } },
+        { id: "task", type: "agent.task", group: "tries", config: { session: "pick", text: TASK_PROMPT, result: "line", outcomes: TASK_OUTCOMES, nudges: 0 } },
+        { id: "person", type: "handoff", config: { message: "Over to you" } },
+      ],
+      [["start", "pick"], ["pick", "tries"], ["task", "tries", "review"], ["tries", "person", "no-result"]],
+    );
+    const { h, runId, session } = await tasked(raw);
+    await taskTurn(h, session);
+    expect((await h.steps(runId)).get("tries")).toMatchObject({ status: "succeeded", branch: "no-result" });
+    expect((await h.run(runId)).status).toBe("handed-over");
+  });
+});
+
+describe("[TC-PDFLOW-194] one time limit covers the whole task", () => {
+  it("defaults to an hour from the step's start, every turn and reminder inside it", async () => {
+    const { h, runId } = await tasked(taskFlow());
+    const task = (await h.steps(runId)).get("task");
+    expect(task?.deadlineAt?.getTime()).toBe((task?.startedAt?.getTime() ?? 0) + 3_600_000);
+  });
+
+  it("fails with WAIT_TIMEOUT when the node's own limit passes during a later turn", async () => {
+    const { h, runId, session } = await tasked(taskFlow({ nudges: 3 }, [], [], { timeoutMs: 120_000 }));
+    await taskTurn(h, session);
+    session.activity = { state: "busy", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    await h.finish(h.dispatch.submits[1]?.id ?? "", "done");
+    expect((await h.steps(runId)).get("task")).toMatchObject({ status: "waiting", wakeKind: "session" });
+    await h.pass(121_000);
+    const task = (await h.steps(runId)).get("task");
+    expect(task).toMatchObject({ status: "failed", code: "WAIT_TIMEOUT" });
+    expect(task?.output).toMatchObject({ nudges: 1 });
+    expect(h.dispatch.submits).toHaveLength(2);
+  });
+
+  it("sends no reminder once the limit has passed, and still takes the turn's ending", async () => {
+    const { h, runId, session } = await tasked(taskFlow({ nudges: 3 }, [], [], { timeoutMs: 120_000 }));
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done");
+    session.activity = { state: "busy", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    await h.heartbeat();
+    h.clock.now += 121_000;
+    session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("task")).toMatchObject({ status: "succeeded", branch: "no-result" });
+    expect(h.dispatch.submits).toHaveLength(1);
+  });
+
+  it("covers a reminder still being sent", async () => {
+    const { h, runId, session } = await tasked(taskFlow({ nudges: 3 }, [], [], { timeoutMs: 120_000 }));
+    await taskTurn(h, session);
+    expect(h.dispatch.submits).toHaveLength(2);
+    await h.pass(121_000);
+    expect((await h.steps(runId)).get("task")).toMatchObject({ status: "failed", code: "WAIT_TIMEOUT" });
   });
 });

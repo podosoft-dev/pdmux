@@ -441,3 +441,59 @@ describe("[TC-PDFLOW-130] a repeat group is saved, exported and imported with it
     expect(await refusal(tooMany)).toContain("FIELD_INVALID");
   });
 });
+
+describe("[TC-PDFLOW-195] an agent.task is saved, exported and imported with its outcomes, and checked when saved", () => {
+  const task = (config: Record<string, unknown> = {}): Record<string, unknown> => ({
+    schema: WORKFLOW_SCHEMA,
+    name: "Task",
+    inputs: [],
+    nodes: [
+      { id: "start", type: "trigger.manual", config: {}, position: at },
+      { id: "pick", type: "session.pick", config: { want: "idle" }, position: at },
+      {
+        id: "work",
+        type: "agent.task",
+        config: {
+          text: "Fix it. Write DONE, BLOCKED or REVIEW on the first line of {{ task.resultPath }}",
+          result: "line",
+          outcomes: [{ name: "done", pattern: "^DONE\\b" }, { name: "blocked", pattern: "^BLOCKED\\b" }],
+          nudges: 2,
+          nudge: "Write {{ task.resultPath }} now",
+          keepText: true,
+          ...config,
+        },
+        timeoutMs: 1_800_000,
+        position: at,
+      },
+      { id: "person", type: "handoff", config: { message: "Look at it" }, position: at },
+    ],
+    edges: [
+      { id: "e1", from: "start", to: "pick", when: "success" },
+      { id: "e2", from: "pick", to: "work", when: "success" },
+      { id: "e3", from: "work", to: "person", when: "blocked" },
+      { id: "e4", from: "work", to: "person", when: "no-result" },
+    ],
+  });
+
+  it("gives the export back as imported, and refuses an unsafe pattern and a reserved folder", async () => {
+    const f = await fixture();
+    const imported = await f.handle("/workflows/import", JSON.stringify(task()));
+    expect(imported.status).toBe(201);
+    const { id } = (await imported.json()) as { id: string };
+    const exported = (await (await f.get(`/workflows/${id}/export`)).json()) as { nodes: Array<Record<string, unknown>> };
+    expect(exported.nodes.find((node) => node.id === "work")).toEqual((task().nodes as Array<Record<string, unknown>>)[2]);
+    expect((await f.handle("/workflows/import", JSON.stringify(exported))).status).toBe(201);
+
+    expect((await f.handle("/workflows/import", JSON.stringify(task({ outcomes: [{ name: "done", pattern: "(a+)+$" }] })))).status).toBe(400);
+    const refusal = async (raw: Record<string, unknown>): Promise<string[]> => {
+      try {
+        await f.service.create(ORG, { id: "owner", name: "Owner", canManage: true }, raw);
+      } catch (error: unknown) {
+        return ((error as AppException).details as { issues: Array<{ code: string }> }).issues.map(({ code }) => code);
+      }
+      return [];
+    };
+    expect(await refusal(task({ outcomes: [{ name: "done", pattern: "(a+)+$" }, { name: "blocked", pattern: "^BLOCKED" }] }))).toEqual(["TASK_PATTERN_INVALID"]);
+    expect(await refusal(task({ folder: ".local/state/pdmux" }))).toEqual(["TASK_FOLDER_INVALID"]);
+  });
+});

@@ -1240,3 +1240,21 @@ describe("[TC-PDMCP-117] the workflow tools tell an AI about repeat groups", () 
     }
   });
 });
+
+describe("[TC-PDMCP-133] the workflow tools tell an AI about agent.task", () => {
+  it("[TC-PDMCP-133] says how to ask for a result file, its outcomes and reminders, and what reaches whom", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const definition = JSON.stringify(tools.find((tool) => tool.name === name)?.inputSchema);
+      expect(definition).toMatch(/use one agent\.task step instead of agent\.prompt and agent\.wait/);
+      expect(definition).toMatch(/outcomes: \[\{ name, pattern \}\] \(1-8/);
+      expect(definition).toMatch(/first match wins/);
+      expect(definition).toMatch(/The prompt must name \{\{ task\.resultPath \}\}/);
+      expect(definition).toMatch(/nudges 0-5, default 1/);
+      expect(definition).toMatch(/then follows no-result/);
+      expect(definition).toMatch(/never reminds while the CLI asks or after a person typed/);
+      expect(definition).toMatch(/covers the whole step, default one hour/);
+      expect(definition).toMatch(/never reach a notice or the audit log/);
+    }
+  });
+});

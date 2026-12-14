@@ -14,6 +14,7 @@
   import { decisionText, formatElapsed, hiddenOutputKeys, stepElapsedMs, stepShownStatus, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
+  import { shownOutputKey, taskOutcomeText } from "../task-view";
   import SessionActions from "./session-actions.svelte";
   import StepStatus from "./step-status.svelte";
 
@@ -59,7 +60,8 @@
     });
   }
 
-  const rows = $derived(outputRows(step?.output ?? null, step?.nodeType ?? ""));
+  const rows = $derived(outputRows(step?.output ?? null, step?.nodeType ?? "").filter((row) => !step || shownOutputKey(step.nodeType, row.key)));
+  const taskOutcome = $derived(step ? taskOutcomeText(step.nodeType, step.branch, step.output, copy) : null);
   const waitingWords = $derived(copy.runView.waitingFor as Record<string, string>);
 </script>
 
@@ -80,6 +82,7 @@
         {#if step.attempt > 1}<p>{fmt(copy.runView.attempt, { attempt: step.attempt })}</p>{/if}
         {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatFlowDateTime(step.startedAt, i18n.locale) })}</p>{/if}
         {#if step.waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[step.waitingFor] ?? step.waitingFor}</p>{/if}
+        {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
         {#if step.decision}<p class="break-words" data-testid="workflow-step-decision" data-via={step.decision.via?.kind ?? "person"}>{decisionText(step.decision, copy.runView, step.output, i18n.locale, copy.approval)}</p>{/if}
       </div>
       {#if step.message || step.code}

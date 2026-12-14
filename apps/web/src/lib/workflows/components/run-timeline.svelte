@@ -9,6 +9,9 @@
    *
    * A person's change to the run is a line of its own, marked as theirs, between the
    * steps it came between: who, when, and which step — never what they typed.
+   *
+   * A task is one step however many prompts it sends: what it did inside (sent, the turn
+   * ended, read its result, reminded) is listed under its line, smaller, not as steps.
    */
   import type { WorkflowDefinition } from "@pdmux/core";
   import UserPenIcon from "@lucide/svelte/icons/user-pen";
@@ -18,6 +21,7 @@
   import { changeText, timelineEvents } from "../run-changes";
   import { formatElapsed, stepElapsedMs, stepShownStatus } from "../run-model";
   import { stepSaid } from "../error-words";
+  import { taskActions, taskActionText } from "../task-view";
   import { formatFlowClock } from "../time";
   import type { WorkflowRunChange, WorkflowStepView } from "../types";
   import StepStatus from "./step-status.svelte";
@@ -87,6 +91,7 @@
         {@const step = event.step}
         {@const node = nodes.get(step.nodeId)}
         {@const elapsed = stepElapsedMs(step, now)}
+        {@const inner = taskActions(step.nodeType, step.output)}
         <li class="min-w-0">
           <Button
             variant="ghost"
@@ -109,6 +114,16 @@
             {:else if elapsed !== null}<span class="text-muted-foreground shrink-0 text-2xs tabular-nums">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
             <StepStatus status={stepShownStatus(step.status, step.nodeType)} />
           </Button>
+          {#if inner.length > 0}
+            <ol class="text-muted-foreground ms-[4.5rem] grid min-w-0 gap-0.5 border-s ps-2 text-2xs" data-testid="workflow-timeline-actions" aria-label={copy.runView.task.actions}>
+              {#each inner as action, index (index)}
+                <li class="flex min-w-0 gap-2" data-testid="workflow-timeline-action" data-what={action.what} data-outcome={action.outcome}>
+                  <span class="shrink-0 font-mono tabular-nums">{clock(action.at)}</span>
+                  <span class="min-w-0 break-words">{taskActionText(action, copy)}</span>
+                </li>
+              {/each}
+            </ol>
+          {/if}
         </li>
         {/if}
       {/each}

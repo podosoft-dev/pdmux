@@ -30,12 +30,23 @@ import {
   resolveInputs,
   sessionNodeOf,
   stepHasStarted,
+  TASK_NO_RESULT,
+  TASK_NUDGE_DEFAULT,
+  TASK_TIMEOUT_MS,
+  TASK_TYPE,
+  taskFormat,
+  taskMaxBytes,
+  taskNudges,
+  taskReading,
+  taskResultPath,
   triggerOf,
   workflowFrontier,
   type ConditionOperator,
   type ContinuePlan,
   type RunEdit,
   type StepState,
+  type TaskNoResult,
+  type TaskReading,
   type TemplateContext,
   type WorkflowDefinition,
   type WorkflowNode,
@@ -43,7 +54,7 @@ import {
   WORKFLOW_TRIGGER_EVENTS,
   asksBeforeNothing,
 } from "@pdmux/core";
-import type { DispatchKey, ExecResult, MuxActivity } from "@pdmux/protocol";
+import type { DispatchKey, ExecResult, FsDir, FsFile, MuxActivity } from "@pdmux/protocol";
 
 import type { AuditEntry } from "../audit/audit-events";
 import type { AutomationSlots } from "../automation/automation-slots";
@@ -249,6 +260,15 @@ export interface EngineDependencies {
   connections?: { resolve(organizationId: string, name: string): Promise<ResolvedConnection | null> };
   /** Sends an `http.request` to the address it checked (`createEgressSender`). */
   http?: EgressSender;
+  /**
+   * The host's own files, as the file browser reads them (`AgentFilesService`): what an
+   * `agent.task` reads its result file through. Absent, a task that reads one fails before it
+   * sends anything.
+   */
+  files?: {
+    list(organizationId: string, hostId: string, path: string): Promise<FsDir>;
+    read(organizationId: string, hostId: string, path: string): Promise<FsFile>;
+  };
   now?: () => number;
 }
 
@@ -309,6 +329,75 @@ function done(status: "succeeded" | "failed" | "skipped", extra: Omit<Extract<St
 
 function fail(code: string, message: string, retry: Retry = "never", output?: Record<string, unknown>): StepResult {
   return { kind: "done", status: "failed", code, message, retry, ...(output ? { output } : {}) };
+}
+
+/** The most entries an `agent.task` keeps of what it did: a prompt, five reminders, and a turn and a read after each is 18. */
+const TASK_ACTIONS_MAX = 24;
+
+/** One thing an `agent.task` did, as its run page lists it under the step. */
+interface TaskAction {
+  what: "prompt" | "nudge" | "turn" | "read";
+  at: string;
+  /** `sent`; how the turn ended (a branch, or a failure's code); the outcome read, or `no-result`. */
+  outcome: string;
+  /** Why a read found no outcome: kept apart, so an outcome an author named `empty` is never read as a cause. */
+  reason?: TaskNoResult;
+}
+
+/**
+ * An `agent.task`'s progress, kept on its step's output while it runs (`WorkflowEngine.task`):
+ * which send it is on, the reminders it sent, its latest send and what it did.
+ */
+interface TaskState {
+  phase: "prompt" | "nudge" | "turn";
+  nudges: number;
+  /** When its latest prompt or reminder was sent, and when the engine read it delivered (ms). */
+  sentAt: string | null;
+  doneAt: number | null;
+  sawWork: boolean;
+  actions: TaskAction[];
+}
+
+function isTaskAction(value: unknown): value is TaskAction {
+  return isRecord(value) && typeof value.what === "string" && typeof value.at === "string" && typeof value.outcome === "string";
+}
+
+function taskState(output: Record<string, unknown> | null): TaskState {
+  const phase = output?.phase === "nudge" || output?.phase === "turn" ? output.phase : "prompt";
+  return {
+    phase,
+    nudges: typeof output?.nudges === "number" ? output.nudges : 0,
+    sentAt: typeof output?.sentAt === "string" ? output.sentAt : null,
+    doneAt: typeof output?.doneAt === "number" ? output.doneAt : null,
+    sawWork: output?.sawWork === true,
+    actions: Array.isArray(output?.actions) ? output.actions.filter(isTaskAction) : [],
+  };
+}
+
+function taskActions(actions: readonly TaskAction[], next: TaskAction): TaskAction[] {
+  return [...actions, next].slice(-TASK_ACTIONS_MAX);
+}
+
+/**
+ * A task's output: while it runs, its state; once it ends, what a later step reads. `sentAt`
+ * and `sessionKey` are what a later `agent.wait` counts the task's last send by (`lastSend`).
+ */
+function taskOutput(state: TaskState, path: string | null, session: HeldSession, final = false): Record<string, unknown> {
+  return {
+    ...(final ? { outcome: null } : { phase: state.phase, doneAt: state.doneAt, sawWork: state.sawWork }),
+    nudges: state.nudges,
+    sentAt: state.sentAt,
+    sessionKey: session.sessionKey,
+    path,
+    actions: state.actions,
+  };
+}
+
+/** What a read of the result file adds to the output: the outcome and what matched, or why there was none. */
+function taskReadOutput(reading: TaskReading): Record<string, unknown> {
+  const text = reading.text !== undefined ? { text: reading.text } : {};
+  if (reading.kind === "outcome") return { outcome: reading.outcome, value: reading.value, ...text };
+  return { outcome: null, reason: reading.reason, ...(reading.value !== undefined ? { value: reading.value } : {}), ...text };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1815,6 +1904,8 @@ export class WorkflowEngine {
         return this.waitAgent(run, definition, node, step);
       case "agent.answer":
         return this.answer(run, definition, node, step);
+      case TASK_TYPE:
+        return this.task(run, definition, node, step);
       case "session.screen":
         return this.sendToSession(run, definition, node, step, "screen", {});
       case "lease.release":
@@ -1874,8 +1965,8 @@ export class WorkflowEngine {
     return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}) };
   }
 
-  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error"): Promise<{ ok: true; value: string } | { ok: false; result: StepResult }> {
-    const rendered = renderTemplate(text, await this.context(run), { missing });
+  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task"> = {}): Promise<{ ok: true; value: string } | { ok: false; result: StepResult }> {
+    const rendered = renderTemplate(text, { ...(await this.context(run)), ...extra }, { missing });
     if (rendered.ok) return rendered;
     return { ok: false, result: fail(rendered.code, rendered.message) };
   }
@@ -2108,7 +2199,28 @@ export class WorkflowEngine {
   private async waitAgent(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
     const session = await this.held(run, definition, node);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
-    const deadline = this.deadline(step, node, WAIT_TIMEOUT_MS);
+    return this.awaitTurn(run, definition, node, step, session, {
+      last: () => this.lastSend(run, definition, session),
+      sawWork: step.output?.sawWork === true,
+      deadline: this.deadline(step, node, WAIT_TIMEOUT_MS),
+    });
+  }
+
+  /**
+   * One turn of the CLI in `session`: settled (`waitSettled`), or still under way. What an
+   * `agent.wait` does, and what an `agent.task` does after each prompt and reminder it sends.
+   * `last` is the latest request this step answers to (`lastSend`); `sawWork` whether this
+   * step has seen the CLI working since.
+   */
+  private async awaitTurn(
+    run: WorkflowRun,
+    definition: WorkflowDefinition,
+    node: WorkflowNode,
+    step: WorkflowStep,
+    session: HeldSession,
+    turn: { last: () => Promise<{ sentAt: number; doneAt: number } | null>; sawWork: boolean; deadline: Date },
+  ): Promise<StepResult> {
+    const deadline = turn.deadline;
     // Read before the view: a beat stored in between pairs this time with an older view.
     const receivedAt = this.deps.hosts.heartbeatReceivedAt(session.hostId);
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
@@ -2118,7 +2230,7 @@ export class WorkflowEngine {
     // ⚠ AN IDLE FROM BEFORE THE PROMPT IS NOT AN ANSWER. The last heartbeat may still
     // show the CLI idle from before the text went in; only a state entered after the
     // latest request this run sent to the session counts.
-    const last = await this.lastSend(run, definition, session);
+    const last = await turn.last();
     const sentAt = last?.sentAt ?? null;
     // ⚠ AND A READING THE SERVER HAD BEFORE THAT REQUEST FINISHED IS NOT ONE EITHER,
     // whatever it says. Both times are the server's. `since` is the agent's, in whole
@@ -2130,7 +2242,7 @@ export class WorkflowEngine {
     // Seen working since this step began: the next settled state is an answer, whatever
     // the host's clock says. `since` is the agent's clock, which may run behind the server's.
     // A view from before the CLI started may still say `shell`; only `busy` is work.
-    const sawWork = step.output?.sawWork === true || (afterSend && activity?.state === "busy");
+    const sawWork = turn.sawWork || (afterSend && activity?.state === "busy");
     const sinceSent = (): boolean => activity?.since !== undefined && sentAt !== null && activity.since >= Math.floor(sentAt / 1000);
     const fresh = (): boolean => {
       if (!activity || !afterSend) return false;
@@ -2210,6 +2322,137 @@ export class WorkflowEngine {
       if (Number.isFinite(at) && (latest === null || at > latest.sentAt)) latest = { sentAt: at, doneAt: Math.max(at, step.finishedAt?.getTime() ?? at) };
     }
     return latest;
+  }
+
+  /**
+   * An `agent.task`: one prompt, the turn it starts, and, when the node reads a result file,
+   * that file turned into an outcome; up to `nudges` reminders when the turn ends with none.
+   *
+   * ⚠ ONE ROW, NOT ONE PER ACTION. `pass` belongs to a repeat group, so the step keeps its own
+   * small state machine on its output (`TaskState`): sending the prompt, its turn, sending a
+   * reminder. Each send goes through `send` and `awaitDispatch`, each turn through `awaitTurn`,
+   * as `agent.prompt` and `agent.wait` do, so intervention, a question and an interrupted turn
+   * mean here what they mean there. What it did is a bounded list on the row (`actions`).
+   *
+   * ⚠ THE FILE'S CONTENT NEVER LEAVES THE OUTPUT. No audit row, notice, log line or failure
+   * message carries any of it: a failure names what was wrong with the file, never what is in it.
+   */
+  private async task(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+    const session = await this.held(run, definition, node);
+    if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
+    const deadline = this.deadline(step, node, TASK_TIMEOUT_MS);
+    const format = taskFormat(node.config);
+    const path = format ? taskResultPath(node.config, { runId: run.id, nodeId: node.id, pass: step.pass, attempt: step.attempt }) : null;
+    let state = taskState(step.output);
+    // The `wait` results this returns keep the state, and set the node's one time limit from the first.
+    const waiting = (result: StepResult): StepResult => (result.kind === "wait" ? { ...result, deadlineAt: deadline, output: taskOutput(state, path, session) } : result);
+    if (state.phase !== "turn") {
+      if (!step.dispatchId) {
+        if (state.phase === "prompt" && path !== null) {
+          const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
+          if (!this.deps.files || !(view.capabilities ?? []).includes("files")) {
+            return fail("TASK_RESULT_UNSUPPORTED", "This host's agent cannot read files, so the result file could not be read; update it from the dashboard");
+          }
+        }
+        const words = state.phase === "prompt" ? String(node.config.text ?? "") : typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT;
+        const rendered = await this.render(run, words, "error", path !== null ? { task: { resultPath: path } } : {});
+        if (!rendered.ok) return rendered.result;
+        if (Buffer.byteLength(rendered.value, "utf8") > DISPATCH_TEXT_MAX) {
+          return fail("TEXT_TOO_LONG", `A prompt is at most ${DISPATCH_TEXT_MAX} bytes once filled in`);
+        }
+        return waiting(await this.send(run, step, session, "send", { text: rendered.value, submit: true }));
+      }
+      const delivered = await this.awaitDispatch(run, step, session, "send");
+      // The one limit covers a send still under way as well as a turn.
+      if (delivered.kind === "wait" && deadline.getTime() <= this.now()) return fail("WAIT_TIMEOUT", "The task did not finish in time: its last prompt was still being sent");
+      if (delivered.kind !== "done" || delivered.status !== "succeeded") return waiting(delivered);
+      const sentAt = typeof delivered.output?.sentAt === "string" ? delivered.output.sentAt : this.date().toISOString();
+      state = {
+        ...state,
+        phase: "turn",
+        nudges: state.phase === "nudge" ? state.nudges + 1 : state.nudges,
+        sentAt,
+        doneAt: this.now(),
+        sawWork: false,
+        actions: taskActions(state.actions, { what: state.phase, at: sentAt, outcome: "sent" }),
+      };
+    }
+    const own = state.sentAt !== null ? { sentAt: Date.parse(state.sentAt), doneAt: state.doneAt ?? Date.parse(state.sentAt) } : null;
+    const ended = await this.awaitTurn(run, definition, node, step, session, { last: async () => own, sawWork: state.sawWork, deadline });
+    if (ended.kind === "wait") {
+      state = { ...state, sawWork: state.sawWork || ended.output?.sawWork === true };
+      return waiting(ended);
+    }
+    const settledAt = this.date().toISOString();
+    if (ended.kind !== "done" || ended.status !== "succeeded") {
+      if (ended.kind === "blocked") return ended;
+      state = { ...state, actions: taskActions(state.actions, { what: "turn", at: settledAt, outcome: ended.code ?? "failed" }) };
+      return { ...ended, output: { ...taskOutput(state, path, session, true), ...ended.output } };
+    }
+    const branch = ended.branch ?? "idle";
+    state = { ...state, actions: taskActions(state.actions, { what: "turn", at: settledAt, outcome: branch }) };
+    const turnOutput = ended.output ?? {};
+    // A question, an interrupted turn, a person's typing on its own branch: as the wait ends.
+    if (branch !== "idle" || path === null) return done("succeeded", { branch, output: { ...taskOutput(state, path, session, true), ...turnOutput } });
+    const reading = await this.readResult(run, session.hostId, path, node.config);
+    state = { ...state, actions: taskActions(state.actions, { what: "read", at: this.date().toISOString(), ...(reading.kind === "outcome" ? { outcome: reading.outcome } : { outcome: TASK_NO_RESULT, reason: reading.reason }) }) };
+    if (reading.kind === "outcome") {
+      return done("succeeded", { branch: reading.outcome, output: { ...taskOutput(state, path, session, true), ...turnOutput, ...taskReadOutput(reading) } });
+    }
+    // ⚠ NO REMINDER AFTER A PERSON TYPED. They are answering the CLI themselves, and the wait
+    // saw it after this task's last send; the agent reports whole seconds, as `waitSettled` reads.
+    const typedAt = typeof turnOutput.humanInputAt === "string" ? Date.parse(turnOutput.humanInputAt) : Number.NaN;
+    const typed = Number.isFinite(typedAt) && own !== null && typedAt + 1_000 > own.sentAt;
+    if (state.nudges < taskNudges(node.config) && !typed && deadline.getTime() > this.now()) {
+      // ⚠ THE REMINDER IS RECORDED BEFORE IT IS SENT, and the prompt's request is let go of in
+      // the same write: a loop that dies between the two sends the reminder on its next look,
+      // never the prompt again, and never a reminder it already counted.
+      state = { ...state, phase: "nudge" };
+      const moved = await this.repos.steps.update(
+        { id: step.id, status: "running" },
+        stepPatch({ dispatchId: null, output: taskOutput(state, path, session), updatedAt: this.date() }),
+      );
+      if (!moved.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
+      const words = await this.render(run, typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT, "error", { task: { resultPath: path } });
+      if (!words.ok) return words.result;
+      return waiting(await this.send(run, { ...step, dispatchId: null }, session, "send", { text: words.value, submit: true }));
+    }
+    return done("succeeded", { branch: TASK_NO_RESULT, output: { ...taskOutput(state, path, session, true), ...turnOutput, ...taskReadOutput(reading) } });
+  }
+
+  /**
+   * Reads a task's result file on the session's host. Every way of finding no answer is a
+   * reason (`TaskNoResult`), never a failure: the reminder, and the `no-result` branch after
+   * the last one, are how a task copes with a CLI that did not write it.
+   *
+   * ⚠ THE FOLDER IS LISTED BEFORE THE FILE IS OPENED. The listing says what is at the path
+   * without opening it: a folder, a link (which could point at any file in the home, an older
+   * answer included) and an empty entry are refused there, and a pipe, which an open would wait
+   * on, has no size. Only a regular file of 1 byte up to the cap is read.
+   */
+  private async readResult(run: WorkflowRun, hostId: string, path: string, config: Record<string, unknown>): Promise<TaskReading> {
+    const files = this.deps.files;
+    if (!files) return { kind: "none", reason: "unreadable" };
+    const cut = path.lastIndexOf("/");
+    const name = path.slice(cut + 1);
+    const cap = taskMaxBytes(config);
+    const none = (reason: TaskNoResult): TaskReading => ({ kind: "none", reason });
+    try {
+      const listing = await files.list(run.organizationId, hostId, path.slice(0, cut));
+      const entry = listing.error ? undefined : listing.entries.find((candidate) => candidate.name === name);
+      if (!entry) return none("missing");
+      if (entry.dir || entry.symlink) return none("not-file");
+      if (entry.size === 0) return none("empty");
+      if (entry.size > cap) return none("too-large");
+      const file = await files.read(run.organizationId, hostId, path);
+      if (file.error) return none("unreadable");
+      if (file.binary) return none("not-text");
+      if (file.bytes > cap) return none("too-large");
+      return taskReading(config, file.lines, file.truncated);
+    } catch (error: unknown) {
+      if (!(error instanceof AppException)) throw error;
+      return none("unreadable");
+    }
   }
 
   private async releaseLease(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<StepResult> {

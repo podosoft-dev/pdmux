@@ -51,7 +51,8 @@ whether a laptop should act on hosts unattended is a decision of its own.
 - **Exactly one trigger, and it is the root.** Every other node is reachable from it, or from the
   clean-up's entry (§5.3), the one other root a definition may have.
 - **Edges carry `when`**: `success`, `failure`, or a branch of the source node (`idle`/`waiting`/
-  `interrupted`/`intervened` for `agent.wait`, `true`/`false` for `condition`, an option id for `approval`).
+  `interrupted`/`intervened` for `agent.wait`, `true`/`false` for `condition`, an option id for `approval`,
+  an outcome or `no-result` for `agent.task`).
 - **Nodes may set** `timeoutMs`, `retry: { attempts, delayMs }` and `onError: "stop" | "continue"`.
 - **Default branches** (`defaults`) say where a step goes on a branch it draws no edge for, so one
   "blocked" step can take every failure without an edge from each step:
@@ -108,6 +109,7 @@ fills in a form for it.
 | `agent.prompt` | pastes `text` (a template, at most 4084 bytes once filled in) and submits it | `textBytes`, `sentAt` |
 | `agent.answer` | answers what the CLI asks on the session (a question with choices, a plan to approve, a permission) under the run's lease, as `agent.prompt` sends a prompt (recipes below). `choice` n (1 to 8) presses Down n−1 times and Enter; with `text`, the text is typed on that option's row and Enter follows it instead. A list of up to 4 numbers answers one question each and then presses Enter once more on the dialog's submit row; it takes no `text`, and the definition is refused (`ANSWER_TOO_MANY_KEYS`) when it would press more than 32 keys (`[8, 8, 8, 8]` is 33). `keys` presses up to 32 named keys in order (`enter`, `escape`, `tab`, `backtab`, the arrows, `space`, `backspace`, `ctrl-c`, the digits, `y`, `n`), then types `text` if the CLI still asks the same thing. A choice and keys together are refused. `submit` presses Enter after the text and is on when there is text. The agent answers `NOT_WAITING` when the CLI is not asking anything and `KEYS_NO_EFFECT` when the keys changed nothing; both fail the step. `NOT_WAITING` pressed nothing and follows the node's `retry`; `KEYS_NO_EFFECT` pressed the keys and is never retried, whatever `retry` says, nor is `KEYS_TEXT_UNWRITTEN` (the keys answered the question before the text could be typed: the keys stay pressed, the text was not written; send it in a following `agent.prompt`), and an answer that does not come back in time makes the step `needs-attention` (§5, Retries). Needs agent 0.1.47 or newer (`AGENT_TOO_OLD`). `timeoutSec` bounds the agent's wait for the CLI to move (60 s by default) | `state` (what the CLI did next), `sentAt` |
 | `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent to that session (a start, a prompt or an answer; requests to the run's other sessions on the same host do not count). It reads only what the server received from the host after that request finished: the host reports activity times in whole seconds on its own clock, so a CLI that went idle in the second of the request could otherwise pass for the answer while the new turn was still running. After an API restart the wait takes the host's next heartbeat. A turn that ended without finishing (`ended` is `interrupt`, as after Escape or a rejected plan, or `failure`) follows `interrupted` if that branch exists, and otherwise fails the step with `AGENT_TURN_INTERRUPTED` or `AGENT_TURN_FAILED`. An ending counts only when the CLI went idle at or after the run's last request to that session or, when the run sent it nothing, after the wait began: a CLI idle since an older interrupted turn reads as plain `idle`, with `ended` null. When a person typed into the session after the run last sent to it, the wait follows `intervened` if that branch exists, which lets the run send to the session again (§4), and otherwise succeeds as before; either way `humanInputAt` is in the output | `state`, `since`, `model`; `ask`, what the CLI asks as its hooks reported it (`kind`, `tool`, `text`, `path`, `questions` with their `options`, `truncated`), or null; `ended`, how its last turn ended (`stop`, `interrupt`, `failure`), or null; `humanInputAt`, when a person last typed into the session (ISO time), or null |
+| `agent.task` | sends one prompt, waits for the turn as `agent.wait` does and, with `result`, reads the file the CLI wrote and follows the outcome it names; see 3.6 | `outcome`, `value`, `reason`, `path`, `nudges`, `sentAt`, `sessionKey`, `actions`; `text` with `keepText` |
 | `session.screen` | reads the session's screen | `lines` |
 | `lease.release` | gives the session back | `released` |
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
@@ -352,6 +354,127 @@ acceptable. It runs the Claude Code CLI once, headless, on a host and reads its 
   question) and, when set, `--model`. They are the ones Claude Code 2.1.345 lists in
   `claude --help`, and the flags and the answer's fields were checked against a real run of
   Claude Code 2.1.345 on 2026-12-13.
+
+### 3.6 Giving the CLI a task: `agent.task`
+
+One step for "ask the coding CLI to do something and tell me how it went". It sends a prompt to
+the session, waits for that turn to end, reads a short result file the CLI writes, and branches
+on what the file says. It is `agent.prompt` and `agent.wait` run as one: the same send, lease and
+delivery, and the same rules for when a turn has ended (only after its own send; `waiting` only
+with that branch drawn; `interrupted`; `intervened` when a person typed).
+
+- **Config.** `session` and `text`, the prompt (a template; at most 4084 bytes once filled in).
+  `result`: `line` reads the file's first line, `json` reads one field (`field`, a dot path such
+  as `status` or `result.state`, at most 8 parts). Without `result` the step only waits for the
+  turn, and the result settings below are refused (`TASK_RESULT_UNSET`).
+- **Outcomes.** `outcomes`: 1 to 8 of `{ name, pattern }`. A name is lowercase letters, digits and
+  `-`, starts with a letter, is at most 32 characters, and is not a branch the step already has
+  (`success`, `failure`, `no-result`, `idle`, `waiting`, `interrupted`, `intervened`;
+  `TASK_OUTCOME_NAME`). A pattern is a regular expression, matched against the first line (a
+  leading byte order mark dropped) or the field's value (a string, number or `true`/`false`), cut to
+  200 characters. They are tried in order and **the first match wins**. So that a pattern cannot
+  run for long, it is checked when the workflow is saved (`TASK_PATTERN_INVALID`): 1 to 200
+  characters, no back-reference, no repeated group that holds a repeat or a choice, such as
+  `(a+)+` or `(a|aa)*`, and at most 3 repeats.
+- **The result file.** The step names it, not the author:
+  `<folder>/<run id>/<step id>-p<pass>-a<attempt>.txt` (`.json` for a JSON result). It is relative
+  to the home folder of the account the agent runs as, and new for every run, step, pass of a
+  repeat group and try, so a file left by an earlier try is never read. `folder` defaults to
+  `.cache/pdmux-tasks`. It must stay inside the home folder, and it cannot be the agent's own state
+  or cache folder (`.local/state/pdmux`, `.cache/pdmux`; `TASK_FOLDER_INVALID`). The prompt and the reminder
+  read the path as `{{ task.resultPath }}`. A task with a result must name it in its prompt
+  (`TASK_PATH_UNNAMED`), and no other template can read it (`TEMPLATE_TASK_OUTSIDE`).
+- **What the CLI must do.** Create the folder and write the file. A CLI that asks before
+  writing outside its working folder asks here too, so allow that folder or start the CLI with a
+  permission mode that does. pdmux never deletes these files.
+- **Reading it.** When the turn ends with the CLI idle, the step reads the file through the
+  host agent's file read (the agent's `files` capability; without it the step fails with
+  `TASK_RESULT_UNSUPPORTED` before sending anything). It lists the folder first and opens only a
+  regular, non-empty file no larger than `maxBytes` (1,024 to 65,536, default 16,384).
+- **No result** is a reason, never an error: `missing`, `not-file` (a folder or a link), `empty`,
+  `too-large`, `unreadable` (the host refused or could not read it), `not-text`, `not-json`,
+  `no-field`, `no-match`.
+- **Reminders.** When the turn ended with no outcome, the step sends `nudge` and waits again, up to
+  `nudges` times (0 to 5, default 1); then it follows `no-result`. The default reminder asks the CLI
+  to write the file now and to create its folder. The editor starts a new task with that text in
+  the editor's language. No reminder is sent while the CLI asks something: the step ends on `waiting` when that
+  branch is drawn, as a wait does. None is sent after a person typed: the step follows `intervened`
+  when that branch is drawn, and otherwise still reads the file, with no reminder after it.
+- **Branches.** The outcomes, `no-result`, `waiting`, `interrupted` and `intervened`, beside
+  `success` and `failure`. Without `result`: `idle` and the three wait branches.
+- **One time limit.** `timeoutMs` covers the whole step, every send, turn and reminder included,
+  and defaults to one hour. An `agent.wait` gives one turn 30 minutes; a task has no separate limit
+  per turn, so set its time limit for all the turns it may take. When it runs out the step fails
+  with `WAIT_TIMEOUT`.
+- **Output.** `outcome` (or null), `value` (the line that matched, cut to 200 characters, or the
+  field's value; on `no-match`, what matched nothing), `reason` when there was no outcome, `path`,
+  `nudges`, and `sentAt` and `sessionKey` for the next `agent.wait`. With `keepText: true`, `text` is
+  the file's text cut to 4,000 characters for later templates. `actions` lists what the step did
+  (at most 24: `what` is `prompt`, `nudge`, `turn` or `read`, with `at`, `outcome` and, for a read
+  that found nothing, `reason`). Text is cut between characters, never inside one, and a NUL or a
+  broken character is never stored.
+- **What stays on the step.** The file's words are kept on the step's output only, like a
+  command's output: never in the audit trail, a log or a notification. A later step that puts
+  `{{ nodes.<id>.output.value }}` in a notification sends it there itself.
+- **Changing a run.** Trying it again starts the step over, with a new attempt and so a new file.
+  Continuing from it (§5.2) treats it as any step that sends to a session.
+- **Limits.** JSON is read through the agent's text read, which cuts a line at 500 bytes and a
+  file at 4,000 lines or 256,000 bytes; JSON that was cut is `not-json`, so keep it short. A named
+  pipe lists as an empty file and is never opened. The folder is listed before the file is read,
+  so a file that grows past `maxBytes` in between is `too-large`.
+- **On screen.** The editor's add menu has it. Its panel puts the result settings and the reminders
+  under their own headings and edits the outcomes as rows. Its card shows each outcome as a branch,
+  by its name. On a run, the timeline lists what the task did under its one line, and its panel says
+  what it came to in a sentence.
+
+**Worked example: fix a failing test, try up to three times, hand over when it does not settle.**
+The CLI writes `DONE`, `BLOCKED` or `REVIEW` on the first line of its result file. `REVIEW` goes
+round again for another try; after the third, the group ends `exhausted`.
+
+```json
+{
+  "schema": "pdmux.workflow/v1",
+  "name": "Fix a failing test",
+  "inputs": [{ "key": "test", "label": "Test", "type": "text", "required": true }],
+  "nodes": [
+    { "id": "start", "type": "trigger.manual", "config": {}, "position": { "x": 0, "y": 0 } },
+    { "id": "pick", "type": "session.pick", "config": { "want": "idle", "program": "claude" }, "position": { "x": 0, "y": 128 } },
+    { "id": "tries", "type": "repeat", "config": { "max": 3 }, "position": { "x": -16, "y": 256 } },
+    { "id": "work", "type": "agent.task", "group": "tries",
+      "config": {
+        "session": "pick",
+        "text": "Make {{ inputs.test }} pass (try {{ repeat.tries.pass }} of {{ repeat.tries.max }}). When you stop, write one word on the first line of {{ task.resultPath }}: DONE if the test passes, REVIEW if you want another look at your change, BLOCKED if you cannot go on, with the reason after the word.",
+        "result": "line",
+        "outcomes": [
+          { "name": "done", "pattern": "^DONE\\b" },
+          { "name": "blocked", "pattern": "^BLOCKED\\b" },
+          { "name": "review", "pattern": "^REVIEW\\b" }
+        ],
+        "nudges": 1
+      },
+      "timeoutMs": 2700000,
+      "position": { "x": 0, "y": 296 } },
+    { "id": "ship", "type": "agent.prompt", "config": { "session": "pick", "text": "Commit the fix with a short message." }, "position": { "x": 0, "y": 488 } },
+    { "id": "person", "type": "handoff", "config": { "message": "The test still fails after {{ repeat.tries.pass }} tries. The run page shows what the CLI wrote." }, "position": { "x": 288, "y": 488 } }
+  ],
+  "edges": [
+    { "id": "e1", "from": "start", "to": "pick", "when": "success" },
+    { "id": "e2", "from": "pick", "to": "tries", "when": "success" },
+    { "id": "e3", "from": "work", "to": "tries", "when": "review" },
+    { "id": "e4", "from": "tries", "to": "ship", "when": "done" },
+    { "id": "e5", "from": "tries", "to": "person", "when": "blocked" },
+    { "id": "e6", "from": "tries", "to": "person", "when": "no-result" },
+    { "id": "e7", "from": "tries", "to": "person", "when": "exhausted" }
+  ],
+  "defaults": { "any": { "failure": "person" } }
+}
+```
+
+`done` and `blocked` have no line inside the frame, so they end the group with that branch, and
+the group's own lines take them. `review` is "again". A CLI that never writes the file is
+reminded once per try, then the group ends `no-result`. Each try writes its own file
+(`work-p1-a1.txt`, `work-p2-a1.txt`, …), so a `REVIEW` left by the first try is never read as the
+second's answer.
 
 ## 4. Choosing a session
 

@@ -2010,7 +2010,14 @@
       "defaultJudgeNo": "No",
       "choiceDescription": "When to pick this answer",
       "addChoice": "Add answer",
-      "removeChoice": "Remove answer {label}"
+      "removeChoice": "Remove answer {label}",
+      "outcomeName": "Outcome name",
+      "outcomePattern": "Pattern",
+      "addOutcome": "Add an outcome",
+      "removeOutcome": "Remove {name}",
+      "taskResult": "Result",
+      "taskNudges": "Reminders",
+      "defaultTaskNudge": "Write the result of your task to {{ task.resultPath }} now, as the task asked. Create its folder if it is missing."
     },
     "fieldHints": {
       "keepFree": "Counts only sessions that allow automated input and are free right now. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. Sessions that do not allow automated input are never picked and never counted.",
@@ -2128,6 +2135,10 @@
         "failed": "The run failed",
         "cancelled": "The run was cancelled",
         "both": "The run failed or was cancelled"
+      },
+      "result": {
+        "line": "Read its first line",
+        "json": "Read a JSON field"
       }
     },
     "typeFields": {
@@ -2141,6 +2152,17 @@
       "cleanup.start": {
         "when": "Runs after",
         "timeoutSec": "Time limit for the whole clean-up (seconds)"
+      },
+      "agent.task": {
+        "text": "Task prompt",
+        "result": "Result file",
+        "field": "JSON field",
+        "outcomes": "Outcomes",
+        "keepText": "Let later steps read the file's text",
+        "nudges": "Reminders",
+        "nudge": "Reminder text",
+        "folder": "Folder for result files",
+        "maxBytes": "Largest file it reads (bytes)"
       }
     },
     "conditions": {
@@ -2155,7 +2177,8 @@
       "found": "When found",
       "none": "When there is none",
       "done": "When done",
-      "exhausted": "When out of passes"
+      "exhausted": "When out of passes",
+      "no-result": "When there is no result"
     },
     "nodeTypes": {
       "trigger.manual": {
@@ -2249,6 +2272,10 @@
       "repeat": {
         "label": "Repeat",
         "description": "Runs the steps in its frame again, up to the most passes you set. An edge from a step inside back to the frame starts the next pass."
+      },
+      "agent.task": {
+        "label": "Give the CLI a task",
+        "description": "Sends one prompt, waits for the turn to end and reads the result file the CLI writes. Each outcome it can name is a branch; with no result it reminds the CLI, then follows No result."
       }
     },
     "issues": {
@@ -2310,7 +2337,13 @@
       "REPEAT_EMPTY": "A repeat group needs at least one step inside.",
       "REPEAT_ENTRY": "A repeat group starts every pass at one step: exactly one step inside must have nothing inside leading to it.",
       "REPEAT_IN_CLEANUP": "A clean-up cannot run a repeat group.",
-      "TEMPLATE_UNKNOWN_REPEAT": "A repeat group's pass is read only inside the group or after it."
+      "TEMPLATE_UNKNOWN_REPEAT": "A repeat group's pass is read only inside the group or after it.",
+      "TASK_OUTCOME_NAME": "An outcome's name starts with a lowercase letter and holds lowercase letters, digits and dashes. It cannot be a branch every task has, such as no-result or idle.",
+      "TASK_PATTERN_INVALID": "This pattern cannot be used: it is not a regular expression, it is too long, or matching it could take too long (a repeated group with a repeat or a choice inside, a back-reference, or more than 3 repeats).",
+      "TASK_RESULT_UNSET": "This setting is for a task that reads a result file. Choose how the result is read first, or clear it.",
+      "TASK_FOLDER_INVALID": "The folder must be inside the home folder, and cannot be one of the agent's own folders.",
+      "TASK_PATH_UNNAMED": "Name {{ task.resultPath }} in the prompt, so the CLI knows where to write its result.",
+      "TEMPLATE_TASK_OUTSIDE": "{{ task.resultPath }} is read only in the prompt and the reminder of a task that reads a result file."
     },
     "settings": {
       "general": "General",
@@ -2581,7 +2614,37 @@
         "stopped": "The clean-up was stopped."
       },
       "passOf": "Pass {pass} of {max}",
-      "passLabel": "Pass {pass}"
+      "passLabel": "Pass {pass}",
+      "task": {
+        "actions": "What the task did",
+        "promptSent": "Prompt sent",
+        "nudgeSent": "Reminder sent",
+        "turn": {
+          "idle": "The turn ended",
+          "waiting": "The CLI asked something",
+          "interrupted": "The turn was interrupted",
+          "intervened": "A person typed"
+        },
+        "turnFailed": "The turn did not finish ({code})",
+        "readOutcome": "Result read: {outcome}",
+        "readNone": "No result: {reason}",
+        "outcome": "Outcome: {outcome}.",
+        "outcomeMatched": "Outcome: {outcome}, from “{value}”.",
+        "noResult": "No result: {reason}.",
+        "afterNudges": "Reminders sent: {count}.",
+        "reasons": {
+          "missing": "the file was not there",
+          "not-file": "it is a folder or a link, not a file",
+          "empty": "the file was empty",
+          "too-large": "the file is larger than the limit",
+          "unreadable": "the host could not read it",
+          "not-text": "the file is not text",
+          "not-json": "the file is not JSON",
+          "no-field": "the JSON has no such field",
+          "no-match": "no outcome matched",
+          "unknown": "the reason was not recorded"
+        }
+      }
     },
     "session": {
       "view": "View terminal",
@@ -2692,7 +2755,20 @@
     },
     "search": "Find a workflow",
     "noMatch": "No workflow matches.",
-    "canvasLoading": "Drawing the graph…"
+    "canvasLoading": "Drawing the graph…",
+    "typeFieldHints": {
+      "agent.task": {
+        "text": "Say what to do and where to write the result: name {{ task.resultPath }}, the file this try writes to, and the words for its first line. For example: when you are done, write DONE, BLOCKED or REVIEW on the first line of {{ task.resultPath }}.",
+        "result": "Not set: the step only waits for the turn to end, as Wait for the CLI does. Set: it reads the file the CLI wrote, and each outcome is a branch.",
+        "field": "A dot path such as status or result.state. The outcomes are matched against its value.",
+        "outcomes": "Read in order: the first whose pattern matches the first line (or the field) is the branch. A name is lowercase letters, digits and dashes; a pattern is a regular expression, matched against at most 200 characters.",
+        "keepText": "Off: later steps read only the outcome and what matched. On: they can also read the file's text, up to 4,000 characters.",
+        "nudges": "When the turn ends with no outcome, the step sends the reminder and waits again, this many times, then follows No result. Never while the CLI is asking something, or after a person typed. The step's time limit covers every turn and reminder; left empty, it is one hour.",
+        "nudge": "Name {{ task.resultPath }}, so the CLI knows where to write.",
+        "folder": "Inside the home folder of the account the agent runs as; left empty, .cache/pdmux-tasks. Every try writes a new file there, and pdmux does not delete them.",
+        "maxBytes": "A larger file is not read and counts as no result. 1,024 to 65,536; left empty, 16,384."
+      }
+    }
   },
   "notifyEvents": {
     "tab": "pdmux events",

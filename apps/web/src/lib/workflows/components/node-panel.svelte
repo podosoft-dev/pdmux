@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { CLEANUP_ENTRY_TYPE, isTriggerType, REPEAT_TYPE, type WorkflowNode } from "@pdmux/core";
+  import { CLEANUP_ENTRY_TYPE, isTriggerType, REPEAT_TYPE, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -310,6 +310,41 @@
     setField("choices", judgeChoicesOf(node.config.choices).filter((_, at) => at !== index));
   }
 
+  /** A task's outcome as the form edits it: the branch's name, and the pattern its result is matched by. */
+  type OutcomeRow = { name: string; pattern: string };
+  function outcomesOf(value: unknown): OutcomeRow[] {
+    if (!Array.isArray(value)) return [];
+    return value.map((outcome) => {
+      const record = outcome !== null && typeof outcome === "object" ? (outcome as Record<string, unknown>) : {};
+      return { name: text(record.name), pattern: text(record.pattern) };
+    });
+  }
+
+  function setOutcome(index: number, part: keyof OutcomeRow, value: string): void {
+    if (!node) return;
+    setField("outcomes", outcomesOf(node.config.outcomes).map((row, at) => (at === index ? { ...row, [part]: value } : row)));
+  }
+
+  function addOutcome(): void {
+    if (!node) return;
+    const rows = outcomesOf(node.config.outcomes);
+    const taken = new Set(rows.map((row) => row.name));
+    let n = rows.length + 1;
+    while (taken.has(`outcome${n}`)) n++;
+    // The pattern starts empty: the save names it as the problem, where a guess would match the wrong line.
+    setField("outcomes", [...rows, { name: `outcome${n}`, pattern: "" }]);
+  }
+
+  function removeOutcome(index: number): void {
+    if (!node) return;
+    setField("outcomes", outcomesOf(node.config.outcomes).filter((_, at) => at !== index));
+  }
+
+  /** The headings a task's long form is read by: what it reads back, and how it reminds. */
+  const SECTIONS: Readonly<Record<string, Readonly<Record<string, "taskResult" | "taskNudges">>>> = {
+    [TASK_TYPE]: { result: "taskResult", nudges: "taskNudges" },
+  };
+
   function toggleHost(id: string, on: boolean): void {
     if (!node) return;
     const current = Array.isArray(node.config.hostIds) ? node.config.hostIds.map(String) : [];
@@ -319,7 +354,7 @@
 
 {#snippet hint(spec: FieldSpec)}
   {@const constraint = constraintText(spec.field, copy)}
-  {@const explained = (copy.fieldHints as Record<string, string>)[spec.name]}
+  {@const explained = (copy.typeFieldHints as Record<string, Record<string, string> | undefined>)[node?.type ?? ""]?.[spec.name] ?? (copy.fieldHints as Record<string, string>)[spec.name]}
   {#if explained}
     <p class="text-muted-foreground text-xs" data-testid="workflow-field-hint">{explained}</p>
   {/if}
@@ -509,6 +544,25 @@
         <Button variant="outline" size="sm" class="tap-target w-fit" onclick={addChoice}><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addChoice}</Button>
       {/if}
     </div>
+  {:else if spec.widget === "outcomes"}
+    <!-- In order: the first outcome whose pattern matches is the branch the task takes. -->
+    {@const rows = outcomesOf(value)}
+    <div class="grid gap-2" data-testid="workflow-outcomes">
+      {#each rows as row, index (index)}
+        <div class="flex min-w-0 items-center gap-2" data-testid="workflow-outcome-row">
+          <Input class="tap-target min-w-0 flex-1 basis-0 font-mono text-xs" aria-label={copy.sheet.outcomeName} value={row.name} disabled={!editable} oninput={(event) => setOutcome(index, "name", event.currentTarget.value)} data-testid="workflow-outcome-name" />
+          <Input class="tap-target min-w-0 flex-[2] basis-0 font-mono text-xs" aria-label={copy.sheet.outcomePattern} placeholder={copy.sheet.outcomePattern} value={row.pattern} disabled={!editable} oninput={(event) => setOutcome(index, "pattern", event.currentTarget.value)} data-testid="workflow-outcome-pattern" />
+          {#if editable}
+            <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(copy.sheet.removeOutcome, { name: row.name })} onclick={() => removeOutcome(index)} data-testid="workflow-outcome-remove">
+              <XIcon class="size-4" aria-hidden="true" />
+            </Button>
+          {/if}
+        </div>
+      {/each}
+      {#if editable && rows.length < TASK_OUTCOMES_MAX}
+        <Button variant="outline" size="sm" class="tap-target w-fit" onclick={addOutcome} data-testid="workflow-outcome-add"><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addOutcome}</Button>
+      {/if}
+    </div>
   {:else if spec.widget === "localized"}
     <!--
       The approval's (or the hand-over's) words in other languages: what a reader of that language
@@ -614,6 +668,8 @@
         </div>
         {#each fields as spec (spec.name)}
           {@const issues = fieldProblems(spec.name)}
+          {@const section = SECTIONS[node.type]?.[spec.name]}
+          {#if section}<h3 class="text-muted-foreground border-t pt-4 text-xs font-medium uppercase" data-testid="workflow-field-section" data-section={section}>{copy.sheet[section]}</h3>{/if}
           <div class="grid gap-1.5" data-testid="workflow-field" data-field={spec.name} data-invalid={issues.length > 0}>
             <!-- The schedule editor labels its own controls; a second label above "Repeats" read as a stutter. -->
             {#if spec.widget === "localized"}

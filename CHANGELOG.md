@@ -33,6 +33,10 @@
   links as one when the two halves put together are a file: hovering either row underlines both
   and a click opens it once. The halves are asked about as before, and ordinary wrapped text asks
   for nothing extra.
+- A workflow can give the coding CLI a task in one step: `agent.task` sends a prompt, waits for
+  the turn, reads the result file it names (`{{ task.resultPath }}`, new for every try) and follows
+  the outcome its first line or a JSON field matches, reminding the CLI up to `nudges` times before
+  `no-result`.
 - A workflow can run steps again: a `repeat` node frames them (each step in it names the group)
   and runs them up to `max` passes (1 to 10). An edge from a step inside to the frame is "again";
   the group ends `done` when a pass runs its course, `exhausted` after the last pass, or with the

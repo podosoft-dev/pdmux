@@ -20,6 +20,10 @@ import {
   hostInWorkflowScope,
   installedPrograms,
   sessionNodeOf,
+  TASK_RESULT_FIELDS,
+  TASK_TYPE,
+  taskFormat,
+  taskOutcomes,
   WORKFLOW_NODE_TYPES,
   type WorkflowDefinition,
   type WorkflowField,
@@ -33,7 +37,7 @@ import type { Messages } from "#lib/i18n/messages.js";
 import { issueField } from "./graph";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes";
 
 export interface FieldSpec {
   name: string;
@@ -86,6 +90,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
       return "localized";
     case "choices":
       return "choices";
+    case "taskOutcomes":
+      return "outcomes";
   }
 }
 
@@ -95,8 +101,17 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
  */
 const DERIVED_FIELDS: Readonly<Record<string, readonly string[]>> = { "trigger.schedule": ["timezone"] };
 
-/** Fields that mean nothing for the node's other settings: an event trigger's program, for an event about no program. */
+/**
+ * Fields that mean nothing for the node's other settings: an event trigger's program, for an
+ * event about no program; a task's outcomes and reminders, for a task that reads no result
+ * file, and its JSON field, for a result read by its first line.
+ */
 function inapplicable(type: string, name: string, config: Record<string, unknown>): boolean {
+  if (type === TASK_TYPE) {
+    const format = taskFormat(config);
+    if (name === "field") return format !== "json";
+    return format === null && (TASK_RESULT_FIELDS as readonly string[]).includes(name);
+  }
   return type === "trigger.event" && name === "program" && !eventNamesProgram(config.event);
 }
 
@@ -393,6 +408,8 @@ export function edgeConditionLabel(source: Pick<WorkflowNode, "type" | "config">
       if (id === when && typeof label === "string" && label.trim().length > 0) return approvalOptionLabel(option, locale).trim();
     }
   }
+  // A task's outcome is a name its author chose, and reads as that name: `done` is not a repeat group's "when done".
+  if (source?.type === TASK_TYPE && taskOutcomes(source.config).some((outcome) => outcome.name === when)) return when;
   if (source?.type === "agent.judge" && Array.isArray(source.config.choices) && when !== "success" && when !== "failure") {
     const choice = (source.config.choices as unknown[]).find((candidate) => typeof candidate === "object" && candidate !== null && (candidate as { id?: unknown }).id === when);
     if (choice) return approvalOptionLabel(choice, locale).trim() || when;
@@ -414,6 +431,7 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
     case "agent.start":
       return [text(config.program), text(config.model), text(config.effort)].filter(Boolean).join(" · ");
     case "agent.prompt":
+    case TASK_TYPE:
       return text(config.text).replace(/\s+/g, " ");
     case "agent.answer":
       return [choicesText(config.choice) ? `#${choicesText(config.choice)}` : answerKeys(config).join(" "), text(config.text).replace(/\s+/g, " ")].filter(Boolean).join(" · ");
