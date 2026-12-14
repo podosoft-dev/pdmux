@@ -26,6 +26,13 @@ jobs:
         with:
           bun-version: 1.4.4
 
+      # `tools tests` below checks the selector's Go package graph against `go list`.
+      # Without Go that test fails by design: it is not skipped to make this job green.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+
       - run: bun ci
 
       # The packages are built first because the apps consume their compiled

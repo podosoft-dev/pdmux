@@ -175,6 +175,7 @@ release faster: the next speed-up has to shorten both the macOS Intel path and t
   when file modes matter, and a relative download path when Windows runners extract it.
 - **Reuse cache keys instead of adding new ones.** The repository's Actions cache holds about 7 GB
   of its 10 GB limit, mostly image build layers. A new key family evicts older entries.
+- **A change is not a release.** `tools/affected-tests.mjs` picks the tests a change can break for the local loop, but CI and the release still run everything: `verify`, the agent jobs and the full release proof do not use it.
 - **One workflow per proof.** Do not run the same steps twice on the same commit under two names.
 - **Pull-request workflows cancel superseded runs.** A workflow that `release.yml` calls must never
   be cancellable from outside its own run.

@@ -207,6 +207,13 @@ Which specs cover which change is decided by where the change lands: a component
 the agent, and one Playwright file for a screen. The `[TC-…]` tag in a test title is what
 ties it back to the requirement it was written for.
 
+`tools/affected-tests.mjs` makes that choice from the diff: `bun tools/affected-tests.mjs
+--base origin/main` prints the unit workspaces, Go packages, preflight gates and e2e spec files
+the change can break, `--run unit|go|gates|e2e|all` runs them in preflight's order, and
+`--e2e-args` prints the Playwright arguments. When it says `full` or lists a file as `unmapped`,
+it is telling you it does not know and selected more. See "Run what a change touches" in
+`tests/README.md`.
+
 **Treat work that runs for about ten minutes or more as a defect to measure, not a wait.**
 This covers a workflow run, a release, and a local sweep. Measure per-step times first
 (`gh run view <id> --json jobs`), shorten the critical path without dropping anything the

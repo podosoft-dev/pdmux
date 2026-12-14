@@ -22,6 +22,40 @@ project; `*.ui.spec.ts` run in the chromium `ui` project; `*.mobile.spec.ts` run
 in the `ui-mobile` project (Pixel 7) from `playwright.projects.cjs`, and
 `PDMUX_WEBKIT=1` adds `ui-mobile-webkit` (iPhone 14).
 
+## Run what a change touches
+
+`tools/affected-tests.mjs` says which tests a change needs, so a change is verified by the
+tests that cover it and the whole suite stays for a release. It reads what the repository
+already knows (workspace dependencies, `go list`, the `[TC-AREA-NNN]` tags and imports of the
+specs, the files a test reads by path) and takes the rest from `tools/affected-tests.rules.json`,
+which maps source paths to the areas of the tags. A new spec is found without touching the rules.
+
+```bash
+bun tools/affected-tests.mjs --base origin/main              # the plan for this branch, uncommitted files included
+bun tools/affected-tests.mjs --base origin/main --run unit   # run it: unit | go | gates | e2e | all, in preflight's order
+cd tests && E2E_BASE_URL=http://pdmux.localhost bun run-e2e.ts $(bun ../tools/affected-tests.mjs --base origin/main --e2e-args)
+```
+
+`--files <paths...>` plans explicit paths and `--json` prints the plan as data. The plan lists
+the unit workspaces (everything that depends on a changed one), the Go packages (and every
+package that imports them), the preflight gates a path can break, and the spec files.
+
+- **full** means a path with global reach changed (the protocol contract, a shell stylesheet,
+  the lockfile, the container and PodoKit configuration, auth and layout defaults, the
+  e2e harness), so the whole category runs. The plan names the file that caused it, and
+  `--e2e-args` prints nothing, which means the whole suite.
+- **unmapped** means no rule knows a changed file. The selection is widened to everything of
+  its kind and the file is listed so a rule can be added. A test keeps the number of unmapped
+  tracked files at zero.
+- Nothing is skipped for looking small: a comment can be a directive (`//go:build`,
+  `// @vitest-environment`), so only a documentation file selects the audit alone, and only
+  an i18n catalogue that gained keys is exempt. A deleted or renamed file selects everything
+  that could read it, because the literal that names it no longer resolves.
+- A setup file's imports select the whole browser set, and a run that leaves a selected part out
+  (for example e2e without `E2E_BASE_URL`) exits non-zero and names it on the last line;
+  `--allow-skipped` accepts that.
+- `--run e2e` needs `E2E_BASE_URL` and never guesses a stack. A release still runs everything.
+
 ## Workers and exclusive tests
 
 The suite runs on one worker unless `E2E_WORKERS` says otherwise. For the whole
