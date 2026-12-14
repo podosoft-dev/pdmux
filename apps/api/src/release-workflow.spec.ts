@@ -212,6 +212,20 @@ describe("release workflow", () => {
     }
   });
 
+  test("[TC-PDDESKTOP-060] the release body is the changelog section plus the macOS text, from a file", () => {
+    const steps = (YAML.parse(workflow) as { jobs: { publish: { steps: { name?: string; run?: string; with?: Record<string, unknown> }[] } } }).jobs.publish.steps;
+    const names = steps.map(step => step.name);
+    const write = names.indexOf("Write the release body");
+    const attach = names.indexOf("Attach release artifacts");
+    expect(write).toBeGreaterThan(-1);
+    expect(write).toBeLessThan(attach);
+    expect(steps[write]?.run).toContain("tools/release-notes.mjs");
+    expect(steps[write]?.run).toContain("Developer ID signing and Apple notarization");
+    expect(steps[attach]?.with?.body_path).toBe("/tmp/release-body.md");
+    expect(steps[attach]?.with?.body).toBeUndefined();
+    expect(steps[attach]?.with?.generate_release_notes).toBe(true);
+  });
+
   // GitHub's implicit `success()` on a job looks at every ancestor, not only the jobs in
   // its own `needs`. A release passes `agent_artifact`, so desktop's `agent` job is
   // skipped and `package` runs through its own `!cancelled()` condition; a verifier
