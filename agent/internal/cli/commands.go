@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/config"
+	"github.com/podosoft-dev/pdmux/agent/internal/local"
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/session"
 	"github.com/podosoft-dev/pdmux/agent/internal/state"
@@ -112,6 +113,8 @@ type Deps struct {
 	LinkSystem *LinkSystem
 	// Daemon runs the agent for `run`.
 	Daemon DaemonFunc
+	// LocalAsk asks the running agent for `claim`; nil uses its local socket.
+	LocalAsk LocalAsk
 }
 
 func (d Deps) withDefaults() Deps {
@@ -120,6 +123,9 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.Stderr == nil {
 		d.Stderr = os.Stderr
+	}
+	if d.LocalAsk == nil {
+		d.LocalAsk = local.Ask
 	}
 	if d.Env == nil {
 		d.Env = config.OSEnv()
@@ -163,6 +169,9 @@ func Main(ctx context.Context, argv []string, deps Deps) int {
 	}
 	if len(argv) > 0 && argv[0] == "usage" {
 		return commandUsage(argv[1:], deps)
+	}
+	if len(argv) > 0 && argv[0] == "claim" {
+		return commandClaim(ctx, argv[1:], deps, deps.LocalAsk)
 	}
 	args := Parse(argv)
 	if len(args.Unknown) > 0 {

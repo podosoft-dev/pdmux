@@ -1,0 +1,55 @@
+package local
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"time"
+)
+
+// ErrUnreachable says nothing answered at the socket: no agent runs for this
+// environment, it runs as another user, or it is older than this endpoint.
+var ErrUnreachable = errors.New("the agent is not reachable")
+
+// Ask sends one request to the agent listening at path and returns its answer.
+// The error is ErrUnreachable (wrapped) when there is no answer to return.
+func Ask(ctx context.Context, path string, request Request) (Response, error) {
+	ctx, cancel := context.WithTimeout(ctx, ClientTimeout)
+	defer cancel()
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "unix", path)
+	if err != nil {
+		return Response{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
+	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(deadline)
+	}
+	raw, err := json.Marshal(request)
+	if err != nil {
+		return Response{}, err
+	}
+	if _, err := conn.Write(raw); err != nil {
+		return Response{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
+	}
+	// Half-closed: the agent reads one value and needs nothing more, but a reader
+	// waiting for the end of the request gets it at once.
+	if unix, ok := conn.(*net.UnixConn); ok {
+		_ = unix.CloseWrite()
+	}
+	var response Response
+	if err := json.NewDecoder(io.LimitReader(conn, MaxResponseBytes)).Decode(&response); err != nil {
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return Response{}, fmt.Errorf("%w: no answer in %s", ErrUnreachable, ClientTimeout.Round(time.Second))
+		}
+		return Response{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
+	}
+	if response.Code == "" {
+		return Response{}, fmt.Errorf("%w: an answer without a code", ErrUnreachable)
+	}
+	return response, nil
+}

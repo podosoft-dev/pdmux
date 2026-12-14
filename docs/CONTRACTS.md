@@ -705,6 +705,44 @@ parsing a newer agent's heartbeat:
 - `humanInputAt` is now also set from an AI CLI's hooks: a prompt submitted that the agent did
   not send itself. That is what gives a tmux session a `humanInputAt` at all.
 
+## C6-7. Local request frames (`local` / `localResult`)
+
+A program on the host asks the server something as the session it runs in, through the agent
+(`pdmux-agent claim`, [`CLAIMS.md`](CLAIMS.md) §8). One pair carries every such question; an
+operation name says which, and its payload sits under the key of the same name.
+
+```
+agent  -> server  { type: 'local', local: { requestId, op, session: { backend, sessionId?|tmuxId? },
+                                            claimSet?|claimCheck?|claimRelease? } }
+server -> agent   { type: 'localResult', result: { requestId, op, code, message,
+                                                   claimSet?|claimCheck?|claimRelease? } }
+```
+
+- ⚠ **`session` is the agent's finding, not the caller's word.** The agent names the session
+  whose process tree holds the caller and refuses a caller outside every session before
+  anything is sent. The server acts as that session on the host the connection is
+  authenticated as; nothing in the frame names a host.
+- `op` is an open name (`LOCAL_OP_PATTERN`, `[a-z][A-Za-z0-9]{0,31}`): `claimSet`,
+  `claimCheck` and `claimRelease` today. A server that knows the frame but not the operation
+  answers `LOCAL_OP_UNSUPPORTED`. A new question adds an operation and a payload key, not a
+  frame.
+- The payloads hold what `PUT /claims`, `POST /claims/check` and a release take, with the same
+  bounds (at most 50 patterns of 300 characters). The answers are `{ claim, overlaps[],
+  moreOverlaps, created, changed }`, `{ overlaps[], moreOverlaps }` and `{ claim }`; at most
+  100 overlaps travel, `moreOverlaps` counts the rest.
+- ⚠ **`code` is an open string**: `ok`, the claims service's own codes (`CLAIM_…`),
+  `LOCAL_RATE_LIMITED` (60 requests a minute for each host), `LOCAL_REQUEST_INVALID`,
+  `HOST_NOT_FOUND` or `LOCAL_FAILED`.
+- ⚠ **An older server answers nothing.** It does not know the frame and drops it, so the agent
+  waits 5 seconds for a `localResult` and then tells the caller the server does not support it
+  (`LOCAL_SERVER_UNSUPPORTED`). After one such silence it tells later callers at once, until the
+  connection is next made; a server that answered once on the connection is never taken for an
+  older one. A result that arrives after that wait, or after the connection it was asked on
+  closed, is dropped.
+- **A local request is handled after the heartbeat sent before it.** Frames are otherwise
+  handled at once. An agent told `CLAIM_SESSION_NOT_FOUND` sends one fresh heartbeat and asks
+  once more, and the server stores that beat before it answers.
+
 ---
 
 ## C7. HTTP response conventions

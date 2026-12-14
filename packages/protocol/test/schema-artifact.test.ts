@@ -70,6 +70,8 @@ const EXPECTED_DEFS = [
 	'agentDownstream',
 	'agentExec',
 	'agentHello',
+	'agentLocalRequest',
+	'agentLocalResult',
 	'agentServiceConfig',
 	'agentTerminalAbility',
 	'agentUpdate',
@@ -113,6 +115,16 @@ const EXPECTED_DEFS = [
 	'hookProgram',
 	'hookState',
 	'listener',
+	'localClaim',
+	'localClaimCheck',
+	'localClaimCheckResult',
+	'localClaimOverlap',
+	'localClaimPair',
+	'localClaimRelease',
+	'localClaimReleaseResult',
+	'localClaimSet',
+	'localClaimSetResult',
+	'localSession',
 	'muxActivity',
 	'muxAsk',
 	'muxSession',
@@ -369,6 +381,7 @@ describe('[TC-PDPROTO-013] what the Go side reads out of the artefact', () => {
 			'fsWrote',
 			'fsRemoved',
 			'fsResolved',
+			'local',
 		]);
 	});
 

@@ -51,6 +51,7 @@ const (
 	UpstreamFsRemoved        UpstreamType = "fsRemoved"
 	UpstreamFsResolved       UpstreamType = "fsResolved"
 	UpstreamFsTransferResult UpstreamType = "fsTransferResult"
+	UpstreamLocal            UpstreamType = "local"
 )
 
 // DownstreamType discriminates server -> agent frames.
@@ -76,6 +77,7 @@ const (
 	DownstreamFsDelete     DownstreamType = "fsDelete"
 	DownstreamFsResolve    DownstreamType = "fsResolve"
 	DownstreamFsTransfer   DownstreamType = "fsTransfer"
+	DownstreamLocalResult  DownstreamType = "localResult"
 )
 
 // TerminalServerType discriminates agent -> server -> browser terminal frames.
@@ -147,6 +149,28 @@ type FsTransferFrame struct {
 type FsTransferResultFrame struct {
 	Type   UpstreamType     `json:"type"`
 	Result FsTransferResult `json:"result"`
+}
+
+// LocalFrame carries one question from a session on this host (AgentLocalRequest).
+type LocalFrame struct {
+	Type  UpstreamType      `json:"type"`
+	Local AgentLocalRequest `json:"local"`
+}
+
+// LocalResultFrame carries the server's answer to one LocalFrame.
+type LocalResultFrame struct {
+	Type   DownstreamType   `json:"type"`
+	Result AgentLocalResult `json:"result"`
+}
+
+func (f *LocalFrame) stampUpstream() UpstreamType {
+	f.Type = UpstreamLocal
+	return f.Type
+}
+
+func (f *LocalResultFrame) stampDownstream() DownstreamType {
+	f.Type = DownstreamLocalResult
+	return f.Type
 }
 
 func (f *FsTransferFrame) stampDownstream() DownstreamType {
@@ -863,6 +887,8 @@ func decodeUpstream(raw []byte) (UpstreamFrame, error) {
 	switch UpstreamType(kind) {
 	case UpstreamFsTransferResult:
 		frame = new(FsTransferResultFrame)
+	case UpstreamLocal:
+		frame = new(LocalFrame)
 	case UpstreamHello:
 		frame = new(HelloFrame)
 	case UpstreamHeartbeat:
@@ -900,6 +926,8 @@ func decodeDownstream(raw []byte) (DownstreamFrame, error) {
 	switch DownstreamType(kind) {
 	case DownstreamFsTransfer:
 		frame = new(FsTransferFrame)
+	case DownstreamLocalResult:
+		frame = new(LocalResultFrame)
 	case DownstreamWelcome:
 		frame = new(WelcomeFrame)
 	case DownstreamConfig:

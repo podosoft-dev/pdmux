@@ -13,6 +13,9 @@
   list show one chip for a connected host that is behind, and MCP `host_detail` carries the same
   under `hooks`. The agent reads the hook state with the code `hooks status` uses and reports it
   in the heartbeat; it never writes a hook, and an older agent shows as unknown (#65).
+- `pdmux-agent claim set|check|release` sets, checks and releases a work claim from a shell inside
+  a session, as that session: the running agent finds the session from the calling process and
+  asks the server over its own connection, so the command needs no token and no session id.
 
 - `agent.start`, the REST and MCP start and an organization's AI program take a `planBypass`
   permission mode: the built-in Claude Code starts in plan mode, and approving the plan with the

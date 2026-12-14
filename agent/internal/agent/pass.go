@@ -32,14 +32,20 @@ func (a *Agent) heartbeatPass(ctx context.Context) { a.runHeartbeat(ctx) }
 // runHeartbeat builds and sends one heartbeat. false means another was already
 // being built, and this one did nothing.
 func (a *Agent) runHeartbeat(ctx context.Context) bool {
+	ran, _ := a.beat(ctx)
+	return ran
+}
+
+// beat is runHeartbeat that also says whether the beat reached the socket.
+func (a *Agent) beat(ctx context.Context) (ran, sent bool) {
 	if !a.heartbeatRunning.CompareAndSwap(false, true) {
-		return false
+		return false, false
 	}
 	defer a.finishHeartbeat()
 	defer a.heartbeatRunning.Store(false)
 	a.noteHeartbeat()
 	if !a.client.Connected() {
-		return true
+		return true, false
 	}
 	// Read straight off the store — a write that failed since the last beat must
 	// show up on this one.
@@ -65,7 +71,7 @@ func (a *Agent) runHeartbeat(ctx context.Context) bool {
 	if sent && a.tmuxServers.sentBeat() {
 		a.requestHeartbeat()
 	}
-	return true
+	return true, sent
 }
 
 // sendHeartbeat ships a beat whose collection began when `answered` dispatch

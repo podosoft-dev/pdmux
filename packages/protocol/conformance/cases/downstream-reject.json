@@ -223,6 +223,19 @@
 					"take": "yes"
 				}
 			}
+		},
+		{
+			"id": "local-result-without-code",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "A question from a session through the agent's local endpoint: one pair for every operation, the session as the agent found it, and an open operation name so a server that does not know one answers instead of refusing the frame.",
+			"frame": {
+				"type": "localResult",
+				"result": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "claimRelease"
+				}
+			}
 		}
 	]
 }

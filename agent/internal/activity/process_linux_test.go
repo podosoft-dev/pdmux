@@ -34,3 +34,14 @@ func TestProcStat(t *testing.T) {
 		}
 	})
 }
+
+func TestParentOf(t *testing.T) {
+	t.Run("[TC-PDAGENT-200] reads one process's parent, and nothing for a process that is gone", func(t *testing.T) {
+		if parent, ok := ParentOf(os.Getpid()); !ok || parent != os.Getppid() {
+			t.Errorf("ParentOf(self) = %d %v, want %d", parent, ok, os.Getppid())
+		}
+		if _, ok := ParentOf(1 << 30); ok {
+			t.Error("a process that does not exist has a parent")
+		}
+	})
+}

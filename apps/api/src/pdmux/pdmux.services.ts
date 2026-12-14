@@ -1,5 +1,7 @@
 import { In, type DataSource } from "typeorm";
 import { CLAIMS_SWEEP_JOB, ClaimsService } from "../claims/claims.service";
+import { registerClaimOperations } from "../claims/claims-local";
+import { AgentLocalService } from "../agents/agent-local.service";
 import { WorkClaim } from "../claims/work-claim.entity";
 import { FileTransfersService } from "../file-transfers/file-transfers.service";
 import { AgentAckService } from "../agents/agent-ack.service";
@@ -387,6 +389,10 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   claimsOf = claims;
   agentIngest.setClaims(claims);
   mcp.setClaimTools(claims);
+  // Questions a session asks through its agent (`pdmux-agent claim …`), answered as that session.
+  const agentLocal = new AgentLocalService(hosts, (hostId, frame) => agentRegistry.sendToHost(hostId, frame));
+  registerClaimOperations(agentLocal, claims, recordAudit);
+  agentIngest.setLocal(agentLocal);
   agentIngest.setNotices(new SessionNotices(notices, desktop
     // No usage alerts on the desktop: they are an operator event, and it has no notifier.
     ? { usagePct: 0 }

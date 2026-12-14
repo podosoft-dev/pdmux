@@ -229,6 +229,61 @@ func (x *AgentHello) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewAgentLocalRequest returns a new AgentLocalRequest, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewAgentLocalRequest() AgentLocalRequest {
+	var value AgentLocalRequest
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero AgentLocalRequest.
+func (x *AgentLocalRequest) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so AgentLocalRequest inside a list is defaulted exactly like one at the root.
+func (x *AgentLocalRequest) UnmarshalJSON(data []byte) error {
+	*x = AgentLocalRequest{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain AgentLocalRequest
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewAgentLocalResult returns a new AgentLocalResult, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewAgentLocalResult() AgentLocalResult {
+	var value AgentLocalResult
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero AgentLocalResult.
+func (x *AgentLocalResult) applyDefaults() {
+	x.Message = ""
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so AgentLocalResult inside a list is defaulted exactly like one at the root.
+func (x *AgentLocalResult) UnmarshalJSON(data []byte) error {
+	*x = AgentLocalResult{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain AgentLocalResult
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewAgentServiceConfig returns a new AgentServiceConfig, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero
@@ -1475,6 +1530,285 @@ func (x *Listener) UnmarshalJSON(data []byte) error {
 	// A local type with the same fields and none of the methods — without it this
 	// call would recurse into itself.
 	type plain Listener
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalClaim returns a new LocalClaim, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalClaim() LocalClaim {
+	var value LocalClaim
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalClaim.
+func (x *LocalClaim) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalClaim inside a list is defaulted exactly like one at the root.
+func (x *LocalClaim) UnmarshalJSON(data []byte) error {
+	*x = LocalClaim{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalClaim
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalClaimCheck returns a new LocalClaimCheck, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalClaimCheck() LocalClaimCheck {
+	var value LocalClaimCheck
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalClaimCheck.
+func (x *LocalClaimCheck) applyDefaults() {
+	x.Paths = []string{}
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalClaimCheck inside a list is defaulted exactly like one at the root.
+func (x *LocalClaimCheck) UnmarshalJSON(data []byte) error {
+	*x = LocalClaimCheck{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalClaimCheck
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalClaimCheckResult returns a new LocalClaimCheckResult, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalClaimCheckResult() LocalClaimCheckResult {
+	var value LocalClaimCheckResult
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalClaimCheckResult.
+func (x *LocalClaimCheckResult) applyDefaults() {
+	x.MoreOverlaps = 0
+	x.Overlaps = []LocalClaimOverlap{}
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalClaimCheckResult inside a list is defaulted exactly like one at the root.
+func (x *LocalClaimCheckResult) UnmarshalJSON(data []byte) error {
+	*x = LocalClaimCheckResult{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalClaimCheckResult
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalClaimOverlap returns a new LocalClaimOverlap, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalClaimOverlap() LocalClaimOverlap {
+	var value LocalClaimOverlap
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalClaimOverlap.
+func (x *LocalClaimOverlap) applyDefaults() {
+	x.Truncated = false
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalClaimOverlap inside a list is defaulted exactly like one at the root.
+func (x *LocalClaimOverlap) UnmarshalJSON(data []byte) error {
+	*x = LocalClaimOverlap{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalClaimOverlap
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalClaimPair returns a new LocalClaimPair, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalClaimPair() LocalClaimPair {
+	var value LocalClaimPair
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalClaimPair.
+func (x *LocalClaimPair) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalClaimPair inside a list is defaulted exactly like one at the root.
+func (x *LocalClaimPair) UnmarshalJSON(data []byte) error {
+	*x = LocalClaimPair{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalClaimPair
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalClaimRelease returns a new LocalClaimRelease, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalClaimRelease() LocalClaimRelease {
+	var value LocalClaimRelease
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalClaimRelease.
+func (x *LocalClaimRelease) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalClaimRelease inside a list is defaulted exactly like one at the root.
+func (x *LocalClaimRelease) UnmarshalJSON(data []byte) error {
+	*x = LocalClaimRelease{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalClaimRelease
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalClaimReleaseResult returns a new LocalClaimReleaseResult, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalClaimReleaseResult() LocalClaimReleaseResult {
+	var value LocalClaimReleaseResult
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalClaimReleaseResult.
+func (x *LocalClaimReleaseResult) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalClaimReleaseResult inside a list is defaulted exactly like one at the root.
+func (x *LocalClaimReleaseResult) UnmarshalJSON(data []byte) error {
+	*x = LocalClaimReleaseResult{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalClaimReleaseResult
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalClaimSet returns a new LocalClaimSet, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalClaimSet() LocalClaimSet {
+	var value LocalClaimSet
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalClaimSet.
+func (x *LocalClaimSet) applyDefaults() {
+	x.Paths = []string{}
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalClaimSet inside a list is defaulted exactly like one at the root.
+func (x *LocalClaimSet) UnmarshalJSON(data []byte) error {
+	*x = LocalClaimSet{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalClaimSet
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalClaimSetResult returns a new LocalClaimSetResult, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalClaimSetResult() LocalClaimSetResult {
+	var value LocalClaimSetResult
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalClaimSetResult.
+func (x *LocalClaimSetResult) applyDefaults() {
+	x.Changed = false
+	x.Created = false
+	x.MoreOverlaps = 0
+	x.Overlaps = []LocalClaimOverlap{}
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalClaimSetResult inside a list is defaulted exactly like one at the root.
+func (x *LocalClaimSetResult) UnmarshalJSON(data []byte) error {
+	*x = LocalClaimSetResult{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalClaimSetResult
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalSession returns a new LocalSession, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalSession() LocalSession {
+	var value LocalSession
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalSession.
+func (x *LocalSession) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalSession inside a list is defaulted exactly like one at the root.
+func (x *LocalSession) UnmarshalJSON(data []byte) error {
+	*x = LocalSession{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalSession
 	return json.Unmarshal(data, (*plain)(x))
 }
 

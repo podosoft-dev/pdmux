@@ -1,5 +1,5 @@
 import { ProductLogger } from "../logging/product-logger";
-import { agentUpstreamSchema, safeParse, type AgentUpstream, type DispatchResult, type MuxSession, type AgentUsage, type SessionNotice } from "@pdmux/protocol";
+import { agentUpstreamSchema, safeParse, type AgentLocalRequest, type AgentUpstream, type DispatchResult, type MuxSession, type AgentUsage, type SessionNotice } from "@pdmux/protocol";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { GitIngestService } from "../git/git-ingest.service";
 import { HostsService } from "../hosts/hosts.service";
@@ -30,6 +30,11 @@ export interface IngestDispatches {
 /** The work claims (`claims/claims.service.ts`): a claim ends with its session. */
 export interface IngestClaims {
   noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void>;
+}
+
+/** The local requests (`agent-local.service.ts`): every one is answered. */
+export interface IngestLocal {
+  handle(hostId: string, request: AgentLocalRequest): Promise<unknown>;
 }
 
 /** The session and usage detectors (`notifications/session-notices.ts`). */
@@ -70,11 +75,43 @@ export class AgentIngestService {
     this.claims = claims;
   }
 
+  private local: IngestLocal | null = null;
+
+  /** Where `local` frames go: questions a session asks through its agent. */
+  setLocal(local: IngestLocal): void {
+    this.local = local;
+  }
+
   private notices: IngestNotices | null = null;
 
   /** Where each beat's sessions, usage and program notices go to become notifications. */
   setNotices(notices: IngestNotices): void {
     this.notices = notices;
+  }
+
+  /** Each host's heartbeat being stored, for a `local` frame that came after it. */
+  private readonly storingBeat = new Map<string, Promise<unknown>>();
+
+  /**
+   * Handles one frame of a host's socket.
+   *
+   * ⚠ FRAMES ARE HANDLED AT ONCE, NOT IN TURN, and a local question can depend on the
+   * beat before it: an agent told that a session is not in its last heartbeat sends a
+   * fresh beat and asks once more. Without the wait in the `local` branch, that second
+   * question could read the host's row before the beat is written and fail the same
+   * way. The beat is noted here, before anything is awaited, so it is in place by the
+   * time the gateway hands over the next frame of the socket.
+   */
+  handle(hostId: string, raw: unknown, receivedAt = Date.now()): Promise<IngestOutcome> {
+    const work = this.ingest(hostId, raw, receivedAt);
+    if ((raw as { type?: unknown } | null)?.type === "heartbeat") {
+      this.storingBeat.set(hostId, work);
+      const forget = (): void => {
+        if (this.storingBeat.get(hostId) === work) this.storingBeat.delete(hostId);
+      };
+      work.then(forget, forget);
+    }
+    return work;
   }
 
   /**
@@ -88,7 +125,7 @@ export class AgentIngestService {
    * instead of guarding it. See the heartbeat branch for what it costs (nothing
    * this path was not already paying).
    */
-  async handle(hostId: string, raw: unknown, receivedAt = Date.now()): Promise<IngestOutcome> {
+  private async ingest(hostId: string, raw: unknown, receivedAt: number): Promise<IngestOutcome> {
     const parsed = safeParse(agentUpstreamSchema, raw);
     if (!parsed.ok) {
       this.logger.warn(`Invalid agent frame host=${hostId}: ${parsed.error}`);
@@ -197,6 +234,21 @@ export class AgentIngestService {
         this.files.settle(frame.result, hostId);
         return { ok: true, type: frame.type };
 
+      case "local":
+        // Answered on the connection it came from; a server built without the answering
+        // service still answers by name, so the agent never waits out its deadline.
+        // After the beat this host sent before the question, while it is still being stored.
+        await this.storingBeat.get(hostId)?.then(ignore, ignore);
+        if (this.local) {
+          await this.local.handle(hostId, frame.local);
+        } else {
+          this.registry.sendToHost(hostId, {
+            type: "localResult",
+            result: { requestId: frame.local.requestId, op: frame.local.op, code: "LOCAL_OP_UNSUPPORTED", message: "This server does not answer local requests." },
+          });
+        }
+        return { ok: true, type: frame.type };
+
       case "dispatchResult":
         // Settled by host as well as id, so one agent cannot close another's dispatch.
         if (this.dispatches) await this.dispatches.settle(hostId, frame.result);
@@ -231,3 +283,5 @@ function fsAnswerOf(frame: Extract<AgentUpstream, { type: "fsDir" | "fsFile" | "
       return frame.resolved;
   }
 }
+
+function ignore(): void {}

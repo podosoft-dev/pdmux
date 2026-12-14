@@ -1,0 +1,268 @@
+package agent
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/activity"
+	"github.com/podosoft-dev/pdmux/agent/internal/local"
+	"github.com/podosoft-dev/pdmux/agent/internal/log"
+	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
+	nativeSession "github.com/podosoft-dev/pdmux/agent/internal/session"
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
+)
+
+// The local endpoint's half in the agent: find the caller's session, forward the
+// question over the server connection as that session, and wait for the answer.
+// The socket, the caller's credentials and the bounds are internal/local's.
+
+// localAnswerWait is how long a request waits for the server. A server older than
+// local requests drops the frame as one it does not know and never answers, so this
+// is also how long the command takes to say the server does not support it.
+const localAnswerWait = 5 * time.Second
+
+// sessionUnknown are the server's codes for "that session is not in the host's last
+// heartbeat": a session opened a moment ago, before the beat that lists it.
+var sessionUnknown = map[string]bool{"CLAIM_SESSION_NOT_FOUND": true}
+
+// localWaits pairs each `localResult` with the caller waiting for it, and keeps
+// what the server on the current connection has shown about local requests.
+//
+// ⚠ A SERVER THAT NEVER ANSWERED IS REMEMBERED AS ONE THAT WILL NOT. An older server
+// drops the frame without a word, so the first caller waits localAnswerWait to learn
+// it; every later caller on the same connection is told at once. A hook that gates
+// a push cannot pay five seconds each time. The memory ends with the connection: the
+// next one may reach an upgraded server. A server that answered once on this
+// connection is never taken for an old one, however slow a later answer is.
+type localWaits struct {
+	mu      sync.Mutex
+	waiting map[string]chan protocol.AgentLocalResult
+	// conn counts connections; answered and silent describe the current one.
+	conn     uint64
+	answered bool
+	silent   bool
+}
+
+// current is the connection a request leaves on, and whether its server is known
+// not to answer.
+func (w *localWaits) current() (conn uint64, silent bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.conn, w.silent
+}
+
+// noteSilence records that a request sent on conn got no answer in time.
+func (w *localWaits) noteSilence(conn uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if conn == w.conn && !w.answered {
+		w.silent = true
+	}
+}
+
+func (w *localWaits) add(id string) chan protocol.AgentLocalResult {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.waiting == nil {
+		w.waiting = map[string]chan protocol.AgentLocalResult{}
+	}
+	answer := make(chan protocol.AgentLocalResult, 1)
+	w.waiting[id] = answer
+	return answer
+}
+
+func (w *localWaits) remove(id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.waiting, id)
+}
+
+// settle hands a result to its caller; false when nobody waits for it (the wait
+// ended, or the server answered a request this agent never sent).
+func (w *localWaits) settle(result protocol.AgentLocalResult) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	// Late or not, an answer says this server knows the frame.
+	w.answered, w.silent = true, false
+	answer, ok := w.waiting[result.RequestID]
+	if !ok {
+		return false
+	}
+	delete(w.waiting, result.RequestID)
+	answer <- result
+	return true
+}
+
+// dropAll answers every caller that the connection their question left on is gone:
+// the answer can no longer come back on it. What that connection's server showed
+// is forgotten with it.
+func (w *localWaits) dropAll() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.conn++
+	w.answered, w.silent = false, false
+	for id, answer := range w.waiting {
+		answer <- protocol.AgentLocalResult{RequestID: id, Code: local.CodeNotConnected, Message: "The connection to the server closed before it answered; ask again."}
+		delete(w.waiting, id)
+	}
+}
+
+// serveLocal runs the endpoint until ctx ends. A platform that cannot name its
+// caller, or a socket another agent already serves, leaves this agent without one.
+func (a *Agent) serveLocal(ctx context.Context) {
+	server, err := local.Listen(a.localSocket, a.answerLocal, local.Options{})
+	if errors.Is(err, local.ErrUnsupported) {
+		a.logger.Info("No local endpoint: this platform cannot name a local caller")
+		return
+	}
+	if err != nil {
+		a.logger.Warn("No local endpoint", log.F("path", a.localSocket), log.F("error", err))
+		return
+	}
+	a.logger.Info("Local endpoint listening", log.F("path", a.localSocket))
+	server.Serve(ctx)
+}
+
+// answerLocal answers one caller the endpoint has checked is this agent's user.
+func (a *Agent) answerLocal(ctx context.Context, peer local.Peer, request local.Request) local.Response {
+	session, ok := a.localSessions(ctx, peer.PID)
+	if !ok {
+		return local.Refuse(local.CodeNotInSession, "This process does not run in a session of this agent: run it in a tmux session of the agent's tmux server, or in a native session.")
+	}
+	refuse := func(code, message string) local.Response {
+		response := local.Refuse(code, message)
+		response.Session = &session
+		return response
+	}
+	if request.Session != "" && request.Session != local.SessionKey(session) {
+		return refuse(local.CodeSessionMismatch, fmt.Sprintf("This process runs in session %s, not %s; a session asks only as itself.", local.SessionKey(session), request.Session))
+	}
+	response := a.askServer(ctx, request, session)
+	// ⚠ ONCE, AFTER A FRESH BEAT, AND NEVER AGAIN. A hook in a CLI that starts with
+	// its session asks before any heartbeat has listed that session. The beat goes
+	// out on the same connection before the second question, and the server stores
+	// it before answering that question (`AgentIngestService.handle`). A second
+	// "not found" is the answer: the session is gone, or the server disagrees.
+	if sessionUnknown[response.Code] && a.beatNow(ctx) {
+		response = a.askServer(ctx, request, session)
+	}
+	response.Session = &session
+	return response
+}
+
+// beatNow sends a heartbeat that reads the sessions after this call: one already
+// being built may have read them before the caller's session existed. false when
+// none went out (no connection, or ctx ended first).
+func (a *Agent) beatNow(ctx context.Context) bool {
+	for {
+		// Not cut short by the caller's deadline: a beat collected half-way would show
+		// the host's measurements as missing until the next one.
+		if ran, sent := a.beat(context.WithoutCancel(ctx)); ran {
+			return sent
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// askServer sends one question as session and waits for its answer.
+func (a *Agent) askServer(ctx context.Context, request local.Request, session protocol.LocalSession) local.Response {
+	id, err := newLocalRequestID()
+	if err != nil {
+		return local.Refuse(local.CodeTimeout, "The agent could not name the request.")
+	}
+	frame := &protocol.LocalFrame{Local: protocol.AgentLocalRequest{
+		RequestID: id, Op: request.Op, Session: session,
+		ClaimSet: request.ClaimSet, ClaimCheck: request.ClaimCheck, ClaimRelease: request.ClaimRelease,
+	}}
+	// Checked here, not left to Send: Send drops an invalid frame and says only
+	// "not sent", which would read as a lost connection.
+	if _, err := protocol.EncodeUpstream(frame); err != nil {
+		return local.Refuse(local.CodeRequestInvalid, clip("The request is outside the contract's bounds: "+err.Error(), 400))
+	}
+	if !a.client.Connected() {
+		return local.Refuse(local.CodeNotConnected, "The agent is not connected to its server right now; ask again once it is.")
+	}
+	conn, silent := a.localWaits.current()
+	if silent {
+		return local.Refuse(local.CodeServerUnsupported, "This server does not support it: it did not answer a local request on this connection (it is older than local requests).")
+	}
+	answer := a.localWaits.add(id)
+	defer a.localWaits.remove(id)
+	if !a.client.Send(frame) {
+		return local.Refuse(local.CodeNotConnected, "The agent could not send the request to its server; ask again.")
+	}
+	timer := time.NewTimer(a.localAnswerWait)
+	defer timer.Stop()
+	select {
+	case result := <-answer:
+		response := local.Refuse(result.Code, result.Message)
+		response.ClaimSet, response.ClaimCheck, response.ClaimRelease = result.ClaimSet, result.ClaimCheck, result.ClaimRelease
+		return response
+	case <-timer.C:
+		a.localWaits.noteSilence(conn)
+		return local.Refuse(local.CodeServerUnsupported, fmt.Sprintf("The server did not answer in %s: this server does not support it (it is older than local requests), or it is overloaded.", a.localAnswerWait))
+	case <-ctx.Done():
+		return local.Refuse(local.CodeTimeout, "The agent did not get an answer in time.")
+	}
+}
+
+// nativeLister is the part of the native session client the lookup reads.
+type nativeLister interface {
+	Request(ctx context.Context, request nativeSession.Request) (nativeSession.Reply, error)
+}
+
+// findLocalSession is the real session lookup for this agent.
+func (a *Agent) findLocalSession(ctx context.Context, pid int) (protocol.LocalSession, bool) {
+	var natives nativeLister
+	if a.nativeClient != nil {
+		natives = a.nativeClient
+	}
+	return lookupLocalSession(ctx, natives, pid)
+}
+
+// localParentOf reads one process's parent; a spec counts the reads.
+var localParentOf = activity.ParentOf
+
+// lookupLocalSession finds the session pid runs in: the panes of the tmux server the
+// agent's heartbeat reports, and the native sessions' shells.
+//
+// ⚠ ONLY THE CALLER'S OWN PARENTS ARE READ, one process each, never the whole table:
+// a hook can ask before every tool call, and a busy host has thousands of processes.
+func lookupLocalSession(ctx context.Context, natives nativeLister, pid int) (protocol.LocalSession, bool) {
+	sessions := local.Sessions{TmuxPanes: map[int]string{}, Natives: map[int]string{}}
+	if panes, ok := activity.ListPanes(ctx, sys.ResolveBinary("tmux", "")); ok {
+		for _, pane := range panes {
+			if !pane.Dead {
+				sessions.TmuxPanes[pane.PID] = pane.Session
+			}
+		}
+	}
+	if natives != nil {
+		if reply, err := natives.Request(ctx, nativeSession.Request{Action: "list"}); err == nil {
+			for _, info := range reply.Sessions {
+				if info.PID != nil {
+					sessions.Natives[*info.PID] = info.ID
+				}
+			}
+		}
+	}
+	return local.Resolve(pid, localParentOf, sessions)
+}
+
+func newLocalRequestID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}

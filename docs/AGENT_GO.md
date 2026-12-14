@@ -350,6 +350,7 @@ not become "a daemon that dials nowhere and does not say why".
 | `install` | write a 0600 config and a service unit, print the activation command. With `--code`, **exchange** it first |
 | `doctor` | check configuration, tools, PTY and **a real handshake** |
 | `verify` | dial, exit 0 if `welcome` arrives. **Gate 1 of remote update** |
+| `claim` | set, check or release the calling session's work claim through the running agent (below) |
 
 `verify` is new in the Go version. It is the same probe as `doctor`'s connection check, but
 remote update has to ask **a candidate binary** "can you actually reach the server?", and a
@@ -357,6 +358,9 @@ check that exists only inside a seven-line report cannot be called from a script
 
 Exit codes are a contract: `0` done · `1` failed · `2` argument refused · `3` enrollment code
 refused · `4` host disabled · `5` rate-limited.
+
+`claim` has exit codes of its own (`0` done or no overlap · `1` overlap found · `2` usage · `3`
+agent not reachable · `4` refused); [`CLAIMS.md`](CLAIMS.md) §8 lists them with the flags.
 
 ### Reading the agent user's own files under the temporary folder
 
@@ -408,6 +412,38 @@ without blocking, accepted only as regular files (symlinks are followed, as `hoo
 and read up to 1 MiB; anything else is `unknown`. The server drops a program whose id or version
 holds anything but letters, digits, dot, plus, hyphen or underscore. Tests give the reporter a
 temporary home, never the real one.
+### The local endpoint
+
+`run` listens on `agent.sock` in its state directory (`PDMUX_STATE_DIR`, or the directory
+`state.ResolveDir` picks), the folder 0700 and the socket 0600. It is how a program on the host
+asks the server something as the session it runs in; `pdmux-agent claim` is the first command
+that uses it. The code is `internal/local` (the socket, the caller's credentials, the bounds) and
+`internal/agent/local.go` (finding the session, forwarding the question).
+
+- **One JSON request and one JSON answer per connection.** A request is at most 64 KiB and must
+  arrive within 2 seconds; the answer comes within 8 seconds; 8 callers are answered at once and
+  the next is told to retry (`LOCAL_BUSY`).
+- **The caller is named by the kernel**: `SO_PEERCRED` on Linux, `LOCAL_PEERCRED` and
+  `LOCAL_PEERPID` on macOS. Another user is refused before its request is read. On a system that
+  cannot name the caller there is no socket at all.
+- **The session is the agent's finding.** It walks up the caller's parents to the first that
+  starts a session: a pane of its tmux server (`list-panes -a`, dead panes left out) or a native
+  session's shell (the engine's `list`). It reads one process at a time up the chain
+  (`/proc/<pid>/stat` on Linux, `kern.proc.pid` on macOS), never the whole process table. A caller outside every session is refused, and so is a
+  caller that names a session other than the one found. This stops a session from acting as
+  another by mistake; processes of one user are not a security boundary.
+- **The agent forwards, the server decides.** The question goes out as a `local` frame
+  ([`CONTRACTS.md`](CONTRACTS.md) C6-7) on the agent's own connection, and the caller gets the
+  server's `localResult`. Nothing secret crosses the socket: the command never reads the token
+  or the config.
+- **A session newer than the last heartbeat** gets one fresh heartbeat and one more question when
+  the server answers `CLAIM_SESSION_NOT_FOUND`; never more than one.
+- **A server that never answered** on the current connection is answered for at once
+  (`LOCAL_SERVER_UNSUPPORTED`) instead of costing every caller 5 seconds; the next connection
+  starts afresh.
+- A socket left by an agent that died is replaced. One that still answers belongs to a running
+  agent and is left alone, so a second agent on the same state directory (an update's candidate)
+  has no endpoint. A path that is not a socket is never deleted.
 
 ### Going back by hand
 

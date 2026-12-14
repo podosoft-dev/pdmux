@@ -92,6 +92,13 @@ organization answers the same 404 as one that does not exist.
 - **An administrator can force a release** (`force: true`, the release button on the home
   page). It is audited as `claim.release.force`. The session itself is not touched.
 
+**What "its own session" means depends on the path.**
+
+| Path | Who says which session is calling |
+|---|---|
+| HTTP routes, MCP tools | the caller, by naming the session in the request |
+| `pdmux-agent claim` (§8) | the host's agent, from the calling process; the caller cannot choose |
+
 ⚠ **The own-session rule is a convention for API and MCP callers, not a security boundary.**
 Any member can name any session of the organization, so the rule stops mistakes, not a member
 who means to. What makes it accountable is that every change is audited with the person
@@ -100,7 +107,8 @@ and `mcp.tool.claim_release` for the tools. The audit keeps the repository, the 
 stage and the number of patterns, **never the patterns** or the branch.
 
 A session finds its own id with `echo $PDMUX_SESSION_ID` in a native session, or
-`tmux display-message -p '#{session_id}'` in tmux. A claim names a running session: the
+`tmux display-message -p '#{session_id}'` in tmux. From a shell inside the session, the agent's
+`claim` command (§8) needs no id at all. A claim names a running session: the
 session must be in its host's last heartbeat (`CLAIM_SESSION_NOT_FOUND` otherwise).
 
 ## 6. HTTP routes
@@ -129,3 +137,66 @@ The session is always an explicit argument; there is no "my session" the server 
 Each description says how a CLI finds its id and that a claim is a signal, not a lock or an
 approval, and `pdmux_whoami` says the same. A forced release is not a tool. See
 [`MCP.md`](MCP.md) §14.
+
+## 8. From a shell: `pdmux-agent claim`
+
+A program running in a session (a coding CLI, a script, a person at the prompt) can set, check
+and release its session's claim without a token and without naming the session:
+
+```bash
+pdmux-agent claim set     --repo org/app --stage implement --issue '#61' --path 'src/claims/**'
+pdmux-agent claim check   --repo org/app --path 'src/claims/**'
+pdmux-agent claim release --repo org/app
+```
+
+| Flag | |
+|---|---|
+| `--repo` | the repository, as `PUT /claims` takes it (required) |
+| `--stage` | `plan`, `implement`, `review` or `merge` (required for `set`) |
+| `--issue`, `--branch`, `--ttl` | as `PUT /claims` (`--ttl` in seconds) |
+| `--path` | one path pattern; repeat it for more |
+| `--session` | optional: the id this shell believes it runs in; the agent refuses the request when it finds another |
+| `--json` | print the whole answer as JSON instead of a summary |
+
+| Exit | Meaning |
+|---|---|
+| 0 | done; for `check`, no overlap |
+| 1 | `check` found an overlap (a `set` that overlaps is still done, and exits 0) |
+| 2 | bad arguments |
+| 3 | the agent or its server cannot be reached right now |
+| 4 | refused; the reason's code and message are on stderr, as `pdmux-agent claim: CODE: message` |
+
+**How the session is found.** The command asks the host's running agent over a unix socket in
+the agent's state folder (`agent.sock`; folder 0700, socket 0600). The kernel tells the agent
+the caller's user and process id. The agent:
+
+1. refuses a caller running as another user (`LOCAL_PEER_REFUSED`);
+2. walks up the caller's parent processes to the first one that starts a session: a pane of
+   the agent's tmux server, or the shell of a native session;
+3. refuses a caller outside every session (`LOCAL_NOT_IN_SESSION`), and a caller whose
+   `--session` names another session than the one found (`LOCAL_SESSION_MISMATCH`);
+4. asks the server over its own connection, as that session on its host.
+
+The server answers with the same service and rules as the HTTP routes: the same limits, the
+same overlap notification, the same audit entries (`claim.set`, `claim.release`) with the
+session and `via: agent` added, never the patterns. The agent's requests have their own budget:
+60 a minute for each host (`LOCAL_RATE_LIMITED`).
+
+⚠ **This stops a session from acting as another by mistake. It is not a security boundary.**
+Processes of one user can already write to each other's terminals; the agent's check only
+makes sure a claim set from a shell lands on the session that shell runs in. A process whose
+parent has exited (a daemon, `nohup … &` after the shell closed) has no session to find and is
+refused. The command never reads the agent's token or configuration, and nothing secret is in
+its arguments.
+
+What it needs:
+
+- An agent of 0.1.48 or newer, running, on a system that can name a socket's caller (Linux and
+  macOS). On any other system the agent opens no socket, and the command exits 3.
+- A server that answers local requests. An older server stays silent; the agent waits 5 seconds
+  and the command exits 4 with `LOCAL_SERVER_UNSUPPORTED` ("this server does not support it").
+  The agent then remembers it: later commands on the same connection get the same answer at
+  once, until the agent next connects.
+- The session in its host's last heartbeat, as for every claim. A session opened a moment ago is
+  not in it yet: the agent then sends a fresh heartbeat and asks once more, so the command
+  answers `CLAIM_SESSION_NOT_FOUND` only when that second answer says so too.

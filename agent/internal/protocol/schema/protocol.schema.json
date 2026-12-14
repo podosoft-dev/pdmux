@@ -768,6 +768,23 @@
             "shas"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "result": {
+              "$ref": "#/$defs/agentLocalResult"
+            },
+            "type": {
+              "const": "localResult",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "result"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -884,6 +901,75 @@
         "hostname",
         "os",
         "arch"
+      ],
+      "type": "object"
+    },
+    "agentLocalRequest": {
+      "additionalProperties": true,
+      "properties": {
+        "claimCheck": {
+          "$ref": "#/$defs/localClaimCheck"
+        },
+        "claimRelease": {
+          "$ref": "#/$defs/localClaimRelease"
+        },
+        "claimSet": {
+          "$ref": "#/$defs/localClaimSet"
+        },
+        "op": {
+          "pattern": "^[a-z][A-Za-z0-9]{0,31}$",
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/localSession"
+        }
+      },
+      "required": [
+        "requestId",
+        "op",
+        "session"
+      ],
+      "type": "object"
+    },
+    "agentLocalResult": {
+      "additionalProperties": true,
+      "properties": {
+        "claimCheck": {
+          "$ref": "#/$defs/localClaimCheckResult"
+        },
+        "claimRelease": {
+          "$ref": "#/$defs/localClaimReleaseResult"
+        },
+        "claimSet": {
+          "$ref": "#/$defs/localClaimSetResult"
+        },
+        "code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "message": {
+          "default": "",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "op": {
+          "pattern": "^[a-z][A-Za-z0-9]{0,31}$",
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "op",
+        "code"
       ],
       "type": "object"
     },
@@ -1279,6 +1365,23 @@
           "required": [
             "type",
             "resolved"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "local": {
+              "$ref": "#/$defs/agentLocalRequest"
+            },
+            "type": {
+              "const": "local",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "local"
           ],
           "type": "object"
         }
@@ -2935,6 +3038,336 @@
       },
       "required": [
         "port"
+      ],
+      "type": "object"
+    },
+    "localClaim": {
+      "additionalProperties": true,
+      "properties": {
+        "branch": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expiresAt": {
+          "maxLength": 40,
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "issue": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "paths": {
+          "items": {
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "repo": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "issue",
+        "branch",
+        "paths",
+        "stage",
+        "revision",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "localClaimCheck": {
+      "additionalProperties": true,
+      "properties": {
+        "paths": {
+          "default": [],
+          "items": {
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "repo": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo"
+      ],
+      "type": "object"
+    },
+    "localClaimCheckResult": {
+      "additionalProperties": true,
+      "properties": {
+        "moreOverlaps": {
+          "default": 0,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "overlaps": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/localClaimOverlap"
+          },
+          "maxItems": 100,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "localClaimOverlap": {
+      "additionalProperties": true,
+      "properties": {
+        "branch": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "claimId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "hostLabel": {
+          "anyOf": [
+            {
+              "maxLength": 255,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "issue": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "owner": {
+          "maxLength": 255,
+          "type": "string"
+        },
+        "pairs": {
+          "items": {
+            "$ref": "#/$defs/localClaimPair"
+          },
+          "maxItems": 5,
+          "type": "array"
+        },
+        "stage": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "truncated": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "claimId",
+        "issue",
+        "branch",
+        "stage",
+        "owner",
+        "hostLabel",
+        "pairs"
+      ],
+      "type": "object"
+    },
+    "localClaimPair": {
+      "additionalProperties": true,
+      "properties": {
+        "mine": {
+          "maxLength": 300,
+          "minLength": 1,
+          "type": "string"
+        },
+        "theirs": {
+          "maxLength": 300,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "mine",
+        "theirs"
+      ],
+      "type": "object"
+    },
+    "localClaimRelease": {
+      "additionalProperties": true,
+      "properties": {
+        "repo": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo"
+      ],
+      "type": "object"
+    },
+    "localClaimReleaseResult": {
+      "additionalProperties": true,
+      "properties": {
+        "claim": {
+          "$ref": "#/$defs/localClaim"
+        }
+      },
+      "required": [
+        "claim"
+      ],
+      "type": "object"
+    },
+    "localClaimSet": {
+      "additionalProperties": true,
+      "properties": {
+        "branch": {
+          "maxLength": 200,
+          "type": "string"
+        },
+        "issue": {
+          "maxLength": 64,
+          "type": "string"
+        },
+        "paths": {
+          "default": [],
+          "items": {
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "repo": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "stage": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "ttlSec": {
+          "maximum": 604800,
+          "minimum": 60,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "repo",
+        "stage"
+      ],
+      "type": "object"
+    },
+    "localClaimSetResult": {
+      "additionalProperties": true,
+      "properties": {
+        "changed": {
+          "default": false,
+          "type": "boolean"
+        },
+        "claim": {
+          "$ref": "#/$defs/localClaim"
+        },
+        "created": {
+          "default": false,
+          "type": "boolean"
+        },
+        "moreOverlaps": {
+          "default": 0,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "overlaps": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/localClaimOverlap"
+          },
+          "maxItems": 100,
+          "type": "array"
+        }
+      },
+      "required": [
+        "claim"
+      ],
+      "type": "object"
+    },
+    "localSession": {
+      "additionalProperties": true,
+      "properties": {
+        "backend": {
+          "enum": [
+            "native",
+            "tmux"
+          ],
+          "type": "string"
+        },
+        "sessionId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "tmuxId": {
+          "pattern": "^\\$[0-9]{1,16}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backend"
       ],
       "type": "object"
     },

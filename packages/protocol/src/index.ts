@@ -1356,6 +1356,159 @@ export const dispatchResultSchema = z.object({
 });
 export type DispatchResult = z.infer<typeof dispatchResultSchema>;
 
+/**
+ * The questions a program in one of this host's sessions asks the server through the
+ * agent's local endpoint (`pdmux-agent claim …`), and the answers.
+ *
+ * ⚠ THE SESSION IS THE AGENT'S FINDING, NEVER THE CALLER'S WORD. The agent reads the
+ * calling process from its socket and walks up its parents to the session that runs it
+ * (a tmux pane of the agent's tmux server, or a native session's shell); a caller outside
+ * every session is refused before anything is sent. The server then acts as that session
+ * on the host whose connection carried the frame. Processes of one user are not a
+ * security boundary: this stops a session from acting as another by mistake.
+ *
+ * ⚠ ONE PAIR FOR EVERY OPERATION. `op` names what is asked and selects the one payload
+ * key of the same name (`claimSet`, `claimCheck`, `claimRelease` today); the answer
+ * echoes `op` and carries the result under the same key. A later operation adds a key
+ * here, not a frame. `op` is an open string for that reason: a server that knows this
+ * frame but not the operation answers `LOCAL_OP_UNSUPPORTED` instead of refusing the
+ * whole frame, and a server older than the frame answers nothing, which the agent reads
+ * as "not supported" when its wait ends.
+ */
+export const LOCAL_OP_PATTERN = /^[a-z][A-Za-z0-9]{0,31}$/;
+
+/** The session a local request comes from: a native session by `sessionId`, tmux by `tmuxId` (`$3`). */
+export const localSessionSchema = z.object({
+	backend: z.enum(['native', 'tmux']),
+	sessionId: z.guid().optional(),
+	tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional(),
+});
+export type LocalSession = z.infer<typeof localSessionSchema>;
+
+/**
+ * Bounds of a claim on the wire. The server applies the claim rules themselves
+ * (`CLAIM_LIMITS` in `@pdmux/core`); these only keep a frame small.
+ */
+const localRepo = z.string().min(1).max(200);
+const localPattern = z.string().min(1).max(300);
+const localStage = z.string().min(1).max(32);
+
+/** `claimSet`: say what this session is working on in a repository, or update it. */
+export const localClaimSetSchema = z.object({
+	repo: localRepo,
+	issue: z.string().max(64).optional(),
+	branch: z.string().max(200).optional(),
+	paths: z.array(localPattern).max(50).default([]),
+	/** `plan`, `implement`, `review` or `merge`; the server decides. */
+	stage: localStage,
+	ttlSec: z.number().int().min(60).max(604_800).optional(),
+});
+export type LocalClaimSet = z.infer<typeof localClaimSetSchema>;
+
+/** `claimCheck`: which claims would these paths overlap? Writes nothing. */
+export const localClaimCheckSchema = z.object({
+	repo: localRepo,
+	paths: z.array(localPattern).max(50).default([]),
+});
+export type LocalClaimCheck = z.infer<typeof localClaimCheckSchema>;
+
+/** `claimRelease`: end this session's claim on a repository. */
+export const localClaimReleaseSchema = z.object({
+	repo: localRepo,
+});
+export type LocalClaimRelease = z.infer<typeof localClaimReleaseSchema>;
+
+/** Agent -> server: one question from a session, answered by one `localResult`. */
+export const agentLocalRequestSchema = z.object({
+	/** The agent's id for this request; `localResult` echoes it. */
+	requestId: z.guid(),
+	op: z.string().regex(LOCAL_OP_PATTERN),
+	session: localSessionSchema,
+	claimSet: localClaimSetSchema.optional(),
+	claimCheck: localClaimCheckSchema.optional(),
+	claimRelease: localClaimReleaseSchema.optional(),
+});
+export type AgentLocalRequest = z.infer<typeof agentLocalRequestSchema>;
+
+/** A claim as a session's own answer carries it. */
+export const localClaimSchema = z.object({
+	id: z.guid(),
+	repo: localRepo,
+	issue: z.string().max(64).nullable(),
+	branch: z.string().max(200).nullable(),
+	paths: z.array(localPattern).max(50),
+	stage: localStage,
+	revision: z.number().int().nonnegative(),
+	/** ISO-8601. */
+	expiresAt: z.string().max(40),
+});
+export type LocalClaim = z.infer<typeof localClaimSchema>;
+
+/** Two patterns that can name the same file: `mine` is the asking session's, `theirs` the other claim's. */
+export const localClaimPairSchema = z.object({
+	mine: localPattern,
+	theirs: localPattern,
+});
+export type LocalClaimPair = z.infer<typeof localClaimPairSchema>;
+
+/** Another session's claim that overlaps. */
+export const localClaimOverlapSchema = z.object({
+	claimId: z.guid(),
+	issue: z.string().max(64).nullable(),
+	branch: z.string().max(200).nullable(),
+	stage: localStage,
+	/** The owning session's name, or a workflow run's. */
+	owner: z.string().max(255),
+	/** The owning session's host; null for a run, or a host this scope no longer has. */
+	hostLabel: z.string().max(255).nullable(),
+	pairs: z.array(localClaimPairSchema).max(5),
+	/** More pairs overlap than `pairs` lists. */
+	truncated: z.boolean().default(false),
+});
+export type LocalClaimOverlap = z.infer<typeof localClaimOverlapSchema>;
+
+/** The overlaps one answer lists; `moreOverlaps` counts the rest. */
+export const LOCAL_OVERLAPS_MAX = 100;
+
+export const localClaimSetResultSchema = z.object({
+	claim: localClaimSchema,
+	overlaps: z.array(localClaimOverlapSchema).max(LOCAL_OVERLAPS_MAX).default([]),
+	moreOverlaps: z.number().int().nonnegative().default(0),
+	/** A new claim, as opposed to setting an existing one again. */
+	created: z.boolean().default(false),
+	/** The issue, branch, paths or stage changed, or the claim is new. */
+	changed: z.boolean().default(false),
+});
+export type LocalClaimSetResult = z.infer<typeof localClaimSetResultSchema>;
+
+export const localClaimCheckResultSchema = z.object({
+	overlaps: z.array(localClaimOverlapSchema).max(LOCAL_OVERLAPS_MAX).default([]),
+	moreOverlaps: z.number().int().nonnegative().default(0),
+});
+export type LocalClaimCheckResult = z.infer<typeof localClaimCheckResultSchema>;
+
+export const localClaimReleaseResultSchema = z.object({
+	claim: localClaimSchema,
+});
+export type LocalClaimReleaseResult = z.infer<typeof localClaimReleaseResultSchema>;
+
+/**
+ * Server -> agent: the answer to one `local` request. `code` is `ok`, or why not: a
+ * claims code such as `CLAIM_LIMIT_REACHED`, `LOCAL_OP_UNSUPPORTED`, `LOCAL_REQUEST_INVALID`
+ * or `LOCAL_RATE_LIMITED`. ⚠ AN OPEN STRING, like `dispatchResult.code`. Only an `ok`
+ * answer carries the payload of its `op`.
+ */
+export const agentLocalResultSchema = z.object({
+	requestId: z.guid(),
+	op: z.string().regex(LOCAL_OP_PATTERN),
+	code: z.string().min(1).max(64),
+	message: z.string().max(512).default(''),
+	claimSet: localClaimSetResultSchema.optional(),
+	claimCheck: localClaimCheckResultSchema.optional(),
+	claimRelease: localClaimReleaseResultSchema.optional(),
+});
+export type AgentLocalResult = z.infer<typeof agentLocalResultSchema>;
+
 /** Agent -> server. */
 export const agentUpstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('fsTransferResult'), result: fsTransferResultSchema }),
@@ -1379,6 +1532,8 @@ export const agentUpstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('fsWrote'), wrote: fsWroteSchema }),
 	z.object({ type: z.literal('fsRemoved'), removed: fsRemovedSchema }),
 	z.object({ type: z.literal('fsResolved'), resolved: fsResolvedSchema }),
+	/** A question from a session on this host, through the agent's local endpoint (`agentLocalRequestSchema`). */
+	z.object({ type: z.literal('local'), local: agentLocalRequestSchema }),
 ]);
 export type AgentUpstream = z.infer<typeof agentUpstreamSchema>;
 
@@ -1692,6 +1847,8 @@ export const agentDownstreamSchema = z.discriminatedUnion('type', [
 		repoPath: z.string().max(1024),
 		shas: z.array(z.string().min(7).max(40)).max(1000),
 	}),
+	/** The answer to one `local` request (`agentLocalResultSchema`). */
+	z.object({ type: z.literal('localResult'), result: agentLocalResultSchema }),
 ]);
 export type AgentDownstream = z.infer<typeof agentDownstreamSchema>;
 

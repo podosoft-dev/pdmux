@@ -6,7 +6,8 @@ import type { AppPlugin } from "../core/services";
 import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
-import type { ClaimSessionRef, ClaimView } from "./claims.service";
+import { claimAuditMetadata } from "./claim-audit";
+import type { ClaimSessionRef } from "./claims.service";
 import { ClaimCheckDto, ClaimReleaseDto, ClaimSetDto } from "./dto/claim.dto";
 
 /** The session a body names, as the service keys it; 400 when its id is missing. */
@@ -16,15 +17,6 @@ export function claimSessionOf(input: { hostId?: string; backend?: "native" | "t
     throw new AppException("VALIDATION_ERROR", "Name the session: hostId, backend, and sessionId (native) or tmuxId (tmux).", 400);
   }
   return { hostId: input.hostId, backend: input.backend, sessionKey };
-}
-
-/**
- * What the audit trail keeps of a claim: the repository, the issue key, the stage and how
- * many patterns. ⚠ NEVER THE PATTERNS: the trail is read by people who need to know that a
- * claim changed, not what somebody was about to touch.
- */
-export function claimAuditMetadata(claim: Pick<ClaimView, "repo" | "issue" | "stage" | "paths">): Record<string, unknown> {
-  return { repo: claim.repo, issue: claim.issue, stage: claim.stage, patterns: claim.paths.length };
 }
 
 /**

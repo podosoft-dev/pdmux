@@ -198,6 +198,8 @@ type harness struct {
 	session *session
 	stop    context.CancelFunc
 	done    chan struct{}
+	// accepted hands over the connections after the first (reconnects).
+	accepted chan *session
 }
 
 // start runs an agent against a live server and waits for its hello.
@@ -272,7 +274,7 @@ func start(t *testing.T, mutate func(*Options)) *harness {
 		}
 	}()
 
-	h := &harness{t: t, agent: agent, store: store, pty: pty, stop: cancel, done: done}
+	h := &harness{t: t, agent: agent, store: store, pty: pty, stop: cancel, done: done, accepted: accepted}
 	select {
 	case h.session = <-accepted:
 	case <-time.After(waitFor):

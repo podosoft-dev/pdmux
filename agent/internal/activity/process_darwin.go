@@ -34,6 +34,16 @@ func Snapshot() (Table, bool) {
 	return newSnapshot(procs, procArgs), true
 }
 
+// ParentOf reads one process's parent through sysctl, without reading the rest
+// of the table. ok is false for a process that is gone or cannot be read.
+func ParentOf(pid int) (int, bool) {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || k == nil || int(k.Proc.P_pid) != pid {
+		return 0, false
+	}
+	return int(k.Eproc.Ppid), true
+}
+
 // procArgs reads kern.procargs2: argc, the executable path, padding, then argc
 // NUL-terminated arguments.
 func procArgs(pid int) []string {

@@ -235,6 +235,44 @@
 			},
 			"type": "terminal"
 		},
+		"local-result-check": {
+			"result": {
+				"claimCheck": {
+					"moreOverlaps": 0,
+					"overlaps": [
+						{
+							"branch": null,
+							"claimId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+							"hostLabel": "build-01",
+							"issue": "PD-1",
+							"owner": "api",
+							"pairs": [
+								{
+									"mine": "src/**",
+									"theirs": "src/api/**"
+								}
+							],
+							"stage": "review",
+							"truncated": false
+						}
+					]
+				},
+				"code": "ok",
+				"message": "",
+				"op": "claimCheck",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+			},
+			"type": "localResult"
+		},
+		"local-result-refused": {
+			"result": {
+				"code": "CLAIM_LIMIT_REACHED",
+				"message": "An organization has at most 500 claims at a time.",
+				"op": "claimSet",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+			},
+			"type": "localResult"
+		},
 		"fs-read-home-by-default": {
 			"path": "proj/a.ts",
 			"requestId": "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f",

@@ -43,6 +43,17 @@ func snapshotProc(dir string) (Table, bool) {
 	}), true
 }
 
+// ParentOf reads one process's parent, without reading the rest of the table.
+// ok is false for a process that is gone or cannot be read.
+func ParentOf(pid int) (int, bool) {
+	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return 0, false
+	}
+	proc, ok := parseStat(pid, stat)
+	return proc.PPID, ok
+}
+
 // parseStat reads /proc/<pid>/stat. The name is in parentheses and may itself
 // hold spaces and parentheses, so the fields are counted from the LAST `)`.
 func parseStat(pid int, stat []byte) (Proc, bool) {

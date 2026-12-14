@@ -200,6 +200,15 @@ type Options struct {
 	// starts; `host.exec` children then resolve and run with it. nil, or an empty
 	// answer, leaves commands exactly as they were: the service's own PATH.
 	LoginPath func(context.Context) string
+
+	// LocalSocket is where programs on this host ask the server something as the
+	// session they run in (internal/local, `pdmux-agent claim`); "" opens none.
+	LocalSocket string
+	// LocalSessions finds the session a calling process runs in; nil reads this
+	// host's processes, the agent's tmux server and the native sessions.
+	LocalSessions func(ctx context.Context, pid int) (protocol.LocalSession, bool)
+	// LocalAnswerWait bounds the wait for the server's answer; zero is localAnswerWait.
+	LocalAnswerWait time.Duration
 }
 
 // Agent owns the one connection and everything that reports over it.
@@ -277,6 +286,12 @@ type Agent struct {
 	// (tmuxServerSessions).
 	answerOrder sync.Mutex
 	answered    atomic.Uint64
+
+	// local* serve the local endpoint (local.go).
+	localSocket     string
+	localSessions   func(ctx context.Context, pid int) (protocol.LocalSession, bool)
+	localAnswerWait time.Duration
+	localWaits      localWaits
 
 	// passes tracks work started off the dispatch goroutine, so shutdown drains
 	// it instead of racing it.
@@ -359,6 +374,9 @@ func New(options Options) *Agent {
 		temp:             tempFor(options),
 		activity:         options.Activity,
 		nativeClient:     options.NativeSessions,
+		localSocket:      options.LocalSocket,
+		localSessions:    options.LocalSessions,
+		localAnswerWait:  options.LocalAnswerWait,
 		findPrograms:     options.Programs,
 		programsInterval: options.ProgramsInterval,
 		findHooks:        options.Hooks,
@@ -368,6 +386,12 @@ func New(options Options) *Agent {
 		config:           config,
 		repos:            []git.DiscoveredRepo{},
 		ctx:              context.Background(),
+	}
+	if a.localSessions == nil {
+		a.localSessions = a.findLocalSession
+	}
+	if a.localAnswerWait <= 0 {
+		a.localAnswerWait = localAnswerWait
 	}
 	a.usage = usage.NewCachedCollector(usage.CachedCollectorOptions{
 		TTLSec: config.UsageIntervalSec,
@@ -498,6 +522,8 @@ func New(options Options) *Agent {
 			// The ptys belong to this socket; a `session` terminal loses only its
 			// viewer because the multiplexer session outlives it.
 			a.terminals.CloseAll()
+			// A question that left on this socket cannot be answered on the next one.
+			a.localWaits.dropAll()
 		},
 		OnRefused: a.recordRefusal,
 		OnEnd:     options.OnSessionEnd,
@@ -538,6 +564,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.lookHooks(ctx, a.findHooks, a.hooksStamp, a.hooksPoll, a.hooksInterval)
 	}()
 	go func() { defer timers.Done(); a.watchNotices(ctx) }()
+	if a.localSocket != "" {
+		timers.Add(1)
+		go func() { defer timers.Done(); a.serveLocal(ctx) }()
+	}
 
 	// Blocks until ctx ends, reconnecting on its own in between. Downstream
 	// frames are dispatched on THIS goroutine.
@@ -742,6 +772,10 @@ func (a *Agent) onDownstream(frame protocol.DownstreamFrame) {
 	case *protocol.DispatchFrame:
 		command := f.Dispatch
 		a.spawnPass("dispatch", func(ctx context.Context) { a.handleDispatch(ctx, command) })
+	case *protocol.LocalResultFrame:
+		if !a.localWaits.settle(f.Result) {
+			a.logger.Debug("Local answer with nobody waiting", log.F("op", f.Result.Op), log.F("code", f.Result.Code))
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/agent"
 	"github.com/podosoft-dev/pdmux/agent/internal/cli"
 	"github.com/podosoft-dev/pdmux/agent/internal/config"
+	"github.com/podosoft-dev/pdmux/agent/internal/local"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	"github.com/podosoft-dev/pdmux/agent/internal/session"
 	"github.com/podosoft-dev/pdmux/agent/internal/update"
@@ -81,6 +82,8 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 			path, _ := activity.ServiceLoginPath(ctx)
 			return path
 		},
+		// Where a session's own processes ask as that session (`pdmux-agent claim`).
+		LocalSocket: local.SocketPath(config.OSEnv()),
 	})
 	updater.SetPanes(daemon.TerminalPanes)
 	return daemon.Run(ctx)

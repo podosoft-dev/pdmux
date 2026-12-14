@@ -1173,6 +1173,108 @@ type DispatchResult struct {
 	Lines     []string     `json:"lines"`
 }
 
+// LocalSession is the session a local request comes from, as the agent found it
+// from the calling process: a native session by SessionID, tmux by TmuxID.
+type LocalSession struct {
+	Backend   string  `json:"backend"`
+	SessionID *string `json:"sessionId,omitempty"`
+	TmuxID    *string `json:"tmuxId,omitempty"`
+}
+
+// LocalClaimSet is the `claimSet` payload: what the session works on in a repository.
+type LocalClaimSet struct {
+	Repo   string   `json:"repo"`
+	Issue  *string  `json:"issue,omitempty"`
+	Branch *string  `json:"branch,omitempty"`
+	Paths  []string `json:"paths"`
+	Stage  string   `json:"stage"`
+	TTLSec *int     `json:"ttlSec,omitempty"`
+}
+
+// LocalClaimCheck is the `claimCheck` payload; it writes nothing.
+type LocalClaimCheck struct {
+	Repo  string   `json:"repo"`
+	Paths []string `json:"paths"`
+}
+
+// LocalClaimRelease is the `claimRelease` payload.
+type LocalClaimRelease struct {
+	Repo string `json:"repo"`
+}
+
+// AgentLocalRequest is one question from a session on this host. Op selects the
+// payload of the same name; Session is the agent's finding, never the caller's word.
+type AgentLocalRequest struct {
+	RequestID    string             `json:"requestId"`
+	Op           string             `json:"op"`
+	Session      LocalSession       `json:"session"`
+	ClaimSet     *LocalClaimSet     `json:"claimSet,omitempty"`
+	ClaimCheck   *LocalClaimCheck   `json:"claimCheck,omitempty"`
+	ClaimRelease *LocalClaimRelease `json:"claimRelease,omitempty"`
+}
+
+// LocalClaim is a claim as the session's own answer carries it.
+type LocalClaim struct {
+	ID        string   `json:"id"`
+	Repo      string   `json:"repo"`
+	Issue     *string  `json:"issue"`
+	Branch    *string  `json:"branch"`
+	Paths     []string `json:"paths"`
+	Stage     string   `json:"stage"`
+	Revision  int      `json:"revision"`
+	ExpiresAt string   `json:"expiresAt"`
+}
+
+// LocalClaimPair is two patterns that can name the same file.
+type LocalClaimPair struct {
+	Mine   string `json:"mine"`
+	Theirs string `json:"theirs"`
+}
+
+// LocalClaimOverlap is another session's claim that overlaps.
+type LocalClaimOverlap struct {
+	ClaimID   string           `json:"claimId"`
+	Issue     *string          `json:"issue"`
+	Branch    *string          `json:"branch"`
+	Stage     string           `json:"stage"`
+	Owner     string           `json:"owner"`
+	HostLabel *string          `json:"hostLabel"`
+	Pairs     []LocalClaimPair `json:"pairs"`
+	Truncated bool             `json:"truncated"`
+}
+
+// LocalClaimSetResult answers `claimSet`.
+type LocalClaimSetResult struct {
+	Claim        LocalClaim          `json:"claim"`
+	Overlaps     []LocalClaimOverlap `json:"overlaps"`
+	MoreOverlaps int                 `json:"moreOverlaps"`
+	Created      bool                `json:"created"`
+	Changed      bool                `json:"changed"`
+}
+
+// LocalClaimCheckResult answers `claimCheck`.
+type LocalClaimCheckResult struct {
+	Overlaps     []LocalClaimOverlap `json:"overlaps"`
+	MoreOverlaps int                 `json:"moreOverlaps"`
+}
+
+// LocalClaimReleaseResult answers `claimRelease`.
+type LocalClaimReleaseResult struct {
+	Claim LocalClaim `json:"claim"`
+}
+
+// AgentLocalResult is the server's answer to one AgentLocalRequest: Code is "ok"
+// or why not, an open string; only an "ok" carries the payload of its Op.
+type AgentLocalResult struct {
+	RequestID    string                   `json:"requestId"`
+	Op           string                   `json:"op"`
+	Code         string                   `json:"code"`
+	Message      string                   `json:"message"`
+	ClaimSet     *LocalClaimSetResult     `json:"claimSet,omitempty"`
+	ClaimCheck   *LocalClaimCheckResult   `json:"claimCheck,omitempty"`
+	ClaimRelease *LocalClaimReleaseResult `json:"claimRelease,omitempty"`
+}
+
 // ExecResult is the outcome of one AgentExec.
 //
 // ExitCode carries sys.Run's own convention through rather than translating it:

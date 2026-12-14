@@ -24,6 +24,8 @@
  * *fleet-state* side (registry, host row, ack ledger) is skipped.
  */
 
+import { HostBudget } from "./host-budget";
+
 /** Query key carrying the mode. Mirrors `update.VerifyModeParam` in the agent. */
 export const VERIFY_MODE_PARAM = "mode";
 /** The one value that selects it. Mirrors `update.VerifyMode` in the agent. */
@@ -60,34 +62,10 @@ export const VERIFY_WINDOW_MS = 10 * 60_000;
  * agent's updater allows three attempts per thirty minutes — and far below the
  * rate at which a loop would matter.
  *
- * KEYED BY HOST, NOT BY ADDRESS: the address is whatever the last proxy hop put
- * in a header, and several hosts legitimately share one NAT. The host id is
- * established by the token, so the budget is spent by the party that actually
- * owns it.
+ * Keyed by host, like every `HostBudget`.
  */
-export class VerifyDialBudget {
-  private readonly recent = new Map<string, number[]>();
-
-  constructor(
-    private readonly limit: number = VERIFY_DIALS_PER_WINDOW,
-    private readonly windowMs: number = VERIFY_WINDOW_MS,
-  ) {}
-
-  /** Records the dial and says whether it is within budget. */
-  allow(hostId: string, now: number): boolean {
-    const since = now - this.windowMs;
-    // Pruning every host (not just this one) on each call keeps the map bounded
-    // by the number of hosts that dialled recently rather than by the number of
-    // host ids ever seen — this object lives as long as the process.
-    for (const [key, stamps] of this.recent) {
-      const live = stamps.filter((stamp) => stamp > since);
-      if (live.length === 0) this.recent.delete(key);
-      else this.recent.set(key, live);
-    }
-    const stamps = this.recent.get(hostId) ?? [];
-    if (stamps.length >= this.limit) return false;
-    stamps.push(now);
-    this.recent.set(hostId, stamps);
-    return true;
+export class VerifyDialBudget extends HostBudget {
+  constructor(limit: number = VERIFY_DIALS_PER_WINDOW, windowMs: number = VERIFY_WINDOW_MS) {
+    super(limit, windowMs);
   }
 }

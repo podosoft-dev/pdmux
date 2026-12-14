@@ -362,3 +362,60 @@ describe("[TC-PDCOORD-025] each heartbeat's sessions reach the work claims", () 
     expect((await ctx.hosts.get(ORG, host.id)).lastHeartbeat?.ts).toBe(1_800_000_060);
   });
 });
+
+describe("[TC-PDCOORD-033] a local request is handed to the answering service, and answered by name without one", () => {
+  it("[TC-PDCOORD-033] routes the frame with the connection's host, and answers LOCAL_OP_UNSUPPORTED when nothing answers", async () => {
+    const ctx = build();
+    const sent: Array<{ hostId: string; frame: unknown }> = [];
+    ctx.registry.sendToHost = (hostId, frame) => { sent.push({ hostId, frame }); return true; };
+    const local = { requestId: "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", op: "claimCheck", session: { backend: "tmux", tmuxId: "$3" }, claimCheck: { repo: "org/app" } };
+    expect(await ctx.ingest.handle("host-1", { type: "local", local })).toEqual({ ok: true, type: "local" });
+    expect(sent).toEqual([{ hostId: "host-1", frame: { type: "localResult", result: { requestId: local.requestId, op: "claimCheck", code: "LOCAL_OP_UNSUPPORTED", message: "This server does not answer local requests." } } }]);
+    const handled: Array<{ hostId: string; request: unknown }> = [];
+    ctx.ingest.setLocal({ handle: async (hostId, request) => { handled.push({ hostId, request }); } });
+    await ctx.ingest.handle("host-1", { type: "local", local });
+    expect(handled).toEqual([{ hostId: "host-1", request: { ...local, claimCheck: { repo: "org/app", paths: [] } } }]);
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe("[TC-PDCOORD-034] a local request waits for the heartbeat its host sent before it", () => {
+  it("[TC-PDCOORD-034] is handled only once the beat ahead of it is stored, and not held when no beat is ahead of it", async () => {
+    const ctx = build();
+    const host = await ctx.hosts.create(ORG, { label: "fresh-session" });
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const lookup = ctx.hosts.getById.bind(ctx.hosts);
+    let first = true;
+    ctx.hosts.getById = async (id: string) => {
+      if (first) { first = false; await held; }
+      return lookup(id);
+    };
+    const seen: Array<string | undefined> = [];
+    ctx.ingest.setLocal({
+      handle: async (hostId) => {
+        const row = await ctx.hosts.getById(hostId);
+        seen.push((row?.lastHeartbeat as { sessions?: Array<{ tmuxId?: string }> } | null)?.sessions?.[0]?.tmuxId);
+      },
+    });
+    const beat = heartbeat(1_800_000_000, 5);
+    beat.sessions = [{ name: "new", tmuxId: "$7", attached: 0, windows: 1 }];
+    const local = { requestId: "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", op: "claimCheck", session: { backend: "tmux", tmuxId: "$7" }, claimCheck: { repo: "org/app" } };
+
+    // Arrival order, as the gateway hands them over: the beat, then the question.
+    const stored = ctx.ingest.handle(host.id, { type: "heartbeat", heartbeat: beat });
+    const asked = ctx.ingest.handle(host.id, { type: "local", local });
+    await Bun.sleep(10);
+    expect(seen).toEqual([]);
+    release();
+    await stored;
+    await asked;
+    expect(seen).toEqual(["$7"]);
+
+    // A question with no beat ahead of it is not held at all.
+    const started = Date.now();
+    await ctx.ingest.handle(host.id, { type: "local", local });
+    expect(seen).toHaveLength(2);
+    expect(Date.now() - started).toBeLessThan(50);
+  });
+});
