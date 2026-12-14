@@ -53,13 +53,18 @@ try {
     }
   }
   if (!ready) throw new Error("Isolated PostgreSQL did not become ready");
-  const result = spawnSync(process.execPath, [
-    "test", "integration/migration-upgrade.spec.ts", "--timeout", "60000",
-  ], {
-    cwd: `${root}apps/api`, env: testEnv, stdio: "inherit",
-  });
-  if (result.error) throw result.error;
-  process.exitCode = result.status ?? 1;
+  // The upgrade path, then (from source only, not against a built image) the workflow engine on the same
+  // server: the paths SQLite cannot see. That spec makes a database of its own from the migrations.
+  const specs = ["integration/migration-upgrade.spec.ts", ...(image ? [] : ["integration/workflow-postgres.spec.ts"])];
+  let failed = 0;
+  for (const spec of specs) {
+    const result = spawnSync(process.execPath, ["test", spec, "--timeout", "60000"], {
+      cwd: `${root}apps/api`, env: testEnv, stdio: "inherit",
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) failed = result.status ?? 1;
+  }
+  process.exitCode = failed;
 } finally {
   // This unique container is the only disposable data owned by this check.
   const id = docker(["ps", "--all", "--quiet", "--filter", `name=^/${name}$`, "--filter", "label=io.pdmux.test=migration-upgrade"]);

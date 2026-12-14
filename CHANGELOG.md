@@ -97,10 +97,13 @@
   10 on Jira, and says what it passed over. Taking an issue is one conditional update, so two runs
   cannot take the same one. A clean-up may use `issue.update` to put an issue's status back. Runs
   list and search by their issue, and the workflow list shows how last week's runs ended.
-- Text from an issue tracker is cut on whole characters, so a half of an emoji can no longer stop a
-  step from storing its answer; every short field is capped, a reference to an attachment is an
+- Text from an issue tracker is cut on whole characters, counted as the rest of the product counts them
+  (an emoji is one), so a half of an emoji can no longer stop a step from storing its answer; every short field is capped, a reference to an attachment is an
   https address of the connection's own host, a Jira assignee is read back after it is set, and a
   read that runs out of time says nothing was changed.
+- A step no longer fails when a service answers 200 with JSON that holds an escaped NUL, and a
+  webhook whose body holds one or half of a character pair starts its run: what a run stores has
+  both replaced by U+FFFD (inputs, the trigger's data, step outputs, decisions).
 - A workflow can name default branches: where a step goes on a branch it has no line for, for
   every step (`defaults.any`, such as every failure to one "blocked" step) or per node type
   (`defaults.kinds`, which wins; a step's own line always wins). A run takes a default like a drawn

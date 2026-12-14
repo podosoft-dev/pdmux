@@ -248,6 +248,24 @@ The full guide is [`docs/DESIGN.md`](docs/DESIGN.md); read it before UI work, an
 - The backend returns a stable **error envelope**: `{ success: false, error: { code, message, statusCode, path, timestamp, details? } }`. Throw `AppException("SOME_CODE", ...)` on the backend; **branch on `error.code`, not the message,** on the frontend.
 - Logging is structured; no emojis/icons. Start messages with an action verb.
 
+## Adding a workflow node kind
+
+A new kind in `WORKFLOW_NODE_TYPES` (`packages/core/src/workflow-definition.ts`) is not done until each of these holds.
+Each line names the test that enforces it where one exists; where none does, check it by hand in the review.
+
+- **Branches**: every branch the kind takes is declared in its spec (`branches`), so a save refuses an edge on any other (`[TC-PDFLOW-001]`, `EDGE_BAD_CONDITION`).
+- **Acting or looking**: the kind is classed in `apps/api/src/workflows/run-acts.ts`; a kind not listed there counts as acting (`[TC-PDNOTIFY-032]`).
+- **Dry run**: what it does in a dry run is stated in `docs/WORKFLOWS.md` §5.6 and tested: nothing sent, nothing counted, nothing held; anything that reaches outside goes through the engine's `outward()` (`[TC-PDFLOW-270]`).
+- **Clean-up and repeat**: decide whether it may run in a clean-up graph (`CLEANUP_STEP_TYPES`, `[TC-PDFLOW-080]`) and inside a repeat group (`[TC-PDFLOW-101]`).
+- **Text from outside**: cut with the shared code-point `cutText` of `@pdmux/core`, never `slice` or `substring`; test the cut with an emoji at the cut point, and run what it stores on PostgreSQL (`apps/api/integration/workflow-postgres.spec.ts`).
+- **Patterns**: a pattern a workflow supplies is evaluated through the shared condition evaluator in `@pdmux/core`, never with a `RegExp` of the kind's own on the server's main thread.
+- **Layout**: the automatic layout places it without two cards touching (`[TC-PDFLOW-300]`).
+- **Tools**: the MCP tools' definition description (`DEFINITION` in `packages/mcp/src/server.ts`) says what it takes and which branches it has.
+- **Docs**: a row in the node table of `docs/WORKFLOWS.md` §3, and a section of its own when the row cannot say it all.
+- **Copy**: English and Korean in the same commit (`[TC-PDWEB-054]`, `[TC-PDWEB-055]`), the Korean in plain words (`[TC-PDWEB-071]`).
+- **Sentences, not codes**: where a person reads why a step stopped, they read a sentence; an internal code never leads it (`[TC-PDWEB-118]`).
+- **Touch**: every control it adds is a 44px target on a touch screen, measured in the screen's spec (as `[TC-PDWEB-146]` does for the clean-up).
+
 ## PodoKit tooling & file ownership
 
 This project is managed by the `podo` CLI. Files have an ownership tier recorded

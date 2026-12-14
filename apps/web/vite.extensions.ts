@@ -136,8 +136,18 @@ const devAllowedHosts = (process.env.DEV_ALLOWED_HOSTS ?? fileEnv.DEV_ALLOWED_HO
   .map((host) => host.trim())
   .filter((host) => host !== "");
 
-/** Icons the dependency scan does not reach from the shell's entry (see `optimizeDeps` below). */
-const LATE_ICONS = ["arrow-left-to-line", "brush-cleaning", "chevrons-down", "chevrons-up", "cog", "command", "corner-down-left", "corner-down-right", "delete", "fullscreen", "hand-helping", "hard-drive", "message-circle-question-mark", "pencil-line", "repeat", "split", "square-dashed", "step-forward"];
+/**
+ * Every icon `@pdmux/ui` imports. That package is excluded from pre-bundling (below), so the dependency scan never
+ * reads it and each of its icons would be found by the first page that draws it. `[TC-PDWEB-302]` keeps this list
+ * equal to the package's imports.
+ */
+export const UI_ICONS = ["arrow-down", "arrow-left", "arrow-left-to-line", "arrow-right", "arrow-up", "bot", "calendar", "chevron-down", "chevron-right", "chevron-up", "chevrons-down", "chevrons-up", "chevrons-up-down", "circle-dashed", "cog", "command", "copy", "corner-down-left", "corner-down-right", "delete", "ellipsis", "external-link", "focus", "fullscreen", "hard-drive", "loader-circle", "lock", "maximize-2", "message-circle-question-mark", "minimize-2", "pencil-line", "plus", "replace", "scroll-text", "sparkles", "square-dashed", "square-terminal", "terminal", "triangle-alert", "type", "x"];
+/**
+ * Icons of the app itself that were found late. A cold scan reaches them (measured 2026-12-14), but a dev server
+ * that keeps its dependency cache does not scan again while the lockfile and this config are unchanged, so an icon
+ * a newer commit imports is found by the first page that draws it.
+ */
+const LATE_ICONS = ["brush-cleaning", "file-search", "flag", "flag-off", "hand-helping", "repeat", "scan-search", "split", "step-forward", "ticket", "timer-off"];
 /** The commit view's highlighter loads its languages on demand, so the scan never sees them. */
 const HIGHLIGHT_LANGUAGES = ["bash", "css", "diff", "go", "ini", "javascript", "json", "markdown", "python", "shell", "sql", "typescript", "xml", "yaml"];
 
@@ -293,7 +303,7 @@ export const appViteConfig: UserConfig | UserConfigFnObject = {
    * pages open at that moment drew 500. A cold e2e stack hit it on every run.
    */
   optimizeDeps: {
-    include: ["zod", "@xyflow/svelte", ...LATE_ICONS.map((icon) => `@lucide/svelte/icons/${icon}`), "highlight.js/lib/core", ...HIGHLIGHT_LANGUAGES.map((language) => `highlight.js/lib/languages/${language}`)],
+    include: ["zod", "@xyflow/svelte", ...[...UI_ICONS, ...LATE_ICONS].map((icon) => `@lucide/svelte/icons/${icon}`), "highlight.js/lib/core", ...HIGHLIGHT_LANGUAGES.map((language) => `highlight.js/lib/languages/${language}`)],
     exclude: ["@pdmux/core", "@pdmux/ui", "@pdmux/protocol"],
   },
   // The dev container's host, port, and allowed hosts come from vite.config.ts.

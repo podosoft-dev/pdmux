@@ -114,9 +114,12 @@ database, or bypass the migration dependency to silence the error.
 Before publishing migration changes, run `bun run test:migrations`. This uses disposable PostgreSQL 16,
 never an existing deployment, and exercises the actual compiled `migrate:all` entry point against both
 a fresh database and a populated `0.11.5` application schema. It checks transaction rollback, repeat
-execution, and compatibility with old writes omitting the new column. To repeat the same test with
+execution, and compatibility with old writes omitting the new column. On the same server, in a
+database of its own made by the same migrations, it then runs the workflow engine's PostgreSQL spec
+(`apps/api/integration/workflow-postgres.spec.ts`): the paths the SQLite engine spec cannot see, such
+as the advisory lock that lets one run take an issue and what `jsonb` refuses. To repeat the same test with
 a locally built final API image, run `bun tools/test-migration-upgrade.mjs <image>` after building the
-API. `bun tools/check-api-image-migrations.mjs <image>` inspects its embedded registry without a
+API (that runs the upgrade spec only: the engine spec needs the source). `bun tools/check-api-image-migrations.mjs <image>` inspects its embedded registry without a
 database or network; the release workflow runs this for each native image before publishing its tag.
 Pull requests and main pushes also build the final API image on native AMD64 and ARM64 runners and
 run both checks against disposable PostgreSQL. These CI jobs neither publish images nor create tags

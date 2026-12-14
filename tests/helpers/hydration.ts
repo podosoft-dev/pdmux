@@ -21,6 +21,8 @@ export interface PageSnapshot {
   status: number;
   title: string;
   text: string;
+  /** The status the app's own error page shows, or 0 when it is not shown. */
+  appErrorStatus?: number;
 }
 
 /** Uncaught errors, console errors, and failed requests seen while a page loads. */
@@ -45,6 +47,13 @@ function settled(): "hydrated" | "static" | false {
   if (document.readyState !== "complete") return false;
   const app = Array.from(document.scripts).some((script) => !script.src && script.text.includes("__sveltekit_"));
   return app ? false : "static";
+}
+
+// Runs in the page. The app's own error page (src/routes/+error.svelte) hydrates like any page, so the
+// marker alone cannot tell it from the page a test asked for; its status can. 0 when it is not shown.
+function appErrorStatus(): number {
+  const shown = document.querySelector<HTMLElement>('[data-testid="error-page"]');
+  return shown ? Number(shown.dataset.status ?? 0) || 0 : 0;
 }
 
 // Runs in the page, so it must not refer to anything outside its own body.
@@ -129,21 +138,31 @@ function listed(title: string, entries: string[]): string[] {
   return [`${title}:`, ...entries.slice(0, LISTED).map((entry) => `  ${entry}`), ...more];
 }
 
+/** Why a page that will not do counts as failed. */
+export type HydrationFailure = "error-page" | "page-error" | "app-error-page";
+
+/** The first sentence of a failure's message. */
+function failureLead(reason: HydrationFailure, page: PageSnapshot | null): string {
+  if (reason === "error-page") {
+    return "The server sent SvelteKit's static error page (src/error.html), which never hydrates. It does so " +
+      "when a server hook or the root layout fails; the web server log has the cause.";
+  }
+  if (reason === "app-error-page") {
+    return `The app drew its own error page (src/routes/+error.svelte, "Error ${page?.appErrorStatus ?? "500"}") ` +
+      "instead of the page: it hydrated, but a module or the data of the route failed to load in the browser. " +
+      "On a dev server, look in its log for `optimized dependencies changed`, which reloads every open page " +
+      "while it bundles a dependency it found late; otherwise the cause is in the errors and requests below.";
+  }
+  return `The page threw an uncaught error and had not hydrated ${PAGE_ERROR_GRACE_MS / 1000} s later. When ` +
+    "hydration fails and the root error page cannot load either, SvelteKit renders src/error.html in the " +
+    "browser, and the server, which answered the page, has no error of its own: the cause is in the " +
+    "browser, below, in the dev server output, and in the test's trace (rerun the file with " +
+    "E2E_TRACE=retain-on-failure to record one).";
+}
+
 /** The message for a page that will not hydrate, with what it shows and what went wrong. */
-export function hydrationFailure(
-  reason: "error-page" | "page-error",
-  page: PageSnapshot | null,
-  trouble: PageTrouble,
-): string {
-  const lead =
-    reason === "error-page"
-      ? "The server sent SvelteKit's static error page (src/error.html), which never hydrates. It does so " +
-        "when a server hook or the root layout fails; the web server log has the cause."
-      : `The page threw an uncaught error and had not hydrated ${PAGE_ERROR_GRACE_MS / 1000} s later. When ` +
-        "hydration fails and the root error page cannot load either, SvelteKit renders src/error.html in the " +
-        "browser, and the server, which answered the page, has no error of its own: the cause is in the " +
-        "browser, below, in the dev server output, and in the test's trace (rerun the file with " +
-        "E2E_TRACE=retain-on-failure to record one).";
+export function hydrationFailure(reason: HydrationFailure, page: PageSnapshot | null, trouble: PageTrouble): string {
+  const lead = failureLead(reason, page);
   const shown = page
     ? `${page.url} (status ${page.status || "unknown"}) shows "${page.title}": ${page.text || "(no text)"}`
     : "The page could not be read.";
@@ -156,12 +175,23 @@ export function hydrationFailure(
   ].join("\n");
 }
 
+/**
+ * A hydrated page may be the app's own error page. A 404 is an answer a test can ask for; 500 and up means the
+ * route broke in the browser, and a test that goes on would fail somewhere unrelated, so it fails here.
+ */
+async function hydratedPage(page: Page, trouble: PageTrouble): Promise<void> {
+  const status = await page.evaluate(appErrorStatus).catch(() => 0);
+  if (status < 500) return;
+  const shown = await page.evaluate(snapshot).catch(() => null);
+  throw new Error(hydrationFailure("app-error-page", shown ? { ...shown, appErrorStatus: status } : null, trouble));
+}
+
 async function waitForHydration(page: Page, { trouble, pageErrorExpired }: Watch): Promise<void> {
   const settling = page.waitForFunction(settled, undefined, { polling: 100 }).then((handle) => handle.jsonValue());
   // The wait that loses the race goes on until the page closes, then rejects.
   settling.catch(() => undefined);
   const outcome = await Promise.race([settling, pageErrorExpired]);
-  if (outcome === "hydrated") return;
+  if (outcome === "hydrated") return hydratedPage(page, trouble);
   if (outcome === "static") {
     // A navigation in progress replaces the document and takes the snapshot with it.
     const shown = await page.evaluate(snapshot).catch(() => null);
@@ -169,9 +199,9 @@ async function waitForHydration(page: Page, { trouble, pageErrorExpired }: Watch
     if (reason !== "wait") throw new Error(hydrationFailure(reason, shown, trouble));
     const marker = page.locator(HYDRATED).waitFor();
     marker.catch(() => undefined);
-    if ((await Promise.race([marker.then(() => "hydrated" as const), pageErrorExpired])) === "hydrated") return;
+    if ((await Promise.race([marker.then(() => "hydrated" as const), pageErrorExpired])) === "hydrated") return hydratedPage(page, trouble);
   }
-  if ((await page.locator(HYDRATED).count()) > 0) return;
+  if ((await page.locator(HYDRATED).count()) > 0) return hydratedPage(page, trouble);
   const shown = await page.evaluate(snapshot).catch(() => null);
   throw new Error(hydrationFailure("page-error", shown, trouble));
 }
@@ -221,8 +251,9 @@ async function settle(page: Page, open: (() => Promise<unknown>) | null, again: 
  * clickable, before its handlers exist, so an early click does nothing.
  *
  * A page that cannot hydrate fails right away instead of at the test timeout:
- * SvelteKit's static error page, or a page that throws an uncaught error and has
- * not hydrated PAGE_ERROR_GRACE_MS later. The error names what the page shows
+ * SvelteKit's static error page, a page that throws an uncaught error and has
+ * not hydrated PAGE_ERROR_GRACE_MS later, or the app's own error page with a
+ * status of 500 or more (a 404 is a page a test may ask for). The error names what the page shows
  * and the page errors, console errors, and failed requests seen since the call.
  *
  * When the load failed because the browser dropped requests with

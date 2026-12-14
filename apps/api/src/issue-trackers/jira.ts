@@ -24,9 +24,8 @@
  * - Labels are added and removed with `update` verbs, without reading them first; Jira
  *   refuses a label holding a space.
  */
-import { cutText } from "../common/text-cut";
-import { ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_BODY_MAX, ISSUE_GET_LIMITS, ISSUE_SKIP_LIMITS, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
-import { capAttachments, capComments, descriptionOf, ISSUE_FIELD_MAX, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
+import { ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, ISSUE_SKIP_LIMITS, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { bodyOf, capAttachments, capComments, descriptionOf, ISSUE_FIELD_MAX, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { adfFromText, textFromAdf, wikiFromText } from "./jira-document";
 import { isRecord, refusal, stringOf, TrackerFailure, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type TrackerAnswer, type TrackerCall } from "./tracker";
@@ -77,8 +76,7 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
       key,
       number: null,
       title: short(stringOf(fields.summary), ISSUE_FIELD_MAX.title),
-      body: cutText(description, ISSUE_BODY_MAX).text,
-      bodyTruncated: description.length > ISSUE_BODY_MAX,
+      ...bodyOf(description),
       url: browse(key),
       labels: Array.isArray(fields.labels) ? fields.labels.slice(0, ISSUE_FIELD_MAX.labels).filter((label): label is string => typeof label === "string").map((label) => short(label, ISSUE_FIELD_MAX.label)) : [],
       state: isRecord(fields.status) ? short(stringOf(fields.status.name), ISSUE_FIELD_MAX.state) : "",

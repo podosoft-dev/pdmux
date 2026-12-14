@@ -1,4 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
+import { WELL_FORMED_JSON } from "../common/text-cut";
 
 /**
  * A workflow: who owns it, whether it runs, and which version is current.
@@ -192,7 +193,7 @@ export class WorkflowRun {
   @Column({ type: "integer" })
   revision!: number;
 
-  @Column({ type: "jsonb" })
+  @Column({ type: "jsonb", transformer: WELL_FORMED_JSON })
   inputs!: Record<string, string | number | boolean>;
 
   /**
@@ -203,11 +204,11 @@ export class WorkflowRun {
   definition!: string | null;
 
   /** Who changed the run and how, oldest first (`WorkflowRunChange`). */
-  @Column({ type: "jsonb", nullable: true })
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   changes!: WorkflowRunChange[] | null;
 
   /** What the trigger carried: a webhook's body (at most 64 KiB), a schedule's time. */
-  @Column({ type: "jsonb", nullable: true })
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   triggerData!: Record<string, unknown> | null;
 
   @Column({ type: "varchar", length: 64, nullable: true })
@@ -345,7 +346,8 @@ export class WorkflowStep {
   @Column({ type: "varchar", length: 64, nullable: true })
   branch!: string | null;
 
-  @Column({ type: "jsonb", nullable: true })
+  /** ⚠ WHAT A STEP KEPT FROM OUTSIDE: written through `WELL_FORMED_JSON`, which `jsonb` needs (no NUL, no lone surrogate). */
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   output!: Record<string, unknown> | null;
 
   @Column({ type: "varchar", length: 64, nullable: true })
@@ -378,7 +380,7 @@ export class WorkflowStep {
    * An approval's answer; the step reads it on its next look. `via` names the MCP key when a
    * key decided rather than a person on the page (or a notification button).
    */
-  @Column({ type: "jsonb", nullable: true })
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   decision!: { option: string; byId: string; byName: string; at: string; via?: WorkflowDecisionVia } | null;
 
   /** On a step this run took over from the run it continues, without running it: that run's id. */

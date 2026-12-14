@@ -15,8 +15,8 @@
  *   uploaded files are links in the text (`attachmentsIn`).
  */
 import { cutText } from "../common/text-cut";
-import { GITHUB_ISSUE_STATUSES, GITHUB_REPO_PATTERN, ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_BODY_MAX, ISSUE_GET_LIMITS, parseIssueKey, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
-import { capAttachments, capComments, cleanName, descriptionOf, ISSUE_FIELD_MAX, safeRef, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
+import { GITHUB_ISSUE_STATUSES, GITHUB_REPO_PATTERN, ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, parseIssueKey, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { bodyOf, capAttachments, capComments, cleanName, descriptionOf, ISSUE_FIELD_MAX, safeRef, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
 import { isRecord, refusal, stringOf, TrackerFailure, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type TrackerAnswer, type TrackerCall } from "./tracker";
 
 /** Pages of the list read before deciding there is no issue, only pull requests. */
@@ -34,8 +34,7 @@ function issueOf(owner: string, repo: string, item: Record<string, unknown>): Tr
     key: `${owner}/${repo}#${number}`,
     number,
     title: short(stringOf(item.title), ISSUE_FIELD_MAX.title),
-    body: cutText(body, ISSUE_BODY_MAX).text,
-    bodyTruncated: body.length > ISSUE_BODY_MAX,
+    ...bodyOf(body),
     url: shortUrl(stringOf(item.html_url)),
     labels,
     state: short(stringOf(item.state), ISSUE_FIELD_MAX.state),

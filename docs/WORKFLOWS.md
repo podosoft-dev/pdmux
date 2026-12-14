@@ -1607,6 +1607,12 @@ write it held back is `workflow.not-sent` (the run, the step, the kind and an HT
 **Never** a prompt, an input value, a webhook body or a command's arguments — each can carry a
 secret, and an audit trail that records secrets is a second place they leak from.
 
+A run's inputs, what its trigger carried, each step's output, each decision and each change to a run
+are stored with every NUL and every half of a character pair (a lone surrogate) replaced by U+FFFD,
+in keys and in values. PostgreSQL's `jsonb` refuses both, so a service, a webhook or a program that
+sends one would otherwise fail the step or the whole delivery. The entity columns do it on every write
+(`WELL_FORMED_JSON` in `apps/api/src/common/text-cut.ts`), on PostgreSQL and on the desktop's SQLite alike.
+
 ## 10. What other parts of pdmux will report
 
 The engine asks questions it cannot answer itself, each through a port that answers "unknown"

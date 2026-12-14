@@ -12,7 +12,7 @@ import {
   type UpdateStatus,
 } from "@pdmux/protocol";
 import { cutText } from "../common/text-cut";
-import { normalizeAccountLabels, withAccounts } from "@pdmux/core";
+import { normalizeAccountLabels, textLength, withAccounts } from "@pdmux/core";
 import type { Host } from "./host.entity";
 import type { HostService, ProbeKind } from "./host-service.entity";
 import type { ServiceExposure } from "../integrations/service-exposure.entity";
@@ -284,7 +284,7 @@ export const BROWSER_ASK_TEXT_MAX = 512;
 function browserAsk(ask: Record<string, unknown>): Record<string, unknown> {
   const text = typeof ask.text === "string" ? ask.text : "";
   const questions = Array.isArray(ask.questions) ? ask.questions : [];
-  if (questions.length === 0 && text.length <= BROWSER_ASK_TEXT_MAX) return ask;
+  if (questions.length === 0 && textLength(text) <= BROWSER_ASK_TEXT_MAX) return ask;
   return { ...ask, text: cutText(text, BROWSER_ASK_TEXT_MAX).text, questions: [], truncated: true };
 }
 

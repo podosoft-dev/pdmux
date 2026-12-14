@@ -16,7 +16,7 @@
 
 <svelte:head><title>{text.status} · PDMux</title></svelte:head>
 
-<main class="bg-background text-foreground grid min-h-dvh place-items-center p-6" data-testid="error-page">
+<main class="bg-background text-foreground grid min-h-dvh place-items-center p-6" data-testid="error-page" data-status={page.status}>
   <div class="flex max-w-md flex-col items-center gap-3 text-center">
     <p class="text-muted-foreground text-sm" data-testid="error-status">{text.status}</p>
     <h1 class="text-xl font-semibold">{text.title}</h1>

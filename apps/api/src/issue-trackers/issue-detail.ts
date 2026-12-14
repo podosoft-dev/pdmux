@@ -5,7 +5,7 @@
  * ⚠ EVERYTHING HERE IS THE TRACKER'S OWN TEXT and may hold a secret. Nothing in this file
  * logs, audits or announces any of it; the engine keeps it on the step.
  */
-import { ISSUE_GET_LIMITS, type TrackedAttachment, type TrackedComment } from "@pdmux/core";
+import { ISSUE_BODY_MAX, ISSUE_GET_LIMITS, textLength, type TrackedAttachment, type TrackedComment } from "@pdmux/core";
 import { cutText } from "../common/text-cut";
 
 /**
@@ -18,6 +18,12 @@ export const ISSUE_FIELD_MAX = { title: 500, label: 200, labels: 100, state: 100
 /** `value` as a short string, cut on a character; empty stays empty. */
 export function short(value: string, max: number): string {
   return cutText(value, max).text;
+}
+
+/** An issue's body as `issue.find` returns it: cut to `ISSUE_BODY_MAX` characters, and whether anything was cut. */
+export function bodyOf(value: string): { body: string; bodyTruncated: boolean } {
+  const cut = cutText(value, ISSUE_BODY_MAX);
+  return { body: cut.text, bodyTruncated: cut.truncated };
 }
 
 /** `short`, or null for an empty string: a name, a login, a time. */
@@ -95,11 +101,11 @@ export function capComments(raw: RawComment[], wanted: number): { comments: Trac
   let omitted = 0;
   for (const comment of newestFirst) {
     const body = cut(comment.body, ISSUE_GET_LIMITS.commentBody);
-    if (used + body.text.length > ISSUE_GET_LIMITS.commentsTotal) {
+    if (used + textLength(body.text) > ISSUE_GET_LIMITS.commentsTotal) {
       omitted++;
       continue;
     }
-    used += body.text.length;
+    used += textLength(body.text);
     kept.push({
       id: short(comment.id, ISSUE_FIELD_MAX.id),
       author: comment.author === null ? null : shortOrNull(comment.author, ISSUE_FIELD_MAX.person),

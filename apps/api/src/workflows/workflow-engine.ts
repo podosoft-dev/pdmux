@@ -77,7 +77,6 @@ import type { AutomationSlots } from "../automation/automation-slots";
 import type { DispatchAction, DispatchBackend, DispatchTarget, SessionDispatchService } from "../automation/session-dispatch.service";
 import { isFinal, sessionKeyOf } from "../automation/session-dispatch.service";
 import type { DispatchRequest, SessionDispatch } from "../automation/session-dispatch.entity";
-import { wellFormedDeep } from "../common/text-cut";
 import { claimAuditMetadata } from "../claims/claim-audit";
 import type { ClaimOverlapView, ClaimSessionRef, ClaimView } from "../claims/claims.service";
 import { AppException } from "../common/app-exception";
@@ -3276,13 +3275,13 @@ export class WorkflowEngine {
   /** Stores an issue step's answer; if the store refuses it, stores a failure in its place. Returns what was stored. */
   private async storeIssueResult(stepId: string, requestId: string, request: Record<string, unknown>, result: Record<string, unknown>): Promise<Record<string, unknown>> {
     try {
-      const stored = wellFormedDeep({ request, result });
-      await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: stored, updatedAt: this.date() });
+      // Made well-formed by the column (`WELL_FORMED_JSON`), as every step output is.
+      await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: { request, result }, updatedAt: this.date() });
       return result;
     } catch (error: unknown) {
       this.logger.warn(`Store issue result failed step=${stepId}: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`);
       const refused = { code: "ISSUE_RESULT_UNSTORABLE", message: "The tracker's answer could not be stored", retry: "never", status: null };
-      await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: { request: wellFormedDeep(request), result: refused }, updatedAt: this.date() });
+      await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: { request, result: refused }, updatedAt: this.date() });
       return refused;
     }
   }

@@ -6,6 +6,7 @@ import {
 } from "typeorm";
 import { BetterSqlite3Driver } from "typeorm/driver/better-sqlite3/BetterSqlite3Driver.js";
 import type { ColumnMetadata } from "typeorm/metadata/ColumnMetadata.js";
+import { ApplyValueTransformers } from "typeorm/util/ApplyValueTransformers.js";
 
 interface DatabaseOptions {
   readonly readonly?: boolean;
@@ -95,6 +96,11 @@ function parsedJson(value: unknown): unknown {
   return JSON.parse(value) as unknown;
 }
 
+/** The columns this driver stores itself rather than through the base driver. */
+function mapped(column: ColumnMetadata): boolean {
+  return column.isArray || column.type === "jsonb" || column.type === "timestamptz";
+}
+
 /** Keeps PostgreSQL entity metadata as the server source of truth while mapping
  * its JSONB, timestamptz, and array storage to portable SQLite columns. */
 export class PdmuxSqliteDriver extends BetterSqlite3Driver {
@@ -121,18 +127,20 @@ export class PdmuxSqliteDriver extends BetterSqlite3Driver {
     return super.createFullType(column);
   }
 
+  // ⚠ THE BASE DRIVER APPLIES A COLUMN'S TRANSFORMER, AND THESE OVERRIDES DO NOT REACH IT for the columns they map
+  // themselves, so they apply it here: a transformer on a `jsonb` column (`WELL_FORMED_JSON`) runs on SQLite too.
   override preparePersistentValue(value: unknown, columnMetadata: ColumnMetadata): unknown {
-    if (value === null || value === undefined) return value;
-    if (columnMetadata.isArray || columnMetadata.type === "jsonb") return JSON.stringify(value);
-    if (columnMetadata.type === "timestamptz") return sqliteDate(value);
-    return super.preparePersistentValue(value, columnMetadata);
+    if (!mapped(columnMetadata)) return super.preparePersistentValue(value, columnMetadata);
+    const given: unknown = columnMetadata.transformer ? ApplyValueTransformers.transformTo(columnMetadata.transformer, value) : value;
+    if (given === null || given === undefined) return given;
+    if (columnMetadata.type === "timestamptz") return sqliteDate(given);
+    return JSON.stringify(given);
   }
 
   override prepareHydratedValue(value: unknown, columnMetadata: ColumnMetadata): unknown {
-    if (value === null || value === undefined) return value;
-    if (columnMetadata.isArray || columnMetadata.type === "jsonb") return parsedJson(value);
-    if (columnMetadata.type === "timestamptz") return hydratedDate(value);
-    return super.prepareHydratedValue(value, columnMetadata);
+    if (!mapped(columnMetadata)) return super.prepareHydratedValue(value, columnMetadata);
+    const read: unknown = value === null || value === undefined ? value : columnMetadata.type === "timestamptz" ? hydratedDate(value) : parsedJson(value);
+    return columnMetadata.transformer ? ApplyValueTransformers.transformFrom(columnMetadata.transformer, read) : read;
   }
 
   override normalizeDefault(columnMetadata: ColumnMetadata): string | undefined {
