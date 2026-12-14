@@ -6,7 +6,7 @@ import type { ResolvedConnection } from "../http-connections/http-connections.se
 import { EgressError, type EgressRequest, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import { attachmentPolicy, ATTACHMENT_REDIRECTS_MAX, fetchAttachment, issueMarkdown, savedFolder, savedName, SAVED_NAME_MAX_BYTES } from "./issue-save";
 import { saveIssue, SaveSlots, saveSettings } from "./issue-save-step";
-import { SAVE_TIMEOUT_MESSAGE, writeFiles, type SaveTransfers } from "./issue-save-write";
+import { SAVE_TIMEOUT_MESSAGE, transferWriter, writeFiles, type SaveTransfers } from "./issue-save-write";
 import { TrackerFailure } from "./tracker";
 
 function conn(kind: "github" | "jira", base: string, overrides: Partial<ResolvedConnection> = {}): ResolvedConnection {
@@ -285,7 +285,7 @@ describe("[TC-PDFLOW-232] the credential goes only with an address the tracker's
     const detail = (kind: "github" | "jira", source: "description" | "issue", ref: string): TrackedIssueDetail => ({ kind, key: kind === "github" ? "acme/app#5" : "OPS-5", number: 5, title: "t", body: "", bodyTruncated: false, url: null, labels: [], state: "open", author: null, assignee: null, commentCount: 0, comments: [], commentsOmitted: 0, attachmentsOmitted: 0, attachments: [{ name: "a.txt", size: null, mediaType: null, ref, source, commentId: null }] } as TrackedIssueDetail);
     const run1 = async (connection: ResolvedConnection, issue: TrackedIssueDetail) => {
       const { send, asked } = sender([reply(200, { body: Buffer.from("x") })]);
-      await saveIssue({ connection, send, transfers: fakeTransfers().api, owner: OWNER, timeoutMs: 1_000, deadlineAt: null }, issue, saveSettings({ attachments: true }, "f"));
+      await saveIssue({ connection, send, write: transferWriter(fakeTransfers().api), owner: OWNER, timeoutMs: 1_000, deadlineAt: null }, issue, saveSettings({ attachments: true }, "f"));
       return hasAuth(asked);
     };
     expect(await run1(ghe(), detail("github", "description", "https://ghe.example.test/api/v3/files/1/x.zip"))).toEqual([false]);
@@ -338,7 +338,7 @@ describe("[TC-PDFLOW-234] at most the limit and one byte are read, and no declar
     const detail = { kind: "github", key: "a/b#1", number: 1, title: "t", body: "", bodyTruncated: false, url: null, labels: [], state: "open", author: null, assignee: null, commentCount: 0, comments: [], commentsOmitted: 0, attachmentsOmitted: 0, attachments: [{ name: "a", size: 1, mediaType: null, ref, source: "description", commentId: null }] } as TrackedIssueDetail;
     const transfers = fakeTransfers();
     const settings = { ...saveSettings({ attachments: true }, "f"), maxFileBytes: 1_000 };
-    const outcome = await saveIssue({ connection, send, transfers: transfers.api, owner: OWNER, timeoutMs: 1_000, deadlineAt: null }, detail, settings);
+    const outcome = await saveIssue({ connection, send, write: transferWriter(transfers.api), owner: OWNER, timeoutMs: 1_000, deadlineAt: null }, detail, settings);
     expect(outcome.skipped).toEqual([{ name: "1-a", reason: "too-large" }]);
     expect(outcome.saved.files).toEqual([]);
   });
@@ -506,7 +506,7 @@ describe("[TC-PDFLOW-236] the limits: per file, count, and the total of a step",
     kind: "github", key: "a/b#1", number: 1, title: "t", body: "b", bodyTruncated: false, url: null, labels: [], state: "open", author: null, assignee: null, commentCount: 0, comments: [], commentsOmitted: 0, attachmentsOmitted: 0,
     attachments: Array.from({ length: count }, (_, index) => ({ name: `f${index}.txt`, size, mediaType: null, ref: ref(index), source: "description" as const, commentId: null })),
   });
-  const context = (send: EgressSender, transfers: SaveTransfers) => ({ connection: conn("github", "https://api.github.com"), send, transfers, owner: OWNER, timeoutMs: 1_000, deadlineAt: null });
+  const context = (send: EgressSender, transfers: SaveTransfers) => ({ connection: conn("github", "https://api.github.com"), send, write: transferWriter(transfers), owner: OWNER, timeoutMs: 1_000, deadlineAt: null });
 
   it("saves at most maxFiles attachments and names the rest as over-count", async () => {
     const fake = fakeTransfers();

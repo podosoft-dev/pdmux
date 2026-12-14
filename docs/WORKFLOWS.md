@@ -340,6 +340,8 @@ against either tracker by changing only the connection.
   - *Who may save.* Saving writes to a host as `host.exec` does and is held to the same thing: the run's owner
     must be an operator (`operate`), checked again at every step. Neither has a switch of its own or a check when
     the workflow is saved. The editor says so beside the switch.
+  - *In a dry run* (§5.6) the issue is read and its attachments fetched as in a run, and nothing is written to the
+    host: the step says what it would have saved (`wouldSend` of kind `save`) and has no `saved`.
   - *Where an attachment may come from* is decided by the connection, never by the tracker's answer, and is
     written in one place (`ATTACHMENT_REDIRECT_HOSTS` in `issue-save.ts`). `https` only. GitHub on github.com:
     its own pages (`https://github.com/user-attachments/...`), then a redirect to `objects.githubusercontent.com`
@@ -1271,31 +1273,40 @@ a webhook or an event never starts one (`DRY_RUN_MANUAL_ONLY` for anything but a
 webhook body that says `dryRun` is a body, not an option).
 
 - **Held back**: `issue.update` (labels, status and comment alike), `http.request` with a method
-  other than `GET` or `HEAD`, and `notify`. Each such step ends **succeeded**, with the fields a
+  other than `GET` or `HEAD`, `notify`, and the files `issue.get` would save to a host (§3.4). Each such step ends **succeeded**, with the fields a
   real success has, empty where only an answer could fill them, plus `sent: false` and `wouldSend`:
   what it would have sent, rendered, cut on whole characters at the size a real answer is kept to.
   `wouldSend` never holds a connection's address, its stored headers or a request's query string:
   an `http.request` keeps `method`, `path` and `body`; an `issue.update` keeps `key`, `addLabels`,
-  `removeLabels`, `status` and `comment`; a `notify` keeps `title`, `message` and `level`.
+  `removeLabels`, `status` and `comment`; a `notify` keeps `title`, `message` and `level`; a save
+  keeps `folder`, `files` (each `path`, relative to the folder, and `size` in bytes) and `skipped`
+  (`name` and `reason`, as a real save reports them).
+- **A save reads for real and writes nothing.** An `issue.get` with `save` reads the issue and fetches
+  its attachments (to know what it would write and how big), then writes nothing to the host: no
+  transfer is started and no folder is made. Its output is the issue as read, so later steps can use
+  it, with `sent: false` and `wouldSend`, and without `saved`: a template that reads
+  `nodes.<id>.output.saved` fails in a dry run, because nothing was saved. Every check a real save
+  makes before it reads (the folder, the host's capability, the run owner's tier) is made in a dry run too.
 - **What a later step reads.** A held-back `http.request` has `status: null`, `headers: {}`,
   `bytes: 0` and `text: ""`. A template reads the status as empty text, so `eq`, `ne`, `contains`
   and `matches` compare against empty text, `exists` is false, and `gt` and `lt` fail with
   `NOT_A_NUMBER`. The step itself takes its success branch, never a status-dependent one. A held-back
   `issue.update` has `url`, `status` and `comment` null and `added` and `removed` empty.
 - **Everything else runs for real.** Sessions are taken and typed into, coding CLIs run, `host.exec`
-  runs, reads are sent (`issue.find`, `GET` and `HEAD` requests, a Jira search even though it is a
+  runs, reads are sent (`issue.find`, `issue.get`, `GET` and `HEAD` requests, a Jira search even though it is a
   `POST`), and approvals ask a person and notify as usual. **A dry run protects the outside
-  services pdmux writes to, not the host.** The run dialog says so while the switch is on.
+  services pdmux writes to and the files pdmux itself would save to a host; it does not stop what
+  runs on the host**, and a command or a coding CLI there can still write. The run dialog says so while the switch is on.
 - **A run stays as it started.** The dry state is recorded on the run when it is made and no change
   to the run, by a person or a key, moves it. Continuing a dry run (§5.2) makes a dry run, and a dry
   run's clean-up (§5.3) holds back the same writes.
-- **Where it is held.** Every outward step reaches its sender, its tracker client and the
-  notifier through one function of the engine, which wraps them for a dry run; a spec fails if a step
+- **Where it is held.** Every outward step reaches its sender, its tracker client, the server's file
+  transfers and the notifier through one function of the engine, which wraps them for a dry run; a spec fails if a step
   reaches them another way. A tracker's reads go out as always; its changes stop at the client's
   update, since a Jira search is itself a `POST`.
 - **Seen and recorded.** The runs list and the run page show the quiet word *Dry run* beside the
-  status; the timeline says *Not sent (dry run)* on each held-back step, and the step panel shows
-  what it would have sent as fields. Starting a dry run is audited with `dryRun: true`; each held-back
+  status; the timeline says *Not sent (dry run)* on each held-back step (*Not saved to the host
+  (dry run)* on a save), and the step panel shows what it would have sent or saved as fields. Starting a dry run is audited with `dryRun: true`; each held-back
   write is `workflow.not-sent` (the run, the step, the kind and an HTTP method), never its body.
 
 Test an issue workflow without touching the tracker: start it as a dry run on a project with

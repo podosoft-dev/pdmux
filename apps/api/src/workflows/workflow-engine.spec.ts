@@ -6300,4 +6300,34 @@ describe("[TC-PDFLOW-237] issue.get can save the issue to the session's host", (
     expect(t.owners).toEqual([]);
     expect(h.audits.filter((entry) => entry.action === "workflow.issue").map((entry) => Object.keys(entry.metadata ?? {}))).toEqual([["runId", "workflowId", "stepId", "tracker", "operation", "code"]]);
   });
+
+  it("[TC-PDFLOW-262] in a dry run, reads the issue and its files and writes nothing to the host: the step says what it would have saved", async () => {
+    const t = transfers();
+    const fetched: string[] = [];
+    const h = await httpHarness([github()], tracker(fetched), undefined, { transfers: t.api });
+    const dry = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "read", type: "issue.get", config: { connection: "github", issue: "acme/app#5", comments: 0, save: { folder: "notes/{{ inputs.who }}", attachments: true, maxFiles: 1 } } },
+      ],
+      [["start", "pick"], ["pick", "read"]],
+      { inputs: [{ key: "who", label: "Who", type: "string", default: "anna" }] },
+    );
+    const { runId, workflowId } = await startedDry(h, dry);
+    await settle(h);
+    const step = (await h.steps(runId)).get("read");
+    expect(step?.status).toBe("succeeded");
+    // The read is real: the issue's fields are the step's output, and the attachment was fetched to learn its size.
+    expect(step?.output).toMatchObject({ key: "acme/app#5", title: "Crash on save", sent: false });
+    expect(fetched).toEqual(["https://github.com/user-attachments/files/9/log.txt"]);
+    expect(step?.output?.saved).toBeUndefined();
+    const issueBytes = (step?.output?.wouldSend as { files: Array<{ size: number }> } | undefined)?.files[0]?.size;
+    expect(step?.output?.wouldSend).toEqual({ kind: "save", folder: "notes/anna", files: [{ path: "issue.md", size: issueBytes }, { path: "attachments/1-log", size: 10 }], skipped: [] });
+    expect(issueBytes).toBeGreaterThan(0);
+    // Nothing reached the host: no transfer was created, nothing was written.
+    expect(t.owners).toEqual([]);
+    expect(t.written).toEqual([]);
+    expect(notSentAudits(h)).toEqual([{ workflowId, nodeId: "read", kind: "save" }]);
+    for (const text of [WORDS, "Crash on save", "notes", "anna", "log"]) expect(JSON.stringify(notSentAudits(h)), `audit holds ${text}`).not.toContain(text);
+  });
 });

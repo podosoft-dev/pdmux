@@ -46,6 +46,22 @@ const ISSUE = {
 
 const NOTIFY = { title: "Deploy v2", sent: false, wouldSend: { kind: "notify", title: "Deploy v2", message: "It is v2", level: "warning", truncated: true } };
 
+/** What the engine keeps on an issue.get whose save a dry run held back (`TC-PDFLOW-262`): the read, and what it would have written. */
+const SAVE = {
+  key: "acme/app#5",
+  title: "Crash on save",
+  url: "https://github.com/acme/app/issues/5",
+  attachments: null,
+  attachmentsOmitted: 0,
+  sent: false,
+  wouldSend: {
+    kind: "save",
+    folder: "notes/anna",
+    files: [{ path: "issue.md", size: 412 }, { path: "attachments/1-log.txt", size: 2048 }],
+    skipped: [{ name: "2-video.mp4", reason: "too-large" }],
+  },
+};
+
 function step(nodeType: string, output: Record<string, unknown> | null, nodeId = "call"): WorkflowStepView {
   return {
     id: `s-${nodeId}`, nodeId, nodeType, status: "succeeded", attempt: 1, branch: null, code: null, message: null, output,
@@ -66,7 +82,11 @@ describe("[TC-PDWEB-227] a step a dry run held back is read as held back, and no
     expect(wouldSendOf({ sent: true, wouldSend: HTTP.wouldSend })).toBeNull();
     expect(wouldSendOf(null)).toBeNull();
     // Of a held-back step's own output only the connection is shown: the rest is an answer that never came.
-    expect(Object.keys(HTTP).filter(shownHeldBackKey)).toEqual(["connection"]);
+    expect(Object.keys(HTTP).filter((key) => shownHeldBackKey(key, "http"))).toEqual(["connection"]);
+    // A held-back save read the issue for real: its fields stay, only the dry fields go.
+    expect(wouldSendOf(SAVE)).toEqual({ kind: "save", folder: "notes/anna", files: SAVE.wouldSend.files, skipped: [{ name: "2-video.mp4", reason: "too-large" }], truncated: false });
+    expect(Object.keys(SAVE).filter((key) => shownHeldBackKey(key, "save"))).toEqual(["key", "title", "url", "attachments", "attachmentsOmitted"]);
+    expect(wouldSendOf({ ...SAVE, wouldSend: { kind: "save", files: [] } })).toBeNull();
   });
 });
 
@@ -121,6 +141,28 @@ describe("[TC-PDWEB-229] the run page says a step was not sent, in the timeline 
     expect(sent).not.toContain("workflow-step-not-sent");
     expect(sent).not.toContain("workflow-step-would-send");
   });
+
+  it("a held-back save says it wrote nothing to the host, keeps the issue it read, and lists what it would have saved", () => {
+    const now = Date.parse("2026-12-14T01:10:00Z");
+    const saved = step("issue.get", SAVE, "read");
+    const timeline = render(RunTimeline, { props: { steps: [saved], definition: null, selected: null, now, onSelect: () => undefined } }).body;
+    expect(timeline).toContain(english.workflows.dryRun.notSaved);
+    const detail = render(RunStepDetail, { props: { step: saved, node: null, session: null, now } }).body;
+    expect(detail).toContain(english.workflows.dryRun.notSaved);
+    expect(detail).toContain(english.workflows.dryRun.wouldSave);
+    expect(detail).not.toContain(english.workflows.dryRun.notSent);
+    expect(detail).toContain('data-testid="workflow-step-would-send" data-kind="save"');
+    expect(detail).toContain("notes/anna");
+    expect(detail).toContain("attachments/1-log.txt (2.0 KB)");
+    expect(detail).toContain("2-video.mp4");
+    // The issue was read for real: its title is in the output, the dry fields are not.
+    const raw = detail.slice(detail.indexOf('data-testid="workflow-step-output"'));
+    expect(raw).toContain("Crash on save");
+    for (const key of ["wouldSend", ">sent<"]) expect(raw, key).not.toContain(key);
+    const rows = wouldSendRows(wouldSendOf(SAVE)!, english.workflows as never);
+    expect(rows.map((row) => row.key)).toEqual(["folder", "files", "left"]);
+    expect(wouldSendRows(wouldSendOf(SAVE)!, korean.workflows as never).map((row) => row.label)).toEqual([korean.workflows.dryRun.rows.folder, korean.workflows.dryRun.rows.files, korean.workflows.dryRun.rows.left]);
+  });
 });
 
 describe("[TC-PDWEB-230] starting a dry run asks the API for one, in both languages", () => {
@@ -141,7 +183,8 @@ describe("[TC-PDWEB-230] starting a dry run asks the API for one, in both langua
       typeof value === "object" && value !== null ? Object.entries(value).flatMap(([key, inner]) => keys(inner, `${prefix}.${key}`)) : [prefix];
     expect(keys(korean.workflows.dryRun)).toEqual(keys(english.workflows.dryRun));
     for (const text of [english.workflows.dryRun.stillReal, english.workflows.dryRun.switchHint]) expect(text.length).toBeGreaterThan(40);
-    expect(english.workflows.dryRun.stillReal).toMatch(/not the host/);
+    expect(english.workflows.dryRun.stillReal).toMatch(/would save to a host/);
+    expect(english.workflows.dryRun.stillReal).toMatch(/does not stop what runs on the host/);
     expect(english.workflows.dryRun.stillReal).toMatch(/coding CLIs run/);
     // Korean in plain words: no middle dot joining words.
     expect(JSON.stringify(korean.workflows.dryRun)).not.toContain("·");

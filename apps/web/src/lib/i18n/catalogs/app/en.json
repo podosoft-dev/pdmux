@@ -2965,12 +2965,14 @@
       "word": "Dry run",
       "wordHint": "A dry run: what it would have written to outside services was recorded, not sent.",
       "switch": "Dry run",
-      "switchHint": "Steps that write to an outside service record what they would send and send nothing: issue changes, notifications, and requests other than GET.",
-      "stillReal": "Everything else runs for real. Sessions are taken and typed into, coding CLIs run, host commands run, issues and GET requests are read, and approvals ask a person. A dry run protects the services pdmux writes to, not the host.",
+      "switchHint": "Steps that write to an outside service record what they would send and send nothing: issue changes, notifications, and requests other than GET. An issue saved to a host is read and not written.",
+      "stillReal": "Everything else runs for real. Sessions are taken and typed into, coding CLIs run, host commands run, issues and GET requests are read, and approvals ask a person. A dry run protects the services pdmux writes to and the files pdmux itself would save to a host; it does not stop what runs on the host.",
       "submit": "Start dry run",
       "started": "Started a dry run",
       "notSent": "Not sent (dry run)",
+      "notSaved": "Not saved to the host (dry run)",
       "wouldSend": "Would have sent",
+      "wouldSave": "Would have saved",
       "cut": "Only the start is kept, as for a real answer.",
       "rows": {
         "request": "Request",
@@ -2982,7 +2984,10 @@
         "comment": "Comment",
         "title": "Title",
         "message": "Message",
-        "level": "Level"
+        "level": "Level",
+        "folder": "Folder",
+        "files": "Files",
+        "left": "Left out"
       }
     }
   },

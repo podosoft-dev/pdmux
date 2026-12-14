@@ -33,6 +33,12 @@ func Ask(ctx context.Context, path string, request Request) (Response, error) {
 		return Response{}, err
 	}
 	if _, err := conn.Write(raw); err != nil {
+		// ⚠ A REFUSAL CAN COME BEFORE THE REQUEST IS READ: the agent answers another user, or a
+		// caller it cannot name, and closes without reading. A write that then fails (a broken
+		// pipe) has an answer waiting behind it, and that answer is what the caller must see.
+		if response, readErr := readResponse(conn); readErr == nil {
+			return response, nil
+		}
 		return Response{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
 	// Half-closed: the agent reads one value and needs nothing more, but a reader
@@ -40,6 +46,11 @@ func Ask(ctx context.Context, path string, request Request) (Response, error) {
 	if unix, ok := conn.(*net.UnixConn); ok {
 		_ = unix.CloseWrite()
 	}
+	return readResponse(conn)
+}
+
+// readResponse reads the agent's one answer from conn.
+func readResponse(conn net.Conn) (Response, error) {
 	var response Response
 	if err := json.NewDecoder(io.LimitReader(conn, MaxResponseBytes)).Decode(&response); err != nil {
 		var netErr net.Error

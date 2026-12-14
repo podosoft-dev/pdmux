@@ -3,13 +3,15 @@
  * leaves and not sent (`docs/WORKFLOWS.md` §dry runs). The engine builds these for a dry run in
  * `WorkflowEngine.outward`, the one place a step reaches a connection or the notifier.
  *
- * ⚠ IT PROTECTS THE SERVICES PDMUX WRITES TO, NOT THE HOST. Sessions are still leased and typed
- * into, coding CLIs still run and `host.exec` still runs: none of those leaves through here.
+ * ⚠ IT PROTECTS THE SERVICES PDMUX WRITES TO, AND THE FILES PDMUX ITSELF WOULD WRITE TO A HOST
+ * (`issue.get` with `save`). It does not stop what runs on the host: sessions are still leased and
+ * typed into, coding CLIs still run and `host.exec` still runs, and none of those leaves through here.
  */
 import { cutText } from "@pdmux/core";
 
 import type { EgressSender } from "../http-connections/http-egress";
 import type { IssueTrackerClient } from "../issue-trackers";
+import type { FileWriter } from "../issue-trackers/issue-save-write";
 import type { WorkflowNotifier } from "./workflow-engine";
 
 /** The methods a dry run still sends: they read and change nothing on the other side. */
@@ -24,7 +26,9 @@ export const DRY_RUN_SENT_METHODS: readonly string[] = ["GET", "HEAD"];
 export type WouldSend =
   | { kind: "http"; method: string; path: string; body?: string; truncated?: true }
   | { kind: "issue"; key: string; addLabels: string[]; removeLabels: string[]; status: string | null; comment: string | null; truncated?: true }
-  | { kind: "notify"; title: string; message: string; level: string; truncated?: true };
+  | { kind: "notify"; title: string; message: string; level: string; truncated?: true }
+  /** Files a save would have written to a host: paths relative to the folder, sizes in bytes, and what it would have left out. */
+  | { kind: "save"; folder: string; files: Array<{ path: string; size: number }>; skipped: Array<{ name: string; reason: string }> };
 
 /**
  * A write that a dry run did not send. A step that knows it ends as a success that says so
@@ -115,4 +119,18 @@ export function dryNotifier(options: DryRunOptions): WorkflowNotifier {
       });
     },
   };
+}
+
+/**
+ * Holds back the files a save would write to a host. The issue and its files were read for real (a dry run reads), so the
+ * step knows the names and the sizes; it says them and writes nothing.
+ */
+export function dryFileWriter(options: DryRunOptions): FileWriter {
+  return async ({ folder, files, skipped }) =>
+    refuse(options, {
+      kind: "save",
+      folder,
+      files: files.map((file) => ({ path: file.path, size: file.data.length })),
+      skipped: skipped.map((item) => ({ name: item.name, reason: item.reason })),
+    });
 }

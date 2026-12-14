@@ -6,6 +6,7 @@
  * ⚠ NOTHING HERE LOGS A PATH OR A BYTE: the names and the contents are the tracker's.
  */
 import { randomUUID } from "node:crypto";
+import type { IssueSaveSkipped } from "@pdmux/core";
 import { FILE_TRANSFER_CHUNK_BYTES } from "@pdmux/protocol";
 import { AppException } from "../common/app-exception";
 import type { FileTransfersService, TransferOwner } from "../file-transfers/file-transfers.service";
@@ -28,6 +29,29 @@ export interface SaveFile {
   /** Relative to the folder. */
   path: string;
   data: Buffer;
+}
+
+/** One save's files on their way to the host. */
+export interface FileWrite {
+  owner: TransferOwner;
+  folder: string;
+  files: readonly SaveFile[];
+  /** What the save left out and why: a writer that only records the write (a dry run's) says it too. */
+  skipped: readonly IssueSaveSkipped[];
+  deadlineAt: number | null;
+  control: WriteControl;
+  now: () => number;
+}
+
+/**
+ * What writes a save's files to the host. The engine hands one out through its way out (`WorkflowEngine.outward`):
+ * the server's file transfers in a run, a writer that records and refuses in a dry run.
+ */
+export type FileWriter = (write: FileWrite) => Promise<void>;
+
+/** The writer that sends the files through the server's file transfers. */
+export function transferWriter(transfers: SaveTransfers): FileWriter {
+  return ({ owner, folder, files, deadlineAt, control, now }) => writeFiles(transfers, owner, folder, files, deadlineAt, control, now);
 }
 
 /** How long the transfer may take to start running before the step gives up on it. */

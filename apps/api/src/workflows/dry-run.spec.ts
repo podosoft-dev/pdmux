@@ -88,7 +88,7 @@ describe("[TC-PDFLOW-269] a dry run's way out sends what reads and records what 
 });
 
 describe("[TC-PDFLOW-270] every way a step reaches an outside service goes through the engine's outward()", () => {
-  it("reads the sender, the notifier and the tracker client only inside outward()", () => {
+  it("reads the sender, the file transfers, the notifier and the tracker client only inside outward()", () => {
     const source = readFileSync(join(__dirname, "workflow-engine.ts"), "utf8");
     const method = source.indexOf("  private outward(");
     expect(method, "outward() is where the engine reaches outside").toBeGreaterThan(0);
@@ -97,7 +97,15 @@ describe("[TC-PDFLOW-270] every way a step reaches an outside service goes throu
     const end = source.indexOf("\n  }\n", method);
     const outside = source.slice(0, start) + source.slice(end);
     // ⚠ A STEP THAT READ THESE ITSELF WOULD SEND IN A DRY RUN. Add a way out to outward() instead.
-    const ways = [/\bdeps\.http\b/g, /\{[^}]*\bhttp\b[^}]*\}\s*=\s*this\.deps/g, /\bports\.notifier\b/g, /\bissueTrackerClient\(/g, /\{[^}]*\bnotifier\b[^}]*\}\s*=\s*this\.ports/g];
+    const ways = [
+      /\bdeps\.http\b/g,
+      /\{[^}]*\bhttp\b[^}]*\}\s*=\s*this\.deps/g,
+      /\bdeps\.transfers\b/g,
+      /\{[^}]*\btransfers\b[^}]*\}\s*=\s*this\.deps/g,
+      /\bports\.notifier\b/g,
+      /\bissueTrackerClient\(/g,
+      /\{[^}]*\bnotifier\b[^}]*\}\s*=\s*this\.ports/g,
+    ];
     for (const way of ways) expect(outside.match(way) ?? [], String(way)).toEqual([]);
     expect(source.slice(start, end)).toContain("if (!run.dryRun) return");
   });

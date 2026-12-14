@@ -17,7 +17,7 @@
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
   import { shownOutputKey, taskOutcomeText } from "../task-view";
-  import { shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
+  import { heldBackWords, shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
   import { savedOf, savedSentence, skippedOf, skippedSentence } from "../queue-text";
   import SessionActions from "./session-actions.svelte";
   import StepStatus from "./step-status.svelte";
@@ -73,7 +73,14 @@
   const wouldSend = $derived(step ? wouldSendOf(step.output) : null);
   const sendRows = $derived(wouldSend ? wouldSendRows(wouldSend, copy) : []);
   const sendCut = $derived(wouldSend ? wouldSendCut(wouldSend, copy) : null);
-  const rows = $derived(outputRows(step?.output ?? null, step?.nodeType ?? "").filter((row) => !step || (wouldSend ? shownHeldBackKey(row.key) : shownOutputKey(step.nodeType, row.key))));
+  const held = $derived(wouldSend ? heldBackWords(wouldSend, copy) : null);
+  /** A held-back request, change or notice shows only what `shownHeldBackKey` keeps; a held-back save shows its read as a read's. */
+  const shownRow = (key: string): boolean => {
+    if (!step) return true;
+    if (wouldSend && !shownHeldBackKey(key, wouldSend.kind)) return false;
+    return wouldSend && wouldSend.kind !== "save" ? true : shownOutputKey(step.nodeType, key);
+  };
+  const rows = $derived(outputRows(step?.output ?? null, step?.nodeType ?? "").filter((row) => shownRow(row.key)));
   const taskOutcome = $derived(step ? taskOutcomeText(step.nodeType, step.branch, step.output, copy) : null);
   const accepted = $derived(acceptedText(step?.output ?? null, copy.runView, copy.settings.allowBypass));
   /** A session check's verdicts, one sentence per rule; the rule's own words come from the node. */
@@ -109,7 +116,7 @@
         {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatFlowDateTime(step.startedAt, i18n.locale) })}</p>{/if}
         {#if step.waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[step.waitingFor] ?? step.waitingFor}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
-        {#if wouldSend}<p class="text-foreground break-words" data-testid="workflow-step-not-sent">{copy.dryRun.notSent}</p>{/if}
+        {#if held}<p class="text-foreground break-words" data-testid="workflow-step-not-sent">{held.sentence}</p>{/if}
         {#if step.decision}<p class="break-words" data-testid="workflow-step-decision" data-via={step.decision.via?.kind ?? "person"}>{decisionText(step.decision, copy.runView, step.output, i18n.locale, copy.approval)}</p>{/if}
         {#if granted}<p class="break-words" data-testid="workflow-step-granted">{grantedText(granted, copy.approval)}</p>{/if}
         {#if timed?.reminded}<p class="break-words" data-testid="workflow-step-reminded">{timed.reminded}</p>{/if}
@@ -127,7 +134,7 @@
       {#if wouldSend}
         <!-- Wrapped at word boundaries: a body or a comment is read, not scanned as a line. -->
         <div class="grid min-w-0 gap-1" data-testid="workflow-step-would-send" data-kind={wouldSend.kind}>
-          <p class="text-muted-foreground text-xs font-medium uppercase">{copy.dryRun.wouldSend}</p>
+          <p class="text-muted-foreground text-xs font-medium uppercase">{held?.heading}</p>
           <dl class="grid min-w-0 gap-1 text-xs">
             {#each sendRows as row (row.key)}
               {#if row.block}

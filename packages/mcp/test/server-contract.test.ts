@@ -948,7 +948,8 @@ describe("[TC-PDMCP-139] a dry run through a fleet token", () => {
     const start = (await client.listTools()).tools.find((tool) => tool.name === "workflow_run_start");
     const schema = JSON.stringify(start?.inputSchema);
     expect(schema).toMatch(/issue\.update, notify, and http\.request other than GET or HEAD/);
-    expect(schema).toMatch(/protects outside services, not the host/);
+    expect(schema).toMatch(/protects outside services and the files pdmux itself would save to a host, not what runs on the host/);
+    expect(schema).toMatch(/issue\.get with save reads the issue and its files and records what it would have saved/);
     expect(schema).toMatch(/sessions are leased and typed into, coding CLIs run, host\.exec runs/);
     // The dry state is a run's, not a definition's: the definition's description does not name it.
     const create = (await client.listTools()).tools.find((tool) => tool.name === "workflow_create");

@@ -99,9 +99,9 @@ import type {
 import { FILE_TRANSFER_CAPABILITY } from "@pdmux/protocol";
 import { saveIssue, SaveSlots, saveSettings, type SaveContext, type SaveSettings } from "../issue-trackers/issue-save-step";
 import { savedFolder } from "../issue-trackers/issue-save";
-import { SAVE_TIMEOUT_MESSAGE, type SaveTransfers } from "../issue-trackers/issue-save-write";
+import { SAVE_TIMEOUT_MESSAGE, transferWriter, type FileWriter, type SaveTransfers } from "../issue-trackers/issue-save-write";
 import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "./agent-floor";
-import { dryNotifier, drySender, dryTracker, NotSent, type DryRunOptions } from "./dry-run";
+import { dryFileWriter, dryNotifier, drySender, dryTracker, NotSent, type DryRunOptions } from "./dry-run";
 import { cleanSubject, skipIsActive, skipReasons, skipRuleOf, SkipReport, type SkipRule } from "./issue-queue";
 import { nodeActs, stepActs } from "./run-acts";
 import { checkFailure, checkOutcome, checkRequest, checkRules } from "./session-check-step";
@@ -284,6 +284,8 @@ interface Outward {
    */
   tracker(connection: ResolvedConnection, timeoutMs: number, deadlineAt?: number, clock?: TrackerClock): IssueTrackerClient | null;
   notifier: WorkflowNotifier | null;
+  /** Writes a save's files to a host through the server's file transfers; null when this server has none. */
+  hostFiles: FileWriter | null;
 }
 
 export interface FlowQueue {
@@ -773,7 +775,7 @@ export class WorkflowEngine {
    * Every way a step reaches a service outside pdmux: a request through a connection, a
    * tracker's client, the notifier.
    *
-   * ⚠ THE ONLY WAY OUT. No step reads `deps.http`, `ports.notifier` or `issueTrackerClient`
+   * ⚠ THE ONLY WAY OUT. No step reads `deps.http`, `deps.transfers`, `ports.notifier` or `issueTrackerClient`
    * itself (`dry-run.spec.ts` reads this file to hold that), so a step added later cannot
    * forget a dry run: in one, what would write is recorded and refused with `NotSent` where it
    * leaves, and a step that does not know `NotSent` fails with nothing sent. What reads still
@@ -782,9 +784,10 @@ export class WorkflowEngine {
   private outward(run: WorkflowRun, node: WorkflowNode): Outward {
     const send = this.deps.http ?? null;
     const notifier = this.ports.notifier;
+    const hostFiles = this.deps.transfers ? transferWriter(this.deps.transfers) : null;
     const tracker = (connection: ResolvedConnection, timeoutMs: number, deadlineAt?: number, clock?: TrackerClock): IssueTrackerClient | null =>
       send ? issueTrackerClient(connection, send, timeoutMs, clock, deadlineAt ?? null) : null;
-    if (!run.dryRun) return { send, tracker, notifier };
+    if (!run.dryRun) return { send, tracker, notifier, hostFiles };
     const options: DryRunOptions = {
       textMax: HTTP_TEXT_KEPT,
       // ⚠ WHAT KIND AND WHICH METHOD, NEVER WHAT: the body, the comment and the message are the run's.
@@ -804,6 +807,8 @@ export class WorkflowEngine {
         return client ? dryTracker(client, options) : null;
       },
       notifier: notifier ? dryNotifier(options) : null,
+      // A server without transfers refuses a save in a dry run as it would in a run.
+      hostFiles: hostFiles ? dryFileWriter(options) : null,
     };
   }
 
@@ -3119,7 +3124,7 @@ export class WorkflowEngine {
         // ⚠ SAVING IS WRITING TO A HOST, which `host.exec` is too: the same authority (`requiredTier`), the same
         // host scope (`execTarget`), and no write without the owner's say, which is the run's own tier.
         // The attachments are fetched through the run's way out: a GET, which a dry run sends as a real run does.
-        const prepared = await this.prepareSave(run, definition, node, block, connection, send, timeoutMs, requestId, budgetMs);
+        const prepared = await this.prepareSave(run, definition, node, block, connection, send, outward.hostFiles, timeoutMs, requestId, budgetMs);
         if ("result" in prepared) return prepared.result;
         save = prepared.save;
       }
@@ -3128,8 +3133,17 @@ export class WorkflowEngine {
         await this.setSubject(run, detail);
         if (!save) return { ...detail };
         const context = save.context;
-        const outcome = await this.saveSlots.run(run.organizationId, context.deadlineAt, () => this.now(), (control) => saveIssue(context, detail, save.settings, control));
-        return { ...detail, ...(listed ? {} : { attachments: null, attachmentsOmitted: 0 }), saved: outcome.saved, skipped: outcome.skipped };
+        const shown = { ...detail, ...(listed ? {} : { attachments: null, attachmentsOmitted: 0 }) };
+        let outcome: Awaited<ReturnType<typeof saveIssue>>;
+        try {
+          outcome = await this.saveSlots.run(run.organizationId, context.deadlineAt, () => this.now(), (control) => saveIssue(context, detail, save.settings, control));
+        } catch (error) {
+          // ⚠ A DRY RUN READ THE ISSUE AND ITS FILES AND WROTE NOTHING TO THE HOST: the read is the output, as in a run, so later
+          // steps can use it; what would have been written is `wouldSend`, and nothing says `saved`.
+          if (!(error instanceof NotSent)) throw error;
+          return { ...shown, sent: false, wouldSend: error.wouldSend };
+        }
+        return { ...shown, saved: outcome.saved, skipped: outcome.skipped };
       };
     } else {
       const issue = await this.render(run, String(node.config.issue ?? ""));
@@ -3168,12 +3182,12 @@ export class WorkflowEngine {
     block: Record<string, unknown>,
     connection: ResolvedConnection,
     send: EgressSender,
+    write: FileWriter | null,
     timeoutMs: number,
     requestId: string,
     budgetMs: number,
   ): Promise<{ save: { settings: SaveSettings; context: SaveContext } } | { result: StepResult }> {
-    const transfers = this.deps.transfers;
-    if (!transfers) return { result: fail("SAVE_UNAVAILABLE", "This server does not save files to hosts") };
+    if (!write) return { result: fail("SAVE_UNAVAILABLE", "This server does not save files to hosts") };
     const target = await this.execTarget(run, definition, node);
     if ("result" in target) return target;
     let view: HostView;
@@ -3196,7 +3210,7 @@ export class WorkflowEngine {
     return {
       save: {
         settings: saveSettings(block, folder),
-        context: { connection, send, transfers, owner: { userId: run.ownerId, organizationId: run.organizationId, hostId: target.hostId }, timeoutMs, deadlineAt: this.now() + budgetMs, clock: { ...systemClock, now: () => this.now() } },
+        context: { connection, send, write, owner: { userId: run.ownerId, organizationId: run.organizationId, hostId: target.hostId }, timeoutMs, deadlineAt: this.now() + budgetMs, clock: { ...systemClock, now: () => this.now() } },
       },
     };
   }

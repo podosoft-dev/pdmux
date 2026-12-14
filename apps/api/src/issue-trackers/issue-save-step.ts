@@ -4,7 +4,7 @@ import type { TransferOwner } from "../file-transfers/file-transfers.service";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import type { EgressSender } from "../http-connections/http-egress";
 import { attachmentPolicy, fetchAttachment, issueMarkdown, savedName } from "./issue-save";
-import { SAVE_TIMEOUT_MESSAGE, writeFiles, type SaveFile, type SaveTransfers, type WriteControl } from "./issue-save-write";
+import { SAVE_TIMEOUT_MESSAGE, type FileWriter, type SaveFile, type WriteControl } from "./issue-save-write";
 import { systemClock, TrackerFailure, type TrackerClock } from "./tracker";
 
 export interface SaveSettings {
@@ -17,7 +17,8 @@ export interface SaveSettings {
 export interface SaveContext {
   connection: ResolvedConnection;
   send: EgressSender;
-  transfers: SaveTransfers;
+  /** What writes the files to the host: the server's file transfers, or a dry run's writer that holds them back. */
+  write: FileWriter;
   owner: TransferOwner;
   timeoutMs: number;
   deadlineAt: number | null;
@@ -84,7 +85,7 @@ export async function saveIssue(context: SaveContext, detail: TrackedIssueDetail
     }
   }
   const clock = context.clock ?? systemClock;
-  await writeFiles(context.transfers, context.owner, settings.folder, files, context.deadlineAt, control, () => clock.now());
+  await context.write({ owner: context.owner, folder: settings.folder, files, skipped, deadlineAt: context.deadlineAt, control, now: () => clock.now() });
   return { saved: { folder: settings.folder, issuePath: `${settings.folder}/issue.md`, issueCut: markdown.cut, files: saved, bytes }, skipped };
 }
 

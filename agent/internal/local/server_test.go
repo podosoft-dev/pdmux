@@ -177,6 +177,25 @@ func TestPeer(t *testing.T) {
 			t.Error("the handler ran for another user")
 		}
 	})
+
+	t.Run("[TC-PDAGENT-247] a caller refused before its request is read gets the refusal, not a broken pipe", func(t *testing.T) {
+		// The order is made certain, not left to chance: a request larger than the socket can
+		// hold fills it, so the write is still going when the agent answers and closes, and fails.
+		other := os.Getuid() + 1
+		s := serve(t, ok, Options{UID: &other})
+		for i := 0; i < 3; i++ {
+			response, err := Ask(context.Background(), s.path, Request{Op: "claimCheck", Session: strings.Repeat("x", 8<<20)})
+			if err != nil {
+				t.Fatalf("try %d: %v", i, err)
+			}
+			if response.Code != CodePeerRefused {
+				t.Errorf("try %d: code %q, want %q", i, response.Code, CodePeerRefused)
+			}
+		}
+		if s.calls.Load() != 0 {
+			t.Error("the handler ran for another user")
+		}
+	})
 }
 
 func TestBounds(t *testing.T) {
