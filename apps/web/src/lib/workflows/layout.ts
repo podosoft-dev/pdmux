@@ -20,7 +20,7 @@
  * clean-up starts a column gap past the main graph's last column, and a line routes around
  * the cards of its own graph only.
  */
-import { cleanupNodeIds, edgeConditions, isTriggerType, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
+import { cleanupNodeIds, edgeConditions, effectiveEdges, isTriggerType, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
 
 /** The card the canvas draws. Layout and insertion place nodes by it. */
 export const NODE_WIDTH = 224;
@@ -166,8 +166,14 @@ export function mainPath(definition: WorkflowDefinition): string[] {
  * own row (and on to where it rejoins the main path). The longest lanes are placed first,
  * so a card many branches end in (a "blocked" step) sits next to the main path. A clean-up
  * graph is placed the same way, on its own, starting two column gaps right of the rest.
+ *
+ * A step's default branches place it like the lines they are (`effectiveEdges`): a step only a
+ * default leads to sits below the steps that inherit it, not beside the trigger. They are not
+ * drawn, so the lanes they keep clear stay empty in the editor and hold the line a run took.
  */
-export function layoutPositions(definition: WorkflowDefinition): Map<string, Point> {
+export function layoutPositions(given: WorkflowDefinition): Map<string, Point> {
+  const definition = { ...given, edges: effectiveEdges(given) };
+  delete definition.defaults;
   const { main, cleanup } = splitCleanup(definition);
   const positions = placeGraph(main);
   if (cleanup.nodes.length === 0) return positions;

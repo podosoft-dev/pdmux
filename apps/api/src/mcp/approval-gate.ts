@@ -1,4 +1,4 @@
-import type { WorkflowDefinition, WorkflowEdge, WorkflowNode } from "@pdmux/core";
+import { effectiveEdges, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 
 import { AppException } from "../common/app-exception";
@@ -6,7 +6,7 @@ import { AppException } from "../common/app-exception";
 /** The approval node, as the engine runs it. */
 const APPROVAL = "approval";
 
-type Graph = Pick<WorkflowDefinition, "nodes" | "edges" | "requireStartApproval">;
+type Graph = Pick<WorkflowDefinition, "nodes" | "edges" | "requireStartApproval" | "defaults">;
 
 /**
  * Whether a change a credential an AI holds is making would let a run past a person's gate
@@ -23,8 +23,14 @@ type Graph = Pick<WorkflowDefinition, "nodes" | "edges" | "requireStartApproval"
  *
  * Reachability ignores what an edge's `when` says: a branch the run might not take is still
  * a way around. That over-refuses rather than under-refuses, which is the side to err on.
+ *
+ * ⚠ A DEFAULT BRANCH IS AN EDGE TOO. A default for every step's `failure`, or for an approval's
+ * own answer, is a way around or out that no line on the canvas shows. So both sides are compared
+ * as a run follows them: with the edges their defaults give (`effectiveEdges`).
  */
-export function approvalWeakening(before: Graph, after: Graph): { reason: string; approval?: string } | null {
+export function approvalWeakening(given: Graph, changed: Graph): { reason: string; approval?: string } | null {
+  const before = followed(given);
+  const after = followed(changed);
   if (asksBeforeStart(before) && !asksBeforeStart(after)) return { reason: "It stops asking a person before a run starts" };
   const kept = new Map(after.nodes.map((node) => [node.id, node] as const));
   for (const gate of before.nodes.filter((node) => node.type === APPROVAL)) {
@@ -48,6 +54,11 @@ export function approvalWeakening(before: Graph, after: Graph): { reason: string
     }
   }
   return null;
+}
+
+/** The graph as a run follows it: its drawn edges and those its default branches give. */
+function followed(graph: Graph): Graph {
+  return { ...graph, edges: effectiveEdges(graph) };
 }
 
 /** Refuses with the reason and the note every tool result shares. */

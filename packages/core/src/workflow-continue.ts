@@ -26,7 +26,7 @@
  * ⚠ PURE ON PURPOSE, like `workflowFrontier`: the engine refuses with it before anything
  * is written, and the run screen says what will be carried and what runs again from it.
  */
-import { cleanupNodeIds, HANDOFF_TYPE, isTriggerType, nodeTemplateTexts, sessionNodeOf, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowNode } from './workflow-definition.js';
+import { cleanupNodeIds, effectiveGraph, HANDOFF_TYPE, isTriggerType, nodeTemplateTexts, sessionNodeOf, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 import { takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
 import { renderTemplate, type TemplateContext } from './workflow-template.js';
 
@@ -129,11 +129,13 @@ function unresolved(node: WorkflowNode, context: TemplateContext, checkTrigger: 
  * that is not given that data (a webhook's body): the server, which has it, checks them.
  */
 export function planRunContinue(
-	definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>,
+	given: WorkflowGraph,
 	run: { steps: readonly ContinueSourceStep[]; inputs: Record<string, unknown>; trigger: Record<string, unknown> | null },
 	startNodeId: string,
 	options: { checkTrigger?: boolean } = {},
 ): ContinuePlan {
+	// What comes after a step and what it waits for count the default branches, as the run does.
+	const definition = effectiveGraph(given);
 	const start = definition.nodes.find((node) => node.id === startNodeId);
 	if (!start) return { ok: false, code: 'NODE_NOT_FOUND', message: `No step ${startNodeId} in this run` };
 	if (isTriggerType(start.type)) return { ok: false, code: 'NODE_IS_TRIGGER', message: 'A run does not continue from its trigger; start a new run instead' };

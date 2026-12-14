@@ -69,6 +69,7 @@
   import RunTimeline from "#lib/workflows/components/run-timeline.svelte";
   import SessionActions from "#lib/workflows/components/session-actions.svelte";
   import WorkflowCanvas from "#lib/workflows/components/workflow-canvas.svelte";
+  import { takenDefaults } from "#lib/workflows/defaults.js";
   import { indexIssues } from "#lib/workflows/graph.js";
   import { approvalOfStep, cleanupTone, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus } from "#lib/workflows/run-model.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
@@ -143,6 +144,8 @@
   const focusSession = $derived(definition && focusNode ? sessionOfNode(definition, run.steps, focusNode) : null);
   const waiting = $derived(run.steps.flatMap((step) => approvalOfStep(step, run) ?? []));
   const changed = $derived(changedNodes(run.changes ?? []));
+  // The default branches this run took: the canvas draws them, dotted, beside the drawn lines.
+  const taken = $derived(definition ? takenDefaults(definition, run.steps) : []);
   // Sessions a cancel tried to interrupt and did not stop: their CLI may still be working.
   const notStopped = $derived(interruptNotices(run.changes ?? [], run.steps, copy));
   const marks = $derived.by(() => {
@@ -543,7 +546,7 @@
           <div class={["bg-background min-w-0", graphWide ? "h-[max(24rem,calc(100dvh-14rem))]" : "h-80"]} data-testid="workflow-run-canvas">
             {#if definition}
               {#key graphWide}
-                <WorkflowCanvas {definition} issues={noIssues} statuses={marks} reveal={focusNode ? { id: focusNode, key: revealKey } : null} onNodeClick={(id) => (selected = id)} />
+                <WorkflowCanvas {definition} issues={noIssues} statuses={marks} {taken} reveal={focusNode ? { id: focusNode, key: revealKey } : null} onNodeClick={(id) => (selected = id)} />
               {/key}
             {:else}
               <p class="text-muted-foreground p-4 text-sm">{copy.loadFailed}</p>

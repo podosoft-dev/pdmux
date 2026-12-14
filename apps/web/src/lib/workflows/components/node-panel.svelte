@@ -17,6 +17,7 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import XIcon from "@lucide/svelte/icons/x";
+  import ArrowRightIcon from "@lucide/svelte/icons/arrow-right";
   import { tick } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Checkbox } from "#lib/components/ui/checkbox/index.js";
@@ -29,6 +30,7 @@
   import { LOCALES, localeNames } from "#lib/i18n/messages.js";
   import { useSettings } from "#lib/settings/settings-state.svelte.js";
   import type { WorkflowEditor } from "../editor-state.svelte";
+  import { inheritedByNode } from "../defaults";
   import { changeTrigger, issueField, NODE_TYPE_ORDER, replaceNode } from "../graph";
   import { nodeIcon } from "../node-icons";
   import {
@@ -39,11 +41,13 @@
     choicesText,
     configWith,
     constraintText,
+    edgeConditionLabel,
     fieldLabel as fieldLabelOf,
     fieldMessages,
     issueText,
     linesOf,
     nodeFields,
+    nodeTitle,
     permissionHint,
     programChoices,
     sessionChoices,
@@ -110,6 +114,12 @@
     return OWN_FIELDS.has(field) || fields.some((spec) => spec.name === field);
   }
   const fields = $derived(node ? nodeFields(node.type, node.config) : []);
+  /** The branches it takes from the workflow's defaults: listed here, because the canvas draws no line for them. */
+  const inherited = $derived(node ? (inheritedByNode(editor.draft).get(node.id) ?? []) : []);
+  function titleOf(id: string): string {
+    const target = editor.draft.nodes.find((candidate) => candidate.id === id);
+    return target ? nodeTitle(target, copy) : id;
+  }
   /**
    * The template variables are explained once per panel, behind an info button on the first
    * field that takes them. As a sentence under every such field they repeated twice in one
@@ -622,6 +632,26 @@
             {@render hint(spec)}
           </div>
         {/each}
+        {#if inherited.length > 0}
+          <section class="grid gap-2 border-t pt-4" aria-labelledby="node-inherited-title" data-testid="workflow-node-inherited-list">
+            <div class="flex min-h-4 items-center gap-1">
+              <h3 id="node-inherited-title" class="text-muted-foreground text-xs font-medium uppercase">{copy.sheet.inherited}</h3>
+              <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.sheet.inherited} text={copy.sheet.inheritedHelp} /></span>
+            </div>
+            <ul class="grid gap-1.5 text-sm">
+              {#each inherited as edge (edge.id)}
+                <li class="grid gap-0.5" data-testid="workflow-node-inherited-row" data-when={edge.when} data-target={edge.to} data-scope={edge.scope}>
+                  <span class="flex min-w-0 items-center gap-1.5">
+                    <span class="shrink-0">{edgeConditionLabel(node, edge.when, copy, i18n.locale)}</span>
+                    <ArrowRightIcon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+                    <span class="min-w-0 truncate" title={titleOf(edge.to)}>{titleOf(edge.to)}</span>
+                  </span>
+                  <span class="text-muted-foreground text-xs">{edge.scope === "kind" ? fmt(copy.sheet.inheritedFromKind, { type: typeLabel(node.type, copy) }) : copy.sheet.inheritedFromAny}</span>
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
         <!-- The clean-up's entry does nothing itself: its time limit is the whole clean-up's, above. -->
         {#if !isTriggerType(node.type) && node.type !== CLEANUP_ENTRY_TYPE}
           <fieldset class="grid gap-3 border-t pt-4">

@@ -70,7 +70,31 @@ export interface WorkflowDefinition {
 	 * they are (the default), or `interrupt` the turn each is on. Never closes a CLI.
 	 */
 	onCancel?: WorkflowOnCancel;
+	/** Where steps go on a branch they draw no edge for (`effectiveEdges`). */
+	defaults?: WorkflowDefaults;
 }
+
+/**
+ * Default branches: where a step goes on a branch it has no edge of its own for. `kinds` names
+ * them per node type and wins over `any`, which names them for every step that offers the
+ * branch. A step's own edge for the branch always wins over both.
+ *
+ * ⚠ A DEFAULT IS AN EDGE NOBODY DREW, AND NOTHING ELSE. `effectiveEdges` adds one edge per step
+ * and branch it applies to, and from there the validator, the engine, the editor and the run
+ * view all read the same graph, so a run takes a default exactly as it would take that edge.
+ * It never applies to its own target or to anything the target reaches by drawn edges (that
+ * would be a loop), to a trigger, a clean-up, or a hand-over, and never for `success` (a step's
+ * next step is its own to draw). A step with `onError: continue` inherits no `failure`.
+ */
+export interface WorkflowDefaults {
+	/** Branch name → node id, for every step that offers the branch. */
+	any?: Record<string, string>;
+	/** Node type → branch name → node id, for every step of that type. */
+	kinds?: Record<string, Record<string, string>>;
+}
+
+/** Most branches `any` or one kind names, and most kinds `kinds` names. They do not count toward the edge limit. */
+export const WORKFLOW_DEFAULT_LIMITS = { branches: 16, kinds: 32 } as const;
 
 /** What a cancel does to the AI CLIs a run's sessions hold (`WorkflowDefinition.onCancel`). */
 export const WORKFLOW_ON_CANCEL = ['leave', 'interrupt'] as const;
@@ -587,10 +611,94 @@ export function cleanupKindRefusal(type: string): string | null {
 	return `A clean-up runs ${CLEANUP_STEP_TYPES.join(', ')}; ${type} is not one of them`;
 }
 
-/** Every node `nodeId` can be reached from, in no particular order. */
-export function ancestorsOf(definition: Pick<WorkflowDefinition, 'edges'>, nodeId: string): Set<string> {
+/** A graph as the run reads it: its nodes, its drawn edges and the default branches it declares. */
+export type WorkflowGraph = Pick<WorkflowDefinition, 'nodes' | 'edges' | 'defaults'>;
+
+const DEFAULT_EDGE_PREFIX = 'default:';
+
+/** The id of the edge a default gives `nodeId` for `branch`. A drawn edge's id never holds a colon. */
+export function defaultEdgeId(nodeId: string, branch: string): string {
+	return `${DEFAULT_EDGE_PREFIX}${nodeId}:${branch}`;
+}
+
+/** Whether an edge is one a default gave, not one somebody drew. */
+export function isDefaultEdge(edge: Pick<WorkflowEdge, 'id'>): boolean {
+	return edge.id.startsWith(DEFAULT_EDGE_PREFIX);
+}
+
+/** An edge a step inherits, and whether its kind's default or the one for every step gave it. */
+export interface InheritedEdge extends WorkflowEdge {
+	scope: 'kind' | 'any';
+}
+
+function ownValue<T>(record: Readonly<Record<string, T>> | undefined, key: string): T | undefined {
+	return record && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+/** A step a default may lead from or to: of the main graph, neither its trigger nor a clean-up. */
+function mainStep(node: WorkflowNode, cleanup: ReadonlySet<string>): boolean {
+	return !isTriggerType(node.type) && node.type !== CLEANUP_ENTRY_TYPE && !cleanup.has(node.id);
+}
+
+/**
+ * The edges `definition.defaults` gives its steps, one per step and branch, in node order. A
+ * step's own edge for a branch wins, then its kind's default, then the one for every step; a
+ * default whose target is not there, is not a main step, is the step itself or reaches it by
+ * drawn edges is passed over, so the next one may apply.
+ */
+export function inheritedEdges(definition: WorkflowGraph): InheritedEdge[] {
+	const defaults = definition.defaults;
+	if (!defaults || (!defaults.any && !defaults.kinds)) return [];
+	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
+	const cleanup = cleanupNodeIds(definition);
+	const reach = new Map<string, Set<string>>();
+	const usable = (target: string | undefined, node: WorkflowNode): target is string => {
+		const to = target === undefined ? undefined : byId.get(target);
+		if (!to || to.id === node.id || !mainStep(to, cleanup)) return false;
+		let reached = reach.get(to.id);
+		if (!reached) {
+			reached = reachedFrom(definition.edges, to.id);
+			reach.set(to.id, reached);
+		}
+		return !reached.has(node.id);
+	};
+	const out: InheritedEdge[] = [];
+	for (const node of definition.nodes) {
+		if (!mainStep(node, cleanup) || node.type === HANDOFF_TYPE) continue;
+		const own = new Set(definition.edges.filter((edge) => edge.from === node.id).map((edge) => edge.when));
+		for (const branch of edgeConditions(node)) {
+			if (branch === 'success' || own.has(branch)) continue;
+			if (branch === 'failure' && node.onError === 'continue') continue;
+			const byKind = ownValue(ownValue(defaults.kinds, node.type), branch);
+			const forAny = ownValue(defaults.any, branch);
+			const scope = usable(byKind, node) ? 'kind' : usable(forAny, node) ? 'any' : null;
+			if (scope === null) continue;
+			out.push({ id: defaultEdgeId(node.id, branch), from: node.id, to: (scope === 'kind' ? byKind : forAny) as string, when: branch, scope });
+		}
+	}
+	return out;
+}
+
+/**
+ * The edges a run follows: the drawn ones and those the defaults give. ⚠ THE ONE PLACE A DEFAULT
+ * BECOMES AN EDGE. The validator, the engine (through `workflowFrontier` and the rest of the
+ * runtime), the editor's marks and the run view all read the graph through this.
+ */
+export function effectiveEdges(definition: WorkflowGraph): WorkflowEdge[] {
+	const inherited = inheritedEdges(definition);
+	if (inherited.length === 0) return definition.edges;
+	return [...definition.edges, ...inherited.map(({ id, from, to, when }) => ({ id, from, to, when }))];
+}
+
+/** The graph with its defaults turned into edges, and no defaults left to apply twice. */
+export function effectiveGraph(definition: WorkflowGraph): Pick<WorkflowDefinition, 'nodes' | 'edges'> {
+	return { nodes: definition.nodes, edges: effectiveEdges(definition) };
+}
+
+/** Every node `nodeId` can be reached from, in no particular order, default branches included. */
+export function ancestorsOf(definition: WorkflowGraph, nodeId: string): Set<string> {
 	const incoming = new Map<string, string[]>();
-	for (const edge of definition.edges) incoming.set(edge.to, [...(incoming.get(edge.to) ?? []), edge.from]);
+	for (const edge of effectiveEdges(definition)) incoming.set(edge.to, [...(incoming.get(edge.to) ?? []), edge.from]);
 	const seen = new Set<string>();
 	const stack = [...(incoming.get(nodeId) ?? [])];
 	while (stack.length > 0) {
@@ -606,7 +714,7 @@ export function ancestorsOf(definition: Pick<WorkflowDefinition, 'edges'>, nodeI
  * The `session.pick` node a session node works on: the one it names, or the only one
  * before it. `null` when that is ambiguous or absent.
  */
-export function sessionNodeOf(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>, node: WorkflowNode): string | null {
+export function sessionNodeOf(definition: WorkflowGraph, node: WorkflowNode): string | null {
 	const named = node.config.session;
 	if (typeof named === 'string') return named;
 	const ancestors = ancestorsOf(definition, node.id);
@@ -1050,7 +1158,8 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 		valid.push(edge);
 	});
 
-	for (const id of cycleNodes(nodes, valid)) {
+	const cycle = cycleNodes(nodes, valid);
+	for (const id of cycle) {
 		issues.add(`nodes[${nodes.findIndex((node) => node.id === id)}]`, 'CYCLE', 'This node is on a cycle; a workflow runs forward only', { nodeId: id });
 	}
 
@@ -1077,23 +1186,72 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 		if (refusal && !isTriggerType(node.type)) issues.add(`nodes[${index}].type`, 'CLEANUP_KIND', refusal, { nodeId: node.id });
 	});
 
+	// The defaults add edges; a step only they lead to is not an orphan, and they may not close a loop.
+	const inherited = definition.defaults ? checkDefaults(definition, valid, cleanup, issues) : [];
+	if (cycle.size === 0 && inherited.length > 0) {
+		for (const id of cycleNodes(nodes, [...valid, ...inherited])) {
+			issues.add('defaults', 'DEFAULT_CYCLE', `${id} is on a cycle once the default branches are added; a workflow runs forward only`, { nodeId: id });
+		}
+	}
+	const reached = inherited.length > 0 ? reachedFrom([...valid, ...inherited], root?.id ?? '') : main;
 	if (root) {
 		nodes.forEach((node, index) => {
-			if (!main.has(node.id) && !cleanup.has(node.id) && !isTriggerType(node.type)) issues.add(`nodes[${index}]`, 'ORPHAN', 'Nothing leads to this node from the trigger', { nodeId: node.id });
+			if (!reached.has(node.id) && !cleanup.has(node.id) && !isTriggerType(node.type)) issues.add(`nodes[${index}]`, 'ORPHAN', 'Nothing leads to this node from the trigger', { nodeId: node.id });
 		});
 	}
+}
+
+/** The branches a step of `type` may have: its fixed ones, and those any node of the type here offers. */
+function kindBranches(type: string, nodes: readonly WorkflowNode[]): Set<string> {
+	const branches = new Set(edgeConditions({ type, config: {} }));
+	for (const node of nodes) if (node.type === type) for (const branch of edgeConditions(node)) branches.add(branch);
+	return branches;
+}
+
+/**
+ * What is wrong with `definition.defaults`, and the edges it gives (over the drawn edges that
+ * parsed). Each default names a branch some step can take and a main step to go to.
+ */
+function checkDefaults(definition: WorkflowDefinition, edges: WorkflowEdge[], cleanup: ReadonlySet<string>, issues: Issues): InheritedEdge[] {
+	const defaults = definition.defaults ?? {};
+	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
+	const offered = new Set(Object.keys(WORKFLOW_NODE_TYPES).flatMap((type) => [...kindBranches(type, definition.nodes)]));
+	const check = (path: string, branch: string, target: string, kind?: string): void => {
+		if (branch === 'success') {
+			issues.add(path, 'DEFAULT_SUCCESS', "A step's next step on success is its own edge to draw; a default is for a branch a step leaves open");
+			return;
+		}
+		if (kind !== undefined ? !kindBranches(kind, definition.nodes).has(branch) : !offered.has(branch)) {
+			issues.add(path, 'DEFAULT_UNKNOWN_BRANCH', kind !== undefined ? `A ${kind} step has no branch ${branch}` : `No step here has a branch ${branch}`);
+		}
+		const to = byId.get(target);
+		if (!to) issues.add(path, 'DEFAULT_UNKNOWN_NODE', `No node ${target}`);
+		else if (cleanup.has(to.id)) issues.add(path, 'DEFAULT_CROSSES_CLEANUP', 'A default leads to a step of the run; the clean-up starts on its own after the run has ended', { nodeId: to.id });
+		else if (isTriggerType(to.type)) issues.add(path, 'DEFAULT_BAD_TARGET', 'Nothing leads into a trigger', { nodeId: to.id });
+	};
+	for (const [branch, target] of Object.entries(defaults.any ?? {})) check(`defaults.any.${branch}`, branch, target);
+	for (const [kind, branches] of Object.entries(defaults.kinds ?? {})) {
+		if (!Object.hasOwn(WORKFLOW_NODE_TYPES, kind)) {
+			issues.add(`defaults.kinds["${kind}"]`, 'DEFAULT_UNKNOWN_KIND', `No node type ${kind}`);
+			continue;
+		}
+		for (const [branch, target] of Object.entries(branches)) check(`defaults.kinds["${kind}"].${branch}`, branch, target, kind);
+	}
+	return inheritedEdges({ nodes: definition.nodes, edges, defaults });
 }
 
 function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 	const inputKeys = new Set(definition.inputs.map((input) => input.key));
 	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
 	const cleanup = cleanupNodeIds(definition);
+	// What runs before a step counts the default branches, as the run does: computed once.
+	const graph = effectiveGraph(definition);
 	definition.nodes.forEach((node, index) => {
 		const spec = WORKFLOW_NODE_TYPES[node.type];
 		if (!spec) return;
 		const at = { nodeId: node.id };
 		const path = `nodes[${index}].config`;
-		const ancestors = ancestorsOf(definition, node.id);
+		const ancestors = ancestorsOf(graph, node.id);
 		for (const [name, field] of Object.entries(spec.fields)) {
 			const value = node.config[name];
 			const texts = templateTexts(field, value);
@@ -1125,7 +1283,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 			}
 		} else if (spec.session || (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId === undefined)) {
 			const named = node.config.session;
-			const resolved = sessionNodeOf(definition, node);
+			const resolved = sessionNodeOf(graph, node);
 			if (typeof named === 'string' && (byId.get(named)?.type !== 'session.pick' || !ancestors.has(named))) {
 				issues.add(`${path}.session`, 'SESSION_REF_INVALID', `${named} is not a session.pick that runs before this node`, at);
 			} else if (resolved === null) {
@@ -1234,6 +1392,63 @@ export function httpMethodHasBody(method: unknown): boolean {
 	return method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
 }
 
+/** A branch name a default names: an edge condition's shape (`failure`, `waiting`, an option id). */
+const DEFAULT_BRANCH_PATTERN = OPTION_ID_PATTERN;
+
+/** `defaults` in its shape: what it says is checked against the graph in `checkDefaults`. Empty is absent. */
+function parseDefaults(value: unknown, issues: Issues): WorkflowDefaults | undefined {
+	if (value === undefined) return undefined;
+	const shape = 'defaults is { any?: { branch: nodeId }, kinds?: { nodeType: { branch: nodeId } } }';
+	if (!isRecord(value)) {
+		issues.add('defaults', 'FIELD_INVALID', shape);
+		return undefined;
+	}
+	unknownKeys(value, ['any', 'kinds'], 'defaults', issues);
+	const targets = (raw: unknown, path: string): Record<string, string> => {
+		const map: Record<string, string> = {};
+		if (!isRecord(raw) || Object.keys(raw).length > WORKFLOW_DEFAULT_LIMITS.branches) {
+			issues.add(path, 'FIELD_INVALID', `${path} maps at most ${WORKFLOW_DEFAULT_LIMITS.branches} branch names to node ids`);
+			return map;
+		}
+		for (const [branch, target] of Object.entries(raw)) {
+			if (target === '' && DEFAULT_BRANCH_PATTERN.test(branch)) {
+				issues.add(`${path}.${branch}`, 'FIELD_REQUIRED', 'A default names the node it goes to');
+				continue;
+			}
+			if (!DEFAULT_BRANCH_PATTERN.test(branch) || typeof target !== 'string' || !ID_PATTERN.test(target)) {
+				issues.add(`${path}.${branch}`, 'FIELD_INVALID', 'A default maps a branch name to a node id');
+				continue;
+			}
+			map[branch] = target;
+		}
+		return map;
+	};
+	const out: WorkflowDefaults = {};
+	if (value.any !== undefined) {
+		const any = targets(value.any, 'defaults.any');
+		if (Object.keys(any).length > 0) out.any = any;
+	}
+	if (value.kinds !== undefined) {
+		const raw = value.kinds;
+		if (!isRecord(raw) || Object.keys(raw).length > WORKFLOW_DEFAULT_LIMITS.kinds) {
+			issues.add('defaults.kinds', 'FIELD_INVALID', `defaults.kinds names at most ${WORKFLOW_DEFAULT_LIMITS.kinds} node types`);
+		} else {
+			const kinds: Record<string, Record<string, string>> = {};
+			for (const [kind, branches] of Object.entries(raw)) {
+				// ⚠ ONLY A KNOWN TYPE BECOMES A KEY: `__proto__` from JSON is an own key, and assigning it would set the prototype.
+				if (!Object.hasOwn(WORKFLOW_NODE_TYPES, kind)) {
+					issues.add(`defaults.kinds["${kind}"]`, 'DEFAULT_UNKNOWN_KIND', `No node type ${kind}`);
+					continue;
+				}
+				const map = targets(branches, `defaults.kinds["${kind}"]`);
+				if (Object.keys(map).length > 0) kinds[kind] = map;
+			}
+			if (Object.keys(kinds).length > 0) out.kinds = kinds;
+		}
+	}
+	return out.any || out.kinds ? out : undefined;
+}
+
 /**
  * Parses and checks a definition. On success the result holds only the fields this
  * schema knows; on failure every issue found, each tied to its node or edge.
@@ -1241,7 +1456,7 @@ export function httpMethodHasBody(method: unknown): boolean {
 export function parseWorkflow(value: unknown): WorkflowParseResult {
 	const issues = new Issues();
 	if (!isRecord(value)) return { ok: false, issues: [{ path: '', code: 'FIELD_INVALID', message: 'A workflow is an object' }] };
-	unknownKeys(value, ['schema', 'name', 'description', 'inputs', 'nodes', 'edges', 'concurrency', 'hostScope', 'allowBypass', 'requireStartApproval', 'onCancel'], '', issues);
+	unknownKeys(value, ['schema', 'name', 'description', 'inputs', 'nodes', 'edges', 'concurrency', 'hostScope', 'allowBypass', 'requireStartApproval', 'onCancel', 'defaults'], '', issues);
 	if (value.schema !== WORKFLOW_SCHEMA) issues.add('schema', 'SCHEMA_UNSUPPORTED', `schema must be ${WORKFLOW_SCHEMA}`);
 	const name = typeof value.name === 'string' ? value.name.trim() : '';
 	if (name.length === 0 || name.length > WORKFLOW_LIMITS.name) issues.add('name', 'FIELD_INVALID', `name is 1 to ${WORKFLOW_LIMITS.name} characters`);
@@ -1288,6 +1503,7 @@ export function parseWorkflow(value: unknown): WorkflowParseResult {
 	}
 	const onCancel = (WORKFLOW_ON_CANCEL as readonly unknown[]).includes(value.onCancel) ? (value.onCancel as WorkflowOnCancel) : undefined;
 	if (value.onCancel !== undefined && !onCancel) issues.add('onCancel', 'FIELD_INVALID', `onCancel is one of ${WORKFLOW_ON_CANCEL.join(', ')}`);
+	const defaults = parseDefaults(value.defaults, issues);
 	const definition: WorkflowDefinition = {
 		schema: WORKFLOW_SCHEMA,
 		name,
@@ -1300,6 +1516,7 @@ export function parseWorkflow(value: unknown): WorkflowParseResult {
 		...(typeof value.allowBypass === 'boolean' ? { allowBypass: value.allowBypass } : {}),
 		...(typeof value.requireStartApproval === 'boolean' ? { requireStartApproval: value.requireStartApproval } : {}),
 		...(onCancel ? { onCancel } : {}),
+		...(defaults ? { defaults } : {}),
 	};
 	checkGraph(definition, issues);
 	checkReferences(definition, issues);

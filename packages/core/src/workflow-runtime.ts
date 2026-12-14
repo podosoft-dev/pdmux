@@ -5,8 +5,11 @@
  * may start; it never walks the graph itself. A run that resumes after a restart reads
  * the same rows and gets the same answer, and the run screen can draw dead branches
  * from the same function.
+ *
+ * ⚠ EVERY FUNCTION HERE READS THE EFFECTIVE EDGES (`effectiveEdges`): the drawn ones and those
+ * the workflow's default branches give. A run takes a default exactly as it takes a drawn edge.
  */
-import { edgeConditions, isTriggerType, type ConditionOperator, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from './workflow-definition.js';
+import { edgeConditions, effectiveEdges, isTriggerType, type ConditionOperator, type WorkflowEdge, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
 export type StepPhase = 'active' | 'succeeded' | 'failed' | 'skipped' | 'paused';
 
@@ -34,8 +37,12 @@ export interface WorkflowFrontier {
  * when none are. A failed node follows its `failure` edges; with none, `onError:
  * continue` follows `success` and `stop` (the default) fails the run.
  */
-export function takenEdges(definition: Pick<WorkflowDefinition, 'edges'>, node: WorkflowNode, state: StepState): { edges: string[]; unhandled: boolean } {
-	const out = definition.edges.filter((edge) => edge.from === node.id);
+export function takenEdges(definition: WorkflowGraph, node: WorkflowNode, state: StepState): { edges: string[]; unhandled: boolean } {
+	return takenAmong(effectiveEdges(definition), node, state);
+}
+
+function takenAmong(edges: readonly WorkflowEdge[], node: WorkflowNode, state: StepState): { edges: string[]; unhandled: boolean } {
+	const out = edges.filter((edge) => edge.from === node.id);
 	if (state.phase === 'failed') {
 		const failure = out.filter((edge) => edge.when === 'failure');
 		if (failure.length > 0) return { edges: failure.map((edge) => edge.id), unhandled: false };
@@ -56,29 +63,30 @@ export function takenEdges(definition: Pick<WorkflowDefinition, 'edges'>, node: 
  * still under way has taken none. The run screen draws these, and a hand-over records the ones
  * that led into it.
  */
-export function followedEdges(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>, states: ReadonlyMap<string, StepState>): WorkflowEdge[] {
+export function followedEdges(definition: WorkflowGraph, states: ReadonlyMap<string, StepState>): WorkflowEdge[] {
+	const edges = effectiveEdges(definition);
 	const followed: WorkflowEdge[] = [];
 	for (const node of definition.nodes) {
 		const state = states.get(node.id);
 		if (!state) continue;
-		const taken = new Set(takenEdges(definition, node, state).edges);
-		for (const edge of definition.edges) if (taken.has(edge.id)) followed.push(edge);
+		const taken = new Set(takenAmong(edges, node, state).edges);
+		for (const edge of edges) if (taken.has(edge.id)) followed.push(edge);
 	}
 	return followed;
 }
 
-/** Kahn's order; the definition was checked acyclic before it was stored. */
-function topological(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>): WorkflowNode[] {
-	const indegree = new Map<string, number>(definition.nodes.map((node) => [node.id, 0]));
-	for (const edge of definition.edges) indegree.set(edge.to, (indegree.get(edge.to) ?? 0) + 1);
-	const queue = definition.nodes.filter((node) => (indegree.get(node.id) ?? 0) === 0);
-	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
+/** Kahn's order; the definition was checked acyclic, default branches included, before it was stored. */
+function topological(nodes: readonly WorkflowNode[], edges: readonly WorkflowEdge[]): WorkflowNode[] {
+	const indegree = new Map<string, number>(nodes.map((node) => [node.id, 0]));
+	for (const edge of edges) indegree.set(edge.to, (indegree.get(edge.to) ?? 0) + 1);
+	const queue = nodes.filter((node) => (indegree.get(node.id) ?? 0) === 0);
+	const byId = new Map(nodes.map((node) => [node.id, node] as const));
 	const order: WorkflowNode[] = [];
 	while (queue.length > 0) {
 		const node = queue.shift();
 		if (!node) break;
 		order.push(node);
-		for (const edge of definition.edges) {
+		for (const edge of edges) {
 			if (edge.from !== node.id) continue;
 			const left = (indegree.get(edge.to) ?? 0) - 1;
 			indegree.set(edge.to, left);
@@ -89,23 +97,24 @@ function topological(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>): W
 	return order;
 }
 
-export function workflowFrontier(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>, states: ReadonlyMap<string, StepState>): WorkflowFrontier {
+export function workflowFrontier(definition: WorkflowGraph, states: ReadonlyMap<string, StepState>): WorkflowFrontier {
+	const edges = effectiveEdges(definition);
 	const ready: string[] = [];
 	const dead = new Set<string>();
 	const unhandled: string[] = [];
 	const taken = new Set<string>();
 	let active = false;
-	for (const node of topological(definition)) {
+	for (const node of topological(definition.nodes, edges)) {
 		const state = states.get(node.id);
 		if (state) {
 			if (state.phase === 'active' || state.phase === 'paused') active = true;
-			const followed = takenEdges(definition, node, state);
+			const followed = takenAmong(edges, node, state);
 			for (const id of followed.edges) taken.add(id);
 			if (followed.unhandled) unhandled.push(node.id);
 			continue;
 		}
 		if (isTriggerType(node.type)) continue;
-		const incoming = definition.edges.filter((edge) => edge.to === node.id);
+		const incoming = edges.filter((edge) => edge.to === node.id);
 		const settled = incoming.every((edge) => {
 			const source = states.get(edge.from);
 			return dead.has(edge.from) || (source !== undefined && source.phase !== 'active' && source.phase !== 'paused');
@@ -189,7 +198,7 @@ export function aiStartBlocked(load: HostLoad, limits: AiStartLimits = DEFAULT_A
 	return null;
 }
 
-/** Whether `node` lists `branch` among the conditions of its outgoing edges. */
-export function hasBranchEdge(definition: Pick<WorkflowDefinition, 'edges'>, node: Pick<WorkflowNode, 'id' | 'type' | 'config'>, branch: string): boolean {
-	return edgeConditions(node).includes(branch) && definition.edges.some((edge) => edge.from === node.id && edge.when === branch);
+/** Whether `node` has an edge for `branch`, drawn or given by a default. */
+export function hasBranchEdge(definition: WorkflowGraph, node: Pick<WorkflowNode, 'id' | 'type' | 'config'>, branch: string): boolean {
+	return edgeConditions(node).includes(branch) && effectiveEdges(definition).some((edge) => edge.from === node.id && edge.when === branch);
 }

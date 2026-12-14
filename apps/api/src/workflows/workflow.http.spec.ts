@@ -356,3 +356,41 @@ describe("[TC-PDFLOW-093] runs handed over to a person are listed by their own s
     expect((await f.get("/workflows/runs?status=handed")).status).toBe(400);
   });
 });
+
+describe("[TC-PDFLOW-099] default branches are saved, exported and imported with the workflow, and checked when saved", () => {
+  const document = (defaults: Record<string, unknown>): Record<string, unknown> => ({
+    schema: WORKFLOW_SCHEMA,
+    name: "Defaults",
+    inputs: [],
+    nodes: [
+      { id: "start", type: "trigger.manual", config: {}, position: at },
+      { id: "later", type: "delay", config: { ms: 1_000 }, position: at },
+      { id: "person", type: "handoff", config: { message: "Look at it" }, position: at },
+    ],
+    edges: [{ id: "e1", from: "start", to: "later", when: "success" }],
+    defaults,
+  });
+
+  it("gives the export back as imported, and refuses a default with the problem's code", async () => {
+    const f = await fixture();
+    const imported = await f.handle("/workflows/import", JSON.stringify(document({ any: { failure: "person" } })));
+    expect(imported.status).toBe(201);
+    const { id } = (await imported.json()) as { id: string };
+    const exported = (await (await f.get(`/workflows/${id}/export`)).json()) as Record<string, unknown>;
+    expect(exported.defaults).toEqual({ any: { failure: "person" } });
+    expect((await f.handle("/workflows/import", JSON.stringify(exported))).status).toBe(201);
+
+    expect((await f.handle("/workflows/import", JSON.stringify(document({ any: { failure: "start" } })))).status).toBe(400);
+    let refused: unknown;
+    try {
+      await f.service.create(ORG, { id: "owner", name: "Owner", canManage: true }, document({ kinds: { delay: { waiting: "person" } } }));
+    } catch (error: unknown) {
+      refused = error;
+    }
+    expect(refused).toMatchObject({ code: "WORKFLOW_INVALID" });
+    expect(((refused as AppException).details as { issues: Array<{ code: string; path: string }> }).issues.map(({ code, path }) => [code, path])).toEqual([
+      ["DEFAULT_UNKNOWN_BRANCH", 'defaults.kinds["delay"].waiting'],
+      ["ORPHAN", "nodes[2]"],
+    ]);
+  });
+});

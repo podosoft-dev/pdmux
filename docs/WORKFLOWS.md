@@ -53,6 +53,26 @@ whether a laptop should act on hosts unattended is a decision of its own.
 - **Edges carry `when`**: `success`, `failure`, or a branch of the source node (`idle`/`waiting`/
   `interrupted`/`intervened` for `agent.wait`, `true`/`false` for `condition`, an option id for `approval`).
 - **Nodes may set** `timeoutMs`, `retry: { attempts, delayMs }` and `onError: "stop" | "continue"`.
+- **Default branches** (`defaults`) say where a step goes on a branch it draws no edge for, so one
+  "blocked" step can take every failure without an edge from each step:
+
+  ```json
+  "defaults": { "any": { "failure": "blocked" }, "kinds": { "agent.wait": { "waiting": "ask" } } }
+  ```
+
+  `any` maps a branch to a node for every step that offers the branch; `kinds` does the same per
+  node type and wins over `any`; a step's own edge for the branch wins over both. A default is
+  never for `success` (a step's next step is its own edge to draw), never applies to a trigger, a
+  clean-up step or a hand-over, and never to its own target or to a step its target reaches by
+  drawn edges (that would be a loop; the next default in order applies instead). A step with
+  `onError: "continue"` takes no `failure` default. `effectiveEdges` in `@pdmux/core` turns the
+  defaults into edges, and the validator, the engine, the editor and the run view all read the
+  graph through it, so a run takes a default exactly as it would take the same edge drawn. Saving
+  checks them on that graph: `DEFAULT_SUCCESS`, `DEFAULT_UNKNOWN_KIND`, `DEFAULT_UNKNOWN_BRANCH`
+  (a kind's branch is one its type or one of its steps here offers), `DEFAULT_UNKNOWN_NODE`,
+  `DEFAULT_BAD_TARGET` (a trigger), `DEFAULT_CROSSES_CLEANUP`, and `DEFAULT_CYCLE` for a loop only
+  the defaults close; a step only a default leads to is not an orphan. A definition without
+  `defaults` reads exactly the edges it draws.
 - **Validation is all-or-nothing and per node.** `parseWorkflow` in `@pdmux/core` reports every
   problem with its path and node id: unknown node types and fields, cycles, orphans, a second
   trigger, an edge condition the node cannot produce, a template that names an input or node that
@@ -66,7 +86,8 @@ whether a laptop should act on hosts unattended is a decision of its own.
 - Saving a changed definition makes a new **version**. A run keeps the version it started with;
   export gives the saved document, and importing it gives the same definition.
 
-Limits: 100 nodes, 200 edges, 32 inputs. Inputs are `string`, `text`, `number`, `boolean` or
+Limits: 100 nodes, 200 edges (default branches do not count), 32 inputs, 16 default branches for
+every step and for each of at most 32 node types. Inputs are `string`, `text`, `number`, `boolean` or
 `select`. A schedule or webhook trigger needs a default for every required input, since nobody
 fills in a form for it.
 
@@ -386,8 +407,9 @@ polls a host.
 
 **Joins and branches.** A node with several predecessors starts when all of them have settled. A
 branch not taken, and everything only it leads to, is skipped. A failed step follows its
-`failure` edges; with none, `onError: "continue"` follows its success edges; otherwise the run
-fails.
+`failure` edges, drawn or given by a default (§2); with none, `onError: "continue"` follows its
+success edges; otherwise the run fails. A branch's edges include the defaults the same way: an
+`agent.wait` that inherits `waiting` ends on a question as if the edge were drawn.
 
 **Retries.**
 
@@ -732,10 +754,10 @@ answers held in the API process.
 |---|---|
 | `/workflows` — list | every workflow, its trigger, switch, last run and the day's counts; the template gallery and import (one page header; the runs in progress are its `?tab=status` view) |
 | `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
-| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections. *Tidy up* stands the main path in one column (from the trigger, each step follows plain success or its node's first branch: an approval's first answer, `found`, `true`, `idle`) and puts every other step to its right, in the first column whose lane is free down to it. Lines run at right angles and turn only in the gaps between rows, and a card in the way is gone around; a `failure` line is dashed. A clean-up (§5.3) is laid out on its own, in a column two gaps right of the main graph, with dashed cards; the add menu offers its entry until there is one, and after a clean-up step lists only the kinds a clean-up runs. A graph too tall to read whole opens at 75% from its top; the fit button shows all of it. Since the 2026-12 redesign the editor has one 48 px header row (back, title, state, tabs, notices as chips, actions), the graph's own tools float on the canvas, and a node's settings open in a panel that docks beside the graph (400 px on a wide screen, under it on a phone) instead of covering it; from 1200 px a column of the workflows sits beside the editor |
+| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections. *Tidy up* stands the main path in one column (from the trigger, each step follows plain success or its node's first branch: an approval's first answer, `found`, `true`, `idle`) and puts every other step to its right, in the first column whose lane is free down to it. Lines run at right angles and turn only in the gaps between rows, and a card in the way is gone around; a `failure` line is dashed. Default branches (§2) are not drawn: a step that takes one shows a small mark with the count, its panel lists each branch with where it goes and whether every step's default or its type's gave it, and the settings tab edits them as rows (which steps, branch, where to); the tidy-up places a step only a default leads to below the steps that take it. A clean-up (§5.3) is laid out on its own, in a column two gaps right of the main graph, with dashed cards; the add menu offers its entry until there is one, and after a clean-up step lists only the kinds a clean-up runs. A graph too tall to read whole opens at 75% from its top; the fit button shows all of it. Since the 2026-12 redesign the editor has one 48 px header row (back, title, state, tabs, notices as chips, actions), the graph's own tools float on the canvas, and a node's settings open in a panel that docks beside the graph (400 px on a wide screen, under it on a phone) instead of covering it; from 1200 px a column of the workflows sits beside the editor |
 | Settings → AI programs | the built-in and the organization's programs, what each can be asked for, and add, change and delete for administrators ([AUTOMATION.md](AUTOMATION.md) §2.1) |
 | Settings → Connections | the organization's HTTP connections: name, base URL, methods, header names; add, change and delete for administrators. A saved header value is never shown |
-| `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first. The page leads with what asks for a person (the questions, the step in focus); the graph is a 320 px card beside them on a wide screen that can be widened, and last in one column on a phone. A clean-up (§5.3) is its own group under the timeline, with its steps and one outcome word, coloured only when it failed or ran out of time, and an outline button that stops it while it runs, asked first; the run's own timeline leaves its steps out |
+| `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first. The page leads with what asks for a person (the questions, the step in focus); the graph is a 320 px card beside them on a wide screen that can be widened, and last in one column on a phone. A default branch the run took is drawn on its graph as a dotted line, routed around the cards like the rest, with its label saying it is the default; the defaults it did not take are not drawn. A clean-up (§5.3) is its own group under the timeline, with its steps and one outcome word, coloured only when it failed or ran out of time, and an outline button that stops it while it runs, asked first; the run's own timeline leaves its steps out |
 | approval inbox | the approvals waiting on this person, answerable in place: on home they lead the page, the terminals toolbar holds the inbox, and on a phone it is in the head of the home tab |
 
 - **Live without polling.** The screens listen to `workflows.changed` on the shell's one stream and

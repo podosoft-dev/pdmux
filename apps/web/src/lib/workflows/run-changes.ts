@@ -41,6 +41,11 @@ function phaseOf(status: string): StepState["phase"] {
   return "active";
 }
 
+/** Each node's state for the frontier, by its latest step. */
+export function stepStatesOf(steps: readonly WorkflowStepView[]): Map<string, StepState> {
+  return new Map(steps.map((step) => [step.nodeId, { phase: phaseOf(step.status), branch: step.branch }] as const));
+}
+
 /**
  * The step a person may try again or pass over: the one that needs attention, or the
  * failure that ended the run when no other branch was cut off with it. Null otherwise.
@@ -50,8 +55,7 @@ export function recoverableStep(run: Pick<WorkflowRunView, "status" | "cleanup">
   if (run.status !== "failed" || !definition || steps.some((step) => step.code === "RUN_ENDED")) return null;
   // Its clean-up ran after the end: trying the step again in place would follow undone work (CLEANUP_RAN).
   if ((run.cleanup?.status ?? "none") !== "none") return null;
-  const states = new Map(steps.map((step) => [step.nodeId, { phase: phaseOf(step.status), branch: step.branch }] as const));
-  const unhandled = new Set(workflowFrontier(definition, states).unhandled);
+  const unhandled = new Set(workflowFrontier(definition, stepStatesOf(steps)).unhandled);
   return steps.find((step) => step.status === "failed" && unhandled.has(step.nodeId)) ?? null;
 }
 

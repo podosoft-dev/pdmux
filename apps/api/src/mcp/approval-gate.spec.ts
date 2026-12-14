@@ -148,3 +148,29 @@ describe("[TC-PDMCP-106] a save that goes around an approval is refused", () => 
     expect((refused as Error).message).toMatch(/gone around without deciding/);
   });
 });
+
+describe("[TC-PDFLOW-100] a default branch is a way around or out of an approval too", () => {
+  it("refuses defaults that reach what the approval guarded, or give it a new answer, and leaves the rest alone", () => {
+    // A notify's failure going to `after` reaches it without the approval: `build` can fail.
+    expect(approvalWeakening(flow(), flow(undefined, { defaults: { kinds: { notify: { failure: "after" } } } }))).toMatchObject({
+      approval: "gate",
+      reason: expect.stringMatching(/lets after run without passing/),
+    });
+    // Every step's failure includes the approval's own.
+    expect(approvalWeakening(flow(), flow(undefined, { defaults: { any: { failure: "after" } } }))?.reason).toMatch(/adds a way out of the approval gate/);
+    // The approval failing (its timeout) into `note` is a way out nobody drew.
+    expect(approvalWeakening(flow(), flow(undefined, { defaults: { kinds: { approval: { failure: "note" } } } }))?.reason).toMatch(/adds a way out of the approval gate/);
+    // Taking away the default an approval inherited reconnects it.
+    const inheriting = flow(undefined, { defaults: { kinds: { approval: { failure: "note" } } } });
+    expect(approvalWeakening(inheriting, flow())?.reason).toMatch(/reconnects the approval gate/);
+    // Drawing what it inherited, or a default into a new step nothing guarded, changes nothing.
+    const drawn = flow((_nodes, edges) => {
+      edges.push({ id: "e9", from: "gate", to: "note", when: "failure" });
+    });
+    expect(approvalWeakening(inheriting, drawn)).toBeNull();
+    const alarm = flow((nodes) => {
+      nodes.push({ id: "alarm", type: "notify", config: { title: "failed" }, position: { x: 400, y: 100 } });
+    }, { defaults: { kinds: { notify: { failure: "alarm" } } } });
+    expect(approvalWeakening(flow(), alarm)).toBeNull();
+  });
+});

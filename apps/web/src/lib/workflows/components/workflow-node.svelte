@@ -8,6 +8,7 @@
    */
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
   import UserPenIcon from "@lucide/svelte/icons/user-pen";
+  import SplitIcon from "@lucide/svelte/icons/split";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { WorkflowFlowNode } from "../canvas-model";
@@ -58,6 +59,13 @@
       <!-- Not a control: a label that a person changed this step in the run. -->
       <span class="text-muted-foreground inline-flex shrink-0 items-center gap-0.5 text-2xs" title={i18n.t.workflows.runView.changedMark} data-testid="workflow-node-changed">
         <UserPenIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{i18n.t.workflows.runView.changed}</span><span class="sr-only">{i18n.t.workflows.runView.changedMark}</span>
+      </span>
+    {/if}
+    {#if data.inherited && !data.run}
+      <!-- Not a control: the branches it takes from the workflow's defaults, which are not drawn. Its panel lists them. -->
+      {@const said = fmt(i18n.t.workflows.editor.inheritedMark, { count: data.inherited })}
+      <span class="text-muted-foreground inline-flex shrink-0 items-center gap-0.5 text-2xs tabular-nums" title={said} data-testid="workflow-node-inherited" data-count={data.inherited}>
+        <SplitIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{data.inherited}</span><span class="sr-only">{said}</span>
       </span>
     {/if}
     {#if data.problems > 0}

@@ -3492,3 +3492,62 @@ describe("[TC-PDFLOW-092] a handed-over run has ended: its place under the limit
     expect((await h.run(made.runId)).status).toBe("handed-over");
   });
 });
+
+describe("[TC-PDFLOW-098] a run takes a default branch as it takes a drawn edge", () => {
+  /** pick → build → done, and a hand-over only the defaults lead to. */
+  const inheriting = (defaults?: Json): Json =>
+    definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "build", type: "host.exec", config: { command: "make" } },
+        { id: "done", type: "notify", config: { title: "Built" } },
+        { id: "person", type: "handoff", config: { message: "The build stopped at {{ nodes.build.output.exitCode }}" } },
+      ],
+      [["start", "pick"], ["pick", "build"], ["build", "done"]],
+      defaults === undefined ? {} : { defaults },
+    );
+
+  it("follows every step's failure default to its target and says the run came there by it", async () => {
+    const h = await harness();
+    const { workflowId, runId } = await started(h, inheriting({ any: { failure: "person" } }));
+    await h.answer(h.execs.findIndex((exec) => exec.command === "make"), { exitCode: 2 });
+    await h.drain();
+    expect((await h.run(runId)).status).toBe("handed-over");
+    const steps = await h.steps(runId);
+    expect(steps.get("person")).toMatchObject({ status: "succeeded", output: { message: "The build stopped at 2", from: [{ nodeId: "build", when: "failure" }] } });
+    expect(steps.has("done")).toBe(false);
+    // Saved and read back with its defaults: the export is the document as saved.
+    expect((await h.service.definition(ORG, workflowId)).defaults).toEqual({ any: { failure: "person" } });
+  });
+
+  it("gives a wait the waiting branch of its kind's default, so a question ends the wait", async () => {
+    const h = await harness();
+    const raw = { ...waitFlow([{ id: "answer", type: "notify", config: { title: "It asks" } }, { id: "next", type: "notify", config: { title: "Idle" } }], [["wait", "next", "idle"]]), defaults: { kinds: { "agent.wait": { waiting: "answer" } } } };
+    const { runId, session } = await prompted(h, raw);
+    session.activity = { state: "waiting", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    await h.heartbeat();
+    const steps = await h.steps(runId);
+    expect(steps.get("wait")).toMatchObject({ status: "succeeded", branch: "waiting" });
+    // It ran: with no notifier here a notify is skipped, as on any path.
+    expect(steps.get("answer")).toMatchObject({ status: "skipped", code: "NOTIFIER_UNAVAILABLE" });
+    expect(steps.has("next")).toBe(false);
+  });
+
+  it("changes nothing without defaults: the same failure ends the run failed, and a question keeps the wait waiting", async () => {
+    const h = await harness();
+    const plain = inheriting();
+    // Without a default nothing leads to the hand-over: it would be an orphan, so it goes.
+    plain.nodes = (plain.nodes as Json[]).filter((node) => node.id !== "person");
+    const { runId } = await started(h, plain);
+    await h.answer(h.execs.findIndex((exec) => exec.command === "make"), { exitCode: 2 });
+    await h.drain();
+    expect((await h.run(runId)).status).toBe("failed");
+    expect((await h.steps(runId)).get("build")).toMatchObject({ status: "failed" });
+
+    const waiting = await harness();
+    const { runId: waitRun, session } = await prompted(waiting, waitFlow([{ id: "next", type: "notify", config: { title: "Idle" } }], [["wait", "next", "idle"]]));
+    session.activity = { state: "waiting", source: "hook", profile: "claude", since: Math.floor(waiting.clock.now / 1000) };
+    await waiting.heartbeat();
+    expect((await waiting.steps(waitRun)).get("wait")?.status).toBe("waiting");
+  });
+});

@@ -25,6 +25,14 @@
   links as one when the two halves put together are a file: hovering either row underlines both
   and a click opens it once. The halves are asked about as before, and ordinary wrapped text asks
   for nothing extra.
+- A workflow can name default branches: where a step goes on a branch it has no line for, for
+  every step (`defaults.any`, such as every failure to one "blocked" step) or per node type
+  (`defaults.kinds`, which wins; a step's own line always wins). A run takes a default like a drawn
+  line. The editor does not draw them: a step that takes one shows a mark, its panel lists them,
+  and the settings tab edits them as rows. A run's graph draws the default it took as a dotted,
+  named line. Saving checks them (a target that is there, a branch the steps have, no loop, nothing
+  into the clean-up), they do not count toward the 200-edge limit, and a key an AI holds cannot use
+  one to go around an approval.
 - A workflow path can hand the run over to a person: a `handoff` node with a message (in more
   languages if wanted) ends the run as `handed-over`, which is neither a success nor a failure.
   Sessions are left as they are, with no interrupt, and no clean-up runs. Lists, Home, the run's

@@ -13,6 +13,9 @@
    * down its own lane; the label sits where it steps out. While a card is being dragged the
    * route may no longer fit, and the line is the library's curve until it is dropped.
    * A `failure` line is dashed: the main path and its exits read apart at a glance.
+   *
+   * A default branch a run took (`data.inherited`, only on a run's canvas) is dotted and its
+   * label says it is the default: nobody drew that line, and it must not read as one they did.
    */
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import PopupIcon from "#lib/components/popup-icon.svelte";
@@ -53,14 +56,16 @@
   const when = $derived(data?.when ?? "success");
   const lineStyle = $derived.by((): string | undefined => {
     if ((data?.problems ?? 0) > 0) return "stroke: var(--color-destructive); stroke-width: 2";
+    if (data?.inherited) return "stroke-dasharray: 1 5; stroke-linecap: round; stroke-width: 2";
     return when === "failure" ? "stroke-dasharray: 6 4" : undefined;
   });
-  const showChip = $derived(when !== "success" || selected === true || (data?.problems ?? 0) > 0);
+  const showChip = $derived(when !== "success" || selected === true || (data?.problems ?? 0) > 0 || data?.inherited === true);
+  const label = $derived(data?.inherited ? fmt(copy.runView.defaultBranch, { branch: data.label }) : (data?.label ?? when));
 </script>
 
 <BaseEdge {id} path={geometry[0]} {markerEnd} style={lineStyle} />
 <EdgeLabel x={geometry[1]} y={geometry[2]} class="nodrag nopan" transparent>
-  <div class="flex items-center gap-1" data-testid="workflow-edge" data-edge-id={id} data-source={source} data-target={target} data-when={when} data-route={fits(data?.route) ? data?.route?.kind : "curve"}>
+  <div class="flex items-center gap-1" data-testid="workflow-edge" data-edge-id={id} data-source={source} data-target={target} data-when={when} data-route={fits(data?.route) ? data?.route?.kind : "curve"} data-inherited={data?.inherited ? "true" : undefined}>
     {#if showChip}
       {#if actions.editable}
         <DropdownMenu.Root>
@@ -73,7 +78,7 @@
                 class="bg-background tap-area h-6 rounded-full text-2xs pointer-coarse:h-9"
                 aria-label={fmt(copy.editor.edgeMenu, { from: source, to: target })}
                 data-testid="workflow-edge-condition"
-              >{data?.label ?? when}</Button>
+              >{label}</Button>
             {/snippet}
           </DropdownMenu.Trigger>
           <DropdownMenu.Content>
@@ -88,7 +93,7 @@
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       {:else}
-        <span class="bg-background rounded-full border px-2 py-0.5 text-2xs" data-testid="workflow-edge-label">{data?.label ?? when}</span>
+        <span class={["bg-background rounded-full border px-2 py-0.5 text-2xs", data?.inherited && "border-dotted"]} data-testid="workflow-edge-label">{label}</span>
       {/if}
     {/if}
     {#if actions.editable}

@@ -4,6 +4,9 @@
    * two safety switches. They are part of the draft (Save keeps them, the guard warns
    * about them) — except "on", which is not part of a definition and is saved at once,
    * and the webhook URL, which the server makes and shows once.
+   *
+   * Default branches are rows here, not lines on the canvas: where a step goes on a branch it
+   * draws no line for. A row names every step or one kind, a branch and a target.
    */
   import { WORKFLOW_INPUT_TYPES, WORKFLOW_ON_CANCEL, type WorkflowDefinition, type WorkflowInput, type WorkflowInputType } from "@pdmux/core";
   import CopyIcon from "@lucide/svelte/icons/copy";
@@ -20,7 +23,8 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "../api";
   import type { WorkflowEditor } from "../editor-state.svelte";
-  import { issueText, tagsOf, type ScopedHost } from "../node-form";
+  import { ANY_SCOPE, defaultBranches, defaultRows, defaultScopes, defaultTargets, newDefaultRow, withDefaultRows, type DefaultRow } from "../defaults";
+  import { edgeConditionLabel, issueText, nodeTitle, tagsOf, typeLabel, type ScopedHost } from "../node-form";
   import type { WebhookCredentials, WorkflowDetail } from "../types";
   import { workflowError } from "../wording";
 
@@ -104,6 +108,40 @@
     const clean = { ...(scope.hostIds?.length ? { hostIds: scope.hostIds } : {}), ...(scope.tags?.length ? { tags: scope.tags } : {}) };
     if (Object.keys(clean).length === 0) set({}, ["hostScope"]);
     else set({ hostScope: clean });
+  }
+
+  const rows = $derived(defaultRows(draft.defaults));
+  const scopes = $derived(defaultScopes(draft));
+  const targets = $derived(defaultTargets(draft));
+  const nextRow = $derived(newDefaultRow(draft));
+
+  function scopeLabel(scope: string): string {
+    return scope === ANY_SCOPE ? copy.settings.defaultScopeAny : typeLabel(scope, copy);
+  }
+
+  /** A branch in words: an approval's answer by its label when one step of the kind names it. */
+  function branchLabel(scope: string, branch: string): string {
+    const step = scope === ANY_SCOPE ? undefined : draft.nodes.find((node) => node.type === scope);
+    return edgeConditionLabel(step, branch, copy, i18n.locale);
+  }
+
+  function targetLabel(id: string): string {
+    const node = draft.nodes.find((candidate) => candidate.id === id);
+    return node ? nodeTitle(node, copy) : id;
+  }
+
+  /** The branches a row may take: its own, and those no other row of its scope names yet. */
+  function branchesFor(index: number, scope: string): string[] {
+    const used = new Set(rows.filter((row, at) => at !== index && row.scope === scope).map((row) => row.branch));
+    return defaultBranches(draft, scope).filter((branch) => !used.has(branch));
+  }
+
+  function setRow(index: number, patch: Partial<DefaultRow>): void {
+    const next = rows.map((row, at) => (at === index ? { ...row, ...patch } : row));
+    const changed = next[index];
+    // A new scope may not offer the branch: take its first free one.
+    if (changed && patch.scope !== undefined && !branchesFor(index, changed.scope).includes(changed.branch)) changed.branch = branchesFor(index, changed.scope)[0] ?? "failure";
+    set(withDefaultRows(draft, next));
   }
 
   async function toggleEnabled(enabled: boolean): Promise<void> {
@@ -233,6 +271,64 @@
       <p class="text-muted-foreground text-xs">{copy.sheet.commaSeparated}</p>
     </div>
     {@render problemList(problemsAt("hostScope"))}
+  </section>
+
+  <section class="grid gap-3 border-t pt-6" data-testid="workflow-settings-defaults">
+    <div>
+      <h2 class="text-sm font-medium">{copy.settings.defaults}</h2>
+      <p class="text-muted-foreground text-xs">{copy.settings.defaultsHelp}</p>
+    </div>
+    {#if rows.length === 0}<p class="text-muted-foreground text-sm">{copy.settings.defaultsNone}</p>{/if}
+    {#each rows as row, index (`${row.scope}:${row.branch}:${index}`)}
+      <div class="grid gap-2 rounded-md border p-3" data-testid="workflow-default-row" data-scope={row.scope} data-branch={row.branch} data-target={row.target}>
+        <div class="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto]">
+          <div class="grid gap-1">
+            <Label for={`default-scope-${index}`}>{copy.settings.defaultScope}</Label>
+            <Select.Root type="single" value={row.scope} disabled={!editable} onValueChange={(scope) => setRow(index, { scope })}>
+              <Select.Trigger id={`default-scope-${index}`} class="tap-target w-full" data-testid="workflow-default-scope">{scopeLabel(row.scope)}</Select.Trigger>
+              <Select.Content>
+                {#each scopes as scope (scope)}<Select.Item value={scope}>{scopeLabel(scope)}</Select.Item>{/each}
+              </Select.Content>
+            </Select.Root>
+          </div>
+          <div class="grid gap-1">
+            <Label for={`default-branch-${index}`}>{copy.settings.defaultBranch}</Label>
+            <Select.Root type="single" value={row.branch} disabled={!editable} onValueChange={(branch) => setRow(index, { branch })}>
+              <Select.Trigger id={`default-branch-${index}`} class="tap-target w-full" data-testid="workflow-default-branch">{branchLabel(row.scope, row.branch)}</Select.Trigger>
+              <Select.Content>
+                {#each branchesFor(index, row.scope) as branch (branch)}<Select.Item value={branch}>{branchLabel(row.scope, branch)}</Select.Item>{/each}
+              </Select.Content>
+            </Select.Root>
+          </div>
+          <div class="grid gap-1">
+            <Label for={`default-target-${index}`}>{copy.settings.defaultTarget}</Label>
+            <Select.Root type="single" value={row.target} disabled={!editable} onValueChange={(target) => setRow(index, { target })}>
+              <Select.Trigger id={`default-target-${index}`} class="tap-target w-full" data-testid="workflow-default-target">{row.target ? targetLabel(row.target) : copy.settings.defaultTargetChoose}</Select.Trigger>
+              <Select.Content>
+                {#each targets as node (node.id)}<Select.Item value={node.id}>{nodeTitle(node, copy)}</Select.Item>{/each}
+              </Select.Content>
+            </Select.Root>
+          </div>
+          {#if editable}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              class="pointer-coarse:size-11"
+              aria-label={fmt(copy.settings.removeDefault, { branch: branchLabel(row.scope, row.branch), scope: scopeLabel(row.scope) })}
+              onclick={() => set(withDefaultRows(draft, rows.filter((_, at) => at !== index)))}
+              data-testid="workflow-default-remove"
+            >
+              <XIcon class="size-4" aria-hidden="true" />
+            </Button>
+          {/if}
+        </div>
+        {@render problemList(problemsAt(row.scope === ANY_SCOPE ? `defaults.any.${row.branch}` : `defaults.kinds["${row.scope}"].${row.branch}`))}
+      </div>
+    {/each}
+    {#if editable}
+      <Button variant="outline" size="sm" class="w-fit" disabled={nextRow === null} onclick={() => { if (nextRow) set(withDefaultRows(draft, [...rows, nextRow])); }} data-testid="workflow-default-add"><PlusIcon class="size-4" aria-hidden="true" />{copy.settings.addDefault}</Button>
+    {/if}
+    {@render problemList(editor.issues.filter((issue) => issue.path === "defaults" || issue.path === "defaults.any" || issue.path === "defaults.kinds").map((issue) => issueText(issue, copy)))}
   </section>
 
   <section class="grid gap-4 border-t pt-6">

@@ -1210,3 +1210,16 @@ describe("[TC-PDMCP-119] the claim tools name the session explicitly and pass on
     expect(gateway.calls[0]).not.toContain("secret plan");
   });
 });
+
+describe("[TC-PDMCP-116] the workflow tools tell an AI about default branches", () => {
+  it("[TC-PDMCP-116] says how to write them, which one wins, and where they cannot lead", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const definition = JSON.stringify(tools.find((tool) => tool.name === name)?.inputSchema);
+      expect(definition).toMatch(/set defaults: \{ any: \{ failure:/);
+      expect(definition).toMatch(/kinds wins over any, and a step's own edge for that branch wins over both/);
+      expect(definition).toMatch(/never for success, never leads to the clean-up or the trigger/);
+      expect(definition).toMatch(/do not count toward the 200-edge limit/);
+    }
+  });
+});

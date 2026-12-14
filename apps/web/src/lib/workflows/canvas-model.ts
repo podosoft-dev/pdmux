@@ -4,11 +4,12 @@
  * itself owns (selection, measured size) is carried over by id so a rebuild does not
  * deselect or re-measure anything.
  */
-import { CLEANUP_ENTRY_TYPE, cleanupNodeIds, edgeConditions, HANDOFF_TYPE, isTriggerType, type WorkflowDefinition } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, cleanupNodeIds, edgeConditions, HANDOFF_TYPE, isTriggerType, type WorkflowDefinition, type WorkflowEdge } from "@pdmux/core";
 import type { Edge, Node } from "@xyflow/svelte";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { IssueIndex } from "./graph";
 import { NODE_HEIGHT, NODE_WIDTH } from "./graph";
+import { inheritedByNode } from "./defaults";
 import { routeEdges, type EdgeRoute } from "./layout";
 import { edgeConditionLabel, nodeSummary, nodeTitle, typeLabel } from "./node-form";
 
@@ -36,6 +37,8 @@ export type WorkflowNodeData = {
   changed?: boolean;
   /** Carried over, not run, from the run this one continues. */
   carried?: boolean;
+  /** How many branches it takes from the workflow's defaults: not drawn, marked on the card. */
+  inherited?: number;
 };
 
 /** What a run says about one node: its step's status and, once it started, its time; and whether a person changed it. */
@@ -56,6 +59,8 @@ export type WorkflowEdgeData = {
   route?: EdgeRoute;
   /** A line inside the clean-up graph: a step put on it is one of the clean-up's kinds. */
   cleanup?: boolean;
+  /** A default branch a run took: no line on the editor's canvas, drawn on the run's in its own style. */
+  inherited?: boolean;
 };
 
 export type WorkflowFlowNode = Node<WorkflowNodeData, "workflow">;
@@ -73,9 +78,11 @@ export function toFlowNodes(
 ): WorkflowFlowNode[] {
   const before = new Map(previous.map((node) => [node.id, node] as const));
   const cleanup = cleanupNodeIds(definition);
+  const inherits = inheritedByNode(definition);
   return definition.nodes.map((node) => {
     const old = before.get(node.id);
     const mark = statuses?.get(node.id);
+    const inherited = inherits.get(node.id)?.length ?? 0;
     return {
       id: node.id,
       type: "workflow",
@@ -102,17 +109,32 @@ export function toFlowNodes(
         ...(mark?.elapsed ? { elapsed: mark.elapsed } : {}),
         ...(mark?.changed ? { changed: true } : {}),
         ...(mark?.carried ? { carried: true } : {}),
+        ...(inherited > 0 ? { inherited } : {}),
       },
     };
   });
 }
 
-export function toFlowEdges(definition: WorkflowDefinition, issues: IssueIndex, copy: Copy, previous: readonly WorkflowFlowEdge[] = [], locale = ""): WorkflowFlowEdge[] {
+/**
+ * The canvas's lines: the drawn edges and, on a run's canvas, the default branches the run
+ * took (`taken`, from `takenDefaults`). Those are routed around the cards like the rest and
+ * marked `inherited`, so the line reads apart from one somebody drew.
+ */
+export function toFlowEdges(
+  definition: WorkflowDefinition,
+  issues: IssueIndex,
+  copy: Copy,
+  previous: readonly WorkflowFlowEdge[] = [],
+  locale = "",
+  taken: readonly WorkflowEdge[] = [],
+): WorkflowFlowEdge[] {
   const before = new Map(previous.map((edge) => [edge.id, edge] as const));
   const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
-  const routes = routeEdges(definition);
+  const inherited = new Set(taken.map((edge) => edge.id));
+  const lines = taken.length > 0 ? [...definition.edges, ...taken] : definition.edges;
+  const routes = routeEdges(taken.length > 0 ? { ...definition, edges: lines } : definition);
   const cleanup = cleanupNodeIds(definition);
-  return definition.edges.map((edge) => {
+  return lines.map((edge) => {
     const source = byId.get(edge.from);
     const route = routes.get(edge.id);
     return {
@@ -128,6 +150,7 @@ export function toFlowEdges(definition: WorkflowDefinition, issues: IssueIndex, 
         problems: issues.byEdge.get(edge.id)?.length ?? 0,
         ...(route ? { route } : {}),
         ...(cleanup.has(edge.from) ? { cleanup: true } : {}),
+        ...(inherited.has(edge.id) ? { inherited: true } : {}),
       },
     };
   });

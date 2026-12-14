@@ -16,7 +16,7 @@
   import { Background, Panel, SvelteFlow, SvelteFlowProvider, type Connection } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { mode } from "mode-watcher";
-  import type { WorkflowDefinition } from "@pdmux/core";
+  import type { WorkflowDefinition, WorkflowEdge as DefinitionEdge } from "@pdmux/core";
   import { getI18n } from "#lib/i18n/index.js";
   import { provideCanvasActions } from "../canvas-context";
   import { toFlowEdges, toFlowNodes, type NodeRunMark, type WorkflowFlowEdge, type WorkflowFlowNode } from "../canvas-model";
@@ -30,6 +30,7 @@
     issues,
     editable = false,
     statuses,
+    taken = [],
     fitKey = 0,
     reveal = null,
     zoomCard = true,
@@ -46,6 +47,8 @@
     issues: IssueIndex;
     editable?: boolean;
     statuses?: ReadonlyMap<string, NodeRunMark>;
+    /** On a run's canvas: the default branches the run took, drawn as lines of their own style. */
+    taken?: readonly DefinitionEdge[];
     fitKey?: number;
     /** A node to pan into view, asked again whenever `key` changes. */
     reveal?: { id: string; key: number } | null;
@@ -71,10 +74,10 @@
   let edges = $state.raw<WorkflowFlowEdge[]>([]);
 
   $effect(() => {
-    const next = { definition, issues, statuses, copy: i18n.t.workflows, locale: i18n.locale };
+    const next = { definition, issues, statuses, taken, copy: i18n.t.workflows, locale: i18n.locale };
     untrack(() => {
       nodes = toFlowNodes(next.definition, next.issues, next.copy, nodes, next.statuses, next.locale);
-      edges = toFlowEdges(next.definition, next.issues, next.copy, edges, next.locale);
+      edges = toFlowEdges(next.definition, next.issues, next.copy, edges, next.locale, next.taken);
     });
   });
 
