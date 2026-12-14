@@ -25,24 +25,61 @@ const activityPollInterval = time.Second
 // state moved. A change only the screen shows still waits for the regular beat;
 // detecting it would mean judging every session every second.
 type earlyBeats struct {
-	mu      sync.Mutex
-	last    time.Time
-	timer   *time.Timer
+	mu    sync.Mutex
+	last  time.Time
+	timer *time.Timer
+	// due is when the scheduled timer fires; gen tells a timer that was moved
+	// from the one that replaced it.
+	due     time.Time
+	gen     int
 	pending bool
 	closed  bool
 }
 
+// rowRecheck is how soon a heartbeat follows one that held a person's prompt for
+// its transcript row (activity.Observer.RowsDue): the row is written 68 to
+// 292 ms after the hook (Claude Code 2.1.346), and a prompt waits at most a
+// second for it, so this costs at most three heartbeats per prompt. The beat
+// comes no later than the end of the prompt's wait, and at once when that has
+// passed during the beat.
+const rowRecheck = 400 * time.Millisecond
+
 // requestHeartbeat asks for a heartbeat as soon as minEarlyGap allows. Requests
 // made while one is scheduled are the same request.
 func (a *Agent) requestHeartbeat() {
+	a.requestHeartbeatAfter(minEarlyGap)
+}
+
+// requestHeartbeatAfter asks for a heartbeat gap after the last one began.
+func (a *Agent) requestHeartbeatAfter(gap time.Duration) {
+	a.early.mu.Lock()
+	last := a.early.last
+	a.early.mu.Unlock()
+	a.requestHeartbeatBy(last.Add(gap))
+}
+
+// requestHeartbeatBy asks for a heartbeat at due, at once when that has passed.
+// A heartbeat already scheduled no later is the same request; one scheduled
+// later is moved to due, so a request never makes another wait longer.
+func (a *Agent) requestHeartbeatBy(due time.Time) {
 	a.early.mu.Lock()
 	defer a.early.mu.Unlock()
-	if a.early.closed || a.early.timer != nil {
+	if a.early.closed || a.early.timer != nil && !a.early.due.After(due) {
 		return
 	}
-	wait := max(minEarlyGap-time.Since(a.early.last), 0)
-	a.early.timer = time.AfterFunc(wait, func() {
+	if a.early.timer != nil {
+		a.early.timer.Stop()
+	}
+	a.early.gen++
+	gen := a.early.gen
+	a.early.due = due
+	a.early.timer = time.AfterFunc(max(time.Until(due), 0), func() {
 		a.early.mu.Lock()
+		if a.early.gen != gen {
+			// Moved: the timer that replaced this one sends the heartbeat.
+			a.early.mu.Unlock()
+			return
+		}
 		a.early.timer = nil
 		closed := a.early.closed
 		a.early.mu.Unlock()
@@ -76,9 +113,22 @@ func (a *Agent) finishHeartbeat() {
 	a.early.mu.Lock()
 	pending := a.early.pending
 	a.early.pending = false
+	last := a.early.last
 	a.early.mu.Unlock()
 	if pending {
 		a.requestHeartbeat()
+	}
+	if a.activity == nil {
+		return
+	}
+	if due, held := a.activity.RowsDue(last); held {
+		// A person's prompt held for its row: report it as soon as the row
+		// says, and no later than its wait ends.
+		next := last.Add(rowRecheck)
+		if due.Before(next) {
+			next = due
+		}
+		a.requestHeartbeatBy(next)
 	}
 }
 

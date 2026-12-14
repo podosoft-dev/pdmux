@@ -163,10 +163,23 @@ export interface DispatchOutcome {
   lines?: string[];
 }
 
+/**
+ * What a person's input that stopped a lease was: `keys` typed through a pdmux terminal, or a
+ * `prompt` submitted in the CLI, with the tag the prompt began with and how the CLI recorded it
+ * (`origin`) where the host's agent could tell. Never the prompt's text.
+ */
+export interface InterventionBasis {
+  source: string;
+  tag?: string;
+  origin?: string;
+}
+
 export interface SessionLeaseInfo {
   leaseId: string;
   expiresAt: string;
   intervenedAt: string | null;
+  /** Null while no person stopped the lease, and when the host's agent is too old to say. */
+  intervenedBy: InterventionBasis | null;
 }
 
 export type AgentPermissionMode = "default" | "acceptEdits" | "plan" | "bypass" | "planBypass";

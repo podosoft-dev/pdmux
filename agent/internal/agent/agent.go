@@ -486,6 +486,7 @@ func New(options Options) *Agent {
 		},
 		MaxPendingBytes: config.TerminalBufferBytes,
 		Spawn:           options.SpawnPTY,
+		Typed:           a.typedKey(tmuxTyped(options.Activity)),
 	})
 	hello := BuildHello(options.Hostname, version, options.URL, ability())
 	if options.NativeSessions != nil {

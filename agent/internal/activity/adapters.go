@@ -29,6 +29,12 @@ type HookUpdate struct {
 	// Prompt says a person submitted a prompt (UserPromptSubmit, less the
 	// prompts the CLI submits itself: automaticPrompt).
 	Prompt bool
+	// PromptTag is the tag a person's prompt begins with (promptTag): a wrapper
+	// a newer CLI submits itself shows up by name. Never the prompt's text.
+	PromptTag string
+	// Transcript and PromptID say where the agent finds the CLI's own row for
+	// a person's prompt (transcript.go): the hook runs before it is written.
+	Transcript, PromptID string
 }
 
 // How a turn ended, as `muxActivity.ended` carries it.
@@ -84,7 +90,16 @@ func ParseHook(adapter string, payload []byte) (HookUpdate, bool) {
 				// a turn (`trigger: auto`) is followed by the rest of the turn.
 				update.State = StateIdle
 			}
-			update.Prompt = update.Event == "UserPromptSubmit" && !automaticPrompt(adapter, stringOf(raw["prompt"]))
+			if update.Event == "UserPromptSubmit" {
+				prompt := stringOf(raw["prompt"])
+				update.Prompt = !automaticPrompt(adapter, prompt)
+				if update.Prompt {
+					update.PromptTag = promptTag(prompt)
+				}
+				if update.Prompt && adapter == "claude" {
+					update.Transcript, update.PromptID = transcriptOf(raw)
+				}
+			}
 			if ask, id := askOf(update.Event, raw); ask != nil {
 				// The CLI is about to ask the person and wait for the answer.
 				update.State, update.Ask, update.AskID = StateWaiting, ask, id
@@ -142,6 +157,34 @@ func ParseHook(adapter string, payload []byte) (HookUpdate, bool) {
 // Only the start counts: a person's prompt that quotes a tag further on is
 // still theirs.
 var claudeAutomaticPrompt = regexp.MustCompile(`^(?:\[[^\]]{1,80}\][ \t]*)?<(?:task-notification|cross-session-message|teammate-message|agent-message|channel|wake|relay|system-reminder|system-note)(?:[\s>]|$)`)
+
+// promptIDPattern is what a prompt id the agent looks for may be.
+var promptIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// transcriptOf is the transcript path and prompt id of a UserPromptSubmit
+// payload, both empty unless both are usable.
+func transcriptOf(raw map[string]json.RawMessage) (path, id string) {
+	path, id = stringOf(raw["transcript_path"]), stringOf(raw["prompt_id"])
+	if path == "" || len(path) > 4096 || !promptIDPattern.MatchString(id) {
+		return "", ""
+	}
+	return path, id
+}
+
+// leadingTag is a tag at the very start of a prompt: lowercase letters and
+// hyphens, at most 40, as the CLI's own wrappers are written.
+var leadingTag = regexp.MustCompile(`^<([a-z][a-z-]{0,39})(?:[\s>/]|$)`)
+
+// promptTag is the tag a person's prompt begins with, "" when it begins with
+// anything else. Only the name leaves the host: a prompt that is a wrapper a
+// newer CLI submits itself, and that automaticPrompt does not know yet, is then
+// seen by name where it stopped a run.
+func promptTag(prompt string) string {
+	if match := leadingTag.FindStringSubmatch(prompt); match != nil {
+		return match[1]
+	}
+	return ""
+}
 
 // automaticPrompt is whether a submitted prompt came from the CLI rather than
 // a person. It still starts or continues a turn; it is not human input.

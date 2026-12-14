@@ -2,6 +2,7 @@ import { In, IsNull, LessThan, MoreThan, type DataSource, type Repository } from
 
 import { recordAudit, type AuditEntry } from "../audit/audit-events";
 import { AutomationSlot, type LeaseGrants, type SlotKind } from "./automation-slot.entity";
+import type { InterventionBasis } from "./intervention";
 
 /** Most grants one lease holds (`LEASE_GRANTS_MAX` of `@pdmux/protocol`). */
 export const LEASE_GRANT_LIMIT = 8;
@@ -105,6 +106,7 @@ export class AutomationSlots {
             expiresAt: claim.expiresAt,
             intervenedAt: null,
             grants: null,
+            intervenedBy: null,
             // The same clock as `expiresAt`: a lease's start is compared with the
             // time a person typed, and the database's default is whole seconds.
             createdAt: new Date(this.now()),
@@ -158,11 +160,15 @@ export class AutomationSlots {
     return rows.filter((slot) => slot.expiresAt.getTime() > this.now());
   }
 
-  /** Records typing at `at`, moving `intervenedAt` forward only. Whether anything changed. */
-  async markIntervened(id: string, at: Date): Promise<boolean> {
-    const fresh = await this.slots.update({ id, intervenedAt: IsNull() }, { intervenedAt: at });
-    if (fresh.affected) return true;
-    return Boolean((await this.slots.update({ id, intervenedAt: LessThan(at) }, { intervenedAt: at })).affected);
+  /**
+   * Records typing at `at` and what it was (`by`), moving `intervenedAt` forward only.
+   * `stopped` when the lease had been taking dispatches, `later` when it was already
+   * stopped and this typing is newer, null when nothing changed.
+   */
+  async markIntervened(id: string, at: Date, by: InterventionBasis | null = null): Promise<"stopped" | "later" | null> {
+    const fresh = await this.slots.update({ id, intervenedAt: IsNull() }, { intervenedAt: at, intervenedBy: by });
+    if (fresh.affected) return "stopped";
+    return (await this.slots.update({ id, intervenedAt: LessThan(at) }, { intervenedAt: at, intervenedBy: by })).affected ? "later" : null;
   }
 
   /**
@@ -170,7 +176,7 @@ export class AutomationSlots {
    * acknowledged. Conditional, so typing recorded meanwhile keeps the lease stopped.
    */
   async acknowledge(id: string, before: Date, seen: Date): Promise<boolean> {
-    return Boolean((await this.slots.update({ id, intervenedAt: LessThan(before) }, { intervenedAt: null, acknowledgedAt: seen })).affected);
+    return Boolean((await this.slots.update({ id, intervenedAt: LessThan(before) }, { intervenedAt: null, intervenedBy: null, acknowledgedAt: seen })).affected);
   }
 
   async extend(holderId: string, expiresAt: Date): Promise<void> {

@@ -412,7 +412,8 @@
           "pending": "Automated input waiting to go in",
           "leased": "Held by a workflow or tool",
           "intervened": "A person typed here, so the workflow stopped sending. Release the hold to let it continue."
-        }
+        },
+        "stopped": "So the workflow stopped sending. Release the hold to let it continue."
       },
       "phase": {
         "needs": "Needs you",
@@ -3718,5 +3719,16 @@
     "releaseTitle": "Release this claim?",
     "releaseWarning": "The claim of {session} on {repo} disappears from every screen. The session keeps running and nothing else changes. The release is recorded in the audit log.",
     "releaseFailed": "Could not release the claim. Try again."
+  },
+  "humanInput": {
+    "keys": "A person typed into the session through a pdmux terminal.",
+    "prompt": "A person submitted a prompt in the CLI.",
+    "promptTag": "A person submitted a prompt in the CLI that starts with <{tag}>.",
+    "origin": "The CLI's record says: {origin}.",
+    "origins": {
+      "typed": "typed by a person"
+    },
+    "other": "A person's input reached the session ({source}).",
+    "unknown": "A person typed into the session. How is not known: the host's agent is too old to say."
   }
 }

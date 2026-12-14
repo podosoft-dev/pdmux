@@ -90,7 +90,11 @@ type Options struct {
 	// means the answer is unknown (tmux timed out or failed in an unexpected
 	// way) and nothing may be concluded from it. nil uses the host's tmux, but
 	// only with the real Spawn, for the same reason as Tmux.
-	TmuxSessions    func() (sessions map[string]string, ok bool)
+	TmuxSessions func() (sessions map[string]string, ok bool)
+	// Typed hears a person type into a session through a viewer: what
+	// session.Typing counts. id is a tmux session's `$id`, and "" for a native
+	// session, whose engine stamps the key itself. nil hears nothing.
+	Typed           func(tmuxID string, at time.Time)
 	FlushInterval   time.Duration
 	MaxPendingBytes int
 	MaxTerminals    int
@@ -116,6 +120,7 @@ type Manager struct {
 	// tmuxSessions answers whether a saved tmux target still exists; nil never
 	// concludes that it does not.
 	tmuxSessions func() (map[string]string, bool)
+	typed        func(tmuxID string, at time.Time)
 
 	// windowMu orders the per-session viewer count with the save and restore it
 	// triggers, so a viewer that opens during the last one's restore saves again
@@ -187,6 +192,10 @@ type terminal struct {
 	// tmuxID is the `$id` of the tmux session whose size owner this pane takes
 	// part in (tmux_owner.go); empty when the session is sized as before.
 	tmuxID string
+	// typedID is the `$id` of the tmux session this pane types into, for
+	// Options.Typed; empty when it is not known: a session this attach created
+	// on a tmux too old for size owners, until the viewer next opens by its id.
+	typedID string
 	// windowCounted is whether this pane counts as a viewer for the window
 	// policy restore of a session sized as before (retainWindow).
 	windowCounted bool
@@ -210,6 +219,7 @@ func NewManager(options Options) *Manager {
 		which:           options.Which,
 		tmux:            options.Tmux,
 		tmuxSessions:    options.TmuxSessions,
+		typed:           options.Typed,
 		viewers:         make(map[string]int),
 		tmuxOwners:      make(map[string]*tmuxSession),
 		ownerGrace:      session.OwnerGrace,
@@ -320,6 +330,9 @@ func (m *Manager) Handle(frame protocol.TerminalClientFrame) {
 			}
 			if session.Typing(f.Data, source) {
 				m.nativeUse(f.TermID, nil, false)
+				if m.typed != nil {
+					m.typed("", time.Now())
+				}
 			}
 			_ = attachment.Send(session.Request{Action: "input", Data: f.Data, Source: source})
 			return
@@ -331,6 +344,9 @@ func (m *Manager) Handle(frame protocol.TerminalClientFrame) {
 			}
 			if session.Typing(f.Data, source) {
 				m.tmuxTyped(t, f.TermID)
+				if m.typed != nil && t.typedID != "" {
+					m.typed(t.typedID, time.Now())
+				}
 			}
 			if err := t.pty.Write(f.Data); err != nil {
 				// A write to a pty whose child just died is the ordinary shape of a
@@ -454,6 +470,9 @@ func (m *Manager) open(termID string, target protocol.TerminalTarget) {
 	size, passive := tmuxSize{target.Cols, target.Rows}, passiveTarget(target)
 	owners := resolved.Session != "" && m.tmuxOwnersOn()
 	t := &terminal{kind: target.Kind, session: resolved.Session}
+	if target.TmuxID != nil {
+		t.typedID = *target.TmuxID
+	}
 	if owners && target.TmuxID != nil {
 		if err := m.tmuxJoin(*target.TmuxID, termID, size, passive, false); err != nil {
 			// A session that is gone fails its attach on its own; only a tmux
@@ -487,7 +506,9 @@ func (m *Manager) open(termID string, target protocol.TerminalTarget) {
 	if owners && t.tmuxID == "" {
 		// This attach created the session (or found it created a moment ago).
 		// Its creator owns it, keyed by the `$id` tmux gave it.
-		if id := m.createdTmuxID(resolved.Session); id != "" && m.tmuxJoin(id, termID, size, passive, true) == nil {
+		id := m.createdTmuxID(resolved.Session)
+		t.typedID = id
+		if id != "" && m.tmuxJoin(id, termID, size, passive, true) == nil {
 			t.tmuxID = id
 		} else {
 			m.retainWindow(resolved.Session)

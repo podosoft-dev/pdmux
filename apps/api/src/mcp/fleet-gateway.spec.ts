@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from "bun:test";
 import "reflect-metadata";
 
+import { interventionMessage } from "../automation/intervention";
 import { AppException } from "../common/app-exception";
 import { buildSeries } from "../metrics/metric-series";
 import { ApiFleetGateway } from "./fleet-gateway";
@@ -412,6 +413,15 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     expect((await gateway.findFreeSessions({ want: "shell" })).map((row) => [row.name, row.tmuxId])).toEqual([["empty", "$6"]]);
     expect(await gateway.findFreeSessions({ want: "idle", profile: "codex" })).toEqual([]);
     await expect(gateway.findFreeSessions({ want: "idle", hostId: THEIRS })).rejects.toMatchObject({ code: "HOST_NOT_FOUND" });
+  });
+
+  it("[TC-PDMCP-145] says what a person's input was on a stopped lease and on the dispatch it refused", async () => {
+    const { gateway, dispatcher } = withSessions("operate");
+    dispatcher.lease.mockImplementation(async () => ({ leaseId: "l1", expiresAt: "2026-12-09T01:00:00.000Z", intervenedAt: "2026-12-09T00:30:00.000Z", intervenedBy: { source: "prompt", tag: "relay-next" } }) as never);
+    expect(await gateway.sessionLease(ref, 600)).toEqual({ leaseId: "l1", expiresAt: "2026-12-09T01:00:00.000Z", intervenedAt: "2026-12-09T00:30:00.000Z", intervenedBy: { source: "prompt", tag: "relay-next" } });
+    const sentence = interventionMessage({ source: "keys" });
+    dispatcher.get.mockImplementation(async () => ({ id: "d2", action: "send", status: "refused", code: "LEASE_INTERVENED", message: sentence, activity: null, lines: null }) as never);
+    expect(await gateway.dispatchStatus("d2")).toMatchObject({ status: "refused", code: "LEASE_INTERVENED", message: "A person typed into this session through a pdmux terminal; release the lease to continue" });
   });
 
   it("returns a screen's rows", async () => {

@@ -535,6 +535,7 @@ export interface FsFileView {
  */
 export interface SessionAutomation {
   enabled: boolean;
-  lease: { leaseId: string; expiresAt: string; intervenedAt: string | null } | null;
+  /** `intervenedBy`: what the typing that stopped the lease was (`human-input.ts`); null when not known. */
+  lease: { leaseId: string; expiresAt: string; intervenedAt: string | null; intervenedBy?: { source: string; tag?: string; origin?: string } | null } | null;
   pending: { id: string; action: "send" | "start" | "screen" | "keys" | "interrupt"; status: string } | null;
 }

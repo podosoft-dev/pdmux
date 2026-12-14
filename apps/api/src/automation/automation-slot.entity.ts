@@ -1,4 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from "typeorm";
+import type { InterventionBasis } from "./intervention";
 
 /** Who holds a slot: a session dispatch, a lease, or a workflow step. */
 export type SlotKind = "dispatch" | "lease" | "flow";
@@ -69,6 +70,14 @@ export class AutomationSlot {
   /** The latest typing that stopped the lease taking dispatches; null when none stands. */
   @Column({ type: "timestamptz", nullable: true })
   intervenedAt!: Date | null;
+
+  /**
+   * What that typing was, as the agent said (`intervention.ts`): keys through a pdmux
+   * viewer, or a prompt submitted in the CLI. Null while none stands, and when the agent
+   * was too old to say.
+   */
+  @Column({ type: "jsonb", nullable: true })
+  intervenedBy!: InterventionBasis | null;
 
   /**
    * The typing (`humanInputAt`, whole seconds) the holder saw and acknowledged: a workflow

@@ -11,7 +11,9 @@ import type { HostView } from "../hosts/host-view";
 import { ProductLogger } from "../logging/product-logger";
 import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "../workflows/agent-floor";
 import type { AutomationEnabled } from "./automation-enabled";
+import type { AutomationSlot } from "./automation-slot.entity";
 import { aiStartResource, leaseResource, sessionResource, type AutomationSlots } from "./automation-slots";
+import { interventionBasis, interventionMessage, type InterventionBasis } from "./intervention";
 import type { SessionAutomation } from "./session-automation.entity";
 import type { DispatchRequest, DispatchStatus, SessionDispatch } from "./session-dispatch.entity";
 
@@ -110,6 +112,15 @@ export interface LeaseView {
   sessionKey: string;
   expiresAt: string;
   intervenedAt: string | null;
+  /** What that typing was (`intervention.ts`); null while none stands, or from an older agent. */
+  intervenedBy: InterventionBasis | null;
+}
+
+/** A person's input stopped a lease: which lease, on which session, and what the input was. */
+export interface LeaseIntervention {
+  slot: AutomationSlot;
+  target: DispatchTarget & { hostId: string };
+  by: InterventionBasis | null;
 }
 
 /** What a session's card says about automation. */
@@ -225,6 +236,7 @@ export class SessionDispatchService {
   private readonly waiters = new Map<string, Set<(row: SessionDispatch) => void>>();
   private changed: (hostId: string) => void = () => undefined;
   private readonly outcomes: Array<(row: SessionDispatch) => void> = [];
+  private readonly interventions: Array<(event: LeaseIntervention) => void> = [];
 
   constructor(
     private readonly repos: DispatchRepositories,
@@ -245,6 +257,11 @@ export class SessionDispatchService {
   /** Told when a dispatch reaches an outcome: the audit trail, the workflow step that sent it. */
   onOutcome(listener: (row: SessionDispatch) => void): void {
     this.outcomes.push(listener);
+  }
+
+  /** Told when a person's input stops a lease that was taking dispatches: the audit trail. */
+  onIntervened(listener: (event: LeaseIntervention) => void): void {
+    this.interventions.push(listener);
   }
 
   // ---------------------------------------------------------------- opt-in
@@ -294,7 +311,7 @@ export class SessionDispatchService {
     for (const slot of leases) {
       const parsed = parseSessionResource(slot.resource, "lease");
       if (!parsed) continue;
-      view(slot.hostId, parsed.backend, parsed.sessionKey).lease = leaseView(slot.holderId, slot.hostId, parsed, slot.expiresAt, slot.intervenedAt);
+      view(slot.hostId, parsed.backend, parsed.sessionKey).lease = leaseView(slot.holderId, slot.hostId, parsed, slot.expiresAt, slot);
     }
     for (const row of pending) {
       const current = view(row.hostId, row.backend, row.sessionKey);
@@ -315,7 +332,9 @@ export class SessionDispatchService {
         const key = sessionKeyOf(session, backend);
         const found = key ? described.get(automationKey(view.id, backend, key)) : undefined;
         if (!found) return session;
-        const lease = found.lease ? { leaseId: found.lease.leaseId, expiresAt: found.lease.expiresAt, intervenedAt: found.lease.intervenedAt } : null;
+        const lease = found.lease
+          ? { leaseId: found.lease.leaseId, expiresAt: found.lease.expiresAt, intervenedAt: found.lease.intervenedAt, intervenedBy: found.lease.intervenedBy }
+          : null;
         return { ...session, automation: { enabled: found.enabled, lease, pending: found.pending } };
       }),
     }));
@@ -420,7 +439,7 @@ export class SessionDispatchService {
     const claimed = await this.slots.claim([{ resource, organizationId, hostId, kind: "lease", holderId: leaseId, ownerId: caller.id, expiresAt }]);
     if (!claimed) throw new AppException("SESSION_LEASED", "Another workflow or tool holds this session", 409);
     this.changed(hostId);
-    return leaseView(leaseId, hostId, target, expiresAt, null);
+    return leaseView(leaseId, hostId, target, expiresAt, { intervenedAt: null, intervenedBy: null });
   }
 
   async renewLease(organizationId: string, leaseId: string, ttlMs = LEASE_DEFAULT_MS): Promise<LeaseView> {
@@ -430,7 +449,7 @@ export class SessionDispatchService {
     await this.slots.extend(leaseId, expiresAt);
     const parsed = parseSessionResource(slot.resource, "lease");
     if (!parsed) throw new AppException("LEASE_NOT_FOUND", "Lease not found or expired", 404);
-    return leaseView(leaseId, slot.hostId, parsed, expiresAt, slot.intervenedAt);
+    return leaseView(leaseId, slot.hostId, parsed, expiresAt, slot);
   }
 
   async releaseLease(organizationId: string, leaseId: string): Promise<{ released: boolean }> {
@@ -464,7 +483,14 @@ export class SessionDispatchService {
       if (slot.acknowledgedAt && typed * 1000 <= slot.acknowledgedAt.getTime()) continue;
       const at = new Date(Math.max(typed * 1000, slot.createdAt.getTime()));
       if (slot.intervenedAt && slot.intervenedAt.getTime() >= at.getTime()) continue;
-      if (await this.slots.markIntervened(slot.id, at)) this.changed(hostId);
+      const by = interventionBasis(session?.activity?.humanInputBy);
+      const marked = await this.slots.markIntervened(slot.id, at, by);
+      if (!marked) continue;
+      this.changed(hostId);
+      // Once per stop, not per heartbeat while a person keeps typing.
+      if (marked === "stopped") {
+        for (const listener of this.interventions) listener({ slot, target: parsed, by });
+      }
     }
   }
 
@@ -722,7 +748,8 @@ export class SessionDispatchService {
       }
       if (leaseId && !lease) return new AppException("LEASE_NOT_FOUND", "Lease not found or expired", 409);
       if (lease?.intervenedAt) {
-        return new AppException("LEASE_INTERVENED", "A person typed into this session; release the lease to continue", 409);
+        const by = lease.intervenedBy ?? null;
+        return new AppException("LEASE_INTERVENED", interventionMessage(by), 409, { intervenedBy: by });
       }
     }
     if (!this.transport.isConnected(hostId)) {
@@ -890,14 +917,15 @@ function clampLease(ttlMs: number): number {
   return Math.min(LEASE_MAX_MS, Math.max(60_000, Math.trunc(ttlMs)));
 }
 
-function leaseView(leaseId: string, hostId: string, target: DispatchTarget, expiresAt: Date, intervenedAt: Date | null): LeaseView {
+function leaseView(leaseId: string, hostId: string, target: DispatchTarget, expiresAt: Date, slot: Pick<AutomationSlot, "intervenedAt" | "intervenedBy">): LeaseView {
   return {
     leaseId,
     hostId,
     backend: target.backend,
     sessionKey: target.sessionKey,
     expiresAt: expiresAt.toISOString(),
-    intervenedAt: intervenedAt?.toISOString() ?? null,
+    intervenedAt: slot.intervenedAt?.toISOString() ?? null,
+    intervenedBy: slot.intervenedAt ? (slot.intervenedBy ?? null) : null,
   };
 }
 

@@ -45,6 +45,9 @@ type Options struct {
 	Snapshot func() (Table, bool)
 	Hooks    *HookStore
 	Now      func() time.Time
+	// TranscriptRoots are where a prompt's row may be read (transcript.go); nil
+	// is TranscriptRoots().
+	TranscriptRoots []string
 }
 
 // Observer judges sessions pass by pass. It remembers when each session entered
@@ -73,6 +76,23 @@ type Observer struct {
 	prunedAt time.Time
 	// servers is the tmux server last seen on each socket (TmuxServer).
 	servers map[string]string
+	// typed is when a person last typed into each tmux session through a pdmux
+	// viewer, Unix milliseconds by session `$id` (TmuxTyped).
+	typed map[string]int64
+	// roots are the folders a transcript is read in, by reader; rows the
+	// verdict on each prompt's row per terminal key and prompt id (promptRow),
+	// under rowsMu.
+	roots  []string
+	reader *transcriptReader
+	rowsMu sync.Mutex
+	rows   map[string]map[string]rowEntry
+}
+
+// rowEntry is what a prompt's row says; until is when a pending verdict stops
+// waiting for the row.
+type rowEntry struct {
+	verdict rowVerdict
+	until   time.Time
 }
 
 type window struct{ from, to time.Time }
@@ -100,6 +120,17 @@ type remembered struct {
 	// pressedAt is when a dispatch last pressed keys here: the interrupt key,
 	// or the keys of an answer.
 	pressedAt time.Time
+	// person is the latest prompt of this run of the CLI that counts as a
+	// person's: a later one held for its row, or one the row says the CLI
+	// submitted, leaves it standing.
+	person personPrompt
+}
+
+// personPrompt is a person's prompt: when (Unix milliseconds), the tag it began
+// with and the origin its row gave.
+type personPrompt struct {
+	at          int64
+	tag, origin string
 }
 
 // NewObserver builds an Observer.
@@ -118,7 +149,94 @@ func NewObserver(options Options) *Observer {
 	o.own = make(map[string][]window)
 	o.launches = make(map[string]*launchMark)
 	o.servers = make(map[string]string)
+	o.typed = make(map[string]int64)
+	o.rows = make(map[string]map[string]rowEntry)
+	o.reader = newTranscriptReader()
+	o.roots = options.TranscriptRoots
+	if o.roots == nil {
+		o.roots = TranscriptRoots()
+	}
 	return o
+}
+
+// promptRows are what the CLI's transcript says about each prompt the hook
+// record holds (transcript.go), by prompt id: read once each is there, and
+// kept until the record no longer holds the prompt. A prompt with nothing to
+// read (another CLI, an older hook) is rowAbsent: the tag rule decides, with no
+// wait. So is one the record dropped before its row was read.
+func (o *Observer) promptRows(key string, hook *HookRecord, at time.Time) map[string]rowVerdict {
+	marks := hook.Prompts()
+	verdicts := make(map[string]rowVerdict, len(marks))
+	o.rowsMu.Lock()
+	cached := o.rows[key]
+	o.rowsMu.Unlock()
+	kept := make(map[string]rowEntry, len(marks))
+	for i, mark := range marks {
+		if mark.ID == "" || mark.Transcript == "" {
+			continue
+		}
+		entry, ok := cached[mark.ID]
+		switch {
+		case ok && entry.verdict.state != rowPending:
+		case i == 0 && hook.Dropped != nil:
+			entry = rowEntry{verdict: rowVerdict{state: rowAbsent}}
+		case mark.At <= o.started.UnixMilli():
+			continue
+		default:
+			entry = rowEntry{verdict: o.readRow(mark, at), until: time.UnixMilli(mark.At).Add(rowWait)}
+		}
+		verdicts[mark.ID], kept[mark.ID] = entry.verdict, entry
+	}
+	o.rowsMu.Lock()
+	if len(kept) > 0 {
+		o.rows[key] = kept
+	} else {
+		delete(o.rows, key)
+	}
+	o.rowsMu.Unlock()
+	return verdicts
+}
+
+// readRow reads one prompt's row; past rowWait a row still not there is absent.
+func (o *Observer) readRow(mark PromptMark, at time.Time) rowVerdict {
+	origin, found, readable := o.reader.read(mark.Transcript, mark.ID, o.roots)
+	switch {
+	case found:
+		return rowVerdict{state: rowRead, origin: origin}
+	case !readable || at.Sub(time.UnixMilli(mark.At)) >= rowWait:
+		return rowVerdict{state: rowAbsent}
+	}
+	return rowVerdict{state: rowPending}
+}
+
+// rowOf is the verdict on a mark's row: absent for a mark with none to read.
+func rowOf(verdicts map[string]rowVerdict, mark PromptMark) rowVerdict {
+	if verdict, ok := verdicts[mark.ID]; ok && mark.ID != "" {
+		return verdict
+	}
+	return rowVerdict{state: rowAbsent}
+}
+
+// RowsDue is when the next pass is owed to a prompt held for its row: the
+// earliest end of a wait, which may have passed already (a pass that began
+// before it and ended after). A wait that ended before since, when the last
+// pass began, had that pass: still held, its terminal is one no pass sees any
+// more, and it asks for nothing.
+func (o *Observer) RowsDue(since time.Time) (time.Time, bool) {
+	var due time.Time
+	o.rowsMu.Lock()
+	defer o.rowsMu.Unlock()
+	for _, prompts := range o.rows {
+		for _, entry := range prompts {
+			if entry.verdict.state != rowPending || entry.until.Before(since) {
+				continue
+			}
+			if due.IsZero() || entry.until.Before(due) {
+				due = entry.until
+			}
+		}
+	}
+	return due, !due.IsZero()
 }
 
 // TmuxServer tells the observer which tmux server answers on socket now
@@ -128,14 +246,20 @@ func NewObserver(options Options) *Observer {
 // stayed until nobody had written them for a day, and before the server was a
 // part of the key, a new session took them over (TmuxKey).
 func (o *Observer) TmuxServer(socket, server string) {
-	if o.hooks == nil || socket == "" || server == "" {
+	if socket == "" || server == "" {
 		return
 	}
 	o.mu.Lock()
-	known := o.servers[socket] == server
+	previous := o.servers[socket]
+	known := previous == server
 	o.servers[socket] = server
+	if previous != "" && !known {
+		// tmux numbers sessions from `$0` on every server: typing into the last
+		// server's sessions says nothing about this one's.
+		clear(o.typed)
+	}
 	o.mu.Unlock()
-	if known || privateDir(o.hooks.Dir) != nil {
+	if known || o.hooks == nil || privateDir(o.hooks.Dir) != nil {
 		return
 	}
 	entries, err := os.ReadDir(o.hooks.Dir)
@@ -253,6 +377,38 @@ func (o *Observer) ownPrompt(key string, atMs int64, now time.Time) bool {
 	return false
 }
 
+// TmuxTyped records that a person typed into the tmux session `$id` through a
+// pdmux viewer, at atMs (Unix milliseconds). What counts as typing is
+// session.Typing, the judgement the native engine stamps its own sessions with.
+func (o *Observer) TmuxTyped(id string, atMs int64) {
+	if id == "" {
+		return
+	}
+	o.mu.Lock()
+	o.typed[id] = max(o.typed[id], atMs)
+	o.mu.Unlock()
+}
+
+// TmuxTypedAt is when a person last typed into the tmux session `$id` through a
+// pdmux viewer, Unix milliseconds; 0 when nobody has.
+func (o *Observer) TmuxTypedAt(id string) int64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.typed[id]
+}
+
+// KeepTmuxTyped forgets the typing of every tmux session not in live: a session
+// that ended, whose `$id` a later session may take.
+func (o *Observer) KeepTmuxTyped(live map[string]bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for id := range o.typed {
+		if !live[id] {
+			delete(o.typed, id)
+		}
+	}
+}
+
 // Target is one terminal to judge.
 type Target struct {
 	// Key names the terminal stably across passes; hook records use it too
@@ -307,6 +463,11 @@ func (o *Observer) forget(at time.Time) {
 			gone = append(gone, key)
 		}
 	}
+	o.rowsMu.Lock()
+	for _, key := range gone {
+		delete(o.rows, key)
+	}
+	o.rowsMu.Unlock()
 	for key, mark := range o.launches {
 		// A launch whose program was never read: a start that failed.
 		if !mark.used && at.Sub(mark.at) > forgetAfter {
@@ -398,6 +559,7 @@ func (p *Pass) Observe(target Target) *protocol.MuxActivity {
 	activity.Since = &sinceSeconds
 	activity.LastOutputAt = seconds(target.LastOutputAt)
 	activity.HumanInputAt = seconds(max(target.HumanInputAt, judged.promptAt))
+	activity.HumanInputBy = humanInputBy(target.HumanInputAt, judged)
 	activity.Ask = judged.ask
 	if judged.ended != "" {
 		ended := judged.ended
@@ -431,8 +593,41 @@ type aiJudgement struct {
 	// ask is what the CLI asks, only while state is waiting.
 	ask *protocol.MuxAsk
 	// promptAt is a person's last prompt as the hooks report it, Unix
-	// milliseconds; 0 when there is none to report.
-	promptAt int64
+	// milliseconds; 0 when there is none to report. promptTag and promptOrigin
+	// describe it (HookRecord).
+	promptAt                int64
+	promptTag, promptOrigin string
+}
+
+// Where a person's latest input came from, as `muxActivity.humanInputBy.source`
+// carries it.
+const (
+	// HumanKeys is a key typed through a pdmux viewer (session.Typing).
+	HumanKeys = "keys"
+	// HumanPrompt is a prompt submitted in the AI CLI, as its hooks reported it.
+	HumanPrompt = "prompt"
+)
+
+// humanInputBy says what the latest of a terminal's typed keys (keysAt) and a
+// person's prompt was; nil when neither is known. A prompt submitted with a key
+// is stamped as that key first, so a prompt at or after it is the prompt.
+func humanInputBy(keysAt int64, judged aiJudgement) *protocol.MuxHumanInput {
+	switch {
+	case judged.promptAt > 0 && judged.promptAt >= keysAt:
+		by := &protocol.MuxHumanInput{Source: HumanPrompt}
+		if judged.promptTag != "" {
+			tag := judged.promptTag
+			by.Tag = &tag
+		}
+		if judged.promptOrigin != "" {
+			origin := judged.promptOrigin
+			by.Origin = &origin
+		}
+		return by
+	case keysAt > 0:
+		return &protocol.MuxHumanInput{Source: HumanKeys}
+	}
+	return nil
 }
 
 // judgeAI reads an AI CLI's state.
@@ -490,6 +685,12 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 		cached, cachedNotice, cachedBox = &verdict, memory.notice, memory.box
 	}
 	p.o.mu.Unlock()
+
+	// The prompts' rows are read outside the lock: they are files.
+	var rows map[string]rowVerdict
+	if hook != nil {
+		rows = p.o.promptRows(target.Key, hook, p.at)
+	}
 
 	var verdict ScreenVerdict
 	var notice, box bool
@@ -561,13 +762,27 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 	if state == StateWaiting && hook != nil {
 		ask = hook.Ask
 	}
-	var promptAt int64
-	if hook != nil && hook.PromptAt > p.o.started.UnixMilli() && !p.o.ownPrompt(target.Key, hook.PromptAt, p.at) {
-		promptAt = hook.PromptAt
-	}
 	if memory.aiPID != aiPID {
 		// Another run of the CLI: what the last one showed no longer applies.
-		memory.model, memory.effort = "", ""
+		memory.model, memory.effort, memory.person = "", "", personPrompt{}
+	}
+	// ⚠ A REPORTED PERSON'S INPUT CANNOT BE TAKEN BACK: a lease stops on it. So a
+	// prompt waits for its row (rowPending) rather than being reported and then
+	// found to be the CLI's own. Each prompt the record holds is judged by its
+	// own row: the latest may be the CLI's, submitted before a person's row was
+	// read, and must not hide the person's.
+	if hook != nil {
+		for _, mark := range hook.Prompts() {
+			row := rowOf(rows, mark)
+			if mark.At > max(p.o.started.UnixMilli(), memory.person.at) && !p.o.ownPrompt(target.Key, mark.At, p.at) && row.state != rowPending && row.person() {
+				memory.person = personPrompt{at: mark.At, tag: mark.Tag, origin: row.origin}
+			}
+		}
+	}
+	var promptAt int64
+	var promptTag, promptOrigin string
+	if hook != nil {
+		promptAt, promptTag, promptOrigin = memory.person.at, memory.person.tag, memory.person.origin
 	}
 	memory.aiPID = aiPID
 	if cached == nil {
@@ -587,7 +802,7 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 		effort = memory.effort
 	}
 	memory.model, memory.effort = model, effort
-	return aiJudgement{state: state, source: source, model: model, effort: effort, ended: ended, ask: ask, promptAt: promptAt}
+	return aiJudgement{state: state, source: source, model: model, effort: effort, ended: ended, ask: ask, promptAt: promptAt, promptTag: promptTag, promptOrigin: promptOrigin}
 }
 
 // turnRunning is whether a hook of a CLI that reports every turn's end says a

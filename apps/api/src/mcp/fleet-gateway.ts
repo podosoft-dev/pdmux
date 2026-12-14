@@ -660,7 +660,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     this.assertTier("operate", "hold a session");
     const lease = await this.dispatcher.lease(this.scope, ref.hostId, sessionTarget(ref), this.sessionCaller, ttlSec * 1000);
     this.deps.audit({ tool: "session_lease", target: { type: "host", id: ref.hostId }, metadata: { leaseId: lease.leaseId, backend: ref.backend } });
-    return { leaseId: lease.leaseId, expiresAt: lease.expiresAt, intervenedAt: lease.intervenedAt };
+    return { leaseId: lease.leaseId, expiresAt: lease.expiresAt, intervenedAt: lease.intervenedAt, intervenedBy: lease.intervenedBy };
   }
 
   async sessionRelease(leaseId: string): Promise<{ released: boolean }> {

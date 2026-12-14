@@ -36,6 +36,7 @@ import { recordAudit } from "../audit/audit-events";
 import { automationEnabled } from "../automation/automation-enabled";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
+import { interventionAudit } from "../automation/intervention";
 import { SessionAutomation } from "../automation/session-automation.entity";
 import { SessionDispatch } from "../automation/session-dispatch.entity";
 import { DISPATCH_JOB, DISPATCH_SWEEP_JOB, SessionDispatchService } from "../automation/session-dispatch.service";
@@ -309,6 +310,10 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     targetId: row.hostId,
     metadata: { dispatchId: row.id, action: row.action, backend: row.backend, sessionKey: row.sessionKey, code: row.code, textBytes: row.textBytes, via: row.via },
   }).catch(() => undefined));
+  // A person stopped a lease: the source and the tag only (`interventionAudit`).
+  sessionDispatch.onIntervened(({ slot, target, by }) => void recordAudit(interventionAudit({
+    leaseId: slot.holderId, ownerId: slot.ownerId, hostId: target.hostId, backend: target.backend, sessionKey: target.sessionKey, by,
+  })).catch(() => undefined));
   hosts.addViewExtension(async (_organizationId, views) => sessionDispatch.decorate(views));
   agentIngest.setDispatches(sessionDispatch);
   agentIngest.setChecks(agentChecks);

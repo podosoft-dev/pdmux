@@ -100,6 +100,7 @@ var objectDefs = map[string]objectUnderTest{
 	"hookState":               {func() any { return new(HookState) }, func() any { v := NewHookState(); return &v }},
 	"muxActivity":             {func() any { return new(MuxActivity) }, func() any { v := NewMuxActivity(); return &v }},
 	"muxAsk":                  {func() any { return new(MuxAsk) }, func() any { v := NewMuxAsk(); return &v }},
+	"muxHumanInput":           {func() any { return new(MuxHumanInput) }, func() any { v := NewMuxHumanInput(); return &v }},
 	"muxSession":              {func() any { return new(MuxSession) }, func() any { v := NewMuxSession(); return &v }},
 	"sessionNotice":           {func() any { return new(SessionNotice) }, func() any { v := NewSessionNotice(); return &v }},
 	"repoSnapshot":            {func() any { return new(RepoSnapshot) }, func() any { v := NewRepoSnapshot(); return &v }},

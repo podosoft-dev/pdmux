@@ -1,0 +1,209 @@
+//go:build linux
+
+package agent
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/activity"
+	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
+)
+
+func TestTmuxHumanInput(t *testing.T) {
+	binary, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux is required for this test")
+	}
+	// A server of this test's own: the wrapper is the only tmux on PATH, so the
+	// agent's pass, which finds tmux by name, reaches this server and no other.
+	root, err := os.MkdirTemp("/tmp", "pdmux-typed-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	t.Setenv("TMUX", "")
+	socket := filepath.Join(root, "s")
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(bin, "tmux")
+	if err := os.WriteFile(wrapper, fmt.Appendf(nil, "#!/bin/sh\nexec %q -S %q -f /dev/null \"$@\"\n", binary, socket), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(func() { _ = exec.Command(binary, "-S", socket, "kill-server").Run() })
+	tmux := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command(wrapper, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	newSession := func(name string) string {
+		t.Helper()
+		tmux("new-session", "-d", "-s", name, "-x", "80", "-y", "10", "exec cat")
+		tmux("split-window", "-t", "="+name+":", "exec cat")
+		return tmux("display-message", "-p", "-t", "="+name+":", "#{session_id}")
+	}
+	pass := func(observer *activity.Observer, sessions ...protocol.MuxSession) []protocol.MuxSession {
+		t.Helper()
+		annotateActivity(ctx, observer, nil, sessions, nil)
+		return sessions
+	}
+	session := func(name, id string) protocol.MuxSession {
+		return protocol.MuxSession{TmuxID: &id, Name: name}
+	}
+
+	t.Run("[TC-PDAGENT-250] a key typed into a tmux session through pdmux is a person's input on every pane of it, by keys", func(t *testing.T) {
+		observer := activity.NewObserver(activity.Options{})
+		id := newSession("keys")
+		t.Cleanup(func() { _, _ = exec.Command(wrapper, "kill-session", "-t", "=keys").CombinedOutput() })
+		if got := pass(observer, session("keys", id))[0].Activity; got == nil || got.HumanInputAt != nil {
+			t.Fatalf("before any key: %+v", got)
+		}
+		at := time.Now().Add(-3 * time.Second)
+		tmuxTyped(observer)(id, at)
+		got := pass(observer, session("keys", id))[0].Activity
+		if got == nil || got.HumanInputAt == nil || *got.HumanInputAt != at.Unix() || got.HumanInputBy == nil || got.HumanInputBy.Source != activity.HumanKeys {
+			t.Fatalf("after a key: %+v", got)
+		}
+		// Whichever pane the session's activity is read from, it says so.
+		tmux("select-pane", "-t", "="+"keys:.0")
+		if got := pass(observer, session("keys", id))[0].Activity; got.HumanInputAt == nil || *got.HumanInputAt != at.Unix() {
+			t.Fatalf("with the other pane active: %+v", got)
+		}
+		if tmuxTyped(nil) != nil {
+			t.Fatal("no observer, and still a listener")
+		}
+
+		// The agent's own viewers tell its observer.
+		viewer := activity.NewObserver(activity.Options{})
+		h := start(t, func(options *Options) { options.Activity = viewer })
+		h.welcome(nil)
+		target := protocol.NewTerminalTarget()
+		target.Kind = protocol.TerminalSession
+		name, sessionID := "keys", "$7"
+		target.Session, target.TmuxID = &name, &sessionID
+		target.Cols, target.Rows = 80, 24
+		h.session.send(&protocol.TerminalDownstream{Frame: &protocol.TerminalOpen{Type: protocol.TermOpen, TermID: "t1", Target: target}})
+		waitUntil(t, "the terminal to open", func() bool { return h.agent.terminals.Count() == 1 })
+		wheel := "wheel"
+		h.session.send(&protocol.TerminalDownstream{Frame: &protocol.TerminalInput{Type: protocol.TermInput, TermID: "t1", Data: "\x1b[A", Source: &wheel}})
+		h.session.send(&protocol.TerminalDownstream{Frame: &protocol.TerminalInput{Type: protocol.TermInput, TermID: "t1", Data: "\x1b[I"}})
+		time.Sleep(settle)
+		if viewer.TmuxTypedAt(sessionID) != 0 {
+			t.Fatal("a wheel or a focus report through the agent's viewer read as typing")
+		}
+		h.session.send(&protocol.TerminalDownstream{Frame: &protocol.TerminalInput{Type: protocol.TermInput, TermID: "t1", Data: "y"}})
+		waitUntil(t, "the agent's viewer to tell its observer", func() bool { return viewer.TmuxTypedAt(sessionID) > 0 })
+	})
+
+	t.Run("[TC-PDAGENT-281] a key typed into a tmux session through the agent's viewer brings the heartbeat forward", func(t *testing.T) {
+		newSession("beat")
+		t.Cleanup(func() { _, _ = exec.Command(wrapper, "kill-session", "-t", "=beat").CombinedOutput() })
+		viewer := activity.NewObserver(activity.Options{})
+		h := start(t, func(options *Options) { options.Activity = viewer })
+		h.welcome(func(config *protocol.AgentConfig) { config.HeartbeatSec = 3600 })
+		waitUntil(t, "the first heartbeat", func() bool { return countFrames[*protocol.HeartbeatFrame](h) == 1 })
+		target := protocol.NewTerminalTarget()
+		target.Kind = protocol.TerminalSession
+		name, sessionID := "beat", "$9"
+		target.Session, target.TmuxID = &name, &sessionID
+		target.Cols, target.Rows = 80, 24
+		h.session.send(&protocol.TerminalDownstream{Frame: &protocol.TerminalOpen{Type: protocol.TermOpen, TermID: "t9", Target: target}})
+		waitUntil(t, "the terminal to open", func() bool { return h.agent.terminals.Count() == 1 })
+		// Past the early beat's minimum gap, so the key's beat is not held back by it.
+		time.Sleep(minEarlyGap + 500*time.Millisecond)
+		before := countFrames[*protocol.HeartbeatFrame](h)
+		typed := time.Now()
+		h.session.send(&protocol.TerminalDownstream{Frame: &protocol.TerminalInput{Type: protocol.TermInput, TermID: "t9", Data: "y"}})
+		waitUntil(t, "a heartbeat after the key", func() bool { return countFrames[*protocol.HeartbeatFrame](h) > before })
+		if took := time.Since(typed); took > time.Second {
+			t.Fatalf("the heartbeat came %v after the key", took)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-251] the keys a run sends into a tmux session are not a person's", func(t *testing.T) {
+		observer := activity.NewObserver(activity.Options{})
+		id := newSession("run")
+		t.Cleanup(func() { _, _ = exec.Command(wrapper, "kill-session", "-t", "=run").CombinedOutput() })
+		target := tmuxDispatch{tmux: wrapper, observer: observer, snapshot: activity.Snapshot, id: id}
+		var seen dispatchLook
+		for deadline := time.Now().Add(5 * time.Second); ; {
+			seen, err = target.look(ctx)
+			if err == nil && seen.pgid > 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the pane did not settle: %v", err)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		for _, key := range []string{"y", "down", "escape"} {
+			if err := target.press(ctx, seen, key); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := pass(observer, session("run", id))[0].Activity; got == nil || got.HumanInputAt != nil {
+			t.Fatalf("a run's keys read as a person's: %+v", got)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-252] a key typed into a session that ended, or into the server before, says nothing about the session that takes its id", func(t *testing.T) {
+		stopServer := func() {
+			t.Helper()
+			raw, err := exec.Command(wrapper, "display-message", "-p", "#{pid}").Output()
+			if err != nil {
+				return
+			}
+			server, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+			tmux("kill-server")
+			// kill-server answers before the server has exited.
+			for deadline := time.Now().Add(5 * time.Second); server > 0 && syscall.Kill(server, 0) == nil; {
+				if time.Now().After(deadline) {
+					t.Fatal("the server did not exit")
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+		stopServer()
+		observer := activity.NewObserver(activity.Options{})
+		typed := tmuxTyped(observer)
+		gone, stays := newSession("gone"), newSession("stays")
+		pass(observer, session("gone", gone), session("stays", stays))
+		typed(gone, time.Now())
+		typed(stays, time.Now())
+		tmux("kill-session", "-t", "=gone")
+		pass(observer, session("stays", stays))
+		if observer.TmuxTypedAt(gone) != 0 {
+			t.Fatal("the ended session's key was kept")
+		}
+		if observer.TmuxTypedAt(stays) == 0 {
+			t.Fatal("a live session's key was dropped")
+		}
+
+		// A server started again numbers its sessions from $0 again.
+		stopServer()
+		newSession("again0")
+		again := newSession("again")
+		if again != stays {
+			t.Fatalf("the new server's session is %s, not %s: this does not test an id used again", again, stays)
+		}
+		if got := pass(observer, session("again", again))[0].Activity; got == nil || got.HumanInputAt != nil {
+			t.Fatalf("the server before's key read on the new server's %s: %+v", again, got)
+		}
+	})
+}

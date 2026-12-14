@@ -24,7 +24,7 @@
   import FullscreenIcon from "@lucide/svelte/icons/fullscreen";
   import { toast } from "svelte-sonner";
   import { terminalApi, errorCode } from "#lib/dashboard/api.js";
-  import { automationState, sessionAutomation } from "#lib/dashboard/session-automation.js";
+  import { automationState, automationText, sessionAutomation } from "#lib/dashboard/session-automation.js";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
@@ -76,7 +76,7 @@
   let pending = $state<boolean | null>(null);
   const allowed = $derived(pending ?? automation?.enabled ?? false);
   const automationNow = $derived(automationState(automation));
-  const automationLabel = $derived(automationNow ? i18n.t.pdmux.pane.automation.state[automationNow] : "");
+  const automationLabel = $derived(automationText(automation, i18n.t.pdmux.pane.automation.state, i18n.t.pdmux.pane.automation.stopped, i18n.t.humanInput));
   /**
    * ⚠ NOT "ALLOWED" ON A PHONE: at 320px the badge took 30px from the session name, and
    * a standing permission is the one state nobody needs to see at a glance — the menu

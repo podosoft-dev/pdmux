@@ -76,6 +76,7 @@ import type { AuditEntry } from "../audit/audit-events";
 import type { AutomationSlots } from "../automation/automation-slots";
 import type { DispatchAction, DispatchBackend, DispatchTarget, SessionDispatchService } from "../automation/session-dispatch.service";
 import { isFinal, sessionKeyOf } from "../automation/session-dispatch.service";
+import { interventionBasis } from "../automation/intervention";
 import type { DispatchRequest, SessionDispatch } from "../automation/session-dispatch.entity";
 import { claimAuditMetadata } from "../claims/claim-audit";
 import type { ClaimOverlapView, ClaimSessionRef, ClaimView } from "../claims/claims.service";
@@ -511,7 +512,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * What `agent.wait` records: the state, and what the CLI asks (`ask`), how its turn ended
- * (`ended`) and when a person last typed, for the next step's templates.
+ * (`ended`) and when a person last typed and what that was, for the next step's templates.
  *
  * ⚠ `ask` IS THE CLI'S OWN WORDS, a plan or a command, and may hold a secret: it is kept on
  * the step like a command's output, and never logged, audited or put in a notice.
@@ -524,6 +525,9 @@ function waitOutput(activity: MuxActivity): Record<string, unknown> {
     ask: activity.ask ?? null,
     ended: activity.ended ?? null,
     humanInputAt: activity.humanInputAt !== undefined ? new Date(activity.humanInputAt * 1000).toISOString() : null,
+    // What that input was (`keys` or `prompt`, a prompt's tag and origin); null from an older
+    // agent, which the run's page words as "source unknown". Never the prompt's text.
+    humanInputBy: activity.humanInputAt !== undefined ? interventionBasis(activity.humanInputBy) : null,
   };
 }
 

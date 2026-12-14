@@ -20,6 +20,7 @@
   import { heldBackWords, shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
   import { savedOf, savedSentence, skippedOf, skippedSentence } from "../queue-text";
   import { outputRows } from "../step-output";
+  import { stepIntervention } from "#lib/human-input.js";
   import SessionActions from "./session-actions.svelte";
   import StepStatus from "./step-status.svelte";
 
@@ -84,6 +85,8 @@
     return saved ? savedSentence(saved, copy) : null;
   });
   const waitingWords = $derived(copy.runView.waitingFor as Record<string, string>);
+  /** A wait that went the person's way: what the person did, or that it is not known. */
+  const intervention = $derived(stepIntervention(step, i18n.t.humanInput));
 </script>
 
 <section class="grid min-w-0 gap-2" data-testid="workflow-step-detail" data-node-id={node?.id ?? step?.nodeId ?? ""}>
@@ -105,6 +108,7 @@
         {#if step.waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[step.waitingFor] ?? step.waitingFor}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
         {#if held}<p class="text-foreground break-words" data-testid="workflow-step-not-sent">{held.sentence}</p>{/if}
+        {#if intervention}<p class="break-words" data-testid="workflow-step-intervention">{intervention}</p>{/if}
         {#if step.decision}<p class="break-words" data-testid="workflow-step-decision" data-via={step.decision.via?.kind ?? "person"}>{decisionText(step.decision, copy.runView, step.output, i18n.locale, copy.approval)}</p>{/if}
         {#if granted}<p class="break-words" data-testid="workflow-step-granted">{grantedText(granted, copy.approval)}</p>{/if}
         {#if timed?.reminded}<p class="break-words" data-testid="workflow-step-reminded">{timed.reminded}</p>{/if}

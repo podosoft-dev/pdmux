@@ -130,6 +130,69 @@ idle-looking screen during a turn, below.
   left out, and so are prompts Claude Code submits itself: a background command or subagent
   that finishes, and a message from another session, arrive as a prompt starting with
   `<task-notification>` or a similar tag (measured on 2.1.346). They still mark the turn busy.
+  `humanInputBy` says what it was (below).
+
+**What a person's input was** (`humanInputBy`, beside `humanInputAt`): `source` is `keys` for
+keys typed through a pdmux terminal (below) or `prompt` for a prompt submitted in the CLI, and the
+later of the two is reported. A prompt that starts with `<` and a tag name (lowercase letters and
+hyphens, at most 40) that is not one of the CLI's own carries that name as `tag`, so a wrapper a
+newer CLI adds shows up by name instead of passing for a person. `origin` is the CLI's own word for
+how the prompt came in, where its transcript says (`typed`). Nothing of the prompt leaves the host:
+not its text, not its start, not its length. An older agent sends no `humanInputBy`, and the
+dashboard says the source is unknown.
+
+**A prompt the CLI submits without a tag is told apart by its transcript.** A wake-up or a
+scheduled task fires its stored prompt as written, so the tag rule alone reads it as a person's.
+Claude Code writes each prompt to the session's transcript with a `promptId` equal to the hook's
+`prompt_id` and a `promptSource`: `typed` for a person, `system` for the CLI's own (2.1.346,
+2026-12-14; a tool result shares the `promptId` but has no `promptSource`). The hook stores only
+the transcript's path and the prompt id in its record. The agent, not the hook, reads the row:
+
+- only a path that resolves, after links, inside `projects` under the CLI's data folder:
+  `$CLAUDE_CONFIG_DIR` when the service has it as an absolute path, and `~/.claude` under the
+  service's own home. The file must be a regular `.jsonl` file owned by the service's own user,
+  still the same file after it is opened; it is opened without blocking and only its last 64 KiB
+  are read, up to the size measured before the read. One deadline of 200 ms covers resolving the
+  path, opening, the checks and the read, and only one read runs at a time: a read stuck on a
+  home folder that stopped answering is not joined by another, and the prompts behind it wait out
+  their second and fall back to the tag rule. A record cannot point the agent at any other file.
+- nothing read from the transcript is logged, kept or sent: only the verdict, and the origin word
+  (lowercase letters, `_` and `-`, at most 40; any other value is dropped and the prompt counts as
+  a person's with no origin).
+- the prompt's own row is the `user` row with the prompt id, a `promptSource` and the prompt as
+  text. In the transcripts read (2.1.346, 2026-12-14: 104 prompts in four conversations) the other
+  rows that share the id were its tool results (with `toolUseResult` and a list as content, no
+  `promptSource`) and a meta row before a message from another session (`isMeta`, no
+  `promptSource`); no prompt had two rows with a `promptSource`. If one ever has, the first decides.
+- the row is written 68 to 292 ms after the hook (measured on 2.1.346), and the CLI's first prompt
+  in a folder can come before the transcript file exists. A prompt that does not start with a
+  known tag is not reported while its row or its file is missing; the agent looks again 400 ms
+  later, and no later than one second after the hook, and reports it when the row is read or when
+  that second is over. A prompt that starts with a known tag needs no wait.
+- the hook's record keeps the last 8 prompts of a run of the CLI, and each is judged by its own
+  row. A prompt the CLI submits right after a person's, or a run's own prompt, does not hide the
+  person's. A prompt pushed out of the 8 before the agent read its row counts by the tag rule.
+- `system` makes the prompt the CLI's own. A missing row, an unknown value, a renamed field, a row
+  longer than the 64 KiB read, or an unreadable file falls back to the tag rule, so an unreadable
+  transcript never turns a person's prompt into the CLI's.
+
+⚠ **The agent's service must see the CLI's data folder.** If Claude Code runs with a
+`CLAUDE_CONFIG_DIR` that the agent's service does not have (set in a shell profile, say, and not
+in the unit), the CLI writes its transcripts outside the folders the agent reads. The agent then
+cannot read any row, and every prompt without a known tag counts as a person's: a wake-up or a
+scheduled prompt stops a run's hold, and the run page says a person submitted a prompt with the
+source unknown. Give the service the same value:
+
+```bash
+sudo mkdir -p /etc/systemd/system/pdmux-agent.service.d
+printf '[Service]\nEnvironment=CLAUDE_CONFIG_DIR=/absolute/path\n' | sudo tee /etc/systemd/system/pdmux-agent.service.d/claude-data.conf
+sudo systemctl daemon-reload && sudo systemctl restart pdmux-agent
+```
+
+For a `--user` install, use `~/.config/systemd/user/pdmux-agent.service.d/` and `systemctl --user`;
+on macOS, add the variable to the `EnvironmentVariables` of the agent's launchd property list.
+
+Codex is not measured: its prompts are judged by the tag rule alone.
 
 ⚠ **An idle-looking screen does not end a turn the hook says is running.** In a narrow pane
 Claude Code cuts its status line: with a background shell, `esc to interrupt` becomes
@@ -275,6 +338,34 @@ dispatches (`LEASE_INTERVENED`) until its holder releases it. The pane shows thi
 can release the hold. The agent reports the last time a person typed in whole seconds, so a key
 pressed in the same second the lease was taken counts as an intervention: a false one pauses a
 workflow until somebody releases it, while a missed one would let it type over a person.
+
+The lease keeps what the input was (`intervenedBy`, §2.2: `source`, `tag`, `origin`) until it is
+acknowledged. The pane's mark and menu say it, as do the `LEASE_INTERVENED` refusal's message and
+`details.intervenedBy`, a dispatch that refusal ended (MCP `session_dispatch_status`), and
+`session_lease`. The audit row `session.lease.intervened` is written once per stop and carries the
+source and the tag only.
+
+**Typing is the same on both engines.** A key a person types through a pdmux terminal stamps
+`humanInputAt` with `source: keys`, in a native session and, since agent 0.1.49, in a tmux session.
+One function in the agent judges both: keys only, not the wheel, mouse reports, focus reports or
+the terminal's own replies, and not what pdmux itself sends for a run (a dispatch to tmux goes
+through `tmux send-keys`, never through a terminal). Looking, scrolling, resizing, attaching and
+"fit to this screen" type nothing. A typed key asks for an early heartbeat, as a hook's prompt
+does, so a hold stops within the early beat's 2-second minimum gap rather than at the next regular
+beat. In a tmux session the time of a key lives in the agent's memory until a heartbeat carries
+it: an agent that restarts right after a key can lose it, and the hold then stops at the next key
+or prompt. A native session's engine keeps its own.
+
+⚠ **Behaviour change in 0.1.49.** On a tmux session a run holds, a person's first typed key in a
+pdmux terminal now stops the lease, and a wait that settles after it takes `intervened`. Before,
+only a submitted prompt did.
+
+**Keys typed in another terminal attached to the tmux session** (ssh, a terminal app) are not seen
+until a prompt is submitted in the CLI. tmux has no record of a person's keys: the client
+activity time in `list-clients` moves for a key, but also for a focus report, a click, a wheel
+turn and the terminal's reply to a device attributes query (tmux 3.4, measured 2026-12-14). Using
+it would let a person who only looks at the session, or scrolls it, from another terminal stop a
+run. Looking is not intervening, which is the same rule pdmux's own terminals follow.
 
 ## 4. Every request goes through the job queue
 

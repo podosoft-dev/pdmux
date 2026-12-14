@@ -720,6 +720,12 @@ parsing a newer agent's heartbeat:
   Present only while `state` is `idle`; absent when unknown or when no turn ran.
 - `humanInputAt` is now also set from an AI CLI's hooks: a prompt submitted that the agent did
   not send itself. That is what gives a tmux session a `humanInputAt` at all.
+- `humanInputBy` (optional, agent 0.1.49) says what that input was: `source` (`keys` typed
+  through a pdmux terminal, or `prompt` submitted in the CLI; at most 16 characters), and for a
+  prompt `tag` (the tag it started with when the CLI does not own it, at most 40) and `origin`
+  (the CLI's own word from its transcript, such as `typed`, at most 40). It never carries the
+  prompt's text or length. All three are open strings, so a source a newer agent adds parses on an
+  older server, and an older agent simply sends none ([`AUTOMATION.md`](AUTOMATION.md) §2.2).
 
 ## C6-7. Local request frames (`local` / `localResult`)
 

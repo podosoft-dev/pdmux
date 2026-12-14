@@ -2756,6 +2756,88 @@ describe("[TC-PDFLOW-060] a person typing into the session is not a failure", ()
   });
 });
 
+describe("[TC-PDFLOW-306] agent.wait says what a person's input was, beside when", () => {
+  const intervenedFlow = (): Json => waitFlow([{ id: "look", type: "delay", config: { ms: 1_000 } }], [["wait", "look", "intervened"]]);
+  const typedBy = async (h: Harness, session: FakeSession, humanInputBy: Record<string, unknown> | undefined, offsetSec = -2): Promise<void> => {
+    const now = Math.floor(h.clock.now / 1000);
+    session.activity = { state: "idle", source: "hook", profile: "claude", since: now, ended: "stop", humanInputAt: now + offsetSec, ...(humanInputBy ? { humanInputBy } : {}) };
+    await h.heartbeat();
+  };
+
+  it("[TC-PDFLOW-306] keeps keys typed through pdmux on the intervened branch", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, intervenedFlow());
+    await h.pass(10_000);
+    await typedBy(h, session, { source: "keys" });
+    const wait = (await h.steps(runId)).get("wait");
+    expect(wait).toMatchObject({ status: "succeeded", branch: "intervened" });
+    expect(wait?.output?.humanInputBy).toEqual({ source: "keys" });
+  });
+
+  it("[TC-PDFLOW-307] keeps a prompt's tag and origin", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, intervenedFlow());
+    await h.pass(10_000);
+    await typedBy(h, session, { source: "prompt", tag: "relay-next", origin: "typed" });
+    expect((await h.steps(runId)).get("wait")?.output?.humanInputBy).toEqual({ source: "prompt", tag: "relay-next", origin: "typed" });
+  });
+
+  it("[TC-PDFLOW-308] takes the branch as before from an older agent, and says null for what it was", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, intervenedFlow());
+    await h.pass(10_000);
+    await typedBy(h, session, undefined);
+    const wait = (await h.steps(runId)).get("wait");
+    expect(wait).toMatchObject({ status: "succeeded", branch: "intervened" });
+    expect(wait?.output).toMatchObject({ humanInputAt: expect.any(String), humanInputBy: null });
+  });
+
+  it("[TC-PDFLOW-309] says null with no input time, whatever else came", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, waitFlow());
+    session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000), humanInputBy: { source: "keys" } };
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("wait")?.output).toMatchObject({ humanInputAt: null, humanInputBy: null });
+  });
+
+  it("[TC-PDFLOW-310] keeps only plain words, and nothing of a prompt", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, intervenedFlow());
+    await h.pass(10_000);
+    await typedBy(h, session, { source: "prompt", tag: "<script>", origin: "Typed By Hand", text: "ship it" });
+    const output = (await h.steps(runId)).get("wait")?.output;
+    expect(output?.humanInputBy).toEqual({ source: "prompt" });
+    expect(JSON.stringify(output)).not.toContain("ship it");
+  });
+
+  it("[TC-PDFLOW-311] keeps it on the idle branch too, where the node has no intervened edge", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, waitFlow());
+    await h.pass(10_000);
+    await typedBy(h, session, { source: "keys" });
+    expect((await h.steps(runId)).get("wait")).toMatchObject({ status: "succeeded", branch: "idle", output: { humanInputBy: { source: "keys" } } });
+  });
+
+  it("[TC-PDFLOW-321] a key typed into the run's tmux session takes the intervened branch", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, intervenedFlow());
+    expect(session.tmuxId).toBeDefined();
+    await h.pass(10_000);
+    // What the agent reports for a person's key through a pdmux viewer on tmux, since 0.1.49.
+    await typedBy(h, session, { source: "keys" }, -1);
+    expect((await h.steps(runId)).get("wait")).toMatchObject({ status: "succeeded", branch: "intervened", output: { humanInputBy: { source: "keys" } } });
+  });
+
+  it("[TC-PDFLOW-323] a tmux session with no input time settles on idle, as one a person only looked at", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, intervenedFlow());
+    await h.pass(10_000);
+    session.activity = { state: "idle", source: "screen", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("wait")).toMatchObject({ status: "succeeded", branch: "idle", output: { humanInputAt: null, humanInputBy: null } });
+  });
+});
+
 describe("[TC-PDFLOW-062] a wait counts only what the run sent to its own session", () => {
   const idleSince = (h: Harness, session: FakeSession, offsetSec: number): void => {
     session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) + offsetSec };

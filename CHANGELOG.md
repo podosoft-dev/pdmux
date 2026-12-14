@@ -6,6 +6,19 @@
 - Workflow nodes may leave out `position`: a definition with none is placed with the tidy-up rule when it is saved, `"layout": "auto"` places it again on every save and shows it as arranged automatically, and an edge may carry `"main": true`. The main path now follows the longest side of a `condition` instead of its first one, and the editor says when cards touch or overlap (#68). Tidy up and automatic placement use a wider row pitch (160 px, was 128), so a tidied graph is about a quarter taller than before; a branch's label and plus now sit on its own line only. See `docs/WORKFLOWS.md` §2.1.
 - `tools/affected-tests.mjs` says which unit suites, Go packages, preflight gates and e2e spec files a change needs, from the diff and the tests' own tags and imports, and widens to everything of a kind when it does not know; CI and the release still run everything.
 - `issue.find` no longer cuts a tracker's text inside a character: text is cut on whole characters, a half of one is replaced before a step's output is stored (PostgreSQL refuses it, and the step waited out its deadline), and a step whose output still cannot be stored ends at once as `ISSUE_RESULT_UNSTORABLE`.
+- A run's step that took a wait's `intervened` branch, a pane whose hold a person stopped, the
+  `LEASE_INTERVENED` refusal and MCP `session_lease` say what the person's input was: keys typed
+  through a pdmux terminal, or a prompt submitted in the CLI, with the tag it started with when the
+  CLI does not own it. The agent reports it beside `humanInputAt` as `humanInputBy`; nothing of the
+  prompt leaves the host. An older agent shows as source unknown (#69).
+- Behaviour change: on a tmux session a run holds, a key a person types through a pdmux terminal
+  now stops the lease, and a wait that settles after it takes `intervened`, as on a native session.
+  Before, only a prompt submitted in the CLI did. Looking, scrolling, resizing and attaching still
+  do not, and keys typed in another terminal are still seen only when a prompt is submitted.
+  Needs agent 0.1.49 (#69).
+- A prompt Claude Code submits itself without a tag (a wake-up or a scheduled task) is no longer
+  taken for a person's: the agent reads the prompt's row in the CLI's transcript, inside the CLI's
+  own data folder only, and keeps nothing but the verdict (#69).
 - A `session.check` workflow step asks the session's host whether the coding CLI did what the
   rules name since a prompt (tests ran and passed after the last edit, no push) and how its git
   folder stands (branch, clean tree, commits ahead, a remote branch), and branches `pass`, `fail`
@@ -102,6 +115,8 @@
   (an emoji is one), so a half of an emoji can no longer stop a step from storing its answer; every short field is capped, a reference to an attachment is an
   https address of the connection's own host, a Jira assignee is read back after it is set, and a
   read that runs out of time says nothing was changed.
+- An issue body exactly as long as `issue.get`'s limit is no longer marked `bodyTruncated`: the
+  limit counts characters, as the cut does, where it used to count UTF-16 units.
 - A step no longer fails when a service answers 200 with JSON that holds an escaped NUL, and a
   webhook whose body holds one or half of a character pair starts its run: what a run stores has
   both replaced by U+FFFD (inputs, the trigger's data, step outputs, decisions).

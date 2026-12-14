@@ -86,6 +86,23 @@ export const muxAskSchema = z.object({
 export type MuxAsk = z.infer<typeof muxAskSchema>;
 
 /**
+ * What a person's input in a session was, beside `humanInputAt` on its activity.
+ *
+ * `source` is `keys` (typed through a pdmux viewer) or `prompt` (a prompt submitted in the
+ * AI CLI, read from its hooks); an open string, like the activity's `state`. For a prompt,
+ * `tag` is the tag it began with when that is a tag the CLI is not known to submit itself,
+ * so a wrapper a newer CLI adds shows up by name, and `origin` is how the CLI's own record of
+ * the prompt says it came in (`typed`), where the agent could read it. Never any of the
+ * prompt's text, nor its length.
+ */
+export const muxHumanInputSchema = z.object({
+	source: z.string().min(1).max(16),
+	tag: z.string().min(1).max(40).optional(),
+	origin: z.string().min(1).max(40).optional(),
+});
+export type MuxHumanInput = z.infer<typeof muxHumanInputSchema>;
+
+/**
  * A terminal multiplexer session on the host (tmux today; the shape is generic on
  * purpose — `attached` and `windows` are what a target picker needs to show).
  */
@@ -121,6 +138,8 @@ export const muxActivitySchema = z.object({
 	 * typing, and from an AI CLI's hooks (a prompt submitted that the agent did not send).
 	 */
 	humanInputAt: epochSeconds.optional(),
+	/** What that input was; absent from an older agent, and whenever `humanInputAt` is. */
+	humanInputBy: muxHumanInputSchema.optional(),
 	/** The model and effort the AI CLI reported or was started with; absent when unknown. */
 	model: z.string().min(1).max(128).optional(),
 	effort: z.string().min(1).max(32).optional(),

@@ -3526,6 +3526,9 @@
         "humanInputAt": {
           "$ref": "#/$defs/epochSeconds"
         },
+        "humanInputBy": {
+          "$ref": "#/$defs/muxHumanInput"
+        },
         "lastOutputAt": {
           "$ref": "#/$defs/epochSeconds"
         },
@@ -3640,6 +3643,30 @@
       },
       "required": [
         "kind"
+      ],
+      "type": "object"
+    },
+    "muxHumanInput": {
+      "additionalProperties": true,
+      "properties": {
+        "origin": {
+          "maxLength": 40,
+          "minLength": 1,
+          "type": "string"
+        },
+        "source": {
+          "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
+        "tag": {
+          "maxLength": 40,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "source"
       ],
       "type": "object"
     },

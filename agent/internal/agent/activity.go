@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
@@ -50,10 +51,13 @@ func annotateActivity(ctx context.Context, observer *activity.Observer, client *
 			panes = map[string][]activity.Pane{}
 			tmux = sys.ResolveBinary("tmux", "")
 			if list, ok := activity.ListPanes(ctx, tmux); ok {
+				live := map[string]bool{}
 				for _, pane := range list {
 					panes[pane.Session] = append(panes[pane.Session], pane)
 					observer.TmuxServer(pane.Socket, pane.ServerID)
+					live[pane.Session] = true
 				}
+				observer.KeepTmuxTyped(live)
 			}
 		}
 		var judged []*protocol.MuxActivity
@@ -64,6 +68,8 @@ func annotateActivity(ctx context.Context, observer *activity.Observer, client *
 			judged = append(judged, pass.Observe(activity.Target{
 				Key:      pane.Key(),
 				ShellPID: pane.PID,
+				// Typing reaches the session's active pane; every pane of it says so.
+				HumanInputAt: observer.TmuxTypedAt(*session.TmuxID),
 				// tmux keeps the last output time per window, in seconds.
 				Revision:       fmt.Sprintf("%s:%d:%d:%t", pane.Activity, pane.CursorX, pane.CursorY, pane.InMode),
 				RevisionSecond: activitySecond(pane.Activity),
@@ -117,4 +123,26 @@ func nativeTarget(ctx context.Context, client *nativeSession.Client, info native
 		return activity.Screen{Lines: plain, CursorX: -1, CursorY: -1}, true
 	}
 	return target
+}
+
+// typedKey hears a person's key through a viewer: it tells the observer
+// (tell, for a tmux session) and asks for an early heartbeat, as a hook's
+// prompt does, so a run's hold stops within the early beat's minimum gap and
+// not up to a whole interval later.
+func (a *Agent) typedKey(tell func(string, time.Time)) func(string, time.Time) {
+	return func(id string, at time.Time) {
+		if tell != nil {
+			tell(id, at)
+		}
+		a.requestHeartbeat()
+	}
+}
+
+// tmuxTyped tells the observer of a person typing into a tmux session through a
+// viewer; nil without an observer.
+func tmuxTyped(observer *activity.Observer) func(string, time.Time) {
+	if observer == nil {
+		return nil
+	}
+	return func(id string, at time.Time) { observer.TmuxTyped(id, at.UnixMilli()) }
 }

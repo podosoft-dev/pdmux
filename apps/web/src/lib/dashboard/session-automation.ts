@@ -1,3 +1,4 @@
+import { humanInputOf, humanInputSentence, type HumanInputWords } from "../human-input.js";
 import type { HostView, SessionAutomation } from "./types.js";
 
 /** What the pane shows about automated input, most pressing first. */
@@ -24,4 +25,22 @@ export function automationState(automation: SessionAutomation | undefined): Auto
   if (automation.lease) return "leased";
   if (automation.pending) return "pending";
   return automation.enabled ? "allowed" : null;
+}
+
+/**
+ * What the pane's badge and menu say about automated input. A lease a person stopped says
+ * what the person did, as the run's step does (`humanInputSentence`), when the host's agent
+ * said; from an older agent it says only that a person typed, as before.
+ */
+export function automationText(
+  automation: SessionAutomation | undefined,
+  states: Record<AutomationState, string>,
+  stopped: string,
+  words: HumanInputWords,
+): string {
+  const state = automationState(automation);
+  if (!state) return "";
+  const by = state === "intervened" ? humanInputOf(automation?.lease?.intervenedBy) : null;
+  // The basis says who typed and how; the rest says what that did, without saying "a person typed" twice.
+  return by ? `${humanInputSentence(by, words)} ${stopped}` : states[state];
 }

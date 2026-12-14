@@ -230,6 +230,20 @@ type MuxActivity struct {
 	Ask *MuxAsk `json:"ask,omitempty"`
 	// Ended is how the last turn ended (stop, interrupt, failure); only while idle.
 	Ended *string `json:"ended,omitempty"`
+	// HumanInputBy says what HumanInputAt was; absent with it, and from older agents.
+	HumanInputBy *MuxHumanInput `json:"humanInputBy,omitempty"`
+}
+
+// MuxHumanInput is what a person's latest input was. Source is an OPEN STRING,
+// like State: `keys` (typed through a pdmux terminal; the native engine stamps
+// them) or `prompt` (a prompt submitted in the AI CLI, as its hooks reported it).
+// Tag is the tag a prompt began with when it is not one the CLI is known to
+// submit itself; Origin is how the CLI's transcript says the prompt came in. The
+// prompt's text never leaves the host.
+type MuxHumanInput struct {
+	Source string  `json:"source"`
+	Tag    *string `json:"tag,omitempty"`
+	Origin *string `json:"origin,omitempty"`
 }
 
 // MuxAsk is what an AI CLI is asking, as its hooks reported it. Every string is

@@ -854,7 +854,7 @@ function registerSessionTools(server: McpServer, gateway: PdmuxFleetGateway, tie
     "session_lease",
     {
       description:
-        "Hold a session across several dispatches, so nothing else's input lands between them. Pass the leaseId to each session_* call and release it when done; it also expires on its own. If a person types into the session meanwhile, the lease stops taking dispatches (LEASE_INTERVENED): stop and release it.",
+        "Hold a session across several dispatches, so nothing else's input lands between them. Pass the leaseId to each session_* call and release it when done; it also expires on its own. If a person types into the session meanwhile, the lease stops taking dispatches (LEASE_INTERVENED, and intervenedBy on the lease says what it was: keys typed in a pdmux terminal, or a prompt submitted in the CLI): stop and release it.",
       inputSchema: {
         hostId: HOST_ID,
         backend: SESSION_REF.backend,

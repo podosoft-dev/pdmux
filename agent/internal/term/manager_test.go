@@ -784,14 +784,21 @@ func TestSendLockWaitIsReported(t *testing.T) {
 
 func TestManagerTmuxVersionGate(t *testing.T) {
 	type run struct {
-		tmux  *fakeTmux
+		tmux *fakeTmux
+		// The manager appends from its own goroutines (the window pin runs beside the
+		// attach), so the lists are read only through seen, under the same lock.
+		mu    sync.Mutex
 		specs []Spec
 		order []string
+	}
+	seen := func(r *run) ([]Spec, []string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return slices.Clone(r.specs), slices.Clone(r.order)
 	}
 	open := func(t *testing.T, version string, pinFails bool, targets ...protocol.TerminalTarget) *run {
 		t.Helper()
 		r := &run{}
-		var mu sync.Mutex
 		r.tmux = &fakeTmux{answer: func(line string) (string, error) {
 			switch {
 			case line == "-V":
@@ -812,16 +819,16 @@ func TestManagerTmuxVersionGate(t *testing.T) {
 		manager := NewManager(Options{
 			Which: muxInstalled,
 			Tmux: func(args ...string) (string, error) {
-				mu.Lock()
+				r.mu.Lock()
 				r.order = append(r.order, strings.Join(args, " "))
-				mu.Unlock()
+				r.mu.Unlock()
 				return r.tmux.run(args...)
 			},
 			Spawn: func(spec Spec) (Process, error) {
-				mu.Lock()
+				r.mu.Lock()
 				r.specs = append(r.specs, spec)
 				r.order = append(r.order, "SPAWN")
-				mu.Unlock()
+				r.mu.Unlock()
 				return newFakePty(), nil
 			},
 		})
@@ -839,8 +846,9 @@ func TestManagerTmuxVersionGate(t *testing.T) {
 
 	t.Run("[TC-PDAGENT-168] tmux before 2.9 keeps the window following its largest client", func(t *testing.T) {
 		r := open(t, "tmux 2.8\n", false)
-		if len(r.specs) != 2 || args(r.specs[0]) != "attach-session -t $4 ; set-window-option -t $4: window-size largest" {
-			t.Fatalf("spawned %+v", r.specs)
+		specs, _ := seen(r)
+		if len(specs) != 2 || args(specs[0]) != "attach-session -t $4 ; set-window-option -t $4: window-size largest" {
+			t.Fatalf("spawned %+v", specs)
 		}
 		if r.tmux.count("list-windows") != 0 || slices.ContainsFunc(r.tmux.recorded(), func(line string) bool { return strings.Contains(line, "resize-window") }) {
 			t.Fatalf("an old tmux was pinned: %q", r.tmux.recorded())
@@ -848,19 +856,21 @@ func TestManagerTmuxVersionGate(t *testing.T) {
 	})
 	t.Run("[TC-PDAGENT-168] tmux 2.9 and later pins the windows before the client attaches", func(t *testing.T) {
 		r := open(t, "tmux 3.4\n", false)
-		if len(r.specs) != 2 || args(r.specs[0]) != "attach-session -t $4" {
-			t.Fatalf("spawned %+v", r.specs)
+		specs, order := seen(r)
+		if len(specs) != 2 || args(specs[0]) != "attach-session -t $4" {
+			t.Fatalf("spawned %+v", specs)
 		}
-		pinned := slices.Index(r.order, "set-option -w -t @9 @pdmux-window-size inherit ; resize-window -t @9 -x 100 -y 30")
-		if pinned < 0 || pinned > slices.Index(r.order, "SPAWN") {
-			t.Fatalf("the window was not pinned before the first client: %q", r.order)
+		pinned := slices.Index(order, "set-option -w -t @9 @pdmux-window-size inherit ; resize-window -t @9 -x 100 -y 30")
+		if pinned < 0 || pinned > slices.Index(order, "SPAWN") {
+			t.Fatalf("the window was not pinned before the first client: %q", order)
 		}
 	})
 	t.Run("[TC-PDAGENT-168] a tmux whose resize-window fails is sized as before from then on", func(t *testing.T) {
 		r := open(t, "tmux 3.4\n", true)
-		for _, spec := range r.specs {
+		specs, _ := seen(r)
+		for _, spec := range specs {
 			if !strings.HasSuffix(args(spec), "window-size largest") {
-				t.Fatalf("spawned %+v after resize-window failed", r.specs)
+				t.Fatalf("spawned %+v after resize-window failed", specs)
 			}
 		}
 		if got := r.tmux.count("list-windows -t $4 -F #{window_id} #{window_width}"); got != 1 {
@@ -872,8 +882,9 @@ func TestManagerTmuxVersionGate(t *testing.T) {
 		stale := sessionTarget(nil)
 		stale.TmuxID = &gone
 		r := open(t, "tmux 3.4\n", false, stale, sessionTarget(&main))
-		if len(r.specs) != 2 || args(r.specs[1]) != "attach-session -t $4" {
-			t.Fatalf("spawned %+v after a stale session id", r.specs)
+		specs, _ := seen(r)
+		if len(specs) != 2 || args(specs[1]) != "attach-session -t $4" {
+			t.Fatalf("spawned %+v after a stale session id", specs)
 		}
 	})
 }

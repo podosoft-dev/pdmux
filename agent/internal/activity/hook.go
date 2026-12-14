@@ -37,6 +37,48 @@ type HookRecord struct {
 	Ended string `json:"ended,omitempty"`
 	// PromptAt is when a prompt was last submitted, Unix milliseconds.
 	PromptAt int64 `json:"promptAt,omitempty"`
+	// PromptTag is the tag that prompt began with (HookUpdate); never its text.
+	PromptTag string `json:"promptTag,omitempty"`
+	// Transcript and PromptID say where the agent finds that prompt's row in the
+	// CLI's transcript (transcript.go). Only where, never what it says.
+	Transcript string `json:"transcript,omitempty"`
+	PromptID   string `json:"promptId,omitempty"`
+	// Earlier are the prompts of this run before the latest one, oldest first,
+	// at most promptsKept-1: each is judged by its own row, so a prompt the CLI
+	// submits right after a person's does not hide the person's. Dropped is the
+	// newest prompt pushed out of them; the agent judges it by the tag rule
+	// unless it read its row before.
+	Earlier []PromptMark `json:"earlier,omitempty"`
+	Dropped *PromptMark  `json:"dropped,omitempty"`
+}
+
+// PromptMark is one prompt the hook could not tell was the CLI's own: when
+// (Unix milliseconds), its tag, and where its row is (HookRecord.Transcript,
+// PromptID).
+type PromptMark struct {
+	At         int64  `json:"at"`
+	Tag        string `json:"tag,omitempty"`
+	Transcript string `json:"transcript,omitempty"`
+	ID         string `json:"id,omitempty"`
+}
+
+// promptsKept is how many prompts a record holds, the latest among them. A
+// mark is at most about 4.3 KB (a 4096-byte path), so a record stays far
+// below recordMax.
+const promptsKept = 8
+
+// Prompts are the record's prompts, oldest first: a dropped one, the earlier
+// ones, then the latest.
+func (r HookRecord) Prompts() []PromptMark {
+	var marks []PromptMark
+	if r.Dropped != nil {
+		marks = append(marks, *r.Dropped)
+	}
+	marks = append(marks, r.Earlier...)
+	if r.PromptAt > 0 {
+		marks = append(marks, PromptMark{At: r.PromptAt, Tag: r.PromptTag, Transcript: r.Transcript, ID: r.PromptID})
+	}
+	return marks
 }
 
 // recordMax bounds a record file; anything larger was not written by a hook.
@@ -201,13 +243,23 @@ func (s *HookStore) Apply(key, adapter string, update HookUpdate, pid int, atMs 
 	}
 	previous, ok := s.Read(key)
 	if ok && previous.PID == pid {
-		record.PromptAt = previous.PromptAt
+		record.PromptAt, record.PromptTag = previous.PromptAt, previous.PromptTag
+		record.Transcript, record.PromptID = previous.Transcript, previous.PromptID
+		record.Earlier, record.Dropped = previous.Earlier, previous.Dropped
 		if update.KeepAsk {
 			record.Ask, record.AskID = previous.Ask, previous.AskID
 		}
 	}
 	if update.Prompt {
-		record.PromptAt = atMs
+		if record.PromptAt > 0 {
+			record.Earlier = append(record.Earlier, PromptMark{At: record.PromptAt, Tag: record.PromptTag, Transcript: record.Transcript, ID: record.PromptID})
+			if over := len(record.Earlier) - (promptsKept - 1); over > 0 {
+				dropped := record.Earlier[over-1]
+				record.Dropped, record.Earlier = &dropped, record.Earlier[over:]
+			}
+		}
+		record.PromptAt, record.PromptTag = atMs, update.PromptTag
+		record.Transcript, record.PromptID = update.Transcript, update.PromptID
 	}
 	if update.Ask != nil && !holdsAskFor(record, update) {
 		record.Ask, record.AskID = update.Ask, update.AskID
