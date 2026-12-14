@@ -189,6 +189,25 @@ release faster: the next speed-up has to shorten both the macOS Intel path and t
 - **Never trade a release proof for time**: signing, clean-runner verification, checksums, image and
   asset equality, the asset list, and the `verify` gate before `publish`.
 
+## Local preflight
+
+`tools/preflight.sh`, which the `pre-push` hook runs, takes the steps of `ci.yml`'s `verify` and
+`agent-version` jobs in their order and stops naming the first that failed: build packages, build
+apps, web production smoke, lint, unit tests, release workflow, migration upgrade compatibility,
+database outage recovery, redis outage recovery, generated artifacts, generalization audit, agent
+version bump, agent go suite. `--quick` skips the last one and the step below.
+
+**Agent go vet per release target** (`tools/vet-agent-targets.sh`). CI's Go job vets the runner's
+target only, and on 2026-12-14 a test file calling `syscall.Mkfifo` vetted clean on Linux and failed
+`GOOS=windows go vet`. The script vets every target that `tools/build-agent-binaries.mjs` releases,
+read from that script (`--targets`), so the two lists cannot drift. Preflight runs it after the go
+suite, and `ci.yml`'s `agent-binaries` job runs it after `bun run build:agent`, where every target
+has just been compiled. Its CI time is not measured yet: read it from that step on the first run
+after it lands (`gh run view <id> --json jobs`). Measured locally on an
+8-CPU Linux machine, on top of the go suite: about 3 s with nothing changed, 10 s after a change in
+`internal/activity`, 20 s after a change in `internal/protocol`, and about 97 s once on a machine
+whose Go cache has none of the other four targets yet.
+
 ## Images do not wait for the installers (2026-10-27)
 
 `release.yml` publishes in two jobs. `publish-images` needs only `verify`, `agent` and `build`: it

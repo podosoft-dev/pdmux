@@ -212,6 +212,18 @@ describe("release workflow", () => {
     }
   });
 
+  test("[TC-PDHOST-024] vets the agent for every release target, in CI and in preflight, from the release build's list", () => {
+    const steps = (YAML.parse(ciWorkflow) as { jobs: Record<string, { steps?: { name?: string; run?: string }[] }> }).jobs["agent-binaries"]?.steps ?? [];
+    const build = steps.findIndex(step => step.run === "bun run build:agent");
+    const vet = steps.findIndex(step => step.run === "tools/vet-agent-targets.sh");
+    expect(build).toBeGreaterThanOrEqual(0);
+    expect(vet).toBeGreaterThan(build);
+    expect(readFileSync(repositoryFile("tools/preflight.sh"), "utf8")).toContain("\ttools/vet-agent-targets.sh\n");
+    const script = readFileSync(repositoryFile("tools/vet-agent-targets.sh"), "utf8");
+    expect(script).toContain("bun tools/build-agent-binaries.mjs --targets");
+    expect(script).toContain('GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 go vet ./...');
+  });
+
   test("[TC-PDDESKTOP-060] the release body is the changelog section plus the macOS text, from a file", () => {
     const steps = (YAML.parse(workflow) as { jobs: { publish: { steps: { name?: string; run?: string; with?: Record<string, unknown> }[] } } }).jobs.publish.steps;
     const names = steps.map(step => step.name);

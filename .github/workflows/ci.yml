@@ -316,6 +316,12 @@ jobs:
       - name: build release artifacts
         run: bun run build:agent
 
+      # The Go job vets the runner's target only, and a test file calling
+      # syscall.Mkfifo vetted clean on Linux and failed for Windows. Every target is
+      # vetted here, where the build above has just compiled each of them.
+      - name: go vet for every release target
+        run: tools/vet-agent-targets.sh
+
       # THE FAILURE THIS PREVENTS: a manifest advertising 1.5.0 beside a binary that
       # reports 1.4.0. Every host then updates, still reports 1.4.0, is still "behind",
       # and updates again — forever. It is silent at build time because `-ldflags -X`

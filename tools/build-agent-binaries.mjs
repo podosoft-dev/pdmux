@@ -212,4 +212,10 @@ function main() {
   console.log(`  wrote      SHA256SUMS, manifest.json`);
 }
 
-main();
+// `--targets` prints the release targets as `os/arch`, one per line, and builds
+// nothing: tools/preflight.sh vets the agent for each, from this one list.
+if (process.argv[2] === "--targets") {
+  for (const { os, arch } of TARGETS) console.log(`${os}/${arch}`);
+} else {
+  main();
+}

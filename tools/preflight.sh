@@ -93,6 +93,13 @@ go_suite() {
 	(cd agent && go build ./... && go vet ./... && go test ./...)
 }
 
+# `go vet` above sees this machine's GOOS only; the release builds five. CI's
+# agent-binaries job runs the same script.
+go_vet_targets() {
+	command -v go >/dev/null || { echo "  (no Go toolchain here — CI still checks this)"; return 0; }
+	tools/vet-agent-targets.sh
+}
+
 # ⚠ THE BUMP IS THE RELEASE. A change to the agent or the contract published under the
 # version already out there is invisible: hosts compare version strings, see equality
 # and never fetch the new build. CI compares against the push's base; here the nearest
@@ -149,6 +156,7 @@ step "generated artifacts" generated
 step "generalization audit" audit
 step "agent version bump" agent_version
 [ "$QUICK" = 1 ] || step "agent go suite" go_suite
+[ "$QUICK" = 1 ] || step "agent go vet per release target" go_vet_targets
 
 printf '\n'
 if [ ${#failures[@]} -eq 0 ]; then
