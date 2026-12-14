@@ -3591,3 +3591,211 @@ describe("[TC-PDFLOW-124] an issue step stores a well-formed answer, and a store
     expect((await h.run(runId)).status).toBe("failed");
   });
 });
+
+describe("[TC-PDFLOW-127] a repeat group runs a pass per \"again\" and keeps every pass", () => {
+  /** review: cmd → check ─(again)→ review; then done → fine, exhausted → person. */
+  const looping = (extra: Json = {}, max = 3): Json =>
+    definition(
+      [
+        { id: "review", type: "repeat", config: { max } },
+        { id: "cmd", type: "host.exec", group: "review", config: { hostId: HOST, command: "make" } },
+        {
+          id: "check",
+          type: "approval",
+          group: "review",
+          config: {
+            title: "Good?",
+            message: "Pass {{ repeat.review.pass }} of {{ repeat.review.max }}, before: {{ nodes.check.output.decision }}",
+            options: [{ id: "ok", label: "OK" }, { id: "again", label: "Again" }],
+          },
+        },
+        { id: "fine", type: "notify", config: { title: "Done in {{ repeat.review.pass }}" } },
+        { id: "person", type: "handoff", config: { message: "Gave up after {{ repeat.review.pass }} of {{ repeat.review.max }}" } },
+      ],
+      [["start", "review"], ["cmd", "check"], ["check", "review", "again"], ["review", "fine", "done"], ["review", "person", "exhausted"]],
+      extra,
+    );
+  const rows = (h: Harness, runId: string): Promise<WorkflowStep[]> => h.db.getRepository(WorkflowStep).find({ where: { runId }, order: { pass: "ASC" } });
+  /** Answers the pass's command and the approval after it. */
+  async function pass(h: Harness, option: string): Promise<string> {
+    await h.answer(h.execs.length - 1, { exitCode: 0 });
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, approval?.stepId ?? "", OWNER, option);
+    await h.drain();
+    return approval?.message ?? "";
+  }
+
+  it("starts a pass at the entry per again, reads the last pass, and ends exhausted at the most passes", async () => {
+    const h = await harness();
+    const { runId } = await started(h, looping());
+    expect(await pass(h, "again")).toBe("Pass 1 of 3, before: ");
+    expect(await pass(h, "again")).toBe("Pass 2 of 3, before: again");
+    expect(await pass(h, "again")).toBe("Pass 3 of 3, before: again");
+    expect(h.execs).toHaveLength(3);
+    expect((await h.run(runId)).status).toBe("handed-over");
+    const all = await rows(h, runId);
+    expect(all.filter((row) => row.nodeId === "check").map((row) => [row.pass, row.status, row.branch])).toEqual([[1, "succeeded", "again"], [2, "succeeded", "again"], [3, "succeeded", "again"]]);
+    expect(all.find((row) => row.nodeId === "review")).toMatchObject({ pass: 0, status: "succeeded", branch: "exhausted", output: { pass: 3, max: 3 } });
+    expect(all.find((row) => row.nodeId === "person")).toMatchObject({ pass: 0, output: { message: "Gave up after 3 of 3" } });
+    expect(all.some((row) => row.nodeId === "fine")).toBe(false);
+    // The run's page reads each step's pass.
+    const detail = await h.service.getRun(ORG, runId);
+    expect(detail.steps.filter((step) => step.nodeId === "check").map((step) => step.pass).sort()).toEqual([1, 2, 3]);
+    expect(detail.steps.find((step) => step.nodeId === "review")?.pass).toBe(0);
+  });
+
+  it("ends done when a pass runs its course, and the run goes on along done", async () => {
+    const h = await harness();
+    const { runId } = await started(h, looping());
+    await pass(h, "again");
+    await pass(h, "ok");
+    expect((await h.run(runId)).status).toBe("succeeded");
+    const all = await rows(h, runId);
+    expect(all.find((row) => row.nodeId === "review")).toMatchObject({ status: "succeeded", branch: "done", output: { pass: 2, max: 3 } });
+    expect(all.filter((row) => row.nodeId === "cmd").map((row) => row.pass)).toEqual([1, 2]);
+    expect(all.some((row) => row.nodeId === "fine")).toBe(true);
+    expect(all.some((row) => row.nodeId === "person")).toBe(false);
+  });
+
+  it("moves a group on whose advance was lost: a group waiting for its steps is not in flight", async () => {
+    const h = await harness();
+    const { runId } = await started(h, looping());
+    await h.answer(0, { exitCode: 0 });
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, approval?.stepId ?? "", OWNER, "again");
+    // The worker that would have advanced the run died: its advance is gone.
+    await h.drain(FLOW_ADVANCE_JOB);
+    h.jobs.splice(0, h.jobs.length, ...h.jobs.filter((job) => job.name !== FLOW_ADVANCE_JOB));
+    expect(h.execs).toHaveLength(1);
+    h.clock.now += 61_000;
+    await h.engine.sweep();
+    await h.drain();
+    expect(h.execs).toHaveLength(2);
+    expect((await rows(h, runId)).filter((row) => row.nodeId === "cmd").map((row) => row.pass)).toEqual([1, 2]);
+  });
+
+  it("reads the most passes again when the run starts the group, and refuses one out of range", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, looping());
+    // The definition the engine holds, changed under it: the group still runs no more than ten.
+    const version = await h.db.getRepository(WorkflowVersion).findOneOrFail({ where: { workflowId: workflow.id } });
+    const review = (await h.engine.definitionOf(version.id)).definition.nodes.find((node) => node.id === "review");
+    if (review) review.config = { max: 12 };
+    const run = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.drain();
+    const all = await rows(h, run.id);
+    expect(all.find((row) => row.nodeId === "review")).toMatchObject({ status: "failed", code: "REPEAT_MAX_INVALID" });
+    expect((await h.run(run.id)).status).toBe("failed");
+    expect(all.some((row) => row.nodeId === "cmd")).toBe(false);
+    expect(h.execs).toHaveLength(0);
+  });
+});
+
+describe("[TC-PDFLOW-128] what a pass leaves unhandled ends the group with that outcome", () => {
+  /** Only a default leads to the hand-over, so it is there only with one. */
+  const looping = (extra: Json = {}): Json =>
+    definition(
+      [
+        { id: "review", type: "repeat", config: { max: 2 } },
+        { id: "cmd", type: "host.exec", group: "review", config: { hostId: HOST, command: "make" } },
+        { id: "check", type: "approval", group: "review", config: { title: "Good?", options: [{ id: "ok", label: "OK" }, { id: "again", label: "Again" }] } },
+        { id: "fine", type: "notify", config: { title: "Done" } },
+        ...(extra.defaults ? [{ id: "person", type: "handoff", config: { message: "Over to you" } }] : []),
+      ],
+      [["start", "review"], ["cmd", "check"], ["check", "review", "again"], ["review", "fine", "done"]],
+      extra,
+    );
+  const rows = (h: Harness, runId: string): Promise<WorkflowStep[]> => h.db.getRepository(WorkflowStep).find({ where: { runId }, order: { pass: "ASC" } });
+
+  it("fails the group as the step inside failed, and the run with it when nothing follows", async () => {
+    const h = await harness();
+    const { runId } = await started(h, looping());
+    await h.answer(0, { exitCode: 2 });
+    const run = await h.run(runId);
+    expect(run).toMatchObject({ status: "failed" });
+    expect(run.message).toContain("review");
+    const review = (await rows(h, runId)).find((row) => row.nodeId === "review");
+    expect(review).toMatchObject({ status: "failed", output: { pass: 1, max: 2, nodeId: "cmd" } });
+    expect(review?.message).toStartWith("cmd: ");
+  });
+
+  it("takes the workflow's failure default on the group, so one default covers steps inside", async () => {
+    const h = await harness();
+    const { runId } = await started(h, looping({ defaults: { any: { failure: "person" } } }));
+    await h.answer(0, { exitCode: 2 });
+    expect((await h.run(runId)).status).toBe("handed-over");
+    expect((await rows(h, runId)).find((row) => row.nodeId === "person")?.output).toMatchObject({ from: [{ nodeId: "review", when: "failure" }] });
+  });
+
+  it("tries the step inside again, with its group under way again in the same pass", async () => {
+    const h = await harness();
+    const { runId } = await started(h, looping());
+    await h.answer(0, { exitCode: 2 });
+    const run = await h.run(runId);
+    const all = await rows(h, runId);
+    const review = all.find((row) => row.nodeId === "review") as WorkflowStep;
+    const cmd = all.find((row) => row.nodeId === "cmd") as WorkflowStep;
+    expect(await codeOf(h.service.retryStep(ORG, runId, review.id, OWNER, run.revision))).toBe("STEP_NOT_RETRYABLE");
+    await h.service.retryStep(ORG, runId, cmd.id, OWNER, run.revision);
+    await h.drain();
+    expect((await rows(h, runId)).find((row) => row.nodeId === "review")).toMatchObject({ status: "waiting", code: null, output: { pass: 1, max: 2 } });
+    await h.answer(1, { exitCode: 0 });
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, approval?.stepId ?? "", OWNER, "ok");
+    await h.drain();
+    expect((await h.run(runId)).status).toBe("succeeded");
+    expect((await rows(h, runId)).filter((row) => row.nodeId === "cmd").map((row) => [row.pass, row.attempt, row.status])).toEqual([[1, 1, "succeeded"]]);
+  });
+
+  it("passes over the step inside, and the pass goes on past it", async () => {
+    const h = await harness();
+    const { runId } = await started(h, looping());
+    await h.answer(0, { exitCode: 2 });
+    const cmd = (await rows(h, runId)).find((row) => row.nodeId === "cmd") as WorkflowStep;
+    await h.service.skipStep(ORG, runId, cmd.id, OWNER, (await h.run(runId)).revision);
+    await h.drain();
+    expect((await h.service.pendingApprovals(ORG, OWNER)).map((approval) => approval.nodeId)).toEqual(["check"]);
+    expect((await h.run(runId)).status).toBe("running");
+  });
+
+  it("stops the group and the step under way inside it when the run is cancelled", async () => {
+    const h = await harness();
+    const { runId } = await started(h, looping());
+    await h.service.cancelRun(ORG, runId, OWNER);
+    await h.drain();
+    const all = await rows(h, runId);
+    expect(all.find((row) => row.nodeId === "review")?.status).toBe("cancelled");
+    expect(all.find((row) => row.nodeId === "cmd")?.status).toBe("cancelled");
+  });
+});
+
+describe("[TC-PDFLOW-129] continuing from a step inside a group restarts its pass and keeps the passes before", () => {
+  it("carries the run's own steps and the first pass, and starts the second at the entry", async () => {
+    const h = await harness();
+    const raw = definition(
+      [
+        { id: "review", type: "repeat", config: { max: 3 } },
+        { id: "cmd", type: "host.exec", group: "review", config: { hostId: HOST, command: "make" } },
+        { id: "check", type: "approval", group: "review", config: { title: "Good?", message: "Pass {{ repeat.review.pass }}, before: {{ nodes.check.output.decision }}", options: [{ id: "ok", label: "OK" }, { id: "again", label: "Again" }] } },
+      ],
+      [["start", "review"], ["cmd", "check"], ["check", "review", "again"]],
+    );
+    const { runId: oldId } = await started(h, raw);
+    await h.answer(0, { exitCode: 0 });
+    const [first] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, first?.stepId ?? "", OWNER, "again");
+    await h.drain();
+    await h.answer(1, { exitCode: 2 });
+    expect((await h.run(oldId)).status).toBe("failed");
+
+    const view = await h.service.continueRun(ORG, oldId, OWNER, { nodeId: "check" });
+    await h.drain();
+    const rows = await h.db.getRepository(WorkflowStep).find({ where: { runId: view.id }, order: { pass: "ASC", createdAt: "ASC" } });
+    expect(rows.filter((row) => row.carriedFromRunId === oldId).map((row) => `${row.nodeId}@${row.pass}`).sort()).toEqual(["check@1", "cmd@1"]);
+    expect(rows.find((row) => row.nodeId === "review")).toMatchObject({ carriedFromRunId: null, status: "waiting", output: { pass: 2, max: 3 } });
+    expect(h.execs).toHaveLength(3);
+    await h.answer(2, { exitCode: 0 });
+    const [second] = await h.service.pendingApprovals(ORG, OWNER);
+    expect(second?.message).toBe("Pass 2, before: again");
+  });
+});

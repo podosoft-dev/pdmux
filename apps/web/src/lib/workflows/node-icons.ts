@@ -13,6 +13,7 @@ import LogOutIcon from "@lucide/svelte/icons/log-out";
 import MessageSquareIcon from "@lucide/svelte/icons/message-square";
 import MonitorIcon from "@lucide/svelte/icons/monitor";
 import PlayIcon from "@lucide/svelte/icons/play";
+import RepeatIcon from "@lucide/svelte/icons/repeat";
 import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
 import TerminalIcon from "@lucide/svelte/icons/terminal";
 import TimerIcon from "@lucide/svelte/icons/timer";
@@ -48,6 +49,7 @@ export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   "issue.find": SearchCheckIcon,
   "issue.update": TicketCheckIcon,
   "cleanup.start": BrushCleaningIcon,
+  repeat: RepeatIcon,
 };
 
 export function nodeIcon(type: string): NodeIcon {

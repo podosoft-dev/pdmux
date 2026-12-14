@@ -23,10 +23,15 @@
  * run has a clean-up of its own if it ends that way too. A run does not continue from a
  * clean-up step (`NODE_IN_CLEANUP`).
  *
+ * A REPEAT GROUP is carried whole when the new run starts after it: its node and every pass of
+ * its steps. Continuing from a step inside a group restarts that group's pass at its entry,
+ * whichever step inside was picked: the earlier passes are carried, so the new run goes on
+ * counting from the same pass. Continuing from the group's own node runs it from its first pass.
+ *
  * ⚠ PURE ON PURPOSE, like `workflowFrontier`: the engine refuses with it before anything
  * is written, and the run screen says what will be carried and what runs again from it.
  */
-import { cleanupNodeIds, effectiveGraph, HANDOFF_TYPE, isTriggerType, nodeTemplateTexts, sessionNodeOf, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
+import { cleanupNodeIds, effectiveGraph, HANDOFF_TYPE, isTriggerType, nodeTemplateTexts, REPEAT_TYPE, repeatBody, repeatPasses, sessionNodeOf, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 import { takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
 import { renderTemplate, type TemplateContext } from './workflow-template.js';
 
@@ -37,6 +42,8 @@ export interface ContinueSourceStep {
 	status: string;
 	branch?: string | null;
 	output?: Record<string, unknown> | null;
+	/** The pass of its repeat group the step ran in; 0 or absent for a step of the run itself. */
+	pass?: number;
 }
 
 export type ContinueRefusal = 'NODE_NOT_FOUND' | 'NODE_IS_TRIGGER' | 'NODE_IN_CLEANUP' | 'NODE_NOT_READY' | 'BRANCH_OPEN' | 'REFERENCE_UNRESOLVED';
@@ -52,6 +59,11 @@ export type ContinuePlan =
 			confirm: boolean;
 			/** The `session.pick` the chosen node works on, when it works on one. */
 			sessionNode: string | null;
+			/**
+			 * Per repeat group, the passes of its steps the new run takes over (1 to this, as
+			 * `continueCarriesStep` reads it). A group not named takes over none.
+			 */
+			passes: Record<string, number>;
 	  }
 	| { ok: false; code: ContinueRefusal; message: string; nodeIds?: string[]; path?: string };
 
@@ -98,6 +110,26 @@ function carries(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>, node: 
 	return !takenEdges(definition, node, { phase: 'failed', branch: step.branch ?? null }).unhandled;
 }
 
+function isOutput(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Whether a step's status is one a carried pass keeps: it finished. */
+function finished(status: string): boolean {
+	return status === 'succeeded' || status === 'skipped' || status === 'failed';
+}
+
+/**
+ * Whether the new run takes over the old run's `step`: a step of the run itself the plan
+ * carries, or a finished step inside a repeat group, in a pass the plan keeps.
+ */
+export function continueCarriesStep(definition: Pick<WorkflowDefinition, 'nodes'>, plan: { carried: readonly string[]; passes: Readonly<Record<string, number>> }, step: ContinueSourceStep): boolean {
+	const pass = step.pass ?? 0;
+	const group = definition.nodes.find((node) => node.id === step.nodeId)?.group;
+	if (pass === 0) return group === undefined && plan.carried.includes(step.nodeId);
+	return group !== undefined && pass <= (plan.passes[group] ?? 0) && finished(step.status);
+}
+
 /** Whether `node` works on a session or on a session's host, which its pick then has to have chosen. */
 function usesSession(node: WorkflowNode): boolean {
 	if (WORKFLOW_NODE_TYPES[node.type]?.session) return true;
@@ -122,8 +154,8 @@ function unresolved(node: WorkflowNode, context: TemplateContext, checkTrigger: 
 /**
  * What continuing `run` from `startNodeId` would carry over and run again, or why it cannot.
  *
- * `run.steps` are the old run's steps, one per node (the step row of a node is unique in a
- * run). `run.inputs` and `run.trigger` are what the new run starts with.
+ * `run.steps` are the old run's steps: one per node of the run itself, and one per pass for a
+ * step inside a repeat group. `run.inputs` and `run.trigger` are what the new run starts with.
  *
  * `checkTrigger: false` leaves references into the trigger's data unchecked, for a screen
  * that is not given that data (a webhook's body): the server, which has it, checks them.
@@ -142,13 +174,23 @@ export function planRunContinue(
 	const cleanup = cleanupNodeIds(definition);
 	if (cleanup.has(start.id)) return { ok: false, code: 'NODE_IN_CLEANUP', message: 'A run does not continue from its clean-up; continue from a step before the end instead' };
 
-	const again = downstream(definition, start.id);
-	const byNode = new Map(run.steps.map((step) => [step.nodeId, step] as const));
+	// Inside a group, the run starts again at the group: its pass restarts at the entry.
+	const group = start.group !== undefined ? definition.nodes.find((node) => node.id === start.group && node.type === REPEAT_TYPE) : undefined;
+	const outer = group ?? start;
+	const restarted = group ?? (start.type === REPEAT_TYPE ? start : undefined);
+	const entryId = restarted ? repeatBody(definition, restarted.id).entry : null;
+	const first = restarted ? definition.nodes.find((node) => node.id === entryId) : start;
+	if (!first) return { ok: false, code: 'NODE_NOT_READY', message: `${outer.id} has no step to start a pass at` };
+
+	const again = downstream(definition, outer.id);
+	const own = run.steps.filter((step) => (step.pass ?? 0) === 0);
+	const byNode = new Map(own.map((step) => [step.nodeId, step] as const));
 	const carried: string[] = [];
 	// The new run makes its own trigger step when it starts, as every run does.
 	const states = new Map<string, StepState>();
 	const nodes: TemplateContext['nodes'] = {};
 	for (const node of definition.nodes) {
+		if (node.group !== undefined) continue;
 		if (isTriggerType(node.type)) {
 			states.set(node.id, { phase: 'succeeded' });
 			continue;
@@ -159,18 +201,37 @@ export function planRunContinue(
 		states.set(node.id, { phase: phaseOf(step.status), branch: step.branch ?? null });
 		nodes[node.id] = { output: step.output ?? {} };
 	}
+	// A group carried whole keeps every pass; the group a step inside restarts keeps the passes before.
+	const passes: Record<string, number> = {};
+	const repeat: NonNullable<TemplateContext['repeat']> = {};
+	for (const node of definition.nodes) {
+		if (node.type !== REPEAT_TYPE) continue;
+		const inside = new Set(definition.nodes.filter((candidate) => candidate.group === node.id).map((candidate) => candidate.id));
+		const rows = run.steps.filter((step) => inside.has(step.nodeId) && (step.pass ?? 0) > 0);
+		const last = rows.reduce((most, step) => Math.max(most, step.pass ?? 0), 0);
+		const kept = carried.includes(node.id) ? last : node === group ? Math.max(0, last - 1) : 0;
+		if (kept === 0) continue;
+		passes[node.id] = kept;
+		repeat[node.id] = { pass: node === group ? kept + 1 : kept, max: repeatPasses(node.config) ?? kept };
+		for (const step of [...rows].sort((a, b) => (a.pass ?? 0) - (b.pass ?? 0))) {
+			if ((step.pass ?? 0) > kept || !finished(step.status)) continue;
+			if (!carried.includes(step.nodeId)) carried.push(step.nodeId);
+			nodes[step.nodeId] = { output: step.output ?? {} };
+		}
+	}
+	if (restarted && !repeat[restarted.id]) repeat[restarted.id] = { pass: 1, max: repeatPasses(restarted.config) ?? 1 };
 
 	const frontier = workflowFrontier(definition, states);
-	if (!frontier.ready.includes(start.id)) {
-		const before = definition.edges.filter((edge) => edge.to === start.id && !states.has(edge.from)).map((edge) => edge.from);
+	if (!frontier.ready.includes(outer.id)) {
+		const before = definition.edges.filter((edge) => edge.to === outer.id && !states.has(edge.from)).map((edge) => edge.from);
 		return {
 			ok: false,
 			code: 'NODE_NOT_READY',
-			message: `The steps before ${start.id} did not all finish in this run`,
+			message: `The steps before ${outer.id} did not all finish in this run`,
 			nodeIds: [...new Set(before)],
 		};
 	}
-	const open = frontier.ready.filter((nodeId) => nodeId !== start.id);
+	const open = frontier.ready.filter((nodeId) => nodeId !== outer.id);
 	if (open.length > 0) {
 		return {
 			ok: false,
@@ -180,21 +241,26 @@ export function planRunContinue(
 		};
 	}
 
-	const sessionNode = usesSession(start) ? sessionNodeOf(definition, start) : null;
-	if (usesSession(start)) {
-		const output = sessionNode !== null && carried.includes(sessionNode) ? byNode.get(sessionNode)?.output : null;
-		if (!output || typeof output.hostId !== 'string' || typeof output.sessionKey !== 'string') {
-			return { ok: false, code: 'REFERENCE_UNRESOLVED', message: `${start.id} works on a session this run did not keep`, path: 'session' };
+	// ⚠ THE STEP THAT RUNS FIRST is checked, not the one picked: inside a group, that is the entry.
+	const sessionNode = usesSession(first) ? sessionNodeOf(definition, first) : null;
+	if (usesSession(first)) {
+		const output = sessionNode !== null && carried.includes(sessionNode) ? (byNode.get(sessionNode)?.output ?? nodes[sessionNode]?.output) : null;
+		if (!isOutput(output) || typeof output.hostId !== 'string' || typeof output.sessionKey !== 'string') {
+			return { ok: false, code: 'REFERENCE_UNRESOLVED', message: `${first.id} works on a session this run did not keep`, path: 'session' };
 		}
 	}
-	const path = unresolved(start, { inputs: run.inputs, trigger: run.trigger ?? {}, nodes }, options.checkTrigger !== false);
-	if (path !== null) return { ok: false, code: 'REFERENCE_UNRESOLVED', message: `${start.id} reads ${path}, which this run does not have`, path };
+	const loose = first.group !== undefined ? definition.nodes.filter((node) => node.group === first.group).map((node) => node.id) : [];
+	const context: TemplateContext = { inputs: run.inputs, trigger: run.trigger ?? {}, nodes, ...(Object.keys(repeat).length > 0 ? { repeat } : {}), ...(loose.length > 0 ? { loose } : {}) };
+	const path = unresolved(first, context, options.checkTrigger !== false);
+	if (path !== null) return { ok: false, code: 'REFERENCE_UNRESOLVED', message: `${first.id} reads ${path}, which this run does not have`, path };
 
+	const running = new Set(definition.nodes.filter((node) => again.has(node.id)).map((node) => node.id));
 	return {
 		ok: true,
 		carried,
-		runs: definition.nodes.filter((node) => again.has(node.id)).map((node) => node.id),
-		confirm: continueNeedsConfirm(start.type),
+		runs: definition.nodes.filter((node) => running.has(node.id) || (node.group !== undefined && running.has(node.group))).map((node) => node.id),
+		confirm: continueNeedsConfirm(first.type),
 		sessionNode,
+		passes,
 	};
 }

@@ -19,8 +19,15 @@
  * branches then ran their lanes around or through it. So each graph is placed alone, the
  * clean-up starts a column gap past the main graph's last column, and a line routes around
  * the cards of its own graph only.
+ *
+ * ⚠ A REPEAT GROUP IS A FRAME, AND ITS STEPS ARE A GRAPH OF THEIR OWN INSIDE IT. No line crosses
+ * the frame (the parser refuses one), so the frame is laid out as one card of the outer graph,
+ * as big as its steps need, and its steps are laid out inside it the same way. The row and the
+ * column the frame stands in grow to its size, so nothing outside lands on it. Its "again"
+ * lines are not drawn at all: a line back up to the frame would run across the cards it frames,
+ * so the step it leaves carries a small return mark instead (canvas-model.ts).
  */
-import { cleanupNodeIds, edgeConditions, effectiveEdges, isTriggerType, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
+import { cleanupNodeIds, edgeConditions, effectiveEdges, isAgainEdge, isTriggerType, REPEAT_TYPE, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
 
 /** The card the canvas draws. Layout and insertion place nodes by it. */
 export const NODE_WIDTH = 224;
@@ -29,9 +36,31 @@ export const NODE_HEIGHT = 64;
 export const ROW_GAP = 64;
 /** Between columns: the lanes lines run down. */
 export const COLUMN_GAP = 64;
+/** A repeat group's frame: room on each side of its steps, and its header above them. */
+export const FRAME_PAD = 16;
+export const FRAME_HEADER = 40;
 
 type Point = { x: number; y: number };
 type Rect = { x: number; y: number; width: number; height: number };
+
+/**
+ * Where a repeat group's frame is drawn: around its steps where they are, with its header above
+ * them; an empty group, at its own position with room for one card.
+ */
+export function frameBox(definition: Pick<WorkflowDefinition, "nodes">, group: WorkflowNode): Rect {
+  const inside = definition.nodes.filter((node) => node.group === group.id);
+  if (inside.length === 0) return { x: group.position.x, y: group.position.y, width: NODE_WIDTH + FRAME_PAD * 2, height: FRAME_HEADER + NODE_HEIGHT + FRAME_PAD };
+  const x = Math.min(...inside.map((node) => node.position.x)) - FRAME_PAD;
+  const y = Math.min(...inside.map((node) => node.position.y)) - FRAME_HEADER;
+  const right = Math.max(...inside.map((node) => node.position.x + NODE_WIDTH)) + FRAME_PAD;
+  const bottom = Math.max(...inside.map((node) => node.position.y + NODE_HEIGHT)) + FRAME_PAD;
+  return { x, y, width: right - x, height: bottom - y };
+}
+
+/** Where each node is drawn: a card's own box, a repeat group's frame. */
+export function boxesOf(definition: Pick<WorkflowDefinition, "nodes">): Map<string, Rect> {
+  return new Map(definition.nodes.map((node) => [node.id, node.type === REPEAT_TYPE ? frameBox(definition, node) : rectOf(node)] as const));
+}
 
 /** The conditions a node branches on, beyond plain success and failure, in its spec's order. */
 function branchesOf(node: WorkflowNode | undefined): string[] {
@@ -175,9 +204,15 @@ export function layoutPositions(given: WorkflowDefinition): Map<string, Point> {
   const definition = { ...given, edges: effectiveEdges(given) };
   delete definition.defaults;
   const { main, cleanup } = splitCleanup(definition);
-  const positions = placeGraph(main);
+  const positions = placeFramed(main);
   if (cleanup.nodes.length === 0) return positions;
-  const right = Math.max(0, ...[...positions.values()].map((point) => point.x + NODE_WIDTH));
+  // A frame reaches its padding past the cards in it; an empty one, its padding on both sides.
+  const reach = (id: string): number => {
+    const node = main.nodes.find((candidate) => candidate.id === id);
+    if (node?.group !== undefined) return NODE_WIDTH + FRAME_PAD;
+    return node?.type === REPEAT_TYPE ? NODE_WIDTH + FRAME_PAD * 2 : NODE_WIDTH;
+  };
+  const right = Math.max(0, ...[...positions].map(([id, point]) => point.x + reach(id)));
   const offset = positions.size === 0 ? 0 : right + COLUMN_GAP * 2;
   for (const [id, point] of placeGraph(cleanup)) positions.set(id, { x: point.x + offset, y: point.y });
   return positions;
@@ -192,6 +227,52 @@ function splitCleanup(definition: WorkflowDefinition): { main: WorkflowDefinitio
     main: { ...definition, nodes: definition.nodes.filter((node) => !ids.has(node.id)), edges: definition.edges.filter(outside) },
     cleanup: { ...definition, nodes: definition.nodes.filter((node) => ids.has(node.id)), edges: definition.edges.filter(inside) },
   };
+}
+
+/**
+ * Places a graph with repeat groups in it: the groups' steps inside their frames, each frame as
+ * one card of the graph around it, and every row and column a frame stands in as big as it.
+ */
+function placeFramed(definition: WorkflowDefinition): Map<string, Point> {
+  const groups = definition.nodes.filter((node) => node.type === REPEAT_TYPE);
+  if (groups.length === 0) return placeGraph(definition);
+  const outerIds = new Set(definition.nodes.filter((node) => node.group === undefined).map((node) => node.id));
+  const outer = { ...definition, nodes: definition.nodes.filter((node) => outerIds.has(node.id)), edges: definition.edges.filter((edge) => outerIds.has(edge.from) && outerIds.has(edge.to)) };
+  const base = placeGraph(outer);
+  const stepX = NODE_WIDTH + COLUMN_GAP;
+  const stepY = NODE_HEIGHT + ROW_GAP;
+  const wider = new Map<number, number>();
+  const taller = new Map<number, number>();
+  const bodies = new Map<string, Map<string, Point>>();
+  for (const group of groups) {
+    const ids = new Set(definition.nodes.filter((node) => node.group === group.id).map((node) => node.id));
+    const body = placeGraph({ ...definition, nodes: definition.nodes.filter((node) => ids.has(node.id)), edges: definition.edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to)) });
+    bodies.set(group.id, body);
+    const width = Math.max(NODE_WIDTH, ...[...body.values()].map((point) => point.x + NODE_WIDTH)) + FRAME_PAD * 2;
+    const height = Math.max(NODE_HEIGHT, ...[...body.values()].map((point) => point.y + NODE_HEIGHT)) + FRAME_HEADER + FRAME_PAD;
+    const at = base.get(group.id) ?? { x: 0, y: 0 };
+    const column = Math.round(at.x / stepX);
+    const row = Math.round(at.y / stepY);
+    // The frame starts its padding left of its column, into the gap, so its first step stands in
+    // the column and a frame of one column is centred on it like a card.
+    wider.set(column, Math.max(wider.get(column) ?? 0, width - NODE_WIDTH - FRAME_PAD));
+    taller.set(row, Math.max(taller.get(row) ?? 0, height - NODE_HEIGHT));
+  }
+  const before = (grown: ReadonlyMap<number, number>, index: number): number => [...grown].reduce((sum, [at, extra]) => sum + (at < index ? extra : 0), 0);
+  const positions = new Map<string, Point>();
+  for (const [id, at] of base) {
+    const x = at.x + before(wider, Math.round(at.x / stepX)) - (byType(definition, id) === REPEAT_TYPE ? FRAME_PAD : 0);
+    positions.set(id, { x, y: at.y + before(taller, Math.round(at.y / stepY)) });
+  }
+  for (const group of groups) {
+    const frame = positions.get(group.id) ?? { x: 0, y: 0 };
+    for (const [id, at] of bodies.get(group.id) ?? []) positions.set(id, { x: frame.x + FRAME_PAD + at.x, y: frame.y + FRAME_HEADER + at.y });
+  }
+  return positions;
+}
+
+function byType(definition: WorkflowDefinition, id: string): string | undefined {
+  return definition.nodes.find((node) => node.id === id)?.type;
 }
 
 function placeGraph(definition: WorkflowDefinition): Map<string, Point> {
@@ -287,20 +368,26 @@ const MIN_DROP = 16;
  */
 export function routeEdges(definition: WorkflowDefinition): Map<string, EdgeRoute> {
   const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
-  const rects = new Map(definition.nodes.map((node) => [node.id, rectOf(node)] as const));
-  // A line goes around the cards of its own graph: the main graph's detours stay left of the clean-up.
+  const rects = boxesOf(definition);
+  // A line goes around the cards of its own graph: the main graph's detours stay left of the
+  // clean-up, a line inside a repeat group's frame goes around the cards in it, and a line
+  // outside goes around the frame as one card.
   const cleanup = cleanupNodeIds(definition);
   const routes = new Map<string, EdgeRoute>();
   for (const edge of definition.edges) {
     const source = byId.get(edge.from);
     const target = byId.get(edge.to);
-    if (!source || !target || source === target) continue;
+    if (!source || !target || source === target || isAgainEdge(definition, edge)) continue;
     const ownGraph = cleanup.has(source.id);
-    const from = { x: source.position.x + NODE_WIDTH / 2, y: source.position.y + NODE_HEIGHT };
-    const to = { x: target.position.x + NODE_WIDTH / 2, y: target.position.y };
+    const out = rects.get(source.id) ?? rectOf(source);
+    const into = rects.get(target.id) ?? rectOf(target);
+    const from = { x: out.x + out.width / 2, y: out.y + out.height };
+    const to = { x: into.x + into.width / 2, y: into.y };
     const drop = to.y - from.y;
     if (drop < MIN_DROP) continue;
-    const obstacles = [...rects.entries()].filter(([id]) => id !== source.id && id !== target.id && cleanup.has(id) === ownGraph).map(([, rect]) => rect);
+    const obstacles = [...rects.entries()]
+      .filter(([id]) => id !== source.id && id !== target.id && cleanup.has(id) === ownGraph && byId.get(id)?.group === source.group)
+      .map(([, rect]) => rect);
     const below = from.y + Math.min(ROW_GAP / 2, drop / 2);
     const above = to.y - Math.min(ROW_GAP / 2, drop / 2);
     const candidates: EdgeRoute[] = [];

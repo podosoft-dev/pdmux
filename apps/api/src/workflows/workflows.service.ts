@@ -112,6 +112,8 @@ export interface StepView {
   carriedFromRunId: string | null;
   /** A step of the clean-up, which ran after the run ended. */
   cleanup: boolean;
+  /** The pass of its repeat group this step ran in, from 1; 0 for a step of the run itself. */
+  pass: number;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -208,6 +210,7 @@ function stepView(step: WorkflowStep): StepView {
     started: stepHasStarted(step),
     carriedFromRunId: step.carriedFromRunId ?? null,
     cleanup: step.cleanup === true,
+    pass: step.pass ?? 0,
     createdAt: step.createdAt.toISOString(),
     startedAt: step.startedAt?.toISOString() ?? null,
     finishedAt: step.finishedAt?.toISOString() ?? null,

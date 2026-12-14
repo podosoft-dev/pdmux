@@ -274,7 +274,7 @@ export type WorkflowDecisionVia =
 
 export type WorkflowStepStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled" | "needs-attention";
 /** What a waiting or queued step is waiting for, so the right event wakes it. */
-export type WorkflowWakeKind = "session" | "pick" | "slot" | "dispatch" | "exec" | "http" | "approval" | "time";
+export type WorkflowWakeKind = "session" | "pick" | "slot" | "dispatch" | "exec" | "http" | "approval" | "time" | "group";
 
 /**
  * One node's execution in one run.
@@ -286,7 +286,7 @@ export type WorkflowWakeKind = "session" | "pick" | "slot" | "dispatch" | "exec"
  * while it is being looked at is not lost.
  */
 @Entity("workflow_steps")
-@Index("IDX_workflow_steps_run_node", ["runId", "nodeId"], { unique: true })
+@Index("IDX_workflow_steps_run_node_pass", ["runId", "nodeId", "pass"], { unique: true })
 @Index("IDX_workflow_steps_wake", ["status", "wakeKind", "wakeKey"])
 @Index("IDX_workflow_steps_dispatch", ["dispatchId"])
 export class WorkflowStep {
@@ -365,6 +365,13 @@ export class WorkflowStep {
   /** A step of the clean-up, which runs after the run has ended, not of the run's main graph. */
   @Column({ type: "boolean", default: false })
   cleanup!: boolean;
+
+  /**
+   * The pass of its repeat group this step ran in, from 1; 0 for a step of the run itself. A
+   * group's step has a row per pass, and none is overwritten.
+   */
+  @Column({ type: "integer", default: 0 })
+  pass!: number;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;

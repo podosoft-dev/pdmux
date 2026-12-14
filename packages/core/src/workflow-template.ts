@@ -22,6 +22,19 @@ export interface TemplateContext {
 	nodes: Record<string, { output: unknown }>;
 	/** How the run ended: what a clean-up step reads (`CleanupEnd`); absent anywhere else. */
 	end?: Record<string, unknown>;
+	/** Each repeat group's pass under way (or the last one) and its most passes, by the group's node id. */
+	repeat?: Record<string, { pass: number; max: number }>;
+	/**
+	 * Steps whose missing outputs read as empty instead of refusing: for a step inside a repeat
+	 * group, the steps of its group. On the first pass the steps after it have not run yet, and
+	 * a step reads what the pass before left (`nodes.<id>.output` is the latest pass's).
+	 */
+	loose?: readonly string[];
+}
+
+/** Whether a missing `path` reads as empty in `context` (`TemplateContext.loose`). */
+function looseMiss(context: TemplateContext, path: readonly string[]): boolean {
+	return path[0] === 'nodes' && path[1] !== undefined && context.loose?.includes(path[1]) === true;
 }
 
 export type TemplateErrorCode = 'TEMPLATE_SYNTAX' | 'TEMPLATE_MISSING';
@@ -35,7 +48,7 @@ export type TemplatePathsResult =
 	| { ok: false; code: 'TEMPLATE_SYNTAX'; path: string; message: string };
 
 const SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;
-const ROOTS = new Set(['inputs', 'trigger', 'nodes', 'end']);
+const ROOTS = new Set(['inputs', 'trigger', 'nodes', 'end', 'repeat']);
 /** A template longer than this is not a template somebody wrote by hand. */
 const MAX_TEMPLATE = 64 * 1024;
 
@@ -62,10 +75,13 @@ function tokenize(text: string): { ok: true; tokens: Token[] } | { ok: false; ra
 		const segments = raw.split('.');
 		const [root, ...rest] = segments;
 		if (!root || !ROOTS.has(root) || rest.length === 0 || !segments.every((segment) => SEGMENT.test(segment))) {
-			return { ok: false, raw, message: 'A template names a path under inputs, trigger, nodes or end, and nothing else' };
+			return { ok: false, raw, message: 'A template names a path under inputs, trigger, nodes, repeat or end, and nothing else' };
 		}
 		if (root === 'nodes' && (rest.length < 2 || rest[1] !== 'output')) {
 			return { ok: false, raw, message: 'A node is named as nodes.<id>.output' };
+		}
+		if (root === 'repeat' && (rest.length !== 2 || (rest[1] !== 'pass' && rest[1] !== 'max'))) {
+			return { ok: false, raw, message: 'A repeat group is named as repeat.<id>.pass or repeat.<id>.max' };
 		}
 		tokens.push({ literal: '', path: segments, raw });
 		at = close + 2;
@@ -130,7 +146,7 @@ export function renderTemplate(
 		if (!token.path) continue;
 		const found = lookup(context, token.path);
 		if (!found.found) {
-			if (options.missing === 'empty') continue;
+			if (options.missing === 'empty' || looseMiss(context, token.path)) continue;
 			return { ok: false, code: 'TEMPLATE_MISSING', path: token.raw, message: `Nothing at ${token.raw}` };
 		}
 		out += encode(stringify(found.value));
@@ -156,6 +172,7 @@ export function renderJsonTemplate(value: unknown, context: TemplateContext): Js
 			const paths = templatePaths(value);
 			if (!paths.ok) return { ok: false, code: 'TEMPLATE_SYNTAX', path: paths.path, message: paths.message };
 			const found = lookup(context, paths.paths[0] ?? []);
+			if (!found.found && looseMiss(context, paths.paths[0] ?? [])) return { ok: true, value: null };
 			if (!found.found) return { ok: false, code: 'TEMPLATE_MISSING', path: whole[1], message: `Nothing at ${whole[1]}` };
 			return { ok: true, value: found.value === undefined ? null : found.value };
 		}

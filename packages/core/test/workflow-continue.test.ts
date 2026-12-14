@@ -56,7 +56,7 @@ describe('[TC-PDFLOW-074] continuing a closed run from a step', () => {
 			{ nodeId: 'report', status: 'failed' },
 		];
 		const result = plan(steps, 'tests');
-		expect(result).toEqual({ ok: true, carried: ['pick', 'launch', 'ask'], runs: ['tests', 'report', 'check', 'done', 'note'], confirm: false, sessionNode: 'pick' });
+		expect(result).toEqual({ ok: true, carried: ['pick', 'launch', 'ask'], runs: ['tests', 'report', 'check', 'done', 'note'], confirm: false, sessionNode: 'pick', passes: {} });
 	});
 
 	it('carries a failure the workflow went on from, with its output for the steps after it', () => {

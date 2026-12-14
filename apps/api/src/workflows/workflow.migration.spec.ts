@@ -7,6 +7,7 @@ import { AddWorkflowRunStartedViaKey1792660000000 } from "../migrations/17926600
 import { AddWorkflowRunContinue1792710000000 } from "../migrations/1792710000000-AddWorkflowRunContinue";
 import { AddWorkflowRunCleanup1792720000000 } from "../migrations/1792720000000-AddWorkflowRunCleanup";
 import { AddWorkflowRunHandedOver1792730000000 } from "../migrations/1792730000000-AddWorkflowRunHandedOver";
+import { AddWorkflowStepPass1792740000000 } from "../migrations/1792740000000-AddWorkflowStepPass";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 
 function recordingRunner(queries: string[]): QueryRunner {
@@ -36,8 +37,13 @@ describe("workflow migration", () => {
       .filter((index) => targets.includes(index.target))
       .map((index) => index.name)
       .sort();
-    const created = [...sql.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g)].map((match) => match[1]).sort();
-    expect(declared).toEqual(created);
+    // A later migration that moves a key counts too: the schema is all of them, in order.
+    const later: string[] = [];
+    await new AddWorkflowStepPass1792740000000().up(recordingRunner(later));
+    const all = [...queries, ...later].join("\n");
+    const created = new Set([...all.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g)].map((match) => match[1]));
+    for (const match of all.matchAll(/DROP INDEX "([^"]+)"/g)) created.delete(match[1]);
+    expect(declared).toEqual([...created].sort());
   });
 
   it("[TC-PDFLOW-004] gives the slot kind back and drops the dependent tables first", async () => {
@@ -122,5 +128,31 @@ describe("workflow migration", () => {
     expect(down[0]).toBe(`UPDATE "workflow_runs" SET "status" = 'cancelled' WHERE "status" = 'handed-over'`);
     expect(down.at(-1)).toContain(`'failed', 'cancelled'))`);
     expect(down.at(-1)).not.toContain("handed-over");
+  });
+
+  it("[TC-PDFLOW-126] keys a step by run, node and pass, with every existing row at pass 0, and gives each node its latest pass back", async () => {
+    const up: string[] = [];
+    await new AddWorkflowStepPass1792740000000().up(recordingRunner(up));
+    // ⚠ THE NEW KEY BEFORE THE OLD ONE GOES: the older code's inserts take pass 0 and still collide.
+    expect(up).toEqual([
+      'ALTER TABLE "workflow_steps" ADD COLUMN "pass" integer NOT NULL DEFAULT 0',
+      'CREATE UNIQUE INDEX "IDX_workflow_steps_run_node_pass" ON "workflow_steps" ("runId", "nodeId", "pass")',
+      'DROP INDEX "IDX_workflow_steps_run_node"',
+    ]);
+    const column = getMetadataArgsStorage().columns.find((entry) => entry.target === WorkflowStep && entry.propertyName === "pass")?.options;
+    expect(column).toMatchObject({ type: "integer", default: 0 });
+    const index = getMetadataArgsStorage().indices.find((entry) => entry.target === WorkflowStep && entry.name === "IDX_workflow_steps_run_node_pass");
+    expect(index).toMatchObject({ columns: ["runId", "nodeId", "pass"], unique: true });
+    expect(getMetadataArgsStorage().indices.some((entry) => entry.target === WorkflowStep && entry.name === "IDX_workflow_steps_run_node")).toBe(false);
+
+    const down: string[] = [];
+    await new AddWorkflowStepPass1792740000000().down(recordingRunner(down));
+    // The older key would refuse two passes of one node; the latest is the one its templates read.
+    expect(down[0]).toContain('"t"."pass" > "s"."pass"');
+    expect(down.slice(1)).toEqual([
+      'CREATE UNIQUE INDEX "IDX_workflow_steps_run_node" ON "workflow_steps" ("runId", "nodeId")',
+      'DROP INDEX "IDX_workflow_steps_run_node_pass"',
+      'ALTER TABLE "workflow_steps" DROP COLUMN "pass"',
+    ]);
   });
 });

@@ -1,4 +1,4 @@
-import { effectiveEdges, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
+import { effectiveEdges, REPEAT_TYPE, repeatBody, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 
 import { AppException } from "../common/app-exception";
@@ -56,9 +56,18 @@ export function approvalWeakening(given: Graph, changed: Graph): { reason: strin
   return null;
 }
 
-/** The graph as a run follows it: its drawn edges and those its default branches give. */
+/**
+ * The graph as a run follows it: its drawn edges, those its default branches give, and from each
+ * repeat group into the step every pass starts at. No edge is drawn there, and without it the
+ * steps in a group read as reached by nothing: a way past an approval inside one would go unseen.
+ */
 function followed(graph: Graph): Graph {
-  return { ...graph, edges: effectiveEdges(graph) };
+  const entries = graph.nodes.flatMap((node): WorkflowEdge[] => {
+    if (node.type !== REPEAT_TYPE) return [];
+    const entry = repeatBody(graph, node.id).entry;
+    return entry ? [{ id: `enter-${node.id}`, from: node.id, to: entry, when: "success" }] : [];
+  });
+  return { ...graph, edges: [...effectiveEdges(graph), ...entries] };
 }
 
 /** Refuses with the reason and the note every tool result shares. */

@@ -71,7 +71,7 @@
   import WorkflowCanvas from "#lib/workflows/components/workflow-canvas.svelte";
   import { takenDefaults } from "#lib/workflows/defaults.js";
   import { indexIssues } from "#lib/workflows/graph.js";
-  import { approvalOfStep, cleanupTone, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus } from "#lib/workflows/run-model.js";
+  import { approvalOfStep, cleanupTone, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus } from "#lib/workflows/run-model.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
   import type { WorkflowRunDetail } from "#lib/workflows/types.js";
   import { workflowError } from "#lib/workflows/wording.js";
@@ -169,7 +169,10 @@
     for (const node of definition?.nodes ?? []) {
       const state = states.get(node.id);
       if (!state && !changed.has(node.id)) continue;
+      // A repeat group's frame says which pass it is on, of how many.
+      const pass = repeatPassOf(latest.get(node.id));
       out.set(node.id, {
+        ...(pass ? { pass } : {}),
         status: state ? stepShownStatus(state.status, node.type) : null,
         elapsed: state?.elapsedMs == null ? null : formatElapsed(state.elapsedMs, copy.elapsed),
         changed: changed.has(node.id),

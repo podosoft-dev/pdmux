@@ -467,9 +467,10 @@ version's when it has none). An existing approval must:
    the approval must not be reachable without it in the new graph.
 
 A start approval must stay on. Both versions are compared as a run follows them: with
-the edges their default branches give (`effectiveEdges`, WORKFLOWS.md §2). A default for
+the edges their default branches give (`effectiveEdges`, WORKFLOWS.md §2), and from each
+repeat group into the step every pass starts at (WORKFLOWS.md §5.5). A default for
 every step's `failure`, or for an approval's own answer, is a way around or out that no
-line on the canvas shows. Reachability ignores an edge's `when`: a branch the run
+line on the canvas shows, and so is a line inside a group's frame that skips an approval in it. Reachability ignores an edge's `when`: a branch the run
 might not take is still a way around. That refuses more than it strictly has to, which
 is the side to err on. Adding approvals, and edges into one, is allowed: that puts more
 of the flow behind a gate.

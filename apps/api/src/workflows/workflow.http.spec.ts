@@ -394,3 +394,50 @@ describe("[TC-PDFLOW-099] default branches are saved, exported and imported with
     ]);
   });
 });
+
+describe("[TC-PDFLOW-130] a repeat group is saved, exported and imported with its steps, and checked when saved", () => {
+  const document = (extra: { nodes?: Record<string, unknown>[]; edges?: Record<string, unknown>[] } = {}): Record<string, unknown> => ({
+    schema: WORKFLOW_SCHEMA,
+    name: "Repeat",
+    inputs: [],
+    nodes: [
+      { id: "start", type: "trigger.manual", config: {}, position: at },
+      { id: "review", type: "repeat", config: { max: 3 }, position: at },
+      { id: "check", type: "approval", group: "review", config: { title: "Good?", options: [{ id: "ok", label: "OK" }, { id: "again", label: "Again" }] }, position: at },
+      { id: "person", type: "handoff", config: { message: "Look at it" }, position: at },
+      ...(extra.nodes ?? []),
+    ],
+    edges: [
+      { id: "e1", from: "start", to: "review", when: "success" },
+      { id: "e2", from: "check", to: "review", when: "again" },
+      { id: "e3", from: "review", to: "person", when: "exhausted" },
+      ...(extra.edges ?? []),
+    ],
+  });
+
+  it("gives the export back as imported, and refuses each limit with its own code", async () => {
+    const f = await fixture();
+    const imported = await f.handle("/workflows/import", JSON.stringify(document()));
+    expect(imported.status).toBe(201);
+    const { id } = (await imported.json()) as { id: string };
+    const exported = (await (await f.get(`/workflows/${id}/export`)).json()) as { nodes: Array<Record<string, unknown>>; edges: unknown[] };
+    expect(exported.nodes.find((node) => node.id === "check")).toMatchObject({ group: "review" });
+    expect(exported.nodes.find((node) => node.id === "review")).toMatchObject({ type: "repeat", config: { max: 3 } });
+    expect((await f.handle("/workflows/import", JSON.stringify(exported))).status).toBe(201);
+
+    const refusal = async (raw: Record<string, unknown>): Promise<string[]> => {
+      try {
+        await f.service.create(ORG, { id: "owner", name: "Owner", canManage: true }, raw);
+      } catch (error: unknown) {
+        return ((error as AppException).details as { issues: Array<{ code: string }> }).issues.map(({ code }) => code);
+      }
+      return [];
+    };
+    expect(await refusal(document({ edges: [{ id: "x1", from: "check", to: "person", when: "ok" }] }))).toContain("REPEAT_CROSSES_BORDER");
+    expect(await refusal(document({ nodes: [{ id: "inner", type: "repeat", group: "review", config: { max: 2 }, position: at }] }))).toContain("REPEAT_NESTED");
+    expect(await refusal(document({ nodes: [{ id: "tidy", type: "cleanup.start", config: {}, position: at }, { id: "loop", type: "repeat", config: { max: 2 }, position: at }, { id: "say", type: "notify", group: "loop", config: { title: "x" }, position: at }], edges: [{ id: "x1", from: "tidy", to: "loop", when: "success" }] }))).toContain("REPEAT_IN_CLEANUP");
+    const tooMany = document();
+    ((tooMany.nodes as Array<Record<string, unknown>>)[1] as { config: unknown }).config = { max: 11 };
+    expect(await refusal(tooMany)).toContain("FIELD_INVALID");
+  });
+});

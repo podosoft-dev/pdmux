@@ -5,7 +5,7 @@
  * Pure, so the rules are unit-tested without a browser; the run view, the status cards
  * and the approval inbox all read a run through these and never decide it twice.
  */
-import { approvalOptionLabel, approvalWords, HANDOFF_TYPE, handoffMessage, sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
+import { approvalOptionLabel, approvalWords, HANDOFF_TYPE, handoffMessage, REPEAT_TYPE, sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { ApprovalOption, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
 
@@ -48,10 +48,18 @@ export function stepShownStatus(status: string, nodeType: string | undefined): s
   return nodeType === HANDOFF_TYPE && status === "succeeded" ? "handed-over" : status;
 }
 
+/** A repeat group's pass and its most passes, from its step's output; null for any other step. */
+export function repeatPassOf(step: Pick<WorkflowStepView, "nodeType" | "output"> | undefined): { pass: number; max: number } | null {
+  if (step?.nodeType !== REPEAT_TYPE) return null;
+  const { pass, max } = step.output ?? {};
+  return typeof pass === "number" && typeof max === "number" && pass > 0 ? { pass, max } : null;
+}
+
 /** The newest step of each node — a retry or a second pass makes more than one. Steps arrive oldest first. */
 export function latestSteps(steps: readonly WorkflowStepView[]): Map<string, WorkflowStepView> {
   const latest = new Map<string, WorkflowStepView>();
-  for (const step of steps) latest.set(step.nodeId, step);
+  // A step in a repeat group has a row per pass: its card shows the latest pass, whatever the order.
+  for (const step of steps) if ((step.pass ?? 0) >= (latest.get(step.nodeId)?.pass ?? 0)) latest.set(step.nodeId, step);
   return latest;
 }
 

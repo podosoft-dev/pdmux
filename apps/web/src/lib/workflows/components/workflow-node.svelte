@@ -9,15 +9,22 @@
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
   import UserPenIcon from "@lucide/svelte/icons/user-pen";
   import SplitIcon from "@lucide/svelte/icons/split";
+  import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
+  import Trash2Icon from "@lucide/svelte/icons/trash-2";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
+  import { useCanvasActions } from "../canvas-context";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
-  import type { WorkflowFlowNode } from "../canvas-model";
+  import type { WorkflowCardNode } from "../canvas-model";
   import { nodeIcon } from "../node-icons";
   import { stepTone } from "../run-model";
   import StepStatus from "./step-status.svelte";
 
-  let { data, selected }: NodeProps<WorkflowFlowNode> = $props();
+  let { data, selected }: NodeProps<WorkflowCardNode> = $props();
   const i18n = getI18n();
+  const actions = useCanvasActions();
   const Icon = $derived(nodeIcon(data.type));
   // Under a named card, the type says what it is; an unnamed one already shows the type.
   const detail = $derived(data.summary || (data.title !== data.typeLabel ? data.typeLabel : ""));
@@ -68,6 +75,38 @@
         <SplitIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{data.inherited}</span><span class="sr-only">{said}</span>
       </span>
     {/if}
+    {#each data.again ?? [] as mark (mark.edgeId)}
+      <!--
+        A repeat group's "again": a return mark on the step, not a line back up to the frame,
+        which would run across the cards the frame holds. Editing, it is the line's own menu.
+      -->
+      {@const said = fmt(i18n.t.workflows.editor.againMark, { branch: mark.label })}
+      {#if actions.editable && !data.run}
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger>
+            {#snippet child({ props })}
+              <Button {...props} variant="outline" size="xs" class="nodrag tap-area h-5 max-w-24 shrink-0 gap-0.5 rounded-full px-1.5 text-2xs pointer-coarse:h-8" aria-label={said} title={said} data-testid="workflow-node-again" data-edge-id={mark.edgeId} data-when={mark.when}>
+                <RotateCcwIcon class="size-3" aria-hidden="true" /><span class="truncate">{mark.label}</span>
+              </Button>
+            {/snippet}
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content>
+            <DropdownMenu.Label>{i18n.t.workflows.editor.againWhen}</DropdownMenu.Label>
+            <DropdownMenu.RadioGroup value={mark.when} onValueChange={(value) => value && actions.setCondition(mark.edgeId, value)}>
+              {#each mark.conditions as option (option.id)}
+                <DropdownMenu.RadioItem value={option.id} data-testid="workflow-node-again-option" data-when={option.id}>{option.label}</DropdownMenu.RadioItem>
+              {/each}
+            </DropdownMenu.RadioGroup>
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item variant="destructive" onSelect={() => actions.removeEdge(mark.edgeId)} data-testid="workflow-node-again-delete"><PopupIcon icon={Trash2Icon} />{i18n.t.workflows.editor.againRemove}</DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Root>
+      {:else}
+        <span class="text-muted-foreground inline-flex max-w-24 shrink-0 items-center gap-0.5 text-2xs" title={said} data-testid="workflow-node-again" data-edge-id={mark.edgeId} data-when={mark.when}>
+          <RotateCcwIcon class="size-3.5 shrink-0" aria-hidden="true" /><span class="truncate" aria-hidden="true">{mark.label}</span><span class="sr-only">{said}</span>
+        </span>
+      {/if}
+    {/each}
     {#if data.problems > 0}
       <Badge variant="destructive" class="shrink-0" aria-label={fmt(i18n.t.workflows.editor.nodeProblems, { count: data.problems })} data-testid="workflow-node-problems">{data.problems}</Badge>
     {/if}

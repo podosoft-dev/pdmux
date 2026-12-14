@@ -73,20 +73,24 @@ whether a laptop should act on hosts unattended is a decision of its own.
   `DEFAULT_BAD_TARGET` (a trigger), `DEFAULT_CROSSES_CLEANUP`, and `DEFAULT_CYCLE` for a loop only
   the defaults close; a step only a default leads to is not an orphan. A definition without
   `defaults` reads exactly the edges it draws.
+- **Repeat groups** (§5.5) run some steps again: a `repeat` node is the frame, and each step in it
+  says `"group": "<its id>"`. No edge crosses the frame; an edge from a step inside to the frame
+  is that step's "again".
 - **Validation is all-or-nothing and per node.** `parseWorkflow` in `@pdmux/core` reports every
   problem with its path and node id: unknown node types and fields, cycles, orphans, a second
   trigger, an edge condition the node cannot produce, a template that names an input or node that
   is not there. A definition with any problem is not saved, and the API answers 400
   `WORKFLOW_INVALID` with the list in `details.issues`.
 - **Templates are path substitution, nothing else**: `{{ inputs.x }}`, `{{ trigger.body.x }}`,
-  `{{ nodes.<id>.output.y }}`, and in a clean-up step `{{ end.status }}` and the rest of §5.3. No expressions, no functions, no code. A path that does not resolve
+  `{{ nodes.<id>.output.y }}`, `{{ repeat.<id>.pass }}` and `{{ repeat.<id>.max }}` (§5.5), and in a
+  clean-up step `{{ end.status }}` and the rest of §5.3. No expressions, no functions, no code. A path that does not resolve
   is an error and the step does nothing.
 - **A host command is not a template.** `host.exec`'s `command` is fixed when the workflow is
   saved; only its arguments and working directory are filled in.
 - Saving a changed definition makes a new **version**. A run keeps the version it started with;
   export gives the saved document, and importing it gives the same definition.
 
-Limits: 100 nodes, 200 edges (default branches do not count), 32 inputs, 16 default branches for
+Limits: 100 nodes (the steps in repeat groups count), 200 edges (default branches do not count), 32 inputs, 16 default branches for
 every step and for each of at most 32 node types. Inputs are `string`, `text`, `number`, `boolean` or
 `select`. A schedule or webhook trigger needs a default for every required input, since nobody
 fills in a form for it.
@@ -116,6 +120,7 @@ fills in a form for it.
 | `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`; branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author` |
 | `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `status` (`from`, `to`), `comment` (`id`, `url`) |
 | `cleanup.start` | the clean-up's entry: what follows it runs after the run failed or was cancelled (§5.3). `when` is `failed`, `cancelled` or `both` (the default); `timeoutSec` bounds the whole clean-up (10 to 1800, 300 by default) | `status`, `code`, `message`, `nodeId`: how the run ended |
+| `repeat` | a frame around steps it runs again, up to `max` passes (1 to 10, required); the steps in it name it in their `group` (§5.5). It takes no `timeoutMs`, `retry` or `onError`: its steps have their own | `pass`, `max`; when it fails, also `nodeId`, the step inside that failed. Its branches are `done`, `exhausted` and any branch its steps leave without an edge |
 | `handoff` | ends the run as `handed-over`: a person takes the work on from here (§5.4). `message` (a template, up to 4000 characters) says what to do, and `localized` adds it in other languages (`{ ko: { message } }`), as an approval's words. Nothing follows it (`HANDOFF_IS_END`), it has no `onError`, and it is not a clean-up step | `message`, `localized`, `from`: the steps whose edges led there and the branch each took |
 
 An approval is read by whoever answers it, in their language. Its author writes the words once
@@ -631,6 +636,88 @@ and the run ends **`handed-over`**: neither a success nor a failure.
   colour, and the run's page shows the message, the steps that led there and the session to open.
   The MCP run tools say `handed-over`.
 
+### 5.5 Running steps again: repeat groups
+
+A plan that a person sends back, a check that has to pass before the run goes on: some steps run
+again, a few times at most. A **`repeat`** node holds them in a frame and runs them in passes.
+
+- **The definition.** The group is `{ "id": "review", "type": "repeat", "config": { "max": 3 } }`
+  and each step inside names it: `"group": "review"`. `max` is 1 to 10 and required; the engine
+  reads it again when the group starts. The **entry** is the one step inside that no step inside
+  leads to: every pass starts there, and the group is entered only through its own node.
+- **No edge crosses the frame**, in either direction (`REPEAT_CROSSES_BORDER`), and no default leads
+  into it. Edges go into and out of the `repeat` node. An edge from a step inside to the `repeat`
+  node is **"again"**: it is the only way back in a workflow, so no loop runs without a step choosing
+  it (`CYCLE` still refuses any other).
+- **How a pass ends.** When a step takes "again" and passes remain, the next pass starts at the
+  entry; on the last pass the group ends **`exhausted`**. When a pass runs its course with nothing
+  left to run and no "again", the group ends **`done`**. A pass that ends waits for its steps still
+  running. A branch a step inside takes without an edge for it (`failure`, `waiting`, `intervened`,
+  `interrupted`, an approval's answer) ends the group **with that branch**, so the group's own edges
+  decide, and then the workflow's defaults (§2): one `defaults.any.failure` covers steps inside and
+  outside a group. Steps inside take no default themselves. With neither, the group fails as that
+  step would: its code, the message `"<step>: <message>"`, and `nodeId` in its output.
+- **Rows.** Every pass keeps its own steps: a step row has a `pass` (1 to `max`; 0 for the run's own
+  steps), and a step is unique per run, node and pass. Nothing is overwritten.
+- **Templates.** `{{ repeat.<id>.pass }}` and `{{ repeat.<id>.max }}` read the group's pass inside it
+  and after it (`TEMPLATE_UNKNOWN_REPEAT` anywhere else). `{{ nodes.<id>.output }}` is the latest row,
+  so inside a loop it is the previous pass's output until the step runs again; a step inside that
+  reads a step of its own group that has not run yet in any pass reads empty, not an error.
+- **Changing a run.** Retry and skip act on the row they name: trying again or passing over a step
+  inside reopens its group in the same pass, and a group is not tried again itself. Continuing an
+  ended run from a step inside a group (§5.2) restarts that group's current pass at its entry and
+  carries the run's own steps and the passes before; continuing from the group itself runs it from
+  its first pass. Cancel, hand-over, pause and the clean-up treat a step inside as any running step.
+- **Limits.** No group inside a group (`REPEAT_NESTED`), no group in the clean-up
+  (`REPEAT_IN_CLEANUP`), no trigger or clean-up entry inside one (`REPEAT_BAD_STEP`), at least one step
+  inside (`REPEAT_EMPTY`) and one entry (`REPEAT_ENTRY`).
+- **On screen.** The editor draws the group as a frame with its steps inside; *Tidy up* lays them out
+  in the frame and keeps the rest off it. "Again" is not drawn as a line back up across the cards:
+  the step it leaves from carries a small return mark, whose menu changes its branch or removes it.
+  A step added after an empty group, or after a step inside one, goes inside. The group's panel
+  holds the most passes. On a run, the frame says "Pass n of N", the cards show the latest pass, and
+  each timeline line names its pass.
+
+**Worked example: review a plan up to three times, then go on or hand over.** The plan is written,
+a person reads it, and "Revise" starts the next pass with the person's last answer in hand. After
+"Go on" the run builds; after three revisions a person takes it over.
+
+```json
+{
+  "schema": "pdmux.workflow/v1",
+  "name": "Review a plan",
+  "inputs": [],
+  "nodes": [
+    { "id": "start", "type": "trigger.manual", "config": {}, "position": { "x": 0, "y": 0 } },
+    { "id": "pick", "type": "session.pick", "config": { "want": "idle", "program": "claude" }, "position": { "x": 0, "y": 128 } },
+    { "id": "review", "type": "repeat", "config": { "max": 3 }, "position": { "x": -16, "y": 256 } },
+    { "id": "plan", "type": "agent.prompt", "group": "review",
+      "config": { "session": "pick", "text": "Write the plan (pass {{ repeat.review.pass }} of {{ repeat.review.max }}). Last answer: {{ nodes.check.output.decision }}" },
+      "position": { "x": 0, "y": 296 } },
+    { "id": "wait", "type": "agent.wait", "group": "review", "config": { "session": "pick" }, "position": { "x": 0, "y": 424 } },
+    { "id": "check", "type": "approval", "group": "review",
+      "config": { "title": "Is the plan good?", "options": [{ "id": "ok", "label": "Go on" }, { "id": "revise", "label": "Revise" }] },
+      "position": { "x": 0, "y": 552 } },
+    { "id": "build", "type": "agent.prompt", "config": { "session": "pick", "text": "Carry out the plan." }, "position": { "x": 0, "y": 744 } },
+    { "id": "person", "type": "handoff", "config": { "message": "Three passes did not settle the plan." }, "position": { "x": 288, "y": 744 } }
+  ],
+  "edges": [
+    { "id": "e1", "from": "start", "to": "pick", "when": "success" },
+    { "id": "e2", "from": "pick", "to": "review", "when": "success" },
+    { "id": "e3", "from": "plan", "to": "wait", "when": "success" },
+    { "id": "e4", "from": "wait", "to": "check", "when": "idle" },
+    { "id": "e5", "from": "check", "to": "review", "when": "revise" },
+    { "id": "e6", "from": "review", "to": "build", "when": "done" },
+    { "id": "e7", "from": "review", "to": "person", "when": "exhausted" }
+  ],
+  "defaults": { "any": { "failure": "person" } }
+}
+```
+
+On the first pass `{{ nodes.check.output.decision }}` reads empty; on the second it is `revise`.
+"Go on" leaves the pass with nothing left to run, so the group ends `done` and the run builds. A
+failure anywhere, inside the group or out, reaches the hand-over through the one default.
+
 ## 6. Safety
 
 - **Authority is read again at every step.** A run records its owner's tier on the MCP ladder
@@ -754,7 +841,7 @@ answers held in the API process.
 |---|---|
 | `/workflows` — list | every workflow, its trigger, switch, last run and the day's counts; the template gallery and import (one page header; the runs in progress are its `?tab=status` view) |
 | `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
-| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections. *Tidy up* stands the main path in one column (from the trigger, each step follows plain success or its node's first branch: an approval's first answer, `found`, `true`, `idle`) and puts every other step to its right, in the first column whose lane is free down to it. Lines run at right angles and turn only in the gaps between rows, and a card in the way is gone around; a `failure` line is dashed. Default branches (§2) are not drawn: a step that takes one shows a small mark with the count, its panel lists each branch with where it goes and whether every step's default or its type's gave it, and the settings tab edits them as rows (which steps, branch, where to); the tidy-up places a step only a default leads to below the steps that take it. A clean-up (§5.3) is laid out on its own, in a column two gaps right of the main graph, with dashed cards; the add menu offers its entry until there is one, and after a clean-up step lists only the kinds a clean-up runs. A graph too tall to read whole opens at 75% from its top; the fit button shows all of it. Since the 2026-12 redesign the editor has one 48 px header row (back, title, state, tabs, notices as chips, actions), the graph's own tools float on the canvas, and a node's settings open in a panel that docks beside the graph (400 px on a wide screen, under it on a phone) instead of covering it; from 1200 px a column of the workflows sits beside the editor |
+| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections. *Tidy up* stands the main path in one column (from the trigger, each step follows plain success or its node's first branch: an approval's first answer, `found`, `true`, `idle`) and puts every other step to its right, in the first column whose lane is free down to it. Lines run at right angles and turn only in the gaps between rows, and a card in the way is gone around; a `failure` line is dashed. Default branches (§2) are not drawn: a step that takes one shows a small mark with the count, its panel lists each branch with where it goes and whether every step's default or its type's gave it, and the settings tab edits them as rows (which steps, branch, where to); the tidy-up places a step only a default leads to below the steps that take it. A repeat group (§5.5) is a frame with its steps inside, and "again" is a return mark on the step it leaves from, not a line. A clean-up (§5.3) is laid out on its own, in a column two gaps right of the main graph, with dashed cards; the add menu offers its entry until there is one, and after a clean-up step lists only the kinds a clean-up runs. A graph too tall to read whole opens at 75% from its top; the fit button shows all of it. Since the 2026-12 redesign the editor has one 48 px header row (back, title, state, tabs, notices as chips, actions), the graph's own tools float on the canvas, and a node's settings open in a panel that docks beside the graph (400 px on a wide screen, under it on a phone) instead of covering it; from 1200 px a column of the workflows sits beside the editor |
 | Settings → AI programs | the built-in and the organization's programs, what each can be asked for, and add, change and delete for administrators ([AUTOMATION.md](AUTOMATION.md) §2.1) |
 | Settings → Connections | the organization's HTTP connections: name, base URL, methods, header names; add, change and delete for administrators. A saved header value is never shown |
 | `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first. The page leads with what asks for a person (the questions, the step in focus); the graph is a 320 px card beside them on a wide screen that can be widened, and last in one column on a phone. A default branch the run took is drawn on its graph as a dotted line, routed around the cards like the rest, with its label saying it is the default; the defaults it did not take are not drawn. A clean-up (§5.3) is its own group under the timeline, with its steps and one outcome word, coloured only when it failed or ran out of time, and an outline button that stops it while it runs, asked first; the run's own timeline leaves its steps out |

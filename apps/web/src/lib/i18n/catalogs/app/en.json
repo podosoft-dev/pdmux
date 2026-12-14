@@ -1907,7 +1907,13 @@
       "stateOn": "On",
       "stateOff": "Off",
       "readOnlyChip": "Read only",
-      "cleanupOnly": "After a clean-up step, only the steps a clean-up can run."
+      "cleanupOnly": "After a clean-up step, only the steps a clean-up can run.",
+      "againMark": "Goes back to the start of its group: {branch}",
+      "againWhen": "Go again when",
+      "againRemove": "Stop going again",
+      "repeatMax": "Most passes: {count}",
+      "repeatEmpty": "Select this frame and add a step: it goes inside.",
+      "repeatOnly": "Inside a repeat group: any step but a trigger, a clean-up or another group."
     },
     "sheet": {
       "name": "Name",
@@ -1990,7 +1996,8 @@
     "fieldHints": {
       "keepFree": "Counts only sessions that allow automated input and are free right now. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. Sessions that do not allow automated input are never picked and never counted.",
       "readOnly": "A run that did nothing but this step sends no started or succeeded notice. A failure still notifies.",
-      "choices": "The coding CLI answers with one of these IDs; each ID is a branch you connect to a next step. An ID is lowercase letters, digits and dashes. The label is what the graph shows; left empty, it shows the ID."
+      "choices": "The coding CLI answers with one of these IDs; each ID is a branch you connect to a next step. An ID is lowercase letters, digits and dashes. The label is what the graph shows; left empty, it shows the ID.",
+      "max": "1 to 10. A step that asks to go again on the last pass ends the group as out of passes."
     },
     "fields": {
       "cron": "Schedule (cron)",
@@ -2049,7 +2056,8 @@
       "status": "Status",
       "comment": "Comment",
       "prompt": "What to ask",
-      "choices": "Answers it may choose"
+      "choices": "Answers it may choose",
+      "max": "Most passes"
     },
     "values": {
       "want": {
@@ -2126,7 +2134,9 @@
       "true": "If true",
       "false": "If false",
       "found": "When found",
-      "none": "When there is none"
+      "none": "When there is none",
+      "done": "When done",
+      "exhausted": "When out of passes"
     },
     "nodeTypes": {
       "trigger.manual": {
@@ -2216,6 +2226,10 @@
       "cleanup.start": {
         "label": "Clean-up",
         "description": "Runs its own steps after the run failed or was cancelled."
+      },
+      "repeat": {
+        "label": "Repeat",
+        "description": "Runs the steps in its frame again, up to the most passes you set. An edge from a step inside back to the frame starts the next pass."
       }
     },
     "issues": {
@@ -2269,7 +2283,15 @@
       "DEFAULT_CYCLE": "The default branches make a loop. A workflow only runs forward.",
       "CLEANUP_HOST_REQUIRED": "A command in the clean-up names its host.",
       "TEMPLATE_END_OUTSIDE_CLEANUP": "Only a clean-up step can read how the run ended (end).",
-      "TEMPLATE_UNKNOWN_END": "How the run ended has status, code, message and nodeId only."
+      "TEMPLATE_UNKNOWN_END": "How the run ended has status, code, message and nodeId only.",
+      "REPEAT_CROSSES_BORDER": "No connection crosses a repeat group's frame. Connect to the group itself, or to a step in the same frame.",
+      "REPEAT_UNKNOWN_GROUP": "The group it names is not a repeat group in this workflow.",
+      "REPEAT_NESTED": "A repeat group cannot go inside another group.",
+      "REPEAT_BAD_STEP": "A trigger or a clean-up cannot go inside a repeat group.",
+      "REPEAT_EMPTY": "A repeat group needs at least one step inside.",
+      "REPEAT_ENTRY": "A repeat group starts every pass at one step: exactly one step inside must have nothing inside leading to it.",
+      "REPEAT_IN_CLEANUP": "A clean-up cannot run a repeat group.",
+      "TEMPLATE_UNKNOWN_REPEAT": "A repeat group's pass is read only inside the group or after it."
     },
     "settings": {
       "general": "General",
@@ -2538,7 +2560,9 @@
         "stopTitle": "Stop the clean-up?",
         "stopWarning": "Clean-up steps that have not started will not run, and a step in progress is stopped. The run's own result does not change.",
         "stopped": "The clean-up was stopped."
-      }
+      },
+      "passOf": "Pass {pass} of {max}",
+      "passLabel": "Pass {pass}"
     },
     "session": {
       "view": "View terminal",

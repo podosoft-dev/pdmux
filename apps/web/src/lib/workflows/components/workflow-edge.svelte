@@ -21,6 +21,7 @@
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { BaseEdge, EdgeLabel, getBezierPath, type EdgeProps } from "@xyflow/svelte";
   import { CLEANUP_STEP_TYPES } from "@pdmux/core";
+  import { REPEAT_STEP_TYPES } from "../graph";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
@@ -106,7 +107,7 @@
           {/snippet}
         </Popover.Trigger>
         <Popover.Content class="w-72 p-1 max-h-[min(60dvh,var(--bits-popover-content-available-height))] overflow-y-auto" data-testid="workflow-edge-insert-menu">
-          <NodePalette triggers={false} ends={false} only={data?.cleanup ? CLEANUP_STEP_TYPES : null} onPick={(type) => { inserting = false; actions.insert(id, type); }} />
+          <NodePalette triggers={false} ends={false} only={data?.cleanup ? CLEANUP_STEP_TYPES : data?.inside ? REPEAT_STEP_TYPES : null} note={data?.inside ? "repeat" : "cleanup"} onPick={(type) => { inserting = false; actions.insert(id, type); }} />
         </Popover.Content>
       </Popover.Root>
     {/if}

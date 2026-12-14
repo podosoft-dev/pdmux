@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { In, IsNull, LessThan, MoreThan, type QueryDeepPartialEntity, type Repository } from "typeorm";
+import { In, IsNull, LessThan, MoreThan, Not, type QueryDeepPartialEntity, type Repository } from "typeorm";
 
 import {
   aiStartBlocked,
@@ -12,6 +12,7 @@ import {
   cleanupRunsAfter,
   compareCondition,
   connectionRequestUrl,
+  continueCarriesStep,
   followedEdges,
   HANDOFF_TYPE,
   hasBranchEdge,
@@ -21,6 +22,11 @@ import {
   planRunContinue,
   renderJsonTemplate,
   renderTemplate,
+  REPEAT_PASSES,
+  REPEAT_TYPE,
+  repeatBody,
+  repeatFrontier,
+  repeatPasses,
   resolveInputs,
   sessionNodeOf,
   stepHasStarted,
@@ -766,7 +772,7 @@ export class WorkflowEngine {
     startedViaKeyId?: string | null;
   }): Promise<WorkflowRun> {
     const { from, workflow } = input;
-    const { definition, steps, preview } = await this.continuePlan(from, input.nodeId);
+    const { definition, preview, kept } = await this.continuePlan(from, input.nodeId);
     if (preview.confirm && !input.confirm) {
       throw new AppException("CONTINUE_CONFIRM_REQUIRED", `${input.nodeId} types into a session or starts a program there; continue again with confirm: true`, 400, {
         nodeId: input.nodeId,
@@ -774,8 +780,7 @@ export class WorkflowEngine {
         ...(preview.session ? { session: preview.session } : {}),
       });
     }
-    const carried = new Set(preview.carried);
-    const leases = await this.leaseCarried(from, steps.filter((step) => carried.has(step.nodeId)));
+    const leases = await this.leaseCarried(from, kept);
     const id = randomUUID();
     const row: Partial<WorkflowRun> = {
       id,
@@ -811,7 +816,6 @@ export class WorkflowEngine {
     try {
       await this.repos.runs.manager.transaction(async (manager) => {
         await manager.getRepository(this.repos.runs.target).insert(row as QueryDeepPartialEntity<WorkflowRun>);
-        const kept = steps.filter((step) => carried.has(step.nodeId));
         for (const [index, step] of kept.entries()) {
           const lease = leases.find((candidate) => candidate.stepId === step.id);
           await manager.getRepository(this.repos.steps.target).insert(stepPatch({
@@ -835,6 +839,7 @@ export class WorkflowEngine {
             dispatchId: step.dispatchId,
             decision: step.decision,
             carriedFromRunId: from.id,
+            pass: step.pass,
             startedAt: step.startedAt,
             finishedAt: step.finishedAt,
             // In the order the old run made them, before anything the new run makes.
@@ -857,7 +862,7 @@ export class WorkflowEngine {
     return (await this.continuePlan(from, nodeId)).preview;
   }
 
-  private async continuePlan(from: WorkflowRun, nodeId: string): Promise<{ definition: WorkflowDefinition; steps: WorkflowStep[]; preview: ContinuePreview }> {
+  private async continuePlan(from: WorkflowRun, nodeId: string): Promise<{ definition: WorkflowDefinition; steps: WorkflowStep[]; preview: ContinuePreview; kept: WorkflowStep[] }> {
     if (!FINAL_RUN.includes(from.status)) throw new AppException("RUN_NOT_FINISHED", "Only a run that has ended can be continued", 409, { status: from.status });
     // Its clean-up may be resetting what the continued run would build on.
     if (from.cleanupStatus === "running") throw new AppException("CLEANUP_RUNNING", "This run's clean-up is still running; continue it once the clean-up has ended", 409);
@@ -874,6 +879,8 @@ export class WorkflowEngine {
       definition,
       steps,
       preview: { nodeId, nodeType: node?.type ?? "", carried: plan.carried, runs: plan.runs, confirm: plan.confirm, session },
+      // The rows taken over: the run's own the plan carries, and each kept pass of a repeat group.
+      kept: steps.filter((step) => !step.cleanup && continueCarriesStep(definition, plan, step)),
     };
   }
 
@@ -1082,7 +1089,7 @@ export class WorkflowEngine {
     const run = await this.repos.runs.findOne({ where: { id: runId } });
     if (!run || run.status !== "running") return;
     const { definition } = await this.runDefinition(run);
-    const steps = await this.repos.steps.find({ where: { runId } });
+    let steps = await this.repos.steps.find({ where: { runId } });
     // ⚠ A HAND-OVER ENDS THE RUN WHERE IT STANDS. Branches still under way stop as on a cancel,
     // but the sessions go back untouched: no interrupt, whatever the workflow's onCancel says.
     // It is the end a path chose, so it comes before a failure another branch left unhandled.
@@ -1091,12 +1098,13 @@ export class WorkflowEngine {
       await this.finishRun(run, "handed-over", null, null, undefined, handed.nodeId);
       return;
     }
-    const states = new Map<string, StepState>();
-    for (const step of steps) states.set(step.nodeId, { phase: phaseOf(step.status), branch: step.branch });
+    // A repeat group's pass moves on first; a group that ended is settled for the frontier below.
+    if (await this.advanceGroups(run, definition, steps)) steps = await this.repos.steps.find({ where: { runId } });
+    const states = ownStates(steps);
     const frontier = workflowFrontier(definition, states);
     const failed = frontier.unhandled[0];
     if (failed !== undefined) {
-      const step = steps.find((candidate) => candidate.nodeId === failed);
+      const step = steps.find((candidate) => candidate.nodeId === failed && candidate.pass === 0);
       await this.finishRun(run, "failed", step?.code ?? "STEP_FAILED", `${failed}: ${step?.message ?? "failed"}`, undefined, failed);
       return;
     }
@@ -1115,6 +1123,72 @@ export class WorkflowEngine {
       if (created) await this.wake(created);
     }
     if (frontier.complete) await this.finishRun(run, "succeeded", null, null);
+  }
+
+  /**
+   * Moves each repeat group under way on (`repeatFrontier`): the next steps of its pass, its
+   * next pass, or its end. Says whether a group ended, which the run's frontier then reads.
+   *
+   * ⚠ EVERY PASS HAS ROWS OF ITS OWN. The pass a group is on is the highest any of its steps
+   * ran in, so a pass starts once: its entry's insert is unique per run, node and pass.
+   */
+  private async advanceGroups(run: WorkflowRun, definition: WorkflowDefinition, steps: readonly WorkflowStep[]): Promise<boolean> {
+    let ended = false;
+    for (const group of steps) {
+      if (group.pass !== 0 || group.cleanup || group.nodeType !== REPEAT_TYPE || (group.status !== "waiting" && group.status !== "running")) continue;
+      const node = definition.nodes.find((candidate) => candidate.id === group.nodeId);
+      const max = node ? repeatPasses(node.config) : null;
+      // Its own step job refuses a group it cannot run, and starts the first pass.
+      if (!node || max === null) continue;
+      const inside = insideOf(definition, node.id);
+      const pass = passOf(steps, inside);
+      if (pass === 0) continue;
+      const frontier = repeatFrontier(definition, node.id, passStates(steps, inside, pass), pass, max);
+      for (const nodeId of frontier.ready) {
+        const inner = definition.nodes.find((candidate) => candidate.id === nodeId);
+        if (!inner) continue;
+        const created = await this.insertStep(run, inner, { status: "queued", pass });
+        if (created) await this.wake(created);
+      }
+      const end = frontier.end;
+      if (!end) continue;
+      if (end.kind === "again") {
+        await this.startPass(run, definition, node, group, pass + 1, max);
+        continue;
+      }
+      // A failure the steps inside left: the group fails as that step did, and says which.
+      const failed = end.kind === "failed" ? steps.find((step) => step.pass === pass && step.nodeId === end.nodeId) : undefined;
+      const moved = await this.repos.steps.update(
+        { id: group.id, status: In(["waiting", "running"]) },
+        stepPatch({
+          status: end.kind === "failed" ? "failed" : "succeeded",
+          branch: end.kind === "succeeded" ? end.branch : null,
+          output: { pass, max, ...(end.kind === "failed" ? { nodeId: end.nodeId } : {}) },
+          code: end.kind === "failed" ? (failed?.code ?? "STEP_FAILED") : null,
+          message: end.kind === "failed" ? `${end.nodeId}: ${failed?.message ?? "failed"}`.slice(0, 512) : null,
+          finishedAt: this.date(),
+          wakeKind: null,
+          wakeKey: null,
+          updatedAt: this.date(),
+        }),
+      );
+      if (moved.affected) ended = true;
+    }
+    if (ended) this.changed(run.organizationId);
+    return ended;
+  }
+
+  /** Starts pass `pass` of a repeat group at its entry, once. */
+  private async startPass(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, group: WorkflowStep, pass: number, max: number): Promise<string | null> {
+    const entryId = repeatBody(definition, node.id).entry;
+    const entry = definition.nodes.find((candidate) => candidate.id === entryId);
+    if (!entry) return null;
+    const created = await this.insertStep(run, entry, { status: "queued", pass });
+    if (!created) return null;
+    await this.repos.steps.update({ id: group.id, status: In(["waiting", "running"]) }, stepPatch({ output: { pass, max }, updatedAt: this.date() }));
+    this.changed(run.organizationId);
+    await this.wake(created);
+    return created;
   }
 
   /**
@@ -1391,10 +1465,15 @@ export class WorkflowEngine {
    * is done (`continue`); still asking is refused; only a plain shell starts it again.
    */
   async retryStep(run: WorkflowRun, step: WorkflowStep, expected: number, by: RunActor): Promise<{ run: WorkflowRun; outcome: "retried" | "continued" }> {
+    // A group runs again through the step inside it that failed; skipping the group goes past it.
+    if (step.nodeType === REPEAT_TYPE) {
+      throw new AppException("STEP_NOT_RETRYABLE", "A repeat group is tried again through the step inside it that failed", 409, { revision: run.revision });
+    }
     const steps = await this.expectRecoverable(run, step, expected);
     const resumed = step.nodeType === "agent.start" && step.dispatchId ? await this.startedCli(run, step) : null;
     const action = resumed ? "continue" : "retry";
     await this.reopen(run, steps, expected, by, { action, nodeId: step.nodeId });
+    await this.reopenGroup(steps, step);
     if (resumed) {
       await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
         status: "succeeded", output: { ...resumed, continuedBy: by.name.slice(0, 255) }, code: null, message: null, finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date(),
@@ -1414,6 +1493,7 @@ export class WorkflowEngine {
   async skipStep(run: WorkflowRun, step: WorkflowStep, expected: number, by: RunActor): Promise<WorkflowRun> {
     const steps = await this.expectRecoverable(run, step, expected);
     await this.reopen(run, steps, expected, by, { action: "skip", nodeId: step.nodeId });
+    await this.reopenGroup(steps, step);
     await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
       status: "skipped", branch: null, code: "SKIPPED_BY_PERSON", message: `Skipped by ${by.name}`.slice(0, 512), finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date(),
     }));
@@ -1475,8 +1555,10 @@ export class WorkflowEngine {
     if (run.status === "needs-attention" && step.status === "needs-attention") return steps;
     if (run.status === "failed" && step.status === "failed") {
       const { definition } = await this.runDefinition(run);
-      const states = new Map(steps.map((candidate) => [candidate.nodeId, { phase: phaseOf(candidate.status), branch: candidate.branch }] as const));
-      if (workflowFrontier(definition, states).unhandled.includes(step.nodeId)) {
+      // Inside a repeat group, the step whose failure its group took on, in the pass it failed in.
+      const group = step.pass > 0 ? steps.find((candidate) => candidate.pass === 0 && candidate.nodeType === REPEAT_TYPE && candidate.output?.nodeId === step.nodeId && candidate.output?.pass === step.pass) : undefined;
+      const stopped = step.pass > 0 ? group?.status === "failed" ? group.nodeId : null : step.nodeId;
+      if (stopped !== null && workflowFrontier(definition, ownStates(steps)).unhandled.includes(stopped)) {
         // A branch the failure cut off may have sent something; opening the run would leave it cancelled half-way.
         if (steps.some((candidate) => candidate.code === "RUN_ENDED")) {
           throw new AppException("RUN_NOT_RESUMABLE", "Other steps were stopped when this run failed; start a new run instead", 409, { revision: run.revision });
@@ -1485,6 +1567,20 @@ export class WorkflowEngine {
       }
     }
     throw new AppException("STEP_NOT_RETRYABLE", "Only a step that stopped the run can be tried again or skipped", 409, { revision: run.revision });
+  }
+
+  /**
+   * A step inside a repeat group is tried again or passed over: its group, which failed with it,
+   * is under way again in the same pass.
+   */
+  private async reopenGroup(steps: readonly WorkflowStep[], step: WorkflowStep): Promise<void> {
+    if (step.pass === 0) return;
+    const group = steps.find((candidate) => candidate.pass === 0 && candidate.nodeType === REPEAT_TYPE && candidate.status === "failed" && candidate.output?.nodeId === step.nodeId && candidate.output?.pass === step.pass);
+    if (!group) return;
+    const { nodeId: _, ...output } = group.output ?? {};
+    await this.repos.steps.update({ id: group.id, status: "failed" }, stepPatch({
+      status: "waiting", wakeKind: "group", output, code: null, message: null, finishedAt: null, updatedAt: this.date(),
+    }));
   }
 
   /** The run goes back to running at the next revision; a failed one takes its sessions again first. */
@@ -1595,7 +1691,7 @@ export class WorkflowEngine {
     // since the advance that made it. One that is no longer next goes away. Nobody changes an
     // ended run, so a clean-up step is always still next.
     const first = !stepHasStarted(step);
-    if (!cleanup && first && !(node && this.stillAhead(definition, await this.repos.steps.find({ where: { runId: run.id } }), step.nodeId))) {
+    if (!cleanup && first && !(node && this.stillAhead(definition, await this.repos.steps.find({ where: { runId: run.id } }), step))) {
       await this.retire(run, step);
       return;
     }
@@ -1644,11 +1740,19 @@ export class WorkflowEngine {
     await this.apply(run, node, claimed, result);
   }
 
-  /** Whether `nodeId` would be ready now if its step had not been made yet. */
-  private stillAhead(definition: WorkflowDefinition, steps: readonly WorkflowStep[], nodeId: string): boolean {
-    const states = new Map<string, StepState>();
-    for (const step of steps) if (step.nodeId !== nodeId) states.set(step.nodeId, { phase: phaseOf(step.status), branch: step.branch });
-    return workflowFrontier(definition, states).ready.includes(nodeId);
+  /**
+   * Whether `step` would be ready now if it had not been made yet. A step inside a repeat group
+   * is ready in its pass while its group is under way; once the pass has an end, nothing more
+   * starts in it.
+   */
+  private stillAhead(definition: WorkflowDefinition, steps: readonly WorkflowStep[], step: WorkflowStep): boolean {
+    if (step.pass === 0) return workflowFrontier(definition, ownStates(steps, step.nodeId)).ready.includes(step.nodeId);
+    const groupId = definition.nodes.find((candidate) => candidate.id === step.nodeId)?.group;
+    const node = definition.nodes.find((candidate) => candidate.id === groupId);
+    const group = steps.find((candidate) => candidate.pass === 0 && candidate.nodeId === groupId && !candidate.cleanup);
+    const max = node ? repeatPasses(node.config) : null;
+    if (!node || !group || max === null || !ACTIVE_STEP.includes(group.status)) return false;
+    return repeatFrontier(definition, node.id, passStates(steps, insideOf(definition, node.id), step.pass, step.nodeId), step.pass, max).ready.includes(step.nodeId);
   }
 
   private async markStarted(run: WorkflowRun): Promise<boolean> {
@@ -1729,6 +1833,8 @@ export class WorkflowEngine {
         return this.delay(node, step);
       case HANDOFF_TYPE:
         return this.handoff(run, definition, node);
+      case REPEAT_TYPE:
+        return this.repeat(run, definition, node);
       case "http.request":
         return this.httpRequest(run, node, step);
       case "issue.find":
@@ -1746,12 +1852,26 @@ export class WorkflowEngine {
   private async context(run: WorkflowRun): Promise<TemplateContext> {
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
     const nodes: TemplateContext["nodes"] = {};
-    for (const step of steps) {
+    // A step inside a repeat group has a row per pass: the latest that finished is the one read.
+    for (const step of [...steps].sort((a, b) => a.pass - b.pass)) {
       if (step.status === "succeeded" || step.status === "failed" || step.status === "skipped") nodes[step.nodeId] = { output: step.output ?? {} };
     }
     // How the run ended, which only its clean-up reads: recorded on the clean-up's entry step.
     const end = steps.find((step) => step.cleanup && step.nodeType === CLEANUP_ENTRY_TYPE)?.output;
-    return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}) };
+    const groups = steps.filter((step) => step.pass === 0 && !step.cleanup && step.nodeType === REPEAT_TYPE);
+    if (groups.length === 0) return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}) };
+    const { definition } = await this.runDefinition(run);
+    const repeat: NonNullable<TemplateContext["repeat"]> = {};
+    const loose: string[] = [];
+    for (const group of groups) {
+      const node = definition.nodes.find((candidate) => candidate.id === group.nodeId);
+      const inside = insideOf(definition, group.nodeId);
+      repeat[group.nodeId] = { pass: passOf(steps, inside), max: (node && repeatPasses(node.config)) ?? 0 };
+      // ⚠ ONLY A STEP INSIDE READS A GROUP UNDER WAY (the save check holds every other one to
+      // what ran before it), so its steps that have not run yet read as empty, not as missing.
+      if (ACTIVE_STEP.includes(group.status)) loose.push(...inside);
+    }
+    return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}) };
   }
 
   private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error"): Promise<{ ok: true; value: string } | { ok: false; result: StepResult }> {
@@ -2619,6 +2739,31 @@ export class WorkflowEngine {
     return done("succeeded", { output: { message: message.value, ...(localized.value ? { localized: localized.value } : {}), from } });
   }
 
+  /**
+   * A repeat group's own step: it starts the group's first pass (in a continued run, the pass
+   * after those carried over) and waits; `advanceGroups` moves its passes on and ends it.
+   *
+   * ⚠ THE MOST PASSES ARE READ AGAIN HERE. A definition is checked when it is saved; a run of
+   * one stored before the check existed, or edited since, still runs no more than ten.
+   */
+  private async repeat(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<StepResult> {
+    const max = repeatPasses(node.config);
+    if (max === null) return fail("REPEAT_MAX_INVALID", `A repeat group runs ${REPEAT_PASSES.min} to ${REPEAT_PASSES.max} passes`);
+    const inside = insideOf(definition, node.id);
+    const entryId = repeatBody(definition, node.id).entry;
+    const entry = definition.nodes.find((candidate) => candidate.id === entryId);
+    if (!entry) return fail("REPEAT_ENTRY", "This repeat group has no single step to start a pass at");
+    const rows = inside.size > 0 ? await this.repos.steps.find({ where: { runId: run.id, nodeId: In([...inside]) } }) : [];
+    const last = passOf(rows, inside);
+    // A pass every row of which came over from the run this one continues is over: the next starts.
+    const started = rows.some((row) => row.pass === last && row.pass > 0 && !row.carriedFromRunId);
+    if (started) return { kind: "wait", wakeKind: "group", output: { pass: last, max } };
+    if (last >= max) return done("succeeded", { branch: "exhausted", output: { pass: last, max } });
+    const created = await this.insertStep(run, entry, { status: "queued", pass: last + 1 });
+    if (created) await this.wake(created);
+    return { kind: "wait", wakeKind: "group", output: { pass: last + 1, max } };
+  }
+
   private delay(node: WorkflowNode, step: WorkflowStep): StepResult {
     const ms = typeof node.config.ms === "number" ? node.config.ms : 0;
     const due = step.wakeAt ?? new Date((step.startedAt ?? this.date()).getTime() + ms);
@@ -3017,6 +3162,7 @@ export class WorkflowEngine {
         decision: null,
         carriedFromRunId: null,
         cleanup: false,
+        pass: 0,
         startedAt: null,
         finishedAt: null,
         // Stamped here: slot waiters go in this order, and SQLite's default is whole seconds.
@@ -3171,7 +3317,8 @@ export class WorkflowEngine {
     }
     // A running run with nothing in flight lost its advance: move it on.
     for (const run of await this.repos.runs.find({ where: { status: "running", updatedAt: LessThan(stale) }, take: 100 })) {
-      const active = await this.repos.steps.count({ where: { runId: run.id, status: In(ACTIVE_STEP as WorkflowStepStatus[]) } });
+      // A repeat group waits for its steps; it is not in flight itself.
+      const active = await this.repos.steps.count({ where: { runId: run.id, status: In(ACTIVE_STEP as WorkflowStepStatus[]), nodeType: Not(REPEAT_TYPE) } });
       if (active === 0) await this.bump(run);
     }
     // A clean-up past its time limit ends; one with nothing in flight lost its advance (a
@@ -3204,6 +3351,33 @@ export class WorkflowEngine {
   private caller(run: WorkflowRun): { id: string; name: string; via: "flow" } {
     return { id: run.ownerId, name: run.ownerName, via: "flow" };
   }
+}
+
+/**
+ * Every step's state, for the run's frontier. It reads only the run's own nodes (a group is one
+ * node there, `outerGraph`), whose rows are all pass 0, so the passes inside a group never reach it.
+ */
+function ownStates(steps: readonly WorkflowStep[], except?: string): Map<string, StepState> {
+  const states = new Map<string, StepState>();
+  for (const step of steps) if (step.nodeId !== except) states.set(step.nodeId, { phase: phaseOf(step.status), branch: step.branch });
+  return states;
+}
+
+/** The steps of a repeat group's pass, as `repeatFrontier` reads them. */
+function passStates(steps: readonly WorkflowStep[], inside: ReadonlySet<string>, pass: number, except?: string): Map<string, StepState> {
+  const states = new Map<string, StepState>();
+  for (const step of steps) if (step.pass === pass && inside.has(step.nodeId) && step.nodeId !== except) states.set(step.nodeId, { phase: phaseOf(step.status), branch: step.branch });
+  return states;
+}
+
+/** The node ids inside repeat group `groupId`. */
+function insideOf(definition: WorkflowDefinition, groupId: string): Set<string> {
+  return new Set(definition.nodes.filter((node) => node.group === groupId).map((node) => node.id));
+}
+
+/** The pass a group is on: the highest any of its steps ran in, 0 before its first. */
+function passOf(steps: readonly WorkflowStep[], inside: ReadonlySet<string>): number {
+  return steps.reduce((most, step) => (step.pass > 0 && inside.has(step.nodeId) ? Math.max(most, step.pass) : most), 0);
 }
 
 function phaseOf(status: WorkflowStepStatus): StepState["phase"] {

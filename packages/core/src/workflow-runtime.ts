@@ -9,7 +9,7 @@
  * ⚠ EVERY FUNCTION HERE READS THE EFFECTIVE EDGES (`effectiveEdges`): the drawn ones and those
  * the workflow's default branches give. A run takes a default exactly as it takes a drawn edge.
  */
-import { edgeConditions, effectiveEdges, isTriggerType, type ConditionOperator, type WorkflowEdge, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
+import { edgeConditions, effectiveEdges, isTriggerType, outerGraph, repeatBody, type ConditionOperator, type WorkflowEdge, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
 export type StepPhase = 'active' | 'succeeded' | 'failed' | 'skipped' | 'paused';
 
@@ -97,14 +97,20 @@ function topological(nodes: readonly WorkflowNode[], edges: readonly WorkflowEdg
 	return order;
 }
 
+/**
+ * What the run does next. ⚠ ONLY THE RUN'S OWN STEPS: a repeat group is one node here, under
+ * way while its passes run, and `repeatFrontier` says what happens inside it. `states` holds
+ * the run's own steps (pass 0); a state for a step inside a group is not read.
+ */
 export function workflowFrontier(definition: WorkflowGraph, states: ReadonlyMap<string, StepState>): WorkflowFrontier {
-	const edges = effectiveEdges(definition);
+	const outer = outerGraph(definition);
+	const edges = outer.edges;
 	const ready: string[] = [];
 	const dead = new Set<string>();
 	const unhandled: string[] = [];
 	const taken = new Set<string>();
 	let active = false;
-	for (const node of topological(definition.nodes, edges)) {
+	for (const node of topological(outer.nodes, edges)) {
 		const state = states.get(node.id);
 		if (state) {
 			if (state.phase === 'active' || state.phase === 'paused') active = true;
@@ -200,5 +206,89 @@ export function aiStartBlocked(load: HostLoad, limits: AiStartLimits = DEFAULT_A
 
 /** Whether `node` has an edge for `branch`, drawn or given by a default. */
 export function hasBranchEdge(definition: WorkflowGraph, node: Pick<WorkflowNode, 'id' | 'type' | 'config'>, branch: string): boolean {
-	return edgeConditions(node).includes(branch) && effectiveEdges(definition).some((edge) => edge.from === node.id && edge.when === branch);
+	return edgeConditions(node, definition).includes(branch) && effectiveEdges(definition).some((edge) => edge.from === node.id && edge.when === branch);
+}
+
+/** How a repeat group's pass ended, once nothing in it is under way. */
+export type RepeatEnd =
+	/** Another pass starts at the entry. */
+	| { kind: 'again' }
+	/** The group ends: `done`, `exhausted`, or a branch a step inside left to it. */
+	| { kind: 'succeeded'; branch: string }
+	/** A step inside failed and nothing inside follows the failure: the group fails as that step did. */
+	| { kind: 'failed'; nodeId: string };
+
+export interface RepeatFrontier {
+	/** Steps of this pass that may start now. Empty once the pass has an end. */
+	ready: string[];
+	/** Steps of this pass that will not run in it. */
+	dead: string[];
+	/** Set once nothing in the pass is under way or ready. */
+	end: RepeatEnd | null;
+}
+
+/**
+ * What a repeat group does next in its pass `pass` of `max`, from the states of its steps in
+ * that pass (a step not yet made in the pass has none).
+ *
+ * A step inside follows its own edges only (no default branch applies inside a group). What it
+ * leaves unhandled is taken on by the group: a failure with no failure edge and no `onError:
+ * continue`, or a branch it draws no edge for that the group has an edge for, drawn or a default.
+ * Such an outcome, or an "again", ends the pass: nothing more starts in it, and what is under way
+ * finishes first. Then, in this order: the first failure, the first branch, "again" (or
+ * `exhausted` at the last pass), and `done` when the pass ran its course.
+ */
+export function repeatFrontier(definition: WorkflowGraph, groupId: string, states: ReadonlyMap<string, StepState>, pass: number, max: number): RepeatFrontier {
+	const body = repeatBody(definition, groupId);
+	const own = [...body.edges, ...body.again];
+	const groupEdges = new Set(effectiveEdges(definition).filter((edge) => edge.from === groupId).map((edge) => edge.when));
+	const ready: string[] = [];
+	const dead = new Set<string>();
+	const taken = new Set<string>();
+	let active = false;
+	let failed: string | null = null;
+	let branch: string | null = null;
+	let again = false;
+	for (const node of topological(body.nodes, body.edges)) {
+		const state = states.get(node.id);
+		if (state) {
+			if (state.phase === 'active' || state.phase === 'paused') {
+				active = true;
+				continue;
+			}
+			const named = state.branch ?? null;
+			if ((state.phase === 'succeeded' || state.phase === 'skipped') && named !== null && groupEdges.has(named) && !own.some((edge) => edge.from === node.id && edge.when === named)) {
+				branch ??= named;
+				continue;
+			}
+			const followed = takenAmong(own, node, state);
+			if (followed.unhandled) failed ??= node.id;
+			for (const id of followed.edges) {
+				if (body.again.some((edge) => edge.id === id)) again = true;
+				else taken.add(id);
+			}
+			continue;
+		}
+		if (node.id === body.entry) {
+			ready.push(node.id);
+			continue;
+		}
+		const incoming = body.edges.filter((edge) => edge.to === node.id);
+		const settled = incoming.every((edge) => {
+			const source = states.get(edge.from);
+			return dead.has(edge.from) || (source !== undefined && source.phase !== 'active' && source.phase !== 'paused');
+		});
+		if (!settled) continue;
+		if (incoming.some((edge) => taken.has(edge.id))) ready.push(node.id);
+		else dead.add(node.id);
+	}
+	const ending = failed !== null || branch !== null || again;
+	const starts = ending ? [] : ready;
+	if (active || starts.length > 0) return { ready: starts, dead: [...dead], end: null };
+	let end: RepeatEnd;
+	if (failed !== null) end = { kind: 'failed', nodeId: failed };
+	else if (branch !== null) end = { kind: 'succeeded', branch };
+	else if (again) end = pass < max ? { kind: 'again' } : { kind: 'succeeded', branch: 'exhausted' };
+	else end = { kind: 'succeeded', branch: 'done' };
+	return { ready: [], dead: [...dead], end };
 }

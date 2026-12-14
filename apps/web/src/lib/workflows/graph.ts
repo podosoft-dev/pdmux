@@ -10,8 +10,22 @@
  * Every function is pure: same definition in, new definition out, so each is tested
  * without a browser.
  */
-import { CLEANUP_ENTRY_TYPE, CLEANUP_STEP_TYPES, cleanupEntryOf, cleanupNodeIds, edgeConditions, isTriggerType, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowEdge, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
-import { COLUMN_GAP, layoutPositions, NODE_HEIGHT, NODE_WIDTH, ROW_GAP } from "./layout";
+import {
+  CLEANUP_ENTRY_TYPE,
+  CLEANUP_STEP_TYPES,
+  cleanupEntryOf,
+  cleanupNodeIds,
+  edgeConditions,
+  isAgainEdge,
+  isTriggerType,
+  REPEAT_TYPE,
+  WORKFLOW_NODE_TYPES,
+  type WorkflowDefinition,
+  type WorkflowEdge,
+  type WorkflowIssue,
+  type WorkflowNode,
+} from "@pdmux/core";
+import { boxesOf, COLUMN_GAP, FRAME_HEADER, FRAME_PAD, frameBox, layoutPositions, NODE_HEIGHT, NODE_WIDTH, ROW_GAP } from "./layout";
 import { storedScheduleConfig } from "./time";
 
 export type Point = { x: number; y: number };
@@ -26,6 +40,9 @@ export const NODE_TYPE_ORDER: readonly string[] = Object.keys(WORKFLOW_NODE_TYPE
   const rank = (type: string): number => (isTriggerType(type) ? 0 : 1);
   return rank(left) - rank(right);
 });
+
+/** What a step inside a repeat group may be: anything but a trigger, the clean-up's entry or another group. */
+export const REPEAT_STEP_TYPES: readonly string[] = NODE_TYPE_ORDER.filter((type) => !isTriggerType(type) && type !== CLEANUP_ENTRY_TYPE && type !== REPEAT_TYPE);
 
 /** A short, readable id stem per type: `pick`, `prompt`, `exec`. */
 function stem(type: string): string {
@@ -81,6 +98,9 @@ export function defaultConfig(type: string, words?: NodeWords): Record<string, u
       return { op: "eq" };
     case "delay":
       return { ms: 60_000 };
+    case REPEAT_TYPE:
+      // Three passes: enough to try twice more, few enough that a loop someone forgot ends soon.
+      return { max: 3 };
     case "trigger.event":
       return { event: "session.waiting" };
     case "http.request":
@@ -107,7 +127,10 @@ export function nextCondition(definition: Pick<WorkflowDefinition, "edges">, fro
 
 export interface AddNodeOptions {
   position: Point;
-  /** Connect the new node after this one. */
+  /**
+   * Connect the new node after this one. After a step inside a repeat group the new node goes
+   * in that group too; after an empty group it becomes the group's first step, joined to nothing.
+   */
   after?: string;
   /** The words a new node starts with, in the editor's language. */
   words?: NodeWords;
@@ -115,12 +138,27 @@ export interface AddNodeOptions {
 
 export function addNode(definition: WorkflowDefinition, type: string, options: AddNodeOptions): { definition: WorkflowDefinition; id: string } {
   const id = newNodeId(definition, type);
-  const node: WorkflowNode = { id, type, config: defaultConfig(type, options.words), position: { x: Math.round(options.position.x), y: Math.round(options.position.y) } };
-  let next: WorkflowDefinition = { ...definition, nodes: [...definition.nodes, node] };
   const parent = options.after ? definition.nodes.find((candidate) => candidate.id === options.after) : undefined;
-  // Nothing leads into a trigger or into the clean-up's entry.
-  if (parent && !isTriggerType(type) && type !== CLEANUP_ENTRY_TYPE) next = connect(next, parent.id, id);
+  const into = parent && isEmptyGroup(definition, parent) ? parent : undefined;
+  const group = into?.id ?? parent?.group;
+  // A group holds no trigger, clean-up entry or group: such a node goes on its own, outside.
+  const inside = group !== undefined && REPEAT_STEP_TYPES.includes(type);
+  const node: WorkflowNode = {
+    id,
+    type,
+    config: defaultConfig(type, options.words),
+    position: { x: Math.round(options.position.x), y: Math.round(options.position.y) },
+    ...(inside ? { group } : {}),
+  };
+  let next: WorkflowDefinition = { ...definition, nodes: [...definition.nodes, node] };
+  // Nothing leads into a trigger or into the clean-up's entry, and nothing into a group's first step.
+  if (parent && !into && (inside || parent.group === undefined) && !isTriggerType(type) && type !== CLEANUP_ENTRY_TYPE) next = connect(next, parent.id, id);
   return { definition: next, id };
+}
+
+/** A repeat group with no step in it yet: a step added after it goes inside, as its first. */
+export function isEmptyGroup(definition: Pick<WorkflowDefinition, "nodes">, node: WorkflowNode): boolean {
+  return node.type === REPEAT_TYPE && !definition.nodes.some((candidate) => candidate.group === node.id);
 }
 
 /** Where a new clean-up entry goes: at the top, two column gaps right of every card, as the tidy-up puts it. */
@@ -141,15 +179,22 @@ export function canAddCleanup(definition: Pick<WorkflowDefinition, "nodes">): bo
  * clean-up runs (the API refuses the rest); anywhere else, any (null).
  */
 export function kindsAfter(definition: Pick<WorkflowDefinition, "nodes" | "edges">, nodeId: string | null | undefined): readonly string[] | null {
-  return nodeId && cleanupNodeIds(definition).has(nodeId) ? CLEANUP_STEP_TYPES : null;
+  if (!nodeId) return null;
+  if (cleanupNodeIds(definition).has(nodeId)) return CLEANUP_STEP_TYPES;
+  const node = definition.nodes.find((candidate) => candidate.id === nodeId);
+  return node && (node.group !== undefined || isEmptyGroup(definition, node)) ? REPEAT_STEP_TYPES : null;
 }
 
 /** Where a node added after `parent` goes: one rank below, beside any children it has. */
 export function positionAfter(definition: Pick<WorkflowDefinition, "nodes" | "edges">, parentId: string): Point {
   const parent = definition.nodes.find((node) => node.id === parentId);
   if (!parent) return { x: 0, y: 0 };
-  const children = definition.edges.filter((edge) => edge.from === parentId).length;
-  return { x: parent.position.x + children * (NODE_WIDTH + SIBLING_GAP), y: parent.position.y + NODE_HEIGHT + RANK_GAP };
+  // An empty group's first step goes under its header.
+  if (isEmptyGroup(definition, parent)) return { x: parent.position.x + FRAME_PAD, y: parent.position.y + FRAME_HEADER };
+  const children = definition.edges.filter((edge) => edge.from === parentId && !isAgainEdge(definition, edge)).length;
+  // Below a group's frame, not below the group's own position at its top.
+  const bottom = parent.type === REPEAT_TYPE ? frameBox(definition, parent).y + frameBox(definition, parent).height : parent.position.y + NODE_HEIGHT;
+  return { x: parent.position.x + children * (NODE_WIDTH + SIBLING_GAP), y: bottom + RANK_GAP };
 }
 
 export function connect(definition: WorkflowDefinition, from: string, to: string, when?: string): WorkflowDefinition {
@@ -171,10 +216,13 @@ export function insertBetween(definition: WorkflowDefinition, edgeId: string, ty
   const from = definition.nodes.find((node) => node.id === edge.from);
   const to = definition.nodes.find((node) => node.id === edge.to);
   if (!from || !to) return null;
+  // An edge inside a repeat group takes only what a group holds; the new node goes in it.
+  const inside = from.group !== undefined && from.group === to.group;
+  if (inside && !REPEAT_STEP_TYPES.includes(type)) return null;
   const id = newNodeId(definition, type);
   // The new node takes the target's place and everything from the target on moves down
   // a rank, so a layout somebody arranged by hand stays as they left it.
-  const node: WorkflowNode = { id, type, config: defaultConfig(type, words), position: { ...to.position } };
+  const node: WorkflowNode = { id, type, config: defaultConfig(type, words), position: { ...to.position }, ...(inside ? { group: from.group } : {}) };
   const shifted = shiftDown(definition, to.id, NODE_HEIGHT + RANK_GAP);
   const kept = shifted.edges.filter((candidate) => candidate.id !== edgeId);
   const first: WorkflowEdge = { id: edge.id, from: edge.from, to: id, when: edge.when };
@@ -183,25 +231,39 @@ export function insertBetween(definition: WorkflowDefinition, edgeId: string, ty
   return { definition: { ...withFirst, edges: [...withFirst.edges, second] }, id };
 }
 
-/** Moves `start` and every node reachable from it down by `dy`. */
+/**
+ * Moves `start` and every node reachable from it down by `dy`. A repeat group's "again" is not
+ * followed (it leads back up); a group whose steps moved grew by `dy`, so what follows the
+ * group moves too, and the group's own place at its top stays.
+ */
 function shiftDown(definition: WorkflowDefinition, start: string, dy: number): WorkflowDefinition {
   const moved = new Set<string>([start]);
   const stack = [start];
+  const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
+  const grown = new Set<string>();
+  const follow = (to: string): void => {
+    if (moved.has(to)) return;
+    moved.add(to);
+    stack.push(to);
+  };
   while (stack.length > 0) {
     const at = stack.pop();
-    for (const edge of definition.edges) {
-      if (edge.from === at && !moved.has(edge.to)) {
-        moved.add(edge.to);
-        stack.push(edge.to);
-      }
+    if (at === undefined) break;
+    const group = byId.get(at)?.group;
+    if (group !== undefined && !grown.has(group)) {
+      grown.add(group);
+      for (const edge of definition.edges) if (edge.from === group && !isAgainEdge(definition, edge)) follow(edge.to);
     }
+    for (const edge of definition.edges) if (edge.from === at && !isAgainEdge(definition, edge)) follow(edge.to);
   }
   return { ...definition, nodes: definition.nodes.map((node) => (moved.has(node.id) ? { ...node, position: { x: node.position.x, y: node.position.y + dy } } : node)) };
 }
 
+/** Removing a repeat group removes the steps in its frame with it. */
 export function removeNodes(definition: WorkflowDefinition, ids: readonly string[]): WorkflowDefinition {
   if (ids.length === 0) return definition;
   const gone = new Set(ids);
+  for (const node of definition.nodes) if (node.group !== undefined && gone.has(node.group)) gone.add(node.id);
   return {
     ...definition,
     nodes: definition.nodes.filter((node) => !gone.has(node.id)),
@@ -219,13 +281,26 @@ export function setEdgeCondition(definition: WorkflowDefinition, edgeId: string,
   return { ...definition, edges: definition.edges.map((edge) => (edge.id === edgeId ? { ...edge, when } : edge)) };
 }
 
+/**
+ * Puts nodes where they were dropped. A repeat group's position is its frame's corner: moving
+ * the frame moves the steps in it by as much, unless they were dropped somewhere themselves.
+ */
 export function moveNodes(definition: WorkflowDefinition, positions: ReadonlyMap<string, Point>): WorkflowDefinition {
   if (positions.size === 0) return definition;
+  const shift = new Map<string, Point>();
+  for (const node of definition.nodes) {
+    const at = positions.get(node.id);
+    if (!at || node.type !== REPEAT_TYPE) continue;
+    const frame = frameBox(definition, node);
+    shift.set(node.id, { x: at.x - frame.x, y: at.y - frame.y });
+  }
   return {
     ...definition,
     nodes: definition.nodes.map((node) => {
       const at = positions.get(node.id);
-      return at ? { ...node, position: { x: Math.round(at.x), y: Math.round(at.y) } } : node;
+      if (at) return { ...node, position: { x: Math.round(at.x), y: Math.round(at.y) } };
+      const by = node.group === undefined ? undefined : shift.get(node.group);
+      return by ? { ...node, position: { x: Math.round(node.position.x + by.x), y: Math.round(node.position.y + by.y) } } : node;
     }),
   };
 }
@@ -254,19 +329,24 @@ export function autoLayout(definition: WorkflowDefinition): WorkflowDefinition {
   return moveNodes(definition, layoutPositions(definition));
 }
 
-/** Two cards closer than a card's size overlap on screen. */
-function overlaps(left: WorkflowNode, right: WorkflowNode): boolean {
-  return Math.abs(left.position.x - right.position.x) < NODE_WIDTH && Math.abs(left.position.y - right.position.y) < NODE_HEIGHT;
+/** Two boxes overlap on screen. */
+function overlaps(left: { x: number; y: number; width: number; height: number }, right: { x: number; y: number; width: number; height: number }): boolean {
+  return left.x < right.x + right.width && right.x < left.x + left.width && left.y < right.y + right.height && right.y < left.y + left.height;
 }
 
 /** Lays the graph out again only when a card now covers another. */
 export function layoutIfCrowded(definition: WorkflowDefinition): WorkflowDefinition {
+  // A card covering another of its own graph: a frame and the cards it frames are not crowded.
   const { nodes } = definition;
+  const boxes = boxesOf(definition);
   for (let i = 0; i < nodes.length; i++) {
     for (let j = i + 1; j < nodes.length; j++) {
       const left = nodes[i];
       const right = nodes[j];
-      if (left && right && overlaps(left, right)) return autoLayout(definition);
+      if (!left || !right || left.group !== right.group) continue;
+      const a = boxes.get(left.id);
+      const b = boxes.get(right.id);
+      if (a && b && overlaps(a, b)) return autoLayout(definition);
     }
   }
   return definition;

@@ -78,6 +78,8 @@ export interface WorkflowStepView {
   carriedFromRunId?: string | null;
   /** A step of the clean-up that ran after the run ended. */
   cleanup?: boolean;
+  /** The pass of its repeat group the step ran in, from 1; 0 or absent for a step of the run itself. */
+  pass?: number;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;

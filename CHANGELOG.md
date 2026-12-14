@@ -26,6 +26,14 @@
   links as one when the two halves put together are a file: hovering either row underlines both
   and a click opens it once. The halves are asked about as before, and ordinary wrapped text asks
   for nothing extra.
+- A workflow can run steps again: a `repeat` node frames them (each step in it names the group)
+  and runs them up to `max` passes (1 to 10). An edge from a step inside to the frame is "again";
+  the group ends `done` when a pass runs its course, `exhausted` after the last pass, or with the
+  branch a step inside left without an edge, so the group's edges and the workflow's defaults
+  cover steps inside too. No edge crosses the frame, no group goes in a group or the clean-up, and
+  "again" is the only way back. Every pass keeps its own step rows (a new `pass` column), templates
+  read `repeat.<id>.pass` and `.max`, and continuing from a step inside restarts its pass. The editor
+  draws the frame with a return mark for "again"; a run says the pass it is on.
 - A workflow can name default branches: where a step goes on a branch it has no line for, for
   every step (`defaults.any`, such as every failure to one "blocked" step) or per node type
   (`defaults.kinds`, which wins; a step's own line always wins). A run takes a default like a drawn

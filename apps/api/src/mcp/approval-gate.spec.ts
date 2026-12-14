@@ -174,3 +174,35 @@ describe("[TC-PDFLOW-100] a default branch is a way around or out of an approval
     expect(approvalWeakening(flow(), alarm)).toBeNull();
   });
 });
+
+describe("[TC-PDMCP-127] an approval inside a repeat group guards the steps after it in the pass", () => {
+  /** start → review [ draft → gate(ship: deploy, stop: back to review) ] */
+  function looped(extra: WorkflowEdge[] = []): WorkflowDefinition {
+    const parsed = parseWorkflow({
+      schema: WORKFLOW_SCHEMA,
+      name: "Ship again",
+      inputs: [],
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+        { id: "review", type: "repeat", config: { max: 3 }, position: { x: 0, y: 100 } },
+        { id: "draft", type: "notify", group: "review", config: { title: "drafted" }, position: { x: 0, y: 140 } },
+        { id: "gate", type: "approval", group: "review", config: { title: "Ship it?", options: [{ id: "ship", label: "Ship" }, { id: "stop", label: "Stop" }] }, position: { x: 0, y: 240 } },
+        { id: "deploy", type: "notify", group: "review", config: { title: "deploying" }, position: { x: 0, y: 340 } },
+      ],
+      edges: [
+        { id: "e1", from: "start", to: "review", when: "success" },
+        { id: "e2", from: "draft", to: "gate", when: "success" },
+        { id: "e3", from: "gate", to: "deploy", when: "ship" },
+        { id: "e4", from: "gate", to: "review", when: "stop" },
+        ...extra,
+      ],
+    });
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+    return parsed.definition;
+  }
+
+  it("[TC-PDMCP-127] refuses a line inside the frame that reaches the guarded step another way", () => {
+    expect(approvalWeakening(looped(), looped([{ id: "x1", from: "draft", to: "deploy", when: "success" }]))?.reason).toBe("It lets deploy run without passing the approval gate");
+    expect(approvalWeakening(looped(), looped())).toBeNull();
+  });
+});

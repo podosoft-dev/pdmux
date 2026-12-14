@@ -1,0 +1,196 @@
+import { type APIRequestContext, type Page } from "@playwright/test";
+import { test, expect } from "../helpers/pdmux-test";
+import { ready } from "../helpers/hydration";
+
+/**
+ * A repeat group: the editor draws a frame around the steps it runs again, the step a pass goes
+ * back from carries a return mark and no line runs back up to the frame; the run page says which
+ * pass the group is on and labels each timeline line with its pass.
+ *
+ * Geometry, not presence: every card of the group lies inside the frame, nothing outside lies on
+ * it, no line crosses a card, and the return mark stays inside its card.
+ *
+ * ⚠ EXCLUSIVE: a run starts only with the server-wide `workflowsEnabled` flag on. The test turns
+ * it on and puts back what it found.
+ */
+
+type Rect = { left: number; top: number; right: number; bottom: number; width: number; height: number };
+
+/** The worked example, made small: a person reviews a plan up to three times, then the run goes on or hands over. */
+const definition = (name: string): Record<string, unknown> => ({
+  schema: "pdmux.workflow/v1",
+  name,
+  inputs: [],
+  nodes: [
+    { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+    { id: "review", type: "repeat", name: "Review the plan", config: { max: 3 }, position: { x: -16, y: 128 } },
+    { id: "plan", type: "notify", group: "review", name: "Write the plan", config: { title: "Plan, pass {{ repeat.review.pass }}" }, position: { x: 0, y: 168 } },
+    {
+      id: "check",
+      type: "approval",
+      group: "review",
+      name: "Read the plan",
+      config: { title: "Pass {{ repeat.review.pass }} of {{ repeat.review.max }}", options: [{ id: "ok", label: "Go on" }, { id: "revise", label: "Revise" }] },
+      position: { x: 0, y: 296 },
+    },
+    { id: "build", type: "notify", name: "Build it", config: { title: "Built" }, position: { x: 0, y: 480 } },
+    { id: "person", type: "handoff", name: "Ask a person", config: { message: "Three passes did not settle the plan." }, position: { x: 288, y: 480 } },
+  ],
+  edges: [
+    { id: "e1", from: "start", to: "review", when: "success" },
+    { id: "e2", from: "plan", to: "check", when: "success" },
+    { id: "e3", from: "check", to: "review", when: "revise" },
+    { id: "e4", from: "review", to: "build", when: "done" },
+    { id: "e5", from: "review", to: "person", when: "exhausted" },
+  ],
+});
+
+async function withWorkflow(request: APIRequestContext, body: (workflowId: string) => Promise<void>): Promise<void> {
+  const capabilities = (await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
+  const flagWas = capabilities.appFlags?.workflowsEnabled ?? false;
+  let workflowId = "";
+  try {
+    expect((await request.put("/api/account/settings", { data: { workflowsEnabled: true } })).ok()).toBe(true);
+    const created = await request.post("/api/workflows", { data: { definition: definition(`repeat-${Date.now().toString(36)}`) } });
+    expect(created.status(), await created.text()).toBe(201);
+    workflowId = ((await created.json()) as { id: string }).id;
+    await body(workflowId);
+  } finally {
+    if (workflowId) await request.delete(`/api/workflows/${workflowId}`);
+    await request.put("/api/account/settings", { data: { workflowsEnabled: flagWas } });
+  }
+}
+
+async function rects(page: Page, selectors: Record<string, string>): Promise<Record<string, Rect | null>> {
+  return page.evaluate((all) => {
+    const out: Record<string, Rect | null> = {};
+    for (const [key, selector] of Object.entries(all)) {
+      const box = document.querySelector(selector)?.getBoundingClientRect();
+      out[key] = box && (box.width > 0 || box.height > 0) ? { left: box.left, top: box.top, right: box.right, bottom: box.bottom, width: box.width, height: box.height } : null;
+    }
+    return out;
+  }, selectors);
+}
+
+const within = (outer: Rect, inner: Rect): boolean => inner.left >= outer.left - 0.5 && inner.top >= outer.top - 0.5 && inner.right <= outer.right + 0.5 && inner.bottom <= outer.bottom + 0.5;
+const apart = (a: Rect, b: Rect): boolean => a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5;
+
+/** Points 4px apart along every drawn line, and whether any falls in a card that is not one of its ends. */
+async function linesThroughCards(page: Page): Promise<string[]> {
+  const ends = Object.fromEntries((definition("").edges as Array<{ id: string; from: string; to: string }>).map((edge) => [edge.id, [edge.from, edge.to]]));
+  return page.evaluate((lines) => {
+    const cards = [...document.querySelectorAll<HTMLElement>('[data-testid="workflow-node"]')].map((card) => ({ id: card.dataset.nodeId ?? "", box: card.getBoundingClientRect() }));
+    const hits: string[] = [];
+    for (const edge of document.querySelectorAll<SVGPathElement>(".svelte-flow__edge path.svelte-flow__edge-path")) {
+      const id = edge.closest(".svelte-flow__edge")?.getAttribute("data-id") ?? "";
+      const [source, target] = lines[id] ?? ["", ""];
+      const matrix = edge.getScreenCTM();
+      if (!matrix) continue;
+      const length = edge.getTotalLength();
+      for (let at = 0; at <= length; at += 4) {
+        const local = edge.getPointAtLength(at);
+        const x = matrix.a * local.x + matrix.c * local.y + matrix.e;
+        const y = matrix.b * local.x + matrix.d * local.y + matrix.f;
+        for (const card of cards) {
+          if (card.id === source || card.id === target) continue;
+          if (x > card.box.left + 1 && x < card.box.right - 1 && y > card.box.top + 1 && y < card.box.bottom - 1) hits.push(`${source}->${target} through ${card.id}`);
+        }
+      }
+    }
+    return [...new Set(hits)];
+  }, ends);
+}
+
+test("[TC-PDWEB-178] the editor frames a repeat group's steps and marks the way back on the step", { tag: "@exclusive" }, async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await withWorkflow(request, async (workflowId) => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width > 600 ? 900 : 844 });
+      await ready(page, `/workflows/${workflowId}`);
+      const frame = page.locator('[data-testid="workflow-frame"][data-node-id="review"]');
+      await expect(frame).toBeVisible();
+      await expect(frame.getByTestId("workflow-frame-passes")).toContainText("3");
+      await page.screenshot({ path: test.info().outputPath(`repeat-editor-${width}.png`), fullPage: true });
+
+      const box = await rects(page, {
+        frame: '[data-testid="workflow-frame"][data-node-id="review"]',
+        head: '[data-testid="workflow-frame"][data-node-id="review"] [data-testid="workflow-frame-head"]',
+        plan: '[data-testid="workflow-node"][data-node-id="plan"]',
+        check: '[data-testid="workflow-node"][data-node-id="check"]',
+        mark: '[data-testid="workflow-node"][data-node-id="check"] [data-testid="workflow-node-again"]',
+        build: '[data-testid="workflow-node"][data-node-id="build"]',
+        person: '[data-testid="workflow-node"][data-node-id="person"]',
+      });
+      for (const key of Object.keys(box)) expect(box[key], `${key} has no box at ${width}`).not.toBeNull();
+      expect(within(box.frame!, box.plan!), "the plan is not inside the frame").toBe(true);
+      expect(within(box.frame!, box.check!), "the check is not inside the frame").toBe(true);
+      expect(box.plan!.top, "the first step sits on the frame's header").toBeGreaterThanOrEqual(box.head!.bottom - 0.5);
+      expect(apart(box.frame!, box.build!), "a step outside lies on the frame").toBe(true);
+      expect(apart(box.frame!, box.person!), "a step outside lies on the frame").toBe(true);
+      expect(within(box.check!, box.mark!), "the return mark leaves its card").toBe(true);
+      expect(box.mark!.width).toBeGreaterThan(0);
+      // No line runs back up to the frame, and no drawn line crosses a card.
+      await expect(page.locator('[data-testid="workflow-edge"][data-source="check"][data-target="review"]')).toHaveCount(0);
+      expect(await linesThroughCards(page)).toEqual([]);
+    }
+
+    // The mark is the way back's menu: its branch can change, and it can go.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ready(page, `/workflows/${workflowId}`);
+    await page.locator('[data-testid="workflow-node"][data-node-id="check"] [data-testid="workflow-node-again"]').click();
+    await expect(page.locator('[data-testid="workflow-node-again-option"][data-when="revise"]')).toBeVisible();
+    await expect(page.getByTestId("workflow-node-again-delete")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // The group's panel holds the most passes, and no time limit or retry of its own.
+    await page.locator('[data-testid="workflow-frame"][data-node-id="review"] [data-testid="workflow-frame-head"]').click();
+    await expect(page.locator("#node-timeout")).toHaveCount(0);
+  });
+});
+
+test("[TC-PDWEB-179] a run's frame says the pass it is on, and each timeline line its pass", { tag: "@exclusive" }, async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await withWorkflow(request, async (workflowId) => {
+    let runId = "";
+    await expect
+      .poll(async () => {
+        const started = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+        if (started.status() === 202) runId = ((await started.json()) as { run: { id: string } }).run.id;
+        return started.status();
+      }, { timeout: 10_000 })
+      .toBe(202);
+    const answer = async (option: string): Promise<void> => {
+      let stepId = "";
+      await expect
+        .poll(async () => {
+          const approvals = ((await (await request.get("/api/workflows/approvals")).json()) as { approvals: Array<{ stepId: string; runId: string }> }).approvals;
+          stepId = approvals.find((item) => item.runId === runId)?.stepId ?? "";
+          return stepId;
+        }, { timeout: 20_000 })
+        .not.toBe("");
+      expect((await request.post(`/api/workflows/approvals/${stepId}`, { data: { option } })).ok()).toBe(true);
+    };
+    await answer("revise");
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await ready(page, `/workflows/runs/${runId}`);
+    const frame = page.locator('[data-testid="workflow-frame"][data-node-id="review"]');
+    await expect(frame).toHaveAttribute("data-pass", "2", { timeout: 15_000 });
+    await expect(frame).toHaveAttribute("data-max", "3");
+    await expect(frame.getByTestId("workflow-frame-passes")).toHaveText(/2.*3/);
+    await expect(page.locator('[data-testid="workflow-timeline-entry"][data-node-id="check"][data-pass="1"]')).toHaveCount(1);
+    await expect(page.locator('[data-testid="workflow-timeline-entry"][data-node-id="check"][data-pass="2"]')).toHaveCount(1);
+    await expect(page.locator('[data-testid="workflow-timeline-entry"][data-node-id="check"][data-pass="2"] [data-testid="workflow-timeline-pass"]')).toBeVisible();
+    // The card shows the latest pass: waiting for an answer again.
+    await expect(page.locator('[data-testid="workflow-node"][data-node-id="check"]')).toHaveAttribute("data-status", "waiting");
+    await page.screenshot({ path: test.info().outputPath("repeat-run-1440.png"), fullPage: true });
+
+    await answer("ok");
+    await expect(page.getByTestId("workflow-run-page")).toHaveAttribute("data-status", "succeeded", { timeout: 20_000 });
+    await expect(frame).toHaveAttribute("data-status", "succeeded");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ready(page, `/workflows/runs/${runId}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.screenshot({ path: test.info().outputPath("repeat-run-390.png"), fullPage: true });
+  });
+});

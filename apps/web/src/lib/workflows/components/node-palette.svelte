@@ -20,13 +20,23 @@
     cleanup = false,
     ends = true,
     only = null,
+    note = "cleanup",
     onPick,
-  }: { triggers?: boolean; cleanup?: boolean; ends?: boolean; only?: readonly string[] | null; onPick: (type: string) => void } = $props();
+  }: {
+    triggers?: boolean;
+    cleanup?: boolean;
+    ends?: boolean;
+    only?: readonly string[] | null;
+    /** Why `only` limits the kinds: after a clean-up step, or inside a repeat group. */
+    note?: "cleanup" | "repeat";
+    onPick: (type: string) => void;
+  } = $props();
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
   const GROUPS = ["triggers", "session", "agent", "host", "issues", "flow", "cleanup"] as const;
   function offered(type: string): boolean {
-    if (only) return only.includes(type);
+    // Nothing follows a hand-over, so it is never put on a line: not even inside a group.
+    if (only) return only.includes(type) && (ends || type !== HANDOFF_TYPE);
     if (type === CLEANUP_ENTRY_TYPE) return cleanup;
     if (type === HANDOFF_TYPE) return ends;
     return triggers || !isTriggerType(type);
@@ -38,8 +48,9 @@
 
 <!-- `grid-cols-1` lets the column shrink to the popover: an `auto` track grows to the
      longest description, which then ran past the edge instead of truncating. -->
-<div class="grid grid-cols-1 gap-2" data-testid="workflow-palette" data-only={only ? "cleanup" : undefined}>
-  {#if only}<p class="text-muted-foreground px-2 pt-1 text-xs" data-testid="workflow-palette-cleanup-note">{copy.editor.cleanupOnly}</p>{/if}
+<div class="grid grid-cols-1 gap-2" data-testid="workflow-palette" data-only={only ? note : undefined}>
+  {#if only && note === "repeat"}<p class="text-muted-foreground px-2 pt-1 text-xs" data-testid="workflow-palette-repeat-note">{copy.editor.repeatOnly}</p>
+  {:else if only}<p class="text-muted-foreground px-2 pt-1 text-xs" data-testid="workflow-palette-cleanup-note">{copy.editor.cleanupOnly}</p>{/if}
   {#each groups as { group, types } (group)}
     <div class="grid grid-cols-1 gap-0.5">
       <p class="text-muted-foreground px-2 pt-1 text-xs font-medium">{copy.editor.groups[group]}</p>

@@ -44,6 +44,8 @@ export interface WorkflowNode {
 	timeoutMs?: number;
 	retry?: { attempts: number; delayMs: number };
 	onError?: 'stop' | 'continue';
+	/** The `repeat` group this step runs inside, by its node id; absent for a step of the run itself. */
+	group?: string;
 }
 
 export interface WorkflowEdge {
@@ -260,6 +262,29 @@ export const CLEANUP_END_KEYS = ['status', 'code', 'message', 'nodeId'] as const
  */
 export const HANDOFF_TYPE = 'handoff';
 
+/**
+ * The repeat group: a frame of steps that runs as one node, up to `max` passes. Its steps name
+ * it in their `group`; the one nothing inside leads to is its entry, where every pass starts.
+ *
+ * ⚠ NO EDGE CROSSES THE FRAME. The group is entered through its own node and left through its
+ * own edges. An edge from a step inside to the group itself is "again": the next pass starts at
+ * the entry, or the group ends `exhausted` once `max` passes have run. A pass that ends with
+ * nothing left to run and no "again" ends the group `done`. An outcome the steps inside leave
+ * unhandled (a failure, or a branch such as `waiting` that the group has an edge for, drawn or
+ * a default) ends the pass and the group with that same outcome, so the group's own edges and the
+ * workflow's default branches decide what follows, as for any step.
+ *
+ * Version 1 limits: no group inside a group, no group in the clean-up, and "again" is the only
+ * way back. Each pass keeps its own step rows; `nodes.<id>.output` reads the latest one.
+ */
+export const REPEAT_TYPE = 'repeat';
+
+/** How many passes a repeat group may run, at most. */
+export const REPEAT_PASSES = { min: 1, max: 10 } as const;
+
+/** The branches a repeat group ends with of its own: every pass ran its course, or the last one asked again. */
+export const REPEAT_BRANCHES = ['done', 'exhausted'] as const;
+
 export const WORKFLOW_HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type WorkflowHttpMethod = (typeof WORKFLOW_HTTP_METHODS)[number];
 /** A connection's name, which a definition names it by so it survives an export to another server. */
@@ -415,6 +440,12 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 	},
 	// HANDOFF_TYPE: what the person who takes over reads on the run's page, in their language when
 	// the author wrote it in more than one, as an approval's words are.
+	[REPEAT_TYPE]: {
+		trigger: false,
+		session: false,
+		fields: { max: { kind: 'number', required: true, min: REPEAT_PASSES.min, max: REPEAT_PASSES.max } },
+		branches: () => [...REPEAT_BRANCHES],
+	},
 	handoff: {
 		trigger: false,
 		session: false,
@@ -536,12 +567,68 @@ export function jsonStrings(value: unknown): string[] {
 	return [];
 }
 
-/** The conditions an edge leaving `node` may carry. */
-export function edgeConditions(node: Pick<WorkflowNode, 'type' | 'config'>): string[] {
+/**
+ * The conditions an edge leaving `node` may carry. A repeat group also offers the branches its
+ * steps may end with, which it takes on when they leave them unhandled; given the graph, those
+ * are added.
+ */
+export function edgeConditions(node: Pick<WorkflowNode, 'type' | 'config'> & { id?: string }, graph?: { readonly nodes: readonly WorkflowNode[] }): string[] {
 	const spec = WORKFLOW_NODE_TYPES[node.type];
 	if (!spec || node.type === HANDOFF_TYPE) return [];
 	if (spec.trigger || node.type === CLEANUP_ENTRY_TYPE) return ['success'];
-	return [...BASE_CONDITIONS, ...(spec.branches?.(node.config) ?? [])];
+	const own = [...BASE_CONDITIONS, ...(spec.branches?.(node.config) ?? [])];
+	if (node.type !== REPEAT_TYPE || !graph || node.id === undefined) return own;
+	const all = new Set(own);
+	for (const inner of graph.nodes) {
+		if (inner.group !== node.id || inner.type === REPEAT_TYPE) continue;
+		for (const branch of edgeConditions(inner)) all.add(branch);
+	}
+	return [...all];
+}
+
+/** The repeat group `node` runs inside, or null. */
+export function groupOf(node: Pick<WorkflowNode, 'group'> | undefined): string | null {
+	return node?.group ?? null;
+}
+
+/** A repeat group's steps: where each pass starts, the steps, the edges among them and its "again" edges. */
+export interface RepeatBody {
+	/** The step nothing inside leads to, or null when there is not exactly one. */
+	entry: string | null;
+	nodes: WorkflowNode[];
+	edges: WorkflowEdge[];
+	again: WorkflowEdge[];
+}
+
+export function repeatBody(graph: Pick<WorkflowDefinition, 'nodes' | 'edges'>, groupId: string): RepeatBody {
+	const nodes = graph.nodes.filter((node) => node.group === groupId);
+	const ids = new Set(nodes.map((node) => node.id));
+	const edges = graph.edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to));
+	const again = graph.edges.filter((edge) => ids.has(edge.from) && edge.to === groupId);
+	const entries = nodes.filter((node) => !edges.some((edge) => edge.to === node.id));
+	return { entry: entries.length === 1 && entries[0] ? entries[0].id : null, nodes, edges, again };
+}
+
+/** Whether `edge` is a step's "again": from inside a repeat group to the group itself. */
+export function isAgainEdge(graph: Pick<WorkflowDefinition, 'nodes'>, edge: Pick<WorkflowEdge, 'from' | 'to'>): boolean {
+	const from = graph.nodes.find((node) => node.id === edge.from);
+	return from?.group !== undefined && from.group === edge.to && graph.nodes.some((node) => node.id === edge.to && node.type === REPEAT_TYPE);
+}
+
+/**
+ * The run's own graph, the one its frontier walks: the steps outside any group, and the edges
+ * among them, default branches included. A group is one node in it.
+ */
+export function outerGraph(definition: WorkflowGraph): Pick<WorkflowDefinition, 'nodes' | 'edges'> {
+	const nodes = definition.nodes.filter((node) => node.group === undefined);
+	const ids = new Set(nodes.map((node) => node.id));
+	return { nodes, edges: effectiveEdges(definition).filter((edge) => ids.has(edge.from) && ids.has(edge.to)) };
+}
+
+/** A repeat group's passes at most, or null when its `max` is not a whole number from 1 to 10. */
+export function repeatPasses(config: Record<string, unknown>): number | null {
+	const max = config.max;
+	return typeof max === 'number' && Number.isInteger(max) && max >= REPEAT_PASSES.min && max <= REPEAT_PASSES.max ? max : null;
 }
 
 export function isTriggerType(type: string): boolean {
@@ -635,9 +722,12 @@ function ownValue<T>(record: Readonly<Record<string, T>> | undefined, key: strin
 	return record && Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
-/** A step a default may lead from or to: of the main graph, neither its trigger nor a clean-up. */
+/**
+ * A step a default may lead from or to: of the main graph, neither its trigger, a clean-up, nor a
+ * step inside a repeat group (what those leave unhandled, the group takes on and its defaults decide).
+ */
 function mainStep(node: WorkflowNode, cleanup: ReadonlySet<string>): boolean {
-	return !isTriggerType(node.type) && node.type !== CLEANUP_ENTRY_TYPE && !cleanup.has(node.id);
+	return !isTriggerType(node.type) && node.type !== CLEANUP_ENTRY_TYPE && !cleanup.has(node.id) && node.group === undefined;
 }
 
 /**
@@ -666,7 +756,7 @@ export function inheritedEdges(definition: WorkflowGraph): InheritedEdge[] {
 	for (const node of definition.nodes) {
 		if (!mainStep(node, cleanup) || node.type === HANDOFF_TYPE) continue;
 		const own = new Set(definition.edges.filter((edge) => edge.from === node.id).map((edge) => edge.when));
-		for (const branch of edgeConditions(node)) {
+		for (const branch of edgeConditions(node, definition)) {
 			if (branch === 'success' || own.has(branch)) continue;
 			if (branch === 'failure' && node.onError === 'continue') continue;
 			const byKind = ownValue(ownValue(defaults.kinds, node.type), branch);
@@ -695,10 +785,22 @@ export function effectiveGraph(definition: WorkflowGraph): Pick<WorkflowDefiniti
 	return { nodes: definition.nodes, edges: effectiveEdges(definition) };
 }
 
-/** Every node `nodeId` can be reached from, in no particular order, default branches included. */
+/**
+ * Every node `nodeId` can be reached from, in no particular order, default branches included. A
+ * step inside a repeat group comes after the group's node and the steps before it in the pass;
+ * a step after a group comes after every step inside it.
+ */
 export function ancestorsOf(definition: WorkflowGraph, nodeId: string): Set<string> {
 	const incoming = new Map<string, string[]>();
-	for (const edge of effectiveEdges(definition)) incoming.set(edge.to, [...(incoming.get(edge.to) ?? []), edge.from]);
+	const link = (from: string, to: string): void => {
+		incoming.set(to, [...(incoming.get(to) ?? []), from]);
+	};
+	for (const edge of effectiveEdges(definition)) if (!isAgainEdge(definition, edge)) link(edge.from, edge.to);
+	const groups = definition.nodes.filter((node) => node.type === REPEAT_TYPE);
+	for (const group of groups) {
+		const entry = repeatBody(definition, group.id).entry;
+		if (entry !== null) link(group.id, entry);
+	}
 	const seen = new Set<string>();
 	const stack = [...(incoming.get(nodeId) ?? [])];
 	while (stack.length > 0) {
@@ -706,6 +808,11 @@ export function ancestorsOf(definition: WorkflowGraph, nodeId: string): Set<stri
 		if (next === undefined || seen.has(next)) continue;
 		seen.add(next);
 		stack.push(...(incoming.get(next) ?? []));
+	}
+	const inside = definition.nodes.find((node) => node.id === nodeId)?.group;
+	for (const group of groups) {
+		if (!seen.has(group.id) || group.id === inside) continue;
+		for (const node of definition.nodes) if (node.group === group.id) seen.add(node.id);
 	}
 	return seen;
 }
@@ -1027,7 +1134,7 @@ function parseNode(value: unknown, index: number, issues: Issues): WorkflowNode 
 		return null;
 	}
 	const at = { nodeId: id };
-	unknownKeys(value, ['id', 'type', 'name', 'config', 'position', 'timeoutMs', 'retry', 'onError'], path, issues, at);
+	unknownKeys(value, ['id', 'type', 'name', 'config', 'position', 'timeoutMs', 'retry', 'onError', 'group'], path, issues, at);
 	const type = value.type;
 	const spec = typeof type === 'string' ? WORKFLOW_NODE_TYPES[type] : undefined;
 	if (typeof type !== 'string' || !spec) {
@@ -1065,8 +1172,14 @@ function parseNode(value: unknown, index: number, issues: Issues): WorkflowNode 
 	if (spec.trigger && (value.timeoutMs !== undefined || retry !== undefined || value.onError !== undefined)) {
 		issues.add(path, 'FIELD_INVALID', 'A trigger has no timeout, retry or onError', at);
 	}
+	// A group waits for its steps, which have their own: a limit on the frame would end it under them.
+	if (type === REPEAT_TYPE && (value.timeoutMs !== undefined || retry !== undefined || value.onError !== undefined)) {
+		issues.add(path, 'FIELD_INVALID', 'A repeat group has no timeout, retry or onError: the steps in it have their own', at);
+	}
 	// `continue` would follow success edges a hand-over cannot have, and end the run as a success.
 	if (type === HANDOFF_TYPE && value.onError !== undefined) issues.add(`${path}.onError`, 'FIELD_INVALID', 'A hand-over has no onError: nothing follows it', at);
+	const group = value.group;
+	if (group !== undefined && (typeof group !== 'string' || !ID_PATTERN.test(group))) issues.add(`${path}.group`, 'FIELD_INVALID', 'group is the id of a repeat node', at);
 	return {
 		id,
 		type,
@@ -1076,6 +1189,7 @@ function parseNode(value: unknown, index: number, issues: Issues): WorkflowNode 
 		...(typeof value.timeoutMs === 'number' ? { timeoutMs: value.timeoutMs } : {}),
 		...(isRecord(retry) && typeof retry.attempts === 'number' && typeof retry.delayMs === 'number' ? { retry: { attempts: retry.attempts, delayMs: retry.delayMs } } : {}),
 		...(value.onError === 'stop' || value.onError === 'continue' ? { onError: value.onError } : {}),
+		...(typeof group === 'string' && ID_PATTERN.test(group) ? { group } : {}),
 	};
 }
 
@@ -1149,8 +1263,8 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 		if (isTriggerType(to.type)) issues.add(`${path}.to`, 'TRIGGER_NOT_ROOT', 'Nothing leads into a trigger', { edgeId: edge.id, nodeId: to.id });
 		if (from.type === HANDOFF_TYPE) {
 			issues.add(`${path}.from`, 'HANDOFF_IS_END', 'A hand-over ends the run; nothing follows it', { edgeId: edge.id, nodeId: from.id });
-		} else if (!edgeConditions(from).includes(edge.when)) {
-			issues.add(`${path}.when`, 'EDGE_BAD_CONDITION', `An edge from ${from.type} is one of ${edgeConditions(from).join(', ')}`, { edgeId: edge.id, nodeId: from.id });
+		} else if (!edgeConditions(from, definition).includes(edge.when)) {
+			issues.add(`${path}.when`, 'EDGE_BAD_CONDITION', `An edge from ${from.type} is one of ${edgeConditions(from, definition).join(', ')}`, { edgeId: edge.id, nodeId: from.id });
 		}
 		const pair = `${edge.from}\u0000${edge.to}\u0000${edge.when}`;
 		if (pairs.has(pair)) issues.add(path, 'EDGE_DUPLICATE', 'The same edge appears twice', at);
@@ -1158,9 +1272,36 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 		valid.push(edge);
 	});
 
-	const cycle = cycleNodes(nodes, valid);
+	// ⚠ "AGAIN" IS THE ONLY WAY BACK. It leads from a step inside a repeat group to the group, which
+	// counts its passes; every other loop is refused, so no run goes round without end.
+	const flow = valid.filter((edge) => !isAgainEdge(definition, edge));
+	flow.forEach((edge) => {
+		const from = byId.get(edge.from);
+		const to = byId.get(edge.to);
+		if (!from || !to || (from.group ?? null) === (to.group ?? null)) return;
+		issues.add(`edges[${edges.indexOf(edge)}]`, 'REPEAT_CROSSES_BORDER', 'No edge crosses a repeat group\'s frame: the group is entered through its own node and left by its own edges', { edgeId: edge.id });
+	});
+	const groups = nodes.filter((node) => node.type === REPEAT_TYPE);
+	nodes.forEach((node, index) => {
+		if (node.group === undefined) return;
+		const at = { nodeId: node.id };
+		const group = byId.get(node.group);
+		if (!group || group.type !== REPEAT_TYPE) issues.add(`nodes[${index}].group`, 'REPEAT_UNKNOWN_GROUP', `No repeat node ${node.group}`, at);
+		else if (node.type === REPEAT_TYPE) issues.add(`nodes[${index}].group`, 'REPEAT_NESTED', 'A repeat group does not go inside another one', at);
+		else if (isTriggerType(node.type) || node.type === CLEANUP_ENTRY_TYPE) issues.add(`nodes[${index}].group`, 'REPEAT_BAD_STEP', 'A trigger or a clean-up does not go inside a repeat group', at);
+	});
+	const entryEdges: WorkflowEdge[] = [];
+	for (const group of groups) {
+		const body = repeatBody({ nodes, edges: flow }, group.id);
+		const path = `nodes[${nodes.indexOf(group)}]`;
+		if (body.nodes.length === 0) issues.add(path, 'REPEAT_EMPTY', 'A repeat group has at least one step inside', { nodeId: group.id });
+		else if (body.entry === null) issues.add(path, 'REPEAT_ENTRY', 'Exactly one step inside a repeat group has nothing before it: every pass starts there', { nodeId: group.id });
+		else entryEdges.push({ id: `enter-${group.id}`, from: group.id, to: body.entry, when: 'success' });
+	}
+
+	const cycle = cycleNodes(nodes, flow);
 	for (const id of cycle) {
-		issues.add(`nodes[${nodes.findIndex((node) => node.id === id)}]`, 'CYCLE', 'This node is on a cycle; a workflow runs forward only', { nodeId: id });
+		issues.add(`nodes[${nodes.findIndex((node) => node.id === id)}]`, 'CYCLE', 'This node is on a cycle; a workflow runs forward only, and only a repeat group\'s "again" goes back', { nodeId: id });
 	}
 
 	const entries = nodes.filter((node) => node.type === CLEANUP_ENTRY_TYPE);
@@ -1168,7 +1309,7 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 	const entry = entries[0];
 	const cleanup = entry ? reachedFrom(valid, entry.id) : new Set<string>();
 	const root = triggers[0];
-	const main = root ? reachedFrom(valid, root.id) : new Set<string>();
+	const main = root ? reachedFrom([...flow, ...entryEdges], root.id) : new Set<string>();
 	valid.forEach((edge) => {
 		const index = edges.indexOf(edge);
 		if (entry && edge.to === entry.id) {
@@ -1182,6 +1323,10 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 	});
 	nodes.forEach((node, index) => {
 		if (!cleanup.has(node.id) || node.id === entry?.id) return;
+		if (node.type === REPEAT_TYPE) {
+			issues.add(`nodes[${index}].type`, 'REPEAT_IN_CLEANUP', 'A clean-up does not repeat: it runs once, after the run has ended', { nodeId: node.id });
+			return;
+		}
 		const refusal = cleanupKindRefusal(node.type);
 		if (refusal && !isTriggerType(node.type)) issues.add(`nodes[${index}].type`, 'CLEANUP_KIND', refusal, { nodeId: node.id });
 	});
@@ -1189,11 +1334,11 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 	// The defaults add edges; a step only they lead to is not an orphan, and they may not close a loop.
 	const inherited = definition.defaults ? checkDefaults(definition, valid, cleanup, issues) : [];
 	if (cycle.size === 0 && inherited.length > 0) {
-		for (const id of cycleNodes(nodes, [...valid, ...inherited])) {
+		for (const id of cycleNodes(nodes, [...flow, ...inherited])) {
 			issues.add('defaults', 'DEFAULT_CYCLE', `${id} is on a cycle once the default branches are added; a workflow runs forward only`, { nodeId: id });
 		}
 	}
-	const reached = inherited.length > 0 ? reachedFrom([...valid, ...inherited], root?.id ?? '') : main;
+	const reached = inherited.length > 0 ? reachedFrom([...flow, ...entryEdges, ...inherited], root?.id ?? '') : main;
 	if (root) {
 		nodes.forEach((node, index) => {
 			if (!reached.has(node.id) && !cleanup.has(node.id) && !isTriggerType(node.type)) issues.add(`nodes[${index}]`, 'ORPHAN', 'Nothing leads to this node from the trigger', { nodeId: node.id });
@@ -1204,7 +1349,7 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 /** The branches a step of `type` may have: its fixed ones, and those any node of the type here offers. */
 function kindBranches(type: string, nodes: readonly WorkflowNode[]): Set<string> {
 	const branches = new Set(edgeConditions({ type, config: {} }));
-	for (const node of nodes) if (node.type === type) for (const branch of edgeConditions(node)) branches.add(branch);
+	for (const node of nodes) if (node.type === type) for (const branch of edgeConditions(node, { nodes })) branches.add(branch);
 	return branches;
 }
 
@@ -1228,6 +1373,7 @@ function checkDefaults(definition: WorkflowDefinition, edges: WorkflowEdge[], cl
 		if (!to) issues.add(path, 'DEFAULT_UNKNOWN_NODE', `No node ${target}`);
 		else if (cleanup.has(to.id)) issues.add(path, 'DEFAULT_CROSSES_CLEANUP', 'A default leads to a step of the run; the clean-up starts on its own after the run has ended', { nodeId: to.id });
 		else if (isTriggerType(to.type)) issues.add(path, 'DEFAULT_BAD_TARGET', 'Nothing leads into a trigger', { nodeId: to.id });
+		else if (to.group !== undefined) issues.add(path, 'REPEAT_CROSSES_BORDER', 'A default leads into a repeat group; the group is entered through its own node', { nodeId: to.id });
 	};
 	for (const [branch, target] of Object.entries(defaults.any ?? {})) check(`defaults.any.${branch}`, branch, target);
 	for (const [kind, branches] of Object.entries(defaults.kinds ?? {})) {
@@ -1265,8 +1411,14 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 					}
 					// A clean-up step may read any step of the run it cleans up after, as well as the
 					// clean-up steps before it; whether that step ran is for the template to find out.
-					if (root === 'nodes' && first !== undefined && !ancestors.has(first) && !(cleanup.has(node.id) && byId.has(first) && !cleanup.has(first))) {
+					// A step inside a repeat group may read any step of its group: the latest pass's output,
+					// which for a step not yet run in this pass is the previous pass's.
+					const sameGroup = node.group !== undefined && byId.get(first ?? '')?.group === node.group;
+					if (root === 'nodes' && first !== undefined && !ancestors.has(first) && !sameGroup && !(cleanup.has(node.id) && byId.has(first) && !cleanup.has(first))) {
 						issues.add(`${path}.${name}`, 'TEMPLATE_UNKNOWN_NODE', `${first} does not run before this node`, at);
+					}
+					if (root === 'repeat' && first !== undefined && (byId.get(first)?.type !== REPEAT_TYPE || (node.group !== first && !ancestors.has(first)))) {
+						issues.add(`${path}.${name}`, 'TEMPLATE_UNKNOWN_REPEAT', `${first} is not a repeat group this node runs in or after`, at);
 					}
 					if (root === 'end' && !cleanup.has(node.id)) {
 						issues.add(`${path}.${name}`, 'TEMPLATE_END_OUTSIDE_CLEANUP', 'Only a clean-up step reads end: how the run ended is known only after it has', at);

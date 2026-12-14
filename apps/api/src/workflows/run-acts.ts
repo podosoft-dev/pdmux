@@ -26,6 +26,8 @@ const LOOKS: Readonly<Record<string, (config: Record<string, unknown>) => boolea
   "http.request": (config) => config.method === "GET",
   // It changes nothing anywhere: the run's end, which it causes, is announced on its own.
   handoff: () => true,
+  // A frame: its steps act or only look, each on its own.
+  repeat: () => true,
 };
 
 /** Whether running `node` does something a person would want to hear a run is doing. */

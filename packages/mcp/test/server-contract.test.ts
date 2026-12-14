@@ -1223,3 +1223,19 @@ describe("[TC-PDMCP-116] the workflow tools tell an AI about default branches", 
     }
   });
 });
+
+describe("[TC-PDMCP-117] the workflow tools tell an AI about repeat groups", () => {
+  it("[TC-PDMCP-117] says how to frame steps, how a pass starts and ends, and what the steps inside read", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const definition = JSON.stringify(tools.find((tool) => tool.name === name)?.inputSchema);
+      expect(definition).toMatch(/a node of type repeat \(config max: 1-10\)/);
+      expect(definition).toMatch(/No edge crosses the group's frame/);
+      expect(definition).toMatch(/is \\"again\\"/);
+      expect(definition).toMatch(/ends exhausted after max passes/);
+      expect(definition).toMatch(/so defaults cover steps inside too/);
+      expect(definition).toMatch(/never goes inside a group or the clean-up/);
+      expect(definition).toMatch(/\{\{ repeat\.<id>\.pass \}\}/);
+    }
+  });
+});

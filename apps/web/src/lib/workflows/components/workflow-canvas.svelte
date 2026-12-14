@@ -24,6 +24,7 @@
   import CanvasControls from "./canvas-controls.svelte";
   import WorkflowEdge from "./workflow-edge.svelte";
   import WorkflowNode from "./workflow-node.svelte";
+  import RepeatFrame from "./repeat-frame.svelte";
 
   let {
     definition,
@@ -66,7 +67,7 @@
   } = $props();
 
   const i18n = getI18n();
-  const nodeTypes = { workflow: WorkflowNode };
+  const nodeTypes = { workflow: WorkflowNode, repeat: RepeatFrame };
   const edgeTypes = { workflow: WorkflowEdge };
 
   let nodes = $state.raw<WorkflowFlowNode[]>([]);
@@ -97,7 +98,13 @@
 
   function dragStopped({ nodes: dragged }: { nodes: WorkflowFlowNode[] }): void {
     if (!editable || dragged.length === 0) return;
-    onMove?.(new Map(dragged.map((node) => [node.id, node.position] as const)));
+    // A card in a repeat group's frame is placed relative to the frame: the definition keeps where it is on the canvas.
+    const frames = new Map(nodes.filter((node) => node.type === "repeat").map((node) => [node.id, node.position] as const));
+    const absolute = (node: WorkflowFlowNode): Point => {
+      const frame = node.parentId ? frames.get(node.parentId) : undefined;
+      return frame ? { x: frame.x + node.position.x, y: frame.y + node.position.y } : node.position;
+    };
+    onMove?.(new Map(dragged.map((node) => [node.id, absolute(node)] as const)));
   }
 
   function deleted({ nodes: gone, edges: cut }: { nodes: WorkflowFlowNode[]; edges: WorkflowFlowEdge[] }): void {

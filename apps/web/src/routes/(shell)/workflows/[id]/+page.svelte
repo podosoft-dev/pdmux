@@ -49,7 +49,7 @@
   import WorkflowRuns from "#lib/workflows/components/workflow-runs.svelte";
   import WorkflowSettings from "#lib/workflows/components/workflow-settings.svelte";
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
-  import { addNode, autoLayout, canAddCleanup, cleanupEntryPosition, connect, insertBetween, kindsAfter, layoutIfCrowded, moveNodes, positionAfter, removeEdges, removeNodes, setEdgeCondition, type NodeWords, type Point } from "#lib/workflows/graph.js";
+  import { addNode, autoLayout, canAddCleanup, cleanupEntryPosition, connect, insertBetween, kindsAfter, layoutIfCrowded, moveNodes, positionAfter, REPEAT_STEP_TYPES, removeEdges, removeNodes, setEdgeCondition, type NodeWords, type Point } from "#lib/workflows/graph.js";
   import { issueText } from "#lib/workflows/node-form.js";
   import type { WorkflowDetail } from "#lib/workflows/types.js";
   import { workflowError } from "#lib/workflows/wording.js";
@@ -148,6 +148,7 @@
    * selected, the new node is added on its own.
    */
   const addAfter = $derived(editor.selected && editor.node(editor.selected) && editor.node(editor.selected)?.type !== HANDOFF_TYPE ? editor.selected : undefined);
+  // After a step in a repeat group, or with an empty group selected, the new step goes inside it.
   const addKinds = $derived(kindsAfter(editor.draft, addAfter));
   const addCleanup = $derived(canAddCleanup(editor.draft));
 
@@ -435,7 +436,7 @@
       {/snippet}
     </Popover.Trigger>
     <Popover.Content align="start" class="w-72 p-1 max-h-[min(60dvh,var(--bits-popover-content-available-height))] overflow-y-auto" data-testid="workflow-add-node-menu">
-      <NodePalette cleanup={addCleanup && !addKinds} only={addKinds} onPick={add} />
+      <NodePalette cleanup={addCleanup && !addKinds} only={addKinds} note={addKinds === REPEAT_STEP_TYPES ? "repeat" : "cleanup"} onPick={add} />
     </Popover.Content>
   </Popover.Root>
   <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.editor.tidy} title={copy.editor.tidy} onclick={tidy} data-testid="workflow-tidy"><WandSparklesIcon class="size-4" aria-hidden="true" /></Button>

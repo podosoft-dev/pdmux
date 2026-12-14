@@ -64,7 +64,8 @@ export function withDefaultRows(definition: WorkflowDefinition, rows: readonly D
 
 /** A step a default may name or apply to: of the main graph, not its trigger, the clean-up or a hand-over. */
 function inheritingStep(node: WorkflowNode, cleanup: ReadonlySet<string>): boolean {
-  return !isTriggerType(node.type) && node.type !== CLEANUP_ENTRY_TYPE && node.type !== HANDOFF_TYPE && !cleanup.has(node.id);
+  // A step inside a repeat group takes none: what it leaves open, its group takes on.
+  return !isTriggerType(node.type) && node.type !== CLEANUP_ENTRY_TYPE && node.type !== HANDOFF_TYPE && !cleanup.has(node.id) && node.group === undefined;
 }
 
 /** The kinds a row may name: those of the steps here that can inherit, and any a row already names. */
@@ -85,7 +86,7 @@ export function defaultBranches(definition: WorkflowDefinition, scope: string): 
   if (scope !== ANY_SCOPE) for (const branch of edgeConditions({ type: scope, config: {} })) branches.add(branch);
   for (const node of definition.nodes) {
     if (!inheritingStep(node, cleanup) || (scope !== ANY_SCOPE && node.type !== scope)) continue;
-    for (const branch of edgeConditions(node)) branches.add(branch);
+    for (const branch of edgeConditions(node, definition)) branches.add(branch);
   }
   branches.delete("success");
   return [...branches];

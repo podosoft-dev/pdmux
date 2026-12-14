@@ -1907,7 +1907,13 @@
       "stateOn": "켜짐",
       "stateOff": "꺼짐",
       "readOnlyChip": "읽기 전용",
-      "cleanupOnly": "정리 단계 뒤에는 정리에서 실행할 수 있는 단계만 둘 수 있습니다."
+      "cleanupOnly": "정리 단계 뒤에는 정리에서 실행할 수 있는 단계만 둘 수 있습니다.",
+      "againMark": "반복의 처음으로 돌아갑니다: {branch}",
+      "againWhen": "다시 할 때",
+      "againRemove": "다시 하지 않기",
+      "repeatMax": "최대 {count}회",
+      "repeatEmpty": "이 틀을 고르고 단계를 추가하면 안에 들어갑니다.",
+      "repeatOnly": "반복 안에는 트리거, 정리, 다른 반복을 뺀 단계를 둘 수 있습니다."
     },
     "sheet": {
       "name": "이름",
@@ -1990,7 +1996,8 @@
     "fieldHints": {
       "keepFree": "자동 입력을 허용했고 지금 비어 있는 세션만 셉니다. 호스트에 그런 세션이 이 수보다 많아야 그 호스트를 고릅니다. 그래서 1이면 그런 세션이 하나뿐인 호스트는 고르지 않습니다. 자동 입력을 허용하지 않은 세션은 고르지도 세지도 않습니다.",
       "readOnly": "이 단계만 있는 실행은 시작과 성공을 알리지 않습니다. 실패는 알립니다.",
-      "choices": "코딩 CLI 는 이 ID 가운데 하나로 답하고, ID 마다 다음 단계로 이어지는 갈래가 됩니다. ID 는 소문자, 숫자, 줄표로 씁니다. 표시 이름은 그래프에 보이는 말이며, 비우면 ID 가 보입니다."
+      "choices": "코딩 CLI 는 이 ID 가운데 하나로 답하고, ID 마다 다음 단계로 이어지는 갈래가 됩니다. ID 는 소문자, 숫자, 줄표로 씁니다. 표시 이름은 그래프에 보이는 말이며, 비우면 ID 가 보입니다.",
+      "max": "1부터 10까지입니다. 마지막 회차에서 다시 하라고 하면 반복은 횟수를 다 쓴 것으로 끝납니다."
     },
     "fields": {
       "cron": "일정(cron)",
@@ -2049,7 +2056,8 @@
       "status": "상태",
       "comment": "댓글",
       "prompt": "물어볼 내용",
-      "choices": "고를 수 있는 답"
+      "choices": "고를 수 있는 답",
+      "max": "최대 반복 횟수"
     },
     "values": {
       "want": {
@@ -2126,7 +2134,9 @@
       "true": "참이면",
       "false": "거짓이면",
       "found": "찾으면",
-      "none": "없으면"
+      "none": "없으면",
+      "done": "다 끝나면",
+      "exhausted": "횟수를 다 쓰면"
     },
     "nodeTypes": {
       "trigger.manual": {
@@ -2216,6 +2226,10 @@
       "cleanup.start": {
         "label": "정리",
         "description": "실행이 실패하거나 취소된 뒤에 따로 단계를 실행합니다."
+      },
+      "repeat": {
+        "label": "반복",
+        "description": "틀 안의 단계를 정한 횟수까지 다시 실행합니다. 안의 단계에서 틀로 이으면 다음 회차가 시작됩니다."
       }
     },
     "issues": {
@@ -2269,7 +2283,15 @@
       "DEFAULT_CYCLE": "기본 갈래가 고리를 만듭니다. 워크플로는 앞으로만 진행합니다.",
       "CLEANUP_HOST_REQUIRED": "정리의 명령 실행은 호스트를 정해야 합니다.",
       "TEMPLATE_END_OUTSIDE_CLEANUP": "실행이 끝난 방식(end)은 정리 단계에서만 읽을 수 있습니다.",
-      "TEMPLATE_UNKNOWN_END": "실행이 끝난 방식에는 status, code, message, nodeId 만 있습니다."
+      "TEMPLATE_UNKNOWN_END": "실행이 끝난 방식에는 status, code, message, nodeId 만 있습니다.",
+      "REPEAT_CROSSES_BORDER": "반복 틀을 넘는 연결은 둘 수 없습니다. 반복 노드 자체나 같은 틀 안의 단계로 이으세요.",
+      "REPEAT_UNKNOWN_GROUP": "가리키는 반복이 이 워크플로에 없습니다.",
+      "REPEAT_NESTED": "반복 안에 다른 반복을 넣을 수 없습니다.",
+      "REPEAT_BAD_STEP": "트리거나 정리는 반복 안에 넣을 수 없습니다.",
+      "REPEAT_EMPTY": "반복 안에 단계가 하나 이상 있어야 합니다.",
+      "REPEAT_ENTRY": "반복은 매 회차를 한 단계에서 시작합니다. 안에서 아무것도 이어지지 않는 단계가 꼭 하나여야 합니다.",
+      "REPEAT_IN_CLEANUP": "정리에서는 반복을 실행할 수 없습니다.",
+      "TEMPLATE_UNKNOWN_REPEAT": "반복의 회차는 그 반복 안이나 그 뒤에서만 읽을 수 있습니다."
     },
     "settings": {
       "general": "일반",
@@ -2538,7 +2560,9 @@
         "stopTitle": "정리를 중지할까요?",
         "stopWarning": "아직 시작하지 않은 정리 단계는 실행되지 않고, 진행 중인 단계는 중지합니다. 실행의 결과는 바뀌지 않습니다.",
         "stopped": "정리를 중지했습니다."
-      }
+      },
+      "passOf": "{max}회 중 {pass}회차",
+      "passLabel": "{pass}회차"
     },
     "session": {
       "view": "터미널 보기",
