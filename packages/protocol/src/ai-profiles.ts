@@ -50,7 +50,7 @@ export type AiProfileLaunch = z.infer<typeof aiProfileLaunchSchema>;
 
 /**
  * A dialog the CLI shows at start, before its first prompt, that the agent answers for a
- * caller only when a `start` dispatch says so (`acceptBypassWarning`). It is matched whole or
+ * caller only when a `start` dispatch says so (`acceptBypassWarning`, `acceptFolderTrust`). It is matched whole or
  * not at all: anything else on the screen is a question for a person.
  *
  * The agent reads the screen up from its last row with text. That row must match `footer`.
@@ -98,6 +98,13 @@ export const aiProfileSchema = z.object({
 	 * a host. Absent means the agent never answers it.
 	 */
 	bypassWarning: aiProfileDialogSchema.optional(),
+	/**
+	 * The question the CLI asks the first time it starts in a folder: may it work on the files
+	 * there. Absent means the agent never answers it. `text` names the folder in a group called
+	 * `path`, `(?<path>…)`: the agent answers only when that is the folder the start itself
+	 * named, as the CLI writes it.
+	 */
+	folderTrust: aiProfileDialogSchema.optional(),
 });
 export type AiProfile = z.infer<typeof aiProfileSchema>;
 export type AiProfileInput = z.input<typeof aiProfileSchema>;
@@ -170,6 +177,25 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 				'https://code\\.claude\\.com/docs/en/security$',
 			options: ['^No, exit$', '^Yes, I accept$'],
 			accept: '^Yes, I accept$',
+			cursor: '❯',
+			footer: '^enter to confirm · esc to cancel$',
+		},
+		// Read off Claude Code 2.1.346 in tmux at 100 columns (2026-12-14), started in a folder
+		// it had never been started in, in `default`, `bypass` and `planBypass`: the same
+		// question each time, before the bypass warning. It writes the folder as an absolute
+		// path, also under the home folder. A path that does not fit one row wraps, and then
+		// the folder in `path` is not the one the start named: a person answers it.
+		folderTrust: {
+			top: '^─{8,}$',
+			text:
+				'^Accessing workspace: (?<path>/.+?) ' +
+				'Quick safety check: Is this a project you created or one you trust\\? ' +
+				'\\(Like your own code, a well-known open source project, or work from your team\\)\\. ' +
+				"If not, take a moment to review what's in this folder first\\. " +
+				"Claude Code'll be able to read, edit, and execute files here\\. " +
+				'Security guide$',
+			options: ['^No, exit$', '^Yes, I trust this folder$'],
+			accept: '^Yes, I trust this folder$',
 			cursor: '❯',
 			footer: '^enter to confirm · esc to cancel$',
 		},

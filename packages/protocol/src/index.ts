@@ -1305,8 +1305,11 @@ export const LAUNCH_VALUE_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
  *   mode with bypass on offer: approving the plan can switch the session to bypass. With
  *   `acceptBypassWarning`, in `bypass` or `planBypass`, the agent accepts the CLI's own
  *   first-time warning about that mode when the profile's `bypassWarning` matches the
- *   screen whole; anything else it asks answers `START_WAITING`. An agent older than
- *   0.1.48 ignores the field and answers `START_WAITING` at the warning.
+ *   screen whole; anything else it asks answers `START_WAITING`. With `acceptFolderTrust`,
+ *   in the same modes, it also accepts the CLI's question about trusting the folder it
+ *   starts in (the profile's `folderTrust`), only when the folder the question names is the
+ *   `cwd` this start named. An agent older than 0.1.48 ignores both fields and answers
+ *   `START_WAITING` at the first of those questions.
  * - `screen` returns the session's screen as plain text.
  * - `keys` answers an AI CLI that is `waiting`: it presses `keys` in order, then types
  *   `text` (pasted where the CLI takes a paste) and, with `submit`, presses Enter. It
@@ -1347,6 +1350,11 @@ export const agentDispatchSchema = z.object({
 	 * allowed that mode (`allowBypass`).
 	 */
 	acceptBypassWarning: z.boolean().default(false),
+	/**
+	 * `start`: the caller holds the consent to accept the CLI's question about trusting the
+	 * folder it starts in (`cwd`), under the same condition as `acceptBypassWarning`.
+	 */
+	acceptFolderTrust: z.boolean().default(false),
 });
 export type AgentDispatch = z.infer<typeof agentDispatchSchema>;
 
@@ -1368,6 +1376,10 @@ export const dispatchResultSchema = z.object({
 	 * second question still answers `START_WAITING`).
 	 */
 	bypassWarningAccepted: z.boolean().default(false),
+	/**
+	 * `start`: the agent pressed accept on the CLI's folder-trust question, whatever came after.
+	 */
+	folderTrustAccepted: z.boolean().default(false),
 });
 export type DispatchResult = z.infer<typeof dispatchResultSchema>;
 

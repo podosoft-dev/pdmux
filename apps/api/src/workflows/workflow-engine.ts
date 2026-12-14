@@ -317,7 +317,7 @@ type Retry = "auto" | "policy" | "never";
  * step records the result, so a result a racing loop discards is never audited.
  */
 type StepResult =
-  | { kind: "done"; status: "succeeded" | "failed" | "skipped"; branch?: string; output?: Record<string, unknown>; code?: string; message?: string; retry?: Retry; audit?: AuditEntry }
+  | { kind: "done"; status: "succeeded" | "failed" | "skipped"; branch?: string; output?: Record<string, unknown>; code?: string; message?: string; retry?: Retry; audits?: AuditEntry[] }
   | {
     kind: "wait";
     wakeKind: WorkflowWakeKind;
@@ -328,7 +328,7 @@ type StepResult =
     output?: Record<string, unknown>;
   }
   | { kind: "blocked"; wakeKey: string; hostId: string }
-  | { kind: "attention"; code: string; message: string; output?: Record<string, unknown>; audit?: AuditEntry };
+  | { kind: "attention"; code: string; message: string; output?: Record<string, unknown>; audits?: AuditEntry[] };
 
 /** The session a `session.pick` step holds, as its output records it. */
 interface HeldSession {
@@ -2180,9 +2180,10 @@ export class WorkflowEngine {
       permissionMode: mode,
       ...(cwd ? { cwd } : {}),
       // The owner's allowBypass, checked above, is also the consent to accept the CLI's own
-      // first-time warning about the mode on a host that never saw it. An agent older than
-      // 0.1.48 ignores it and stops at the warning, as it always did.
-      ...(asksBeforeNothing(mode) ? { acceptBypassWarning: true } : {}),
+      // first-time warning about the mode on a host that never saw it, and its question about
+      // trusting the folder this step named. An agent older than 0.1.48 ignores both and
+      // stops at the first, as it always did.
+      ...(asksBeforeNothing(mode) ? { acceptBypassWarning: true, acceptFolderTrust: true } : {}),
     };
     return this.send(run, step, session, "start", request);
   }
@@ -2286,22 +2287,22 @@ export class WorkflowEngine {
         if (action === "screen") return done("succeeded", { output: { lines: (row.lines ?? []).slice(-SCREEN_LINES), sentAt } });
         if (action === "start") {
           const output = { program: row.request?.program ?? null, model: row.request?.model ?? null, effort: row.request?.effort ?? null, state: row.activity?.state ?? null, sentAt, sessionKey };
-          const warning = this.warningAccepted(run, step, session, row);
-          return done("succeeded", { output: { ...output, ...warning.output }, ...warning.audit });
+          const accepted = this.dialogsAccepted(run, step, session, row);
+          return done("succeeded", { output: { ...output, ...accepted.output }, ...accepted.audits });
         }
         if (action === "keys") return done("succeeded", { output: { state: row.activity?.state ?? null, sentAt, sessionKey } });
         return done("succeeded", { output: { textBytes: row.textBytes, sentAt, sessionKey } });
       }
       case "needs-attention": {
-        // A second question after an accepted warning stops the start, and the record still says
-        // the warning was accepted.
-        const warning = action === "start" ? this.warningAccepted(run, step, session, row) : { output: {} };
+        // A second question after an accepted dialog stops the start, and the record still says
+        // what was accepted.
+        const accepted = action === "start" ? this.dialogsAccepted(run, step, session, row) : { output: {} };
         return {
           kind: "attention",
           code: row.code ?? "DISPATCH_UNCONFIRMED",
           message: row.message ?? "Nobody can tell whether the text reached the session",
-          ...(Object.keys(warning.output).length > 0 ? { output: warning.output } : {}),
-          ...warning.audit,
+          ...(Object.keys(accepted.output).length > 0 ? { output: accepted.output } : {}),
+          ...accepted.audits,
         };
       }
       case "expired":
@@ -2321,10 +2322,10 @@ export class WorkflowEngine {
           }
           return fail(code, row.message ?? code, "never");
         }
-        // A CLI that quit right after its warning was accepted: the record still says so.
-        if (action === "start" && row.bypassWarningAccepted) {
-          const warning = this.warningAccepted(run, step, session, row);
-          return { ...fail(code, row.message ?? code, "never", warning.output), ...warning.audit };
+        // A CLI that quit right after a dialog was accepted: the record still says so.
+        if (action === "start" && (row.bypassWarningAccepted || row.folderTrustAccepted)) {
+          const accepted = this.dialogsAccepted(run, step, session, row);
+          return { ...fail(code, row.message ?? code, "never", accepted.output), ...accepted.audits };
         }
         return fail(code, row.message ?? code, RETRYABLE.has(code) ? "auto" : "policy");
       }
@@ -2332,33 +2333,37 @@ export class WorkflowEngine {
   }
 
   /**
-   * What a start's record and audit say when its agent accepted the CLI's bypass warning:
-   * the step's output says so, and one audit row names the host, the program, the workflow
-   * and the consent it acted on. Never the screen's text.
+   * What a start's record and audit say when its agent accepted the CLI's folder-trust
+   * question or its bypass warning: the step's output says so, and one audit row for each
+   * names the host, the program, the workflow and the consent it acted on. Never the
+   * screen's text, and never the folder: no audit row records a working folder.
    */
-  private warningAccepted(run: WorkflowRun, step: WorkflowStep, session: HeldSession, row: SessionDispatch): { output: Record<string, unknown>; audit?: { audit: AuditEntry } } {
-    if (!row.bypassWarningAccepted) return { output: {} };
-    return {
-      output: { bypassWarningAccepted: true },
-      audit: {
-        audit: {
-          action: "workflow.run.bypass-warning-accepted",
-          actorId: run.ownerId,
-          actorName: run.ownerName,
-          targetType: "workflow",
-          targetId: run.workflowId,
-          metadata: {
-            runId: run.id,
-            version: run.version,
-            nodeId: step.nodeId,
-            hostId: session.hostId,
-            program: row.request?.program ?? null,
-            permissionMode: row.request?.permissionMode ?? null,
-            consent: "allowBypass",
-          },
+  private dialogsAccepted(run: WorkflowRun, step: WorkflowStep, session: HeldSession, row: SessionDispatch): { output: Record<string, unknown>; audits?: { audits: AuditEntry[] } } {
+    const output: Record<string, unknown> = {};
+    const audits: AuditEntry[] = [];
+    const record = (key: "folderTrustAccepted" | "bypassWarningAccepted", action: string): void => {
+      if (!row[key]) return;
+      output[key] = true;
+      audits.push({
+        action,
+        actorId: run.ownerId,
+        actorName: run.ownerName,
+        targetType: "workflow",
+        targetId: run.workflowId,
+        metadata: {
+          runId: run.id,
+          version: run.version,
+          nodeId: step.nodeId,
+          hostId: session.hostId,
+          program: row.request?.program ?? null,
+          permissionMode: row.request?.permissionMode ?? null,
+          consent: "allowBypass",
         },
-      },
+      });
     };
+    record("folderTrustAccepted", "workflow.run.folder-trust-accepted");
+    record("bypassWarningAccepted", "workflow.run.bypass-warning-accepted");
+    return audits.length > 0 ? { output, audits: { audits } } : { output };
   }
 
   private async waitAgent(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
@@ -3358,7 +3363,7 @@ export class WorkflowEngine {
           }),
         );
         if (!moved.affected) return;
-        if (result.audit) this.deps.audit(result.audit);
+        for (const entry of result.audits ?? []) this.deps.audit(entry);
         if (result.status === "failed") this.event((events) => events.stepFailed(run, step, result.code ?? null));
         await this.wakeSlotWaiters(await this.deps.slots.release(step.id));
         await (step.cleanup ? this.bumpCleanup(run) : this.bump(run));
@@ -3414,7 +3419,7 @@ export class WorkflowEngine {
           }),
         );
         if (!moved.affected) return;
-        if (result.audit) this.deps.audit(result.audit);
+        for (const entry of result.audits ?? []) this.deps.audit(entry);
         await this.wakeSlotWaiters(await this.deps.slots.release(step.id));
         const paused = await this.repos.runs.update(
           { id: run.id, status: In(["running", "paused"]) },

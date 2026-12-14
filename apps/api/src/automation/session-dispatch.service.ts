@@ -142,7 +142,15 @@ export interface DispatchRepositories {
 type Outcome = "done" | "refused" | "failed" | "needs-attention" | "retry";
 
 /** An agent's result, or this process's own verdict, which never accepted anything. */
-type SettledResult = Omit<DispatchResult, "bypassWarningAccepted"> & Partial<Pick<DispatchResult, "bypassWarningAccepted">>;
+type SettledResult = Omit<DispatchResult, "bypassWarningAccepted" | "folderTrustAccepted"> & Partial<Pick<DispatchResult, "bypassWarningAccepted" | "folderTrustAccepted">>;
+
+/** What a start's agent accepted before it answered; nothing for any other dispatch. */
+interface StartAccepted {
+  bypassWarningAccepted: boolean;
+  folderTrustAccepted: boolean;
+}
+
+const NOTHING_ACCEPTED: StartAccepted = { bypassWarningAccepted: false, folderTrustAccepted: false };
 
 /** Nothing reached the session, and trying again later may work. */
 const RETRY_CODES = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY"]);
@@ -607,8 +615,11 @@ export class SessionDispatchService {
       return;
     }
     const status: DispatchStatus = outcome === "retry" ? "expired" : outcome;
-    // An agent older than the field never sends it: false, as before.
-    const accepted = row.action === "start" && result.bypassWarningAccepted === true;
+    // An agent older than the fields never sends them: false, as before.
+    const accepted: StartAccepted = {
+      bypassWarningAccepted: row.action === "start" && result.bypassWarningAccepted === true,
+      folderTrustAccepted: row.action === "start" && result.folderTrustAccepted === true,
+    };
     await this.close(row, status, result.code, result.message || null, result.activity ?? null, row.action === "screen" ? result.lines : null, "sent", accepted);
   }
 
@@ -769,7 +780,7 @@ export class SessionDispatchService {
     activity: MuxActivity | null = null,
     lines: string[] | null = null,
     from: DispatchStatus = "queued",
-    bypassWarningAccepted = false,
+    accepted: StartAccepted = NOTHING_ACCEPTED,
   ): Promise<void> {
     const moved = await this.repos.dispatches.update(
       { id: row.id, status: from },
@@ -779,7 +790,8 @@ export class SessionDispatchService {
         message: message ? message.slice(0, 512) : null,
         activity,
         lines,
-        bypassWarningAccepted,
+        bypassWarningAccepted: accepted.bypassWarningAccepted,
+        folderTrustAccepted: accepted.folderTrustAccepted,
         finishedAt: new Date(this.now()),
         // ⚠ THE TEXT GOES THE MOMENT IT IS NO LONGER NEEDED.
         request: withoutText(row.request),
@@ -846,20 +858,26 @@ function dispatchFrame(row: SessionDispatch, timeoutMs: number): AgentDownstream
       ...(request.cwd ? { cwd: request.cwd } : {}),
       timeoutMs,
       acceptBypassWarning: request.acceptBypassWarning === true,
+      acceptFolderTrust: request.acceptFolderTrust === true,
     },
   };
 }
 
 /**
- * The request as recorded: the consent to accept a CLI's bypass warning stays only on a
- * workflow's start in a mode that asks before nothing. The workflow engine sets it only
- * under the owner's `allowBypass`; a person's start, a REST call or an MCP tool never
- * carries it, whatever they send.
+ * The request as recorded: the consents to accept a CLI's bypass warning and its question
+ * about trusting the start's folder stay only on a workflow's start in a mode that asks
+ * before nothing. The workflow engine sets them only under the owner's `allowBypass`; a
+ * person's start, a REST call or an MCP tool never carries them, whatever they send.
  */
 export function consentKept(action: DispatchAction, request: DispatchRequest, via: DispatchVia): DispatchRequest {
-  if (request.acceptBypassWarning === undefined) return request;
-  const { acceptBypassWarning, ...rest } = request;
-  return acceptBypassWarning === true && action === "start" && via === "flow" && asksBeforeNothing(request.permissionMode) ? { ...rest, acceptBypassWarning } : rest;
+  if (request.acceptBypassWarning === undefined && request.acceptFolderTrust === undefined) return request;
+  const { acceptBypassWarning, acceptFolderTrust, ...rest } = request;
+  if (action !== "start" || via !== "flow" || !asksBeforeNothing(request.permissionMode)) return rest;
+  return {
+    ...rest,
+    ...(acceptBypassWarning === true ? { acceptBypassWarning } : {}),
+    ...(acceptFolderTrust === true ? { acceptFolderTrust } : {}),
+  };
 }
 
 function withoutText(request: DispatchRequest | null): DispatchRequest | null {

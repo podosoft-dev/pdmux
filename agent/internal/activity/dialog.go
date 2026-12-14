@@ -21,22 +21,24 @@ type Dialog struct {
 }
 
 // DialogMatch is where a matched dialog's cursor is and which option says what
-// the caller wants, as indexes into Options.
+// the caller wants, as indexes into Options, and the text Text captured in a
+// group called "path" ("" when it has none).
 type DialogMatch struct {
 	Selected, Accept int
+	Path             string
 }
 
-func compileDialog(def *protocol.AiProfileDialog) (*Dialog, error) {
+func compileDialog(field string, def *protocol.AiProfileDialog) (*Dialog, error) {
 	if def == nil {
 		return nil, nil
 	}
 	if def.Cursor == "" || len(def.Options) < 2 {
-		return nil, fmt.Errorf("bypassWarning: needs a cursor and two options")
+		return nil, fmt.Errorf("%s: needs a cursor and two options", field)
 	}
 	whole := func(name, source string) (*regexp.Regexp, error) {
 		pattern, err := regexp.Compile(`^(?:` + source + `)$`)
 		if err != nil {
-			return nil, fmt.Errorf("bypassWarning %s: %w", name, err)
+			return nil, fmt.Errorf("%s %s: %w", field, name, err)
 		}
 		return pattern, nil
 	}
@@ -125,8 +127,15 @@ func (d *Dialog) Match(lines []string) (DialogMatch, bool) {
 			text = append([]string{row}, text...)
 		}
 	}
-	if top < 0 || !d.Text.MatchString(strings.Join(text, " ")) {
+	if top < 0 {
 		return DialogMatch{}, false
+	}
+	found := d.Text.FindStringSubmatch(strings.Join(text, " "))
+	if found == nil {
+		return DialogMatch{}, false
+	}
+	if group := d.Text.SubexpIndex("path"); group > 0 {
+		match.Path = found[group]
 	}
 	return match, true
 }

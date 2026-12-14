@@ -14,6 +14,7 @@ import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import { Host } from "../hosts/host.entity";
 import { AddDispatchKeys1792690000000 } from "../migrations/1792690000000-AddDispatchKeys";
 import { AddDispatchBypassWarningAccepted1792760000000 } from "../migrations/1792760000000-AddDispatchBypassWarningAccepted";
+import { AddDispatchFolderTrustAccepted1792765000000 } from "../migrations/1792765000000-AddDispatchFolderTrustAccepted";
 import { AutomationSlot } from "./automation-slot.entity";
 import { AutomationSlots } from "./automation-slots";
 import { SessionAutomation } from "./session-automation.entity";
@@ -565,6 +566,74 @@ describe("[TC-PDFLOW-107] the dispatch bypass warning migration", () => {
     const down: string[] = [];
     await new AddDispatchBypassWarningAccepted1792760000000().down(runner(down));
     expect(down).toEqual([`ALTER TABLE "session_dispatches" DROP COLUMN "bypassWarningAccepted"`]);
+  });
+});
+
+describe("[TC-PDFLOW-153] the consent to accept a CLI's folder-trust question reaches the agent only from a workflow", () => {
+  const consenting = (via: DispatchCaller["via"], permissionMode: "default" | "plan" | "bypass" | "planBypass", action: "start" | "send" = "start"): Parameters<SessionDispatchService["submit"]>[0] => ({
+    ...start(A),
+    action,
+    request: { program: "claude", permissionMode, cwd: "/work/a", acceptFolderTrust: true, ...(action === "send" ? { text: "hi" } : {}) },
+    caller: { ...caller, via },
+  });
+
+  it("[TC-PDFLOW-153] keeps it for a workflow's start that asks before nothing, and drops it from every other request", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    h.state.agentVersion = "0.1.48";
+    const cases: Array<[Parameters<SessionDispatchService["submit"]>[0], boolean]> = [
+      [consenting("flow", "bypass"), true],
+      [consenting("flow", "planBypass"), true],
+      [consenting("flow", "plan"), false],
+      [consenting("flow", "default"), false],
+      [consenting("web", "planBypass"), false],
+      [consenting("mcp", "bypass"), false],
+      [consenting("flow", "planBypass", "send"), false],
+    ];
+    for (const [input, kept] of cases) {
+      const row = await h.service.submit(input);
+      expect([input.caller.via, input.request.permissionMode, input.action, row.request?.acceptFolderTrust]).toEqual([input.caller.via, input.request.permissionMode, input.action, kept ? true : undefined]);
+      // The warning's consent was not given, and does not appear.
+      expect(row.request).not.toHaveProperty("acceptBypassWarning");
+      await h.drain();
+      const frame = agentDownstreamSchema.parse(h.frames.find((candidate) => candidate.type === "dispatch" && candidate.dispatch.commandId === row.id));
+      expect(frame.type === "dispatch" && [frame.dispatch.acceptFolderTrust, frame.dispatch.acceptBypassWarning]).toEqual([kept, false]);
+      await h.answer(row.id, "ok");
+    }
+  });
+
+  it("[TC-PDFLOW-153] stores the agent's answer on a start, and an older agent's silence as false", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    h.state.agentVersion = "0.1.48";
+    const accepted = await h.service.submit(consenting("flow", "planBypass"));
+    await h.drain();
+    await h.answer(accepted.id, "ok", { folderTrustAccepted: true });
+    expect(await h.row(accepted.id)).toMatchObject({ status: "done", folderTrustAccepted: true, bypassWarningAccepted: false });
+
+    const older = await h.service.submit(consenting("flow", "bypass"));
+    await h.drain();
+    await h.answer(older.id, "START_WAITING", { message: "claude started and is asking something first" });
+    expect(await h.row(older.id)).toMatchObject({ status: "needs-attention", folderTrustAccepted: false });
+
+    const prompt = await h.service.submit(send(A));
+    await h.drain();
+    await h.answer(prompt.id, "ok", { folderTrustAccepted: true });
+    expect((await h.row(prompt.id)).folderTrustAccepted).toBe(false);
+  });
+});
+
+describe("[TC-PDFLOW-154] the dispatch folder-trust migration", () => {
+  it("[TC-PDFLOW-154] adds a column that is false for every row, the entity's too, and takes it back", async () => {
+    const up: string[] = [];
+    const runner = (queries: string[]): QueryRunner => ({ query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])) }) as unknown as QueryRunner;
+    await new AddDispatchFolderTrustAccepted1792765000000().up(runner(up));
+    expect(up).toEqual([`ALTER TABLE "session_dispatches" ADD COLUMN "folderTrustAccepted" boolean NOT NULL DEFAULT false`]);
+    const column = getMetadataArgsStorage().columns.find((entry) => entry.target === SessionDispatch && entry.propertyName === "folderTrustAccepted");
+    expect(column?.options).toMatchObject({ type: "boolean", default: false });
+    const down: string[] = [];
+    await new AddDispatchFolderTrustAccepted1792765000000().down(runner(down));
+    expect(down).toEqual([`ALTER TABLE "session_dispatches" DROP COLUMN "folderTrustAccepted"`]);
   });
 });
 

@@ -144,7 +144,7 @@ func TestDispatchStartWarning(t *testing.T) {
 	t.Run("[TC-PDAUTO-049] with the owner's consent a start accepts the bypass warning and ends ready", func(t *testing.T) {
 		for _, mode := range []string{"bypass", "planBypass"} {
 			cli := newWarningCLI(t, ready)
-			seen, err := quick().start(ctx, cli, "claude", "haiku", "", mode, "", true)
+			seen, err := quick().start(ctx, cli, "claude", "haiku", "", mode, "", startConsent{bypassWarning: true})
 			codeIs(t, err, "ok")
 			if got := cli.keysAfterStart(t); !slices.Equal(got, []string{"key:down", "key:enter"}) || !seen.bypassWarningAccepted || seen.state() != "idle" {
 				t.Fatalf("%s: keys %q, accepted %v, ended %s", mode, got, seen.bypassWarningAccepted, seen.state())
@@ -158,7 +158,7 @@ func TestDispatchStartWarning(t *testing.T) {
 		// The cursor already on the option: Enter after the read, and nothing else.
 		on := newWarningCLI(t, ready)
 		on.cursor = 1
-		_, err := quick().start(ctx, on, "claude", "", "", "bypass", "", true)
+		_, err := quick().start(ctx, on, "claude", "", "", "bypass", "", startConsent{bypassWarning: true})
 		codeIs(t, err, "ok")
 		if got := on.keysAfterStart(t); !slices.Equal(got, []string{"key:enter"}) {
 			t.Fatalf("keys %q", got)
@@ -169,7 +169,7 @@ func TestDispatchStartWarning(t *testing.T) {
 		slow.redrawing = 2
 		patient := quick()
 		patient.steadyFor = 200 * time.Millisecond
-		_, err = patient.start(ctx, slow, "claude", "", "", "bypass", "", true)
+		_, err = patient.start(ctx, slow, "claude", "", "", "bypass", "", startConsent{bypassWarning: true})
 		codeIs(t, err, "ok")
 		if got := slow.keysAfterStart(t); !slices.Equal(got, []string{"key:down", "key:enter"}) {
 			t.Fatalf("keys %q", got)
@@ -197,7 +197,7 @@ func TestDispatchStartWarning(t *testing.T) {
 		d.profiles = profiles
 		cli := newWarningCLI(t, ready)
 		cli.texts, cli.yes, cli.cursor = []string{"Yes, I accept", "No, exit"}, 0, 1
-		_, err = d.start(ctx, cli, "claude", "", "", "bypass", "", true)
+		_, err = d.start(ctx, cli, "claude", "", "", "bypass", "", startConsent{bypassWarning: true})
 		codeIs(t, err, "ok")
 		if got := cli.keysAfterStart(t); !slices.Equal(got, []string{"key:up", "key:enter"}) {
 			t.Fatalf("keys %q", got)
@@ -208,7 +208,7 @@ func TestDispatchStartWarning(t *testing.T) {
 		check := func(name string, d dispatcher, mode string, accept bool) {
 			t.Helper()
 			cli := newWarningCLI(t, ready)
-			seen, err := d.start(ctx, cli, "claude", "", "", mode, "", accept)
+			seen, err := d.start(ctx, cli, "claude", "", "", mode, "", startConsent{bypassWarning: accept})
 			codeIs(t, err, "START_WAITING")
 			if got := cli.keysAfterStart(t); len(got) != 0 || seen.bypassWarningAccepted {
 				t.Fatalf("%s: keys %q, accepted %v", name, got, seen.bypassWarningAccepted)
@@ -256,7 +256,7 @@ func TestDispatchStartWarning(t *testing.T) {
 		for i, line := range reworded.lines {
 			reworded.lines[i] = strings.Replace(line, "accept all responsibility", "accept no responsibility", 1)
 		}
-		seen, err := quick().start(ctx, reworded, "claude", "", "", "bypass", "", true)
+		seen, err := quick().start(ctx, reworded, "claude", "", "", "bypass", "", startConsent{bypassWarning: true})
 		codeIs(t, err, "START_WAITING")
 		if got := reworded.keysAfterStart(t); len(got) != 0 || seen.bypassWarningAccepted {
 			t.Fatalf("reworded: keys %q", got)
@@ -265,7 +265,7 @@ func TestDispatchStartWarning(t *testing.T) {
 		trust := newWarningCLI(t, ready)
 		trust.lines = []string{"user@host:~/proj$ claude --dangerously-skip-permissions", "──────────", " Do you trust the files in this folder?", " No, exit", " Yes, I trust this folder", " enter to confirm · esc to cancel"}
 		trust.rows, trust.texts = []int{3, 4}, []string{"No, exit", "Yes, I trust this folder"}
-		_, err = quick().start(ctx, trust, "claude", "", "", "bypass", "", true)
+		_, err = quick().start(ctx, trust, "claude", "", "", "bypass", "", startConsent{bypassWarning: true})
 		codeIs(t, err, "START_WAITING")
 		if got := trust.keysAfterStart(t); len(got) != 0 {
 			t.Fatalf("trust: keys %q", got)
@@ -273,11 +273,12 @@ func TestDispatchStartWarning(t *testing.T) {
 	})
 
 	t.Run("[TC-PDAUTO-052] when the read after the move does not show accept selected, nothing more is sent", func(t *testing.T) {
+		// A cursor that never moves: the move is pressed three times, and Enter never.
 		stuck := newWarningCLI(t, ready)
 		stuck.stuck = true
-		seen, err := quick().start(ctx, stuck, "claude", "", "", "bypass", "", true)
+		seen, err := quick().start(ctx, stuck, "claude", "", "", "bypass", "", startConsent{bypassWarning: true})
 		codeIs(t, err, "START_WAITING")
-		if got := stuck.keysAfterStart(t); !slices.Equal(got, []string{"key:down"}) || seen.bypassWarningAccepted {
+		if got := stuck.keysAfterStart(t); !slices.Equal(got, []string{"key:down", "key:down", "key:down"}) || seen.bypassWarningAccepted {
 			t.Fatalf("stuck: keys %q, accepted %v", got, seen.bypassWarningAccepted)
 		}
 
@@ -287,7 +288,7 @@ func TestDispatchStartWarning(t *testing.T) {
 			lines[len(lines)-1] = "  enter to confirm · esc to go back"
 			return lines
 		}
-		_, err = quick().start(ctx, changed, "claude", "", "", "bypass", "", true)
+		_, err = quick().start(ctx, changed, "claude", "", "", "bypass", "", startConsent{bypassWarning: true})
 		codeIs(t, err, "START_WAITING")
 		if got := changed.keysAfterStart(t); !slices.Equal(got, []string{"key:down"}) {
 			t.Fatalf("changed: keys %q", got)
@@ -296,7 +297,7 @@ func TestDispatchStartWarning(t *testing.T) {
 		// A person typed: the guard refuses the move, and the start says the CLI asks.
 		typed := newWarningCLI(t, ready)
 		typed.refuse = 1
-		_, err = quick().start(ctx, typed, "claude", "", "", "bypass", "", true)
+		_, err = quick().start(ctx, typed, "claude", "", "", "bypass", "", startConsent{bypassWarning: true})
 		codeIs(t, err, "START_WAITING")
 		if got := typed.keysAfterStart(t); len(got) != 0 {
 			t.Fatalf("typed: keys %q", got)
@@ -307,7 +308,7 @@ func TestDispatchStartWarning(t *testing.T) {
 		second := at("waiting", "claude")
 		second.screen.Lines = []string{"──────────", " Do you trust the files in this folder?", " ❯ No, exit", "   Yes, I trust this folder", " enter to confirm · esc to cancel"}
 		cli := newWarningCLI(t, second)
-		seen, err := quick().start(ctx, cli, "claude", "", "", "bypass", "", true)
+		seen, err := quick().start(ctx, cli, "claude", "", "", "bypass", "", startConsent{bypassWarning: true})
 		codeIs(t, err, "START_WAITING")
 		if got := cli.keysAfterStart(t); !slices.Equal(got, []string{"key:down", "key:enter"}) {
 			t.Fatalf("keys %q", got)
@@ -319,7 +320,7 @@ func TestDispatchStartWarning(t *testing.T) {
 
 		// A start that never saw the warning says nothing was accepted.
 		plain := &scripted{looks: []dispatchLook{at("shell", ""), at("shell", ""), at("idle", "claude")}}
-		seen, err = quick().start(ctx, plain, "claude", "", "", "bypass", "", true)
+		seen, err = quick().start(ctx, plain, "claude", "", "", "bypass", "", startConsent{bypassWarning: true})
 		codeIs(t, err, "ok")
 		if dispatchResult(protocol.AgentDispatch{CommandID: "c", Action: "start"}, seen, err).BypassWarningAccepted {
 			t.Fatal("accepted a warning that was never shown")

@@ -71,9 +71,11 @@ export function profileOfSpec(spec: AiProgramSpec): AiProfileInput {
   const prompt = spec.promptPattern ?? (ownRules ? undefined : builtin?.prompt);
   if (prompt !== undefined) profile.prompt = prompt;
   if (!ownRules && builtin?.model !== undefined) profile.model = builtin.model;
-  // The warning is drawn by the CLI, like its screen: kept while the built-in's screen rules are.
-  // Without it the agent never accepts the warning for this program, which fails closed.
+  // The warning and the folder-trust question are drawn by the CLI, like its screen: kept while
+  // the built-in's screen rules are. Without them the agent never accepts either for this
+  // program, which fails closed.
   if (!ownRules && builtin?.bypassWarning !== undefined) profile.bypassWarning = builtin.bypassWarning;
+  if (!ownRules && builtin?.folderTrust !== undefined) profile.folderTrust = builtin.folderTrust;
   return profile;
 }
 

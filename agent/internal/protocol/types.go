@@ -1026,6 +1026,9 @@ type AiProfile struct {
 	// BypassWarning is the warning the CLI shows the first time it starts in a
 	// mode that asks before nothing; absent means the agent never answers it.
 	BypassWarning *AiProfileDialog `json:"bypassWarning,omitempty"`
+	// FolderTrust is the question the CLI asks the first time it starts in a
+	// folder; its Text names the folder in a group called "path".
+	FolderTrust *AiProfileDialog `json:"folderTrust,omitempty"`
 }
 
 // AiProfileDialog is a dialog the agent may answer for a caller, matched whole:
@@ -1182,6 +1185,9 @@ type AgentDispatch struct {
 	// profile's BypassWarning matches the screen whole. Only a workflow whose owner
 	// allowed that mode sets it.
 	AcceptBypassWarning bool `json:"acceptBypassWarning"`
+	// AcceptFolderTrust, under the same condition, lets the agent accept the CLI's
+	// question about trusting the folder it starts in, when that folder is Cwd.
+	AcceptFolderTrust bool `json:"acceptFolderTrust"`
 }
 
 // DispatchResult is the outcome of one AgentDispatch: Code is "ok" or why
@@ -1195,6 +1201,9 @@ type DispatchResult struct {
 	// BypassWarningAccepted says a start pressed accept on the CLI's bypass
 	// warning, whatever came after it.
 	BypassWarningAccepted bool `json:"bypassWarningAccepted"`
+	// FolderTrustAccepted says a start pressed accept on the CLI's folder-trust
+	// question, whatever came after it.
+	FolderTrustAccepted bool `json:"folderTrustAccepted"`
 }
 
 // LocalSession is the session a local request comes from, as the agent found it

@@ -93,3 +93,54 @@ func TestBypassWarningDialog(t *testing.T) {
 		}
 	})
 }
+
+func TestFolderTrustDialog(t *testing.T) {
+	trust := profileNamed(t, "claude").FolderTrust
+	if trust == nil {
+		t.Fatal("the claude profile has no folder-trust question")
+	}
+
+	t.Run("[TC-PDAUTO-054] matches the question as Claude Code 2.1.346 drew it, with the folder it names", func(t *testing.T) {
+		screen := loadScreen(t, "cl-folder-trust")
+		match, ok := trust.Match(screen.Lines)
+		if !ok || match != (DialogMatch{Selected: 0, Accept: 1, Path: "/home/user/work/issue-42"}) {
+			t.Fatalf("%+v %v", match, ok)
+		}
+		// A folder with spaces is one folder; the matcher only reads it, the dispatcher compares it.
+		if match, ok := trust.Match(replaced(screen, "/home/user/work/issue-42", "/srv/a b/issue 7")); !ok || match.Path != "/srv/a b/issue 7" {
+			t.Fatalf("spaces: %+v %v", match, ok)
+		}
+		// The bypass warning's matcher does not read this question, nor this one the warning.
+		if _, ok := profileNamed(t, "claude").BypassWarning.Match(screen.Lines); ok {
+			t.Fatal("the warning matched the folder-trust question")
+		}
+		if _, ok := trust.Match(loadScreen(t, "cl50-bypass-warning").Lines); ok {
+			t.Fatal("the folder-trust question matched the warning")
+		}
+	})
+
+	t.Run("[TC-PDAUTO-054] does not match a reworded question, or one that names no absolute folder", func(t *testing.T) {
+		screen := loadScreen(t, "cl-folder-trust")
+		for _, change := range [][2]string{
+			{"one you trust?", "one you know?"},
+			{"read, edit, and execute", "read and edit"},
+			{"Yes, I trust this folder", "Yes, I trust all folders"},
+			{"Security guide", "Security guide and more"},
+			{"/home/user/work/issue-42", "issue-42"},
+			{"/home/user/work/issue-42", ""},
+		} {
+			if match, ok := trust.Match(replaced(screen, change[0], change[1])); ok {
+				t.Fatalf("%q -> %q matched: %+v", change[0], change[1], match)
+			}
+		}
+		// A folder that declares hooks adds a warning about them: trusting it would also run them,
+		// which the consent does not cover.
+		if match, ok := trust.Match(loadScreen(t, "cl-folder-trust-hooks").Lines); ok {
+			t.Fatalf("the question about a folder with hooks matched: %+v", match)
+		}
+		// The old question (Codex's, and Claude Code's before) has no folder at all.
+		if _, ok := trust.Match([]string{"─────────", " Do you trust the files in this folder?", " ❯ No, exit", "   Yes, I trust this folder", " enter to confirm · esc to cancel"}); ok {
+			t.Fatal("a question without a folder matched")
+		}
+	})
+}

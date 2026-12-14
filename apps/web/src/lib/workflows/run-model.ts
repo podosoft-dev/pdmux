@@ -513,6 +513,27 @@ export function decisionText(
   }
 }
 
+export interface AcceptedCopy {
+  acceptedFolderTrust: string;
+  acceptedBypassWarning: string;
+}
+
+/** What an agent.start step's output says it accepted for its owner; the run view says it in words. */
+export const ACCEPTED_KEYS = ["folderTrustAccepted", "bypassWarningAccepted"] as const;
+
+/**
+ * The questions an agent.start step answered for its workflow's owner under the workflow's
+ * `allowBypass` (`setting` is that switch's name on screen), as sentences in the order the CLI
+ * asks them: the folder first, then the warning. Nothing when the output does not say so.
+ */
+export function acceptedText(output: WorkflowStepView["output"], copy: AcceptedCopy, setting: string): string[] {
+  if (!output) return [];
+  const sentences: string[] = [];
+  if (output.folderTrustAccepted === true) sentences.push(fmt(copy.acceptedFolderTrust, { setting }));
+  if (output.bypassWarningAccepted === true) sentences.push(fmt(copy.acceptedBypassWarning, { setting }));
+  return sentences;
+}
+
 /**
  * Which status chip a run or a step wears (docs/DESIGN.md "Status"). A person is waiting to be
  * asked (`pending`, `waiting`), has paused it, or was handed the run (`handed-over`): warning.

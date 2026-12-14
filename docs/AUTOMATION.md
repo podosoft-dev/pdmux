@@ -38,8 +38,8 @@ still in a state where writing is safe, and writes nothing otherwise:
   (`default`, `acceptEdits`, `plan`, `bypass`, `planBypass`). The values become words of a
   command line, so they are limited to `[A-Za-z0-9._:/@-]`. The agent waits until the CLI is ready for a prompt and
   reports `START_WAITING` when it stops to ask something first (a trust dialog, for example).
-  The one question it may answer itself is the CLI's first-time bypass warning, for a workflow
-  whose owner allowed bypass (§5).
+  The only questions it may answer itself are the CLI's first-time bypass warning and its question
+  about trusting the folder the start named, for a workflow whose owner allowed bypass (§5).
   It judges only the CLI's own rows: the shell output above the command line it typed, which an
   inline CLI such as Claude Code leaves on the screen, is left out until the CLI's output pushes
   it away.
@@ -88,9 +88,9 @@ What "idle", "busy" and "asking" look like on a CLI's screen, which process is t
   for the ready, busy and asking screens. The server turns it into a profile, sends the
   organization's profiles to its connected agents at once, and keeps a built-in's screen rules
   when a definition with that id leaves the patterns empty; deleting that definition restores
-  the built-in. The built-in's `bypassWarning` (the dialog the agent may accept, §5) is kept the
-  same way. A definition with its own screen patterns has none, so its warning is left for a
-  person. A program with no ready pattern can be typed but never finishes a `start`, so a
+  the built-in. The built-in's `bypassWarning` and `folderTrust` (the dialogs the agent may
+  accept, §5) are kept the same way. A definition with its own screen patterns has neither, so
+  both are left for a person. A program with no ready pattern can be typed but never finishes a `start`, so a
   workflow that starts it is refused (`PROGRAM_NOT_DETECTED`).
 - **An empty model, effort or permission sends no flag.** The CLI then runs on its own default
   (its config, its account). A value the program has no flag for is refused when a workflow is
@@ -310,8 +310,48 @@ who started the CLI:
   stopped the start. The step's record and the audit say so ([WORKFLOWS.md](WORKFLOWS.md) §9).
   An older agent ignores the field and answers `START_WAITING` at the warning, as before.
 
-The server keeps `acceptBypassWarning` only on a workflow's `start` in one of those two modes. It
-drops the field from every other request, whatever the caller sent.
+The first start in a folder the CLI has never worked in asks a question of its own, in every mode
+and before the warning when both show (measured 2026-12-14 on 2.1.346: 0.1 to 0.5 seconds after the
+command line, the same question in `default`, `bypass` and `planBypass`):
+
+```
+ Accessing workspace:
+
+ /home/user/work/issue-42
+
+ Quick safety check: Is this a project you created or one you trust? (…)
+ …
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+```
+
+Claude Code writes the folder as an absolute path with every link resolved, and keeps the answer
+in its own settings file in the home folder (`~/.claude.json`, `projects["<folder>"].hasTrustDialogAccepted`).
+A folder inside one it already trusts is not asked about. A folder whose project settings declare
+hooks gets a longer question (`⚠ This folder configures hooks that can run commands without asking`,
+and that trusting it runs them). That one is never answered for you: it would also consent to the
+hooks. Again it depends on who started the CLI:
+
+- **A route above, an MCP tool, a person, or a workflow in a mode that asks** (`default`,
+  `acceptEdits`, `plan`). `start` answers `START_WAITING`; a person answers the question once,
+  in the terminal, for each new folder.
+- **A workflow whose owner allowed bypass, in `bypass` or `planBypass`.** Its `agent.start` also
+  sends `acceptFolderTrust`, and an agent from 0.1.48 accepts the question with the same care as
+  the warning (the profile's `folderTrust` matched whole, the option found by its text
+  `Yes, I trust this folder`, the screen read again before Enter), and one more condition: the
+  folder the question names must be the step's `cwd`, with `~` expanded to the agent's home
+  folder and every link resolved. Both reads compare it. A step with no `cwd`, a `cwd` that cannot
+  be resolved, or a question about any other folder (a parent, a folder inside it, a path that
+  wrapped onto a second row) gets no key and answers `START_WAITING`. A key the CLI drops is
+  pressed again, at most three times, for either dialog: once, in a workflow on a loaded host,
+  Claude Code dropped the first Down it was sent. The result carries
+  `folderTrustAccepted`, the step's record and the audit say so, and when both dialogs show
+  the agent answers them in the order they come.
+
+The server keeps `acceptBypassWarning` and `acceptFolderTrust` only on a workflow's `start` in one
+of those two modes. It drops both from every other request, whatever the caller sent.
 
 The host list (`GET /hosts`) carries `automation: { enabled, lease, pending }` on each session a
 person has allowed.

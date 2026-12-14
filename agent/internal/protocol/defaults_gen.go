@@ -148,6 +148,7 @@ func NewAgentDispatch() AgentDispatch {
 // applyDefaults writes the contract's defaults over a zero AgentDispatch.
 func (x *AgentDispatch) applyDefaults() {
 	x.AcceptBypassWarning = false
+	x.AcceptFolderTrust = false
 	x.Keys = []string{}
 	x.PermissionMode = "default"
 	x.Submit = true
@@ -746,6 +747,7 @@ func NewDispatchResult() DispatchResult {
 // applyDefaults writes the contract's defaults over a zero DispatchResult.
 func (x *DispatchResult) applyDefaults() {
 	x.BypassWarningAccepted = false
+	x.FolderTrustAccepted = false
 	x.Lines = []string{}
 	x.Message = ""
 }

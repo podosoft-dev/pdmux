@@ -30,6 +30,12 @@
   first-time warning (only that dialog, matched whole), records it on the step and writes the
   audit row `workflow.run.bypass-warning-accepted`. Needs agent 0.1.48; anything else stops at
   `START_WAITING` as before, and starts from a person, REST or MCP never accept it.
+- The same switch lets that start answer the CLI's question about trusting a folder it has never
+  worked in, so a workflow can make a new folder for each task (`host.exec`) and start the CLI
+  there: only when the question names the step's own `cwd`, recorded on the step, said in a
+  sentence on the run page, and in the audit row `workflow.run.folder-trust-accepted`. A folder
+  whose settings declare hooks, and every mode that asks, still wait for a person. A key the CLI
+  drops while it starts is pressed again, at most three times.
 - `agent.start`, the REST and MCP start and an organization's AI program take a `planBypass`
   permission mode: the built-in Claude Code starts in plan mode, and approving the plan with the
   dialog's first choice switches the session to bypass. It needs what `bypass` needs (`allowBypass`

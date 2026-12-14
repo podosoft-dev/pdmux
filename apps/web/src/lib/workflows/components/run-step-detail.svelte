@@ -11,7 +11,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { nodeTitle, typeLabel } from "../node-form";
-  import { approvalTimeText, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, stepElapsedMs, stepShownStatus, type RunSession } from "../run-model";
+  import { ACCEPTED_KEYS, acceptedText, approvalTimeText, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, stepElapsedMs, stepShownStatus, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
   import { shownOutputKey, taskOutcomeText } from "../task-view";
@@ -47,12 +47,15 @@
 
   type OutputRow = { key: string; text: string; block: boolean };
 
+  /** Said as a sentence above (`acceptedText`), not as a row. */
+  const SAID: ReadonlySet<string> = new Set(ACCEPTED_KEYS);
+
   function outputRows(output: Record<string, unknown> | null, nodeType: string): OutputRow[] {
     if (!output) return [];
     const hidden = hiddenOutputKeys(nodeType);
     return Object.entries(output).flatMap(([key, value]): OutputRow[] => {
       if (hidden.includes(key)) return [];
-      if (value === null || value === undefined || value === "") return [];
+      if (value === null || value === undefined || value === "" || SAID.has(key)) return [];
       let text: string;
       if (typeof value === "string") text = value;
       else if (typeof value === "number" || typeof value === "boolean") text = String(value);
@@ -69,6 +72,7 @@
   const sendCut = $derived(wouldSend ? wouldSendCut(wouldSend, copy) : null);
   const rows = $derived(outputRows(step?.output ?? null, step?.nodeType ?? "").filter((row) => !step || (wouldSend ? shownHeldBackKey(row.key) : shownOutputKey(step.nodeType, row.key))));
   const taskOutcome = $derived(step ? taskOutcomeText(step.nodeType, step.branch, step.output, copy) : null);
+  const accepted = $derived(acceptedText(step?.output ?? null, copy.runView, copy.settings.allowBypass));
   const waitingWords = $derived(copy.runView.waitingFor as Record<string, string>);
 </script>
 
@@ -95,6 +99,7 @@
         {#if granted}<p class="break-words" data-testid="workflow-step-granted">{grantedText(granted, copy.approval)}</p>{/if}
         {#if timed?.reminded}<p class="break-words" data-testid="workflow-step-reminded">{timed.reminded}</p>{/if}
         {#if timed?.timedOut}<p class="break-words" data-testid="workflow-step-timed-out">{timed.timedOut}</p>{/if}
+        {#each accepted as sentence (sentence)}<p class="break-words" data-testid="workflow-step-accepted">{sentence}</p>{/each}
       </div>
       {#if step.message || step.code}
         <p class={["text-ui break-words", step.status === "failed" || step.status === "needs-attention" ? "text-status-danger" : ""]} data-testid="workflow-step-message">

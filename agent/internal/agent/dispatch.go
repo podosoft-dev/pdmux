@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -55,8 +57,9 @@ type dispatchLook struct {
 	// key names the terminal for the observer (activity.NativeKey, TmuxKey).
 	key string
 	// bypassWarningAccepted says a start pressed accept on the CLI's bypass
-	// warning before this look, whatever the look shows.
-	bypassWarningAccepted bool
+	// warning before this look, whatever the look shows; folderTrustAccepted the
+	// same for its folder-trust question.
+	bypassWarningAccepted, folderTrustAccepted bool
 }
 
 func (l dispatchLook) state() string {
@@ -145,14 +148,15 @@ func codeOf(err error) (string, string) {
 	return code, ""
 }
 
-// bypassWarning is the warning the profile id describes, or nil.
-func (d dispatcher) bypassWarning(id string) *activity.Dialog {
+// startDialogs are the folder-trust question and the bypass warning the profile
+// id describes; either may be nil.
+func (d dispatcher) startDialogs(id string) (trust, warning *activity.Dialog) {
 	for _, profile := range d.profiles {
 		if profile.ID == id {
-			return profile.BypassWarning
+			return profile.FolderTrust, profile.BypassWarning
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func (d dispatcher) launch(id string) (*activity.Launch, bool) {
@@ -495,11 +499,12 @@ func (d dispatcher) interrupt(ctx context.Context, target dispatchTarget, progra
 // start types a CLI's command line into an empty shell and waits until the CLI
 // asks for a prompt.
 //
-// With acceptWarning, in a mode that asks before nothing, it answers the CLI's
-// own first-time warning about that mode (acceptDialog) when the profile's
-// BypassWarning matches the screen whole. Any other question, or a second one
-// after the warning, answers START_WAITING as before: a person decides.
-func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, model, effort, mode, cwd string, acceptWarning bool) (dispatchLook, error) {
+// With the consent, in a mode that asks before nothing, it answers the CLI's own
+// first-time warning about that mode and its question about trusting the folder
+// cwd names (acceptDialog) when the profile's BypassWarning or FolderTrust
+// matches the screen whole, the question naming that folder. Any other question,
+// or one after those, answers START_WAITING as before: a person decides.
+func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, model, effort, mode, cwd string, consent startConsent) (dispatchLook, error) {
 	launch, ok := d.launch(program)
 	if !ok {
 		return dispatchLook{}, refuse("PROGRAM_NOT_STARTABLE", "This agent does not know how to start %q", program)
@@ -532,17 +537,23 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	if err := target.write(ctx, seen, "\r", false, false); err != nil {
 		return seen, err
 	}
-	// ⚠ THE CONSENT COVERS ONE DIALOG. It is the owner's word that this workflow may
-	// start a CLI that asks before nothing, so it answers only the CLI's warning about
-	// exactly that, and only in the modes it is about.
-	var warning *activity.Dialog
-	if acceptWarning && (mode == "bypass" || mode == "planBypass") {
-		warning = d.bypassWarning(program)
+	// ⚠ THE CONSENT COVERS TWO DIALOGS, AND ONLY IN THE MODES IT IS ABOUT. It is
+	// the owner's word that this workflow may start a CLI that asks before nothing,
+	// so it answers only the CLI's warning about exactly that and its question
+	// about trusting the folder this start named, and never in a mode that asks.
+	var trust, warning *startDialog
+	if mode == "bypass" || mode == "planBypass" {
+		trustDialog, warningDialog := d.startDialogs(program)
+		if consent.folderTrust && trustDialog != nil {
+			trust = &startDialog{dialog: trustDialog, what: "folder-trust question", check: folderNamed(cwd)}
+		}
+		if consent.bypassWarning && warningDialog != nil {
+			warning = &startDialog{dialog: warningDialog, what: "bypass warning"}
+		}
 	}
-	accepted := false
-	var acceptedAt time.Time
 	finish := func(look dispatchLook, err error) (dispatchLook, error) {
-		look.bypassWarningAccepted = accepted
+		look.folderTrustAccepted = trust != nil && trust.accepted
+		look.bypassWarningAccepted = warning != nil && warning.accepted
 		return look, err
 	}
 	began := time.Now()
@@ -572,25 +583,25 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 					return finish(now, nil)
 				}
 			case activity.StateWaiting:
-				if warning != nil {
-					_, isWarning := warning.Match(now.screen.Lines)
-					if isWarning && !accepted {
-						answered, err := d.acceptDialog(ctx, target, now, warning, program)
-						if err != nil {
-							return finish(answered, err)
-						}
-						accepted, acceptedAt, seen = true, time.Now(), answered
-						continue
+				// Claude Code 2.1.346 asks about the folder first and warns about the
+				// mode after; either may come alone, and the order is not relied on.
+				step := shownDialog(now.screen.Lines, trust, warning)
+				if step != nil && !step.accepted {
+					answered, err := d.acceptDialog(ctx, target, now, step, program)
+					if err != nil {
+						return finish(answered, err)
 					}
-					// The CLI has not drawn over the warning it took yet.
-					if isWarning && time.Since(acceptedAt) < d.steadyFor {
-						continue
-					}
+					step.accepted, step.acceptedAt, seen = true, time.Now(), answered
+					continue
 				}
-				if accepted {
-					return finish(now, refuse("START_WAITING", "%s started, its bypass warning was accepted, and it is asking something else first", program))
+				// The CLI has not drawn over the dialog it took yet.
+				if step != nil && time.Since(step.acceptedAt) < d.steadyFor {
+					continue
 				}
-				// A folder-trust or sign-in question: the caller decides.
+				if took := acceptedDialogs(trust, warning); took != "" {
+					return finish(now, refuse("START_WAITING", "%s started, %s accepted, and it is asking something else first", program, took))
+				}
+				// A sign-in question, or one the consent does not cover: the caller decides.
 				return finish(now, refuse("START_WAITING", "%s started and is asking something first", program))
 			}
 			continue
@@ -601,57 +612,171 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	}
 }
 
+// startConsent is what a start may answer for its caller's owner: the CLI's
+// warning about a mode that asks before nothing, and its question about trusting
+// the folder the start named. The server sets both only for a workflow whose
+// owner allowed such a mode (allowBypass).
+type startConsent struct {
+	bypassWarning, folderTrust bool
+}
+
+// startDialog is a dialog a start may answer, and whether it did.
+type startDialog struct {
+	dialog *activity.Dialog
+	what   string
+	// check says why a matched dialog must not be answered, or "".
+	check      func(activity.DialogMatch) string
+	accepted   bool
+	acceptedAt time.Time
+}
+
+// shownDialog is the step whose dialog the screen shows whole, or nil.
+func shownDialog(lines []string, steps ...*startDialog) *startDialog {
+	for _, step := range steps {
+		if step == nil {
+			continue
+		}
+		if _, ok := step.dialog.Match(lines); ok {
+			return step
+		}
+	}
+	return nil
+}
+
+// acceptedDialogs names the dialogs a start accepted, for its message.
+func acceptedDialogs(steps ...*startDialog) string {
+	var took []string
+	for _, step := range steps {
+		if step != nil && step.accepted {
+			took = append(took, "its "+step.what+" was")
+		}
+	}
+	return strings.Join(took, " and ")
+}
+
+// folderNamed checks that a folder-trust question names the folder a start's cwd
+// names, as the CLI writes it: absolute, the home folder expanded, every
+// symbolic link resolved. Claude Code 2.1.346 wrote the physical folder for a
+// start through a link (measured 2026-12-14).
+//
+// ⚠ NO FOLDER, NO ANSWER. A start without a cwd runs in whatever folder the
+// shell was in; the consent is for the folder the step named, so the question
+// goes to a person. So does a folder that cannot be resolved, and a question that
+// names any other folder: compared whole, as the matcher read it.
+func folderNamed(cwd string) func(activity.DialogMatch) string {
+	return func(match activity.DialogMatch) string {
+		folder, err := namedFolder(cwd)
+		switch {
+		case err != nil:
+			return "the folder this start named could not be resolved"
+		case match.Path != folder:
+			return "it names a folder this start did not name"
+		}
+		return ""
+	}
+}
+
+// namedFolder is the folder a start's cwd names, resolved.
+func namedFolder(cwd string) (string, error) {
+	switch {
+	case cwd == "":
+		return "", errors.New("no folder")
+	case cwd == "~" || strings.HasPrefix(cwd, "~/"):
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		cwd = filepath.Join(home, cwd[1:])
+	case !strings.HasPrefix(cwd, "/"):
+		return "", errors.New("not absolute")
+	}
+	return filepath.EvalSymlinks(cwd)
+}
+
 // acceptDialog answers a dialog the profile describes with the option the caller
 // wants: it moves the cursor to the row that says so, reads the screen again, and
 // presses Enter only while that read shows the whole dialog with that row
-// selected. Anything else answers START_WAITING and sends nothing more.
+// selected, and passes the step's check (the folder) every time. A move the CLI
+// did not take is pressed again, at most three times. Anything else
+// answers START_WAITING and sends nothing more.
 //
 // ⚠ THE ROW IS FOUND BY WHAT IT SAYS, AND CHECKED AGAIN BEFORE ENTER. The keys
 // move a cursor; what Enter then chooses is whatever is selected by then. Claude
 // Code 2.1.346 redraws a moved cursor in under 20 ms (measured in tmux on the plan
 // dialog), so the second read waits a key gap and gives the redraw up to
 // keysSettle; a read where the dialog is not the one matched ends it at once.
-func (d dispatcher) acceptDialog(ctx context.Context, target dispatchTarget, seen dispatchLook, dialog *activity.Dialog, program string) (dispatchLook, error) {
+func (d dispatcher) acceptDialog(ctx context.Context, target dispatchTarget, seen dispatchLook, step *startDialog, program string) (dispatchLook, error) {
 	stop := func(look dispatchLook, why string) (dispatchLook, error) {
 		return look, refuse("START_WAITING", "%s started and is asking something first (%s)", program, why)
 	}
+	checked := func(match activity.DialogMatch) string {
+		if step.check == nil {
+			return ""
+		}
+		return step.check(match)
+	}
+	dialog := step.dialog
 	match, ok := dialog.Match(seen.screen.Lines)
 	if !ok {
-		return stop(seen, "not the warning this agent knows")
+		return stop(seen, "not the "+step.what+" this agent knows")
 	}
-	key, steps := "down", match.Accept-match.Selected
-	if steps < 0 {
-		key, steps = "up", -steps
+	if why := checked(match); why != "" {
+		return stop(seen, "a "+step.what+": "+why)
 	}
-	for i := 0; i < steps; i++ {
-		if i > 0 {
+	// ⚠ A KEY CAN BE LOST, SO A MOVE THAT DID NOTHING IS PRESSED AGAIN. Claude Code
+	// 2.1.346 once dropped the Down pressed on its folder-trust question in a workflow
+	// run on a loaded host; the question had drawn about 0.5 seconds after the command
+	// line. Twelve probes that pressed it 4 to 7 ms after it drew were all taken
+	// (2026-12-14). So when a read still shows the same dialog without the accept option
+	// selected, the keys are pressed again from where the cursor is, at most moveTries
+	// times. The move is never
+	// trusted: Enter waits for a read that shows the accept option selected. A late key
+	// that wraps the cursor afterwards (Down does, from the last row) can only make Enter
+	// choose the other option, which declines.
+	const moveTries = 3
+moves:
+	for try := 1; ; try++ {
+		key, steps := "down", match.Accept-match.Selected
+		if steps < 0 {
+			key, steps = "up", -steps
+		}
+		for i := 0; i < steps; i++ {
+			if i > 0 {
+				if err := d.wait(ctx, d.keyGap); err != nil {
+					return stop(seen, "no time left to answer it")
+				}
+			}
+			if err := target.press(ctx, seen, key); err != nil {
+				return stop(seen, "the session moved before it could be answered")
+			}
+		}
+		deadline := time.Now().Add(d.keysSettle)
+		for {
 			if err := d.wait(ctx, d.keyGap); err != nil {
 				return stop(seen, "no time left to answer it")
 			}
-		}
-		if err := target.press(ctx, seen, key); err != nil {
-			return stop(seen, "the session moved before it could be answered")
-		}
-	}
-	deadline := time.Now().Add(d.keysSettle)
-	for {
-		if err := d.wait(ctx, d.keyGap); err != nil {
-			return stop(seen, "no time left to answer it")
-		}
-		now, err := target.look(ctx)
-		if err != nil {
-			return stop(seen, "the session could not be read again")
-		}
-		again, ok := dialog.Match(now.screen.Lines)
-		if !ok || now.profile() != program || now.state() != activity.StateWaiting {
-			return stop(now, "the warning changed before it was accepted")
-		}
-		if again.Selected == again.Accept {
-			seen = now
-			break
-		}
-		if !time.Now().Before(deadline) {
-			return stop(now, "the option to accept did not become the selected one")
+			now, err := target.look(ctx)
+			if err != nil {
+				return stop(seen, "the session could not be read again")
+			}
+			again, ok := dialog.Match(now.screen.Lines)
+			if !ok || now.profile() != program || now.state() != activity.StateWaiting {
+				return stop(now, "the "+step.what+" changed before it was accepted")
+			}
+			if why := checked(again); why != "" {
+				return stop(now, "a "+step.what+": "+why)
+			}
+			if again.Selected == again.Accept {
+				seen = now
+				break moves
+			}
+			if !time.Now().Before(deadline) {
+				if try == moveTries {
+					return stop(now, "the option to accept did not become the selected one")
+				}
+				match, seen = again, now
+				continue moves
+			}
 		}
 	}
 	if err := target.press(ctx, seen, "enter"); err != nil {
@@ -771,6 +896,7 @@ func dispatchResult(command protocol.AgentDispatch, seen dispatchLook, err error
 	result.Code = "ok"
 	result.Activity = seen.activity
 	result.BypassWarningAccepted = seen.bypassWarningAccepted
+	result.FolderTrustAccepted = seen.folderTrustAccepted
 	if err != nil {
 		result.Code, result.Message = codeOf(err)
 	}
@@ -886,7 +1012,7 @@ func (d dispatcher) run(ctx context.Context, target dispatchTarget, command prot
 	case "interrupt":
 		return d.interrupt(ctx, target, deref(command.Program))
 	case "start":
-		return d.start(ctx, target, deref(command.Program), deref(command.Model), deref(command.Effort), command.PermissionMode, deref(command.Cwd), command.AcceptBypassWarning)
+		return d.start(ctx, target, deref(command.Program), deref(command.Model), deref(command.Effort), command.PermissionMode, deref(command.Cwd), startConsent{bypassWarning: command.AcceptBypassWarning, folderTrust: command.AcceptFolderTrust})
 	}
 	return dispatchLook{}, refuse("DISPATCH_UNSUPPORTED", "This agent does not know the action %q", command.Action)
 }

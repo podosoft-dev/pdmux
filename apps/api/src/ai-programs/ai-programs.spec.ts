@@ -184,6 +184,16 @@ describe("[TC-PDFLOW-105] a definition that replaces Claude keeps its bypass war
   });
 });
 
+describe("[TC-PDFLOW-153] a definition that replaces Claude keeps its folder-trust question while it keeps its screen", () => {
+  it("[TC-PDFLOW-153] carries the built-in question with the built-in screen rules, and drops it with rules of its own", () => {
+    const claude = AI_PROFILES.find((profile) => profile.id === "claude");
+    const override = { id: "claude", label: "Claude", command: "/opt/claude/bin/claude", modelArgs: ["--model", "{}"], effortArgs: [], efforts: [], models: [], acceptEditsArgs: [], bypassArgs: ["--dangerously-skip-permissions"], processNames: [], listModels: [], paste: true };
+    expect(profileOfSpec(override).folderTrust).toEqual(claude?.folderTrust);
+    expect(profileOfSpec({ ...override, readyPattern: "^> " })).not.toHaveProperty("folderTrust");
+    expect(profileOfSpec({ ...override, id: "aider", command: "aider" })).not.toHaveProperty("folderTrust");
+  });
+});
+
 describe("[TC-PDFLOW-056] a program starts in plan mode only with arguments for it", () => {
   it("[TC-PDFLOW-056] sends the plan arguments to the agent and offers plan only to a program that has them", async () => {
     const { programs } = service();

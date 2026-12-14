@@ -22,6 +22,11 @@ export interface DispatchRequest {
    * Kept only for a workflow's start in such a mode (`SessionDispatchService.submit`).
    */
   acceptBypassWarning?: boolean;
+  /**
+   * `start`: accept the CLI's question about trusting the folder `cwd` names, under the same
+   * condition as `acceptBypassWarning`.
+   */
+  acceptFolderTrust?: boolean;
 }
 
 /**
@@ -94,6 +99,10 @@ export class SessionDispatch {
   /** A `start` whose agent pressed accept on the CLI's bypass warning, whatever came after. */
   @Column({ type: "boolean", default: false })
   bypassWarningAccepted!: boolean;
+
+  /** A `start` whose agent pressed accept on the CLI's folder-trust question, whatever came after. */
+  @Column({ type: "boolean", default: false })
+  folderTrustAccepted!: boolean;
 
   @Column({ type: "varchar", length: 8 })
   via!: "web" | "mcp" | "flow";

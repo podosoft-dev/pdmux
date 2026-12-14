@@ -628,7 +628,7 @@ describe("[TC-PDFLOW-008] a workflow drives a coding CLI from an empty shell to 
     expect(h.dispatch.submits).toHaveLength(1);
     const launch = h.dispatch.submits[0];
     expect(launch?.action).toBe("start");
-    expect(launch?.request).toEqual({ program: "claude", model: "sonnet", effort: "high", permissionMode: "bypass", cwd: "~/src/tasklist", acceptBypassWarning: true });
+    expect(launch?.request).toEqual({ program: "claude", model: "sonnet", effort: "high", permissionMode: "bypass", cwd: "~/src/tasklist", acceptBypassWarning: true, acceptFolderTrust: true });
     expect(launch?.leaseId).toBe(String(steps.get("pick")?.output?.leaseId));
     expect(steps.get("ask")).toBeUndefined();
 
@@ -737,7 +737,7 @@ describe("[TC-PDFLOW-071] an agent.start that plans first with bypass on offer",
     const h = await harness();
     (h.hosts[0] as FakeHost).agentVersion = "0.1.48-dev.2+gabc";
     await started(h, flow());
-    expect(h.dispatch.submits[0]?.request).toStrictEqual({ program: "claude", permissionMode: "planBypass", acceptBypassWarning: true });
+    expect(h.dispatch.submits[0]?.request).toStrictEqual({ program: "claude", permissionMode: "planBypass", acceptBypassWarning: true, acceptFolderTrust: true });
   });
 
   it("refuses a run edit that sets it to somebody who may not change the fleet", async () => {
@@ -851,6 +851,90 @@ describe("[TC-PDFLOW-106] an accepted warning is on the step's record and in the
     expect(step).toMatchObject({ status: "needs-attention", code: "START_WAITING" });
     expect(step?.output ?? {}).not.toHaveProperty("bypassWarningAccepted");
     expect(accepted(h)).toHaveLength(0);
+  });
+});
+
+describe("[TC-PDFLOW-151] a start under allowBypass carries the consent to accept the CLI's folder-trust question", () => {
+  const flow = (mode: string, extra: Json = { allowBypass: true }): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", permissionMode: mode, cwd: "~/work/issue-42" } },
+    ],
+    [["start", "pick"], ["pick", "launch"]],
+    extra,
+  );
+
+  it("[TC-PDFLOW-151] sets it with the warning's for bypass and plan then bypass, beside the folder the step named, and for no other mode", async () => {
+    for (const mode of ["bypass", "planBypass"]) {
+      const h = await current();
+      await started(h, flow(mode));
+      expect(h.dispatch.submits[0]?.request).toMatchObject({ permissionMode: mode, cwd: "~/work/issue-42", acceptBypassWarning: true, acceptFolderTrust: true });
+    }
+    for (const mode of ["default", "acceptEdits", "plan"]) {
+      for (const extra of [{ allowBypass: true }, {}]) {
+        const h = await current();
+        await started(h, flow(mode, extra));
+        expect(h.dispatch.submits[0]?.request).not.toHaveProperty("acceptFolderTrust");
+      }
+    }
+    // Without allowBypass a workflow cannot ask before nothing at all.
+    const h = await current();
+    expect(await codeOf(h.service.create(ORG, OWNER, flow("planBypass", {})))).toBe("WORKFLOW_INVALID");
+  });
+});
+
+describe("[TC-PDFLOW-152] an accepted folder-trust question is on the step's record and in the audit", () => {
+  const flow = (): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku", permissionMode: "planBypass", cwd: "~/work/issue-42" } },
+    ],
+    [["start", "pick"], ["pick", "launch"]],
+    { allowBypass: true },
+  );
+  const rows = (h: Harness): string[] => h.audits.map((entry) => entry.action).filter((action) => action.endsWith("-accepted"));
+
+  it("[TC-PDFLOW-152] records it alone, and with the warning as two audit rows, folder first, neither naming the folder", async () => {
+    const h = await current();
+    const { workflowId, runId } = await started(h, flow());
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done", { activity: { state: "idle", source: "screen" }, folderTrustAccepted: true });
+    const output = (await h.steps(runId)).get("launch")?.output ?? {};
+    expect(output).toMatchObject({ state: "idle", folderTrustAccepted: true });
+    expect(output).not.toHaveProperty("bypassWarningAccepted");
+    expect(h.audits.filter((entry) => entry.action === "workflow.run.folder-trust-accepted")).toEqual([
+      expect.objectContaining({
+        actorId: OWNER.id,
+        targetType: "workflow",
+        targetId: workflowId,
+        metadata: { runId, version: 1, nodeId: "launch", hostId: HOST, program: "claude", permissionMode: "planBypass", consent: "allowBypass" },
+      }),
+    ]);
+
+    const both = await current();
+    const second = await started(both, flow());
+    await both.finish(both.dispatch.submits[0]?.id ?? "", "done", { activity: { state: "idle", source: "screen" }, folderTrustAccepted: true, bypassWarningAccepted: true });
+    expect((await both.steps(second.runId)).get("launch")?.output).toMatchObject({ folderTrustAccepted: true, bypassWarningAccepted: true });
+    expect(rows(both)).toEqual(["workflow.run.folder-trust-accepted", "workflow.run.bypass-warning-accepted"]);
+  });
+
+  it("[TC-PDFLOW-152] records it when a question after it stopped the start, or the CLI quit after it, and not when it was never asked", async () => {
+    const h = await current();
+    const { runId } = await started(h, flow());
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "needs-attention", { code: "START_WAITING", message: "claude started, its folder-trust question was accepted, and it is asking something else first", folderTrustAccepted: true });
+    expect((await h.steps(runId)).get("launch")).toMatchObject({ status: "needs-attention", output: { folderTrustAccepted: true } });
+    expect(rows(h)).toEqual(["workflow.run.folder-trust-accepted"]);
+
+    const quit = await current();
+    const second = await started(quit, flow());
+    await quit.finish(quit.dispatch.submits[0]?.id ?? "", "failed", { code: "START_FAILED", message: "The shell is back at its prompt", folderTrustAccepted: true });
+    expect((await quit.steps(second.runId)).get("launch")).toMatchObject({ status: "failed", code: "START_FAILED", output: { folderTrustAccepted: true } });
+    expect(rows(quit)).toEqual(["workflow.run.folder-trust-accepted"]);
+
+    const trusted = await current();
+    const third = await started(trusted, flow());
+    await trusted.finish(trusted.dispatch.submits[0]?.id ?? "", "done", { activity: { state: "idle", source: "screen" }, folderTrustAccepted: false });
+    expect((await trusted.steps(third.runId)).get("launch")?.output).not.toHaveProperty("folderTrustAccepted");
+    expect(rows(trusted)).toEqual([]);
   });
 });
 
