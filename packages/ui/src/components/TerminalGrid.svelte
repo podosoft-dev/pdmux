@@ -28,6 +28,7 @@
 		isSlotReachable,
 		slotAgentUpdate,
 		slotActivity,
+		slotRun,
 		orphanPaneIds,
 		soloIndex,
 		stalePaneIds,
@@ -303,6 +304,7 @@
 			reachable={isSlotReachable(slot, hosts)}
 			agentUpdate={slotAgentUpdate(slot, hosts)}
 			activity={slotActivity(slot, hosts)}
+			run={slotRun(slot, hosts)}
 			zoomed={layout.zoomId === slot.id}
 			focused={layout.focusId === slot.id}
 			visible={visibleIds.has(slot.id)}

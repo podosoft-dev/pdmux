@@ -1,4 +1,4 @@
-import { type ActivityTone, type ActivityView, type TerminalSlot, describeActivity } from "@pdmux/core";
+import { type ActivityTone, type ActivityView, type SessionRun, type TerminalSlot, describeActivity, sessionRun } from "@pdmux/core";
 import type { HostView } from "./types";
 import { ownerOffline } from "./map";
 
@@ -24,6 +24,8 @@ export interface ManagedSession {
   slot: TerminalSlot;
   /** What the session is doing, or null when its host is offline or its agent did not say. */
   activity: ActivityView | null;
+  /** The workflow run holding the session, unless a person took it over; null otherwise (`sessionRun`). */
+  run: SessionRun | null;
   statusRank: number;
 }
 
@@ -42,6 +44,7 @@ export function managedSessions(hosts: readonly HostView[], search = "", status:
       online,
       slot: { id: key, hostId: host.id, kind: "attach" as const, session: session.name, backend, ...(session.sessionId ? { sessionId: session.sessionId } : {}), ...(session.tmuxId ? { tmuxId: session.tmuxId } : {}) },
       activity,
+      run: online ? sessionRun(session.automation?.lease) : null,
       statusRank: activity ? STATUS_RANK[activity.tone] : UNREPORTED_RANK,
     };
   }))

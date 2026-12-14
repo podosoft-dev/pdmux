@@ -172,3 +172,63 @@ describe('[TC-PDUI-289] the size control ("fit to this screen") has its place in
 		expect(fitPaneHead({ ...head, room: 74, control: null })).toEqual(narrow);
 	});
 });
+
+describe('[TC-PDUI-330] a run chip is the last chip to fold, and "+N" is what the line keeps', () => {
+	it('folds every other chip before the run chip, and the run chip into "+N" last', () => {
+		const widths = [80, 50, 50, 60];
+		expect(fitPaneTags(widths, 260, 4, 26, true)).toEqual({ shown: 4, more: false });
+		// 80 + 4 + 26 = 110: the chip with the count; anything less keeps the count alone.
+		expect(fitPaneTags(widths, 150, 4, 26, true)).toEqual({ shown: 1, more: true });
+		expect(fitPaneTags(widths, 110, 4, 26, true)).toEqual({ shown: 1, more: true });
+		expect(fitPaneTags(widths, 109, 4, 26, true)).toEqual({ shown: 0, more: true });
+		expect(fitPaneTags(widths, 25, 4, 26, true)).toEqual({ shown: 0, more: false });
+		// A person's tags alone keep the old order.
+		expect(fitPaneTags(widths, 120, 4, 26)).toEqual({ shown: 1, more: true });
+	});
+
+	it('draws the chip whole beside "+N" when the chevron and the name above its floor go', () => {
+		// The label's room, a 12-character name, the chevron as the one mark that may go, the run's chip (icon and
+		// 8 characters) and two tags the way the phone head measures them.
+		const phone: PaneHeadMeasure = { room: 250, gap: 8, labelGap: 8, fixed: 16, fixedCount: 1, name: 96, original: 0, host: 80, chips: [84, 60, 70], more: 26, tagGap: 4, activity: null, spare: [16], hostAfterName: true };
+		const fit = fitPaneHead({ ...phone, lead: true });
+		expect(fit.shown, 'the run chip is drawn').toBeGreaterThanOrEqual(1);
+		expect(fit.more, '"+N" stays with it').toBe(true);
+		expect(fit.nameMax, 'the name keeps its floor').toBeGreaterThanOrEqual(64);
+		expect(fit.tagsWidth).toBeLessThanOrEqual(250 - 64);
+	});
+
+	it('draws the run chip alone when it is the only chip, and never loses "+N" to it', () => {
+		const alone: PaneHeadMeasure = { room: 200, gap: 8, labelGap: 8, fixed: 16, fixedCount: 1, name: 96, original: 0, host: 0, chips: [84], more: 26, tagGap: 4, activity: null, spare: [16], hostAfterName: true, lead: true };
+		expect(fitPaneHead(alone)).toMatchObject({ shown: 1, more: false });
+		const crowded = fitPaneHead({ ...alone, chips: [84, 60], room: 64 + 8 + 84 + 20 });
+		expect(crowded.more, 'a count stays when anything is hidden').toBe(true);
+	});
+
+	it('keeps the name at its floor and "+N" at 270px for a held session', () => {
+		const pane: PaneHeadMeasure = { room: 270 - 28 - 50, gap: 6, labelGap: 6, fixed: 36, fixedCount: 2, name: 96, original: 0, host: 40, chips: [84, 40, 70, 60], more: 26, tagGap: 4, activity: null, spare: [16, 16], lead: true };
+		const fit = fitPaneHead(pane);
+		expect(fit.more || fit.shown > 0, 'something of the tags is drawn').toBe(true);
+		expect(fit.nameMax).toBeGreaterThanOrEqual(64);
+	});
+});
+
+describe('[TC-PDUI-335] "+N" takes its tight form before it is dropped', () => {
+	// The 600px tablet on touch, four panes: a caption of 116px, a state icon of 18, a name of 79 with its floor of 64.
+	const tablet: PaneHeadMeasure = { room: 116, gap: 6, labelGap: 4, fixed: 0, fixedCount: 0, name: 78.9, original: 0, host: 0, chips: [60, 48, 70], more: 28.2, moreTight: 20.2, tagGap: 4, activity: { full: 237, word: 66, icon: 18 }, spare: [] };
+
+	it('draws "+N" tight where the usual one has no room, and the usual one where it fits', () => {
+		const fit = fitPaneHead(tablet);
+		expect(fit.more, '"+N" stays').toBe(true);
+		expect(fit.tight, 'in its tight form').toBe(true);
+		expect(fit.nameMax, 'the name keeps its floor').toBeGreaterThanOrEqual(64);
+		expect(fitPaneHead({ ...tablet, room: 129 })).toMatchObject({ more: true });
+		expect(fitPaneHead({ ...tablet, room: 129 }).tight).toBeUndefined();
+		// Without a tight form measured it is lost, as before.
+		expect(fitPaneHead({ ...tablet, moreTight: undefined }).more).toBe(false);
+	});
+
+	it('a run chip folds into the tight "+N" the same way', () => {
+		const fit = fitPaneHead({ ...tablet, lead: true });
+		expect(fit).toMatchObject({ more: true, tight: true, shown: 0 });
+	});
+});

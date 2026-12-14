@@ -9,6 +9,7 @@ import {
   approvalTiming,
   CHECK_NOTE_TYPES,
   CLEANUP_ENTRY_TYPE,
+  cleanRunTags,
   cleanupEntryOf,
   cleanupGraph,
   cleanupLimitMs,
@@ -113,7 +114,7 @@ import { checkedFolder } from "../issue-trackers/issue-save";
 import { plainRef } from "../issue-trackers/issue-detail";
 import { SAVE_TIMEOUT_MESSAGE, transferWriter, type FileWriter, type SaveTransfers } from "../issue-trackers/issue-save-write";
 import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "./agent-floor";
-import { dryClaims, dryFileWriter, dryNotifier, drySender, dryTracker, NotSent, type DryRunOptions, type RunClaims } from "./dry-run";
+import { dryClaims, dryFileWriter, dryNotifier, drySender, dryTags, dryTracker, NotSent, type DryRunOptions, type RunClaims, type RunTags } from "./dry-run";
 import { cleanSubject, skipIsActive, skipReasons, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { nodeActs, stepActs } from "./run-acts";
 import type { PatternEvaluator, PatternVerdict } from "./pattern-evaluator";
@@ -230,7 +231,7 @@ const OPEN_RUN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", 
  * continues another holds the sessions it took over from the moment it is made, so one
  * waiting for its start approval or for room holds them too; any other such run has none.
  */
-const HOLDING_RUN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
+export const HOLDING_RUN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
 /** The most a cancel's interrupt waits on one session, from asking the host to its answer. */
 export const CANCEL_INTERRUPT_MS = 10_000;
 /** What the agent is given to see the CLI stop; less than the bound, so its answer arrives within it. */
@@ -338,6 +339,8 @@ interface Outward {
   hostFiles: FileWriter | null;
   /** Sets, compares and releases work claims, which others see and are told of; null when this server keeps none. */
   claims: RunClaims | null;
+  /** Sets the tags a run shows on the session it holds, which everyone who sees the session reads. */
+  tags: RunTags;
 }
 
 export interface FlowQueue {
@@ -356,7 +359,7 @@ export interface EngineRepositories {
 export interface EngineDependencies {
   repos: EngineRepositories;
   slots: AutomationSlots;
-  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease" | "acknowledgeIntervention" | "withdraw" | "notedUnder">;
+  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease" | "setRunTags" | "acknowledgeIntervention" | "withdraw" | "notedUnder">;
   hosts: {
     list(organizationId: string): Promise<HostView[]>;
     getView(organizationId: string, id: string): Promise<HostView>;
@@ -861,7 +864,7 @@ export class WorkflowEngine {
    * Every way a step reaches a service outside pdmux, or what others are told of: a request
    * through a connection, a tracker's client, the notifier, a host's files, the work claims.
    *
-   * ⚠ THE ONLY WAY OUT. No step reads `deps.http`, `deps.transfers`, `deps.claims`, `ports.notifier` or `issueTrackerClient`
+   * ⚠ THE ONLY WAY OUT. No step reads `deps.http`, `deps.transfers`, `deps.claims`, `dispatch.setRunTags`, `ports.notifier` or `issueTrackerClient`
    * itself (`dry-run.spec.ts` reads this file to hold that), so a step added later cannot
    * forget a dry run: in one, what would write is recorded and refused with `NotSent` where it
    * leaves, and a step that does not know `NotSent` fails with nothing sent. What reads still
@@ -874,7 +877,8 @@ export class WorkflowEngine {
     const claims = this.deps.claims ?? null;
     const tracker = (connection: ResolvedConnection, timeoutMs: number, deadlineAt?: number, clock?: TrackerClock): IssueTrackerClient | null =>
       send ? issueTrackerClient(connection, send, timeoutMs, clock, deadlineAt ?? null) : null;
-    if (!run.dryRun) return { send, tracker, notifier, hostFiles, claims };
+    const tags: RunTags = { set: (organizationId, leaseId, runId, list) => this.deps.dispatch.setRunTags(organizationId, leaseId, runId, list) };
+    if (!run.dryRun) return { send, tracker, notifier, hostFiles, claims, tags };
     const options: DryRunOptions = {
       textMax: HTTP_TEXT_KEPT,
       // ⚠ WHAT KIND AND WHICH METHOD, NEVER WHAT: the body, the comment and the message are the run's.
@@ -898,6 +902,8 @@ export class WorkflowEngine {
       hostFiles: hostFiles ? dryFileWriter(options) : null,
       // A claim row is seen by others and its overlap tells people: a dry run compares and sets nothing.
       claims: claims ? dryClaims(claims, options) : null,
+      // The tags are shown on a real session to everyone: held back, though the hold and its chip are real.
+      tags: dryTags(options),
     };
   }
 
@@ -1088,8 +1094,8 @@ export class WorkflowEngine {
         ...(preview.session ? { session: preview.session } : {}),
       });
     }
-    const leases = await this.leaseCarried(from, kept);
     const id = randomUUID();
+    const leases = await this.leaseCarried(from, kept, id);
     const row: Partial<WorkflowRun> = {
       id,
       organizationId: from.organizationId,
@@ -1202,7 +1208,7 @@ export class WorkflowEngine {
    * whole: a session gone, held by somebody else, or typed into by a person since the run
    * ended. An account slot the pick held goes with its session again.
    */
-  private async leaseCarried(from: WorkflowRun, steps: WorkflowStep[]): Promise<Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }>> {
+  private async leaseCarried(from: WorkflowRun, steps: WorkflowStep[], runId: string): Promise<Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }>> {
     const released = new Set(steps.filter((step) => step.nodeType === "lease.release" && step.status === "succeeded").map((step) => step.output?.leaseId));
     const ended = (from.finishedAt ?? from.updatedAt).getTime();
     const taken: Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }> = [];
@@ -1224,7 +1230,7 @@ export class WorkflowEngine {
         let leaseId: string;
         let expiresAt: string;
         try {
-          ({ leaseId, expiresAt } = await this.deps.dispatch.lease(from.organizationId, output.hostId, { backend, sessionKey: output.sessionKey }, this.caller(from), LEASE_TTL_MS));
+          ({ leaseId, expiresAt } = await this.deps.dispatch.lease(from.organizationId, output.hostId, { backend, sessionKey: output.sessionKey }, this.caller(from), LEASE_TTL_MS, runId));
         } catch (error: unknown) {
           if (!(error instanceof AppException)) throw error;
           throw new AppException("SESSION_TAKEN", `The session ${name} is no longer free for a run`, 409, { nodeId: pick.nodeId, reason: error.code });
@@ -1943,7 +1949,7 @@ export class WorkflowEngine {
       if (pick.nodeType !== "session.pick" || pick.status !== "succeeded" || !output) continue;
       if (typeof output.leaseId !== "string" || typeof output.hostId !== "string" || typeof output.sessionKey !== "string" || released.has(output.leaseId)) continue;
       try {
-        const { leaseId } = await this.deps.dispatch.lease(run.organizationId, output.hostId, { backend: output.backend === "native" ? "native" : "tmux", sessionKey: output.sessionKey }, this.caller(run), LEASE_TTL_MS);
+        const { leaseId } = await this.deps.dispatch.lease(run.organizationId, output.hostId, { backend: output.backend === "native" ? "native" : "tmux", sessionKey: output.sessionKey }, this.caller(run), LEASE_TTL_MS, run.id);
         taken.push({ stepId: pick.id, leaseId, output: { ...output, leaseId } });
       } catch (error: unknown) {
         for (const lease of taken) await this.deps.dispatch.releaseLease(run.organizationId, lease.leaseId).catch(() => undefined);
@@ -2135,7 +2141,7 @@ export class WorkflowEngine {
     const sessionNode = node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release";
     // `agent.judge` runs a command and `session.check` asks the host a question; neither sends
     // input to a session, so neither is held by this switch.
-    if (sessionNode && node.type !== "lease.release" && node.type !== "agent.judge" && node.type !== "session.check" && !(await this.deps.flags.automation())) {
+    if (sessionNode && node.type !== "lease.release" && node.type !== "agent.judge" && node.type !== "session.check" && node.type !== "session.tag" && !(await this.deps.flags.automation())) {
       return fail("AUTOMATION_DISABLED", "Automated input is turned off on this server");
     }
     switch (node.type) {
@@ -2183,6 +2189,8 @@ export class WorkflowEngine {
       case "claim.check":
       case "claim.release":
         return this.claimStep(run, definition, node);
+      case "session.tag":
+        return this.tagStep(run, definition, node);
       default:
         return fail("UNKNOWN_NODE_TYPE", `This server cannot run ${node.type}`);
     }
@@ -2247,7 +2255,7 @@ export class WorkflowEngine {
       let leaseId: string;
       let expiresAt: string;
       try {
-        ({ leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, candidate.hostId, target, this.caller(run), ttl));
+        ({ leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, candidate.hostId, target, this.caller(run), ttl, run.id));
       } catch (error: unknown) {
         // Taken a moment ago, or the host went away: the next candidate.
         if (error instanceof AppException) continue;
@@ -3721,6 +3729,51 @@ export class WorkflowEngine {
       if (error instanceof AppException) return fail(error.code, error.message);
       throw error;
     }
+  }
+
+  /**
+   * Sets the tags this run shows on its session, beside its chip (`RUN_TAG_LIMITS`), replacing the
+   * ones it set before; none clears them. They live on the lease row, so they end with the hold.
+   *
+   * ⚠ A SET NEEDS THE RUN'S LEASE ON THE SESSION: a session the run gave back (`lease.release`), one
+   * it lost, or one whose lease ran out has no row to put them on, and the step fails
+   * (`TAGS_NO_LEASE`) rather than succeed at showing nothing. It sends nothing to the session (so the
+   * automation switch does not stop it), but a dry run holds it back through `outward()` like `claim.set`.
+   *
+   * ⚠ THE TEXT CAN COME FROM AN ISSUE. It is rendered, cut and stored on the row and kept as the
+   * step's output; it is never logged and never audited (the audit entry carries counts).
+   */
+  private async tagStep(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<StepResult> {
+    const session = await this.held(run, definition, node);
+    if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
+    const rendered: string[] = [];
+    for (const raw of Array.isArray(node.config.tags) ? node.config.tags : []) {
+      if (typeof raw !== "string") continue;
+      const text = await this.render(run, raw, "empty");
+      if (!text.ok) return text.result;
+      rendered.push(text.value);
+    }
+    const tags = cleanRunTags(rendered);
+    const { tags: shown } = this.outward(run, node);
+    try {
+      if (!(await shown.set(run.organizationId, session.leaseId, run.id, tags))) {
+        return fail("TAGS_NO_LEASE", "The run holds no lease on this session now, so there is nothing to tag");
+      }
+    } catch (error) {
+      if (!(error instanceof NotSent) || error.wouldSend.kind !== "tags") throw error;
+      // ⚠ A DRY RUN PUTS NO TAG ON A SESSION EVERYONE SEES. The hold is real, so its chip shows (marked as a dry
+      // run); the tags are what the step would have set, in its output only. Nothing is audited but the held-back kind.
+      return done("succeeded", { output: { tags, sent: false, wouldSend: error.wouldSend } });
+    }
+    this.deps.audit({
+      action: "session.tag",
+      actorId: run.ownerId,
+      actorName: run.ownerName,
+      targetType: "workflow-run",
+      targetId: run.id,
+      metadata: { runId: run.id, nodeId: node.id, hostId: session.hostId, backend: session.backend, tags: tags.length, via: "workflow" },
+    });
+    return done("succeeded", { output: { tags } });
   }
 
   /** A claim step's fields, rendered. An empty repository is none; a pattern that renders empty is left out. */

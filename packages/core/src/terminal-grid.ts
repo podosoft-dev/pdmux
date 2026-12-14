@@ -12,6 +12,7 @@
  * on another device with identical results.
  */
 import { type CardPrefsMap, sanitizeCardPrefs } from './cards.js';
+import type { GridSessionLease } from './run-tags.js';
 import type { SessionActivity } from './session-activity.js';
 
 // ---------------------------------------------------------------------------
@@ -200,6 +201,8 @@ export interface GridSession {
 	previousNames?: readonly string[];
 	/** What the host's agent says the session is doing; absent when it did not say (`session-activity.ts`). */
 	activity?: SessionActivity;
+	/** Who holds the session for automated input, when anyone does; a workflow run's chip is read from it (`sessionRun`). */
+	automation?: { lease?: GridSessionLease | null };
 }
 
 /** A host, reduced to what the grid needs. Structurally a subset of the API's host. */

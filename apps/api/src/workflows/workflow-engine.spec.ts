@@ -34,6 +34,7 @@ import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workfl
 import { createPatternEvaluator, type PatternEvaluator } from "./pattern-evaluator";
 import { approvalDecided, EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, requiredTier, WorkflowEngine, type EngineDependencies, type WorkflowNotice } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { runChipResolver } from "./run-chips";
 import { cleanSubject } from "./issue-queue";
 import { nodeActs, stepActs } from "./run-acts";
 import { readVerdict } from "./judge";
@@ -182,12 +183,16 @@ class FakeDispatch {
     return row;
   }
 
+  /** The run id each lease was asked for with: what screens use to show the run on the session. */
+  readonly leaseRuns: Array<string | null | undefined> = [];
+
   /** Lets every waiting `waitFor` return the row as it stands. */
   answerWaits(): void {
     for (const wait of this.waits.splice(0)) wait.answer();
   }
 
-  async lease(_organizationId: string, hostId: string, target: { sessionKey: string }, _caller: unknown, ttlMs: number): Promise<{ leaseId: string; expiresAt: string }> {
+  async lease(_organizationId: string, hostId: string, target: { sessionKey: string }, _caller: unknown, ttlMs: number, runId?: string | null): Promise<{ leaseId: string; expiresAt: string }> {
+    this.leaseRuns.push(runId);
     for (const held of this.leases.values()) {
       if (held.hostId === hostId && held.sessionKey === target.sessionKey) throw new AppException("SESSION_LEASED", "Held", 409);
     }
@@ -197,6 +202,11 @@ class FakeDispatch {
   }
 
   async renewLease(): Promise<void> {}
+
+  /** Plain harnesses keep no lease rows; `grantHarness` wires the real store. */
+  async setRunTags(_organizationId: string, _leaseId: string, _runId: string, _tags: readonly string[]): Promise<boolean> {
+    return false;
+  }
 
   /** As the real one: clears what the holder saw, and nothing typed after it. */
   async acknowledgeIntervention(_organizationId: string, leaseId: string, seen: Date): Promise<{ acknowledged: boolean }> {
@@ -4977,10 +4987,14 @@ async function grantHarness(extra: Partial<EngineDependencies> = {}): Promise<Ha
   (h.engine as unknown as { deps: EngineDependencies }).deps.slots = real;
   (h.dispatch as unknown as { slots: AutomationSlots }).slots = real;
   const lease = h.dispatch.lease.bind(h.dispatch);
-  h.dispatch.lease = async (organizationId, hostId, target, caller, ttlMs) => {
-    const view = await lease(organizationId, hostId, target, caller, ttlMs);
-    await real.claim([{ resource: `lease:${hostId}/tmux/${target.sessionKey}`, organizationId, hostId, kind: "lease", holderId: view.leaseId, ownerId: "owner", expiresAt: new Date(view.expiresAt) }]);
+  h.dispatch.lease = async (organizationId, hostId, target, caller, ttlMs, runId) => {
+    const view = await lease(organizationId, hostId, target, caller, ttlMs, runId);
+    await real.claim([{ resource: `lease:${hostId}/tmux/${target.sessionKey}`, organizationId, hostId, kind: "lease", holderId: view.leaseId, ownerId: "owner", runId: runId ?? null, expiresAt: new Date(view.expiresAt) }]);
     return view;
+  };
+  h.dispatch.setRunTags = async (organizationId, leaseId, runId, tags) => {
+    const row = await real.byHolder(leaseId, "lease");
+    return row !== null && row.organizationId === organizationId && row.runId === runId && (await real.setRunTags(leaseId, runId, tags));
   };
   return Object.assign(h, { slots: real, ended });
 }
@@ -7821,5 +7835,238 @@ describe("[TC-PDFLOW-423] a pattern that cannot be answered fails the step inste
       for (const code of ["PATTERN_TIMEOUT", "PATTERN_BUSY"]) expect(codes[code]?.length, `${language} ${code}`).toBeGreaterThan(20);
       expect((catalogue.workflows.issues as Record<string, string>).BAD_PATTERN?.length, language).toBeGreaterThan(10);
     }
+  });
+});
+
+// ---------------------------------------------------------------- run tags
+
+/** A person who stepped in answers the same way: the lease stands, and `intervenedAt` says so. */
+const tagsOf = async (h: Harness & { slots: AutomationSlots }): Promise<string[] | null> => (await h.slots.holder(RESOURCE))?.runTags ?? null;
+
+describe("[TC-PDFLOW-326] session.tag sets, replaces and clears the tags a run shows on its session", () => {
+  it("[TC-PDFLOW-326] renders, trims, cuts at 32 characters on whole code points, drops empty ones and keeps four", async () => {
+    const h = await claimHarness();
+    // 31 letters then two emoji: the cut falls between them and must keep one whole emoji, never half of it.
+    const long = `${"a".repeat(31)}\u{1F600}\u{1F600}`;
+    const { runId } = await started(h, claimFlow([
+      { id: "tag", type: "session.tag", config: { tags: ["  stage {{ inputs.area }}  ", "   ", long, "c", "d", "e"].slice(0, 4) } },
+      HOLD,
+    ]), { area: "plan" });
+    const step = (await h.steps(runId)).get("tag");
+    const expected = ["stage plan", `${"a".repeat(31)}\u{1F600}`, "c"];
+    expect(step).toMatchObject({ status: "succeeded", output: { tags: expected } });
+    const row = await h.slots.holder(RESOURCE);
+    expect([row?.runId, row?.runTags]).toEqual([runId, expected]);
+    // What Postgres' jsonb accepts: no lone surrogate.
+    expect(JSON.stringify(row?.runTags)).not.toMatch(/\\ud[89ab]/i);
+  });
+
+  it("[TC-PDFLOW-326] a later session.tag replaces them and an empty list clears them", async () => {
+    const h = await claimHarness();
+    await started(h, claimFlow([
+      { id: "one", type: "session.tag", config: { tags: ["alpha", "beta"] } },
+      HOLD,
+      { id: "two", type: "session.tag", config: { tags: ["gamma"] } },
+      { id: "wait2", type: "delay", config: { ms: 60_000 } },
+      { id: "three", type: "session.tag", config: { tags: [] } },
+      { id: "wait3", type: "delay", config: { ms: 60_000 } },
+    ]));
+    expect(await tagsOf(h)).toEqual(["alpha", "beta"]);
+    await h.pass(60_000);
+    expect(await tagsOf(h)).toEqual(["gamma"]);
+    await h.pass(60_000);
+    expect(await tagsOf(h)).toBeNull();
+  });
+});
+
+describe("[TC-PDFLOW-327] a session.tag needs the run's hold on the session", () => {
+  it("[TC-PDFLOW-327] after the run let go of the session it fails with a stable code and tags nothing", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow([
+      { id: "let", type: "lease.release" },
+      { id: "tag", type: "session.tag", config: { tags: ["late"] } },
+    ]));
+    expect((await h.steps(runId)).get("tag")).toMatchObject({ status: "failed", code: "TAGS_NO_LEASE", message: expect.stringMatching(/holds no lease on this session/) });
+    expect(await h.slots.holder(RESOURCE)).toBeNull();
+  });
+
+  it("[TC-PDFLOW-327] a pick that found nothing leaves it no session", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell", tags: ["nowhere"] }, timeoutMs: 1_000, onError: "continue" },
+        { id: "tag", type: "session.tag", config: { tags: ["x"] } },
+      ],
+      [["start", "pick"], ["pick", "tag"]],
+    ));
+    await h.pass(2_000);
+    expect((await h.steps(runId)).get("tag")).toMatchObject({ status: "failed", code: "SESSION_NOT_PICKED" });
+  });
+});
+
+describe("[TC-PDFLOW-328] a run's tags end with its hold, in the statement that ends the lease", () => {
+  const tagged: Json[] = [{ id: "tag", type: "session.tag", config: { tags: ["held"] } }];
+
+  it("[TC-PDFLOW-328] with lease.release", async () => {
+    const h = await claimHarness();
+    await started(h, claimFlow([...tagged, HOLD, { id: "let", type: "lease.release" }, { id: "after", type: "delay", config: { ms: 60_000 } }]));
+    expect(await tagsOf(h)).toEqual(["held"]);
+    await h.pass(60_000);
+    expect(await h.slots.holder(RESOURCE)).toBeNull();
+    expect(await h.db.getRepository(AutomationSlot).count({ where: { kind: "lease" } })).toBe(0);
+  });
+
+  it("[TC-PDFLOW-328] when the run finishes and when it fails", async () => {
+    const done = await claimHarness();
+    const finished = await started(done, claimFlow(tagged));
+    expect((await done.run(finished.runId)).status).toBe("succeeded");
+    expect(await done.slots.holder(RESOURCE)).toBeNull();
+
+    const failing = await claimHarness();
+    const failed = await started(failing, claimFlow([...tagged, { id: "boom", type: "claim.set", config: { repo: "{{ inputs.repo }}", stage: "implement" } }]));
+    expect((await failing.run(failed.runId)).status).toBe("failed");
+    expect(await failing.slots.holder(RESOURCE)).toBeNull();
+  });
+});
+
+describe("[TC-PDFLOW-329] cancelling the run and handing it over end its tags", () => {
+  it("[TC-PDFLOW-329] a cancelled run", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow([{ id: "tag", type: "session.tag", config: { tags: ["held"] } }, HOLD]));
+    expect(await tagsOf(h)).toEqual(["held"]);
+    await h.service.cancelRun(ORG, runId, OWNER);
+    await h.drain();
+    expect((await h.run(runId)).status).toBe("cancelled");
+    expect(await h.slots.holder(RESOURCE)).toBeNull();
+  });
+
+  it("[TC-PDFLOW-329] a run that handed over", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow([{ id: "tag", type: "session.tag", config: { tags: ["held"] } }, { id: "over", type: "handoff", config: { message: "Take it from here" } }]));
+    expect((await h.run(runId)).status).toBe("handed-over");
+    expect(await h.slots.holder(RESOURCE)).toBeNull();
+  });
+});
+
+describe("[TC-PDFLOW-330] session.tag inside a repeat sets the pass's tags, replacing the last pass's", () => {
+  it("[TC-PDFLOW-330] each pass shows its own", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow(
+      [
+        { id: "work", type: "repeat", config: { max: 3 } },
+        { id: "tag", type: "session.tag", group: "work", config: { tags: ["pass {{ repeat.work.pass }}"] } },
+        { id: "ask", type: "approval", group: "work", config: { title: "Again?", options: [{ id: "ok", label: "OK" }, { id: "again", label: "Again" }] } },
+        HOLD,
+      ],
+      [["start", "pick"], ["pick", "work"], ["tag", "ask"], ["ask", "work", "again"], ["work", "hold", "done"]],
+    ));
+    expect(await tagsOf(h)).toEqual(["pass 1"]);
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, approval?.stepId ?? "", OWNER, "again");
+    await h.drain();
+    expect(await tagsOf(h)).toEqual(["pass 2"]);
+    expect((await h.run(runId)).status).toBe("running");
+  });
+});
+
+describe("[TC-PDFLOW-332] a dry run holds its tags back like claim.set: the chip is real, the tags are not", () => {
+  it("[TC-PDFLOW-332] reports what they would be, writes no column and audits only the held-back kind", async () => {
+    const h = await claimHarness();
+    const { runId } = await startedDry(h, claimFlow([{ id: "tag", type: "session.tag", config: { tags: ["rehearsal"] } }, HOLD]));
+    expect((await h.steps(runId)).get("tag")).toMatchObject({ status: "succeeded", output: { tags: ["rehearsal"], sent: false, wouldSend: { kind: "tags", tags: ["rehearsal"] } } });
+    // The row stands and names the run (its chip shows, marked as a dry run by the resolver); the tags column is untouched.
+    const row = await h.slots.holder(RESOURCE);
+    expect([row?.runId, row?.runTags ?? null]).toEqual([runId, null]);
+    expect(h.audits.some((entry) => entry.action === "session.tag")).toBe(false);
+    expect(h.audits.filter((entry) => entry.action === "workflow.not-sent").map((entry) => entry.metadata)).toEqual([expect.objectContaining({ kind: "tags", nodeId: "tag" })]);
+    expect(JSON.stringify(h.audits)).not.toContain("rehearsal");
+  });
+
+  it("[TC-PDFLOW-332] a real run asks for its chip with its own id and writes the tags", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow([{ id: "tag", type: "session.tag", config: { tags: ["live"] } }, HOLD]));
+    expect(h.dispatch.leaseRuns).toEqual([runId]);
+    expect(await tagsOf(h)).toEqual(["live"]);
+  });
+});
+
+describe("[TC-PDFLOW-481] a tag step that fails does not fail the issue run when it continues", () => {
+  it("[TC-PDFLOW-481] onError continue takes the success edge, and a stopping tag step fails the run", async () => {
+    for (const [onError, status] of [["continue", "running"], ["stop", "failed"]] as const) {
+      const h = await claimHarness();
+      const { runId } = await started(h, claimFlow([
+        { id: "let", type: "lease.release" },
+        { id: "tag", type: "session.tag", config: { tags: ["late"] }, onError },
+        HOLD,
+      ]));
+      expect((await h.steps(runId)).get("tag"), onError).toMatchObject({ status: "failed", code: "TAGS_NO_LEASE" });
+      expect((await h.run(runId)).status, onError).toBe(status);
+    }
+  });
+});
+
+describe("[TC-PDFLOW-482] session.tag sends nothing to the session, so the automation switch does not stop it", () => {
+  it("[TC-PDFLOW-482] with the switch off after the pick, the tag is set while a step that types is refused", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow([
+      { id: "off", type: "delay", config: { ms: 60_000 } },
+      { id: "tag", type: "session.tag", config: { tags: ["still-held"] } },
+      { id: "type", type: "agent.start", config: { program: "claude", permissionMode: "default" } },
+    ]));
+    h.state.automation = false;
+    await h.pass(60_000);
+    expect((await h.steps(runId)).get("tag")).toMatchObject({ status: "succeeded", output: { tags: ["still-held"] } });
+    expect((await h.steps(runId)).get("type")).toMatchObject({ status: "failed" });
+  });
+});
+
+describe("[TC-PDFLOW-485] a tag from an issue cannot reorder or hide text in other people's heads", () => {
+  it("[TC-PDFLOW-485] drops direction and control characters before the cut, and cuts on whole emoji", async () => {
+    const h = await claimHarness();
+    const override = "\u202egnp.exe\u202c fix";
+    const { runId } = await started(h, claimFlow([
+      { id: "tag", type: "session.tag", config: { tags: [override, `${"b".repeat(30)}\u{1F600}\u{1F600}`, "tab\there\u0007\u001b[31m"] } },
+      HOLD,
+    ]));
+    const stored = (await h.slots.holder(RESOURCE))?.runTags ?? [];
+    expect(stored).toEqual(["gnp.exe fix", `${"b".repeat(30)}\u{1F600}\u{1F600}`, "tabhere[31m"]);
+    expect(stored.join("")).not.toMatch(/[\u202a-\u202e\u0000-\u001f]/);
+    expect((await h.steps(runId)).get("tag")).toMatchObject({ output: { tags: stored } });
+  });
+});
+
+describe("[TC-PDFLOW-483] the real chip resolver names a run that still holds, from its subject or its workflow", () => {
+  it("[TC-PDFLOW-483] the subject, else the workflow's name; a finished run, an unknown id and an empty name show nothing", async () => {
+    const h = await claimHarness();
+    const { runId, workflowId } = await started(h, claimFlow([HOLD]));
+    const resolve = runChipResolver(h.db);
+    const held = (await resolve([runId])).get(runId);
+    expect(held).toMatchObject({ subject: false });
+    expect(held?.label).toBe((await h.db.getRepository(Workflow).findOneByOrFail({ id: workflowId })).name);
+    // A subject set after the session was picked shows at once, cleaned of what reorders text.
+    await h.db.getRepository(WorkflowRun).update({ id: runId }, { subjectKey: "\u202eacme/app#7\u202c" });
+    expect((await resolve([runId])).get(runId)).toEqual({ label: "acme/app#7", subject: true });
+    expect((await resolve(["44444444-4444-4444-8444-444444444444"])).size).toBe(0);
+    // ⚠ A row the run's end failed to release must not keep naming a finished run.
+    await h.service.cancelRun(ORG, runId, OWNER);
+    await h.drain();
+    await h.db.getRepository(WorkflowRun).update({ id: runId }, { status: "succeeded" });
+    expect((await resolve([runId])).size).toBe(0);
+  });
+
+  it("[TC-PDFLOW-483] a dry run's chip says so", async () => {
+    const h = await claimHarness();
+    const { runId } = await startedDry(h, claimFlow([HOLD]));
+    expect((await runChipResolver(h.db)([runId])).get(runId)).toMatchObject({ dryRun: true });
+  });
+});
+
+describe("[TC-PDFLOW-335] a tag's text is never audited or logged, only how many there are", () => {
+  it("[TC-PDFLOW-335] the audit entry carries counts", async () => {
+    const h = await claimHarness();
+    const { runId } = await started(h, claimFlow([{ id: "tag", type: "session.tag", config: { tags: ["secret-from-an-issue", "second"] } }, HOLD]));
+    const entry = h.audits.find((audit) => audit.action === "session.tag");
+    expect(entry).toMatchObject({ targetType: "workflow-run", targetId: runId, metadata: { runId, nodeId: "tag", hostId: HOST, backend: "tmux", tags: 2, via: "workflow" } });
+    expect(JSON.stringify(h.audits)).not.toContain("secret-from-an-issue");
   });
 });

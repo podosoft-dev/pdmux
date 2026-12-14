@@ -25,6 +25,7 @@ import {
 	ISSUE_STATUS_PATTERN,
 } from './issue-tracker.js';
 import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblems, ruleLooksAtRun, ruleReadsRecord } from './session-check.js';
+import { RUN_TAG_LIMITS } from './run-tags.js';
 import { CLAIM_LIMITS, CLAIM_STAGES, claimNameProblem, claimPathProblem, claimPathsProblem, claimRepoProblem } from './work-claims.js';
 import { layoutPositions } from './workflow-layout.js';
 import { templatePaths } from './workflow-template.js';
@@ -720,6 +721,16 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			repo: { kind: 'template', maxLength: CLAIM_TEMPLATE_MAX, valueMax: CLAIM_LIMITS.repo },
 		},
 	},
+	// What the run says on the session it holds, beside its chip (`RUN_TAG_LIMITS`). Replaces the run's
+	// tags there; none clears them. They end with the run's hold, so no step removes them.
+	'session.tag': {
+		trigger: false,
+		session: true,
+		fields: {
+			session: { kind: 'sessionRef' },
+			tags: { kind: 'templates', maxLength: RUN_TAG_LIMITS.count },
+		},
+	},
 };
 
 
@@ -903,6 +914,8 @@ export function cleanupKindRefusal(type: string): string | null {
 	// ⚠ THE RUN'S CLAIMS ARE GONE BY THEN. Its leases end with the run, before the clean-up starts,
 	// and a claim the run set ends with its lease: there is nothing to set it under, or to release.
 	if (type === 'claim.set') return 'A clean-up cannot set a claim: a claim needs the run\'s lease on the session, and the lease ended with the run. Use claim.check to compare instead';
+	// ⚠ THE RUN'S TAGS ARE GONE TOO: they live on the lease row and go with it.
+	if (type === 'session.tag') return 'A clean-up has no tags to set: the run\'s tags on the session ended with its lease, before the clean-up started';
 	if (type === 'claim.release') return 'A clean-up has no claim to release: the claims the run set ended with its lease on the session, before the clean-up started';
 	if (type.startsWith('session.') || type.startsWith('agent.') || type === 'lease.release') {
 		return type === 'agent.judge'

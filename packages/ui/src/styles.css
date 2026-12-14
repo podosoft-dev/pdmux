@@ -2525,6 +2525,32 @@ button.pdmux-card-pane:focus-visible {
 	font-weight: 500;
 	line-height: 18px;
 	white-space: nowrap;
+	/* Text from somebody else (an issue's title): its direction stays inside its own chip. */
+	unicode-bidi: isolate;
+}
+
+/* A workflow run's chip and tags (`run` of `TerminalPane`): the head's own ink and a small icon,
+   never a tag's colour, so a person's tags and the run's never read as one kind. A label: nothing
+   happens on click. Whole or folded like every chip; one long subject ends in its own ellipsis. */
+.pdmux-pane-tag-run {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	background: transparent;
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 40%, transparent);
+	color: inherit;
+}
+
+.pdmux-pane-tag-run > svg {
+	flex: none;
+	width: 10px;
+	height: 10px;
+}
+
+.pdmux-pane-tag-run > .pdmux-pane-tag-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 /* "+N": not a tag's colour, the head's own ink, so it never reads as one more tag. */
@@ -2533,6 +2559,11 @@ button.pdmux-card-pane:focus-visible {
 	box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 50%, transparent);
 	color: inherit;
 	font-variant-numeric: tabular-nums;
+}
+
+/* "+N" in its tight form: the head had room for the name at its floor and this and no more (`fitPaneHead`). */
+.pdmux-pane-tag-more.pdmux-pane-tag-tight {
+	padding: 0 2px;
 }
 
 .pdmux-pane-title-icon,

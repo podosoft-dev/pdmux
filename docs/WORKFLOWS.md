@@ -176,6 +176,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `session.screen` | reads the session's screen | `lines` |
 | `session.check` | asks the session's host whether the CLI ran what the rules name after a prompt, and measures the session's git folder or what the run changed in it; see 3.9 | `branch`, `passed`, `verdicts` (`id`, `passed`, `reason`, `count`, and `wholeFolder` or `dryRun` on a run rule the host could not answer as asked); the branch is `pass`, `fail` or `no-record` |
 | `lease.release` | gives the session back | `released` |
+| `session.tag` | sets the run's tags on the session it holds (§3.12): `tags`, up to 4 templates, each trimmed and cut to 32 characters, empty ones dropped; the new list replaces the run's earlier tags there and an empty list clears them. Needs the run's lease | `tags`: the tags as set |
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
 | `agent.judge` | runs the Claude Code CLI once on a host (`hostId` or the session's host) and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`; the branch is the chosen `id` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1). It may remind and have a time limit, after which it takes the branch `timeout` (§3.7) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something; `reminders` (`sent`, `of`) when it reminds; `timedOut` when its time limit passed |
@@ -1067,7 +1068,50 @@ with edges `claim → work` when `clear` and `claim → tell` when `overlap`, wh
 - `claim.set` and `claim.release` are audited as `claim.set` and `claim.release` with the run, the
   node and `via: "workflow"`, and need `operate`; `claim.check` needs `read`.
 
-### 3.12 Patterns: `condition` with `matches`, and a task's outcomes
+### 3.12 What a held session shows: the run's chip and tags
+
+While a run holds a session, everyone who sees that session sees **one chip** on it: the run's
+subject (§3.10) when it has one, otherwise the workflow's name. It is read from the hold, not stored, and only while the run is open (a row a finished run failed to release shows nothing),
+so a subject that `issue.find` sets after the pick appears on its own. The chip is drawn in the pane
+head on a wide screen, in the phone's head and on the session's row in the list, and comes first,
+before any tag of the run and before the person's own tags. Its small workflow icon, not a colour,
+sets the run's chips apart from a person's tags. They are labels, not controls; the pane menu has one
+item, *Open the run*, and the head's accessible name lists every chip and tag.
+
+`session.tag` adds the run's own tags beside the chip:
+
+- `session` names the `session.pick` (as the other session nodes), `tags` is a list of at most four
+  templates. Each is rendered, trimmed, cut to 32 characters by whole characters (a half of an emoji
+  is never left) and dropped when empty. The result **replaces** the run's tags on that session; an
+  empty list clears them. The output is `tags`, the list as set.
+- It needs the run's lease on the session. Without one the step fails with `TAGS_NO_LEASE` ("The run
+  holds no lease on this session now, so there is nothing to tag"), and with no pick `SESSION_NOT_PICKED`.
+- In a repeat group (§5.5) each pass sets its own tags in place of the last pass's. In a dry run (§5.6)
+  the tags are held back like `claim.set`'s : none is stored or shown, and the step's output says
+  what they would have been (`sent: false`, `wouldSend: { kind: "tags", tags }`). **The chip is the one
+  thing a dry run does show**, because the hold is real: a person who looks at that terminal must see that
+  a run works in it. Its description and accessible name say "dry run" in the quiet word the run's own
+  screens use.
+- **Foreign text.** The label, the subject and the tags are cleaned of control characters and of the
+  characters that reorder or hide text (`dropUnsafeText`, with line breaks kept out) before they are cut,
+  where they are set **and** where they are drawn (a row an older server stored is cleaned at the read).
+  Every chip isolates its direction (`unicode-bidi: isolate`), and the joined lines (a head's accessible
+  name, the list's tooltip) isolate each item, so one tag cannot reorder the next.
+- **Automation switch.** The server's automation switch does not stop `session.tag`: it sends nothing to
+  the session, and a hold that began while the switch was on should still say who holds it.
+- **A clean-up (§5.3) cannot use it**: the run's tags ended with its lease, before the clean-up started.
+- **When they end.** The chip and the tags live on the lease, in the same row, so they end in the
+  same statement that ends the hold: `lease.release`, the run finishing, failing or being cancelled,
+  a hand-over, the lease running out, or the session ending. A person who types into the session
+  has not taken it: the run still holds the session, so the chip stays exactly as long as the lease
+  does, and the session's state word says that a person stepped in (§4).
+- **Privacy.** A tag can come from an issue's title. Its text is never written to a log or to the
+  audit trail; `session.tag` is audited as `session.tag` with the run, the node, the host and the
+  *number* of tags, and needs `operate`.
+- Not part of this: claims are not shown in the head, and a tag cannot be set from the agent, a CLI
+  or MCP outside a workflow.
+
+### 3.13 Patterns: `condition` with `matches`, and a task's outcomes
 
 A regular expression is matched on text a webhook, an input or an earlier step supplied, so the
 server matches it off its main thread and under a deadline.
@@ -1581,8 +1625,10 @@ webhook body that says `dryRun` is a body, not an option).
 
 - **Held back**: `issue.update` (labels, status and comment alike), `http.request` with a method
   other than `GET` or `HEAD`, `notify`, the files `issue.get` would save to a host (§3.4), and
-  `claim.set` and `claim.release` (§3.11): a dry run changes nothing outside the run and tells
-  nobody. Each such step ends **succeeded**, with the fields a
+  `claim.set` and `claim.release` (§3.11), and the tags of `session.tag` (§3.12): a dry run changes
+  nothing outside the run and tells nobody. The one thing it shows on a screen is the run's chip on the
+  session it holds (§3.12), marked as a dry run: the hold is real, and a person looking at that
+  terminal must know who works in it. Each such step ends **succeeded**, with the fields a
   real success has, empty where only an answer could fill them, plus `sent: false` and `wouldSend`:
   what it would have sent, rendered, cut on whole characters at the size a real answer is kept to.
   `wouldSend` never holds a connection's address, its stored headers or a request's query string:
@@ -1591,7 +1637,8 @@ webhook body that says `dryRun` is a body, not an option).
   assignee alone), `status` and `comment`; a `notify` keeps `title`, `message` and `level`; a save
   keeps `folder`, `files` (each `path`, relative to the folder, and `size` in bytes) and `skipped`
   (`name` and `reason`, as a real save reports them); a claim keeps `action` (`set` or `release`),
-  `repo`, and for a set `issue`, `branch`, `paths` and `stage` as they would have been stored.
+  `repo`, and for a set `issue`, `branch`, `paths` and `stage` as they would have been stored; a tag step
+  keeps `tags`, as it would have set them.
 - **A save reads for real and writes nothing.** An `issue.get` with `save` reads the issue and fetches
   its attachments (to know what it would write and how big), then writes nothing to the host: no
   transfer is started and no folder is made. Its output is the issue as read, so later steps can use

@@ -106,6 +106,7 @@ describe("[TC-PDFLOW-270] every way a step reaches an outside service goes throu
       /\bdeps\.transfers\b/g,
       /\{[^}]*\btransfers\b[^}]*\}\s*=\s*this\.deps/g,
       /\bdeps\.claims\b/g,
+      /\bdispatch\.setRunTags\b/g,
       /\{[^}]*\bclaims\b[^}]*\}\s*=\s*this\.deps/g,
       /\bports\.notifier\b/g,
       /\bissueTrackerClient\(/g,

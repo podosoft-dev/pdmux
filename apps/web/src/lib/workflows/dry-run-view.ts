@@ -18,7 +18,8 @@ export type WouldSendView =
   | { kind: "issue"; key: string; addLabels: string[]; removeLabels: string[]; assignee: string | null; status: string | null; comment: string | null; truncated: boolean }
   | { kind: "notify"; title: string; message: string; level: string; truncated: boolean }
   | { kind: "save"; folder: string; files: Array<{ path: string; size: number | null }>; skipped: Array<{ name: string; reason: IssueSaveSkipReason }>; truncated: boolean }
-  | { kind: "claim"; action: "set" | "release"; repo: string | null; issue: string | null; branch: string | null; paths: string[]; stage: string | null; truncated: boolean };
+  | { kind: "claim"; action: "set" | "release"; repo: string | null; issue: string | null; branch: string | null; paths: string[]; stage: string | null; truncated: boolean }
+  | { kind: "tags"; tags: string[]; truncated: boolean };
 
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
@@ -61,6 +62,8 @@ export function wouldSendOf(output: Record<string, unknown> | null): WouldSendVi
       if (kept.action === "set" && repo === null) return null;
       return { kind: "claim", action: kept.action, repo, issue: text(kept.issue), branch: text(kept.branch), paths: strings(kept.paths), stage: text(kept.stage), truncated };
     }
+    case "tags":
+      return { kind: "tags", tags: strings(kept.tags), truncated };
     default:
       return null;
   }
@@ -81,6 +84,7 @@ export function shownHeldBackKey(key: string, kind: WouldSendView["kind"]): bool
 /** The sentence and the heading of a held-back step: a save would have written to a host, a claim step would have set or released, the rest would have sent. */
 export function heldBackWords(view: WouldSendView, copy: Copy): { sentence: string; heading: string } {
   if (view.kind === "save") return { sentence: copy.dryRun.notSaved, heading: copy.dryRun.wouldSave };
+  if (view.kind === "tags") return { sentence: copy.dryRun.notTagged, heading: copy.dryRun.wouldTag };
   if (view.kind === "claim") {
     return view.action === "set" ? { sentence: copy.dryRun.notClaimed, heading: copy.dryRun.wouldClaim } : { sentence: copy.dryRun.notReleased, heading: copy.dryRun.wouldRelease };
   }
@@ -134,6 +138,9 @@ export function wouldSendRows(view: WouldSendView, copy: Copy): WouldSendRow[] {
       add("folder", words.folder, view.folder);
       add("files", words.files, view.files.map((file) => `${file.path} (${file.size === null ? copy.dryRun.sizeUnknown : humanSize(file.size)})`).join("\n"), true);
       add("left", words.left, view.skipped.map((item) => `${item.name}: ${fmt(copy.saved.reason[item.reason], { count: 1 })}`).join("\n"), true);
+      break;
+    case "tags":
+      add("tags", words.tags, view.tags.map((tag) => `\u2068${tag}\u2069`).join("\n"), true);
       break;
     case "claim":
       // A release of every claim the run set names no repository: its sentence says it all.

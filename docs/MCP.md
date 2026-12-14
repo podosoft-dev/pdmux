@@ -602,6 +602,10 @@ pane: open a new named terminal, press a few keys, flip the pane menu's switch. 
 and the limits are in [`AUTOMATION.md`](AUTOMATION.md) §6.1, beside the dispatch tools they
 differ from.
 
+A workflow run that holds a session shows a chip and tags on it in the dashboard (WORKFLOWS.md §3.12).
+**No tool returns them**: a session's `automation` here is only `{ enabled, leased }`, and nothing sets
+the tags from MCP either.
+
 ## 14. Work claims: a signal between sessions
 
 `claims_list` and `claim_check` (read), `claim_set` and `claim_release` (operate) let a CLI

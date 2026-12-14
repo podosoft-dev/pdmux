@@ -374,6 +374,9 @@
       "retarget": "Change target",
       "shell": "shell",
       "tags": "Tags: {tags}",
+      "run": "Workflow run: {label}",
+      "runTags": "Run tags: {tags}",
+      "openRun": "Open the run",
       "unreachable": "This host is not reachable",
       "reconnecting": "Reconnecting…",
       "zoom": "Toggle zoom",
@@ -422,7 +425,10 @@
         "working": "Working",
         "done": "Done",
         "idle": "Idle"
-      }
+      },
+      "runDry": "Workflow run: {label} (dry run)",
+      "runHeld": "Held by a workflow run: {label}",
+      "runHeldDry": "Held by a workflow run (dry run): {label}"
     },
     "picker": {
       "addTitle": "Add a terminal",
@@ -2082,6 +2088,7 @@
       "remindTimes": "From 1 to 10. More than one needs the minutes between them.",
       "repo": "owner/name or host/owner/name, as the home page lists it. An address that holds a password or a token is refused.",
       "paths": "From the repository root. ** as a whole segment matches any depth (src/**), * matches inside one segment (*.ts). Empty means the whole repository.",
+      "tags": "Up to 4 tags, each cut to 32 characters; empty ones are dropped. They show on the session's head and row for everyone, beside the run's chip, and replace the ones this run set before. None clears them. They end when the run lets go of the session.",
       "max": "1 to 10. A step that asks to go again on the last pass ends the group as out of passes.",
       "since": "The step that prompted the session. Only what the session did after that prompt counts.",
       "rules": "Each rule passes or fails on its own. The run continues on one branch: does not pass if any rule failed, no record if the host could not tell, else passes."
@@ -2093,7 +2100,7 @@
       "want": "Session",
       "program": "Program",
       "hostIds": "Hosts",
-      "tags": "Host tags",
+      "tags": "Tags",
       "keepFree": "Keep free per host",
       "leaseTtlSec": "Hold for (seconds)",
       "session": "Works on",
@@ -2382,6 +2389,10 @@
       "claim.release": {
         "label": "Release claim",
         "description": "Releases the claims this run set on the session. Succeeds when there are none. A claim the session had before the run stays."
+      },
+      "session.tag": {
+        "label": "Tag the session",
+        "description": "Sets up to four short tags on the picked session, beside the run's chip. They replace the tags this run set before; none clears them. They end when the run lets go of the session."
       },
       "handoff": {
         "label": "Hand over to a person",
@@ -3099,8 +3110,8 @@
       "word": "Dry run",
       "wordHint": "A dry run: what it would have written to outside services was recorded, not sent.",
       "switch": "Dry run",
-      "switchHint": "Steps that write to an outside service record what they would send and send nothing: issue changes, notifications, and requests other than GET. An issue saved to a host is read and not written, and no work claim is set or released.",
-      "stillReal": "Everything else runs for real. Sessions are taken and typed into, coding CLIs run, host commands run, issues and GET requests are read, and approvals ask a person. A dry run protects the services pdmux writes to and the files pdmux itself would save to a host; it does not stop what runs on the host.",
+      "switchHint": "Steps that write to an outside service record what they would send and send nothing: issue changes, notifications, and requests other than GET. An issue saved to a host is read and not written, and no work claim is set or released and no tag is put on a session.",
+      "stillReal": "Everything else runs for real. Sessions are taken and typed into, coding CLIs run, host commands run, issues and GET requests are read, and approvals ask a person. A dry run protects the services pdmux writes to and the files pdmux itself would save to a host; it does not stop what runs on the host. A session it holds shows the run's chip, marked as a dry run, because a person looking at that terminal must see who works in it.",
       "submit": "Start dry run",
       "started": "Started a dry run",
       "notSent": "Not sent (dry run)",
@@ -3131,8 +3142,11 @@
         "repo": "Repository",
         "branch": "Branch",
         "paths": "Paths",
-        "stage": "Stage"
-      }
+        "stage": "Stage",
+        "tags": "Tags"
+      },
+      "notTagged": "Tags not set (dry run)",
+      "wouldTag": "Would have set"
     }
   },
   "notifyEvents": {
@@ -3640,6 +3654,7 @@
     "claim_set": "Set a work claim",
     "claim_release": "Released a work claim",
     "claim_release_force": "Released another session's work claim",
+    "session_tag": "A workflow run tagged a session",
     "mcp_tool_claim_set": "MCP set a work claim",
     "mcp_tool_claim_release": "MCP released a work claim"
   },

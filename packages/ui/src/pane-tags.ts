@@ -17,16 +17,23 @@ export interface PaneTagFit {
  * @param room the width the tags may use
  * @param gap the space between two chips
  * @param moreWidth the width of the "+N" chip
+ * @param lead whether the first chip is a run's chip: the last chip to fold, after every other tag. "+N" stays
+ *   beside it whenever anything is hidden (a head that hides tags says how many), so with other chips the run's chip
+ *   is drawn only together with "+N"; without room for both only "+N" stays
  */
-export function fitPaneTags(widths: readonly number[], room: number, gap: number, moreWidth: number): PaneTagFit {
+export function fitPaneTags(widths: readonly number[], room: number, gap: number, moreWidth: number, lead = false): PaneTagFit {
 	const count = widths.length;
 	if (count === 0) return { shown: 0, more: false };
 	const span = (take: number): number => widths.slice(0, take).reduce((sum, width) => sum + width, 0) + gap * Math.max(0, take - 1);
 	if (span(count) <= room) return { shown: count, more: false };
-	for (let take = count - 1; take >= 0; take -= 1) {
+	for (let take = count - 1; take >= (lead ? 1 : 0); take -= 1) {
 		const used = take === 0 ? moreWidth : span(take) + gap + moreWidth;
 		if (used <= room) return { shown: take, more: true };
 	}
+	// With a run's chip the loop stopped at one chip and "+N": without room for both only the count stays,
+	// since a chip drawn with tags hidden and no count would hide how many.
+	if (lead && count === 1 && span(1) <= room) return { shown: 1, more: false };
+	if (lead && moreWidth <= room) return { shown: 0, more: true };
 	// Not even "+N" fits: draw nothing rather than half a chip. The full list stays in the
 	// head's accessible name and tooltip.
 	return { shown: 0, more: false };
@@ -82,9 +89,18 @@ export interface PaneHeadMeasure {
 	 * name cut to its share (a grid, where panes of several hosts sit side by side).
 	 */
 	hostAfterName?: boolean;
+	/**
+	 * Whether the first chip is a workflow run's chip. It is the last chip to fold, after every other
+	 * tag and after "+N": it folds only when the name at its floor and the chip do not fit together.
+	 */
+	lead?: boolean;
+	/** The width of "+N" in its tight form (less padding), tried when the line has no room for the usual one. */
+	moreTight?: number;
 }
 
 export interface PaneHeadFit {
+	/** "+N" is drawn in its tight form. */
+	tight?: boolean;
 	form: ActivityForm | null;
 	/**
 	 * The size control's form, or null when it is not drawn: not offered, or a line too short for the
@@ -125,9 +141,19 @@ export interface PaneHeadFit {
  * 390px pane on touch with six tags kept the control and lost "+6" before this order.
  */
 export function fitPaneHead(m: PaneHeadMeasure): PaneHeadFit {
-	const fit = fitHead(m);
-	if (m.control && !fit.keeps) return fitHead({ ...m, control: null }).result;
-	return fit.result;
+	const once = (measure: PaneHeadMeasure): ReturnType<typeof fitHead> => {
+		const fit = fitHead(measure);
+		return measure.control && !fit.keeps ? fitHead({ ...measure, control: null }) : fit;
+	};
+	const wide = once(m);
+	// ⚠ THE LAST ROOM IS "+N"'S OWN (2026-12-14, a 600px tablet on touch, four panes: the caption was 116px, the
+	// name at its floor 64, the state icon 18 and two gaps 12 left 22px for a "+N" of 28). The count is drawn in
+	// its tight form, with less padding, before it is dropped: a head that hides tags says how many.
+	if (!wide.keeps && m.chips.length > 0 && m.moreTight !== undefined && m.moreTight < m.more) {
+		const tight = once({ ...m, more: m.moreTight });
+		if (tight.keeps) return { ...tight.result, tight: true };
+	}
+	return wide.result;
 }
 
 function fitHead(m: PaneHeadMeasure): { result: PaneHeadFit; keeps: boolean } {
@@ -216,15 +242,18 @@ function fitLine(m: PaneHeadMeasure, form: ActivityForm | null): { result: PaneH
 		tags = { shown: m.chips.length, more: false };
 	} else if (hasTags) {
 		const budget = (name: number, host: number): number => captionRoom - m.gap - labelWidth(name, 0, host);
-		tags = fitPaneTags(m.chips, budget(share(captionRoom), hostMin), m.tagGap, m.more);
-		if (tags.shown === 0 && !tags.more) {
+		tags = fitPaneTags(m.chips, budget(share(captionRoom), hostMin), m.tagGap, m.more, m.lead);
+		// With a run's chip, "+N" alone is not a fit yet: the name goes to its floor and the host goes first,
+		// and only then does the count stand alone.
+		const unfit = (): boolean => tags.shown === 0 && (m.lead === true || !tags.more);
+		if (unfit()) {
 			nameAtFloor = true;
-			tags = fitPaneTags(m.chips, budget(floorName, hostMin), m.tagGap, m.more);
+			tags = fitPaneTags(m.chips, budget(floorName, hostMin), m.tagGap, m.more, m.lead);
 		}
 		// The host goes below its floor before "+N" goes.
-		if (tags.shown === 0 && !tags.more) {
+		if (unfit()) {
 			hostMin = 0;
-			tags = fitPaneTags(m.chips, budget(floorName, 0), m.tagGap, m.more);
+			tags = fitPaneTags(m.chips, budget(floorName, 0), m.tagGap, m.more, m.lead);
 		}
 	}
 	const usedTags = tags.shown > 0 ? m.chips.slice(0, tags.shown).reduce((sum, width) => sum + width, 0) + m.tagGap * (tags.shown - 1) : 0;
@@ -246,6 +275,7 @@ function fitLine(m: PaneHeadMeasure, form: ActivityForm | null): { result: PaneH
 		nameMax = Math.min(m.name, Math.max(nameMax, avail + m.labelGap));
 	}
 	const keepsName = labelWidth(floorName, 0, 0) <= captionRoom;
+	// With a run's chip, "+N" alone is not keeping: the chip is what the line keeps.
 	const keeps = keepsName && (hasTags ? tags.shown > 0 || tags.more : true);
 	return { result: { form, control: null, original, nameMax, hostMax, shown: tags.shown, more: tags.more, tagsWidth, spared: 0 }, keeps, keepsName };
 }

@@ -87,6 +87,21 @@ export class AutomationSlot {
   @Column({ type: "timestamptz", nullable: true })
   acknowledgedAt!: Date | null;
 
+  /**
+   * Only on a lease a workflow run took: that run. The chip on the session's head is read from it
+   * (the run's subject, else its workflow's name), so it exists exactly as long as this row.
+   */
+  @Column({ type: "uuid", nullable: true })
+  runId!: string | null;
+
+  /**
+   * Only on a lease a workflow run took: the tags its `session.tag` set, already cut and cleaned.
+   * ⚠ THEY END WITH THE ROW, in the statement that deletes it; nothing removes them step by step.
+   * The text can come from an issue, so it is never logged or audited (counts only).
+   */
+  @Column({ type: "jsonb", nullable: true })
+  runTags!: string[] | null;
+
   /** Only on a lease: what a person's approval granted it. Nothing but `AutomationSlots.attachGrants` writes it. */
   @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   grants!: LeaseGrants | null;

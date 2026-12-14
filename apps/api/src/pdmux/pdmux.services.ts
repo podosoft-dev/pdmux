@@ -41,6 +41,7 @@ import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
 import { interventionAudit } from "../automation/intervention";
 import { SessionAutomation } from "../automation/session-automation.entity";
+import { runChipResolver } from "../workflows/run-chips";
 import { SessionDispatch } from "../automation/session-dispatch.entity";
 import { DISPATCH_JOB, DISPATCH_SWEEP_JOB, SessionDispatchService } from "../automation/session-dispatch.service";
 import type { AppEnv } from "../config/env.validation";
@@ -309,6 +310,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     queue,
     automationEnabled,
   );
+  sessionDispatch.setRunChips(runChipResolver(dataSource));
   sessionDispatch.onChange((hostId) => events.publish({ type: "host.automation-changed", hostId }));
   // The request was audited when it was made; this records what came of it. Length
   // and code only: the text is the caller's, and never part of the trail.

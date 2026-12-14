@@ -1,5 +1,7 @@
 <script lang="ts">
   /** Product chrome for the operations exposed by `@pdmux/ui`'s terminal pane. */
+  import { goto } from "$app/navigation";
+  import { joinIsolated, sessionRun } from "@pdmux/core";
   import type { TerminalPaneActionContext } from "@pdmux/ui";
   import ReplaceIcon from "@lucide/svelte/icons/replace";
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
@@ -66,7 +68,8 @@
   // is a menu item here, not a button a row could find.
   $effect(() => registerPaneOutput(actions.slot.id, actions.showOutput));
   let moreButton = $state<HTMLElement | null>(null);
-  // A finger gets 44px in the desktop head too; the head grows to 44px on touch to hold them.
+  // ⚠ EVERY ITEM OF THE MENU IS `pointer-coarse:min-h-11`: the items are shadcn's (`ui/**`, not ours to edit), so the
+  // class is given where this file writes each one. A finger gets 44px in the desktop head too; the head grows to 44px on touch to hold them.
   const buttonClass = $derived(compact ? "size-11" : "size-7 pointer-coarse:size-11");
 
   // Only a session pdmux can name — a native UUID or a tmux id — can be allowed.
@@ -76,13 +79,19 @@
   let pending = $state<boolean | null>(null);
   const allowed = $derived(pending ?? automation?.enabled ?? false);
   const automationNow = $derived(automationState(automation));
+  /** The run holding this session: its chip is on the head, and the menu opens it. */
+  const holdingRun = $derived(sessionRun(automation?.lease));
+  /** The status line when a run holds the session: the run's own sentence (dry-run form too), its label isolated for direction. */
+  const runHeldLine = $derived(holdingRun ? fmt(holdingRun.dryRun ? i18n.t.pdmux.pane.runHeldDry : i18n.t.pdmux.pane.runHeld, { label: joinIsolated([holdingRun.label], "") }) : null);
   const automationLabel = $derived(automationText(automation, i18n.t.pdmux.pane.automation.state, i18n.t.pdmux.pane.automation.stopped, i18n.t.humanInput));
   /**
    * ⚠ NOT "ALLOWED" ON A PHONE: at 320px the badge took 30px from the session name, and
    * a standing permission is the one state nobody needs to see at a glance — the menu
    * still shows it as a checked row. Waiting, held and stepped-in stay.
    */
-  const showBadge = $derived(automationNow !== null && !(compact && automationNow === "allowed"));
+  // ⚠ A run's chip in the head says who holds the session, so the lock beside it is not drawn: it took 52px of a
+  // four-pane tablet head and with it the "+N" (2026-12-14). The menu and the head's name still say it is held.
+  const showBadge = $derived(automationNow !== null && !(compact && automationNow === "allowed") && !(holdingRun !== null && automationNow === "leased"));
   /**
    * "Fit to this screen", on a phone. The desktop head draws it inside the pane's line (`@pdmux/ui`
    * fits it there); a phone has no pane head, so the header's slot for the pane's buttons holds it.
@@ -283,24 +292,24 @@
       <DropdownMenu.Content align="end" class="w-52 max-h-(--bits-dropdown-menu-content-available-height)" data-testid="pane-actions-menu">
         {#if sizeInMenu}
           <!-- The same name as the head's button: the words, then both sizes. -->
-          <DropdownMenu.Item onSelect={() => actions.takeSize?.()} title={sizeName} aria-label={sizeName} data-pdmux-size-take>
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => actions.takeSize?.()} title={sizeName} aria-label={sizeName} data-pdmux-size-take>
             <FullscreenIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.size.fit}
           </DropdownMenu.Item>
           <DropdownMenu.Separator />
         {/if}
         {#if slim && !standalone}
           <!-- The picker opens where the head's button was: on the menu's own trigger. -->
-          <DropdownMenu.Item onSelect={() => { if (moreButton) actions.retarget(moreButton); }} data-pdmux-retarget>
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => { if (moreButton) actions.retarget(moreButton); }} data-pdmux-retarget>
             <ReplaceIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.retarget}
           </DropdownMenu.Item>
         {/if}
         {#if slim && actions.canScrollback}
-          <DropdownMenu.CheckboxItem checked={actions.scrollMode} onCheckedChange={() => actions.toggleScrollback()} data-pdmux-scrollback>
+          <DropdownMenu.CheckboxItem class="pointer-coarse:min-h-11" checked={actions.scrollMode} onCheckedChange={() => actions.toggleScrollback()} data-pdmux-scrollback>
             <ChevronsUpDownIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.scrollback}
           </DropdownMenu.CheckboxItem>
         {/if}
         {#if compact}
-          <DropdownMenu.Item onSelect={actions.showOutput} data-pdmux-history>
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={actions.showOutput} data-pdmux-history>
             <ScrollTextIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.history}
           </DropdownMenu.Item>
         {/if}
@@ -308,22 +317,22 @@
           <DropdownMenu.Separator />
         {/if}
         {#if onRenameSession && (actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell"}
-          <DropdownMenu.Item onSelect={() => onRenameSession?.(actions.slot)} data-pdmux-rename-session>
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => onRenameSession?.(actions.slot)} data-pdmux-rename-session>
             <PencilIcon class="mr-2 size-4" />{i18n.t.sessionRename.title}
           </DropdownMenu.Item>
         {/if}
         {#if onEditPresentation}
-          <DropdownMenu.Item onSelect={() => onEditPresentation?.(actions.slot)} data-pdmux-edit-presentation>
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => onEditPresentation?.(actions.slot)} data-pdmux-edit-presentation>
             <TagsIcon class="mr-2 size-4" />{i18n.t.terminalPresentation.title}
           </DropdownMenu.Item>
         {/if}
         {#if nameable && host}
           {#if automationNow && automationNow !== "allowed"}
-            <DropdownMenu.Label class="text-xs font-normal text-muted-foreground" data-pdmux-automation-note>
-              {automationLabel}
+            <DropdownMenu.Label class="text-xs font-normal break-words whitespace-normal text-muted-foreground" data-pdmux-automation-note>
+              {automationNow === "leased" && runHeldLine ? runHeldLine : automationLabel}
             </DropdownMenu.Label>
           {/if}
-          <DropdownMenu.CheckboxItem
+          <DropdownMenu.CheckboxItem class="pointer-coarse:min-h-11"
             checked={allowed}
             disabled={pending !== null}
             onCheckedChange={(next) => void setAllowed(next)}
@@ -331,8 +340,13 @@
           >
             <WorkflowIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.automation.allow}
           </DropdownMenu.CheckboxItem>
+          {#if holdingRun}
+            <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => void goto(`/workflows/runs/${encodeURIComponent(holdingRun.runId)}`)} data-pdmux-open-run>
+              <WorkflowIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.openRun}
+            </DropdownMenu.Item>
+          {/if}
           {#if automation?.lease}
-            <DropdownMenu.Item onSelect={() => void releaseLease()} data-pdmux-automation-release>
+            <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => void releaseLease()} data-pdmux-automation-release>
               <UnlockIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.automation.release}
             </DropdownMenu.Item>
           {/if}
@@ -341,43 +355,43 @@
           <DropdownMenu.Separator />
         {/if}
         {#if actions.viewport}
-          <DropdownMenu.Item onSelect={() => actions.followCursor?.()} data-pdmux-follow>
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => actions.followCursor?.()} data-pdmux-follow>
             <FocusIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.followCursor}
           </DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => actions.pan?.(-10, 0)} data-pdmux-pan-left>
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => actions.pan?.(-10, 0)} data-pdmux-pan-left>
             <ArrowLeftIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.panLeft}
           </DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => actions.pan?.(10, 0)} data-pdmux-pan-right>
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => actions.pan?.(10, 0)} data-pdmux-pan-right>
             <ArrowRightIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.panRight}
           </DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => actions.pan?.(0, -5)} data-pdmux-pan-up>
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => actions.pan?.(0, -5)} data-pdmux-pan-up>
             <ArrowUpIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.panUp}
           </DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => actions.pan?.(0, 5)} data-pdmux-pan-down>
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => actions.pan?.(0, 5)} data-pdmux-pan-down>
             <ArrowDownIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.panDown}
           </DropdownMenu.Item>
           <DropdownMenu.Separator />
         {/if}
         {#if compact && actions.canScrollback}
-          <DropdownMenu.Item onSelect={actions.toggleScrollback} data-pdmux-scrollback-menu>
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={actions.toggleScrollback} data-pdmux-scrollback-menu>
             <ChevronsUpDownIcon class="mr-2 size-4" />
             {i18n.t.pdmux.pane.scrollback}
           </DropdownMenu.Item>
         {/if}
         {#if !standalone}
-        <DropdownMenu.Item onSelect={actions.detach} data-pdmux-detach>
+        <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={actions.detach} data-pdmux-detach>
           <ExternalLinkIcon class="mr-2 size-4" />
           {i18n.t.pdmux.pane.detach}
         </DropdownMenu.Item>
         <DropdownMenu.Separator />
         {/if}
         {#if actions.terminate}
-          <DropdownMenu.Item variant="destructive" onSelect={actions.terminate} data-pdmux-terminate>
+          <DropdownMenu.Item class="pointer-coarse:min-h-11" variant="destructive" onSelect={actions.terminate} data-pdmux-terminate>
             <SquareIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.terminate}
           </DropdownMenu.Item>
         {/if}
         {#if !standalone}
-        <DropdownMenu.Item variant="destructive" onSelect={actions.close} data-pdmux-close>
+        <DropdownMenu.Item class="pointer-coarse:min-h-11" variant="destructive" onSelect={actions.close} data-pdmux-close>
           <XIcon class="mr-2 size-4" />
           {i18n.t.pdmux.pane.close}
         </DropdownMenu.Item>

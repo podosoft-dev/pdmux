@@ -35,7 +35,9 @@ export type WouldSend =
   /** A claim a set would have made, as it would have been stored. */
   | { kind: "claim"; action: "set"; repo: string; issue: string | null; branch: string | null; paths: string[]; stage: string }
   /** A release of the run's claims, on one repository or (null) all of them. */
-  | { kind: "claim"; action: "release"; repo: string | null };
+  | { kind: "claim"; action: "release"; repo: string | null }
+  /** The tags a run would have put beside its chip on the session it holds. */
+  | { kind: "tags"; tags: string[] };
 
 /**
  * A write that a dry run did not send. A step that knows it ends as a success that says so
@@ -168,5 +170,21 @@ export function dryClaims(claims: RunClaims, options: DryRunOptions): RunClaims 
       }
       return refuse(options, { kind: "claim", action: "release", repo: repo?.trim() ?? null });
     },
+  };
+}
+
+/** What a tag step needs of the session dispatch: sets the tags a run shows on its session. */
+export interface RunTags {
+  set(organizationId: string, leaseId: string, runId: string, tags: readonly string[]): Promise<boolean>;
+}
+
+/**
+ * Holds back every set: the tags are shown on a real session to everyone who sees it, which a dry run tells
+ * nobody. The hold itself is real, so its chip shows (marked as a dry run); only the tags are refused, with what
+ * they would have been. ⚠ THE TEXT IS FOREIGN: it goes into the step's output only, never an audit entry.
+ */
+export function dryTags(options: DryRunOptions): RunTags {
+  return {
+    set: async (_organizationId, _leaseId, _runId, tags) => refuse(options, { kind: "tags", tags: [...tags] }),
   };
 }

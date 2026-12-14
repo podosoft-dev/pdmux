@@ -250,3 +250,21 @@ describe("[TC-PDFLOW-345] a claim step a dry run held back says it set or releas
     expect(wouldSendOf({ ...SET, wouldSend: { kind: "claim", action: "lock" } })).toBeNull();
   });
 });
+
+describe("[TC-PDFLOW-479] a dry run's held-back tags are read and worded, in both languages", () => {
+  const TAGS = { tags: ["plan", "\u202egnp.exe\u202c"], sent: false, wouldSend: { kind: "tags", tags: ["plan", "\u202egnp.exe\u202c"] } };
+
+  it("[TC-PDFLOW-479] says the tags were not set, lists what they would be with each isolated, and reads no stray shape", () => {
+    const view = wouldSendOf(TAGS)!;
+    expect(view).toMatchObject({ kind: "tags", tags: ["plan", "\u202egnp.exe\u202c"] });
+    for (const catalogue of [english, korean]) {
+      const copy = catalogue.workflows as typeof english.workflows;
+      expect(heldBackWords(view, copy)).toEqual({ sentence: copy.dryRun.notTagged, heading: copy.dryRun.wouldTag });
+      expect(copy.dryRun.notTagged).not.toBe(copy.dryRun.notSent);
+      const [row] = wouldSendRows(view, copy);
+      expect(row?.label).toBe(copy.dryRun.rows.tags);
+      expect(row?.text).toBe("\u2068plan\u2069\n\u2068\u202egnp.exe\u202c\u2069");
+    }
+    expect(wouldSendOf({ ...TAGS, sent: true })).toBeNull();
+  });
+});

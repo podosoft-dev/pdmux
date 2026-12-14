@@ -1056,7 +1056,7 @@ describe("[TC-PDMCP-114] the workflow tools tell an AI about the clean-up after 
     const definition = JSON.stringify(tools.find((tool) => tool.name === "workflow_create")?.inputSchema);
     expect(definition).toMatch(/one clean-up entry \(type cleanup\.start; config when: failed, cancelled or both/);
     expect(definition).toMatch(/host\.exec with its hostId, http\.request, notify, condition, delay, issue\.update .* or claim\.check \(session: one of the run's session\.pick ids\) only/);
-    expect(definition).toMatch(/claims end with its lease before the clean-up, so claim\.set and claim\.release are refused there/);
+    expect(definition).toMatch(/claims end with its lease before the clean-up, so claim\.set, claim\.release and session\.tag are refused there/);
     expect(definition).toMatch(/\{\{ end\.status \}\}, \{\{ end\.code \}\}, \{\{ end\.message \}\} and \{\{ end\.nodeId \}\}/);
     expect(describe("workflow_run_get")).toMatch(/cleanup\.status says how the clean-up .* without changing the run's status; steps with cleanup: true/);
     expect(describe("workflow_step_retry")).toMatch(/CLEANUP_RAN/);

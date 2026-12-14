@@ -273,6 +273,20 @@ The grid renders these for you. Only needed when using them directly:
 | `TerminalPane` | `slot`, `index`, `hostName`, `adapter`, `visible`, `onScreen`, `order`, `zoomed`, `focused`, `keyBar`, `solo`, `clickAction`, `actions` | `onAssign` `onZoom` `onFocus` `onClose` `onDetach` `onDragStart/Move/End` `onExit` |
 | `EmptyCell` | `index`, `kind: 'hole'\|'padding'`, `order`, `dropTarget` | `onAssign`, `onRemove` (not rendered for padding) |
 
+A pane whose session a workflow run holds takes a `run` prop (`{ runId, label, subject, tags }`; the grid
+reads it from the session's `automation.lease.run` with `slotRun`). The head then draws one **run chip**
+first, then the run's tags, then the person's own tags, all in the one list that `fitPaneHead` fits:
+the person's tags fold first, then the run's tags, and the run chip is the last chip to fold (`lead` in
+`fitPaneHead`). "+N" is what the line keeps to the end: whenever anything is hidden it is drawn, beside
+the chip when both fit and alone when they do not, and the name keeps its 64px floor (the size control
+and the spare marks give way first). A chip alone is drawn only when nothing else is hidden. Inside its
+120px a long text ends in an ellipsis. A run's chips carry a small workflow icon instead of a colour, are
+labels and not controls, isolate their text direction (`unicode-bidi: isolate`), and the head's
+accessible name lists them, each item isolated. A dry run's chip says so in its description. The app adds
+one menu item that opens the run through `paneActions`. `sessionRun` returns the run exactly while the
+lease row is there and the host is online, also after a person typed, with its text cleaned at the read.
+Geometry: `[TC-PDUI-320]` to `[TC-PDUI-325]` and `[TC-PDUI-330]` to `[TC-PDUI-337]`.
+
 **`onClose` means "I would like to close", not "close"** — the component raises no confirmation of its
 own. Putting a confirmation dialog inside the package would drag in the consuming app's dialog system,
 wording and i18n, which crosses the boundary. The pdmux web app renders package operations through

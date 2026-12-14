@@ -69,7 +69,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   if (name === "path" && type === "http.request") return "text";
   if (name === "hostIds") return "hosts";
   if (name === "hostId") return "host";
-  if (name === "tags") return "tags";
+  // A run tag is a template that may hold a comma, so it is one per line, like the claim paths.
+  if (name === "tags" && type !== "session.tag") return "tags";
   // Keys are short names that hold no comma, typed in order: `down, down, enter`.
   if (name === "keys" && type === "agent.answer") return "keys";
   // The step a check counts from is one of the steps before it, chosen, never typed.
@@ -603,6 +604,8 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
       return [text(config.repo), labelList(config.paths)].filter(Boolean).join(" · ");
     case "claim.release":
       return text(config.repo);
+    case "session.tag":
+      return labelList(config.tags);
     default:
       return "";
   }
@@ -620,7 +623,7 @@ export function paletteGroup(type: string): "triggers" | "session" | "agent" | "
   if (type.startsWith("issue.")) return "issues";
   if (type.startsWith("claim.")) return "claims";
   if (type.startsWith("agent.")) return "agent";
-  if (type === "session.pick" || type === "session.screen" || type === "session.check" || type === "lease.release") return "session";
+  if (type === "session.pick" || type === "session.screen" || type === "session.check" || type === "session.tag" || type === "lease.release") return "session";
   if (type === "host.exec") return "host";
   return "flow";
 }

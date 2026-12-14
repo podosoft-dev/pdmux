@@ -106,6 +106,21 @@ export interface DispatchView {
   finishedAt: string | null;
 }
 
+/** What a workflow run shows on the session it holds: its chip and the tags it set. */
+export interface RunHoldView {
+  runId: string;
+  /** The run's subject (an issue key), or its workflow's name when it has no subject. */
+  label: string;
+  /** Whether `label` is the run's subject (true) or the workflow's name. */
+  subject: boolean;
+  tags: string[];
+  /** Present (true) only for a dry run: its hold is real, so its chip shows, marked as a rehearsal. */
+  dryRun?: true;
+}
+
+/** The chip text of runs: their subjects, else their workflows' names. Runs that are gone are absent. */
+export type RunChipResolver = (runIds: string[]) => Promise<Map<string, { label: string; subject: boolean; dryRun?: boolean }>>;
+
 export interface LeaseView {
   leaseId: string;
   hostId: string;
@@ -115,6 +130,8 @@ export interface LeaseView {
   intervenedAt: string | null;
   /** What that typing was (`intervention.ts`); null while none stands, or from an older agent. */
   intervenedBy: InterventionBasis | null;
+  /** Only on a lease a workflow run holds. */
+  run?: RunHoldView;
 }
 
 /** A person's input stopped a lease: which lease, on which session, and what the input was. */
@@ -238,6 +255,7 @@ export class SessionDispatchService {
   private changed: (hostId: string) => void = () => undefined;
   private readonly outcomes: Array<(row: SessionDispatch) => void> = [];
   private readonly interventions: Array<(event: LeaseIntervention) => void> = [];
+  private runChips: RunChipResolver | null = null;
 
   constructor(
     private readonly repos: DispatchRepositories,
@@ -249,6 +267,11 @@ export class SessionDispatchService {
     private readonly enabled: AutomationEnabled,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** How a run's chip is worded (`RunChipResolver`); without it a session shows no run chip. */
+  setRunChips(resolver: RunChipResolver): void {
+    this.runChips = resolver;
+  }
 
   /** Told when a host's automation state changes, so dashboards re-read it. */
   onChange(listener: (hostId: string) => void): void {
@@ -309,10 +332,14 @@ export class SessionDispatchService {
       return current;
     };
     for (const row of automations) view(row.hostId, row.backend, row.sessionKey).enabled = true;
+    const runIds = [...new Set(leases.flatMap((slot) => (slot.runId ? [slot.runId] : [])))];
+    const chips = runIds.length > 0 && this.runChips ? await this.runChips(runIds).catch(() => new Map<string, { label: string; subject: boolean; dryRun?: boolean }>()) : new Map<string, { label: string; subject: boolean; dryRun?: boolean }>();
     for (const slot of leases) {
       const parsed = parseSessionResource(slot.resource, "lease");
       if (!parsed) continue;
-      view(slot.hostId, parsed.backend, parsed.sessionKey).lease = leaseView(slot.holderId, slot.hostId, parsed, slot.expiresAt, slot);
+      const chip = slot.runId ? chips.get(slot.runId) : undefined;
+      const run: RunHoldView | undefined = slot.runId && chip ? { runId: slot.runId, label: chip.label, subject: chip.subject, tags: slot.runTags ?? [], ...(chip.dryRun ? { dryRun: true as const } : {}) } : undefined;
+      view(slot.hostId, parsed.backend, parsed.sessionKey).lease = leaseView(slot.holderId, slot.hostId, parsed, slot.expiresAt, slot, run);
     }
     for (const row of pending) {
       const current = view(row.hostId, row.backend, row.sessionKey);
@@ -334,7 +361,7 @@ export class SessionDispatchService {
         const found = key ? described.get(automationKey(view.id, backend, key)) : undefined;
         if (!found) return session;
         const lease = found.lease
-          ? { leaseId: found.lease.leaseId, expiresAt: found.lease.expiresAt, intervenedAt: found.lease.intervenedAt, intervenedBy: found.lease.intervenedBy }
+          ? { leaseId: found.lease.leaseId, expiresAt: found.lease.expiresAt, intervenedAt: found.lease.intervenedAt, intervenedBy: found.lease.intervenedBy, ...(found.lease.run ? { run: found.lease.run } : {}) }
           : null;
         return { ...session, automation: { enabled: found.enabled, lease, pending: found.pending } };
       }),
@@ -445,16 +472,31 @@ export class SessionDispatchService {
 
   // ---------------------------------------------------------------- leases
 
-  async lease(organizationId: string, hostId: string, target: DispatchTarget, caller: DispatchCaller, ttlMs = LEASE_DEFAULT_MS): Promise<LeaseView> {
+  async lease(organizationId: string, hostId: string, target: DispatchTarget, caller: DispatchCaller, ttlMs = LEASE_DEFAULT_MS, runId: string | null = null): Promise<LeaseView> {
     const refusal = await this.gate(organizationId, hostId, target, null);
     if (refusal) throw refusal;
     const leaseId = randomUUID();
     const expiresAt = new Date(this.now() + clampLease(ttlMs));
     const resource = leaseResource(hostId, target.backend, target.sessionKey);
-    const claimed = await this.slots.claim([{ resource, organizationId, hostId, kind: "lease", holderId: leaseId, ownerId: caller.id, expiresAt }]);
+    const claimed = await this.slots.claim([{ resource, organizationId, hostId, kind: "lease", holderId: leaseId, ownerId: caller.id, runId, expiresAt }]);
     if (!claimed) throw new AppException("SESSION_LEASED", "Another workflow or tool holds this session", 409);
     this.changed(hostId);
     return leaseView(leaseId, hostId, target, expiresAt, { intervenedAt: null, intervenedBy: null });
+  }
+
+  /**
+   * Replaces the tags a run shows on the session its lease holds; an empty list clears them. Refused
+   * (`false`) when no lease of this organization stands, or the lease is not this run's (`runId`: one taken
+   * by code before the column existed carries none), so the tags can only be set by the run that holds.
+   *
+   * ⚠ THE TEXT IS FOREIGN AND NEVER LOGGED OR AUDITED. Only counts leave this method.
+   */
+  async setRunTags(organizationId: string, leaseId: string, runId: string, tags: readonly string[]): Promise<boolean> {
+    const slot = await this.slots.byHolder(leaseId, "lease");
+    if (!slot || slot.organizationId !== organizationId) return false;
+    if (slot.runId !== runId || !(await this.slots.setRunTags(leaseId, runId, tags))) return false;
+    this.changed(slot.hostId);
+    return true;
   }
 
   async renewLease(organizationId: string, leaseId: string, ttlMs = LEASE_DEFAULT_MS): Promise<LeaseView> {
@@ -946,8 +988,9 @@ function clampLease(ttlMs: number): number {
   return Math.min(LEASE_MAX_MS, Math.max(60_000, Math.trunc(ttlMs)));
 }
 
-function leaseView(leaseId: string, hostId: string, target: DispatchTarget, expiresAt: Date, slot: Pick<AutomationSlot, "intervenedAt" | "intervenedBy">): LeaseView {
+function leaseView(leaseId: string, hostId: string, target: DispatchTarget, expiresAt: Date, slot: Pick<AutomationSlot, "intervenedAt" | "intervenedBy">, run?: RunHoldView): LeaseView {
   return {
+    ...(run ? { run } : {}),
     leaseId,
     hostId,
     backend: target.backend,

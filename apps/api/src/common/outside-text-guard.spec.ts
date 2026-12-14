@@ -34,6 +34,8 @@ const EXCEPTIONS: Record<string, string> = {
   "HostMcpKey.scopes": "closed list: the DTO's IsIn refuses any other scope, and the service refuses it too, TC-PDHOST-061",
   // A session's or a person's words, cleaned by the notes rule; measured on PostgreSQL.
   "SessionNote.text": "cleaned: SessionNotesService.send runs cleanNoteText (a NUL dropped, half of a character made U+FFFD), TC-PDCOORD-108",
+  // A run's tags, rendered from templates that can hold an issue's title; measured on PostgreSQL.
+  "AutomationSlot.runTags": "cleaned: the session.tag step runs cleanRunTags (a NUL dropped, half of a character made U+FFFD) before setRunTags, its only writer, TC-PDFLOW-480",
   // Refused by the claim rule before anything is stored; measured on PostgreSQL.
   "WorkClaim.paths": "refused: claimValue runs claimPathProblem on every pattern (CLAIM_PATH_INVALID for a NUL or half of a character), TC-PDFLOW-449",
   // Made by the product.

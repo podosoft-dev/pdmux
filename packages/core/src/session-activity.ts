@@ -12,6 +12,7 @@
  * process table, or a session nobody has looked at yet all arrive without one,
  * and every function here answers `null` for them — the screen then says nothing.
  */
+import { sessionRun, type SessionRun } from './run-tags.js';
 import { relativeAge, type RelativeAge } from './time.js';
 import type { GridHost, GridSession, TerminalSlot } from './terminal-grid.js';
 
@@ -127,6 +128,15 @@ export function slotSession(slot: TerminalSlot, hosts: readonly GridHost[]): Gri
 /** The activity of the session a slot shows; null when the host did not report one. */
 export function slotActivity(slot: TerminalSlot, hosts: readonly GridHost[]): SessionActivity | null {
 	return slotSession(slot, hosts)?.activity ?? null;
+}
+
+/**
+ * The run chip and tags of the session a slot shows; null when no run holds it. ⚠ NONE FOR AN OFFLINE HOST: the
+ * session list says nothing of a run on one (`managedSessions`), and the pane must agree with it.
+ */
+export function slotRun(slot: TerminalSlot, hosts: readonly GridHost[]): SessionRun | null {
+	if (hosts.find((host) => host.id === slot.hostId)?.online === false) return null;
+	return sessionRun(slotSession(slot, hosts)?.automation?.lease);
 }
 
 /** How many of a host's sessions are in each tone a person acts on. */

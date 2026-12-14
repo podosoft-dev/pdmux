@@ -115,10 +115,21 @@
 		{ name: 'canary-5-percent', color: '#7c3aed' },
 		{ name: 'needs-review-before-friday', color: '#0f172a' },
 	].slice(0, paneHeadTagCount);
+	// `run=1`: a workflow run holds p1's session. `runlabel=<chars>` makes its subject that long (the longest a
+	// subject gets), `runtags=<0-4>` the tags it set, `intervened=1` a person who typed into the session since.
+	const paneRunLabelLength = Number(query.get('runlabel') ?? 0);
+	const paneRun = query.get('run') === '1'
+		? {
+				runId: 'r1',
+				label: paneRunLabelLength > 0 ? 'acme/storefront-checkout#4812 '.repeat(8).slice(0, paneRunLabelLength) : 'acme/app#7',
+				subject: true,
+				tags: ['plan', 'pass 2 of 3', 'PR 4812', 'needs review'].slice(0, Number(query.get('runtags') ?? 0)),
+			}
+		: undefined;
 	const paneHeadHosts: GridHost[] = [
 		{ id: 'h1', name: 'alpha', online: true, sessions: [
 			// One session per tone a head can carry beside its name, so the head's text is measured in each.
-			{ name: 'deploy-api-gateway', attached: 1, windows: 1, activity: { state: 'busy', source: 'hook', profile: 'claude', model: 'Opus 5.5', effort: 'xhigh', since } },
+			{ name: 'deploy-api-gateway', attached: 1, windows: 1, activity: { state: 'busy', source: 'hook', profile: 'claude', model: 'Opus 5.5', effort: 'xhigh', since }, ...(paneRun ? { automation: { lease: { ...(query.get('intervened') === '1' ? { intervenedAt: '2026-12-14T10:00:00.000Z' } : {}), run: paneRun } } } : {}) },
 			{ name: 'main', attached: 1, windows: 1, activity: { state: 'waiting', source: 'hook', profile: 'claude', model: 'Opus 5.5', effort: 'xhigh', since } },
 			{ name: 'build', attached: 1, windows: 1, activity: { state: 'idle', source: 'hook', profile: 'codex', model: 'GPT-6.2-Sol', effort: 'high', since } },
 			{ name: 'spare', attached: 1, windows: 1, activity: { state: 'draft', source: 'hook', profile: 'opencode', since } },
@@ -679,7 +690,7 @@
 	</div>
 {:else if screen === 'panehead'}
 	<!--
-		`?screen=panehead&w=<pane width>&theme=pdmux|dracula|light&tags=<0-6>&name=<chars>&slab=0&focus=<pane id>`: the
+		`?screen=panehead&w=<pane width>&theme=pdmux|dracula|light&tags=<0-6>&name=<chars>&slab=0&focus=<pane id>&run=1&runlabel=<chars>&runtags=<0-4>&intervened=1&reconnecting=1&lost=1`: the
 		terminal grid as the desktop draws it (a slab, 2x2) with the longest head there is. Pane one is
 		focused and carries a display name of `name` characters and `tags` long tags; pane two is a
 		session waiting for a person; pane three is plain; pane four has a short name and two tags.
@@ -692,6 +703,8 @@
 			{adapter}
 			sweepMs={0}
 			slab={paneHeadSlab}
+			transport={query.get('reconnecting') === '1' ? 'reconnecting' : 'open'}
+			connectionLost={query.get('lost') === '1'}
 			onFocus={(slotId) => (paneHeadLayout = focusSlot(paneHeadLayout, slotId))}
 			onZoom={(slotId) => (paneHeadLayout = toggleZoom(paneHeadLayout, slotId))}
 			paneActions={sizeQuery !== null ? appPill : undefined}

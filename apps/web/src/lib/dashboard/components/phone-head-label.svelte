@@ -15,18 +15,22 @@
    */
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import UnplugIcon from "@lucide/svelte/icons/unplug";
-  import { terminalTagForeground, type TerminalTag } from "@pdmux/core";
+  import { joinIsolated, sessionRun, terminalTagForeground, type SessionRun, type TerminalTag } from "@pdmux/core";
+  import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import { fitPaneHead, type PaneHeadFit } from "@pdmux/ui";
   import { fmt, getI18n } from "#lib/i18n/index.js";
 
   let {
     name,
     tags,
+    run: runProp = null,
     host = "",
     notice = null,
   }: {
     name: string;
     tags: readonly TerminalTag[];
+    /** The workflow run holding the session: its chip and tags come first, apart from the person's tags by an icon. */
+    run?: SessionRun | null;
     /** Drawn after the name when there are no tags; with tags it is left to the button's name and the sheet. */
     host?: string;
     /** A connection problem: its sentence, and a word for when the sentence does not fit (the sentence again if none). */
@@ -38,16 +42,35 @@
   const ICON = 16;
   let box = $state<HTMLElement | null>(null);
   let fit = $state<PaneHeadFit | null>(null);
-  const shown = $derived(fit ? tags.slice(0, fit.shown) : tags);
-  const hidden = $derived(tags.length - shown.length);
-  const text = $derived(fmt(i18n.t.pdmux.pane.tags, { tags: tags.map((tag) => tag.name).join(", ") }));
-  const showHost = $derived(tags.length === 0 && host !== "");
+  /** The run as drawn: cleaned of what reorders or hides text, even from a row an older server stored. */
+  const run = $derived(runProp ? sessionRun({ run: runProp }) : null);
+  const runTitle = $derived(run ? fmt(run.dryRun ? i18n.t.pdmux.pane.runDry : i18n.t.pdmux.pane.run, { label: run.label }) : "");
+  const runHeld = $derived(run ? fmt(run.dryRun ? i18n.t.pdmux.pane.runHeldDry : i18n.t.pdmux.pane.runHeld, { label: run.label }) : "");
+  // One list, so the same fit sees them all and "+N" counts them all (the pane's head does the same).
+  const chips = $derived([
+    ...(run ? [{ key: `run:${run.runId}`, name: run.label, title: runTitle, run: true as const }, ...run.tags.map((name, at) => ({ key: `run:${run.runId}:${at}:${name}`, name, title: name, run: true as const }))] : []),
+    ...tags.map((tag) => ({ key: `tag:${tag.name}${tag.color}`, name: tag.name, title: tag.name, run: false as const, color: tag.color, textColor: tag.textColor })),
+  ]);
+  const shown = $derived(fit ? chips.slice(0, fit.shown) : chips);
+  const hidden = $derived(chips.length - shown.length);
+  /** The whole list, for the button's name: nothing folded is lost to a reader. */
+  const text = $derived(
+    joinIsolated(
+      [
+        run ? runHeld : "",
+        run && run.tags.length > 0 ? fmt(i18n.t.pdmux.pane.runTags, { tags: joinIsolated(run.tags, ", ") }) : "",
+        tags.length > 0 ? fmt(i18n.t.pdmux.pane.tags, { tags: joinIsolated(tags.map((tag) => tag.name), ", ") }) : "",
+      ].filter(Boolean),
+      " · ",
+    ),
+  );
+  const showHost = $derived(chips.length === 0 && host !== "");
   const noticeForm = $derived(fit?.form ?? "full");
   const hostDrawn = $derived(showHost && (!fit || fit.hostMax >= 1));
 
   $effect(() => {
     const element = box;
-    void [tags, name, host, notice];
+    void [chips, name, host, notice];
     if (!element) return;
     const read = (): void => {
       const measure = element.querySelector<HTMLElement>("[data-tags-measure]");
@@ -65,16 +88,19 @@
         host: showHost ? width("host") : 0,
         chips: [...measure.querySelectorAll<HTMLElement>("[data-probe='chip']")].map((chip) => chip.getBoundingClientRect().width),
         more: width("more"),
+        moreTight: width("more-tight"),
         tagGap: TAG_GAP,
         activity: notice ? { full: ICON + 6 + width("notice"), word: ICON + 6 + width("notice-word"), icon: ICON } : null,
         spare: [ICON],
         // The host is in the sheet too: it gets what the whole name leaves, or goes (as without a notice).
         hostAfterName: true,
+        lead: run !== null && run !== undefined,
       });
       const same =
         fit &&
         fit.shown === next.shown &&
         fit.more === next.more &&
+        fit.tight === next.tight &&
         fit.form === next.form &&
         fit.spared === next.spared &&
         Math.abs(fit.nameMax - next.nameMax) < 0.5 &&
@@ -96,14 +122,18 @@
   {#if hostDrawn}
     <span class="text-muted-foreground min-w-0 truncate text-xs leading-5" style:max-width={fit ? `${fit.hostMax + 1}px` : undefined} style:flex-basis={fit ? `${fit.hostMax + 1}px` : undefined} data-testid="phone-session-host">{host}</span>
   {/if}
-  {#if tags.length > 0}
+  {#if chips.length > 0}
     <span class="relative h-[18px] shrink-0 overflow-hidden" style:width={fit ? `${fit.tagsWidth}px` : "0px"} data-testid="phone-session-tags" data-tags-ready={fit ? "true" : undefined}>
       <span class="absolute top-0 left-0 flex h-[18px] w-max items-center gap-1" style:visibility={fit ? "visible" : "hidden"}>
-        {#each shown as tag (tag.name + tag.color)}
-          <span class="pdmux-pane-tag" title={tag.name} style:background-color={tag.color} style:color={terminalTagForeground(tag.color, tag.textColor)}>{tag.name}</span>
+        {#each shown as tag (tag.key)}
+          {#if tag.run}
+            <span class="pdmux-pane-tag pdmux-pane-tag-run" data-pdmux-run-chip title={tag.title}><WorkflowIcon aria-hidden="true" /><span class="pdmux-pane-tag-text">{tag.name}</span></span>
+          {:else}
+            <span class="pdmux-pane-tag" title={tag.title} style:background-color={tag.color} style:color={terminalTagForeground(tag.color, tag.textColor)}>{tag.name}</span>
+          {/if}
         {/each}
         {#if hidden > 0 && fit?.more}
-          <span class="pdmux-pane-tag pdmux-pane-tag-more" role="img" aria-label={text} title={text} data-testid="phone-session-tags-more">+{hidden}</span>
+          <span class={["pdmux-pane-tag pdmux-pane-tag-more", fit?.tight && "pdmux-pane-tag-tight"]} role="img" aria-label={text} title={text} data-testid="phone-session-tags-more">+{hidden}</span>
         {/if}
       </span>
     </span>
@@ -119,7 +149,9 @@
   <span class="pointer-events-none invisible absolute top-0 left-0 flex h-0 w-max items-center gap-1 overflow-hidden whitespace-nowrap" data-tags-measure aria-hidden="true">
     <span class="text-sm leading-5 font-medium" data-probe="name">{name}</span>
     {#if showHost}<span class="text-xs leading-5" data-probe="host">{host}</span>{/if}
-    {#each tags as tag (tag.name + tag.color)}<span class="pdmux-pane-tag-probe" data-probe="chip">{tag.name}</span>{/each}<span class="pdmux-pane-tag-probe pdmux-pane-tag-more" data-probe="more">+{tags.length}</span>
+    {#each chips as tag (tag.key)}
+      {#if tag.run}<span class="pdmux-pane-tag-probe pdmux-pane-tag-run" data-probe="chip"><WorkflowIcon aria-hidden="true" /><span class="pdmux-pane-tag-text">{tag.name}</span></span>{:else}<span class="pdmux-pane-tag-probe" data-probe="chip">{tag.name}</span>{/if}
+    {/each}<span class="pdmux-pane-tag-probe pdmux-pane-tag-more" data-probe="more">+{chips.length}</span><span class="pdmux-pane-tag-probe pdmux-pane-tag-more pdmux-pane-tag-tight" data-probe="more-tight">+{chips.length}</span>
     {#if notice}<span class="text-xs leading-5" data-probe="notice">{notice.text}</span><span class="text-xs leading-5" data-probe="notice-word">{notice.word}</span>{/if}
   </span>
 </span>

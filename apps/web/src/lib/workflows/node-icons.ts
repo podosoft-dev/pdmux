@@ -4,6 +4,7 @@ import BotIcon from "@lucide/svelte/icons/bot";
 import BrushCleaningIcon from "@lucide/svelte/icons/brush-cleaning";
 import ClockIcon from "@lucide/svelte/icons/clock";
 import FlagIcon from "@lucide/svelte/icons/flag";
+import TagsIcon from "@lucide/svelte/icons/tags";
 import FlagOffIcon from "@lucide/svelte/icons/flag-off";
 import KeyboardIcon from "@lucide/svelte/icons/keyboard";
 import ListChecksIcon from "@lucide/svelte/icons/list-checks";
@@ -61,6 +62,7 @@ export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   "claim.set": FlagIcon,
   "claim.check": ScanSearchIcon,
   "claim.release": FlagOffIcon,
+  "session.tag": TagsIcon,
 };
 
 export function nodeIcon(type: string): NodeIcon {

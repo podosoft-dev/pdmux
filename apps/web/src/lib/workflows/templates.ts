@@ -53,6 +53,8 @@ function issueQueue(copy: Copy, tracker: { name: string; connection: string; pro
     }),
     node("unclaim", "issue.update", { connection, issue: key, addLabels: [QUEUE_LABELS.queued], removeLabels: [QUEUE_LABELS.working] }),
     node("pick", "session.pick", { want: "shell", program: "claude" }),
+    // The session's head already shows the issue key (the run's chip); the title says what it is.
+    node("tag", "session.tag", { tags: ["{{ nodes.find.output.title }}"] }, { onError: "continue" }),
     node("launch", "agent.start", { program: "claude", permissionMode: "default" }),
     node("ask", "agent.prompt", { text: words.prompt }),
     node("wait", "agent.wait", {}, { timeoutMs: 3_600_000 }),
@@ -68,7 +70,8 @@ function issueQueue(copy: Copy, tracker: { name: string; connection: string; pro
     edge("e3", "claim", "gate", "success"),
     edge("e4", "gate", "pick", "start"),
     edge("e5", "gate", "unclaim", "skip"),
-    edge("e6", "pick", "launch", "success"),
+    edge("e6", "pick", "tag", "success"),
+    edge("e6b", "tag", "launch", "success"),
     edge("e7", "launch", "ask", "success"),
     edge("e8", "ask", "wait", "success"),
     edge("e9", "wait", "review", "idle"),

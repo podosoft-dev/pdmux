@@ -29,7 +29,10 @@
 		missingSessionTarget,
 		type HistoryLine,
 		type SessionActivity,
+		type SessionRun,
 		describeActivity,
+		joinIsolated,
+		sessionRun,
 	} from '@pdmux/core';
 	import ReplaceIcon from '@lucide/svelte/icons/replace';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
@@ -40,6 +43,7 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
+	import WorkflowIcon from '@lucide/svelte/icons/workflow';
 	import FocusIcon from '@lucide/svelte/icons/focus';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import FullscreenIcon from '@lucide/svelte/icons/fullscreen';
@@ -61,6 +65,17 @@
 		type TerminalSurfaceFactory,
 		createXtermSurface,
 	} from '../adapters/terminal-surface.js';
+
+	/** One chip of the head: a workflow run's (its chip and tags) or a person's own tag. */
+	interface HeadChip {
+		key: string;
+		name: string;
+		/** What the chip's tooltip says: its text, or for the run's own chip the run and whether it is a dry run. */
+		title: string;
+		run: boolean;
+		color?: string;
+		textColor?: string;
+	}
 
 	interface Props {
 		slot: TerminalSlot;
@@ -227,6 +242,12 @@
 		 * did not say is not an agent that said "idle".
 		 */
 		activity?: SessionActivity | null;
+		/**
+		 * The workflow run that holds this pane's session (`slotRun`), or none. Its chip (the run's
+		 * subject, else its workflow's name) and the tags it set are drawn before the person's own tags,
+		 * apart from them by an icon, and fold by the same rule. They are labels: nothing happens on click.
+		 */
+		run?: SessionRun | null;
 	}
 
 	let {
@@ -275,6 +296,7 @@
 		connectionLost = false,
 		agentUpdate = null,
 		activity = null,
+		run: runProp = null,
 	}: Props = $props();
 
 	const tr = $derived(translator(t));
@@ -295,20 +317,43 @@
 	 * measured widths, never a character count: `headFit` is the answer for the width the head has
 	 * now, and null where nothing can be measured (a test renderer without layout).
 	 */
+	/** The run as drawn: its text cleaned of what reorders or hides text, even from a row an older server stored. */
+	const run = $derived(runProp ? sessionRun({ run: runProp }) : null);
+	const runTitle = $derived(run ? tr(run.dryRun ? 'pdmux.pane.runDry' : 'pdmux.pane.run', run.dryRun ? 'Workflow run: {label} (dry run)' : 'Workflow run: {label}').replace('{label}', run.label) : '');
+	/** What the head's name and the "+N" say when the chip is folded away: the session is held by a run, first. */
+	const runHeldText = $derived(run ? tr(run.dryRun ? 'pdmux.pane.runHeldDry' : 'pdmux.pane.runHeld', run.dryRun ? 'Held by a workflow run (dry run): {label}' : 'Held by a workflow run: {label}').replace('{label}', run.label) : '');
 	const paneTags = $derived(slot.tags ?? []);
+	/**
+	 * Every chip of the head in the order they fold: the run's chip, the run's tags, then the person's
+	 * own tags. ONE LIST, so `fitPaneHead` sees them all and "+N" counts them all.
+	 */
+	const headChips = $derived<HeadChip[]>([
+		...(run ? [{ key: `run:${run.runId}`, name: run.label, title: runTitle, run: true as const }, ...run.tags.map((name, at) => ({ key: `run:${run.runId}:${at}:${name}`, name, title: name, run: true as const }))] : []),
+		...paneTags.map((tag) => ({ key: `tag:${tag.name}${tag.color}`, name: tag.name, title: tag.name, run: false as const, color: tag.color, textColor: tag.textColor })),
+	]);
 	let headingBox = $state<HTMLElement | null>(null);
 	let headFit = $state<PaneHeadFit | null>(null);
 	/** The label's marks the fit gave up (`icon`, `number`), for the stylesheet. */
 	let sparedMarks = $state<string | undefined>(undefined);
 	const TAG_GAP = 4;
-	const visibleTags = $derived(headFit ? paneTags.slice(0, headFit.shown) : paneTags);
-	const hiddenTagCount = $derived(paneTags.length - visibleTags.length);
+	const visibleTags = $derived(headFit ? headChips.slice(0, headFit.shown) : headChips);
+	const hiddenTagCount = $derived(headChips.length - visibleTags.length);
 	const showOriginal = $derived(headFit ? headFit.original : true);
-	const tagsText = $derived(paneTags.length ? tr('pdmux.pane.tags', 'Tags: {tags}').replace('{tags}', paneTags.map((tag) => tag.name).join(', ')) : '');
+	/** The whole list, for the head's accessible name and tooltip: nothing folded is lost to a reader. */
+	const tagsText = $derived(
+		joinIsolated(
+			[
+				run ? runHeldText : '',
+				run && run.tags.length ? tr('pdmux.pane.runTags', 'Run tags: {tags}').replace('{tags}', joinIsolated(run.tags, ', ')) : '',
+				paneTags.length ? tr('pdmux.pane.tags', 'Tags: {tags}').replace('{tags}', joinIsolated(paneTags.map((tag) => tag.name), ', ')) : '',
+			].filter(Boolean),
+			' · ',
+		),
+	);
 	$effect(() => {
 		const heading = headingBox;
 		// What the head's content depends on: a change to any of these is a new measurement.
-		void [paneTags, slot.label, targetName, hostName, zoomed, focused, ephemeral, slab, activityWord, activityMeta, offer !== null, fitLabel];
+		void [headChips, slot.label, targetName, hostName, zoomed, focused, ephemeral, slab, activityWord, activityMeta, offer !== null, fitLabel];
 		if (!heading) return;
 		const read = (): void => {
 			const measure = heading.querySelector<HTMLElement>('[data-pdmux-measure]');
@@ -385,14 +430,16 @@
 				host: hostShown ? width('[data-probe="host"]') : 0,
 				chips,
 				more: width('[data-probe="more"]'),
+				moreTight: width('[data-probe="more-tight"]'),
 				tagGap: TAG_GAP,
 				activity,
 				control,
 				spare: slab ? spareItems.map((item) => item.width) : [],
+				lead: run !== null && run !== undefined,
 			});
 			const marks = spareItems.slice(0, next.spared).map((item) => item.mark).join(' ') || undefined;
 			if (marks !== sparedMarks) sparedMarks = marks;
-			const same = headFit && headFit.spared === next.spared && headFit.form === next.form && headFit.control === next.control && headFit.original === next.original && headFit.shown === next.shown && headFit.more === next.more && Math.abs(headFit.nameMax - next.nameMax) < 0.5 && Math.abs(headFit.hostMax - next.hostMax) < 0.5 && Math.abs(headFit.tagsWidth - next.tagsWidth) < 0.5;
+			const same = headFit && headFit.spared === next.spared && headFit.form === next.form && headFit.control === next.control && headFit.original === next.original && headFit.shown === next.shown && headFit.more === next.more && headFit.tight === next.tight && Math.abs(headFit.nameMax - next.nameMax) < 0.5 && Math.abs(headFit.hostMax - next.hostMax) < 0.5 && Math.abs(headFit.tagsWidth - next.tagsWidth) < 0.5;
 			if (!same) headFit = next;
 		};
 		read();
@@ -1164,14 +1211,18 @@
 					><TriangleAlertIcon aria-hidden="true" /></span
 				>{/if}{/if}
 			</span>
-			{#if paneTags.length}
+			{#if headChips.length}
 				<span class="pdmux-pane-tags" data-pdmux-tags data-pdmux-tags-ready={headFit ? 'true' : undefined} style:width={headFit ? `${headFit.tagsWidth}px` : undefined}>
 					<span class="pdmux-pane-tags-row" data-pdmux-tags-row>
-						{#each visibleTags as tag (tag.name + tag.color)}
-							<span class="pdmux-pane-tag" title={tag.name} style:background-color={tag.color} style:color={terminalTagForeground(tag.color, tag.textColor)}>{tag.name}</span>
+						{#each visibleTags as tag (tag.key)}
+							{#if tag.run}
+								<span class="pdmux-pane-tag pdmux-pane-tag-run" data-pdmux-run-chip title={tag.title}><WorkflowIcon aria-hidden="true" /><span class="pdmux-pane-tag-text">{tag.name}</span></span>
+							{:else}
+								<span class="pdmux-pane-tag" title={tag.title} style:background-color={tag.color} style:color={terminalTagForeground(tag.color ?? "", tag.textColor)}>{tag.name}</span>
+							{/if}
 						{/each}
 						{#if hiddenTagCount > 0 && headFit?.more}
-							<span class="pdmux-pane-tag pdmux-pane-tag-more" data-pdmux-tags-more role="img" aria-label={tagsText} title={tagsText}>+{hiddenTagCount}</span>
+							<span class="pdmux-pane-tag pdmux-pane-tag-more" class:pdmux-pane-tag-tight={headFit?.tight} data-pdmux-tags-more role="img" aria-label={tagsText} title={tagsText}>+{hiddenTagCount}</span>
 						{/if}
 					</span>
 				</span>
@@ -1237,8 +1288,11 @@
 				<span data-probe="name">{slot.label || targetName}</span>
 				<span data-probe="original">{targetName}</span>
 				<span data-probe="host">{hostName}</span>
-				{#each paneTags as tag (tag.name + tag.color)}<span class="pdmux-pane-tag-probe" data-probe="chip">{tag.name}</span>{/each}
-				<span class="pdmux-pane-tag-probe pdmux-pane-tag-more" data-probe="more">+{paneTags.length}</span>
+				{#each headChips as tag (tag.key)}
+					{#if tag.run}<span class="pdmux-pane-tag-probe pdmux-pane-tag-run" data-probe="chip"><WorkflowIcon aria-hidden="true" /><span class="pdmux-pane-tag-text">{tag.name}</span></span>{:else}<span class="pdmux-pane-tag-probe" data-probe="chip">{tag.name}</span>{/if}
+				{/each}
+				<span class="pdmux-pane-tag-probe pdmux-pane-tag-more" data-probe="more">+{headChips.length}</span>
+				<span class="pdmux-pane-tag-probe pdmux-pane-tag-more pdmux-pane-tag-tight" data-probe="more-tight">+{headChips.length}</span>
 			</span>
 		</span>
 		{#if actions}

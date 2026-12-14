@@ -56,6 +56,8 @@ export interface SlotClaim {
   kind: SlotKind;
   holderId: string;
   ownerId?: string | null;
+  /** A lease a workflow run took: that run (`AutomationSlot.runId`). */
+  runId?: string | null;
   expiresAt: Date;
 }
 
@@ -105,6 +107,8 @@ export class AutomationSlots {
             kind: claim.kind,
             holderId: claim.holderId,
             ownerId: claim.ownerId ?? null,
+            runId: claim.runId ?? null,
+            runTags: null,
             expiresAt: claim.expiresAt,
             intervenedAt: null,
             grants: null,
@@ -220,6 +224,19 @@ export class AutomationSlots {
     const moved = await this.slots.update({ id: slot.id, holderId, kind: "lease", expiresAt: MoreThan(new Date(this.now())) }, { grants });
     if (!moved.affected) return { ok: false, code: "GRANT_NO_LEASE", message: "The lease on this session ended before the permission could be attached" };
     return { ok: true, added, names };
+  }
+
+  /**
+   * Replaces the tags a run shows on the session its live lease `holderId` holds (an empty list
+   * clears them). Conditional on the holder and on the lease still standing, so a row released or
+   * taken over between the read and this write gains nothing. False when no lease stands.
+   */
+  async setRunTags(holderId: string, runId: string, tags: readonly string[]): Promise<boolean> {
+    const moved = await this.slots.update(
+      { holderId, kind: "lease", runId, expiresAt: MoreThan(new Date(this.now())) },
+      { runTags: tags.length > 0 ? [...tags] : null },
+    );
+    return Boolean(moved.affected);
   }
 
   /** The grants the live lease on `resource` holds now; empty when there is none. */

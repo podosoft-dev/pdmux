@@ -39,7 +39,8 @@
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
-  import type { RelativeAge } from "@pdmux/core";
+  import WorkflowIcon from "@lucide/svelte/icons/workflow";
+  import { joinIsolated, sessionRun, type RelativeAge, type SessionRun } from "@pdmux/core";
   import type { Translate } from "@pdmux/ui";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -116,6 +117,12 @@
   const hostGroups = $derived(foldNeverConnected(groups.hosts, (group) => standing(group.row.view) === "never"));
 
   const standingWords = (view: HostView): string => hostStandingWords(view, shell.feed.now, i18n.t);
+
+  /** What a held row's run line says in full, each item isolated so one tag's direction cannot reorder the rest. */
+  function runTitle(run: SessionRun): string {
+    const words = fmt(run.dryRun ? i18n.t.pdmux.pane.runDry : i18n.t.pdmux.pane.run, { label: run.label });
+    return run.tags.length > 0 ? joinIsolated([words, fmt(i18n.t.pdmux.pane.runTags, { tags: joinIsolated(run.tags, ", ") })], " · ") : joinIsolated([words], " · ");
+  }
 
   function age(value: RelativeAge | undefined): string {
     if (!value?.known) return "";
@@ -267,6 +274,7 @@
 
 {#snippet sessionRow(session: ListedSession, waiting: boolean)}
   {@const Icon = session.activity?.ai ? SparklesIcon : SquareTerminalIcon}
+  {@const run = session.run ? sessionRun({ run: session.run }) : null}
   {@const rowClass = [
     "group/row relative flex w-full items-center rounded-md",
     waiting ? "min-h-11" : ROW,
@@ -295,7 +303,16 @@
       >
         <Icon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
         <span class="flex min-w-0 flex-1 flex-col" data-pdmux-session-text>
-          <span class={["truncate text-ui", session.selected || waiting || session.pane ? "font-medium" : ""]} title={session.name} data-pdmux-session-name>{session.name}</span>
+          <span class="flex min-w-0 items-center gap-1.5">
+            <span class={["min-w-0 truncate text-ui", session.selected || waiting || session.pane ? "font-medium" : ""]} title={session.name} data-pdmux-session-name>{session.name}</span>
+            {#if run}
+              <!-- A label, not a control, on the name's own line: the row keeps the height it has without a run, so the list does not move when a run takes or lets go. -->
+              <span class="text-muted-foreground flex max-w-[45%] min-w-0 shrink-0 items-center gap-1 text-2xs" title={runTitle(run)} data-pdmux-session-run>
+                <WorkflowIcon class="size-3 shrink-0" aria-hidden="true" />
+                <span class="truncate">{#each [run.label, ...run.tags] as item, at (at)}{#if at > 0}{" · "}{/if}<bdi>{item}</bdi>{/each}</span>
+              </span>
+            {/if}
+          </span>
           {#if waiting}
             <span class="text-muted-foreground truncate text-2xs" data-pdmux-session-meta>
               {session.hostName} · {i18n.t.pdmux.pane.phase.needs}{session.activity?.age.known ? ` ${age(session.activity.age)}` : ""}

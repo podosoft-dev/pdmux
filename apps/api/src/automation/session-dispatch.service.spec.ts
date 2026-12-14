@@ -12,6 +12,7 @@ import { APP_ENTITIES } from "../database/entities";
 import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import { Host } from "../hosts/host.entity";
+import { AddLeaseRunTags1792870000000 } from "../migrations/1792870000000-AddLeaseRunTags";
 import { AddDispatchKeys1792690000000 } from "../migrations/1792690000000-AddDispatchKeys";
 import { AddDispatchBypassWarningAccepted1792760000000 } from "../migrations/1792760000000-AddDispatchBypassWarningAccepted";
 import { AddDispatchFolderTrustAccepted1792765000000 } from "../migrations/1792765000000-AddDispatchFolderTrustAccepted";
@@ -839,5 +840,141 @@ describe("session leases", () => {
     expect(await h.service.acknowledgeIntervention("other", lease.leaseId, new Date((second + 1) * 1000))).toEqual({ acknowledged: false });
     await h.service.releaseLease(ORG, lease.leaseId);
     expect(await h.service.acknowledgeIntervention(ORG, lease.leaseId, new Date((second + 1) * 1000))).toEqual({ acknowledged: false });
+  });
+});
+
+describe("[TC-PDFLOW-333] the session's card says which run holds it, and what tags the run set", () => {
+  const RUN = "22222222-2222-4222-8222-222222222222";
+  const OTHER_RUN = "33333333-3333-4333-8333-333333333333";
+  const chips = new Map([[RUN, { label: "acme/app#7", subject: true }], [OTHER_RUN, { label: "Nightly build", subject: false }]]);
+  const card = async (h: Harness, target: DispatchTarget) => (await h.service.describe([HOST])).get(automationKey(HOST, target.backend, target.sessionKey))?.lease;
+
+  it("[TC-PDFLOW-333] a run's lease carries its chip text and its tags; a lease nobody's run holds carries none", async () => {
+    const h = await harness();
+    h.service.setRunChips(async (ids) => new Map(ids.flatMap((id) => (chips.has(id) ? [[id, chips.get(id)!] as const] : []))));
+    await allowed(h, A);
+    await allowed(h, B);
+    const run = await h.service.lease(ORG, HOST, A, caller, 60_000, RUN);
+    await h.service.lease(ORG, HOST, B, caller, 60_000);
+    expect((await card(h, A))?.run).toEqual({ runId: RUN, label: "acme/app#7", subject: true, tags: [] });
+    expect((await card(h, B))?.run).toBeUndefined();
+    expect(await h.service.setRunTags(ORG, run.leaseId, RUN, ["plan", "pass 2"])).toBe(true);
+    expect((await card(h, A))?.run?.tags).toEqual(["plan", "pass 2"]);
+    // Another organization cannot tag it, and an empty list clears.
+    expect(await h.service.setRunTags("other-org", run.leaseId, RUN, ["x"])).toBe(false);
+    expect((await card(h, A))?.run?.tags).toEqual(["plan", "pass 2"]);
+    expect(await h.service.setRunTags(ORG, run.leaseId, RUN, [])).toBe(true);
+    expect((await card(h, A))?.run?.tags).toEqual([]);
+  });
+
+  it("[TC-PDFLOW-333] the workflow's name stands in for a run with no subject, and a run that is gone shows no chip", async () => {
+    const h = await harness();
+    h.service.setRunChips(async (ids) => new Map(ids.flatMap((id) => (id === OTHER_RUN ? [[id, chips.get(id)!] as const] : []))));
+    await allowed(h, A);
+    await allowed(h, B);
+    await h.service.lease(ORG, HOST, A, caller, 60_000, OTHER_RUN);
+    await h.service.lease(ORG, HOST, B, caller, 60_000, RUN);
+    expect((await card(h, A))?.run).toMatchObject({ label: "Nightly build", subject: false });
+    expect((await card(h, B))?.run).toBeUndefined();
+  });
+
+  it("[TC-PDFLOW-333] the chip and its tags are gone with the lease: released, expired", async () => {
+    const h = await harness();
+    h.service.setRunChips(async () => new Map([[RUN, chips.get(RUN)!]]));
+    await allowed(h, A);
+    const lease = await h.service.lease(ORG, HOST, A, caller, 60_000, RUN);
+    await h.service.setRunTags(ORG, lease.leaseId, RUN, ["x"]);
+    await h.service.releaseLease(ORG, lease.leaseId);
+    expect((await card(h, A)) ?? null).toBeNull();
+    expect(await h.db.getRepository(AutomationSlot).count()).toBe(0);
+    // A new hold starts with none of the old one's tags.
+    const again = await h.service.lease(ORG, HOST, A, caller, 60_000, RUN);
+    expect((await card(h, A))?.run?.tags).toEqual([]);
+    h.clock.now += 61_000;
+    await h.service.sweep();
+    expect((await card(h, A)) ?? null).toBeNull();
+    expect(await h.service.setRunTags(ORG, again.leaseId, RUN, ["late"])).toBe(false);
+  });
+
+  it("[TC-PDFLOW-333] a person typing into the held session shows in the same card, for the screen to take the chip away", async () => {
+    const h = await harness();
+    h.service.setRunChips(async () => new Map([[RUN, chips.get(RUN)!]]));
+    await allowed(h, A);
+    await h.service.lease(ORG, HOST, A, caller, 60_000, RUN);
+    const typedAt = Math.floor(h.clock.now / 1000) + 5;
+    await h.service.noteHeartbeat(HOST, [{ name: "a", backend: "native", sessionId: A.sessionKey, attached: 1, windows: 0, activity: { state: "idle", source: "screen", humanInputAt: typedAt } }]);
+    const lease = await card(h, A);
+    expect(lease?.intervenedAt).not.toBeNull();
+    expect(lease?.run?.label).toBe("acme/app#7");
+  });
+
+  it("[TC-PDFLOW-333] the migration adds the two columns and takes them back", async () => {
+    const queries: string[] = [];
+    const runner = { query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])) } as unknown as QueryRunner;
+    await new AddLeaseRunTags1792870000000().up(runner);
+    expect(queries.join("\n")).toContain(`ADD COLUMN "runId" uuid`);
+    expect(queries.join("\n")).toContain(`ADD COLUMN "runTags" jsonb`);
+    // Additive only: nothing is dropped, rewritten or made required.
+    expect(queries.join("\n")).not.toMatch(/DROP|NOT NULL|UPDATE/);
+    queries.length = 0;
+    await new AddLeaseRunTags1792870000000().down(runner);
+    expect(queries.join("\n")).toMatch(/DROP COLUMN "runTags"[\s\S]*DROP COLUMN "runId"/);
+  });
+});
+
+describe("[TC-PDFLOW-480] tags land only on the run's own live lease", () => {
+  const RUN = "22222222-2222-4222-8222-222222222222";
+  const OTHER = "33333333-3333-4333-8333-333333333333";
+
+  it("[TC-PDFLOW-480] a lease another run holds, or one taken with no run, takes no tags and says so", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    await allowed(h, B);
+    const mine = await h.service.lease(ORG, HOST, A, caller, 60_000, RUN);
+    const code = await h.service.lease(ORG, HOST, B, caller, 60_000);
+    expect(await h.service.setRunTags(ORG, mine.leaseId, OTHER, ["x"])).toBe(false);
+    expect(await h.service.setRunTags(ORG, code.leaseId, RUN, ["x"])).toBe(false);
+    const rows = await h.db.getRepository(AutomationSlot).find({ where: { kind: "lease" } });
+    expect(rows.map((row) => row.runTags ?? null)).toEqual([null, null]);
+    expect(await h.service.setRunTags(ORG, mine.leaseId, RUN, ["x"])).toBe(true);
+  });
+
+  it("[TC-PDFLOW-480] the update itself refuses a lease that ran out between the read and the write", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const lease = await h.service.lease(ORG, HOST, A, caller, 60_000, RUN);
+    const slots = new AutomationSlots(h.db, h.db.getRepository(AutomationSlot), () => h.clock.now);
+    expect(await slots.setRunTags(lease.leaseId, RUN, ["x"])).toBe(true);
+    h.clock.now += 61_000;
+    expect(await slots.setRunTags(lease.leaseId, RUN, ["late"])).toBe(false);
+    expect((await h.db.getRepository(AutomationSlot).findOneByOrFail({ holderId: lease.leaseId })).runTags).toEqual(["x"]);
+  });
+});
+
+describe("[TC-PDFLOW-484] the screens are told of a tag, and a chip that cannot be read costs the card nothing", () => {
+  const RUN = "22222222-2222-4222-8222-222222222222";
+
+  it("[TC-PDFLOW-484] setting tags tells the host's screens once, and a refused set tells nobody", async () => {
+    const h = await harness();
+    const told: string[] = [];
+    h.service.onChange((hostId) => told.push(hostId));
+    await allowed(h, A);
+    const lease = await h.service.lease(ORG, HOST, A, caller, 60_000, RUN);
+    told.length = 0;
+    expect(await h.service.setRunTags(ORG, lease.leaseId, RUN, ["x"])).toBe(true);
+    expect(told).toEqual([HOST]);
+    told.length = 0;
+    expect(await h.service.setRunTags("other-org", lease.leaseId, RUN, ["y"])).toBe(false);
+    expect(told).toEqual([]);
+  });
+
+  it("[TC-PDFLOW-484] a resolver that fails leaves the lease on the card without a run", async () => {
+    const h = await harness();
+    h.service.setRunChips(async () => { throw new Error("database down"); });
+    await allowed(h, A);
+    await h.service.lease(ORG, HOST, A, caller, 60_000, RUN);
+    const lease = (await h.service.describe([HOST])).get(automationKey(HOST, A.backend, A.sessionKey))?.lease;
+    expect(lease).toBeTruthy();
+    expect(lease?.run).toBeUndefined();
   });
 });

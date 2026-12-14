@@ -39,6 +39,8 @@ const DEVELOPER_WORDS: Array<[string, RegExp]> = [
   ["워크플로우", /워크플로우/],
   ["스킵", /스킵/],
   ["홀드", /홀드/],
+  // One word for one state: a session a run is on is "held" (잡고 있다), never the Sino-Korean noun for occupying.
+  ["점유", /점유/],
 ];
 
 /**

@@ -15,7 +15,7 @@ import { beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DataSource, In, type DataSourceOptions } from "typeorm";
-import { WORKFLOW_JSON_DEPTH, WORKFLOW_SCHEMA } from "@pdmux/core";
+import { cleanRunTags, WORKFLOW_JSON_DEPTH, WORKFLOW_SCHEMA } from "@pdmux/core";
 import type { MuxSession } from "@pdmux/protocol";
 import type { AuditEntry } from "../src/audit/audit-events";
 import { AuditService } from "../src/audit/audit.service";
@@ -1256,3 +1256,25 @@ describe("[TC-PDCOORD-093] the claim-lease and session-note migrations go down a
   });
 });
 
+describe("[TC-PDFLOW-480] a run's tags on a lease row, on PostgreSQL", () => {
+  it("stores tags cut at an emoji and cleaned of direction characters in jsonb, and refuses a lease that is not the run's or has run out", async () => {
+    const h = await harness(async () => answer("", "text/plain"));
+    const slots = new AutomationSlots(h.db, h.db.getRepository(AutomationSlot), () => h.clock.now);
+    const run = randomUUID();
+    const leaseId = randomUUID();
+    const resource = `lease:${randomUUID()}/tmux/$1`;
+    await slots.claim([{ resource, organizationId: ORG, hostId: randomUUID(), kind: "lease", holderId: leaseId, ownerId: "owner", runId: run, expiresAt: new Date(h.clock.now + 60_000) }]);
+    // A NUL and half of a character too: jsonb refuses both, so cleanRunTags is what lets the row be written.
+    const tags = cleanRunTags([`${"a".repeat(31)}\u{1F600}\u{1F600}`, "\u202egnp.exe\u202c fix", "x\u0000y\ud800z"]);
+    expect(await slots.setRunTags(leaseId, run, tags)).toBe(true);
+    const row = await h.db.getRepository(AutomationSlot).findOneByOrFail({ holderId: leaseId });
+    expect(row.runTags).toEqual([`${"a".repeat(31)}\u{1F600}`, "gnp.exe fix", "xy\ufffdz"]);
+    expect(JSON.stringify(row.runTags)).not.toMatch(LONE_SURROGATE);
+    // Another run's id, and a lease taken with no run, take nothing.
+    expect(await slots.setRunTags(leaseId, randomUUID(), ["x"])).toBe(false);
+    // A lease that ran out between the read and the write.
+    h.clock.now += 61_000;
+    expect(await slots.setRunTags(leaseId, run, ["late"])).toBe(false);
+    expect((await h.db.getRepository(AutomationSlot).findOneByOrFail({ holderId: leaseId })).runTags).toEqual(row.runTags);
+  });
+});

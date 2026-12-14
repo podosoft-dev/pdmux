@@ -28,7 +28,7 @@
   import NeverConnectedFold from "./never-connected-fold.svelte";
   import { standing } from "#lib/hosts/host-filters.js";
   import PhoneHeadLabel from "./phone-head-label.svelte";
-  import type { TerminalTag } from "@pdmux/core";
+  import { joinIsolated, sessionRun, type TerminalTag } from "@pdmux/core";
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
   import SessionNotesPanel from "#lib/notes/components/session-notes-panel.svelte";
   import { SessionRowActions } from "./session-row-actions.svelte.js";
@@ -73,6 +73,8 @@
   const shell = useShellState();
   const rowActions = new SessionRowActions(shell, () => i18n.t.sessionRename, () => true);
   const phase = $derived<SessionPhase>(sessionPhase(current?.activity));
+  /** The run as drawn: cleaned of what reorders or hides text; its sentence is what the button's name says (the head is too narrow to show it). */
+  const heldRun = $derived(current?.run ? sessionRun({ run: current.run }) : null);
   // Hosts that never connected have no sessions to list: one row at the end says how many (j).
   const neverConnected = $derived(shell.feed.hosts.filter((host) => standing(host) === "never").length);
 
@@ -115,18 +117,18 @@
     variant="ghost"
     class="h-11 min-w-0 flex-1 justify-start gap-2 px-2 font-normal"
     aria-label={current
-      ? [fmt(copy.phone.current, { session: label || current.name, host: current.hostName }), label ? current.name : "", tags.length ? fmt(i18n.t.pdmux.pane.tags, { tags: tags.map((tag) => tag.name).join(", ") }) : "", notice ?? (phase !== "idle" ? i18n.t.pdmux.pane.phase[phase] : ""), copy.phone.sessions].filter(Boolean).join(" — ")
+      ? [fmt(copy.phone.current, { session: label || current.name, host: current.hostName }), label ? current.name : "", heldRun ? fmt(heldRun.dryRun ? i18n.t.pdmux.pane.runHeldDry : i18n.t.pdmux.pane.runHeld, { label: joinIsolated([heldRun.label], "") }) : "", heldRun?.tags.length ? fmt(i18n.t.pdmux.pane.runTags, { tags: joinIsolated(heldRun.tags, ", ") }) : "", tags.length ? fmt(i18n.t.pdmux.pane.tags, { tags: tags.map((tag) => tag.name).join(", ") }) : "", notice ?? (phase !== "idle" ? i18n.t.pdmux.pane.phase[phase] : ""), copy.phone.sessions].filter(Boolean).join(" — ")
       : [notice ?? "", copy.phone.sessions].filter(Boolean).join(" — ")}
     aria-haspopup="dialog"
     data-testid="phone-session-button"
     onclick={() => (open = true)}
   >
     {#if current?.activity?.ai}<SparklesIcon class="text-muted-foreground size-4 shrink-0 group-has-[[data-pdmux-size-take]]/phonehead:hidden" aria-hidden="true" data-testid="phone-session-kind" />{:else}<SquareTerminalIcon class="text-muted-foreground size-4 shrink-0 group-has-[[data-pdmux-size-take]]/phonehead:hidden" aria-hidden="true" data-testid="phone-session-kind" />{/if}
-    {#if tags.length > 0 || notice}
+    {#if tags.length > 0 || current?.run || notice}
       <!-- With tags or a notice the fit function shares the line: the name keeps its floor, the chips are
            whole or "+N", the notice steps down to a word or its icon. With tags the host is left to the
            accessible name and the session sheet. -->
-      <PhoneHeadLabel name={label || current?.name || copy.phone.noSession} {tags} host={current?.hostName ?? ""} notice={notice ? { text: notice, word: noticeWord(notice) } : null} />
+      <PhoneHeadLabel name={label || current?.name || copy.phone.noSession} {tags} run={current?.run ?? null} host={current?.hostName ?? ""} notice={notice ? { text: notice, word: noticeWord(notice) } : null} />
     {:else}
       <span class="flex h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden" data-testid="phone-session-label">
         <span class="text-foreground max-w-full min-w-0 truncate text-sm leading-5 font-medium" data-testid="phone-session-name">{label || current?.name || copy.phone.noSession}</span>
