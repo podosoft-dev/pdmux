@@ -47,6 +47,8 @@ interface Fixture {
   queued: string[];
   /** The `enabled` of each workflow the service asked the engine to arm a schedule for. */
   armed: boolean[];
+  /** Each audited request: its action and what it named. */
+  audited: Array<{ action: string; target: unknown }>;
   handle(path: string, body: string, headers?: Record<string, string>): Promise<Response>;
 }
 
@@ -100,13 +102,20 @@ async function fixture(): Promise<Fixture> {
       queued.push(id);
       return repos.runs.findOneOrFail({ where: { id } });
     },
+    // As the real one stops a clean-up: only one that is running.
+    stopCleanup: async (run: WorkflowRun) => {
+      const moved = await repos.runs.update({ id: run.id, cleanupStatus: "running" }, { cleanupStatus: "cancelled" });
+      if (!moved.affected) throw new AppException("CLEANUP_NOT_RUNNING", "This run has no clean-up running", 409);
+      return repos.runs.findOneOrFail({ where: { id: run.id } });
+    },
   } as unknown as WorkflowEngine;
+  const audited: Array<{ action: string; target: unknown }> = [];
   const service = new WorkflowsService(repos, engine);
   // The person signed in: an administrator of the fleet `ORG`.
   const person = { user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } };
   const state = { enabled: true, session: person as Record<string, unknown> };
   const services = new ServiceRegistry();
-  services.register(PDMUX, { database: { assertReady: () => undefined }, audit: { record: async () => undefined, recordRequest: async () => undefined },
+  services.register(PDMUX, { database: { assertReady: () => undefined }, audit: { record: async () => undefined, recordRequest: async (action: string, _request: unknown, _session: unknown, target: unknown) => { audited.push({ action, target }); } },
     auth: { requireSession: async () => state.session } } as unknown as PdmuxServices);
   services.register(WORKFLOWS, { service, engine, enabled: async () => state.enabled } as WorkflowServices);
   const app = new Elysia()
@@ -119,7 +128,7 @@ async function fixture(): Promise<Fixture> {
     })
     .use(workflowHttpPlugin({ services } as AppContext));
   const made: Fixture = {
-    db, root, service, state, queued, armed,
+    db, root, service, state, queued, armed, audited,
     handle: (path, body, headers = {}) => app.handle(new Request(`http://localhost${path}`, { method: "POST", body, headers: { "content-type": "application/json", ...headers } })),
   };
   fixtures.push(made);
@@ -279,5 +288,43 @@ describe("[TC-PDFLOW-079] continuing a run is held to who may start the workflow
 
     f.state.enabled = false;
     expect((await f.handle(`/workflows/runs/${first?.id}/continue`, JSON.stringify({ nodeId: "later" }))).status).toBe(403);
+  });
+});
+
+describe("[TC-PDFLOW-087] a person stops a run's clean-up through its own route", () => {
+  it("answers with the run, its end unchanged and its clean-up cancelled, only while the clean-up runs and only for who may change the run", async () => {
+    const f = await fixture();
+    const owner = { id: "owner", name: "Owner", canManage: true };
+    const workflow = await f.service.create(ORG, owner, {
+      schema: WORKFLOW_SCHEMA,
+      name: "Cleans up",
+      inputs: [],
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {}, position: at },
+        { id: "later", type: "delay", config: { ms: 1_000 }, position: at },
+        { id: "clean", type: "cleanup.start", config: {}, position: at },
+        { id: "wait", type: "delay", config: { ms: 60_000 }, position: at },
+      ],
+      edges: [{ id: "e1", from: "start", to: "later", when: "success" }, { id: "c1", from: "clean", to: "wait", when: "success" }],
+    });
+    expect((await f.handle(`/workflows/${workflow.id}/runs`, "{}")).status).toBe(202);
+    const runs = f.db.getRepository(WorkflowRun);
+    const [run] = await runs.find();
+    await runs.update({ id: run?.id ?? "" }, { status: "failed", code: "EXIT_CODE", cleanupStatus: "running" });
+
+    // Stopping needs no switch, as a cancel needs none.
+    f.state.enabled = false;
+    const stopped = await f.handle(`/workflows/runs/${run?.id}/cleanup/stop`, "");
+    expect(stopped.status).toBe(200);
+    expect(((await stopped.json()) as { run: unknown }).run).toMatchObject({ id: run?.id, status: "failed", code: "EXIT_CODE", cleanup: { status: "cancelled", deadlineAt: null } });
+    expect(f.audited.at(-1)).toEqual({ action: "workflow.run.cleanup.stop", target: { type: "workflow-run", id: run?.id, metadata: { workflowId: workflow.id } } });
+    const again = await f.handle(`/workflows/runs/${run?.id}/cleanup/stop`, "");
+    expect(again.status).toBe(409);
+    expect(await again.json()).toEqual({ error: { code: "CLEANUP_NOT_RUNNING" } });
+
+    await runs.update({ id: run?.id ?? "" }, { cleanupStatus: "running" });
+    f.state.session = { user: { id: "member", name: "Member", role: "user" }, session: { activeOrganizationId: ORG } };
+    expect((await f.handle(`/workflows/runs/${run?.id}/cleanup/stop`, "")).status).toBe(403);
+    expect((await runs.findOneOrFail({ where: { id: run?.id ?? "" } })).cleanupStatus).toBe("running");
   });
 });

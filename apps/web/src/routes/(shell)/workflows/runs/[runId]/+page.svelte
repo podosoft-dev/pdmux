@@ -12,6 +12,11 @@
    * run. Every request names the revision this page read, and a refusal because the run
    * moved on reads it again. The graph and the timeline mark what a person changed.
    *
+   * THE CLEAN-UP IS ITS OWN GROUP. A run that failed or was cancelled may run its clean-up
+   * graph after it ended; the run's status stays as it ended, and the clean-up's steps and
+   * outcome are listed under the timeline, apart from the run's own. A person may stop one
+   * that runs. After one ran, a step is not tried again in place: continuing is the way on.
+   *
    * LIVE WITHOUT POLLING. The shell's fleet stream says `workflows.changed` whenever a run
    * of this organization moves; the page then re-reads this run over REST (the stream
    * carries no detail, docs/WORKFLOWS.md §8). A clock ticks only to advance the elapsed
@@ -60,7 +65,7 @@
   import SessionActions from "#lib/workflows/components/session-actions.svelte";
   import WorkflowCanvas from "#lib/workflows/components/workflow-canvas.svelte";
   import { indexIssues } from "#lib/workflows/graph.js";
-  import { approvalOfStep, currentSteps, formatElapsed, isRunActive, latestSteps, nodeStates, runElapsedMs, sessionOfNode } from "#lib/workflows/run-model.js";
+  import { approvalOfStep, cleanupTone, currentSteps, formatElapsed, isRunActive, latestSteps, nodeStates, runElapsedMs, sessionOfNode, splitCleanupSteps } from "#lib/workflows/run-model.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
   import type { WorkflowRunDetail } from "#lib/workflows/types.js";
   import { workflowError } from "#lib/workflows/wording.js";
@@ -114,12 +119,16 @@
   let continueOpen = $state(false);
   let skipOpen = $state(false);
   let retryOpen = $state(false);
+  let stopCleanupOpen = $state(false);
   let sheetOpen = $state(false);
   let editing = $state<{ editor: WorkflowEditor; nodeId: string } | null>(null);
   let busy = $state(false);
 
   const runFailure = $derived(failureWords(run, copy.runView.noReason));
   const active = $derived(isRunActive(run.status));
+  const cleanupStatus = $derived(run.cleanup?.status ?? "none");
+  const split = $derived(splitCleanupSteps(run.steps));
+  const cleanupShown = $derived(cleanupStatus !== "none" || split.cleanup.length > 0);
   const current = $derived(currentSteps(run.steps));
   // Until a person picks a node, the panel follows the run: the step it is on, or its last.
   const focusNode = $derived(selected ?? current[0]?.nodeId ?? run.steps.at(-1)?.nodeId ?? null);
@@ -164,7 +173,7 @@
   const focusContinue = $derived(mayCancel ? continueOffer(run, definition, focusNode) : null);
   const focusContinueOk = $derived(focusContinue?.ok ? focusContinue : null);
   const focusContinueRefusal = $derived(continueRefusalText(focusContinue, titleOf, copy));
-  const continueWords = $derived(focusContinueOk ? continueSummary(focusContinueOk, titleOf, focusSession, copy) : null);
+  const continueWords = $derived(focusContinueOk ? continueSummary(focusContinueOk, titleOf, focusSession, copy, cleanupStatus) : null);
   // Where this run came from, and the runs that continue it.
   const continuedFromText = $derived.by(() => {
     const from = run.continuedFrom;
@@ -295,6 +304,18 @@
     }
   }
 
+  async function stopCleanup(): Promise<boolean> {
+    try {
+      run = await workflowsApi.stopCleanup(run.id);
+      toast.success(copy.runView.cleanup.stopped);
+      return true;
+    } catch (cause) {
+      toast.error(workflowError(cause, copy));
+      await reload();
+      return false;
+    }
+  }
+
   async function cancel(): Promise<boolean> {
     try {
       await workflowsApi.cancelRun(run.id, run.revision, holdsSessions ? interruptOnCancel : undefined);
@@ -312,7 +333,7 @@
   onMount(() => {
     stopListening = shell.feed.onWorkflowsChanged(() => void reload());
     ticker = setInterval(() => {
-      if (isRunActive(run.status)) now = Date.now();
+      if (isRunActive(run.status) || run.cleanup?.status === "running") now = Date.now();
     }, 1_000);
   });
   onDestroy(() => {
@@ -460,8 +481,23 @@
         </section>
         <section class="grid min-w-0 gap-1" data-testid="workflow-run-timeline">
           <h2 class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.timeline}</h2>
-          <RunTimeline steps={run.steps} changes={run.changes ?? []} {definition} original={data.definition} selected={focusNode} {now} onSelect={(nodeId) => (selected = nodeId)} />
+          <RunTimeline steps={split.main} changes={run.changes ?? []} {definition} original={data.definition} selected={focusNode} {now} onSelect={(nodeId) => (selected = nodeId)} />
         </section>
+        {#if cleanupShown}
+          <!-- After the run ended, apart from it: its own outcome word, coloured only when it did not finish its work. -->
+          <section class="grid min-w-0 gap-1" aria-labelledby="workflow-run-cleanup-title" data-testid="workflow-run-cleanup" data-outcome={cleanupStatus}>
+            <div class="flex min-h-8 min-w-0 items-center gap-2">
+              <h2 id="workflow-run-cleanup-title" class="text-muted-foreground shrink-0 text-xs font-medium uppercase">{copy.runView.cleanup.title}</h2>
+              <span class={["min-w-0 truncate text-xs", cleanupTone(cleanupStatus) === "bad" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-run-cleanup-outcome">{copy.runView.cleanup.outcomes[cleanupStatus]}</span>
+              {#if cleanupStatus === "running" && mayCancel}
+                <Button variant="outline" size="sm" class="ms-auto shrink-0 pointer-coarse:h-11" disabled={busy} onclick={() => (stopCleanupOpen = true)} data-testid="workflow-run-cleanup-stop">
+                  <CircleStopIcon class="size-4" aria-hidden="true" />{copy.runView.cleanup.stop}
+                </Button>
+              {/if}
+            </div>
+            <RunTimeline steps={split.cleanup} {definition} original={data.definition} selected={focusNode} {now} onSelect={(nodeId) => (selected = nodeId)} />
+          </section>
+        {/if}
       </div>
       <aside class={["grid min-w-0 content-start gap-3", graphWide && "-order-1"]} data-testid="workflow-run-side">
         <section class="bg-card grid min-w-0 overflow-hidden rounded-lg border" aria-labelledby="workflow-run-graph-title">
@@ -558,9 +594,19 @@
       {#if continueWords.session}<p class="font-medium break-words" data-testid="workflow-step-continue-session">{continueWords.session}</p>{/if}
       <p class="text-muted-foreground break-words" data-testid="workflow-step-continue-carried">{continueWords.carried}</p>
       <p class="text-muted-foreground break-words" data-testid="workflow-step-continue-runs">{continueWords.runs}</p>
+      {#if continueWords.cleanup}<p class="text-muted-foreground break-words" data-testid="workflow-step-continue-cleanup">{continueWords.cleanup}</p>{/if}
     </div>
   {/if}
 {/snippet}
+
+<ConfirmDialog
+  bind:open={stopCleanupOpen}
+  title={copy.runView.cleanup.stopTitle}
+  warning={copy.runView.cleanup.stopWarning}
+  confirmLabel={copy.runView.cleanup.stop}
+  testId="workflow-run-cleanup-stop-confirm"
+  onConfirm={stopCleanup}
+/>
 
 <ConfirmDialog
   bind:open={retryOpen}

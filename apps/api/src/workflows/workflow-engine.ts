@@ -5,6 +5,11 @@ import {
   aiStartBlocked,
   answerKeys,
   applyRunEdit,
+  CLEANUP_ENTRY_TYPE,
+  cleanupEntryOf,
+  cleanupGraph,
+  cleanupLimitMs,
+  cleanupRunsAfter,
   compareCondition,
   connectionRequestUrl,
   hasBranchEdge,
@@ -49,6 +54,7 @@ import type { NoticeSubject, ObservedNotice } from "../notifications/notice-subj
 import type { McpTier } from "../mcp/mcp-tier";
 import type {
   Workflow,
+  WorkflowCleanupStatus,
   WorkflowDecisionVia,
   WorkflowRun,
   WorkflowRunChange,
@@ -137,6 +143,13 @@ const CANCEL_INTERRUPT_AGENT_MS = 8_000;
 /** The newest changes a run keeps on its record; the audit log has every one. */
 const CHANGES_KEPT = 200;
 const FINAL_RUN: readonly WorkflowRunStatus[] = ["succeeded", "failed", "cancelled"];
+/** How a clean-up's open steps are closed when it ends. */
+const CLEANUP_CLOSE: Record<Exclude<WorkflowCleanupStatus, "none" | "running">, { code: string; message: string }> = {
+  succeeded: { code: "CLEANUP_ENDED", message: "The clean-up ended before this step finished" },
+  failed: { code: "CLEANUP_ENDED", message: "Another clean-up step failed before this one finished" },
+  cancelled: { code: "CLEANUP_STOPPED", message: "A person stopped the clean-up" },
+  "timed-out": { code: "CLEANUP_TIMED_OUT", message: "The clean-up ran out of time" },
+};
 const TIER_RANK: Record<McpTier, number> = { read: 0, operate: 1, admin: 2 };
 
 /** What continuing a run from a step would do, as a person is asked to confirm it. */
@@ -391,6 +404,7 @@ function startApproval(definition: Pick<WorkflowDefinition, "requireStartApprova
 const CONTINUE_REFUSALS: Record<Extract<ContinuePlan, { ok: false }>["code"], { code: string; status: number }> = {
   NODE_NOT_FOUND: { code: "NODE_NOT_FOUND", status: 404 },
   NODE_IS_TRIGGER: { code: "NODE_IS_TRIGGER", status: 400 },
+  NODE_IN_CLEANUP: { code: "CONTINUE_FROM_CLEANUP", status: 400 },
   NODE_NOT_READY: { code: "CONTINUE_NOT_READY", status: 409 },
   BRANCH_OPEN: { code: "CONTINUE_BRANCH_OPEN", status: 409 },
   REFERENCE_UNRESOLVED: { code: "CONTINUE_REFERENCE_UNRESOLVED", status: 409 },
@@ -842,6 +856,8 @@ export class WorkflowEngine {
 
   private async continuePlan(from: WorkflowRun, nodeId: string): Promise<{ definition: WorkflowDefinition; steps: WorkflowStep[]; preview: ContinuePreview }> {
     if (!FINAL_RUN.includes(from.status)) throw new AppException("RUN_NOT_FINISHED", "Only a run that has ended can be continued", 409, { status: from.status });
+    // Its clean-up may be resetting what the continued run would build on.
+    if (from.cleanupStatus === "running") throw new AppException("CLEANUP_RUNNING", "This run's clean-up is still running; continue it once the clean-up has ended", 409);
     const { definition } = await this.runDefinition(from);
     const steps = await this.repos.steps.find({ where: { runId: from.id } });
     const plan = planRunContinue(definition, { steps, inputs: from.inputs, trigger: from.triggerData }, nodeId);
@@ -921,10 +937,12 @@ export class WorkflowEngine {
     // sweeper wakes it; start jobs run one at a time, so the counts below hold.
     if (!(await this.deps.flags.workflows())) return;
     const { definition } = await this.runDefinition(run);
-    const ownerRuns = await this.repos.runs.count({ where: { ownerId: run.ownerId, status: In(["running", "needs-attention"]) } });
+    // ⚠ A RUN IN CLEAN-UP STILL COUNTS. Its clean-up resets what the run touched; a run that
+    // started beside it (with `maxRuns: 1`, the one run allowed) would work on a half-reset host.
+    const ownerRuns = await this.repos.runs.count({ where: [{ ownerId: run.ownerId, status: In(["running", "needs-attention"]) }, { ownerId: run.ownerId, cleanupStatus: "running" }] });
     if (ownerRuns >= OWNER_RUN_CAP) return;
     if (definition.concurrency) {
-      const mine = await this.repos.runs.count({ where: { workflowId: run.workflowId, status: In(["running", "needs-attention"]) } });
+      const mine = await this.repos.runs.count({ where: [{ workflowId: run.workflowId, status: In(["running", "needs-attention"]) }, { workflowId: run.workflowId, cleanupStatus: "running" }] });
       if (mine >= definition.concurrency.maxRuns) return;
     }
     const tier = await this.deps.authority.ceilingFor(run.ownerId, run.organizationId);
@@ -977,7 +995,7 @@ export class WorkflowEngine {
     // ⚠ A tick that finds the workflow at its limit is skipped, not queued: a queued run per
     // tick would pile up behind a run that is stuck, and all of them would start at once later.
     if (definition.concurrency) {
-      const busy = await this.repos.runs.count({ where: { workflowId, status: In(["running", "needs-attention", "queued"]) } });
+      const busy = await this.repos.runs.count({ where: [{ workflowId, status: In(["running", "needs-attention", "queued"]) }, { workflowId, cleanupStatus: "running" }] });
       if (busy >= definition.concurrency.maxRuns) {
         this.logger.log(`Schedule tick skipped at the run limit workflow=${workflowId} minute=${minute}`);
         return;
@@ -1054,6 +1072,10 @@ export class WorkflowEngine {
   async advance(payload: unknown): Promise<void> {
     const runId = isRecord(payload) && typeof payload.runId === "string" ? payload.runId : null;
     if (!runId) return;
+    if (isRecord(payload) && payload.cleanup === true) {
+      await this.advanceCleanup(runId);
+      return;
+    }
     const run = await this.repos.runs.findOne({ where: { id: runId } });
     if (!run || run.status !== "running") return;
     const { definition } = await this.runDefinition(run);
@@ -1064,7 +1086,7 @@ export class WorkflowEngine {
     const failed = frontier.unhandled[0];
     if (failed !== undefined) {
       const step = steps.find((candidate) => candidate.nodeId === failed);
-      await this.finishRun(run, "failed", step?.code ?? "STEP_FAILED", `${failed}: ${step?.message ?? "failed"}`);
+      await this.finishRun(run, "failed", step?.code ?? "STEP_FAILED", `${failed}: ${step?.message ?? "failed"}`, undefined, failed);
       return;
     }
     // ⚠ A RUN IS ANNOUNCED WHEN IT FIRST ACTS, NOT WHEN IT STARTS. A schedule that looks
@@ -1429,6 +1451,11 @@ export class WorkflowEngine {
    */
   private async expectRecoverable(run: WorkflowRun, step: WorkflowStep, expected: number): Promise<WorkflowStep[]> {
     this.expectRevision(run, expected);
+    // ⚠ A CLEAN-UP CLOSES THE RUN FOR GOOD. It undid what the run did; reopening the run would
+    // go on from a state the clean-up has taken away. A continue starts a new run instead.
+    if (run.cleanupStatus !== "none") {
+      throw new AppException("CLEANUP_RAN", "This run's clean-up ran after it ended; continue the run from this step instead", 409, { revision: run.revision });
+    }
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
     if (run.status === "needs-attention" && step.status === "needs-attention") return steps;
     if (run.status === "failed" && step.status === "failed") {
@@ -1527,16 +1554,22 @@ export class WorkflowEngine {
     if (!step || (step.status !== "queued" && step.status !== "waiting")) return;
     const run = await this.repos.runs.findOne({ where: { id: step.runId } });
     if (!run) return;
-    if (FINAL_RUN.includes(run.status)) {
+    // A clean-up step runs after its run ended, while the clean-up does.
+    const cleanup = step.cleanup;
+    if (cleanup && run.cleanupStatus !== "running") {
+      await this.closeStep(step, "cancelled", "CLEANUP_ENDED", "The clean-up ended before this step finished");
+      return;
+    }
+    if (!cleanup && FINAL_RUN.includes(run.status)) {
       await this.closeStep(step, "cancelled", "RUN_ENDED", "The run ended before this step finished");
       return;
     }
-    if (run.status === "pending" && step.output?.start === true) {
+    if (!cleanup && run.status === "pending" && step.output?.start === true) {
       if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) await this.decideStartExpired(run, step);
       return;
     }
     // A paused run starts nothing; a step already under way still hears its answer.
-    if (run.status !== "running" && !(run.status === "paused" && step.status === "waiting")) return;
+    if (!cleanup && run.status !== "running" && !(run.status === "paused" && step.status === "waiting")) return;
     // Off, or the fleet's automation is paused: nothing new starts. The sweeper looks
     // again every minute, so turning either back on resumes the run.
     if (!(await this.deps.flags.workflows())) return;
@@ -1544,14 +1577,16 @@ export class WorkflowEngine {
     const { definition, version } = await this.runDefinition(run);
     const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
     // A step about to start for the first time: a person may have changed what is ahead
-    // since the advance that made it. One that is no longer next goes away.
+    // since the advance that made it. One that is no longer next goes away. Nobody changes an
+    // ended run, so a clean-up step is always still next.
     const first = !stepHasStarted(step);
-    if (first && !(node && this.stillAhead(definition, await this.repos.steps.find({ where: { runId: run.id } }), step.nodeId))) {
+    if (!cleanup && first && !(node && this.stillAhead(definition, await this.repos.steps.find({ where: { runId: run.id } }), step.nodeId))) {
       await this.retire(run, step);
       return;
     }
     if (!node) {
       await this.closeStep(step, "failed", "NODE_MISSING", "The node is not in the run's version");
+      if (cleanup) await this.bumpCleanup(run);
       return;
     }
     // ⚠ AUTHORITY IS READ AGAIN AT EVERY STEP. A run outlives the moment it started,
@@ -1559,6 +1594,12 @@ export class WorkflowEngine {
     // must not keep acting through a workflow they started an hour ago.
     const tier = await this.deps.authority.ceilingFor(run.ownerId, run.organizationId);
     if (!tier || TIER_RANK[tier] < TIER_RANK[run.ownerTier ?? "read"]) {
+      if (cleanup) {
+        // The run has already ended; its clean-up fails at this step instead.
+        await this.closeStep(step, "failed", "OWNER_AUTHORITY_REDUCED", "The workflow's owner lost authority before the clean-up finished");
+        await this.bumpCleanup(run);
+        return;
+      }
       await this.finishRun(run, "failed", "OWNER_AUTHORITY_REDUCED", "The workflow's owner lost authority while it ran");
       return;
     }
@@ -1567,8 +1608,9 @@ export class WorkflowEngine {
     // ⚠ A FIRST START MOVES THE RUN'S REVISION, AFTER THE CLAIM. A person's edit compares
     // that revision, so the two exclude each other: if the edit came first this loop read
     // an old definition, puts the step back and looks again; if the start came first the
-    // edit finds the step started, or a revision it did not see, and is refused.
-    if (first && !(await this.markStarted(run))) {
+    // edit finds the step started, or a revision it did not see, and is refused. An ended
+    // run takes no edit, so a clean-up step has nothing to exclude.
+    if (!cleanup && first && !(await this.markStarted(run))) {
       await this.unclaim(claimed);
       return;
     }
@@ -1637,7 +1679,7 @@ export class WorkflowEngine {
   }
 
   private async execute(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<StepResult> {
-    if (node.type.startsWith("trigger.")) return done("succeeded");
+    if (node.type.startsWith("trigger.") || node.type === CLEANUP_ENTRY_TYPE) return done("succeeded");
     const sessionNode = node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release";
     // `agent.judge` runs a command and sends no input to a session, so it is not held by this switch.
     if (sessionNode && node.type !== "lease.release" && node.type !== "agent.judge" && !(await this.deps.flags.automation())) {
@@ -1690,7 +1732,9 @@ export class WorkflowEngine {
     for (const step of steps) {
       if (step.status === "succeeded" || step.status === "failed" || step.status === "skipped") nodes[step.nodeId] = { output: step.output ?? {} };
     }
-    return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes };
+    // How the run ended, which only its clean-up reads: recorded on the clean-up's entry step.
+    const end = steps.find((step) => step.cleanup && step.nodeType === CLEANUP_ENTRY_TYPE)?.output;
+    return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}) };
   }
 
   private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error"): Promise<{ ok: true; value: string } | { ok: false; result: StepResult }> {
@@ -2536,7 +2580,9 @@ export class WorkflowEngine {
 
   // ---------------------------------------------------------------- applying a result
 
-  private async apply(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, result: StepResult): Promise<void> {
+  private async apply(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, outcome: StepResult): Promise<void> {
+    // Nobody is asked during a clean-up: what would stop a run for a person fails the step.
+    const result: StepResult = step.cleanup && outcome.kind === "attention" ? fail(outcome.code, outcome.message) : outcome;
     const watchedBefore = step.wakeKind === "session" || step.wakeKind === "pick";
     switch (result.kind) {
       case "done": {
@@ -2558,7 +2604,7 @@ export class WorkflowEngine {
         if (!moved.affected) return;
         if (result.status === "failed") this.event((events) => events.stepFailed(run, step, result.code ?? null));
         await this.wakeSlotWaiters(await this.deps.slots.release(step.id));
-        await this.bump(run);
+        await (step.cleanup ? this.bumpCleanup(run) : this.bump(run));
         break;
       }
       case "wait": {
@@ -2703,11 +2749,27 @@ export class WorkflowEngine {
     await this.finishRun(run, "cancelled", "START_APPROVAL_EXPIRED", "Nobody approved the start in time");
   }
 
-  /** Closes a run: open steps stop, held slots and sessions go back, the next queued run may start. */
-  private async finishRun(run: WorkflowRun, status: WorkflowRunStatus, code: string | null, message: string | null, revision?: number): Promise<boolean> {
+  /**
+   * Closes a run: open steps stop, held slots and sessions go back, the next queued run may start.
+   * A run that ended `failed` or `cancelled` then runs its clean-up, if it has one for that end.
+   * `nodeId` is the step whose failure ended it, which the clean-up reads as `end.nodeId`.
+   */
+  private async finishRun(run: WorkflowRun, status: WorkflowRunStatus, code: string | null, message: string | null, revision?: number, nodeId?: string): Promise<boolean> {
+    const entry = await this.cleanupAfter(run, status);
+    // ⚠ THE CLEAN-UP IS MARKED IN THE SAME WRITE AS THE END. A worker that dies between the
+    // two would otherwise leave an ended run whose clean-up nobody starts; the sweeper finds
+    // a `running` clean-up with nothing in flight and moves it on (`advanceCleanup`).
     const moved = await this.repos.runs.update(
       { id: run.id, status: In(OPEN_RUN as WorkflowRunStatus[]), ...(revision !== undefined ? { revision } : {}) },
-      { status, code, message: message ? message.slice(0, 512) : null, finishedAt: this.date(), updatedAt: this.date(), ...(revision !== undefined ? { revision: revision + 1 } : {}) },
+      {
+        status,
+        code,
+        message: message ? message.slice(0, 512) : null,
+        finishedAt: this.date(),
+        updatedAt: this.date(),
+        ...(revision !== undefined ? { revision: revision + 1 } : {}),
+        ...(entry ? { cleanupStatus: "running" as const, cleanupDeadlineAt: this.date(cleanupLimitMs(entry)) } : {}),
+      },
     );
     if (!moved.affected) return false;
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
@@ -2731,8 +2793,132 @@ export class WorkflowEngine {
     if (status !== "succeeded" || (await this.acted(run, steps))) this.event((events) => events.run(run, status, code));
     this.changed(run.organizationId);
     await this.refreshWatch();
+    // ⚠ ANNOUNCED FIRST, CLEANED UP AFTER. The end's notice goes out as for any run; the
+    // clean-up neither delays it nor sends one of its own.
+    if (entry) await this.startCleanup(run, entry, { status, code, message: message ? message.slice(0, 512) : null, nodeId: nodeId ?? null });
     await this.wakeQueuedRuns(run);
     return true;
+  }
+
+  // ---------------------------------------------------------------- clean-up
+
+  /**
+   * The clean-up entry a run that ends `status` runs, or `null`. A run that never started (refused
+   * at its start approval, cancelled in the queue) did nothing to clean up; a definition that
+   * cannot be read runs none.
+   */
+  private async cleanupAfter(run: WorkflowRun, status: WorkflowRunStatus): Promise<WorkflowNode | null> {
+    if (status !== "failed" && status !== "cancelled") return null;
+    // Read again: the caller's row may be from before the run started.
+    const current = await this.repos.runs.findOne({ where: { id: run.id }, select: { id: true, startedAt: true } });
+    if (!current?.startedAt) return null;
+    try {
+      const entry = cleanupEntryOf((await this.runDefinition(run)).definition);
+      return entry && cleanupRunsAfter(entry, status) ? entry : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Records how the run ended on the clean-up's entry step, and queues the clean-up and its time limit. */
+  private async startCleanup(run: WorkflowRun, entry: WorkflowNode, end: Record<string, unknown>): Promise<void> {
+    await this.insertStep(run, entry, { status: "succeeded", cleanup: true, startedAt: this.date(), finishedAt: this.date(), output: end });
+    await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id, cleanup: true }, { deduplicationKey: `run:${run.id}:cleanup:start` });
+    await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id, cleanup: true }, { delayMs: cleanupLimitMs(entry) + 1_000, deduplicationKey: `run:${run.id}:cleanup:deadline` });
+  }
+
+  /**
+   * What a clean-up does next, as `advance` does for the run: its own graph from its entry,
+   * its own steps. It ends `failed` on a failure no edge handles, `succeeded` when nothing is
+   * left, `timed-out` past its deadline. The run's status is never touched.
+   */
+  private async advanceCleanup(runId: string): Promise<void> {
+    const run = await this.repos.runs.findOne({ where: { id: runId } });
+    if (!run || run.cleanupStatus !== "running") return;
+    if (run.cleanupDeadlineAt && run.cleanupDeadlineAt.getTime() <= this.now()) {
+      await this.endCleanup(run, "timed-out");
+      return;
+    }
+    const { definition } = await this.runDefinition(run);
+    const entry = cleanupEntryOf(definition);
+    if (!entry) {
+      await this.endCleanup(run, "failed");
+      return;
+    }
+    // The entry step is written when the run ends; a worker that died before writing it left
+    // the clean-up marked, and this writes it without the end's failed step, which is lost.
+    await this.insertStep(run, entry, {
+      status: "succeeded",
+      cleanup: true,
+      startedAt: this.date(),
+      finishedAt: this.date(),
+      output: { status: run.status, code: run.code, message: run.message, nodeId: null },
+    });
+    const steps = await this.repos.steps.find({ where: { runId, cleanup: true } });
+    const states = new Map<string, StepState>();
+    for (const step of steps) states.set(step.nodeId, { phase: phaseOf(step.status), branch: step.branch });
+    const frontier = workflowFrontier(cleanupGraph(definition), states);
+    if (frontier.unhandled.length > 0) {
+      await this.endCleanup(run, "failed");
+      return;
+    }
+    for (const nodeId of frontier.ready) {
+      const node = definition.nodes.find((candidate) => candidate.id === nodeId);
+      if (!node) continue;
+      const created = await this.insertStep(run, node, { status: "queued", cleanup: true });
+      if (created) await this.wake(created);
+    }
+    if (frontier.complete) await this.endCleanup(run, "succeeded");
+  }
+
+  /** Moves the run's revision on and queues the clean-up's advance for it, as `bump` does for a running run. */
+  private async bumpCleanup(run: WorkflowRun): Promise<void> {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const current = await this.repos.runs.findOne({ where: { id: run.id } });
+      if (!current || current.cleanupStatus !== "running") return;
+      const moved = await this.repos.runs.update({ id: run.id, cleanupStatus: "running", revision: current.revision }, { revision: current.revision + 1, updatedAt: this.date() });
+      if (moved.affected) {
+        this.changed(run.organizationId);
+        await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id, cleanup: true }, { deduplicationKey: `run:${run.id}:cleanup:rev:${current.revision + 1}` });
+        return;
+      }
+    }
+  }
+
+  /**
+   * Ends a running clean-up as `outcome`: its open steps stop, its slots go back, and the run's
+   * place under its limits is free. `false` when it was not running.
+   */
+  private async endCleanup(run: Pick<WorkflowRun, "id" | "organizationId" | "ownerId" | "ownerName" | "workflowId">, outcome: Exclude<WorkflowCleanupStatus, "none" | "running">): Promise<boolean> {
+    const moved = await this.repos.runs.update({ id: run.id, cleanupStatus: "running" }, { cleanupStatus: outcome, revision: () => '"revision" + 1', updatedAt: this.date() });
+    if (!moved.affected) return false;
+    const closing = CLEANUP_CLOSE[outcome];
+    const current = await this.repos.runs.findOne({ where: { id: run.id } });
+    for (const step of await this.repos.steps.find({ where: { runId: run.id, cleanup: true, status: In(ACTIVE_STEP as WorkflowStepStatus[]) } })) {
+      await this.closeStep(step, "cancelled", closing.code, closing.message);
+      // A clean-up that ran out of time is a problem to look at; the step it cut short says so.
+      if (outcome === "timed-out" && current) this.event((events) => events.stepFailed(current, step, closing.code));
+    }
+    this.deps.audit({
+      action: "workflow.run.cleanup",
+      actorId: run.ownerId,
+      actorName: run.ownerName,
+      targetType: "workflow",
+      targetId: run.workflowId,
+      metadata: { runId: run.id, outcome },
+    });
+    this.changed(run.organizationId);
+    await this.refreshWatch();
+    await this.wakeQueuedRuns(run);
+    return true;
+  }
+
+  /** A person stops a running clean-up. Its open steps are cancelled; what they already sent stays sent. */
+  async stopCleanup(run: WorkflowRun): Promise<WorkflowRun> {
+    if (!(await this.endCleanup(run, "cancelled"))) {
+      throw new AppException("CLEANUP_NOT_RUNNING", "This run has no clean-up running", 409, { cleanupStatus: run.cleanupStatus });
+    }
+    return this.repos.runs.findOneOrFail({ where: { id: run.id } });
   }
 
   /** The oldest run waiting for room behind its owner or its workflow. */
@@ -2782,6 +2968,7 @@ export class WorkflowEngine {
         dispatchId: null,
         decision: null,
         carriedFromRunId: null,
+        cleanup: false,
         startedAt: null,
         finishedAt: null,
         // Stamped here: slot waiters go in this order, and SQLite's default is whole seconds.
@@ -2938,6 +3125,17 @@ export class WorkflowEngine {
     for (const run of await this.repos.runs.find({ where: { status: "running", updatedAt: LessThan(stale) }, take: 100 })) {
       const active = await this.repos.steps.count({ where: { runId: run.id, status: In(ACTIVE_STEP as WorkflowStepStatus[]) } });
       if (active === 0) await this.bump(run);
+    }
+    // A clean-up past its time limit ends; one with nothing in flight lost its advance (a
+    // worker died) and moves on. Its steps came back above, as any step does.
+    for (const run of await this.repos.runs.find({ where: { cleanupStatus: "running" }, take: 100 })) {
+      if (run.cleanupDeadlineAt && run.cleanupDeadlineAt.getTime() <= now) {
+        await this.endCleanup(run, "timed-out");
+        continue;
+      }
+      if (run.updatedAt.getTime() >= stale.getTime()) continue;
+      const active = await this.repos.steps.count({ where: { runId: run.id, cleanup: true, status: In(ACTIVE_STEP as WorkflowStepStatus[]) } });
+      if (active === 0) await this.bumpCleanup(run);
     }
     if (!this.schedulesRestored) {
       // At start-up the database may not be there yet; the first sweep that finds it puts schedules back.

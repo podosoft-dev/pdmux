@@ -6,11 +6,11 @@
  * screen is not given the trigger's data (a webhook's body), so references into it are left
  * to the API, which answers a refusal the toast then says.
  */
-import { isTriggerType, planRunContinue, type ContinuePlan, type WorkflowDefinition } from "@pdmux/core";
+import { cleanupNodeIds, isTriggerType, planRunContinue, type ContinuePlan, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { RunSession } from "./run-model";
-import type { WorkflowRunDetail } from "./types";
+import type { WorkflowCleanupStatus, WorkflowRunDetail } from "./types";
 
 type Copy = Messages["workflows"];
 
@@ -22,12 +22,13 @@ const NAMES_SHOWN = 3;
 
 /**
  * What continuing `run` from `nodeId` would do. Null where the screen offers nothing at all:
- * a run still open, the trigger, a node the run's definition does not have.
+ * a run still open or still cleaning up, the trigger, a step of the clean-up, a node the
+ * run's definition does not have.
  */
-export function continueOffer(run: Pick<WorkflowRunDetail, "status" | "steps" | "inputs">, definition: WorkflowDefinition | null, nodeId: string | null): ContinuePlan | null {
-  if (!definition || !nodeId || !ENDED.has(run.status)) return null;
+export function continueOffer(run: Pick<WorkflowRunDetail, "status" | "steps" | "inputs" | "cleanup">, definition: WorkflowDefinition | null, nodeId: string | null): ContinuePlan | null {
+  if (!definition || !nodeId || !ENDED.has(run.status) || run.cleanup?.status === "running") return null;
   const node = definition.nodes.find((candidate) => candidate.id === nodeId);
-  if (!node || isTriggerType(node.type)) return null;
+  if (!node || isTriggerType(node.type) || cleanupNodeIds(definition).has(node.id)) return null;
   return planRunContinue(definition, { steps: run.steps, inputs: run.inputs, trigger: null }, nodeId, { checkTrigger: false });
 }
 
@@ -48,18 +49,21 @@ export function continueRefusalText(plan: ContinuePlan | null, titleOf: (nodeId:
 }
 
 /**
- * What the confirmation says: what is carried over and not run again, what runs again, and
- * the session a step that types is about to type into.
+ * What the confirmation says: what is carried over and not run again, what runs again, the
+ * session a step that types is about to type into, and that this run's clean-up already ran
+ * (the new run does not undo what it did, and runs its own only if it ends badly too).
  */
 export function continueSummary(
   plan: Extract<ContinuePlan, { ok: true }>,
   titleOf: (nodeId: string) => string,
   session: RunSession | null,
   copy: Copy,
-): { carried: string; runs: string; session: string | null } {
+  cleanup: WorkflowCleanupStatus = "none",
+): { carried: string; runs: string; session: string | null; cleanup: string | null } {
   return {
     carried: plan.carried.length === 0 ? copy.runView.continueNothingCarried : fmt(copy.runView.continueCarried, { count: plan.carried.length, steps: names(plan.carried, titleOf, copy) }),
     runs: fmt(copy.runView.continueRuns, { count: plan.runs.length, steps: names(plan.runs, titleOf, copy) }),
     session: plan.confirm && session ? fmt(copy.runView.continueSession, { session: session.sessionName, host: session.hostLabel }) : null,
+    cleanup: cleanup === "none" ? null : copy.runView.continueCleanupRan,
   };
 }

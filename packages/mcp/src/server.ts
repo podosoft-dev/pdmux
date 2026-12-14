@@ -1145,7 +1145,9 @@ const SCHEDULE = z
 const DEFINITION = z
   .record(z.string(), z.unknown())
   .describe(
-    "The whole workflow document (schema, name, inputs, nodes, edges …). Read an existing one with workflow_export for the shape. A refused document comes back with details.issues, each naming its path and node: fix those and call again. To work a queue of GitHub or Jira issues, name a github or jira connection (http_connections_list) in issue.find (project, labels, author, jql for Jira, order; edges when found or none; output key, title, body, url, labels) and issue.update (issue such as {{ nodes.find.output.key }}, addLabels, removeLabels, status, comment, applied in that order) instead of http.request.",
+    "The whole workflow document (schema, name, inputs, nodes, edges …). Read an existing one with workflow_export for the shape. A refused document comes back with details.issues, each naming its path and node: fix those and call again. To work a queue of GitHub or Jira issues, name a github or jira connection (http_connections_list) in issue.find (project, labels, author, jql for Jira, order; edges when found or none; output key, title, body, url, labels) and issue.update (issue such as {{ nodes.find.output.key }}, addLabels, removeLabels, status, comment, applied in that order) instead of http.request. " +
+      "To undo or report after a run that failed or was cancelled, add one clean-up entry (type cleanup.start; config when: failed, cancelled or both, the default; timeoutSec 10-1800, default 300) with no edge into it, and steps after it: host.exec with its hostId, http.request, notify, condition or delay only. " +
+      "Its steps read {{ end.status }}, {{ end.code }}, {{ end.message }} and {{ end.nodeId }} (the step that ended the run) beside inputs and nodes; no edge joins them to the main steps.",
   );
 
 /**
@@ -1194,7 +1196,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_runs_list",
     {
-      description: "Recent runs, newest first, with status and revision. Read-only. needs-attention means a step stopped and waits for a decision; pending means the run waits for its start approval.",
+      description: "Recent runs, newest first, with status and revision. Read-only. needs-attention means a step stopped and waits for a decision; pending means the run waits for its start approval. A failed or cancelled run may still have cleanup.status running: it holds its place until that ends.",
       inputSchema: {
         workflowId: WORKFLOW_ID.optional(),
         status: z.enum(RUN_STATUSES).optional(),
@@ -1206,7 +1208,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_run_get",
     {
-      description: "One run: its status, revision, inputs, every step (status, code, message, what it waits for) and the run's own copy of the definition. Read-only. Read it before any change to the run: those take the revision.",
+      description: "One run: its status, revision, inputs, every step (status, code, message, what it waits for) and the run's own copy of the definition. Read-only. Read it before any change to the run: those take the revision. cleanup.status says how the clean-up after a failed or cancelled run went (none, running, succeeded, failed, cancelled, timed-out) without changing the run's status; steps with cleanup: true are its steps.",
       inputSchema: { runId: RUN_ID },
     },
     ({ runId }) => call(() => gateway.workflowRunGet(runId)),
@@ -1310,7 +1312,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
         "(CONTINUE_BRANCH_OPEN), nodeId reads something nothing carried supplies (CONTINUE_REFERENCE_UNRESOLVED), or a carried session is gone or " +
         "held by someone else (SESSION_TAKEN) or a person typed into it since the run ended (LEASE_INTERVENED). " +
         "A nodeId that types into a session or starts a program there needs confirm — without it you get the session it would type into and the " +
-        "arguments to confirm with. Accepted is not finished: poll workflow_run_get.",
+        "arguments to confirm with. A run whose clean-up is still running is refused (CLEANUP_RUNNING); one whose clean-up ran is continued without it. Accepted is not finished: poll workflow_run_get.",
       inputSchema: {
         runId: RUN_ID,
         nodeId: z.string().min(1).max(64).describe("The step to continue from, by its node id in the run's definition (workflow_run_get's steps[].nodeId)"),
@@ -1357,7 +1359,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_step_retry",
     {
-      description: "Try a step that stopped the run again: one that needs attention, or the failure that ended it. A CLI start that already typed its command is checked on screen first rather than typed twice.",
+      description: "Try a step that stopped the run again: one that needs attention, or the failure that ended it. A CLI start that already typed its command is checked on screen first rather than typed twice. Once the run's clean-up ran it is refused (CLEANUP_RAN): continue the run with workflow_run_continue instead.",
       inputSchema: { runId: RUN_ID, stepId: STEP_ID, revision: REVISION },
     },
     ({ runId, stepId, revision }) => call(() => gateway.workflowStepRetry(runId, stepId, revision)),

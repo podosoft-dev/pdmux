@@ -14,6 +14,7 @@ import {
   answerKeys,
   approvalOptionLabel,
   approvalWords,
+  CLEANUP_ENTRY_TYPE,
   eventNamesProgram,
   hostInWorkflowScope,
   installedPrograms,
@@ -451,9 +452,10 @@ function labelList(value: unknown, mark = ""): string {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").map((label) => `${mark}${label}`).join(" ") : "";
 }
 
-/** The palette's groups, by what a node acts on. */
-export function paletteGroup(type: string): "triggers" | "session" | "agent" | "host" | "issues" | "flow" {
+/** The palette's groups, by what a node acts on; the clean-up's entry is a group of its own. */
+export function paletteGroup(type: string): "triggers" | "session" | "agent" | "host" | "issues" | "flow" | "cleanup" {
   if (type.startsWith("trigger.")) return "triggers";
+  if (type === CLEANUP_ENTRY_TYPE) return "cleanup";
   if (type.startsWith("issue.")) return "issues";
   if (type.startsWith("agent.")) return "agent";
   if (type === "session.pick" || type === "session.screen" || type === "lease.release") return "session";

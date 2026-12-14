@@ -48,7 +48,8 @@ whether a laptop should act on hosts unattended is a decision of its own.
 }
 ```
 
-- **Exactly one trigger, and it is the root.** Every other node is reachable from it.
+- **Exactly one trigger, and it is the root.** Every other node is reachable from it, or from the
+  clean-up's entry (§5.3), the one other root a definition may have.
 - **Edges carry `when`**: `success`, `failure`, or a branch of the source node (`idle`/`waiting`/
   `interrupted`/`intervened` for `agent.wait`, `true`/`false` for `condition`, an option id for `approval`).
 - **Nodes may set** `timeoutMs`, `retry: { attempts, delayMs }` and `onError: "stop" | "continue"`.
@@ -58,7 +59,7 @@ whether a laptop should act on hosts unattended is a decision of its own.
   is not there. A definition with any problem is not saved, and the API answers 400
   `WORKFLOW_INVALID` with the list in `details.issues`.
 - **Templates are path substitution, nothing else**: `{{ inputs.x }}`, `{{ trigger.body.x }}`,
-  `{{ nodes.<id>.output.y }}`. No expressions, no functions, no code. A path that does not resolve
+  `{{ nodes.<id>.output.y }}`, and in a clean-up step `{{ end.status }}` and the rest of §5.3. No expressions, no functions, no code. A path that does not resolve
   is an error and the step does nothing.
 - **A host command is not a template.** `host.exec`'s `command` is fixed when the workflow is
   saved; only its arguments and working directory are filled in.
@@ -93,6 +94,7 @@ fills in a form for it.
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
 | `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`; branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author` |
 | `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `status` (`from`, `to`), `comment` (`id`, `url`) |
+| `cleanup.start` | the clean-up's entry: what follows it runs after the run failed or was cancelled (§5.3). `when` is `failed`, `cancelled` or `both` (the default); `timeoutSec` bounds the whole clean-up (10 to 1800, 300 by default) | `status`, `code`, `message`, `nodeId`: how the run ended |
 
 An approval is read by whoever answers it, in their language. Its author writes the words once
 and may add them in other languages, by language code: `localized` on the node
@@ -524,6 +526,59 @@ Continuing makes a **new run**; the ended run is never reopened or changed. (Try
   announced as any run: it is announced when its own first acting step is created, not by a
   carried one.
 
+### 5.3 Clean-up after a failed or cancelled run
+
+A workflow may undo or report what a run left behind when the run fails or is cancelled: a branch
+it checked out, a lock it took, a ticket it moved. That is a **clean-up**, a second graph in the
+same definition.
+
+- **The definition.** At most one entry node, `cleanup.start`, with no edge into it
+  (`CLEANUP_MULTIPLE`, `CLEANUP_NOT_ROOT`), and ordinary steps after it. No edge joins a clean-up
+  step and a step of the run (`CLEANUP_CROSSES`). After the entry, only `host.exec` (with its own
+  `hostId`, since a clean-up holds no session: `CLEANUP_HOST_REQUIRED`), `http.request`, `notify`,
+  `condition` and `delay`; anything else is refused with a sentence that says what to use instead
+  (`CLEANUP_KIND`). An approval cannot ask a person after the run ended, and a session step cannot
+  use a session the run already gave back.
+- **What it reads.** The inputs, the trigger data, the output of any step of the run that finished,
+  and how the run ended: `{{ end.status }}` (`failed` or `cancelled`), `{{ end.code }}`,
+  `{{ end.message }}` and `{{ end.nodeId }}` (the step that ended it, empty when none did). `end`
+  outside a clean-up step is refused (`TEMPLATE_END_OUTSIDE_CLEANUP`), as is any other key under it
+  (`TEMPLATE_UNKNOWN_END`). Reading a step whose output the run never made fails that clean-up
+  step when it runs, as a missing path does anywhere.
+- **When it runs.** In the same run, after the run reached `failed` or `cancelled` and the entry's
+  `when` includes that end. Never after `succeeded`, never while the run is stopped for a person
+  (`needs-attention`, `paused`), and not for a run that never started (cancelled while it was
+  queued or waiting for its start approval). The run's own `workflow.run.failed` or
+  `workflow.run.cancelled` event and audit come first, exactly as without a clean-up.
+- **What it changes.** Not the run's status, code, message or end time. The run records the
+  clean-up's own outcome, `cleanup.status` in its view: `none`, `running`, `succeeded`, `failed`,
+  `cancelled` (a person stopped it) or `timed-out`, with `cleanup.deadlineAt` while it runs. Its
+  steps are marked `cleanup: true`, the entry with them. A clean-up step never asks a person: a
+  step that would stop the run for attention fails the clean-up instead. A failure branch is
+  followed as anywhere.
+- **Limits.** The run keeps its place under its owner's limit and the workflow's `maxRuns` until
+  the clean-up ends, so a run waiting for room starts only then, and a schedule's tick at the limit
+  is skipped. The whole clean-up has the entry's `timeoutSec`, 5 minutes by default and **30
+  minutes at most**. At the limit the step it is on is cancelled (`CLEANUP_TIMED_OUT`, announced as
+  a failed step) and the outcome is `timed-out`. A workflow is not deleted while its clean-up runs
+  (`WORKFLOW_RUNNING`).
+- **Stopping it.** `POST /workflows/runs/:runId/cleanup/stop`, by the run's owner or a fleet
+  administrator and whatever the switches, cancels the steps in progress (`CLEANUP_STOPPED`) and
+  makes the outcome `cancelled`. It answers `CLEANUP_NOT_RUNNING` (409) when none runs. Cancelling
+  the run is not the way: it has already ended.
+- **After a restart.** A clean-up resumes by the ordinary rules. The sweeper wakes its steps again
+  as it does any step, moves on a clean-up with nothing in flight, and ends one whose time limit
+  passed while the server was down as `timed-out`. A server that stopped between ending the run
+  and writing the entry records the entry with `nodeId` empty.
+- **Trying again and continuing.** Once a clean-up ran, the run's failed step is not tried again
+  in place (`CLEANUP_RAN`, 409): the clean-up may have undone what the step needed. Continue the
+  run from that step instead (§5.2). Continuing is refused while the clean-up runs
+  (`CLEANUP_RUNNING`, 409) and from a clean-up step (`CONTINUE_FROM_CLEANUP`, 400). The new run
+  carries no clean-up step, and runs its own clean-up only if it fails or is cancelled too.
+- **Recorded.** `workflow.run.cleanup` with the run and the outcome when a clean-up ends, and
+  `workflow.run.cleanup.stop` when a person stops one. There are no new event kinds: a failed
+  clean-up step is announced as any failed step is.
+
 ## 6. Safety
 
 - **Authority is read again at every step.** A run records its owner's tier on the MCP ladder
@@ -598,6 +653,7 @@ All except the webhook need a session.
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1) |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |
 | `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it |
+| `POST /workflows/runs/:runId/cleanup/stop` | stop the run's clean-up while it runs (200, `{ run }`); the run's own end is unchanged (§5.3) |
 | `POST /workflows/runs/:runId/continue` `{ nodeId, confirm? }` | a new run that continues an ended one from `nodeId` (202, `{ run }`); the old run is not changed (§5.2). Its detail lists the runs that continue it (`continuedBy`), and a continued run's view says where it came from (`continuedFrom`) |
 | `GET /workflows/approvals` · `POST /workflows/approvals/:stepId { option }` | approvals waiting on me; decide one. An approval somebody already answered is refused with `APPROVAL_DECIDED` (409), whose `details.decision` names who and what ([MCP.md](MCP.md) §11) |
 | `POST /workflows/hooks/:token` | the webhook (§7) |
@@ -618,7 +674,9 @@ each HTTP request (`workflow.http`: the run, step, method and status — never t
 answer); each change to a connection (its origin, whether internal and how many headers); each
 change a person made to a run (`workflow.run.update`·`delete`·`insert`·`pause`·`resume` and
 `workflow.run.step.retry`·`skip`: the step and node ids, the names of the settings changed, the
-revision); continuing a run (`workflow.run.continue`: the old run, the node and the new run).
+revision); continuing a run (`workflow.run.continue`: the old run, the node and the new run); a
+clean-up's end (`workflow.run.cleanup`: the run and the outcome) and a person stopping one
+(`workflow.run.cleanup.stop`).
 **Never** a prompt, an input value, a webhook body or a command's arguments — each can carry a
 secret, and an audit trail that records secrets is a second place they leak from.
 
@@ -644,10 +702,10 @@ answers held in the API process.
 |---|---|
 | `/workflows` — list | every workflow, its trigger, switch, last run and the day's counts; the template gallery and import (one page header; the runs in progress are its `?tab=status` view) |
 | `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
-| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections. *Tidy up* stands the main path in one column (from the trigger, each step follows plain success or its node's first branch: an approval's first answer, `found`, `true`, `idle`) and puts every other step to its right, in the first column whose lane is free down to it. Lines run at right angles and turn only in the gaps between rows, and a card in the way is gone around; a `failure` line is dashed. A graph too tall to read whole opens at 75% from its top; the fit button shows all of it. Since the 2026-12 redesign the editor has one 48 px header row (back, title, state, tabs, notices as chips, actions), the graph's own tools float on the canvas, and a node's settings open in a panel that docks beside the graph (400 px on a wide screen, under it on a phone) instead of covering it; from 1200 px a column of the workflows sits beside the editor |
+| `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections. *Tidy up* stands the main path in one column (from the trigger, each step follows plain success or its node's first branch: an approval's first answer, `found`, `true`, `idle`) and puts every other step to its right, in the first column whose lane is free down to it. Lines run at right angles and turn only in the gaps between rows, and a card in the way is gone around; a `failure` line is dashed. A clean-up (§5.3) is laid out on its own, in a column two gaps right of the main graph, with dashed cards; the add menu offers its entry until there is one, and after a clean-up step lists only the kinds a clean-up runs. A graph too tall to read whole opens at 75% from its top; the fit button shows all of it. Since the 2026-12 redesign the editor has one 48 px header row (back, title, state, tabs, notices as chips, actions), the graph's own tools float on the canvas, and a node's settings open in a panel that docks beside the graph (400 px on a wide screen, under it on a phone) instead of covering it; from 1200 px a column of the workflows sits beside the editor |
 | Settings → AI programs | the built-in and the organization's programs, what each can be asked for, and add, change and delete for administrators ([AUTOMATION.md](AUTOMATION.md) §2.1) |
 | Settings → Connections | the organization's HTTP connections: name, base URL, methods, header names; add, change and delete for administrators. A saved header value is never shown |
-| `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first. The page leads with what asks for a person (the questions, the step in focus); the graph is a 320 px card beside them on a wide screen that can be widened, and last in one column on a phone |
+| `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first. The page leads with what asks for a person (the questions, the step in focus); the graph is a 320 px card beside them on a wide screen that can be widened, and last in one column on a phone. A clean-up (§5.3) is its own group under the timeline, with its steps and one outcome word, coloured only when it failed or ran out of time, and an outline button that stops it while it runs, asked first; the run's own timeline leaves its steps out |
 | approval inbox | the approvals waiting on this person, answerable in place: on home they lead the page, the terminals toolbar holds the inbox, and on a phone it is in the head of the home tab |
 
 - **Live without polling.** The screens listen to `workflows.changed` on the shell's one stream and

@@ -166,6 +166,14 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         async () => ({ run: await service.continueRun(resolveScopeId(session), params.runId, actorOf(session), input, { allowDisabled }) }),
         (result) => ({ type: "workflow-run", id: result.run.id, metadata: { workflowId: result.run.workflowId, fromRunId: params.runId, nodeId: input.nodeId, confirmed: input.confirm === true } }));
     })
+    // A person stops a clean-up that is running. Like a cancel, it needs no switch: stopping
+    // is always allowed.
+    .post("/workflows/runs/:runId/cleanup/stop", async ({ request, params }) => {
+      const session = await sessionFor(pdmux, request);
+      return audit(pdmux, request, session, "workflow.run.cleanup.stop",
+        async () => ({ run: await service.stopCleanup(resolveScopeId(session), params.runId, actorOf(session)) }),
+        (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId } }));
+    })
     .post("/workflows/runs/:runId/steps/:stepId/retry", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowRunRevisionDto, body);

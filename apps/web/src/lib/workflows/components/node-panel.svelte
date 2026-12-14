@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { isTriggerType, type WorkflowNode } from "@pdmux/core";
+  import { CLEANUP_ENTRY_TYPE, isTriggerType, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -619,7 +619,8 @@
             {@render hint(spec)}
           </div>
         {/each}
-        {#if !isTriggerType(node.type)}
+        <!-- The clean-up's entry does nothing itself: its time limit is the whole clean-up's, above. -->
+        {#if !isTriggerType(node.type) && node.type !== CLEANUP_ENTRY_TYPE}
           <fieldset class="grid gap-3 border-t pt-4">
             <legend class="text-muted-foreground pt-4 text-xs font-medium uppercase">{copy.sheet.errorHandling}</legend>
             <div class="grid gap-1.5">

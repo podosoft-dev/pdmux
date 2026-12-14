@@ -947,6 +947,20 @@ describe("[TC-PDMCP-112] continuing an ended run through a fleet token", () => {
   });
 });
 
+describe("[TC-PDMCP-114] the workflow tools tell an AI about the clean-up after a run", () => {
+  it("[TC-PDMCP-114] says how to define a clean-up, what its steps read, and where a run says how it went", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    const describe = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";
+    const definition = JSON.stringify(tools.find((tool) => tool.name === "workflow_create")?.inputSchema);
+    expect(definition).toMatch(/one clean-up entry \(type cleanup\.start; config when: failed, cancelled or both/);
+    expect(definition).toMatch(/host\.exec with its hostId, http\.request, notify, condition or delay only/);
+    expect(definition).toMatch(/\{\{ end\.status \}\}, \{\{ end\.code \}\}, \{\{ end\.message \}\} and \{\{ end\.nodeId \}\}/);
+    expect(describe("workflow_run_get")).toMatch(/cleanup\.status says how the clean-up .* without changing the run's status; steps with cleanup: true/);
+    expect(describe("workflow_step_retry")).toMatch(/CLEANUP_RAN/);
+    expect(describe("workflow_run_continue")).toMatch(/CLEANUP_RUNNING/);
+  });
+});
+
 describe("[TC-PDFLOW-061] a cancel through a fleet token may interrupt the AI CLIs", () => {
   it("[TC-PDFLOW-061] passes interrupt through when given, and nothing when not, so the workflow's setting decides", async () => {
     const { client, gateway } = await connectFleet("operate");

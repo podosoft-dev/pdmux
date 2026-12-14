@@ -1,6 +1,7 @@
 import type { LucideIcon } from "@lucide/svelte";
 import BellIcon from "@lucide/svelte/icons/bell";
 import BotIcon from "@lucide/svelte/icons/bot";
+import BrushCleaningIcon from "@lucide/svelte/icons/brush-cleaning";
 import ClockIcon from "@lucide/svelte/icons/clock";
 import KeyboardIcon from "@lucide/svelte/icons/keyboard";
 import GitBranchIcon from "@lucide/svelte/icons/git-branch";
@@ -44,6 +45,7 @@ export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   "http.request": GlobeIcon,
   "issue.find": SearchCheckIcon,
   "issue.update": TicketCheckIcon,
+  "cleanup.start": BrushCleaningIcon,
 };
 
 export function nodeIcon(type: string): NodeIcon {

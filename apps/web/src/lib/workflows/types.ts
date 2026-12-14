@@ -45,6 +45,11 @@ export interface WorkflowRunView {
    * `createdAt` is that run's, on a run's detail; null there once that run is no longer kept.
    */
   continuedFrom?: { runId: string; nodeId: string; createdAt?: string | null } | null;
+  /**
+   * The clean-up after the run ended failed or cancelled, which leaves `status` as it was:
+   * `none` when none ran; `deadlineAt` while it runs.
+   */
+  cleanup?: { status: WorkflowCleanupStatus; deadlineAt: string | null };
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -70,6 +75,8 @@ export interface WorkflowStepView {
   started: boolean;
   /** Carried over, not run, from the run this one continues: that run's id. */
   carriedFromRunId?: string | null;
+  /** A step of the clean-up that ran after the run ended. */
+  cleanup?: boolean;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -84,6 +91,8 @@ export type WorkflowDecisionVia =
   | { kind: "mcp"; keyId: string; keyName: string }
   | { kind: "telegram" }
   | { kind: "link" };
+
+export type WorkflowCleanupStatus = "none" | "running" | "succeeded" | "failed" | "cancelled" | "timed-out";
 
 export type WorkflowStepStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled" | "needs-attention";
 

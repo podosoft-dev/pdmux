@@ -7,7 +7,7 @@
  */
 import { approvalOptionLabel, approvalWords, sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
-import type { ApprovalOption, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
+import type { ApprovalOption, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
 
 /** Runs that have not finished: the status tab lists these. */
 export const ACTIVE_RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
@@ -88,6 +88,26 @@ export function nodeStates(steps: readonly WorkflowStepView[], now: number): Map
 /** The steps a run is on right now, oldest first: what "which node is it at" answers. */
 export function currentSteps(steps: readonly WorkflowStepView[]): WorkflowStepView[] {
   return [...latestSteps(steps).values()].filter((step) => isStepActive(step.status)).sort((a, b) => time(a.createdAt) - time(b.createdAt));
+}
+
+/**
+ * The run's own steps and its clean-up's, apart: the timeline lists the first, and the
+ * clean-up's group under it the second.
+ */
+export function splitCleanupSteps(steps: readonly WorkflowStepView[]): { main: WorkflowStepView[]; cleanup: WorkflowStepView[] } {
+  const main: WorkflowStepView[] = [];
+  const cleanup: WorkflowStepView[] = [];
+  for (const step of steps) (step.cleanup ? cleanup : main).push(step);
+  return { main, cleanup };
+}
+
+/**
+ * How the clean-up's outcome reads. Only one that did not finish its work is a problem a
+ * person must look at: failed or cut short by its time limit. Stopped by a person, done, or
+ * running is quiet.
+ */
+export function cleanupTone(status: WorkflowCleanupStatus): "bad" | "quiet" {
+  return status === "failed" || status === "timed-out" ? "bad" : "quiet";
 }
 
 /** The timeline, oldest first, keeping the newest `limit` steps and saying how many were left out. */

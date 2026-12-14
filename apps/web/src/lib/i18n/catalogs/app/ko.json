@@ -1765,7 +1765,11 @@
       "CONTINUE_BRANCH_OPEN": "끝나지 않은 다른 단계도 함께 실행됩니다. 그 앞 단계부터 이어서 실행하세요.",
       "CONTINUE_REFERENCE_UNRESOLVED": "이 단계가 읽는 값이 그 실행에 없습니다.",
       "CONTINUE_CONFIRM_REQUIRED": "이 단계는 세션에 입력합니다. 확인한 뒤 이어서 실행하세요.",
-      "LEASE_INTERVENED": "실행이 끝난 뒤 누군가 그 세션에 입력했습니다. 먼저 터미널을 보세요."
+      "LEASE_INTERVENED": "실행이 끝난 뒤 누군가 그 세션에 입력했습니다. 먼저 터미널을 보세요.",
+      "CLEANUP_RAN": "이 실행의 정리가 이미 실행되어 이 단계를 여기서 다시 시도하지 않습니다. 이 단계부터 이어서 실행하세요.",
+      "CLEANUP_RUNNING": "이 실행의 정리가 아직 실행 중입니다. 끝날 때까지 기다리거나 멈추세요.",
+      "CLEANUP_NOT_RUNNING": "정리가 실행 중이 아닙니다.",
+      "CONTINUE_FROM_CLEANUP": "정리 단계부터는 이어서 실행하지 않습니다."
     },
     "gallery": {
       "title": "새 워크플로",
@@ -1871,7 +1875,8 @@
         "agent": "코딩 CLI",
         "host": "호스트",
         "flow": "흐름",
-        "issues": "이슈"
+        "issues": "이슈",
+        "cleanup": "정리"
       },
       "insertHere": "여기에 노드 넣기",
       "deleteEdge": "연결 삭제",
@@ -1898,7 +1903,8 @@
       "more": "더 보기",
       "stateOn": "켜짐",
       "stateOff": "꺼짐",
-      "readOnlyChip": "읽기 전용"
+      "readOnlyChip": "읽기 전용",
+      "cleanupOnly": "정리 단계 뒤에는 정리에서 실행할 수 있는 단계만 둘 수 있습니다."
     },
     "sheet": {
       "name": "이름",
@@ -2083,12 +2089,21 @@
       "order": {
         "oldest": "오래된 것부터",
         "newest": "새것부터"
+      },
+      "when": {
+        "failed": "실행이 실패했을 때",
+        "cancelled": "실행이 취소됐을 때",
+        "both": "실행이 실패하거나 취소됐을 때"
       }
     },
     "typeFields": {
       "agent.answer": {
         "text": "입력할 글",
         "submit": "입력한 뒤 Enter 누르기"
+      },
+      "cleanup.start": {
+        "when": "실행 조건",
+        "timeoutSec": "정리 전체의 시간 제한(초)"
       }
     },
     "conditions": {
@@ -2183,6 +2198,10 @@
       "agent.judge": {
         "label": "AI 판단",
         "description": "호스트에서 Claude Code CLI 를 한 번 실행하고, 고른 답을 갈래로 삼습니다. 그 호스트에 CLI 가 설치되어 있고 로그인되어 있어야 합니다. 실행할 때마다 모델 사용량이 듭니다."
+      },
+      "cleanup.start": {
+        "label": "정리",
+        "description": "실행이 실패하거나 취소된 뒤에 따로 단계를 실행합니다."
       }
     },
     "issues": {
@@ -2221,7 +2240,14 @@
       "ANSWER_CHOICE_AND_KEYS": "고를 번호와 누를 키 가운데 하나만 적습니다.",
       "ANSWER_EMPTY": "답하는 방법을 적습니다. 고를 번호, 누를 키 또는 입력할 글입니다.",
       "ANSWER_CHOICES_TEXT": "질문이 여럿이면 번호만으로 답합니다. 입력할 글은 비웁니다.",
-      "ANSWER_TOO_MANY_KEYS": "이 번호대로 누르면 키가 32개를 넘습니다. 한 번의 답은 키를 32개까지 누릅니다."
+      "ANSWER_TOO_MANY_KEYS": "이 번호대로 누르면 키가 32개를 넘습니다. 한 번의 답은 키를 32개까지 누릅니다.",
+      "CLEANUP_MULTIPLE": "정리는 워크플로에 하나만 둘 수 있습니다.",
+      "CLEANUP_NOT_ROOT": "정리로 들어오는 연결은 둘 수 없습니다.",
+      "CLEANUP_CROSSES": "정리와 실행의 단계를 잇는 연결은 둘 수 없습니다.",
+      "CLEANUP_KIND": "정리에서는 명령 실행, HTTP 요청, 알림, 조건, 지연만 실행합니다.",
+      "CLEANUP_HOST_REQUIRED": "정리의 명령 실행은 호스트를 정해야 합니다.",
+      "TEMPLATE_END_OUTSIDE_CLEANUP": "실행이 끝난 방식(end)은 정리 단계에서만 읽을 수 있습니다.",
+      "TEMPLATE_UNKNOWN_END": "실행이 끝난 방식에는 status, code, message, nodeId 만 있습니다."
     },
     "settings": {
       "general": "일반",
@@ -2440,6 +2466,7 @@
       "continueRuns": "다시 실행하는 단계 ({count}개): {steps}.",
       "continueMore": "{steps} 외 {count}개",
       "continueSession": "이 단계는 {host}의 {session} 세션에 입력합니다. 누군가 쓰고 있을 수 있습니다.",
+      "continueCleanupRan": "이 실행의 정리는 이미 실행되었습니다. 새 실행이 정리한 것을 되돌리지는 않습니다.",
       "continueNotReady": "여기서부터 이어서 실행할 수 없습니다. 이 실행에서 {steps} 단계가 끝나지 않았습니다.",
       "continueBranchOpen": "여기서부터 이어서 실행할 수 없습니다. 끝나지 않은 {steps} 단계도 함께 실행됩니다. 그 앞 단계부터 이어서 실행하세요.",
       "continueUnresolved": "여기서부터 이어서 실행할 수 없습니다. 이 단계가 읽는 {path} 값이 이 실행에 없습니다.",
@@ -2452,7 +2479,22 @@
       "carried": "가져옴",
       "carriedMark": "이어받은 실행에서 가져온 단계입니다. 다시 실행하지 않았습니다",
       "carriedFrom": "{time} 실행에서 가져왔습니다. 다시 실행하지 않았습니다.",
-      "carriedFromGone": "이전 실행에서 가져왔습니다. 다시 실행하지 않았습니다."
+      "carriedFromGone": "이전 실행에서 가져왔습니다. 다시 실행하지 않았습니다.",
+      "cleanup": {
+        "title": "정리",
+        "outcomes": {
+          "none": "없음",
+          "running": "실행 중",
+          "succeeded": "성공",
+          "failed": "실패",
+          "cancelled": "멈춤",
+          "timed-out": "시간 초과"
+        },
+        "stop": "정리 멈춤",
+        "stopTitle": "정리를 멈출까요?",
+        "stopWarning": "아직 시작하지 않은 정리 단계는 실행되지 않고, 진행 중인 단계는 멈춥니다. 실행의 결과는 바뀌지 않습니다.",
+        "stopped": "정리를 멈췄습니다."
+      }
     },
     "session": {
       "view": "터미널 보기",
@@ -3057,7 +3099,9 @@
     "mcp_tool_workflow_step_retry": "MCP 워크플로 단계 다시 실행",
     "mcp_tool_workflow_step_skip": "MCP 워크플로 단계 건너뛰기",
     "workflow_run_continue": "워크플로 실행을 이어서 실행",
-    "mcp_tool_workflow_run_continue": "MCP 워크플로 실행을 이어서 실행"
+    "mcp_tool_workflow_run_continue": "MCP 워크플로 실행을 이어서 실행",
+    "workflow_run_cleanup": "워크플로 실행의 정리가 끝남",
+    "workflow_run_cleanup_stop": "워크플로 실행의 정리 멈춤"
   },
   "popups": {
     "close": "닫기",

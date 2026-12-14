@@ -77,12 +77,14 @@ describe("[TC-PDWEB-143] the run view offers to continue an ended run only where
       carried: "Carried over and not run again (3): pick, Build it, Run the tests.",
       runs: "Runs again (1): Ask for a fix.",
       session: "This step types into w1 on build-1. A person may be using it.",
+      cleanup: null,
     });
     const many = { ...plan, carried: ["a", "b", "c", "d", "e"] };
     expect(continueSummary(many, (id) => id, null, english.workflows)).toEqual({
       carried: "Carried over and not run again (5): a, b, c and 2 more.",
       runs: "Runs again (1): ask.",
       session: null,
+      cleanup: null,
     });
     const korean5 = continueSummary(many, (id) => id, null, korean.workflows);
     expect(korean5.carried).toBe(fmt(korean.workflows.runView.continueCarried, { count: 5, steps: fmt(korean.workflows.runView.continueMore, { steps: "a, b, c", count: 2 }) }));

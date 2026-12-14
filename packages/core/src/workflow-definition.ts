@@ -206,6 +206,29 @@ export const WORKFLOW_EVENT_SEVERITIES = ['info', 'warning', 'critical'] as cons
 export type WorkflowEventSeverity = (typeof WORKFLOW_EVENT_SEVERITIES)[number];
 
 /** Methods an `http.request` may use. A connection narrows them further. */
+/**
+ * The clean-up's entry: the root of a second graph that runs after the run has ended
+ * `failed` or `cancelled` (`when`), never after `succeeded`. Nothing leads into it and no
+ * edge joins its graph to the rest. A workflow has at most one.
+ */
+export const CLEANUP_ENTRY_TYPE = 'cleanup.start';
+
+/** Which ends a clean-up runs after. Absent is `both`. */
+export const CLEANUP_WHEN = ['failed', 'cancelled', 'both'] as const;
+export type CleanupWhen = (typeof CLEANUP_WHEN)[number];
+
+/**
+ * The kinds a clean-up may hold after its entry. No approval (nobody is asked after the
+ * end) and nothing that works on a session (the run gave its sessions back when it ended).
+ */
+export const CLEANUP_STEP_TYPES: readonly string[] = ['host.exec', 'http.request', 'notify', 'condition', 'delay'];
+
+/** The whole clean-up's time limit, in seconds: the default and the most a definition may ask for. */
+export const CLEANUP_TIMEOUT_SEC = { default: 300, min: 10, max: 1_800 } as const;
+
+/** What a clean-up step reads as `{{ end.* }}`. */
+export const CLEANUP_END_KEYS = ['status', 'code', 'message', 'nodeId'] as const;
+
 export const WORKFLOW_HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type WorkflowHttpMethod = (typeof WORKFLOW_HTTP_METHODS)[number];
 /** A connection's name, which a definition names it by so it survives an export to another server. */
@@ -245,6 +268,15 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			event: { kind: 'enum', required: true, values: WORKFLOW_TRIGGER_EVENTS },
 			program: { kind: 'string', maxLength: 32, pattern: WORKFLOW_PROGRAM_PATTERN },
 			minSeverity: { kind: 'enum', values: WORKFLOW_EVENT_SEVERITIES },
+		},
+	},
+	// The clean-up's entry (CLEANUP_ENTRY_TYPE): when it runs, and for how long at most.
+	'cleanup.start': {
+		trigger: false,
+		session: false,
+		fields: {
+			when: { kind: 'enum', values: CLEANUP_WHEN },
+			timeoutSec: { kind: 'number', min: CLEANUP_TIMEOUT_SEC.min, max: CLEANUP_TIMEOUT_SEC.max },
 		},
 	},
 	'session.pick': {
@@ -467,12 +499,74 @@ export function jsonStrings(value: unknown): string[] {
 export function edgeConditions(node: Pick<WorkflowNode, 'type' | 'config'>): string[] {
 	const spec = WORKFLOW_NODE_TYPES[node.type];
 	if (!spec) return [];
-	if (spec.trigger) return ['success'];
+	if (spec.trigger || node.type === CLEANUP_ENTRY_TYPE) return ['success'];
 	return [...BASE_CONDITIONS, ...(spec.branches?.(node.config) ?? [])];
 }
 
 export function isTriggerType(type: string): boolean {
 	return WORKFLOW_NODE_TYPES[type]?.trigger === true;
+}
+
+/** The clean-up's entry node, or `null` when the workflow has no clean-up. */
+export function cleanupEntryOf(definition: Pick<WorkflowDefinition, 'nodes'>): WorkflowNode | null {
+	return definition.nodes.find((node) => node.type === CLEANUP_ENTRY_TYPE) ?? null;
+}
+
+/** The nodes reached from `from` along the edges, `from` included. */
+function reachedFrom(edges: readonly WorkflowEdge[], from: string): Set<string> {
+	const reached = new Set<string>([from]);
+	const stack = [from];
+	while (stack.length > 0) {
+		const at = stack.pop();
+		for (const edge of edges) {
+			if (edge.from === at && !reached.has(edge.to)) {
+				reached.add(edge.to);
+				stack.push(edge.to);
+			}
+		}
+	}
+	return reached;
+}
+
+/** The clean-up's nodes: its entry and everything after it. Empty without a clean-up. */
+export function cleanupNodeIds(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>): Set<string> {
+	const entry = cleanupEntryOf(definition);
+	return entry ? reachedFrom(definition.edges, entry.id) : new Set();
+}
+
+/** The clean-up as a graph of its own, for `workflowFrontier`: its nodes and the edges among them. */
+export function cleanupGraph(definition: Pick<WorkflowDefinition, 'nodes' | 'edges'>): Pick<WorkflowDefinition, 'nodes' | 'edges'> {
+	const ids = cleanupNodeIds(definition);
+	return { nodes: definition.nodes.filter((node) => ids.has(node.id)), edges: definition.edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to)) };
+}
+
+/** Whether a clean-up runs after a run that ended `status`. */
+export function cleanupRunsAfter(entry: Pick<WorkflowNode, 'config'>, status: string): boolean {
+	if (status !== 'failed' && status !== 'cancelled') return false;
+	const when = entry.config.when ?? 'both';
+	return when === 'both' || when === status;
+}
+
+/** The whole clean-up's time limit, in milliseconds. */
+export function cleanupLimitMs(entry: Pick<WorkflowNode, 'config'>): number {
+	const asked = entry.config.timeoutSec;
+	const seconds = typeof asked === 'number' && Number.isFinite(asked) ? Math.min(CLEANUP_TIMEOUT_SEC.max, Math.max(CLEANUP_TIMEOUT_SEC.min, asked)) : CLEANUP_TIMEOUT_SEC.default;
+	return seconds * 1_000;
+}
+
+/**
+ * Why a node of `type` cannot be a clean-up step, in a sentence that says what to do
+ * instead, or `null` when it can.
+ */
+export function cleanupKindRefusal(type: string): string | null {
+	if (CLEANUP_STEP_TYPES.includes(type)) return null;
+	if (type === 'approval') return 'A clean-up cannot ask a person: it runs after the run has ended. Use notify to tell someone instead';
+	if (type.startsWith('session.') || type.startsWith('agent.') || type === 'lease.release') {
+		return type === 'agent.judge'
+			? `A clean-up runs ${CLEANUP_STEP_TYPES.join(', ')}; agent.judge is not one of them`
+			: 'A clean-up cannot use a session: the run gives its sessions back when it ends. Run a command on a host (host.exec with hostId) instead';
+	}
+	return `A clean-up runs ${CLEANUP_STEP_TYPES.join(', ')}; ${type} is not one of them`;
 }
 
 /** Every node `nodeId` can be reached from, in no particular order. */
@@ -938,21 +1032,32 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 		issues.add(`nodes[${nodes.findIndex((node) => node.id === id)}]`, 'CYCLE', 'This node is on a cycle; a workflow runs forward only', { nodeId: id });
 	}
 
+	const entries = nodes.filter((node) => node.type === CLEANUP_ENTRY_TYPE);
+	for (const extra of entries.slice(1)) issues.add(`nodes[${nodes.indexOf(extra)}]`, 'CLEANUP_MULTIPLE', 'A workflow has at most one clean-up', { nodeId: extra.id });
+	const entry = entries[0];
+	const cleanup = entry ? reachedFrom(valid, entry.id) : new Set<string>();
 	const root = triggers[0];
-	if (root) {
-		const reached = new Set<string>([root.id]);
-		const stack = [root.id];
-		while (stack.length > 0) {
-			const at = stack.pop();
-			for (const edge of valid) {
-				if (edge.from === at && !reached.has(edge.to)) {
-					reached.add(edge.to);
-					stack.push(edge.to);
-				}
-			}
+	const main = root ? reachedFrom(valid, root.id) : new Set<string>();
+	valid.forEach((edge) => {
+		const index = edges.indexOf(edge);
+		if (entry && edge.to === entry.id) {
+			issues.add(`edges[${index}].to`, 'CLEANUP_NOT_ROOT', 'Nothing leads into the clean-up: it starts on its own when the run fails or is cancelled', { edgeId: edge.id, nodeId: entry.id });
+			return;
 		}
+		// ⚠ THE TWO GRAPHS NEVER MEET. A main step after a clean-up step would run after the end;
+		// a clean-up step after a main step would run while the run still holds its sessions.
+		const crosses = (main.has(edge.from) && !cleanup.has(edge.from) && cleanup.has(edge.to)) || (cleanup.has(edge.from) && !main.has(edge.from) && main.has(edge.to));
+		if (crosses) issues.add(`edges[${index}]`, 'CLEANUP_CROSSES', 'No edge joins the clean-up to the rest of the workflow: the clean-up runs only after the run has ended', { edgeId: edge.id });
+	});
+	nodes.forEach((node, index) => {
+		if (!cleanup.has(node.id) || node.id === entry?.id) return;
+		const refusal = cleanupKindRefusal(node.type);
+		if (refusal && !isTriggerType(node.type)) issues.add(`nodes[${index}].type`, 'CLEANUP_KIND', refusal, { nodeId: node.id });
+	});
+
+	if (root) {
 		nodes.forEach((node, index) => {
-			if (!reached.has(node.id) && !isTriggerType(node.type)) issues.add(`nodes[${index}]`, 'ORPHAN', 'Nothing leads to this node from the trigger', { nodeId: node.id });
+			if (!main.has(node.id) && !cleanup.has(node.id) && !isTriggerType(node.type)) issues.add(`nodes[${index}]`, 'ORPHAN', 'Nothing leads to this node from the trigger', { nodeId: node.id });
 		});
 	}
 }
@@ -960,6 +1065,7 @@ function checkGraph(definition: WorkflowDefinition, issues: Issues): void {
 function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 	const inputKeys = new Set(definition.inputs.map((input) => input.key));
 	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
+	const cleanup = cleanupNodeIds(definition);
 	definition.nodes.forEach((node, index) => {
 		const spec = WORKFLOW_NODE_TYPES[node.type];
 		if (!spec) return;
@@ -977,13 +1083,25 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 					if (root === 'inputs' && first !== undefined && !inputKeys.has(first)) {
 						issues.add(`${path}.${name}`, 'TEMPLATE_UNKNOWN_INPUT', `No input ${first}`, at);
 					}
-					if (root === 'nodes' && first !== undefined && !ancestors.has(first)) {
+					// A clean-up step may read any step of the run it cleans up after, as well as the
+					// clean-up steps before it; whether that step ran is for the template to find out.
+					if (root === 'nodes' && first !== undefined && !ancestors.has(first) && !(cleanup.has(node.id) && byId.has(first) && !cleanup.has(first))) {
 						issues.add(`${path}.${name}`, 'TEMPLATE_UNKNOWN_NODE', `${first} does not run before this node`, at);
+					}
+					if (root === 'end' && !cleanup.has(node.id)) {
+						issues.add(`${path}.${name}`, 'TEMPLATE_END_OUTSIDE_CLEANUP', 'Only a clean-up step reads end: how the run ended is known only after it has', at);
+					} else if (root === 'end' && (segments.length !== 2 || !(CLEANUP_END_KEYS as readonly string[]).includes(first ?? ''))) {
+						issues.add(`${path}.${name}`, 'TEMPLATE_UNKNOWN_END', `end has ${CLEANUP_END_KEYS.join(', ')}`, at);
 					}
 				}
 			}
 		}
-		if (spec.session || (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId === undefined)) {
+		if (cleanup.has(node.id)) {
+			// No session reaches a clean-up (CLEANUP_KIND says so for the session kinds), so a command names its host.
+			if (node.type === 'host.exec' && node.config.hostId === undefined) {
+				issues.add(`${path}.hostId`, 'CLEANUP_HOST_REQUIRED', 'A clean-up command names its host (hostId): the run gives its sessions back before the clean-up starts', at);
+			}
+		} else if (spec.session || (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId === undefined)) {
 			const named = node.config.session;
 			const resolved = sessionNodeOf(definition, node);
 			if (typeof named === 'string' && (byId.get(named)?.type !== 'session.pick' || !ancestors.has(named))) {

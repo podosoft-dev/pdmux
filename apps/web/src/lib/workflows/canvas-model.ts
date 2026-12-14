@@ -4,7 +4,7 @@
  * itself owns (selection, measured size) is carried over by id so a rebuild does not
  * deselect or re-measure anything.
  */
-import { edgeConditions, isTriggerType, type WorkflowDefinition } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, cleanupNodeIds, edgeConditions, isTriggerType, type WorkflowDefinition } from "@pdmux/core";
 import type { Edge, Node } from "@xyflow/svelte";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { IssueIndex } from "./graph";
@@ -19,6 +19,10 @@ export type WorkflowNodeData = {
   typeLabel: string;
   summary: string;
   trigger: boolean;
+  /** Nothing leads into it: the trigger, or the clean-up's entry. */
+  root?: boolean;
+  /** A node of the clean-up graph, which runs after the run ended. */
+  cleanup?: boolean;
   problems: number;
   /** A run's step status, when the canvas shows a run; absent while editing. */
   status?: string;
@@ -48,6 +52,8 @@ export type WorkflowEdgeData = {
   problems: number;
   /** How the line runs at right angles between the cards where they are; absent, the library's curve. */
   route?: EdgeRoute;
+  /** A line inside the clean-up graph: a step put on it is one of the clean-up's kinds. */
+  cleanup?: boolean;
 };
 
 export type WorkflowFlowNode = Node<WorkflowNodeData, "workflow">;
@@ -64,6 +70,7 @@ export function toFlowNodes(
   locale = "en",
 ): WorkflowFlowNode[] {
   const before = new Map(previous.map((node) => [node.id, node] as const));
+  const cleanup = cleanupNodeIds(definition);
   return definition.nodes.map((node) => {
     const old = before.get(node.id);
     const mark = statuses?.get(node.id);
@@ -84,6 +91,8 @@ export function toFlowNodes(
         typeLabel: typeLabel(node.type, copy),
         summary: nodeSummary(node, copy, locale),
         trigger: isTriggerType(node.type),
+        ...(isTriggerType(node.type) || node.type === CLEANUP_ENTRY_TYPE ? { root: true } : {}),
+        ...(cleanup.has(node.id) ? { cleanup: true } : {}),
         problems: issues.byNode.get(node.id)?.length ?? 0,
         ...(statuses ? { run: true } : {}),
         ...(mark?.status ? { status: mark.status } : {}),
@@ -99,6 +108,7 @@ export function toFlowEdges(definition: WorkflowDefinition, issues: IssueIndex, 
   const before = new Map(previous.map((edge) => [edge.id, edge] as const));
   const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
   const routes = routeEdges(definition);
+  const cleanup = cleanupNodeIds(definition);
   return definition.edges.map((edge) => {
     const source = byId.get(edge.from);
     const route = routes.get(edge.id);
@@ -114,6 +124,7 @@ export function toFlowEdges(definition: WorkflowDefinition, issues: IssueIndex, 
         conditions: (source ? edgeConditions(source) : [edge.when]).map((id) => ({ id, label: edgeConditionLabel(source, id, copy, locale) })),
         problems: issues.byEdge.get(edge.id)?.length ?? 0,
         ...(route ? { route } : {}),
+        ...(cleanup.has(edge.from) ? { cleanup: true } : {}),
       },
     };
   });

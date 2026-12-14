@@ -424,6 +424,16 @@ session or starts a program there (`agent.start`, `agent.prompt`, `agent.answer`
 without it the tool answers with a dry run naming the session, what is carried over and what runs
 again, and `retryWith`. Any other step continues at once. Its refusals are the REST route's.
 
+A definition may carry a clean-up ([WORKFLOWS.md](WORKFLOWS.md) §5.3): one `cleanup.start` entry
+with nothing leading into it, and after it only `host.exec` (with its `hostId`), `http.request`,
+`notify`, `condition` and `delay`, reading how the run ended as `{{ end.status }}`, `end.code`,
+`end.message` and `end.nodeId`. `workflow_create` and `workflow_update` say so in their definition's
+description. `workflow_run_get` and `workflow_runs_list` return the clean-up's outcome as
+`cleanup.status` beside the run's own `status`, which the clean-up never changes, and its steps
+with `cleanup: true`. No tool stops a clean-up; it ends at its time limit, or a person stops it on
+the run's page. Once one ran, `workflow_step_retry` is refused with `CLEANUP_RAN` and the run is
+continued instead.
+
 `workflow_run_cancel` takes an optional `interrupt` that overrides the workflow's `onCancel` for
 that cancel, as the REST cancel does: with it, the AI CLI's turn in each session the run held is
 stopped after the run is cancelled; the CLI is not closed ([WORKFLOWS.md](WORKFLOWS.md) §5.1).

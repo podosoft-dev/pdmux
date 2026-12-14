@@ -2,29 +2,41 @@
   /**
    * The node types, grouped, from the registry in `@pdmux/core`. Used by "Add node" and
    * by the "+" on an edge; `triggers` is off on an edge, since nothing leads into one.
+   *
+   * `cleanup` offers the clean-up's entry, which a workflow has at most once and which
+   * nothing leads into either. `only` narrows the list to the kinds that may follow where
+   * the step goes: after a clean-up step, the few a clean-up runs, with a line saying why.
    */
-  import { isTriggerType } from "@pdmux/core";
+  import { CLEANUP_ENTRY_TYPE, isTriggerType } from "@pdmux/core";
   import { Button } from "#lib/components/ui/button/index.js";
   import { getI18n } from "#lib/i18n/index.js";
   import { NODE_TYPE_ORDER } from "../graph";
   import { nodeIcon } from "../node-icons";
   import { paletteGroup, typeLabel } from "../node-form";
 
-  let { triggers = true, onPick }: { triggers?: boolean; onPick: (type: string) => void } = $props();
+  let {
+    triggers = true,
+    cleanup = false,
+    only = null,
+    onPick,
+  }: { triggers?: boolean; cleanup?: boolean; only?: readonly string[] | null; onPick: (type: string) => void } = $props();
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
-  const GROUPS = ["triggers", "session", "agent", "host", "issues", "flow"] as const;
+  const GROUPS = ["triggers", "session", "agent", "host", "issues", "flow", "cleanup"] as const;
+  function offered(type: string): boolean {
+    if (only) return only.includes(type);
+    if (type === CLEANUP_ENTRY_TYPE) return cleanup;
+    return triggers || !isTriggerType(type);
+  }
   const groups = $derived(
-    GROUPS.filter((group) => triggers || group !== "triggers").map((group) => ({
-      group,
-      types: NODE_TYPE_ORDER.filter((type) => paletteGroup(type) === group && (triggers || !isTriggerType(type))),
-    })),
+    GROUPS.map((group) => ({ group, types: NODE_TYPE_ORDER.filter((type) => paletteGroup(type) === group && offered(type)) })).filter(({ types }) => types.length > 0),
   );
 </script>
 
 <!-- `grid-cols-1` lets the column shrink to the popover: an `auto` track grows to the
      longest description, which then ran past the edge instead of truncating. -->
-<div class="grid grid-cols-1 gap-2" data-testid="workflow-palette">
+<div class="grid grid-cols-1 gap-2" data-testid="workflow-palette" data-only={only ? "cleanup" : undefined}>
+  {#if only}<p class="text-muted-foreground px-2 pt-1 text-xs" data-testid="workflow-palette-cleanup-note">{copy.editor.cleanupOnly}</p>{/if}
   {#each groups as { group, types } (group)}
     <div class="grid grid-cols-1 gap-0.5">
       <p class="text-muted-foreground px-2 pt-1 text-xs font-medium">{copy.editor.groups[group]}</p>

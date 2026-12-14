@@ -17,6 +17,11 @@
   links as one when the two halves put together are a file: hovering either row underlines both
   and a click opens it once. The halves are asked about as before, and ordinary wrapped text asks
   for nothing extra.
+- A workflow can have a clean-up: a `cleanup.start` entry and a few steps after it (a command, an
+  HTTP request, a notice, a condition, a delay) that run in the same run after it failed or was
+  cancelled, reading how it ended as `end.*`. The run's status stays as it ended; the clean-up has
+  its own outcome, its own group on the run's page, a time limit (5 minutes by default, 30 at
+  most) and a stop button (`POST /workflows/runs/:runId/cleanup/stop`).
 - A run that ended can be continued from one of its steps, on its page, through
   `POST /workflows/runs/:runId/continue` and with the MCP tool `workflow_run_continue`. It makes a
   new run of the old run's definition and inputs: the steps that finished before the chosen one

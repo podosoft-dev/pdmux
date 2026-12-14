@@ -122,6 +122,12 @@ export interface WorkflowRunInterrupt {
   sessionKey: string;
   outcome: string;
 }
+/**
+ * A run's clean-up (the workflow's `cleanup.start` graph): `none` when none ran, `running`,
+ * then how it ended. `cancelled`: a person stopped it.
+ */
+export type WorkflowCleanupStatus = "none" | "running" | "succeeded" | "failed" | "cancelled" | "timed-out";
+
 /** What started a run. `continue`: a person continued an ended run from one of its steps. */
 export type WorkflowTrigger = "manual" | "schedule" | "webhook" | "event" | "continue";
 
@@ -227,6 +233,17 @@ export class WorkflowRun {
 
   @Column({ type: "varchar", length: 64, nullable: true })
   continuedFromNodeId!: string | null;
+
+  /**
+   * The clean-up that runs after the run ended failed or cancelled. The run's `status` is its
+   * end and never changes for the clean-up; this says how the clean-up went.
+   */
+  @Column({ type: "varchar", length: 16, default: "none" })
+  cleanupStatus!: WorkflowCleanupStatus;
+
+  /** When a running clean-up is stopped as `timed-out`. */
+  @Column({ type: "timestamptz", nullable: true })
+  cleanupDeadlineAt!: Date | null;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;
@@ -340,6 +357,10 @@ export class WorkflowStep {
   /** On a step this run took over from the run it continues, without running it: that run's id. */
   @Column({ type: "uuid", nullable: true })
   carriedFromRunId!: string | null;
+
+  /** A step of the clean-up, which runs after the run has ended, not of the run's main graph. */
+  @Column({ type: "boolean", default: false })
+  cleanup!: boolean;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;

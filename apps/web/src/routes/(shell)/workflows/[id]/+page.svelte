@@ -16,7 +16,7 @@
   import { page } from "$app/state";
   import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
+  import { CLEANUP_ENTRY_TYPE, SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
   import { toast } from "svelte-sonner";
   import HistoryIcon from "@lucide/svelte/icons/history";
   import PenLineIcon from "@lucide/svelte/icons/pen-line";
@@ -49,7 +49,7 @@
   import WorkflowRuns from "#lib/workflows/components/workflow-runs.svelte";
   import WorkflowSettings from "#lib/workflows/components/workflow-settings.svelte";
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
-  import { addNode, autoLayout, connect, insertBetween, layoutIfCrowded, moveNodes, positionAfter, removeEdges, removeNodes, setEdgeCondition, type NodeWords, type Point } from "#lib/workflows/graph.js";
+  import { addNode, autoLayout, canAddCleanup, cleanupEntryPosition, connect, insertBetween, kindsAfter, layoutIfCrowded, moveNodes, positionAfter, removeEdges, removeNodes, setEdgeCondition, type NodeWords, type Point } from "#lib/workflows/graph.js";
   import { issueText } from "#lib/workflows/node-form.js";
   import type { WorkflowDetail } from "#lib/workflows/types.js";
   import { workflowError } from "#lib/workflows/wording.js";
@@ -142,11 +142,26 @@
     return { approve: copy.sheet.defaultApprove, reject: copy.sheet.defaultReject, yes: copy.sheet.defaultJudgeYes, no: copy.sheet.defaultJudgeNo };
   }
 
+  /**
+   * What "Add node" offers: the clean-up's entry while the workflow has none; after a selected
+   * clean-up step, only the kinds a clean-up runs.
+   */
+  const addAfter = $derived(editor.selected && editor.node(editor.selected) ? editor.selected : undefined);
+  const addKinds = $derived(kindsAfter(editor.draft, addAfter));
+  const addCleanup = $derived(canAddCleanup(editor.draft));
+
+  function addPosition(type: string, after: string | undefined): Point {
+    if (type === CLEANUP_ENTRY_TYPE) return cleanupEntryPosition(editor.draft);
+    if (after) return positionAfter(editor.draft, after);
+    const last = editor.draft.nodes.at(-1);
+    return { x: last ? last.position.x + 64 : 0, y: last ? last.position.y + 96 : 0 };
+  }
+
   function add(type: string): void {
     paletteOpen = false;
-    const after = editor.selected && editor.node(editor.selected) ? editor.selected : undefined;
-    const last = editor.draft.nodes.at(-1);
-    const position: Point = after ? positionAfter(editor.draft, after) : { x: last ? last.position.x + 64 : 0, y: last ? last.position.y + 96 : 0 };
+    // The clean-up's entry follows nothing: it starts its own group to the right of the graph.
+    const after = type === CLEANUP_ENTRY_TYPE ? undefined : addAfter;
+    const position = addPosition(type, after);
     const { definition, id } = addNode(editor.draft, type, { position, words: newNodeWords(), ...(after ? { after } : {}) });
     change(layoutIfCrowded(definition));
     select(id);
@@ -418,7 +433,7 @@
       {/snippet}
     </Popover.Trigger>
     <Popover.Content align="start" class="w-72 p-1 max-h-[min(60dvh,var(--bits-popover-content-available-height))] overflow-y-auto" data-testid="workflow-add-node-menu">
-      <NodePalette onPick={add} />
+      <NodePalette cleanup={addCleanup && !addKinds} only={addKinds} onPick={add} />
     </Popover.Content>
   </Popover.Root>
   <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.editor.tidy} title={copy.editor.tidy} onclick={tidy} data-testid="workflow-tidy"><WandSparklesIcon class="size-4" aria-hidden="true" /></Button>

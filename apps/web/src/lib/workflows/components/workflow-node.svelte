@@ -36,6 +36,8 @@
     data.problems > 0 || tone === "bad" ? "border-destructive" : selected ? "border-primary ring-primary/30 ring-2" : tone === "active" ? "border-primary" : "border-border",
     tone === "active" && !selected && "ring-primary/20 ring-2",
     data.trigger && "border-t-primary border-t-4",
+    // The clean-up is its own group: its cards are drawn dashed, without a colour of their own.
+    data.cleanup && "border-dashed",
     data.run && !onRun && "opacity-60",
     data.carried && "opacity-70",
   ]}
@@ -46,8 +48,9 @@
   data-status={data.status}
   data-changed={data.changed ? "true" : undefined}
   data-carried={data.carried ? "true" : undefined}
+  data-cleanup={data.cleanup ? "true" : undefined}
 >
-  {#if !data.trigger}<Handle type="target" position={Position.Top} class="!bg-muted-foreground !size-2.5" />{/if}
+  {#if !(data.root ?? data.trigger)}<Handle type="target" position={Position.Top} class="!bg-muted-foreground !size-2.5" />{/if}
   <div class="flex min-w-0 items-center gap-2">
     <Icon class="text-muted-foreground size-4 shrink-0" />
     <span class="min-w-0 flex-1 truncate text-ui font-medium" title={data.title}>{data.title}</span>

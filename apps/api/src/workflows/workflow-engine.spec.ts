@@ -26,7 +26,7 @@ import type { ObservedNotice } from "../notifications/notice-subject";
 import { ProductLogger } from "../logging/product-logger";
 import { PdmuxNotices, type PdmuxNotice } from "../notifications/pdmux-notices";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
-import { approvalDecided, EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, requiredTier, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
+import { approvalDecided, EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, requiredTier, WorkflowEngine, type EngineDependencies, type WorkflowNotice } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { nodeActs, stepActs } from "./run-acts";
 import { readVerdict } from "./judge";
@@ -3119,5 +3119,237 @@ describe("[TC-PDFLOW-079] a continued run is an ordinary run: limits, permission
     await h.answer(2, { exitCode: 1 });
     await Bun.sleep(20);
     expect(sent.map((notice) => notice.event)).toEqual(["workflow.run.started", "workflow.step.failed", "workflow.run.failed"]);
+  });
+});
+
+/**
+ * Build, then test, on a host; a clean-up resets the host and says so when the run fails or is
+ * cancelled. `reset` is the clean-up command's arguments; `entry` the clean-up's settings.
+ */
+function withCleanup(options: { entry?: Json; reset?: string[]; extra?: Json } = {}): Json {
+  return definition(
+    [
+      { id: "build", type: "host.exec", config: { hostId: HOST, command: "make" } },
+      { id: "tests", type: "host.exec", config: { hostId: HOST, command: "check" } },
+      { id: "clean", type: "cleanup.start", config: options.entry ?? {} },
+      { id: "reset", type: "host.exec", config: { hostId: HOST, command: "git", args: options.reset ?? ["reset", "{{ end.status }}", "{{ end.nodeId }}", "{{ nodes.build.output.stdout }}"] } },
+      { id: "said", type: "notify", config: { title: "Reset after {{ end.status }}", message: "{{ end.code }}: {{ end.message }}" } },
+    ],
+    [["start", "build"], ["build", "tests"], ["clean", "reset"], ["reset", "said"]],
+    options.extra ?? {},
+  );
+}
+
+/** A run of `withCleanup` that built `v1` and failed its tests; its clean-up has started. */
+async function failedWithCleanup(h: Harness, options: Parameters<typeof withCleanup>[0] = {}): Promise<{ workflowId: string; runId: string }> {
+  const made = await started(h, withCleanup(options));
+  await h.answer(0, { exitCode: 0, stdout: "v1" });
+  await h.answer(1, { exitCode: 1, stderr: "1 failed" });
+  return made;
+}
+
+describe("[TC-PDFLOW-083] a run's clean-up runs after it fails or is cancelled, inside the run, and leaves its end alone", () => {
+  it("runs its own steps after a failure, reading how the run ended, and records its own outcome", async () => {
+    const h = await harness();
+    const notes: WorkflowNotice[] = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => { notes.push(notice); } } });
+    const { runId } = await failedWithCleanup(h);
+    const ended = await h.run(runId);
+    expect(ended).toMatchObject({ status: "failed", cleanupStatus: "running" });
+    expect(ended.cleanupDeadlineAt?.getTime()).toBe(ended.finishedAt!.getTime() + 300_000);
+    let steps = await h.steps(runId);
+    // The entry records the end; the clean-up's command reads it and the build's output.
+    expect(steps.get("clean")).toMatchObject({ status: "succeeded", cleanup: true, output: { status: "failed", code: ended.code, nodeId: "tests" } });
+    expect(steps.get("reset")).toMatchObject({ status: "waiting", cleanup: true });
+    expect(steps.get("tests")?.cleanup).toBe(false);
+    expect(h.execs.at(-1)).toMatchObject({ command: "git", args: ["reset", "failed", "tests", "v1"] });
+
+    await h.answer(2, { exitCode: 0 });
+    const after = await h.run(runId);
+    // The run's end is as it was: status, code, message and time. The clean-up has its own word.
+    expect(after).toMatchObject({ status: "failed", code: ended.code, message: ended.message, cleanupStatus: "succeeded" });
+    expect(after.finishedAt?.getTime()).toBe(ended.finishedAt?.getTime());
+    steps = await h.steps(runId);
+    expect(steps.get("said")).toMatchObject({ status: "succeeded", cleanup: true });
+    expect(notes.map((note) => [note.title, note.message])).toEqual([["Reset after failed", `${ended.code}: ${ended.message}`]]);
+    expect(h.audits.filter((entry) => entry.action === "workflow.run.cleanup").map((entry) => entry.metadata)).toEqual([{ runId, outcome: "succeeded" }]);
+
+    const view = await h.service.getRun(ORG, runId);
+    expect(view.cleanup).toEqual({ status: "succeeded", deadlineAt: null });
+    expect(view.steps.filter((step) => step.cleanup).map((step) => step.nodeId).sort()).toEqual(["clean", "reset", "said"]);
+  });
+
+  it("never runs after a success, runs after a cancel only when asked to, and not for a run that never started", async () => {
+    const h = await harness();
+    const ok = await started(h, withCleanup());
+    await h.answer(0, { exitCode: 0, stdout: "v1" });
+    await h.answer(1, { exitCode: 0 });
+    expect(await h.run(ok.runId)).toMatchObject({ status: "succeeded", cleanupStatus: "none" });
+    expect((await h.steps(ok.runId)).has("clean")).toBe(false);
+
+    const failedOnly = await started(h, withCleanup({ entry: { when: "failed" }, reset: ["reset", "{{ end.status }}"] }));
+    await h.service.cancelRun(ORG, failedOnly.runId, OWNER);
+    await h.drain();
+    expect(await h.run(failedOnly.runId)).toMatchObject({ status: "cancelled", cleanupStatus: "none" });
+
+    const cancelled = await started(h, withCleanup({ entry: { when: "cancelled" }, reset: ["reset", "{{ end.status }}", "{{ end.code }}"] }));
+    const before = h.execs.length;
+    await h.service.cancelRun(ORG, cancelled.runId, OWNER);
+    await h.drain();
+    expect(await h.run(cancelled.runId)).toMatchObject({ status: "cancelled", cleanupStatus: "running" });
+    expect(h.execs.slice(before).map((exec) => exec.args)).toEqual([["reset", "cancelled", "CANCELLED"]]);
+
+    // Waiting for room behind the only run allowed, cancelled before it ever started: nothing to clean.
+    const limited = await started(h, withCleanup({ extra: { concurrency: { maxRuns: 1 } } }));
+    const queued = await h.service.runManual(ORG, limited.workflowId, OWNER, {});
+    await h.drain();
+    expect((await h.run(queued.id)).status).toBe("queued");
+    await h.service.cancelRun(ORG, queued.id, OWNER);
+    await h.drain();
+    expect(await h.run(queued.id)).toMatchObject({ status: "cancelled", cleanupStatus: "none" });
+  });
+});
+
+describe("[TC-PDFLOW-084] a clean-up that fails says so on its own, and the run's end and its notices are as before", () => {
+  it("fails the clean-up, not the run again, after the run's failure was announced", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const { runId } = await failedWithCleanup(h);
+    await Bun.sleep(20);
+    // The end is announced as for any run, before the clean-up does anything.
+    expect(sent.map((notice) => notice.event)).toEqual(["workflow.run.started", "workflow.step.failed", "workflow.run.failed"]);
+    const ended = await h.run(runId);
+    await h.answer(2, { exitCode: 128, stderr: "not a repository" });
+    await Bun.sleep(20);
+    expect(await h.run(runId)).toMatchObject({ status: "failed", code: ended.code, cleanupStatus: "failed" });
+    expect((await h.steps(runId)).get("reset")).toMatchObject({ status: "failed", cleanup: true });
+    expect((await h.steps(runId)).has("said")).toBe(false);
+    // The failed clean-up step is told like any failed step; the run is not announced a second time.
+    expect(sent.map((notice) => notice.event)).toEqual(["workflow.run.started", "workflow.step.failed", "workflow.run.failed", "workflow.step.failed"]);
+    expect(h.audits.filter((entry) => entry.action === "workflow.run.cleanup").map((entry) => entry.metadata)).toEqual([{ runId, outcome: "failed" }]);
+  });
+
+  it("a failure branch in the clean-up is followed as in any graph", async () => {
+    const h = await harness();
+    const raw = withCleanup() as { nodes: Json[]; edges: Json[] };
+    raw.nodes.push({ id: "fallback", type: "host.exec", position: at, config: { hostId: HOST, command: "rm", args: ["-rf", "build"] } });
+    raw.edges.push({ id: "f1", from: "reset", to: "fallback", when: "failure" });
+    const made = await started(h, raw);
+    await h.answer(0, { exitCode: 0, stdout: "v1" });
+    await h.answer(1, { exitCode: 1 });
+    await h.answer(2, { exitCode: 128 });
+    expect(h.execs.at(-1)).toMatchObject({ command: "rm" });
+    await h.answer(3, { exitCode: 0 });
+    expect(await h.run(made.runId)).toMatchObject({ status: "failed", cleanupStatus: "succeeded" });
+  });
+});
+
+describe("[TC-PDFLOW-085] a clean-up holds the run's place, has a time limit, and a person can stop it", () => {
+  it("holds the workflow's only run slot until it ends", async () => {
+    const h = await harness();
+    const { workflowId, runId } = await failedWithCleanup(h, { extra: { concurrency: { maxRuns: 1 } } });
+    const next = await h.service.runManual(ORG, workflowId, OWNER, {});
+    await h.drain();
+    expect((await h.run(next.id)).status, "a run started beside a clean-up").toBe("queued");
+    await h.answer(2, { exitCode: 0 });
+    expect((await h.run(runId)).cleanupStatus).toBe("succeeded");
+    expect((await h.run(next.id)).status).toBe("running");
+  });
+
+  it("keeps its workflow from being deleted, and a schedule's tick at the limit is skipped, while it runs", async () => {
+    const h = await harness();
+    const raw = withCleanup({ extra: { concurrency: { maxRuns: 1 } } }) as { nodes: Json[] };
+    raw.nodes[0] = { id: "start", type: "trigger.schedule", config: { cron: "*/5 * * * *" }, position: at };
+    const { workflowId, runId } = await started(h, raw);
+    await h.answer(0, { exitCode: 0, stdout: "v1" });
+    await h.answer(1, { exitCode: 1 });
+    expect(await h.run(runId)).toMatchObject({ status: "failed", cleanupStatus: "running" });
+    expect(await codeOf(h.service.remove(ORG, workflowId, OWNER)), "a workflow was deleted under its running clean-up").toBe("WORKFLOW_RUNNING");
+    const runs = (): Promise<number> => h.db.getRepository(WorkflowRun).count({ where: { workflowId } });
+    h.clock.now += 5 * 60_000;
+    await h.engine.start({ workflowId, scheduled: true });
+    await h.drain();
+    expect(await runs(), "a tick started a run beside a clean-up at the limit").toBe(1);
+    await h.answer(2, { exitCode: 0 });
+    await h.service.remove(ORG, workflowId, OWNER);
+  });
+
+  it("ends as timed out at its limit, cutting the step it was on short", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const { runId } = await failedWithCleanup(h, { entry: { timeoutSec: 30 } });
+    await h.pass(29_000);
+    expect((await h.run(runId)).cleanupStatus).toBe("running");
+    await h.pass(2_000);
+    expect(await h.run(runId)).toMatchObject({ status: "failed", cleanupStatus: "timed-out" });
+    expect((await h.steps(runId)).get("reset")).toMatchObject({ status: "cancelled", code: "CLEANUP_TIMED_OUT" });
+    await Bun.sleep(20);
+    expect(sent.map((notice) => notice.event).at(-1)).toBe("workflow.step.failed");
+    // The command's answer, arriving late, changes nothing.
+    await h.answer(2, { exitCode: 0 });
+    expect((await h.run(runId)).cleanupStatus).toBe("timed-out");
+    expect((await h.steps(runId)).has("said")).toBe(false);
+  });
+
+  it("is stopped by its owner or a fleet administrator, and only while it runs", async () => {
+    const h = await harness();
+    const { runId } = await failedWithCleanup(h);
+    expect(await codeOf(h.service.stopCleanup(ORG, runId, MEMBER))).toBe("WORKFLOW_FORBIDDEN");
+    const view = await h.service.stopCleanup(ORG, runId, OWNER);
+    expect(view).toMatchObject({ status: "failed", cleanup: { status: "cancelled", deadlineAt: null } });
+    expect((await h.steps(runId)).get("reset")).toMatchObject({ status: "cancelled", code: "CLEANUP_STOPPED" });
+    expect(await codeOf(h.service.stopCleanup(ORG, runId, OWNER))).toBe("CLEANUP_NOT_RUNNING");
+    await h.answer(2, { exitCode: 0 });
+    expect((await h.run(runId)).cleanupStatus).toBe("cancelled");
+  });
+});
+
+describe("[TC-PDFLOW-086] a clean-up survives a lost worker by the ordinary rules, and closes the run for good", () => {
+  it("moves on when its advance was lost, and times out when the limit passed while nothing ran", async () => {
+    const h = await harness();
+    const made = await started(h, withCleanup());
+    await h.answer(0, { exitCode: 0, stdout: "v1" });
+    // The worker dies once the end is written: the jobs it queued for the clean-up are lost.
+    const advance = h.engine.advance.bind(h.engine);
+    const lost = spyOn(h.engine, "advance").mockImplementation(async (payload) => {
+      if ((payload as { cleanup?: boolean }).cleanup !== true) await advance(payload);
+    });
+    await h.answer(1, { exitCode: 1 });
+    lost.mockRestore();
+    expect(await h.run(made.runId)).toMatchObject({ status: "failed", cleanupStatus: "running" });
+    expect(h.execs).toHaveLength(2);
+    h.jobs.splice(0);
+    h.clock.now += 61_000;
+    await h.engine.sweep();
+    await h.drain();
+    // The sweeper found the clean-up with nothing in flight and moved it on, end and all.
+    expect(h.execs.at(-1)).toMatchObject({ command: "git", args: ["reset", "failed", "tests", "v1"] });
+
+    const late = await started(h, withCleanup({ entry: { timeoutSec: 60 } }));
+    await h.answer(3, { exitCode: 0, stdout: "v2" });
+    await h.answer(4, { exitCode: 1 });
+    h.jobs.splice(0);
+    h.clock.now += 120_000;
+    await h.engine.sweep();
+    await h.drain();
+    expect(await h.run(late.runId)).toMatchObject({ status: "failed", cleanupStatus: "timed-out" });
+  });
+
+  it("is not retried in place once its clean-up ran, and is continued only after the clean-up ended, without it", async () => {
+    const h = await harness();
+    const { runId } = await failedWithCleanup(h);
+    const tests = (await h.steps(runId)).get("tests")!;
+    const revision = (await h.run(runId)).revision;
+    expect(await codeOf(h.service.continueRun(ORG, runId, OWNER, { nodeId: "tests" }))).toBe("CLEANUP_RUNNING");
+    await h.answer(2, { exitCode: 0 });
+    expect(await codeOf(h.service.retryStep(ORG, runId, tests.id, OWNER, (await h.run(runId)).revision))).toBe("CLEANUP_RAN");
+    expect(revision).toBeLessThan((await h.run(runId)).revision);
+
+    const view = await h.service.continueRun(ORG, runId, OWNER, { nodeId: "tests" });
+    await h.drain();
+    const steps = await h.steps(view.id);
+    expect([...steps.keys()].sort()).toEqual(["build", "start", "tests"]);
+    expect(await h.run(view.id)).toMatchObject({ status: "running", cleanupStatus: "none" });
+    expect(await codeOf(h.service.continueRun(ORG, runId, OWNER, { nodeId: "reset" }))).toBe("CONTINUE_FROM_CLEANUP");
   });
 });

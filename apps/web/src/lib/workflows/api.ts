@@ -42,6 +42,8 @@ export const workflowsApi = {
    */
   continueRun: async (runId: string, nodeId: string, confirm: boolean): Promise<WorkflowRunView> =>
     (await api.post<{ run: WorkflowRunView }>(`${runPath(runId)}/continue`, { nodeId, ...(confirm ? { confirm } : {}) })).run,
+  /** Stops the clean-up running after the run ended; the run's own end stays as it was. */
+  stopCleanup: async (runId: string): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/cleanup/stop`, {})).run,
   /** A change to a step still ahead; the answer is the run as it is after it. */
   editRun: async (runId: string, revision: number, edit: WorkflowRunEdit): Promise<{ run: WorkflowRunDetail; nodeId: string }> =>
     api.post<{ run: WorkflowRunDetail; nodeId: string }>(`${runPath(runId)}/edits`, { revision, ...edit }),

@@ -6,7 +6,7 @@ import { agentStartIssues, asksBeforeNothing, parseWorkflow, resolveInputs, step
 
 import { AppException } from "../common/app-exception";
 import type { ContinuePreview, WorkflowEngine } from "./workflow-engine";
-import type { Workflow, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { mayAnswerApproval } from "./approval-access";
 
 /** The largest webhook body a run keeps; the web proxy refuses more before it gets here. */
@@ -82,6 +82,11 @@ export interface RunView {
    * run's, on a run's own detail; null there when that run is no longer kept.
    */
   continuedFrom: { runId: string; nodeId: string; createdAt?: string | null } | null;
+  /**
+   * The clean-up after the run ended failed or cancelled: `none` when none ran, `running`
+   * until `deadlineAt`, then how it went. `status` above stays the run's own end.
+   */
+  cleanup: { status: WorkflowCleanupStatus; deadlineAt: string | null };
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -105,6 +110,8 @@ export interface StepView {
   started: boolean;
   /** On a step this run took over from the run it continues, without running it: that run's id. */
   carriedFromRunId: string | null;
+  /** A step of the clean-up, which ran after the run ended. */
+  cleanup: boolean;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -176,6 +183,7 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>): RunView 
     ownerName: run.ownerName,
     startedByName: run.startedByName,
     continuedFrom: run.continuedFromRunId ? { runId: run.continuedFromRunId, nodeId: run.continuedFromNodeId ?? "" } : null,
+    cleanup: { status: run.cleanupStatus ?? "none", deadlineAt: run.cleanupStatus === "running" ? (run.cleanupDeadlineAt?.toISOString() ?? null) : null },
     createdAt: run.createdAt.toISOString(),
     startedAt: run.startedAt?.toISOString() ?? null,
     finishedAt: run.finishedAt?.toISOString() ?? null,
@@ -199,6 +207,7 @@ function stepView(step: WorkflowStep): StepView {
     decision: step.decision,
     started: stepHasStarted(step),
     carriedFromRunId: step.carriedFromRunId ?? null,
+    cleanup: step.cleanup === true,
     createdAt: step.createdAt.toISOString(),
     startedAt: step.startedAt?.toISOString() ?? null,
     finishedAt: step.finishedAt?.toISOString() ?? null,
@@ -216,7 +225,7 @@ function stepView(step: WorkflowStep): StepView {
 export class WorkflowsService {
   constructor(
     private readonly repos: WorkflowRepositories,
-    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep">,
+    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep">,
     private readonly now: () => number = Date.now,
     /** The programs a scope can start (`AiProgramsService.catalog`); absent, starts are not checked. */
     private readonly programs?: (organizationId: string) => Promise<readonly ProgramCaps[]>,
@@ -291,7 +300,8 @@ export class WorkflowsService {
   async remove(organizationId: string, id: string, actor: WorkflowActor): Promise<{ id: string; name: string }> {
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
-    const open = await this.repos.runs.findOne({ where: { workflowId: id, status: In([...OPEN_RUNS]) } });
+    // A clean-up still running is open too: it may be acting on a host after its run ended.
+    const open = await this.repos.runs.findOne({ where: [{ workflowId: id, status: In([...OPEN_RUNS]) }, { workflowId: id, cleanupStatus: "running" }] });
     if (open) throw new AppException("WORKFLOW_RUNNING", "Cancel this workflow's open runs before deleting it", 409);
     await this.schedule({ ...workflow, enabled: false }, null);
     await this.repos.workflows.delete({ id });
@@ -432,6 +442,12 @@ export class WorkflowsService {
     const run = await this.mayChange(organizationId, runId, actor);
     if (!OPEN_RUNS.includes(run.status)) throw new AppException("RUN_FINISHED", "This run has already finished", 409, { revision: run.revision });
     return runView(await this.engine.cancel(run, actor, revision, interrupt), new Map());
+  }
+
+  /** Stops a run's clean-up while it runs; the run's own end stays as it was. */
+  async stopCleanup(organizationId: string, runId: string, actor: WorkflowActor): Promise<RunDetail> {
+    await this.engine.stopCleanup(await this.mayChange(organizationId, runId, actor));
+    return this.getRun(organizationId, runId);
   }
 
   /**

@@ -5,6 +5,7 @@ import { getMetadataArgsStorage } from "typeorm";
 import { AddWorkflows1792600000000 } from "../migrations/1792600000000-AddWorkflows";
 import { AddWorkflowRunStartedViaKey1792660000000 } from "../migrations/1792660000000-AddWorkflowRunStartedViaKey";
 import { AddWorkflowRunContinue1792710000000 } from "../migrations/1792710000000-AddWorkflowRunContinue";
+import { AddWorkflowRunCleanup1792720000000 } from "../migrations/1792720000000-AddWorkflowRunCleanup";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 
 function recordingRunner(queries: string[]): QueryRunner {
@@ -80,6 +81,29 @@ describe("workflow migration", () => {
       'ALTER TABLE "workflow_steps" DROP COLUMN "carriedFromRunId"',
       'ALTER TABLE "workflow_runs" DROP COLUMN "continuedFromNodeId"',
       'ALTER TABLE "workflow_runs" DROP COLUMN "continuedFromRunId"',
+    ]);
+  });
+
+  it("[TC-PDFLOW-082] adds a run's clean-up outcome and deadline and marks clean-up steps, with defaults for every existing row", async () => {
+    const up: string[] = [];
+    await new AddWorkflowRunCleanup1792720000000().up(recordingRunner(up));
+    // Every existing run had no clean-up, and every existing step is of the main graph.
+    expect(up).toEqual([
+      `ALTER TABLE "workflow_runs" ADD COLUMN "cleanupStatus" varchar(16) NOT NULL DEFAULT 'none'`,
+      'ALTER TABLE "workflow_runs" ADD COLUMN "cleanupDeadlineAt" timestamptz',
+      'ALTER TABLE "workflow_steps" ADD COLUMN "cleanup" boolean NOT NULL DEFAULT false',
+    ]);
+    const column = (target: unknown, name: string): unknown => getMetadataArgsStorage().columns.find((entry) => entry.target === target && entry.propertyName === name)?.options;
+    expect(column(WorkflowRun, "cleanupStatus")).toMatchObject({ type: "varchar", length: 16, default: "none" });
+    expect(column(WorkflowRun, "cleanupDeadlineAt")).toMatchObject({ type: "timestamptz", nullable: true });
+    expect(column(WorkflowStep, "cleanup")).toMatchObject({ type: "boolean", default: false });
+
+    const down: string[] = [];
+    await new AddWorkflowRunCleanup1792720000000().down(recordingRunner(down));
+    expect(down).toEqual([
+      'ALTER TABLE "workflow_steps" DROP COLUMN "cleanup"',
+      'ALTER TABLE "workflow_runs" DROP COLUMN "cleanupDeadlineAt"',
+      'ALTER TABLE "workflow_runs" DROP COLUMN "cleanupStatus"',
     ]);
   });
 });

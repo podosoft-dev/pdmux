@@ -1765,7 +1765,11 @@
       "CONTINUE_BRANCH_OPEN": "Another step that did not finish would run too. Continue from a step before it.",
       "CONTINUE_REFERENCE_UNRESOLVED": "This step reads a value that run does not have.",
       "CONTINUE_CONFIRM_REQUIRED": "This step types into a session. Confirm it to continue.",
-      "LEASE_INTERVENED": "A person typed into the session since the run ended. Look at the terminal first."
+      "LEASE_INTERVENED": "A person typed into the session since the run ended. Look at the terminal first.",
+      "CLEANUP_RAN": "This run's clean-up already ran, so the step is not tried again here. Continue the run from the step instead.",
+      "CLEANUP_RUNNING": "This run's clean-up is still running. Wait for it to end, or stop it.",
+      "CLEANUP_NOT_RUNNING": "The clean-up is not running.",
+      "CONTINUE_FROM_CLEANUP": "A run is not continued from a clean-up step."
     },
     "gallery": {
       "title": "New workflow",
@@ -1871,7 +1875,8 @@
         "agent": "Coding CLI",
         "host": "Host",
         "flow": "Flow",
-        "issues": "Issues"
+        "issues": "Issues",
+        "cleanup": "Clean-up"
       },
       "insertHere": "Insert a node here",
       "deleteEdge": "Delete connection",
@@ -1898,7 +1903,8 @@
       "more": "More",
       "stateOn": "On",
       "stateOff": "Off",
-      "readOnlyChip": "Read only"
+      "readOnlyChip": "Read only",
+      "cleanupOnly": "After a clean-up step, only the steps a clean-up can run."
     },
     "sheet": {
       "name": "Name",
@@ -2083,12 +2089,21 @@
       "order": {
         "oldest": "Oldest first",
         "newest": "Newest first"
+      },
+      "when": {
+        "failed": "The run failed",
+        "cancelled": "The run was cancelled",
+        "both": "The run failed or was cancelled"
       }
     },
     "typeFields": {
       "agent.answer": {
         "text": "Text to type",
         "submit": "Press Enter after typing"
+      },
+      "cleanup.start": {
+        "when": "Runs after",
+        "timeoutSec": "Time limit for the whole clean-up (seconds)"
       }
     },
     "conditions": {
@@ -2183,6 +2198,10 @@
       "agent.judge": {
         "label": "Ask an AI to decide",
         "description": "Runs the Claude Code CLI once on a host, headless, and takes the answer it picks as the branch. The CLI must be installed and signed in there. Each run costs model usage."
+      },
+      "cleanup.start": {
+        "label": "Clean-up",
+        "description": "Runs its own steps after the run failed or was cancelled."
       }
     },
     "issues": {
@@ -2221,7 +2240,14 @@
       "ANSWER_CHOICE_AND_KEYS": "Give an option number or keys, not both.",
       "ANSWER_EMPTY": "Say how to answer: an option number, keys or text.",
       "ANSWER_CHOICES_TEXT": "Several questions are answered by number alone; leave the text out.",
-      "ANSWER_TOO_MANY_KEYS": "These option numbers press more than 32 keys, the most one answer can press."
+      "ANSWER_TOO_MANY_KEYS": "These option numbers press more than 32 keys, the most one answer can press.",
+      "CLEANUP_MULTIPLE": "A workflow has one clean-up at most.",
+      "CLEANUP_NOT_ROOT": "Nothing may lead into the clean-up.",
+      "CLEANUP_CROSSES": "A connection may not join the clean-up and the run's own steps.",
+      "CLEANUP_KIND": "A clean-up runs only commands, HTTP requests, notices, conditions and delays.",
+      "CLEANUP_HOST_REQUIRED": "A command in the clean-up names its host.",
+      "TEMPLATE_END_OUTSIDE_CLEANUP": "Only a clean-up step can read how the run ended (end).",
+      "TEMPLATE_UNKNOWN_END": "How the run ended has status, code, message and nodeId only."
     },
     "settings": {
       "general": "General",
@@ -2440,6 +2466,7 @@
       "continueRuns": "Runs again ({count}): {steps}.",
       "continueMore": "{steps} and {count} more",
       "continueSession": "This step types into {session} on {host}. A person may be using it.",
+      "continueCleanupRan": "This run's clean-up already ran. The new run does not undo what it did.",
       "continueNotReady": "Cannot continue from here: {steps} did not finish in this run.",
       "continueBranchOpen": "Cannot continue from here: {steps} did not finish and would run too. Continue from a step before it.",
       "continueUnresolved": "Cannot continue from here: this step reads {path}, which this run does not have.",
@@ -2452,7 +2479,22 @@
       "carried": "Carried",
       "carriedMark": "Carried over from the run this one continues; not run again",
       "carriedFrom": "Carried over from the run of {time}; not run again.",
-      "carriedFromGone": "Carried over from an earlier run; not run again."
+      "carriedFromGone": "Carried over from an earlier run; not run again.",
+      "cleanup": {
+        "title": "Clean-up",
+        "outcomes": {
+          "none": "None",
+          "running": "Running",
+          "succeeded": "Succeeded",
+          "failed": "Failed",
+          "cancelled": "Stopped",
+          "timed-out": "Ran out of time"
+        },
+        "stop": "Stop clean-up",
+        "stopTitle": "Stop the clean-up?",
+        "stopWarning": "Clean-up steps that have not started will not run, and a step in progress is stopped. The run's own result does not change.",
+        "stopped": "The clean-up was stopped."
+      }
     },
     "session": {
       "view": "View terminal",
@@ -3057,7 +3099,9 @@
     "mcp_tool_workflow_step_retry": "MCP retried a workflow step",
     "mcp_tool_workflow_step_skip": "MCP skipped a workflow step",
     "workflow_run_continue": "Continued a workflow run",
-    "mcp_tool_workflow_run_continue": "MCP continued a workflow run"
+    "mcp_tool_workflow_run_continue": "MCP continued a workflow run",
+    "workflow_run_cleanup": "A workflow run's clean-up ended",
+    "workflow_run_cleanup_stop": "Stopped a workflow run's clean-up"
   },
   "popups": {
     "close": "Close",

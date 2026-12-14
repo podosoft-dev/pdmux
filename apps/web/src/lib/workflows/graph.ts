@@ -10,7 +10,7 @@
  * Every function is pure: same definition in, new definition out, so each is tested
  * without a browser.
  */
-import { edgeConditions, isTriggerType, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowEdge, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, CLEANUP_STEP_TYPES, cleanupEntryOf, cleanupNodeIds, edgeConditions, isTriggerType, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowEdge, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
 import { COLUMN_GAP, layoutPositions, NODE_HEIGHT, NODE_WIDTH, ROW_GAP } from "./layout";
 import { storedScheduleConfig } from "./time";
 
@@ -118,8 +118,30 @@ export function addNode(definition: WorkflowDefinition, type: string, options: A
   const node: WorkflowNode = { id, type, config: defaultConfig(type, options.words), position: { x: Math.round(options.position.x), y: Math.round(options.position.y) } };
   let next: WorkflowDefinition = { ...definition, nodes: [...definition.nodes, node] };
   const parent = options.after ? definition.nodes.find((candidate) => candidate.id === options.after) : undefined;
-  if (parent && !isTriggerType(type)) next = connect(next, parent.id, id);
+  // Nothing leads into a trigger or into the clean-up's entry.
+  if (parent && !isTriggerType(type) && type !== CLEANUP_ENTRY_TYPE) next = connect(next, parent.id, id);
   return { definition: next, id };
+}
+
+/** Where a new clean-up entry goes: at the top, two column gaps right of every card, as the tidy-up puts it. */
+export function cleanupEntryPosition(definition: Pick<WorkflowDefinition, "nodes">): Point {
+  if (definition.nodes.length === 0) return { x: 0, y: 0 };
+  const right = Math.max(...definition.nodes.map((node) => node.position.x + NODE_WIDTH));
+  const top = Math.min(...definition.nodes.map((node) => node.position.y));
+  return { x: right + COLUMN_GAP * 2, y: top };
+}
+
+/** A workflow has at most one clean-up entry: the palette offers it until there is one. */
+export function canAddCleanup(definition: Pick<WorkflowDefinition, "nodes">): boolean {
+  return cleanupEntryOf(definition) === null;
+}
+
+/**
+ * The kinds a step added after `nodeId` may be: after a clean-up node, only the few a
+ * clean-up runs (the API refuses the rest); anywhere else, any (null).
+ */
+export function kindsAfter(definition: Pick<WorkflowDefinition, "nodes" | "edges">, nodeId: string | null | undefined): readonly string[] | null {
+  return nodeId && cleanupNodeIds(definition).has(nodeId) ? CLEANUP_STEP_TYPES : null;
 }
 
 /** Where a node added after `parent` goes: one rank below, beside any children it has. */
@@ -145,7 +167,7 @@ export function connect(definition: WorkflowDefinition, from: string, to: string
  */
 export function insertBetween(definition: WorkflowDefinition, edgeId: string, type: string, words?: NodeWords): { definition: WorkflowDefinition; id: string } | null {
   const edge = definition.edges.find((candidate) => candidate.id === edgeId);
-  if (!edge || isTriggerType(type)) return null;
+  if (!edge || isTriggerType(type) || type === CLEANUP_ENTRY_TYPE) return null;
   const from = definition.nodes.find((node) => node.id === edge.from);
   const to = definition.nodes.find((node) => node.id === edge.to);
   if (!from || !to) return null;

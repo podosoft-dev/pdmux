@@ -12,8 +12,15 @@
  * Lines run at right angles and turn only in the gaps between rows (`routeEdges`), so a
  * branch leaves its card, turns right in the gap below it, and goes down its own lane.
  * Every function is pure and judged on positions alone, without a browser.
+ *
+ * ⚠ THE CLEAN-UP IS A SECOND GRAPH, LAID OUT ON ITS OWN AND TO THE RIGHT OF THE FIRST. Its
+ * entry is a second root with no line into it, and no line joins the two graphs. Laid out as
+ * one graph, the entry took the first free column beside the main path, and the main graph's
+ * branches then ran their lanes around or through it. So each graph is placed alone, the
+ * clean-up starts a column gap past the main graph's last column, and a line routes around
+ * the cards of its own graph only.
  */
-import { edgeConditions, isTriggerType, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
+import { cleanupNodeIds, edgeConditions, isTriggerType, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
 
 /** The card the canvas draws. Layout and insertion place nodes by it. */
 export const NODE_WIDTH = 224;
@@ -157,9 +164,31 @@ export function mainPath(definition: WorkflowDefinition): string[] {
  * Every node's place: the main path down column 0, each other node in the first column
  * to the right whose lane is free from the row its first line arrives from down to its
  * own row (and on to where it rejoins the main path). The longest lanes are placed first,
- * so a card many branches end in (a "blocked" step) sits next to the main path.
+ * so a card many branches end in (a "blocked" step) sits next to the main path. A clean-up
+ * graph is placed the same way, on its own, starting two column gaps right of the rest.
  */
 export function layoutPositions(definition: WorkflowDefinition): Map<string, Point> {
+  const { main, cleanup } = splitCleanup(definition);
+  const positions = placeGraph(main);
+  if (cleanup.nodes.length === 0) return positions;
+  const right = Math.max(0, ...[...positions.values()].map((point) => point.x + NODE_WIDTH));
+  const offset = positions.size === 0 ? 0 : right + COLUMN_GAP * 2;
+  for (const [id, point] of placeGraph(cleanup)) positions.set(id, { x: point.x + offset, y: point.y });
+  return positions;
+}
+
+/** The main graph and the clean-up graph, each with only the edges inside it. */
+function splitCleanup(definition: WorkflowDefinition): { main: WorkflowDefinition; cleanup: WorkflowDefinition } {
+  const ids = cleanupNodeIds(definition);
+  const inside = (edge: WorkflowEdge): boolean => ids.has(edge.from) && ids.has(edge.to);
+  const outside = (edge: WorkflowEdge): boolean => !ids.has(edge.from) && !ids.has(edge.to);
+  return {
+    main: { ...definition, nodes: definition.nodes.filter((node) => !ids.has(node.id)), edges: definition.edges.filter(outside) },
+    cleanup: { ...definition, nodes: definition.nodes.filter((node) => ids.has(node.id)), edges: definition.edges.filter(inside) },
+  };
+}
+
+function placeGraph(definition: WorkflowDefinition): Map<string, Point> {
   const forward = forwardEdges(definition);
   const rank = ranksOf(definition, forward);
   const spine = mainPath(definition);
@@ -253,16 +282,19 @@ const MIN_DROP = 16;
 export function routeEdges(definition: WorkflowDefinition): Map<string, EdgeRoute> {
   const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
   const rects = new Map(definition.nodes.map((node) => [node.id, rectOf(node)] as const));
+  // A line goes around the cards of its own graph: the main graph's detours stay left of the clean-up.
+  const cleanup = cleanupNodeIds(definition);
   const routes = new Map<string, EdgeRoute>();
   for (const edge of definition.edges) {
     const source = byId.get(edge.from);
     const target = byId.get(edge.to);
     if (!source || !target || source === target) continue;
+    const ownGraph = cleanup.has(source.id);
     const from = { x: source.position.x + NODE_WIDTH / 2, y: source.position.y + NODE_HEIGHT };
     const to = { x: target.position.x + NODE_WIDTH / 2, y: target.position.y };
     const drop = to.y - from.y;
     if (drop < MIN_DROP) continue;
-    const obstacles = [...rects.entries()].filter(([id]) => id !== source.id && id !== target.id).map(([, rect]) => rect);
+    const obstacles = [...rects.entries()].filter(([id]) => id !== source.id && id !== target.id && cleanup.has(id) === ownGraph).map(([, rect]) => rect);
     const below = from.y + Math.min(ROW_GAP / 2, drop / 2);
     const above = to.y - Math.min(ROW_GAP / 2, drop / 2);
     const candidates: EdgeRoute[] = [];

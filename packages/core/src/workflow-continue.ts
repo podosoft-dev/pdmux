@@ -16,10 +16,14 @@
  * is refused (`BRANCH_OPEN`) rather than run without being asked for. Continuing from a
  * step before both runs them.
  *
+ * ⚠ THE CLEAN-UP IS NOT CARRIED. Its steps ran after the old run ended, for that end; the new
+ * run has a clean-up of its own if it ends that way too. A run does not continue from a
+ * clean-up step (`NODE_IN_CLEANUP`).
+ *
  * ⚠ PURE ON PURPOSE, like `workflowFrontier`: the engine refuses with it before anything
  * is written, and the run screen says what will be carried and what runs again from it.
  */
-import { isTriggerType, nodeTemplateTexts, sessionNodeOf, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowNode } from './workflow-definition.js';
+import { cleanupNodeIds, isTriggerType, nodeTemplateTexts, sessionNodeOf, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowNode } from './workflow-definition.js';
 import { takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
 import { renderTemplate, type TemplateContext } from './workflow-template.js';
 
@@ -32,7 +36,7 @@ export interface ContinueSourceStep {
 	output?: Record<string, unknown> | null;
 }
 
-export type ContinueRefusal = 'NODE_NOT_FOUND' | 'NODE_IS_TRIGGER' | 'NODE_NOT_READY' | 'BRANCH_OPEN' | 'REFERENCE_UNRESOLVED';
+export type ContinueRefusal = 'NODE_NOT_FOUND' | 'NODE_IS_TRIGGER' | 'NODE_IN_CLEANUP' | 'NODE_NOT_READY' | 'BRANCH_OPEN' | 'REFERENCE_UNRESOLVED';
 
 export type ContinuePlan =
 	| {
@@ -128,6 +132,8 @@ export function planRunContinue(
 	const start = definition.nodes.find((node) => node.id === startNodeId);
 	if (!start) return { ok: false, code: 'NODE_NOT_FOUND', message: `No step ${startNodeId} in this run` };
 	if (isTriggerType(start.type)) return { ok: false, code: 'NODE_IS_TRIGGER', message: 'A run does not continue from its trigger; start a new run instead' };
+	const cleanup = cleanupNodeIds(definition);
+	if (cleanup.has(start.id)) return { ok: false, code: 'NODE_IN_CLEANUP', message: 'A run does not continue from its clean-up; continue from a step before the end instead' };
 
 	const again = downstream(definition, start.id);
 	const byNode = new Map(run.steps.map((step) => [step.nodeId, step] as const));
@@ -141,7 +147,7 @@ export function planRunContinue(
 			continue;
 		}
 		const step = byNode.get(node.id);
-		if (again.has(node.id) || !step || !carries(definition, node, step)) continue;
+		if (again.has(node.id) || cleanup.has(node.id) || !step || !carries(definition, node, step)) continue;
 		carried.push(node.id);
 		states.set(node.id, { phase: phaseOf(step.status), branch: step.branch ?? null });
 		nodes[node.id] = { output: step.output ?? {} };
