@@ -85,7 +85,7 @@ describe("[TC-PDHOST-030][TC-PDHOST-026][TC-PDCOORD-026] published migration upg
     // the comparison still proves every existing row survived unchanged.
     async function snapshot(seeded: string[] = []): Promise<unknown> {
       return source.query(`SELECT jsonb_build_object(
-        'hosts', (SELECT jsonb_agg(to_jsonb(h) - 'connectorCapabilities' - 'aiPrograms' - 'accountLabels' ORDER BY h.id) FROM hosts h),
+        'hosts', (SELECT jsonb_agg(to_jsonb(h) - 'connectorCapabilities' - 'aiPrograms' - 'accountLabels' - 'hookState' ORDER BY h.id) FROM hosts h),
         'services', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM host_services s),
         'tokens', (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM agent_tokens t),
         'layouts', (SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM user_layouts l),
@@ -162,6 +162,11 @@ describe("[TC-PDHOST-030][TC-PDHOST-026][TC-PDCOORD-026] published migration upg
       expect(host.aiPrograms).toBeNull();
       // …and nobody has named an account on it yet.
       expect(host.accountLabels).toEqual({});
+      // …and no agent has said whether its CLIs' hooks are in place: unknown (NULL), not
+      // "absent". The column is left out of the snapshot above, so it is pinned here, for
+      // every row the upgrade carried over.
+      expect(host.hookState).toBeNull();
+      expect(await count(`SELECT count(*) FROM hosts WHERE "hookState" IS NOT NULL`)).toBe(0);
       // Transfer counters must retain values beyond PostgreSQL's 32-bit integer range.
       const transfer = await runtime.getRepository(FileTransfer).save({
         id: "00000000-0000-4000-8000-000000000002", userId: "podokit", organizationId: "podokit",

@@ -137,7 +137,7 @@ const devAllowedHosts = (process.env.DEV_ALLOWED_HOSTS ?? fileEnv.DEV_ALLOWED_HO
   .filter((host) => host !== "");
 
 /** Icons the dependency scan does not reach from the shell's entry (see `optimizeDeps` below). */
-const LATE_ICONS = ["arrow-left-to-line", "brush-cleaning", "chevrons-down", "chevrons-up", "cog", "command", "corner-down-left", "corner-down-right", "delete", "fullscreen", "hand-helping", "hard-drive", "message-circle-question-mark", "pencil-line", "split", "square-dashed", "step-forward"];
+const LATE_ICONS = ["arrow-left-to-line", "brush-cleaning", "chevrons-down", "chevrons-up", "cog", "command", "corner-down-left", "corner-down-right", "delete", "fullscreen", "hand-helping", "hard-drive", "message-circle-question-mark", "pencil-line", "repeat", "split", "square-dashed", "step-forward"];
 /** The commit view's highlighter loads its languages on demand, so the scan never sees them. */
 const HIGHLIGHT_LANGUAGES = ["bash", "css", "diff", "go", "ini", "javascript", "json", "markdown", "python", "shell", "sql", "typescript", "xml", "yaml"];
 
