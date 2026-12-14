@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import { FILE_TRANSFER_CHUNK_BYTES } from "@pdmux/protocol";
 import { ISSUE_SAVE_LIMITS, type TrackedIssueDetail } from "@pdmux/core";
 import { AppException } from "../common/app-exception";
@@ -6,7 +7,7 @@ import type { ResolvedConnection } from "../http-connections/http-connections.se
 import { EgressError, type EgressRequest, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import { attachmentPolicy, ATTACHMENT_REDIRECTS_MAX, fetchAttachment, issueMarkdown, savedFolder, savedName, SAVED_NAME_MAX_BYTES } from "./issue-save";
 import { saveIssue, SaveSlots, saveSettings } from "./issue-save-step";
-import { SAVE_TIMEOUT_MESSAGE, transferWriter, writeFiles, type SaveTransfers } from "./issue-save-write";
+import { SAVE_TIMEOUT_MESSAGE, transferFingerprint, transferWriter, writeFiles, type SaveTransfers } from "./issue-save-write";
 import { TrackerFailure } from "./tracker";
 
 function conn(kind: "github" | "jira", base: string, overrides: Partial<ResolvedConnection> = {}): ResolvedConnection {
@@ -346,34 +347,70 @@ describe("[TC-PDFLOW-234] at most the limit and one byte are read, and no declar
 
 const OWNER = { userId: "u1", organizationId: "o1", hostId: "h1" };
 
-/** A transfer service that records what it was asked and answers like the real one for a fresh folder. */
-function fakeTransfers(options: { conflict?: boolean; state?: string[] } = {}): { api: SaveTransfers; calls: string[]; chunks: Array<{ entry: string; offset: number; size: number }>; manifest: Array<{ path: string; size: number; fingerprint: string }> } {
+/**
+ * A transfer service that records what it was asked and answers like the real one for a fresh folder. ⚠ Like the agent, it does
+ * not make a folder for a file: a file whose folder was not committed as a directory entry first fails with FILES_TRANSFER_IO.
+ */
+function fakeTransfers(options: { conflict?: boolean; state?: string[] } = {}): { api: SaveTransfers; calls: string[]; chunks: Array<{ entry: string; offset: number; size: number }>; manifest: Array<{ path: string; kind: string; size: number; fingerprint: string }> } {
   const calls: string[] = [];
   const chunks: Array<{ entry: string; offset: number; size: number }> = [];
-  const manifest: Array<{ path: string; size: number; fingerprint: string }> = [];
+  const manifest: Array<{ id: string; path: string; kind: string; size: number; fingerprint: string }> = [];
+  const made = new Set<string>();
+  const hashes = new Map<string, string[]>();
+  const sha = (data: Uint8Array | string): string => createHash("sha256").update(data).digest("hex");
   const states = [...(options.state ?? ["queued", "running"])];
+  const entryOf = (id: string) => manifest.find((item) => item.id === id);
+  const parentMade = (path: string): boolean => {
+    const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    return folder === "" || made.has(folder);
+  };
   const api = {
     create: async () => void calls.push("create"),
-    manifest: async (_owner: unknown, _id: string, items: Array<{ path: string; size: number; fingerprint: string }>) => { calls.push("manifest"); manifest.push(...items); },
+    manifest: async (_owner: unknown, _id: string, items: Array<{ id: string; path: string; kind: string; size: number; fingerprint: string }>) => { calls.push("manifest"); manifest.push(...items); },
     control: async (_owner: unknown, _id: string, action: string) => void calls.push(action),
     get: async () => ({ state: states.length > 1 ? states.shift() : states[0] }),
     chunk: async (_owner: unknown, _id: string, entry: string, offset: number, _digest: string, data: Uint8Array) => {
       if (options.conflict) throw new AppException("FILES_TRANSFER_CONFLICT", "x", 409);
+      const item = entryOf(entry);
+      if (!item || !parentMade(item.path)) throw new AppException("FILES_TRANSFER_IO", "the folder is not there", 500);
+      // Like the agent: the chunk's digest is of its bytes, and the file's, kept for the commit, is of those digests.
+      if (_digest !== sha(data)) throw new AppException("FILES_TRANSFER_DIGEST", "the chunk digest is wrong", 400);
+      if (data.byteLength > 0) hashes.set(entry, [...(hashes.get(entry) ?? []), _digest]);
       calls.push("chunk");
       chunks.push({ entry, offset, size: data.byteLength });
     },
-    commit: async () => void calls.push("commit"),
+    commit: async (_owner: unknown, _id: string, entry: string) => {
+      const item = entryOf(entry);
+      if (item?.kind === "directory") made.add(item.path);
+      else if (item && item.fingerprint !== sha((hashes.get(entry) ?? []).join(""))) throw new AppException("FILES_TRANSFER_DIGEST", "the file digest is wrong", 400);
+      calls.push(item?.kind === "directory" ? "folder" : "commit");
+    },
   };
   return { api: api as unknown as SaveTransfers, calls, chunks, manifest };
 }
 
 describe("[TC-PDFLOW-235] files are written through a file transfer: manifest with digests, chunks of at most 1 MiB, commit", () => {
+  it("fingerprints a file as the agent does: the digest of its chunks' digests, and the digest of nothing for an empty file", () => {
+    const sha = (data: Uint8Array | string): string => createHash("sha256").update(data).digest("hex");
+    const bytes = Buffer.alloc(FILE_TRANSFER_CHUNK_BYTES + 3, 7);
+    expect(transferFingerprint(bytes)).toBe(sha(sha(bytes.subarray(0, FILE_TRANSFER_CHUNK_BYTES)) + sha(bytes.subarray(FILE_TRANSFER_CHUNK_BYTES))));
+    expect(transferFingerprint(bytes)).not.toBe(sha(bytes));
+    expect(transferFingerprint(Buffer.alloc(0))).toBe(sha(""));
+  });
+
   it("creates, lists every file with its digest, starts, sends the chunks in order and commits each file", async () => {
     const fake = fakeTransfers();
     const big = Buffer.alloc(FILE_TRANSFER_CHUNK_BYTES * 2 + 10, 1);
     await writeFiles(fake.api, OWNER, "notes/x", [{ path: "issue.md", data: Buffer.from("hi") }, { path: "attachments/1-big.bin", data: big }, { path: "attachments/2-empty", data: Buffer.alloc(0) }], null, { aborted: false }, () => 1_800_000_000_000, async () => undefined);
-    expect(fake.calls.filter((call) => call !== "chunk")).toEqual(["create", "manifest", "start", "commit", "commit", "commit"]);
-    expect(fake.manifest.map((item) => [item.path, item.size, item.fingerprint.length])).toEqual([["issue.md", 2, 64], ["attachments/1-big.bin", big.length, 64], ["attachments/2-empty", 0, 64]]);
+    expect(fake.calls.filter((call) => call !== "chunk")).toEqual(["create", "manifest", "start", "folder", "folder", "commit", "commit", "commit"]);
+    // The folders come first, each as its own entry (the agent makes them with their parents); the files are named from the account's home.
+    expect(fake.manifest.map((item) => [item.path, item.kind, item.size, item.fingerprint.length])).toEqual([
+      ["notes/x", "directory", 0, 0],
+      ["notes/x/attachments", "directory", 0, 0],
+      ["notes/x/issue.md", "file", 2, 64],
+      ["notes/x/attachments/1-big.bin", "file", big.length, 64],
+      ["notes/x/attachments/2-empty", "file", 0, 64],
+    ]);
     expect(fake.chunks.map((chunk) => chunk.size)).toEqual([2, FILE_TRANSFER_CHUNK_BYTES, FILE_TRANSFER_CHUNK_BYTES, 10, 0]);
     expect(fake.chunks.every((chunk) => chunk.size <= FILE_TRANSFER_CHUNK_BYTES)).toBe(true);
   });
@@ -402,7 +439,7 @@ describe("[TC-PDFLOW-235] a save that runs out of time writes nothing more, and 
     let now = 100;
     const files = [{ path: "issue.md", data: Buffer.from("hi") }, { path: "attachments/1-a", data: Buffer.from("aa") }];
     // The first commit happens, then the clock passes the deadline: the second file is never started.
-    const api = { ...fake.api, commit: async () => { fake.calls.push("commit"); now = 2_000; } } as unknown as SaveTransfers;
+    const api = { ...fake.api, commit: async (owner: unknown, id: string, entry: string) => { await (fake.api.commit as unknown as (o: unknown, i: string, e: string) => Promise<void>)(owner, id, entry); if (fake.calls.at(-1) === "commit") now = 2_000; } } as unknown as SaveTransfers;
     const error = (await writeFiles(api, OWNER, "notes/x", files, 1_000, { aborted: false }, () => now, async () => undefined).catch((caught: unknown) => caught)) as TrackerFailure;
     expect(error.code).toBe("SAVE_TIMEOUT");
     expect(error.retry).toBe("never");

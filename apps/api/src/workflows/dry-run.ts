@@ -3,12 +3,15 @@
  * leaves and not sent (`docs/WORKFLOWS.md` §dry runs). The engine builds these for a dry run in
  * `WorkflowEngine.outward`, the one place a step reaches a connection or the notifier.
  *
- * ⚠ IT PROTECTS THE SERVICES PDMUX WRITES TO, AND THE FILES PDMUX ITSELF WOULD WRITE TO A HOST
- * (`issue.get` with `save`). It does not stop what runs on the host: sessions are still leased and
- * typed into, coding CLIs still run and `host.exec` still runs, and none of those leaves through here.
+ * ⚠ IT PROTECTS THE SERVICES PDMUX WRITES TO, THE FILES PDMUX ITSELF WOULD WRITE TO A HOST
+ * (`issue.get` with `save`) AND THE WORK CLAIMS OTHERS SEE AND ARE TOLD OF (`claim.set`,
+ * `claim.release`). It does not stop what runs on the host: sessions are still leased and typed
+ * into, coding CLIs still run and `host.exec` still runs, and none of those leaves through here.
  */
-import { cutText } from "@pdmux/core";
+import { claimRepoProblem, cutText } from "@pdmux/core";
 
+import { claimValue, type ClaimsService } from "../claims/claims.service";
+import { AppException } from "../common/app-exception";
 import type { EgressSender } from "../http-connections/http-egress";
 import type { IssueTrackerClient } from "../issue-trackers";
 import type { FileWriter } from "../issue-trackers/issue-save-write";
@@ -25,10 +28,14 @@ export const DRY_RUN_SENT_METHODS: readonly string[] = ["GET", "HEAD"];
  */
 export type WouldSend =
   | { kind: "http"; method: string; path: string; body?: string; truncated?: true }
-  | { kind: "issue"; key: string; addLabels: string[]; removeLabels: string[]; status: string | null; comment: string | null; truncated?: true }
+  | { kind: "issue"; key: string; addLabels: string[]; removeLabels: string[]; assignee: string | null; status: string | null; comment: string | null; truncated?: true }
   | { kind: "notify"; title: string; message: string; level: string; truncated?: true }
   /** Files a save would have written to a host: paths relative to the folder, sizes in bytes, and what it would have left out. */
-  | { kind: "save"; folder: string; files: Array<{ path: string; size: number }>; skipped: Array<{ name: string; reason: string }> };
+  | { kind: "save"; folder: string; files: Array<{ path: string; size: number }>; skipped: Array<{ name: string; reason: string }> }
+  /** A claim a set would have made, as it would have been stored. */
+  | { kind: "claim"; action: "set"; repo: string; issue: string | null; branch: string | null; paths: string[]; stage: string }
+  /** A release of the run's claims, on one repository or (null) all of them. */
+  | { kind: "claim"; action: "release"; repo: string | null };
 
 /**
  * A write that a dry run did not send. A step that knows it ends as a success that says so
@@ -96,6 +103,8 @@ export function dryTracker(client: IssueTrackerClient, options: DryRunOptions): 
         key: cutText(key, options.textMax),
         addLabels: [...change.addLabels],
         removeLabels: [...change.removeLabels],
+        // As the step names it: `@me` is the account the change would have gone as, not looked up.
+        assignee: change.assignee ?? null,
         status: change.status,
         comment: comment ? comment.text : null,
         ...(comment?.truncated ? { truncated: true as const } : {}),
@@ -133,4 +142,31 @@ export function dryFileWriter(options: DryRunOptions): FileWriter {
       files: files.map((file) => ({ path: file.path, size: file.data.length })),
       skipped: skipped.map((item) => ({ name: item.name, reason: item.reason })),
     });
+}
+
+/** The claims a run's steps reach: what `WorkflowEngine` needs of `ClaimsService`. */
+export type RunClaims = Pick<ClaimsService, "setForRun" | "check" | "current" | "releaseForRun">;
+
+/**
+ * Compares claims as the service answers and holds back every set and release: a dry run leaves no claim row and
+ * so tells nobody of an overlap (`claim.overlap`). A set is checked as a real one is (the lease, then the input) and
+ * refused with what it would have stored; a release with the repository it names.
+ */
+export function dryClaims(claims: RunClaims, options: DryRunOptions): RunClaims {
+  return {
+    check: (organizationId, input) => claims.check(organizationId, input),
+    current: (organizationId, ref) => claims.current(organizationId, ref),
+    setForRun: async (_organizationId, _ref, input, leaseSlotId) => {
+      if (leaseSlotId === null) throw new AppException("CLAIM_NO_LEASE", "The run no longer holds this session, so it cannot claim work for it.", 409);
+      const value = claimValue(input);
+      return refuse(options, { kind: "claim", action: "set", repo: value.repo, issue: value.issue, branch: value.branch, paths: value.paths, stage: value.stage });
+    },
+    releaseForRun: async (_organizationId, _ref, _leaseSlotId, repo) => {
+      if (repo !== undefined) {
+        const problem = claimRepoProblem(repo);
+        if (problem) throw new AppException(problem.code, problem.message, 400);
+      }
+      return refuse(options, { kind: "claim", action: "release", repo: repo?.trim() ?? null });
+    },
+  };
 }

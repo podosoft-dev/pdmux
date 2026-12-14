@@ -81,7 +81,8 @@ export class WorkClaim {
   @Column({ type: "varchar", length: 200 })
   repoKey!: string;
 
-  @Column({ type: "varchar", length: 64, nullable: true })
+  /** At most `CLAIM_LIMITS.issue` characters; widened from 64 by `WidenClaimIssue1792880000000`. */
+  @Column({ type: "varchar", length: 200, nullable: true })
   issue!: string | null;
 
   @Column({ type: "varchar", length: 200, nullable: true })

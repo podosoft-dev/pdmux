@@ -6,6 +6,7 @@
  * headers, and the egress sender that refuses private addresses unless the connection is
  * internal. A tracker client only chooses paths, and every value in a path is encoded.
  */
+import { cutText } from "../common/text-cut";
 import { connectionRequestUrl, ISSUE_RATE_LIMIT_WAIT_MAX_MS, type IssueFindOrder, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
@@ -109,7 +110,7 @@ export function refusal(json: unknown): string {
   if (typeof record.errors === "object" && record.errors !== null && !Array.isArray(record.errors)) {
     for (const [field, text] of Object.entries(record.errors)) if (typeof text === "string") parts.push(`${field}: ${text}`);
   }
-  return parts.join("; ").replace(/\s+/g, " ").slice(0, 300);
+  return cutText(parts.join("; ").replace(/\s+/g, " "), 300).text;
 }
 
 /** Time, so a test can wait without waiting. */

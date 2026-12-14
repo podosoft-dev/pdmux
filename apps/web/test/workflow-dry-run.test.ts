@@ -4,7 +4,9 @@ import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import RunStepDetail from "../src/lib/workflows/components/run-step-detail.svelte";
 import RunTimeline from "../src/lib/workflows/components/run-timeline.svelte";
-import { shownHeldBackKey, startedText, wouldSendCut, wouldSendOf, wouldSendRows } from "../src/lib/workflows/dry-run-view";
+import { heldBackWords, shownHeldBackKey, startedText, wouldSendCut, wouldSendOf, wouldSendRows } from "../src/lib/workflows/dry-run-view";
+import { savedOf } from "../src/lib/workflows/queue-text";
+import { claimLines } from "../src/lib/workflows/run-model";
 import type { WorkflowStepView } from "../src/lib/workflows/types";
 
 vi.mock("$app/state", () => ({ page: { data: { locale: "en", messages: english } } }));
@@ -41,7 +43,7 @@ const ISSUE = {
   status: null,
   comment: null,
   sent: false,
-  wouldSend: { kind: "issue", key: "acme/app#5", addLabels: ["working", "claimed"], removeLabels: [], status: null, comment: "Taking this one now" },
+  wouldSend: { kind: "issue", key: "acme/app#5", addLabels: ["working", "claimed"], removeLabels: [], assignee: "@me", status: null, comment: "Taking this one now" },
 };
 
 const NOTIFY = { title: "Deploy v2", sent: false, wouldSend: { kind: "notify", title: "Deploy v2", message: "It is v2", level: "warning", truncated: true } };
@@ -53,6 +55,8 @@ const SAVE = {
   url: "https://github.com/acme/app/issues/5",
   attachments: null,
   attachmentsOmitted: 0,
+  saved: { folder: "notes/anna", issuePath: "notes/anna/issue.md", issueCut: false, files: [{ name: "1-log.txt", path: "notes/anna/attachments/1-log.txt", size: 2048, mediaType: "text/plain" }], bytes: 2460 },
+  skipped: [{ name: "2-video.mp4", reason: "too-large" }],
   sent: false,
   wouldSend: {
     kind: "save",
@@ -88,6 +92,13 @@ describe("[TC-PDWEB-227] a step a dry run held back is read as held back, and no
     expect(Object.keys(SAVE).filter((key) => shownHeldBackKey(key, "save"))).toEqual(["key", "title", "url", "attachments", "attachmentsOmitted"]);
     expect(wouldSendOf({ ...SAVE, wouldSend: { kind: "save", files: [] } })).toBeNull();
   });
+
+  it("[TC-PDFLOW-342] a held-back save's would-be answer is not said as a save, and its rows are said once", () => {
+    // The same `saved` a real save keeps: said as saved there, and not here, where nothing was written.
+    expect(savedOf(SAVE)).toBeNull();
+    expect(savedOf({ ...SAVE, sent: undefined, wouldSend: undefined })).toMatchObject({ folder: "notes/anna", files: 1 });
+    expect(Object.keys(SAVE).filter((key) => shownHeldBackKey(key, "save"))).not.toContain("saved");
+  });
 });
 
 describe("[TC-PDWEB-228] what would have been sent reads as fields, not as a JSON line", () => {
@@ -103,7 +114,13 @@ describe("[TC-PDWEB-228] what would have been sent reads as fields, not as a JSO
     expect(wouldSendCut(wouldSendOf(HTTP)!, english.workflows)).toBeNull();
 
     const issue = wouldSendRows(wouldSendOf(ISSUE)!, english.workflows);
-    expect(issue.map((row) => [row.key, row.text])).toEqual([["issue", "acme/app#5"], ["addLabels", "working, claimed"], ["comment", "Taking this one now"]]);
+    expect(issue.map((row) => [row.key, row.text])).toEqual([["issue", "acme/app#5"], ["addLabels", "working, claimed"], ["assignee", "@me"], ["comment", "Taking this one now"]]);
+    expect(wouldSendRows(wouldSendOf(ISSUE)!, korean.workflows).find((row) => row.key === "assignee")?.label).toBe(korean.workflows.dryRun.rows.assignee);
+    // A change that leaves the assignee alone, and a step kept before the assignee was recorded, have no such row.
+    for (const assignee of [null, undefined]) {
+      const kept = wouldSendOf({ ...ISSUE, wouldSend: { ...ISSUE.wouldSend, assignee } })!;
+      expect(wouldSendRows(kept, english.workflows).map((row) => row.key)).toEqual(["issue", "addLabels", "comment"]);
+    }
     const notify = wouldSendRows(wouldSendOf(NOTIFY)!, korean.workflows);
     expect(notify.map((row) => [row.label, row.text])).toEqual([
       [korean.workflows.dryRun.rows.title, "Deploy v2"],
@@ -188,5 +205,36 @@ describe("[TC-PDWEB-230] starting a dry run asks the API for one, in both langua
     expect(english.workflows.dryRun.stillReal).toMatch(/coding CLIs run/);
     // Korean in plain words: no middle dot joining words.
     expect(JSON.stringify(korean.workflows.dryRun)).not.toContain("·");
+  });
+});
+
+describe("[TC-PDFLOW-345] a claim step a dry run held back says it set or released nothing, and what it would have", () => {
+  const SET = {
+    claimId: null, repo: "acme/app", issue: "PD-7", branch: null, paths: ["src/lib/**", "docs/**"], stage: "implement", created: null, changed: null, adopted: null,
+    overlaps: [{ claimId: "c7", repo: "acme/app", issue: "PD-3", branch: null, stage: "plan", session: "w7", host: "build-2", pairs: [{ mine: "src/lib/**", theirs: "src/**" }], truncated: false }],
+    overlapCount: 1,
+    sent: false,
+    wouldSend: { kind: "claim", action: "set", repo: "acme/app", issue: "PD-7", branch: null, paths: ["src/lib/**", "docs/**"], stage: "implement" },
+  };
+  const RELEASE = { released: [], kept: 0, sent: false, wouldSend: { kind: "claim", action: "release", repo: null } };
+
+  it("reads both, in both languages, and says the comparison it made, not a claim it did not set", () => {
+    const set = wouldSendOf(SET)!;
+    const release = wouldSendOf(RELEASE)!;
+    for (const catalogue of [english, korean]) {
+      const copy = catalogue.workflows as typeof english.workflows;
+      expect(heldBackWords(set, copy)).toEqual({ sentence: copy.dryRun.notClaimed, heading: copy.dryRun.wouldClaim });
+      expect(heldBackWords(release, copy)).toEqual({ sentence: copy.dryRun.notReleased, heading: copy.dryRun.wouldRelease });
+      expect(wouldSendRows(set, copy).map((row) => [row.key, row.text])).toEqual([["repo", "acme/app"], ["issue", "PD-7"], ["paths", "src/lib/**\ndocs/**"], ["stage", copy.values.stage.implement]]);
+      expect(wouldSendRows(release, copy)).toEqual([]);
+      const lines = claimLines("claim.set", SET, copy.claimRun, copy.values.stage);
+      // The overlap was read for real; "claimed" would be untrue.
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("w7");
+      expect(claimLines("claim.release", RELEASE, copy.claimRun, copy.values.stage)).toEqual([]);
+    }
+    // A real set still says it claimed.
+    expect(claimLines("claim.set", { ...SET, sent: undefined, wouldSend: undefined, adopted: false }, english.workflows.claimRun, english.workflows.values.stage)[0]).toContain("Claimed acme/app");
+    expect(wouldSendOf({ ...SET, wouldSend: { kind: "claim", action: "lock" } })).toBeNull();
   });
 });

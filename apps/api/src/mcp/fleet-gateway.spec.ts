@@ -783,6 +783,9 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
     expect(queue.service.listRuns.mock.calls[0]?.[1]).toMatchObject({ subject: "acme/app#5" });
     await queue.gateway.workflowRunsList({});
     expect(queue.service.listRuns.mock.calls[1]?.[1]).not.toHaveProperty("subject");
+    expect(queue.service.listRuns.mock.calls[0]?.[1]).not.toHaveProperty("includeDry");
+    await queue.gateway.workflowRunsList({ subject: "acme/app#5", includeDry: true });
+    expect(queue.service.listRuns.mock.calls[2]?.[1]).toMatchObject({ subject: "acme/app#5", includeDry: true });
     await queue.gateway.workflowRunStart(WORKFLOW, {}, { subject: { key: "OPS-7", url: "https://tracker.example/OPS-7" } });
     expect(queue.service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: false, subject: { key: "OPS-7", url: "https://tracker.example/OPS-7" } });
   });

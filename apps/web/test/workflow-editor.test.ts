@@ -1,4 +1,4 @@
-import { parseWorkflow, WORKFLOW_NODE_TYPES, WORKFLOW_SCHEMA, WORKFLOW_TRIGGER_EVENTS, type WorkflowDefinition } from "@pdmux/core";
+import { parseWorkflow, REPEAT_TYPE, WORKFLOW_NODE_TYPES, WORKFLOW_SCHEMA, WORKFLOW_TRIGGER_EVENTS, type WorkflowDefinition } from "@pdmux/core";
 import { DISPATCH_KEYS } from "@pdmux/protocol";
 import { describe, expect, it } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
@@ -19,7 +19,7 @@ import {
   setEdgeCondition,
 } from "../src/lib/workflows/graph";
 import { answerKeyNames, answerKeysOf, approvalLanguages, choicesOf, choicesText, conditionLabel, configWith, constraintText, edgeConditionLabel, fieldLabel, fieldMessages, grantsOf, issueText, nodeFields, nodeSummary, paletteGroup, permissionHint, programChoices, sessionChoices, translationOf, withField, withTranslation } from "../src/lib/workflows/node-form";
-import { COLUMN_GAP, edgePrimacy, mainPath, NODE_WIDTH, ROW_GAP, roundedPath, routeEdges, routePoints, type EdgeRoute } from "../src/lib/workflows/layout";
+import { boxesOf, COLUMN_GAP, edgePrimacy, FRAME_PAD, mainPath, NODE_WIDTH, ROW_GAP, roundedPath, routeEdges, routePoints, type EdgeRoute } from "../src/lib/workflows/layout";
 import { NODE_ICONS } from "../src/lib/workflows/node-icons";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
 import { storedScheduleConfig } from "../src/lib/workflows/time";
@@ -491,25 +491,32 @@ describe("[TC-PDFLOW-039] the tidy-up stands the main path in one column and bra
     ],
   );
   const placed = (definition: WorkflowDefinition): Map<string, { x: number; y: number }> => new Map(definition.nodes.map((node) => [node.id, node.position] as const));
-  /** Every route's segments that pass through a card other than the edge's own two. */
+  /**
+   * Every route's segments that pass through a card other than the edge's own two, measured on the
+   * boxes the canvas draws: a repeat group is its frame. A line outside a frame goes around the frame,
+   * not the cards in it, and a line inside goes around its frame's cards only; "again" is a mark on
+   * its step, never a line (WORKFLOWS.md §5.5).
+   */
   const crossings = (definition: WorkflowDefinition): string[] => {
     const routes = routeEdges(definition);
-    const at = placed(definition);
+    const boxes = boxesOf(definition);
+    const groupOf = new Map(definition.nodes.map((node) => [node.id, node.group] as const));
     const found: string[] = [];
     for (const edge of definition.edges) {
+      if (groupOf.get(edge.from) === edge.to) continue;
       const route = routes.get(edge.id);
-      const from = at.get(edge.from)!;
-      const to = at.get(edge.to)!;
+      const from = boxes.get(edge.from)!;
+      const to = boxes.get(edge.to)!;
       if (!route) {
         found.push(`${edge.from}->${edge.to} has no route`);
         continue;
       }
-      const points = routePoints(route, { x: from.x + NODE_WIDTH / 2, y: from.y + NODE_HEIGHT }, { x: to.x + NODE_WIDTH / 2, y: to.y });
-      for (const [id, card] of at) {
-        if (id === edge.from || id === edge.to) continue;
+      const points = routePoints(route, { x: from.x + from.width / 2, y: from.y + from.height }, { x: to.x + to.width / 2, y: to.y });
+      for (const [id, card] of boxes) {
+        if (id === edge.from || id === edge.to || groupOf.get(id) !== groupOf.get(edge.from)) continue;
         const hit = points.some((point, i) => i > 0
-          && Math.min(point.x, points[i - 1]!.x) < card.x + NODE_WIDTH && Math.max(point.x, points[i - 1]!.x) > card.x
-          && Math.min(point.y, points[i - 1]!.y) < card.y + NODE_HEIGHT && Math.max(point.y, points[i - 1]!.y) > card.y);
+          && Math.min(point.x, points[i - 1]!.x) < card.x + card.width && Math.max(point.x, points[i - 1]!.x) > card.x
+          && Math.min(point.y, points[i - 1]!.y) < card.y + card.height && Math.max(point.y, points[i - 1]!.y) > card.y);
         if (hit) found.push(`${edge.from}->${edge.to} through ${id}`);
       }
     }
@@ -571,7 +578,10 @@ describe("[TC-PDFLOW-039] the tidy-up stands the main path in one column and bra
     for (const templateId of WORKFLOW_TEMPLATE_IDS) {
       const definition = workflowTemplate(templateId, english.workflows.templates);
       const main = mainPath(definition);
-      for (const id of main) expect(placed(definition).get(id)!.x, `${templateId}: ${id}`).toBe(0);
+      // A repeat group on the path is a frame around cards in that column: it starts its padding to the left.
+      const frames = new Set(definition.nodes.filter((node) => node.type === REPEAT_TYPE).map((node) => node.id));
+      for (const id of main) expect(placed(definition).get(id)!.x, `${templateId}: ${id}`).toBe(frames.has(id) ? -FRAME_PAD : 0);
+      for (const node of definition.nodes) if (node.group && main.includes(node.group)) expect(node.position.x, `${templateId}: ${node.id}`).toBe(0);
       expect(crossings(definition), templateId).toEqual([]);
     }
   });
@@ -886,7 +896,7 @@ describe("[TC-PDWEB-241] the claim steps in the editor", () => {
 
   it("[TC-PDWEB-241] the length under a field is the claim rule, not the longer room its template has", () => {
     const limits = (type: string) => Object.fromEntries(nodeFields(type).map((spec) => [spec.name, constraintText(spec.field, english.workflows)]));
-    expect(limits("claim.set")).toMatchObject({ repo: "Up to 200 characters", issue: "Up to 64 characters", branch: "Up to 200 characters" });
+    expect(limits("claim.set")).toMatchObject({ repo: "Up to 200 characters", issue: "Up to 200 characters", branch: "Up to 200 characters" });
     expect(limits("claim.check").repo).toBe("Up to 200 characters");
     expect(limits("claim.release").repo).toBe("Up to 200 characters");
     // A field without a shorter value rule still names its own bound.

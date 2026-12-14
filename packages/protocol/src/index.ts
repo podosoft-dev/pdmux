@@ -1419,11 +1419,13 @@ export type LocalSession = z.infer<typeof localSessionSchema>;
 const localRepo = z.string().min(1).max(200);
 const localPattern = z.string().min(1).max(300);
 const localStage = z.string().min(1).max(32);
+/** An issue key: 200 characters, counted in code points as zod and the server both count them. */
+const localIssue = z.string().max(200);
 
 /** `claimSet`: say what this session is working on in a repository, or update it. */
 export const localClaimSetSchema = z.object({
 	repo: localRepo,
-	issue: z.string().max(64).optional(),
+	issue: localIssue.optional(),
 	branch: z.string().max(200).optional(),
 	paths: z.array(localPattern).max(50).default([]),
 	/** `plan`, `implement`, `review` or `merge`; the server decides. */
@@ -1475,7 +1477,7 @@ export type AgentLocalRequest = z.infer<typeof agentLocalRequestSchema>;
 export const localClaimSchema = z.object({
 	id: z.guid(),
 	repo: localRepo,
-	issue: z.string().max(64).nullable(),
+	issue: localIssue.nullable(),
 	branch: z.string().max(200).nullable(),
 	paths: z.array(localPattern).max(50),
 	stage: localStage,
@@ -1495,7 +1497,7 @@ export type LocalClaimPair = z.infer<typeof localClaimPairSchema>;
 /** Another session's claim that overlaps. */
 export const localClaimOverlapSchema = z.object({
 	claimId: z.guid(),
-	issue: z.string().max(64).nullable(),
+	issue: localIssue.nullable(),
 	branch: z.string().max(200).nullable(),
 	stage: localStage,
 	/** The owning session's name, or a workflow run's. */

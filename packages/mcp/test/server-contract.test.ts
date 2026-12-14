@@ -220,7 +220,7 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
         : null),
     workflowRunContinue: (runId, nodeId, confirm) =>
       note(`workflowRunContinue:${runId}:${nodeId}:${String(confirm)}`, { run: { id: "run-2", status: nodeId === "gated" ? "pending" : "queued", revision: 0, workflowId: "w-1" } }),
-    workflowRunsList: (filter) => note(`workflowRunsList${filter.subject ? `:${filter.subject}` : ""}`, { runs: [] }),
+    workflowRunsList: (filter) => note(`workflowRunsList${filter.subject ? `:${filter.subject}` : ""}${filter.includeDry ? "+dry" : ""}`, { runs: [] }),
     workflowRunGet: (runId) => note(`workflowRunGet:${runId}`, { id: runId }),
     workflowRunCancel: (runId, revision, interrupt) => note(`workflowRunCancel:${runId}:${String(revision)}:${String(interrupt)}`, {}),
     workflowRunPause: (runId) => note(`workflowRunPause:${runId}`, {}),
@@ -1092,7 +1092,9 @@ describe("[TC-PDMCP-130] the issue queue through the workflow tools", () => {
     await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "wf-1", subject: "OPS-7", subjectUrl: "https://tracker.example/OPS-7" } });
     await client.callTool({ name: "workflow_runs_list", arguments: {} });
     await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "wf-2" } });
-    expect(gateway.calls).toEqual(["workflowRunsList:acme/app#5", "workflowRunStart:wf-1:OPS-7|https://tracker.example/OPS-7", "workflowRunsList", "workflowRunStart:wf-2"]);
+    // Dry runs about the issue only when asked for (`TC-PDFLOW-430`).
+    await client.callTool({ name: "workflow_runs_list", arguments: { subject: "acme/app#5", includeDry: true } });
+    expect(gateway.calls).toEqual(["workflowRunsList:acme/app#5", "workflowRunStart:wf-1:OPS-7|https://tracker.example/OPS-7", "workflowRunsList", "workflowRunStart:wf-2", "workflowRunsList:acme/app#5+dry"]);
   });
 });
 

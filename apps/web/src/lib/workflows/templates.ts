@@ -6,12 +6,12 @@
  * after choosing one is a graph with no red on it. The words (name, prompt, approval
  * question) come from the catalogue, since they are what the person will read and edit.
  */
-import { WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, ISSUE_SKIP_DEFAULT, REPEAT_TYPE, TASK_TYPE, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
 import type { Messages } from "#lib/i18n/messages.js";
 import { autoLayout } from "./graph";
 import { storedScheduleConfig } from "./time";
 
-export const WORKFLOW_TEMPLATE_IDS = ["blank", "githubIssues", "jiraIssues", "issueToSession", "alertInvestigation", "scheduledCheck", "approveThenCommand"] as const;
+export const WORKFLOW_TEMPLATE_IDS = ["blank", "issueEndToEnd", "githubIssues", "jiraIssues", "issueToSession", "alertInvestigation", "scheduledCheck", "approveThenCommand"] as const;
 export type WorkflowTemplateId = (typeof WORKFLOW_TEMPLATE_IDS)[number];
 
 type Copy = Messages["workflows"]["templates"];
@@ -81,11 +81,94 @@ function issueQueue(copy: Copy, tracker: { name: string; connection: string; pro
   return build(tracker.name, nodes, edges, { concurrency: { maxRuns: 1 } });
 }
 
+/**
+ * One GitHub issue from finding it to a pull request, with no labels: the queue's own skip
+ * holds the issue while the run is open and passes over the ones this workflow tried.
+ *
+ * - The CLI starts in a mode that asks: a gallery template is saved by whoever picks it, and
+ *   only a fleet administrator may save `allowBypass` (WORKFLOWS.md §3.8, §6).
+ * - A pass ends in the `repeat` node, so both hand-overs hang off it, and each says why: a
+ *   blocked task what the CLI wrote, spent passes how many were used (§5.5).
+ * - The clean-up only comments: the lease, the claim and the grant end with the run.
+ * - In a dry run the save answers with the folder it would have used, so the task's prompt
+ *   reads the same as in a real run (§5.6).
+ */
+function issueEndToEnd(copy: Copy): WorkflowDefinition {
+  const words = copy.issueEndToEnd;
+  const connection = "github";
+  const nodes = [
+    node("start", "trigger.manual"),
+    node("find", "issue.find", { connection, project: "owner/repo", order: "oldest", skip: { ...ISSUE_SKIP_DEFAULT } }),
+    node("pick", "session.pick", { want: "shell", program: "claude" }),
+    node("read", "issue.get", { connection, issue: "{{ subject.key }}", attachments: true, session: "pick", save: { attachments: true } }),
+    node("claim", "claim.set", { session: "pick", repo: "github.com/owner/repo", issue: "{{ subject.key }}", branch: "pdmux/{{ nodes.find.output.number }}", stage: "implement" }),
+    node("launch", "agent.start", { session: "pick", program: "claude", permissionMode: "default" }),
+    node("tries", REPEAT_TYPE, { max: 3 }),
+    // A `session.tag` that shows the pass goes first in the pass, before the task, once that
+    // node exists; the issue's key shows by itself.
+    node("work", TASK_TYPE, {
+      session: "pick",
+      text: words.task,
+      result: "line",
+      outcomes: [{ name: "done", pattern: "^DONE\\b" }, { name: "blocked", pattern: "^BLOCKED\\b" }],
+    }, { group: "tries", timeoutMs: 7_200_000 }),
+    node("check", "session.check", {
+      session: "pick",
+      since: "work",
+      rules: [
+        { id: "tests", kind: "ran", tool: "Bash", command: "\\b(test|pytest)\\b", afterLastChange: true },
+        { id: "no-push", kind: "didNot", tool: "Bash", command: "\\bgit\\s+push\\b" },
+        { id: "branch", kind: "git", test: "branch", pattern: "^pdmux/" },
+        { id: "clean", kind: "git", test: "clean" },
+      ],
+    }, { group: "tries" }),
+    node("ask", "approval", {
+      session: "pick",
+      title: words.askTitle,
+      message: words.askMessage,
+      options: [{ id: "push", label: words.push, grants: ["push"] }, { id: "stop", label: words.stop }],
+      timeLimitMinutes: 60,
+    }),
+    node("ship", TASK_TYPE, { session: "pick", text: words.ship, result: "line", outcomes: [{ name: "pushed", pattern: "^https?://\\S+" }] }),
+    node("update", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.doneComment }),
+    node("stuck", "handoff", { message: words.stuck }),
+    node("spent", "handoff", { message: words.spent }),
+    node("cleanup", CLEANUP_ENTRY_TYPE, { when: "both" }),
+    node("note", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.stoppedComment }),
+  ];
+  const edge = (id: string, from: string, to: string, when: string): WorkflowDefinition["edges"][number] => ({ id, from, to, when });
+  const edges = [
+    edge("e1", "start", "find", "success"),
+    edge("e2", "find", "pick", "found"),
+    edge("e3", "pick", "read", "success"),
+    edge("e4", "read", "claim", "success"),
+    // An overlap is said on the home page and in the step; the work goes on (§3.11).
+    edge("e5", "claim", "launch", "clear"),
+    edge("e6", "claim", "launch", "overlap"),
+    edge("e7", "launch", "tries", "success"),
+    edge("e8", "work", "check", "done"),
+    // Again: a task that wrote no answer, or a check that found something missing.
+    edge("e9", "work", "tries", "no-result"),
+    edge("e10", "check", "tries", "fail"),
+    edge("e11", "tries", "ask", "done"),
+    edge("e12", "tries", "stuck", "blocked"),
+    edge("e13", "tries", "stuck", "no-record"),
+    edge("e14", "tries", "spent", "exhausted"),
+    edge("e15", "ask", "ship", "push"),
+    edge("e16", "ask", "stuck", "timeout"),
+    edge("e17", "ship", "update", "pushed"),
+    edge("e18", "cleanup", "note", "success"),
+  ];
+  return build(words.name, nodes, edges, { description: words.about });
+}
+
 /** The definition a template starts from, worded in the reader's language. */
 export function workflowTemplate(id: WorkflowTemplateId, copy: Copy): WorkflowDefinition {
   switch (id) {
     case "blank":
       return build(copy.blank.name, [node("start", "trigger.manual")], []);
+    case "issueEndToEnd":
+      return issueEndToEnd(copy);
     case "githubIssues":
       return issueQueue(copy, { name: copy.githubIssues.name, connection: "github", project: "owner/repo", doneStatus: "closed" });
     case "jiraIssues":

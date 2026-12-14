@@ -15,9 +15,10 @@ type Copy = Messages["workflows"];
 /** What a held-back step would have sent, as the engine keeps it. */
 export type WouldSendView =
   | { kind: "http"; method: string; path: string; body: string | null; truncated: boolean }
-  | { kind: "issue"; key: string; addLabels: string[]; removeLabels: string[]; status: string | null; comment: string | null; truncated: boolean }
+  | { kind: "issue"; key: string; addLabels: string[]; removeLabels: string[]; assignee: string | null; status: string | null; comment: string | null; truncated: boolean }
   | { kind: "notify"; title: string; message: string; level: string; truncated: boolean }
-  | { kind: "save"; folder: string; files: Array<{ path: string; size: number }>; skipped: Array<{ name: string; reason: IssueSaveSkipReason }>; truncated: boolean };
+  | { kind: "save"; folder: string; files: Array<{ path: string; size: number }>; skipped: Array<{ name: string; reason: IssueSaveSkipReason }>; truncated: boolean }
+  | { kind: "claim"; action: "set" | "release"; repo: string | null; issue: string | null; branch: string | null; paths: string[]; stage: string | null; truncated: boolean };
 
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
@@ -35,7 +36,7 @@ export function wouldSendOf(output: Record<string, unknown> | null): WouldSendVi
     }
     case "issue": {
       const key = text(kept.key);
-      return key === null ? null : { kind: "issue", key, addLabels: strings(kept.addLabels), removeLabels: strings(kept.removeLabels), status: text(kept.status), comment: text(kept.comment), truncated };
+      return key === null ? null : { kind: "issue", key, addLabels: strings(kept.addLabels), removeLabels: strings(kept.removeLabels), assignee: text(kept.assignee), status: text(kept.status), comment: text(kept.comment), truncated };
     }
     case "notify": {
       const title = text(kept.title);
@@ -54,6 +55,12 @@ export function wouldSendOf(output: Record<string, unknown> | null): WouldSendVi
       });
       return { kind: "save", folder, files, skipped, truncated };
     }
+    case "claim": {
+      if (kept.action !== "set" && kept.action !== "release") return null;
+      const repo = text(kept.repo);
+      if (kept.action === "set" && repo === null) return null;
+      return { kind: "claim", action: kept.action, repo, issue: text(kept.issue), branch: text(kept.branch), paths: strings(kept.paths), stage: text(kept.stage), truncated };
+    }
     default:
       return null;
   }
@@ -66,13 +73,18 @@ export function wouldSendOf(output: Record<string, unknown> | null): WouldSendVi
  * so its fields are shown as a read's are, and only what would have been written is in rows.
  */
 export function shownHeldBackKey(key: string, kind: WouldSendView["kind"]): boolean {
-  if (kind === "save") return key !== "sent" && key !== "wouldSend";
+  // `saved` and `skipped` hold what it would have saved, which the would-be rows already say.
+  if (kind === "save") return !["sent", "wouldSend", "saved", "skipped"].includes(key);
   return key === "connection";
 }
 
-/** The sentence and the heading of a held-back step: a save would have written to a host, the rest would have sent. */
+/** The sentence and the heading of a held-back step: a save would have written to a host, a claim step would have set or released, the rest would have sent. */
 export function heldBackWords(view: WouldSendView, copy: Copy): { sentence: string; heading: string } {
-  return view.kind === "save" ? { sentence: copy.dryRun.notSaved, heading: copy.dryRun.wouldSave } : { sentence: copy.dryRun.notSent, heading: copy.dryRun.wouldSend };
+  if (view.kind === "save") return { sentence: copy.dryRun.notSaved, heading: copy.dryRun.wouldSave };
+  if (view.kind === "claim") {
+    return view.action === "set" ? { sentence: copy.dryRun.notClaimed, heading: copy.dryRun.wouldClaim } : { sentence: copy.dryRun.notReleased, heading: copy.dryRun.wouldRelease };
+  }
+  return { sentence: copy.dryRun.notSent, heading: copy.dryRun.wouldSend };
 }
 
 /** One row of what would have been sent; `block` for text that wraps over lines of its own. */
@@ -109,6 +121,7 @@ export function wouldSendRows(view: WouldSendView, copy: Copy): WouldSendRow[] {
       add("issue", words.issue, view.key);
       add("addLabels", words.addLabels, view.addLabels.join(", "));
       add("removeLabels", words.removeLabels, view.removeLabels.join(", "));
+      add("assignee", words.assignee, view.assignee);
       add("status", words.status, view.status);
       add("comment", words.comment, view.comment, true);
       break;
@@ -121,6 +134,14 @@ export function wouldSendRows(view: WouldSendView, copy: Copy): WouldSendRow[] {
       add("folder", words.folder, view.folder);
       add("files", words.files, view.files.map((file) => `${file.path} (${humanSize(file.size)})`).join("\n"), true);
       add("left", words.left, view.skipped.map((item) => `${item.name}: ${fmt(copy.saved.reason[item.reason], { count: 1 })}`).join("\n"), true);
+      break;
+    case "claim":
+      // A release of every claim the run set names no repository: its sentence says it all.
+      add("repo", words.repo, view.repo);
+      add("issue", words.issue, view.issue);
+      add("branch", words.branch, view.branch);
+      add("paths", words.paths, view.paths.join("\n"), true);
+      add("stage", words.stage, view.stage === null ? null : ((copy.values.stage as Record<string, string>)[view.stage] ?? view.stage));
       break;
   }
   return rows;

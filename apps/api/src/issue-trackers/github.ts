@@ -161,7 +161,7 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
   return {
     async get(key: string, read: IssueRead): Promise<TrackedIssueDetail> {
       const parsed = parseIssueKey("github", key);
-      if (!parsed || parsed.kind !== "github") throw new TrackerFailure("ISSUE_KEY_INVALID", `${key.slice(0, 120)} is not a GitHub issue key (owner/repo#123)`, "never");
+      if (!parsed || parsed.kind !== "github") throw new TrackerFailure("ISSUE_KEY_INVALID", `${cutText(key, 120).text} is not a GitHub issue key (owner/repo#123)`, "never");
       const issuePath = `/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/issues/${parsed.number}`;
       const answer = await request({ method: "GET", path: issuePath });
       if (!isRecord(answer.json)) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "GitHub did not answer with an issue", "never", answer.status);
@@ -202,7 +202,7 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
 
     async update(key: string, change: IssueChange): Promise<IssueUpdateResult> {
       const parsed = parseIssueKey("github", key);
-      if (!parsed || parsed.kind !== "github") throw new TrackerFailure("ISSUE_KEY_INVALID", `${key.slice(0, 120)} is not a GitHub issue key (owner/repo#123)`, "never");
+      if (!parsed || parsed.kind !== "github") throw new TrackerFailure("ISSUE_KEY_INVALID", `${cutText(key, 120).text} is not a GitHub issue key (owner/repo#123)`, "never");
       if (change.status !== null && !(GITHUB_ISSUE_STATUSES as readonly string[]).includes(change.status)) {
         throw new TrackerFailure("ISSUE_STATUS_INVALID", `A GitHub issue's status is one of ${GITHUB_ISSUE_STATUSES.join(", ")}`, "never");
       }

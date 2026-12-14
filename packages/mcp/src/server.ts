@@ -987,7 +987,7 @@ function registerClaimTools(server: McpServer, gateway: PdmuxFleetGateway, tier:
         sessionId: SESSION_REF.sessionId,
         tmuxId: SESSION_REF.tmuxId,
         repo: CLAIM_REPO,
-        issue: z.string().min(1).max(64).optional().describe("The issue key, such as PD-42 or #42"),
+        issue: z.string().min(1).max(200).optional().describe("The issue key, such as PD-42 or owner/repo#42"),
         branch: z.string().min(1).max(200).optional(),
         paths: CLAIM_PATHS,
         stage: z.enum(CLAIM_STAGE_NAMES).describe("plan, implement, review or merge"),
@@ -1302,6 +1302,10 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
         workflowId: WORKFLOW_ID.optional(),
         status: z.enum(RUN_STATUSES).optional(),
         subject: z.string().min(1).max(200).optional().describe("An issue's exact key, such as owner/repo#12 or ABC-12"),
+        includeDry: z
+          .boolean()
+          .optional()
+          .describe("With subject: list the dry runs about the issue too. They are left out otherwise: a dry run is not a try at an issue. A list without subject always has them, each with dryRun true"),
         limit: z.number().int().min(1).max(200).default(20),
       },
     },
@@ -1404,7 +1408,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
           .boolean()
           .optional()
           .describe(
-            "Start a dry run, to test a workflow without touching the outside services pdmux writes to: issue.update, notify, and http.request other than GET or HEAD record on each step what they would have sent, and send nothing; issue.get with save reads the issue and its files and records what it would have saved, writing nothing to the host. " +
+            "Start a dry run, to test a workflow without touching the outside services pdmux writes to: issue.update, notify, and http.request other than GET or HEAD record on each step what they would have sent, and send nothing; issue.get with save reads the issue and its files and records what it would have saved, writing nothing to the host; claim.set and claim.release record the claim they would have set or released and change none, so nobody is told of an overlap (claim.check still compares). " +
               "Everything else is real: sessions are leased and typed into, coding CLIs run, host.exec runs, reads (issue.find, issue.get, GET) are sent, approvals ask a person. It protects outside services and the files pdmux itself would save to a host, not what runs on the host. A run stays as it started; continuing a dry run is dry.",
           ),
       },

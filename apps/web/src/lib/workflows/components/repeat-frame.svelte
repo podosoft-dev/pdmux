@@ -14,6 +14,7 @@
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { WorkflowFrameNode } from "../canvas-model";
+  import { headFitter } from "../frame-fit";
   import { stepTone } from "../run-model";
   import StepStatus from "./step-status.svelte";
 
@@ -28,20 +29,17 @@
   // The short form of the pass count, where the sentence does not fit: "2/3" says it with the sentence as its name.
   const short = $derived(data.pass ? `${data.pass.pass}/${data.pass.max}` : data.max === null ? "" : `≤${data.max}`);
 
-  // The head is one line and gives up room in a set order (ui-changes.md, the pane head): the status word folds
+  // The head is one line and gives up room in a set order, as a terminal pane's head does: the status word folds
   // to its icon (level 1), then the pass count to its short form (level 2), and only then does the name shorten, never below 4rem.
-  // The head is measured, not guessed: a level is kept while the name still shows whole.
+  // The head is measured, not guessed: a level is kept while the name still shows whole (`headFitter`).
   let head = $state<HTMLElement | null>(null);
   let nameEl = $state<HTMLElement | null>(null);
   let level = $state(0);
-  async function settle(): Promise<void> {
-    level = 0;
-    await tick();
-    while (level < 2 && nameEl && nameEl.scrollWidth > nameEl.clientWidth + 0.5) {
-      level += 1;
-      await tick();
-    }
-  }
+  const settle = headFitter({
+    set: (next) => (level = next),
+    overflows: () => nameEl !== null && nameEl.scrollWidth > nameEl.clientWidth + 0.5,
+    flush: tick,
+  });
   $effect(() => {
     void [data.title, passes, data.status, data.problems, copy];
     void settle();

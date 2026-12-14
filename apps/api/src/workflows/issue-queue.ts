@@ -14,6 +14,7 @@ import {
   type RunSubject,
   RUN_SUBJECT_KEY_MAX,
   RUN_SUBJECT_URL_MAX,
+  textLength,
 } from "@pdmux/core";
 
 import type { WorkflowRunStatus } from "./workflow.entity";
@@ -115,7 +116,17 @@ export class SkipReport {
 /** A subject as a run stores it: a key and a URL that fit their columns, or nothing. */
 export function cleanSubject(subject: { key?: unknown; url?: unknown } | null | undefined): RunSubject | null {
   const key = typeof subject?.key === "string" ? subject.key.trim() : "";
-  if (key === "" || key.length > RUN_SUBJECT_KEY_MAX) return null;
+  if (key === "" || textLength(key) > RUN_SUBJECT_KEY_MAX) return null;
   const url = typeof subject?.url === "string" && subject.url.length > 0 && subject.url.length <= RUN_SUBJECT_URL_MAX ? subject.url : null;
   return { key, url };
+}
+
+/**
+ * The text two runs about one issue take the same advisory lock by. ⚠ NO NUL IN IT: Postgres refuses a
+ * text parameter holding one ("invalid byte sequence for encoding UTF8: 0x00"), and every `issue.find` with a
+ * hold rule failed on a real database for that. The organisation id has no `|`, so the first one ends it.
+ * A NUL a tracker puts in a key is dropped, as a stored key has none.
+ */
+export function subjectLockKey(organizationId: string, key: string): string {
+  return `${organizationId}|${key.replaceAll("\u0000", "")}`;
 }

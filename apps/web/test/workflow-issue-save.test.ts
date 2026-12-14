@@ -4,6 +4,7 @@ import en from "../src/lib/i18n/catalogs/app/en.json";
 import ko from "../src/lib/i18n/catalogs/app/ko.json";
 import { configWith, nodeFields, saveOf, withSave } from "../src/lib/workflows/node-form";
 import { savedOf, savedSentence, skippedOf } from "../src/lib/workflows/queue-text";
+import { OUTPUT_TEXT_LIMIT, outputRows } from "../src/lib/workflows/step-output";
 
 const enCopy = en.workflows as never;
 const koCopy = ko.workflows as never;
@@ -60,6 +61,15 @@ describe("[TC-PDWEB-217] what a step saved and left out is said in a sentence, i
 
   it("says when issue.md was cut, says nothing about left-out files when none were, and reads nothing from a step that did not save", () => {
     expect(savedSentence(savedOf({ saved: { ...output.saved, issueCut: true }, skipped: [] })!, enCopy)).toContain("cut at its size limit");
+    // The count reads right at none, one and many, in both languages (it said "0 attached files" and "1 attached files").
+    const sentenceFor = (files: unknown[], copy: never, issueCut = false) => savedSentence(savedOf({ saved: { ...output.saved, files, issueCut }, skipped: [] })!, copy);
+    const file = { name: "1-a", path: "x/attachments/1-a", size: 1, mediaType: null };
+    expect(sentenceFor([], enCopy)).toBe("Saved to notes/run-1: issue.md.");
+    expect(sentenceFor([file], enCopy)).toBe("Saved to notes/run-1: issue.md and 1 attached file.");
+    expect(sentenceFor([file, file], enCopy)).toBe("Saved to notes/run-1: issue.md and 2 attached files.");
+    expect(sentenceFor([], enCopy, true)).toBe("Saved to notes/run-1: issue.md, cut at its size limit.");
+    expect(sentenceFor([], koCopy)).not.toContain("0");
+    expect(sentenceFor([file], koCopy)).toBe(ko.workflows.saved.doneOne.replace("{folder}", "notes/run-1"));
     expect(savedSentence(savedOf({ saved: output.saved, skipped: [] })!, enCopy)).not.toContain("Left out");
     expect(savedOf(null)).toBeNull();
     expect(savedOf({ key: "a/b#1" })).toBeNull();
@@ -78,5 +88,16 @@ describe("[TC-PDWEB-218] every reason and every new code has words in both langu
       expect((catalogue.fields as Record<string, string>).save).toBeTruthy();
     }
     expect(en.workflows.sheet.saveGate).toContain("same authority");
+  });
+});
+
+describe("[TC-PDWEB-217] a step's output rows", () => {
+  it("leaves out a key with nothing to show, and cuts long text between characters, not inside one", () => {
+    const rows = outputRows({ key: "a/b#1", skipped: [], labels: ["x"], note: "", gone: null, comments: [{ id: "1" }] });
+    expect(rows.map((row) => row.key)).toEqual(["key", "labels", "comments"]);
+    const emoji = "\u{1F600}".repeat(OUTPUT_TEXT_LIMIT + 1);
+    const [row] = outputRows({ text: emoji });
+    expect(row?.text).toBe(`${"\u{1F600}".repeat(OUTPUT_TEXT_LIMIT)}…`);
+    expect(row?.text).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
   });
 });

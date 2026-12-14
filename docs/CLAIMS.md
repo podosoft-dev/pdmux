@@ -17,7 +17,7 @@ deploys do not read claims.
 |---|---|---|
 | owner | the session that set it: host, `native` or `tmux`, and the session id (a native UUID or a tmux id such as `$3`) | one claim per session and repository |
 | repo | the repository's name as people write it, such as `github.com/owner/name` | trimmed, compared without letter case, at most 200 characters, no user name or token in a remote URL |
-| issue | an issue key such as `PD-42` | optional, at most 64 characters |
+| issue | an issue key such as `PD-42` | optional, at most 200 characters (code points), as long as any subject key a run carries |
 | branch | the branch name | optional, at most 200 characters |
 | paths | path patterns (§2) | 0 to 50 patterns of at most 300 characters, 512 segments together; empty means the whole repository |
 | stage | `plan`, `implement`, `review` or `merge` | one of the four |
@@ -29,7 +29,8 @@ rename on the next heartbeat.
 
 A workflow sets its session's claim with a `claim.set` step ([WORKFLOWS.md](WORKFLOWS.md) §3.11):
 the claim is the session's, like one its CLI set, and a claim the run created ends with the run's
-lease on that session. A run as an owner of its own, with no session, is reserved in the table
+lease on that session. A dry run sets and releases nothing and so tells nobody; it only compares
+(WORKFLOWS.md §5.6). A run as an owner of its own, with no session, is reserved in the table
 (exactly one owner kind per row) and not used.
 
 ## 2. Path patterns and overlap

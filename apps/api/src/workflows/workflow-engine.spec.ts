@@ -1,7 +1,7 @@
 import { SaveSlots } from "../issue-trackers/issue-save-step";
 import { afterEach, describe, expect, it as bunIt, setDefaultTimeout, spyOn } from "bun:test";
 import { hostAiFacts } from "../hosts/host-ai-facts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,8 +33,10 @@ import { PdmuxNotices, type PdmuxNotice } from "../notifications/pdmux-notices";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
 import { approvalDecided, EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, requiredTier, WorkflowEngine, type EngineDependencies, type WorkflowNotice } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { cleanSubject } from "./issue-queue";
 import { nodeActs, stepActs } from "./run-acts";
 import { readVerdict } from "./judge";
+import issueTemplate from "./fixtures/issue-template.json";
 import realJudgeResult from "./fixtures/judge-result.json";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
 import { actorOf } from "./workflow.http";
@@ -4598,7 +4600,7 @@ describe("[TC-PDFLOW-262] a dry run's issue.update records the change and the tr
     definition(
       [
         { id: "find", type: "issue.find", config: { connection: "github", project: "acme/app", labels: ["ready"] } },
-        { id: "claim", type: "issue.update", config: { connection: "github", issue: "{{ nodes.find.output.key }}", addLabels: ["working"], removeLabels: ["ready"], status: "closed", comment: "Taking {{ nodes.find.output.title }}" } },
+        { id: "claim", type: "issue.update", config: { connection: "github", issue: "{{ nodes.find.output.key }}", addLabels: ["working"], removeLabels: ["ready"], assignee: "@me", status: "closed", comment: "Taking {{ nodes.find.output.title }}" } },
       ],
       [["start", "find"], ["find", "claim", "found"]],
     );
@@ -4620,10 +4622,12 @@ describe("[TC-PDFLOW-262] a dry run's issue.update records the change and the tr
       url: null,
       added: [],
       removed: [],
+      assignee: null,
       status: null,
       comment: null,
       sent: false,
-      wouldSend: { kind: "issue", key: "acme/app#5", addLabels: ["working"], removeLabels: ["ready"], status: "closed", comment: "Taking Crash on save" },
+      // The assignee as the step names it: `@me` is not looked up, since that is the account the change would have gone as.
+      wouldSend: { kind: "issue", key: "acme/app#5", addLabels: ["working"], removeLabels: ["ready"], assignee: "@me", status: "closed", comment: "Taking Crash on save" },
     });
     expect(notSentAudits(h)).toEqual([{ workflowId, nodeId: "claim", kind: "issue" }]);
     expect(h.audits.filter((entry) => entry.action === "workflow.issue").map((entry) => entry.metadata?.operation)).toEqual(["find"]);
@@ -4824,10 +4828,10 @@ const PERSON: WorkflowActor = { ...OWNER, person: true };
  * The fake dispatch keeps its leases in a map; a grant lives on the lease's slot row, so here
  * each lease also takes its row, as the real one does (`SessionDispatchService.lease`).
  */
-async function grantHarness(): Promise<Harness & { slots: AutomationSlots; ended: AuditEntry[] }> {
+async function grantHarness(extra: Partial<EngineDependencies> = {}): Promise<Harness & { slots: AutomationSlots; ended: AuditEntry[] }> {
   const ended: AuditEntry[] = [];
   let slots: AutomationSlots | null = null;
-  const h = await harness();
+  const h = await harness(extra);
   slots = new AutomationSlots(h.db, h.db.getRepository(AutomationSlot), () => h.clock.now, (entry) => { ended.push(entry); });
   const real = slots;
   // The engine and the fake read and release rows through the same store.
@@ -6108,6 +6112,69 @@ describe("[TC-PDFLOW-167] the issue queue: a run's subject and what issue.find p
     expect((await h.service.list(ORG)).find((entry) => entry.id === made.workflowId)?.outcomes7d).toEqual({ succeeded: 0, failed: 0, cancelled: 0, handedOver: 0 });
   });
 
+  /** A dry run of the workflow, taken to the person's question, which is where it holds what it found. */
+  const dry = async (h: Harness, workflowId: string): Promise<string> => {
+    const run = await h.service.runManual(ORG, workflowId, OWNER, {}, { dryRun: true });
+    await settle(h);
+    return run.id;
+  };
+  const ended = async (h: Harness, runId: string): Promise<void> => {
+    await h.service.cancelRun(ORG, runId, OWNER);
+    await h.drain();
+  };
+
+  it("[TC-PDFLOW-429] a dry run is not a try: three of them leave a real run's find to take the issue, with no attempt and no cool-down", async () => {
+    const h = await tracker(() => [1, 2]);
+    const workflow = await h.service.create(ORG, OWNER, queue({ held: "workflow", maxAttempts: 2, cooldownMinutes: 30 }));
+    for (let round = 0; round < 3; round++) {
+      const run = await dry(h, workflow.id);
+      // Each one finds what a real run would find, and none is held, tried or cooled down by the others.
+      expect(await output(h, run)).toMatchObject({ found: true, key: "acme/app#1" });
+      expect((await output(h, run)).skipped).toBeUndefined();
+      await ended(h, run);
+    }
+    const real = await again(h, workflow.id);
+    expect(await output(h, real)).toMatchObject({ found: true, key: "acme/app#1" });
+    expect((await output(h, real)).skipped).toBeUndefined();
+  });
+
+  it("[TC-PDFLOW-429] an open dry run does not hold its issue from a real run, and a dry run is held by a real run as a real run would be", async () => {
+    const h = await tracker(() => [1, 2]);
+    const workflow = await h.service.create(ORG, OWNER, queue({ held: "workflow" }));
+    const open = await dry(h, workflow.id);
+    expect(await subjectOf(h, open)).toBe("acme/app#1");
+    // A second dry run is not held by the first either.
+    expect((await output(h, await dry(h, workflow.id))).key).toBe("acme/app#1");
+    const real = await again(h, workflow.id);
+    expect(await output(h, real)).toMatchObject({ found: true, key: "acme/app#1" });
+    expect((await output(h, real)).skipped).toBeUndefined();
+    expect(await subjectOf(h, real)).toBe("acme/app#1");
+    // The other way round it reads as a real run's find would: the real run holds the issue.
+    expect(await output(h, await dry(h, workflow.id))).toMatchObject({ key: "acme/app#2", skipped: { reasons: { held: 1 } } });
+  });
+
+  it("[TC-PDFLOW-430] a dry run is left out of the workflow's counts and last run, and out of the runs about an issue unless asked for", async () => {
+    const h = await tracker(() => [1, 2]);
+    const workflow = await h.service.create(ORG, OWNER, queue({ held: "off" }));
+    const real = await again(h, workflow.id);
+    await ended(h, real);
+    const run = await dry(h, workflow.id);
+    await ended(h, run);
+    const summary = (await h.service.list(ORG)).find((entry) => entry.id === workflow.id);
+    expect(summary?.outcomes7d).toEqual({ succeeded: 0, failed: 0, cancelled: 1, handedOver: 0 });
+    expect(summary?.last24h).toEqual({ succeeded: 0, failed: 0 });
+    expect(summary?.lastRun?.id).toBe(real);
+    expect((await h.service.listRuns(ORG, { subject: "acme/app#1" })).map((entry) => entry.id)).toEqual([real]);
+    // Both were made at the same tick of the fake clock: compared without their order.
+    expect((await h.service.listRuns(ORG, { subject: "acme/app#1", includeDry: true })).map((entry) => entry.id).sort()).toEqual([run, real].sort());
+    // The workflow's own list still shows it, marked as dry.
+    expect((await h.service.listRuns(ORG, { workflowId: workflow.id })).find((entry) => entry.id === run)?.dryRun).toBe(true);
+    // A workflow that has had only dry runs has no last run.
+    const only = await h.service.create(ORG, OWNER, queue({ held: "off" }, "Only dry"));
+    await ended(h, await dry(h, only.id));
+    expect((await h.service.list(ORG)).find((entry) => entry.id === only.id)?.lastRun).toBeNull();
+  });
+
   it("[TC-PDFLOW-178] a clean-up may put a status back with issue.update, reading the subject", async () => {
     const sent: string[] = [];
     const h = await httpHarness([github()], async (request) => {
@@ -6145,23 +6212,39 @@ describe("[TC-PDFLOW-237] issue.get can save the issue to the session's host", (
   const answer = (status: number, json: unknown) => ({ status, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify(json)), truncated: false, address: "203.0.113.1" });
   const file = (body: string, status = 200) => ({ status, headers: { "content-type": "text/plain" }, body: Buffer.from(body), truncated: false, address: "203.0.113.2" });
 
-  interface Written { folder: string; path: string; size: number }
-  /** A transfer service that keeps what was written, by folder; `conflict` makes every write find the file already there. */
+  interface Written { path: string; size: number }
+  /**
+   * A transfer service that keeps what was written; `conflict` makes every write find the file already there. ⚠ Like the agent
+   * it does not make a folder for a file: one whose folder was not committed as a directory entry first fails FILES_TRANSFER_IO.
+   */
   function transfers(conflict = false, hold?: Promise<void>): { api: NonNullable<EngineDependencies["transfers"]>; written: Written[]; owners: unknown[]; calls: string[] } {
     const written: Written[] = [];
     const owners: unknown[] = [];
     const calls: string[] = [];
-    const jobs = new Map<string, { folder: string; entries: Map<string, { path: string; size: number }> }>();
+    const jobs = new Map<string, { entries: Map<string, { path: string; kind: string; size: number; fingerprint: string }>; made: Set<string>; hashes: Map<string, string[]> }>();
+    const sha = (data: Uint8Array | string): string => createHash("sha256").update(data).digest("hex");
     const api = {
-      create: async (owner: unknown, input: { id: string; basePath: string }) => { owners.push(owner); jobs.set(input.id, { folder: input.basePath, entries: new Map() }); },
-      manifest: async (_owner: unknown, id: string, items: Array<{ id: string; path: string; size: number }>) => { for (const item of items) jobs.get(id)?.entries.set(item.id, item); },
+      create: async (owner: unknown, input: { id: string }) => { owners.push(owner); jobs.set(input.id, { entries: new Map(), made: new Set(), hashes: new Map() }); },
+      manifest: async (_owner: unknown, id: string, items: Array<{ id: string; path: string; kind: string; size: number; fingerprint: string }>) => { for (const item of items) jobs.get(id)?.entries.set(item.id, item); },
       control: async (_owner: unknown, _id: string, action: string) => void calls.push(action),
       get: async () => ({ state: "running" }),
-      chunk: async () => { await hold; if (conflict) throw new AppException("FILES_TRANSFER_CONFLICT", "exists", 409); },
+      chunk: async (_owner: unknown, id: string, entry: string, _offset: number, digest: string, data: Uint8Array) => {
+        await hold;
+        if (conflict) throw new AppException("FILES_TRANSFER_CONFLICT", "exists", 409);
+        const job = jobs.get(id);
+        const item = job?.entries.get(entry);
+        const folder = item ? item.path.slice(0, Math.max(0, item.path.lastIndexOf("/"))) : "";
+        if (!job || !item || (folder !== "" && !job.made.has(folder))) throw new AppException("FILES_TRANSFER_IO", "the folder is not there", 500);
+        if (digest !== sha(data)) throw new AppException("FILES_TRANSFER_DIGEST", "the chunk digest is wrong", 400);
+        if (data.byteLength > 0) job.hashes.set(entry, [...(job.hashes.get(entry) ?? []), digest]);
+      },
       commit: async (_owner: unknown, id: string, entry: string) => {
         const job = jobs.get(id);
         const item = job?.entries.get(entry);
-        if (job && item) written.push({ folder: job.folder, path: item.path, size: item.size });
+        if (!job || !item) return;
+        if (item.kind === "directory") job.made.add(item.path);
+        else if (item.fingerprint !== sha((job.hashes.get(entry) ?? []).join(""))) throw new AppException("FILES_TRANSFER_DIGEST", "the file digest is wrong", 400);
+        else written.push({ path: item.path, size: item.size });
       },
     };
     return { api: api as unknown as NonNullable<EngineDependencies["transfers"]>, written, owners, calls };
@@ -6204,7 +6287,7 @@ describe("[TC-PDFLOW-237] issue.get can save the issue to the session's host", (
     expect(output.skipped).toEqual([]);
     expect(output.attachments).toBeNull();
     expect(t.owners[0]).toEqual({ userId: "owner", organizationId: ORG, hostId: HOST });
-    expect(t.written.map((entry) => entry.path)).toEqual(["issue.md", "issue.md"]);
+    expect(t.written.map((entry) => entry.path.split("/").pop())).toEqual(["issue.md", "issue.md"]);
     const other = (await h.steps(second.runId)).get("read")?.output as { saved: { folder: string } };
     expect(other.saved.folder).not.toBe(output.saved.folder);
     expect(sent.map((notice) => notice.message ?? "").join(" ")).not.toContain(WORDS);
@@ -6221,7 +6304,7 @@ describe("[TC-PDFLOW-237] issue.get can save the issue to the session's host", (
     expect(output.saved.files).toEqual([{ name: "1-log", path: "notes/anna/attachments/1-log", size: 10, mediaType: "text/plain" }]);
     expect(output.attachments).toBeNull();
     expect(fetched).toEqual(["https://github.com/user-attachments/files/9/log.txt"]);
-    expect(t.written.map((entry) => `${entry.folder}:${entry.path}`)).toEqual(["notes/anna:issue.md", "notes/anna:attachments/1-log"]);
+    expect(t.written.map((entry) => entry.path)).toEqual(["notes/anna/issue.md", "notes/anna/attachments/1-log"]);
     const audit = h.audits.filter((entry) => entry.action === "workflow.issue").map((entry) => entry.metadata);
     expect(audit).toEqual([{ runId, workflowId: expect.any(String), stepId: expect.any(String), tracker: "github", operation: "get", code: null, savedFiles: 2, skippedFiles: 0, savedBytes: output.saved.bytes }]);
     for (const text of [WORDS, "Crash on save", "log", "notes", "anna", "file words", "attachments"]) expect(JSON.stringify(h.audits), `audit holds ${text}`).not.toContain(text);
@@ -6369,8 +6452,10 @@ describe("[TC-PDFLOW-237] issue.get can save the issue to the session's host", (
     // The read is real: the issue's fields are the step's output, and the attachment was fetched to learn its size.
     expect(step?.output).toMatchObject({ key: "acme/app#5", title: "Crash on save", sent: false });
     expect(fetched).toEqual(["https://github.com/user-attachments/files/9/log.txt"]);
-    expect(step?.output?.saved).toBeUndefined();
     const issueBytes = (step?.output?.wouldSend as { files: Array<{ size: number }> } | undefined)?.files[0]?.size;
+    // What a save would have answered, written or not: the folder, the paths and the sizes are pdmux's own.
+    expect(step?.output?.saved).toEqual({ folder: "notes/anna", issuePath: "notes/anna/issue.md", issueCut: false, files: [{ name: "1-log", path: "notes/anna/attachments/1-log", size: 10, mediaType: "text/plain" }], bytes: (issueBytes ?? 0) + 10 });
+    expect(step?.output?.skipped).toEqual([]);
     expect(step?.output?.wouldSend).toEqual({ kind: "save", folder: "notes/anna", files: [{ path: "issue.md", size: issueBytes }, { path: "attachments/1-log", size: 10 }], skipped: [] });
     expect(issueBytes).toBeGreaterThan(0);
     // Nothing reached the host: no transfer was created, nothing was written.
@@ -6378,6 +6463,27 @@ describe("[TC-PDFLOW-237] issue.get can save the issue to the session's host", (
     expect(t.written).toEqual([]);
     expect(notSentAudits(h)).toEqual([{ workflowId, nodeId: "read", kind: "save" }]);
     for (const text of [WORDS, "Crash on save", "notes", "anna", "log"]) expect(JSON.stringify(notSentAudits(h)), `audit holds ${text}`).not.toContain(text);
+  });
+
+  it("[TC-PDFLOW-342] in a dry run, a later step reads what the save would have saved, as it reads a real save's", async () => {
+    const t = transfers();
+    const h = await httpHarness([github()], tracker(), undefined, { transfers: t.api });
+    h.engine.setPorts({ notifier: { notify: async () => {} } });
+    const flow = (): Json => definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "read", type: "issue.get", config: { connection: "github", issue: "acme/app#5", comments: 0, save: { folder: "notes/anna", attachments: true } } },
+        { id: "said", type: "notify", config: { title: "Read {{ nodes.read.output.saved.issuePath }}", message: "{{ nodes.read.output.saved.folder }}" } },
+      ],
+      [["start", "pick"], ["pick", "read"], ["read", "said"]],
+    );
+    const { runId } = await startedDry(h, flow());
+    await settle(h);
+    const steps = await h.steps(runId);
+    expect(steps.get("read")?.status).toBe("succeeded");
+    expect(steps.get("said")).toMatchObject({ status: "succeeded", output: { sent: false, wouldSend: { kind: "notify", title: "Read notes/anna/issue.md", message: "notes/anna" } } });
+    expect(t.written).toEqual([]);
+    expect((await h.run(runId)).status).toBe("succeeded");
   });
 });
 
@@ -6393,8 +6499,8 @@ const W7: ClaimSessionRef = { hostId: HOST2, backend: "tmux", sessionKey: "$7" }
  * claim names its host), a second host whose sessions no pick may take, a host of another
  * organization, and the lease store telling the claims when a lease ends, as on the server.
  */
-async function claimHarness(options: { claims?: boolean } = {}): Promise<Harness & { slots: AutomationSlots; ended: AuditEntry[]; claims: ClaimsService; published: string[]; notices: PdmuxNotice[]; reportOther(sessions: string[]): void }> {
-  const h = await grantHarness();
+async function claimHarness(options: { claims?: boolean } = {}, extra: Partial<EngineDependencies> = {}): Promise<Harness & { slots: AutomationSlots; ended: AuditEntry[]; claims: ClaimsService; published: string[]; notices: PdmuxNotice[]; reportOther(sessions: string[]): void }> {
+  const h = await grantHarness(extra);
   const rows = h.db.getRepository(Host);
   await rows.insert([
     { id: HOST, organizationId: ORG, label: "build-1" },
@@ -6507,6 +6613,196 @@ describe("[TC-PDCOORD-047] an overlap is a branch the run takes, and the claim i
     // Set all the same, and announced as a session's own claim would be.
     expect((await h.claims.list(ORG)).map((claim) => claim.owner.name).sort()).toEqual(["w1", "w7"]);
     expect(h.notices.map((notice) => notice.event)).toEqual(["claim.overlap"]);
+  });
+});
+
+describe("[TC-PDFLOW-345] a dry run sets and releases no claim and tells nobody; claim.check still reads", () => {
+  it("[TC-PDFLOW-345] takes the branch a set would have taken, says what it would have claimed, and leaves no row and no notice", async () => {
+    const h = await claimHarness();
+    await h.claims.set(ORG, W7, { repo: "acme/app", issue: "PD-3", paths: ["src/**"], stage: "plan" });
+    const published = h.published.length;
+    const { runId, workflowId } = await startedDry(h, claimFlow(
+      [
+        { id: "claim", type: "claim.set", config: { repo: "Acme/App", issue: "PD-7", paths: ["src/lib/**"], stage: "implement" } },
+        { id: "look", type: "claim.check", config: {} },
+        { id: "drop", type: "claim.release", config: {} },
+        HOLD,
+      ],
+      [["start", "pick"], ["pick", "claim"], ["claim", "look", "overlap"], ["look", "drop"], ["drop", "hold"]],
+    ));
+    const steps = await h.steps(runId);
+    // The comparison is a read: the branch is the one the set would have taken.
+    expect(steps.get("claim")).toMatchObject({ status: "succeeded", branch: "overlap" });
+    expect(steps.get("claim")?.output).toMatchObject({
+      claimId: null, repo: "Acme/App", issue: "PD-7", branch: null, paths: ["src/lib/**"], stage: "implement",
+      created: null, changed: null, adopted: null, overlapCount: 1,
+      sent: false, wouldSend: { kind: "claim", action: "set", repo: "Acme/App", issue: "PD-7", branch: null, paths: ["src/lib/**"], stage: "implement" },
+    });
+    // A check reads for real: the session holds no claim, since none was set.
+    expect(steps.get("look")).toMatchObject({ status: "succeeded", branch: "clear", output: { repo: null, claims: [] } });
+    expect(steps.get("drop")?.output).toEqual({ released: [], kept: 0, sent: false, wouldSend: { kind: "claim", action: "release", repo: null } });
+    // No row, no overlap notice, no screen told to read again, no claim audit: only the not-sent records.
+    expect((await h.db.getRepository(WorkClaim).find()).map((row) => row.sessionKey)).toEqual(["$7"]);
+    expect(h.notices).toEqual([]);
+    expect(h.published).toHaveLength(published);
+    expect(h.audits.filter((entry) => entry.action.startsWith("claim."))).toEqual([]);
+    expect(notSentAudits(h)).toEqual([{ workflowId, nodeId: "claim", kind: "claim" }, { workflowId, nodeId: "drop", kind: "claim" }]);
+  });
+
+  it("[TC-PDFLOW-345] refuses a held-back set's input as a real set does", async () => {
+    const h = await claimHarness();
+    const { runId } = await startedDry(h, claimFlow([{ id: "claim", type: "claim.set", config: { repo: "acme/app", issue: "{{ inputs.issue }}", stage: "implement" } }]), { issue: "x".repeat(201) });
+    expect((await h.steps(runId)).get("claim")).toMatchObject({ status: "failed", code: "CLAIM_ISSUE_INVALID" });
+    expect(await h.db.getRepository(WorkClaim).count()).toBe(0);
+  });
+});
+
+describe("[TC-PDFLOW-344] the gallery's issue-to-pull-request template runs dry from start to end", () => {
+  const github = (): ResolvedConnection => connection("github", "https://api.github.com", { methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github", internal: false });
+  const ISSUE = { number: 12, title: "Sort is wrong", body: "Steps\n[log](https://github.com/user-attachments/files/9/log.txt)", html_url: "https://github.com/owner/repo/issues/12", labels: [], state: "open", user: { login: "octo" }, assignee: null, assignees: [], comments: 0 };
+  const KEY = "owner/repo#12";
+  const PR = "https://github.com/owner/repo/pull/13";
+  const json = (body: unknown) => ({ status: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify(body)), truncated: false, address: "203.0.113.1" });
+  const RULES = ["tests", "no-push", "branch", "clean"];
+
+  /** The template as the gallery makes it, saved and started dry by a person signed in (an answer that grants is a person's), on a host whose agent reads, checks and receives files. */
+  async function dryTemplate(): Promise<{
+    h: Awaited<ReturnType<typeof claimHarness>>; runId: string; workflowId: string; files: FakeFiles; session: FakeSession;
+    writes: string[]; transfers: string[]; checks: Array<{ request: SessionCheckRequest; resolve: (result: SessionCheckResult & { sent: boolean }) => void }>;
+  }> {
+    const writes: string[] = [];
+    const transfers: string[] = [];
+    const checks: Array<{ request: SessionCheckRequest; resolve: (result: SessionCheckResult & { sent: boolean }) => void }> = [];
+    const files = new FakeFiles();
+    const sender: EgressSender = async (request) => {
+      if (request.url.hostname !== "api.github.com") return { status: 200, headers: { "content-type": "text/plain" }, body: Buffer.from("file words"), truncated: false, address: "203.0.113.2" };
+      if (request.method !== "GET") writes.push(`${request.method} ${request.url.pathname}`);
+      if (request.url.pathname === "/repos/owner/repo/issues") return json([ISSUE]);
+      return request.url.pathname.endsWith("/comments") ? json([]) : json(ISSUE);
+    };
+    const h = await claimHarness({}, {
+      connections: { resolve: async (_organizationId, name) => (name === "github" ? github() : null) },
+      http: sender,
+      files,
+      checks: { run: (_hostId, request) => new Promise((resolve) => checks.push({ request, resolve })) },
+      // A dry save starts no transfer: every call is recorded, and none is expected.
+      transfers: new Proxy({}, { get: (_target, name) => async () => { transfers.push(String(name)); } }) as NonNullable<EngineDependencies["transfers"]>,
+    });
+    const host = h.hosts[0] as FakeHost;
+    host.agentVersion = "0.1.49";
+    const session = host.sessions[0] as FakeSession;
+    const { runId, workflowId } = await startedDry(h, issueTemplate as Json, {}, PERSON);
+    await settle(h);
+    return { h, runId, workflowId, files, session, writes, transfers, checks };
+  }
+
+  const settle = async (h: Harness): Promise<void> => {
+    for (let round = 0; round < 4; round++) await settleHttp(h);
+    await Bun.sleep(20);
+  };
+
+  /** The CLI starts and goes idle, ready for the first prompt. */
+  async function cliReady(h: Harness, session: FakeSession): Promise<void> {
+    const start = h.dispatch.submits.find((submit) => submit.action === "start");
+    Object.assign(session, { state: "idle", profile: "claude", since: Math.floor(h.clock.now / 1000) - 60 });
+    await h.finish(start?.id ?? "", "done");
+  }
+
+  /** A pass of the task: it writes `line`, and the check answers each rule `passed`. */
+  async function pass(t: Awaited<ReturnType<typeof dryTemplate>>, number: number, line: string, passed?: boolean): Promise<void> {
+    t.files.entries.set(resultPath(t.runId, { node: "work", pass: number }), { text: line });
+    await taskTurn(t.h, t.session);
+    if (passed === undefined) return;
+    const before = t.h.jobs.length;
+    t.checks[t.checks.length - 1]?.resolve({ commandId: randomUUID(), code: "ok", message: "", sent: true, verdicts: RULES.map((id) => ({ id, passed, reason: passed ? "ran" : "not-run", count: passed ? 1 : 0 })) });
+    for (let tries = 0; tries < 200 && t.h.jobs.length === before; tries++) await Bun.sleep(2);
+    await t.h.drain();
+  }
+
+  it("[TC-PDFLOW-344] finds, saves, claims, works, checks, asks and comments, and writes nothing outside the run", async () => {
+    const t = await dryTemplate();
+    const { h, runId, workflowId } = t;
+    let steps = await h.steps(runId);
+    expect((await h.run(runId))).toMatchObject({ dryRun: true, subjectKey: KEY });
+    // The save reads for real and answers with the folder it would have written.
+    const saved = steps.get("read")?.output?.saved as { folder: string; issuePath: string } | undefined;
+    expect(steps.get("read")).toMatchObject({ status: "succeeded", output: { key: KEY, sent: false } });
+    expect(saved?.issuePath).toBe(`${saved?.folder}/issue.md`);
+    expect(steps.get("claim")).toMatchObject({ status: "succeeded", branch: "clear", output: { claimId: null, issue: KEY, branch: "pdmux/12", sent: false } });
+    // The CLI starts in a mode that asks.
+    expect(h.dispatch.submits.map((submit) => [submit.action, submit.request.permissionMode])).toEqual([["start", "default"]]);
+
+    await cliReady(h, t.session);
+    const prompt = h.dispatch.submits[1];
+    expect(prompt?.action).toBe("send");
+    expect(String(prompt?.request.text)).toContain(`~/${saved?.folder}`);
+    expect(String(prompt?.request.text)).toContain("pass 1 of 3");
+    await pass(t, 1, "DONE", true);
+    expect(t.checks[0]?.request.since).toBe(prompt?.id);
+    expect(t.checks[0]?.request.rules.map((rule) => rule.id)).toEqual(RULES);
+
+    const [approval] = await h.service.pendingApprovals(ORG, PERSON);
+    expect(approval).toMatchObject({ title: `Push ${KEY}?`, options: [{ id: "push", grants: ["push"] }, { id: "stop" }] });
+    await h.service.decide(ORG, approval?.stepId ?? "", PERSON, "push");
+    await h.drain();
+    const ship = h.dispatch.submits[2];
+    expect(String(ship?.request.text)).toContain("pdmux/12");
+    t.files.entries.set(resultPath(runId, { node: "ship" }), { text: PR });
+    await taskTurn(h, t.session);
+    await settle(h);
+
+    steps = await h.steps(runId);
+    expect(steps.get("ask")?.output?.granted).toMatchObject({ names: ["push"] });
+    expect(steps.get("ship")).toMatchObject({ status: "succeeded", branch: "pushed", output: { value: PR } });
+    expect(steps.get("update")).toMatchObject({
+      status: "succeeded",
+      output: { sent: false, wouldSend: { kind: "issue", key: KEY, comment: `pdmux opened a pull request for this issue: ${PR}` } },
+    });
+    expect((await h.run(runId)).status).toBe("succeeded");
+    // Nothing left the run: no tracker write, no file sent, no claim stored, nobody told.
+    expect(t.writes).toEqual([]);
+    expect(t.transfers).toEqual([]);
+    expect(await h.db.getRepository(WorkClaim).count()).toBe(0);
+    expect(h.notices).toEqual([]);
+    expect(notSentAudits(h)).toEqual([
+      { workflowId, nodeId: "read", kind: "save" },
+      { workflowId, nodeId: "claim", kind: "claim" },
+      { workflowId, nodeId: "update", kind: "issue" },
+    ]);
+  });
+
+  it("[TC-PDFLOW-344] a blocked task hands the run over with what the CLI wrote", async () => {
+    const t = await dryTemplate();
+    await cliReady(t.h, t.session);
+    await pass(t, 1, "BLOCKED the tests need a database");
+    const steps = await t.h.steps(t.runId);
+    expect(steps.get("tries")).toMatchObject({ status: "succeeded", branch: "blocked" });
+    expect(steps.get("stuck")?.output?.message).toBe(`${KEY} needs a person. What the coding CLI wrote last: BLOCKED the tests need a database`);
+    expect(steps.get("spent")).toBeUndefined();
+    expect((await t.h.run(t.runId)).status).toBe("handed-over");
+  });
+
+  it("[TC-PDFLOW-344] three checks that find something missing hand the run over with how many passes were used", async () => {
+    const t = await dryTemplate();
+    await cliReady(t.h, t.session);
+    for (const number of [1, 2, 3]) {
+      expect(String(t.h.dispatch.submits.at(-1)?.request.text)).toContain(`pass ${number} of 3`);
+      await pass(t, number, "DONE", false);
+    }
+    const steps = await t.h.steps(t.runId);
+    expect(steps.get("tries")).toMatchObject({ status: "succeeded", branch: "exhausted" });
+    expect(steps.get("spent")?.output?.message).toBe(`${KEY} did not pass its checks in 3 of 3 passes. Each pass and its check are on the run page.`);
+    expect(steps.get("stuck")).toBeUndefined();
+    expect((await t.h.run(t.runId)).status).toBe("handed-over");
+  });
+
+  it("[TC-PDFLOW-344] a cancelled run's clean-up comments on the issue, held back like the rest", async () => {
+    const t = await dryTemplate();
+    await t.h.service.cancelRun(ORG, t.runId, PERSON);
+    await settle(t.h);
+    const note = (await t.h.db.getRepository(WorkflowStep).find({ where: { runId: t.runId, nodeId: "note" } }))[0];
+    expect(note).toMatchObject({ status: "succeeded", cleanup: true, output: { sent: false, wouldSend: { kind: "issue", key: KEY, comment: "The pdmux run on this issue stopped before it finished. A person decides what happens next." } } });
+    expect(t.writes).toEqual([]);
   });
 });
 
@@ -6743,6 +7039,31 @@ describe("[TC-PDCOORD-079] a clean-up compares claims by the run's pick, after t
   });
 });
 
+describe("[TC-PDFLOW-167] a run's subject key is cut on whole characters, with an emoji at the cut", () => {
+  it("[TC-PDFLOW-167] keeps an emoji that ends at the limit whole, and leaves out one that would cross it", async () => {
+    const h = await claimHarness();
+    const workflow = await h.service.create(ORG, OWNER, claimFlow([HOLD]));
+    const keyOf = async (key: string): Promise<string | null> => {
+      const run = await h.service.runManual(ORG, workflow.id, OWNER, {}, { subject: { key, url: null } });
+      await h.drain();
+      return (await h.db.getRepository(WorkflowRun).findOneByOrFail({ id: run.id })).subjectKey;
+    };
+    // 199 letters and an emoji are 200 characters: the key stays whole.
+    expect(await keyOf(`${"x".repeat(199)}😀`)).toBe(`${"x".repeat(199)}😀`);
+    // 200 letters and an emoji: the cut is before the emoji, never inside it.
+    expect(await keyOf(`${"x".repeat(200)}😀`)).toBe("x".repeat(200));
+    // An emoji where a UTF-16 cut would split it: 199 letters, then two emoji.
+    const split = await keyOf(`${"x".repeat(199)}😀😀`);
+    expect(split).toBe(`${"x".repeat(199)}😀`);
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(split ?? "")).toBe(false);
+  });
+
+  it("[TC-PDFLOW-167] a queue's key counts characters as the run stores them", () => {
+    expect(cleanSubject({ key: `${"x".repeat(199)}😀` })?.key).toBe(`${"x".repeat(199)}😀`);
+    expect(cleanSubject({ key: `${"x".repeat(200)}😀` })).toBeNull();
+  });
+});
+
 describe("[TC-PDCOORD-080] a new claim.set names the run's subject as its issue, and none when the run has no subject", () => {
   it("[TC-PDCOORD-080] the subject's key is the issue; without a subject the claim has no issue", async () => {
     const h = await claimHarness();
@@ -6756,6 +7077,19 @@ describe("[TC-PDCOORD-080] a new claim.set names the run's subject as its issue,
     const plain = await h.service.runManual(ORG, workflow.id, OWNER, {});
     await h.drain();
     expect((await h.steps(plain.id)).get("claim")).toMatchObject({ status: "succeeded", output: { issue: null } });
+  });
+
+  it("[TC-PDFLOW-343] the longest GitHub key is the claim's issue whole", async () => {
+    const h = await claimHarness();
+    const key = `${"o".repeat(39)}/${"r".repeat(100)}#1234567`;
+    const workflow = await h.service.create(ORG, OWNER, claimFlow([
+      { id: "claim", type: "claim.set", config: { repo: "acme/app", issue: "{{ subject.key }}", stage: "implement" } },
+      HOLD,
+    ]));
+    const run = await h.service.runManual(ORG, workflow.id, OWNER, {}, { subject: { key, url: null } });
+    await h.drain();
+    expect((await h.steps(run.id)).get("claim")).toMatchObject({ status: "succeeded", output: { issue: key } });
+    expect((await h.db.getRepository(WorkClaim).find()).map((row) => row.issue)).toEqual([key]);
   });
 });
 

@@ -1805,6 +1805,22 @@
         "title": "Blank",
         "description": "A manual trigger and nothing else."
       },
+      "issueEndToEnd": {
+        "name": "Issue to pull request",
+        "title": "GitHub issue → pull request",
+        "description": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times. Asks before the push and comments with the pull request. What the run holds ends with the run.",
+        "about": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times. Asks before the push and comments with the pull request. What the run holds (the session, the claim and the permission to push) ends with the run.\n\nThe coding CLI starts in a mode that asks before it edits, so a person answers it in the terminal. To run with nobody at the keys, a fleet administrator turns on Allow bypass in this workflow's settings and sets the start to Plan first, bypass after approval, or to Ask before nothing. The answer Push grants the session push, which a hook on the host can check before it lets a push through.",
+        "task": "Work on {{ subject.key }}: {{ nodes.read.output.title }}. The issue and its files are in ~/{{ nodes.read.output.saved.folder }}; start with issue.md. Work on a branch named pdmux/{{ nodes.find.output.number }}, run the tests after your last change, and commit. Do not push.\n\nThis is pass {{ repeat.tries.pass }} of {{ repeat.tries.max }}. On a later pass, the last check found the tests not run after the last change, a push, another branch or work not committed: put that right.\n\nWhen you stop, write one word on the first line of {{ task.resultPath }}: DONE when the work is committed and the tests pass, or BLOCKED and the reason when you cannot go on.",
+        "askTitle": "Push {{ subject.key }}?",
+        "askMessage": "{{ nodes.read.output.title }}\n{{ subject.url }}\n\nThe checks passed in pass {{ repeat.tries.pass }} of {{ repeat.tries.max }}. Push lets the session push while the run holds it. With no answer in an hour, a person takes the run over.",
+        "push": "Push",
+        "stop": "Stop",
+        "ship": "Push the branch pdmux/{{ nodes.find.output.number }} and open a pull request that names {{ subject.key }}. Then write the pull request's address alone on the first line of {{ task.resultPath }}.",
+        "doneComment": "pdmux opened a pull request for this issue: {{ nodes.ship.output.value }}",
+        "stuck": "{{ subject.key }} needs a person. What the coding CLI wrote last: {{ nodes.work.output.value }}",
+        "spent": "{{ subject.key }} did not pass its checks in {{ repeat.tries.pass }} of {{ repeat.tries.max }} passes. Each pass and its check are on the run page.",
+        "stoppedComment": "The pdmux run on this issue stopped before it finished. A person decides what happens next."
+      },
       "issueToSession": {
         "name": "Issue to an AI session",
         "title": "Issue → AI session",
@@ -2491,7 +2507,10 @@
       "maxRunsHelp": "How many runs of this workflow may be open together. Empty: no limit of its own.",
       "onCancel": "When the run is cancelled",
       "onCancelHelp": "Stopping the work interrupts the coding CLI's current turn in each session the run still holds, as Escape would. The coding CLI stays open. The cancel confirmation can change this for one cancel.",
-      "onCancelValues": {"leave": "Leave as is", "interrupt": "Stop the coding CLI's work"},
+      "onCancelValues": {
+        "leave": "Leave as is",
+        "interrupt": "Stop the coding CLI's work"
+      },
       "defaults": "Default branches",
       "defaultsHelp": "Where a step goes on a branch it has no line for, such as every failure to one step. A step's own line comes first, then the setting for its type, then the one for every step. These lines are not drawn; a step that takes one shows a mark.",
       "defaultsNone": "No default branches.",
@@ -2558,7 +2577,7 @@
       "cancelled": "Cancelled",
       "needs-attention": "Needs attention",
       "handed-over": "Handed over",
-      "out-of-passes": "When out of passes"
+      "out-of-passes": "Out of passes"
     },
     "elapsed": {
       "seconds": "{s}s",
@@ -2926,6 +2945,10 @@
     "saved": {
       "done": "Saved to {folder}: issue.md and {count} attached files.",
       "doneCut": "Saved to {folder}: issue.md, cut at its size limit, and {count} attached files.",
+      "doneOne": "Saved to {folder}: issue.md and 1 attached file.",
+      "doneNone": "Saved to {folder}: issue.md.",
+      "doneCutOne": "Saved to {folder}: issue.md, cut at its size limit, and 1 attached file.",
+      "doneCutNone": "Saved to {folder}: issue.md, cut at its size limit.",
       "left": "Left out {count}: {reasons}.",
       "reason": {
         "too-large": "{count} too large",
@@ -3025,7 +3048,7 @@
       "word": "Dry run",
       "wordHint": "A dry run: what it would have written to outside services was recorded, not sent.",
       "switch": "Dry run",
-      "switchHint": "Steps that write to an outside service record what they would send and send nothing: issue changes, notifications, and requests other than GET. An issue saved to a host is read and not written.",
+      "switchHint": "Steps that write to an outside service record what they would send and send nothing: issue changes, notifications, and requests other than GET. An issue saved to a host is read and not written, and no work claim is set or released.",
       "stillReal": "Everything else runs for real. Sessions are taken and typed into, coding CLIs run, host commands run, issues and GET requests are read, and approvals ask a person. A dry run protects the services pdmux writes to and the files pdmux itself would save to a host; it does not stop what runs on the host.",
       "submit": "Start dry run",
       "started": "Started a dry run",
@@ -3033,6 +3056,10 @@
       "notSaved": "Not saved to the host (dry run)",
       "wouldSend": "Would have sent",
       "wouldSave": "Would have saved",
+      "notClaimed": "Claim not set (dry run)",
+      "notReleased": "Claims not released (dry run)",
+      "wouldClaim": "Would have claimed",
+      "wouldRelease": "Would have released",
       "cut": "Only the start is kept, as for a real answer.",
       "rows": {
         "request": "Request",
@@ -3040,6 +3067,7 @@
         "issue": "Issue",
         "addLabels": "Labels to add",
         "removeLabels": "Labels to remove",
+        "assignee": "Assignee",
         "status": "Status",
         "comment": "Comment",
         "title": "Title",
@@ -3047,7 +3075,11 @@
         "level": "Level",
         "folder": "Folder",
         "files": "Files",
-        "left": "Left out"
+        "left": "Left out",
+        "repo": "Repository",
+        "branch": "Branch",
+        "paths": "Paths",
+        "stage": "Stage"
       }
     }
   },

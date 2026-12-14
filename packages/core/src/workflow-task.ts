@@ -148,6 +148,16 @@ export function taskResultPath(config: Record<string, unknown>, at: { runId: str
 }
 
 /**
+ * How many characters `value` has, counted in code points as `cutText` cuts and as PostgreSQL's
+ * varchar and zod's string bounds count: an emoji is one, not the two UTF-16 units `length` says.
+ */
+export function textLength(value: string): number {
+	let count = 0;
+	for (const _ of value) count++;
+	return count;
+}
+
+/**
  * `value` cut to `max` characters, counted in code points, and made safe to store: never cut
  * inside a character, no NUL and no lone surrogate.
  *

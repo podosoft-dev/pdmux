@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The workflow gallery has an **Issue to pull request** template: it takes the oldest open GitHub issue that no run holds, with no labels, saves it on the host, claims the work, has Claude Code work on it in a repeat of three passes each checked with `session.check`, asks a person before the push (granting `push`, handed over after an hour), and comments on the issue with the pull request. It starts the CLI in a mode that asks; a fleet administrator can allow bypass. See `docs/WORKFLOWS.md` §3.4.
 - Workflow nodes may leave out `position`: a definition with none is placed with the tidy-up rule when it is saved, `"layout": "auto"` places it again on every save and shows it as arranged automatically, and an edge may carry `"main": true`. The main path now follows the longest side of a `condition` instead of its first one, and the editor says when cards touch or overlap (#68). Tidy up and automatic placement use a wider row pitch (160 px, was 128), so a tidied graph is about a quarter taller than before; a branch's label and plus now sit on its own line only. See `docs/WORKFLOWS.md` §2.1.
 - `issue.find` no longer cuts a tracker's text inside a character: text is cut on whole characters, a half of one is replaced before a step's output is stored (PostgreSQL refuses it, and the step waited out its deadline), and a step whose output still cannot be stored ends at once as `ISSUE_RESULT_UNSTORABLE`.
 - A `session.check` workflow step asks the session's host whether the coding CLI did what the
@@ -70,7 +71,11 @@
 - A workflow can be started as a dry run, by hand or with a key: issue changes, notifications and
   requests other than GET or HEAD record what they would have sent and send nothing, and an
   `issue.get` that saves reads the issue and records what it would have saved without writing to
-  the host, while what runs on the host runs for real; continuing a dry run and its clean-up stay dry.
+  the host (its `saved` holds the would-be folder and paths, so later steps read it as in a real
+  run), and `claim.set` and `claim.release` compare but set and release nothing, so nobody is told
+  of an overlap, while what runs on the host runs for real; continuing a dry run and its clean-up stay dry.
+  A dry run is no try at an issue: the issue queue neither holds the issue for it nor counts it as an
+  attempt or a cool-down, and it is left out of a workflow's outcome counts and last run.
 - A workflow can give the coding CLI a task in one step: `agent.task` sends a prompt, waits for
   the turn, reads the result file it names (`{{ task.resultPath }}`, new for every try) and follows
   the outcome its first line or a JSON field matches, reminding the CLI up to `nudges` times before

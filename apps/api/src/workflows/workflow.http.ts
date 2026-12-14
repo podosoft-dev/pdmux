@@ -1,3 +1,4 @@
+import { cutText } from "@pdmux/core";
 import { Elysia } from "elysia";
 
 import { apiKeyOfSession } from "../auth/api-key-policy";
@@ -20,7 +21,7 @@ const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "runnin
 export function actorOf(session: AuthSession): WorkflowActor {
   const name = typeof session.user.name === "string" && session.user.name.length > 0 ? session.user.name : String(session.user.email ?? session.user.id);
   // A personal API key is a program, whoever made it: it may not choose an answer that grants something.
-  return { ...approvalReaderOf(session), name: name.slice(0, 255), person: !session.apiKey };
+  return { ...approvalReaderOf(session), name: cutText(name, 255), person: !session.apiKey };
 }
 
 async function assertEnabled(enabled: () => Promise<boolean>): Promise<void> {
@@ -113,6 +114,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         runs: await service.listRuns(resolveScopeId(session), {
           ...(stringOf(query.workflowId) ? { workflowId: stringOf(query.workflowId) } : {}),
           ...(stringOf(query.subject) ? { subject: stringOf(query.subject) } : {}),
+          ...(stringOf(query.includeDry) === "true" ? { includeDry: true } : {}),
           ...(status ? { status: status as WorkflowRunStatus } : {}),
           limit: Number.isFinite(limit) ? limit : 50,
         }),

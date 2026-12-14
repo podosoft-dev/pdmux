@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	CLAIM_LIMITS,
+	claimNameProblem,
 	claimOverlap,
 	claimPathProblem,
 	claimPathsProblem,
@@ -9,6 +10,7 @@ import {
 	claimRepoProblem,
 	claimSegmentsIntersect,
 } from '../src/work-claims.js';
+import { textLength } from '../src/workflow-task.js';
 
 describe('[TC-PDCOORD-001] the path dialect refuses what it cannot compare exactly, naming the rule', () => {
 	it('takes literal paths, * inside a segment and ** as a whole segment', () => {
@@ -254,5 +256,39 @@ describe('[TC-PDCOORD-006] the intersection agrees with brute force over every s
 		// Both answers were exercised.
 		expect(overlapping).toBeGreaterThan(50);
 		expect(overlapping).toBeLessThan(350);
+	});
+});
+
+/** A GitHub key from the longest owner (39) and the longest repository name (100) GitHub allows. */
+const LONGEST_GITHUB_KEY = `${'o'.repeat(39)}/${'r'.repeat(100)}#1234567`;
+
+describe('[TC-PDFLOW-343] a claim\'s issue holds any subject key a tracker can produce', () => {
+	it('[TC-PDFLOW-343] takes the longest GitHub key and 200 characters counted in code points, and refuses 201', () => {
+		expect(LONGEST_GITHUB_KEY).toHaveLength(148);
+		expect(claimNameProblem('issue', LONGEST_GITHUB_KEY)).toBeNull();
+		expect(claimNameProblem('issue', 'x'.repeat(CLAIM_LIMITS.issue))).toBeNull();
+		expect(claimNameProblem('issue', 'x'.repeat(CLAIM_LIMITS.issue + 1))).toMatchObject({ code: 'CLAIM_ISSUE_INVALID', message: 'The issue key is longer than 200 characters.' });
+		// An emoji is one character, as the database counts it: 200 of them are 400 UTF-16 units and fit.
+		expect(claimNameProblem('issue', '😀'.repeat(CLAIM_LIMITS.issue))).toBeNull();
+		expect(claimNameProblem('issue', '😀'.repeat(CLAIM_LIMITS.issue + 1))?.code).toBe('CLAIM_ISSUE_INVALID');
+		// Spaces around it are not counted.
+		expect(claimNameProblem('issue', ` ${'x'.repeat(CLAIM_LIMITS.issue)} `)).toBeNull();
+	});
+
+	it('[TC-PDFLOW-343] counts every text bound of a claim the same way, in code points, with an emoji at each limit', () => {
+		const emoji = (count: number): string => '😀'.repeat(count);
+		expect(textLength(emoji(3))).toBe(3);
+		expect(emoji(3)).toHaveLength(6);
+		expect(claimRepoProblem(emoji(CLAIM_LIMITS.repo))).toBeNull();
+		expect(claimRepoProblem(emoji(CLAIM_LIMITS.repo + 1))?.message).toMatch(/longer than 200/);
+		expect(claimNameProblem('issue', emoji(CLAIM_LIMITS.issue))).toBeNull();
+		expect(claimNameProblem('issue', emoji(CLAIM_LIMITS.issue + 1))?.code).toBe('CLAIM_ISSUE_INVALID');
+		expect(claimNameProblem('branch', emoji(CLAIM_LIMITS.branch))).toBeNull();
+		expect(claimNameProblem('branch', emoji(CLAIM_LIMITS.branch + 1))?.code).toBe('CLAIM_BRANCH_INVALID');
+		expect(claimPathProblem(emoji(CLAIM_LIMITS.path))).toBeNull();
+		expect(claimPathProblem(emoji(CLAIM_LIMITS.path + 1))).toMatch(/longer than 300/);
+		// The limit sits after an emoji that straddles it in UTF-16 units: 199 letters and one emoji are 200 characters.
+		expect(claimRepoProblem(`${'r'.repeat(CLAIM_LIMITS.repo - 1)}😀`)).toBeNull();
+		expect(claimNameProblem('branch', `${'b'.repeat(CLAIM_LIMITS.branch - 1)}😀`)).toBeNull();
 	});
 });

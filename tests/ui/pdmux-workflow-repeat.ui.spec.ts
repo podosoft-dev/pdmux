@@ -201,7 +201,7 @@ test("[TC-PDWEB-179] a run's frame says the pass it is on, and each timeline lin
 const LONGEST = `Review the plan with the whole team until nobody has a question left, ${"and then some more ".repeat(6)}`.slice(0, 120);
 
 /** A run whose group answered "revise" on every pass and left by its out-of-passes branch. */
-async function exhaustedRun(request: APIRequestContext, body: (runId: string) => Promise<void>): Promise<void> {
+async function exhaustedRun(request: APIRequestContext, body: (runId: string) => Promise<void>, group = LONGEST): Promise<void> {
   await withWorkflow(
     request,
     async (workflowId) => {
@@ -233,7 +233,7 @@ async function exhaustedRun(request: APIRequestContext, body: (runId: string) =>
         await request.post(`/api/workflows/runs/${runId}/cancel`, { data: {} });
       }
     },
-    LONGEST,
+    group,
   );
 }
 
@@ -245,7 +245,7 @@ async function openRun(page: Page, baseURL: string | undefined, runId: string, l
   await expect(page.locator('[data-testid="workflow-frame"][data-node-id="review"]')).toHaveAttribute("data-pass", "3", { timeout: 15_000 });
 }
 
-test("[TC-PDFLOW-313] a group that ran out of passes does not say it succeeded: its chip carries the branch's word, in both languages", { tag: "@exclusive" }, async ({ page, request, baseURL }) => {
+test("[TC-PDFLOW-313] a group that ran out of passes does not say it succeeded: its chip carries the out-of-passes state word, in both languages", { tag: "@exclusive" }, async ({ page, request, baseURL }) => {
   test.setTimeout(180_000);
   await exhaustedRun(request, async (runId) => {
     for (const language of ["en", "ko"] as const) {
@@ -253,7 +253,7 @@ test("[TC-PDFLOW-313] a group that ran out of passes does not say it succeeded: 
       const frame = page.locator('[data-testid="workflow-frame"][data-node-id="review"]');
       await expect(frame).toHaveAttribute("data-status", "out-of-passes");
       const chip = frame.getByTestId("workflow-step-status");
-      const word = text(language, "workflows.conditions.exhausted");
+      const word = text(language, "workflows.stepStatus.out-of-passes");
       // The word is on the chip whole at this width, and it is not the success word.
       await expect(chip).toContainText(word);
       await expect(chip).not.toContainText(text(language, "workflows.stepStatus.succeeded"));
@@ -262,7 +262,7 @@ test("[TC-PDFLOW-313] a group that ran out of passes does not say it succeeded: 
       // The timeline's line for the group says the same one word.
       await expect(page.locator('[data-testid="workflow-timeline-entry"][data-node-id="review"] [data-testid="workflow-step-status"]').first()).toContainText(word);
     }
-  });
+  }, "Review");
 });
 
 type Head = { height: number; headWidth: number; nameWidth: number; nameShown: string; chipInside: boolean; passesInside: boolean; chipCompact: boolean; chipName: string; passesName: string | null; passesText: string };

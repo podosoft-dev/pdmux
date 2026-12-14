@@ -15,6 +15,8 @@ import { e2eOwnerState } from "../helpers/pdmux-accounts";
  * - [TC-PDWEB-149] an overlapping row carries one warning chip naming the other session, and
  *   the counts that ask a person to act do not change because of it.
  * - [TC-PDWEB-150] an administrator releases a row behind a confirm; a member has no release.
+ * - [TC-PDWEB-271] the longest issue key a run can name (a GitHub owner of 39 and a repository of
+ *   100) shows whole, folded on lines of its own, and nothing in its row reaches past it.
  */
 
 const LONG_REPO = "github.com/example-organization/a-repository-with-a-rather-long-name-for-layout";
@@ -48,6 +50,8 @@ const CLAIMS = [
   { ...CLAIM_C, overlaps: [] },
 ];
 const QUIET_CLAIMS = CLAIMS.map((claim) => ({ ...claim, overlaps: [] }));
+const LONGEST_KEY = `${"o".repeat(39)}/${"r".repeat(100)}#1234567`;
+const LONG_KEY_CLAIMS = CLAIMS.map((claim) => (claim.id === CLAIM_A.id ? { ...claim, issue: LONGEST_KEY } : claim));
 
 /** Mocks the hosts (one session waiting), no approvals, and the claims; records release calls. */
 async function mock(page: Page, claims: unknown[]): Promise<{ released: Array<{ id: string; body: unknown }> }> {
@@ -157,6 +161,42 @@ test("[TC-PDWEB-148] claim rows fit at 1440 on one line, and wrap without overla
         expect(box.height, `${target} at ${width}px is not a fingertip target`).toBeGreaterThanOrEqual(44);
       }
       await small.screenshot({ path: test.info().outputPath(`home-claims-${width}.png`), fullPage: true });
+    } finally {
+      await close();
+    }
+  }
+});
+
+/** The issue key is drawn whole: every character is in the element, and the element is not cut; where it is wider than its part, folded. */
+async function expectIssueWhole(section: Locator, label: string, folded: boolean): Promise<void> {
+  const issue = section.locator(`[data-pdmux-claim='${CLAIM_A.id}']`).getByTestId("home-claim-issue");
+  await expect(issue).toHaveText(LONGEST_KEY);
+  const fit = await issue.evaluate((element) => ({ cut: element.scrollWidth > element.clientWidth + 0.5, lines: Math.round(element.getBoundingClientRect().height / parseFloat(getComputedStyle(element).lineHeight)) }));
+  expect(fit.cut, `${label}: the issue key is cut`).toBe(false);
+  if (folded) expect(fit.lines, `${label}: the issue key is not folded`).toBeGreaterThan(1);
+}
+
+test("[TC-PDWEB-271] the longest issue key a run can name shows whole and folded, and its row does not spill", async ({ page, browser, baseURL, e2eState }) => {
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await mock(page, LONG_KEY_CLAIMS);
+    await openHome(page);
+    const section = page.getByTestId("overview-claims");
+    await expect(section.getByTestId("home-claim")).toHaveCount(3);
+    await expectRowsFit(section, String(width), false);
+    await expectIssueWhole(section, String(width), false);
+    await page.screenshot({ path: test.info().outputPath(`home-claims-long-key-${width}.png`), fullPage: true });
+  }
+  for (const width of [390, 320]) {
+    const { page: small, close } = await phone(browser, baseURL, e2eState, width);
+    try {
+      await mock(small, LONG_KEY_CLAIMS);
+      await openHome(small);
+      const list = small.getByTestId("phone-home-claims");
+      await expect(list.getByTestId("home-claim")).toHaveCount(3);
+      await expectRowsFit(list, String(width), false);
+      await expectIssueWhole(list, String(width), true);
+      await small.screenshot({ path: test.info().outputPath(`home-claims-long-key-${width}.png`), fullPage: true });
     } finally {
       await close();
     }

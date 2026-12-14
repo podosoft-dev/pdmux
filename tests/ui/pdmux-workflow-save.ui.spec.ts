@@ -5,8 +5,7 @@ import { ready } from "../helpers/hydration";
  * The editor's save section for `issue.get`: the switch, the settings under it, the session that appears with it,
  * and the sentence that says what authority saving takes.
  *
- * ⚠ NOT YET RUN. Written with the feature and meant to be run once, on a stack nobody is using (it turns the
- * server-wide workflows switch on and puts it back, so it is exclusive). The workflow is never started, so nothing
+ * It turns the server-wide workflows switch on and puts it back, so it is exclusive. The workflow is never started, so nothing
  * is written to a host and no tracker is asked.
  */
 
@@ -30,7 +29,7 @@ test("[TC-PDWEB-220] the issue.get panel offers save, shows its settings and the
     };
     const created = await request.post("/api/workflows", { data: { definition } });
     expect(created.ok(), await created.text()).toBe(true);
-    workflowId = ((await created.json()) as { workflow: { id: string } }).workflow.id;
+    workflowId = ((await created.json()) as { id: string }).id;
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await ready(page, `/workflows/${workflowId}`);

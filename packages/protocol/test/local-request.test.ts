@@ -115,3 +115,27 @@ describe('[TC-PDPROTO-030] a grant check is one name out and one yes or no back'
 		expect(localGrantCheckResultSchema.safeParse({}).success).toBe(false);
 	});
 });
+
+describe('[TC-PDFLOW-343] a claim frame carries any issue key the server allows', () => {
+	it('[TC-PDFLOW-343] takes 200 characters of any kind on the way up and down, and refuses a frame past that', () => {
+		const key = `${'o'.repeat(39)}/${'r'.repeat(100)}#1234567`;
+		const emoji = '😀'.repeat(200);
+		for (const issue of [key, emoji]) {
+			const request = { requestId, op: 'claimSet', session: tmux, claimSet: { repo: 'org/app', issue, stage: 'plan' } };
+			expect(agentLocalRequestSchema.safeParse(request).success).toBe(true);
+			const claim = { id: claimId, repo: 'org/app', issue, branch: null, paths: [], stage: 'plan', revision: 1, expiresAt: '2026-12-15T00:00:00.000Z' };
+			expect(localClaimSetResultSchema.safeParse({ claim, overlaps: [{ claimId, issue, branch: null, stage: 'plan', owner: 'api', hostLabel: null, pairs: [] }] }).success).toBe(true);
+		}
+		for (const issue of ['x'.repeat(201), `${emoji}😀`]) {
+			expect(agentLocalRequestSchema.safeParse({ requestId, op: 'claimSet', session: tmux, claimSet: { repo: 'org/app', issue, stage: 'plan' } }).success).toBe(false);
+		}
+	});
+
+	it('[TC-PDFLOW-343] counts the repository, the branch and a pattern in characters as the server does, with an emoji at each limit', () => {
+		const set = (claimSet: Record<string, unknown>) => agentLocalRequestSchema.safeParse({ requestId, op: 'claimSet', session: tmux, claimSet: { repo: 'org/app', stage: 'plan', ...claimSet } }).success;
+		const emoji = (count: number): string => '😀'.repeat(count);
+		expect([set({ repo: emoji(200) }), set({ repo: emoji(201) })]).toEqual([true, false]);
+		expect([set({ branch: emoji(200) }), set({ branch: emoji(201) })]).toEqual([true, false]);
+		expect([set({ paths: [emoji(300)] }), set({ paths: [emoji(301)] })]).toEqual([true, false]);
+	});
+});

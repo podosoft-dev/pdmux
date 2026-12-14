@@ -693,7 +693,7 @@ export interface PdmuxFleetGateway {
   workflowRunContinuePlan(runId: string, nodeId: string): Promise<DestroyPlan | null>;
   /** A new run of the ended run's definition and inputs, from `nodeId` on; the steps before it are carried over. */
   workflowRunContinue(runId: string, nodeId: string, confirm: boolean): Promise<WorkflowRunStarted>;
-  workflowRunsList(filter: { workflowId?: string; status?: string; subject?: string; limit?: number }): Promise<unknown>;
+  workflowRunsList(filter: { workflowId?: string; status?: string; subject?: string; includeDry?: boolean; limit?: number }): Promise<unknown>;
   workflowRunGet(runId: string): Promise<unknown>;
   /** `interrupt` overrides the workflow's `onCancel`: stop the AI CLIs' turns, never close them. */
   workflowRunCancel(runId: string, revision?: number, interrupt?: boolean): Promise<unknown>;

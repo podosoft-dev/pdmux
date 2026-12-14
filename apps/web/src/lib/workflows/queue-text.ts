@@ -42,8 +42,12 @@ export function skippedSentence(skipped: IssueSkipped, copy: Copy): string | nul
   return [passed, left, bound].filter(Boolean).join(" ") || null;
 }
 
-/** What an `issue.get` step saved, read defensively from its stored output: nothing when it did not save. */
+/**
+ * What an `issue.get` step saved, read defensively from its stored output: nothing when it did not save. A dry run's
+ * save keeps what it would have saved under the same name and wrote nothing (`sent: false`): that is not a save.
+ */
 export function savedOf(output: Record<string, unknown> | null): { folder: string; files: number; cut: boolean; left: Array<{ reason: IssueSaveSkipReason; count: number }> } | null {
+  if (output?.sent === false) return null;
   const saved = output?.saved;
   if (typeof saved !== "object" || saved === null) return null;
   const value = saved as Record<string, unknown>;
@@ -61,9 +65,16 @@ export function savedOf(output: Record<string, unknown> | null): { folder: strin
   };
 }
 
+/** "0 attached files" and "1 attached files" read as a mistake: the sentence has a form for none, one and more, with and without the cut. */
+function savedKey(files: number, cut: boolean): "done" | "doneOne" | "doneNone" | "doneCut" | "doneCutOne" | "doneCutNone" {
+  if (files === 0) return cut ? "doneCutNone" : "doneNone";
+  if (files === 1) return cut ? "doneCutOne" : "doneOne";
+  return cut ? "doneCut" : "done";
+}
+
 /** Two sentences at most: where it was saved, and what was left out with why. The names are in the output below. */
 export function savedSentence(saved: NonNullable<ReturnType<typeof savedOf>>, copy: Copy): string {
-  const done = fmt(saved.cut ? copy.saved.doneCut : copy.saved.done, { folder: saved.folder, count: saved.files });
+  const done = fmt(copy.saved[savedKey(saved.files, saved.cut)], { folder: saved.folder, count: saved.files });
   const total = saved.left.reduce((sum, entry) => sum + entry.count, 0);
   const reasons = saved.left.map((entry) => fmt(copy.saved.reason[entry.reason], { count: entry.count })).join(copy.saved.separator);
   return total > 0 ? `${done} ${fmt(copy.saved.left, { count: total, reasons })}` : done;

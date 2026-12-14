@@ -68,11 +68,15 @@
             A PC row is one line: who (the issue, the session, the overlap chip) on the left, the same
             columns on the right. A phone row is two: who and the release, then the chip and the rest,
             both starting where the issue does.
+            ⚠ AN ISSUE KEY CAN BE 200 CHARACTERS (an owner of 39 and a repository of 100 make about 150).
+            It is never cut: a key wider than its part takes a line of its own and folds inside it, and
+            the session and the chip go on the next line. The session's name asks for 4rem only, so a
+            short key keeps everything on one line and a long session name is cut, as before.
           -->
           <li class={["flex flex-wrap items-center gap-x-3 gap-y-0.5", PAD, ROW]} data-testid="home-claim" data-pdmux-claim={claim.id} data-pdmux-overlap={claim.overlaps.length > 0 ? "yes" : "no"}>
-            <span class={["flex min-w-0 items-center gap-2", phone ? "basis-full" : "flex-[1_1_18rem]"]}>
-              {#if claim.issue}<span class="text-ui shrink-0 font-medium tabular-nums" data-testid="home-claim-issue">{claim.issue}</span>{/if}
-              <span class={["min-w-0 truncate", claim.issue ? "text-muted-foreground text-xs" : "text-ui font-medium"]} title={claimOwnerWords(claim.owner, copy)} data-testid="home-claim-owner">{claimOwnerWords(claim.owner, copy)}</span>
+            <span class={["flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5", phone ? "basis-full" : "flex-[1_1_18rem]"]}>
+              {#if claim.issue}<span class="text-ui max-w-full shrink-0 font-medium tabular-nums [overflow-wrap:anywhere]" data-testid="home-claim-issue">{claim.issue}</span>{/if}
+              <span class={["max-w-max min-w-0 grow basis-16 truncate", claim.issue ? "text-muted-foreground text-xs" : "text-ui font-medium"]} title={claimOwnerWords(claim.owner, copy)} data-testid="home-claim-owner">{claimOwnerWords(claim.owner, copy)}</span>
               {#if overlapWord && !phone}{@render chip(claim, overlapWord)}{/if}
               {#if phone}{@render releaseButton(claim)}{/if}
             </span>
@@ -110,7 +114,7 @@
     {#snippet trigger()}<StatusChip kind="warning" class="max-w-full min-w-0 shrink"><span class="truncate">{word}</span></StatusChip>{/snippet}
     <p class="mb-1 font-medium">{copy.overlapTitle}</p>
     {#each claim.overlaps as overlap (overlap.claimId)}
-      <p class="mt-1">{fmt(copy.overlapWith, { session: overlap.owner.name, host: overlap.owner.hostLabel ?? "?" })}{overlap.issue ? ` (${overlap.issue})` : ""}</p>
+      <p class="mt-1 [overflow-wrap:anywhere]">{fmt(copy.overlapWith, { session: overlap.owner.name, host: overlap.owner.hostLabel ?? "?" })}{overlap.issue ? ` (${overlap.issue})` : ""}</p>
       <ul class="font-mono">
         {#each overlap.pairs as pair, index (index)}<li class="break-all">{pair.mine} ↔ {pair.theirs}</li>{/each}
         {#if overlap.truncated}<li>{copy.overlapMorePairs}</li>{/if}

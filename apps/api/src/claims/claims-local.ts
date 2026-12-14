@@ -1,4 +1,4 @@
-import { isClaimStage } from "@pdmux/core";
+import { cutText, isClaimStage } from "@pdmux/core";
 import { LOCAL_OVERLAPS_MAX, type AgentLocalRequest, type LocalClaim, type LocalClaimOverlap } from "@pdmux/protocol";
 
 import { AppException } from "../common/app-exception";
@@ -47,7 +47,7 @@ function auditOf(action: string, caller: LocalCaller, claim: ClaimView, extra: R
   return {
     action,
     actorId: null,
-    actorName: `${claim.owner.name} (${caller.hostLabel})`.slice(0, 255),
+    actorName: cutText(`${claim.owner.name} (${caller.hostLabel})`, 255),
     targetType: "claim",
     targetId: claim.id,
     metadata: { ...claimAuditMetadata(claim), hostId: caller.hostId, ...extra, via: "agent", backend: caller.backend, session: caller.sessionKey },

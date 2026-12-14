@@ -64,3 +64,17 @@ describe("[TC-PDWEB-184] the run page says in words what a start accepted for it
     expect(accepted(drawn("en", { program: "claude", state: "idle" }))).toEqual([]);
   });
 });
+
+describe("[TC-PDWEB-272] a long output value is cut on whole characters, with an emoji at the cut", () => {
+  it("[TC-PDWEB-272] keeps the emoji that ends at the limit whole and draws no half of one", () => {
+    const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    for (const locale of ["en", "ko"] as const) {
+      // 3,999 letters, then two emoji: a cut by UTF-16 unit at 4,000 would split the first one.
+      const body = drawn(locale, { note: `${"x".repeat(3_999)}😀😀` });
+      expect(body).toContain(`${"x".repeat(3_999)}😀…`);
+      expect(LONE.test(body)).toBe(false);
+    }
+    // A value at the limit is drawn whole, with no ellipsis.
+    expect(drawn("en", { note: `${"x".repeat(3_999)}😀` })).not.toContain("😀…");
+  });
+});

@@ -488,6 +488,22 @@ issue labelled `pdmux-auto`, moves it to `pdmux-working`, asks a person, hands i
 asks again, and leaves the issue `pdmux-done` (closed, or moved to Done) or `pdmux-blocked` with a
 comment. Skipping puts the labels back.
 
+**Issue to pull request** takes a GitHub issue to a pull request with no labels. Started by hand,
+it takes the oldest open issue no run of it holds (the `skip` block of §3.10 holds the issue while
+the run is open and passes over the ones it tried), saves the issue and its files on the picked
+session's host, claims the work (§3.11) and starts Claude Code there. Each of up to three passes
+of a repeat group (§5.5) sends one `agent.task` and checks it with `session.check` from that
+task's prompt (§3.9): a check that finds something missing, or a task that wrote no answer,
+starts the next pass. A
+person then answers *Push*, which grants the session `push` (§4.1), or the run is handed over after
+an hour; the CLI pushes and writes the pull request's address, and the issue gets it as a
+comment. The two ways to a person read differently: a blocked task's hand-over says what the CLI
+wrote, and spent passes say how many were used. The clean-up only comments, since the lease, the
+claim and the grant end with the run. The CLI starts in a mode that asks, so a person answers it
+in the terminal; a fleet administrator can turn on *Allow bypass* and change the start's mode
+(§3.8). Its dry run reads the issue and writes nothing to the tracker or the host (§5.6). The
+project and repository are placeholders to change.
+
 ### 3.5 Asking an AI to decide: `agent.judge`
 
 A step that makes a judgement and lets the workflow branch on it, for example whether a plan is
@@ -702,7 +718,9 @@ the session its `session.pick` holds.
    `-p` and the folder, or `git worktree add`, with the folder written from the run's inputs
    (`/srv/work/issue-{{ inputs.issue }}`). `host.exec` has no shell, so the folder is an absolute path.
 3. **`agent.start`** in `planBypass` (or `bypass`, to skip the plan), with `cwd` set to that folder.
-   The definition needs `allowBypass`, saved by a fleet administrator (§6). Claude Code can ask two
+   The definition needs `allowBypass`, saved by a fleet administrator (§6). It is the *Allow
+   bypass* switch in the workflow's settings in the editor, and only a fleet administrator can save
+   the workflow with it on; a workflow made from a gallery template starts with it off. Claude Code can ask two
    questions first, and the step answers both on the owner's behalf:
    - in a folder it has never worked in, whether to trust it. The agent answers only when the
      folder the question names is the step's `cwd`, with `~` expanded and links resolved;
@@ -842,7 +860,8 @@ one; a later one does not change it. A person can give it when starting a run by
 and `subjectUrl`, on the start route and on the MCP tool `workflow_run_start`), and a run that
 continues another (§5.2) inherits it. A key is at most 200 characters and its URL at most 2048. The
 run list and the run's page show it, with a link to the tracker, and the runs about one issue are
-listed with `GET /workflows/runs?subject=<key>` or the MCP tool `workflow_runs_list`.
+listed with `GET /workflows/runs?subject=<key>` or the MCP tool `workflow_runs_list`. That list
+leaves dry runs out unless `includeDry=true` (`includeDry` on the tool) asks for them.
 
 `issue.find` may carry a **`skip` block**:
 
@@ -857,7 +876,9 @@ listed with `GET /workflows/runs?subject=<key>` or the MCP tool `workflow_runs_l
 | `cooldownMinutes` | 0 to 1440. Pass over an issue whose last run of this workflow ended less than this long ago. 0 is no wait |
 
 Every **ended run of this workflow** about the issue counts as an attempt, however it ended
-(succeeded, failed, cancelled or handed over), and the runs are remembered for 30 days. An issue is
+(succeeded, failed, cancelled or handed over), and the runs are remembered for 30 days. A **dry
+run** (§5.6) counts for none of the three: it holds no issue while it is open, is no attempt and
+starts no cool-down. An issue is
 passed over for the first reason that applies, in this order: `held`, `attempts`, `cooldown`. An
 issue that is **the run's own subject is never passed over**, which is how a person gets another
 try: continue the run (§5.2), or start a run by hand with that issue as its subject.
@@ -878,7 +899,7 @@ matching issue, whatever other runs did. The editor gives a **new** `issue.find`
   to do". The run's page says it in a sentence.
 - **Taking an issue is atomic.** The find takes the issue by writing the run's subject in **one
   conditional update** that applies only if no other open run (of this workflow, or of the
-  organisation with `held: any`) already has that key. On PostgreSQL that update runs in a
+  organisation with `held: any`) already has that key; an open dry run does not count. On PostgreSQL that update runs in a
   transaction that first takes an advisory lock on the organisation and key. So two runs finding at
   the same moment cannot both take an issue: the one that loses goes on to its next candidate.
   With `held: off` nothing is exclusive.
@@ -897,8 +918,9 @@ clean-up (cleanup.start, when: both)
 
 - **Counting how runs ended.** `GET /workflows` (and the MCP tool `workflow_list`) carries
   `outcomes7d` for each workflow: `{ succeeded, failed, cancelled, handedOver }`, the runs that
-  ended in the last 7 days, read in one grouped query. A run still open counts nowhere. The workflow
-  list shows the numbers that are not zero, without colour.
+  ended in the last 7 days, read in one grouped query. A run still open counts nowhere, and a dry run
+  counts nowhere at all, here, in `last24h` or as the workflow's `lastRun`. The workflow list shows
+  the numbers that are not zero, without colour.
 
 ### 3.11 Claims from a workflow
 
@@ -925,7 +947,8 @@ with edges `claim → work` when `clear` and `claim → tell` when `overlap`, wh
   is no issue or branch, but a `repo` that fills in empty fails.
 - **Issue.** A `claim.set` added in the editor starts with `issue` set to `{{ subject.key }}`: the
   issue the run is about (§3.10). A run with no subject renders it empty, and its claim names no
-  issue. A subject key longer than a claim's 64 characters fails the step with `CLAIM_ISSUE_INVALID`.
+  issue. A claim's issue holds 200 characters, as many as a subject key (an owner of 39 and a
+  repository of 100 make a GitHub key of about 150), so the subject's key always fits.
 - **Session.** The step names a session pick, like every session step, and `claim.set` needs the
   run's lease on that session: after `lease.release` it fails with `CLAIM_NO_LEASE`.
 - **Output.** At most 10 overlapping claims of the run's own organization, each with the fields
@@ -950,6 +973,11 @@ with edges `claim → work` when `clear` and `claim → tell` when `overlap`, wh
 - **In a repeat group** (§5.5) a `claim.set` sets the same claim on each pass: a later pass updates
   the claim the run set (`created: false`, not `adopted`), and it still ends with the lease. A
   `claim.release` inside the pass ends it, and the next pass sets a new one.
+- **In a dry run** (§5.6) `claim.set` and `claim.release` are held back: no claim row is made or
+  removed, so no screen shows it and nobody is told of an overlap. A set still checks its fields
+  and compares them with the other claims (a read), takes the branch a real set would, and keeps
+  `claimId`, `created`, `changed` and `adopted` null. A release keeps `released` empty, since a
+  dry run set nothing. `claim.check` reads as in a run.
 - `claim.set` and `claim.release` are audited as `claim.set` and `claim.release` with the run, the
   node and `via: "workflow"`, and need `operate`; `claim.check` needs `read`.
 
@@ -1325,6 +1353,11 @@ again, a few times at most. A **`repeat`** node holds them in a frame and runs t
   decide, and then the workflow's defaults (§2): one `defaults.any.failure` covers steps inside and
   outside a group. Steps inside take no default themselves. With neither, the group fails as that
   step would: its code, the message `"<step>: <message>"`, and `nodeId` in its output.
+- **A pass's outcome leaves through the `repeat` node.** No edge leaves the frame from a step
+  inside, so what follows a body's outcome hangs off the group: `done`, `exhausted`, and the
+  branch a step inside ended it with (an `agent.task` that is `blocked`, say) are all edges from
+  the `repeat` node. Two of them can lead to the same kind of step, such as a hand-over; name the
+  branch on each and let each say why, since the step after it sees only the group.
 - **Rows.** Every pass keeps its own steps: a step row has a `pass` (1 to `max`; 0 for the run's own
   steps), and a step is unique per run, node and pass. Nothing is overwritten.
 - **Templates.** `{{ repeat.<id>.pass }}` and `{{ repeat.<id>.max }}` read the group's pass inside it
@@ -1396,27 +1429,33 @@ a webhook or an event never starts one (`DRY_RUN_MANUAL_ONLY` for anything but a
 webhook body that says `dryRun` is a body, not an option).
 
 - **Held back**: `issue.update` (labels, status and comment alike), `http.request` with a method
-  other than `GET` or `HEAD`, `notify`, and the files `issue.get` would save to a host (§3.4). Each such step ends **succeeded**, with the fields a
+  other than `GET` or `HEAD`, `notify`, the files `issue.get` would save to a host (§3.4), and
+  `claim.set` and `claim.release` (§3.11): a dry run changes nothing outside the run and tells
+  nobody. Each such step ends **succeeded**, with the fields a
   real success has, empty where only an answer could fill them, plus `sent: false` and `wouldSend`:
   what it would have sent, rendered, cut on whole characters at the size a real answer is kept to.
   `wouldSend` never holds a connection's address, its stored headers or a request's query string:
   an `http.request` keeps `method`, `path` and `body`; an `issue.update` keeps `key`, `addLabels`,
-  `removeLabels`, `status` and `comment`; a `notify` keeps `title`, `message` and `level`; a save
+  `removeLabels`, `assignee` (as the step names it, `@me` included; null when the step leaves the
+  assignee alone), `status` and `comment`; a `notify` keeps `title`, `message` and `level`; a save
   keeps `folder`, `files` (each `path`, relative to the folder, and `size` in bytes) and `skipped`
-  (`name` and `reason`, as a real save reports them).
+  (`name` and `reason`, as a real save reports them); a claim keeps `action` (`set` or `release`),
+  `repo`, and for a set `issue`, `branch`, `paths` and `stage` as they would have been stored.
 - **A save reads for real and writes nothing.** An `issue.get` with `save` reads the issue and fetches
   its attachments (to know what it would write and how big), then writes nothing to the host: no
   transfer is started and no folder is made. Its output is the issue as read, so later steps can use
-  it, with `sent: false` and `wouldSend`, and without `saved`: a template that reads
-  `nodes.<id>.output.saved` fails in a dry run, because nothing was saved. Every check a real save
-  makes before it reads (the folder, the host's capability, the run owner's tier) is made in a dry run too.
+  it, with `saved` and `skipped` as a real save would have answered them (the folder, `issue.md`'s
+  path, each file's path and size: pdmux decides these, the host does not), plus `sent: false` and
+  `wouldSend`. A template that reads `nodes.<id>.output.saved.folder` reads the same in a dry run;
+  nothing is at that path on the host. Every check a real save makes before it reads (the folder,
+  the host's capability, the run owner's tier) is made in a dry run too.
 - **What a later step reads.** A held-back `http.request` has `status: null`, `headers: {}`,
   `bytes: 0` and `text: ""`. A template reads the status as empty text, so `eq`, `ne`, `contains`
   and `matches` compare against empty text, `exists` is false, and `gt` and `lt` fail with
   `NOT_A_NUMBER`. The step itself takes its success branch, never a status-dependent one. A held-back
   `issue.update` has `url`, `status` and `comment` null and `added` and `removed` empty.
 - **Everything else runs for real.** Sessions are taken and typed into, coding CLIs run, `host.exec`
-  runs, reads are sent (`issue.find`, `issue.get`, `GET` and `HEAD` requests, a Jira search even though it is a
+  runs, reads are sent (`issue.find`, `issue.get`, `claim.check`, `GET` and `HEAD` requests, a Jira search even though it is a
   `POST`), and approvals ask a person and notify as usual. **A dry run protects the outside
   services pdmux writes to and the files pdmux itself would save to a host; it does not stop what
   runs on the host**, and a command or a coding CLI there can still write. The run dialog says so while the switch is on.
@@ -1424,9 +1463,14 @@ webhook body that says `dryRun` is a body, not an option).
   to the run, by a person or a key, moves it. Continuing a dry run (§5.2) makes a dry run, and a dry
   run's clean-up (§5.3) holds back the same writes.
 - **Where it is held.** Every outward step reaches its sender, its tracker client, the server's file
-  transfers and the notifier through one function of the engine, which wraps them for a dry run; a spec fails if a step
+  transfers, the work claims and the notifier through one function of the engine, which wraps them for a dry run; a spec fails if a step
   reaches them another way. A tracker's reads go out as always; its changes stop at the client's
   update, since a Jira search is itself a `POST`.
+- **Not counted.** A dry run is no try at an issue: the issue queue (§3.10) neither holds the issue
+  for it nor counts it as an attempt or a cool-down. It is not in the workflow's outcome counts or its
+  last run (§3.10), and the runs about an issue leave it out unless asked for.
+  It stays in the workflow's own runs list, marked as dry.
+  The concurrency limits (§6) still count an open dry run, because its sessions and hosts are used for real.
 - **Seen and recorded.** The runs list and the run page show the quiet word *Dry run* beside the
   status; the timeline says *Not sent (dry run)* on each held-back step (*Not saved to the host
   (dry run)* on a save), and the step panel shows what it would have sent or saved as fields. Starting a dry run is audited with `dryRun: true`; each held-back
@@ -1522,7 +1566,7 @@ All except the webhook need a session.
 | `GET /workflows/:workflowId/versions` · `GET …/versions/:version` · `GET …/export` | versions; one version's definition; the current one as a file |
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
 | `POST /workflows/:workflowId/runs` `{ inputs, dryRun?, subject?, subjectUrl? }` | start a run (202); `dryRun: true` starts a dry run (§5.6); `subject` is the issue it is about (§3.10), and the two may be given together. A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
-| `GET /workflows/runs?workflowId=&status=&subject=&limit=` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key; one run with its steps. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) |
+| `GET /workflows/runs?workflowId=&status=&subject=&includeDry=&limit=` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key (dry runs only with `includeDry=true`); one run with its steps. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) |
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1) |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |

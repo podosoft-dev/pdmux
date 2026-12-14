@@ -7,6 +7,7 @@ import {
   claimRepoProblem,
   type ClaimPatternPair,
   type ClaimStage,
+  cutText,
 } from "@pdmux/core";
 import type { MuxSession } from "@pdmux/protocol";
 import { In, LessThanOrEqual, MoreThan, type Repository } from "typeorm";
@@ -165,7 +166,7 @@ const optional = (value: string | null | undefined): string | null => {
   return trimmed ? trimmed : null;
 };
 
-interface ClaimValue {
+export interface ClaimValue {
   repo: string;
   repoKey: string;
   issue: string | null;
@@ -174,8 +175,8 @@ interface ClaimValue {
   stage: ClaimStage;
 }
 
-/** The input as it is stored, or 400 with the rule it broke. */
-function claimValue(input: ClaimInput): ClaimValue {
+/** The input as it is stored, or 400 with the rule it broke. A dry run's held-back set checks its input with this too. */
+export function claimValue(input: ClaimInput): ClaimValue {
   const repoProblem = claimRepoProblem(input.repo);
   if (repoProblem) throw new AppException(repoProblem.code, repoProblem.message, 400);
   const paths = [...(input.paths ?? [])];
@@ -274,7 +275,7 @@ export class ClaimsService {
     }
     const now = this.now();
     const expiresAt = new Date(now + ttlSec * 1000);
-    const ownerName = session.name.slice(0, 255);
+    const ownerName = cutText(session.name, 255);
     for (let attempt = 0; ; attempt += 1) {
       let existing = await this.claims.findOne({ where: { hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey, repoKey: value.repoKey } });
       // Ended but not swept yet: a new claim, as far as anybody can tell.
@@ -478,7 +479,7 @@ export class ClaimsService {
     for (const row of rows) {
       const session = live.get(`${row.backend}/${row.sessionKey}`);
       if (session) {
-        if (session.name && session.name.slice(0, 255) !== row.ownerName) renamed.push(Object.assign(row, { ownerName: session.name.slice(0, 255) }));
+        if (session.name && cutText(session.name, 255) !== row.ownerName) renamed.push(Object.assign(row, { ownerName: cutText(session.name, 255) }));
         continue;
       }
       if (cut) continue;

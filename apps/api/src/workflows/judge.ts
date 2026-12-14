@@ -1,3 +1,4 @@
+import { cutText } from "@pdmux/core";
 import { EXEC_STDIN_MAX, type ExecResult } from "@pdmux/protocol";
 
 /**
@@ -65,7 +66,7 @@ export function readVerdict(result: Pick<ExecResult, "exitCode" | "stdout">, ids
   const body = record(parseJson(result.stdout.trim()));
   const text = typeof body?.result === "string" ? body.result : "";
   if (body?.is_error === true || result.exitCode !== 0) {
-    const said = text.slice(0, JUDGE_FAILED_MESSAGE_MAX);
+    const said = cutText(text, JUDGE_FAILED_MESSAGE_MAX);
     return { ok: false, code: "JUDGE_FAILED", message: said || `The command exited with ${String(result.exitCode)}` };
   }
   if (!body) return { ok: false, code: "JUDGE_NO_ANSWER", message: "The command did not answer in JSON" };

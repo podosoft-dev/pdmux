@@ -9,6 +9,7 @@ import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
 import { AddWorkClaims1792750000000 } from "../migrations/1792750000000-AddWorkClaims";
 import { AddClaimLeases1792850000000 } from "../migrations/1792850000000-AddClaimLeases";
+import { WidenClaimIssue1792880000000 } from "../migrations/1792880000000-WidenClaimIssue";
 import { claimOverlapKey } from "./claim-notices";
 import { CLAIMS_PER_ORGANIZATION, HEARTBEAT_SESSIONS_MAX, type ClaimCompare, type ClaimSessionRef } from "./claims.service";
 import {
@@ -96,6 +97,31 @@ describe("[TC-PDCOORD-007] the migration builds the table the entity declares", 
   });
 });
 
+describe("[TC-PDFLOW-343] a claim's issue column holds 200 characters", () => {
+  it("[TC-PDFLOW-343] widens the column the entity declares, and cuts a longer key on the way down", async () => {
+    const queries: string[] = [];
+    const runner = { query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])) } as unknown as QueryRunner;
+    await new WidenClaimIssue1792880000000().up(runner);
+    expect(queries).toEqual(['ALTER TABLE "work_claims" ALTER COLUMN "issue" TYPE varchar(200)']);
+    const column = getMetadataArgsStorage().columns.find((entry) => entry.target === WorkClaim && entry.propertyName === "issue");
+    expect(column?.options.length).toBe(200);
+    queries.length = 0;
+    await new WidenClaimIssue1792880000000().down(runner);
+    expect(queries).toEqual([
+      'UPDATE "work_claims" SET "issue" = left("issue", 64) WHERE char_length("issue") > 64',
+      'ALTER TABLE "work_claims" ALTER COLUMN "issue" TYPE varchar(64)',
+    ]);
+  });
+
+  it("[TC-PDFLOW-343] stores the longest GitHub key whole", async () => {
+    const h = await harness();
+    await h.report(HOST_A, [tmux("$3")]);
+    const key = `${"o".repeat(39)}/${"r".repeat(100)}#1234567`;
+    await h.service.set(ORG, A3, { repo: "org/app", stage: "plan", issue: key });
+    expect((await h.rows()).map((row) => row.issue)).toEqual([key]);
+  });
+});
+
 describe("[TC-PDCOORD-008] one claim per session and repository", () => {
   it("[TC-PDCOORD-008] creates, then updates the same claim; only a change of content raises the revision", async () => {
     const h = await harness();
@@ -142,7 +168,7 @@ describe("[TC-PDCOORD-009] a claim stores names only, within the limits", () => 
     expect(await set({ repo: "x".repeat(201) })).toMatchObject({ code: "CLAIM_REPO_INVALID", status: 400 });
     expect(await set({ paths: ["src/../etc"] })).toMatchObject({ code: "CLAIM_PATH_INVALID", status: 400, message: expect.stringContaining("(pattern 1)") });
     expect(await set({ paths: Array.from({ length: 51 }, (_, i) => `f${i}`) })).toMatchObject({ code: "CLAIM_PATHS_TOO_MANY" });
-    expect(await set({ issue: "x".repeat(65) })).toMatchObject({ code: "CLAIM_ISSUE_INVALID" });
+    expect(await set({ issue: "x".repeat(201) })).toMatchObject({ code: "CLAIM_ISSUE_INVALID" });
     expect(await set({ branch: "x".repeat(201) })).toMatchObject({ code: "CLAIM_BRANCH_INVALID" });
     expect(await set({ ttlSec: 604_801 })).toMatchObject({ code: "CLAIM_TTL_INVALID" });
     expect(await set({ ttlSec: 59 })).toMatchObject({ code: "CLAIM_TTL_INVALID" });

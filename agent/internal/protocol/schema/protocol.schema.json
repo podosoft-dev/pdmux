@@ -3177,7 +3177,7 @@
         "issue": {
           "anyOf": [
             {
-              "maxLength": 64,
+              "maxLength": 200,
               "type": "string"
             },
             {
@@ -3296,7 +3296,7 @@
         "issue": {
           "anyOf": [
             {
-              "maxLength": 64,
+              "maxLength": 200,
               "type": "string"
             },
             {
@@ -3390,7 +3390,7 @@
           "type": "string"
         },
         "issue": {
-          "maxLength": 64,
+          "maxLength": 200,
           "type": "string"
         },
         "paths": {

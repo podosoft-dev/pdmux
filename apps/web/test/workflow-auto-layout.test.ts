@@ -157,6 +157,7 @@ describe("[TC-PDFLOW-283] a branch's label and plus sit where only its own line 
 describe("[TC-PDFLOW-280] the templates' main paths are the ones the first-branch rule gave", () => {
   const expected: Record<string, string[]> = {
     blank: ["start"],
+    issueEndToEnd: ["start", "find", "pick", "read", "claim", "launch", "tries", "ask", "ship", "update"],
     githubIssues: ["schedule", "find", "claim", "gate", "pick", "launch", "ask", "wait", "review", "finish", "release"],
     jiraIssues: ["schedule", "find", "claim", "gate", "pick", "launch", "ask", "wait", "review", "finish", "release"],
     issueToSession: ["issue", "pick", "launch", "ask", "wait", "review", "release"],

@@ -608,14 +608,17 @@ function claimDetails(record: Record<string, unknown>, stages: Readonly<Record<s
  */
 export function claimLines(nodeType: string, output: WorkflowStepView["output"], copy: ClaimRunCopy, stages: Readonly<Record<string, string>>, overlaps = Number.POSITIVE_INFINITY): string[] {
   if (!CLAIM_STEP_TYPES.has(nodeType) || !output) return [];
+  // A dry run held the set or the release back: its own sentence says so (`heldBackWords`), and only what was read is said here.
+  const held = output.sent === false;
   if (nodeType === "claim.release") {
+    if (held) return [];
     const released = recordsOf(output.released).map((claim) => fmt(copy.released, { repo: textOf(claim.repo) }));
     const kept = countOf(output.kept);
     return [...(released.length > 0 ? released : [copy.releasedNone]), ...(kept > 0 ? [fmt(copy.kept, { n: kept })] : [])];
   }
   const lines: string[] = [];
   if (nodeType === "claim.set") {
-    lines.push(fmt(output.adopted === true ? copy.claimedFound : copy.claimed, { repo: textOf(output.repo), details: claimDetails(output, stages) }));
+    if (!held) lines.push(fmt(output.adopted === true ? copy.claimedFound : copy.claimed, { repo: textOf(output.repo), details: claimDetails(output, stages) }));
   } else if (output.repo === null) {
     const repos = recordsOf(output.claims).map((claim) => textOf(claim.repo)).filter(Boolean);
     lines.push(repos.length > 0 ? fmt(copy.holds, { repos: repos.join(", ") }) : copy.holdsNone);

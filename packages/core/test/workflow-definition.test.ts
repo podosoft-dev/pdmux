@@ -674,8 +674,8 @@ describe('[TC-PDFLOW-297] a claim step\'s plain values are held to the claim rul
 	it('[TC-PDFLOW-297] refuses a remote with a password, a long key or branch, and a pattern outside the dialect', () => {
 		expect(codes(claiming({ set: { repo: 'https://x-access-token:abc@github.com/acme/app' } }))).toEqual([['CLAIM_REPO_INVALID', 'nodes[2].config.repo']]);
 		expect(codes(claiming({ release: { repo: 'git@github.com:acme/app' } }))).toEqual([['CLAIM_REPO_INVALID', 'nodes[4].config.repo']]);
-		expect(codes(claiming({ set: { issue: 'K'.repeat(65) } }))).toEqual([['CLAIM_ISSUE_INVALID', 'nodes[2].config.issue']]);
-		expect(codes(claiming({ set: { issue: 'K'.repeat(64), branch: 'b'.repeat(200) } }))).toEqual([]);
+		expect(codes(claiming({ set: { issue: 'K'.repeat(201) } }))).toEqual([['CLAIM_ISSUE_INVALID', 'nodes[2].config.issue']]);
+		expect(codes(claiming({ set: { issue: 'K'.repeat(200), branch: 'b'.repeat(200) } }))).toEqual([]);
 		expect(codes(claiming({ set: { branch: 'b'.repeat(201) } }))).toEqual([['CLAIM_BRANCH_INVALID', 'nodes[2].config.branch']]);
 		expect(codes(claiming({ set: { paths: ['src/**', '/etc/passwd'] } }))).toEqual([['CLAIM_PATH_INVALID', 'nodes[2].config.paths[1]']]);
 		expect(codes(claiming({ check: { repo: 'acme/app', paths: ['a**b'] } }))).toEqual([['CLAIM_PATH_INVALID', 'nodes[3].config.paths[0]']]);
@@ -686,7 +686,7 @@ describe('[TC-PDFLOW-297] a claim step\'s plain values are held to the claim rul
 	it('[TC-PDFLOW-297] a value with a template is checked once rendered, and a plain pattern beside one still is', () => {
 		// Longer than an issue key as written, and not a pattern of the dialect: only rendered they are.
 		const long = '{{ inputs.repo }}-{{ inputs.repo }}-{{ inputs.repo }}-{{ inputs.repo }}';
-		const templated = claiming({ set: { repo: '{{ inputs.repo }}', issue: long, branch: `${long}${long}${long}`, paths: ['/{{ inputs.repo }}', 'lib/**'] } });
+		const templated = claiming({ set: { repo: '{{ inputs.repo }}', issue: `${long}${long}${long}`, branch: `${long}${long}${long}${long}`, paths: ['/{{ inputs.repo }}', 'lib/**'] } });
 		expect(codes(templated)).toEqual([]);
 		expect(codes(claiming({ set: { paths: ['{{ inputs.repo }}', '../up'] } }))).toEqual([['CLAIM_PATH_INVALID', 'nodes[2].config.paths[1]']]);
 	});

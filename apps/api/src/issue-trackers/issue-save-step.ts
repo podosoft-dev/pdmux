@@ -38,7 +38,17 @@ export function saveSettings(block: Record<string, unknown>, folder: string): Sa
   };
 }
 
-export async function saveIssue(context: SaveContext, detail: TrackedIssueDetail, settings: SaveSettings, control: WriteControl = { aborted: false }): Promise<{ saved: IssueSaved; skipped: IssueSaveSkipped[] }> {
+/**
+ * Fetches what a save writes and writes it. `ready` is told what the save is about to write, the answer it returns
+ * once written, before the write: a dry run, whose writer writes nothing, answers with it (`docs/WORKFLOWS.md` §5.6).
+ */
+export async function saveIssue(
+  context: SaveContext,
+  detail: TrackedIssueDetail,
+  settings: SaveSettings,
+  control: WriteControl = { aborted: false },
+  ready?: (answer: { saved: IssueSaved; skipped: IssueSaveSkipped[] }) => void,
+): Promise<{ saved: IssueSaved; skipped: IssueSaveSkipped[] }> {
   const total = ISSUE_SAVE_LIMITS.totalMiB * MIB;
   const markdown = issueMarkdown(detail);
   const files: SaveFile[] = [{ path: "issue.md", data: Buffer.from(markdown.text, "utf8") }];
@@ -85,8 +95,10 @@ export async function saveIssue(context: SaveContext, detail: TrackedIssueDetail
     }
   }
   const clock = context.clock ?? systemClock;
+  const answer = { saved: { folder: settings.folder, issuePath: `${settings.folder}/issue.md`, issueCut: markdown.cut, files: saved, bytes }, skipped };
+  ready?.(answer);
   await context.write({ owner: context.owner, folder: settings.folder, files, skipped, deadlineAt: context.deadlineAt, control, now: () => clock.now() });
-  return { saved: { folder: settings.folder, issuePath: `${settings.folder}/issue.md`, issueCut: markdown.cut, files: saved, bytes }, skipped };
+  return answer;
 }
 
 /** How long a slot waits for the agent to answer a cancel at the step's deadline before it is freed anyway. */

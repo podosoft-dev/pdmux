@@ -19,6 +19,7 @@
   import { shownOutputKey, taskOutcomeText } from "../task-view";
   import { heldBackWords, shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
   import { savedOf, savedSentence, skippedOf, skippedSentence } from "../queue-text";
+  import { outputRows } from "../step-output";
   import SessionActions from "./session-actions.svelte";
   import StepStatus from "./step-status.svelte";
 
@@ -46,30 +47,14 @@
   const failure = $derived(failureWords({ message: step?.message ?? null, code: step?.code ?? null }, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes));
   const elapsed = $derived(step ? stepElapsedMs(step, now) : null);
 
-  /** Text longer than this is cut in the panel; the API's own bounds still apply. */
-  const TEXT_LIMIT = 4_000;
-
-  type OutputRow = { key: string; text: string; block: boolean };
-
   /** Said as a sentence above (`acceptedText`), not as a row. */
   const SAID: ReadonlySet<string> = new Set(ACCEPTED_KEYS);
 
-  function outputRows(output: Record<string, unknown> | null, nodeType: string): OutputRow[] {
-    if (!output) return [];
+  /** Keys said another way: hidden for the node type, or said as sentences above (`claimLines`, `acceptedText`). */
+  function omitted(nodeType: string): (key: string) => boolean {
     const hidden = hiddenOutputKeys(nodeType);
-    // A claim step's fields are said as sentences above (`claimLines`), not as rows.
     const said = saidKeys(nodeType);
-    return Object.entries(output).flatMap(([key, value]): OutputRow[] => {
-      if (hidden.includes(key) || said.has(key)) return [];
-      if (value === null || value === undefined || value === "" || SAID.has(key)) return [];
-      let text: string;
-      if (typeof value === "string") text = value;
-      else if (typeof value === "number" || typeof value === "boolean") text = String(value);
-      else if (Array.isArray(value) && value.every((item) => typeof item === "string")) text = value.join("\n");
-      else text = JSON.stringify(value);
-      const cut = text.length > TEXT_LIMIT ? `${text.slice(0, TEXT_LIMIT)}…` : text;
-      return [{ key, text: cut, block: cut.includes("\n") || cut.length > 80 }];
-    });
+    return (key) => hidden.includes(key) || said.has(key) || SAID.has(key);
   }
 
   // A step a dry run held back shows what it would have sent in its own rows, not as raw output.
@@ -83,7 +68,7 @@
     if (wouldSend && !shownHeldBackKey(key, wouldSend.kind)) return false;
     return wouldSend && wouldSend.kind !== "save" ? true : shownOutputKey(step.nodeType, key);
   };
-  const rows = $derived(outputRows(step?.output ?? null, step?.nodeType ?? "").filter((row) => shownRow(row.key)));
+  const rows = $derived(outputRows(step?.output ?? null, omitted(step?.nodeType ?? "")).filter((row) => shownRow(row.key)));
   const taskOutcome = $derived(step ? taskOutcomeText(step.nodeType, step.branch, step.output, copy) : null);
   const accepted = $derived(acceptedText(step?.output ?? null, copy.runView, copy.settings.allowBypass));
   /** A session check's verdicts, one sentence per rule; the rule's own words come from the node. */

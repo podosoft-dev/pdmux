@@ -25,6 +25,17 @@ export interface WriteControl {
   cancel?: () => Promise<void>;
 }
 
+/**
+ * What the agent compares a file to when it commits it: the digest of the chunks' own digests joined, not of the bytes. ⚠ A
+ * digest of the bytes was refused with FILES_TRANSFER_DIGEST on a real host (every fake took it); the browser's upload makes
+ * the same value (`fingerprintSource`). A file with no bytes has no chunks, so its digest is that of the empty text.
+ */
+export function transferFingerprint(data: Buffer): string {
+  const hashes: string[] = [];
+  for (let offset = 0; offset < data.length; offset += FILE_TRANSFER_CHUNK_BYTES) hashes.push(sha256(data.subarray(offset, offset + FILE_TRANSFER_CHUNK_BYTES)));
+  return sha256(Buffer.from(hashes.join("")));
+}
+
 export interface SaveFile {
   /** Relative to the folder. */
   path: string;
@@ -98,12 +109,19 @@ export async function writeFiles(
   };
   try {
     late();
-    await transfers.create(owner, { id, direction: "upload", basePath: folder, selection: [] });
+    // ⚠ THE FOLDERS ARE ENTRIES OF THEIR OWN, AND THE BASE IS THE HOST ACCOUNT'S HOME. The agent stages a file beside where it
+    // lands and does not make the folder for it, so a new folder (the default one always is) failed with FILES_TRANSFER_IO on a
+    // real host while every fake accepted it. A directory entry is made with its parents, which is how `folder` itself appears.
+    await transfers.create(owner, { id, direction: "upload", basePath: "", selection: [] });
     created = true;
     control.cancel = async () => void (await transfers.control(owner, id, "cancel"));
     const stamp = new Date(now()).toISOString();
-    const entries = files.map((file) => ({ file, id: randomUUID() }));
-    await transfers.manifest(owner, id, entries.map(({ file, id: entryId }) => ({ id: entryId, path: file.path, kind: "file" as const, size: file.data.length, fingerprint: sha256(file.data), modified: stamp })));
+    const entries = files.map((file) => ({ file, id: randomUUID(), path: `${folder}/${file.path}` }));
+    const folders = [...new Set(entries.map((entry) => entry.path.slice(0, entry.path.lastIndexOf("/"))))].map((path) => ({ path, id: randomUUID() }));
+    await transfers.manifest(owner, id, [
+      ...folders.map((entry) => ({ id: entry.id, path: entry.path, kind: "directory" as const, size: 0, fingerprint: "", modified: "" })),
+      ...entries.map((entry) => ({ id: entry.id, path: entry.path, kind: "file" as const, size: entry.file.data.length, fingerprint: transferFingerprint(entry.file.data), modified: stamp })),
+    ]);
     await transfers.control(owner, id, "start");
     const until = now() + START_WAIT_MS;
     for (;;) {
@@ -113,6 +131,10 @@ export async function writeFiles(
       if (job.state !== "queued" && job.state !== "draft") throw new TrackerFailure("SAVE_FAILED", "The host did not start taking the files", "policy");
       if (now() >= until) throw new TrackerFailure("SAVE_FAILED", "The host did not start taking the files in time", "policy");
       await sleep(50);
+    }
+    for (const entry of folders) {
+      late();
+      await transfers.commit(owner, id, entry.id);
     }
     for (const { file, id: entryId } of entries) {
       let offset = 0;

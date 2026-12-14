@@ -16,13 +16,24 @@
  * An empty list claims the whole repository, which is the pattern `**`.
  */
 
+import { textLength } from './workflow-task.js';
+
 export const CLAIM_STAGES = ['plan', 'implement', 'review', 'merge'] as const;
 export type ClaimStage = (typeof CLAIM_STAGES)[number];
 
+/**
+ * The bounds of a claim. Every text bound counts characters as code points (`textLength`), as the
+ * database column and the agent-local frame count them: an emoji is one character.
+ */
 export const CLAIM_LIMITS = {
 	/** A repository name, in characters. */
 	repo: 200,
-	issue: 64,
+	/**
+	 * An issue key, in code points. As long as any subject key a run can carry (an owner of 39
+	 * and a repository name of 100 make a GitHub key of about 150), so a claim can name the issue
+	 * a run is about.
+	 */
+	issue: 200,
 	branch: 200,
 	/** Patterns in one claim. */
 	paths: 50,
@@ -70,7 +81,7 @@ export function claimRepoProblem(repo: string): ClaimProblem | null {
 	const value = repo.trim();
 	const problem = (message: string): ClaimProblem => ({ code: 'CLAIM_REPO_INVALID', message });
 	if (value.length === 0) return problem('The repository name is empty.');
-	if (value.length > CLAIM_LIMITS.repo) return problem(`The repository name is longer than ${CLAIM_LIMITS.repo} characters.`);
+	if (textLength(value) > CLAIM_LIMITS.repo) return problem(`The repository name is longer than ${CLAIM_LIMITS.repo} characters.`);
 	if (CONTROL.test(value)) return problem('The repository name has a control character.');
 	// ⚠ A CREDENTIAL MUST NOT BECOME A NAME. A remote copied from a config can carry a token
 	// (`https://x-access-token:…@github.com/…`), and a claim is shown to everyone in the
@@ -83,7 +94,7 @@ export function claimRepoProblem(repo: string): ClaimProblem | null {
 
 /** Why an issue key or a branch name, trimmed, cannot be part of a claim, or null. Empty is none. */
 export function claimNameProblem(kind: 'issue' | 'branch', value: string): ClaimProblem | null {
-	const length = value.trim().length;
+	const length = textLength(value.trim());
 	if (kind === 'issue') {
 		return length > CLAIM_LIMITS.issue ? { code: 'CLAIM_ISSUE_INVALID', message: `The issue key is longer than ${CLAIM_LIMITS.issue} characters.` } : null;
 	}
@@ -93,7 +104,7 @@ export function claimNameProblem(kind: 'issue' | 'branch', value: string): Claim
 /** Why `pattern` is outside the dialect, or null. */
 export function claimPathProblem(pattern: string): string | null {
 	if (pattern.length === 0) return 'A path pattern is empty; leave the list empty to claim the whole repository.';
-	if (pattern.length > CLAIM_LIMITS.path) return `A path pattern is longer than ${CLAIM_LIMITS.path} characters.`;
+	if (textLength(pattern) > CLAIM_LIMITS.path) return `A path pattern is longer than ${CLAIM_LIMITS.path} characters.`;
 	if (CONTROL.test(pattern)) return 'A path pattern has a control character.';
 	if (pattern.includes('\\')) return 'A path pattern has a \\; separate segments with /.';
 	if (pattern.startsWith('/')) return 'A path pattern starts with /; patterns are relative to the repository root, such as src/lib/**.';

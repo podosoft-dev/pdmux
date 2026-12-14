@@ -80,16 +80,18 @@
       <Input class="tap-target w-56 max-w-full" type="search" bind:value={typed} aria-label={copy.runs.searchLabel} placeholder={copy.runs.searchPlaceholder} maxlength={200} data-testid="workflow-runs-search" />
       <Button type="submit" variant="outline" size="sm" class="pointer-coarse:h-11" data-testid="workflow-runs-search-submit"><SearchIcon class="size-4" aria-hidden="true" />{copy.runs.search}</Button>
     </form>
-    <Button variant="outline" size="sm" disabled={loading} onclick={load}><RefreshCwIcon class="size-4" aria-hidden="true" />{copy.runs.refresh}</Button>
+    <Button variant="outline" size="sm" class="pointer-coarse:h-11" disabled={loading} onclick={load}><RefreshCwIcon class="size-4" aria-hidden="true" />{copy.runs.refresh}</Button>
   </div>
   {#if problem}<p class="text-status-danger text-sm">{problem}</p>{/if}
   <DataTable {columns} rows={runs} getKey={(row) => row.id} empty={subject ? copy.runs.searchEmpty : copy.runs.empty} ariaLabel={copy.editor.tabs.runs} perPage={25}>
     {#snippet row(run, context)}
       <Table.Cell>
         <span class="flex items-center gap-2">
-          <a href={`/workflows/runs/${run.id}`} class="rounded-md" data-testid="workflow-run-link" data-run-id={run.id}><RunStatus status={run.status} /></a>
+          <a href={`/workflows/runs/${run.id}`} class="pointer-coarse:min-h-11 inline-flex items-center rounded-md" data-testid="workflow-run-link" data-run-id={run.id}><RunStatus status={run.status} /></a>
           {#if run.dryRun}<span class="text-muted-foreground text-xs whitespace-nowrap" title={copy.dryRun.wordHint} data-testid="workflow-run-dry-word">{copy.dryRun.word}</span>{/if}
         </span>
+        <!-- The subject has no column of its own on a phone, and it is what the list is searched by: it goes under the status there. -->
+        {#if run.subject}<span class="text-muted-foreground mt-1 block max-w-48 truncate text-xs sm:hidden" title={run.subject.key} data-testid="workflow-run-subject-inline">{run.subject.key}</span>{/if}
       </Table.Cell>
       <Table.Cell class="text-xs {context.cellClass('subject')}" data-testid="workflow-run-subject">
         {#if run.subject}

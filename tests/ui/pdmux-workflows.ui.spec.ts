@@ -48,6 +48,7 @@ test("[TC-PDFLOW-013] the list makes a workflow from a template, and runs, switc
     await expect(gallery.getByTestId("workflow-template")).toHaveCount(7);
     expect(await gallery.getByTestId("workflow-template").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-template")))).toEqual([
       "blank",
+      "issueEndToEnd",
       "githubIssues",
       "jiraIssues",
       "issueToSession",

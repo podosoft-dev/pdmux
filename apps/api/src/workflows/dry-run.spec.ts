@@ -80,15 +80,18 @@ describe("[TC-PDFLOW-269] a dry run's way out sends what reads and records what 
     const query = { project: "acme/app", labels: [], author: null, jql: null, order: "oldest" as const };
     expect(await client.find(query)).toBeNull();
     expect(found).toEqual([query]);
-    const change = { addLabels: ["working"], removeLabels: ["ready"], status: "Done", comment: "Taking it now" };
+    const change = { addLabels: ["working"], removeLabels: ["ready"], assignee: "anna", status: "Done", comment: "Taking it now" };
     const kept = await refusal(client.update("APP-1", change));
-    expect(kept).toEqual({ kind: "issue", key: "APP-1", addLabels: ["working"], removeLabels: ["ready"], status: "Done", comment: "Taking i", truncated: true });
-    expect(told).toEqual([kept]);
+    expect(kept).toEqual({ kind: "issue", key: "APP-1", addLabels: ["working"], removeLabels: ["ready"], assignee: "anna", status: "Done", comment: "Taking i", truncated: true });
+    // A change that leaves the assignee alone says so, as null.
+    expect(await refusal(client.update("APP-2", { addLabels: [], removeLabels: [], status: null, comment: null }))).toEqual({ kind: "issue", key: "APP-2", addLabels: [], removeLabels: [], assignee: null, status: null, comment: null });
+    expect(told).toHaveLength(2);
+    expect(told[0]).toEqual(kept);
   });
 });
 
 describe("[TC-PDFLOW-270] every way a step reaches an outside service goes through the engine's outward()", () => {
-  it("reads the sender, the file transfers, the notifier and the tracker client only inside outward()", () => {
+  it("reads the sender, the file transfers, the claims, the notifier and the tracker client only inside outward()", () => {
     const source = readFileSync(join(__dirname, "workflow-engine.ts"), "utf8");
     const method = source.indexOf("  private outward(");
     expect(method, "outward() is where the engine reaches outside").toBeGreaterThan(0);
@@ -102,6 +105,8 @@ describe("[TC-PDFLOW-270] every way a step reaches an outside service goes throu
       /\{[^}]*\bhttp\b[^}]*\}\s*=\s*this\.deps/g,
       /\bdeps\.transfers\b/g,
       /\{[^}]*\btransfers\b[^}]*\}\s*=\s*this\.deps/g,
+      /\bdeps\.claims\b/g,
+      /\{[^}]*\bclaims\b[^}]*\}\s*=\s*this\.deps/g,
       /\bports\.notifier\b/g,
       /\bissueTrackerClient\(/g,
       /\{[^}]*\bnotifier\b[^}]*\}\s*=\s*this\.ports/g,

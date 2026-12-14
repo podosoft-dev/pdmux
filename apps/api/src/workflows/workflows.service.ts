@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { In, MoreThan, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { agentStartIssues, applyRunEdit, asksBeforeNothing, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, applyRunEdit, asksBeforeNothing, cutText, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 
 import { AppException } from "../common/app-exception";
 import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type WorkflowEngine } from "./workflow-engine";
@@ -292,7 +292,7 @@ export class WorkflowsService {
       id: randomUUID(),
       organizationId,
       ownerId: actor.id,
-      ownerName: actor.name.slice(0, 255),
+      ownerName: cutText(actor.name, 255),
       name: definition.name,
       description: definition.description ?? null,
       enabled: options.enabled ?? true,
@@ -410,15 +410,23 @@ export class WorkflowsService {
       startedBy: { id: actor.id, name: actor.name },
       startedViaKeyId: actor.viaKey?.id ?? null,
       dryRun: options.dryRun === true,
-      subject: options.subject?.key ? { key: options.subject.key.trim().slice(0, RUN_SUBJECT_KEY_MAX), url: options.subject.url } : null,
+      subject: options.subject?.key ? { key: cutText(options.subject.key.trim(), RUN_SUBJECT_KEY_MAX), url: options.subject.url } : null,
     });
     return runView(run, new Map([[workflow.id, workflow.name]]));
   }
 
-  /** `subject` is the issue's exact key; the newest runs about it come first like any list. */
-  async listRuns(organizationId: string, filter: { workflowId?: string; status?: WorkflowRunStatus; subject?: string; limit?: number }): Promise<RunView[]> {
+  /**
+   * `subject` is the issue's exact key; the newest runs about it come first like any list. The runs about an issue
+   * leave dry runs out unless `includeDry` asks for them: a dry run is not a try at the issue. Any other list keeps them.
+   */
+  async listRuns(organizationId: string, filter: { workflowId?: string; status?: WorkflowRunStatus; subject?: string; includeDry?: boolean; limit?: number }): Promise<RunView[]> {
     const rows = await this.repos.runs.find({
-      where: { organizationId, ...(filter.workflowId ? { workflowId: filter.workflowId } : {}), ...(filter.status ? { status: filter.status } : {}), ...(filter.subject ? { subjectKey: filter.subject } : {}) },
+      where: {
+        organizationId,
+        ...(filter.workflowId ? { workflowId: filter.workflowId } : {}),
+        ...(filter.status ? { status: filter.status } : {}),
+        ...(filter.subject ? { subjectKey: filter.subject, ...(filter.includeDry === true ? {} : { dryRun: false }) } : {}),
+      },
       order: { createdAt: "DESC" },
       take: Math.min(200, Math.max(1, filter.limit ?? 50)),
     });
@@ -615,7 +623,7 @@ export class WorkflowsService {
     await this.engine.decide(step, option, {
       id: actor.id,
       name: actor.name,
-      ...(actor.viaKey ? { via: { kind: "mcp" as const, keyId: actor.viaKey.id, keyName: actor.viaKey.name.slice(0, 255) } } : {}),
+      ...(actor.viaKey ? { via: { kind: "mcp" as const, keyId: actor.viaKey.id, keyName: cutText(actor.viaKey.name, 255) } } : {}),
       // A key always rides as `via`, and the engine refuses a grant to any answer that has one.
       person: actor.person === true,
     });
@@ -653,7 +661,7 @@ export class WorkflowsService {
       trigger: "webhook",
       inputs: inputs.values,
       triggerData: { body: parsed, receivedAt: new Date(this.now()).toISOString() },
-      deliveryId: delivery ? `delivery:${delivery.slice(0, 140)}` : null,
+      deliveryId: delivery ? `delivery:${cutText(delivery, 140)}` : null,
       startedBy: null,
     });
     return { workflow, run, duplicate };
@@ -717,7 +725,7 @@ export class WorkflowsService {
       definition: JSON.stringify(definition),
       allowBypassSetById: definition.allowBypass === true ? actor.id : null,
       createdById: actor.id,
-      createdByName: actor.name.slice(0, 255),
+      createdByName: cutText(actor.name, 255),
     };
   }
 
@@ -783,14 +791,15 @@ export class WorkflowsService {
     return new Map(rows.map((row) => [row.id, row.name]));
   }
 
+  /** ⚠ A DRY RUN IS IN NONE OF THESE: not the last run, not the last day's counts, not the week's outcomes. It changed nothing outside itself. */
   private async summaries(rows: Workflow[]): Promise<WorkflowSummary[]> {
     if (rows.length === 0) return [];
     const since = new Date(this.now() - 24 * 60 * 60_000);
-    const recent = await this.repos.runs.find({ where: { workflowId: In(rows.map((row) => row.id)), createdAt: MoreThan(since) }, order: { createdAt: "DESC" }, take: 5_000 });
+    const recent = await this.repos.runs.find({ where: { workflowId: In(rows.map((row) => row.id)), createdAt: MoreThan(since), dryRun: false }, order: { createdAt: "DESC" }, take: 5_000 });
     const latest = new Map<string, WorkflowRun>();
     for (const row of rows) {
       const run = recent.find((candidate) => candidate.workflowId === row.id)
-        ?? await this.repos.runs.findOne({ where: { workflowId: row.id }, order: { createdAt: "DESC" } });
+        ?? await this.repos.runs.findOne({ where: { workflowId: row.id, dryRun: false }, order: { createdAt: "DESC" } });
       if (run) latest.set(row.id, run);
     }
     const outcomes = await this.outcomes(rows.map((row) => row.id));
@@ -829,6 +838,7 @@ export class WorkflowsService {
       .where("run.workflowId IN (:...ids)", { ids })
       .andWhere("run.status IN (:...final)", { final: ["succeeded", "failed", "cancelled", "handed-over"] })
       .andWhere("run.finishedAt > :since", { since })
+      .andWhere("NOT run.dryRun")
       .groupBy("run.workflowId")
       .addGroupBy("run.status")
       .getRawMany();

@@ -65,7 +65,10 @@ import {
   type RunSubject,
   ISSUE_RATE_LIMIT_WAIT_MAX_MS,
   CLAIM_STEP_OVERLAPS,
+  claimRepoKey,
   type ClaimStage,
+  cutText,
+  textLength,
 } from "@pdmux/core";
 import type { DispatchKey, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
 
@@ -76,7 +79,7 @@ import { isFinal, sessionKeyOf } from "../automation/session-dispatch.service";
 import type { DispatchRequest, SessionDispatch } from "../automation/session-dispatch.entity";
 import { wellFormedDeep } from "../common/text-cut";
 import { claimAuditMetadata } from "../claims/claim-audit";
-import type { ClaimOverlapView, ClaimSessionRef, ClaimsService, ClaimView } from "../claims/claims.service";
+import type { ClaimOverlapView, ClaimSessionRef, ClaimView } from "../claims/claims.service";
 import { AppException } from "../common/app-exception";
 import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { hostAiFacts } from "../hosts/host-ai-facts";
@@ -105,8 +108,8 @@ import { saveIssue, SaveSlots, saveSettings, type SaveContext, type SaveSettings
 import { savedFolder } from "../issue-trackers/issue-save";
 import { SAVE_TIMEOUT_MESSAGE, transferWriter, type FileWriter, type SaveTransfers } from "../issue-trackers/issue-save-write";
 import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "./agent-floor";
-import { dryFileWriter, dryNotifier, drySender, dryTracker, NotSent, type DryRunOptions } from "./dry-run";
-import { cleanSubject, skipIsActive, skipReasons, skipRuleOf, SkipReport, type SkipRule } from "./issue-queue";
+import { dryClaims, dryFileWriter, dryNotifier, drySender, dryTracker, NotSent, type DryRunOptions, type RunClaims } from "./dry-run";
+import { cleanSubject, skipIsActive, skipReasons, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { nodeActs, stepActs } from "./run-acts";
 import { checkFailure, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
@@ -290,6 +293,8 @@ interface Outward {
   notifier: WorkflowNotifier | null;
   /** Writes a save's files to a host through the server's file transfers; null when this server has none. */
   hostFiles: FileWriter | null;
+  /** Sets, compares and releases work claims, which others see and are told of; null when this server keeps none. */
+  claims: RunClaims | null;
 }
 
 export interface FlowQueue {
@@ -340,7 +345,7 @@ export interface EngineDependencies {
   /** The server's file transfers, which `issue.get` saves through; absent, a step that saves fails saying so. */
   transfers?: SaveTransfers;
   /** Work claims (`docs/CLAIMS.md`); absent, a claim step fails saying so. */
-  claims?: Pick<ClaimsService, "setForRun" | "check" | "current" | "releaseForRun">;
+  claims?: RunClaims;
   now?: () => number;
 }
 
@@ -649,7 +654,7 @@ function headersKept(headers: EgressResponse["headers"]): Record<string, string>
   const out: Record<string, string> = {};
   for (const name of HTTP_HEADERS_KEPT) {
     const value = headers[name];
-    if (typeof value === "string") out[name] = value.slice(0, 1_024);
+    if (typeof value === "string") out[name] = cutText(value, 1_024);
   }
   return out;
 }
@@ -666,7 +671,7 @@ function responseOutput(response: EgressResponse): Record<string, unknown> {
       // Not the JSON it said it was: kept as text below.
     }
   }
-  return { ...base, text: text.slice(0, HTTP_TEXT_KEPT), truncated: response.truncated || text.length > HTTP_TEXT_KEPT };
+  return { ...base, text: cutText(text, HTTP_TEXT_KEPT), truncated: response.truncated || textLength(text) > HTTP_TEXT_KEPT };
 }
 
 /**
@@ -805,10 +810,10 @@ export class WorkflowEngine {
   }
 
   /**
-   * Every way a step reaches a service outside pdmux: a request through a connection, a
-   * tracker's client, the notifier.
+   * Every way a step reaches a service outside pdmux, or what others are told of: a request
+   * through a connection, a tracker's client, the notifier, a host's files, the work claims.
    *
-   * ⚠ THE ONLY WAY OUT. No step reads `deps.http`, `deps.transfers`, `ports.notifier` or `issueTrackerClient`
+   * ⚠ THE ONLY WAY OUT. No step reads `deps.http`, `deps.transfers`, `deps.claims`, `ports.notifier` or `issueTrackerClient`
    * itself (`dry-run.spec.ts` reads this file to hold that), so a step added later cannot
    * forget a dry run: in one, what would write is recorded and refused with `NotSent` where it
    * leaves, and a step that does not know `NotSent` fails with nothing sent. What reads still
@@ -818,9 +823,10 @@ export class WorkflowEngine {
     const send = this.deps.http ?? null;
     const notifier = this.ports.notifier;
     const hostFiles = this.deps.transfers ? transferWriter(this.deps.transfers) : null;
+    const claims = this.deps.claims ?? null;
     const tracker = (connection: ResolvedConnection, timeoutMs: number, deadlineAt?: number, clock?: TrackerClock): IssueTrackerClient | null =>
       send ? issueTrackerClient(connection, send, timeoutMs, clock, deadlineAt ?? null) : null;
-    if (!run.dryRun) return { send, tracker, notifier, hostFiles };
+    if (!run.dryRun) return { send, tracker, notifier, hostFiles, claims };
     const options: DryRunOptions = {
       textMax: HTTP_TEXT_KEPT,
       // ⚠ WHAT KIND AND WHICH METHOD, NEVER WHAT: the body, the comment and the message are the run's.
@@ -842,6 +848,8 @@ export class WorkflowEngine {
       notifier: notifier ? dryNotifier(options) : null,
       // A server without transfers refuses a save in a dry run as it would in a run.
       hostFiles: hostFiles ? dryFileWriter(options) : null,
+      // A claim row is seen by others and its overlap tells people: a dry run compares and sets nothing.
+      claims: claims ? dryClaims(claims, options) : null,
     };
   }
 
@@ -1054,7 +1062,7 @@ export class WorkflowEngine {
       code: null,
       message: null,
       startedById: input.startedBy.id,
-      startedByName: input.startedBy.name.slice(0, 255),
+      startedByName: cutText(input.startedBy.name, 255),
       startedViaKeyId: input.startedViaKeyId ?? null,
       continuedFromRunId: from.id,
       continuedFromNodeId: input.nodeId,
@@ -1423,7 +1431,7 @@ export class WorkflowEngine {
           branch: end.kind === "succeeded" ? end.branch : null,
           output: { pass, max, ...(end.kind === "failed" ? { nodeId: end.nodeId } : {}) },
           code: end.kind === "failed" ? (failed?.code ?? "STEP_FAILED") : null,
-          message: end.kind === "failed" ? `${end.nodeId}: ${failed?.message ?? "failed"}`.slice(0, 512) : null,
+          message: end.kind === "failed" ? cutText(`${end.nodeId}: ${failed?.message ?? "failed"}`, 512) : null,
           finishedAt: this.date(),
           wakeKind: null,
           wakeKey: null,
@@ -1463,7 +1471,7 @@ export class WorkflowEngine {
   async cancel(run: WorkflowRun, by: RunActor, expected?: number, interrupt?: boolean): Promise<WorkflowRun> {
     if (expected !== undefined) this.expectRevision(run, expected);
     const sessions = (interrupt ?? (await this.onCancelOf(run)) === "interrupt") ? await this.heldSessions(run) : null;
-    const ended = await this.finishRun(run, "cancelled", "CANCELLED", `Cancelled by ${by.name}`.slice(0, 512), expected);
+    const ended = await this.finishRun(run, "cancelled", "CANCELLED", cutText(`Cancelled by ${by.name}`, 512), expected);
     if (!ended && expected !== undefined) throw await this.conflict(run.id);
     if (ended && sessions) {
       const sending: Promise<void> = this.interruptHeld(run, by, sessions)
@@ -1515,7 +1523,7 @@ export class WorkflowEngine {
     );
     const now = await this.repos.runs.findOne({ where: { id: run.id } });
     if (now) {
-      const entry: WorkflowRunChange = { at: this.date().toISOString(), byId: by.id, byName: by.name.slice(0, 255), revision: now.revision, action: "cancel", interrupts };
+      const entry: WorkflowRunChange = { at: this.date().toISOString(), byId: by.id, byName: cutText(by.name, 255), revision: now.revision, action: "cancel", interrupts };
       await this.repos.runs.update({ id: run.id }, runPatch({ changes: [...(now.changes ?? []), entry].slice(-CHANGES_KEPT), updatedAt: this.date() }));
       this.changed(run.organizationId);
     }
@@ -1635,7 +1643,7 @@ export class WorkflowEngine {
     // ⚠ PAST ITS TIME LIMIT AN APPROVAL TAKES NO ANSWER, even before the engine has looked: the
     // write is conditional on the limit, so an answer and the limit never both win.
     const limited = step.output?.timeLimit === true && step.deadlineAt !== null;
-    const decision = { option, byId: by.id, byName: by.name.slice(0, 255), at: this.date().toISOString(), ...(by.via ? { via: by.via } : {}) };
+    const decision = { option, byId: by.id, byName: cutText(by.name, 255), at: this.date().toISOString(), ...(by.via ? { via: by.via } : {}) };
     const moved = await this.repos.steps.update(
       { id: step.id, decision: IsNull(), status: In(["waiting", "running"]), ...(limited ? { deadlineAt: MoreThan(this.date()) } : {}) },
       { decision, updatedAt: this.date() },
@@ -1753,7 +1761,7 @@ export class WorkflowEngine {
     await this.reopenGroup(steps, step);
     if (resumed) {
       await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
-        status: "succeeded", output: { ...resumed, continuedBy: by.name.slice(0, 255) }, code: null, message: null, finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date(),
+        status: "succeeded", output: { ...resumed, continuedBy: cutText(by.name, 255) }, code: null, message: null, finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date(),
       }));
       await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${expected + 1}` });
     } else {
@@ -1772,7 +1780,7 @@ export class WorkflowEngine {
     await this.reopen(run, steps, expected, by, { action: "skip", nodeId: step.nodeId });
     await this.reopenGroup(steps, step);
     await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
-      status: "skipped", branch: null, code: "SKIPPED_BY_PERSON", message: `Skipped by ${by.name}`.slice(0, 512), finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date(),
+      status: "skipped", branch: null, code: "SKIPPED_BY_PERSON", message: cutText(`Skipped by ${by.name}`, 512), finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date(),
     }));
     await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${expected + 1}` });
     return this.repos.runs.findOneOrFail({ where: { id: run.id } });
@@ -1805,7 +1813,7 @@ export class WorkflowEngine {
     fields: Partial<WorkflowRun>,
     from?: WorkflowRunStatus | WorkflowRunStatus[],
   ): Promise<void> {
-    const entry: WorkflowRunChange = { at: this.date().toISOString(), byId: by.id, byName: by.name.slice(0, 255), revision: expected + 1, ...change };
+    const entry: WorkflowRunChange = { at: this.date().toISOString(), byId: by.id, byName: cutText(by.name, 255), revision: expected + 1, ...change };
     const changes = [...(run.changes ?? []), entry].slice(-CHANGES_KEPT);
     const status = from === undefined ? In(OPEN_RUN as WorkflowRunStatus[]) : Array.isArray(from) ? In(from) : from;
     const moved = await this.repos.runs.update({ id: run.id, revision: expected, status }, runPatch({ ...fields, changes, revision: expected + 1, updatedAt: this.date() }));
@@ -2812,7 +2820,7 @@ export class WorkflowEngine {
       truncated: result.truncated || result.stdout.length > OUTPUT_TAIL || result.stderr.length > OUTPUT_TAIL,
       timedOut: result.timedOut,
       code: result.code,
-      message: result.message.slice(0, 512),
+      message: cutText(result.message, 512),
     };
     await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { command, argCount, result: summary, ...(judge ? { verdict: readVerdict(result, judge) } : {}) }, updatedAt: this.date() });
     const released = await this.deps.slots.release(stepId);
@@ -2909,7 +2917,7 @@ export class WorkflowEngine {
   }
 
   private async finishCheck(stepId: string, commandId: string, result: SessionCheckResult & { sent: boolean }): Promise<void> {
-    const answer = { sent: result.sent, commandId: result.commandId, code: result.code, message: result.message.slice(0, 512), verdicts: result.verdicts };
+    const answer = { sent: result.sent, commandId: result.commandId, code: result.code, message: cutText(result.message, 512), verdicts: result.verdicts };
     await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { check: answer }, updatedAt: this.date() });
     await this.wake(stepId);
   }
@@ -3047,7 +3055,7 @@ export class WorkflowEngine {
     } else {
       const error = outcome.error;
       const code = error instanceof EgressError ? error.code : "HTTP_FAILED";
-      result = { code, message: (error instanceof Error ? error.message : String(error)).slice(0, 512), sent: error instanceof EgressError ? error.sent : true };
+      result = { code, message: cutText(error instanceof Error ? error.message : String(error), 512), sent: error instanceof EgressError ? error.sent : true };
     }
     await this.repos.steps.update({ id: stepId, dispatchId: requestId }, { output: { request, result }, updatedAt: this.date() });
     // ⚠ IDS AND STATUS ONLY. The path and body can carry what a webhook sent, and the
@@ -3178,13 +3186,20 @@ export class WorkflowEngine {
         const context = save.context;
         const shown = { ...detail, ...(listed ? {} : { attachments: null, attachmentsOmitted: 0 }) };
         let outcome: Awaited<ReturnType<typeof saveIssue>>;
+        const prepared: { answer?: Awaited<ReturnType<typeof saveIssue>> } = {};
         try {
-          outcome = await this.saveSlots.run(run.organizationId, context.deadlineAt, () => this.now(), (control) => saveIssue(context, detail, save.settings, control));
+          outcome = await this.saveSlots.run(run.organizationId, context.deadlineAt, () => this.now(), (control) =>
+            saveIssue(context, detail, save.settings, control, (answer) => {
+              prepared.answer = answer;
+            }),
+          );
         } catch (error) {
           // ⚠ A DRY RUN READ THE ISSUE AND ITS FILES AND WROTE NOTHING TO THE HOST: the read is the output, as in a run, so later
-          // steps can use it; what would have been written is `wouldSend`, and nothing says `saved`.
+          // steps can use it. `saved` and `skipped` are what a save would have answered (the folder, the paths and the sizes
+          // are pdmux's, not the host's), so a template that reads them reads the same in a dry run; `sent: false` and
+          // `wouldSend` say that nothing was written.
           if (!(error instanceof NotSent)) throw error;
-          return { ...shown, sent: false, wouldSend: error.wouldSend };
+          return { ...shown, ...(prepared.answer ?? {}), sent: false, wouldSend: error.wouldSend };
         }
         return { ...shown, saved: outcome.saved, skipped: outcome.skipped };
       };
@@ -3307,8 +3322,9 @@ export class WorkflowEngine {
   private async skipMemory(run: WorkflowRun, rule: SkipRule, ownKey: string | null): Promise<Map<string, IssueSkipReason>> {
     const rows = await this.repos.runs.find({
       where: [
-        { organizationId: run.organizationId, subjectKey: Not(IsNull()), status: In(OPEN_RUN) },
-        { organizationId: run.organizationId, workflowId: run.workflowId, subjectKey: Not(IsNull()), status: In(FINAL_RUN) },
+        // ⚠ NOT A DRY RUN'S: a dry run changes nothing outside itself, so it holds nothing, is no try and starts no cool-down.
+        { organizationId: run.organizationId, subjectKey: Not(IsNull()), status: In(OPEN_RUN), dryRun: false },
+        { organizationId: run.organizationId, workflowId: run.workflowId, subjectKey: Not(IsNull()), status: In(FINAL_RUN), dryRun: false },
       ],
       select: { id: true, workflowId: true, subjectKey: true, status: true, finishedAt: true },
       order: { createdAt: "DESC" },
@@ -3327,7 +3343,7 @@ export class WorkflowEngine {
    *
    * ⚠ THE CHECK AND THE WRITE ARE ONE STATEMENT. With `held` `workflow` or `any`, the update sets
    * the subject only where no other open run (of this workflow, or of the organization) already has
-   * that key, so two runs finding at the same moment cannot both take it: the second statement sees
+   * that key (a dry run's does not count: it holds nothing), so two runs finding at the same moment cannot both take it: the second statement sees
    * the first's row and changes nothing, and that run goes on to its next candidate. On PostgreSQL a
    * statement does not see a row another transaction has not committed, so the update runs in a
    * transaction that first takes an advisory lock on the key; the second waits for the first to
@@ -3351,7 +3367,7 @@ export class WorkflowEngine {
         .where('"id" = :id AND "subjectKey" IS NULL', { id: run.id });
       if (held !== "off") {
         builder.andWhere(
-          `NOT EXISTS (SELECT 1 FROM "workflow_runs" "other" WHERE "other"."organizationId" = :org AND "other"."subjectKey" = :key AND "other"."id" <> :id AND "other"."status" IN (:...open)${held === "workflow" ? ' AND "other"."workflowId" = :workflow' : ""})`,
+          `NOT EXISTS (SELECT 1 FROM "workflow_runs" "other" WHERE "other"."organizationId" = :org AND "other"."subjectKey" = :key AND "other"."id" <> :id AND "other"."status" IN (:...open) AND NOT "other"."dryRun"${held === "workflow" ? ' AND "other"."workflowId" = :workflow' : ""})`,
           { org: run.organizationId, key: subject.key, open: [...OPEN_RUN], workflow: run.workflowId },
         );
       }
@@ -3360,7 +3376,7 @@ export class WorkflowEngine {
     const manager = this.repos.runs.manager;
     const affected = held !== "off" && manager.connection.options.type === "postgres"
       ? await manager.transaction(async (transaction) => {
-          await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${run.organizationId}\u0000${subject.key}`]);
+          await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [subjectLockKey(run.organizationId, subject.key)]);
           return write(transaction);
         })
       : await write(manager);
@@ -3389,9 +3405,9 @@ export class WorkflowEngine {
     } else if (outcome.error instanceof NotSent) {
       result = { notSent: outcome.error.wouldSend };
     } else if (outcome.error instanceof TrackerFailure) {
-      result = { code: outcome.error.code, message: outcome.error.message.slice(0, 512), retry: outcome.error.retry, status: outcome.error.status };
+      result = { code: outcome.error.code, message: cutText(outcome.error.message, 512), retry: outcome.error.retry, status: outcome.error.status };
     } else {
-      result = { code: "ISSUE_TRACKER_FAILED", message: (outcome.error instanceof Error ? outcome.error.message : String(outcome.error)).slice(0, 512), retry: "policy", status: null };
+      result = { code: "ISSUE_TRACKER_FAILED", message: cutText(outcome.error instanceof Error ? outcome.error.message : String(outcome.error), 512), retry: "policy", status: null };
     }
     // ⚠ WHAT IS STORED IS WELL-FORMED, AND A REFUSAL TO STORE IS A RESULT: a tracker's text can hold half of a
     // surrogate pair, which jsonb refuses; a throw here would leave the step waiting out its deadline unconfirmed.
@@ -3452,7 +3468,7 @@ export class WorkflowEngine {
     if (result.notSent !== undefined) {
       // What a change answers, empty: the tracker was never asked.
       const key = typeof request.key === "string" ? request.key : "";
-      return done("succeeded", { output: { key, url: null, added: [], removed: [], status: null, comment: null, sent: false, wouldSend: result.notSent } });
+      return done("succeeded", { output: { key, url: null, added: [], removed: [], assignee: null, status: null, comment: null, sent: false, wouldSend: result.notSent } });
     }
     const output = isRecord(result.output) ? result.output : {};
     if (node.type === "issue.find") return done("succeeded", { branch: output.found === true ? "found" : "none", output });
@@ -3471,7 +3487,7 @@ export class WorkflowEngine {
    * none; a release removes only what the run set, so it needs none either.
    */
   private async claimStep(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<StepResult> {
-    const claims = this.deps.claims;
+    const { claims } = this.outward(run, node);
     if (!claims) return fail("CLAIMS_UNAVAILABLE", "This server keeps no work claims");
     const session = await this.held(run, definition, node);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
@@ -3492,7 +3508,25 @@ export class WorkflowEngine {
         const lease = await this.deps.slots.byHolder(session.leaseId, "lease");
         // The definition was parsed before the run took it: the stage is one of `CLAIM_STAGES`.
         const stage = node.config.stage as ClaimStage;
-        const result = await claims.setForRun(run.organizationId, ref, { repo: repo ?? "", issue, branch, paths, stage }, lease?.id ?? null);
+        let result: Awaited<ReturnType<RunClaims["setForRun"]>>;
+        try {
+          result = await claims.setForRun(run.organizationId, ref, { repo: repo ?? "", issue, branch, paths, stage }, lease?.id ?? null);
+        } catch (error) {
+          if (!(error instanceof NotSent) || error.wouldSend.kind !== "claim" || error.wouldSend.action !== "set") throw error;
+          // ⚠ A DRY RUN SETS NO CLAIM AND TELLS NOBODY. The comparison is a read, so it is made, and the branch is the one
+          // the set would have taken; what only a stored claim answers (its id, created, changed, adopted) is empty.
+          const would = error.wouldSend;
+          const overlaps = await claims.check(run.organizationId, { repo: would.repo, paths: would.paths, asking: ref });
+          return done("succeeded", {
+            branch: overlaps.length > 0 ? "overlap" : "clear",
+            output: {
+              claimId: null, repo: would.repo, issue: would.issue, branch: would.branch, paths: would.paths, stage: would.stage,
+              created: null, changed: null, adopted: null,
+              ...claimOverlapsOutput(overlaps),
+              sent: false, wouldSend: would,
+            },
+          });
+        }
         audited("claim.set", result.claim, { created: result.created, adopted: result.adopted });
         const { claim } = result;
         return done("succeeded", {
@@ -3517,7 +3551,18 @@ export class WorkflowEngine {
         });
       }
       const lease = await this.deps.slots.byHolder(session.leaseId, "lease");
-      const { released, kept } = await claims.releaseForRun(run.organizationId, ref, lease?.id ?? null, repo ?? undefined);
+      let answer: Awaited<ReturnType<RunClaims["releaseForRun"]>>;
+      try {
+        answer = await claims.releaseForRun(run.organizationId, ref, lease?.id ?? null, repo ?? undefined);
+      } catch (error) {
+        if (!(error instanceof NotSent) || error.wouldSend.kind !== "claim") throw error;
+        // A dry run set no claim, so a release would have released none of the run's; the session's own stay, counted.
+        const would = error.wouldSend;
+        const current = await claims.current(run.organizationId, ref);
+        const kept = current.filter(({ claim }) => repo === null || claimRepoKey(claim.repo) === claimRepoKey(repo)).length;
+        return done("succeeded", { output: { released: [], kept, sent: false, wouldSend: would } });
+      }
+      const { released, kept } = answer;
       for (const claim of released) audited("claim.release", claim);
       return done("succeeded", { output: { released: released.map((claim) => ({ claimId: claim.id, repo: claim.repo })), kept } });
     } catch (error: unknown) {
@@ -3828,7 +3873,7 @@ export class WorkflowEngine {
             branch: result.branch ?? null,
             output: result.output ?? step.output ?? null,
             code: result.code ?? null,
-            message: result.message ? result.message.slice(0, 512) : null,
+            message: result.message ? cutText(result.message, 512) : null,
             finishedAt: this.date(),
             wakeKind: null,
             wakeKey: null,
@@ -3884,7 +3929,7 @@ export class WorkflowEngine {
           stepPatch({
             status: "needs-attention",
             code: result.code,
-            message: result.message.slice(0, 512),
+            message: cutText(result.message, 512),
             ...(result.output ? { output: result.output } : {}),
             wakeKind: null,
             wakeKey: null,
@@ -3896,7 +3941,7 @@ export class WorkflowEngine {
         await this.wakeSlotWaiters(await this.deps.slots.release(step.id));
         const paused = await this.repos.runs.update(
           { id: run.id, status: In(["running", "paused"]) },
-          { status: "needs-attention", code: result.code, message: `${node.id}: ${result.message}`.slice(0, 512), revision: () => '"revision" + 1', updatedAt: this.date() },
+          { status: "needs-attention", code: result.code, message: cutText(`${node.id}: ${result.message}`, 512), revision: () => '"revision" + 1', updatedAt: this.date() },
         );
         if (paused.affected) {
           this.deps.audit({
@@ -3937,7 +3982,7 @@ export class WorkflowEngine {
         dispatchId: null,
         output: null,
         code: result.code ?? null,
-        message: result.message ? result.message.slice(0, 512) : null,
+        message: result.message ? cutText(result.message, 512) : null,
         wakeKind: null,
         wakeKey: null,
         deadlineAt: null,
@@ -4001,7 +4046,7 @@ export class WorkflowEngine {
       {
         status,
         code,
-        message: message ? message.slice(0, 512) : null,
+        message: message ? cutText(message, 512) : null,
         finishedAt: this.date(),
         updatedAt: this.date(),
         ...(revision !== undefined ? { revision: revision + 1 } : {}),
@@ -4032,7 +4077,7 @@ export class WorkflowEngine {
     await this.refreshWatch();
     // ⚠ ANNOUNCED FIRST, CLEANED UP AFTER. The end's notice goes out as for any run; the
     // clean-up neither delays it nor sends one of its own.
-    if (entry) await this.startCleanup(run, entry, { status, code, message: message ? message.slice(0, 512) : null, nodeId: nodeId ?? null });
+    if (entry) await this.startCleanup(run, entry, { status, code, message: message ? cutText(message, 512) : null, nodeId: nodeId ?? null });
     await this.wakeQueuedRuns(run);
     return true;
   }

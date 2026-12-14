@@ -39,7 +39,7 @@ import type {
 } from "@pdmux/mcp";
 import { hostHooksReport } from "./host-hooks-report";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
-import { applyRunEdit, asksBeforeNothing, isTimeZone, parseWorkflow, storeSchedule, type RunEdit, type RunEditNode } from "@pdmux/core";
+import { applyRunEdit, asksBeforeNothing, cutText, isTimeZone, parseWorkflow, storeSchedule, type RunEdit, type RunEditNode } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
@@ -851,7 +851,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   private workflowActor(): Promise<WorkflowActor> {
     this.actor ??= this.workflows.nameOf(this.identity.userId).then((name) => ({
       id: this.identity.userId,
-      name: (name ?? this.identity.userId).slice(0, 255),
+      name: cutText(name ?? this.identity.userId, 255),
       canManage: this.tier === "admin",
       // A run this starts remembers the key, and the key is refused on that run's approvals.
       viaKey: { id: this.identity.keyId, name: this.identity.keyName },
@@ -1014,12 +1014,13 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return { run };
   }
 
-  async workflowRunsList(filter: { workflowId?: string; status?: string; subject?: string; limit?: number }): Promise<unknown> {
+  async workflowRunsList(filter: { workflowId?: string; status?: string; subject?: string; includeDry?: boolean; limit?: number }): Promise<unknown> {
     const status = RUN_STATUSES.find((value) => value === filter.status);
     return {
       runs: await this.workflows.service.listRuns(this.scope, {
         ...(filter.workflowId ? { workflowId: filter.workflowId } : {}),
         ...(filter.subject ? { subject: filter.subject } : {}),
+        ...(filter.includeDry === true ? { includeDry: true } : {}),
         ...(status ? { status } : {}),
         limit: filter.limit ?? 20,
       }),
