@@ -1,3 +1,4 @@
+import type { PatternAsk } from './workflow-match.js';
 /**
  * `agent.task`: one prompt to a session, the turn it starts, and optionally a result file the
  * CLI writes, read into a named outcome. The engine sends and waits as `agent.prompt` and
@@ -296,7 +297,35 @@ function fieldValue(value: unknown, path: string): unknown {
  * `truncated` is the reader's: a line it cut makes JSON unreadable, and leaves a first line
  * as long as the patterns ever see.
  */
-export function taskReading(config: Record<string, unknown>, lines: readonly string[], truncated: boolean): TaskReading {
+export function taskReading(config: Record<string, unknown>, lines: readonly string[], truncated: boolean, ask: PatternAsk): TaskReading {
+	const read = taskInput(config, lines, truncated);
+	if (read.kind === 'none') return read.reading;
+	for (const outcome of read.outcomes) {
+		// The caller answers (core builds no regular expression from a pattern it was given); a pattern it cannot run is passed over.
+		let found: boolean;
+		try {
+			found = ask(outcome.pattern, TASK_PATTERN_FLAGS, read.value);
+		} catch {
+			continue;
+		}
+		if (found) return { kind: 'outcome', outcome: outcome.name, value: read.value, ...read.keep };
+	}
+	return { kind: 'none', reason: 'no-match', value: read.value, ...read.keep };
+}
+
+/** The flags an outcome's pattern is compiled with. */
+export const TASK_PATTERN_FLAGS = 'u';
+
+/**
+ * What `taskReading` matches the outcomes' patterns on, or the reading when there is nothing to
+ * match. The server matches the patterns itself, off the main thread under a deadline; this is
+ * the part of the reading that does not need a pattern.
+ */
+export function taskInput(
+	config: Record<string, unknown>,
+	lines: readonly string[],
+	truncated: boolean,
+): { kind: 'none'; reading: TaskReading } | { kind: 'read'; value: string; keep: { text?: string }; outcomes: ReturnType<typeof taskOutcomes> } {
 	const keep = config.keepText === true ? { text: cutText(lines.join('\n'), TASK_TEXT_MAX) } : {};
 	let input: string;
 	if (taskFormat(config) === 'json') {
@@ -305,23 +334,14 @@ export function taskReading(config: Record<string, unknown>, lines: readonly str
 			if (truncated) throw new Error('cut');
 			parsed = JSON.parse(lines.join('\n'));
 		} catch {
-			return { kind: 'none', reason: 'not-json', ...keep };
+			return { kind: 'none', reading: { kind: 'none', reason: 'not-json', ...keep } };
 		}
 		const value = fieldValue(parsed, typeof config.field === 'string' ? config.field : '');
-		if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return { kind: 'none', reason: 'no-field', ...keep };
+		if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return { kind: 'none', reading: { kind: 'none', reason: 'no-field', ...keep } };
 		input = String(value);
 	} else {
 		input = (lines[0] ?? '').replace(/^\ufeff/, '');
 	}
 	const value = cutText(input, TASK_LINE_MAX);
-	for (const outcome of taskOutcomes(config)) {
-		let pattern: RegExp;
-		try {
-			pattern = new RegExp(outcome.pattern, 'u');
-		} catch {
-			continue;
-		}
-		if (pattern.test(value)) return { kind: 'outcome', outcome: outcome.name, value, ...keep };
-	}
-	return { kind: 'none', reason: 'no-match', value, ...keep };
+	return { kind: 'read', value, keep, outcomes: taskOutcomes(config) };
 }

@@ -15,6 +15,9 @@ import {
 	type WorkflowIssue,
 } from '../src/index.js';
 
+/** What a server's evaluator does, here a plain regular expression: this is test code, not core. */
+const regexAsk = (pattern: string, flags: string, subject: string): boolean => new RegExp(pattern, flags).test(subject);
+
 const at = { x: 0, y: 0 };
 
 const PROMPT = 'Fix the bug. Write DONE, BLOCKED or REVIEW on the first line of {{ task.resultPath }}.';
@@ -172,35 +175,35 @@ describe('[TC-PDFLOW-184] a result file becomes an outcome', () => {
 
 	it('takes the first outcome that matches the first line', () => {
 		const both = lineTask({ outcomes: [{ name: 'first', pattern: 'DONE' }, { name: 'second', pattern: '^DONE' }] });
-		expect(taskReading(both, ['DONE now', 'BLOCKED'], false)).toEqual({ kind: 'outcome', outcome: 'first', value: 'DONE now' });
-		expect(taskReading(config, ['REVIEW: tests', 'DONE'], false)).toMatchObject({ kind: 'outcome', outcome: 'review' });
-		expect(taskReading(config, ['\ufeffBLOCKED'], false)).toMatchObject({ kind: 'outcome', outcome: 'blocked', value: 'BLOCKED' });
+		expect(taskReading(both, ['DONE now', 'BLOCKED'], false, regexAsk)).toEqual({ kind: 'outcome', outcome: 'first', value: 'DONE now' });
+		expect(taskReading(config, ['REVIEW: tests', 'DONE'], false, regexAsk)).toMatchObject({ kind: 'outcome', outcome: 'review' });
+		expect(taskReading(config, ['\ufeffBLOCKED'], false, regexAsk)).toMatchObject({ kind: 'outcome', outcome: 'blocked', value: 'BLOCKED' });
 	});
 
 	it('says no-match, with what it read, when no pattern matches', () => {
-		expect(taskReading(config, ['maybe', 'DONE'], false)).toEqual({ kind: 'none', reason: 'no-match', value: 'maybe' });
+		expect(taskReading(config, ['maybe', 'DONE'], false, regexAsk)).toEqual({ kind: 'none', reason: 'no-match', value: 'maybe' });
 	});
 
 	it('runs patterns on at most 200 characters of the line', () => {
 		const late = lineTask({ outcomes: [{ name: 'late', pattern: 'X$' }] });
-		expect(taskReading(late, [`${'a'.repeat(TASK_LINE_MAX - 1)}X`], false)).toMatchObject({ kind: 'outcome', outcome: 'late' });
-		expect(taskReading(late, [`${'a'.repeat(TASK_LINE_MAX)}X`], false)).toMatchObject({ kind: 'none', reason: 'no-match' });
+		expect(taskReading(late, [`${'a'.repeat(TASK_LINE_MAX - 1)}X`], false, regexAsk)).toMatchObject({ kind: 'outcome', outcome: 'late' });
+		expect(taskReading(late, [`${'a'.repeat(TASK_LINE_MAX)}X`], false, regexAsk)).toMatchObject({ kind: 'none', reason: 'no-match' });
 	});
 
 	it('reads one field of a JSON result', () => {
 		const json = lineTask({ result: 'json', field: 'result.state', outcomes: [{ name: 'done', pattern: '^done$' }, { name: 'number', pattern: '^7$' }] });
-		expect(taskReading(json, ['{"result":', '{"state":"done"}}'], false)).toEqual({ kind: 'outcome', outcome: 'done', value: 'done' });
-		expect(taskReading(json, ['{"result":{"state":7}}'], false)).toMatchObject({ kind: 'outcome', outcome: 'number' });
-		expect(taskReading(json, ['{"result":{"state":{"deep":1}}}'], false)).toEqual({ kind: 'none', reason: 'no-field' });
-		expect(taskReading(json, ['{"result":{}}'], false)).toEqual({ kind: 'none', reason: 'no-field' });
-		expect(taskReading(json, ['DONE'], false)).toEqual({ kind: 'none', reason: 'not-json' });
+		expect(taskReading(json, ['{"result":', '{"state":"done"}}'], false, regexAsk)).toEqual({ kind: 'outcome', outcome: 'done', value: 'done' });
+		expect(taskReading(json, ['{"result":{"state":7}}'], false, regexAsk)).toMatchObject({ kind: 'outcome', outcome: 'number' });
+		expect(taskReading(json, ['{"result":{"state":{"deep":1}}}'], false, regexAsk)).toEqual({ kind: 'none', reason: 'no-field' });
+		expect(taskReading(json, ['{"result":{}}'], false, regexAsk)).toEqual({ kind: 'none', reason: 'no-field' });
+		expect(taskReading(json, ['DONE'], false, regexAsk)).toEqual({ kind: 'none', reason: 'not-json' });
 		// A line the reader cut is not JSON, whatever is left of it.
-		expect(taskReading(json, ['{"result":{"state":"done"}}'], true)).toEqual({ kind: 'none', reason: 'not-json' });
+		expect(taskReading(json, ['{"result":{"state":"done"}}'], true, regexAsk)).toEqual({ kind: 'none', reason: 'not-json' });
 	});
 
 	it('keeps the text only when asked, cut to 4,000 characters', () => {
-		expect(taskReading(config, ['DONE'], false)).not.toHaveProperty('text');
-		const kept = taskReading(lineTask({ keepText: true }), ['DONE', 'x'.repeat(5_000)], false);
+		expect(taskReading(config, ['DONE'], false, regexAsk)).not.toHaveProperty('text');
+		const kept = taskReading(lineTask({ keepText: true }), ['DONE', 'x'.repeat(5_000)], false, regexAsk);
 		expect(kept).toMatchObject({ kind: 'outcome', outcome: 'done' });
 		expect(kept.text?.length).toBe(TASK_TEXT_MAX);
 	});
@@ -213,7 +216,7 @@ describe('[TC-PDFLOW-185] what a task stores is well formed, and its file is its
 		expect(cutText(`a\u0000b`, 10)).toBe('ab');
 		expect(cutText(`a\ud800b`, 10)).toBe('a\ufffdb');
 		expect(cutText(`\udc00`, 10)).toBe('\ufffd');
-		const value = taskReading(lineTask({ keepText: true }), [`${'😀'.repeat(TASK_LINE_MAX + 5)}`], false);
+		const value = taskReading(lineTask({ keepText: true }), [`${'😀'.repeat(TASK_LINE_MAX + 5)}`], false, regexAsk);
 		expect(Array.from(value.kind === 'none' ? (value.value ?? '') : '').length).toBe(TASK_LINE_MAX);
 		// Well formed: encodeURIComponent throws on a lone surrogate.
 		expect(() => encodeURIComponent(value.text ?? '')).not.toThrow();

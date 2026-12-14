@@ -24,6 +24,7 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import EditPanel from "#lib/popups/edit-panel.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { layoutFailure } from "../layout-error-words.js";
   import ConfirmDialog from "./confirm-dialog.svelte";
   import { LAYOUT_LABEL_MAX, LAYOUT_PRESETS_MAX, type LayoutPreset } from "../layout-store.js";
 
@@ -69,12 +70,7 @@
   }
 
   function failure(cause: unknown): string {
-    const code = cause instanceof ApiError ? cause.code : "";
-    if (code === "LAYOUT_LABEL_TAKEN") return copy.nameTaken;
-    if (code === "LAYOUT_LABEL_INVALID") return fmt(copy.nameInvalid, { max: LAYOUT_LABEL_MAX });
-    if (code === "LAYOUT_LIMIT_REACHED") return fmt(copy.limit, { max: LAYOUT_PRESETS_MAX });
-    if (code === "TEXT_NOT_STORABLE") return copy.nameNotStorable;
-    return copy.failed;
+    return layoutFailure(cause, i18n.t);
   }
 
   async function submit(event: SubmitEvent): Promise<void> {

@@ -28,6 +28,7 @@ import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblem
 import { CLAIM_LIMITS, CLAIM_STAGES, claimNameProblem, claimPathProblem, claimPathsProblem, claimRepoProblem } from './work-claims.js';
 import { layoutPositions } from './workflow-layout.js';
 import { templatePaths } from './workflow-template.js';
+import { matchPatternProblem } from './workflow-match.js';
 import {
 	TASK_FIELD_PATTERN,
 	TASK_FOLDER_PATTERN,
@@ -1931,6 +1932,11 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		}
 		if (node.type === 'condition' && node.config.op !== 'exists' && node.config.right === undefined) {
 			issues.add(`${path}.right`, 'FIELD_REQUIRED', 'right is required for this operator', at);
+		}
+		if (node.type === 'condition' && node.config.op === 'matches' && typeof node.config.right === 'string' && !node.config.right.includes('{{')) {
+			// A literal pattern is checked as a run checks it; a template is only known when it renders.
+			const problem = matchPatternProblem(node.config.right);
+			if (problem) issues.add(`${path}.right`, problem.code, problem.message, at);
 		}
 		if (node.type === 'trigger.event' && node.config.program !== undefined && !eventNamesProgram(node.config.event)) {
 			issues.add(`${path}.program`, 'EVENT_PROGRAM_UNSUPPORTED', 'This event is not about a program', at);

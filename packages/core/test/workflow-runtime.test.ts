@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { aiStartBlocked, compareCondition, workflowFrontier, type StepState, type WorkflowDefinition } from '../src/index.js';
 
+/** What a server's evaluator does, here a plain regular expression: this is test code, not core. */
+const regexAsk = (pattern: string, flags: string, subject: string): boolean => new RegExp(pattern, flags).test(subject);
+
 const at = { x: 0, y: 0 };
 
 /** start → check (condition) → yes: act / no: skip-note → join */
@@ -52,10 +55,10 @@ describe('workflow runtime', () => {
 
 	it('[TC-PDFLOW-006] conditions compare without evaluating anything', () => {
 		expect(compareCondition('FAILED (failures=1)', 'contains', 'FAILED')).toEqual({ ok: true, value: true });
-		expect(compareCondition('Ran 5 tests', 'matches', '^Ran [0-9]+')).toEqual({ ok: true, value: true });
+		expect(compareCondition('Ran 5 tests', 'matches', '^Ran [0-9]+', regexAsk)).toEqual({ ok: true, value: true });
 		expect(compareCondition('10', 'gt', '9')).toEqual({ ok: true, value: true });
 		expect(compareCondition('ten', 'lt', '9')).toMatchObject({ ok: false, code: 'NOT_A_NUMBER' });
-		expect(compareCondition('x', 'matches', '(')).toMatchObject({ ok: false, code: 'BAD_PATTERN' });
+		expect(compareCondition('x', 'matches', '(', regexAsk)).toMatchObject({ ok: false, code: 'BAD_PATTERN' });
 		expect(compareCondition('', 'exists')).toEqual({ ok: true, value: false });
 	});
 

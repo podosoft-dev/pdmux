@@ -43,7 +43,8 @@ import {
   taskFormat,
   taskMaxBytes,
   taskNudges,
-  taskReading,
+  taskInput,
+  TASK_PATTERN_FLAGS,
   taskResultPath,
   triggerOf,
   workflowFrontier,
@@ -115,6 +116,7 @@ import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "
 import { dryClaims, dryFileWriter, dryNotifier, drySender, dryTracker, NotSent, type DryRunOptions, type RunClaims } from "./dry-run";
 import { cleanSubject, skipIsActive, skipReasons, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { nodeActs, stepActs } from "./run-acts";
+import type { PatternEvaluator, PatternVerdict } from "./pattern-evaluator";
 import { checkFailure, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
@@ -180,6 +182,15 @@ const HTTP_TEXT_KEPT = 16 * 1024;
 const HTTP_HEADERS_KEPT = ["content-type", "content-length", "location", "etag", "last-modified", "retry-after", "x-request-id"] as const;
 
 /** Nothing happened on the host, and trying later may work. Only these back off on their own. */
+/**
+ * `PATTERN_BUSY` says nothing was checked, so the step is tried again by the engine's own back-off;
+ * `PATTERN_TIMEOUT` is a verdict about the pattern and this text, and trying it again takes the
+ * same time again, so it never is.
+ */
+function patternRetry(code: string): Retry {
+  return code === "PATTERN_BUSY" ? "auto" : "never";
+}
+
 const RETRYABLE = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "QUEUE_EXPIRED", "AUTOMATION_PAUSED", "DISPATCH_NOT_SENT"]);
 
 const ACTIVE_STEP: readonly WorkflowStepStatus[] = ["queued", "running", "waiting"];
@@ -359,6 +370,8 @@ export interface EngineDependencies {
   settings: Pick<FleetSettingsService, "resolve">;
   authority: { ceilingFor(userId: string, scopeId: string): Promise<McpTier | null> };
   queue: FlowQueue;
+  /** Matches the patterns an author or an outside input supplies, off the main thread and under a deadline. */
+  patterns: PatternEvaluator;
   flags: { workflows(): Promise<boolean>; automation(): Promise<boolean> };
   audit(entry: AuditEntry): void;
   /** The scope's named HTTP connections; absent, an `http.request` step fails saying so. */
@@ -2699,6 +2712,8 @@ export class WorkflowEngine {
     // A question, an interrupted turn, a person's typing on its own branch: as the wait ends.
     if (branch !== "idle" || path === null) return done("succeeded", { branch, output: { ...taskOutput(state, path, session, true), ...turnOutput } });
     const reading = await this.readResult(run, session.hostId, path, node.config);
+    // The outcome is unknown, not "none": a pattern that took too long, or a busy server, fails the step.
+    if (reading.kind === "pattern") return fail(reading.code, reading.message, patternRetry(reading.code));
     state = { ...state, actions: taskActions(state.actions, { what: "read", at: this.date().toISOString(), ...(reading.kind === "outcome" ? { outcome: reading.outcome } : { outcome: TASK_NO_RESULT, reason: reading.reason }) }) };
     if (reading.kind === "outcome") {
       return done("succeeded", { branch: reading.outcome, output: { ...taskOutput(state, path, session, true), ...turnOutput, ...taskReadOutput(reading) } });
@@ -2734,7 +2749,7 @@ export class WorkflowEngine {
    * answer included) and an empty entry are refused there, and a pipe, which an open would wait
    * on, has no size. Only a regular file of 1 byte up to the cap is read.
    */
-  private async readResult(run: WorkflowRun, hostId: string, path: string, config: Record<string, unknown>): Promise<TaskReading> {
+  private async readResult(run: WorkflowRun, hostId: string, path: string, config: Record<string, unknown>): Promise<TaskReading | { kind: "pattern"; code: string; message: string }> {
     const files = this.deps.files;
     if (!files) return { kind: "none", reason: "unreadable" };
     const cut = path.lastIndexOf("/");
@@ -2752,11 +2767,41 @@ export class WorkflowEngine {
       if (file.error) return none("unreadable");
       if (file.binary) return none("not-text");
       if (file.bytes > cap) return none("too-large");
-      return taskReading(config, file.lines, file.truncated);
+      return await this.readOutcome(run, taskInput(config, file.lines, file.truncated));
     } catch (error: unknown) {
       if (!(error instanceof AppException)) throw error;
       return none("unreadable");
     }
+  }
+
+  /**
+   * The ONE place the engine asks for a regular expression's answer. Everything that reads a
+   * pattern from a workflow or an input (a condition's `matches`, a task's outcomes) comes here and
+   * gets the bounded evaluator's verdict; nothing else builds a regular expression for a step.
+   * `condition` reads yes or no under the condition's limits; `outcome` uses the task's flags.
+   */
+  private matchPattern(run: WorkflowRun, ask: { kind: "condition" | "outcome"; pattern: string; text: string }): Promise<PatternVerdict> {
+    // A dry run has its own budget key: it cannot spend the workflow's real budget, and real runs never pay for it.
+    // A run's edits and the text a webhook sends stay on the workflow's own key: a pattern that is slow on what
+    // the workflow receives is that workflow's to fix.
+    const key = run.dryRun ? `dry:${run.workflowId}` : run.workflowId;
+    return ask.kind === "condition"
+      ? this.deps.patterns.matches(key, ask.text, ask.pattern, run.organizationId)
+      : this.deps.patterns.test(key, ask.pattern, TASK_PATTERN_FLAGS, ask.text, run.organizationId);
+  }
+
+  /** The first outcome whose pattern matches the line, each matched under the pattern deadline. */
+  private async readOutcome(run: WorkflowRun, read: ReturnType<typeof taskInput>): Promise<TaskReading | { kind: "pattern"; code: string; message: string }> {
+    if (read.kind === "none") return read.reading;
+    for (const outcome of read.outcomes) {
+      const verdict = await this.matchPattern(run, { kind: "outcome", pattern: outcome.pattern, text: read.value });
+      // A pattern that is not an expression is passed over, as before. One that took too long, or a
+      // server too busy to look, is not "no match": the outcome is unknown, so the step fails and can be tried again.
+      if (!verdict.ok && verdict.code === "BAD_PATTERN") continue;
+      if (!verdict.ok) return { kind: "pattern", code: verdict.code, message: verdict.message };
+      if (verdict.value) return { kind: "outcome", outcome: outcome.name, value: read.value, ...read.keep };
+    }
+    return { kind: "none", reason: "no-match", value: read.value, ...read.keep };
   }
 
   private async releaseLease(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<StepResult> {
@@ -3912,8 +3957,8 @@ export class WorkflowEngine {
     if (!left.ok) return left.result;
     const right = typeof node.config.right === "string" ? await this.render(run, node.config.right) : { ok: true as const, value: "" };
     if (!right.ok) return right.result;
-    const compared = compareCondition(left.value, op, right.value);
-    if (!compared.ok) return fail(compared.code, compared.message);
+    const compared = op === "matches" ? await this.matchPattern(run, { kind: "condition", text: left.value, pattern: right.value }) : compareCondition(left.value, op, right.value);
+    if (!compared.ok) return fail(compared.code, compared.message, patternRetry(compared.code));
     return done("succeeded", { branch: compared.value ? "true" : "false", output: { result: compared.value } });
   }
 

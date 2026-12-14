@@ -13,6 +13,7 @@ import { createEgressSender } from "../http-connections/http-egress";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
 import { setNotifyActionHandler } from "../notify/notify-service";
 import { PDMUX } from "../pdmux/pdmux.services";
+import { createPatternEvaluator } from "./pattern-evaluator";
 import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, FLOW_SWEEP_JOB, WorkflowEngine } from "./workflow-engine";
 import { WORKFLOW_CONTINUE_BUDGET, WORKFLOW_HOOK_BUDGET, WORKFLOW_HOOK_ROUTE, WORKFLOW_RUN_BUDGET } from "./workflow.contract";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
@@ -48,7 +49,9 @@ export const workflowModule: PodokitModule = {
     };
     const queue = services.resolve(JOBS);
     const authority = new McpAuthorityService(dataSource);
+    const patterns = createPatternEvaluator();
     const engine = new WorkflowEngine({
+      patterns,
       repos,
       slots: new AutomationSlots(dataSource, dataSource.getRepository(AutomationSlot)),
       dispatch: pdmux.sessionDispatch,
@@ -135,6 +138,7 @@ export const workflowModule: PodokitModule = {
     let unsubscribe: Unsubscribe | null = null;
     services.register(WORKFLOWS, { engine, service, enabled: workflowsEnabled }, () => {
       stopObserving();
+      void patterns.close();
       void unsubscribe?.();
     });
     services.onStart(() => {

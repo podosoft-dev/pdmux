@@ -697,3 +697,32 @@ describe('[TC-PDFLOW-297] a claim step\'s plain values are held to the claim rul
 		expect(codes(claiming({ check: {} }))).toEqual([]);
 	});
 });
+
+describe('[TC-PDFLOW-422] a save checks a literal matches pattern as a run does', () => {
+	const check = (right: unknown, op = 'matches') => {
+		const raw = lab();
+		(raw.nodes as Array<Record<string, unknown>>).push({ id: 'cond', type: 'condition', config: { left: '{{ nodes.tests.output.stdout }}', op, right }, position: at });
+		(raw.edges as Array<Record<string, unknown>>).push({ id: 'e9', from: 'tests', to: 'cond', when: 'success' });
+		return issuesOf(raw).map((issue) => `${issue.code} ${issue.path}`);
+	};
+
+	it('refuses a literal pattern that is too long or not an expression, with the code the run uses', () => {
+		expect(check('^ok$')).toEqual([]);
+		expect(check('x'.repeat(256))).toEqual([]);
+		expect(check('x'.repeat(257))).toEqual(['BAD_PATTERN nodes[8].config.right']);
+		expect(check('(')).toEqual(['BAD_PATTERN nodes[8].config.right']);
+		expect(check('a{2,1}')).toEqual(['BAD_PATTERN nodes[8].config.right']);
+	});
+
+	it('refuses nothing that works today: a template, another operator, a pattern the engine accepts', () => {
+		// Only the author knows what a template renders to; the run checks it.
+		expect(check('{{ inputs.issue }}')).toEqual([]);
+		expect(check('(', 'contains')).toEqual([]);
+		expect(check('x'.repeat(300), 'eq')).toEqual([]);
+		for (const pattern of ['\\d+', '(?<=a)b', '[a-z]+@[a-z]+\\.com', '\\u{1F600}', '(a+)+$', '.*.*x', '^$']) expect(check(pattern), pattern).toEqual([]);
+		// Compiling matches nothing: a pattern that never finishes still saves; the run is what stops it.
+		const started = performance.now();
+		expect(check('(a+)+$')).toEqual([]);
+		expect(performance.now() - started).toBeLessThan(500);
+	});
+});

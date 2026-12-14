@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { ApiError } from "@podosoft/podokit-api-client";
 import { describe, expect, it } from "vitest";
 import en from "../src/lib/i18n/catalogs/app/en.json";
 import ko from "../src/lib/i18n/catalogs/app/ko.json";
 import { cloudflareFailure } from "../src/lib/dashboard/cloudflare-error-words";
+import { layoutFailure } from "../src/lib/dashboard/layout-error-words";
 import { codeMessage } from "../src/lib/dashboard/wording";
 import { hostErrorMessage } from "../src/lib/hosts/host-error-words";
 import { explainVmError } from "../src/lib/vm/error-words";
@@ -118,12 +120,38 @@ describe("[TC-PDWEB-328] the host page, the Cloudflare card and the layout menu 
     }
   });
 
-  it("gives the layout menu its own sentence in both languages", () => {
+  it("gives the layout menu its own sentence in both languages, and keeps its other words", () => {
     for (const [catalog, word] of CATALOGS) {
-      expect(catalog.dash.layouts.nameNotStorable).toContain(word);
-      expect(catalog.dash.layouts.nameNotStorable).not.toBe(catalog.dash.layouts.failed);
+      const t = catalog as never;
+      expect(layoutFailure(refused("TEXT_NOT_STORABLE"), t)).toContain(word);
+      expect(layoutFailure(refused("TEXT_NOT_STORABLE"), t)).not.toBe(catalog.dash.layouts.failed);
+      expect(layoutFailure(refused("LAYOUT_LABEL_TAKEN"), t)).toBe(catalog.dash.layouts.nameTaken);
+      expect(layoutFailure(refused("SOMETHING_ELSE"), t)).toBe(catalog.dash.layouts.failed);
     }
   });
+});
+
+describe("[TC-PDWEB-332] each component imports its words function in its script block and calls it", () => {
+  const script = (path: string): string => {
+    const source = readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+    const block = /<script\b[^>]*>([\s\S]*?)<\/script>/.exec(source);
+    if (!block) throw new Error(`${path} has no script block`);
+    return block[1]!;
+  };
+  const cases: [string, string, string][] = [
+    ["lib/hosts/host-detail.svelte", "hostErrorMessage", "host-error-words"],
+    ["lib/dashboard/components/cloudflare-integration-card.svelte", "cloudflareFailure", "cloudflare-error-words"],
+    ["lib/dashboard/components/layout-preset-menu.svelte", "layoutFailure", "layout-error-words"],
+  ];
+  for (const [path, name, module] of cases) {
+    it(`${path} imports ${name} and calls it`, () => {
+      const code = script(path);
+      const imports = [...code.matchAll(/import\s*\{([^}]*)\}\s*from\s*"([^"]+)"/g)];
+      expect(imports.some(([, names, from]) => names!.split(",").map((n) => n.trim()).includes(name) && from!.includes(module))).toBe(true);
+      const withoutImports = code.replace(/import[^;]*;/g, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+      expect(withoutImports).toMatch(new RegExp(`\\b${name}\\(`));
+    });
+  }
 });
 
 describe("[TC-PDWEB-330] a refused step typed into a run is named by its title, with the path as the muted detail", () => {
@@ -149,5 +177,14 @@ describe("[TC-PDWEB-331] a step title drawn into a sentence has no control or di
       expect(text).toMatch(/Ship drow it now \u{1F600}/u);
       expect(text).not.toMatch(/[\u0000-\u001f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u);
     }
+  });
+
+  it("takes out lone surrogates and each of the three direction marks, and keeps a whole pair", () => {
+    const shown = (name: string): string =>
+      workflowErrorWords(new ApiError("TEXT_NOT_STORABLE", "x", 400, { fields: ["definition.nodes[0].config.x"] }), en.workflows as never, "", { nodes: [{ name, config: {} }] }).text;
+    expect(shown("A\ud800B")).toContain('"AB"');
+    expect(shown("A\udc00B")).toContain('"AB"');
+    expect(shown("A\u{1F600}B")).toContain('"A\u{1F600}B"');
+    for (const mark of ["\u061c", "\u200e", "\u200f"]) expect(shown(`A${mark}B`)).toContain('"AB"');
   });
 });

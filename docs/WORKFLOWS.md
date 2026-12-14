@@ -1067,6 +1067,71 @@ with edges `claim → work` when `clear` and `claim → tell` when `overlap`, wh
 - `claim.set` and `claim.release` are audited as `claim.set` and `claim.release` with the run, the
   node and `via: "workflow"`, and need `operate`; `claim.check` needs `read`.
 
+### 3.12 Patterns: `condition` with `matches`, and a task's outcomes
+
+A regular expression is matched on text a webhook, an input or an earlier step supplied, so the
+server matches it off its main thread and under a deadline.
+
+- **The limit.** A pattern is at most 256 characters and reads the first 65,536 characters of the
+  text (the same cut as before). It has 250 ms of CPU time. When it uses that, its process is killed
+  (and a new one started) and the step fails as `PATTERN_TIMEOUT` with a sentence that says the
+  pattern took too long on this text. Nothing of the pattern or the text is logged or put in that
+  sentence. The same text takes the same time again, so this is never tried again: change the
+  pattern or the text. Time spent waiting for the CPU is not counted: when 250 ms pass and the
+  process has used much less (a busy host, a CPU quota), it gets more time, up to 2 seconds, and
+  then the step is `PATTERN_BUSY`, not slow. Where the CPU time cannot be read the clock decides.
+- **Repeated timeouts.** A pattern that timed out on a text answers the timeout at once, without
+  running again, for ten minutes (up to 256 are remembered, by a hash of the organization, the
+  pattern, the flags and the text, which keeps no text; the same pattern on another text, or the
+  same one in another organization, is run). When the added-up CPU time of busy tries passes the limit the next try is the real
+  `PATTERN_TIMEOUT`, so a host that never gives the CPU does not call a slow pattern busy for ever.
+  A workflow is refused, alone, at its 10th real timeout in a minute: its further patterns get
+  `PATTERN_TIMEOUT` with a sentence that says so, until the minute ends. At the 60th real timeout of
+  an organization in a minute, a workflow of it that has itself timed out inside that minute gets
+  `PATTERN_BUSY` (tried again later, never the permanent answer). A workflow with no timeout of its
+  own in the minute is evaluated as usual, and is held back after its first one: a workflow whose
+  patterns are fast is never touched by the others. The CPU an organization can still spend is about
+  60 real timeouts of 270 ms (16 seconds) a minute, plus one more for each workflow that has none yet,
+  on two children at most. A dry run has its own budget (it cannot spend the workflow's real one and
+  real runs never pay for it). A run's edits and the text a webhook sends stay on the workflow's own
+  budget: a pattern that is slow on what the workflow receives is that workflow's to fix. The CPU of
+  tries that ended as busy is added up only since the last answer or timeout for that hash, and only
+  within ten minutes. ⚠ Steps run one at a time in the step worker, so each real timeout holds every
+  organization's steps for about 270 ms: these bounds keep one author from filling that time. They
+  do not make a slow pattern free for others.
+- **Busy.** Two child processes match (started on the first pattern, not at start-up; the pattern
+  and the text go over a pipe only), a request waits for one for at most 5 seconds, 64 requests
+  wait in all and 16 for one workflow, and the workflows are served in turn, so a burst of slow
+  patterns from one workflow does not keep another workflow's request waiting beyond that. A
+  request over those limits, or a server that cannot start a process, fails as `PATTERN_BUSY`: the
+  step checked nothing. It is never the same as the pattern not matching, and it takes neither the
+  `true` nor the `false` branch. The engine tries such a step again on its own back-off.
+- **The child.** It starts with an empty environment, `--no-env-file` and `--config=/dev/null`,
+  in the folder `/`, so it reads no `bunfig.toml` (which can name code to preload), no `.env` and no
+  global config, and makes no folder of ours that could be lost or planted in. Bun still looks for a
+  `package.json` and a `tsconfig.json` in its working folder; in `/` of the production image it finds none (on a development machine `/` is whatever the machine has there). A thread in the
+  child ends it when one match runs 3 seconds, or when its parent is no longer its parent, so it
+  does not outlive a parent that was killed or reloaded.
+- **A leading or trailing `.*`.** For a condition (which only reads yes or no) a bare `.*` or `.*?`
+  at the start or end of the whole pattern is left out before matching, because it cannot change
+  the answer; it is not left out beside an anchor, a quantifier, `|` or a backreference, nor when
+  the `u` flag is used (which the product does not use here).
+- **A cheaper pattern.** Ordinary patterns finish in well under a millisecond on 64 KiB. What runs
+  long is a pattern that can try one text many ways: several `.*` or `a*` in a row (`a*a*b`), a
+  group that repeats and holds something that repeats (`(a+)+$`), and a start with no anchor on
+  text that never contains what it ends with (`(\w+)\s+failed` on a long word). Anchor it with `^`
+  and `$`, say how many characters a part may have (`\w{1,40}`), and test one thing per condition.
+- **At save.** A pattern that is written out in the node (it holds no `{{ }}`) is checked when the
+  workflow is saved: more than 256 characters, or not a regular expression, is `BAD_PATTERN`, the
+  code a run gives. A pattern a template builds is checked when it renders. Checking a pattern
+  compiles it and never matches it, so a pattern that is slow still saves; only a run stops it.
+- **Task outcomes.** The patterns of an `agent.task`'s outcomes go through the same evaluator, with
+  the limits they already have (200 characters, the first line cut to 200 characters, and a save
+  that refuses nested repeats). Their answer is not "no match" when one cannot be given: the task
+  step fails with `PATTERN_TIMEOUT` or `PATTERN_BUSY`.
+- **Not here.** A `session.check` pattern runs on the host in a linear-time engine. A notify rule's
+  `*` is matched by the notifier, not by this evaluator.
+
 ## 4. Choosing a session
 
 `session.pick` looks at the hosts in the workflow's `hostScope` and the node's own `hostIds`/`tags`,

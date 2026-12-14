@@ -43,6 +43,7 @@ export * from './workflow-layout.js';
 export * from './workflow-language.js';
 export * from './http-connections.js';
 export * from './issue-tracker.js';
+export * from './workflow-match.js';
 export * from './workflow-runtime.js';
 export * from './workflow-run-edit.js';
 export * from './workflow-continue.js';

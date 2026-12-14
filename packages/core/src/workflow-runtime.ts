@@ -9,6 +9,7 @@
  * ⚠ EVERY FUNCTION HERE READS THE EFFECTIVE EDGES (`effectiveEdges`): the drawn ones and those
  * the workflow's default branches give. A run takes a default exactly as it takes a drawn edge.
  */
+import { MATCH_SUBJECT_MAX, matchPatternProblem, simplifyMatchPattern, type PatternAsk } from './workflow-match.js';
 import { edgeConditions, effectiveEdges, isTriggerType, outerGraph, repeatBody, type ConditionOperator, type WorkflowEdge, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
 export type StepPhase = 'active' | 'succeeded' | 'failed' | 'skipped' | 'paused';
@@ -132,17 +133,25 @@ export function workflowFrontier(definition: WorkflowGraph, states: ReadonlyMap<
 	return { ready, dead: [...dead], unhandled, complete: !active && ready.length === 0 };
 }
 
-export type ConditionResult = { ok: true; value: boolean } | { ok: false; code: 'NOT_A_NUMBER' | 'BAD_PATTERN'; message: string };
+export type ConditionResult = { ok: true; value: boolean } | { ok: false; code: 'NOT_A_NUMBER' | 'BAD_PATTERN' | 'NO_PATTERN_ENGINE'; message: string };
 
 /** The longest subject a `matches` test reads, and the longest pattern it accepts. */
-const MATCH_SUBJECT_MAX = 64 * 1024;
-const MATCH_PATTERN_MAX = 256;
+/**
+ * What a `matches` test runs: the pattern, and the text it reads (cut to `MATCH_SUBJECT_MAX`
+ * UTF-16 units). One function for the browser's pure comparison and for the server, which matches
+ * off the main thread under a deadline (`apps/api/src/workflows/pattern-evaluator.ts`).
+ */
+export function prepareMatch(left: string, right: string): { ok: true; pattern: string; subject: string } | { ok: false; code: 'BAD_PATTERN'; message: string } {
+	const problem = matchPatternProblem(right);
+	if (problem) return { ok: false, ...problem };
+	return { ok: true, pattern: simplifyMatchPattern(right), subject: left.slice(0, MATCH_SUBJECT_MAX) };
+}
 
 /**
  * A structured comparison: no expressions. `exists` is true for anything but an
  * empty string (the engine renders an absent path as empty for this operator only).
  */
-export function compareCondition(left: string, op: ConditionOperator, right = ''): ConditionResult {
+export function compareCondition(left: string, op: ConditionOperator, right = '', ask?: PatternAsk): ConditionResult {
 	switch (op) {
 		case 'eq':
 			return { ok: true, value: left === right };
@@ -153,12 +162,12 @@ export function compareCondition(left: string, op: ConditionOperator, right = ''
 		case 'exists':
 			return { ok: true, value: left.length > 0 };
 		case 'matches': {
-			if (right.length > MATCH_PATTERN_MAX) return { ok: false, code: 'BAD_PATTERN', message: `A pattern is at most ${MATCH_PATTERN_MAX} characters` };
-			try {
-				return { ok: true, value: new RegExp(right).test(left.slice(0, MATCH_SUBJECT_MAX)) };
-			} catch {
-				return { ok: false, code: 'BAD_PATTERN', message: 'The pattern is not a regular expression' };
-			}
+			const prepared = prepareMatch(left, right);
+			if (!prepared.ok) return prepared;
+			// Core never builds a regular expression from a pattern it was given: the caller answers
+			// (the server asks its bounded evaluator). Without an answer there is nothing to say.
+			if (!ask) return { ok: false, code: 'NO_PATTERN_ENGINE', message: 'matches needs a caller that answers patterns' };
+			return { ok: true, value: ask(prepared.pattern, '', prepared.subject) };
 		}
 		case 'gt':
 		case 'lt': {

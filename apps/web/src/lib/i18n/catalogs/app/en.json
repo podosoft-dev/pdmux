@@ -2436,6 +2436,7 @@
       "ISSUE_UPDATE_EMPTY": "Say what to change: a comment, labels, an assignee or a status.",
       "ISSUE_LABEL_CONFLICT": "A label is both added and removed.",
       "ISSUE_QUERY_ORDER": "Leave ORDER BY out; the order field sets it.",
+      "BAD_PATTERN": "The pattern is not a regular expression, or is longer than 256 characters.",
       "ANSWER_CHOICE_AND_KEYS": "Give an option number or keys, not both.",
       "ANSWER_EMPTY": "Say how to answer: an option number, keys or text.",
       "ANSWER_CHOICES_TEXT": "Several questions are answered by number alone; leave the text out.",
@@ -2644,7 +2645,10 @@
         "REPEAT_ENTRY": "This Repeat has no single first step to start a pass at. Give it one starting step.",
         "REPEAT_MAX_INVALID": "The number of passes set for this Repeat is not allowed. Set it between 1 and 10 in the workflow.",
         "TASK_RESULT_UNSUPPORTED": "This host's agent cannot read files, so the result file could not be read. Update the agent from the dashboard.",
-        "CLAIM_NO_LEASE": "The run no longer holds this session, so it cannot claim work for it. Start the run again."
+        "CLAIM_NO_LEASE": "The run no longer holds this session, so it cannot claim work for it. Start the run again.",
+        "PATTERN_TIMEOUT": "The pattern took too long on this text, so the step was stopped. Write a cheaper pattern: anchor it with ^ and $, avoid repeating a group that already repeats, such as (a+)+, and avoid several .* in a row.",
+        "PATTERN_BUSY": "The server was busy evaluating patterns, so this step did not check anything. It is not an answer that the pattern did not match. Try the step again.",
+        "BAD_PATTERN": "The pattern is not a regular expression, or is longer than 256 characters, so the step checked nothing. Fix the pattern in the workflow, then try the step again."
       },
       "noReason": "No reason was given.",
       "title": "Run",

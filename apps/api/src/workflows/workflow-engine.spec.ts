@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { In, type DataSource } from "typeorm";
 
-import { layoutPositions, WORKFLOW_ANSWER_KEYS, WORKFLOW_SCHEMA } from "@pdmux/core";
+import { layoutPositions, prepareMatch, WORKFLOW_ANSWER_KEYS, WORKFLOW_SCHEMA } from "@pdmux/core";
 import { DISPATCH_KEYS, dispatchResultSchema, EXEC_STDIN_MAX, execResultSchema, muxActivitySchema, type ExecResult, type FsDir, type FsFile, type SessionCheckResult } from "@pdmux/protocol";
 
 import type { SessionCheckRequest } from "../agents/agent-check.service";
@@ -31,6 +31,7 @@ import type { ObservedNotice } from "../notifications/notice-subject";
 import { ProductLogger } from "../logging/product-logger";
 import { PdmuxNotices, type PdmuxNotice } from "../notifications/pdmux-notices";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
+import { createPatternEvaluator, type PatternEvaluator } from "./pattern-evaluator";
 import { approvalDecided, EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, requiredTier, WorkflowEngine, type EngineDependencies, type WorkflowNotice } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { cleanSubject } from "./issue-queue";
@@ -529,6 +530,28 @@ async function harness(extra: Partial<EngineDependencies> = {}): Promise<Harness
       },
       schedule: async () => undefined,
       unschedule: async () => undefined,
+    },
+    // The engine's specs are about the engine, not about threads: an evaluator that matches in place
+    // gives what the worker gives for a pattern that finishes. The worker has its own specs.
+    patterns: {
+      test: async (_key, pattern, flags, subject) => {
+        try {
+          return { ok: true, value: new RegExp(pattern, flags).test(subject) };
+        } catch {
+          return { ok: false, code: "BAD_PATTERN", message: "The pattern is not a regular expression" };
+        }
+      },
+      exec: async (_key, pattern, flags, subject) => {
+        const found = new RegExp(pattern, flags).exec(subject);
+        return { ok: true, value: found !== null, ...(found ? { groups: { ...(found.groups ?? {}) } } : {}) };
+      },
+      matches: async (_key, left, right) => {
+        const prepared = prepareMatch(left, right);
+        if (!prepared.ok) return prepared;
+        return { ok: true, value: new RegExp(prepared.pattern).test(prepared.subject) };
+      },
+      close: async () => undefined,
+      stats: () => ({ started: 0, ended: 0, alive: 0, waiting: 0 }),
     },
     flags: { workflows: async () => state.workflows, automation: async () => state.automation },
     audit: (entry) => { audits.push(entry); },
@@ -4602,6 +4625,30 @@ async function startedDry(h: Harness, raw: Json, inputs: Json = {}, actor: Workf
   return { workflowId: workflow.id, runId: run.id };
 }
 
+describe("a dry run keeps its own pattern budget", () => {
+  it("[TC-PDFLOW-556] the engine asks for a dry run under another key than the workflow's, and a real run under its own", async () => {
+    const keys: string[] = [];
+    const recording = {
+      test: async (key: string) => { keys.push(key); return { ok: true as const, value: true }; },
+      exec: async (key: string) => { keys.push(key); return { ok: true as const, value: true }; },
+      matches: async (key: string) => { keys.push(key); return { ok: true as const, value: true }; },
+      close: async () => undefined,
+      stats: () => ({ started: 0, ended: 0, alive: 0, waiting: 0 }),
+    } as unknown as PatternEvaluator;
+    const h = await harness({ patterns: recording });
+    const flow = definition(
+      [{ id: "check", type: "condition", config: { left: "abc", op: "matches", right: "^a" } }],
+      [["start", "check"]],
+    );
+    const dry = await startedDry(h, flow);
+    const real = await started(h, flow);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(`dry:${dry.workflowId}`);
+    expect(keys[1]).not.toMatch(/^dry:/);
+    expect(dry.runId).not.toBe(real.runId);
+  });
+});
+
 const notSentAudits = (h: Harness): unknown[] => h.audits.filter((entry) => entry.action === "workflow.not-sent").map((entry) => entry.metadata);
 
 describe("[TC-PDFLOW-261] a dry run's http.request records a write and sends only what reads", () => {
@@ -7705,5 +7752,74 @@ describe("[TC-PDFLOW-530] every way a run is stopped records a code and a messag
     await h.service.stopCleanup(ORG, cleanup.runId, OWNER);
     const step = (await h.steps(cleanup.runId)).get("reset");
     expect([step?.status, step?.code, step?.message]).toEqual(["cancelled", "CLEANUP_STOPPED", "A person stopped the clean-up"]);
+  });
+});
+
+// ---------------------------------------------------------------- patterns run under a deadline
+
+describe("[TC-PDFLOW-423] a pattern that cannot be answered fails the step instead of reading as no match", () => {
+  it("[TC-PDFLOW-458] a condition whose pattern takes too long fails as PATTERN_TIMEOUT and is never retried, while the loop keeps answering, and a busy server is retried as PATTERN_BUSY", async () => {
+    const patterns = createPatternEvaluator();
+    try {
+      const h = await harness({ patterns });
+      let ticks = 0;
+      let last = performance.now();
+      let gap = 0;
+      const tick = setInterval(() => { ticks++; const now = performance.now(); gap = Math.max(gap, now - last); last = now; }, 10);
+      const { runId } = await started(h, definition(
+        [{ id: "check", type: "condition", config: { left: `${"a".repeat(3_500)}!`, op: "matches", right: "a*a*b" } }],
+        [["start", "check"]],
+      ));
+      clearInterval(tick);
+      const step = (await h.steps(runId)).get("check");
+      expect(step).toMatchObject({ status: "failed", code: "PATTERN_TIMEOUT" });
+      // What the step says names neither the pattern nor the text.
+      expect(JSON.stringify(step)).not.toContain("a*a*b");
+      expect(JSON.stringify(step)).not.toContain("aaaa");
+      // The timer ran all along: tens of ticks in the time a blocked loop would have given none.
+      expect(ticks).toBeGreaterThan(5);
+      // A blocked loop would have had one gap as long as the match (seconds); a child process starting costs tens of ms (more in a loaded suite).
+      expect(gap).toBeLessThan(700);
+
+      // A server that cannot start a worker says so; it never answers "false".
+      const refusing = createPatternEvaluator({ command: ["/nonexistent/pattern-child"] });
+      try {
+        const busy = await harness({ patterns: refusing });
+        const second = await started(busy, definition(
+          [{ id: "check", type: "condition", config: { left: "abc", op: "matches", right: "^a" } }],
+          [["start", "check"]],
+        ));
+        const failed = (await busy.steps(second.runId)).get("check");
+        // Busy is "nothing was checked": the engine tries the step again on its own back-off, and never reads it as "false".
+        expect(failed).toMatchObject({ status: "queued", code: "PATTERN_BUSY", attempt: 1 });
+        expect(failed?.branch ?? null).toBeNull();
+      } finally {
+        await refusing.close();
+      }
+    } finally {
+      await patterns.close();
+    }
+  }, 15_000);
+
+  it("a task's outcome patterns are matched through the evaluator, and a busy server fails the step rather than reading as no result", async () => {
+    const refusing = createPatternEvaluator({ command: ["/nonexistent/pattern-child"] });
+    try {
+      const { h, files, runId, session } = await tasked(taskFlow(), { patterns: refusing });
+      files.entries.set(resultPath(runId), { text: "DONE all tests pass\n" });
+      await taskTurn(h, session);
+      expect((await h.steps(runId)).get("task")).toMatchObject({ status: "queued", code: "PATTERN_BUSY", attempt: 1 });
+    } finally {
+      await refusing.close();
+    }
+  }, 15_000);
+
+  it("the codes have a sentence in both languages", async () => {
+    const root = join(__dirname, "../../../web/src/lib/i18n/catalogs/app");
+    for (const language of ["en", "ko"]) {
+      const catalogue = JSON.parse(await Bun.file(join(root, `${language}.json`)).text());
+      const codes = catalogue.workflows.runView.codes as Record<string, string>;
+      for (const code of ["PATTERN_TIMEOUT", "PATTERN_BUSY"]) expect(codes[code]?.length, `${language} ${code}`).toBeGreaterThan(20);
+      expect((catalogue.workflows.issues as Record<string, string>).BAD_PATTERN?.length, language).toBeGreaterThan(10);
+    }
   });
 });
