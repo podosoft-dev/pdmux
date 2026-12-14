@@ -143,6 +143,12 @@ export class ShellState {
    * wide window's choice, and a narrow window starts with its terminals uncovered.
    */
   listFloating = $state(false);
+  /**
+   * A software keyboard is open (the layout's `visualViewport` sensor). The terminal page passes it
+   * to its panes, which keep their rows while it is up: opening the keyboard to type must not
+   * resize a session that other screens are showing too.
+   */
+  keyboardOpen = $state(false);
   layout = $state<TerminalLayout>(defaultLayout());
   relayStatus = $state<RelayStatus>("idle");
   /** Each host's own transport state, for its panes — see `TerminalRelay.onHostStatus`. */

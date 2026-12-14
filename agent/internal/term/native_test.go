@@ -101,6 +101,9 @@ func TestNativeRenameControl(t *testing.T) {
 func TestNativeViewerInUse(t *testing.T) {
 	// The engine is today's code either way; the version it reports decides whether
 	// the agent also sizes the viewers itself, as it must for an older engine.
+	// Today's engine keeps one size owner (TC-PDTERM-197..201), so where an older
+	// engine sized the screen to any resize this test resizes with take, which
+	// older engines read as a plain resize.
 	for _, tc := range []struct {
 		version    string
 		legacy     bool
@@ -149,7 +152,8 @@ func TestNativeViewerInUse(t *testing.T) {
 				cols, wideCanvas := screen("wide")
 				return canvas == 40 && wideCanvas == 40 && cols == tc.wideFrames
 			})
-			manager.Handle(&protocol.TerminalResize{Type: protocol.TermResize, TermID: "wide", Cols: 100, Rows: 30})
+			take := true
+			manager.Handle(&protocol.TerminalResize{Type: protocol.TermResize, TermID: "wide", Cols: 100, Rows: 30, Take: &take})
 			waitFor(t, time.Second, "the resized viewer's width", func() bool {
 				cols, canvas := screen("wide")
 				return canvas == 100 && cols == 100
@@ -162,10 +166,13 @@ func TestNativeViewerInUse(t *testing.T) {
 				_, canvas := screen("wide")
 				return canvas == 40
 			})
+			// The agent gives the remaining viewer its own size back; an older engine
+			// then sizes the screen to it as the largest viewer, today's engine when
+			// the grace runs out.
 			manager.Close("narrow")
 			waitFor(t, time.Second, "the remaining viewer gets its own size back", func() bool {
-				cols, canvas := screen("wide")
-				return canvas == 100 && cols == 100
+				cols, _ := screen("wide")
+				return cols == 100
 			})
 		})
 	}

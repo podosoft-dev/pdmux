@@ -713,6 +713,9 @@ func (a *Agent) onDownstream(frame protocol.DownstreamFrame) {
 }
 
 func (a *Agent) welcome(frame *protocol.WelcomeFrame) {
+	// Before anything else: the server reopens the panes it held for this host
+	// right after this, and they must find the reconnect grace already running.
+	a.terminals.ServerConnected()
 	a.mu.Lock()
 	a.hostID = frame.HostID
 	a.mu.Unlock()

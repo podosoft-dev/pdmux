@@ -61,7 +61,8 @@ func (m *Manager) openNative(id string, target protocol.TerminalTarget, restore 
 	if target.Intent != nil {
 		intent = *target.Intent
 	}
-	request := session.Request{Action: intent, Name: name, Cols: target.Cols, Rows: target.Rows, Restore: restore}
+	// Owners: this agent sends take, so a plain resize no longer sizes the session.
+	request := session.Request{Action: intent, Name: name, Cols: target.Cols, Rows: target.Rows, Restore: restore, Owners: true, Passive: passiveTarget(target), Hold: m.reconnectHold()}
 	if target.SessionID != nil {
 		request.ID = *target.SessionID
 		request.Action = "attach"
@@ -91,6 +92,7 @@ func (m *Manager) openNative(id string, target protocol.TerminalTarget, restore 
 	}
 	m.emit(ready)
 	go func() {
+		var told protocol.TerminalSize
 		defer attachment.Close()
 		defer func() {
 			m.mu.Lock()
@@ -105,7 +107,7 @@ func (m *Manager) openNative(id string, target protocol.TerminalTarget, restore 
 				return
 			}
 			if reply.Screen != nil {
-				m.emitScreen(id, *reply.Screen)
+				m.emitScreen(id, *reply.Screen, &told)
 			}
 			if reply.Type == "exit" {
 				m.emit(&protocol.TerminalExit{Type: protocol.TermExit, TermID: id, Code: reply.Code})
@@ -119,7 +121,18 @@ func (m *Manager) openNative(id string, target protocol.TerminalTarget, restore 
 	}()
 }
 
-func (m *Manager) emitScreen(id string, screen session.Screen) {
+// emitScreen sends a screen in frames the browser can take. Before it, when the
+// engine says who owns the session's size (engines before size owners do not),
+// it sends a size frame, but only when the size or the ownership changed since
+// told, the last one sent for this pane.
+func (m *Manager) emitScreen(id string, screen session.Screen, told *protocol.TerminalSize) {
+	if screen.Owner != nil {
+		size := protocol.TerminalSize{Type: protocol.TermSize, TermID: id, Cols: screen.CanvasCols, Rows: screen.CanvasRows, Owner: *screen.Owner}
+		if size != *told {
+			*told = size
+			m.emit(&size)
+		}
+	}
 	data := screen.Data
 	for len(data) > 0 {
 		end := min(len(data), 48<<10)

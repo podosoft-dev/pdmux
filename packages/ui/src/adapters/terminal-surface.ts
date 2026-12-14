@@ -66,8 +66,16 @@ export interface TerminalSurface {
 	setAppearance?(preferences: TerminalPreferences): void;
 	onAppearanceChange?(listener: () => void): () => void;
 	write(data: string): void;
-	/** Called when the pane resizes; returns the geometry to report upstream. */
+	/** Called when the pane resizes; returns the geometry to report upstream. Ends a `fitHeld` crop. */
 	fit(): { cols: number; rows: number };
+	/**
+	 * Fit the columns to the box but keep `rows` rows, wider than the box is tall, and show the
+	 * part of the grid around the cursor (the bottom rows when the cursor is there). For a phone's
+	 * on-screen keyboard, which covers half the screen for as long as a person types: the session
+	 * keeps its rows instead of being resized each time the keyboard opens and closes. The crop
+	 * follows the cursor until the next `fit()`.
+	 */
+	fitHeld?(rows: number): { cols: number; rows: number };
 	focus(): void;
 	onData(listener: (data: string, source?: 'wheel') => void): () => void;
 	dispose(): void;
@@ -1247,6 +1255,57 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 	const sub = term.onData((data) => emit(data));
 	let removeFileLinks: (() => void) | null = null;
 
+	/**
+	 * The crop `fitHeld` keeps: the grid is taller than the box, and the box shows `offset` px down
+	 * into it. Moved with a transform on xterm's own element, so its pointer and IME coordinates
+	 * (read from bounding rects) follow the picture.
+	 *
+	 * ⚠ THE CURSOR IS FOLLOWED, NOT THE BOTTOM. A coding CLI's prompt is often a few rows above its
+	 * status line, and a shell's prompt is the last row: keeping the cursor's row inside the box,
+	 * moving as little as possible, shows both where a person is typing. While the terminal is
+	 * scrolled back into its history the cursor is not on screen, and the crop stays where it is.
+	 */
+	const crop = { held: false, offset: 0 };
+	const cellHeight = (): number => {
+		const screen = term.element?.querySelector<HTMLElement>('.xterm-screen');
+		return screen && term.rows > 0 ? screen.offsetHeight / term.rows : 0;
+	};
+	const placeCrop = (starting = false): void => {
+		if (!crop.held || !term.element) return;
+		const cell = cellHeight();
+		const room = host.clientHeight;
+		const total = cell * term.rows;
+		const overflow = Math.max(0, total - room);
+		const buffer = term.buffer.active;
+		let offset = starting ? overflow : crop.offset;
+		if (cell > 0 && buffer.viewportY === buffer.baseY) {
+			const top = buffer.cursorY * cell;
+			const bottom = top + cell;
+			if (starting || bottom > offset + room) offset = bottom - room;
+			if (top < offset) offset = top;
+		}
+		offset = Math.round(Math.min(overflow, Math.max(0, offset)));
+		const transform = offset > 0 ? `translateY(${-offset}px)` : '';
+		crop.offset = offset;
+		if (term.element.style.transform !== transform) term.element.style.transform = transform;
+	};
+	/** Following the cursor costs a read per render, so it is only listened for while a crop is held. */
+	let cropWatch: { dispose(): void }[] = [];
+	const watchCrop = (): void => {
+		if (cropWatch.length) return;
+		cropWatch = [term.onCursorMove(() => placeCrop()), term.onRender(() => placeCrop())];
+	};
+	const releaseCrop = (): void => {
+		for (const watch of cropWatch) watch.dispose();
+		cropWatch = [];
+		if (!crop.held) return;
+		crop.held = false;
+		crop.offset = 0;
+		host.removeAttribute('data-pdmux-held');
+		if (term.element) term.element.style.transform = '';
+	};
+	listeners.push(releaseCrop);
+
 	return {
 		setAppearance: (preferences) => {
 			appearance = { ...preferences };
@@ -1298,7 +1357,25 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 			return () => gestureWatchers.delete(listener);
 		},
 		fit: () => {
+			releaseCrop();
 			fitAddon.fit();
+			return { cols: term.cols, rows: term.rows };
+		},
+		fitHeld: (rows) => {
+			const proposed = fitAddon.proposeDimensions();
+			if (!proposed || !Number.isFinite(proposed.cols) || proposed.cols < 1) return { cols: term.cols, rows: term.rows };
+			const keep = Math.max(1, Math.round(rows));
+			if (term.cols !== proposed.cols || term.rows !== keep) term.resize(proposed.cols, keep);
+			// A grid no taller than the box is not held: there is nothing to crop.
+			if (proposed.rows >= keep) {
+				releaseCrop();
+				return { cols: term.cols, rows: term.rows };
+			}
+			const starting = !crop.held;
+			crop.held = true;
+			host.setAttribute('data-pdmux-held', '');
+			watchCrop();
+			placeCrop(starting);
 			return { cols: term.cols, rows: term.rows };
 		},
 		focus: () => term.focus(),

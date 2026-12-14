@@ -781,3 +781,99 @@ func TestSendLockWaitIsReported(t *testing.T) {
 	}
 	t.Fatalf("a pane queued for more than %v behind another and nothing said so; lines=%q", SlowLockWait, lines)
 }
+
+func TestManagerTmuxVersionGate(t *testing.T) {
+	type run struct {
+		tmux  *fakeTmux
+		specs []Spec
+		order []string
+	}
+	open := func(t *testing.T, version string, pinFails bool, targets ...protocol.TerminalTarget) *run {
+		t.Helper()
+		r := &run{}
+		var mu sync.Mutex
+		r.tmux = &fakeTmux{answer: func(line string) (string, error) {
+			switch {
+			case line == "-V":
+				return version, nil
+			case strings.HasPrefix(line, "display-message -p -t =main: #{session_id}"):
+				return "$4\n", nil
+			case strings.HasPrefix(line, "list-windows -t $5 "):
+				return "", errors.New("can't find session: $5")
+			case strings.HasPrefix(line, "list-windows -t $4 -F #{window_id} #{window_width}"):
+				return "@9 100 30 \n100 30 off\n", nil
+			case strings.HasPrefix(line, "display-message -p -t @9"):
+				return "@9\n", nil
+			case strings.Contains(line, "resize-window") && pinFails:
+				return "", errors.New("unknown command: resize-window")
+			}
+			return "", nil
+		}}
+		manager := NewManager(Options{
+			Which: muxInstalled,
+			Tmux: func(args ...string) (string, error) {
+				mu.Lock()
+				r.order = append(r.order, strings.Join(args, " "))
+				mu.Unlock()
+				return r.tmux.run(args...)
+			},
+			Spawn: func(spec Spec) (Process, error) {
+				mu.Lock()
+				r.specs = append(r.specs, spec)
+				r.order = append(r.order, "SPAWN")
+				mu.Unlock()
+				return newFakePty(), nil
+			},
+		})
+		t.Cleanup(manager.CloseAll)
+		if len(targets) == 0 {
+			main := "main"
+			targets = []protocol.TerminalTarget{sessionTarget(&main), sessionTarget(&main)}
+		}
+		for i, target := range targets {
+			manager.Handle(&protocol.TerminalOpen{Type: protocol.TermOpen, TermID: string(rune('a' + i)), Target: target})
+		}
+		return r
+	}
+	args := func(spec Spec) string { return strings.Join(spec.Args, " ") }
+
+	t.Run("[TC-PDAGENT-168] tmux before 2.9 keeps the window following its largest client", func(t *testing.T) {
+		r := open(t, "tmux 2.8\n", false)
+		if len(r.specs) != 2 || args(r.specs[0]) != "attach-session -t $4 ; set-window-option -t $4: window-size largest" {
+			t.Fatalf("spawned %+v", r.specs)
+		}
+		if r.tmux.count("list-windows") != 0 || slices.ContainsFunc(r.tmux.recorded(), func(line string) bool { return strings.Contains(line, "resize-window") }) {
+			t.Fatalf("an old tmux was pinned: %q", r.tmux.recorded())
+		}
+	})
+	t.Run("[TC-PDAGENT-168] tmux 2.9 and later pins the windows before the client attaches", func(t *testing.T) {
+		r := open(t, "tmux 3.4\n", false)
+		if len(r.specs) != 2 || args(r.specs[0]) != "attach-session -t $4" {
+			t.Fatalf("spawned %+v", r.specs)
+		}
+		pinned := slices.Index(r.order, "set-option -w -t @9 @pdmux-window-size inherit ; resize-window -t @9 -x 100 -y 30")
+		if pinned < 0 || pinned > slices.Index(r.order, "SPAWN") {
+			t.Fatalf("the window was not pinned before the first client: %q", r.order)
+		}
+	})
+	t.Run("[TC-PDAGENT-168] a tmux whose resize-window fails is sized as before from then on", func(t *testing.T) {
+		r := open(t, "tmux 3.4\n", true)
+		for _, spec := range r.specs {
+			if !strings.HasSuffix(args(spec), "window-size largest") {
+				t.Fatalf("spawned %+v after resize-window failed", r.specs)
+			}
+		}
+		if got := r.tmux.count("list-windows -t $4 -F #{window_id} #{window_width}"); got != 1 {
+			t.Fatalf("tried to pin %d times", got)
+		}
+	})
+	t.Run("[TC-PDAGENT-168] a session that is gone does not turn size owners off", func(t *testing.T) {
+		gone, main := "$5", "main"
+		stale := sessionTarget(nil)
+		stale.TmuxID = &gone
+		r := open(t, "tmux 3.4\n", false, stale, sessionTarget(&main))
+		if len(r.specs) != 2 || args(r.specs[1]) != "attach-session -t $4" {
+			t.Fatalf("spawned %+v after a stale session id", r.specs)
+		}
+	})
+}

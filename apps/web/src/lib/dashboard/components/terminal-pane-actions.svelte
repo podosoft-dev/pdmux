@@ -21,6 +21,7 @@
   import LockIcon from "@lucide/svelte/icons/lock";
   import HandIcon from "@lucide/svelte/icons/hand";
   import UnlockIcon from "@lucide/svelte/icons/lock-open";
+  import FullscreenIcon from "@lucide/svelte/icons/fullscreen";
   import { toast } from "svelte-sonner";
   import { terminalApi, errorCode } from "#lib/dashboard/api.js";
   import { automationState, sessionAutomation } from "#lib/dashboard/session-automation.js";
@@ -28,7 +29,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import * as Tooltip from "#lib/components/ui/tooltip/index.js";
-  import { getI18n } from "#lib/i18n/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { HostView } from "#lib/dashboard/types.js";
   import VmPowerMenu from "#lib/vm/vm-power-menu.svelte";
   import { registerPaneOutput } from "../pane-output.js";
@@ -82,6 +83,23 @@
    * still shows it as a checked row. Waiting, held and stepped-in stay.
    */
   const showBadge = $derived(automationNow !== null && !(compact && automationNow === "allowed"));
+  /**
+   * "Fit to this screen", on a phone. The desktop head draws it inside the pane's line (`@pdmux/ui`
+   * fits it there); a phone has no pane head, so the header's slot for the pane's buttons holds it.
+   * The icon only: the header has no room for the words, and the sizes are in its name.
+   */
+  const offer = $derived(actions.sizeOffer ?? null);
+  const sizeOffer = $derived(compact ? offer : null);
+  /**
+   * A pane head too short for the control beside the name's floor, the chip and "+N" leaves it out;
+   * the menu offers it then, as its first item.
+   */
+  const sizeInMenu = $derived(!compact && offer !== null && actions.sizeInHead === false);
+  const sizeName = $derived(
+    offer
+      ? `${i18n.t.pdmux.pane.size.fit}. ${fmt(i18n.t.pdmux.pane.size.other, { size: `${offer.session.cols}×${offer.session.rows}`, own: `${offer.own.cols}×${offer.own.rows}` })}`
+      : "",
+  );
 
   async function setAllowed(next: boolean): Promise<void> {
     if (!host) return;
@@ -227,7 +245,22 @@
       </Tooltip.Root>
     {/if}
 
-    {#if compact || !standalone || actions.viewport || actions.terminate || onEditPresentation || onRenameSession}
+    {#if sizeOffer}
+      <!-- Not the warning colour and not filled: nothing is wrong, and it is not the screen's main action. -->
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        class="{buttonClass} text-muted-foreground"
+        title={sizeName}
+        aria-label={sizeName}
+        data-pdmux-size-take
+        data-testid="phone-size-take"
+        onclick={() => actions.takeSize?.()}
+      >
+        <FullscreenIcon class="size-4" />
+      </Button>
+    {/if}
+    {#if compact || !standalone || sizeInMenu || actions.viewport || actions.terminate || onEditPresentation || onRenameSession}
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
         {#snippet child({ props })}
@@ -248,6 +281,13 @@
       <!-- ⚠ CAPPED TO THE SPACE THERE IS: with the automation rows this menu is ~475px, more
            than a bottom pane has above it, and uncapped it ran off the top of the window. -->
       <DropdownMenu.Content align="end" class="w-52 max-h-(--bits-dropdown-menu-content-available-height)" data-testid="pane-actions-menu">
+        {#if sizeInMenu}
+          <!-- The same name as the head's button: the words, then both sizes. -->
+          <DropdownMenu.Item onSelect={() => actions.takeSize?.()} title={sizeName} aria-label={sizeName} data-pdmux-size-take>
+            <FullscreenIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.size.fit}
+          </DropdownMenu.Item>
+          <DropdownMenu.Separator />
+        {/if}
         {#if slim && !standalone}
           <!-- The picker opens where the head's button was: on the menu's own trigger. -->
           <DropdownMenu.Item onSelect={() => { if (moreButton) actions.retarget(moreButton); }} data-pdmux-retarget>

@@ -919,6 +919,12 @@ export const terminalTargetSchema = z.object({
 	session: z.string().regex(SESSION_NAME_PATTERN).optional(),
 	cols: z.number().int().positive().max(1000).default(80),
 	rows: z.number().int().positive().max(500).default(24),
+	/**
+	 * A viewer no person sits at (a tool that types through a pane). It never becomes
+	 * the session's size owner, by typing or by being the only viewer, and its resizes
+	 * only change what it is sent. Older agents ignore it and treat it as any viewer.
+	 */
+	passive: z.boolean().optional(),
 });
 export type TerminalTarget = z.infer<typeof terminalTargetSchema>;
 
@@ -933,6 +939,13 @@ export const terminalClientFrameSchema = z.discriminatedUnion('type', [
 		termId: z.string().min(1).max(64),
 		cols: z.number().int().positive().max(1000),
 		rows: z.number().int().positive().max(500),
+		/**
+		 * Make this viewer the session's size owner ("fit to this screen"). Without it a
+		 * resize only says how big this viewer is; it sizes the session only when this
+		 * viewer already owns it. Older agents ignore the field and size the session to
+		 * every resize, as before.
+		 */
+		take: z.boolean().optional(),
 	}),
 	z.object({ type: z.literal('close'), termId: z.string().min(1).max(64) }),
 ]);
@@ -966,6 +979,12 @@ export const terminalServerFrameSchema = z.discriminatedUnion('type', [
 		 */
 		dropped: z.number().int().nonnegative().default(0),
 	}),
+	/**
+	 * The session's real size and whether this viewer owns it. Sent after `ready` and
+	 * whenever either changes, by agents and session engines that keep one size owner
+	 * per session; absent from older ones, which size the session as before.
+	 */
+	z.object({ type: z.literal('size'), termId: z.string(), cols: z.number().int().positive().max(1000), rows: z.number().int().positive().max(500), owner: z.boolean() }),
 	z.object({ type: z.literal('exit'), termId: z.string(), code: z.number().int().nullable().default(null) }),
 	z.object({ type: z.literal('error'), termId: z.string(), message: z.string().max(512) }),
 ]);

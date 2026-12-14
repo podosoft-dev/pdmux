@@ -10,8 +10,9 @@ import type { BrowserSocket, TerminalRelayService } from "./terminal-relay.servi
 export const HEADLESS_DEFAULT_SIZE = { cols: 80, rows: 24 } as const;
 
 /**
- * The size a key press opens a watched session at: smaller than any real pane, so the screen
- * the engine sizes to its largest viewer stays the size the person's pane gave it.
+ * The size a key press opens a watched session at: smaller than any real pane, so an engine
+ * that sizes a screen to its largest viewer (one older than size owners) keeps the size the
+ * person's pane gave it.
  */
 export const HEADLESS_PEEK_SIZE = { cols: 20, rows: 5 } as const;
 
@@ -60,14 +61,17 @@ export interface HeadlessCaller {
 export class HeadlessTerminal {
   constructor(private readonly deps: HeadlessTerminalDeps) {}
 
-  /** Creates a named native session and leaves it running with nobody attached. */
+  /**
+   * Creates a named native session and leaves it running with nobody attached. It is created
+   * by a passive viewer, so it has no size owner: the first person alone in it owns it at once.
+   */
   async createSession(caller: HeadlessCaller, hostId: string, name: string): Promise<{ sessionId: string; name: string }> {
     if (!SESSION_NAME_PATTERN.test(name)) {
       throw new AppException("INVALID_SESSION_NAME", "A session name is 1-32 letters, digits, - or _", 400);
     }
     const pane = await this.open(caller, hostId);
     try {
-      pane.send({ type: "open", termId: TERM_ID, target: { kind: "session", backend: "native", intent: "create", session: name, ...HEADLESS_DEFAULT_SIZE } });
+      pane.send({ type: "open", termId: TERM_ID, target: { kind: "session", backend: "native", intent: "create", session: name, passive: true, ...HEADLESS_DEFAULT_SIZE } });
       const ready = await pane.until("ready", this.timeoutMs);
       if (!ready.sessionId) throw new AppException("NATIVE_SESSIONS_UNSUPPORTED", "The host did not open a native session", 409);
       return { sessionId: ready.sessionId, name };
@@ -79,13 +83,15 @@ export class HeadlessTerminal {
   /**
    * Types `inputs` into a native session, in order, and lets go of it.
    *
-   * ⚠ THE SCREEN KEEPS ITS SIZE. The engine sizes a session to the viewer that last typed, so
-   * typing at the size the pane was opened with would shrink (or stretch) the screen everyone
-   * else sees, and wrap its history to that width. So the pane opens small when somebody is
-   * watching (the engine then keeps the size their pane gave it), reads that size from the
-   * first screen (`canvasCols` × `canvasRows`) and resizes to exactly it BEFORE the first key
-   * — a resize, like a key, makes this viewer the one the screen follows. A session nobody
-   * watches is typed into at 80 × 24, and the next person to type in it takes the size back.
+   * ⚠ THE SCREEN KEEPS ITS SIZE. The pane opens as a PASSIVE viewer: an agent and engine with
+   * size owners never let it own the session or size it, whatever it types or resizes to.
+   * An older agent or engine ignores that flag and sizes a session to the viewer that last
+   * typed, which would shrink (or stretch) the screen everyone else sees and wrap its history
+   * to that width. So, for those, the pane still opens small when somebody is watching (the
+   * engine then keeps the size their pane gave it), reads that size from the first screen
+   * (`canvasCols` × `canvasRows`) and resizes to exactly it BEFORE the first key. A session
+   * nobody watches is typed into at 80 × 24, and the next person to type in it takes the size
+   * back. Either way the pane reads the whole screen.
    *
    * @param watched whether the host reports the session attached somewhere. A stale answer
    *   costs one extra resize: a small screen only this pane drew is taken as nobody watching.
@@ -100,7 +106,7 @@ export class HeadlessTerminal {
     const pane = await this.open(caller, hostId);
     try {
       const opened = watched ? HEADLESS_PEEK_SIZE : HEADLESS_DEFAULT_SIZE;
-      pane.send({ type: "open", termId: TERM_ID, target: { kind: "session", backend: "native", intent: "attach", sessionId, ...opened } });
+      pane.send({ type: "open", termId: TERM_ID, target: { kind: "session", backend: "native", intent: "attach", sessionId, passive: true, ...opened } });
       await pane.until("ready", this.timeoutMs);
       const screen = await pane.until("screen", this.timeoutMs);
       const alone = screen.canvasCols === HEADLESS_PEEK_SIZE.cols && screen.canvasRows === HEADLESS_PEEK_SIZE.rows;

@@ -25,6 +25,13 @@ export interface TerminalOpenTarget {
 /** A live terminal. Every listener returns its own unsubscribe. */
 export interface TerminalViewport { x: number; y: number; cols: number; rows: number; canvasCols: number; canvasRows: number; follow: boolean; alternate?: boolean; history?: number }
 
+/**
+ * The session's real size, and whether THIS viewer is the one that sets it (its size owner).
+ * A terminal has one size however many screens show it: the owner's box sizes it, and every
+ * other viewer shows the session at that size.
+ */
+export interface TerminalSize { cols: number; rows: number; owner: boolean }
+
 export interface TerminalConnection {
 	/**
 	 * The tmux session this pane is on, as the layout now knows it: its id, and its name
@@ -48,14 +55,23 @@ export interface TerminalConnection {
 	 */
 	onMissing?(listener: () => void): () => void;
 	send(data: string, source?: 'wheel'): void;
+	/**
+	 * This pane's box changed. It states how big this viewer is; it sizes the session only when
+	 * this viewer already owns it (typing makes a viewer the owner). Focus, a reattach and coming
+	 * back into view are not box changes and send nothing.
+	 */
 	resize(cols: number, rows: number): void;
 	/**
-	 * This pane is the one in use: give a shared native screen this pane's size again,
-	 * even if it has not changed. The host sizes a native session's screen to the viewer
-	 * that last typed into or resized it, so without this a pane focused again in another
-	 * window keeps the other window's screen until somebody types. A no-op elsewhere.
+	 * "Fit to this screen": make this viewer the session's size owner, sized to its current box.
+	 * Absent where the transport cannot ask for it.
 	 */
-	claim?(): void;
+	take?(): void;
+	/**
+	 * The session's real size and whether this viewer owns it, from the host. `null` means not
+	 * known: none reported yet (an older host never reports it) or the socket dropped since. A
+	 * pane shows nothing about the size until it knows.
+	 */
+	onSize?(listener: (size: TerminalSize | null) => void): () => void;
 	onData(listener: (data: string) => void): () => void;
 	onExit(listener: (code: number | null) => void): () => void;
 	close(): void;

@@ -95,30 +95,52 @@ layouts without a backend continue to use tmux; they are not converted automatic
 
 Creating, resizing, detaching or terminating a native session never invokes tmux or
 changes its socket, options or processes. Attaching to an existing tmux entry uses the
-existing adapter and preserves its program. The adapter's existing per-window largest
-size policy still applies only to tmux windows attached through PDMux. Native terminal
-creation does not require the tmux adapter to be installed or available.
+existing adapter and preserves its program. tmux sessions attached through PDMux follow
+the same size-owner rules as native sessions (below); only their windows are sized, and
+each window's own `window-size` comes back after the last PDMux viewer leaves. Native
+terminal creation does not require the tmux adapter to be installed or available.
 
 ## Several viewers, one application
 
-There is one PTY and one application screen per session. Its columns and rows are
-those of the viewer in use, the one that last typed into, resized or focused it, so
-output wraps to that pane. The web client counts a pane as in use when it receives
-the focus in a focused window (a click into it, or its window coming back to the
-front with it focused) and when it reattaches while focused; it then resends its
-size, which the host treats as a resize. A pane in a background tab never claims
-the screen. Until a viewer claims it, and after the viewer in use leaves, the
-screen takes the largest requested dimensions among attached viewers; a viewer
-that only watches never shrinks another. Wheel, mouse and focus reports sent to
-the application are not typing. An engine keeps running its sessions after an agent update, and
-engines before agent 0.1.38 size the screen to the largest viewer; for those the
-agent reports every other viewer no larger than the one in use, which gives the
-same screen without restarting the session. After the
-last viewer leaves, the previous size remains. Every other viewer receives its own
-viewport with the original font size and a cursor-following policy. The terminal
-menu provides manual movement and a return to cursor following. A smaller viewer
-does not receive tmux's unused-area filler. A single application cannot have
-independently reflowed TUI layouts for every viewer at once.
+There is one PTY and one application screen per session, and one size: that of the
+session's size owner, a single viewer. Output wraps to the owner's pane. Every other
+viewer receives its own viewport of that screen with the original font size and a
+cursor-following policy. The terminal menu provides manual movement and a return to
+cursor following. A smaller viewer does not receive tmux's unused-area filler. A single
+application cannot have independently reflowed TUI layouts for every viewer at once.
+
+A viewer becomes the size owner when:
+
+- it types into the session: keys or a paste. Wheel, mouse and focus reports sent to
+  the application are not typing, nor are the answers a viewer's terminal sends by
+  itself when a program or tmux asks for its attributes, colours or cursor (every
+  viewer answers, and tmux asks each client it attaches), nor input the agent puts
+  into the session for automation;
+- it asks to fit the session to its pane (a `resize` with `take`);
+- it is the only viewer: at once when the session has had no owner for the grace
+  (5 seconds) or never had one, otherwise when the grace runs out. After the agent
+  connects to the server, a viewer alone in a session also waits out the grace, so
+  panes coming back after a restart do not hand the session to whichever reattached
+  first.
+
+Only the owner's resizes size the session; another viewer's resize changes only what
+that viewer draws. Attaching, reconnecting, focusing or becoming visible changes
+neither the owner nor the size. When the owner leaves, the size stays and the session
+has no owner until one of the rules above applies. After the last viewer leaves, the
+size remains. The agent tells every viewer the session's size and whether it owns it
+(the `size` frame) whenever either changes.
+
+A passive viewer, one opened with `passive` on its target, never becomes the owner,
+never changes the size and does not count when deciding whether a viewer is alone. The
+pane the server opens to create a session or press keys for a tool is passive, so a
+session it creates has no owner and the first person alone in it owns it.
+
+In the browser, a pane shown at another screen's size says so in its head and offers
+"Fit to this screen" (in the pane's menu when the head is too short for it); a phone's
+terminal header holds the same button. A session in an
+engine or agent that sends no `size` frame offers nothing. A phone's on-screen keyboard
+does not resize the session either: while it is open the pane keeps the rows it had with
+the keyboard closed and shows the part of the grid around the cursor.
 
 ## Wrapped lines and resizing
 
@@ -348,6 +370,17 @@ The engine's `tail` and `send` operations, which report a session's activity and
 put automated input into it ([`AUTOMATION.md`](AUTOMATION.md)), are additive. A session in an
 engine that predates them refuses automated input with `SESSION_ENGINE_UPDATE_REQUIRED` and is
 read through `history` instead; sessions started after an agent update run in the new engine.
+
+Size owners are additive: `take` on a resize, `passive` on a target and the `size` frame
+are optional, and an older server or browser ignores them. An engine keeps running its
+sessions after an agent update, so a session in an engine that predates size owners keeps
+that engine's sizing until its last session ends. Its screen follows the viewer that last
+typed into or resized it (an engine before agent 0.1.38 takes the largest viewer, and the
+agent reports every other viewer no larger than that one). It sends no `size` frame, so a
+viewer cannot tell whether it owns the session, and it ignores `passive`; the server's
+tool pane still resizes to the screen's own size before it types, which keeps the size
+there. An engine with size owners serving an older agent treats each of that agent's
+resizes as taking the session, which is the sizing that agent expects.
 
 Agents that share an engine root follow the same rules as one agent across an update. A
 newer agent starts its own engine beside a busy older one, new sessions go to the newer

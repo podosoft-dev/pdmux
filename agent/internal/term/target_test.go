@@ -14,10 +14,9 @@ func env(pairs map[string]string) func(string) string {
 	return func(key string) string { return pairs[key] }
 }
 
-// attachMain attaches to `main`, applies the shared-size policy to its current
-// window, and marks a window it created as inheriting (see window_size.go).
-const attachMain = "new -A -s main ; set-window-option -t =main: window-size largest ; " +
-	"set-option -w -o -q -t =main: @pdmux-window-size inherit"
+// attachMain attaches to `main`, or creates it. How its window is sized is
+// added by WithWindowPolicy.
+const attachMain = "new -A -s main"
 
 func TestResolveTarget(t *testing.T) {
 	t.Run("[TC-PDTERM-023] attaches to (or creates) a named multiplexer session", func(t *testing.T) {
@@ -116,6 +115,52 @@ func TestTmuxStableTarget(t *testing.T) {
 		for _, unsafe := range []string{"name", "-a", "$1;kill-server"} {
 			if _, err := ResolveTarget(protocol.TerminalTarget{Kind: protocol.TerminalSession, TmuxID: &unsafe}, nil); err == nil {
 				t.Fatalf("accepted %q", unsafe)
+			}
+		}
+	})
+}
+
+func TestWindowPolicyChain(t *testing.T) {
+	name := "main"
+	byName, err := ResolveTarget(sessionTarget(&name), env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "$7"
+	byID, err := ResolveTarget(protocol.TerminalTarget{Kind: protocol.TerminalSession, TmuxID: &id}, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := func(r Resolved, legacy bool) string { return strings.Join(WithWindowPolicy(r, legacy).Args, " ") }
+
+	t.Run("[TC-PDAGENT-168] with size owners an existing session's attach carries no policy", func(t *testing.T) {
+		if got := chain(byID, false); got != "attach-session -t $7" {
+			t.Fatalf("args = %q", got)
+		}
+	})
+	t.Run("[TC-PDAGENT-168] a session the attach creates is marked and pinned at its creator's size", func(t *testing.T) {
+		want := "new -A -s main ; set-option -w -o -q -t =main: @pdmux-window-size inherit ; resize-window -A -t =main:"
+		if got := chain(byName, false); got != want {
+			t.Fatalf("args = %q\nwant   %q", got, want)
+		}
+	})
+	t.Run("[TC-PDAGENT-168] without size owners the window follows its largest client, as before", func(t *testing.T) {
+		if got, want := chain(byID, true), "attach-session -t $7 ; set-window-option -t $7: window-size largest"; got != want {
+			t.Fatalf("args = %q", got)
+		}
+		want := "new -A -s main ; set-window-option -t =main: window-size largest ; set-option -w -o -q -t =main: @pdmux-window-size inherit"
+		if got := chain(byName, true); got != want {
+			t.Fatalf("args = %q", got)
+		}
+	})
+	t.Run("[TC-PDAGENT-168] size owners need tmux 2.9 or a build that is not numbered", func(t *testing.T) {
+		for output, modern := range map[string]bool{
+			"tmux 3.4": true, "tmux 2.9": true, "tmux 2.9a": true, "tmux 3.3a": true, "tmux 10.0": true,
+			"tmux next-3.6": true, "tmux openbsd-7.4": true,
+			"tmux 2.8": false, "tmux 1.9a": false, "tmux": false, "": false,
+		} {
+			if got := tmuxModern(output); got != modern {
+				t.Errorf("tmuxModern(%q) = %v, want %v", output, got, modern)
 			}
 		}
 	})

@@ -22,6 +22,8 @@ type nativeSize struct{ cols, rows int }
 type nativeResize struct {
 	attachment *session.Attachment
 	size       nativeSize
+	// take is the browser's own take, kept on the resize of its own viewer.
+	take bool
 }
 
 func legacySizing(a *session.Attachment) bool {
@@ -40,7 +42,7 @@ func (m *Manager) nativeOpened(a *session.Attachment, cols, rows int) {
 	if active := m.nativeActive[a.Info.ID]; active != nil && active != a && legacySizing(a) {
 		if fit := clampSize(size, m.nativeSizes[active]); fit != size {
 			m.nativeSent[a] = fit
-			resizes = append(resizes, nativeResize{a, fit})
+			resizes = append(resizes, nativeResize{a, fit, false})
 		}
 	}
 	m.mu.Unlock()
@@ -48,10 +50,10 @@ func (m *Manager) nativeOpened(a *session.Attachment, cols, rows int) {
 }
 
 // nativeUse marks the viewer of termID as the one in use after it typed or (with
-// size) resized. On an older engine it reports its own size and every other viewer
-// of the session no larger than that. It returns whether the caller still has to
-// send the viewer's own resize.
-func (m *Manager) nativeUse(termID string, size *nativeSize) bool {
+// size) resized. On an older engine it reports its own size, with the browser's
+// take, and every other viewer of the session no larger than that. It returns
+// whether the caller still has to send the viewer's own resize.
+func (m *Manager) nativeUse(termID string, size *nativeSize, take bool) bool {
 	m.mu.Lock()
 	a := m.native[termID]
 	if a == nil {
@@ -73,7 +75,7 @@ func (m *Manager) nativeUse(termID string, size *nativeSize) bool {
 	var resizes []nativeResize
 	if m.nativeSent[a] != own || size != nil {
 		m.nativeSent[a] = own
-		resizes = append(resizes, nativeResize{a, own})
+		resizes = append(resizes, nativeResize{a, own, take})
 	}
 	for _, other := range m.native {
 		if other == a || other.Info.ID != a.Info.ID || !legacySizing(other) {
@@ -81,7 +83,7 @@ func (m *Manager) nativeUse(termID string, size *nativeSize) bool {
 		}
 		if fit := clampSize(m.nativeSizes[other], own); fit != m.nativeSent[other] {
 			m.nativeSent[other] = fit
-			resizes = append(resizes, nativeResize{other, fit})
+			resizes = append(resizes, nativeResize{other, fit, false})
 		}
 	}
 	m.mu.Unlock()
@@ -105,7 +107,7 @@ func (m *Manager) nativeReleased(a *session.Attachment) {
 			}
 			if own := m.nativeSizes[other]; m.nativeSent[other] != own {
 				m.nativeSent[other] = own
-				resizes = append(resizes, nativeResize{other, own})
+				resizes = append(resizes, nativeResize{other, own, false})
 			}
 		}
 	}
@@ -119,6 +121,6 @@ func clampSize(size, limit nativeSize) nativeSize {
 
 func sendResizes(resizes []nativeResize) {
 	for _, r := range resizes {
-		_ = r.attachment.Send(session.Request{Action: "resize", Cols: r.size.cols, Rows: r.size.rows})
+		_ = r.attachment.Send(session.Request{Action: "resize", Cols: r.size.cols, Rows: r.size.rows, Take: r.take})
 	}
 }

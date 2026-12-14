@@ -103,7 +103,9 @@
   {/each}
 {/snippet}
 
-<header class="bg-background border-line-soft flex h-11 shrink-0 items-center gap-1 border-b ps-1 pe-1" data-pdmux-region="phone-head" data-testid="phone-terminal-head">
+<!-- `group/phonehead`: while the pane's buttons include "fit to this screen" (`data-pdmux-size-take`),
+     the session's kind icon gives its 24px to the line, so the name keeps its floor and "+N" at 320px. -->
+<header class="group/phonehead bg-background border-line-soft flex h-11 shrink-0 items-center gap-1 border-b ps-1 pe-1" data-pdmux-region="phone-head" data-testid="phone-terminal-head">
   <!-- The name first and whole (2026-12 review, a). The host sits beside it on a line that wraps
        away (and is clipped) once both do not fit, so it goes before the name loses a letter; the
        state is an icon here, its word in the button's name. -->
@@ -117,7 +119,7 @@
     data-testid="phone-session-button"
     onclick={() => (open = true)}
   >
-    {#if current?.activity?.ai}<SparklesIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{:else}<SquareTerminalIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />{/if}
+    {#if current?.activity?.ai}<SparklesIcon class="text-muted-foreground size-4 shrink-0 group-has-[[data-pdmux-size-take]]/phonehead:hidden" aria-hidden="true" data-testid="phone-session-kind" />{:else}<SquareTerminalIcon class="text-muted-foreground size-4 shrink-0 group-has-[[data-pdmux-size-take]]/phonehead:hidden" aria-hidden="true" data-testid="phone-session-kind" />{/if}
     {#if tags.length > 0 || notice}
       <!-- With tags or a notice the fit function shares the line: the name keeps its floor, the chips are
            whole or "+N", the notice steps down to a word or its icon. With tags the host is left to the

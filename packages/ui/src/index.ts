@@ -40,11 +40,12 @@ export { default as ActivityIcon } from './components/ActivityIcon.svelte';
 export { activityElapsed, activityLabel, activityMeta, activityWord, phaseWord } from './activity.js';
 
 export { EchoTerminalAdapter } from './adapters/terminal-adapter.js';
-export type { TerminalAdapter, TerminalConnection, TerminalOpenTarget } from './adapters/terminal-adapter.js';
+export type { TerminalAdapter, TerminalConnection, TerminalOpenTarget, TerminalSize } from './adapters/terminal-adapter.js';
+export type { PaneSizeOffer } from './pane-size.js';
 export { createXtermSurface } from './adapters/terminal-surface.js';
 export { terminalPalette } from './adapters/terminal-surface.js';
 export { fitPaneHead, fitPaneTags } from './pane-tags.js';
-export type { PaneHeadFit, PaneHeadMeasure, PaneTagFit } from './pane-tags.js';
+export type { PaneHeadFit, PaneHeadMeasure, PaneTagFit, SizeControlForm } from './pane-tags.js';
 /**
  * Exported for every "copy this" button in the product, not just the terminal's.
  *

@@ -208,6 +208,32 @@
 			"requestId": "9f2c1e34-5b6a-4c7d-8e9f-0a1b2c3d4e5f",
 			"session": "$3",
 			"type": "fsResolve"
+		},
+		"terminal-resize-take": {
+			"frame": {
+				"cols": 100,
+				"rows": 30,
+				"take": true,
+				"termId": "native",
+				"type": "resize"
+			},
+			"type": "terminal"
+		},
+		"terminal-open-passive": {
+			"frame": {
+				"target": {
+					"backend": "native",
+					"cols": 20,
+					"intent": "attach",
+					"kind": "session",
+					"passive": true,
+					"rows": 5,
+					"sessionId": "11111111-2222-4333-8444-555555555555"
+				},
+				"termId": "mcp",
+				"type": "open"
+			},
+			"type": "terminal"
 		}
 	},
 	"rejected": {}

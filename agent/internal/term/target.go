@@ -3,6 +3,8 @@ package term
 import (
 	"os"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 
@@ -101,7 +103,7 @@ func ResolveTarget(target protocol.TerminalTarget, getenv func(string) string) (
 		if !tmuxSessionIDPattern.MatchString(id) {
 			return Resolved{}, &InvalidTargetError{Name: truncate(id, 64)}
 		}
-		return Resolved{File: sys.ResolveBinary(muxBinary, ""), Args: []string{"attach-session", "-t", id, ";", "set-window-option", "-t", id + ":", "window-size", "largest"}, Label: "session:" + id, Session: id}, nil
+		return Resolved{File: sys.ResolveBinary(muxBinary, ""), Args: []string{"attach-session", "-t", id}, Label: "session:" + id, Session: id}, nil
 	}
 	// Absent means `main`; present-but-empty is a name that fails the pattern, and
 	// is refused rather than quietly turned into the default. The distinction is
@@ -114,24 +116,49 @@ func ResolveTarget(target protocol.TerminalTarget, getenv func(string) string) (
 		return Resolved{}, &InvalidTargetError{Name: truncate(name, 64)}
 	}
 	// `new -A` = attach if the session exists, create otherwise — one command for
-	// both intents, so the browser never has to ask which case it is in.
-	// A shared window follows its largest client. Otherwise a compact dashboard
-	// can shrink a full-size viewer and fill its unused area with tmux's dots.
-	// Target only this session's current window, never the user's global defaults.
-	// The Manager records the window's own value before attaching and restores it
-	// after the last pdmux viewer leaves (window_size.go). A window this attach
-	// creates had none, so -o marks it as inheriting without replacing a value the
-	// Manager saved, and -q keeps that silent. On tmux before 2.9 the policy line
-	// fails and tmux skips the marker with it.
-	window := "=" + name + ":"
+	// both intents, so the browser never has to ask which case it is in. How the
+	// window is sized is added by the Manager (WithWindowPolicy).
 	return Resolved{
 		// Same resolution the session collector uses: PATH first, then where a
 		// person's own install would be. A service manager's PATH has neither.
-		File: sys.ResolveBinary(muxBinary, ""),
-		Args: []string{"new", "-A", "-s", name,
-			";", "set-window-option", "-t", window, "window-size", "largest",
-			";", "set-option", "-w", "-o", "-q", "-t", window, windowSizeMarker, inheritedWindowSize},
+		File:    sys.ResolveBinary(muxBinary, ""),
+		Args:    []string{"new", "-A", "-s", name},
 		Label:   "session:" + name,
 		Session: name,
 	}, nil
+}
+
+// WithWindowPolicy adds to a session attach what sizes its window.
+//
+// With size owners (tmux 2.9 and later) the agent sizes the window itself
+// (tmux_owner.go): it pins an existing session's windows before the client
+// attaches, so nothing is added; a window this attach creates is pinned at the
+// creating client's size (`resize-window -A` with one client) and marked as
+// inheriting, so its policy is restored after the last pdmux viewer leaves.
+//
+// Without (legacy), the window follows its largest client, as before size
+// owners: a compact dashboard cannot shrink a full-size viewer. On tmux before
+// 2.9 that line fails and tmux skips the marker with it.
+//
+// Either way only this session's windows are touched, never the user's global
+// defaults. -o marks a created window without replacing a value the Manager
+// saved, and -q keeps that silent.
+func WithWindowPolicy(resolved Resolved, legacy bool) Resolved {
+	if resolved.Session == "" {
+		return resolved
+	}
+	byID := strings.HasPrefix(resolved.Session, "$")
+	window := tmuxSessionTarget(resolved.Session) + ":"
+	mark := []string{";", "set-option", "-w", "-o", "-q", "-t", window, windowSizeMarker, inheritedWindowSize}
+	args := slices.Clone(resolved.Args)
+	switch {
+	case legacy && byID:
+		args = append(args, ";", "set-window-option", "-t", window, "window-size", "largest")
+	case legacy:
+		args = append(append(args, ";", "set-window-option", "-t", window, "window-size", "largest"), mark...)
+	case !byID:
+		args = append(append(args, mark...), ";", "resize-window", "-A", "-t", window)
+	}
+	resolved.Args = args
+	return resolved
 }

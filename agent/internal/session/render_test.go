@@ -282,6 +282,8 @@ func TestNativeExitInputModes(t *testing.T) {
 }
 
 func TestNativeTypingViewerSize(t *testing.T) {
+	// These viewers attach without Owners, as an agent from before size owners
+	// does: every resize of theirs takes the screen, as it always did.
 	t.Run("[TC-PDTERM-022] the viewer that types or resizes sets the screen size", func(t *testing.T) {
 		p := &screenProcess{output: make(chan []byte, 8), exit: make(chan *int, 1), written: make(chan string, 64)}
 		e := NewEngine(func(int, int, string) (Process, error) { return p, nil })
@@ -338,7 +340,7 @@ func TestNativeTypingViewerSize(t *testing.T) {
 		}
 		large.Close()
 		if cols, _ := size(); cols != 45 {
-			t.Fatalf("remaining viewer did not take the screen: %d columns", cols)
+			t.Fatalf("the remaining owner lost the screen: %d columns", cols)
 		}
 	})
 }

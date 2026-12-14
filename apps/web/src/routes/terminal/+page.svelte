@@ -31,6 +31,7 @@
   import { gridHosts } from "#lib/dashboard/map.js";
   import { readTerminalHistory } from "#lib/dashboard/terminal-history.js";
   import { provideFileLinks } from "#lib/dashboard/file-links.svelte.js";
+  import { trackVisualViewport } from "#lib/dashboard/visual-viewport.svelte.ts";
   import FileViewer from "#lib/dashboard/components/file-viewer.svelte";
   import type { HostView } from "#lib/dashboard/types.js";
   import { Toaster } from "#lib/components/ui/sonner/index.js";
@@ -55,6 +56,13 @@
   // The same two signals as the dashboard: is the server there, and is this host's socket.
   const connection = new ServerConnection();
   const transportLoss = new TransportLoss();
+
+  /**
+   * A phone's on-screen keyboard, the sensor the shell uses. While it is open the window takes the
+   * visible height (`100dvh` left the last rows under it on iOS) and the pane keeps the rows it had,
+   * so typing here does not resize a session that other screens show (2026-12-14).
+   */
+  const keyboard = trackVisualViewport();
 
   const relay = new TerminalRelay({
     url: browser ? defaultRelayUrl(window.location) : "",
@@ -190,7 +198,7 @@
 
 <svelte:head><title>{layout.slots[0] ? slotLabel(layout.slots[0], data.hostLabel, i18n.t.pdmux.pane.shell) : data.hostLabel} · PDMux</title></svelte:head>
 
-<div class="pdmux pdmux-panel" style="height:100dvh" data-testid="detached-terminal">
+<div class="pdmux pdmux-panel" style={keyboard.open ? `height:${keyboard.height}px` : "height:100dvh"} data-testid="detached-terminal" data-keyboard={keyboard.open ? "open" : "closed"}>
   {#if !data.hostId}
     <p class="pdmux-meta">{i18n.t.dash.terminal.missingTarget}</p>
   {:else}
@@ -205,6 +213,7 @@
       {paneActions}
       {paneWarning}
       {paneVeil}
+      keyboard={keyboard.open}
       onReadHistory={readTerminalHistory}
       resolveFiles={fileLinks.resolveFiles}
       onOpenFile={fileLinks.openFile}

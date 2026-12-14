@@ -255,6 +255,74 @@ test.describe('pane head', () => {
 	});
 
 	/**
+	 * A detached window draws the head on the page, not the terminal (no slab). Its focused, waiting and
+	 * zoomed heads are tinted, and the page's muted colour is 4.5:1 on the page, not on the tint: the
+	 * focused head, light, read 4.11:1 for its number and separator (2026-12-14). The tinted heads pull
+	 * their quiet text a quarter of the way to the ink. The harness loads only the package's styles, so
+	 * these are the package's fallback colours (Chromium, headless, dpr 1, Linux).
+	 */
+	test('[TC-PDUI-275] a detached window\'s head text reads at 4.5:1 too: unfocused, focused, waiting and zoomed, light and dark', async ({ page }) => {
+		const lines: string[] = [];
+		for (const look of ['light', 'dark'] as const) {
+			await page.emulateMedia({ colorScheme: look });
+			for (const zoom of [false, true]) {
+				await open(page, 'w=700&tags=6&name=64&slab=0', 700);
+				if (look === 'dark') await page.evaluate(() => document.documentElement.classList.add('dark'));
+				if (zoom) {
+					await page.locator('[data-pdmux-pane="p1"] [data-pdmux-zoom]').click();
+					await expect(page.locator('[data-pdmux-pane="p1"]')).toHaveAttribute('data-pdmux-zoomed', 'true');
+				}
+				await page.waitForTimeout(150);
+				const heads = zoom ? [['zoomed', 'p1']] : [['unfocused', 'p3'], ['focused', 'p1'], ['waiting', 'p2']];
+				for (const [state, id] of heads) {
+					const texts = await page.locator(`[data-pdmux-pane="${id}"] .pdmux-pane-head`).evaluate((head) => {
+						const canvas = document.createElement('canvas');
+						canvas.width = canvas.height = 1;
+						const context = canvas.getContext('2d', { willReadFrequently: true })!;
+						// ⚠ The canvas does not take `color(srgb …)` (a mixed colour's computed value): read that by hand.
+						const rgba = (css: string): number[] => {
+							const srgb = /^color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.e-]+))?\)$/.exec(css);
+							if (srgb) return [Number(srgb[1]) * 255, Number(srgb[2]) * 255, Number(srgb[3]) * 255, (srgb[4] === undefined ? 1 : Number(srgb[4])) * 255];
+							context.clearRect(0, 0, 1, 1);
+							context.fillStyle = 'rgba(1, 2, 3, 0.5)';
+							context.fillStyle = css;
+							if (context.fillStyle === 'rgba(1, 2, 3, 0.5)') throw new Error(`unread colour ${css}`);
+							context.fillRect(0, 0, 1, 1);
+							return [...context.getImageData(0, 0, 1, 1).data];
+						};
+						// What a leaf sits on: the first box up from it that paints (an unfocused head is transparent).
+						const ground = (node: Element): number[] => {
+							for (let at: Element | null = node; at; at = at.parentElement) {
+								const colour = rgba(getComputedStyle(at).backgroundColor);
+								if (colour[3]! > 250) return colour.slice(0, 3);
+							}
+							return [255, 255, 255];
+						};
+						const linear = (value: number) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4);
+						const luminance = (color: number[]) => 0.2126 * linear(color[0]!) + 0.7152 * linear(color[1]!) + 0.0722 * linear(color[2]!);
+						const ratio = (a: number[], b: number[]) => {
+							const x = luminance(a);
+							const y = luminance(b);
+							return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+						};
+						// Every leaf that carries text: a tag chip on its own colour, the rest on what is under them.
+						const leaves = [...head.querySelectorAll<HTMLElement>('*')].filter((node) => {
+							if (node.closest('[data-pdmux-measure]') || node.getClientRects().length === 0 || node instanceof SVGElement) return false;
+							return [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && (child.textContent ?? '').trim() !== '');
+						});
+						return leaves.map((node) => ({ text: (node.textContent ?? '').trim().slice(0, 24), ratio: ratio(rgba(getComputedStyle(node).color).slice(0, 3), ground(node)) }));
+					});
+					expect(texts.length, `${look} ${state}: something to read`).toBeGreaterThan(2);
+					const weakest = texts.reduce((low, item) => (item.ratio < low.ratio ? item : low));
+					lines.push(`${look} ${state}: weakest "${weakest.text}" ${weakest.ratio.toFixed(2)}`);
+					for (const item of texts) expect(item.ratio, `${look} ${state} detached head: "${item.text}" reads below 4.5:1`).toBeGreaterThanOrEqual(4.5);
+				}
+			}
+		}
+		console.log(lines.join('\n'));
+	});
+
+	/**
 	 * "+N" is not the part that goes (2026-12-13, capture of a 600px tablet on touch). The pane's 44px
 	 * buttons left the caption about 116px; the name kept its 64px floor beside the kind icon and the
 	 * number, and the tags vanished with no "+N", while a mouse at the same size showed "+3". Now the

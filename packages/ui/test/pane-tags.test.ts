@@ -128,3 +128,47 @@ describe('[TC-PDUI-282] "+N" and the name at its floor are what a short head kee
 		expect(fit.nameMax).toBeGreaterThanOrEqual(64);
 	});
 });
+
+describe('[TC-PDUI-289] the size control ("fit to this screen") has its place in the order', () => {
+	// A 64-character name, six tags and a state chip: the head a 2x2 pane draws (2026-12-14).
+	const head: PaneHeadMeasure = {
+		room: 700, gap: 6, labelGap: 6, fixed: 36, fixedCount: 2,
+		name: 420, original: 0, host: 33, chips: [120, 52, 120, 70, 110, 120], more: 28, tagGap: 4,
+		activity: { full: 150, word: 70, icon: 16 }, control: { full: 130, icon: 24 }, spare: [16, 20],
+	};
+	it('is not drawn when not offered, and keeps its words while the caption has room for them', () => {
+		expect(fitPaneHead({ ...head, control: null }).control).toBeNull();
+		expect(fitPaneHead({ ...head, chips: [], more: 0, name: 120, room: 900 }).control).toBe('full');
+	});
+	it('gives its words up before the chip steps down a form', () => {
+		for (let room = 140; room <= 1200; room += 10) {
+			const fit = fitPaneHead({ ...head, room });
+			if (fit.control === 'full') expect(fit.form, `room ${room}`).toBe('full');
+		}
+	});
+	it('goes before "+N": the line keeps its tags or "+N" wherever it keeps them without the control', () => {
+		let sawControlGo = false;
+		let drawnFrom: number | null = null;
+		for (let room = 100; room <= 700; room += 2) {
+			const fit = fitPaneHead({ ...head, room });
+			const without = fitPaneHead({ ...head, control: null, room });
+			if (without.shown > 0 || without.more) expect(fit.shown > 0 || fit.more, `room ${room}: "+N" went before the control`).toBe(true);
+			if (fit.control === null) {
+				// Off the line, the line is the line without it (the pane's menu offers it then).
+				expect(fit, `room ${room}`).toEqual(without);
+				if (without.more) sawControlGo = true;
+				expect(drawnFrom, `room ${room}: the control left a line wider than one it was drawn on`).toBeNull();
+			} else {
+				drawnFrom ??= room;
+				expect(fit.nameMax, `room ${room}: the name went under its floor beside the control`).toBeGreaterThanOrEqual(64);
+			}
+		}
+		expect(sawControlGo, 'a room where "+N" keeps its place and the control goes to the menu').toBe(true);
+	});
+	it('leaves the head when the name\'s floor does not fit beside its icon either (a 320px pane on touch)', () => {
+		// The heading of a 320px pane with four 44px buttons: 74px for the label, the chip and the control.
+		const narrow = fitPaneHead({ ...head, room: 74, control: { full: 150, icon: 44 } });
+		expect(narrow.control).toBeNull();
+		expect(fitPaneHead({ ...head, room: 74, control: null })).toEqual(narrow);
+	});
+});

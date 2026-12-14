@@ -19,7 +19,7 @@
  * work that kept running.
  */
 import { SESSION_NAME_PATTERN, TERMINAL_WS_PATH, parseTerminalServerFrame } from "@pdmux/protocol/terminal";
-import type { TerminalAdapter, TerminalConnection, TerminalOpenTarget } from "@pdmux/ui";
+import type { TerminalAdapter, TerminalConnection, TerminalOpenTarget, TerminalSize } from "@pdmux/ui";
 
 /** What the page shows about the relay itself. */
 export type RelayStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
@@ -139,6 +139,13 @@ interface PaneEntry {
   missing?: boolean;
   viewListeners: Set<(viewport: NativeViewport) => void>;
   viewport?: NativeViewport;
+  /**
+   * The session's real size and whether this viewer owns it: the host's last `size` frame on this
+   * socket. Absent means unknown (none yet, an older host, or the socket dropped since), which is
+   * not the same as "another screen owns it".
+   */
+  size?: TerminalSize;
+  sizeListeners: Set<(size: TerminalSize | null) => void>;
   termId: string;
   hostId: string;
   kind: "session" | "shell";
@@ -246,7 +253,7 @@ export class TerminalRelay implements TerminalAdapter {
       ...(target.tmuxId ? { tmuxId: target.tmuxId } : {}),
       ...(target.sessionId ? { sessionId: target.sessionId } : {}),
       ...(target.intent ? { intent: target.intent } : {}),
-      sessionListeners: new Set(), viewListeners: new Set(), restoredListeners: new Set(), missingListeners: new Set(),
+      sessionListeners: new Set(), viewListeners: new Set(), restoredListeners: new Set(), missingListeners: new Set(), sizeListeners: new Set(),
       ...(target.session ? { session: target.session } : {}),
       cols: target.cols,
       rows: target.rows,
@@ -282,19 +289,28 @@ export class TerminalRelay implements TerminalAdapter {
         if (entry.closed) return;
         this.send(connection, { type: "input", termId: entry.termId, data, ...(source ? { source } : {}) });
       },
+      // This viewer's box. It sizes the session only when this viewer owns the size (the host
+      // decides: typing makes a viewer the owner). An unchanged box sends nothing.
+      //
+      // ⚠ NOTHING HERE RESENDS THE SIZE TO "CLAIM" THE SESSION. A resend on focus, on a window
+      // coming back or on a reattach used to be how a pane took a native screen back; with one
+      // size owner per session that would move the size every time a screen was looked at.
+      // Taking the size is a person's act: typing, or `take`.
       resize: (cols: number, rows: number): void => {
         if (entry.closed || (cols === entry.cols && rows === entry.rows)) return;
         entry.cols = cols;
         entry.rows = rows;
         this.send(connection, { type: "resize", termId: entry.termId, cols, rows });
       },
-      // A native screen takes the size of the viewer that last typed into or resized it.
-      // `resize` drops an unchanged size, so a pane coming back into use in another
-      // window could never take the screen back without typing; this resends its size,
-      // which the host counts as using it. A tmux or plain pane has nothing to claim.
-      claim: (): void => {
-        if (entry.closed || entry.backend !== "native") return;
-        this.send(connection, { type: "resize", termId: entry.termId, cols: entry.cols, rows: entry.rows });
+      // "Fit to this screen": the current box, sent even when it has not changed.
+      take: (): void => {
+        if (entry.closed) return;
+        this.send(connection, { type: "resize", termId: entry.termId, cols: entry.cols, rows: entry.rows, take: true });
+      },
+      onSize: (listener: (size: TerminalSize | null) => void): (() => void) => {
+        entry.sizeListeners.add(listener);
+        listener(entry.size ?? null);
+        return () => entry.sizeListeners.delete(listener);
       },
       onData: (listener: (data: string) => void): (() => void) => {
         entry.data.add(listener);
@@ -537,6 +553,8 @@ export class TerminalRelay implements TerminalAdapter {
         pane.offline = true;
       } else if (pane.attached) this.emit(pane, notice(this.messages.reconnecting));
       pane.attached = false;
+      // What the host said about the size was true of that socket; the next one says again.
+      this.setSize(pane, undefined);
     }
     if (connection.panes.size > 0) this.retry(connection);
     this.refreshStatus();
@@ -631,6 +649,9 @@ export class TerminalRelay implements TerminalAdapter {
         this.emit(pane, frame.data);
         break;
       case "session-result": break;
+      case "size":
+        this.setSize(pane, { cols: frame.cols, rows: frame.rows, owner: frame.owner });
+        break;
       case "output":
         this.attached(connection, pane);
         if (frame.dropped > 0) this.emit(pane, notice(this.messages.dropped(frame.dropped)));
@@ -666,6 +687,14 @@ export class TerminalRelay implements TerminalAdapter {
     connection.attempts = 0;
     connection.hostOffline = false;
     this.refreshStatus();
+  }
+
+  private setSize(pane: PaneEntry, size: TerminalSize | undefined): void {
+    const before = pane.size;
+    if (before === size || (before && size && before.cols === size.cols && before.rows === size.rows && before.owner === size.owner)) return;
+    if (size) pane.size = size;
+    else delete pane.size;
+    for (const listener of pane.sizeListeners) listener(size ?? null);
   }
 
   private emit(pane: PaneEntry, chunk: string): void {

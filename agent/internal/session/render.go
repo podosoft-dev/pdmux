@@ -323,7 +323,8 @@ func (e *Engine) render(s *running, v *View, full bool) {
 	s.sequence++
 	v.last = rows
 	v.lastModes = modes
-	v.offer(Reply{Type: "screen", Screen: &Screen{Data: b.String(), Sequence: s.sequence, Cols: v.cols, Rows: v.rows, CanvasCols: s.cols, CanvasRows: s.rows, X: v.x, Y: v.y, Follow: v.follow, Alternate: s.vt.IsAltScreen(), History: v.history}})
+	owner := s.owner == v
+	v.offer(Reply{Type: "screen", Screen: &Screen{Data: b.String(), Sequence: s.sequence, Cols: v.cols, Rows: v.rows, CanvasCols: s.cols, CanvasRows: s.rows, X: v.x, Y: v.y, Follow: v.follow, Alternate: s.vt.IsAltScreen(), History: v.history, Owner: &owner}})
 }
 
 func trimHistory(terminal *vt.Emulator) {
@@ -353,9 +354,36 @@ func trimHistory(terminal *vt.Emulator) {
 var sgrMouse = regexp.MustCompile(`\x1b\[<([0-9]+);([0-9]+);([0-9]+)[Mm]`)
 
 // Typing reports whether input from a viewer is something a person typed: wheel,
-// mouse and focus reports are not. The viewer that types is the one in use.
+// mouse and focus reports are not, and neither are a terminal's answers to a
+// program's queries. The viewer that types is the one in use.
+//
+// ⚠ THE ANSWERS ARRIVE ON EVERY ATTACH. tmux asks each client it attaches for its
+// device attributes and colours, and the browser's terminal answers by itself
+// (`\x1b[?1;2c`, `\x1b[>0;276;0c`, `\x1b]10;rgb:…\x1b\\`, …). Counted as typing,
+// each new viewer took the size the moment it attached (2026-12-14).
 func Typing(data, source string) bool {
-	return source != "wheel" && !mouseOnly(data) && data != "\x1b[I" && data != "\x1b[O"
+	return source != "wheel" && !mouseOnly(data) && data != "\x1b[I" && data != "\x1b[O" && !repliesOnly(data)
+}
+
+// terminalReply matches one answer a terminal sends without a key being pressed:
+// device attributes (primary, secondary, tertiary), status and cursor position
+// reports, mode reports, keyboard flags, window reports, and OSC and DCS replies.
+// No key encodes as one of these, with one exception: Shift, Ctrl or Alt with F3
+// is `\x1b[1;<m>R`, the bytes of a cursor report at row 1. Those presses do not
+// take the size; the next key does. The other way round, a program that asks for
+// the cursor on every prompt would hand the size to whichever screen answered last.
+var terminalReply = regexp.MustCompile(
+	`\x1b\[[?>][0-9;]*c` +
+		`|\x1b\[\??[0-9]+;[0-9]+(?:;[0-9]+)?R` +
+		`|\x1b\[[0-9]n` +
+		`|\x1b\[\??[0-9]+;[0-9]+\$y` +
+		`|\x1b\[\?[0-9]+u` +
+		`|\x1b\[[0-9;]*t` +
+		`|\x1b\][0-9]+;[^\x07\x1b]*(?:\x07|\x1b\\)` +
+		`|\x1bP[^\x1b]*\x1b\\`)
+
+func repliesOnly(data string) bool {
+	return data != "" && terminalReply.ReplaceAllString(data, "") == ""
 }
 
 func mouseOnly(data string) bool {

@@ -88,6 +88,7 @@ const (
 	TermError         TerminalServerType = "error"
 	TermScreen        TerminalServerType = "screen"
 	TermSessionResult TerminalServerType = "session-result"
+	TermSize          TerminalServerType = "size"
 )
 
 // TerminalClientType discriminates browser -> server -> agent terminal frames.
@@ -633,6 +634,18 @@ func (f *TerminalSessionResult) stampTerminalServer() TerminalServerType {
 	return f.Type
 }
 
+// TerminalSize is the session's real size and whether the viewer it is sent to
+// owns it: the one viewer whose size the session takes.
+type TerminalSize struct {
+	Type   TerminalServerType `json:"type"`
+	TermID string             `json:"termId"`
+	Cols   int                `json:"cols"`
+	Rows   int                `json:"rows"`
+	Owner  bool               `json:"owner"`
+}
+
+func (f *TerminalSize) stampTerminalServer() TerminalServerType { f.Type = TermSize; return f.Type }
+
 type TerminalViewport struct {
 	History int                `json:"history"`
 	Type    TerminalClientType `json:"type"`
@@ -721,12 +734,14 @@ type TerminalInput struct {
 	Data   string             `json:"data"`
 }
 
-// TerminalResize changes what the shell believes its window is.
+// TerminalResize is how big a viewer now is. It sizes the session only when the
+// viewer owns it, or when Take asks to make it the owner.
 type TerminalResize struct {
 	Type   TerminalClientType `json:"type"`
 	TermID string             `json:"termId"`
 	Cols   int                `json:"cols"`
 	Rows   int                `json:"rows"`
+	Take   *bool              `json:"take,omitempty"`
 }
 
 // TerminalClose tears the pane down.
@@ -936,6 +951,8 @@ func decodeTerminalServer(raw []byte) (TerminalServerFrame, error) {
 		frame = new(TerminalScreen)
 	case TermSessionResult:
 		frame = new(TerminalSessionResult)
+	case TermSize:
+		frame = new(TerminalSize)
 	case TermReady:
 		frame = new(TerminalReady)
 	case TermOutput:

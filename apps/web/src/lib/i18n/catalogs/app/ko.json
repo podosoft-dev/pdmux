@@ -364,6 +364,10 @@
       "headerHintFocus": "클릭=포커스 · 드래그=이동",
       "headerHintZoom": "클릭=확대/원래 분할 복원 · 드래그=이동",
       "inputTarget": "입력 대상",
+      "size": {
+        "fit": "이 화면에 맞추기",
+        "other": "다른 화면에 맞춘 크기 {size}로 보고 있습니다. 이 화면에 맞는 크기는 {own}입니다."
+      },
       "more": "패널 작업 더 보기",
       "retarget": "대상 변경",
       "shell": "셸",

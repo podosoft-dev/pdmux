@@ -9,6 +9,12 @@ import type { Page } from "@playwright/test";
  * document's embedded data (a literal `workflowsEnabled:false`) and in a client navigation's
  * `__data.json` (devalue: the key points at an index, which may be shared, so a new value is
  * appended and the key repointed). The server itself is never asked to change anything.
+ *
+ * ⚠ NOT IN A SPEC THAT NEEDS A LIVE TERMINAL. A document served through `route.fulfill` has no
+ * address, and Chromium then refuses the page's WebSockets to a local stack with
+ * `net::ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS`: the terminal relay and Vite's own socket
+ * alike, so a pane sits at "reconnecting" (this project's Chromium against `pdmux.localhost`,
+ * 2026-12-14).
  */
 export async function mockWorkflowsSwitch(page: Page, on: boolean): Promise<void> {
   await page.route(

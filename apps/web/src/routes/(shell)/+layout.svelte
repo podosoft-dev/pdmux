@@ -355,6 +355,9 @@
    * sized in `dvh` keeps the terminal's last rows and the key row underneath the keyboard.
    */
   const keyboard = trackVisualViewport();
+  $effect(() => {
+    shell.keyboardOpen = keyboard.open;
+  });
 
   /**
    * The phone's tab bar, measured, so a toast lands above it instead of over the four tabs

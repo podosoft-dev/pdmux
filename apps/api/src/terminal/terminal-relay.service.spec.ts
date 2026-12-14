@@ -209,6 +209,21 @@ describe("TerminalRelayService", () => {
     ]);
   });
 
+  it("[TC-PDTERM-204] relays a passive open, a resize that takes the session and the size frame untouched", () => {
+    const browser = new FakeBrowser();
+    const id = connect(browser);
+    relay.handleClientFrame(id, { type: "open", termId: "pane", target: { kind: "session", session: "main", cols: 120, rows: 40, passive: true } });
+    relay.handleClientFrame(id, { type: "resize", termId: "pane", cols: 100, rows: 30, take: true });
+
+    const forwarded = agent.terminalFrames();
+    expect(forwarded[0]).toMatchObject({ type: "open", target: { passive: true } });
+    expect(forwarded[1]).toEqual({ type: "resize", termId: `${id}:pane`, cols: 100, rows: 30, take: true });
+
+    relay.handleAgentFrame(HOST, { type: "ready", termId: `${id}:pane`, pid: 4242 });
+    relay.handleAgentFrame(HOST, { type: "size", termId: `${id}:pane`, cols: 132, rows: 40, owner: false });
+    expect(browser.frames.at(-1)).toEqual({ type: "size", termId: "pane", cols: 132, rows: 40, owner: false });
+  });
+
   it("[TC-PDTERM-053] errors instead of hanging: offline host, unknown pane, duplicate open, bad frame", () => {
     const browser = new FakeBrowser();
     const id = connect(browser);

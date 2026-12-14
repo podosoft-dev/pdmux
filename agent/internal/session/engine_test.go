@@ -109,14 +109,16 @@ func TestNativePersistence(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("no viewport")
 		}
+		// The owner leaving leaves the screen as it is; the remaining viewer owns
+		// it only when it types, takes it, or the grace runs out (owner.go).
 		large.Close()
 		if err := small.Apply(session.Request{Action: "refresh"}); err != nil {
 			t.Fatal(err)
 		}
 		select {
 		case reply := <-small.Frames():
-			if reply.Screen == nil || reply.Screen.CanvasCols != 40 {
-				t.Fatalf("remaining viewer did not set size: %+v", reply.Screen)
+			if reply.Screen == nil || reply.Screen.CanvasCols != 120 || reply.Screen.Owner == nil || *reply.Screen.Owner {
+				t.Fatalf("the owner leaving resized the screen or gave it away: %+v", reply.Screen)
 			}
 		case <-time.After(time.Second):
 			t.Fatal("no viewport")

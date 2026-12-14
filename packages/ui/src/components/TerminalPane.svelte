@@ -42,6 +42,7 @@
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 	import FocusIcon from '@lucide/svelte/icons/focus';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
+	import FullscreenIcon from '@lucide/svelte/icons/fullscreen';
 	import ActivityIcon from './ActivityIcon.svelte';
 	import { fitPaneHead, type PaneHeadFit, type PaneHeadMeasure } from '../pane-tags.js';
 	import { activityMeta as metaOf, activityWord as wordOf } from '../activity.js';
@@ -51,7 +52,8 @@
 	import TerminalComposer from './TerminalComposer.svelte';
 	import TerminalKeyBar from './TerminalKeyBar.svelte';
 	import TerminalHistory from './TerminalHistory.svelte';
-	import type { TerminalAdapter, TerminalConnection } from '../adapters/terminal-adapter.js';
+	import type { TerminalAdapter, TerminalConnection, TerminalSize } from '../adapters/terminal-adapter.js';
+	import { sizeOffer, sizeText } from '../pane-size.js';
 	import type { FileLinkTarget } from '../adapters/terminal-file-links.js';
 	import {
 		type GestureInfo,
@@ -91,6 +93,13 @@
 		onScreen?: boolean;
 		/** Show the soft-keyboard helper row under the terminal. */
 		keyBar?: boolean;
+		/**
+		 * A software keyboard covers part of the screen (the app's `visualViewport` sensor). While
+		 * it is open the pane keeps the rows its box had with the keyboard closed and shows the part
+		 * of the grid around the cursor (`TerminalSurface.fitHeld`), so opening and closing the
+		 * keyboard never resizes the session. A change of width (a rotation) refits as before.
+		 */
+		keyboard?: boolean;
 		/**
 		 * The pane is a cell of the desktop slab (TerminalGrid `slab`): its head reads
 		 * `[number] [kind] session · host`, the session's name first, and drops the
@@ -235,6 +244,7 @@
 		stackAnchor = true,
 		onScreen = true,
 		keyBar = false,
+		keyboard = false,
 		slab = false,
 		solo = false,
 		order = 0,
@@ -298,7 +308,7 @@
 	$effect(() => {
 		const heading = headingBox;
 		// What the head's content depends on: a change to any of these is a new measurement.
-		void [paneTags, slot.label, targetName, hostName, zoomed, focused, ephemeral, slab, activityWord, activityMeta];
+		void [paneTags, slot.label, targetName, hostName, zoomed, focused, ephemeral, slab, activityWord, activityMeta, offer !== null, fitLabel];
 		if (!heading) return;
 		const read = (): void => {
 			const measure = heading.querySelector<HTMLElement>('[data-pdmux-measure]');
@@ -348,6 +358,20 @@
 				else chipEl.setAttribute('data-pdmux-activity-form', saved);
 				activity = forms;
 			}
+			// The size control's two forms, measured the same way: its words and icon, its icon alone.
+			const controlEl = heading.querySelector<HTMLElement>('.pdmux-pane-size');
+			let control: PaneHeadMeasure['control'] = null;
+			if (controlEl) {
+				const saved = controlEl.getAttribute('data-pdmux-size-form');
+				const forms = { full: 0, icon: 0 };
+				for (const form of ['full', 'icon'] as const) {
+					controlEl.setAttribute('data-pdmux-size-form', form);
+					forms[form] = controlEl.getBoundingClientRect().width;
+				}
+				if (saved === null) controlEl.removeAttribute('data-pdmux-size-form');
+				else controlEl.setAttribute('data-pdmux-size-form', saved);
+				control = forms;
+			}
 			const pill = heading.querySelector<HTMLElement>('.pdmux-pane-state');
 			const gap = css(heading, 'columnGap');
 			const next = fitPaneHead({
@@ -363,11 +387,12 @@
 				more: width('[data-probe="more"]'),
 				tagGap: TAG_GAP,
 				activity,
+				control,
 				spare: slab ? spareItems.map((item) => item.width) : [],
 			});
 			const marks = spareItems.slice(0, next.spared).map((item) => item.mark).join(' ') || undefined;
 			if (marks !== sparedMarks) sparedMarks = marks;
-			const same = headFit && headFit.spared === next.spared && headFit.form === next.form && headFit.original === next.original && headFit.shown === next.shown && headFit.more === next.more && Math.abs(headFit.nameMax - next.nameMax) < 0.5 && Math.abs(headFit.hostMax - next.hostMax) < 0.5 && Math.abs(headFit.tagsWidth - next.tagsWidth) < 0.5;
+			const same = headFit && headFit.spared === next.spared && headFit.form === next.form && headFit.control === next.control && headFit.original === next.original && headFit.shown === next.shown && headFit.more === next.more && Math.abs(headFit.nameMax - next.nameMax) < 0.5 && Math.abs(headFit.hostMax - next.hostMax) < 0.5 && Math.abs(headFit.tagsWidth - next.tagsWidth) < 0.5;
 			if (!same) headFit = next;
 		};
 		read();
@@ -444,6 +469,54 @@
 			: null));
 	});
 	let nativeViewport = $state<{ x: number; y: number; cols: number; rows: number; canvasCols: number; canvasRows: number; follow: boolean; alternate?: boolean; history?: number } | null>(null);
+
+	/**
+	 * One size per session (2026-12-14). `sessionSize` is what the host says the session's size is
+	 * and whether this pane owns it (null until it says: an older agent never does); `ownSize` is
+	 * what this pane's box fits. When another screen owns a size this box would change, the head
+	 * offers "fit to this screen" (`pane-size.ts`).
+	 *
+	 * ⚠ NOTHING HERE TAKES THE SIZE BY ITSELF. Focus, a window coming to the front, a reattach and
+	 * coming back into view used to resend the size so the host would hand a native screen to this
+	 * pane; with one size owner that moved the size every time a screen was merely looked at. Only
+	 * typing (the host's rule) and the control below take it.
+	 */
+	let sessionSize = $state<TerminalSize | null>(null);
+	let ownSize = $state<{ cols: number; rows: number } | null>(null);
+	const offer = $derived(sizeOffer(sessionSize, ownSize));
+	const offerText = $derived(offer
+		? tr('pdmux.pane.size.other', "Shown at another screen's size, {size}. This screen fits {own}.").replace('{size}', sizeText(offer.session)).replace('{own}', sizeText(offer.own))
+		: '');
+	const fitLabel = $derived(tr('pdmux.pane.size.fit', 'Fit to this screen'));
+
+	function takeSize(): void {
+		connection?.take?.();
+	}
+
+	/**
+	 * The rows this pane's box had with the keyboard closed, and that box's width. While a software
+	 * keyboard is open the pane keeps these rows (`fitNow`), so the session is not resized each
+	 * time a person starts or stops typing on a phone. A plain variable: it is read by the fit, not
+	 * drawn.
+	 */
+	let closedFit: { rows: number; width: number } | null = null;
+
+	/**
+	 * Fit the surface to its box, holding the rows while the keyboard is open.
+	 *
+	 * ⚠ "OPEN" IS THE APP'S `keyboard` PROP, read when the box changes. The box shrinks BECAUSE the
+	 * app sized the shell to the visual viewport in the same update that set the prop, so by the
+	 * time the observer reports the smaller box the prop already says why. A width change while it
+	 * is open is a rotation: the held rows were another box's, so the pane fits as before and holds
+	 * nothing until the keyboard closes.
+	 */
+	function fitNow(target: TerminalSurface): { cols: number; rows: number } {
+		const width = surfaceHost?.clientWidth ?? 0;
+		if (keyboard && closedFit && target.fitHeld && Math.abs(width - closedFit.width) < 1) return target.fitHeld(closedFit.rows);
+		const next = target.fit();
+		closedFit = keyboard ? null : { rows: next.rows, width };
+		return next;
+	}
 
 	/**
 	 * A pane whose terminal ended comes back when its HOST comes back.
@@ -523,33 +596,19 @@
 			surface = created;
 			surfaceTick += 1;
 			if (target.backend === 'native') created.setRemoteScrollback?.({ alternate: false, history: 0 });
-			const geometry = created.fit();
+			const geometry = fitNow(created);
+			ownSize = geometry;
 			const opened = await adapter.open({ ...target, cols: geometry.cols, rows: geometry.rows });
 			if (disposed) {
 				opened.close();
 				return;
 			}
 			connection = opened;
-			// A native session's screen takes the size of the viewer in use. This pane becomes
-			// that viewer when it is focused in a focused window: a click into it, its window
-			// coming back to the front, or a reattach (a lost socket returns every viewer to the
-			// largest size) while it holds the focus. A background tab never claims.
-			const claimIfFocused = (): void => {
-				if (typeof document === 'undefined' || !document.hasFocus() || !host.contains(document.activeElement)) return;
-				opened.claim?.();
-			};
-			host.addEventListener('focusin', claimIfFocused);
-			cleanups.push(() => host.removeEventListener('focusin', claimIfFocused));
-			if (typeof window !== 'undefined') {
-				window.addEventListener('focus', claimIfFocused);
-				cleanups.push(() => window.removeEventListener('focus', claimIfFocused));
-			}
+			if (opened.onSize) cleanups.push(opened.onSize((size) => { sessionSize = size; }));
 			if (opened.onSession) cleanups.push(opened.onSession(id => {
 				resolvedSessionId = id;
 				if (reopenByName) reopenedId = id;
 				onSessionResolved?.(slot.id, id);
-				// Each attach of a native pane reports its session; a focused one takes the screen.
-				claimIfFocused();
 			}));
 			if (opened.onRestored) cleanups.push(opened.onRestored(() => { restoredNotice = true; }));
 			if (opened.onMissing) cleanups.push(opened.onMissing(() => { if (target.backend === 'native') missingSession = true; }));
@@ -588,11 +647,15 @@
 			// soft keyboard's characters do not arrive as `keydown` on iOS — they only reach
 			// this callback. A latch that waited for a key event would never fire on a phone.
 			cleanups.push(created.onData((data, source) => { if (refuseInput()) return; opened.send(spendCtrl(data), source); }));
+			// A real change of the box (the container, the font) states this pane's new size. It sizes
+			// the session only when this pane owns it.
 			const refit = (): void => {
-				const next = created.fit();
+				const next = fitNow(created);
+				ownSize = next;
 				opened.resize(next.cols, next.rows);
 			};
-			if (created.onAppearanceChange) cleanups.push(created.onAppearanceChange(refit));
+			// A new font changes how many rows any box holds: the rows kept for the keyboard are void.
+			if (created.onAppearanceChange) cleanups.push(created.onAppearanceChange(() => { closedFit = null; refit(); }));
 			if (typeof ResizeObserver !== 'undefined') {
 				const observer = new ResizeObserver(refit);
 				observer.observe(host);
@@ -608,6 +671,7 @@
 			connection = null;
 			surface = null;
 			nativeViewport = null;
+			sessionSize = null;
 		};
 	});
 
@@ -616,10 +680,19 @@
 	// leave the pane MOUNTED and only change its box, which is why a re-fit is all that is
 	// needed. ⚠ `onScreen` must never reach the grid's hidden-pane bookkeeping: that drives
 	// a ten-minute reaper, and an in-app tab switch is not the user walking away.
+	// Only the moment it comes back: a prop that changes while the pane stays in view (the keyboard,
+	// a theme) is not a new box, and a refit then would state a box the layout has not drawn yet.
+	let wasShown = false;
 	$effect(() => {
-		if (!visible || !onScreen) return;
-		const next = surface?.fit();
-		if (next) connection?.resize(next.cols, next.rows);
+		const shown = visible && onScreen;
+		const cameBack = shown && !wasShown;
+		wasShown = shown;
+		if (!cameBack) return;
+		const target = untrack(() => surface);
+		if (!target) return;
+		const next = untrack(() => fitNow(target));
+		ownSize = next;
+		connection?.resize(next.cols, next.rows);
 	});
 
 	// --- soft keyboard helpers -------------------------------------------------
@@ -1009,6 +1082,9 @@
 		pan: (dx, dy) => { if (nativeViewport) connection?.viewport?.(Math.max(0, nativeViewport.x+dx), Math.max(0, nativeViewport.y+dy)); },
 		followCursor: () => connection?.viewport?.(0, 0, true),
 		...((resolvedSlot.sessionId || resolvedSlot.tmuxId) && onTerminateSession ? { terminate: () => onTerminateSession?.(resolvedSlot) } : {}),
+		sizeOffer: offer,
+		sizeInHead: offer !== null && (headFit === null || headFit.control !== null),
+		takeSize,
 		slot: resolvedSlot,
 		index,
 		zoomed,
@@ -1136,6 +1212,25 @@
 					<FocusIcon aria-hidden="true" />
 					<span class="pdmux-pane-state-label">{tr('pdmux.pane.inputTarget', 'Input target')}</span>
 				</span>
+			{/if}
+			{#if offer}
+				<!--
+					Another screen sets this session's size, and this box would give it another one. Not a
+					warning (nothing is wrong) and not the screen's main action: a quiet button at the end of
+					the line, its words or its icon (`fitPaneHead`), the sizes in its name and tooltip.
+				-->
+				<button
+					type="button"
+					class="pdmux-pane-size"
+					data-pdmux-size-take
+					data-pdmux-size-form={headFit ? (headFit.control ?? 'none') : 'full'}
+					aria-label={`${fitLabel}. ${offerText}`}
+					title={`${offerText}\n${fitLabel}`}
+					onclick={takeSize}
+				>
+					<FullscreenIcon aria-hidden="true" />
+					<span class="pdmux-pane-size-text" aria-hidden="true">{fitLabel}</span>
+				</button>
 			{/if}
 			<!-- Every part at its natural width, off screen: `fitPaneHead` decides from these. -->
 			<span class="pdmux-pane-measure" data-pdmux-measure aria-hidden="true">

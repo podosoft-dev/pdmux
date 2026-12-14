@@ -42,6 +42,9 @@ export const PANE_NAME_SHARE = 0.45;
 /** The three forms of the state chip, widest first. Never a cut word. */
 export type ActivityForm = 'full' | 'word' | 'icon';
 
+/** The two forms of the size control ("fit to this screen"): its icon and words, or the icon alone. */
+export type SizeControlForm = 'full' | 'icon';
+
 export interface PaneHeadMeasure {
 	/** Width the caption and the state chip share (the heading, less the zoom or focus mark). */
 	room: number;
@@ -62,6 +65,12 @@ export interface PaneHeadMeasure {
 	/** The chip's width in each form, or null when the pane shows no state. */
 	activity: Readonly<Record<ActivityForm, number>> | null;
 	/**
+	 * The size control's width in each form, or absent when the pane does not offer it. Its words go to
+	 * the icon before the state chip loses a form; its icon goes before "+N" does (the pane's menu
+	 * offers it then), so "+N" stays the last thing beside the name.
+	 */
+	control?: Readonly<Record<SizeControlForm, number>> | null;
+	/**
 	 * Widths of fixed items of the label that may go, in the order they go (marks the head can live
 	 * without, such as the kind icon). Each is counted in `fixed` and `fixedCount`; its gap goes with it.
 	 * They are the last to give way: only when the name at its floor and "+N" do not fit beside them.
@@ -77,6 +86,11 @@ export interface PaneHeadMeasure {
 
 export interface PaneHeadFit {
 	form: ActivityForm | null;
+	/**
+	 * The size control's form, or null when it is not drawn: not offered, or a line too short for the
+	 * name at its floor, the chip and "+N" beside the control's icon (the pane's menu offers it then).
+	 */
+	control: SizeControlForm | null;
 	/** Whether the muted session name beside a display name is drawn. */
 	original: boolean;
 	/** The widest the name and the host may be; they end in an ellipsis past it. */
@@ -101,14 +115,33 @@ export interface PaneHeadFit {
  * below its floor, then the `spare` items go one at a time (2026-12-13, a 600px tablet on touch: 44px
  * buttons left the caption 116px, and the "+3" disappeared while the label kept its icon). Only a line
  * too short for the name at its floor and "+N" with every spare gone loses "+N".
+ *
+ * THE SIZE CONTROL (2026-12-14, one size owner per session) is the line's one action. Its words
+ * ("Fit to this screen") go after the muted session name and before the chip steps down a form: they
+ * stay only while the caption keeps its share beside them. Its icon stays only while the name at its
+ * floor, the chip (its icon at least) and "+N" all fit beside it; failing that the line is fitted
+ * without it and the pane's menu offers it as its first item. ⚠ "+N" OUTLIVES THE CONTROL: it is
+ * there because tags once vanished with no count left, and a person reported it (2026-12-13). A
+ * 390px pane on touch with six tags kept the control and lost "+6" before this order.
  */
 export function fitPaneHead(m: PaneHeadMeasure): PaneHeadFit {
+	const fit = fitHead(m);
+	if (m.control && !fit.keeps) return fitHead({ ...m, control: null }).result;
+	return fit.result;
+}
+
+function fitHead(m: PaneHeadMeasure): { result: PaneHeadFit; keeps: boolean } {
 	const spare = m.spare ?? [];
-	const form = activityForm(m);
+	// The size control first takes its icon's room; the chip chooses its form in what is left, and the
+	// control's words come back only when the caption keeps its share beside the chip's form.
+	const iconRoom = m.control ? m.gap + m.control.icon : 0;
+	const form = activityForm({ ...m, room: m.room - iconRoom });
+	const control = controlForm(m, form);
+	const lineRoom = m.control && control ? m.room - m.gap - m.control[control] : m.room;
 	const tries = [0, ...spare.map((_, index) => index + 1)].map((spared) => {
 		const dropped = spare.slice(0, spared).reduce((sum, width) => sum + width, 0);
-		const fit = fitLine({ ...m, fixed: m.fixed - dropped, fixedCount: m.fixedCount - spared }, form);
-		return { ...fit, result: { ...fit.result, spared } };
+		const fit = fitLine({ ...m, room: lineRoom, fixed: m.fixed - dropped, fixedCount: m.fixedCount - spared }, form);
+		return { ...fit, result: { ...fit.result, control, spared } };
 	});
 	// The fewest spares gone that keeps the name's floor and "+N"; failing that, the name's floor alone.
 	let chosen = tries.find((fit) => fit.keeps) ?? tries.find((fit) => fit.keepsName) ?? tries[tries.length - 1]!;
@@ -119,7 +152,7 @@ export function fitPaneHead(m: PaneHeadMeasure): PaneHeadFit {
 		const whole = tries.slice(tries.indexOf(chosen) + 1).find(({ result }) => result.nameMax >= m.name - 0.5 && result.shown >= kept.shown && result.more === kept.more);
 		if (whole) chosen = whole;
 	}
-	return chosen.result;
+	return { result: chosen.result, keeps: chosen.keeps };
 }
 
 /** The label's width: its fixed items, the parts that are there, and the gaps between them. */
@@ -134,16 +167,29 @@ function nameShare(m: PaneHeadMeasure, room: number): number {
 	return Math.min(m.name, Math.max(PANE_NAME_FLOOR, PANE_NAME_SHARE * labelRoom));
 }
 
+/**
+ * The caption's share of a room: the name at its share, the host at its floor and, with tags, one
+ * whole chip and "+N" (a head that shows only "+6" has lost its tags to the chip).
+ */
+function captionNeed(m: PaneHeadMeasure, room: number): number {
+	return labelWidthOf(m, nameShare(m, room), 0, Math.min(m.host, PANE_HOST_FLOOR)) + (m.chips.length > 0 ? m.gap + m.chips[0]! + m.tagGap + m.more : 0);
+}
+
 /** The state chip: the widest form that still leaves the caption its share of the room (every item drawn). */
 function activityForm(m: PaneHeadMeasure): ActivityForm | null {
 	if (!m.activity) return null;
-	// The caption's share: the name at its share, the host at its floor and, with tags, one whole chip
-	// and "+N" (a head that shows only "+6" has lost its tags to the chip).
-	const needed = labelWidthOf(m, nameShare(m, m.room), 0, Math.min(m.host, PANE_HOST_FLOOR)) + (m.chips.length > 0 ? m.gap + m.chips[0]! + m.tagGap + m.more : 0);
+	const needed = captionNeed(m, m.room);
 	for (const candidate of ['full', 'word'] as const) {
 		if (m.room - m.gap - m.activity[candidate] >= needed) return candidate;
 	}
 	return 'icon';
+}
+
+/** The size control: its words while the caption keeps its share beside the chip's form, else its icon. */
+function controlForm(m: PaneHeadMeasure, form: ActivityForm | null): SizeControlForm | null {
+	if (!m.control) return null;
+	const room = m.room - m.gap - m.control.full - (m.activity && form ? m.gap + m.activity[form] : 0);
+	return room >= captionNeed(m, m.room) ? 'full' : 'icon';
 }
 
 /**
@@ -201,5 +247,5 @@ function fitLine(m: PaneHeadMeasure, form: ActivityForm | null): { result: PaneH
 	}
 	const keepsName = labelWidth(floorName, 0, 0) <= captionRoom;
 	const keeps = keepsName && (hasTags ? tags.shown > 0 || tags.more : true);
-	return { result: { form, original, nameMax, hostMax, shown: tags.shown, more: tags.more, tagsWidth, spared: 0 }, keeps, keepsName };
+	return { result: { form, control: null, original, nameMax, hostMax, shown: tags.shown, more: tags.more, tagsWidth, spared: 0 }, keeps, keepsName };
 }

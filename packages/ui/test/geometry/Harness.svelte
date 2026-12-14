@@ -32,6 +32,7 @@
 		setFsColumnWidth,
 	} from '@pdmux/core';
 	import { EchoTerminalAdapter, type TerminalAdapter, type TerminalOpenTarget } from '../../src/adapters/terminal-adapter.js';
+	import type { TerminalPaneActionContext } from '../../src/types.js';
 	import CommitDetail from '../../src/components/CommitDetail.svelte';
 	import FileExplorer from '../../src/components/FileExplorer.svelte';
 	import GitGraph from '../../src/components/GitGraph.svelte';
@@ -39,6 +40,7 @@
 	import HostSidebar from '../../src/components/HostSidebar.svelte';
 	import SplitHandle from '../../src/components/SplitHandle.svelte';
 	import TerminalGrid from '../../src/components/TerminalGrid.svelte';
+	import { sizingAdapter, type SentFrame, type SizeMode } from './size-adapter.js';
 	import TerminalTargetPicker from '../../src/components/TerminalTargetPicker.svelte';
 	import { terminalPalette } from '../../src/adapters/terminal-surface.js';
 
@@ -171,7 +173,14 @@
 	 * the notice can be measured in the narrowest cell of a 3x3 split.
 	 */
 	const restored = query.has('restored');
-	const adapter: TerminalAdapter = missing !== null
+	/**
+	 * `?size=other|owner|same|unknown`: what the host says about each session's size
+	 * (`size-adapter.ts`). Every `resize` and `take` the panes send is on `window.__pdmuxSent`.
+	 */
+	const sizeQuery = query.get('size') as SizeMode | null;
+	const sent: SentFrame[] = [];
+	(globalThis as unknown as { __pdmuxSent: SentFrame[] }).__pdmuxSent = sent;
+	const plainAdapter: TerminalAdapter = missing !== null
 		? {
 				open: (target: TerminalOpenTarget) => ({
 					...echoAdapter.open(target),
@@ -193,6 +202,7 @@
 				}),
 			}
 		: echoAdapter;
+	const adapter: TerminalAdapter = sizeQuery !== null ? sizingAdapter(plainAdapter, sizeQuery, sent) : plainAdapter;
 
 	const seconds = Math.floor(NOW / 1000);
 	const history = historySeries(
@@ -683,8 +693,29 @@
 			sweepMs={0}
 			slab={paneHeadSlab}
 			onFocus={(slotId) => (paneHeadLayout = focusSlot(paneHeadLayout, slotId))}
+			onZoom={(slotId) => (paneHeadLayout = toggleZoom(paneHeadLayout, slotId))}
+			paneActions={sizeQuery !== null ? appPill : undefined}
 		/>
 	</div>
+	<!--
+		With `size=`, the pill the app draws instead of the package's six buttons: output, zoom (a slab
+		only; a detached window has no grid to zoom in) and the menu. The menu says when it holds "Fit to
+		this screen" (`sizeInHead` false), and the sizes the app names it with.
+	-->
+	{#snippet appPill(actions: TerminalPaneActionContext)}
+		<span class="pdmux-pane-acts">
+			<button class="pdmux-ico" type="button" aria-label="Show output" onclick={actions.showOutput}>o</button>
+			{#if paneHeadSlab}<button class="pdmux-ico" type="button" aria-label="Zoom" onclick={actions.toggleZoom}>z</button>{/if}
+			<button
+				class="pdmux-ico"
+				type="button"
+				aria-label="More"
+				data-harness-menu
+				data-harness-size-in-menu={actions.sizeInHead === false ? `${actions.sizeOffer?.session.cols}×${actions.sizeOffer?.session.rows}` : undefined}
+				>m</button
+			>
+		</span>
+	{/snippet}
 {:else if screen === 'tree'}
 <!--
 	The `File tree` face, mounted on its own so its geometry can be measured.

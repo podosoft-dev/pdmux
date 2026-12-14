@@ -113,6 +113,7 @@ var unionBranches = map[string]map[string]string{
 	"terminalServerFrame": {
 		"screen":         "TerminalScreen",
 		"session-result": "TerminalSessionResult",
+		"size":           "TerminalSize",
 		"ready":          "TerminalReady",
 		"output":         "TerminalOutput",
 		"exit":           "TerminalExit",

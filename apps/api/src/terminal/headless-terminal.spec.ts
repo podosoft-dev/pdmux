@@ -114,7 +114,8 @@ describe("HeadlessTerminal", () => {
     const { agent, terminal } = withAgent(engine([1, 1]));
     expect(await terminal.createSession(CALLER, HOST, "build")).toEqual({ sessionId: SESSION, name: "build" });
     expect(agent.plain()).toEqual([
-      { type: "open", target: { kind: "session", backend: "native", intent: "create", session: "build", cols: 80, rows: 24 } },
+      // Passive: a session a tool creates has no size owner, so the first person alone in it owns it.
+      { type: "open", target: { kind: "session", backend: "native", intent: "create", session: "build", passive: true, cols: 80, rows: 24 } },
       // Closing the pane detaches the viewer; the session stays.
       { type: "close" },
     ]);
@@ -153,9 +154,10 @@ describe("HeadlessTerminal", () => {
     const sent = await terminal.pressKeys(CALLER, HOST, SESSION, ["1", "\r"], true);
     expect(sent).toEqual({ cols: 132, rows: 40, sent: 2 });
     expect(agent.plain()).toEqual([
-      // Opened smaller than the person's pane, so attaching moves nothing.
-      { type: "open", target: { kind: "session", backend: "native", intent: "attach", sessionId: SESSION, cols: 20, rows: 5 } },
-      // A resize makes this viewer the one the screen follows, so it is the screen's own size.
+      // Passive, so it never owns or sizes the session. For an engine older than size owners it
+      // also opens smaller than the person's pane, so attaching moves nothing.
+      { type: "open", target: { kind: "session", backend: "native", intent: "attach", sessionId: SESSION, passive: true, cols: 20, rows: 5 } },
+      // For such an engine a resize makes this viewer the one the screen follows, so it is the screen's own size.
       { type: "resize", cols: 132, rows: 40 },
       { type: "input", data: "1" },
       { type: "input", data: "\r" },
@@ -167,13 +169,24 @@ describe("HeadlessTerminal", () => {
     const quiet = withAgent(engine([1, 1]));
     expect(await quiet.terminal.pressKeys(CALLER, HOST, SESSION, ["y"], false)).toEqual({ cols: 80, rows: 24, sent: 1 });
     expect(quiet.agent.plain().slice(0, 2)).toEqual([
-      { type: "open", target: { kind: "session", backend: "native", intent: "attach", sessionId: SESSION, cols: 80, rows: 24 } },
+      { type: "open", target: { kind: "session", backend: "native", intent: "attach", sessionId: SESSION, passive: true, cols: 80, rows: 24 } },
       { type: "resize", cols: 80, rows: 24 },
     ]);
     // The host said watched; the screen came back at the peek size, so only this pane drew it.
     quiet.agent.received.length = 0;
     expect(await quiet.terminal.pressKeys(CALLER, HOST, SESSION, ["y"], true)).toEqual({ cols: 80, rows: 24, sent: 1 });
     expect(quiet.agent.plain()[1]).toEqual({ type: "resize", cols: 80, rows: 24 });
+  });
+
+  it("[TC-PDMCP-079] reads past the size frames an agent with size owners sends before the screen", async () => {
+    const { agent, terminal } = withAgent((frame) => {
+      const replies = engine([132, 40])(frame);
+      if (frame.type !== "open") return replies;
+      const [ready, first] = replies;
+      return [ready, { type: "size", cols: 132, rows: 40, owner: false } as Omit<TerminalServerFrame, "termId">, first];
+    });
+    expect(await terminal.pressKeys(CALLER, HOST, SESSION, ["y"], true)).toEqual({ cols: 132, rows: 40, sent: 1 });
+    expect(agent.plain()[1]).toEqual({ type: "resize", cols: 132, rows: 40 });
   });
 
   it("[TC-PDMCP-079] reports an engine that refuses the input", async () => {

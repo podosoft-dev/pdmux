@@ -265,34 +265,60 @@ until it is restarted.
 
 ### Shared session geometry
 
-Session attachments select `window-size largest` on the attached session's current window.
-This requires tmux 2.9 or later. A compact dashboard viewer must not shrink another client's
-larger terminal and surround its content with tmux's fill characters. The command targets
-the exact session; global defaults and unrelated windows are left alone. Existing sessions
-receive the policy when opened through an updated agent, without restarting their programs.
+A tmux session attached through pdmux follows the size-owner rules of native sessions
+([`NATIVE-SESSIONS.md`](NATIVE-SESSIONS.md), "Several viewers, one application"). One viewer
+owns the session's size: by typing, by asking to fit it, or by being alone in it. Only the
+owner's resizes change the size; attaching, reconnecting and focus never do. The agent keeps
+these rules per session, keyed by the session's `$id`, so a rename does not split it, and tells
+every pane the size and whether it owns it.
 
-The policy lasts only while pdmux viewers are attached. Before the first viewer of a session
-attaches, the agent records the window's own `window-size` (or that it had none) in the window
-option `@pdmux-window-size`; a window the attach creates is recorded as inheriting. When the
-agent's last viewer of that session exits, it restores every marked window and removes the
-marker, so the user's own clients are resized again instead of cropped. The record lives in
-tmux, so an agent that stops while attached leaves it in place and the next agent restores the
-original value rather than `largest`. Recording and restoring use the same tmux binary and
-environment as the client; when they fail (no session yet, or tmux before 2.9) the terminal
-opens anyway.
+tmux cannot keep these rules itself. Every `window-size` policy moves the size on something
+they say must not move it (measured on tmux 3.4): `latest` on an attach, a key, a wheel or a
+focus report from any client; `largest` and `smallest` whenever a client comes or goes. The one
+size that does not follow the clients is a window pinned with `resize-window`
+(`window-size manual`). So before a pdmux client attaches to an existing session, the agent pins
+every window of the session at its current size, and attaching sends the program no SIGWINCH.
+From then on the agent resizes the windows itself: to the owner's size less the status line,
+when the owner changes or resizes. A session the attach creates is pinned at its creating
+client's size and owned by that client. A pinned window shown on a smaller client is cropped to
+follow the cursor; on a larger one it sits at the top left. Only the session's windows are
+touched; global defaults and unrelated windows are left alone.
 
-There is still one application PTY and one row/column size per pane. Smaller clients display
-a viewport of that screen, following the cursor; zooming a dashboard pane provides more room.
-Two clients cannot independently reflow the same running full-screen program. Replacing tmux
-with a native session service would still require an explicit shared-size policy. See the
+While a pdmux viewer is attached, a person's own tmux client on the same session is passive: it
+neither owns nor sizes the windows.
+
+Before pinning, the agent records each window's own `window-size` in the window option
+`@pdmux-window-size`: the value, that it had none, or for `manual` the size it was pinned at.
+When the last pdmux viewer of the session leaves and the grace runs out without a viewer coming
+back, the agent restores every marked window and removes the marker, so the user's own clients
+size the windows again. The record lives in tmux. An agent that stops while attached leaves the
+windows pinned and marked; the next agent to attach treats the session as having had an owner
+who just left, and after its own last viewer restores the original value rather than `manual`.
+A delayed restore still pending when the agent exits is lost the same way and done by the next
+agent to attach.
+
+tmux before 2.9 has no `resize-window`. There, and on a tmux whose `resize-window` fails, the
+agent keeps the previous policy for every session: `window-size largest` on the attached
+window, recorded and restored the same way, so a compact dashboard viewer does not shrink
+another client's larger terminal. A session that is gone fails its attach as before and does not
+change the policy.
+
+Known limits: a window created while pdmux viewers are attached follows the user's policy until
+the owner's size is next applied, and a status line turned on or off while attached leaves the
+windows a line off until then. Each new attach pins every window again.
+
+There is still one application PTY and one row/column size per window. Two clients cannot
+independently reflow the same running full-screen program. See the
 [tmux FAQ](https://github.com/tmux/tmux/wiki/FAQ#why-do-i-see-dots-around-a-session-when-i-attach-to-it)
 and the [PTY size interface](https://man7.org/linux/man-pages/man2/TIOCSWINSZ.2const.html).
 
-`agent/internal/term/tmux_size_test.go` drives the terminal manager with two actual tmux
-clients: PTY resize, detach/reattach, process preservation, isolation from other window
-settings, and restoring both an inherited and a user-set `window-size` after the last viewer
-leaves. It uses a private socket and skips when tmux is unavailable. Run the terminal package
-with the toolchain pinned in `agent/go.mod`.
+`agent/internal/term/tmux_size_test.go` drives the terminal manager with actual tmux clients on a
+private server whose program counts the SIGWINCH it receives: pinning before attach, each
+size-owner rule, a direct tmux client staying passive, the grace before a restore, restoring an
+inherited, a user-set and a `manual` `window-size`, and an agent restart on a marked session. It
+uses a private socket and skips when tmux is unavailable. `manager_test.go` checks the version
+gate and the fallback against a fake tmux. Run the terminal package with the toolchain pinned in
+`agent/go.mod`.
 
 For the real browser/Electron comparison on a native Mac, first build the API, web, desktop
 API/web profiles and desktop shell, then build an agent from the current source:

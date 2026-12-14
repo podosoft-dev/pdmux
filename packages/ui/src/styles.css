@@ -2332,6 +2332,22 @@ button.pdmux-card-pane:focus-visible {
 	outline-offset: -2px;
 }
 
+/*
+ * A tinted head's quiet text (the number, the separator, the size control) is pulled a quarter of the
+ * way to the ink. The page's muted colour is 4.5:1 on the page, not on a tinted head: a detached
+ * window's focused head, light, read 4.11:1 (2026-12-14). The in-grid head does the same from its own
+ * fill (`--pdmux-head-fill` above, which wins there). The pane keeps the page's value for the mix.
+ */
+.pdmux-pane {
+	--pdmux-page-muted: var(--pdmux-muted);
+}
+
+.pdmux-pane.pdmux-focused > .pdmux-pane-head,
+.pdmux-pane[data-pdmux-zoomed='true'] > .pdmux-pane-head,
+.pdmux-pane[data-pdmux-attention='true'] > .pdmux-pane-head {
+	--pdmux-muted: color-mix(in oklab, var(--pdmux-page-muted) 75%, var(--pdmux-fg));
+}
+
 .pdmux-pane.pdmux-focused > .pdmux-pane-head {
 	background: color-mix(in srgb, var(--pdmux-accent) 8%, var(--pdmux-bg));
 }
@@ -2710,6 +2726,63 @@ button.pdmux-card-pane:focus-visible {
 	}
 }
 
+/*
+ * "Fit to this screen" (2026-12-14): shown while another screen sets this session's size and this
+ * box would give it another one. Not a warning, nothing is wrong, and not a filled button: muted
+ * words and an icon, like the head's other quiet parts, with a hover fill to say it can be pressed.
+ * `fitPaneHead` picks a form from the drawn widths: the words go to the icon alone before the state
+ * chip steps down; the icon goes (`none`) before "+N" does, when the name's floor, the chip and "+N"
+ * do not all fit beside it, and the pane's menu offers it then. Never a cut word.
+ */
+.pdmux-pane-size {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	flex: none;
+	box-sizing: border-box;
+	height: 22px;
+	min-width: 22px;
+	padding: 0 6px;
+	border: 1px solid transparent;
+	border-radius: var(--pdmux-radius-sm);
+	background: transparent;
+	color: var(--pdmux-muted);
+	font: inherit;
+	font-size: var(--pdmux-text-2xs);
+	font-weight: 500;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.pdmux-pane-size:hover {
+	background: var(--pdmux-hover);
+	color: var(--pdmux-fg);
+}
+
+.pdmux-pane-size:focus-visible {
+	outline: 2px solid var(--pdmux-accent);
+	outline-offset: -2px;
+}
+
+.pdmux-pane-size svg {
+	width: 14px;
+	height: 14px;
+	flex: none;
+}
+
+.pdmux-pane-size[data-pdmux-size-form='none'] {
+	display: none;
+}
+.pdmux-pane-size[data-pdmux-size-form='icon'] {
+	padding: 0 4px;
+}
+
+.pdmux-pane-size[data-pdmux-size-form='icon'] .pdmux-pane-size-text {
+	display: none;
+}
+
 .pdmux-pane-acts {
 	display: flex;
 	align-items: center;
@@ -2804,6 +2877,12 @@ button.pdmux-card-pane:focus-visible {
 	position: absolute;
 	inset: 0;
 	touch-action: pan-x pinch-zoom;
+}
+
+/* A grid kept taller than its box while a phone's keyboard is open (`fitHeld`): the box shows the
+   rows around the cursor and nothing may spill over the input row and the key row below it. */
+.pdmux-pane-surface[data-pdmux-held] {
+	overflow: hidden;
 }
 
 /* --- the terminal's own scrollbar ----------------------------------------------
@@ -3878,7 +3957,8 @@ button.pdmux-card-pane:focus-visible {
 		height: 44px;
 	}
 
-	.pdmux-pane-head .pdmux-ico {
+	.pdmux-pane-head .pdmux-ico,
+	.pdmux-pane-head .pdmux-pane-size {
 		min-width: 44px;
 		min-height: 44px;
 	}

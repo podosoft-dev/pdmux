@@ -308,3 +308,53 @@ func TestFsResolveFrame(t *testing.T) {
 		}
 	})
 }
+
+func TestSizeOwnerFrames(t *testing.T) {
+	t.Run("[TC-PDAGENT-167] a resize carries take only when it was sent, and an open its passive flag", func(t *testing.T) {
+		resize := func(raw string) *TerminalResize {
+			t.Helper()
+			decoded, err := DecodeDownstream([]byte(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			frame, ok := decoded.(*TerminalDownstream).Frame.(*TerminalResize)
+			if !ok {
+				t.Fatalf("decoded %#v", decoded)
+			}
+			return frame
+		}
+		if old := resize(`{"type":"terminal","frame":{"type":"resize","termId":"a","cols":80,"rows":24}}`); old.Take != nil {
+			t.Fatalf("an old resize read as take=%v", *old.Take)
+		}
+		if take := resize(`{"type":"terminal","frame":{"type":"resize","termId":"a","cols":80,"rows":24,"take":true}}`); take.Take == nil || !*take.Take {
+			t.Fatal("take was lost")
+		}
+		if _, err := DecodeDownstream([]byte(`{"type":"terminal","frame":{"type":"resize","termId":"a","cols":80,"rows":24,"take":"yes"}}`)); err == nil {
+			t.Fatal("a non-boolean take was accepted")
+		}
+		decoded, err := DecodeDownstream([]byte(`{"type":"terminal","frame":{"type":"open","termId":"mcp","target":{"backend":"native","passive":true,"cols":20,"rows":5}}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		open := decoded.(*TerminalDownstream).Frame.(*TerminalOpen)
+		if open.Target.Passive == nil || !*open.Target.Passive {
+			t.Fatalf("passive was lost: %#v", open.Target)
+		}
+	})
+	t.Run("[TC-PDAGENT-167] the size frame goes out with every field and reads back", func(t *testing.T) {
+		raw, err := EncodeUpstream(&TerminalUpstream{Frame: &TerminalSize{Type: TermSize, TermID: "c:t", Cols: 132, Rows: 43}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := `{"type":"terminal","frame":{"type":"size","termId":"c:t","cols":132,"rows":43,"owner":false}}`; string(raw) != want {
+			t.Fatalf("encoded %s, want %s", raw, want)
+		}
+		decoded, err := DecodeUpstream(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if size, ok := decoded.(*TerminalUpstream).Frame.(*TerminalSize); !ok || size.Cols != 132 || size.Rows != 43 || size.Owner {
+			t.Fatalf("decoded %#v", decoded)
+		}
+	})
+}

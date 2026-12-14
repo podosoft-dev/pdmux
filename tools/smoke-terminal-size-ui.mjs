@@ -133,20 +133,33 @@ try {
   await send(web, "printf 'BOTH_%s\\n' \"$PDMUX_SHARED_TEST\"");
   await until(() => shows(desktop, "BOTH_SCREEN_OK"), Boolean, "the same live shell in both clients");
   const initial = await snapshot("shared");
-  assert.equal(initial.cols, Math.max(large.cols, compact.cols), "[TC-PDTERM-022] a compact viewer must not shrink the large browser");
-  assert.equal(initial.rows, Math.max(large.rows, compact.rows));
+  // One size owner: the browser created the session and typed into it, so the desktop attaching
+  // moves nothing, and the desktop's pane offers this screen's size instead.
+  assert.equal(initial.cols, large.cols, "[TC-PDTERM-022] a second viewer attaching must not resize the owner's session");
+  assert.equal(initial.rows, large.rows);
+  if (compact.cols !== large.cols || compact.rows !== large.rows) {
+    await until(() => desktop.locator("[data-pdmux-size-take]").count(), count => count > 0, "the desktop offers this screen's size");
+  }
   const previous = compact.cols;
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith("http:")).setSize(1000, 700));
   await until(() => compact.cols, value => value > 0 && value < previous, "actual compact desktop resize");
   await until(() => facts(), value => value.cols === large.cols && value.rows === large.rows, "large browser geometry retained");
   await snapshot("smaller-desktop");
   await web.close();
+  await until(() => facts(), value => value.clients === 1, "browser detached");
+  const left = facts();
+  assert.equal(left.cols, large.cols, "the owner leaving keeps the size");
+  assert.equal(left.rows, large.rows);
+  // Alone, the desktop owns the session once the 5 s grace ends.
   await until(() => facts(), value => value.clients === 1 && value.cols === compact.cols && value.rows === compact.rows, "remaining desktop owns the size");
   await snapshot("browser-closed");
   web = await context.newPage(); large = watch(web);
   await web.goto(`${url}/terminal?host=${remote.id}&kind=attach&session=${session}${native ? `&backend=native&sessionId=${facts().sessionId}` : ""}`);
-  await until(() => facts(), value => value.clients === 2 && large.cols > 0 && value.cols === large.cols, "large browser reattached");
+  await until(() => facts(), value => value.clients === 2 && large.cols > 0, "large browser reattached");
+  assert.equal(facts().cols, compact.cols, "reattaching does not take the size back");
   await send(web, "printf 'REATTACHED_%s\\n' \"$PDMUX_SHARED_TEST\"");
+  // Typing makes the browser the owner again.
+  await until(() => facts(), value => value.cols === large.cols && value.rows === large.rows, "typing takes the size");
   await until(() => shows(web, "REATTACHED_SCREEN_OK"), Boolean, "original shell environment after reconnect");
   assert.equal(facts().pid, pid, "Keep the original application process");
   await snapshot("reattached");
@@ -226,7 +239,7 @@ try {
     await legacy.screenshot({ path: join(output, "browser-existing-tmux.png") });
     await legacy.close();
   }
-  await writeFile(join(output, "result.json"), JSON.stringify({ result: "passed", policy: native ? "native-viewport" : "largest", browser: "Chromium headed", desktop: "Electron headed", sameShellPid: true, ...(native ? { sameNameTmuxCoexistence: true, apiAndAgentRestart: true, desktopQuitAndRelaunch: true, explicitTerminationOnly: true, nativeHistory: true, viewportPanAndFollow: true } : {}), measurements }, null, 2));
+  await writeFile(join(output, "result.json"), JSON.stringify({ result: "passed", policy: native ? "native-viewport" : "size-owner", browser: "Chromium headed", desktop: "Electron headed", sameShellPid: true, ...(native ? { sameNameTmuxCoexistence: true, apiAndAgentRestart: true, desktopQuitAndRelaunch: true, explicitTerminationOnly: true, nativeHistory: true, viewportPanAndFollow: true } : {}), measurements }, null, 2));
   console.log(JSON.stringify({ stage: native ? "native-terminal-size" : "shared-terminal-size", result: "passed", clients: ["browser-single", "desktop-split4"], sameShellPid: true }));
 } catch (error) {
   if (web && !web.isClosed()) await web.screenshot({ path: join(output, "browser-failure.png") }).catch(() => {});

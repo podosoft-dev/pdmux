@@ -2,7 +2,7 @@
  * Zod-free browser boundary for terminal frames.
  *
  * The canonical server schema remains in the package root. This small entry point
- * exists because browser bundles need to validate four terminal frame shapes but
+ * exists because browser bundles need to validate the terminal frame shapes but
  * must not pull the complete agent protocol and its Zod graph into SvelteKit SSR.
  */
 
@@ -13,6 +13,7 @@ export type TerminalServerFrame =
 	| { type: 'ready'; termId: string; pid: number | null; backend?: 'native' | 'tmux'; sessionId?: string; tmuxId?: string; restored?: { reason: 'reboot' } }
 	| { type: 'screen'; termId: string; data: string; sequence: number; cols: number; rows: number; canvasCols: number; canvasRows: number; x: number; y: number; follow: boolean; alternate?: boolean; history?: number }
 	| { type: 'session-result'; termId: string; lines: string[]; screenOnly: boolean; error: string; name?: string }
+	| { type: 'size'; termId: string; cols: number; rows: number; owner: boolean }
 	| { type: 'output'; termId: string; data: string; dropped: number }
 	| { type: 'exit'; termId: string; code: number | null }
 	| { type: 'error'; termId: string; message: string };
@@ -62,6 +63,14 @@ export function parseTerminalServerFrame(value: unknown): TerminalServerFramePar
             if (frame.name !== undefined && (typeof frame.name !== 'string' || !SESSION_NAME_PATTERN.test(frame.name))) return { ok: false, error: 'name: invalid session name' };
 			if (!Array.isArray(frame.lines) || !frame.lines.every(line => typeof line === 'string') || (frame.screenOnly !== undefined && typeof frame.screenOnly !== 'boolean') || (frame.error !== undefined && (typeof frame.error !== 'string' || frame.error.length > 512))) return { ok: false, error: 'session-result: invalid payload' };
 			return { ok: true, data: { type: 'session-result', termId: frame.termId, lines: frame.lines as string[], screenOnly: frame.screenOnly === true, error: typeof frame.error === 'string' ? frame.error : '', ...(typeof frame.name === 'string' ? { name: frame.name } : {}) } };
+		}
+		case 'size': {
+			if (typeof frame.owner !== 'boolean') return { ok: false, error: 'size.owner: expected boolean' };
+			for (const [key, high] of [['cols', 1000], ['rows', 500]] as const) {
+				const value = frame[key];
+				if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > high) return { ok: false, error: `size.${key}: invalid integer` };
+			}
+			return { ok: true, data: { type: 'size', termId: frame.termId, cols: frame.cols as number, rows: frame.rows as number, owner: frame.owner } };
 		}
 		case 'output': {
 			if (typeof frame.data !== 'string') return { ok: false, error: 'data: expected string' };

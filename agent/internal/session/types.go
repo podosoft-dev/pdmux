@@ -13,6 +13,9 @@ const (
 	MaxScreenBytes = 256 << 10
 	MaxPacketBytes = 16 << 20
 	IdleTimeout    = time.Minute
+	// OwnerGrace is how long a session stays without a size owner before a
+	// viewer left alone in it owns it (owner.go).
+	OwnerGrace = 5 * time.Second
 )
 
 // Process is implemented by the existing Unix PTY and Windows ConPTY adapters.
@@ -112,6 +115,10 @@ type Screen struct {
 	X          int    `json:"x"`
 	Y          int    `json:"y"`
 	Follow     bool   `json:"follow"`
+	// Owner is whether this viewer owns the session's size (CanvasCols x
+	// CanvasRows). Helpers before size owners never set it, which is how the
+	// agent tells them apart.
+	Owner *bool `json:"owner,omitempty"`
 }
 
 type Request struct {
@@ -142,6 +149,17 @@ type Request struct {
 	// After is a `notices` reader's cursor: the sequence it last saw. Older
 	// helpers answer `notices` with INVALID_SESSION_ACTION.
 	After uint64 `json:"after,omitempty"`
+	// Take on a `resize` makes the viewer the session's size owner. Owners on
+	// an attach says the agent sends Take; without it every resize of that
+	// viewer takes, as it did before size owners. Passive on an attach is a
+	// viewer no person sits at, which never owns. Hold on an attach is how many
+	// milliseconds a viewer left alone in the session waits before it owns,
+	// because its agent has just reconnected and the session's other viewers
+	// are on their way back. Older helpers ignore all four.
+	Take    bool `json:"take,omitempty"`
+	Owners  bool `json:"owners,omitempty"`
+	Passive bool `json:"passive,omitempty"`
+	Hold    int  `json:"hold,omitempty"`
 }
 
 // SendGuard is a compare-and-set for automated input: the facts the caller judged

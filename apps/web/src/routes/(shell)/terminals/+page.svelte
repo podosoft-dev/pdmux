@@ -538,6 +538,7 @@
     slab={stacked.current ? false : slabTheme}
     onScreen={!stacked.current || shell.view === "terminal"}
     keyBar={coarse.current}
+    keyboard={shell.keyboardOpen}
     hosts={grid}
     adapter={shell.relay}
     {t}

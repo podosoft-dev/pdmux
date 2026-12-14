@@ -31,6 +31,10 @@ type Engine struct {
 	restore *restoreStore
 	// notices are what programs raised to get attention (notices.go).
 	notices noticeRing
+	// now and after are the clock the size-owner rules run on (owner.go);
+	// tests replace them.
+	now   func() time.Time
+	after func(time.Duration, func()) (stop func() bool)
 }
 
 type running struct {
@@ -52,9 +56,16 @@ type running struct {
 	terminated bool
 	// restoredAt is when this session was reopened after a reboot; zero otherwise.
 	restoredAt time.Time
-	// active is the viewer that last typed into or resized the session. The screen
-	// takes its size, so the person working in it gets lines wrapped to their pane.
-	active *View
+	// owner is the viewer whose size the screen takes (owner.go). Nil while
+	// nobody owns it; the screen then keeps the size it has.
+	owner *View
+	// ownedEver, vacantSince, holdUntil and settle decide when a viewer left
+	// alone in the session becomes its owner (owner.go).
+	ownedEver   bool
+	vacantSince time.Time
+	holdUntil   time.Time
+	settle      func() bool
+	settleRound uint64
 	// outputSeq and inputSeq count program output and typed input (Activity).
 	outputSeq, inputSeq   uint64
 	lastOutput, lastInput time.Time
@@ -100,14 +111,19 @@ type View struct {
 	session          *running
 	cols, rows, x, y int
 	follow           bool
-	history          int
-	last             []string
-	historyRows      []string
-	pasting          bool
-	lastModes        string
-	frames           chan Reply
-	done             chan struct{}
-	once             sync.Once
+	// passive is a viewer no person sits at: it never owns the session.
+	passive bool
+	// owners is whether this viewer's agent asks to own with take. Without it
+	// (agents before size owners) every resize is a take, as it used to be.
+	owners      bool
+	history     int
+	last        []string
+	historyRows []string
+	pasting     bool
+	lastModes   string
+	frames      chan Reply
+	done        chan struct{}
+	once        sync.Once
 }
 
 func NewEngine(spawn Factory) *Engine { return NewEngineWithSpawn(spawn.spawner()) }
@@ -115,7 +131,7 @@ func NewEngine(spawn Factory) *Engine { return NewEngineWithSpawn(spawn.spawner(
 // NewEngineWithSpawn is NewEngine for a spawner that sets per-session
 // environment, such as PDMUX_SESSION_ID.
 func NewEngineWithSpawn(spawn Spawner) *Engine {
-	return &Engine{spawn: spawn, sessions: make(map[string]*running), lastUsed: time.Now(), notices: newNoticeRing()}
+	return &Engine{spawn: spawn, sessions: make(map[string]*running), lastUsed: time.Now(), notices: newNoticeRing(), now: time.Now, after: afterFunc}
 }
 
 // EnableRestore keeps root/restore.json for this engine under the boot bootID.
@@ -264,7 +280,7 @@ func (e *Engine) Open(request Request) (*View, Info, error) {
 			}
 		}
 	}
-	restored := false
+	restored, created := false, false
 	if s == nil {
 		id, name, directory := randomID(), request.Name, request.Directory
 		switch {
@@ -292,7 +308,7 @@ func (e *Engine) Open(request Request) (*View, Info, error) {
 			return nil, Info{}, fmt.Errorf("SESSION_START_FAILED: %w", err)
 		}
 		e.restore.record(RestoreEntry{UUID: id, Name: name, Cwd: directory, Cols: cols, Rows: rows})
-		restored = restoring != nil
+		restored, created = restoring != nil, true
 		s = &running{info: Info{ID: id, Name: name, PID: p.Pid()}, process: p, vt: vt.NewEmulator(cols, rows), cols: cols, rows: rows, views: make(map[*View]struct{}), modes: make(map[ansi.Mode]bool), dirty: true, queryDone: make(chan struct{}), input: make(chan queuedInput, 64), inputDone: make(chan struct{})}
 		s.vt.SetScrollbackSize(HistoryLines)
 		s.vt.SetCallbacks(vt.Callbacks{
@@ -375,9 +391,9 @@ func (e *Engine) Open(request Request) (*View, Info, error) {
 		return nil, Info{}, fmt.Errorf("SESSION_EXISTS")
 	}
 	cols, rows := dimensions(request.Cols, request.Rows)
-	v := &View{engine: e, session: s, cols: cols, rows: rows, follow: true, frames: make(chan Reply, 1), done: make(chan struct{})}
+	v := &View{engine: e, session: s, cols: cols, rows: rows, follow: true, passive: request.Passive, owners: request.Owners, frames: make(chan Reply, 1), done: make(chan struct{})}
 	s.views[v] = struct{}{}
-	e.resize(s)
+	e.attached(s, v, created, request.Hold)
 	e.render(s, v, true)
 	e.lastUsed = time.Now()
 	if restored {
@@ -422,6 +438,7 @@ func (e *Engine) pump(s *running) {
 				code := <-s.process.Exit()
 				e.mu.Lock()
 				s.closed = true
+				e.stopSettle(s)
 				delete(e.sessions, s.info.ID)
 				// Only a session alive when the machine went down may come back. A
 				// shell that ended while this helper was running normally — its own
@@ -504,21 +521,15 @@ func (e *Engine) pump(s *running) {
 	}
 }
 
-// resize sizes the screen to the viewer that last typed into or resized it, or,
-// before anyone has, to the largest viewer, so a viewer that only watches never
-// shrinks another.
+// resize sizes the screen to its owner. Without an owner the screen keeps the
+// size it has: a viewer that only watches never resizes it (owner.go).
 // Other viewers see a viewport of that screen.
 func (e *Engine) resize(s *running) {
-	cols, rows := 1, 1
-	if s.active != nil {
-		cols, rows = s.active.cols, s.active.rows
-	} else {
-		for v := range s.views {
-			cols = max(cols, v.cols)
-			rows = max(rows, v.rows)
-		}
+	if s.owner == nil || len(s.views) == 0 {
+		return
 	}
-	if len(s.views) == 0 || cols == s.cols && rows == s.rows {
+	cols, rows := s.owner.cols, s.owner.rows
+	if cols == s.cols && rows == s.rows {
 		return
 	}
 	s.cols, s.rows = cols, rows
@@ -589,10 +600,8 @@ func (v *View) Apply(r Request) error {
 		if Typing(r.Data, r.Source) {
 			v.session.inputSeq++
 			v.session.lastInput = time.Now()
-			if v.session.active != v {
-				v.session.active = v
-				e.resize(v.session)
-			}
+			// Typing makes the typist the owner (R1).
+			e.own(v.session, v)
 			wasHistory := v.history > 0
 			v.follow = true
 			v.history = 0
@@ -623,11 +632,14 @@ func (v *View) Apply(r Request) error {
 		}
 		return nil
 	case "resize":
-		// Resizing a pane is using it, as typing is.
-		v.session.active = v
+		// A resize says how big this viewer is. It sizes the screen only for the
+		// owner, or with take (R2, R3); anyone else gets a viewport of the screen.
 		v.cols, v.rows = dimensions(r.Cols, r.Rows)
 		v.historyRows = nil
 		v.last = nil
+		if r.Take || !v.owners {
+			e.own(v.session, v)
+		}
 		e.resize(v.session)
 	case "viewport":
 		v.historyRows = nil
@@ -657,10 +669,7 @@ func (v *View) Close() {
 		e := v.engine
 		e.mu.Lock()
 		delete(v.session.views, v)
-		if v.session.active == v {
-			v.session.active = nil
-		}
-		e.resize(v.session)
+		e.left(v.session, v)
 		e.lastUsed = time.Now()
 		close(v.done)
 		e.mu.Unlock()

@@ -229,8 +229,10 @@ test.describe("pdmux terminal", () => {
       const picker = page.locator("[data-pdmux-popover='target-picker']");
       await expect(picker).toBeVisible();
       await picker.locator(`[data-pdmux-host='${host.id}']`).click();
-      const existing = picker.locator(`[data-pdmux-session='${own}']`);
-      // A session this worker owns, never one that belongs to the machine's user.
+      // A session this worker owns, never one that belongs to the machine's user. The host can
+      // list it twice, one per backend: a spec that attaches it as tmux by name makes one, and
+      // `ensureWorkerSession` the native one. Either serves.
+      const existing = picker.locator(`[data-pdmux-session='${own}']`).first();
       if ((await existing.count()) > 0) await existing.click();
       else {
         await picker.getByLabel(/session name/i).fill(own);
@@ -245,8 +247,10 @@ test.describe("pdmux terminal", () => {
       const picker = page.locator("[data-pdmux-popover='target-picker']");
       await expect(picker).toBeVisible();
       await picker.locator(`[data-pdmux-host='${host.id}']`).click();
-      const existing = picker.locator(`[data-pdmux-session='${own}']`);
-      // A session this worker owns, never one that belongs to the machine's user.
+      // A session this worker owns, never one that belongs to the machine's user. The host can
+      // list it twice, one per backend: a spec that attaches it as tmux by name makes one, and
+      // `ensureWorkerSession` the native one. Either serves.
+      const existing = picker.locator(`[data-pdmux-session='${own}']`).first();
       if ((await existing.count()) > 0) await existing.click();
       else {
         await picker.getByLabel(/session name/i).fill(own);
@@ -580,7 +584,8 @@ test.describe("pdmux terminal", () => {
     const picker = page.locator("[data-pdmux-popover='target-picker']");
     await expect(picker).toBeVisible();
     await picker.locator(`[data-pdmux-host='${host.id}']`).click();
-    const existing = picker.locator(`[data-pdmux-session='${SESSION}']`);
+    // Listed once per backend when both exist (see TC-PDUI-142 above); either survives the trip.
+    const existing = picker.locator(`[data-pdmux-session='${SESSION}']`).first();
     if ((await existing.count()) > 0) {
       // Reuse it, so repeated runs do not litter the host with sessions.
       await existing.click();

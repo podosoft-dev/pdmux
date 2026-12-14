@@ -6,6 +6,7 @@
  * writing its own wrapper needs to name these types.
  */
 import type { GridSession, TerminalSlot } from '@pdmux/core';
+import type { PaneSizeOffer } from './pane-size.js';
 
 /**
  * App-owned controls rendered in a terminal pane header.
@@ -29,6 +30,19 @@ export interface TerminalPaneActionContext {
 	toggleZoom: () => void;
 	detach: () => void;
 	close: () => void;
+	/**
+	 * Set while this pane shows its session at another screen's size (`pane-size.ts`): the
+	 * session's size and what this pane's box fits. Null when it owns the size, the sizes match,
+	 * or nobody has said (an older agent, a dropped socket). A phone draws the control from it.
+	 */
+	sizeOffer?: PaneSizeOffer | null;
+	/** "Fit to this screen": make this pane the session's size owner. */
+	/**
+	 * Whether the pane's own head draws the control. A head too short for the name beside it leaves it
+	 * out, and the pane's menu offers it instead; a phone has no pane head and draws its own.
+	 */
+	sizeInHead?: boolean;
+	takeSize?: () => void;
 }
 
 /** Reachability as a card shows it. `unknown` is deliberately distinct from offline. */

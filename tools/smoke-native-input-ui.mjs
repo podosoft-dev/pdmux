@@ -172,7 +172,8 @@ try {
   await web.goto(`${new URL(page.url()).origin}/terminal?host=${host.id}&kind=attach&session=${info.name}&backend=native&sessionId=${info.id}`);
   await until(() => wide.screen, Boolean, "large browser shares the same native shell");
   const canonical = () => fixtureNativeSessions(engine).find(item => item.id === info.id);
-  await until(canonical, value => value.attached === 2 && value.cols === Math.max(wide.screen.cols, desktop.screen.cols) && value.rows === Math.max(wide.screen.rows, desktop.screen.rows), "largest shared geometry");
+  // One size owner: the desktop typed into the session first, so the browser attaching moves nothing.
+  await until(canonical, value => value.attached === 2 && value.cols === desktop.screen.cols && value.rows === desktop.screen.rows, "attaching keeps the owner's geometry");
   await command(web, "printf 'SAME_PID=%s\\n' $$");
   await until(() => text(web), value => value.includes(`SAME_PID=${originalPid}`), "same PTY in browser");
   await shot(web, "browser-shared-large");
@@ -248,6 +249,7 @@ try {
     await verifyNativeMobileInput({ application, browser, origin: new URL(page.url()).origin, cookies: await page.context().cookies(), hostId:host.id, root, output:join(output,'mobile'), watch, command, text, until });
   }
   await web.close();
+  // The browser typed last and owned the size; the desktop, alone, owns it once the 5 s grace ends.
   await until(canonical, value => value.attached === 1 && value.cols === desktop.screen.cols && value.rows === desktop.screen.rows, 'remaining viewer owns PTY size');
   if (process.env.PDMUX_NATIVE_INPUT_CODEX === '1') {
     const codexWork = join(root, 'codex-work'); await mkdir(codexWork);

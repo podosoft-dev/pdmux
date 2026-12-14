@@ -23,6 +23,7 @@ package term
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -118,9 +119,18 @@ type Manager struct {
 
 	// windowMu orders the per-session viewer count with the save and restore it
 	// triggers, so a viewer that opens during the last one's restore saves again
-	// after it.
+	// after it. It also guards tmuxOwners.
 	windowMu sync.Mutex
 	viewers  map[string]int
+	// tmuxOwners is each tmux session's viewers and size owner, by `$id`
+	// (tmux_owner.go). tmuxGate reads the tmux version once; tmuxLegacy is set
+	// when that tmux cannot pin a window, and from then on sessions are sized
+	// as before size owners.
+	tmuxOwners map[string]*tmuxSession
+	tmuxGate   sync.Once
+	tmuxLegacy atomic.Bool
+	// ownerGrace is session.OwnerGrace; specs shorten it.
+	ownerGrace time.Duration
 
 	flushInterval time.Duration
 	maxTerminals  int
@@ -144,6 +154,10 @@ type Manager struct {
 	// "panes open now" — that number is correct — and only shows as the gap
 	// between how many were ever started and what the process is still holding.
 	opened atomic.Int64
+
+	// connectedAt is when the agent last connected to its server, in Unix
+	// nanoseconds (ServerConnected); 0 before the first connection.
+	connectedAt atomic.Int64
 
 	mu              sync.Mutex
 	terminals       map[string]*terminal
@@ -170,6 +184,12 @@ type terminal struct {
 	kind protocol.TerminalKind
 	// session is the multiplexer session this pane views; empty for a shell.
 	session string
+	// tmuxID is the `$id` of the tmux session whose size owner this pane takes
+	// part in (tmux_owner.go); empty when the session is sized as before.
+	tmuxID string
+	// windowCounted is whether this pane counts as a viewer for the window
+	// policy restore of a session sized as before (retainWindow).
+	windowCounted bool
 
 	buffer  [][]byte
 	pending int
@@ -191,6 +211,8 @@ func NewManager(options Options) *Manager {
 		tmux:            options.Tmux,
 		tmuxSessions:    options.TmuxSessions,
 		viewers:         make(map[string]int),
+		tmuxOwners:      make(map[string]*tmuxSession),
+		ownerGrace:      session.OwnerGrace,
 		flushInterval:   options.FlushInterval,
 		maxTerminals:    options.MaxTerminals,
 		terminals:       make(map[string]*terminal),
@@ -297,12 +319,19 @@ func (m *Manager) Handle(frame protocol.TerminalClientFrame) {
 				source = *f.Source
 			}
 			if session.Typing(f.Data, source) {
-				m.nativeUse(f.TermID, nil)
+				m.nativeUse(f.TermID, nil, false)
 			}
 			_ = attachment.Send(session.Request{Action: "input", Data: f.Data, Source: source})
 			return
 		}
 		if t := m.lookup(f.TermID); t != nil {
+			source := ""
+			if f.Source != nil {
+				source = *f.Source
+			}
+			if session.Typing(f.Data, source) {
+				m.tmuxTyped(t, f.TermID)
+			}
 			if err := t.pty.Write(f.Data); err != nil {
 				// A write to a pty whose child just died is the ordinary shape of a
 				// race with `exit`, not something to tell the browser about.
@@ -311,15 +340,19 @@ func (m *Manager) Handle(frame protocol.TerminalClientFrame) {
 		}
 	case *protocol.TerminalResize:
 		if attachment := m.nativeFor(f.TermID); attachment != nil {
-			if m.nativeUse(f.TermID, &nativeSize{f.Cols, f.Rows}) {
-				_ = attachment.Send(session.Request{Action: "resize", Cols: f.Cols, Rows: f.Rows})
+			take := f.Take != nil && *f.Take
+			if m.nativeUse(f.TermID, &nativeSize{f.Cols, f.Rows}, take) {
+				_ = attachment.Send(session.Request{Action: "resize", Cols: f.Cols, Rows: f.Rows, Take: take})
 			}
 			return
 		}
 		if t := m.lookup(f.TermID); t != nil {
+			// The client always takes the pane's size; whether the session's
+			// windows follow is the size owner's call (tmux_owner.go).
 			if err := t.pty.Resize(f.Cols, f.Rows); err != nil {
 				m.logger.Debug("Terminal resize failed", log.F("termId", f.TermID), log.F("error", err.Error()))
 			}
+			m.tmuxResized(t, f.TermID, tmuxSize{f.Cols, f.Rows}, f.Take != nil && *f.Take)
 		}
 	case *protocol.TerminalClose:
 		m.Close(f.TermID)
@@ -416,8 +449,28 @@ func (m *Manager) open(termID string, target protocol.TerminalTarget) {
 		m.fail(termID, MissingMultiplexerMessage)
 		return
 	}
-	if resolved.Session != "" {
+	// One size owner per session (tmux_owner.go): an existing session's windows
+	// are pinned before the client attaches, so attaching resizes nothing.
+	size, passive := tmuxSize{target.Cols, target.Rows}, passiveTarget(target)
+	owners := resolved.Session != "" && m.tmuxOwnersOn()
+	t := &terminal{kind: target.Kind, session: resolved.Session}
+	if owners && target.TmuxID != nil {
+		if err := m.tmuxJoin(*target.TmuxID, termID, size, passive, false); err != nil {
+			// A session that is gone fails its attach on its own; only a tmux
+			// that will not pin a window turns size owners off for good.
+			if errors.Is(err, errPinRefused) {
+				m.logger.Warn("Could not pin a tmux session's windows; sizing tmux sessions as before", log.F("termId", termID), log.F("error", err.Error()))
+				m.tmuxLegacy.Store(true)
+			}
+			owners = false
+		} else {
+			t.tmuxID = *target.TmuxID
+		}
+	}
+	resolved = WithWindowPolicy(resolved, !owners)
+	if resolved.Session != "" && !owners {
 		m.retainWindow(resolved.Session)
+		t.windowCounted = true
 	}
 	process, err := m.spawn(Spec{
 		File: resolved.File,
@@ -426,18 +479,27 @@ func (m *Manager) open(termID string, target protocol.TerminalTarget) {
 		Rows: target.Rows,
 	})
 	if err != nil {
-		if resolved.Session != "" {
-			m.releaseWindow(resolved.Session)
-		}
+		m.releaseViewer(termID, t)
 		m.fail(termID, fmt.Sprintf("failed to open terminal: %v", err))
 		return
 	}
+	t.pty = process
+	if owners && t.tmuxID == "" {
+		// This attach created the session (or found it created a moment ago).
+		// Its creator owns it, keyed by the `$id` tmux gave it.
+		if id := m.createdTmuxID(resolved.Session); id != "" && m.tmuxJoin(id, termID, size, passive, true) == nil {
+			t.tmuxID = id
+		} else {
+			m.retainWindow(resolved.Session)
+			t.windowCounted = true
+		}
+	}
 
-	t := &terminal{pty: process, kind: target.Kind, session: resolved.Session}
 	m.mu.Lock()
 	if m.opening[termID] != ticket {
 		m.mu.Unlock()
 		process.Kill()
+		m.releaseViewer(termID, t)
 		return
 	}
 	m.terminals[termID] = t
@@ -447,6 +509,19 @@ func (m *Manager) open(termID string, target protocol.TerminalTarget) {
 	go m.pump(termID, t)
 	m.logger.Info("Opened terminal", log.F("termId", termID), log.F("target", resolved.Label))
 	m.emit(&protocol.TerminalReady{Type: protocol.TermReady, TermID: termID, Pid: process.Pid(), TmuxID: target.TmuxID})
+	if t.tmuxID != "" {
+		m.tmuxReady(t.tmuxID, termID)
+	}
+}
+
+// releaseViewer gives back what a session pane held of its session's sizing.
+func (m *Manager) releaseViewer(termID string, t *terminal) {
+	if t.tmuxID != "" {
+		m.tmuxLeave(t.tmuxID, termID)
+	}
+	if t.windowCounted {
+		m.releaseWindow(t.session)
+	}
 }
 
 // Close tears one pane down. The pty's own exit still produces an `exit` frame,
@@ -561,9 +636,7 @@ func (m *Manager) pump(termID string, t *terminal) {
 			m.emit(&protocol.TerminalExit{Type: protocol.TermExit, TermID: termID, Code: code})
 			// Close, CloseAll and a client that ended on its own all arrive here,
 			// once the tmux client is gone.
-			if t.session != "" {
-				m.releaseWindow(t.session)
-			}
+			m.releaseViewer(termID, t)
 			return
 		}
 	}

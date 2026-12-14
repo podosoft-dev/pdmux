@@ -326,6 +326,22 @@
 					]
 				}
 			}
+		},
+		{
+			"id": "terminal-size",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "One size owner per session: a resize may take the session, a tool's viewer may be passive, and the agent reports the session's real size and who owns it.",
+			"frame": {
+				"type": "terminal",
+				"frame": {
+					"type": "size",
+					"termId": "native",
+					"cols": 132,
+					"rows": 43,
+					"owner": false
+				}
+			}
 		}
 	]
 }

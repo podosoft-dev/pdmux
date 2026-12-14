@@ -65,6 +65,8 @@
 		onScreen?: boolean;
 		/** Show each live pane's soft-keyboard helper row (a phone). */
 		keyBar?: boolean;
+		/** A software keyboard is open: panes keep their rows. See `TerminalPane`'s `keyboard`. */
+		keyboard?: boolean;
 		t?: Translate;
 		onAssign?: (index: number, anchor: HTMLElement) => void;
 		onClose?: (index: number) => void;
@@ -127,6 +129,7 @@
 		sweepMs = 30_000,
 		onScreen = true,
 		keyBar = false,
+		keyboard = false,
 		t,
 		onAssign,
 		onClose,
@@ -306,6 +309,7 @@
 			stackAnchor={stackAnchor === null || cellIndexOf(slot.id) === stackAnchor}
 			{onScreen}
 			{keyBar}
+			{keyboard}
 			slab={Boolean(slab)}
 			{solo}
 			order={Math.max(0, windowPosition(slot.id))}

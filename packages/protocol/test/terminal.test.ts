@@ -10,6 +10,8 @@ const validFrames: unknown[] = [
 	{ type: 'screen', termId: 'term-1', data: '', sequence: 2, cols: 40, rows: 12, canvasCols: 120, canvasRows: 40, x: 0, y: 0, follow: false, alternate: false, history: 12 },
 	{ type: 'session-result', termId: 'control-1', lines: ['hello'] },
 	{ type: 'session-result', termId: 'control-1', lines: [], error: 'SESSION_NOT_FOUND', screenOnly: true },
+	{ type: 'size', termId: 'term-1', cols: 120, rows: 40, owner: true },
+	{ type: 'size', termId: 'term-1', cols: 1, rows: 1, owner: false },
 	{ type: 'output', termId: 'term-1', data: 'hello' },
 	{ type: 'output', termId: 'term-1', data: 'hello', dropped: 4096 },
 	{ type: 'exit', termId: 'term-1' },
@@ -29,6 +31,11 @@ const invalidFrames: unknown[] = [
 	{ type: 'session-result', termId: 'control-1' },
 	{ type: 'screen', termId: 'term-1', data: '', sequence: -1, cols: 40, rows: 12, canvasCols: 120, canvasRows: 40, x: 0, y: 0, follow: false },
 	...['alternate', 'history'].map(key => ({ type: 'screen', termId: 'term-1', data: '', sequence: 1, cols: 40, rows: 12, canvasCols: 120, canvasRows: 40, x: 0, y: 0, follow: false, [key]: 'bad' })),
+	{ type: 'size', termId: 'term-1', cols: 120, rows: 40 },
+	{ type: 'size', termId: 'term-1', cols: 120, rows: 40, owner: 'yes' },
+	{ type: 'size', termId: 'term-1', cols: 0, rows: 40, owner: true },
+	{ type: 'size', termId: 'term-1', cols: 120, rows: 501, owner: true },
+	{ type: 'size', termId: 'term-1', cols: 1.5, rows: 40, owner: true },
 	{ type: 'output', termId: 'term-1' },
 	{ type: 'output', termId: 'term-1', data: 'hello', dropped: -1 },
 	{ type: 'exit', termId: 'term-1', code: 1.5 },
@@ -101,5 +108,31 @@ describe('reboot restore travels as an optional, additive field', () => {
 	it('[TC-PDPROTO-018] an open target carries the saved tmux id together with its name', () => {
 		const frame = { type: 'open', termId: 's12', target: { kind: 'session', backend: 'tmux', tmuxId: '$0', session: 'claude-1', cols: 80, rows: 24 } };
 		expect(terminalClientFrameSchema.parse(frame)).toMatchObject({ target: { tmuxId: '$0', session: 'claude-1' } });
+	});
+});
+
+describe('one size owner per session', () => {
+	it('[TC-PDPROTO-022] a resize may take the session, and an old resize still parses', () => {
+		const resize = { type: 'resize', termId: 't', cols: 100, rows: 30 };
+		expect(terminalClientFrameSchema.parse(resize)).not.toHaveProperty('take');
+		expect(terminalClientFrameSchema.parse({ ...resize, take: true })).toMatchObject({ take: true });
+		expect(terminalClientFrameSchema.safeParse({ ...resize, take: 'yes' }).success).toBe(false);
+	});
+
+	it('[TC-PDPROTO-022] an open may be passive, and stays a plain open without it', () => {
+		const open = { type: 'open', termId: 'mcp', target: { kind: 'session', backend: 'native', intent: 'attach', sessionId: '11111111-2222-4333-8444-555555555555', cols: 20, rows: 5 } };
+		expect(terminalClientFrameSchema.parse(open)).not.toHaveProperty('target.passive');
+		expect(terminalClientFrameSchema.parse({ ...open, target: { ...open.target, passive: true } })).toMatchObject({ target: { passive: true } });
+		expect(terminalClientFrameSchema.safeParse({ ...open, target: { ...open.target, passive: 1 } }).success).toBe(false);
+	});
+
+	it('[TC-PDPROTO-022] the size frame reads the same in both parsers', () => {
+		const frame = { type: 'size', termId: 't', cols: 132, rows: 43, owner: false };
+		const canonical = terminalServerFrameSchema.parse(frame);
+		expect(canonical).toEqual(frame);
+		expect(parseTerminalServerFrame(frame)).toEqual({ ok: true, data: canonical });
+		// Extra keys are dropped by both, so a later addition cannot fail an older reader.
+		expect(parseTerminalServerFrame({ ...frame, later: 1 })).toEqual({ ok: true, data: canonical });
+		expect(terminalServerFrameSchema.parse({ ...frame, later: 1 })).toEqual(canonical);
 	});
 });

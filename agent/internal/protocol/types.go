@@ -838,6 +838,9 @@ type TerminalTarget struct {
 	Session *string `json:"session,omitempty"`
 	Cols    int     `json:"cols"`
 	Rows    int     `json:"rows"`
+	// Passive marks a viewer no person sits at (a tool typing through a pane). It
+	// never becomes the session's size owner and never changes the session's size.
+	Passive *bool `json:"passive,omitempty"`
 }
 
 // ---------------------------------------------------------------------------

@@ -364,6 +364,10 @@
       "headerHintFocus": "Click to focus · drag to move",
       "headerHintZoom": "Click to zoom or restore · drag to move",
       "inputTarget": "Input target",
+      "size": {
+        "fit": "Fit to this screen",
+        "other": "Shown at another screen's size, {size}. This screen fits {own}."
+      },
       "more": "More pane actions",
       "retarget": "Change target",
       "shell": "shell",

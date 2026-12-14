@@ -3525,6 +3525,9 @@
               "maximum": 500,
               "type": "integer"
             },
+            "take": {
+              "type": "boolean"
+            },
             "termId": {
               "maxLength": 64,
               "minLength": 1,
@@ -3765,6 +3768,39 @@
         {
           "additionalProperties": true,
           "properties": {
+            "cols": {
+              "exclusiveMinimum": 0,
+              "maximum": 1000,
+              "type": "integer"
+            },
+            "owner": {
+              "type": "boolean"
+            },
+            "rows": {
+              "exclusiveMinimum": 0,
+              "maximum": 500,
+              "type": "integer"
+            },
+            "termId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "size",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "termId",
+            "cols",
+            "rows",
+            "owner"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
             "code": {
               "anyOf": [
                 {
@@ -3845,6 +3881,9 @@
             "shell"
           ],
           "type": "string"
+        },
+        "passive": {
+          "type": "boolean"
         },
         "rows": {
           "default": 24,

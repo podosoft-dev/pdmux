@@ -207,6 +207,43 @@
 					"e"
 				]
 			}
+		},
+		{
+			"id": "terminal-resize-take",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "One size owner per session: a resize may take the session, a tool's viewer may be passive, and the agent reports the session's real size and who owns it.",
+			"frame": {
+				"type": "terminal",
+				"frame": {
+					"type": "resize",
+					"termId": "native",
+					"cols": 100,
+					"rows": 30,
+					"take": true
+				}
+			}
+		},
+		{
+			"id": "terminal-open-passive",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "One size owner per session: a resize may take the session, a tool's viewer may be passive, and the agent reports the session's real size and who owns it.",
+			"frame": {
+				"type": "terminal",
+				"frame": {
+					"type": "open",
+					"termId": "mcp",
+					"target": {
+						"backend": "native",
+						"intent": "attach",
+						"sessionId": "11111111-2222-4333-8444-555555555555",
+						"cols": 20,
+						"rows": 5,
+						"passive": true
+					}
+				}
+			}
 		}
 	]
 }
