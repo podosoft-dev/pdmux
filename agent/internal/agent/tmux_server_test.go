@@ -223,7 +223,7 @@ func TestTmuxListUnknown(t *testing.T) {
 
 		second := newTmuxServerWatch(path, time.Now())
 		reading := collect.SessionReading{Present: true, TmuxUnknown: true}
-		tmux, _ := second.read(&reading, nil)
+		tmux, _ := second.read(&reading, nil, 0, 0)
 		if len(tmux) != 2 || *tmux[1].TmuxID != "$1" || reading.TmuxServer != server {
 			t.Fatalf("after a restart, a failed list gave %+v of server %q", tmux, reading.TmuxServer)
 		}

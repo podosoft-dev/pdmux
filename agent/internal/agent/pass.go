@@ -76,10 +76,20 @@ func (a *Agent) runHeartbeat(ctx context.Context) bool {
 // reading and the send, so a reading taken before a result is never sent after
 // it. A result that is ready meanwhile waits for that one reading, which happens
 // only when the two overlap.
+//
+// ⚠ THE SECOND READING IS CLASSIFIED LIKE THE FIRST (tmux_server.go). It goes
+// through the same reader, so a tmux list that fails there is not an empty one
+// either: the beat carries the last list read, and when a result went out after
+// that list was read, without its activity, because that activity is a reading
+// from before the result (a session with no activity ends no wait). A tmux
+// server change that only the second reading sees still holds the new server's
+// sessions back, and a change the first reading held back stays held: both
+// readings compare against the beat last SENT, which only sentBeat, after the
+// send, moves.
 func (a *Agent) sendHeartbeat(ctx context.Context, beat protocol.Heartbeat, answered uint64) (bool, []uint64) {
 	a.answerOrder.Lock()
 	defer a.answerOrder.Unlock()
-	if a.answered != answered {
+	if a.answered.Load() != answered {
 		beat.Sessions = collect.SessionsAgain(ctx, a.deps)
 	}
 	notices, ids := a.notices.take(time.Now())

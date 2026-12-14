@@ -74,10 +74,13 @@ type tmuxServerWatch struct {
 	pendingHeld bool
 	pendingSet  bool
 	// last is the last tmux list read, and lastServer its server: what a
-	// heartbeat carries while tmux does not answer. saved is the list in path.
-	last       []protocol.MuxSession
-	lastServer string
-	saved      []byte
+	// heartbeat carries while tmux does not answer. lastAnswered is how many
+	// dispatch results had been sent when that reading began. saved is the list
+	// in path.
+	last         []protocol.MuxSession
+	lastServer   string
+	lastAnswered uint64
+	saved        []byte
 	// failing is whether the last reading failed, so the log says it once.
 	failing bool
 }
@@ -101,17 +104,30 @@ func newTmuxServerWatch(path string, started time.Time) *tmuxServerWatch {
 
 // read records a tmux list that was read, or, when tmux did not answer, gives
 // the last one in its place. It reports a change between failing and answering.
-func (w *tmuxServerWatch) read(reading *collect.SessionReading, tmux []protocol.MuxSession) (_ []protocol.MuxSession, changed bool) {
+// before is how many dispatch results had been sent when this reading began,
+// and now how many have been sent as it ends.
+//
+// ⚠ A LIST GIVEN IN PLACE OF ONE IS AS OLD AS WHEN IT WAS READ. When a dispatch
+// result went out since, its sessions go without their activity: an activity
+// read before a result is never sent after it (sendHeartbeat), and a session
+// without one ends no wait, where an idle from before the prompt would.
+func (w *tmuxServerWatch) read(reading *collect.SessionReading, tmux []protocol.MuxSession, before, now uint64) (_ []protocol.MuxSession, changed bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	changed = w.failing != reading.TmuxUnknown
 	w.failing = reading.TmuxUnknown
 	if !reading.TmuxUnknown {
-		w.last, w.lastServer = append([]protocol.MuxSession(nil), tmux...), reading.TmuxServer
+		w.last, w.lastServer, w.lastAnswered = append([]protocol.MuxSession(nil), tmux...), reading.TmuxServer, before
 		return tmux, changed
 	}
 	reading.TmuxServer = w.lastServer
-	return append([]protocol.MuxSession(nil), w.last...), changed
+	replay := append([]protocol.MuxSession(nil), w.last...)
+	if now != w.lastAnswered {
+		for i := range replay {
+			replay[i].Activity = nil
+		}
+	}
+	return replay, changed
 }
 
 // carry decides what the heartbeat being built carries: the tmux sessions of
@@ -208,6 +224,7 @@ func serverStart(server string) int64 {
 // sessions are kept: their ids are never reused.
 func (a *Agent) tmuxServerSessions(inner func(context.Context) collect.SessionReading) func(context.Context) collect.SessionReading {
 	return func(ctx context.Context) collect.SessionReading {
+		before := a.answered.Load()
 		reading := inner(ctx)
 		var tmux, others []protocol.MuxSession
 		for _, session := range reading.Sessions {
@@ -217,7 +234,7 @@ func (a *Agent) tmuxServerSessions(inner func(context.Context) collect.SessionRe
 				others = append(others, session)
 			}
 		}
-		tmux, changed := a.tmuxServers.read(&reading, tmux)
+		tmux, changed := a.tmuxServers.read(&reading, tmux, before, a.answered.Load())
 		switch {
 		case changed && reading.TmuxUnknown:
 			a.logger.Warn("tmux did not answer; heartbeats carry the last tmux sessions until it does",

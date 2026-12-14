@@ -243,9 +243,11 @@ type Agent struct {
 
 	// answerOrder orders a heartbeat's sessions against dispatch results on the
 	// socket; answered counts the results sent that may have changed a session.
-	// See sendHeartbeat.
+	// See sendHeartbeat. answered moves only under answerOrder, and is atomic so
+	// the sessions reader can read it while sendHeartbeat holds that lock
+	// (tmuxServerSessions).
 	answerOrder sync.Mutex
-	answered    uint64
+	answered    atomic.Uint64
 
 	// passes tracks work started off the dispatch goroutine, so shutdown drains
 	// it instead of racing it.

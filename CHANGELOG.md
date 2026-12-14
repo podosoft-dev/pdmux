@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- A cancelled run's page lists each session the cancel did not stop (an older session engine, an
+  offline host, automated input off, a session another run held, a stop key that went unanswered),
+  with its host, a sentence saying the CLI may still be working, and a way to open that terminal.
+  Before, the run read "cancelled" while the CLI kept working, and only the run's change log said
+  why.
+- Automated input allowed in a tmux session ends with the session: the first heartbeat that no
+  longer lists it removes the permission and releases its lease, and dispatches queued for it are
+  refused (`SESSION_AUTOMATION_OFF`). tmux numbers sessions from `$0` on every server, so a
+  permission kept longer passed to an unrelated session; a replaced tmux server now shows as one
+  heartbeat without tmux sessions. A tmux that does not answer (a slow list on a host stalled in
+  swap, a refused socket) ends nothing: the agent keeps reporting the last list it read, also
+  across a restart. Native sessions are unchanged.
+- `agent.start` no longer reads the shell's rows above an inline CLI such as Claude Code as the
+  CLI's screen. A declined trust question left there made a start answer `START_WAITING` at the
+  CLI's empty prompt, and an earlier run's prompt row read as idle before the new CLI drew.
+- `agent.wait` no longer ends on a heartbeat the agent read before the run's send and delivered
+  after it. The agent reads the sessions again when a dispatch result overtakes a heartbeat being
+  collected, and the server stamps a heartbeat when its frame arrives, not after its host lookup.
+- On a touch screen, the controls of popups, the settings tabs, the host list and a host's page,
+  the workflow list, node panel and run timeline, and the phone terminal's input row are 44px
+  targets (many were 28 to 40px). Switches and checkboxes keep their look with a 44px hit area.
+- Agent 0.1.48: the agent changes above. Hosts receive it when they reconnect to an updated
+  server.
+
 ## 0.22.0
 
 - `agent.start` can start an AI CLI in plan mode: it writes a plan and asks before changing

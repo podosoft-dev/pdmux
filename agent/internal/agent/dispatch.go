@@ -693,7 +693,7 @@ func (a *Agent) handleDispatch(ctx context.Context, command protocol.AgentDispat
 	a.answerOrder.Lock()
 	defer a.answerOrder.Unlock()
 	if command.Action != "screen" {
-		a.answered++
+		a.answered.Add(1)
 	}
 	a.client.Send(&protocol.DispatchResultFrame{Result: result})
 }
@@ -703,7 +703,7 @@ func (a *Agent) handleDispatch(ctx context.Context, command protocol.AgentDispat
 func (a *Agent) answeredCount() uint64 {
 	a.answerOrder.Lock()
 	defer a.answerOrder.Unlock()
-	return a.answered
+	return a.answered.Load()
 }
 
 func (a *Agent) runDispatch(ctx context.Context, command protocol.AgentDispatch) (dispatchLook, error) {

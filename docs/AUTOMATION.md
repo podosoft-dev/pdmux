@@ -38,6 +38,9 @@ still in a state where writing is safe, and writes nothing otherwise:
   (`default`, `acceptEdits`, `bypass`). The values become words of a command line, so they are
   limited to `[A-Za-z0-9._:/@-]`. The agent waits until the CLI is ready for a prompt and
   reports `START_WAITING` when it stops to ask something first (a trust dialog, for example).
+  It judges only the CLI's own rows: the shell output above the command line it typed, which an
+  inline CLI such as Claude Code leaves on the screen, is left out until the CLI's output pushes
+  it away.
 - **Compare, then write.** The agent records the session's output and input sequence numbers and
   its foreground process group when it judges the session. The native session engine writes
   only if all three are unchanged, and checks again under its lock immediately before the bytes
@@ -160,7 +163,11 @@ requests that carry the lease id are accepted (`SESSION_LEASED` otherwise). A le
 session's input, not its screen: a screen read is accepted without the lease id, because it
 types nothing and the pane already shows the same screen to a person. That is what lets an
 approval that asks someone to answer the AI be decided over MCP with the question in view. A lease expires
-(30 minutes by default, at most 4 hours) unless renewed.
+(30 minutes by default, at most 4 hours) unless renewed. A tmux session's lease, and the permission
+that allowed automated input into it (§1), end at the first heartbeat that no longer lists the
+session: the next tmux server numbers its sessions from `$0` again, so an id names a session only
+while the host keeps reporting it. A tmux that does not answer ends nothing, because the agent
+keeps reporting the last list it read. A native session's id is never reused.
 
 If a person types into a held session, the lease is marked **intervened** and stops accepting
 dispatches (`LEASE_INTERVENED`) until its holder releases it. The pane shows this, and its menu
