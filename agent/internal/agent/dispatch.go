@@ -54,6 +54,9 @@ type dispatchLook struct {
 	pane string
 	// key names the terminal for the observer (activity.NativeKey, TmuxKey).
 	key string
+	// bypassWarningAccepted says a start pressed accept on the CLI's bypass
+	// warning before this look, whatever the look shows.
+	bypassWarningAccepted bool
 }
 
 func (l dispatchLook) state() string {
@@ -140,6 +143,16 @@ func codeOf(err error) (string, string) {
 		return "DISPATCH_FAILED", truncate(code, 512)
 	}
 	return code, ""
+}
+
+// bypassWarning is the warning the profile id describes, or nil.
+func (d dispatcher) bypassWarning(id string) *activity.Dialog {
+	for _, profile := range d.profiles {
+		if profile.ID == id {
+			return profile.BypassWarning
+		}
+	}
+	return nil
 }
 
 func (d dispatcher) launch(id string) (*activity.Launch, bool) {
@@ -481,7 +494,12 @@ func (d dispatcher) interrupt(ctx context.Context, target dispatchTarget, progra
 
 // start types a CLI's command line into an empty shell and waits until the CLI
 // asks for a prompt.
-func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, model, effort, mode, cwd string) (dispatchLook, error) {
+//
+// With acceptWarning, in a mode that asks before nothing, it answers the CLI's
+// own first-time warning about that mode (acceptDialog) when the profile's
+// BypassWarning matches the screen whole. Any other question, or a second one
+// after the warning, answers START_WAITING as before: a person decides.
+func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, model, effort, mode, cwd string, acceptWarning bool) (dispatchLook, error) {
 	launch, ok := d.launch(program)
 	if !ok {
 		return dispatchLook{}, refuse("PROGRAM_NOT_STARTABLE", "This agent does not know how to start %q", program)
@@ -514,15 +532,28 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	if err := target.write(ctx, seen, "\r", false, false); err != nil {
 		return seen, err
 	}
+	// ⚠ THE CONSENT COVERS ONE DIALOG. It is the owner's word that this workflow may
+	// start a CLI that asks before nothing, so it answers only the CLI's warning about
+	// exactly that, and only in the modes it is about.
+	var warning *activity.Dialog
+	if acceptWarning && (mode == "bypass" || mode == "planBypass") {
+		warning = d.bypassWarning(program)
+	}
+	accepted := false
+	var acceptedAt time.Time
+	finish := func(look dispatchLook, err error) (dispatchLook, error) {
+		look.bypassWarningAccepted = accepted
+		return look, err
+	}
 	began := time.Now()
 	var idleSince time.Time
 	for {
 		if err := d.wait(ctx, d.pollEvery); err != nil {
-			return seen, refuse("START_TIMEOUT", "%s did not become ready in time", program)
+			return finish(seen, refuse("START_TIMEOUT", "%s did not become ready in time", program))
 		}
 		now, err := target.look(ctx)
 		if err != nil {
-			return now, err
+			return finish(now, err)
 		}
 		seen = now
 		if now.state() != activity.StateIdle {
@@ -538,18 +569,95 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 					idleSince = time.Now()
 				}
 				if time.Since(idleSince) >= d.steadyFor {
-					return now, nil
+					return finish(now, nil)
 				}
 			case activity.StateWaiting:
+				if warning != nil {
+					_, isWarning := warning.Match(now.screen.Lines)
+					if isWarning && !accepted {
+						answered, err := d.acceptDialog(ctx, target, now, warning, program)
+						if err != nil {
+							return finish(answered, err)
+						}
+						accepted, acceptedAt, seen = true, time.Now(), answered
+						continue
+					}
+					// The CLI has not drawn over the warning it took yet.
+					if isWarning && time.Since(acceptedAt) < d.steadyFor {
+						continue
+					}
+				}
+				if accepted {
+					return finish(now, refuse("START_WAITING", "%s started, its bypass warning was accepted, and it is asking something else first", program))
+				}
 				// A folder-trust or sign-in question: the caller decides.
-				return now, refuse("START_WAITING", "%s started and is asking something first", program)
+				return finish(now, refuse("START_WAITING", "%s started and is asking something first", program))
 			}
 			continue
 		}
 		if now.state() == activity.StateShell && time.Since(began) > d.settleFor {
-			return now, refuse("START_FAILED", "The shell is back at its prompt: %s did not start", program)
+			return finish(now, refuse("START_FAILED", "The shell is back at its prompt: %s did not start", program))
 		}
 	}
+}
+
+// acceptDialog answers a dialog the profile describes with the option the caller
+// wants: it moves the cursor to the row that says so, reads the screen again, and
+// presses Enter only while that read shows the whole dialog with that row
+// selected. Anything else answers START_WAITING and sends nothing more.
+//
+// ⚠ THE ROW IS FOUND BY WHAT IT SAYS, AND CHECKED AGAIN BEFORE ENTER. The keys
+// move a cursor; what Enter then chooses is whatever is selected by then. Claude
+// Code 2.1.346 redraws a moved cursor in under 20 ms (measured in tmux on the plan
+// dialog), so the second read waits a key gap and gives the redraw up to
+// keysSettle; a read where the dialog is not the one matched ends it at once.
+func (d dispatcher) acceptDialog(ctx context.Context, target dispatchTarget, seen dispatchLook, dialog *activity.Dialog, program string) (dispatchLook, error) {
+	stop := func(look dispatchLook, why string) (dispatchLook, error) {
+		return look, refuse("START_WAITING", "%s started and is asking something first (%s)", program, why)
+	}
+	match, ok := dialog.Match(seen.screen.Lines)
+	if !ok {
+		return stop(seen, "not the warning this agent knows")
+	}
+	key, steps := "down", match.Accept-match.Selected
+	if steps < 0 {
+		key, steps = "up", -steps
+	}
+	for i := 0; i < steps; i++ {
+		if i > 0 {
+			if err := d.wait(ctx, d.keyGap); err != nil {
+				return stop(seen, "no time left to answer it")
+			}
+		}
+		if err := target.press(ctx, seen, key); err != nil {
+			return stop(seen, "the session moved before it could be answered")
+		}
+	}
+	deadline := time.Now().Add(d.keysSettle)
+	for {
+		if err := d.wait(ctx, d.keyGap); err != nil {
+			return stop(seen, "no time left to answer it")
+		}
+		now, err := target.look(ctx)
+		if err != nil {
+			return stop(seen, "the session could not be read again")
+		}
+		again, ok := dialog.Match(now.screen.Lines)
+		if !ok || now.profile() != program || now.state() != activity.StateWaiting {
+			return stop(now, "the warning changed before it was accepted")
+		}
+		if again.Selected == again.Accept {
+			seen = now
+			break
+		}
+		if !time.Now().Before(deadline) {
+			return stop(now, "the option to accept did not become the selected one")
+		}
+	}
+	if err := target.press(ctx, seen, "enter"); err != nil {
+		return stop(seen, "the session moved before it could be answered")
+	}
+	return seen, nil
 }
 
 // screenLines bounds the rows a `screen` answer carries to the contract's limits.
@@ -662,6 +770,7 @@ func dispatchResult(command protocol.AgentDispatch, seen dispatchLook, err error
 	result.CommandID = command.CommandID
 	result.Code = "ok"
 	result.Activity = seen.activity
+	result.BypassWarningAccepted = seen.bypassWarningAccepted
 	if err != nil {
 		result.Code, result.Message = codeOf(err)
 	}
@@ -762,6 +871,11 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 	defer cancel()
 	d := newDispatcher(observer.Profiles())
 	d.observer = observer
+	return d.run(ctx, target, command)
+}
+
+// run carries out one dispatch frame against a target.
+func (d dispatcher) run(ctx context.Context, target dispatchTarget, command protocol.AgentDispatch) (dispatchLook, error) {
 	switch command.Action {
 	case "screen":
 		return target.look(ctx)
@@ -772,7 +886,7 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 	case "interrupt":
 		return d.interrupt(ctx, target, deref(command.Program))
 	case "start":
-		return d.start(ctx, target, deref(command.Program), deref(command.Model), deref(command.Effort), command.PermissionMode, deref(command.Cwd))
+		return d.start(ctx, target, deref(command.Program), deref(command.Model), deref(command.Effort), command.PermissionMode, deref(command.Cwd), command.AcceptBypassWarning)
 	}
 	return dispatchLook{}, refuse("DISPATCH_UNSUPPORTED", "This agent does not know the action %q", command.Action)
 }

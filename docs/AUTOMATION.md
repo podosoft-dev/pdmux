@@ -38,6 +38,8 @@ still in a state where writing is safe, and writes nothing otherwise:
   (`default`, `acceptEdits`, `plan`, `bypass`, `planBypass`). The values become words of a
   command line, so they are limited to `[A-Za-z0-9._:/@-]`. The agent waits until the CLI is ready for a prompt and
   reports `START_WAITING` when it stops to ask something first (a trust dialog, for example).
+  The one question it may answer itself is the CLI's first-time bypass warning, for a workflow
+  whose owner allowed bypass (§5).
   It judges only the CLI's own rows: the shell output above the command line it typed, which an
   inline CLI such as Claude Code leaves on the screen, is left out until the CLI's output pushes
   it away.
@@ -86,7 +88,9 @@ What "idle", "busy" and "asking" look like on a CLI's screen, which process is t
   for the ready, busy and asking screens. The server turns it into a profile, sends the
   organization's profiles to its connected agents at once, and keeps a built-in's screen rules
   when a definition with that id leaves the patterns empty; deleting that definition restores
-  the built-in. A program with no ready pattern can be typed but never finishes a `start`, so a
+  the built-in. The built-in's `bypassWarning` (the dialog the agent may accept, §5) is kept the
+  same way. A definition with its own screen patterns has none, so its warning is left for a
+  person. A program with no ready pattern can be typed but never finishes a `start`, so a
   workflow that starts it is refused (`PROGRAM_NOT_DETECTED`).
 - **An empty model, effort or permission sends no flag.** The CLI then runs on its own default
   (its config, its account). A value the program has no flag for is refused when a workflow is
@@ -282,10 +286,32 @@ the plan and switches the session to bypass (Claude Code 2.1.346 starts it with
 same dialog is `Yes, and use auto mode`.
 
 On a host where Claude Code's bypass warning has never been accepted (`WARNING: Claude Code running
-in Bypass Permissions mode`, `❯ No, exit` / `Yes, I accept`), `start` in `bypass` or `planBypass`
-answers `needs-attention` with `START_WAITING`, the activity `waiting` from the screen, about
-0.3 seconds after the command line (measured 2026-12-14 on 2.1.346, both modes). Nothing accepts the
-warning for you; a person answers it in the terminal, or a workflow's `agent.answer` does.
+in Bypass Permissions mode`, `❯ No, exit` / `Yes, I accept`), the warning shows about 0.3 seconds
+after the command line (measured 2026-12-14 on 2.1.346, both modes). What happens next depends on
+who started the CLI:
+
+- **A route above, an MCP tool, or a person.** `start` answers `needs-attention` with
+  `START_WAITING`, the activity `waiting` from the screen. Nothing accepts the warning for you; a
+  person answers it in the terminal.
+- **A workflow whose owner allowed bypass** (`allowBypass`, [WORKFLOWS.md](WORKFLOWS.md) §6). Its
+  `agent.start` sends `acceptBypassWarning`, and an agent from 0.1.48 accepts the warning itself,
+  only when all of these hold:
+  - the mode is `bypass` or `planBypass`;
+  - the screen matches the program profile's `bypassWarning` as a whole: the text, the two
+    options in order with one cursor, and the footer, read up from the bottom of the screen to
+    the rule line that opens the dialog;
+  - the option is found by what it says (`Yes, I accept`), not by its place in the list.
+
+  The agent moves the cursor to that option and reads the screen again. It presses Enter only
+  when that read shows the same dialog with that option selected. Anything else answers
+  `START_WAITING`, and nothing more is sent: a reworded or different dialog, a cursor that did
+  not move, a person's typing, a second question after the warning. The dispatch result carries
+  `bypassWarningAccepted`: true when the agent pressed accept, even if a second question then
+  stopped the start. The step's record and the audit say so ([WORKFLOWS.md](WORKFLOWS.md) §9).
+  An older agent ignores the field and answers `START_WAITING` at the warning, as before.
+
+The server keeps `acceptBypassWarning` only on a workflow's `start` in one of those two modes. It
+drops the field from every other request, whatever the caller sent.
 
 The host list (`GET /hosts`) carries `automation: { enabled, lease, pending }` on each session a
 person has allowed.

@@ -17,6 +17,11 @@ export interface DispatchRequest {
   timeoutMs?: number;
   /** `keys`: what to press, in order, before `text`. */
   keys?: DispatchKey[];
+  /**
+   * `start`: accept the CLI's first-time warning about a mode that asks before nothing.
+   * Kept only for a workflow's start in such a mode (`SessionDispatchService.submit`).
+   */
+  acceptBypassWarning?: boolean;
 }
 
 /**
@@ -85,6 +90,10 @@ export class SessionDispatch {
   /** A `screen` dispatch's rows, kept until the row is pruned. */
   @Column({ type: "jsonb", nullable: true })
   lines!: string[] | null;
+
+  /** A `start` whose agent pressed accept on the CLI's bypass warning, whatever came after. */
+  @Column({ type: "boolean", default: false })
+  bypassWarningAccepted!: boolean;
 
   @Column({ type: "varchar", length: 8 })
   via!: "web" | "mcp" | "flow";

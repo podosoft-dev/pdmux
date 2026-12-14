@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { In, LessThan, type Repository } from "typeorm";
 
+import { asksBeforeNothing } from "@pdmux/core";
 import type { AgentDownstream, AgentTerminalAbility, DispatchResult, MuxActivity, MuxSession } from "@pdmux/protocol";
 
 import { AppException } from "../common/app-exception";
@@ -139,6 +140,9 @@ export interface DispatchRepositories {
 }
 
 type Outcome = "done" | "refused" | "failed" | "needs-attention" | "retry";
+
+/** An agent's result, or this process's own verdict, which never accepted anything. */
+type SettledResult = Omit<DispatchResult, "bypassWarningAccepted"> & Partial<Pick<DispatchResult, "bypassWarningAccepted">>;
 
 /** Nothing reached the session, and trying again later may work. */
 const RETRY_CODES = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY"]);
@@ -321,6 +325,7 @@ export class SessionDispatchService {
     const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null, readsOnly(input.action));
     if (refusal) throw refusal;
     await this.assertAgentFloor(input.organizationId, input.hostId, input.target, input.action, input.request);
+    const request = consentKept(input.action, input.request, input.caller.via);
     const row: Partial<SessionDispatch> = {
       id: input.id ?? randomUUID(),
       organizationId: input.organizationId,
@@ -329,7 +334,7 @@ export class SessionDispatchService {
       sessionKey: input.target.sessionKey,
       action: input.action,
       status: "queued",
-      request: input.request,
+      request,
       textBytes,
       leaseId: input.leaseId ?? null,
       attempts: 0,
@@ -580,7 +585,7 @@ export class SessionDispatchService {
    * An agent's answer, or this process's own verdict on a missing one. The row is moved
    * only from `sent`, so a late answer after the sweeper already decided changes nothing.
    */
-  async settle(hostId: string, result: DispatchResult): Promise<void> {
+  async settle(hostId: string, result: SettledResult): Promise<void> {
     const pending = this.timers.get(result.commandId);
     if (pending) {
       clearTimeout(pending.timer);
@@ -602,7 +607,9 @@ export class SessionDispatchService {
       return;
     }
     const status: DispatchStatus = outcome === "retry" ? "expired" : outcome;
-    await this.close(row, status, result.code, result.message || null, result.activity ?? null, row.action === "screen" ? result.lines : null, "sent");
+    // An agent older than the field never sends it: false, as before.
+    const accepted = row.action === "start" && result.bypassWarningAccepted === true;
+    await this.close(row, status, result.code, result.message || null, result.activity ?? null, row.action === "screen" ? result.lines : null, "sent", accepted);
   }
 
   /** Drops the in-process deadlines; the slots' expiry covers what they would have decided. */
@@ -762,6 +769,7 @@ export class SessionDispatchService {
     activity: MuxActivity | null = null,
     lines: string[] | null = null,
     from: DispatchStatus = "queued",
+    bypassWarningAccepted = false,
   ): Promise<void> {
     const moved = await this.repos.dispatches.update(
       { id: row.id, status: from },
@@ -771,6 +779,7 @@ export class SessionDispatchService {
         message: message ? message.slice(0, 512) : null,
         activity,
         lines,
+        bypassWarningAccepted,
         finishedAt: new Date(this.now()),
         // ⚠ THE TEXT GOES THE MOMENT IT IS NO LONGER NEEDED.
         request: withoutText(row.request),
@@ -836,8 +845,21 @@ function dispatchFrame(row: SessionDispatch, timeoutMs: number): AgentDownstream
       keys: request.keys ?? [],
       ...(request.cwd ? { cwd: request.cwd } : {}),
       timeoutMs,
+      acceptBypassWarning: request.acceptBypassWarning === true,
     },
   };
+}
+
+/**
+ * The request as recorded: the consent to accept a CLI's bypass warning stays only on a
+ * workflow's start in a mode that asks before nothing. The workflow engine sets it only
+ * under the owner's `allowBypass`; a person's start, a REST call or an MCP tool never
+ * carries it, whatever they send.
+ */
+export function consentKept(action: DispatchAction, request: DispatchRequest, via: DispatchVia): DispatchRequest {
+  if (request.acceptBypassWarning === undefined) return request;
+  const { acceptBypassWarning, ...rest } = request;
+  return acceptBypassWarning === true && action === "start" && via === "flow" && asksBeforeNothing(request.permissionMode) ? { ...rest, acceptBypassWarning } : rest;
 }
 
 function withoutText(request: DispatchRequest | null): DispatchRequest | null {

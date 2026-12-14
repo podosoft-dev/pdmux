@@ -79,6 +79,7 @@ const EXPECTED_DEFS = [
 	'agentUpstream',
 	'agentUsage',
 	'aiProfile',
+	'aiProfileDialog',
 	'aiProfileLaunch',
 	'aiProfilePermission',
 	'aiProfileRule',

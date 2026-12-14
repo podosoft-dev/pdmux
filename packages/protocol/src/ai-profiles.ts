@@ -48,6 +48,31 @@ export const aiProfileLaunchSchema = z.object({
 });
 export type AiProfileLaunch = z.infer<typeof aiProfileLaunchSchema>;
 
+/**
+ * A dialog the CLI shows at start, before its first prompt, that the agent answers for a
+ * caller only when a `start` dispatch says so (`acceptBypassWarning`). It is matched whole or
+ * not at all: anything else on the screen is a question for a person.
+ *
+ * The agent reads the screen up from its last row with text. That row must match `footer`.
+ * Above it come the option rows, one for each `options` pattern, top to bottom; the selected
+ * row starts with `cursor`. Above those come the text rows, up to the nearest row `top`
+ * matches. The text rows, trimmed and joined with one space (so a narrow pane's wrapping
+ * reads like a wide one's), must match `text`. Every pattern must match its whole row.
+ *
+ * ⚠ THE OPTION IS CHOSEN BY WHAT IT SAYS. `accept` must match exactly one option row; the agent
+ * moves the cursor there, reads the screen again, and presses Enter only if that row is
+ * still the selected one.
+ */
+export const aiProfileDialogSchema = z.object({
+	top: patternSchema,
+	text: z.string().min(1).max(2048),
+	options: z.array(patternSchema).min(2).max(8),
+	accept: patternSchema,
+	cursor: z.string().min(1).max(8),
+	footer: patternSchema,
+});
+export type AiProfileDialog = z.infer<typeof aiProfileDialogSchema>;
+
 export const aiProfileSchema = z.object({
 	/** Stable, and it travels in the heartbeat (`claude`, `codex`, …). */
 	id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
@@ -68,6 +93,11 @@ export const aiProfileSchema = z.object({
 	 * which is what every built-in profile's CLI reads as "interrupt".
 	 */
 	interrupt: z.enum(DISPATCH_KEYS).optional(),
+	/**
+	 * The warning the CLI shows the first time it starts in a mode that asks before nothing on
+	 * a host. Absent means the agent never answers it.
+	 */
+	bypassWarning: aiProfileDialogSchema.optional(),
 });
 export type AiProfile = z.infer<typeof aiProfileSchema>;
 export type AiProfileInput = z.input<typeof aiProfileSchema>;
@@ -126,6 +156,22 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 			],
 			enterDelayMs: 250,
 			paste: true,
+		},
+		// Read off Claude Code 2.1.346 in tmux at 50 and 160 columns (2026-12-14), started with
+		// `--dangerously-skip-permissions` or `--allow-dangerously-skip-permissions` on a host that
+		// had never accepted it. The options are not numbered.
+		bypassWarning: {
+			top: '^─{8,}$',
+			text:
+				'^WARNING: Claude Code running in Bypass Permissions mode ' +
+				'In Bypass Permissions mode, Claude Code will not ask for your approval before running potentially dangerous commands\\. ' +
+				'This mode should only be used in a sandboxed container/VM that has restricted internet access and can easily be restored if damaged\\. ' +
+				'By proceeding, you accept all responsibility for actions taken while running in Bypass Permissions mode\\. ' +
+				'https://code\\.claude\\.com/docs/en/security$',
+			options: ['^No, exit$', '^Yes, I accept$'],
+			accept: '^Yes, I accept$',
+			cursor: '❯',
+			footer: '^enter to confirm · esc to cancel$',
 		},
 	},
 	{

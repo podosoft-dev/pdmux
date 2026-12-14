@@ -1,0 +1,14 @@
+# cursor 0 0 Claude Code 2.1.346, 100 columns, the bypass warning at a plan-mode start with bypass on offer, 2026-12-14; the shell row above it is a generic prompt, the cursor was not recorded
+user@host:~/proj$ claude --model haiku --permission-mode plan --allow-dangerously-skip-permissions
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  WARNING: Claude Code running in Bypass Permissions mode
+  In Bypass Permissions mode, Claude Code will not ask for your approval before running
+  potentially dangerous commands.
+  This mode should only be used in a sandboxed container/VM that has restricted internet access
+  and can easily be restored if damaged.
+  By proceeding, you accept all responsibility for actions taken while running in Bypass
+  Permissions mode.
+  https://code.claude.com/docs/en/security
+  ❯ No, exit
+    Yes, I accept
+  enter to confirm · esc to cancel

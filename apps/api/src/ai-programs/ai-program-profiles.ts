@@ -71,6 +71,9 @@ export function profileOfSpec(spec: AiProgramSpec): AiProfileInput {
   const prompt = spec.promptPattern ?? (ownRules ? undefined : builtin?.prompt);
   if (prompt !== undefined) profile.prompt = prompt;
   if (!ownRules && builtin?.model !== undefined) profile.model = builtin.model;
+  // The warning is drawn by the CLI, like its screen: kept while the built-in's screen rules are.
+  // Without it the agent never accepts the warning for this program, which fails closed.
+  if (!ownRules && builtin?.bypassWarning !== undefined) profile.bypassWarning = builtin.bypassWarning;
   return profile;
 }
 

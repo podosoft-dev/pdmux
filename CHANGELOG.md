@@ -25,6 +25,11 @@
   after which it takes its `timeout` branch without choosing an answer or granting anything; with
   no such branch it fails with `APPROVAL_TIMED_OUT`. See `docs/WORKFLOWS.md` §3.7.
 
+- A workflow with `allowBypass` starts a coding CLI in `bypass` or `planBypass` with nobody at the
+  keys: on a host where the CLI never started in that mode, the start step accepts the CLI's own
+  first-time warning (only that dialog, matched whole), records it on the step and writes the
+  audit row `workflow.run.bypass-warning-accepted`. Needs agent 0.1.48; anything else stops at
+  `START_WAITING` as before, and starts from a person, REST or MCP never accept it.
 - `agent.start`, the REST and MCP start and an organization's AI program take a `planBypass`
   permission mode: the built-in Claude Code starts in plan mode, and approving the plan with the
   dialog's first choice switches the session to bypass. It needs what `bypass` needs (`allowBypass`

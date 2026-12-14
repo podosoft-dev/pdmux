@@ -105,7 +105,7 @@ fills in a form for it.
 | `trigger.webhook` | a token URL, optional HMAC signature (§6) | `{ type }`; the body is `trigger.body` |
 | `trigger.event` | something pdmux noticed: `event` with optional `program` and `minSeverity` (§3.2) | `{ type }`; the event is `trigger.event` |
 | `session.pick` | a free session (§4) and a lease on it; waits in line when none fits | `hostId`, `sessionKey`, `sessionName`, `leaseId` |
-| `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model, effort or permission sends no flag, so the CLI uses its own default. `permissionMode` is `default`, `acceptEdits`, `plan` (the CLI writes a plan and asks before changing anything), `bypass`, or `planBypass` (plan first, with bypass on offer: in this mode choice 1 of the plan dialog approves the plan and switches the session to bypass, so the CLI asks before nothing from then on; choice 2 approves it and keeps asking before each edit); a program without arguments for the mode is refused when the workflow is saved, and `plan` fails the step at once with `AGENT_TOO_OLD` on a host whose agent is older than 0.1.47, `planBypass` on one older than 0.1.48. Done when the CLI is ready for a prompt | `program`, `state`, `sentAt` |
+| `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model, effort or permission sends no flag, so the CLI uses its own default. `permissionMode` is `default`, `acceptEdits`, `plan` (the CLI writes a plan and asks before changing anything), `bypass`, or `planBypass` (plan first, with bypass on offer: in this mode choice 1 of the plan dialog approves the plan and switches the session to bypass, so the CLI asks before nothing from then on; choice 2 approves it and keeps asking before each edit); a program without arguments for the mode is refused when the workflow is saved, and `plan` fails the step at once with `AGENT_TOO_OLD` on a host whose agent is older than 0.1.47, `planBypass` on one older than 0.1.48. In `bypass` or `planBypass`, the step accepts the CLI's own first-time warning about the mode on a host that never accepted it (§3.8). Done when the CLI is ready for a prompt | `program`, `state`, `sentAt`; `bypassWarningAccepted: true` when the step accepted that warning |
 | `agent.prompt` | pastes `text` (a template, at most 4084 bytes once filled in) and submits it | `textBytes`, `sentAt` |
 | `agent.answer` | answers what the CLI asks on the session (a question with choices, a plan to approve, a permission) under the run's lease, as `agent.prompt` sends a prompt (recipes below). `choice` n (1 to 8) presses Down n−1 times and Enter; with `text`, the text is typed on that option's row and Enter follows it instead. A list of up to 4 numbers answers one question each and then presses Enter once more on the dialog's submit row; it takes no `text`, and the definition is refused (`ANSWER_TOO_MANY_KEYS`) when it would press more than 32 keys (`[8, 8, 8, 8]` is 33). `keys` presses up to 32 named keys in order (`enter`, `escape`, `tab`, `backtab`, the arrows, `space`, `backspace`, `ctrl-c`, the digits, `y`, `n`), then types `text` if the CLI still asks the same thing. A choice and keys together are refused. `submit` presses Enter after the text and is on when there is text. The agent answers `NOT_WAITING` when the CLI is not asking anything and `KEYS_NO_EFFECT` when the keys changed nothing; both fail the step. `NOT_WAITING` pressed nothing and follows the node's `retry`; `KEYS_NO_EFFECT` pressed the keys and is never retried, whatever `retry` says, nor is `KEYS_TEXT_UNWRITTEN` (the keys answered the question before the text could be typed: the keys stay pressed, the text was not written; send it in a following `agent.prompt`), and an answer that does not come back in time makes the step `needs-attention` (§5, Retries). Needs agent 0.1.47 or newer (`AGENT_TOO_OLD`). `timeoutSec` bounds the agent's wait for the CLI to move (60 s by default) | `state` (what the CLI did next), `sentAt` |
 | `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent to that session (a start, a prompt or an answer; requests to the run's other sessions on the same host do not count). It reads only what the server received from the host after that request finished: the host reports activity times in whole seconds on its own clock, so a CLI that went idle in the second of the request could otherwise pass for the answer while the new turn was still running. After an API restart the wait takes the host's next heartbeat. A turn that ended without finishing (`ended` is `interrupt`, as after Escape or a rejected plan, or `failure`) follows `interrupted` if that branch exists, and otherwise fails the step with `AGENT_TURN_INTERRUPTED` or `AGENT_TURN_FAILED`. An ending counts only when the CLI went idle at or after the run's last request to that session or, when the run sent it nothing, after the wait began: a CLI idle since an older interrupted turn reads as plain `idle`, with `ended` null. When a person typed into the session after the run last sent to it, the wait follows `intervened` if that branch exists, which lets the run send to the session again (§4), and otherwise succeeds as before; either way `humanInputAt` is in the output | `state`, `since`, `model`; `ask`, what the CLI asks as its hooks reported it (`kind`, `tool`, `text`, `path`, `questions` with their `options`, `truncated`), or null; `ended`, how its last turn ended (`stop`, `interrupt`, `failure`), or null; `humanInputAt`, when a person last typed into the session (ISO time), or null |
@@ -521,6 +521,44 @@ approval make that wait bounded and noticed:
 - A key saving over MCP or the personal API key cannot add a time limit, reminders or a `timeout`
   edge to an approval that is already there (`APPROVAL_NEEDS_PERSON`, §6): the time limit is a way
   past the approval that nobody decides.
+
+### 3.8 A coding CLI run with nobody at the keys
+
+A workflow can start Claude Code, let it plan, approve the plan into bypass and wait for the
+finished task, with no key pressed by a person. Every step below is a step of the same run, on
+the session its `session.pick` holds.
+
+1. **`session.pick`** with `want: "shell"` takes an empty shell and a lease on it.
+2. **`agent.start`** in `planBypass` (or `bypass`, to skip the plan). The definition needs
+   `allowBypass`, saved by a fleet administrator (§6). On a host where the CLI never started in
+   such a mode, Claude Code first shows its bypass warning. The step accepts it on the owner's
+   behalf: the agent accepts only that dialog, matched whole against the program profile, and only
+   its `Yes, I accept` option ([AUTOMATION.md](AUTOMATION.md) §5). Anything else it asks (a
+   folder-trust dialog in a new folder, for one), a reworded warning, or a second question after
+   the warning stops the step with `START_WAITING` for a person, as before. The step's output then has
+   `bypassWarningAccepted: true`, and one audit row records it (§9). On a host that accepted the
+   warning before, nothing is shown and nothing is recorded. The host's agent must be 0.1.48 or
+   newer; an older one stops at the warning.
+3. **`agent.prompt`** gives the task.
+4. **`agent.wait`** with a `waiting` branch. In `planBypass` the CLI writes a plan and asks to
+   approve it: the wait follows `waiting`, with the plan in `ask.text`.
+5. **In between, `agent.judge` can decide.** Its prompt can carry the plan
+   (`{{ nodes.wait.output.ask.text }}`) and its choices can be `approve` and `revise`. It runs a
+   separate, headless CLI that only reads (§3.5), so it never types into the session. On
+   `revise`, answer with `choice: 3` and send the feedback with `agent.prompt` (§3 "Answering a
+   dialog"), then wait again. Without a judge, the run approves whatever plan the CLI wrote.
+6. **`agent.answer`** with `choice: 1` approves the plan. In `planBypass` that choice also switches
+   the session to bypass, so the CLI asks before nothing for the rest of the session.
+7. **`agent.wait`** again: the CLI works through the plan and the wait ends `idle` when the turn
+   ends.
+
+Checked on Claude Code 2.1.346 on 2026-12-14, with a CLI profile that had never accepted the
+warning: the start accepted it within 0.6 seconds of its showing, `agent.answer` approved the plan, and
+the final wait ended `idle` with the task's file written, 14 seconds from the run's start with no
+key from a person. The same run with the warning already accepted showed no warning. A warning
+whose text no longer matched the profile was left alone, and the start stopped at
+`START_WAITING`. The agent's part was checked with the real CLI; the server's part (the field on
+the start, the step's record and the audit row) is covered by tests.
 
 ## 4. Choosing a session
 
@@ -1017,7 +1055,14 @@ sending it. Read each step's *Would have sent* on the run page, then turn the wo
   mode won't ask before most edits or commands` (2.1.346). Plan first then holds as far as the
   model keeps to plan mode; asked to run a command at once, it wrote a plan and asked (one run,
   2026-12-14). Where Claude Code shows its bypass warning at start (it has never been accepted
-  there), both modes answer `START_WAITING` at that warning ([AUTOMATION.md](AUTOMATION.md) §2).
+  there), the step accepts it, and that is part of what `allowBypass` allows: the owner's consent
+  covers the CLI's own first-time warning on any host the workflow starts it on (§3.8).
+- **What `allowBypass` covers, and what it does not.** It is checked when a workflow starts a CLI:
+  `agent.start` in `bypass` or `planBypass`. It is not checked when a step answers a dialog.
+  `agent.answer` presses keys in whatever session the run holds, and a session someone else
+  started in `planBypass` reaches bypass with one `choice: 1`, in a workflow without
+  `allowBypass`. Treat answering a dialog as a powerful step in any workflow: give it only
+  sessions this run started, or ones whose mode you know.
 - **A webhook's run waits for a person.** It starts `pending` with a start approval; rejecting or
   letting it expire (7 days) cancels it. An approval step's time limit (§3.7) does not apply to it. Only a fleet administrator can save a webhook workflow
   with `requireStartApproval: false`.
@@ -1099,7 +1144,9 @@ revision); continuing a run (`workflow.run.continue`: the old run, the node and 
 clean-up's end (`workflow.run.cleanup`: the run and the outcome) and a person stopping one
 (`workflow.run.cleanup.stop`); a grant attached (`lease.grant.attached`: who chose the answer,
 the run, step, host, session and the names) and its end (`lease.grant.ended`: the run, host,
-session, the names, who had decided and whether the lease was released or expired). A run a
+session, the names, who had decided and whether the lease was released or expired); each bypass
+warning a start accepted (`workflow.run.bypass-warning-accepted`: the run, the version, the node,
+the host, the program, the permission mode and `consent: "allowBypass"`; never the screen). A run a
 hand-over ended is `workflow.run.handed-over`. A dry run's start carries `dryRun: true`, and each
 write it held back is `workflow.not-sent` (the run, the step, the kind and an HTTP method), not
 `workflow.http`. A `lease can` check is not audited.

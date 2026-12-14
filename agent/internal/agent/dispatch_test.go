@@ -464,7 +464,7 @@ func TestDispatchStart(t *testing.T) {
 
 	t.Run("[TC-PDAUTO-007] start types the CLI's command line into an empty shell and waits for its prompt", func(t *testing.T) {
 		session := &scripted{looks: []dispatchLook{at("shell", ""), at("shell", ""), at("busy", "claude"), at("idle", "claude")}}
-		seen, err := quick().start(ctx, session, "claude", "opus", "high", "bypass", "~/pdmux-lab/tasklist")
+		seen, err := quick().start(ctx, session, "claude", "opus", "high", "bypass", "~/pdmux-lab/tasklist", false)
 		codeIs(t, err, "ok")
 		want := "cd -- ~/pdmux-lab/tasklist && claude --model opus --effort high --dangerously-skip-permissions|\r"
 		if strings.Join(session.writes, "|") != want || seen.state() != "idle" {
@@ -474,23 +474,23 @@ func TestDispatchStart(t *testing.T) {
 
 	t.Run("[TC-PDAUTO-007] start reports a CLI that asks first, fails to start, or is already there", func(t *testing.T) {
 		asks := &scripted{looks: []dispatchLook{at("shell", ""), at("waiting", "codex")}}
-		_, err := quick().start(ctx, asks, "codex", "", "", "default", "")
+		_, err := quick().start(ctx, asks, "codex", "", "", "default", "", false)
 		codeIs(t, err, "START_WAITING")
 
 		// Codex 0.175.0 drew its prompt, then a question about hooks covered it.
 		covered := &scripted{looks: []dispatchLook{at("shell", ""), at("shell", ""), at("idle", "codex"), at("waiting", "codex")}}
-		_, err = quick().start(ctx, covered, "codex", "", "", "default", "")
+		_, err = quick().start(ctx, covered, "codex", "", "", "default", "", false)
 		codeIs(t, err, "START_WAITING")
 
 		missing := &scripted{looks: []dispatchLook{at("shell", "")}}
-		_, err = quick().start(ctx, missing, "opencode", "", "", "default", "")
+		_, err = quick().start(ctx, missing, "opencode", "", "", "default", "", false)
 		codeIs(t, err, "START_FAILED")
 
 		running := &scripted{looks: []dispatchLook{at("idle", "claude")}}
-		_, err = quick().start(ctx, running, "claude", "", "", "default", "")
+		_, err = quick().start(ctx, running, "claude", "", "", "default", "", false)
 		codeIs(t, err, "ALREADY_RUNNING")
 		busy := &scripted{looks: []dispatchLook{at("program", "")}}
-		_, err = quick().start(ctx, busy, "claude", "", "", "default", "")
+		_, err = quick().start(ctx, busy, "claude", "", "", "default", "", false)
 		codeIs(t, err, "NOT_SHELL")
 		for _, session := range []*scripted{running, busy} {
 			if len(session.writes) != 0 {
@@ -498,9 +498,9 @@ func TestDispatchStart(t *testing.T) {
 			}
 		}
 
-		_, err = quick().start(ctx, &scripted{looks: []dispatchLook{at("shell", "")}}, "gemini", "", "", "default", "")
+		_, err = quick().start(ctx, &scripted{looks: []dispatchLook{at("shell", "")}}, "gemini", "", "", "default", "", false)
 		codeIs(t, err, "PROGRAM_NOT_STARTABLE")
-		_, err = quick().start(ctx, &scripted{looks: []dispatchLook{at("shell", "")}}, "claude", "opus;id", "", "default", "")
+		_, err = quick().start(ctx, &scripted{looks: []dispatchLook{at("shell", "")}}, "claude", "opus;id", "", "default", "", false)
 		codeIs(t, err, "LAUNCH_VALUE_INVALID")
 	})
 
@@ -509,14 +509,14 @@ func TestDispatchStart(t *testing.T) {
 		// folder-trust question, it answered START_WAITING at its empty prompt.
 		old := []string{" ❯ No, exit", "   Yes, I trust this folder", " enter to confirm · esc to cancel", "Claude Code didn't start because this folder isn't trusted.", "podo@host:~/elsewhere$"}
 		session := newInlineShell(old, "❯ ")
-		seen, err := quickObserved(session.observer).start(ctx, session, "claude", "haiku", "", "plan", "~/proj")
+		seen, err := quickObserved(session.observer).start(ctx, session, "claude", "haiku", "", "plan", "~/proj", false)
 		codeIs(t, err, "ok")
 		if seen.state() != "idle" || seen.activity.Source != "screen" {
 			t.Fatalf("ended %+v", seen.activity)
 		}
 
 		asks := newInlineShell(old, " Do you want to proceed?", " ❯ 1. Yes", " enter to confirm · esc to cancel")
-		_, err = quickObserved(asks.observer).start(ctx, asks, "claude", "haiku", "", "plan", "~/proj")
+		_, err = quickObserved(asks.observer).start(ctx, asks, "claude", "haiku", "", "plan", "~/proj", false)
 		codeIs(t, err, "START_WAITING")
 	})
 }

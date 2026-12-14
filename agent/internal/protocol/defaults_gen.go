@@ -147,6 +147,7 @@ func NewAgentDispatch() AgentDispatch {
 
 // applyDefaults writes the contract's defaults over a zero AgentDispatch.
 func (x *AgentDispatch) applyDefaults() {
+	x.AcceptBypassWarning = false
 	x.Keys = []string{}
 	x.PermissionMode = "default"
 	x.Submit = true
@@ -461,6 +462,33 @@ func (x *AiProfile) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewAiProfileDialog returns a new AiProfileDialog, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewAiProfileDialog() AiProfileDialog {
+	var value AiProfileDialog
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero AiProfileDialog.
+func (x *AiProfileDialog) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so AiProfileDialog inside a list is defaulted exactly like one at the root.
+func (x *AiProfileDialog) UnmarshalJSON(data []byte) error {
+	*x = AiProfileDialog{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain AiProfileDialog
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewAiProfileLaunch returns a new AiProfileLaunch, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero
@@ -717,6 +745,7 @@ func NewDispatchResult() DispatchResult {
 
 // applyDefaults writes the contract's defaults over a zero DispatchResult.
 func (x *DispatchResult) applyDefaults() {
+	x.BypassWarningAccepted = false
 	x.Lines = []string{}
 	x.Message = ""
 }

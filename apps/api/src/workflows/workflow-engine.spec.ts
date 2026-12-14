@@ -628,7 +628,7 @@ describe("[TC-PDFLOW-008] a workflow drives a coding CLI from an empty shell to 
     expect(h.dispatch.submits).toHaveLength(1);
     const launch = h.dispatch.submits[0];
     expect(launch?.action).toBe("start");
-    expect(launch?.request).toEqual({ program: "claude", model: "sonnet", effort: "high", permissionMode: "bypass", cwd: "~/src/tasklist" });
+    expect(launch?.request).toEqual({ program: "claude", model: "sonnet", effort: "high", permissionMode: "bypass", cwd: "~/src/tasklist", acceptBypassWarning: true });
     expect(launch?.leaseId).toBe(String(steps.get("pick")?.output?.leaseId));
     expect(steps.get("ask")).toBeUndefined();
 
@@ -737,7 +737,7 @@ describe("[TC-PDFLOW-071] an agent.start that plans first with bypass on offer",
     const h = await harness();
     (h.hosts[0] as FakeHost).agentVersion = "0.1.48-dev.2+gabc";
     await started(h, flow());
-    expect(h.dispatch.submits[0]?.request).toStrictEqual({ program: "claude", permissionMode: "planBypass" });
+    expect(h.dispatch.submits[0]?.request).toStrictEqual({ program: "claude", permissionMode: "planBypass", acceptBypassWarning: true });
   });
 
   it("refuses a run edit that sets it to somebody who may not change the fleet", async () => {
@@ -755,6 +755,102 @@ describe("[TC-PDFLOW-071] an agent.start that plans first with bypass on offer",
     const revision = (await h.run(runId)).revision;
     const node = { config: { program: "claude", permissionMode: "planBypass" } };
     expect(await codeOf(h.service.editRun(ORG, runId, { ...OWNER, canManage: false }, { revision, action: "update", nodeId: "launch", node }))).toBe("FLEET_ADMIN_REQUIRED");
+  });
+});
+
+/** A harness whose host runs an agent that knows plan then bypass (0.1.48). */
+async function current(): Promise<Harness> {
+  const h = await harness();
+  (h.hosts[0] as FakeHost).agentVersion = "0.1.48";
+  return h;
+}
+
+describe("[TC-PDFLOW-104] a start under allowBypass carries the consent to accept the CLI's warning", () => {
+  const flow = (mode: string, extra: Json = { allowBypass: true }): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", permissionMode: mode } },
+    ],
+    [["start", "pick"], ["pick", "launch"]],
+    extra,
+  );
+
+  it("[TC-PDFLOW-104] sets it for bypass and plan then bypass, and for no other mode", async () => {
+    for (const mode of ["bypass", "planBypass"]) {
+      const h = await current();
+      await started(h, flow(mode));
+      expect(h.dispatch.submits[0]?.request).toMatchObject({ permissionMode: mode, acceptBypassWarning: true });
+    }
+    for (const mode of ["default", "acceptEdits", "plan"]) {
+      const h = await current();
+      await started(h, flow(mode));
+      expect(h.dispatch.submits[0]?.request).not.toHaveProperty("acceptBypassWarning");
+      // allowBypass on the workflow does not reach a start that does not ask before nothing.
+      const without = await current();
+      await started(without, flow(mode, {}));
+      expect(without.dispatch.submits[0]?.request).not.toHaveProperty("acceptBypassWarning");
+    }
+  });
+
+  it("[TC-PDFLOW-104] sends nothing when allowBypass is missing or its owner may no longer change the fleet", async () => {
+    const h = await current();
+    expect(await codeOf(h.service.create(ORG, OWNER, flow("bypass", {})))).toBe("WORKFLOW_INVALID");
+    expect(await codeOf(h.service.create(ORG, MEMBER, flow("planBypass")))).toBe("FLEET_ADMIN_REQUIRED");
+    expect(h.dispatch.submits).toHaveLength(0);
+  });
+});
+
+describe("[TC-PDFLOW-106] an accepted warning is on the step's record and in the audit", () => {
+  const flow = (): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku", permissionMode: "planBypass" } },
+    ],
+    [["start", "pick"], ["pick", "launch"]],
+    { allowBypass: true },
+  );
+  const accepted = (h: Harness): AuditEntry[] => h.audits.filter((entry) => entry.action === "workflow.run.bypass-warning-accepted");
+
+  it("[TC-PDFLOW-106] records it on a start that ended ready, with one audit row naming the host, the program and the consent", async () => {
+    const h = await current();
+    const { workflowId, runId } = await started(h, flow());
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done", { activity: { state: "idle", source: "screen" }, bypassWarningAccepted: true });
+    expect((await h.steps(runId)).get("launch")).toMatchObject({ status: "succeeded", output: expect.objectContaining({ program: "claude", state: "idle", bypassWarningAccepted: true }) });
+    expect(accepted(h)).toEqual([
+      expect.objectContaining({
+        actorId: OWNER.id,
+        targetType: "workflow",
+        targetId: workflowId,
+        metadata: { runId, version: 1, nodeId: "launch", hostId: HOST, program: "claude", permissionMode: "planBypass", consent: "allowBypass" },
+      }),
+    ]);
+  });
+
+  it("[TC-PDFLOW-106] records it when a second question then stopped the start, and says nothing when no warning was shown", async () => {
+    const h = await current();
+    const { runId } = await started(h, flow());
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "needs-attention", { code: "START_WAITING", message: "claude started, its bypass warning was accepted, and it is asking something else first", bypassWarningAccepted: true });
+    expect((await h.run(runId)).status).toBe("needs-attention");
+    expect((await h.steps(runId)).get("launch")).toMatchObject({ status: "needs-attention", code: "START_WAITING", output: { bypassWarningAccepted: true } });
+    expect(accepted(h)).toHaveLength(1);
+
+    // A host that had accepted it before: no warning, no record, no row.
+    const seen = await current();
+    const again = await started(seen, flow());
+    await seen.finish(seen.dispatch.submits[0]?.id ?? "", "done", { activity: { state: "idle", source: "screen" }, bypassWarningAccepted: false });
+    expect((await seen.steps(again.runId)).get("launch")?.output).not.toHaveProperty("bypassWarningAccepted");
+    expect(accepted(seen)).toHaveLength(0);
+  });
+
+  it("[TC-PDFLOW-106] an agent older than the field stops at the warning as before, with nothing recorded", async () => {
+    // The row of an agent that never sent the field: the column's default.
+    const h = await current();
+    const { runId } = await started(h, flow());
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "needs-attention", { code: "START_WAITING", message: "claude started and is asking something first" });
+    const step = (await h.steps(runId)).get("launch");
+    expect(step).toMatchObject({ status: "needs-attention", code: "START_WAITING" });
+    expect(step?.output ?? {}).not.toHaveProperty("bypassWarningAccepted");
+    expect(accepted(h)).toHaveLength(0);
   });
 });
 

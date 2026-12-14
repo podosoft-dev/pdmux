@@ -13,6 +13,7 @@ import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import { Host } from "../hosts/host.entity";
 import { AddDispatchKeys1792690000000 } from "../migrations/1792690000000-AddDispatchKeys";
+import { AddDispatchBypassWarningAccepted1792760000000 } from "../migrations/1792760000000-AddDispatchBypassWarningAccepted";
 import { AutomationSlot } from "./automation-slot.entity";
 import { AutomationSlots } from "./automation-slots";
 import { SessionAutomation } from "./session-automation.entity";
@@ -491,6 +492,79 @@ describe("session dispatch records", () => {
     await h.answer(row.id, "KEYS_TEXT_UNWRITTEN", { message: "The keys answered the question before the text could be typed" });
     expect(await h.row(row.id)).toMatchObject({ status: "failed", code: "KEYS_TEXT_UNWRITTEN" });
     expect((await h.row(row.id)).request?.text).toBeUndefined();
+  });
+});
+
+describe("[TC-PDFLOW-105] the consent to accept a CLI's bypass warning reaches the agent only from a workflow", () => {
+  const consenting = (via: DispatchCaller["via"], permissionMode: "default" | "plan" | "bypass" | "planBypass", action: "start" | "send" = "start"): Parameters<SessionDispatchService["submit"]>[0] => ({
+    ...start(A),
+    action,
+    request: { program: "claude", permissionMode, acceptBypassWarning: true, ...(action === "send" ? { text: "hi" } : {}) },
+    caller: { ...caller, via },
+  });
+  const frameOf = (h: Harness, id: string) => {
+    const frame = h.frames.find((candidate) => candidate.type === "dispatch" && candidate.dispatch.commandId === id);
+    return agentDownstreamSchema.parse(frame);
+  };
+
+  it("[TC-PDFLOW-105] keeps it for a workflow's start that asks before nothing, and drops it from every other request", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    h.state.agentVersion = "0.1.48";
+    const cases: Array<[Parameters<SessionDispatchService["submit"]>[0], boolean]> = [
+      [consenting("flow", "bypass"), true],
+      [consenting("flow", "planBypass"), true],
+      [consenting("flow", "plan"), false],
+      [consenting("flow", "default"), false],
+      [consenting("web", "bypass"), false],
+      [consenting("mcp", "planBypass"), false],
+      [consenting("flow", "bypass", "send"), false],
+    ];
+    for (const [input, kept] of cases) {
+      const row = await h.service.submit(input);
+      expect([input.caller.via, input.request.permissionMode, input.action, row.request?.acceptBypassWarning]).toEqual([input.caller.via, input.request.permissionMode, input.action, kept ? true : undefined]);
+      await h.drain();
+      const frame = frameOf(h, row.id);
+      expect(frame.type === "dispatch" && frame.dispatch.acceptBypassWarning).toBe(kept);
+      await h.answer(row.id, "ok");
+    }
+  });
+
+  it("[TC-PDFLOW-105] stores the agent's answer on a start, and an older agent's silence as false", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    h.state.agentVersion = "0.1.48";
+    const accepted = await h.service.submit(consenting("flow", "planBypass"));
+    await h.drain();
+    await h.answer(accepted.id, "START_WAITING", { message: "asks something else", bypassWarningAccepted: true });
+    expect(await h.row(accepted.id)).toMatchObject({ status: "needs-attention", code: "START_WAITING", bypassWarningAccepted: true });
+
+    // An agent from before the field answers without it: the warning stops the start, as it did.
+    const older = await h.service.submit(consenting("flow", "bypass"));
+    await h.drain();
+    await h.answer(older.id, "START_WAITING", { message: "claude started and is asking something first" });
+    expect(await h.row(older.id)).toMatchObject({ status: "needs-attention", code: "START_WAITING", bypassWarningAccepted: false });
+
+    // Only a start can have accepted anything.
+    const prompt = await h.service.submit(send(A));
+    await h.drain();
+    await h.answer(prompt.id, "ok", { bypassWarningAccepted: true });
+    expect((await h.row(prompt.id)).bypassWarningAccepted).toBe(false);
+  });
+});
+
+describe("[TC-PDFLOW-107] the dispatch bypass warning migration", () => {
+  it("[TC-PDFLOW-107] adds a column that is false for every row, the entity's too, and takes it back", async () => {
+    const up: string[] = [];
+    const runner = (queries: string[]): QueryRunner => ({ query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])) }) as unknown as QueryRunner;
+    await new AddDispatchBypassWarningAccepted1792760000000().up(runner(up));
+    expect(up).toEqual([`ALTER TABLE "session_dispatches" ADD COLUMN "bypassWarningAccepted" boolean NOT NULL DEFAULT false`]);
+    // The desktop's SQLite schema comes from the entity: the same column and default.
+    const column = getMetadataArgsStorage().columns.find((entry) => entry.target === SessionDispatch && entry.propertyName === "bypassWarningAccepted");
+    expect(column?.options).toMatchObject({ type: "boolean", default: false });
+    const down: string[] = [];
+    await new AddDispatchBypassWarningAccepted1792760000000().down(runner(down));
+    expect(down).toEqual([`ALTER TABLE "session_dispatches" DROP COLUMN "bypassWarningAccepted"`]);
   });
 });
 

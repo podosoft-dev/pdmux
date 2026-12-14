@@ -1023,6 +1023,22 @@ type AiProfile struct {
 	Launch     *AiProfileLaunch `json:"launch,omitempty"`
 	// Interrupt is the key that stops a turn; absent means escape.
 	Interrupt *string `json:"interrupt,omitempty"`
+	// BypassWarning is the warning the CLI shows the first time it starts in a
+	// mode that asks before nothing; absent means the agent never answers it.
+	BypassWarning *AiProfileDialog `json:"bypassWarning,omitempty"`
+}
+
+// AiProfileDialog is a dialog the agent may answer for a caller, matched whole:
+// Footer is the last row with text, Options the rows above it top to bottom
+// (the selected one starts with Cursor), and the rows above those up to the
+// nearest Top row, joined with one space, must match Text.
+type AiProfileDialog struct {
+	Top     string   `json:"top"`
+	Text    string   `json:"text"`
+	Options []string `json:"options"`
+	Accept  string   `json:"accept"`
+	Cursor  string   `json:"cursor"`
+	Footer  string   `json:"footer"`
 }
 
 // AiProfileRule maps a line of the screen to a state; the first match wins.
@@ -1161,6 +1177,11 @@ type AgentDispatch struct {
 	Keys      []string `json:"keys"`
 	Cwd       *string  `json:"cwd,omitempty"`
 	TimeoutMs int      `json:"timeoutMs"`
+	// AcceptBypassWarning, on a start in a mode that asks before nothing, lets the
+	// agent accept the CLI's own first-time warning about that mode when the
+	// profile's BypassWarning matches the screen whole. Only a workflow whose owner
+	// allowed that mode sets it.
+	AcceptBypassWarning bool `json:"acceptBypassWarning"`
 }
 
 // DispatchResult is the outcome of one AgentDispatch: Code is "ok" or why
@@ -1171,6 +1192,9 @@ type DispatchResult struct {
 	Message   string       `json:"message"`
 	Activity  *MuxActivity `json:"activity,omitempty"`
 	Lines     []string     `json:"lines"`
+	// BypassWarningAccepted says a start pressed accept on the CLI's bypass
+	// warning, whatever came after it.
+	BypassWarningAccepted bool `json:"bypassWarningAccepted"`
 }
 
 // LocalSession is the session a local request comes from, as the agent found it

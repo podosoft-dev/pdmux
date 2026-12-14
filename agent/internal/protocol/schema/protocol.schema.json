@@ -179,6 +179,10 @@
     "agentDispatch": {
       "additionalProperties": true,
       "properties": {
+        "acceptBypassWarning": {
+          "default": false,
+          "type": "boolean"
+        },
         "action": {
           "enum": [
             "send",
@@ -1439,6 +1443,9 @@
     "aiProfile": {
       "additionalProperties": true,
       "properties": {
+        "bypassWarning": {
+          "$ref": "#/$defs/aiProfileDialog"
+        },
         "commands": {
           "default": [],
           "items": {
@@ -1525,6 +1532,55 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "aiProfileDialog": {
+      "additionalProperties": true,
+      "properties": {
+        "accept": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "cursor": {
+          "maxLength": 8,
+          "minLength": 1,
+          "type": "string"
+        },
+        "footer": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 8,
+          "minItems": 2,
+          "type": "array"
+        },
+        "text": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "type": "string"
+        },
+        "top": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "top",
+        "text",
+        "options",
+        "accept",
+        "cursor",
+        "footer"
       ],
       "type": "object"
     },
@@ -1857,6 +1913,10 @@
       "properties": {
         "activity": {
           "$ref": "#/$defs/muxActivity"
+        },
+        "bypassWarningAccepted": {
+          "default": false,
+          "type": "boolean"
         },
         "code": {
           "maxLength": 64,

@@ -1302,7 +1302,11 @@ export const LAUNCH_VALUE_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
  * - `send` pastes `text` into an AI CLI and, with `submit`, presses Enter.
  * - `start` starts `program` in an empty shell with the model, effort and permission
  *   mode given, and waits until it is ready for a prompt. `planBypass` starts it in plan
- *   mode with bypass on offer: approving the plan can switch the session to bypass.
+ *   mode with bypass on offer: approving the plan can switch the session to bypass. With
+ *   `acceptBypassWarning`, in `bypass` or `planBypass`, the agent accepts the CLI's own
+ *   first-time warning about that mode when the profile's `bypassWarning` matches the
+ *   screen whole; anything else it asks answers `START_WAITING`. An agent older than
+ *   0.1.48 ignores the field and answers `START_WAITING` at the warning.
  * - `screen` returns the session's screen as plain text.
  * - `keys` answers an AI CLI that is `waiting`: it presses `keys` in order, then types
  *   `text` (pasted where the CLI takes a paste) and, with `submit`, presses Enter. It
@@ -1337,6 +1341,12 @@ export const agentDispatchSchema = z.object({
 	/** Where `start` runs the program; absent keeps the shell's directory. */
 	cwd: z.string().min(1).max(1024).optional(),
 	timeoutMs: z.number().int().min(1_000).max(300_000).default(60_000),
+	/**
+	 * `start`: the caller holds the consent to accept the CLI's first-time warning about a
+	 * mode that asks before nothing. The server sets it only for a workflow whose owner
+	 * allowed that mode (`allowBypass`).
+	 */
+	acceptBypassWarning: z.boolean().default(false),
 });
 export type AgentDispatch = z.infer<typeof agentDispatchSchema>;
 
@@ -1353,6 +1363,11 @@ export const dispatchResultSchema = z.object({
 	activity: muxActivitySchema.optional(),
 	/** `screen`: the rows, as plain text. */
 	lines: z.array(z.string().max(2048)).max(500).default([]),
+	/**
+	 * `start`: the agent pressed accept on the CLI's bypass warning, whatever came after (a
+	 * second question still answers `START_WAITING`).
+	 */
+	bypassWarningAccepted: z.boolean().default(false),
 });
 export type DispatchResult = z.infer<typeof dispatchResultSchema>;
 

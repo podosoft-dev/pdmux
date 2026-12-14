@@ -655,8 +655,10 @@ is the wire shape.
 ```
 server -> agent   { type: 'dispatch', dispatch: { commandId, backend, sessionId?|tmuxId?, action,
                                                   text, submit, keys[], program?, model?, effort?,
-                                                  permissionMode, cwd?, timeoutMs } }
-agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, activity?, lines[] } }
+                                                  permissionMode, cwd?, timeoutMs,
+                                                  acceptBypassWarning } }
+agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, activity?, lines[],
+                                                      bypassWarningAccepted } }
 ```
 
 - `action` is `send` (paste `text`, Enter when `submit`), `start` (start `program` in an empty
@@ -673,8 +675,16 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
 - `interrupt` stops an AI CLI's turn. In state `idle` it answers `ok` and writes nothing. In
   `busy` or `waiting` it presses the profile's interrupt key (`aiProfile.interrupt`, `escape`
   when absent) and answers when the CLI is idle, or `INTERRUPT_NO_EFFECT` at `timeoutMs`.
-- `permissionMode` is `default`, `acceptEdits`, `plan` or `bypass`; `start` adds the arguments
-  the profile lists for that mode and refuses a mode the profile has none for.
+- `permissionMode` is `default`, `acceptEdits`, `plan`, `bypass` or `planBypass`; `start` adds the
+  arguments the profile lists for that mode and refuses a mode the profile has none for.
+- `acceptBypassWarning` (default `false`) lets a `start` in `bypass` or `planBypass` accept the
+  CLI's own first-time warning about the mode, when the screen matches the profile's
+  `bypassWarning` as a whole and the accept option is found by its text. The server sets it only
+  for a workflow whose owner allowed bypass ([`AUTOMATION.md`](AUTOMATION.md) §5). Anything else
+  on the screen still ends the start with `START_WAITING`. `bypassWarningAccepted` (default
+  `false`) says the agent pressed accept, also when a second question then stopped the start.
+  An agent before 0.1.48 drops the field and stops at the warning; a server before it drops the
+  result's field.
 - ⚠ **A session is named by id, never by name**: `sessionId` for native, `tmuxId` (`$3`) for
   tmux. A name can change under a running workflow; the id cannot.
 - `text` is at most 4084 UTF-8 bytes (`DISPATCH_TEXT_MAX`). `model` and `effort` become words of

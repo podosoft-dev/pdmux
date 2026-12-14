@@ -69,6 +69,9 @@ type Profile struct {
 	// Interrupt is the key (a DISPATCH_KEYS name) that stops a turn; "" means
 	// escape.
 	Interrupt string
+	// BypassWarning is the warning the CLI shows the first time it starts in a
+	// mode that asks before nothing; nil means the agent never answers it.
+	BypassWarning *Dialog
 }
 
 // Rule maps a line of the screen to a state.
@@ -157,6 +160,9 @@ func compileProfile(def protocol.AiProfile) (Profile, error) {
 		return Profile{}, err
 	}
 	if profile.Model, err = optionalPattern("model", def.Model); err != nil {
+		return Profile{}, err
+	}
+	if profile.BypassWarning, err = compileDialog(def.BypassWarning); err != nil {
 		return Profile{}, err
 	}
 	if def.Launch != nil {
