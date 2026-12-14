@@ -9,7 +9,7 @@
 import { isTriggerType, workflowFrontier, type StepState, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
-import { TIMELINE_LIMIT } from "./run-model";
+import { sessionFromOutput, TIMELINE_LIMIT, type RunSession } from "./run-model";
 import type { WorkflowRunChange, WorkflowRunView, WorkflowStepView } from "./types";
 
 type Copy = Messages["workflows"];
@@ -84,4 +84,106 @@ export function changeText(change: WorkflowRunChange, titleOf: (nodeId: string) 
     stopped: change.interrupts?.filter((entry) => entry.outcome === "ok").length ?? 0,
     unconfirmed,
   });
+}
+
+/**
+ * Why a stop's interrupt did not stop the coding CLI in a session. Each reason is one
+ * sentence in the catalogue (`runView.interrupts`), so the screen never shows the code.
+ */
+export type InterruptMiss =
+  | "engine"
+  | "agent"
+  | "offline"
+  | "automationOff"
+  | "taken"
+  | "late"
+  | "unconfirmed"
+  | "noEffect"
+  | "unclear"
+  | "failed"
+  | "gone"
+  | "noCli";
+
+/**
+ * The outcomes the engine records for an interrupt (`interruptOne` in the API's workflow
+ * engine): its own (`TIMEOUT`, `SENT_UNCONFIRMED`, `AGENT_TOO_OLD`, `HOST_OFFLINE`), the
+ * dispatch gate's refusals, and the agent's dispatch result codes. An outcome not listed
+ * here (a dispatch status, a code added later) reads as `failed`: nothing says it stopped.
+ */
+const INTERRUPT_MISSES: Readonly<Record<string, InterruptMiss>> = {
+  // The session's engine predates the stop key (an agent updated under a live session).
+  SESSION_ENGINE_UPDATE_REQUIRED: "engine",
+  AGENT_TOO_OLD: "agent",
+  HOST_DISPATCH_UNSUPPORTED: "agent",
+  KEY_UNKNOWN: "agent",
+  DISPATCH_UNSUPPORTED: "agent",
+  HOST_OFFLINE: "offline",
+  HOST_DISABLED: "offline",
+  HOST_NOT_FOUND: "offline",
+  SESSION_AUTOMATION_OFF: "automationOff",
+  AUTOMATION_DISABLED: "automationOff",
+  AUTOMATION_PAUSED: "automationOff",
+  DISPATCH_DISABLED: "automationOff",
+  SESSION_LEASED: "taken",
+  TIMEOUT: "late",
+  SENT_UNCONFIRMED: "unconfirmed",
+  INTERRUPT_NO_EFFECT: "noEffect",
+  NOT_READY: "unclear",
+  SESSION_NOT_FOUND: "gone",
+  NOT_AI_CLI: "noCli",
+};
+
+/** Misses with no turn left to stop: said, but nothing for a person to do. */
+const NOTHING_TO_STOP: ReadonlySet<InterruptMiss> = new Set(["gone", "noCli"]);
+
+/** What an interrupt's outcome says about the session: null when the CLI's turn stopped. */
+export function interruptMiss(outcome: string): InterruptMiss | null {
+  if (outcome === "ok") return null;
+  return INTERRUPT_MISSES[outcome] ?? "failed";
+}
+
+/** One session a stop did not stop, in words. */
+export interface InterruptNotice {
+  hostId: string;
+  sessionKey: string;
+  /** The session as the run's pick recorded it, so a person can open it; null if no pick names it. */
+  session: RunSession | null;
+  outcome: string;
+  miss: InterruptMiss;
+  /** The CLI may still be working there, and a person should look. */
+  needsHand: boolean;
+  text: string;
+}
+
+/**
+ * Every session a person's stop tried to interrupt and did not stop, each in one sentence:
+ * which session, that its coding CLI may still be working, and what to do about it. The
+ * session is named as the run's `session.pick` recorded it; without one, by its key.
+ *
+ * ⚠ A CANCEL ANSWERS BEFORE ITS INTERRUPTS DO. They are recorded on the run as a change
+ * when each session answered (up to the engine's bound), and the page re-reads the run on
+ * the fleet stream's `workflows.changed`, so this is read from the run, not the cancel's response.
+ */
+export function interruptNotices(changes: readonly WorkflowRunChange[], steps: readonly WorkflowStepView[], copy: Copy): InterruptNotice[] {
+  const words = copy.runView.interrupts as Record<InterruptMiss | "where", string>;
+  const picked = steps.flatMap((step) => (step.nodeType === "session.pick" ? (sessionFromOutput(step.output) ?? []) : []));
+  const out: InterruptNotice[] = [];
+  for (const change of changes) {
+    for (const entry of change.interrupts ?? []) {
+      const miss = interruptMiss(entry.outcome);
+      if (!miss) continue;
+      const session = picked.findLast((candidate) => candidate.hostId === entry.hostId && candidate.sessionKey === entry.sessionKey) ?? null;
+      const where = session ? fmt(words.where, { session: session.sessionName, host: session.hostLabel }) : entry.sessionKey;
+      out.push({
+        hostId: entry.hostId,
+        sessionKey: entry.sessionKey,
+        session,
+        outcome: entry.outcome,
+        miss,
+        needsHand: !NOTHING_TO_STOP.has(miss),
+        text: fmt(words[miss], { session: where }),
+      });
+    }
+  }
+  return out;
 }

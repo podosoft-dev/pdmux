@@ -5,7 +5,7 @@ import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import type { Messages } from "../src/lib/i18n/messages";
 import { toFlowNodes } from "../src/lib/workflows/canvas-model";
 import { indexIssues } from "../src/lib/workflows/graph";
-import { changedNodes, changeText, editableNodes, recoverableStep, timelineEvents } from "../src/lib/workflows/run-changes";
+import { changedNodes, changeText, editableNodes, interruptMiss, interruptNotices, recoverableStep, timelineEvents, type InterruptMiss } from "../src/lib/workflows/run-changes";
 import type { WorkflowRunChange, WorkflowStepView } from "../src/lib/workflows/types";
 
 const at = { x: 0, y: 0 };
@@ -127,5 +127,86 @@ describe("[TC-PDFLOW-061] a cancel that interrupted the AI CLIs, in the timeline
     // Not "the programs this run started": the engine stops the turn in each session it still holds.
     expect(english.workflows.runView.cancelInterrupt).not.toMatch(/started/);
     expect(english.workflows.settings.onCancelHelp).toMatch(/each session the run still holds/);
+  });
+});
+
+describe("[TC-PDFLOW-068] a cancel's interrupt that did not stop a session, in words", () => {
+  const HOST = "11111111-1111-4111-8111-111111111111";
+  const pick = step("pick", "succeeded", {
+    nodeType: "session.pick",
+    output: { hostId: HOST, hostLabel: "build-1", backend: "native", sessionKey: "n-7", sessionName: "claude-work" },
+  });
+  const cancel = (outcomes: Array<[string, string]>): WorkflowRunChange => ({
+    at: iso(9), byId: "u", byName: "Ada", action: "cancel", revision: 6,
+    interrupts: outcomes.map(([sessionKey, outcome]) => ({ hostId: HOST, sessionKey, outcome })),
+  });
+
+  it("reads every outcome the engine records: a stop is no notice, and a code it does not know is not a stop", () => {
+    const expected: Record<string, InterruptMiss | null> = {
+      ok: null,
+      SESSION_ENGINE_UPDATE_REQUIRED: "engine",
+      AGENT_TOO_OLD: "agent",
+      HOST_DISPATCH_UNSUPPORTED: "agent",
+      KEY_UNKNOWN: "agent",
+      DISPATCH_UNSUPPORTED: "agent",
+      HOST_OFFLINE: "offline",
+      HOST_DISABLED: "offline",
+      HOST_NOT_FOUND: "offline",
+      SESSION_AUTOMATION_OFF: "automationOff",
+      AUTOMATION_DISABLED: "automationOff",
+      AUTOMATION_PAUSED: "automationOff",
+      DISPATCH_DISABLED: "automationOff",
+      SESSION_LEASED: "taken",
+      TIMEOUT: "late",
+      SENT_UNCONFIRMED: "unconfirmed",
+      INTERRUPT_NO_EFFECT: "noEffect",
+      NOT_READY: "unclear",
+      SESSION_NOT_FOUND: "gone",
+      NOT_AI_CLI: "noCli",
+      // The agent's catch-all codes and a dispatch status recorded as the outcome.
+      DISPATCH_FAILED: "failed",
+      DISPATCH_TIMEOUT: "failed",
+      AGENT_BUSY: "failed",
+      failed: "failed",
+      A_CODE_ADDED_LATER: "failed",
+    };
+    expect(Object.fromEntries(Object.keys(expected).map((outcome) => [outcome, interruptMiss(outcome)]))).toEqual(expected);
+  });
+
+  it("names the session a cancel left running under an older engine, says its CLI may still be working, and where to stop it", () => {
+    const notices = interruptNotices([cancel([["n-1", "ok"], ["n-7", "SESSION_ENGINE_UPDATE_REQUIRED"]])], [pick], copy);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ hostId: HOST, sessionKey: "n-7", miss: "engine", needsHand: true, session: { sessionName: "claude-work", hostLabel: "build-1", backend: "native" } });
+    expect(notices[0]?.text).toBe(
+      "The coding CLI in claude-work on build-1 was not stopped and may still be working: that session runs in an older session engine, which cannot take the stop key. Open that terminal and stop it there.",
+    );
+  });
+
+  it("asks for a hand only where a turn may go on, and says the rest plainly", () => {
+    const notices = interruptNotices([cancel([["n-7", "SESSION_NOT_FOUND"], ["n-8", "NOT_AI_CLI"], ["n-9", "HOST_OFFLINE"]])], [pick], copy);
+    expect(notices.map((notice) => [notice.miss, notice.needsHand])).toEqual([["gone", false], ["noCli", false], ["offline", true]]);
+    // No pick named n-9: it is named by its key, and there is no session to open.
+    expect(notices[2]?.session).toBeNull();
+    expect(notices[2]?.text).toContain("in n-9 was not stopped");
+    expect(interruptNotices([cancel([["n-7", "ok"]])], [pick], copy)).toEqual([]);
+    expect(interruptNotices([], [pick], copy)).toEqual([]);
+  });
+
+  it("says every reason as a sentence in both languages: no code, no placeholder left, the program named as the editor does", () => {
+    const outcomes = ["SESSION_ENGINE_UPDATE_REQUIRED", "AGENT_TOO_OLD", "HOST_OFFLINE", "SESSION_AUTOMATION_OFF", "SESSION_LEASED", "TIMEOUT", "SENT_UNCONFIRMED", "INTERRUPT_NO_EFFECT", "NOT_READY", "DISPATCH_FAILED", "SESSION_NOT_FOUND", "NOT_AI_CLI"];
+    for (const catalog of [english, korean]) {
+      const words = catalog.workflows as unknown as Messages["workflows"];
+      const notices = interruptNotices([cancel(outcomes.map((outcome) => ["n-7", outcome]))], [pick], words);
+      // One sentence for each reason: twelve outcomes, twelve different texts.
+      expect(new Set(notices.map((notice) => notice.miss)).size).toBe(12);
+      expect(new Set(notices.map((notice) => notice.text)).size).toBe(12);
+      const program = words.editor.groups.agent.toLowerCase();
+      for (const notice of notices) {
+        expect(notice.text, notice.text).not.toMatch(/\{|\}|[A-Z]{2,}_[A-Z]/);
+        expect(notice.text, notice.text).toContain("claude-work");
+        expect(notice.text, notice.text).toContain("build-1");
+        if (notice.miss !== "gone") expect(notice.text.toLowerCase(), notice.text).toContain(program);
+      }
+    }
   });
 });

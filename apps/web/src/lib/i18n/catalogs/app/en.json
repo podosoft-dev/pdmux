@@ -2400,6 +2400,22 @@
         "cancel": "{name} cancelled the run and stopped the coding CLI's work in {stopped} of {sessions} sessions",
         "cancelUnconfirmed": "{name} cancelled the run and stopped the coding CLI's work in {stopped} of {sessions} sessions; {unconfirmed} did not answer in time and may still stop"
       },
+      "interrupts": {
+        "title": "What the cancel did not stop",
+        "where": "{session} on {host}",
+        "engine": "The coding CLI in {session} was not stopped and may still be working: that session runs in an older session engine, which cannot take the stop key. Open that terminal and stop it there.",
+        "agent": "The coding CLI in {session} was not stopped and may still be working: the agent on that host is too old to send the stop key. Open that terminal and stop it there.",
+        "offline": "The coding CLI in {session} was not stopped and may still be working: pdmux could not reach that host. When the host is back, open that terminal and stop it there.",
+        "automationOff": "The coding CLI in {session} was not stopped and may still be working: automated input is off for that session, so no stop key was sent. Open that terminal and stop it there.",
+        "taken": "The coding CLI in {session} was not stopped and may still be working: another run or tool had taken that session, so no stop key was sent. Open that terminal to check.",
+        "late": "The coding CLI in {session} was not stopped and may still be working: the stop key could not be sent in time. Open that terminal and stop it there.",
+        "unconfirmed": "The coding CLI in {session} may still be working: the stop key was sent, but no answer came in time. Open that terminal to check.",
+        "noEffect": "The coding CLI in {session} is still working: it did not stop after the stop key. Open that terminal and stop it there.",
+        "unclear": "pdmux could not tell whether the coding CLI in {session} was working, so no stop key was sent. Open that terminal to check.",
+        "failed": "The coding CLI in {session} was not stopped and may still be working: the stop key could not be delivered. Open that terminal and stop it there.",
+        "gone": "{session} was gone, so there was nothing to stop.",
+        "noCli": "No coding CLI was working in {session}, so nothing was stopped."
+      },
       "graphLarge": "Enlarge",
       "graphSmall": "Shrink"
     },

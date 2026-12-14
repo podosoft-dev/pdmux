@@ -49,12 +49,13 @@
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
   import NodePanel from "#lib/workflows/components/node-panel.svelte";
   import { nodeTitle } from "#lib/workflows/node-form.js";
-  import { changedNodes, editableNodes, recoverableStep } from "#lib/workflows/run-changes.js";
+  import { changedNodes, editableNodes, interruptNotices, recoverableStep } from "#lib/workflows/run-changes.js";
   import type { NodeRunMark } from "#lib/workflows/canvas-model.js";
   import ApprovalCard from "#lib/workflows/components/approval-card.svelte";
   import RunStatus from "#lib/workflows/components/run-status.svelte";
   import RunStepDetail from "#lib/workflows/components/run-step-detail.svelte";
   import RunTimeline from "#lib/workflows/components/run-timeline.svelte";
+  import SessionActions from "#lib/workflows/components/session-actions.svelte";
   import WorkflowCanvas from "#lib/workflows/components/workflow-canvas.svelte";
   import { indexIssues } from "#lib/workflows/graph.js";
   import { approvalOfStep, currentSteps, formatElapsed, isRunActive, latestSteps, nodeStates, runElapsedMs, sessionOfNode } from "#lib/workflows/run-model.js";
@@ -124,6 +125,8 @@
   const focusSession = $derived(definition && focusNode ? sessionOfNode(definition, run.steps, focusNode) : null);
   const waiting = $derived(run.steps.flatMap((step) => approvalOfStep(step, run) ?? []));
   const changed = $derived(changedNodes(run.changes ?? []));
+  // Sessions a cancel tried to interrupt and did not stop: their CLI may still be working.
+  const notStopped = $derived(interruptNotices(run.changes ?? [], run.steps, copy));
   const marks = $derived.by(() => {
     const states = nodeStates(run.steps, now);
     const out = new Map<string, NodeRunMark>();
@@ -332,6 +335,21 @@
         <p class={["shrink-0 text-sm", run.status === "failed" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-run-message">
           {runFailure.text}{#if runFailure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{runFailure.detail}</span>{/if}
         </p>
+      {/if}
+      <!--
+        A cancel answers before its interrupts do; each session's answer lands on the run as a
+        change, and the fleet stream makes this page read it. One that did not stop the coding
+        CLI says so here, with the ways to reach that session.
+      -->
+      {#if notStopped.length > 0}
+        <section class="bg-card grid min-w-0 shrink-0 gap-3 rounded-lg border p-3" aria-label={copy.runView.interrupts.title} data-testid="workflow-run-interrupts">
+          {#each notStopped as notice, index (`${notice.hostId}/${notice.sessionKey}/${index}`)}
+            <div class="grid min-w-0 gap-2" data-testid="workflow-run-interrupt" data-miss={notice.miss} data-host-id={notice.hostId} data-session-key={notice.sessionKey}>
+              <p class={["text-sm break-words", notice.needsHand ? "text-status-warning" : "text-muted-foreground"]} data-testid="workflow-run-interrupt-text">{notice.text}</p>
+              {#if notice.needsHand && notice.session}<SessionActions session={notice.session} />{/if}
+            </div>
+          {/each}
+        </section>
       {/if}
 
       {#if waiting.length > 0}

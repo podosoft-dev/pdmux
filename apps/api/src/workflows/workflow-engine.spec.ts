@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it as bunIt, setDefaultTimeout, spyOn } from "bun:test";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -32,6 +32,12 @@ import { nodeActs, stepActs } from "./run-acts";
 import { readVerdict } from "./judge";
 import realJudgeResult from "./fixtures/judge-result.json";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
+
+// 20 s per test and hook, not bun's 5 s. The pre-push unit step runs every workspace at once,
+// and a starved run took this file's 0.45 s TC-PDFLOW-009 past 5 s on 2026-12-13. It is set
+// here because nothing wider works in bun 1.4.4: bunfig ignores a timeout, a preload's
+// `setDefaultTimeout` holds for the first test file only, and the `test` script is managed.
+setDefaultTimeout(20_000);
 
 const ORG = "personal:owner";
 const OWNER: WorkflowActor = { id: "owner", name: "Owner", canManage: true };
@@ -225,7 +231,36 @@ interface Harness {
 
 const harnesses: Harness[] = [];
 
+/**
+ * The body of the test now running, settled either way.
+ *
+ * ⚠ WHEN A TEST TIMES OUT, BUN RUNS `afterEach` WHILE ITS BODY IS STILL RUNNING. The teardown
+ * then closed the harness's database under it, and the body's next query failed with
+ * "Cannot use a closed database", printed as an unhandled error between tests before the
+ * timeout itself. That second error reads as another test's work outliving its database; it
+ * was the slow test's own (TC-PDFLOW-009, starved past 5 s in a pre-push run, 2026-12-13).
+ * So the teardown lets a body still running finish first, for a bounded time.
+ */
+let running: Promise<void> | null = null;
+/** How long a teardown waits for a body still running; well inside the hook's own time limit. */
+const TEARDOWN_WAIT_MS = 3_000;
+
+function it(name: string, body: () => unknown, timeout?: number): void {
+  bunIt(name, () => {
+    const run = (async () => body())();
+    running = run.then(() => undefined, () => undefined);
+    return run;
+  }, timeout);
+}
+
 afterEach(async () => {
+  const body = running;
+  running = null;
+  if (body) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([body, new Promise<void>((resolve) => { timer = setTimeout(resolve, TEARDOWN_WAIT_MS); })]);
+    clearTimeout(timer);
+  }
   for (const harness of harnesses.splice(0)) {
     await harness.db.destroy();
     await rm(harness.root, { recursive: true, force: true });

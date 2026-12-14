@@ -212,6 +212,89 @@ test("[TC-PDFLOW-051] the graph card of a failed two-node run shows the failed n
   });
 });
 
+/** The session the cancel's interrupt did not stop, as the run's pick would have recorded it. */
+const HELD = { hostId: "00000000-0000-4000-8000-0000000c0de1", hostLabel: "build-1", backend: "native", sessionKey: "native-claude-work", sessionName: "claude-work" };
+
+/**
+ * A cancel that could not stop a session's coding CLI is said on the run's screen, in a
+ * sentence that names the session, with the ways to open it (2026-12-13: an engine an older
+ * agent started refused the interrupt; the run read "cancelled" and nothing else said so).
+ *
+ * ⚠ MOCKED: a run holding a real CLI on an old engine is not something this stack can make.
+ * The run is real and is really cancelled; the browser's reads of it after the cancel carry
+ * the pick and the interrupt's outcome as the engine records them. The first paint is the
+ * server's and has neither, so the notice appearing is the page reading the run again.
+ */
+async function expectInterruptNotice(page: Page, runId: string, width: number): Promise<void> {
+  await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as { run: { status: string; revision?: number; steps: Array<Record<string, unknown>>; changes?: Array<Record<string, unknown>> } };
+    if (body.run.status === "cancelled") {
+      const at = new Date().toISOString();
+      body.run.steps.push({
+        id: "mock-pick", nodeId: "pick", nodeType: "session.pick", status: "succeeded", attempt: 1, branch: "success", code: null, message: null,
+        output: HELD, hostId: HELD.hostId, waitingFor: null, deadlineAt: null, decision: null, started: true, createdAt: at, startedAt: at, finishedAt: at,
+      });
+      const interrupts = [{ hostId: HELD.hostId, sessionKey: HELD.sessionKey, outcome: "SESSION_ENGINE_UPDATE_REQUIRED" }];
+      const changes = body.run.changes ?? [];
+      const cancel = changes.find((change) => change.action === "cancel");
+      if (cancel) cancel.interrupts = interrupts;
+      else changes.push({ at, byId: "mock", byName: "mock", action: "cancel", revision: body.run.revision ?? 1, interrupts });
+      body.run.changes = changes;
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await ready(page, `/workflows/runs/${runId}`);
+  await expect(page.getByTestId("workflow-run-interrupts")).toHaveCount(0);
+  await page.getByTestId("workflow-run-cancel").click();
+  await page.getByTestId("workflow-run-cancel-confirm-confirm").click();
+  await expect(page.getByTestId("workflow-run-page")).toHaveAttribute("data-status", "cancelled", { timeout: 15_000 });
+
+  const notice = page.getByTestId("workflow-run-interrupt");
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveAttribute("data-miss", "engine");
+  const text = page.getByTestId("workflow-run-interrupt-text");
+  // A sentence that names the session and its host, never the engine's code. The names are
+  // data, so this holds in either language the account reads.
+  await expect(text).toContainText(HELD.sessionName);
+  await expect(text).toContainText(HELD.hostLabel);
+  expect(await text.innerText()).not.toMatch(/[A-Z]{2,}_[A-Z]|[{}]/);
+  await expect(notice.getByTestId("workflow-session-actions")).toHaveAttribute("data-session", HELD.sessionName);
+
+  await text.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath(`interrupt-${width}.png`) });
+  const box = await rects(page, { ...RUN, notice: '[data-testid="workflow-run-interrupts"]', text: '[data-testid="workflow-run-interrupt-text"]' });
+  expect(box.notice, "the notice has no box").not.toBeNull();
+  expect(box.text, "the notice's sentence has no box").not.toBeNull();
+  expect(box.text!.width).toBeGreaterThan(0);
+  expect(box.text!.height).toBeGreaterThan(0);
+  // Inside the run's main column and the screen, above the timeline.
+  expect(box.notice!.left).toBeGreaterThanOrEqual(box.main!.left - 0.5);
+  expect(box.notice!.right).toBeLessThanOrEqual(box.main!.right + 0.5);
+  expect(box.notice!.right).toBeLessThanOrEqual(width);
+  expect(box.text!.left).toBeGreaterThanOrEqual(box.notice!.left);
+  expect(box.text!.right).toBeLessThanOrEqual(box.notice!.right);
+  expect(box.notice!.bottom).toBeLessThanOrEqual(box.timeline!.top);
+  const seen = await page.getByTestId("workflow-run-interrupt-text").evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return { scrollWidth: element.scrollWidth, clientWidth: element.clientWidth, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, covered: !(hit && element.contains(hit)) };
+  });
+  // Not cut: the sentence fits its own box and nothing is drawn over it.
+  expect(seen.scrollWidth, "the sentence is cut on the right").toBeLessThanOrEqual(seen.clientWidth + 1);
+  expect(seen.scrollHeight, "the sentence is cut at the bottom").toBeLessThanOrEqual(seen.clientHeight + 1);
+  expect(seen.covered, "something is drawn over the sentence").toBe(false);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+}
+
+test("[TC-PDFLOW-067] a cancel that could not stop a session's CLI says so on the run, naming the session", { tag: "@exclusive" }, async ({ page, request }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await withWaitingRun(request, (runId) => expectInterruptNotice(page, runId, 1440));
+});
+
 test.describe("on a phone", () => {
   const { defaultBrowserType: _engine, ...iphone } = devices["iPhone 13"];
   void _engine;
@@ -251,5 +334,10 @@ test.describe("on a phone", () => {
       await page.screenshot({ path: test.info().outputPath("failed-390.png") });
       expect(inside(seen.card, seen.frame), `the failed node is not in the graph card: ${JSON.stringify(seen)}`).toBe(true);
     });
+  });
+
+  test("[TC-PDFLOW-067] on a phone a cancel that could not stop a session's CLI says so on the run", { tag: "@exclusive" }, async ({ page, request }) => {
+    test.setTimeout(90_000);
+    await withWaitingRun(request, (runId) => expectInterruptNotice(page, runId, 390));
   });
 });
