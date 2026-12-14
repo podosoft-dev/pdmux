@@ -569,6 +569,10 @@
 	flex: none;
 	min-width: 44px;
 	min-height: 44px;
+	/* Centred by flex like the keys below: the put button's icon is a block (3px off centre). */
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	padding: 0 10px;
 	border: 1px solid var(--pdmux-line);
 	border-radius: 6px;
@@ -610,6 +614,12 @@
 .pdmux-key {
 	flex: 1;
 	min-width: 0;
+	/* ⚠ CENTRED BY FLEX, NOT BY TEXT-ALIGN. The app's preflight makes an `svg` a block, and a
+	   button's text-align does not move a block: every icon key drew its arrow 1px from its left
+	   edge (13px off centre at 390px) while the text keys were centred (2026-12-14). */
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	/* 44px tall. The width is the row's: eight cells share 320px at 35px each, which is why a set
 	   holds at most five keys (`HELPER_KEY_SETS` in `@pdmux/core`). */
 	min-height: 44px;
@@ -699,6 +709,19 @@
 @media (max-height: 480px) and (pointer: coarse) {
 	.pdmux-tab {
 		min-height: 44px;
+	}
+}
+
+/* The Home tab's count sits on its icon's top-right corner (the app places it absolutely). In a
+   single-line tab the label is beside the icon, and the part of the count that hangs past the icon
+   covered the label's first letters: "99+" over "Ho" by 17px, a one-digit count by 6px (844x390,
+   2026-12-14). Here the count joins the line instead: the same corner, 12px along the icon and 6px
+   up, and the label moves over by what hangs out. */
+@media (max-height: 480px) {
+	.pdmux-tab-count {
+		position: relative;
+		left: auto;
+		margin-left: -4px;
 	}
 }
 

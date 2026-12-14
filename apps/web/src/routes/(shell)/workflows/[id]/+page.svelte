@@ -353,10 +353,15 @@
 </Tabs.Root>
 </div>
 
+<!-- ⚠ ON TOUCH THE HIT AREA IS 44px, AND IT REACHES DOWN, NOT UP. The tab is drawn 34px so the
+     canvas starts at 80px (TC-PDFLOW-043). Above it are back, save and more, each 44px from the
+     top of the screen, so the area starts on the row's top border (-1px) and runs 44px down into
+     the canvas's top-2 margin: it ends where the phone notices start and 3px above the canvas
+     tools. `tap-area` grows both ways and would cover 4px of back and save. -->
 {#snippet tabTrigger(value: string, Icon: typeof PenLineIcon, label: string, flagged: boolean)}
   <Tabs.Trigger
     {value}
-    class="text-muted-foreground data-[state=active]:text-foreground data-[state=active]:border-foreground h-full flex-none rounded-none border-0 border-b-2 border-transparent px-0 text-ui data-[state=active]:bg-transparent data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent"
+    class="text-muted-foreground data-[state=active]:text-foreground data-[state=active]:border-foreground h-full flex-none rounded-none border-0 border-b-2 border-transparent px-0 text-ui data-[state=active]:bg-transparent data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent pointer-coarse:relative pointer-coarse:z-10 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-top-px pointer-coarse:after:h-11"
     data-testid={`workflow-tab-${value}`}
   >
     <Icon aria-hidden="true" />{label}

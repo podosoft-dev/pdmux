@@ -16,10 +16,13 @@ import { openSettings } from "../helpers/shell";
  * settings' fields 32px and switches 32x18.
  *
  * NOT ASSERTED, and why: PodoKit's managed DataTable head (26px), pagination (32px), page header's
- * back link (32px) and account page, which PodoKit sizes (reported 2026-12-14); the workflow
- * editor's tabs (34px, the canvas must start by 80px, `[TC-PDFLOW-043]`); the canvas's edge buttons,
- * which scale with its zoom; Svelte Flow's handles and attribution. The node panel's help button
- * reached 8px into the field below it (hit 44x36) until its row grew on touch.
+ * back link (32px) and account page, which PodoKit sizes (reported 2026-12-14); the canvas's edge
+ * buttons, which scale with its zoom; Svelte Flow's handles and attribution. The node panel's help
+ * button reached 8px into the field below it (hit 44x36) until its row grew on touch.
+ *
+ * The workflow editor's tabs are drawn 34px (the canvas starts by 80px, `[TC-PDFLOW-043]`) and are
+ * pressed in 44px that reach down into the canvas's top margin, never up into the header's back,
+ * save and more: `[TC-PDFLOW-070]` measures both, and that no two areas cross.
  * Engine: this project's Chromium with Pixel 7's touch and coarse pointer.
  */
 
@@ -121,6 +124,76 @@ async function expectFingertips(page: Page, scope: Locator, label: string, atLea
   expect(small, `${label}: under 44px on touch`).toEqual([]);
 }
 
+interface EditorTabs { drawn: string[]; small: string[]; overlaps: string[]; measured: number }
+
+/**
+ * The editor's tabs and the controls around them: a tab's drawn height, every one's pressable area
+ * (walked from its centre), and where two of those areas cross. An area is the border box, grown by
+ * an `::after` that reaches past it.
+ */
+async function editorTabs(page: Page): Promise<EditorTabs> {
+  return page.evaluate((min) => {
+    const near = ["workflow-back", "workflow-save", "workflow-more", "workflow-add-node", "workflow-tidy", "workflow-problems"];
+    const shown = (el: HTMLElement | null): el is HTMLElement => el !== null && el.getClientRects().length > 0;
+    const tabs = [...document.querySelectorAll<HTMLElement>("[data-testid^='workflow-tab-']")].filter(shown);
+    const others = near.map((id) => document.querySelector<HTMLElement>(`[data-testid='${id}']`)).filter(shown);
+    const name = (el: HTMLElement): string => el.dataset.testid ?? el.tagName;
+    const area = (el: HTMLElement): { l: number; t: number; r: number; b: number } => {
+      const box = el.getBoundingClientRect();
+      const out = { l: box.left, t: box.top, r: box.right, b: box.bottom };
+      const after = getComputedStyle(el, "::after");
+      const own = getComputedStyle(el);
+      if (after.content === "none" || after.position !== "absolute" || own.position === "static") return out;
+      const px = (value: string): number => (value.endsWith("px") ? parseFloat(value) : NaN);
+      const edges = [
+        box.left + parseFloat(own.borderLeftWidth) + px(after.left),
+        box.top + parseFloat(own.borderTopWidth) + px(after.top),
+        box.right - parseFloat(own.borderRightWidth) - px(after.right),
+        box.bottom - parseFloat(own.borderBottomWidth) - px(after.bottom),
+      ];
+      if (!edges.every(Number.isFinite)) return out;
+      return { l: Math.min(out.l, edges[0]!), t: Math.min(out.t, edges[1]!), r: Math.max(out.r, edges[2]!), b: Math.max(out.b, edges[3]!) };
+    };
+    const hit = (el: HTMLElement): string => {
+      // A disabled shadcn button (save, with nothing to save) takes no pointer events: lend it them.
+      const lent = getComputedStyle(el).pointerEvents === "none";
+      if (lent) el.style.pointerEvents = "auto";
+      const b = el.getBoundingClientRect();
+      const cx = b.left + b.width / 2;
+      const cy = b.top + b.height / 2;
+      const lands = (x: number, y: number): boolean => {
+        const at = document.elementFromPoint(x, y);
+        return at !== null && (at === el || el.contains(at));
+      };
+      const reach = (dx: number, dy: number): number => {
+        let n = 0;
+        while (n < 60 && lands(cx + dx * (n + 1), cy + dy * (n + 1))) n += 1;
+        return n;
+      };
+      const w = reach(-1, 0) + reach(1, 0) + 1;
+      const h = reach(0, -1) + reach(0, 1) + 1;
+      if (lent) el.style.pointerEvents = "";
+      return w < min || h < min ? `${name(el)} ${Math.round(b.width)}x${Math.round(b.height)} (hit ${w}x${h})` : "";
+    };
+    const overlaps: string[] = [];
+    for (const tab of tabs) {
+      const a = area(tab);
+      for (const other of [...others, ...tabs.filter((t) => t !== tab)]) {
+        const b = area(other);
+        const w = Math.min(a.r, b.r) - Math.max(a.l, b.l);
+        const h = Math.min(a.b, b.b) - Math.max(a.t, b.t);
+        if (w > 0 && h > 0) overlaps.push(`${name(tab)} x ${name(other)}: ${Math.round(w * 10) / 10}x${Math.round(h * 10) / 10}`);
+      }
+    }
+    return {
+      drawn: tabs.map((tab) => tab.getBoundingClientRect().height).filter((h) => h > 35).map((h) => `${h}px`),
+      small: [...tabs, ...others].map(hit).filter(Boolean),
+      overlaps,
+      measured: tabs.length * 100 + others.length,
+    };
+  }, TOUCH_TARGET_MIN);
+}
+
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), "this project's pointer is a finger").toBe(true);
@@ -147,6 +220,28 @@ test("[TC-PDWEB-139] the workflow list and the node panel on touch: search, tabs
     await ready(page, `/workflows/${id}`);
     await page.locator(".svelte-flow__node[data-id='ask']").click();
     await expectFingertips(page, page.getByTestId("workflow-node-panel"), "node panel", 8);
+  });
+});
+
+test("[TC-PDFLOW-070] the editor's tabs stay 34px drawn and are pressed in 44px that cross no other control's", async ({ page, request }) => {
+  await withWorkflow(request, async (id) => {
+    for (const [width, height] of [[390, 844], [320, 568]] as const) {
+      await page.setViewportSize({ width, height });
+      await ready(page, `/workflows/${id}`);
+      await expect(page.locator(".svelte-flow__node").first()).toBeVisible();
+      // A second manual trigger is a problem: the problems chip is the notice nearest the tabs (8px into the canvas).
+      await page.getByTestId("workflow-add-node").click();
+      await page.locator("[data-testid='workflow-palette-item'][data-node-type='trigger.manual']").click();
+      await expect(page.getByTestId("workflow-problems")).toBeVisible();
+      await page.keyboard.press("Escape");
+      const tabs = await editorTabs(page);
+      await page.screenshot({ path: test.info().outputPath(`editor-tabs-${width}x${height}.png`) });
+      // Three tabs and the six controls around them.
+      expect(tabs.measured, `${width}x${height}: what was measured`).toBe(306);
+      expect(tabs.drawn, `${width}x${height}: a tab drawn taller than 35px`).toEqual([]);
+      expect(tabs.small, `${width}x${height}: under 44px on touch`).toEqual([]);
+      expect(tabs.overlaps, `${width}x${height}: pressable areas that cross`).toEqual([]);
+    }
   });
 });
 

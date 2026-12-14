@@ -287,6 +287,27 @@ async function expectInterruptNotice(page: Page, runId: string, width: number): 
   expect(seen.scrollHeight, "the sentence is cut at the bottom").toBeLessThanOrEqual(seen.clientHeight + 1);
   expect(seen.covered, "something is drawn over the sentence").toBe(false);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  if (width < 600) await expectTouchLinks(page);
+}
+
+/** On a touch screen each link in the notice is a fingertip target, apart from the others, inside the card. */
+async function expectTouchLinks(page: Page): Promise<void> {
+  const links = await page.getByTestId("workflow-session-actions").locator("button, a").evaluateAll((elements) =>
+    elements.map((element) => { const r = element.getBoundingClientRect(); return { name: element.getAttribute("data-testid"), left: r.left, top: r.top, right: r.right, bottom: r.bottom, height: r.height }; }));
+  const card = (await rects(page, { card: '[data-testid="workflow-run-interrupts"]' })).card!;
+  expect(links.length, "the notice has no links").toBeGreaterThan(0);
+  for (const link of links) {
+    expect(link.height, `${link.name} is ${link.height}px high on touch`).toBeGreaterThanOrEqual(44);
+    expect(link.left, `${link.name} leaves the card on the left`).toBeGreaterThanOrEqual(card.left - 0.5);
+    expect(link.right, `${link.name} leaves the card on the right`).toBeLessThanOrEqual(card.right + 0.5);
+    expect(link.bottom, `${link.name} leaves the card at the bottom`).toBeLessThanOrEqual(card.bottom + 0.5);
+  }
+  for (const [i, one] of links.entries()) {
+    for (const other of links.slice(i + 1)) {
+      const apart = one.right <= other.left + 0.5 || other.right <= one.left + 0.5 || one.bottom <= other.top + 0.5 || other.bottom <= one.top + 0.5;
+      expect(apart, `${one.name} overlaps ${other.name}`).toBe(true);
+    }
+  }
 }
 
 test("[TC-PDFLOW-067] a cancel that could not stop a session's CLI says so on the run, naming the session", { tag: "@exclusive" }, async ({ page, request }) => {

@@ -279,14 +279,17 @@
 >
   <!-- `@container`: the toolbar sizes the selection count by its OWN width (see below). -->
   <!-- ⚠ THE ROW WRAPS AND THE PICKER HAS A FLOOR. At the narrowest dock (260px) the actions took
-       the whole row and the picker drew as one letter; below 8rem the actions drop to a second line. -->
+       the whole row and the picker drew as one letter; below 6rem the actions drop to a second line.
+       ⚠ NOT 8rem: a floor above what the count leaves the picker sends Delete to a second line the
+       moment a box is ticked (docks 354-400px and 436-452px did, 2026-12-14). At 6rem only docks of
+       322-368px still wrap on the first tick. -->
   <header class="@container flex flex-wrap items-center gap-2 border-b px-2 py-1.5 text-xs">
     <Select.Root
       type="single"
       value={files.hostId ?? ""}
       onValueChange={(value: string) => onHostChange(value)}
     >
-      <Select.Trigger class="h-7 min-w-32 flex-1 text-xs" data-testid="files-host"><span class="truncate">{hostName}</span></Select.Trigger>
+      <Select.Trigger class="h-7 min-w-24 flex-1 text-xs" data-testid="files-host"><span class="truncate">{hostName}</span></Select.Trigger>
       <Select.Content>
         {#each hosts as host (host.id)}
           <Select.Item value={host.id}>{host.label}</Select.Item>

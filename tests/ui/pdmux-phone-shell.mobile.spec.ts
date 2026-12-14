@@ -6,6 +6,7 @@ import { readLayout, seedSoloPane, writeLayout, type SavedLayout } from "../help
 import { inAnyLanguage, text } from "../helpers/catalogue";
 import { mockHost } from "../helpers/fleet";
 import { ensureWorkerSession, workerSessionSlot } from "../helpers/worker-session";
+import { QUIET, mockApprovals } from "../helpers/attention";
 
 /**
  * The phone's shell after the 2026-12 redesign (B): four places in the tab bar (home, terminals,
@@ -183,6 +184,57 @@ test("[TC-PDUI-283] the phone terminal's input row and key row are 44px tall on 
  * icon on one 40px line, which was the mouse's size: measured before (844x390, touch), each tab 40px
  * tall. A finger's tab is 44px on that line too; a short desktop window keeps 40px.
  */
+/**
+ * The key row's faces (2026-12-14, reported from a phone on 0.22.0: "the icons sit to the left").
+ * The app's preflight makes an `svg` a block, which a button's text-align does not move: every icon
+ * key drew its glyph 1px from its left edge, 8.7px off centre at 320, 13.1px at 390 and 15.6px at
+ * 430, while the text key was centred. The keys share the row, so its two ends are free alike.
+ */
+test("[TC-PDUI-287] the phone terminal's keys centre their glyphs, and the row is even at both ends", async ({ page }) => {
+  // The terminal's first connect plus three sizes.
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkflowsSwitch(page, false);
+  await ready(page, "/terminals");
+  await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-view", "terminal");
+  for (const [width, height] of [[320, 568], [390, 844], [430, 932]] as const) {
+    await page.setViewportSize({ width, height });
+    const row = page.locator("[data-pdmux-pane]:not([hidden]) [data-testid='terminal-keys']");
+    await expect(row).toBeVisible();
+    const faces = await row.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      const keys = [...node.querySelectorAll<HTMLElement>(".pdmux-key")].filter((key) => key.getClientRects().length > 0);
+      const glyph = (key: HTMLElement): DOMRect => {
+        const icon = key.querySelector("svg");
+        if (icon) return icon.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(key);
+        return text.getBoundingClientRect();
+      };
+      return {
+        left: keys[0]!.getBoundingClientRect().left - (box.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft)),
+        right: box.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight) - keys.at(-1)!.getBoundingClientRect().right,
+        icons: keys.filter((key) => key.querySelector("svg")).length,
+        words: keys.filter((key) => !key.querySelector("svg")).length,
+        off: keys.flatMap((key) => {
+          const k = key.getBoundingClientRect();
+          const g = glyph(key);
+          const dx = g.left + g.width / 2 - (k.left + k.width / 2);
+          const dy = g.top + g.height / 2 - (k.top + k.height / 2);
+          const name = key.getAttribute("aria-label") ?? key.textContent!.trim();
+          return Math.abs(dx) > 1 || Math.abs(dy) > 1 ? [`${name} ${dx.toFixed(1)},${dy.toFixed(1)}`] : [];
+        }),
+      };
+    });
+    await row.screenshot({ path: test.info().outputPath(`keys-${width}x${height}.png`) });
+    expect(faces.icons, `${width}x${height}: icon keys`).toBeGreaterThanOrEqual(4);
+    expect(faces.words, `${width}x${height}: text keys`).toBeGreaterThanOrEqual(1);
+    expect(faces.off, `${width}x${height}: a glyph off its key's centre (dx,dy)`).toEqual([]);
+    expect(Math.abs(faces.left - faces.right), `${width}x${height}: free ${faces.left.toFixed(1)}px left, ${faces.right.toFixed(1)}px right`).toBeLessThanOrEqual(1);
+  }
+});
+
 test("[TC-PDUI-284] a landscape phone's bottom tabs are 44px tall on touch", async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   await mockWorkflowsSwitch(page, true);
@@ -201,6 +253,39 @@ test("[TC-PDUI-284] a landscape phone's bottom tabs are 44px tall on touch", asy
     expectTouchTarget(tab.w, `${tab.id} is under 44px wide`);
     expect(tab.bottom, `${tab.id} is past the screen`).toBeLessThanOrEqual(390 + 0.5);
     expect(tab.clear, `${tab.id} is covered`).toBe(true);
+  }
+});
+
+test("[TC-PDUI-286] a landscape phone's Home count keeps to its icon's corner and leaves the label whole", async ({ page }) => {
+  // Measured before (2026-12-14, 844x390, touch): the count covered the label by 6px (1), 8px (12)
+  // and 17px ("99+" over "Ho" in English; 10px over this file's Korean label).
+  // Three loads of the shell.
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await mockWorkflowsSwitch(page, true);
+  // One quiet host: nothing waits but the mocked approvals, so the count is exactly theirs.
+  await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [QUIET] }) : route.fallback()));
+  for (const [count, figure] of [[1, "1"], [12, "12"], [120, "99+"]] as const) {
+    // The newest route answers first: each round's list replaces the last.
+    await mockApprovals(page, count);
+    await ready(page, "/terminals");
+    const badge = page.getByTestId("shell-tab-count");
+    await expect(badge).toHaveAttribute("data-attention-count", String(count));
+    await expect(badge.locator("[aria-hidden='true']")).toHaveText(figure);
+    const at = await page.getByTestId("shell-tab-home").evaluate((tab) => {
+      const box = (node: Element | null): DOMRect => node!.getBoundingClientRect();
+      return { tab: box(tab).toJSON() as DOMRect, icon: box(tab.querySelector(".pdmux-tab-icon")).toJSON() as DOMRect, count: box(tab.querySelector("[data-testid='shell-tab-count']")).toJSON() as DOMRect, label: box(tab.querySelector(".pdmux-tab-label")).toJSON() as DOMRect };
+    });
+    await page.getByTestId("shell-tabs").screenshot({ path: test.info().outputPath(`home-count-${count}-844x390.png`) });
+    const crossW = Math.min(at.count.right, at.label.right) - Math.max(at.count.left, at.label.left);
+    const crossH = Math.min(at.count.bottom, at.label.bottom) - Math.max(at.count.top, at.label.top);
+    const cross = crossW > 0 && crossH > 0 ? `${crossW.toFixed(1)}x${crossH.toFixed(1)}` : "none";
+    expect(cross, `${figure}: the count covers the label`).toBe("none");
+    expect(at.label.left, `${figure}: the label starts inside the count`).toBeGreaterThanOrEqual(at.count.right);
+    // Still the icon's corner: 12px along it and raised above it, as on a phone held upright.
+    expect(Math.abs(at.count.left - at.icon.left - 12), `${figure}: the count left the icon's corner`).toBeLessThanOrEqual(0.5);
+    expect(at.count.top, `${figure}: the count is not raised over the icon`).toBeLessThan(at.icon.top);
+    expect(at.count.left >= at.tab.left && at.count.right <= at.tab.right && at.count.top >= at.tab.top, `${figure}: the count is outside its tab`).toBe(true);
   }
 });
 

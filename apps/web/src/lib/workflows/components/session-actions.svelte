@@ -68,15 +68,18 @@
 </script>
 
 <div class="flex flex-wrap gap-2" data-testid="workflow-session-actions" data-host-id={session.hostId} data-session={session.sessionName}>
-  <Button size="sm" variant="outline" class="pointer-coarse:h-11" onclick={view} data-testid="workflow-session-view">
+  <Button size="sm" variant="outline" class="tap-target" onclick={view} data-testid="workflow-session-view">
     <SquareTerminalIcon class="size-4" aria-hidden="true" />{copy.view}
   </Button>
-  <Button size="sm" variant="outline" class="pointer-coarse:h-11" onclick={openInDashboard} data-testid="workflow-session-dashboard">
+  <Button size="sm" variant="outline" class="tap-target" onclick={openInDashboard} data-testid="workflow-session-dashboard">
     <LayoutDashboardIcon class="size-4" aria-hidden="true" />{copy.dashboard}
   </Button>
-  <Button size="sm" variant="outline" class="pointer-coarse:h-11" onclick={() => window.open(terminalWindowUrl(target), "_blank", "noopener")} data-testid="workflow-session-window">
-    <ExternalLinkIcon class="size-4" aria-hidden="true" />{copy.window}
-  </Button>
+  <!-- The phone shell has no second window to open: the session row menu hides this action by the same stacked-shell condition. -->
+  {#if !stacked.current}
+    <Button size="sm" variant="outline" class="tap-target" onclick={() => window.open(terminalWindowUrl(target), "_blank", "noopener")} data-testid="workflow-session-window">
+      <ExternalLinkIcon class="size-4" aria-hidden="true" />{copy.window}
+    </Button>
+  {/if}
 </div>
 
 <Dialog.Root bind:open={viewOpen}>

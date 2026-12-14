@@ -58,7 +58,7 @@
           <AttentionCount
             count={waiting}
             label={fmt(copy.needsYou, { count: waiting })}
-            class="pointer-events-none absolute -top-1.5 left-3 h-4 min-w-4 border-0 px-0.5"
+            class="pdmux-tab-count pointer-events-none absolute -top-1.5 left-3 h-4 min-w-4 border-0 px-0.5"
             data-testid="shell-tab-count"
           />
         {/if}
