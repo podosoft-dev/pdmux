@@ -656,7 +656,8 @@ is the wire shape.
 server -> agent   { type: 'dispatch', dispatch: { commandId, backend, sessionId?|tmuxId?, action,
                                                   text, submit, keys[], program?, model?, effort?,
                                                   permissionMode, cwd?, timeoutMs,
-                                                  acceptBypassWarning, acceptFolderTrust } }
+                                                  acceptBypassWarning, acceptFolderTrust,
+                                                  noteFolder } }
 agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, activity?, lines[],
                                                       bypassWarningAccepted, folderTrustAccepted } }
 ```
@@ -691,6 +692,11 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
   this start named, with `~` expanded and links resolved, on every read. `folderTrustAccepted`
   (default `false`) says the agent pressed accept. Either dialog may come alone, in either order.
   An agent before 0.1.48 drops the field and stops at the question.
+- `noteFolder` (default `false`) asks the agent, on a `start` or a `send`, to note the session's
+  folder under the dispatch's `commandId` before it marks and types, for a later `sessionCheck`
+  rule on what the run changed (C6-8). The server sets it only on a run's first start or prompt to
+  a session that such a rule checks. The note stays on the host ([`AUTOMATION.md`](AUTOMATION.md)
+  §2.4). An agent that does not know the field ignores it, and the check then cannot tell.
 - ⚠ **A session is named by id, never by name**: `sessionId` for native, `tmuxId` (`$3`) for
   tmux. A name can change under a running workflow; the id cannot.
 - `text` is at most 4084 UTF-8 bytes (`DISPATCH_TEXT_MAX`). `model` and `effort` become words of
@@ -778,7 +784,7 @@ Ask the host what a session did since a prompt, as verdicts. The workflow step t
 
 ```
 server -> agent   { type: 'sessionCheck', check: { commandId, backend, sessionId?|tmuxId?, since?,
-                                                   rules[], timeoutMs } }
+                                                   startNote?, rules[], timeoutMs } }
 agent  -> server  { type: 'sessionCheckResult', result: { commandId, code, message,
                                                           verdicts[] } }
 ```
@@ -788,6 +794,14 @@ agent  -> server  { type: 'sessionCheckResult', result: { commandId, code, messa
 - `rules[]` holds 1 to 16 rules (`sessionCheckRuleSchema`): `kind` `ran`, `didNot` or `git`,
   with the fields that kind reads. `command` and `pattern` are RE2 patterns of at most 200
   characters; `base` and `branch` match `CHECK_REF_PATTERN`, `remote` `CHECK_REMOTE_PATTERN`.
+- A `git` rule with `test: 'clean'` may carry `scope`: `folder` (the default, as before) or `run`.
+  `startNote` is the `commandId` of the dispatch that took the run's note of the folder
+  (`noteFolder`, C6-6); a `run` rule compares with it and answers `run-clean`, `run-uncommitted`,
+  `run-unpushed`, `run-no-upstream`, `run-start-partial`, or `run-start-unknown` when the note is
+  missing, unreadable, of another session, or older than 24 hours. The last two are in
+  `SESSION_CHECK_NO_RECORD`. An agent that does not know `scope` checks the whole folder and
+  answers `clean` or `dirty`; the server marks that verdict `wholeFolder` and does not take its
+  `clean` as a pass.
 - `verdicts[]` has one entry per rule: `id`, `passed`, `reason` (`SESSION_CHECK_REASONS`, an
   open string) and an optional `count`. ⚠ **Codes and counts only**: no command, path, branch
   name or output leaves the host in a verdict or in `message`.

@@ -25,6 +25,16 @@ export type CheckRuleKind = (typeof CHECK_RULE_KINDS)[number];
 export const CHECK_GIT_TESTS = ['branch', 'clean', 'ahead', 'remoteBranch'] as const;
 export type CheckGitTest = (typeof CHECK_GIT_TESTS)[number];
 
+/**
+ * Which files a `clean` rule looks at: `folder`, every file of the working folder (the
+ * default); `run`, only what changed since the run's first start or prompt in the session.
+ * For `run` the agent notes the folder at that first dispatch (`noteFolder`) and the check
+ * compares with the note: a file passes when it is as it was then, or when its change is
+ * committed on the upstream branch.
+ */
+export const CHECK_CLEAN_SCOPES = ['folder', 'run'] as const;
+export type CheckCleanScope = (typeof CHECK_CLEAN_SCOPES)[number];
+
 export const CHECK_LIMITS = {
 	/** Rules in one check. */
 	rules: 16,
@@ -67,6 +77,7 @@ export interface SessionCheckRule {
 	remote?: string;
 	branch?: string;
 	exists?: boolean;
+	scope?: CheckCleanScope;
 }
 
 /** The fields each kind (and each git test) reads; any other field on the rule is refused. */
@@ -81,6 +92,8 @@ export function checkRuleFields(kind: unknown, test?: unknown): readonly string[
 			return ['id', 'kind', 'test', 'base', 'min', 'max'];
 		case 'remoteBranch':
 			return ['id', 'kind', 'test', 'remote', 'branch', 'exists'];
+		case 'clean':
+			return ['id', 'kind', 'test', 'scope'];
 		default:
 			return ['id', 'kind', 'test'];
 	}
@@ -298,6 +311,9 @@ export function checkRuleProblems(rule: Record<string, unknown>): CheckRuleProbl
 			pattern('pattern', true);
 			break;
 		case 'clean':
+			if (rule.scope !== undefined && !(CHECK_CLEAN_SCOPES as readonly unknown[]).includes(rule.scope)) {
+				add('scope', 'FIELD_INVALID', `scope is one of ${CHECK_CLEAN_SCOPES.join(', ')}`);
+			}
 			break;
 		case 'ahead': {
 			if (rule.base === undefined) add('base', 'FIELD_REQUIRED', 'base is required: the branch or ref to count from, such as origin/main');
@@ -328,6 +344,11 @@ function refShaped(ref: string): boolean {
 	return !ref.includes('..') && !ref.endsWith('/') && !ref.endsWith('.lock') && !ref.includes('//');
 }
 
+/** Whether a rule looks only at what the run changed, and so needs the run's note of the folder. */
+export function ruleLooksAtRun(rule: { kind?: unknown; test?: unknown; scope?: unknown }): boolean {
+	return rule.kind === 'git' && rule.test === 'clean' && rule.scope === 'run';
+}
+
 /** Whether a rule reads the record of tool calls, and so needs the prompt it counts from. */
 export function ruleReadsRecord(rule: { kind?: unknown }): boolean {
 	return rule.kind === 'ran' || rule.kind === 'didNot';
@@ -340,17 +361,39 @@ export const SESSION_CHECK_BRANCHES = ['pass', 'fail', 'no-record'] as const;
 export type SessionCheckBranch = (typeof SESSION_CHECK_BRANCHES)[number];
 
 /**
- * The reasons that say the record could not answer (no hook installed, a CLI that has none,
- * the prompt not in the record, the record unreadable), rather than that the session did
+ * The reasons that say the host could not answer (no hook installed, a CLI that has none,
+ * the prompt not in the record, the record unreadable, no note of the folder from the run's
+ * start, a note that did not cover every changed file), rather than that the session did
  * something wrong. Mirrors the protocol's `SESSION_CHECK_NO_RECORD`.
  */
-export const CHECK_NO_RECORD_REASONS: readonly string[] = ['no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable'];
+export const CHECK_NO_RECORD_REASONS: readonly string[] = ['no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable', 'run-start-unknown', 'run-start-partial'];
 
 export interface CheckVerdict {
 	id: string;
 	passed: boolean;
 	reason: string;
 	count?: number;
+	/**
+	 * A `run` rule an older agent answered for the whole folder (`clean` or `dirty`): it does
+	 * not know the scope. Its `dirty` fails; its `clean` is not a pass, since it cannot say
+	 * whether the run's commits are pushed (`runVerdict`).
+	 */
+	wholeFolder?: boolean;
+	/** A `run` rule a dry run asked: a dry run takes no note, so the host cannot tell. */
+	dryRun?: boolean;
+}
+
+/**
+ * One verdict as the server keeps it. A `run` rule answered `clean` or `dirty` came from an
+ * agent that predates the scope and checked the whole folder (a newer agent never answers
+ * either for it): the answer stands in, marked, and `clean` is not passed. A dry run's
+ * "cannot tell" is marked so the run screen says why.
+ */
+export function runVerdict(rule: { kind?: unknown; test?: unknown; scope?: unknown } | undefined, verdict: CheckVerdict, dryRun: boolean): CheckVerdict {
+	if (!rule || !ruleLooksAtRun(rule)) return verdict;
+	if (verdict.reason === 'clean' || verdict.reason === 'dirty') return { ...verdict, passed: false, wholeFolder: true };
+	if (verdict.reason === 'run-start-unknown' && dryRun) return { ...verdict, dryRun: true };
+	return verdict;
 }
 
 /**
@@ -365,8 +408,9 @@ export function sessionCheckBranch(rules: readonly { id: string }[], verdicts: r
 	for (const rule of rules) {
 		const verdict = byId.get(rule.id);
 		if (!verdict) return 'fail';
-		if (verdict.passed) continue;
-		if (CHECK_NO_RECORD_REASONS.includes(verdict.reason)) unanswered = true;
+		if (verdict.passed && verdict.wholeFolder !== true) continue;
+		// An older agent's whole-folder clean: nothing uncommitted, pushed or not unknown.
+		if (CHECK_NO_RECORD_REASONS.includes(verdict.reason) || (verdict.wholeFolder === true && verdict.reason === 'clean')) unanswered = true;
 		else return 'fail';
 	}
 	return unanswered ? 'no-record' : 'pass';
@@ -383,7 +427,10 @@ export function checkSentence(rule: SessionCheckRule | undefined, verdict: Check
 	if (rule?.atLeast) values.atLeast = rule.atLeast;
 	if (rule?.min !== undefined) values.min = rule.min;
 	if (rule?.max !== undefined) values.max = rule.max;
-	return { key: KNOWN_REASONS.has(verdict.reason) ? verdict.reason : 'unknown', values };
+	if (!KNOWN_REASONS.has(verdict.reason)) return { key: 'unknown', values };
+	if (verdict.wholeFolder === true && (verdict.reason === 'clean' || verdict.reason === 'dirty')) return { key: `${verdict.reason}-whole-folder`, values };
+	if (verdict.dryRun === true && verdict.reason === 'run-start-unknown') return { key: 'run-start-unknown-dry-run', values };
+	return { key: verdict.reason, values };
 }
 
 const KNOWN_REASONS = new Set([
@@ -393,6 +440,7 @@ const KNOWN_REASONS = new Set([
 	'remote-branch-present', 'remote-branch-absent', 'remote-unreachable', 'not-a-repository', 'no-folder', 'git-failed',
 	'no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable',
 	'rule-invalid', 'pattern-invalid', 'time-limit',
+	'run-clean', 'run-uncommitted', 'run-unpushed', 'run-no-upstream', 'run-start-unknown', 'run-start-partial',
 ]);
 
 /** The reasons the run screen has words for. Mirrors the protocol's `SESSION_CHECK_REASONS`. */

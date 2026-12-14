@@ -6,7 +6,7 @@
    * under the rule they name. Changing a rule's kind or git test drops the fields the new
    * shape does not read (`ruleWith`), so nothing hidden is saved.
    */
-  import { CHECK_GIT_TESTS, CHECK_RULE_KINDS, CHECK_SHELL_TOOL, type WorkflowIssue } from "@pdmux/core";
+  import { CHECK_CLEAN_SCOPES, CHECK_GIT_TESTS, CHECK_RULE_KINDS, CHECK_SHELL_TOOL, type WorkflowIssue } from "@pdmux/core";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import XIcon from "@lucide/svelte/icons/x";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -144,7 +144,21 @@
           </Select.Root>
           {@render said(problems(index, "test"))}
         </div>
-        {#if test === "branch"}
+        {#if test === "clean"}
+          <!-- Absent is the whole folder, as before the choice existed: only "run" is stored. -->
+          {@const scope = text(rule.scope) || "folder"}
+          <div class="grid gap-1">
+            <Label for={`${id}-${index}-scope`} class="text-xs font-normal">{words.scope}</Label>
+            <Select.Root type="single" value={scope} disabled={!editable} onValueChange={(next) => set(index, "scope", next === "folder" ? undefined : next)}>
+              <Select.Trigger id={`${id}-${index}-scope`} class="tap-target w-full" data-testid="workflow-check-rule-scope">{(words.scopes as Record<string, string>)[scope] ?? scope}</Select.Trigger>
+              <Select.Content>
+                {#each CHECK_CLEAN_SCOPES as option (option)}<Select.Item value={option}>{words.scopes[option]}</Select.Item>{/each}
+              </Select.Content>
+            </Select.Root>
+            {#if scope === "run"}<p class="text-muted-foreground text-xs" data-testid="workflow-check-rule-scope-hint">{words.scopeRunHint}</p>{/if}
+            {@render said(problems(index, "scope"))}
+          </div>
+        {:else if test === "branch"}
           {@render textBox(index, rule, "pattern", words.pattern, true, null)}
         {:else if test === "ahead"}
           {@render textBox(index, rule, "base", words.base, true, null)}

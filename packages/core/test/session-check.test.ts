@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
 	CHECK_LIMITS,
+	CHECK_NO_RECORD_REASONS,
+	checkRuleFields,
 	checkRuleProblems,
+	runVerdict,
+	startNeedsNote,
 	checkSentence,
 	edgeConditions,
 	parseWorkflow,
@@ -207,5 +211,78 @@ describe('session.check', () => {
 		expect(sentence).toEqual({ key: 'not-after-change', values: { id: 'tests', count: 1, reason: 'not-after-change', tool: 'Bash', atLeast: 2 } });
 		expect(JSON.stringify(sentence)).not.toContain('secret-looking');
 		expect(checkSentence(undefined, { id: 'x', passed: false, reason: 'from-the-future' }).key).toBe('unknown');
+	});
+
+	it('[TC-PDFLOW-385] a clean rule may look at only what the run changed, after the run\'s first start or prompt on the session', () => {
+		const run = { id: 'mine', kind: 'git', test: 'clean', scope: 'run' };
+		expect(checkRuleFields('git', 'clean')).toEqual(['id', 'kind', 'test', 'scope']);
+		expect(checkRuleProblems(run)).toEqual([]);
+		expect(checkRuleProblems({ ...run, scope: 'folder' })).toEqual([]);
+		expect(checkRuleProblems({ ...run, scope: 'all' }).map((problem) => problem.field)).toEqual(['scope']);
+		// The scope is a clean rule's only: elsewhere it is a field the rule does not read.
+		expect(codes(checked({ since: undefined, rules: [{ id: 'b', kind: 'git', test: 'branch', pattern: '^x', scope: 'run' }] }))).toEqual(['UNKNOWN_FIELD nodes[4].config.rules[0].scope']);
+
+		// The prompt before the check takes the note: it saves, and the prompt is asked to note.
+		const prompted = checked({ since: undefined, rules: [run] });
+		expect(codes(prompted)).toEqual([]);
+		const parsed = parseWorkflow(prompted);
+		if (!parsed.ok) throw new Error('did not parse');
+		const node = (id: string) => parsed.definition.nodes.find((candidate) => candidate.id === id)!;
+		expect(startNeedsNote(parsed.definition, node('ask'))).toBe(true);
+		expect(startNeedsNote(parsed.definition, node('wait'))).toBe(false);
+		// A run that never asks takes no note.
+		const folder = parseWorkflow(checked({ since: undefined, rules: [{ id: 'all', kind: 'git', test: 'clean' }] }));
+		if (!folder.ok) throw new Error('did not parse');
+		expect(startNeedsNote(folder.definition, folder.definition.nodes.find((candidate) => candidate.id === 'ask')!)).toBe(false);
+
+		// Nothing that starts or prompts the session before the check: nothing to compare with.
+		const bare = checked({ since: undefined, rules: [run] });
+		(bare.nodes as Record<string, unknown>[]).splice(2, 1);
+		(bare.edges as Record<string, unknown>[]).splice(1, 2, { id: 'e2', from: 'pick', to: 'wait', when: 'success' });
+		expect(codes(bare)).toEqual(['CHECK_START_REQUIRED nodes[3].config.rules']);
+		// A start before it on another session does not count.
+		const other = checked({ since: undefined, rules: [run], session: 'pick' }, {
+			nodes: [
+				{ id: 'pick2', type: 'session.pick', config: { want: 'shell' }, position: at },
+				{ id: 'start2', type: 'agent.start', config: { session: 'pick2', program: 'claude' }, position: at },
+			],
+			edges: [
+				{ id: 'e6', from: 'start', to: 'pick2', when: 'success' },
+				{ id: 'e7', from: 'pick2', to: 'start2', when: 'success' },
+				{ id: 'e8', from: 'start2', to: 'check', when: 'success' },
+			],
+		});
+		(other.nodes as Record<string, unknown>[]).splice(2, 1);
+		(other.nodes as { id: string; config: Record<string, unknown> }[]).find((candidate) => candidate.id === 'done')!.config.session = 'pick';
+		(other.edges as Record<string, unknown>[]).splice(1, 2, { id: 'e2', from: 'pick', to: 'wait', when: 'success' });
+		expect(codes(other)).toEqual(['CHECK_START_REQUIRED nodes[3].config.rules']);
+	});
+
+	it('[TC-PDFLOW-386] the run rule\'s answers branch and read as sentences; an older agent\'s whole-folder clean is not a pass', () => {
+		const rules = [{ id: 'mine', kind: 'git', test: 'clean', scope: 'run' } as const];
+		const branch = (reason: string, passed: boolean) => sessionCheckBranch(rules, [runVerdict(rules[0], { id: 'mine', passed, reason, count: 2 }, false)]);
+		expect(branch('run-clean', true)).toBe('pass');
+		for (const reason of ['run-uncommitted', 'run-unpushed', 'run-no-upstream']) expect(branch(reason, false)).toBe('fail');
+		for (const reason of ['run-start-unknown', 'run-start-partial']) {
+			expect(CHECK_NO_RECORD_REASONS).toContain(reason);
+			expect(branch(reason, false)).toBe('no-record');
+		}
+		// An agent that predates the scope answered for the whole folder.
+		const clean = runVerdict(rules[0], { id: 'mine', passed: true, reason: 'clean', count: 0 }, false);
+		expect(clean).toEqual({ id: 'mine', passed: false, reason: 'clean', count: 0, wholeFolder: true });
+		expect(sessionCheckBranch(rules, [clean])).toBe('no-record');
+		expect(checkSentence(rules[0], clean).key).toBe('clean-whole-folder');
+		const dirty = runVerdict(rules[0], { id: 'mine', passed: false, reason: 'dirty', count: 3 }, false);
+		expect(sessionCheckBranch(rules, [dirty])).toBe('fail');
+		expect(checkSentence(rules[0], dirty)).toEqual({ key: 'dirty-whole-folder', values: { id: 'mine', count: 3, reason: 'dirty' } });
+		// The same answers to a whole-folder rule are what they always were.
+		const plain = { id: 'all', kind: 'git', test: 'clean' } as const;
+		expect(runVerdict(plain, { id: 'all', passed: true, reason: 'clean' }, false)).toEqual({ id: 'all', passed: true, reason: 'clean' });
+		expect(sessionCheckBranch([plain], [{ id: 'all', passed: true, reason: 'clean' }])).toBe('pass');
+		// A dry run takes no note, and says so.
+		const dry = runVerdict(rules[0], { id: 'mine', passed: false, reason: 'run-start-unknown' }, true);
+		expect(checkSentence(rules[0], dry).key).toBe('run-start-unknown-dry-run');
+		expect(checkSentence(rules[0], runVerdict(rules[0], { id: 'mine', passed: false, reason: 'run-start-unknown' }, false)).key).toBe('run-start-unknown');
+		expect(checkSentence(rules[0], { id: 'mine', passed: false, reason: 'run-unpushed', count: 4 })).toEqual({ key: 'run-unpushed', values: { id: 'mine', count: 4, reason: 'run-unpushed' } });
 	});
 });

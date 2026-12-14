@@ -91,4 +91,26 @@ describe("AgentCheckService", () => {
     expect([...CHECK_REASONS].sort()).toEqual([...SESSION_CHECK_REASONS].sort());
     expect([...CHECK_NO_RECORD_REASONS].sort()).toEqual([...SESSION_CHECK_NO_RECORD].sort());
   });
+
+  it("[TC-PDAUTO-092] a rule on what the run changed goes out with its scope and the note it compares with", () => {
+    const { checks, sent } = service();
+    const startNote = "44444444-4444-4444-8444-444444444444";
+    void checks.run(HOST, { ...request, startNote, rules: [{ id: "mine", kind: "git", test: "clean", scope: "run" }, { id: "all", kind: "git", test: "clean" }] });
+    const frame = sent[0]?.frame;
+    if (frame?.type !== "sessionCheck") throw new Error("not a session check frame");
+    expect(frame.check.startNote).toBe(startNote);
+    expect(frame.check.rules).toEqual([{ id: "mine", kind: "git", test: "clean", scope: "run" }, { id: "all", kind: "git", test: "clean" }]);
+    // A check that does not ask sends neither: the frame an older server sent.
+    void checks.run(HOST, request);
+    const plain = sent[1]?.frame;
+    if (plain?.type !== "sessionCheck") throw new Error("not a session check frame");
+    expect(plain.check).not.toHaveProperty("startNote");
+    expect(plain.check.rules[0]).not.toHaveProperty("scope");
+  });
+
+  it("[TC-PDAUTO-093] the server knows every reason a run rule answers, and which of them mean the host cannot tell", () => {
+    const run = ["run-clean", "run-uncommitted", "run-unpushed", "run-no-upstream", "run-start-unknown", "run-start-partial"];
+    for (const reason of run) expect(CHECK_REASONS).toContain(reason);
+    expect(CHECK_NO_RECORD_REASONS.filter((reason) => reason.startsWith("run-")).sort()).toEqual(["run-start-partial", "run-start-unknown"]);
+  });
 });

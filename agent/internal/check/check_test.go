@@ -227,6 +227,7 @@ var allReasons = []string{
 	ReasonRemoteBranchPresent, ReasonRemoteBranchAbsent, ReasonRemoteUnreachable, ReasonNotARepository, ReasonNoFolder, ReasonGitFailed,
 	ReasonNoHook, ReasonUnsupportedCLI, ReasonPromptNotRecorded, ReasonRecordUnreadable,
 	ReasonRuleInvalid, ReasonPatternInvalid, ReasonTimeLimit,
+	ReasonRunClean, ReasonRunUncommitted, ReasonRunUnpushed, ReasonRunNoUpstream, ReasonRunStartUnknown, ReasonRunStartPartial,
 }
 
 func TestReasonsMatchTheContract(t *testing.T) {

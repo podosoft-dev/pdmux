@@ -117,7 +117,7 @@ class FakeDispatch {
 
   constructor(private readonly clock: { now: number }, private readonly slots: AutomationSlots) {}
 
-  async submit(input: { id?: string; hostId: string; target: { sessionKey: string }; action: string; request: Json; caller: { via: string }; leaseId?: string | null }): Promise<SessionDispatch> {
+  async submit(input: { id?: string; hostId: string; target: { backend?: string; sessionKey: string }; action: string; request: Json; caller: { via: string }; leaseId?: string | null }): Promise<SessionDispatch> {
     if (this.refuse) throw new AppException(this.refuse, "Refused before it was recorded", 409);
     // As the real gate: a lease a person typed into takes nothing.
     if (input.leaseId && this.intervened.has(input.leaseId)) throw new AppException("LEASE_INTERVENED", "A person typed into this session", 409);
@@ -130,7 +130,10 @@ class FakeDispatch {
       status: input.action === "interrupt" && this.queueInterrupts ? "queued" : "sent",
       action: input.action,
       request: input.request,
+      hostId: input.hostId,
+      backend: input.target.backend,
       sessionKey: input.target.sessionKey,
+      leaseId: input.leaseId ?? null,
       textBytes: typeof input.request.text === "string" ? Buffer.byteLength(input.request.text, "utf8") : 0,
       createdAt: new Date(this.clock.now),
       sentAt: new Date(this.clock.now),
@@ -141,6 +144,13 @@ class FakeDispatch {
     } as unknown as SessionDispatch;
     this.rows.set(id, row);
     return row;
+  }
+
+  /** As the real one: the starts and prompts under a lease that asked for a note, oldest first. */
+  async notedUnder(_organizationId: string, hostId: string, leaseId: string): Promise<SessionDispatch[]> {
+    return [...this.rows.values()]
+      .filter((row) => row.hostId === hostId && row.leaseId === leaseId && (row.action === "start" || row.action === "send") && row.request?.noteFolder === true)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   }
 
   async get(_organizationId: string, id: string): Promise<SessionDispatch> {
@@ -5850,6 +5860,268 @@ describe("session.check asks the host what the session did and branches on the v
     await lost.h.engine.sweep();
     await lost.h.drain();
     expect((await lost.h.steps(lost.runId)).get("check")).toMatchObject({ status: "failed", code: "CHECK_UNANSWERED" });
+  });
+});
+
+describe("a check of what the run changed compares with the folder as the run's first start or prompt on the session found it", () => {
+  interface CheckCall {
+    request: SessionCheckRequest;
+    resolve: (result: SessionCheckResult & { sent: boolean }) => void;
+  }
+  const mine = { id: "mine", kind: "git", test: "clean", scope: "run" } as const;
+  const all = { id: "all", kind: "git", test: "clean" } as const;
+
+  /** pick → start → ask → check, then pass → ok, fail → bad, no-record → none. */
+  const flow = (rules: SessionCheckRequest["rules"] = [mine, all]): Json =>
+    definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "launch", type: "agent.start", config: { program: "claude" } },
+        { id: "ask", type: "agent.prompt", config: { text: "Fix the test" } },
+        { id: "check", type: "session.check", config: { rules } },
+        { id: "ok", type: "notify", config: { title: "Checked" } },
+        { id: "bad", type: "notify", config: { title: "Not done" } },
+        { id: "none", type: "notify", config: { title: "Cannot tell" } },
+      ],
+      [["start", "pick"], ["pick", "launch"], ["launch", "ask"], ["ask", "check"], ["check", "ok", "pass"], ["check", "bad", "fail"], ["check", "none", "no-record"]],
+    );
+
+  const checking = async (raw: Json, dry = false): Promise<{ h: Harness; calls: CheckCall[]; runId: string }> => {
+    const calls: CheckCall[] = [];
+    const h = await harness({ checks: { run: (_hostId, request) => new Promise((resolve) => calls.push({ request, resolve })) } });
+    (h.hosts[0] as FakeHost).agentVersion = "0.1.49";
+    const { runId } = dry ? await startedDry(h, raw) : await started(h, raw);
+    return { h, calls, runId };
+  };
+
+  /** Delivers every dispatch in turn until the check is asked. */
+  const deliver = async (h: Harness, calls: CheckCall[]): Promise<void> => {
+    for (let index = 0; index < 8 && calls.length === 0; index++) {
+      const submit = h.dispatch.submits[index];
+      if (!submit) break;
+      await h.finish(submit.id, "done");
+    }
+  };
+
+  const answer = async (h: Harness, call: CheckCall | undefined, verdicts: SessionCheckResult["verdicts"]): Promise<void> => {
+    if (!call) throw new Error("No check was sent");
+    const before = h.jobs.length;
+    call.resolve({ commandId: randomUUID(), code: "ok", message: "", verdicts, sent: true });
+    for (let tries = 0; tries < 200 && h.jobs.length === before; tries++) await Bun.sleep(2);
+    await h.drain();
+  };
+
+  it("[TC-PDAUTO-089] only the run's first start or prompt on the session asks the agent to note the folder, and only when a check asks", async () => {
+    const { h, calls } = await checking(flow());
+    await deliver(h, calls);
+    expect(h.dispatch.submits.map((submit) => [submit.action, submit.request.noteFolder])).toEqual([["start", true], ["send", undefined]]);
+
+    // A check of the whole folder only: nobody pays for a note.
+    const plain = await checking(flow([all]));
+    await deliver(plain.h, plain.calls);
+    expect(plain.h.dispatch.submits.map((submit) => submit.request.noteFolder)).toEqual([undefined, undefined]);
+
+    // A start the agent refused pressed nothing (the CLI was already running): the prompt after
+    // it takes the note, and the check names the prompt.
+    const raw = flow();
+    for (const node of raw.nodes as Json[]) if (node.id === "launch") node.onError = "continue";
+    const refused = await checking(raw);
+    await refused.h.finish(refused.h.dispatch.submits[0]?.id ?? "", "refused", { code: "ALREADY_RUNNING", message: "claude is already waiting" });
+    expect(refused.h.dispatch.submits.map((submit) => [submit.action, submit.request.noteFolder])).toEqual([["start", true], ["send", true]]);
+    await refused.h.finish(refused.h.dispatch.submits[1]?.id ?? "", "done");
+    expect(refused.calls[0]?.request.startNote).toBe(refused.h.dispatch.submits[1]?.id);
+
+    // A first prompt that expired in the queue never reached the agent: the engine's own retry of
+    // it takes the note, and the prompt after that takes none.
+    const queued = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "first", type: "agent.prompt", config: { text: "Start on the test" } },
+        { id: "ask", type: "agent.prompt", config: { text: "Fix the test" } },
+        { id: "check", type: "session.check", config: { rules: [mine] } },
+      ],
+      [["start", "pick"], ["pick", "first"], ["first", "ask"], ["ask", "check"]],
+    );
+    const expired = await checking(queued);
+    await expired.h.finish(expired.h.dispatch.submits[0]?.id ?? "", "expired", { code: "QUEUE_EXPIRED", message: "the host was away" });
+    await expired.h.drain();
+    await expired.h.pass(60_000);
+    for (let index = 1; index < 6 && expired.calls.length === 0; index++) {
+      const submit = expired.h.dispatch.submits[index];
+      if (!submit) break;
+      await expired.h.finish(submit.id, "done");
+    }
+    expect(expired.h.dispatch.submits.map((submit) => [submit.action, submit.request.noteFolder])).toEqual([["send", true], ["send", true], ["send", undefined]]);
+    expect(expired.calls[0]?.request.startNote).toBe(expired.h.dispatch.submits[1]?.id);
+
+    // A refusal that can come after the first Enter (the pane changed under the second) keeps
+    // the note: the CLI may have taken the prompt late and run it. One the server gave before
+    // sending the request typed nothing, so the next prompt takes the note.
+    const twoPrompts = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "first", type: "agent.prompt", config: { text: "Start on the test" }, onError: "continue" },
+        { id: "ask", type: "agent.prompt", config: { text: "Fix the test" } },
+        { id: "check", type: "session.check", config: { rules: [mine] } },
+      ],
+      [["start", "pick"], ["pick", "first"], ["first", "ask"], ["ask", "check"]],
+    );
+    for (const [code, sentAt, second] of [["TMUX_PANE_IN_MODE", undefined, undefined], ["SESSION_AUTOMATION_OFF", null, true]] as const) {
+      const late = await checking(twoPrompts);
+      await late.h.finish(late.h.dispatch.submits[0]?.id ?? "", "refused", { code, message: "x", ...(sentAt === null ? { sentAt: null } : {}) });
+      await late.h.finish(late.h.dispatch.submits[1]?.id ?? "", "done");
+      expect([code, late.h.dispatch.submits.map((submit) => [submit.action, submit.request.noteFolder])]).toEqual([code, [["send", true], ["send", second]]]);
+      expect([code, late.calls[0]?.request.startNote]).toEqual([code, late.h.dispatch.submits[second ? 1 : 0]?.id]);
+    }
+  });
+
+  it("[TC-PDAUTO-090] the check names the request that took the note: the first on the held session, a prompt when the run only sends", async () => {
+    const { h, calls } = await checking(flow());
+    await deliver(h, calls);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.request.startNote).toBe(h.dispatch.submits[0]?.id);
+    expect(calls[0]?.request.rules).toEqual([mine, all]);
+
+    // A CLI already running in the picked session: the run only sends, and its prompt notes.
+    const sending = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "ask", type: "agent.prompt", config: { text: "Fix the test" } },
+        { id: "check", type: "session.check", config: { rules: [mine] } },
+      ],
+      [["start", "pick"], ["pick", "ask"], ["ask", "check"]],
+    );
+    const sent = await checking(sending);
+    await deliver(sent.h, sent.calls);
+    expect(sent.h.dispatch.submits[0]?.request.noteFolder).toBe(true);
+    expect(sent.calls[0]?.request.startNote).toBe(sent.h.dispatch.submits[0]?.id);
+
+    // In a repeat group, the first pass's prompt: what an earlier pass left is the run's too.
+    const looped = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "loop", type: "repeat", config: { max: 2 } },
+        { id: "ask", type: "agent.prompt", group: "loop", config: { text: "Try again" } },
+        { id: "check", type: "session.check", config: { rules: [mine] } },
+      ],
+      [["start", "pick"], ["pick", "loop"], ["ask", "loop"], ["loop", "check", "exhausted"]],
+    );
+    const loop = await checking(looped);
+    await loop.h.finish(loop.h.dispatch.submits[0]?.id ?? "", "done");
+    await loop.h.finish(loop.h.dispatch.submits[1]?.id ?? "", "done");
+    expect(loop.h.dispatch.submits.map((submit) => submit.request.noteFolder)).toEqual([true, undefined]);
+    expect(loop.calls[0]?.request.startNote).toBe(loop.h.dispatch.submits[0]?.id);
+
+    // A prompt whose Enter nobody confirmed may have set the CLI working, and the agent noted the
+    // folder before it typed: neither a person's retry nor a later prompt takes a second note.
+    const twice = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "ask", type: "agent.prompt", config: { text: "Fix the test" } },
+        { id: "ask2", type: "agent.prompt", config: { text: "Now tidy up" } },
+        { id: "check", type: "session.check", config: { rules: [mine] } },
+      ],
+      [["start", "pick"], ["pick", "ask"], ["ask", "ask2"], ["ask2", "check"]],
+    );
+    for (const decide of ["skip", "retry"] as const) {
+      const unsure = await checking(twice);
+      const first = unsure.h.dispatch.submits[0];
+      await unsure.h.finish(first?.id ?? "", "needs-attention", { code: "SUBMIT_UNCONFIRMED", message: "Enter not confirmed" });
+      const step = (await unsure.h.steps(unsure.runId)).get("ask") as WorkflowStep;
+      const revision = (await unsure.h.run(unsure.runId)).revision;
+      if (decide === "skip") await unsure.h.service.skipStep(ORG, unsure.runId, step.id, OWNER, revision);
+      else await unsure.h.service.retryStep(ORG, unsure.runId, step.id, OWNER, revision);
+      await unsure.h.drain();
+      await deliver(unsure.h, unsure.calls);
+      // Skipped: the second prompt follows. Retried: the same prompt again, then the second.
+      expect(unsure.h.dispatch.submits.map((submit) => submit.request.noteFolder)).toEqual(decide === "skip" ? [true, undefined] : [true, undefined, undefined]);
+      expect(unsure.calls[0]?.request.startNote).toBe(first?.id);
+    }
+
+    // Two hosts whose sessions are both `$1`: each takes its own note, and each check names its own.
+    const both = definition(
+      [
+        { id: "pickA", type: "session.pick", config: { want: "shell", tags: ["build"] } },
+        { id: "askA", type: "agent.prompt", config: { session: "pickA", text: "one" } },
+        { id: "pickB", type: "session.pick", config: { want: "shell", tags: ["other"] } },
+        { id: "askB", type: "agent.prompt", config: { session: "pickB", text: "two" } },
+        { id: "checkB", type: "session.check", config: { session: "pickB", rules: [mine] } },
+        { id: "checkA", type: "session.check", config: { session: "pickA", rules: [mine] } },
+      ],
+      [["start", "pickA"], ["pickA", "askA"], ["askA", "pickB"], ["pickB", "askB"], ["askB", "checkB"], ["checkB", "checkA"]],
+    );
+    const hosts: string[] = [];
+    const twoCalls: CheckCall[] = [];
+    const two = await harness({
+      checks: {
+        run: (hostId, request) =>
+          new Promise((resolve) => {
+            hosts.push(hostId);
+            twoCalls.push({ request, resolve });
+          }),
+      },
+    });
+    (two.hosts[0] as FakeHost).agentVersion = "0.1.49";
+    two.hosts.push({ id: HOST2, label: "other", online: true, tags: ["other"], sessions: [{ name: "w1", tmuxId: "$1", state: "shell" }], agentVersion: "0.1.49" } as FakeHost);
+    await started(two, both);
+    await deliver(two, twoCalls);
+    const [onA, onB] = two.dispatch.submits;
+    expect(two.dispatch.submits.map((submit) => [submit.hostId === HOST2, submit.sessionKey, submit.request.noteFolder])).toEqual([[false, "$1", true], [true, "$1", true]]);
+    expect([hosts[0] === HOST2, twoCalls[0]?.request.startNote]).toEqual([true, onB?.id]);
+    await answer(two, twoCalls[0], [{ id: "mine", passed: true, reason: "run-clean", count: 0 }]);
+    expect([hosts[1] === HOST2, twoCalls[1]?.request.startNote]).toEqual([false, onA?.id]);
+  });
+
+  it("[TC-PDAUTO-091] an older agent's whole-folder answer stands in, marked: dirty fails, clean is not a pass", async () => {
+    const dirty = await checking(flow([mine]));
+    await deliver(dirty.h, dirty.calls);
+    await answer(dirty.h, dirty.calls[0], [{ id: "mine", passed: false, reason: "dirty", count: 2 }]);
+    expect((await dirty.h.steps(dirty.runId)).get("check")).toMatchObject({ status: "succeeded", branch: "fail", output: { verdicts: [{ id: "mine", passed: false, reason: "dirty", count: 2, wholeFolder: true }] } });
+
+    const clean = await checking(flow([mine]));
+    await deliver(clean.h, clean.calls);
+    await answer(clean.h, clean.calls[0], [{ id: "mine", passed: true, reason: "clean", count: 0 }]);
+    expect((await clean.h.steps(clean.runId)).get("check")).toMatchObject({ status: "succeeded", branch: "no-record", output: { passed: 0, verdicts: [{ id: "mine", passed: false, reason: "clean", count: 0, wholeFolder: true }] } });
+
+    // A newer agent's answers pass through; the whole-folder rule's clean is still a pass.
+    const newer = await checking(flow());
+    await deliver(newer.h, newer.calls);
+    await answer(newer.h, newer.calls[0], [{ id: "mine", passed: true, reason: "run-clean", count: 1 }, { id: "all", passed: true, reason: "clean", count: 0 }]);
+    expect((await newer.h.steps(newer.runId)).get("check")).toMatchObject({ status: "succeeded", branch: "pass", output: { verdicts: [{ id: "mine", passed: true, reason: "run-clean", count: 1 }, { id: "all", passed: true, reason: "clean", count: 0 }] } });
+  });
+
+  it("[TC-PDAUTO-095] a run that continues an ended one compares with the note its carried start took", async () => {
+    const bare = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell" } },
+        { id: "launch", type: "agent.start", config: { program: "claude" } },
+        { id: "check", type: "session.check", config: { rules: [mine] } },
+      ],
+      [["start", "pick"], ["pick", "launch"], ["launch", "check"]],
+    );
+    const { h, calls, runId } = await checking(bare);
+    await deliver(h, calls);
+    const launched = h.dispatch.submits[0]?.id;
+    expect(calls[0]?.request.startNote).toBe(launched);
+    // Changed and not committed, and no fail edge: the run fails at the check.
+    await answer(h, calls[0], [{ id: "mine", passed: false, reason: "run-uncommitted", count: 1 }]);
+    expect((await h.run(runId)).status).toBe("failed");
+
+    const view = await h.service.continueRun(ORG, runId, OWNER, { nodeId: "check" });
+    await h.drain();
+    expect((await h.steps(view.id)).get("launch")).toMatchObject({ status: "succeeded", carriedFromRunId: runId });
+    // Nothing is sent again, and the check names the carried start's request.
+    expect(h.dispatch.submits).toHaveLength(1);
+    expect(calls[1]?.request.startNote).toBe(launched);
+  });
+
+  it("[TC-PDAUTO-094] a dry run notes nothing and names no note, and its check says a dry run cannot tell", async () => {
+    const { h, calls, runId } = await checking(flow(), true);
+    await deliver(h, calls);
+    expect(h.dispatch.submits.map((submit) => submit.request.noteFolder)).toEqual([undefined, undefined]);
+    expect(calls[0]?.request).not.toHaveProperty("startNote");
+    await answer(h, calls[0], [{ id: "mine", passed: false, reason: "run-start-unknown" }, { id: "all", passed: true, reason: "clean", count: 0 }]);
+    expect((await h.steps(runId)).get("check")).toMatchObject({ status: "succeeded", branch: "no-record", output: { verdicts: [{ id: "mine", passed: false, reason: "run-start-unknown", dryRun: true }, { id: "all", passed: true, reason: "clean", count: 0 }] } });
   });
 });
 

@@ -225,6 +225,16 @@ func TestDispatchSend(t *testing.T) {
 		if strings.Join(stuck.writes, "|") != "hello|\r|\r" {
 			t.Fatalf("Enter pressed other than twice: %q", stuck.writes)
 		}
+
+		// The first Enter went in and the pane changed before the second (a person scrolled it):
+		// the refusal is the pane's, and a CLI that took the first Enter late runs the prompt.
+		// The server must not read this refusal as "nothing was typed" (runNote, workflow engine).
+		scrolled := &scripted{looks: []dispatchLook{at("idle", "claude"), at("draft", "claude")}, refuse: map[int]error{2: refuse("TMUX_PANE_IN_MODE", "The pane is in copy mode")}}
+		_, err = quick().send(ctx, scrolled, "hello", true)
+		codeIs(t, err, "TMUX_PANE_IN_MODE")
+		if strings.Join(scrolled.writes, "|") != "hello|\r" {
+			t.Fatalf("writes %q, want the paste and the first Enter", scrolled.writes)
+		}
 	})
 
 	t.Run("[TC-PDAUTO-014] without submit the prompt stays in the input box", func(t *testing.T) {

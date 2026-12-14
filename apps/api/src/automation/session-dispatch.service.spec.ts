@@ -569,6 +569,64 @@ describe("[TC-PDFLOW-107] the dispatch bypass warning migration", () => {
   });
 });
 
+describe("[TC-PDAUTO-088] the ask to note the folder reaches the agent only from a workflow's start or prompt", () => {
+  const noting = (via: DispatchCaller["via"], action: "start" | "send" | "keys"): Parameters<SessionDispatchService["submit"]>[0] => ({
+    ...start(A),
+    action,
+    request: { program: "claude", permissionMode: "default", noteFolder: true, ...(action === "start" ? {} : { text: "hi" }), ...(action === "keys" ? { keys: ["enter"] } : {}) },
+    caller: { ...caller, via },
+  });
+
+  it("[TC-PDAUTO-088] keeps it for a workflow's start or prompt, drops it from every other request, and the frame carries it", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    h.state.agentVersion = "0.1.49";
+    const cases: Array<[Parameters<SessionDispatchService["submit"]>[0], boolean]> = [
+      [noting("flow", "start"), true],
+      [noting("flow", "send"), true],
+      [noting("flow", "keys"), false],
+      [noting("web", "start"), false],
+      [noting("mcp", "send"), false],
+    ];
+    for (const [input, kept] of cases) {
+      const row = await h.service.submit(input);
+      expect([input.caller.via, input.action, row.request?.noteFolder]).toEqual([input.caller.via, input.action, kept ? true : undefined]);
+      await h.drain();
+      const frame = agentDownstreamSchema.parse(h.frames.find((candidate) => candidate.type === "dispatch" && candidate.dispatch.commandId === row.id));
+      expect(frame.type === "dispatch" && frame.dispatch.noteFolder).toBe(kept);
+      await h.answer(row.id, "ok");
+    }
+    // A request that never asked: the frame says no, as an older server's said nothing.
+    const plain = await h.service.submit({ ...noting("flow", "send"), request: { text: "hi" } });
+    await h.drain();
+    const frame = agentDownstreamSchema.parse(h.frames.find((candidate) => candidate.type === "dispatch" && candidate.dispatch.commandId === plain.id));
+    expect(frame.type === "dispatch" && frame.dispatch.noteFolder).toBe(false);
+    expect(plain.request).not.toHaveProperty("noteFolder");
+  });
+
+  it("[TC-PDAUTO-088] finds the starts and prompts under a lease that asked, whatever became of them", async () => {
+    const h = await harness();
+    await allowed(h, A, B);
+    h.state.agentVersion = "0.1.49";
+    const flow: DispatchCaller = { ...caller, via: "flow" };
+    const held = await h.service.lease(ORG, HOST, A, flow);
+    const other = await h.service.lease(ORG, HOST, B, flow);
+    const asked = await h.service.submit({ ...noting("flow", "send"), leaseId: held.leaseId });
+    await h.drain();
+    await h.answer(asked.id, "SUBMIT_UNCONFIRMED");
+    h.clock.now += 1;
+    const plain = await h.service.submit({ ...send(A, "again", held.leaseId), caller: flow });
+    await h.drain();
+    await h.answer(plain.id, "ok");
+    const elsewhere = await h.service.submit({ ...noting("flow", "send"), target: B, leaseId: other.leaseId });
+    await h.drain();
+    expect((await h.row(asked.id)).status).toBe("needs-attention");
+    expect((await h.service.notedUnder(ORG, HOST, held.leaseId)).map((row) => row.id)).toEqual([asked.id]);
+    expect((await h.service.notedUnder(ORG, HOST, other.leaseId)).map((row) => row.id)).toEqual([elsewhere.id]);
+    expect(await h.service.notedUnder("personal:other", HOST, held.leaseId)).toEqual([]);
+  });
+});
+
 describe("[TC-PDFLOW-153] the consent to accept a CLI's folder-trust question reaches the agent only from a workflow", () => {
   const consenting = (via: DispatchCaller["via"], permissionMode: "default" | "plan" | "bypass" | "planBypass", action: "start" | "send" = "start"): Parameters<SessionDispatchService["submit"]>[0] => ({
     ...start(A),

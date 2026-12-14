@@ -24,7 +24,7 @@ import {
 	ISSUE_SKIP_LIMITS,
 	ISSUE_STATUS_PATTERN,
 } from './issue-tracker.js';
-import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblems, ruleReadsRecord } from './session-check.js';
+import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblems, ruleLooksAtRun, ruleReadsRecord } from './session-check.js';
 import { CLAIM_LIMITS, CLAIM_STAGES, claimNameProblem, claimPathProblem, claimPathsProblem, claimRepoProblem } from './work-claims.js';
 import { layoutPositions } from './workflow-layout.js';
 import { templatePaths } from './workflow-template.js';
@@ -1925,7 +1925,10 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);
 		if (node.type === TASK_TYPE) taskIssues(node.config, path, at, issues);
 		if (node.type === 'approval') approvalTimingIssues(node, path, at, issues);
-		if (node.type === 'session.check') checkSinceIssues(graph, node, byId, ancestors, path, at, issues);
+		if (node.type === 'session.check') {
+			checkSinceIssues(graph, node, byId, ancestors, path, at, issues);
+			checkNoteIssues(graph, node, byId, ancestors, path, at, issues);
+		}
 		if (node.type === 'condition' && node.config.op !== 'exists' && node.config.right === undefined) {
 			issues.add(`${path}.right`, 'FIELD_REQUIRED', 'right is required for this operator', at);
 		}
@@ -2005,6 +2008,55 @@ function checkSinceIssues(
 	const mine = sessionNodeOf(graph, node);
 	if (mine !== null && sessionNodeOf(graph, step) !== mine) {
 		issues.add(`${path}.since`, 'CHECK_SINCE_INVALID', `${since} works on another session`, at);
+	}
+}
+
+/**
+ * The steps whose dispatch may take the run's note of the folder (`noteFolder`): a start, and
+ * a prompt (a task's is its prompt). The run's first of them on a session takes it.
+ */
+export const CHECK_NOTE_TYPES = ['agent.start', 'agent.prompt', 'agent.task'] as const;
+
+/** Whether a node's rules include one that looks only at what the run changed. */
+function looksAtRun(node: WorkflowNode): boolean {
+	const rules = Array.isArray(node.config.rules) ? node.config.rules : [];
+	return rules.some((rule) => isRecord(rule) && ruleLooksAtRun(rule));
+}
+
+/**
+ * Whether a start or prompt step's dispatch should take the run's note of the folder: the
+ * definition has a `session.check` with a `run` rule on the same session. A run that never
+ * asks takes no note. Only the run's first such dispatch on the session takes it (the engine
+ * decides that); the check compares with that one.
+ */
+export function startNeedsNote(definition: WorkflowGraph, node: WorkflowNode): boolean {
+	if (!(CHECK_NOTE_TYPES as readonly string[]).includes(node.type)) return false;
+	const mine = sessionNodeOf(definition, node);
+	if (mine === null) return false;
+	return definition.nodes.some((check) => check.type === 'session.check' && looksAtRun(check) && sessionNodeOf(definition, check) === mine);
+}
+
+/**
+ * A `session.check` with a `run` rule compares with the note the run's first start or prompt
+ * on the session took: one has to run before it, on the same session.
+ */
+function checkNoteIssues(
+	graph: WorkflowGraph,
+	node: WorkflowNode,
+	byId: ReadonlyMap<string, WorkflowNode>,
+	ancestors: ReadonlySet<string>,
+	path: string,
+	at: { nodeId: string },
+	issues: Issues,
+): void {
+	if (!looksAtRun(node)) return;
+	const mine = sessionNodeOf(graph, node);
+	const noted = [...ancestors].some((id) => {
+		const step = byId.get(id);
+		return step !== undefined && (CHECK_NOTE_TYPES as readonly string[]).includes(step.type) && mine !== null && sessionNodeOf(graph, step) === mine;
+	});
+	if (!noted) {
+		issues.add(`${path}.rules`, 'CHECK_START_REQUIRED', `A rule on the files this run changed compares with the folder as the run's first ${CHECK_NOTE_TYPES.join(', ')} on this session found it: put one before this check`, at);
 	}
 }
 

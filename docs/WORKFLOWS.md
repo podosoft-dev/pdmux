@@ -174,7 +174,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent to that session (a start, a prompt or an answer; requests to the run's other sessions on the same host do not count). It reads only what the server received from the host after that request finished: the host reports activity times in whole seconds on its own clock, so a CLI that went idle in the second of the request could otherwise pass for the answer while the new turn was still running. After an API restart the wait takes the host's next heartbeat. A turn that ended without finishing (`ended` is `interrupt`, as after Escape or a rejected plan, or `failure`) follows `interrupted` if that branch exists, and otherwise fails the step with `AGENT_TURN_INTERRUPTED` or `AGENT_TURN_FAILED`. An ending counts only when the CLI went idle at or after the run's last request to that session or, when the run sent it nothing, after the wait began: a CLI idle since an older interrupted turn reads as plain `idle`, with `ended` null. When a person typed into the session after the run last sent to it, the wait follows `intervened` if that branch exists, which lets the run send to the session again (§4), and otherwise succeeds as before; either way `humanInputAt` is in the output | `state`, `since`, `model`; `ask`, what the CLI asks as its hooks reported it (`kind`, `tool`, `text`, `path`, `questions` with their `options`, `truncated`), or null; `ended`, how its last turn ended (`stop`, `interrupt`, `failure`), or null; `humanInputAt`, when a person last typed into the session (ISO time), or null; `humanInputBy`, what that was (`source`: `keys` or `prompt`, and for a prompt `tag` and `origin`; never its text), or null when nobody typed or the host's agent is older than 0.1.49. The run's step says it in a sentence |
 | `agent.task` | sends one prompt, waits for the turn as `agent.wait` does and, with `result`, reads the file the CLI wrote and follows the outcome it names; see 3.6 | `outcome`, `value`, `reason`, `path`, `nudges`, `sentAt`, `sessionKey`, `actions`; `text` with `keepText` |
 | `session.screen` | reads the session's screen | `lines` |
-| `session.check` | asks the session's host whether the CLI ran what the rules name after a prompt, and measures the session's git folder; see 3.9 | `branch`, `passed`, `verdicts` (`id`, `passed`, `reason`, `count`); the branch is `pass`, `fail` or `no-record` |
+| `session.check` | asks the session's host whether the CLI ran what the rules name after a prompt, and measures the session's git folder or what the run changed in it; see 3.9 | `branch`, `passed`, `verdicts` (`id`, `passed`, `reason`, `count`, and `wholeFolder` or `dryRun` on a run rule the host could not answer as asked); the branch is `pass`, `fail` or `no-record` |
 | `lease.release` | gives the session back | `released` |
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
 | `agent.judge` | runs the Claude Code CLI once on a host (`hostId` or the session's host) and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`; the branch is the chosen `id` |
@@ -805,14 +805,89 @@ outward (a push, a deploy), do not rely on this step: take the permission away f
     not have are at least `min` and at most `max`; one of the two is required), or `remoteBranch`
     (the remote named `remote`, one the repository already has, has `branch` when `exists` is true,
     the default, and does not when it is false). Git runs in the session's working folder with
-    read-only commands under time limits (5 seconds, 15 for the remote).
+    read-only commands under time limits (5 seconds, 15 for the remote). A `clean` rule may take
+    `scope`: absent (or `folder`) is the whole folder as above; `run` is only what this run
+    changed, below.
+- **What the run changed: `clean` with `scope: "run"`.** The whole folder fails when a person or an
+  earlier run left work in it that this run never touched. A run rule looks only at the files this
+  run changed, and passes when each of them is committed and the commit is on the upstream branch.
+  - **The note.** At the run's **first** `agent.start` or `agent.prompt` (or `agent.task`'s prompt)
+    on the session, the host's agent notes the folder before it types: the repository, `HEAD`, the
+    branch and its upstream, the commits that hold work (the local branches, the stash entries and
+    the other worktrees' `HEAD`s), and for every changed file its kind, its mode, what the index
+    holds of it and a content hash. The note is taken only when the
+    definition has such a rule for that session, so a run that never asks pays nothing. It is
+    bounded (2,000 files, 32 MiB hashed per file and 256 MiB in all, 1,000 such commits, 5
+    seconds); a file past a bound is noted without a hash. File names are kept only as hashes and
+    the note never leaves the host. It lives in the agent's state folder and survives a restart;
+    notes older than a day are removed, and one older than a day is never read. A check with a run
+    rule needs such a step on the same session before it (`CHECK_START_REQUIRED`).
+  - **One note per session.** The run asks for the note once per session on a host, on the first
+    start or prompt it sends there, and the check names that request whatever became of it. A prompt
+    whose Enter was not confirmed may still have set the CLI working, and the agent noted the folder
+    before it typed, so a person's retry or skip of that step, or a later prompt, takes no second
+    note. A request that typed nothing leaves the note to the next start or prompt: one that
+    expired in the queue, one the server refused before sending it, and one the agent refused
+    before its first byte (the CLI was already running, the session was not an empty shell). Any
+    other refusal keeps the note, because it can come after the first Enter of a prompt the CLI took
+    late (the pane changed under the second Enter). A person's retry of the start or prompt that took the note, after it
+    failed, takes a new note; a start or prompt fails only when the CLI quit as it started, before
+    anything was typed.
+  - **The answer.** A file passes when it is as the note had it (same kind, content, mode and index
+    state), or when its change is committed and pushed. "Pushed" is judged against the branch's
+    upstream, or the one remote branch of the same name when there is no upstream, as this clone
+    last saw it: nothing is asked of the network. And no commit made since the note may be left
+    where no remote has it: a commit held by any local branch, `HEAD`, a stash entry or another
+    worktree's `HEAD`, that no remote-tracking branch reaches and that the commits the note kept did
+    not reach, fails as `run-unpushed`, even when `HEAD` has moved off it (a commit on a branch of
+    its own, then a checkout of `main`). Work the run stashed and left in the stash fails the same
+    way, and so does an entry it applied with `git stash apply` and kept, even after those changes
+    were committed and pushed: drop the entry, or use `pop`. A merge commit counts the files it changed against every parent, so an
+    edit made in the merge itself is seen. The reason is the worst one found: `run-uncommitted` (count: files changed
+    and not committed), `run-unpushed` (committed, not on the upstream), `run-no-upstream` (committed,
+    and the branch has no upstream to push to), `run-start-partial` (the note did not cover some
+    changed files: too many or too large), or `run-clean` (passed; count: files committed and pushed).
+  - **Cannot tell.** `run-start-unknown` when there is no note to compare with: a dry run (which takes
+    none), a run longer than the note's 24 hours, a different state folder, no start or prompt that
+    reached the host (each was refused or expired), or an agent older than the one that takes
+    notes. `run-start-partial`
+    when the note cannot answer for something that changed: a file past its bounds, a **submodule
+    or a nested repository that git does not track that was already changed** at the start (the note
+    does not read inside them, so what the run does there cannot be told from what was there), or a
+    commit off every remote when the repository had more than 1,000 commits to note. A repository
+    with more than 1,000 of them, some on no remote, always answers this, even for a run that
+    changed nothing. Both take the `no-record` branch, never `pass`.
+  - **What it counts as the run's.** Everything that changed after the note, whoever changed it:
+    work the CLI was still doing for someone else at that moment counts as already there only if it
+    does not change afterwards, and anything it changes later counts as the run's. A file another
+    session or a person changes during the run counts as the run's too, and so does a commit anyone
+    makes on a local branch of the repository, in another of its worktrees or in its stash. Some
+    commits that are not the run's own work count as well, and fail as `run-unpushed`: a fork's
+    pull request fetched into a local branch (`gh pr checkout` does this), a branch whose remote
+    branch was deleted after a squash merge and then pruned, and someone's local-only branch the run
+    rebased and did not push. A file that was already
+    changed and that the run changes again, makes executable, or stages fails until it is committed
+    and pushed.
+  - **What it cannot see.** Work the run threw away leaves nothing to see: an uncommitted change it
+    checked out or reset, a stash entry it dropped, and a commit that only `HEAD`'s reflog or a tag
+    still holds (made on a detached `HEAD` and left, or reset away). The reflog is not read, because
+    every amend and rebase leaves the old commits there too. Work inside a submodule or a nested repository that was clean at the start shows
+    as a change of it, and one that was already changed answers "cannot tell" (above). A folder that
+    was not a git repository when the note was taken answers `not-a-repository`.
+  - **An older agent.** An agent from before run rules ignores `scope` and checks the whole folder.
+    The server marks that answer (`wholeFolder: true`): its `dirty` fails, and its `clean` is not
+    taken as a pass but goes to `no-record`, because it says nothing about what was pushed. The run
+    page says the host's agent is older.
+  - **A continued run** (§5.2) compares with the note its carried step took, while that note is
+    still kept.
 - **Patterns.** RE2, at most 200 characters, checked when the workflow is saved
   (`CHECK_PATTERN_INVALID`): no lookahead, lookbehind, backreferences, atomic groups or
   possessive repeats, and no nested repeats whose counts multiply past 1000. RE2 runs in time
   linear in the text, so a pattern cannot burn time on the host.
 - **Branches.** `pass` when every rule passed; `no-record` when a rule could not be answered
   because there is no record (the hooks are not installed, a CLI pdmux does not record, the
-  prompt is not in the record, the record cannot be read); otherwise `fail`. A branch with no
+  prompt is not in the record, the record cannot be read, a run rule's note is missing or
+  partial); otherwise `fail`. A branch with no
   edge fails the step (`CHECK_FAILED`, `CHECK_NO_RECORD`), so a check that did not pass is never
   carried on as if it had; a default branch for `session.check` applies by name as any other.
 - **Output.** Per rule: `id`, `passed`, `reason` (one of a fixed list: `ran`, `not-run`, `failed`,
@@ -820,10 +895,12 @@ outward (a push, a deploy), do not rely on this step: take the permission away f
   `clean`, `dirty`, `ahead-in-range`, `ahead-out-of-range`, `base-unknown`,
   `remote-branch-present`, `remote-branch-absent`, `remote-unreachable`, `not-a-repository`,
   `no-folder`, `git-failed`, `no-hook`, `unsupported-cli`, `prompt-not-recorded`,
-  `record-unreadable`, `rule-invalid`, `pattern-invalid`, `time-limit`) and a `count` where one
-  applies. **Nothing else leaves the host**: no command line, path or output. The run page says
+  `record-unreadable`, `rule-invalid`, `pattern-invalid`, `time-limit`, `run-clean`,
+  `run-uncommitted`, `run-unpushed`, `run-no-upstream`, `run-start-unknown`, `run-start-partial`)
+  and a `count` where one applies. **Nothing else leaves the host**: no command line, path or output. The run page says
   one sentence per rule.
-- **Failures.** `AGENT_TOO_OLD` (the host's agent is older than 0.1.49), `CHECK_PROMPT_NOT_SENT`
+- **Failures.** `AGENT_TOO_OLD` (the host's agent is older than 0.1.49; run rules need a newer
+  build of it, see the older agent above), `CHECK_PROMPT_NOT_SENT`
   (the `since` step has not sent a prompt in this run), `SESSION_NOT_FOUND`, `CHECK_UNANSWERED`
   (no answer in time; the node's `retry` decides). A host that is offline or busy is asked again.
 - **Who may, and notices.** The same tier as the session steps (`operate`). It only reads, so it
@@ -854,6 +931,11 @@ With edges for `pass` (go on), `fail` (prompt the session again, or hand the run
 `no-record` (hand it over: nobody can tell). If the session ran the tests, then edited a file
 and stopped, `tests` fails with `not-after-change`; if a push was attempted, `no-push` fails
 with `called` whether or not the push went through.
+
+To ask instead that the run's own work is committed and pushed, whatever else is in the folder,
+replace the last rule with `{ "id": "mine", "kind": "git", "test": "clean", "scope": "run" }`. The
+session's `agent.prompt` (here `ask`, or an `agent.start` before it) takes the note; a session
+picked with a CLI already running in it, which the run only prompts, works the same way.
 
 ### 3.10 The issue queue: a run's subject, and what `issue.find` passes over
 
@@ -1458,6 +1540,9 @@ webhook body that says `dryRun` is a body, not an option).
   and `matches` compare against empty text, `exists` is false, and `gt` and `lt` fail with
   `NOT_A_NUMBER`. The step itself takes its success branch, never a status-dependent one. A held-back
   `issue.update` has `url`, `status` and `comment` null and `added` and `removed` empty.
+- **No note of the folder.** A dry run's starts and prompts do not ask the host to note the folder,
+  so a `session.check` rule on what the run changed (§3.9) answers `run-start-unknown` and takes the
+  `no-record` branch; the run page says a dry run does not note the folder.
 - **Everything else runs for real.** Sessions are taken and typed into, coding CLIs run, `host.exec`
   runs, reads are sent (`issue.find`, `issue.get`, `claim.check`, `GET` and `HEAD` requests, a Jira search even though it is a
   `POST`), and approvals ask a person and notify as usual. **A dry run protects the outside

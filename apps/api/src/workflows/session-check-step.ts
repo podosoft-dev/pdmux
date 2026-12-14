@@ -1,4 +1,4 @@
-import { CHECK_REASONS, sessionCheckBranch, type CheckVerdict, type SessionCheckBranch, type SessionCheckRule } from "@pdmux/core";
+import { CHECK_REASONS, runVerdict, sessionCheckBranch, type CheckVerdict, type SessionCheckBranch, type SessionCheckRule } from "@pdmux/core";
 import type { SessionCheckResult } from "@pdmux/protocol";
 
 import type { SessionCheckRequest } from "../agents/agent-check.service";
@@ -11,19 +11,22 @@ const CHECK_RETRYABLE = new Set(["HOST_OFFLINE", "AGENT_BUSY"]);
 
 /**
  * The frame's body for a `session.check` node: the session the run holds, the request the
- * `since` step sent, and the rules as the node stores them (the definition was checked when it
- * was saved, and the contract checks the frame again before it leaves).
+ * `since` step sent, the request that took the run's note of the folder (`startNote`), and the
+ * rules as the node stores them (the definition was checked when it was saved, and the
+ * contract checks the frame again before it leaves).
  */
 export function checkRequest(
   config: Record<string, unknown>,
   session: { backend: "native" | "tmux"; sessionKey: string },
   since: string | undefined,
+  startNote?: string,
 ): SessionCheckRequest {
   const seconds = typeof config.timeoutSec === "number" ? config.timeoutSec : CHECK_DEFAULT_TIMEOUT_SEC;
   return {
     backend: session.backend,
     ...(session.backend === "native" ? { sessionId: session.sessionKey } : { tmuxId: session.sessionKey }),
     ...(since ? { since } : {}),
+    ...(startNote ? { startNote } : {}),
     rules: checkRules(config),
     timeoutMs: seconds * 1000,
   };
@@ -45,22 +48,34 @@ export type CheckOutcome =
  * ⚠ ONLY VERDICTS ARE KEPT: rule id, passed, a reason from the contract's list and a count. A
  * reason this server does not know is kept as `unknown` rather than as whatever text came,
  * so the step's output holds nothing the agent could have filled with the session's words.
+ *
+ * ⚠ AN OLDER AGENT ANSWERS A `run` RULE FOR THE WHOLE FOLDER. It does not know the scope and
+ * says `clean` or `dirty`, which a newer one never says for it; both agents report the same
+ * version, so the answer is how to tell. It stands in, marked: `dirty` fails, `clean` is not a
+ * pass (`runVerdict`).
  */
-export function checkOutcome(rules: readonly { id: string }[], result: SessionCheckResult & { sent: boolean }): CheckOutcome {
+export function checkOutcome(rules: readonly { id: string; kind?: unknown; test?: unknown; scope?: unknown }[], result: SessionCheckResult & { sent: boolean }, options: { dryRun?: boolean } = {}): CheckOutcome {
   if (result.code !== "ok") {
     const retry = CHECK_RETRYABLE.has(result.code) ? "auto" : result.code === "AGENT_SILENT" ? "policy" : "never";
     const message = result.code === "SESSION_NOT_FOUND" ? "The session is no longer on the host" : result.message || result.code;
     return { kind: "fail", code: result.code === "AGENT_SILENT" ? "CHECK_UNANSWERED" : result.code, message, retry };
   }
   const ids = new Set(rules.map((rule) => rule.id));
+  const byId = new Map(rules.map((rule) => [rule.id, rule] as const));
   const verdicts: CheckVerdict[] = result.verdicts
     .filter((verdict) => ids.has(verdict.id))
-    .map((verdict) => ({
-      id: verdict.id,
-      passed: verdict.passed,
-      reason: CHECK_REASONS.includes(verdict.reason) ? verdict.reason : "unknown",
-      ...(verdict.count !== undefined ? { count: verdict.count } : {}),
-    }));
+    .map((verdict) =>
+      runVerdict(
+        byId.get(verdict.id),
+        {
+          id: verdict.id,
+          passed: verdict.passed,
+          reason: CHECK_REASONS.includes(verdict.reason) ? verdict.reason : "unknown",
+          ...(verdict.count !== undefined ? { count: verdict.count } : {}),
+        },
+        options.dryRun === true,
+      ),
+    );
   const branch = sessionCheckBranch(rules, verdicts);
   return { kind: "branch", branch, output: { branch, passed: verdicts.filter((verdict) => verdict.passed).length, verdicts } };
 }

@@ -28,6 +28,12 @@ export interface DispatchRequest {
    * condition as `acceptBypassWarning`.
    */
   acceptFolderTrust?: boolean;
+  /**
+   * `start` or `send`: the agent notes the folder before the first byte, for a later check's
+   * rules on what the run changed. Kept only for a workflow's (`noteKept`); the engine sets it
+   * on the run's first start or prompt in a session, never in a dry run.
+   */
+  noteFolder?: boolean;
 }
 
 /**

@@ -21,6 +21,9 @@ import (
 // calls at most.
 const checkSlots = 2
 
+// runNoteDir is the state folder's subfolder of run notes.
+const runNoteDir = "run-notes"
+
 // checkTmuxTimeout bounds the one tmux call a check makes.
 const checkTmuxTimeout = 2 * time.Second
 
@@ -39,7 +42,9 @@ type sessionChecker struct {
 	tmux func(ctx context.Context, args ...string) (string, bool)
 	// newGit measures git in a folder; nil uses check.NewGit.
 	newGit func(dir string) *check.Git
-	now    func() time.Time
+	// notes are the run notes scope "run" rules compare with.
+	notes check.NoteStore
+	now   func() time.Time
 }
 
 // paneFormat names what a check reads of each pane of a tmux session.
@@ -142,6 +147,7 @@ func (c sessionChecker) run(ctx context.Context, command protocol.SessionCheck) 
 			session.Git = check.NewGit(terminal.folder)
 		}
 	}
+	session.Run = c.runNote(command)
 	since := ""
 	if command.Since != nil {
 		since = *command.Since
@@ -149,6 +155,26 @@ func (c sessionChecker) run(ctx context.Context, command protocol.SessionCheck) 
 	result.Code = "ok"
 	result.Verdicts = check.Evaluate(ctx, session, since, command.Rules)
 	return result
+}
+
+// runNote is the note the check's scope "run" rules compare with, read only
+// when one of them asks.
+func (c sessionChecker) runNote(command protocol.SessionCheck) check.RunNote {
+	asked := false
+	for _, rule := range command.Rules {
+		asked = asked || rule.Scope != nil && *rule.Scope == check.ScopeRun
+	}
+	if !asked {
+		return check.RunNote{}
+	}
+	run := check.RunNote{Backend: command.Backend, Session: deref(command.TmuxID), Err: check.ErrNoteUnreadable}
+	if command.Backend == "native" {
+		run.Session = strings.ToLower(deref(command.SessionID))
+	}
+	if command.StartNote != nil {
+		run.Note, run.Err = c.notes.Read(*command.StartNote)
+	}
+	return run
 }
 
 // handleSessionCheck answers one sessionCheck frame, whatever happens: the
@@ -183,7 +209,7 @@ func (a *Agent) handleSessionCheck(ctx context.Context, command protocol.Session
 }
 
 func (a *Agent) checker() sessionChecker {
-	checker := sessionChecker{native: a.nativeClient, now: time.Now, tmux: func(ctx context.Context, args ...string) (string, bool) {
+	checker := sessionChecker{native: a.nativeClient, notes: a.notes, now: time.Now, tmux: func(ctx context.Context, args ...string) (string, bool) {
 		result := sys.Run(ctx, sys.ResolveBinary("tmux", ""), sys.TmuxUTF8(args...), sys.Options{TimeoutMs: int(checkTmuxTimeout / time.Millisecond)})
 		return result.Stdout, result.Code == 0
 	}}

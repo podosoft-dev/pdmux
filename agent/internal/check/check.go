@@ -308,6 +308,8 @@ type Session struct {
 	// Git measures git rules in the session's working folder; nil when the
 	// session has none this agent can read.
 	Git *Git
+	// Run is the note a clean rule with scope "run" compares with.
+	Run RunNote
 }
 
 // Evaluate answers every rule, in order. Rules left when ctx ends answer
@@ -332,6 +334,12 @@ func Evaluate(ctx context.Context, session Session, since string, rules []protoc
 				verdicts = append(verdicts, didNot(ctx, rule, *state))
 			}
 		case "git":
+			if rule.Scope != nil && *rule.Scope == ScopeRun && rule.Test != nil && *rule.Test == "clean" {
+				// Measured in the folder the note was taken in, wherever the
+				// session is now.
+				verdicts = append(verdicts, runChanges(ctx, rule, session.Run))
+				continue
+			}
 			if session.Git == nil {
 				verdicts = append(verdicts, Verdict(rule.ID, false, ReasonNoFolder, nil))
 				continue

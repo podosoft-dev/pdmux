@@ -150,6 +150,7 @@ func (x *AgentDispatch) applyDefaults() {
 	x.AcceptBypassWarning = false
 	x.AcceptFolderTrust = false
 	x.Keys = []string{}
+	x.NoteFolder = false
 	x.PermissionMode = "default"
 	x.Submit = true
 	x.Text = ""

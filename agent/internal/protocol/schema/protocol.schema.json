@@ -256,6 +256,10 @@
           "pattern": "^[A-Za-z0-9._:/@-]+$",
           "type": "string"
         },
+        "noteFolder": {
+          "default": false,
+          "type": "boolean"
+        },
         "permissionMode": {
           "default": "default",
           "enum": [
@@ -4261,6 +4265,10 @@
           "format": "uuid",
           "type": "string"
         },
+        "startNote": {
+          "format": "uuid",
+          "type": "string"
+        },
         "timeoutMs": {
           "default": 30000,
           "maximum": 120000,
@@ -4367,6 +4375,13 @@
         },
         "remote": {
           "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$",
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "folder",
+            "run"
+          ],
           "type": "string"
         },
         "test": {

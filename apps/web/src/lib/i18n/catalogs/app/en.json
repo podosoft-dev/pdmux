@@ -2478,6 +2478,7 @@
       "CHECK_PATTERN_INVALID": "The host cannot run this pattern: it is too long or too big, or it uses lookahead, lookbehind, backreferences or atomic groups.",
       "CHECK_SINCE_REQUIRED": "Rules about what ran count from a prompt: choose the step that sent it.",
       "CHECK_SINCE_INVALID": "Choose a step before this one that starts, prompts or answers the same session.",
+      "CHECK_START_REQUIRED": "A rule on the files this run changed needs a start or a prompt to the same session before this check: the folder is noted there.",
       "TASK_OUTCOME_NAME": "An outcome's name starts with a lowercase letter and holds lowercase letters, digits and dashes. It cannot be a branch every task has, such as no-result or idle.",
       "TASK_PATTERN_INVALID": "This pattern cannot be used: it is not a regular expression, it is too long, or matching it could take too long (a repeated group with a repeat or a choice inside, a back-reference, or more than 3 repeats).",
       "TASK_RESULT_UNSET": "This setting is for a task that reads a result file. Choose how the result is read first, or clear it.",
@@ -3025,6 +3026,12 @@
       "remote": "Remote",
       "branch": "Branch",
       "exists": "Must exist",
+      "scope": "Which files",
+      "scopes": {
+        "folder": "Every file in the folder",
+        "run": "Files this run changed"
+      },
+      "scopeRunHint": "Compared with the folder as this run's first start or prompt in the session found it. A file passes when it is as it was then, or committed and pushed. A file another session changes meanwhile counts as this run's.",
       "since": "Choose the step"
     },
     "check": {
@@ -3059,6 +3066,15 @@
         "rule-invalid": "The host could not use this rule.",
         "pattern-invalid": "The host could not use this pattern.",
         "time-limit": "The check ran out of time.",
+        "run-clean": "Files this run changed: {count}, all committed and pushed.",
+        "run-uncommitted": "Files this run changed and did not commit: {count}.",
+        "run-unpushed": "Files this run committed and did not push: {count}.",
+        "run-no-upstream": "This run committed {count} files, and the branch has no upstream branch, so they are not pushed.",
+        "run-start-unknown": "Cannot tell what this run changed: the host has no note of the folder from this run's first start or prompt in the session. The run may be older than a day, the agent may have refused that request or be older, or its state folder changed.",
+        "run-start-unknown-dry-run": "Cannot tell what this run changed: a dry run does not note the folder.",
+        "run-start-partial": "Cannot tell for {count} changes: the note from the start did not cover them (too many or too large files, a submodule or nested repository that was already changed, or too many branches).",
+        "clean-whole-folder": "This host's agent is older, so it checked the whole folder: nothing is uncommitted, but it cannot tell whether the work is pushed. Update the agent.",
+        "dirty-whole-folder": "This host's agent is older, so it checked the whole folder instead of what this run changed: files with uncommitted changes: {count}. Update the agent.",
         "unknown": "The host gave a reason this page does not know."
       }
     },

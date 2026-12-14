@@ -1202,6 +1202,9 @@ type AgentDispatch struct {
 	// AcceptFolderTrust, under the same condition, lets the agent accept the CLI's
 	// question about trusting the folder it starts in, when that folder is Cwd.
 	AcceptFolderTrust bool `json:"acceptFolderTrust"`
+	// NoteFolder, on a start, asks the agent to note the folder's state before it
+	// types the command line, for a later check's scope "run" rules.
+	NoteFolder bool `json:"noteFolder"`
 }
 
 // DispatchResult is the outcome of one AgentDispatch: Code is "ok" or why
@@ -1423,16 +1426,22 @@ type SessionCheckRule struct {
 	Remote          *string `json:"remote,omitempty"`
 	Branch          *string `json:"branch,omitempty"`
 	Exists          *bool   `json:"exists,omitempty"`
+	// Scope, on a clean rule: "run" looks only at what changed since the note
+	// SessionCheck.StartNote names; nil or "folder" is the whole folder.
+	Scope *string `json:"scope,omitempty"`
 }
 
 // SessionCheck asks what a session did: the tool calls its CLI's hook recorded
 // since the dispatch Since, and git measured in its working folder.
 type SessionCheck struct {
-	CommandID string             `json:"commandId"`
-	Backend   string             `json:"backend"`
-	SessionID *string            `json:"sessionId,omitempty"`
-	TmuxID    *string            `json:"tmuxId,omitempty"`
-	Since     *string            `json:"since,omitempty"`
+	CommandID string  `json:"commandId"`
+	Backend   string  `json:"backend"`
+	SessionID *string `json:"sessionId,omitempty"`
+	TmuxID    *string `json:"tmuxId,omitempty"`
+	Since     *string `json:"since,omitempty"`
+	// StartNote is the start dispatch whose folder note the scope "run" rules
+	// compare with.
+	StartNote *string            `json:"startNote,omitempty"`
 	Rules     []SessionCheckRule `json:"rules"`
 	TimeoutMs int                `json:"timeoutMs"`
 }

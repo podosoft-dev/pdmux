@@ -147,6 +147,36 @@ describe("session.check in the editor", () => {
     expect(hiddenOutputKeys("session.check")).toEqual(["verdicts", "passed", "check"]);
   });
 
+  it("[TC-PDFLOW-387] a run rule's answers, an older agent's stand-in, a dry run and the save problem have their words in both languages", () => {
+    const keys = ["run-clean", "run-uncommitted", "run-unpushed", "run-no-upstream", "run-start-unknown", "run-start-unknown-dry-run", "run-start-partial", "clean-whole-folder", "dirty-whole-folder"];
+    for (const key of keys) {
+      for (const catalog of [en, ko]) expect((catalog.check.sentences as Record<string, string>)[key], key).toBeTruthy();
+      expect((ko.check.sentences as Record<string, string>)[key]).not.toBe((en.check.sentences as Record<string, string>)[key]);
+    }
+    for (const catalog of [en, ko]) {
+      expect(catalog.issues).toHaveProperty(["CHECK_START_REQUIRED"]);
+      expect(Object.keys(catalog.checkRule.scopes)).toEqual(["folder", "run"]);
+    }
+    // The counts are filled in; the run screen says the stand-in and the dry run apart.
+    const config = { rules: [{ id: "mine", kind: "git", test: "clean", scope: "run" }] };
+    const said = (verdict: Record<string, unknown>, catalog = en) => checkLines(config, { verdicts: [verdict] }, catalog)[0]?.text;
+    expect(said({ id: "mine", passed: false, reason: "run-unpushed", count: 3 })).toBe("Files this run committed and did not push: 3.");
+    expect(said({ id: "mine", passed: false, reason: "run-uncommitted", count: 2 }, ko)).toBe(ko.check.sentences["run-uncommitted"].replace("{count}", "2"));
+    expect(said({ id: "mine", passed: false, reason: "clean", count: 0, wholeFolder: true })).toBe(en.check.sentences["clean-whole-folder"]);
+    expect(said({ id: "mine", passed: false, reason: "dirty", count: 4, wholeFolder: true })).toContain("4");
+    expect(said({ id: "mine", passed: false, reason: "run-start-unknown", dryRun: true })).toBe(en.check.sentences["run-start-unknown-dry-run"]);
+    expect(said({ id: "mine", passed: false, reason: "run-start-unknown" })).toBe(en.check.sentences["run-start-unknown"]);
+  });
+
+  it("[TC-PDFLOW-385] the scope is a clean rule's only, stored only when it is not the whole folder", () => {
+    const clean = { id: "c", kind: "git", test: "clean" };
+    expect(ruleWith(clean, "scope", "run")).toEqual({ ...clean, scope: "run" });
+    expect(ruleWith({ ...clean, scope: "run" }, "scope", undefined)).toEqual(clean);
+    // Another test does not read it, and changing to one drops it.
+    expect(ruleWith({ ...clean, scope: "run" }, "test", "branch")).toEqual({ id: "c", kind: "git", test: "branch" });
+    expect(ruleWith({ ...clean, scope: "run" }, "kind", "ran")).toEqual({ id: "c", kind: "ran", tool: "Bash" });
+  });
+
   it("[TC-PDWEB-212] every reason, branch and problem has its words in both languages", () => {
     for (const reason of [...CHECK_REASONS, "unknown"]) {
       expect(en.check.sentences).toHaveProperty([reason]);

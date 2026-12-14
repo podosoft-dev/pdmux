@@ -1374,6 +1374,13 @@ export const agentDispatchSchema = z.object({
 	 * folder it starts in (`cwd`), under the same condition as `acceptBypassWarning`.
 	 */
 	acceptFolderTrust: z.boolean().default(false),
+	/**
+	 * `start`: before typing the command line, note the state of the folder the CLI starts in
+	 * (in the agent's state folder, keyed by `commandId`), for a later check's `scope: 'run'`
+	 * rules. The server sets it only for a workflow's start, never in a dry run. An agent that
+	 * predates the field ignores it and notes nothing.
+	 */
+	noteFolder: z.boolean().default(false),
 });
 export type AgentDispatch = z.infer<typeof agentDispatchSchema>;
 
@@ -1695,11 +1702,17 @@ export const SESSION_CHECK_REASONS = [
 	'remote-branch-present', 'remote-branch-absent', 'remote-unreachable', 'not-a-repository', 'no-folder', 'git-failed',
 	'no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable',
 	'rule-invalid', 'pattern-invalid', 'time-limit',
+	// A clean rule whose scope is run: what the run changed since its note of the folder.
+	'run-clean', 'run-uncommitted', 'run-unpushed', 'run-no-upstream', 'run-start-unknown', 'run-start-partial',
 ] as const;
 export type SessionCheckReason = (typeof SESSION_CHECK_REASONS)[number];
 
-/** The reasons that say the record could not answer, rather than that the session did something wrong. */
-export const SESSION_CHECK_NO_RECORD: readonly SessionCheckReason[] = ['no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable'];
+/**
+ * The reasons that say the host could not answer, rather than that the session did something
+ * wrong: no record of tool calls, or no note of the folder from the run's start (or one that
+ * did not cover every changed file).
+ */
+export const SESSION_CHECK_NO_RECORD: readonly SessionCheckReason[] = ['no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable', 'run-start-unknown', 'run-start-partial'];
 
 /** A git ref a rule names: a branch or a base. It cannot start like an option. */
 export const CHECK_REF_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/;
@@ -1716,8 +1729,9 @@ export const CHECK_TOOL_PATTERN = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/;
  *   last file change (a `Write`, `Edit`, `MultiEdit` or `NotebookEdit` call).
  * - `didNot`: no call of `tool` (matching `command`) since the prompt, however it ended.
  * - `git`: measured by the agent in the session's working folder with read-only git: `test`
- *   `branch` (the branch matches `pattern`), `clean`, `ahead` (commits ahead of `base`, between
- *   `min` and `max`), `remoteBranch` (`remote` has `branch`, or not with `exists: false`).
+ *   `branch` (the branch matches `pattern`), `clean` (with `scope: 'run'`, only what changed
+ *   since the run started its CLI), `ahead` (commits ahead of `base`, between `min` and `max`),
+ *   `remoteBranch` (`remote` has `branch`, or not with `exists: false`).
  */
 export const sessionCheckRuleSchema = z.object({
 	id: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
@@ -1734,6 +1748,13 @@ export const sessionCheckRuleSchema = z.object({
 	remote: z.string().regex(CHECK_REMOTE_PATTERN).optional(),
 	branch: z.string().regex(CHECK_REF_PATTERN).optional(),
 	exists: z.boolean().optional(),
+	/**
+	 * `clean` only: `run` looks at what changed since the run started its CLI (the note named by
+	 * the check's `startNote`), and passes when each such file is as it was then, or committed on
+	 * the upstream branch. Absent is `folder`: every file of the folder, as before. An agent that
+	 * predates the field ignores it and answers for the whole folder.
+	 */
+	scope: z.enum(['folder', 'run']).optional(),
 });
 export type SessionCheckRule = z.infer<typeof sessionCheckRuleSchema>;
 
@@ -1753,6 +1774,11 @@ export const sessionCheckSchema = z.object({
 	tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional(),
 	/** The dispatch whose prompt the `ran` and `didNot` rules count from. */
 	since: z.guid().optional(),
+	/**
+	 * The `start` dispatch (sent with `noteFolder`) whose note of the folder the `scope: 'run'`
+	 * rules compare with. Absent, those rules answer that they cannot tell.
+	 */
+	startNote: z.guid().optional(),
 	rules: z.array(sessionCheckRuleSchema).min(1).max(SESSION_CHECK_LIMITS.rules),
 	timeoutMs: z.number().int().min(1_000).max(120_000).default(30_000),
 });

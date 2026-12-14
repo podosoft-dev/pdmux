@@ -7,6 +7,7 @@ import {
   applyRunEdit,
   APPROVAL_TIMEOUT_BRANCH,
   approvalTiming,
+  CHECK_NOTE_TYPES,
   CLEANUP_ENTRY_TYPE,
   cleanupEntryOf,
   cleanupGraph,
@@ -32,6 +33,7 @@ import {
   repeatPasses,
   resolveInputs,
   sessionNodeOf,
+  startNeedsNote,
   approvalOptionGrants as optionGrants,
   stepHasStarted,
   TASK_NO_RESULT,
@@ -68,6 +70,7 @@ import {
   claimRepoKey,
   type ClaimStage,
   cutText,
+  ruleLooksAtRun,
   textLength,
 } from "@pdmux/core";
 import type { DispatchKey, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
@@ -180,6 +183,34 @@ const HTTP_HEADERS_KEPT = ["content-type", "content-length", "location", "etag",
 const RETRYABLE = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "QUEUE_EXPIRED", "AUTOMATION_PAUSED", "DISPATCH_NOT_SENT"]);
 
 const ACTIVE_STEP: readonly WorkflowStepStatus[] = ["queued", "running", "waiting"];
+
+/**
+ * The agent's refusals of a start or prompt that by their code come before its first byte: the CLI
+ * already running, a session that is not an empty shell or an idle CLI, a request it cannot carry
+ * out. Every other refusal can come after a keystroke: the pane changed under the second Enter of
+ * a prompt the CLI took late, which then runs.
+ */
+const REFUSED_BEFORE_TYPING = new Set([
+  "ALREADY_RUNNING",
+  "NOT_SHELL",
+  "NOT_READY",
+  "NOT_JUDGED",
+  "SEND_EMPTY",
+  "SEND_TOO_LONG",
+  "SEND_MULTILINE_UNMARKED",
+  "PROGRAM_NOT_STARTABLE",
+  "DISPATCH_DISABLED",
+  "DISPATCH_UNSUPPORTED",
+]);
+
+/**
+ * Whether a start or prompt certainly typed nothing: it expired in the queue, the server refused
+ * it before sending it, or the agent refused it before its first byte.
+ */
+function typedNothing(row: SessionDispatch): boolean {
+  if (row.status === "expired") return true;
+  return row.status === "refused" && (row.sentAt === null || REFUSED_BEFORE_TYPING.has(row.code ?? ""));
+}
 /** Rows of run memory read for one `issue.find`; the newest first, so a very busy organization forgets its oldest. */
 const SUBJECT_MEMORY_ROWS = 5_000;
 const OPEN_RUN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
@@ -314,7 +345,7 @@ export interface EngineRepositories {
 export interface EngineDependencies {
   repos: EngineRepositories;
   slots: AutomationSlots;
-  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease" | "acknowledgeIntervention" | "withdraw">;
+  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease" | "acknowledgeIntervention" | "withdraw" | "notedUnder">;
   hosts: {
     list(organizationId: string): Promise<HostView[]>;
     getView(organizationId: string, id: string): Promise<HostView>;
@@ -2282,6 +2313,7 @@ export class WorkflowEngine {
       // trusting the folder this step named. An agent older than 0.1.48 ignores both and
       // stops at the first, as it always did.
       ...(asksBeforeNothing(mode) ? { acceptBypassWarning: true, acceptFolderTrust: true } : {}),
+      ...((await this.takesNote(run, definition, node, session)) ? { noteFolder: true } : {}),
     };
     return this.send(run, step, session, "start", request);
   }
@@ -2295,7 +2327,8 @@ export class WorkflowEngine {
     if (Buffer.byteLength(rendered.value, "utf8") > DISPATCH_TEXT_MAX) {
       return fail("TEXT_TOO_LONG", `A prompt is at most ${DISPATCH_TEXT_MAX} bytes once filled in`);
     }
-    return this.send(run, step, session, "send", { text: rendered.value, submit: node.config.submit !== false });
+    const note = (await this.takesNote(run, definition, node, session)) ? { noteFolder: true } : {};
+    return this.send(run, step, session, "send", { text: rendered.value, submit: node.config.submit !== false, ...note });
   }
 
   /**
@@ -2628,7 +2661,9 @@ export class WorkflowEngine {
         if (Buffer.byteLength(rendered.value, "utf8") > DISPATCH_TEXT_MAX) {
           return fail("TEXT_TOO_LONG", `A prompt is at most ${DISPATCH_TEXT_MAX} bytes once filled in`);
         }
-        return waiting(await this.send(run, step, session, "send", { text: rendered.value, submit: true }));
+        // A reminder never takes the note: the work began with the prompt.
+        const note = state.phase === "prompt" && (await this.takesNote(run, definition, node, session)) ? { noteFolder: true } : {};
+        return waiting(await this.send(run, step, session, "send", { text: rendered.value, submit: true, ...note }));
       }
       const delivered = await this.awaitDispatch(run, step, session, "send");
       // The one limit covers a send still under way as well as a turn.
@@ -2884,7 +2919,7 @@ export class WorkflowEngine {
    * the server's with one of the host's.
    */
   private async sessionCheck(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
-    if (step.dispatchId) return this.awaitCheck(definition, node, step);
+    if (step.dispatchId) return this.awaitCheck(run, definition, node, step);
     const checks = this.deps.checks;
     if (!checks) return fail("CHECK_UNAVAILABLE", "This server does not check sessions");
     const session = await this.held(run, definition, node);
@@ -2896,7 +2931,9 @@ export class WorkflowEngine {
       since = (await this.sentBy(run, node.config.since)) ?? undefined;
       if (!since) return fail("CHECK_PROMPT_NOT_SENT", `${node.config.since} sent nothing to the session in this run`);
     }
-    const request = checkRequest(node.config, session, since);
+    // A dry run took no note, and the host answers that it cannot tell.
+    const startNote = checkRules(node.config).some(ruleLooksAtRun) && !run.dryRun ? ((await this.runNote(run, session)) ?? undefined) : undefined;
+    const request = checkRequest(node.config, session, since, startNote);
     const commandId = randomUUID();
     const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: commandId, hostId: session.hostId, updatedAt: this.date() });
     if (!recorded.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
@@ -2920,20 +2957,79 @@ export class WorkflowEngine {
     return latest?.dispatchId ?? null;
   }
 
+  /**
+   * Whether a start or prompt should have the agent note the folder first: the definition has
+   * a check of what the run changed on this session, the run is not a dry run, and no earlier
+   * start or prompt of this run asked for a note there. A run that never asks pays nothing.
+   */
+  private async takesNote(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, session: HeldSession): Promise<boolean> {
+    if (run.dryRun || !startNeedsNote(definition, node)) return false;
+    return (await this.runNote(run, session)) === null;
+  }
+
+  /**
+   * The request that asked for this run's note of the folder in a session: the first start or
+   * prompt (a task's, never its reminder) the run sent there with `noteFolder` that reached the
+   * agent. null when none did; a check then sends no `startNote`, and the host says it cannot
+   * tell.
+   *
+   * ⚠ THE FIRST, NOT THE LATEST. The note is "the folder before this run touched it": a later
+   * pass of a repeat group compares with it too, so what an earlier pass left is the run's.
+   * A continued run's carried steps keep their requests, and with them the note.
+   *
+   * ⚠ WHATEVER BECAME OF IT, ONCE IT REACHED THE AGENT. A prompt whose Enter nobody confirmed
+   * (`needs-attention`) may have gone in and set the CLI working, and the agent noted the folder
+   * before it typed. A later request that took a second note would count that work as already
+   * there. A request that certainly typed nothing (`typedNothing`: expired in the queue, refused
+   * before it was sent or before its first byte) did not touch the folder, so the next start or
+   * prompt takes the note (a start refused because the CLI was already running, then the prompt;
+   * a prompt retried after the queue). Any other refusal keeps it: it may come after the first
+   * Enter of a prompt that then ran.
+   *
+   * ⚠ THE SAME SESSION ON THE SAME HOST. Two hosts' tmux sessions can both be `$1`.
+   *
+   * ⚠ FROM THE LEASE AS WELL AS THE STEPS. A retried step clears its `dispatchId`, so the steps
+   * alone forget a request a person retried; the requests sent under the run's hold on the
+   * session keep it. A continued run's carried steps hold the earlier run's requests.
+   */
+  private async runNote(run: WorkflowRun, session: HeldSession): Promise<string | null> {
+    const steps = await this.repos.steps.find({ where: { runId: run.id, nodeType: In([...CHECK_NOTE_TYPES]) } });
+    const ids = new Set<string>();
+    for (const step of steps) {
+      if (step.dispatchId) ids.add(step.dispatchId);
+      if (step.nodeType === TASK_TYPE && typeof step.output?.promptId === "string") ids.add(step.output.promptId);
+    }
+    const rows = await this.deps.dispatch.notedUnder(run.organizationId, session.hostId, session.leaseId);
+    for (const id of ids) {
+      try {
+        rows.push(await this.deps.dispatch.get(run.organizationId, id));
+      } catch (error: unknown) {
+        if (!(error instanceof AppException)) throw error;
+      }
+    }
+    let first: SessionDispatch | null = null;
+    for (const row of rows) {
+      if (row.hostId !== session.hostId || row.backend !== session.backend || row.sessionKey !== session.sessionKey || row.request?.noteFolder !== true) continue;
+      if (typedNothing(row)) continue;
+      if (!first || row.createdAt.getTime() < first.createdAt.getTime()) first = row;
+    }
+    return first?.id ?? null;
+  }
+
   private async finishCheck(stepId: string, commandId: string, result: SessionCheckResult & { sent: boolean }): Promise<void> {
     const answer = { sent: result.sent, commandId: result.commandId, code: result.code, message: cutText(result.message, 512), verdicts: result.verdicts };
     await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { check: answer }, updatedAt: this.date() });
     await this.wake(stepId);
   }
 
-  private awaitCheck(definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): StepResult {
+  private awaitCheck(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): StepResult {
     const answer = isRecord(step.output?.check) ? (step.output.check as unknown as SessionCheckResult & { sent: boolean }) : null;
     if (!answer) {
       // A check only reads, so asking again is safe; the node's retry policy decides.
       if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) return fail("CHECK_UNANSWERED", "No answer arrived from the host", "policy");
       return { kind: "wait", wakeKind: "exec", wakeKey: step.dispatchId, hostId: step.hostId, deadlineAt: step.deadlineAt };
     }
-    const outcome = checkOutcome(checkRules(node.config), answer);
+    const outcome = checkOutcome(checkRules(node.config), answer, { dryRun: run.dryRun });
     if (outcome.kind === "fail") return fail(outcome.code, outcome.message, outcome.retry);
     // ⚠ A BRANCH WITH NO EDGE FAILS THE STEP. Falling through to the success edges would carry
     // a check that did not pass on as if it had; failing hands it to the failure edge or a default.

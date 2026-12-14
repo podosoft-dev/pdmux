@@ -356,7 +356,7 @@ export class SessionDispatchService {
     const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null, readsOnly(input.action));
     if (refusal) throw refusal;
     await this.assertAgentFloor(input.organizationId, input.hostId, input.target, input.action, input.request);
-    const request = consentKept(input.action, input.request, input.caller.via);
+    const request = noteKept(input.action, consentKept(input.action, input.request, input.caller.via), input.caller.via);
     const row: Partial<SessionDispatch> = {
       id: input.id ?? randomUUID(),
       organizationId: input.organizationId,
@@ -396,6 +396,17 @@ export class SessionDispatchService {
     const row = await this.repos.dispatches.findOne({ where: { id, organizationId } });
     if (!row) throw new AppException("DISPATCH_NOT_FOUND", "Dispatch not found", 404);
     return row;
+  }
+
+  /**
+   * The starts and prompts sent under a lease that asked the agent to note the folder, oldest
+   * first, whatever became of them. A workflow's check of what its run changed names the first:
+   * a retried step forgets its earlier request, and the lease does not. Read among the lease's
+   * first 100 starts and prompts on the host: the run asks on its first.
+   */
+  async notedUnder(organizationId: string, hostId: string, leaseId: string): Promise<SessionDispatch[]> {
+    const rows = await this.repos.dispatches.find({ where: { organizationId, hostId, leaseId, action: In(["start", "send"]) }, order: { createdAt: "ASC" }, take: 100 });
+    return rows.filter((row) => row.request?.noteFolder === true);
   }
 
   /**
@@ -891,6 +902,8 @@ function dispatchFrame(row: SessionDispatch, timeoutMs: number): AgentDownstream
       timeoutMs,
       acceptBypassWarning: request.acceptBypassWarning === true,
       acceptFolderTrust: request.acceptFolderTrust === true,
+      // An agent that predates the field ignores it and notes nothing.
+      noteFolder: request.noteFolder === true,
     },
   };
 }
@@ -910,6 +923,17 @@ export function consentKept(action: DispatchAction, request: DispatchRequest, vi
     ...(acceptBypassWarning === true ? { acceptBypassWarning } : {}),
     ...(acceptFolderTrust === true ? { acceptFolderTrust } : {}),
   };
+}
+
+/**
+ * The request as recorded: the ask to note the folder stays only on a workflow's start or
+ * prompt. A person, a REST call or an MCP tool never has the agent note a folder.
+ */
+export function noteKept(action: DispatchAction, request: DispatchRequest, via: DispatchVia): DispatchRequest {
+  if (request.noteFolder === undefined) return request;
+  const { noteFolder, ...rest } = request;
+  if (noteFolder !== true || via !== "flow" || (action !== "start" && action !== "send")) return rest;
+  return { ...rest, noteFolder };
 }
 
 function withoutText(request: DispatchRequest | null): DispatchRequest | null {

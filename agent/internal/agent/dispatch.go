@@ -13,10 +13,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
+	"github.com/podosoft-dev/pdmux/agent/internal/check"
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	nativeSession "github.com/podosoft-dev/pdmux/agent/internal/session"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
+	"github.com/podosoft-dev/pdmux/agent/internal/term"
 )
 
 // dispatchSlots bounds how many dispatches run at once on this host; each also
@@ -101,6 +103,18 @@ type dispatcher struct {
 	// mark records in a terminal's tool record that this dispatch is about to
 	// write a prompt into it, for the AI profile named; nil records nothing.
 	mark func(key, profile string)
+	// note takes the run's note of the folder the CLI works in (cwd, or the
+	// session's own folder when ""), before the first byte of a start or a
+	// prompt; nil when the dispatch did not ask for one (noteFolder).
+	note func(ctx context.Context, cwd string)
+}
+
+// noted takes the folder note when the dispatch asked for one. It goes before
+// the first byte, so nothing the run causes is in it.
+func (d dispatcher) noted(ctx context.Context, cwd string) {
+	if d.note != nil {
+		d.note(ctx, cwd)
+	}
 }
 
 // marked tells the terminal's tool record a prompt of this dispatch goes in
@@ -251,6 +265,7 @@ func (d dispatcher) send(ctx context.Context, target dispatchTarget, text string
 	// From the paste to the end of its confirmation, a prompt the hooks report
 	// is this one, not a person's.
 	defer d.ownPrompt(seen)()
+	d.noted(ctx, "")
 	d.marked(seen, seen.profile())
 	if seen, err = d.paste(ctx, target, seen, text, readyForPrompt); err != nil {
 		return seen, err
@@ -541,6 +556,7 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	if err := emptyShell(seen); err != nil {
 		return seen, err
 	}
+	d.noted(ctx, cwd)
 	d.marked(seen, program)
 	if seen, err = d.paste(ctx, target, seen, line, emptyShell); err != nil {
 		return seen, err
@@ -977,17 +993,53 @@ func (a *Agent) runDispatch(ctx context.Context, command protocol.AgentDispatch)
 		return dispatchLook{}, refuse("SESSION_BUSY", "Another dispatch is working in this session")
 	}
 	defer a.dispatchLocks.release(key)
-	return dispatchWith(ctx, a.activity, a.nativeClient, command)
+	return dispatchWith(ctx, a.activity, a.nativeClient, a.notes, command)
 }
 
 // Dispatch runs one dispatch for a caller on this host itself (`pdmux-agent
 // session send`), through the same judging and guards as one from the server.
 func Dispatch(ctx context.Context, observer *activity.Observer, native *nativeSession.Client, command protocol.AgentDispatch) protocol.DispatchResult {
-	seen, err := dispatchWith(ctx, observer, native, command)
+	seen, err := dispatchWith(ctx, observer, native, check.NoteStore{}, command)
 	return dispatchResult(command, seen, err)
 }
 
-func dispatchWith(ctx context.Context, observer *activity.Observer, native *nativeSession.Client, command protocol.AgentDispatch) (dispatchLook, error) {
+// runNoter is the dispatcher's note for a start or a prompt that asked for one
+// (noteFolder): it notes the folder (cwd, else the session's own, which folder
+// answers) and keeps the note under the dispatch's commandId. nil when the
+// dispatch did not ask, or there is nowhere to keep it.
+//
+// ⚠ NOTHING OF THE NOTE IS LOGGED: it holds the folder, and file names stay
+// hashes (internal/check/note.go).
+func runNoter(notes check.NoteStore, command protocol.AgentDispatch, folder func(ctx context.Context, session string) (string, bool)) func(ctx context.Context, cwd string) {
+	if !command.NoteFolder || notes.Dir == "" || command.Action != "start" && command.Action != "send" {
+		return nil
+	}
+	session := deref(command.TmuxID)
+	if command.Backend == "native" {
+		session = strings.ToLower(deref(command.SessionID))
+	}
+	return func(ctx context.Context, cwd string) {
+		dir, ok := "", false
+		if cwd != "" {
+			resolved, err := namedFolder(cwd)
+			dir, ok = resolved, err == nil
+		} else if folder != nil {
+			dir, ok = folder(ctx, session)
+		}
+		if !ok || dir == "" {
+			// No note: the check says it cannot tell.
+			return
+		}
+		note, keep := check.TakeNote(ctx, dir, check.DefaultNoteLimits, time.Now())
+		if !keep {
+			return
+		}
+		note.Backend, note.Session = command.Backend, session
+		_ = notes.Write(command.CommandID, note, time.Now())
+	}
+}
+
+func dispatchWith(ctx context.Context, observer *activity.Observer, native *nativeSession.Client, notes check.NoteStore, command protocol.AgentDispatch) (dispatchLook, error) {
 	if observer == nil {
 		return dispatchLook{}, refuse("DISPATCH_UNSUPPORTED", "This agent does not judge sessions")
 	}
@@ -1022,6 +1074,7 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 		records := activity.ToolRecord{Dir: dir}
 		d.mark = func(key, profile string) { _ = records.Mark(key, command.CommandID, profile, time.Now()) }
 	}
+	d.note = runNoter(notes, command, PathResolver{Home: term.HomeDir(), Native: native, Tmux: HostTmux}.base)
 	return d.run(ctx, target, command)
 }
 

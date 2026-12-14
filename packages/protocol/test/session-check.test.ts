@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import constants from '../schema/constants.json' with { type: 'json' };
+import schema from '../schema/protocol.schema.json' with { type: 'json' };
 import {
+	agentDispatchSchema,
 	agentDownstreamSchema,
 	agentUpstreamSchema,
 	SESSION_CHECK_LIMITS,
@@ -68,6 +70,40 @@ describe('session check frames', () => {
 		// Unknown keys do not travel: a verdict parsed from a frame that carried more drops it.
 		const parsed = sessionCheckVerdictSchema.parse({ id: 'r', passed: true, reason: 'ran', command: 'git push' } as never);
 		expect(Object.keys(parsed)).toEqual(['id', 'passed', 'reason']);
+	});
+
+	it('[TC-PDPROTO-041] looks at what a run changed only when asked, and a frame without the fields is as before', () => {
+		const startNote = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+		const run = { id: 'run', kind: 'git', test: 'clean', scope: 'run' } as const;
+		const check = sessionCheckSchema.parse({ commandId, backend: 'tmux', tmuxId: '$3', startNote, rules: [run, { id: 'folder', kind: 'git', test: 'clean', scope: 'folder' }] });
+		expect(check.startNote).toBe(startNote);
+		expect(check.rules.map((rule) => rule.scope)).toEqual(['run', 'folder']);
+		// Today's frame: no scope, no note, and nothing filled in for them.
+		const today = sessionCheckSchema.parse({ commandId, backend: 'tmux', tmuxId: '$3', rules: [{ id: 'clean', kind: 'git', test: 'clean' }] });
+		expect('startNote' in today).toBe(false);
+		expect(today.rules[0]).toEqual({ id: 'clean', kind: 'git', test: 'clean' });
+		for (const scope of ['all', 'RUN', '', 'session']) {
+			expect(sessionCheckSchema.safeParse({ commandId, backend: 'tmux', tmuxId: '$3', rules: [{ ...run, scope }] }).success, scope).toBe(false);
+		}
+		expect(sessionCheckSchema.safeParse({ commandId, backend: 'tmux', tmuxId: '$3', startNote: 'start', rules: [run] }).success).toBe(false);
+
+		// A start notes the folder only when the server says so.
+		const start = { commandId, backend: 'tmux', tmuxId: '$3', action: 'start', program: 'claude' } as const;
+		expect(agentDispatchSchema.parse(start).noteFolder).toBe(false);
+		expect(agentDispatchSchema.parse({ ...start, noteFolder: true }).noteFolder).toBe(true);
+		expect(agentDispatchSchema.safeParse({ ...start, noteFolder: 'yes' }).success).toBe(false);
+	});
+
+	it('[TC-PDPROTO-042] names what a run rule finds, says which of it is "cannot tell", and an older agent keeps reading the frames', () => {
+		const run = ['run-clean', 'run-uncommitted', 'run-unpushed', 'run-no-upstream', 'run-start-unknown', 'run-start-partial'];
+		// Appended, in this order: the list is the agent's too (`allReasons` in its check package).
+		expect(SESSION_CHECK_REASONS.slice(-run.length)).toEqual(run);
+		expect(SESSION_CHECK_NO_RECORD.filter((reason) => reason.startsWith('run-'))).toEqual(['run-start-unknown', 'run-start-partial']);
+		// An agent that predates the fields ignores them rather than dropping the frame.
+		const defs = (schema as { $defs: Record<string, { additionalProperties?: unknown }> }).$defs;
+		for (const name of ['sessionCheckRule', 'sessionCheck', 'agentDispatch']) {
+			expect(defs[name]?.additionalProperties, name).toBe(true);
+		}
 	});
 
 	it('[TC-PDPROTO-033] states its reasons and limits in one place', () => {

@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
+	"github.com/podosoft-dev/pdmux/agent/internal/check"
 	"github.com/podosoft-dev/pdmux/agent/internal/cloudflared"
 	"github.com/podosoft-dev/pdmux/agent/internal/collect"
 	"github.com/podosoft-dev/pdmux/agent/internal/fs"
@@ -167,6 +168,10 @@ type Options struct {
 	// LinkStore), and keeps it in memory otherwise: a spec must never write a
 	// live agent's state.
 	TmuxServerFile string
+	// RunNoteDir is where a run's folder notes are kept (internal/check/note.go).
+	// "" is <state>/run-notes under the same condition as TmuxServerFile, and no
+	// notes otherwise.
+	RunNoteDir string
 	// SpawnPTY replaces the real pty, so the terminal path needs no shell.
 	SpawnPTY func(spec term.Spec) (term.Process, error)
 	// Cloudflared replaces the managed connector in specs. nil builds the live manager.
@@ -259,6 +264,9 @@ type Agent struct {
 	// asks for an early heartbeat (typedKey).
 	dispatched  dispatchedSessions
 	dispatchOff bool
+	// notes keeps the folder notes a run's first start or prompt takes, for its
+	// session checks (internal/check/note.go); Dir "" keeps none.
+	notes check.NoteStore
 	// checkSlots bounds `sessionCheck` frames run at once; see check.go.
 	checkSlots chan struct{}
 	// temp is read-only access to the agent user's own files under the temporary folder; nil when off or unavailable.
@@ -360,7 +368,12 @@ func New(options Options) *Agent {
 	if tmuxServerPath == "" && options.LedgerStore == nil && options.LinkStore == nil && stateDir != "" {
 		tmuxServerPath = filepath.Join(stateDir, tmuxServerFile)
 	}
+	runNotes := options.RunNoteDir
+	if runNotes == "" && options.LedgerStore == nil && options.LinkStore == nil && stateDir != "" {
+		runNotes = filepath.Join(stateDir, runNoteDir)
+	}
 	a := &Agent{
+		notes:            check.NoteStore{Dir: runNotes},
 		tmuxServers:      newTmuxServerWatch(tmuxServerPath, time.Now()),
 		store:            store,
 		links:            links,
@@ -393,6 +406,8 @@ func New(options Options) *Agent {
 		repos:            []git.DiscoveredRepo{},
 		ctx:              context.Background(),
 	}
+	// Notes past their age are dropped at start too, not only at the next write.
+	a.notes.Prune(time.Now())
 	if a.localSessions == nil {
 		a.localSessions = a.findLocalSession
 	}

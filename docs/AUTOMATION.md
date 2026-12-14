@@ -319,6 +319,22 @@ hooks keep, and from git.
   they stay in the account's own file.
 - **Git rules** are measured by the agent in the session's working folder with read-only git
   under time limits, not taken from the record.
+- **The note of the folder, for what the run changed.** A `clean` rule with `scope: "run"` compares
+  the folder with a note the agent takes at the run's first start or prompt on the session. The
+  server asks for it on that request (`noteFolder: true`, only when the definition has such a rule
+  for the session; never in a dry run). The agent takes it after the request's checks pass and
+  before the mark and the typing, so a request those checks refuse notes nothing. The server then
+  asks on the next start or prompt, as it does after a request that expired in the queue or that it
+  refused before sending; any other refusal keeps the note, since it can come after a keystroke. The note is
+  `<state folder>/run-notes/<request id>.json`, readable only by the agent's account: the
+  repository's top folder, `HEAD`, the branch and its upstream, the commits that hold work (local
+  branches, stash entries, other worktrees' `HEAD`s), and per changed file its kind and a hash of its content, mode and index state, with file
+  names kept only as SHA-256 hashes. It is bounded (2,000 files, 32 MiB hashed per file, 256 MiB in
+  all, 1,000 such commits, 5 seconds) and marked incomplete past them. It survives a restart of
+  the agent; a note older than 24 hours is not read, notes that old are removed, and at most 256
+  are kept. The server asks once per run and session on a host, and the check names that request
+  whatever became of it once it reached the agent; a missing note answers "cannot tell" (`run-start-unknown`), never a pass. The note and the file names never leave the host and are never logged. What counts as the
+  run's: [WORKFLOWS.md](WORKFLOWS.md) §3.9.
 
 ⚠ **EVIDENCE, NOT A BOUNDARY.** The hook is a command any process in the session can run, with a
 payload of its choosing; a call the CLI made and a line a process wrote look the same. The record
