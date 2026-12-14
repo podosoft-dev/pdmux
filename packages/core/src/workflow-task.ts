@@ -166,17 +166,39 @@ export function textLength(value: string): number {
  * stores from a file passes through here.
  */
 export function cutText(value: string, max: number): string {
-	let out = '';
+	// \u26a0 FIND THE END, THEN SLICE: building the result one character at a time took about 150 ms on
+	// 400 000 emoji, and a save searches for its size with this (`issueMarkdown`). Only a text that
+	// holds a NUL or a lone surrogate is rewritten, and that in two passes of the engine's own.
+	let end = 0;
 	let count = 0;
-	for (const char of value) {
-		if (count >= max) break;
-		if (char === '\u0000') continue;
-		const code = char.codePointAt(0) ?? 0;
-		out += char.length === 1 && code >= 0xd800 && code <= 0xdfff ? '\ufffd' : char;
+	let clean = true;
+	while (end < value.length && count < max) {
+		const code = value.charCodeAt(end);
+		if (code === 0) {
+			clean = false;
+			end++;
+			continue;
+		}
+		if (code >= 0xd800 && code <= 0xdbff) {
+			const next = value.charCodeAt(end + 1);
+			if (next >= 0xdc00 && next <= 0xdfff) {
+				end += 2;
+				count++;
+				continue;
+			}
+			clean = false;
+		} else if (code >= 0xdc00 && code <= 0xdfff) clean = false;
+		end++;
 		count++;
 	}
-	return out;
+	const kept = value.slice(0, end);
+	if (clean) return kept;
+	// Lone halves first, then NUL: a NUL between two halves leaves each of them alone, as the walk read them.
+	return kept.replace(LONE_SURROGATE, '\ufffd').replace(/\u0000/g, '');
 }
+
+/** Half of a surrogate pair with no other half beside it. */
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
 /**
  * Why a pattern may not be used, or null.

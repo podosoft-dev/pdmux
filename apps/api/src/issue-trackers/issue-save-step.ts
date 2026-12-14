@@ -69,12 +69,15 @@ export async function saveIssue(
         skip("too-large");
         continue;
       }
-      if (bytes >= total) {
+      // What is left of the step's total: a download is asked for no more than that, and a declared size above it is not asked for.
+      const left = total - bytes;
+      if (left <= 0 || (attachment.size !== null && attachment.size > left)) {
         skip("over-total");
         continue;
       }
+      const maxBytes = Math.min(settings.maxFileBytes, left);
       const got = await fetchAttachment(context.connection, policy, context.send, attachment.ref, {
-        maxBytes: settings.maxFileBytes,
+        maxBytes,
         timeoutMs: context.timeoutMs,
         deadlineAt: context.deadlineAt,
         clock: context.clock ?? systemClock,
@@ -82,11 +85,8 @@ export async function saveIssue(
         listed: attachment.source === "issue",
       });
       if (!got.ok) {
-        skip(got.reason);
-        continue;
-      }
-      if (bytes + got.body.length > total) {
-        skip("over-total");
+        // Too long for what was left (and not for the per-file limit) is the total's doing.
+        skip(got.reason === "too-large" && maxBytes < settings.maxFileBytes ? "over-total" : got.reason);
         continue;
       }
       bytes += got.body.length;
@@ -100,6 +100,9 @@ export async function saveIssue(
   await context.write({ owner: context.owner, folder: settings.folder, files, skipped, deadlineAt: context.deadlineAt, control, now: () => clock.now() });
   return answer;
 }
+
+/** The most saves holding files at once in one API process, whatever the organisations: 4 of about 51 MiB each. */
+export const SAVE_PROCESS_MAX = 4;
 
 /** How long a slot waits for the agent to answer a cancel at the step's deadline before it is freed anyway. */
 export const SAVE_CANCEL_BOUND_MS = 5_000;
@@ -115,18 +118,29 @@ export const SAVE_CANCEL_BOUND_MS = 5_000;
  */
 export class SaveSlots {
   private readonly keys = new Map<string, { free: number; waiting: Array<() => void> }>();
+  /** The places in the whole process, across organisations. */
+  private readonly everyone: { free: number; waiting: Array<() => void> };
 
-  constructor(private readonly max: number, private readonly cancelBoundMs: number = SAVE_CANCEL_BOUND_MS) {}
+  constructor(private readonly max: number, private readonly cancelBoundMs: number = SAVE_CANCEL_BOUND_MS, processMax: number = SAVE_PROCESS_MAX) {
+    this.everyone = { free: processMax, waiting: [] };
+  }
 
   async run<T>(key: string, deadlineAt: number | null, now: () => number, work: (control: WriteControl) => Promise<T>): Promise<T> {
     const slots = this.of(key);
     await this.take(slots, deadlineAt, now);
+    try {
+      await this.take(this.everyone, deadlineAt, now);
+    } catch (error) {
+      this.release(key, slots);
+      throw error;
+    }
     const control: WriteControl = { aborted: false };
     let released = false;
     const release = (): void => {
       if (released) return;
       released = true;
       this.release(key, slots);
+      this.releaseEveryone();
     };
     const timer = deadlineAt === null ? null : setTimeout(() => {
       control.aborted = true;
@@ -168,6 +182,12 @@ export class SaveSlots {
       }, Math.max(0, deadlineAt - now()));
       slots.waiting.push(wake);
     });
+  }
+
+  private releaseEveryone(): void {
+    const next = this.everyone.waiting.shift();
+    if (next) next();
+    else this.everyone.free += 1;
   }
 
   private release(key: string, slots: { free: number; waiting: Array<() => void> }): void {

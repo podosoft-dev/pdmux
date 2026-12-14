@@ -52,6 +52,13 @@ test("[TC-PDWEB-220] the issue.get panel offers save, shows its settings and the
     expect(file && files && Math.abs(file.y - files.y)).toBeLessThan(2);
     expect(file && panel && file.x >= panel.x && file.x + file.width <= panel.x + panel.width + 1).toBe(true);
 
+    // The settings' labels are drawn as the panel's other field labels are: same size and colour (they were smaller and fainter).
+    const look = (selector: string) => page.locator(selector).first().evaluate((element) => { const style = getComputedStyle(element); return `${style.fontSize} ${style.color} ${style.fontWeight}`; });
+    const fieldLabel = await look('label[for$="-attachments"]');
+    expect(await look('label[for$="-folder"]')).toBe(fieldLabel);
+    expect(await look('label[for$="-file"]')).toBe(fieldLabel);
+    expect(await look('label[for$="-files"]')).toBe(fieldLabel);
+
     // Off: the settings go, the sentence about reading only stays, and the session field goes with them.
     await page.getByTestId("workflow-save-switch").click();
     await expect(page.getByTestId("workflow-save-folder")).toHaveCount(0);

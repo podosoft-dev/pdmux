@@ -58,16 +58,37 @@ export function savedName(number: number, name: string): string {
  * path or one longer than `ISSUE_SAVE_LIMITS.folder` characters.
  */
 export function savedFolder(folder: string): string | null {
+  const checked = checkedFolder(folder);
+  return "folder" in checked ? checked.folder : null;
+}
+
+/** The longest a folder part is, in bytes of UTF-8: the limit of a name on the common file systems. */
+export const FOLDER_PART_MAX_BYTES = 255;
+/** Names Windows reserves for devices, whatever follows a dot after them (`CON.txt`). A host that is one cannot make them. */
+const RESERVED_PART = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?$/i;
+
+/**
+ * `savedFolder`, with the reason when it is not one, as a sentence the step can say before it asks the tracker for anything:
+ * a part a host would refuse (a reserved name, one over 255 bytes, one ending in a dot) fails here once, not on the host on
+ * every retry after the files were downloaded again.
+ */
+export function checkedFolder(folder: string): { folder: string } | { problem: string } {
   const trimmed = folder.trim();
-  if (trimmed === "" || trimmed.startsWith("/")) return null;
+  if (trimmed === "") return { problem: "The folder is empty." };
+  if (trimmed.startsWith("/")) return { problem: "The folder must be under the home folder: it cannot start with /." };
   const parts: string[] = [];
   for (const raw of trimmed.split("/")) {
     const part = raw.normalize("NFC").replace(CONTROL, "").replace(NOT_NAME, "_").replace(/ +/g, " ").trim();
-    if (part === "" || part.startsWith(".")) return null;
+    if (part === "") return { problem: "The folder has an empty part." };
+    if (part.startsWith(".")) return { problem: "A part of the folder cannot start with a dot." };
+    if (part.endsWith(".")) return { problem: "A part of the folder ends in a dot, which some hosts refuse." };
+    if (RESERVED_PART.test(part)) return { problem: "A part of the folder is a name some hosts reserve (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9)." };
+    if (Buffer.byteLength(part, "utf8") > FOLDER_PART_MAX_BYTES) return { problem: `A part of the folder is longer than ${FOLDER_PART_MAX_BYTES} bytes.` };
     parts.push(part);
   }
   const clean = parts.join("/");
-  return clean.length > ISSUE_SAVE_LIMITS.folder ? null : clean;
+  if (clean.length > ISSUE_SAVE_LIMITS.folder) return { problem: `The folder is longer than ${ISSUE_SAVE_LIMITS.folder} characters.` };
+  return { folder: clean };
 }
 
 /** `issue.md`: what a person or a CLI reads first. Cut on a character at `maxBytes` and marked when cut. */

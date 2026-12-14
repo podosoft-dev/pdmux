@@ -24,7 +24,7 @@
   import { nodeTitle, typeLabel } from "../node-form";
   import { changeText, timelineEvents } from "../run-changes";
   import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, stepElapsedMs, stepShownStatus } from "../run-model";
-  import { stepSaid } from "../error-words";
+  import { failureWords, stepSaid } from "../error-words";
   import { taskActions, taskActionText } from "../task-view";
   import { heldBackWords, wouldSendOf } from "../dry-run-view";
   import { formatFlowClock } from "../time";
@@ -62,6 +62,15 @@
 
   function clock(value: string): string {
     return formatFlowClock(value, i18n.locale);
+  }
+
+  /**
+   * What a step's line says beside its name, when it has something to say: a clean-up code's sentence, a code the
+   * product knows by its sentence, else the server's message; never the message with its code in it.
+   */
+  function said(step: WorkflowStepView): string | null {
+    if (stepSaid(step, copy.runView.cleanup.codes) === null) return null;
+    return failureWords(step, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes).text;
   }
 </script>
 
@@ -119,7 +128,7 @@
           >
             <!-- A carried step ran in the run this one continues: no time of this run is its own. The width stays, so the names line up. -->
             <span class={["text-muted-foreground shrink-0 font-mono text-2xs tabular-nums", step.carriedFromRunId && "invisible"]}>{clock(step.createdAt)}</span>
-            <span class={["min-w-0 flex-1 truncate text-xs", step.carriedFromRunId && "text-muted-foreground"]}>{node ? nodeTitle(node, copy) : typeLabel(step.nodeType, copy)}{#if stepSaid(step, copy.runView.cleanup.codes)} · {stepSaid(step, copy.runView.cleanup.codes)}{/if}</span>
+            <span class={["min-w-0 flex-1 truncate text-xs", step.carriedFromRunId && "text-muted-foreground"]}>{node ? nodeTitle(node, copy) : typeLabel(step.nodeType, copy)}{#if said(step)} · {said(step)}{/if}</span>
             <!-- A step a dry run held back says so in words: its success sent nothing. -->
             {#if heldBack}<span class="text-muted-foreground shrink-0 text-2xs" data-testid="workflow-timeline-not-sent">{heldView ? heldBackWords(heldView, copy).sentence : ""}</span>{/if}
             <!-- A step in a repeat group runs once per pass: each line says which. -->

@@ -45,20 +45,81 @@ function issueOf(owner: string, repo: string, item: Record<string, unknown>): Tr
 /** Hosts whose URLs are uploaded files or images, besides the instance's own `/user-attachments/` and `/<owner>/<repo>/files/` paths. */
 const UPLOAD_HOSTS = new Set(["user-images.githubusercontent.com", "private-user-images.githubusercontent.com"]);
 
+/** Trailing `. , ; : ! ?` taken off an address; one pass back from the end (a pattern anchored at `$` re-reads a long run from each start). */
+function withoutTrailingPunctuation(url: string): string {
+  let end = url.length;
+  while (end > 0 && ".,;:!?".includes(url.charAt(end - 1))) end -= 1;
+  return url.slice(0, end);
+}
+
+/**
+ * The label of each markdown link `[label](address)` or `![label](address)` whose address is an `http(s)` one, by address, the
+ * first label for an address winning. ⚠ LINEAR BY CONSTRUCTION: the text comes from anyone who can comment on an issue, and the
+ * pattern this replaces (`!?\[([^\]\n]*)\]\(…`) restarted at every `[` and read to the end of the text each time, so 64 KiB of `[` held the
+ * server for ten seconds. Here the next `]` and the next newline are found once for the whole text, a `[` is answered from them in
+ * constant time, and what follows a `](` is read once however many `[` lead to it.
+ */
+export function linkLabels(text: string): Map<string, string> {
+  const labels = new Map<string, string>();
+  const length = text.length;
+  // closeAfter[i]: the index of the first `]` at or after i (length when none); newlineAfter likewise for `\n`.
+  const closeAfter = new Int32Array(length + 1);
+  const newlineAfter = new Int32Array(length + 1);
+  closeAfter[length] = length;
+  newlineAfter[length] = length;
+  for (let index = length - 1; index >= 0; index -= 1) {
+    const char = text.charCodeAt(index);
+    closeAfter[index] = char === 93 ? index : closeAfter[index + 1]!;
+    newlineAfter[index] = char === 10 ? index : newlineAfter[index + 1]!;
+  }
+  let tail: { close: number; url: string | null; end: number } | null = null;
+  let index = 0;
+  while (index < length) {
+    if (text.charCodeAt(index) !== 91) {
+      index += 1;
+      continue;
+    }
+    const close = closeAfter[index + 1]!;
+    // The label runs to the first `]` and holds no newline; a `[` inside it is part of it.
+    if (close >= length || newlineAfter[index + 1]! < close || text.charCodeAt(close + 1) !== 40) {
+      index += 1;
+      continue;
+    }
+    if (tail === null || tail.close !== close) tail = { close, ...addressAfter(text, close + 2) };
+    if (tail.url === null) {
+      index += 1;
+      continue;
+    }
+    const label = text.slice(index + 1, close).trim();
+    if (label !== "" && !labels.has(tail.url)) labels.set(tail.url, label);
+    index = tail.end;
+  }
+  return labels;
+}
+
+/** The address after a `(`: optional white space, an optional `<`, then `http://` or `https://` and the characters up to a space, `)` or `>`. */
+function addressAfter(text: string, from: number): { url: string | null; end: number } {
+  let at = from;
+  while (at < text.length && /\s/.test(text.charAt(at))) at += 1;
+  if (text.charAt(at) === "<") at += 1;
+  if (!/^https?:\/\//.test(text.slice(at, at + 8))) return { url: null, end: from };
+  const start = at;
+  at += text.charAt(at + 4) === "s" ? 8 : 7;
+  const first = at;
+  while (at < text.length && !/[\s)>]/.test(text.charAt(at))) at += 1;
+  return at > first ? { url: text.slice(start, at), end: at } : { url: null, end: from };
+}
+
 /**
  * The uploaded files linked in a piece of GitHub markup, in order, each once.
  * `origin` is the instance's web origin (`https://github.com`, or a GitHub Enterprise Server's):
  * only links to it, and to GitHub's image hosts, count. A link to anywhere else is a link.
  */
 export function attachmentsIn(text: string, origin: string | null, source: "description" | "comment", commentId: string | null): TrackedAttachment[] {
-  const labels = new Map<string, string>();
-  for (const match of text.matchAll(/!?\[([^\]\n]*)\]\(\s*<?(https?:\/\/[^\s)>]+)/g)) {
-    const [, label = "", url = ""] = match;
-    if (label.trim() !== "" && !labels.has(url)) labels.set(url, label.trim());
-  }
+  const labels = linkLabels(text);
   const found: TrackedAttachment[] = [];
   for (const match of text.matchAll(/https?:\/\/[^\s)"'<>\]]+/g)) {
-    const url = match[0].replace(/[.,;:!?]+$/, "");
+    const url = withoutTrailingPunctuation(match[0]);
     let parsed: URL;
     try {
       parsed = new URL(url);

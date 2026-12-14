@@ -389,7 +389,7 @@ against either tracker by changing only the connection.
   `save.attachments`, each attached file as `attachments/<number>-<cleaned name>`. The folder (`save.folder`, a
   template) is relative to the host account's home, without `..`; the default is a new folder for each attempt
   of each run, so two runs never share one. Limits: `maxFileMiB` per file (1 to 25, default 10), `maxFiles` (1 to
-  50, default 10) and 50 MiB in all for the step. The files go through the server's file transfer to the host's
+  50, default 10) and 50 MiB in all for the step. A download is asked for no more than the smaller of the per-file limit and what is left of the 50 MiB, and an attachment whose declared size is above what is left is skipped as `over-total` without being fetched. The files go through the server's file transfer to the host's
   agent (so the agent needs the transfer capability, as for the Files screen) and nothing is replaced: a file
   already in the folder fails the step as `SAVE_CONFLICT`. Other codes: `SAVE_FOLDER_INVALID`, `SAVE_FAILED`,
   `SAVE_UNAVAILABLE`, `SAVE_LINK` (a folder in the path is a link), `SAVE_TIMEOUT` (the save ran out of time and may be incomplete: it writes nothing after the deadline, is not retried, and a failed save names the files it had written) and `AGENT_TOO_OLD` for an agent without the capability. The output adds
@@ -398,11 +398,12 @@ against either tracker by changing only the connection.
   `over-total`, `host-not-allowed`, `fetch-failed` or `blocked-address`). A saved name holds only letters, combining marks,
   digits, `.`, `_`, `-` and space (every other character becomes `_`; control, zero-width, direction and BOM
   characters are removed), never starts with a dot, is at most 200 bytes of UTF-8 cut on a character, and starts
-  with the attachment's number. Each part of the folder, after the template is rendered, is cleaned by the same rule (so a rendered value cannot bring in `$`, a backtick, a direction change or a zero-width character) and is refused when it starts with a dot (`.bashrc.d`), is `..`, or the path is absolute.
+  with the attachment's number. Each part of the folder, after the template is rendered, is cleaned by the same rule (so a rendered value cannot bring in `$`, a backtick, a direction change or a zero-width character) and is refused when it starts with a dot (`.bashrc.d`), is `..`, or the path is absolute. A value filled into the folder template is one path part: a `/` or `\` inside it becomes `_` before the folder is split, so depth and parent folders come only from the template's own text (a title such as `Library/LaunchAgents` makes `Library_LaunchAgents`). A part is also refused, before anything is downloaded, with a sentence, when it is over 255 bytes of UTF-8, ends in a dot, or is a name Windows reserves (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9`, `LPT0` to `LPT9`, with or without an extension).
   A step that saves has its own time limit: past it nothing more is written and the step fails as `SAVE_TIMEOUT`,
-  never retried by itself. At most two saves per organisation hold their files at once in one API process; a third waits inside its
+  never retried by itself. At most two saves per organisation, and at most four in the whole API process whatever the organisations, hold their files at once; the rest wait inside their
   own time limit. At its deadline a save's transfer is cancelled (the agent removes the file it staged) and its place is
   freed when the cancel returns or after 5 seconds, whichever comes first.
+  A save that fails leaves its folder on the host, empty or with the files it had written, and nothing removes it.
   - *Who may save.* Saving writes to a host as `host.exec` does and is held to the same thing: the run's owner
     must be an operator (`operate`), checked again at every step. Neither has a switch of its own or a check when
     the workflow is saved. The editor says so beside the switch.
@@ -440,7 +441,7 @@ against either tracker by changing only the connection.
   - *GitHub:* GitHub has no attachment list, so `attachments` are the links to uploaded files and
     images inside the description and the comments returned (`/user-attachments/files/…`,
     `/user-attachments/assets/…`, `/<owner>/<repo>/files/<id>/…`, and GitHub's image hosts); the
-    link text is the `name` and `ref` is the link. `size` and `mediaType` are `null`. Comments
+    link text is the `name` and `ref` is the link without its query and fragment (the query of a signed link is a token; it is used for the download and kept nowhere). `size` and `mediaType` are `null`. Comments
     come from the list endpoint's last page or two, found from the issue's comment count.
   - *Jira:* `attachments` are the issue's own attachment entries, with `size` and `mediaType`;
     `ref` is the entry's content URL, which only the connection's credentials open.

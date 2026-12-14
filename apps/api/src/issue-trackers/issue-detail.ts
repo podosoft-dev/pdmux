@@ -52,6 +52,21 @@ export function cleanName(raw: string, max: number = ISSUE_GET_LIMITS.attachment
 }
 
 /**
+ * An attachment's address as a step shows and stores it: without its query and fragment. The query of a signed link is a
+ * credential (a token that opens a private image), so it is kept for the fetch and nowhere else.
+ */
+export function plainRef(ref: string): string {
+  try {
+    const parsed = new URL(ref);
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.href;
+  } catch {
+    return ref.split(/[?#]/)[0] ?? "";
+  }
+}
+
+/**
  * An attachment reference as the step keeps it: the parsed, normalised address, and only `https` without
  * a login in it. Null for anything else, and for text with a control or direction-changing character,
  * which a parser would otherwise strip or keep unseen.

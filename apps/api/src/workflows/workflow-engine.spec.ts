@@ -6394,6 +6394,27 @@ describe("[TC-PDFLOW-237] issue.get can save the issue to the session's host", (
     for (const text of [WORDS, "Crash on save", "file words"]) expect(JSON.stringify(sent), `a notice holds ${text}`).not.toContain(text);
   });
 
+  it("[TC-PDFLOW-438] a signed link is fetched whole but kept without its query: the output and the saved list hold the address alone", async () => {
+    const signed = "https://private-user-images.githubusercontent.com/1/pic.png";
+    const fetched: string[] = [];
+    const sender: EgressSender = async (request) => {
+      if (request.url.hostname === "api.github.com") return request.url.pathname.endsWith("/comments") ? answer(200, []) : answer(200, { ...ISSUE, body: `![pic](${signed}?jwt=SECRET-TOKEN&x=1#frag)` });
+      fetched.push(request.url.href);
+      return file("file words");
+    };
+    const t = transfers();
+    const h = await httpHarness([github()], sender, undefined, { transfers: t.api });
+    const { runId } = await started(h, flow({ attachments: true }, { attachments: true }));
+    await settle(h);
+    const step = (await h.steps(runId)).get("read");
+    expect(step?.status).toBe("succeeded");
+    expect(fetched).toEqual([`${signed}?jwt=SECRET-TOKEN&x=1#frag`]);
+    const output = step?.output as { attachments: Array<{ ref: string }>; saved: unknown };
+    // The issue's own text is the issue's; what the step adds (the attachment list, the saved paths) holds no token.
+    expect(JSON.stringify([output.attachments, output.saved])).not.toContain("SECRET-TOKEN");
+    expect(output.attachments.map((entry) => entry.ref)).toEqual([signed]);
+  });
+
   it("a file already in the folder is SAVE_CONFLICT, not a replace and not a retry", async () => {
     const t = transfers(true);
     const h = await httpHarness([github()], tracker(), undefined, { transfers: t.api });
@@ -6401,6 +6422,25 @@ describe("[TC-PDFLOW-237] issue.get can save the issue to the session's host", (
     await settle(h);
     expect((await h.steps(runId)).get("read")).toMatchObject({ status: "failed", code: "SAVE_CONFLICT", attempt: 0 });
     expect(t.calls).toContain("cancel");
+  });
+
+  it("[TC-PDFLOW-434] a value in the folder template is one path part: separators inside it never add a folder, parent or depth", async () => {
+    // A title such as `Library/LaunchAgents` put the files in that folder of the host account, and a desktop system runs what is
+    // put there at the next sign-in. Depth and parents come from the template's own text only.
+    for (const [who, expected] of [
+      ["Library/LaunchAgents", "notes/Library_LaunchAgents"],
+      ["Library\\LaunchAgents", "notes/Library_LaunchAgents"],
+      ["///", "notes/___"],
+      ["a/../b", "notes/a_.._b"],
+    ] as const) {
+      const t = transfers();
+      const h = await httpHarness([github()], tracker(), undefined, { transfers: t.api });
+      const { runId } = await started(h, flow({ folder: "notes/{{ inputs.who }}", attachments: true }, {}), { who });
+      await settle(h);
+      const output = ((await h.steps(runId)).get("read")?.output ?? {}) as { saved: { folder: string } };
+      expect(output.saved.folder, who).toBe(expected);
+      expect(t.written.map((entry) => entry.path.split("/").slice(0, 2).join("/")), who).toEqual([expected, expected]);
+    }
   });
 
   it("refuses, before asking the tracker for anything: a folder that renders to a bad path, a host without the capability, a server without transfers", async () => {

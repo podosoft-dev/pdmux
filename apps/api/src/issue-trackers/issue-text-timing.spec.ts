@@ -1,0 +1,50 @@
+import { describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { linkLabels } from "./github";
+import { CASES } from "./issue-text-timing.fixture";
+
+const FIXTURE = join(__dirname, "issue-text-timing.fixture.ts");
+
+describe("[TC-PDFLOW-433] text from a tracker is read in time that grows with its length, never with its square", () => {
+  for (const name of Object.keys(CASES)) {
+    it(`${name}: 64 KiB of the worst input takes under 50 ms`, () => {
+      // A child process with a 2 s kill: a pattern that never ends cannot hold the test runner as it would hold the server.
+      const run = spawnSync(process.execPath, [FIXTURE, name], { timeout: 2_000, encoding: "utf8" });
+      expect(run.error, "the child did not finish in 2 s").toBeUndefined();
+      expect(run.status).toBe(0);
+      const { ms } = JSON.parse(run.stdout) as { ms: number };
+      expect(ms).toBeLessThan(50);
+    });
+  }
+
+  it("a real body with 200 links finds the same 400 attachments as the pattern it replaces", () => {
+    const { attachmentsIn } = require("./github") as typeof import("./github");
+    const found = CASES["links: a real body"]!() as ReturnType<typeof attachmentsIn>;
+    expect(found).toHaveLength(400);
+    expect(found[0]?.name).toBe("file 0");
+    expect(found[1]?.name).toBe("name1000.txt");
+  });
+
+  it("finds the labels the quadratic pattern found, over random link-like text", () => {
+    const reference = (text: string): string => {
+      const labels = new Map<string, string>();
+      for (const match of text.matchAll(/!?\[([^\]\n]*)\]\(\s*<?(https?:\/\/[^\s)>]+)/g)) {
+        const [, label = "", url = ""] = match;
+        if (label.trim() !== "" && !labels.has(url)) labels.set(url, label.trim());
+      }
+      return JSON.stringify([...labels]);
+    };
+    const pieces = ["[", "]", "(", ")", "!", " ", "\n", "\t", "<", ">", "https://a/b", "http://x", "http:/", "a", "  "];
+    let seed = 12345;
+    const next = (): number => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed;
+    };
+    for (let round = 0; round < 5000; round += 1) {
+      let text = "";
+      for (let piece = next() % 16; piece > 0; piece -= 1) text += pieces[next() % pieces.length];
+      expect(JSON.stringify([...linkLabels(text)]), JSON.stringify(text)).toBe(reference(text));
+    }
+  });
+});

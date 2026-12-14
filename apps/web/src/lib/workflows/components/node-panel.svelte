@@ -630,7 +630,7 @@
       </div>
       {#if rule}
         <div class="grid gap-1.5">
-          <Label for={`${id}-held`} class="text-muted-foreground text-xs">{copy.sheet.skipHeld}</Label>
+          <Label for={`${id}-held`}>{copy.sheet.skipHeld}</Label>
           <Select.Root type="single" value={rule.held} disabled={!editable} onValueChange={(next) => setField(spec.name, { ...rule, held: next })}>
             <Select.Trigger id={`${id}-held`} class="tap-target w-full" data-testid="workflow-skip-held">{valueLabel("held", rule.held)}</Select.Trigger>
             <Select.Content>
@@ -639,13 +639,13 @@
           </Select.Root>
         </div>
         <div class="grid gap-1.5">
-          <Label for={`${id}-attempts`} class="text-muted-foreground text-xs">{copy.sheet.skipAttempts}</Label>
+          <Label for={`${id}-attempts`}>{copy.sheet.skipAttempts}</Label>
           <Input class="tap-target" id={`${id}-attempts`} type="number" inputmode="numeric" min={ISSUE_SKIP_LIMITS.maxAttempts.min} max={ISSUE_SKIP_LIMITS.maxAttempts.max} value={rule.maxAttempts === undefined ? "" : String(rule.maxAttempts)} disabled={!editable}
             oninput={(event) => setField(spec.name, withSkip(rule, "maxAttempts", numberOf(event.currentTarget.value)))} data-testid="workflow-skip-attempts" />
           <p class="text-muted-foreground text-xs">{copy.sheet.skipAttemptsHint}</p>
         </div>
         <div class="grid gap-1.5">
-          <Label for={`${id}-cooldown`} class="text-muted-foreground text-xs">{copy.sheet.skipCooldown}</Label>
+          <Label for={`${id}-cooldown`}>{copy.sheet.skipCooldown}</Label>
           <Input class="tap-target" id={`${id}-cooldown`} type="number" inputmode="numeric" min={ISSUE_SKIP_LIMITS.cooldownMinutes.min} max={ISSUE_SKIP_LIMITS.cooldownMinutes.max} value={rule.cooldownMinutes === undefined ? "" : String(rule.cooldownMinutes)} disabled={!editable}
             oninput={(event) => setField(spec.name, withSkip(rule, "cooldownMinutes", numberOf(event.currentTarget.value)))} data-testid="workflow-skip-cooldown" />
         </div>
@@ -667,7 +667,7 @@
       <p class="text-muted-foreground text-xs" data-testid="workflow-save-gate">{copy.sheet.saveGate}</p>
       {#if saving}
         <div class="grid gap-1.5">
-          <Label for={`${id}-folder`} class="text-muted-foreground text-xs">{copy.sheet.saveFolder}</Label>
+          <Label for={`${id}-folder`}>{copy.sheet.saveFolder}</Label>
           <Input class="tap-target font-mono text-xs" id={`${id}-folder`} value={saving.folder ?? ""} disabled={!editable} oninput={(event) => setField(spec.name, withSave(saving, "folder", event.currentTarget.value.trim()))} data-testid="workflow-save-folder" />
           <p class="text-muted-foreground text-xs">{copy.sheet.saveFolderHint}</p>
         </div>
@@ -678,12 +678,12 @@
         {#if saving.attachments}
           <div class="grid grid-cols-2 gap-3">
             <div class="grid gap-1.5">
-              <Label for={`${id}-file`} class="text-muted-foreground text-xs">{copy.sheet.saveMaxFile}</Label>
+              <Label for={`${id}-file`}>{copy.sheet.saveMaxFile}</Label>
               <Input class="tap-target" id={`${id}-file`} type="number" inputmode="numeric" min={ISSUE_SAVE_LIMITS.maxFileMiB.min} max={ISSUE_SAVE_LIMITS.maxFileMiB.max} placeholder={String(ISSUE_SAVE_LIMITS.maxFileMiB.default)} value={saving.maxFileMiB === undefined ? "" : String(saving.maxFileMiB)} disabled={!editable}
                 oninput={(event) => setField(spec.name, withSave(saving, "maxFileMiB", numberOf(event.currentTarget.value)))} data-testid="workflow-save-max-file" />
             </div>
             <div class="grid gap-1.5">
-              <Label for={`${id}-files`} class="text-muted-foreground text-xs">{copy.sheet.saveMaxFiles}</Label>
+              <Label for={`${id}-files`}>{copy.sheet.saveMaxFiles}</Label>
               <Input class="tap-target" id={`${id}-files`} type="number" inputmode="numeric" min={ISSUE_SAVE_LIMITS.maxFiles.min} max={ISSUE_SAVE_LIMITS.maxFiles.max} placeholder={String(ISSUE_SAVE_LIMITS.maxFiles.default)} value={saving.maxFiles === undefined ? "" : String(saving.maxFiles)} disabled={!editable}
                 oninput={(event) => setField(spec.name, withSave(saving, "maxFiles", numberOf(event.currentTarget.value)))} data-testid="workflow-save-max-files" />
             </div>

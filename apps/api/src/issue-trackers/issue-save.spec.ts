@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
 import { FILE_TRANSFER_CHUNK_BYTES } from "@pdmux/protocol";
@@ -5,7 +7,7 @@ import { ISSUE_SAVE_LIMITS, type TrackedIssueDetail } from "@pdmux/core";
 import { AppException } from "../common/app-exception";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { EgressError, type EgressRequest, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
-import { attachmentPolicy, ATTACHMENT_REDIRECTS_MAX, fetchAttachment, issueMarkdown, savedFolder, savedName, SAVED_NAME_MAX_BYTES } from "./issue-save";
+import { checkedFolder, attachmentPolicy, ATTACHMENT_REDIRECTS_MAX, fetchAttachment, issueMarkdown, savedFolder, savedName, SAVED_NAME_MAX_BYTES } from "./issue-save";
 import { saveIssue, SaveSlots, saveSettings } from "./issue-save-step";
 import { SAVE_TIMEOUT_MESSAGE, transferFingerprint, transferWriter, writeFiles, type SaveTransfers } from "./issue-save-write";
 import { TrackerFailure } from "./tracker";
@@ -97,6 +99,25 @@ describe("[TC-PDFLOW-228] a rendered folder is a path under the home folder or t
     expect(savedFolder("notes/acme/app#12")).toBe("notes/acme/app_12");
     expect(savedFolder("a\\b/C:x")).toBe("a_b/C_x");
     expect(savedFolder("notes/\u0928\u092E\u0938\u094D\u0924\u0947")).toBe("notes/\u0928\u092E\u0938\u094D\u0924\u0947");
+  });
+});
+
+describe("[TC-PDFLOW-437] a folder part is one a desktop system keeps: at most 255 bytes, not a reserved name, no trailing dot", () => {
+  it("measures a part in bytes of UTF-8, not in UTF-16 units", () => {
+    const cjk = (count: number): string => "\u6f22".repeat(count);
+    expect(savedFolder(cjk(85))).toBe(cjk(85));
+    expect(savedFolder(cjk(86))).toBeNull();
+    expect(checkedFolder(cjk(86))).toEqual({ problem: expect.stringContaining("255 bytes") });
+  });
+
+  it("refuses the names Windows reserves, with or without an extension, and a part ending in a dot, and says why", () => {
+    for (const bad of ["notes/CON", "con", "a/Prn.txt", "AUX", "a/nul.tar.gz", "COM1", "x/lpt9", "COM0", "notes/a.", "notes/a ./b", "notes/a../b"]) {
+      expect(savedFolder(bad), bad).toBeNull();
+      expect(checkedFolder(bad), bad).toEqual({ problem: expect.any(String) });
+    }
+    for (const fine of ["notes/CONSOLE", "COM10", "a/console.log", "notes/lpt", "a.b"]) expect(savedFolder(fine), fine).toBe(fine);
+    expect((checkedFolder("notes/CON") as { problem: string }).problem).toContain("reserve");
+    expect((checkedFolder("notes/a.") as { problem: string }).problem).toContain("ends in a dot");
   });
 });
 
@@ -320,6 +341,25 @@ describe("[TC-PDFLOW-233] a private address is refused on every hop", () => {
   });
 });
 
+describe("[TC-PDFLOW-440] the media type kept is a plain type, and a name cut by bytes never ends in a dot or space", () => {
+  it("keeps type/subtype in lower case without parameters, and drops anything else or longer than 100 characters", async () => {
+    const connection = conn("github", "https://api.github.com");
+    const ref = "https://github.com/user-attachments/files/1/a";
+    for (const [type, expected] of [["Text/HTML; charset=utf-8", "text/html"], ["image/svg+xml", "image/svg+xml"], ["not a type", null], ["text/html, text/plain", null], ["a/b\u0000", null], [`text/${"x".repeat(100)}`, null], ["", null]] as const) {
+      const got = await run(connection, sender([reply(200, { body: Buffer.from("x"), type })]).send, ref);
+      expect(got, type).toMatchObject({ ok: true, mediaType: expected });
+    }
+  });
+
+  it("strips a dot or a space the byte cut leaves at the end", () => {
+    const name = `${"a".repeat(197)}. .b`;
+    const saved = savedName(1, name);
+    expect(saved).toBe(`1-${"a".repeat(197)}`);
+    expect(Buffer.byteLength(saved, "utf8")).toBeLessThanOrEqual(SAVED_NAME_MAX_BYTES);
+    expect(savedName(2, `${"\u6f22".repeat(65)}. x`).endsWith(".")).toBe(false);
+  });
+});
+
 describe("[TC-PDFLOW-234] at most the limit and one byte are read, and no declared length is believed", () => {
   const ref = "https://github.com/user-attachments/files/1/a";
 
@@ -396,6 +436,16 @@ describe("[TC-PDFLOW-235] files are written through a file transfer: manifest wi
     expect(transferFingerprint(bytes)).toBe(sha(sha(bytes.subarray(0, FILE_TRANSFER_CHUNK_BYTES)) + sha(bytes.subarray(FILE_TRANSFER_CHUNK_BYTES))));
     expect(transferFingerprint(bytes)).not.toBe(sha(bytes));
     expect(transferFingerprint(Buffer.alloc(0))).toBe(sha(""));
+  });
+
+  it("[TC-PDFLOW-441] makes the fingerprints the agent's own code made for the same bytes (a fixture the agent's test checks too)", () => {
+    // The bytes are the agent test's pattern: byte i is (i * 31 + 7) mod 251. Sizes: none, one chunk part, and a few bytes past a chunk boundary.
+    const fixture = JSON.parse(readFileSync(join(__dirname, "../../../../agent/internal/fs/testdata/transfer-fingerprints.json"), "utf8")) as Array<{ size: number; fingerprint: string }>;
+    expect(fixture.map((entry) => entry.size)).toEqual([0, 1000, FILE_TRANSFER_CHUNK_BYTES + 7]);
+    for (const { size, fingerprint } of fixture) {
+      const data = Buffer.from(Array.from({ length: size }, (_, index) => (index * 31 + 7) % 251));
+      expect(transferFingerprint(data), `${size} bytes`).toBe(fingerprint);
+    }
   });
 
   it("creates, lists every file with its digest, starts, sends the chunks in order and commits each file", async () => {
@@ -500,6 +550,28 @@ describe("[TC-PDFLOW-236] at most two saves per organisation hold their files at
     expect(ran).toBe(2);
   });
 
+  it("[TC-PDFLOW-436] no more than four saves hold their files at once in the process, across organisations; the rest wait inside their own deadline", async () => {
+    const slots = new SaveSlots(2);
+    const gates: Array<() => void> = [];
+    const running: string[] = [];
+    const work = (name: string) => async () => { running.push(name); await new Promise<void>((resolve) => gates.push(resolve)); };
+    const saves = ["a", "b", "c", "d", "e", "f"].map((name, index) => slots.run(`org-${index % 3}`, null, Date.now, work(name)));
+    await Bun.sleep(10);
+    expect(running.length).toBe(4);
+    const late = (await slots.run("org-9", Date.now() + 30, Date.now, async () => { running.push("late"); }).catch((caught: unknown) => caught)) as TrackerFailure;
+    expect(late.code).toBe("SAVE_TIMEOUT");
+    expect(running).not.toContain("late");
+    gates[0]?.();
+    await Bun.sleep(10);
+    expect(running.length).toBe(5);
+    while (gates.length > 0 || running.length < 6) {
+      gates.shift()?.();
+      await Bun.sleep(5);
+    }
+    await Promise.all(saves);
+    expect(running.length).toBe(6);
+  });
+
   it("another organisation's save is not held up by two hung writers", async () => {
     const slots = new SaveSlots(2, 20);
     const hung = (): Promise<void> => new Promise(() => undefined);
@@ -565,6 +637,45 @@ describe("[TC-PDFLOW-236] the limits: per file, count, and the total of a step",
     expect(total.saved.files.length).toBe(1);
     expect(total.skipped.map((entry) => entry.reason)).toEqual(["over-total", "over-total", "over-total"]);
     expect(total.saved.bytes).toBeLessThanOrEqual(ISSUE_SAVE_LIMITS.totalMiB * 1024 * 1024);
+  });
+
+  it("[TC-PDFLOW-435] asks for no more than what is left of the total, and takes a declared size above it away without fetching", async () => {
+    const MIB = 1024 * 1024;
+    // The sender is as strict as the real one: it reads at most maxBytes and says when there was more.
+    const serving = (size: number): { send: EgressSender; asked: number[] } => {
+      const asked: number[] = [];
+      const send: EgressSender = async (request) => {
+        asked.push(request.maxBytes);
+        const body = Buffer.alloc(Math.min(size, request.maxBytes), 7);
+        return { ...reply(200, { body }), truncated: size > request.maxBytes };
+      };
+      return { send, asked };
+    };
+    const total = ISSUE_SAVE_LIMITS.totalMiB * MIB;
+    // Sizes the tracker declares: two fit, and the third is above what is left, so nothing is asked for it.
+    const declared = serving(24 * MIB);
+    const withSizes = await saveIssue(context(declared.send, fakeTransfers().api), detail(4, 24 * MIB), saveSettings({ attachments: true, maxFileMiB: 25 }, "f"));
+    expect(declared.asked.length).toBe(2);
+    expect(withSizes.saved.files.length).toBe(2);
+    expect(withSizes.skipped.map((entry) => entry.reason)).toEqual(["over-total", "over-total"]);
+    // No size declared: the third is asked for no more than what is left (and one byte), never the whole per-file limit.
+    const unknown = serving(24 * MIB);
+    const withoutSizes = await saveIssue(context(unknown.send, fakeTransfers().api), detail(4), saveSettings({ attachments: true, maxFileMiB: 25 }, "f"));
+    expect(unknown.asked.length).toBe(4);
+    for (const requested of unknown.asked.slice(2)) expect(requested).toBeLessThanOrEqual(total - 2 * 24 * MIB + 1);
+    expect(withoutSizes.saved.bytes).toBeLessThanOrEqual(total);
+    expect(withoutSizes.skipped.map((entry) => entry.reason)).toEqual(["over-total", "over-total"]);
+  });
+
+  it("[TC-PDFLOW-439] a body longer than what was left is turned away as over-total, whatever the sender did", async () => {
+    // The sender here ignores the limit it was given (a real one reads no more). `fetchAttachment` drops a body past the limit,
+    // and a drop for the total's sake is the total's doing, not the file's.
+    const MIB = 1024 * 1024;
+    const careless: EgressSender = async () => reply(200, { body: Buffer.alloc(24 * MIB, 1) });
+    const outcome = await saveIssue(context(careless, fakeTransfers().api), detail(3), saveSettings({ attachments: true, maxFileMiB: 25 }, "f"));
+    expect(outcome.saved.bytes).toBeLessThanOrEqual(ISSUE_SAVE_LIMITS.totalMiB * MIB);
+    expect(outcome.saved.files.length).toBe(2);
+    expect(outcome.skipped).toEqual([{ name: "3-f2.txt", reason: "over-total" }]);
   });
 
   it("reports the folder and the paths for later templates, and no attachment without the switch", async () => {

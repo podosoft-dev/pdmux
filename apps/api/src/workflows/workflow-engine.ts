@@ -105,7 +105,8 @@ import type {
 } from "./workflow.entity";
 import { FILE_TRANSFER_CAPABILITY } from "@pdmux/protocol";
 import { saveIssue, SaveSlots, saveSettings, type SaveContext, type SaveSettings } from "../issue-trackers/issue-save-step";
-import { savedFolder } from "../issue-trackers/issue-save";
+import { checkedFolder } from "../issue-trackers/issue-save";
+import { plainRef } from "../issue-trackers/issue-detail";
 import { SAVE_TIMEOUT_MESSAGE, transferWriter, type FileWriter, type SaveTransfers } from "../issue-trackers/issue-save-write";
 import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "./agent-floor";
 import { dryClaims, dryFileWriter, dryNotifier, drySender, dryTracker, NotSent, type DryRunOptions, type RunClaims } from "./dry-run";
@@ -2176,8 +2177,8 @@ export class WorkflowEngine {
     return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}), ...(subject ? { subject } : {}) };
   }
 
-  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task"> = {}): Promise<{ ok: true; value: string } | { ok: false; result: StepResult }> {
-    const rendered = renderTemplate(text, { ...(await this.context(run)), ...extra }, { missing });
+  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task"> = {}, encode?: (value: string) => string): Promise<{ ok: true; value: string } | { ok: false; result: StepResult }> {
+    const rendered = renderTemplate(text, { ...(await this.context(run)), ...extra }, { missing, ...(encode ? { encode } : {}) });
     if (rendered.ok) return rendered;
     return { ok: false, result: fail(rendered.code, rendered.message) };
   }
@@ -3185,9 +3186,11 @@ export class WorkflowEngine {
       operation = async () => {
         const detail = await client.get(target, read);
         await this.setSubject(run, detail);
-        if (!save) return { ...detail };
+        // The addresses are kept whole for the fetch; what the step stores and shows has no query (a signed link's token).
+        const shown = <T extends { attachments: Array<{ ref: string }> | null }>(value: T): T => ({ ...value, attachments: value.attachments === null ? null : value.attachments.map((entry) => ({ ...entry, ref: plainRef(entry.ref) })) });
+        if (!save) return { ...shown(detail) };
         const context = save.context;
-        const shown = { ...detail, ...(listed ? {} : { attachments: null, attachmentsOmitted: 0 }) };
+        const kept = { ...shown(detail), ...(listed ? {} : { attachments: null, attachmentsOmitted: 0 }) };
         let outcome: Awaited<ReturnType<typeof saveIssue>>;
         const prepared: { answer?: Awaited<ReturnType<typeof saveIssue>> } = {};
         try {
@@ -3202,9 +3205,9 @@ export class WorkflowEngine {
           // are pdmux's, not the host's), so a template that reads them reads the same in a dry run; `sent: false` and
           // `wouldSend` say that nothing was written.
           if (!(error instanceof NotSent)) throw error;
-          return { ...shown, ...(prepared.answer ?? {}), sent: false, wouldSend: error.wouldSend };
+          return { ...kept, ...(prepared.answer ?? {}), sent: false, wouldSend: error.wouldSend };
         }
-        return { ...shown, saved: outcome.saved, skipped: outcome.skipped };
+        return { ...kept, saved: outcome.saved, skipped: outcome.skipped };
       };
     } else {
       const issue = await this.render(run, String(node.config.issue ?? ""));
@@ -3262,11 +3265,13 @@ export class WorkflowEngine {
     // The default folder is the attempt's own: two runs, or two attempts, never write to the same place.
     let folder = `pdmux-issues/${requestId}`;
     if (typeof block.folder === "string") {
-      const rendered = await this.render(run, block.folder);
+      // A filled-in value is ONE path part: a separator inside it (a title such as `Library/LaunchAgents`, or a backslash form)
+      // becomes `_` before the folder is split, so depth and parent folders come from the template's own text only.
+      const rendered = await this.render(run, block.folder, "error", {}, (value) => value.replace(/[\\/]/g, "_"));
       if (!rendered.ok) return { result: rendered.result };
-      const clean = savedFolder(rendered.value);
-      if (clean === null) return { result: fail("SAVE_FOLDER_INVALID", "The folder is not a path under the home folder: no leading /, no .., no empty part") };
-      folder = clean;
+      const clean = checkedFolder(rendered.value);
+      if ("problem" in clean) return { result: fail("SAVE_FOLDER_INVALID", `The folder is not a path a host can take. ${clean.problem}`) };
+      folder = clean.folder;
     }
     return {
       save: {

@@ -2609,7 +2609,7 @@
         "ISSUE_STEP_TIME_UP": "The step ran out of time before the next call to the tracker. Nothing more was sent.",
         "ISSUE_RESULT_UNSTORABLE": "The tracker's answer could not be stored, so the step stopped.",
         "SAVE_CONFLICT": "A file the issue would be saved as is already in the folder. Nothing was replaced.",
-        "SAVE_FOLDER_INVALID": "The folder is not a path under the home folder.",
+        "SAVE_FOLDER_INVALID": "The folder is not a path a host can take. It must be under the home folder, with no empty part, no part that starts or ends with a dot, no reserved name such as CON or NUL, and no part over 255 bytes.",
         "SAVE_FAILED": "The host could not take the files.",
         "SAVE_TIMEOUT": "The save did not finish in time. Some files may have been written; look at the folder before running it again.",
         "SAVE_LINK": "A folder in the save path is a link. Nothing is written through a link.",
