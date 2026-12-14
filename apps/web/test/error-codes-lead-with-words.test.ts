@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { explainVmError } from "../src/lib/vm/error-words";
-import { failureWords } from "../src/lib/workflows/error-words";
+import { failureWords, stepSaid } from "../src/lib/workflows/error-words";
 
 // Only the pure decisions are imported, so the file does not depend on what ran before it (the
 // components pull in xterm and its stylesheet, which the node runner cannot load).
@@ -38,5 +38,14 @@ describe("[TC-PDWEB-118] an internal code never leads the message", () => {
       detail: null,
     });
     expect(explainVmError(messages, "VM_TASK_TIMEOUT", { canManage: true }).text).toContain("provider");
+  });
+
+  it("a clean-up closed by the engine says its catalogue sentence, with no code beside it", () => {
+    const sentences = { CLEANUP_TIMED_OUT: "The clean-up ran out of time." };
+    const words = failureWords({ message: "The clean-up ran out of time", code: "CLEANUP_TIMED_OUT" }, "n", sentences);
+    expect(words).toEqual({ text: "The clean-up ran out of time.", detail: null });
+    expect(stepSaid({ message: "English only", code: "CLEANUP_TIMED_OUT" }, sentences)).toBe("The clean-up ran out of time.");
+    // A code an author branches on keeps its detail.
+    expect(failureWords({ message: "m", code: "NOT_A_NUMBER" }, "n", sentences).detail).toBe("NOT_A_NUMBER");
   });
 });

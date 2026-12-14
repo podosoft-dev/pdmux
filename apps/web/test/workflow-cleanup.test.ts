@@ -157,3 +157,15 @@ describe("[TC-PDWEB-146] the editor adds the clean-up once, as its own group, an
     expect(offered({ triggers: false, cleanup: true }).filter((type) => type.startsWith("trigger."))).toEqual([]);
   });
 });
+
+describe("[TC-PDWEB-145] the clean-up's Korean says stop with the catalogue's word", () => {
+  it("uses the stop word for stopping the clean-up, and has a sentence in both languages for each code the engine writes", () => {
+    const cleanup = korean.workflows.runView.cleanup;
+    for (const text of [cleanup.stop, cleanup.stopTitle, cleanup.stopWarning, cleanup.stopped, cleanup.outcomes.cancelled, cleanup.codes.CLEANUP_STOPPED]) {
+      expect(text, text).toContain("\uC911\uC9C0");
+      expect(text, text).not.toContain("\uBA48");
+    }
+    expect(Object.keys(cleanup.codes).sort()).toEqual(Object.keys(english.workflows.runView.cleanup.codes).sort());
+    expect(Object.keys(cleanup.codes).sort()).toEqual(["CLEANUP_ENDED", "CLEANUP_STOPPED", "CLEANUP_TIMED_OUT"]);
+  });
+});

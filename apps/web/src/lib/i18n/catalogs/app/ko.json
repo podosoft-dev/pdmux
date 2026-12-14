@@ -1767,7 +1767,7 @@
       "CONTINUE_CONFIRM_REQUIRED": "이 단계는 세션에 입력합니다. 확인한 뒤 이어서 실행하세요.",
       "LEASE_INTERVENED": "실행이 끝난 뒤 누군가 그 세션에 입력했습니다. 먼저 터미널을 보세요.",
       "CLEANUP_RAN": "이 실행의 정리가 이미 실행되어 이 단계를 여기서 다시 시도하지 않습니다. 이 단계부터 이어서 실행하세요.",
-      "CLEANUP_RUNNING": "이 실행의 정리가 아직 실행 중입니다. 끝날 때까지 기다리거나 멈추세요.",
+      "CLEANUP_RUNNING": "이 실행의 정리가 아직 실행 중입니다. 끝날 때까지 기다리거나 중지하세요.",
       "CLEANUP_NOT_RUNNING": "정리가 실행 중이 아닙니다.",
       "CONTINUE_FROM_CLEANUP": "정리 단계부터는 이어서 실행하지 않습니다."
     },
@@ -2487,13 +2487,18 @@
           "running": "실행 중",
           "succeeded": "성공",
           "failed": "실패",
-          "cancelled": "멈춤",
+          "cancelled": "중지됨",
           "timed-out": "시간 초과"
         },
-        "stop": "정리 멈춤",
-        "stopTitle": "정리를 멈출까요?",
-        "stopWarning": "아직 시작하지 않은 정리 단계는 실행되지 않고, 진행 중인 단계는 멈춥니다. 실행의 결과는 바뀌지 않습니다.",
-        "stopped": "정리를 멈췄습니다."
+        "codes": {
+          "CLEANUP_ENDED": "이 단계가 끝나기 전에 정리가 끝났습니다.",
+          "CLEANUP_STOPPED": "사람이 정리를 중지했습니다.",
+          "CLEANUP_TIMED_OUT": "정리가 시간 제한을 넘었습니다."
+        },
+        "stop": "정리 중지",
+        "stopTitle": "정리를 중지할까요?",
+        "stopWarning": "아직 시작하지 않은 정리 단계는 실행되지 않고, 진행 중인 단계는 중지합니다. 실행의 결과는 바뀌지 않습니다.",
+        "stopped": "정리를 중지했습니다."
       }
     },
     "session": {

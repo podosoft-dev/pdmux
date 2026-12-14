@@ -59,12 +59,19 @@ export type TimelineEvent = { kind: "step"; at: string; step: WorkflowStepView }
 
 /** Steps and people's changes in the order they happened, the newest `limit`, with the rest counted. */
 export function timelineEvents(steps: readonly WorkflowStepView[], changes: readonly WorkflowRunChange[], limit = TIMELINE_LIMIT): { entries: TimelineEvent[]; dropped: number } {
+  // ⚠ A continued run's carried steps are made with the run, so they are older than the trigger
+  // that started it. The path reads trigger, what was carried (in the order it ran), then what
+  // this run did: a carried step is placed at its trigger's instant, behind it.
+  const startedAt = steps.filter((step) => step.nodeType.startsWith("trigger.")).map((step) => Date.parse(step.createdAt)).sort((a, b) => a - b)[0];
+  const place = (step: WorkflowStepView): number => (step.carriedFromRunId && startedAt !== undefined ? startedAt : Date.parse(step.createdAt));
+  const rank = (event: TimelineEvent): number => (event.kind === "step" ? (event.step.nodeType.startsWith("trigger.") ? 0 : event.step.carriedFromRunId ? 1 : 2) : 2);
   const all: TimelineEvent[] = [
     ...steps.map((step): TimelineEvent => ({ kind: "step", at: step.createdAt, step })),
     ...changes.map((change): TimelineEvent => ({ kind: "change", at: change.at, change })),
   ];
+  const timeOf = (event: TimelineEvent): number => (event.kind === "step" ? place(event.step) : Date.parse(event.at));
   // Stable: a change and the step it made at the same instant keep their own order.
-  const sorted = all.map((event, index) => ({ event, index })).sort((a, b) => Date.parse(a.event.at) - Date.parse(b.event.at) || a.index - b.index).map(({ event }) => event);
+  const sorted = all.map((event, index) => ({ event, index })).sort((a, b) => timeOf(a.event) - timeOf(b.event) || rank(a.event) - rank(b.event) || a.index - b.index).map(({ event }) => event);
   const dropped = Math.max(0, sorted.length - limit);
   return { entries: sorted.slice(dropped), dropped };
 }

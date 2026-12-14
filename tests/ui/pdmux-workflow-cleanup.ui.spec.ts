@@ -28,9 +28,9 @@ const definition = (name: string): Record<string, unknown> => ({
     { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
     { id: "note", type: "delay", name: "Wait a moment", config: { ms: 1_000 }, position: { x: 0, y: 110 } },
     { id: "bad", type: "condition", name: "Check the number", config: { left: "not a number", op: "gt", right: "1" }, position: { x: 0, y: 220 } },
-    // Placed on top of the main graph on purpose: the tidy-up has to move it to its own column.
-    { id: "clean", type: "cleanup.start", config: { when: "both", timeoutSec: 120 }, position: { x: 0, y: 110 } },
-    { id: "hold", type: "delay", name: "Hold the host", config: { ms: 60_000 }, position: { x: 0, y: 220 } },
+    // Where the editor's tidy-up puts a clean-up: a column of its own right of the main graph, its entry level with the trigger.
+    { id: "clean", type: "cleanup.start", config: { when: "both", timeoutSec: 120 }, position: { x: 300, y: 0 } },
+    { id: "hold", type: "delay", name: "Hold the host", config: { ms: 60_000 }, position: { x: 300, y: 110 } },
   ],
   edges: [
     { id: "e1", from: "start", to: "note", when: "success" },
@@ -140,6 +140,20 @@ async function runPage(page: Page, runId: string, width: number, touch: boolean)
   await page.screenshot({ path: test.info().outputPath(`cleanup-${width}-stopped.png`), fullPage: true });
 }
 
+/** The unsaved-changes chip floats over the canvas on a phone: it is not drawn on any card's box, with the node panel open or shut. */
+async function chipClearOfCards(page: Page): Promise<void> {
+  const seen = await page.evaluate(() => {
+    const box = (element: Element): { left: number; top: number; right: number; bottom: number } => { const r = element.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; };
+    const chip = document.querySelector('[data-testid="workflow-dirty"]');
+    return { chip: chip ? box(chip) : null, cards: Array.from(document.querySelectorAll('[data-testid="workflow-node"]')).map((card) => ({ id: card.getAttribute("data-node-id") ?? "", ...box(card) })) };
+  });
+  if (!seen.chip) return;
+  for (const card of seen.cards) {
+    const apartFrom = seen.chip.right <= card.left || card.right <= seen.chip.left || seen.chip.bottom <= card.top || card.bottom <= seen.chip.top;
+    expect(apartFrom, `the unsaved chip is drawn over the card ${card.id}: chip ${JSON.stringify(seen.chip)}, card ${JSON.stringify(card)}`).toBe(true);
+  }
+}
+
 /** The editor: the tidy-up stands the clean-up right of the main graph; the add menu after it lists its kinds only. */
 async function editor(page: Page, workflowId: string, width: number, touch: boolean): Promise<void> {
   await ready(page, `/workflows/${workflowId}`);
@@ -147,6 +161,7 @@ async function editor(page: Page, workflowId: string, width: number, touch: bool
   await page.getByTestId("workflow-tidy").click();
   await page.getByTestId("workflow-fit").click();
   await page.screenshot({ path: test.info().outputPath(`cleanup-${width}-editor.png`) });
+  if (touch) await chipClearOfCards(page);
   const cards = await page.getByTestId("workflow-node").evaluateAll((elements) =>
     elements.map((element) => { const r = element.getBoundingClientRect(); return { id: element.getAttribute("data-node-id") ?? "", cleanup: element.getAttribute("data-cleanup") === "true", left: r.left, right: r.right, top: r.top, bottom: r.bottom }; }));
   const main = cards.filter((card) => !card.cleanup);
@@ -164,6 +179,12 @@ async function editor(page: Page, workflowId: string, width: number, touch: bool
 
   // After a clean-up step, the add menu lists the kinds a clean-up runs and nothing else; the entry is not offered again.
   await page.locator('[data-testid="workflow-node"][data-node-id="hold"]').click();
+  if (touch) {
+    await expect(page.getByTestId("workflow-node-panel")).toBeVisible();
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: test.info().outputPath(`cleanup-${width}-panel.png`) });
+    await chipClearOfCards(page);
+  }
   await page.getByTestId("workflow-add-node").click();
   const menu = page.getByTestId("workflow-add-node-menu");
   await expect(menu.getByTestId("workflow-palette-cleanup-note")).toBeVisible();
@@ -200,5 +221,77 @@ test.describe("on a phone", () => {
       await runPage(page, runId, 390, true);
       await editor(page, workflowId, 390, true);
     });
+  });
+});
+
+/** A failed run whose clean-up ends the way `hold` and `timeoutSec` make it; `body` reads its page. */
+async function withCleanupEnding(request: APIRequestContext, holdMs: number, timeoutSec: number, ends: string, body: (runId: string) => Promise<void>): Promise<void> {
+  const capabilities = (await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
+  const flagWas = capabilities.appFlags?.workflowsEnabled ?? false;
+  let workflowId = "";
+  let runId = "";
+  try {
+    expect((await request.put("/api/account/settings", { data: { workflowsEnabled: true } })).ok()).toBe(true);
+    const named = definition(`run-cleanup-${ends}-${Date.now().toString(36)}`) as { nodes: Array<{ id: string; config: Record<string, unknown> }> };
+    for (const node of named.nodes) {
+      if (node.id === "clean") node.config.timeoutSec = timeoutSec;
+      if (node.id === "hold") node.config.ms = holdMs;
+    }
+    const created = await request.post("/api/workflows", { data: { definition: named } });
+    expect(created.status(), await created.text()).toBe(201);
+    workflowId = ((await created.json()) as { id: string }).id;
+    await expect
+      .poll(async () => {
+        const started = await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+        if (started.status() === 202) runId = ((await started.json()) as { run: { id: string } }).run.id;
+        return started.status();
+      }, { timeout: 10_000 })
+      .toBe(202);
+    await expect.poll(async () => ((await (await request.get(`/api/workflows/runs/${runId}`)).json()) as RunBody).run.cleanup?.status, { timeout: 40_000, intervals: [1_000] }).toBe(ends);
+    await body(runId);
+  } finally {
+    if (runId) await request.post(`/api/workflows/runs/${runId}/cleanup/stop`, { data: {} });
+    if (workflowId) await request.delete(`/api/workflows/${workflowId}`);
+    await request.put("/api/account/settings", { data: { workflowsEnabled: flagWas } });
+  }
+}
+
+/** The clean-up group after it ended: the outcome in words, no stop control, and a sentence for the step it cut short, never the engine's code. */
+async function endedGroup(page: Page, runId: string, width: number, outcome: string): Promise<void> {
+  await ready(page, `/workflows/runs/${runId}`);
+  const group = page.getByTestId("workflow-run-cleanup");
+  await expect(group).toHaveAttribute("data-outcome", outcome);
+  await group.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath(`cleanup-${width}-${outcome}.png`), fullPage: true });
+  await expect(page.getByTestId("workflow-run-cleanup-stop")).toHaveCount(0);
+  if (outcome === "timed-out") {
+    const row = group.locator('[data-testid="workflow-timeline-entry"][data-node-id="hold"]');
+    await expect(row).toContainText("The clean-up ran out of time.");
+    // The step in focus says the same sentence, and neither draws an engine code.
+    await row.click();
+    const message = page.getByTestId("workflow-step-message");
+    await expect(message).toContainText("The clean-up ran out of time.");
+    for (const text of [await row.innerText(), await message.innerText(), await group.innerText()]) expect(text, "an engine code is drawn").not.toMatch(/CLEANUP_[A-Z_]+/);
+  }
+  const cut = await group.evaluate((element) => Array.from(element.querySelectorAll("*")).filter((node) => node instanceof HTMLElement && node.clientWidth > 0 && node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).textOverflow !== "ellipsis").length);
+  expect(cut, "something in the clean-up group is cut").toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+}
+
+test("[TC-PDWEB-145] a clean-up that ran out of time says so in a sentence, and one that finished has no stop button", { tag: "@exclusive" }, async ({ page, request }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await withCleanupEnding(request, 1_000, 60, "succeeded", (runId) => endedGroup(page, runId, 1440, "succeeded"));
+  await withCleanupEnding(request, 60_000, 10, "timed-out", (runId) => endedGroup(page, runId, 1440, "timed-out"));
+});
+
+test.describe("on a phone, after the clean-up ended", () => {
+  const { defaultBrowserType: _engine, ...iphone } = devices["iPhone 13"];
+  void _engine;
+  test.use({ ...iphone });
+
+  test("[TC-PDWEB-146] on a phone a clean-up that ran out of time says so in a sentence, and the group fits the screen", { tag: "@exclusive" }, async ({ page, request }) => {
+    test.setTimeout(150_000);
+    await withCleanupEnding(request, 60_000, 10, "timed-out", (runId) => endedGroup(page, runId, 390, "timed-out"));
   });
 });

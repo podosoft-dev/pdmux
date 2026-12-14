@@ -337,7 +337,8 @@
         onInsert={insert}
         onEdgeCondition={(edgeId, when) => change(setEdgeCondition(editor.draft, edgeId, when))}
       />
-      {#if phone.current}
+      <!-- ⚠ Not while the node panel is open: the panel shrinks the canvas to a strip and the chips then sit on a card's title. Save's state says the same. -->
+      {#if phone.current && !panelNode}
         <div class="pointer-events-none absolute top-2 right-2 flex flex-wrap justify-end gap-1.5 [&>*]:pointer-events-auto">
           {@render notices()}
         </div>

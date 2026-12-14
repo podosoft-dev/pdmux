@@ -2490,6 +2490,11 @@
           "cancelled": "Stopped",
           "timed-out": "Ran out of time"
         },
+        "codes": {
+          "CLEANUP_ENDED": "The clean-up ended before this step finished.",
+          "CLEANUP_STOPPED": "A person stopped the clean-up.",
+          "CLEANUP_TIMED_OUT": "The clean-up ran out of time."
+        },
         "stop": "Stop clean-up",
         "stopTitle": "Stop the clean-up?",
         "stopWarning": "Clean-up steps that have not started will not run, and a step in progress is stopped. The run's own result does not change.",

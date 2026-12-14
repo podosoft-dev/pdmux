@@ -35,7 +35,7 @@
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
   const title = $derived(node ? nodeTitle(node, copy) : step ? typeLabel(step.nodeType, copy) : "");
-  const failure = $derived(failureWords({ message: step?.message ?? null, code: step?.code ?? null }, copy.runView.noReason));
+  const failure = $derived(failureWords({ message: step?.message ?? null, code: step?.code ?? null }, copy.runView.noReason, copy.runView.cleanup.codes));
   const elapsed = $derived(step ? stepElapsedMs(step, now) : null);
 
   /** Text longer than this is cut in the panel; the API's own bounds still apply. */

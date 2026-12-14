@@ -4,6 +4,7 @@ import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import { toFlowNodes } from "../src/lib/workflows/canvas-model";
 import { indexIssues } from "../src/lib/workflows/graph";
+import { timelineEvents } from "../src/lib/workflows/run-changes";
 import { continueOffer, continueRefusalText, continueSummary } from "../src/lib/workflows/run-continue";
 import { approvalShown, type RunSession } from "../src/lib/workflows/run-model";
 import type { WorkflowStepView } from "../src/lib/workflows/types";
@@ -126,5 +127,20 @@ describe("[TC-PDWEB-144] a continued run says where it came from and draws what 
     };
     // In Korean, the catalog's words for it rather than the engine's English.
     expect(approvalShown(start, "ko", korean.workflows.approval).message).toBe(korean.workflows.approval.startBy.continue);
+  });
+});
+
+describe("[TC-PDWEB-144] the timeline of a continued run reads in path order", () => {
+  it("lists the trigger first, then what was carried, then what this run did", () => {
+    const carried = { ...step("pick", "session.pick", "succeeded"), carriedFromRunId: "old", createdAt: "2026-12-14T00:00:01.000Z" };
+    const carriedBuild = { ...step("build", "host.exec", "succeeded"), carriedFromRunId: "old", createdAt: "2026-12-14T00:00:01.000Z" };
+    // The carried steps are made with the run, so they come before its trigger.
+    const steps = [carried, carriedBuild, { ...step("start", "trigger.manual", "succeeded"), createdAt: "2026-12-14T00:00:02.000Z" }, { ...step("tests", "host.exec", "failed"), createdAt: "2026-12-14T00:00:03.000Z" }];
+    expect(timelineEvents(steps, []).entries.map((entry) => (entry.kind === "step" ? entry.step.nodeId : "change"))).toEqual(["start", "pick", "build", "tests"]);
+  });
+
+  it("leaves a run that carried nothing as it was", () => {
+    const steps = [step("start", "trigger.manual", "succeeded"), step("pick", "session.pick", "succeeded")];
+    expect(timelineEvents(steps, []).entries.map((entry) => (entry.kind === "step" ? entry.step.nodeId : "change"))).toEqual(["start", "pick"]);
   });
 });

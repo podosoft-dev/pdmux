@@ -199,9 +199,16 @@
     try {
       do {
         again = false;
+        const asked = run.id;
         try {
-          run = await workflowsApi.getRun(run.id);
-          stale = false;
+          const read = await workflowsApi.getRun(asked);
+          // ⚠ The page may have moved to another run while this read was out (a continue opens
+          // the new run in this same component): an answer for a run that is no longer the
+          // page's run is dropped, or it would put the old run back under the new run's address.
+          if (run.id === asked) {
+            run = read;
+            stale = false;
+          }
         } catch {
           stale = true;
         }
@@ -400,7 +407,7 @@
         <p class="text-muted-foreground shrink-0 text-sm" data-testid="workflow-run-paused">{copy.runView.pausedNotice}</p>
       {/if}
       {#if continuedFromText && run.continuedFrom}
-        <p class="text-muted-foreground min-w-0 shrink-0 truncate text-sm" data-testid="workflow-run-continued-from">
+        <p class="text-muted-foreground min-w-0 shrink-0 text-sm break-words" data-testid="workflow-run-continued-from">
           {#if run.continuedFrom.createdAt}
             <a class="hover:text-foreground underline-offset-4 hover:underline" href={`/workflows/runs/${encodeURIComponent(run.continuedFrom.runId)}`} title={continuedFromText}>{continuedFromText}</a>
           {:else}{continuedFromText}{/if}
