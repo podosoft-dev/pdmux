@@ -62,7 +62,7 @@ func (m *Manager) savedTmuxTarget(target protocol.TerminalTarget) tmuxTargetStat
 // after a reboot. A timeout or any other failure is not an answer at all.
 func hostTmuxSessions() (map[string]string, bool) {
 	result := sys.Run(context.Background(), sys.ResolveBinary(muxBinary, ""),
-		[]string{"list-sessions", "-F", "#{session_id} #{session_name}"},
+		sys.TmuxUTF8("list-sessions", "-F", "#{session_id} #{session_name}"),
 		sys.Options{TimeoutMs: tmuxPolicyTimeoutMs, Env: spawnEnv()})
 	return parseTmuxSessions(result)
 }

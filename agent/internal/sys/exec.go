@@ -243,3 +243,18 @@ func Which(name string) (string, bool) {
 	}
 	return resolved, true
 }
+
+// TmuxUTF8 puts tmux's `-u` in front of a command line.
+//
+// ⚠ WITHOUT A UTF-8 LOCALE TMUX REWRITES ITS OWN OUTPUT. tmux 3.4 prints every
+// control character and every non-ASCII byte of a command's output as `_` when
+// neither LANG nor LC_* names UTF-8, which is the environment of a service
+// started with no locale. A format that separates fields with a tab then comes
+// back as one field, and a path with a Korean folder in it comes back with
+// underscores. `-u` makes tmux write UTF-8 whatever the locale says (measured on
+// tmux 3.4 with `env -i`: `$0\t/path` with it, `$0_/path` without). Every tmux
+// call whose output the agent parses goes through here, so the answer does not
+// depend on how the agent was started.
+func TmuxUTF8(args ...string) []string {
+	return append([]string{"-u"}, args...)
+}

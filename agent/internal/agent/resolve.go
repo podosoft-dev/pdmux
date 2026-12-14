@@ -53,7 +53,7 @@ func (a *Agent) fsResolvePass(ctx context.Context, id, session string, paths []s
 // HostTmux runs the host's tmux the way every other caller in this agent does:
 // on the default socket of the agent's own environment.
 func HostTmux(ctx context.Context, args ...string) (string, bool) {
-	result := sys.Run(ctx, sys.ResolveBinary("tmux", ""), args, sys.Options{TimeoutMs: int(resolveBudget / time.Millisecond)})
+	result := sys.Run(ctx, sys.ResolveBinary("tmux", ""), sys.TmuxUTF8(args...), sys.Options{TimeoutMs: int(resolveBudget / time.Millisecond)})
 	return result.Stdout, result.Code == 0
 }
 

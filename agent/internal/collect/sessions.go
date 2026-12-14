@@ -139,7 +139,7 @@ var resolveMux = func() string { return sys.ResolveBinary("tmux", "") }
 
 // ReadSessions lists sessions and reports whether a multiplexer exists.
 func ReadSessions(ctx context.Context, timeoutMs int) SessionReading {
-	result := sys.Run(ctx, resolveMux(), []string{"list-sessions", "-F", SessionFormat},
+	result := sys.Run(ctx, resolveMux(), sys.TmuxUTF8("list-sessions", "-F", SessionFormat),
 		sys.Options{TimeoutMs: boundMs(timeoutMs, defaultSessionTimeoutMs)})
 	if result.NotFound {
 		return SessionReading{Sessions: []protocol.MuxSession{}, Present: false}

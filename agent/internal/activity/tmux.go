@@ -29,7 +29,7 @@ type Pane struct {
 
 // ListPanes lists every pane of the tmux server the agent talks to.
 func ListPanes(ctx context.Context, tmux string) ([]Pane, bool) {
-	result := sys.Run(ctx, tmux, []string{"list-panes", "-a", "-F", PaneFormat}, sys.Options{TimeoutMs: tmuxTimeoutMs})
+	result := sys.Run(ctx, tmux, sys.TmuxUTF8("list-panes", "-a", "-F", PaneFormat), sys.Options{TimeoutMs: tmuxTimeoutMs})
 	if result.Code != 0 {
 		return nil, false
 	}
