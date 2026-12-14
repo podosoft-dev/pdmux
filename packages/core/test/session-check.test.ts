@@ -96,6 +96,25 @@ describe('session.check', () => {
 		expect(codes(other)).toEqual(['CHECK_SINCE_INVALID nodes[4].config.since']);
 	});
 
+	it('[TC-PDAUTO-078] since may name an agent.task before the check, as it names a prompt', () => {
+		const task = {
+			schema: WORKFLOW_SCHEMA,
+			name: 'Task, then check',
+			nodes: [
+				{ id: 'start', type: 'trigger.manual', config: {}, position: at },
+				{ id: 'pick', type: 'session.pick', config: { want: 'idle', program: 'claude' }, position: at },
+				{ id: 'task', type: 'agent.task', config: { text: 'Fix it. Write DONE on the first line of {{ task.resultPath }}', result: 'line', outcomes: [{ name: 'done', pattern: '^DONE' }] }, position: at },
+				{ id: 'check', type: 'session.check', config: { since: 'task', rules: [{ id: 'tests', kind: 'ran', tool: 'Bash', command: '^bun run test' }] }, position: at },
+			],
+			edges: [
+				{ id: 'e1', from: 'start', to: 'pick', when: 'success' },
+				{ id: 'e2', from: 'pick', to: 'task', when: 'success' },
+				{ id: 'e3', from: 'task', to: 'check', when: 'done' },
+			],
+		};
+		expect(codes(task)).toEqual([]);
+	});
+
 	it('[TC-PDFLOW-203] rules are 1 to 16 with unique ids, each kind with its own fields and nothing else', () => {
 		expect(codes(checked({ rules: [] }))).toEqual(['FIELD_INVALID nodes[4].config.rules']);
 		const many = Array.from({ length: CHECK_LIMITS.rules + 1 }, (_, index) => ({ id: `r${index}`, kind: 'git', test: 'clean' }));

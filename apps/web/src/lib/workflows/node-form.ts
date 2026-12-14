@@ -216,8 +216,8 @@ export function sessionChoices(definition: WorkflowDefinition, node: WorkflowNod
 }
 
 /**
- * The steps a `session.check` may count from: the ones before it that start, prompt or answer
- * the session it checks. The parser holds `since` to the same rule (`CHECK_SINCE_INVALID`).
+ * The steps a `session.check` may count from: the ones before it that start, prompt, answer or
+ * give a task to the session it checks. The parser holds `since` to the same rule (`CHECK_SINCE_INVALID`).
  */
 export function sinceChoices(definition: WorkflowDefinition, node: WorkflowNode): string[] {
   const before = ancestorsOf(definition, node.id);

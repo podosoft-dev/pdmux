@@ -1347,7 +1347,7 @@ describe("[TC-PDMCP-135] the workflow tools tell an AI how to check what a sessi
     const tools = (await (await connectFleet("operate")).client.listTools()).tools;
     for (const name of ["workflow_create", "workflow_update"]) {
       const definition = JSON.stringify(tools.find((tool) => tool.name === name)?.inputSchema);
-      expect(definition).toMatch(/session\.check step on that session \(config since: the id of the agent\.start, agent\.prompt or agent\.answer step/);
+      expect(definition).toMatch(/session\.check step on that session \(config since: the id of the agent\.start, agent\.prompt, agent\.answer or agent\.task step that prompted it \(a task counts from its prompt, in a repeat group the current pass's\)/);
       expect(definition).toMatch(/kind ran: .* with afterLastChange: true after the last Write or Edit/);
       expect(definition).toMatch(/kind didNot: no call of tool matching command/);
       expect(definition).toMatch(/kind git, measured by the host's agent with read-only git/);

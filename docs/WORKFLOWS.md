@@ -761,8 +761,10 @@ the agent itself, but the session can still change its repository. To stop a ses
 outward (a push, a deploy), do not rely on this step: take the permission away from the session.
 
 - **Config.** `session` as the other session steps have it. `since`: the step this check counts
-  from, an `agent.start`, `agent.prompt` or `agent.answer` before it on the same session
-  (`CHECK_SINCE_INVALID` otherwise). It is required when a rule reads the record
+  from, an `agent.start`, `agent.prompt`, `agent.answer` or `agent.task` before it on the same
+  session (`CHECK_SINCE_INVALID` otherwise). A task counts from its prompt, not from a reminder it
+  sent; inside a repeat group (§5.5) that is the prompt of the current pass, so a pass's check does
+  not count what an earlier pass did. It is required when a rule reads the record
   (`CHECK_SINCE_REQUIRED`). Only calls that started after the agent wrote that step's prompt into
   the session count, so the check needs no clock shared by the server and the host. `rules`: 1 to
   16, each with an `id` unique in the node (a lowercase letter, then up to 31 lowercase letters,

@@ -1969,8 +1969,8 @@ function taskIssues(config: Record<string, unknown>, path: string, at: { nodeId:
 	}
 }
 
-/** The steps a `session.check` may count from: the ones that write into the session. */
-export const CHECK_SINCE_TYPES = ['agent.start', 'agent.prompt', 'agent.answer'] as const;
+/** The steps a `session.check` may count from: the ones that write into the session. A task counts from its prompt, not its reminders. */
+export const CHECK_SINCE_TYPES = ['agent.start', 'agent.prompt', 'agent.answer', 'agent.task'] as const;
 
 /**
  * A `session.check`'s `since`: required when a rule reads the record of tool calls, and then

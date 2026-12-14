@@ -432,6 +432,8 @@ interface TaskState {
   doneAt: number | null;
   sawWork: boolean;
   actions: TaskAction[];
+  /** The request id of its prompt, which a `session.check` counts from; its reminders do not move it. */
+  promptId: string | null;
 }
 
 function isTaskAction(value: unknown): value is TaskAction {
@@ -447,6 +449,7 @@ function taskState(output: Record<string, unknown> | null): TaskState {
     doneAt: typeof output?.doneAt === "number" ? output.doneAt : null,
     sawWork: output?.sawWork === true,
     actions: Array.isArray(output?.actions) ? output.actions.filter(isTaskAction) : [],
+    promptId: typeof output?.promptId === "string" ? output.promptId : null,
   };
 }
 
@@ -466,6 +469,7 @@ function taskOutput(state: TaskState, path: string | null, session: HeldSession,
     sessionKey: session.sessionKey,
     path,
     actions: state.actions,
+    promptId: state.promptId,
   };
 }
 
@@ -2627,6 +2631,7 @@ export class WorkflowEngine {
         doneAt: this.now(),
         sawWork: false,
         actions: taskActions(state.actions, { what: state.phase, at: sentAt, outcome: "sent" }),
+        promptId: state.phase === "prompt" ? step.dispatchId : state.promptId,
       };
     }
     const own = state.sentAt !== null ? { sentAt: Date.parse(state.sentAt), doneAt: state.doneAt ?? Date.parse(state.sentAt) } : null;
@@ -2891,10 +2896,15 @@ export class WorkflowEngine {
     return { kind: "wait", wakeKind: "exec", wakeKey: commandId, hostId: session.hostId, deadlineAt: this.date(request.timeoutMs + CHECK_GRACE_MS) };
   }
 
-  /** The request a step of this run sent into its session: the latest pass's, or null when it sent none. */
+  /**
+   * The request a step of this run sent into its session: the latest pass's, or null when it sent
+   * none. A task's is its prompt's, kept on its output: its last request may be a reminder, and the
+   * work it asked for began with the prompt.
+   */
   private async sentBy(run: WorkflowRun, nodeId: string): Promise<string | null> {
     const steps = await this.repos.steps.find({ where: { runId: run.id, nodeId, status: "succeeded" } });
     const latest = steps.filter((candidate) => candidate.dispatchId).sort((a, b) => b.pass - a.pass)[0];
+    if (latest?.nodeType === TASK_TYPE && typeof latest.output?.promptId === "string") return latest.output.promptId;
     return latest?.dispatchId ?? null;
   }
 

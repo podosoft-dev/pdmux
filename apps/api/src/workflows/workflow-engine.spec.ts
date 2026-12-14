@@ -5767,6 +5767,52 @@ describe("session.check asks the host what the session did and branches on the v
   });
 });
 
+describe("[TC-PDAUTO-078] a session check counts from an agent.task's prompt: in a repeat group, the current pass's", () => {
+  it("[TC-PDAUTO-078] pass 2's check names pass 2's prompt, not pass 1's and not pass 2's reminder", async () => {
+    const calls: Array<{ request: SessionCheckRequest; resolve: (result: SessionCheckResult & { sent: boolean }) => void }> = [];
+    const rule: SessionCheckRequest["rules"] = [{ id: "tests", kind: "ran", tool: "Bash", command: "^bun run test\\b", afterLastChange: true }];
+    const raw = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } },
+        { id: "tries", type: "repeat", config: { max: 3 } },
+        { id: "task", type: "agent.task", group: "tries", config: { session: "pick", text: TASK_PROMPT, result: "line", outcomes: TASK_OUTCOMES, nudges: 1 } },
+        { id: "check", type: "session.check", group: "tries", config: { session: "pick", since: "task", rules: rule } },
+        { id: "next", type: "notify", config: { title: "Checked" } },
+        { id: "person", type: "handoff", config: { message: "Over to you" } },
+      ],
+      [["start", "pick"], ["pick", "tries"], ["task", "check", "done"], ["check", "tries", "fail"], ["tries", "next", "done"], ["tries", "next", "pass"], ["tries", "person", "exhausted"]],
+    );
+    const { h, files, runId, session } = await tasked(raw, { checks: { run: (_hostId, request) => new Promise((resolve) => calls.push({ request, resolve })) } });
+    (h.hosts[0] as FakeHost).agentVersion = "0.1.49";
+    const answer = async (index: number, passed: boolean): Promise<void> => {
+      const before = h.jobs.length;
+      calls[index]?.resolve({ commandId: randomUUID(), code: "ok", message: "", sent: true, verdicts: [{ id: "tests", passed, reason: passed ? "ran" : "not-run", count: passed ? 1 : 0 }] });
+      for (let tries = 0; tries < 200 && h.jobs.length === before; tries++) await Bun.sleep(2);
+      await h.drain();
+    };
+    // Pass 1: the prompt, a turn that wrote DONE, and a check that finds no test run.
+    files.entries.set(resultPath(runId, { pass: 1 }), { text: "DONE" });
+    await taskTurn(h, session);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.request.since).toBe(h.dispatch.submits[0]?.id);
+    await answer(0, false);
+    // Pass 2: the prompt, a turn that wrote nothing, the reminder, and a turn that wrote DONE.
+    expect(h.dispatch.submits).toHaveLength(2);
+    await taskTurn(h, session);
+    expect(h.dispatch.submits).toHaveLength(3);
+    files.entries.set(resultPath(runId, { pass: 2 }), { text: "DONE" });
+    await taskTurn(h, session);
+    expect(calls).toHaveLength(2);
+    const [pass1, pass2, reminder] = h.dispatch.submits.map((submit) => submit.id);
+    expect(calls[1]?.request.since).toBe(pass2);
+    expect(calls[1]?.request.since).not.toBe(pass1);
+    expect(calls[1]?.request.since).not.toBe(reminder);
+    await answer(1, true);
+    const rows = await h.db.getRepository(WorkflowStep).find({ where: { runId, nodeId: "check" }, order: { pass: "ASC" } });
+    expect(rows.map((row) => [row.pass, row.branch])).toEqual([[1, "fail"], [2, "pass"]]);
+  });
+});
+
 describe("[TC-PDFLOW-219] a read that runs out of time says nothing was changed; an update that does still asks a person", () => {
   const github = (): ResolvedConnection => connection("github", "https://api.github.com", { methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github", internal: false });
   const silent = async () => new Promise<never>(() => undefined);

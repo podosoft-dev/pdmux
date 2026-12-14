@@ -7,7 +7,8 @@
 - A `session.check` workflow step asks the session's host whether the coding CLI did what the
   rules name since a prompt (tests ran and passed after the last edit, no push) and how its git
   folder stands (branch, clean tree, commits ahead, a remote branch), and branches `pass`, `fail`
-  or `no-record`. The agent keeps a bounded record of Claude Code's tool calls fed by its hooks,
+  or `no-record`. It counts from an `agent.start`, `agent.prompt`, `agent.answer` or `agent.task`
+  (a task from its prompt, in a repeat group the current pass's). The agent keeps a bounded record of Claude Code's tool calls fed by its hooks,
   and only verdicts leave the host. It catches mistakes; it is not a security boundary. Needs
   agent 0.1.49 and `hooks install` run again on the host (#58).
 - Work claims: a session can say which repository, issue, branch, paths and stage it is working
