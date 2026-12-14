@@ -553,7 +553,8 @@
 .pdmux-composer-input {
 	flex: 1;
 	min-width: 0;
-	min-height: 40px;
+	/* 44px: the composer and the key row render only where there is a finger (`keyBar`). */
+	min-height: 44px;
 	padding: 0 8px;
 	border: 1px solid var(--pdmux-line);
 	border-radius: 6px;
@@ -566,7 +567,8 @@
 .pdmux-composer-put,
 .pdmux-composer-send {
 	flex: none;
-	min-height: 40px;
+	min-width: 44px;
+	min-height: 44px;
 	padding: 0 10px;
 	border: 1px solid var(--pdmux-line);
 	border-radius: 6px;
@@ -608,7 +610,9 @@
 .pdmux-key {
 	flex: 1;
 	min-width: 0;
-	min-height: 40px;
+	/* 44px tall. The width is the row's: eight cells share 320px at 35px each, which is why a set
+	   holds at most five keys (`HELPER_KEY_SETS` in `@pdmux/core`). */
+	min-height: 44px;
 	border: 1px solid var(--pdmux-line);
 	border-radius: 6px;
 	background: var(--pdmux-bg);
@@ -688,6 +692,13 @@
 		flex-direction: row;
 		gap: 6px;
 		min-height: 40px;
+	}
+}
+
+/* A finger's bar is 44px even single-line (the pointer decides size; a short mouse window keeps 40px). */
+@media (max-height: 480px) and (pointer: coarse) {
+	.pdmux-tab {
+		min-height: 44px;
 	}
 }
 
@@ -3846,7 +3857,7 @@ button.pdmux-card-pane:focus-visible {
 
 	.pdmux-pane-head .pdmux-ico {
 		min-width: 44px;
-		min-height: 40px;
+		min-height: 44px;
 	}
 }
 

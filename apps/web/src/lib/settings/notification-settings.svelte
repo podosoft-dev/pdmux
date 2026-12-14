@@ -91,6 +91,7 @@
         <p class="text-muted-foreground text-xs">{copy.deviceHelp}</p>
       </div>
       <Switch
+        class="tap-area"
         id="notice-device"
         checked={settings.enabled}
         disabled={blocked}
@@ -121,6 +122,7 @@
             <p class="text-muted-foreground text-xs">{copy.kinds[kind].help}</p>
           </div>
           <Switch
+            class="tap-area"
             id={`notice-kind-${kind}`}
             checked={settings.kinds[kind]}
             disabled={!settings.enabled}
@@ -135,6 +137,7 @@
               <p class="text-muted-foreground text-xs">{copy.bellHelp}</p>
             </div>
             <Switch
+              class="tap-area"
               id="notice-bell"
               checked={settings.bell}
               disabled={!settings.enabled || !settings.kinds.program}

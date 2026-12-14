@@ -240,20 +240,20 @@
       <form id={FORM_ID} onsubmit={submit} class="flex flex-col gap-4">
         <div class="flex flex-col gap-1.5">
           <Label for="host-label">{i18n.t.dash.hosts.label}</Label>
-          <Input id="host-label" bind:value={form.label} required data-testid="host-label" />
+          <Input class="tap-target" id="host-label" bind:value={form.label} required data-testid="host-label" />
         </div>
         <div class="flex flex-col gap-1.5">
           <Label for="host-address">{i18n.t.dash.hosts.address}</Label>
-          <Input id="host-address" bind:value={form.address} data-testid="host-address" />
+          <Input class="tap-target" id="host-address" bind:value={form.address} data-testid="host-address" />
           <p class="text-muted-foreground text-xs">{i18n.t.dash.hosts.addressHint}</p>
         </div>
         <div class="flex flex-col gap-1.5">
           <Label for="host-description">{i18n.t.dash.hosts.description}</Label>
-          <Input id="host-description" bind:value={form.description} />
+          <Input class="tap-target" id="host-description" bind:value={form.description} />
         </div>
         <div class="flex flex-col gap-1.5">
           <Label for="host-tags">{i18n.t.dash.hosts.tags}</Label>
-          <Input id="host-tags" bind:value={form.tags} />
+          <Input class="tap-target" id="host-tags" bind:value={form.tags} />
           <p class="text-muted-foreground text-xs">{i18n.t.dash.hosts.tagsHint}</p>
         </div>
       </form>

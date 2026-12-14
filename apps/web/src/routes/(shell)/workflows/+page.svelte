@@ -176,7 +176,7 @@
 {#snippet tabTrigger(value: string, Icon: typeof ListIcon, label: string, testId: string)}
   <Tabs.Trigger
     {value}
-    class="text-muted-foreground data-[state=active]:text-foreground data-[state=active]:border-foreground h-10 flex-none rounded-none border-0 border-b-2 border-transparent px-0 text-ui data-[state=active]:bg-transparent data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent"
+    class="text-muted-foreground data-[state=active]:text-foreground data-[state=active]:border-foreground h-10 flex-none rounded-none border-0 border-b-2 border-transparent px-0 text-ui data-[state=active]:bg-transparent data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent pointer-coarse:h-11"
     data-testid={testId}
   >
     <Icon class="size-4" aria-hidden="true" />{label}
@@ -201,7 +201,7 @@
         {/snippet}
         {#snippet tabs()}
           {#if data.state !== "unavailable"}
-            <Tabs.List class="h-10 gap-5 rounded-none bg-transparent p-0">
+            <Tabs.List class="h-10 gap-5 rounded-none bg-transparent p-0 pointer-coarse:h-11">
               {@render tabTrigger("list", ListIcon, copy.tabs.list, "workflows-tab-list")}
               {@render tabTrigger("status", ActivityIcon, copy.tabs.status, "workflows-tab-status")}
             </Tabs.List>
@@ -229,13 +229,13 @@
         {:else}
           <div class="relative w-full sm:max-w-sm">
             <SearchIcon class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" aria-hidden="true" />
-            <Input type="search" bind:value={query} placeholder={copy.search} aria-label={copy.search} class="pl-8" data-testid="workflows-search" />
+            <Input type="search" bind:value={query} placeholder={copy.search} aria-label={copy.search} class="tap-target pl-8" data-testid="workflows-search" />
           </div>
           <div class="w-full" data-testid="workflows-table">
             <DataTable {columns} rows={shown} getKey={(row) => row.id} empty={query.trim() && data.workflows.length > 0 ? copy.noMatch : copy.empty} ariaLabel={copy.title} perPage={25}>
               {#snippet row(workflow, context)}
                 <Table.Cell class="max-w-0 min-w-32 font-medium">
-                  <a class="block truncate hover:underline" href={`/workflows/${workflow.id}`} data-testid="workflow-row-name" data-workflow-id={workflow.id}>{workflow.name}</a>
+                  <a class="block truncate hover:underline pointer-coarse:leading-11" href={`/workflows/${workflow.id}`} data-testid="workflow-row-name" data-workflow-id={workflow.id}>{workflow.name}</a>
                 </Table.Cell>
                 {@const TriggerIcon = nodeIcon(workflow.triggerType)}
                 <Table.Cell class={context.cellClass("triggerType")}>
@@ -243,6 +243,7 @@
                 </Table.Cell>
                 <Table.Cell>
                   <Switch
+                    class="tap-area"
                     checked={workflow.enabled}
                     disabled={!mayChange(workflow) || toggling === workflow.id}
                     aria-label={fmt(copy.enabledLabel, { name: workflow.name })}

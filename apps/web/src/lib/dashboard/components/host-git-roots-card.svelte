@@ -27,6 +27,7 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
   import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
@@ -205,7 +206,7 @@
     <Card.Title class="flex items-center gap-1">{i18n.t.dash.gitRoots.title}<InfoHint label={i18n.t.dash.gitRoots.title} text={i18n.t.dash.gitRoots.subtitle} /></Card.Title>
     {#if canManage}
       <Card.Action>
-        <Button variant="outline" onclick={openCreate} data-testid="git-root-add">
+        <Button class="tap-target" variant="outline" onclick={openCreate} data-testid="git-root-add">
           <PlusIcon class="size-4" />{i18n.t.dash.gitRoots.add}
         </Button>
       </Card.Action>
@@ -293,7 +294,7 @@
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger>
                   {#snippet child({ props })}
-                    <Button
+                    <Button class="tap-target"
                       {...props}
                       variant="ghost"
                       size="icon"
@@ -331,7 +332,7 @@
 </Card.Root>
 
 <Dialog.Root bind:open={formOpen}>
-  <Dialog.Content data-testid="git-root-dialog">
+  <Dialog.Content showCloseButton={false} data-testid="git-root-dialog">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2">
         <PopupIcon icon={FolderGitIcon} />{editing ? i18n.t.dash.gitRoots.editTitle : i18n.t.dash.gitRoots.addTitle}
@@ -339,7 +340,7 @@
     </Dialog.Header>
     <div class="space-y-2">
       <Label for="git-root-path">{i18n.t.dash.gitRoots.path}</Label>
-      <Input
+      <Input class="tap-target"
         id="git-root-path"
         bind:value={pathInput}
         placeholder={i18n.t.dash.gitRoots.pathPlaceholder}
@@ -354,11 +355,12 @@
       </p>
     </div>
     <Dialog.Footer>
-      <Button variant="outline" onclick={() => (formOpen = false)}>{i18n.t.dash.form.cancel}</Button>
-      <Button onclick={() => void save()} disabled={saving} data-testid="git-root-save">
+      <Button class="tap-target" variant="outline" onclick={() => (formOpen = false)}>{i18n.t.dash.form.cancel}</Button>
+      <Button class="tap-target" onclick={() => void save()} disabled={saving} data-testid="git-root-save">
         {i18n.t.dash.form.save}
       </Button>
     </Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>
 

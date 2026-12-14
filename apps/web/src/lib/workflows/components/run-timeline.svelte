@@ -90,7 +90,7 @@
           <Button
             variant="ghost"
             size="sm"
-            class={["h-auto w-full min-w-0 justify-start gap-2 px-2 py-1 text-left font-normal", selected === step.nodeId && "bg-accent"]}
+            class={["h-auto w-full min-w-0 justify-start gap-2 px-2 py-1 text-left font-normal pointer-coarse:min-h-11", selected === step.nodeId && "bg-accent"]}
             onclick={() => onSelect(step.nodeId)}
             data-testid="workflow-timeline-entry"
             data-node-id={step.nodeId}

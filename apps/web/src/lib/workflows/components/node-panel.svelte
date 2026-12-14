@@ -321,28 +321,28 @@
   {@const id = `node-${current.id}-${spec.name}`}
   {@const value = current.config[spec.name]}
   {#if spec.widget === "text"}
-    <Input {id} value={text(value)} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value)} data-testid="workflow-field-input" />
+    <Input class="tap-target" {id} value={text(value)} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value)} data-testid="workflow-field-input" />
   {:else if spec.widget === "textarea"}
     <Textarea {id} rows={6} value={text(value)} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value)} data-testid="workflow-field-input" />
   {:else if spec.widget === "number"}
-    <Input {id} type="number" inputmode="numeric" value={typeof value === "number" ? String(value) : ""} disabled={!editable} oninput={(event) => setField(spec.name, numberOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+    <Input class="tap-target" {id} type="number" inputmode="numeric" value={typeof value === "number" ? String(value) : ""} disabled={!editable} oninput={(event) => setField(spec.name, numberOf(event.currentTarget.value))} data-testid="workflow-field-input" />
   {:else if spec.widget === "choices"}
-    <Input {id} inputmode="numeric" value={choicesText(value)} disabled={!editable} onchange={(event) => setField(spec.name, choicesOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+    <Input class="tap-target" {id} inputmode="numeric" value={choicesText(value)} disabled={!editable} onchange={(event) => setField(spec.name, choicesOf(event.currentTarget.value))} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs">{copy.sheet.choicesHint}</p>
   {:else if spec.widget === "switch"}
-    <Switch {id} checked={value === true} disabled={!editable} onCheckedChange={(checked) => setField(spec.name, checked)} data-testid="workflow-field-input" />
+    <Switch {id} class="tap-area" checked={value === true} disabled={!editable} onCheckedChange={(checked) => setField(spec.name, checked)} data-testid="workflow-field-input" />
   {:else if spec.widget === "lines"}
     <Textarea {id} rows={3} class="font-mono text-xs" value={Array.isArray(value) ? value.join("\n") : ""} disabled={!editable} oninput={(event) => setField(spec.name, linesOf(event.currentTarget.value))} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs">{copy.sheet.onePerLine}</p>
   {:else if spec.widget === "tags"}
-    <Input {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} onchange={(event) => setField(spec.name, tagsOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+    <Input class="tap-target" {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} onchange={(event) => setField(spec.name, tagsOf(event.currentTarget.value))} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs">{copy.sheet.commaSeparated}</p>
   {:else if spec.widget === "keys"}
-    <Input {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} autocapitalize="none" autocomplete="off" spellcheck={false} onchange={(event) => { const keys = answerKeysOf(event.currentTarget.value); setField(spec.name, keys); event.currentTarget.value = keys.join(", "); }} data-testid="workflow-field-input" />
+    <Input class="tap-target" {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} autocapitalize="none" autocomplete="off" spellcheck={false} onchange={(event) => { const keys = answerKeysOf(event.currentTarget.value); setField(spec.name, keys); event.currentTarget.value = keys.join(", "); }} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs" data-testid="workflow-field-keys-hint">{fmt(copy.sheet.keysHint, { keys: answerKeyNames() })}</p>
   {:else if spec.widget === "select"}
     <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="w-full" data-testid="workflow-field-select">{text(value) ? valueLabel(spec.name, text(value)) : copy.sheet.unset}</Select.Trigger>
+      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-select">{text(value) ? valueLabel(spec.name, text(value)) : copy.sheet.unset}</Select.Trigger>
       <Select.Content>
         {#if !spec.field.required}<Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>{/if}
         {#each spec.field.values ?? [] as option (option)}<Select.Item value={option}>{valueLabel(spec.name, option)}</Select.Item>{/each}
@@ -351,7 +351,7 @@
   {:else if spec.widget === "session"}
     {@const picks = sessionChoices(editor.draft, current)}
     <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="w-full" data-testid="workflow-field-select">{text(value) || copy.sheet.automatic}</Select.Trigger>
+      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-select">{text(value) || copy.sheet.automatic}</Select.Trigger>
       <Select.Content>
         <Select.Item value={UNSET}>{copy.sheet.automatic}</Select.Item>
         {#each picks as pick (pick)}<Select.Item value={pick}>{pick}</Select.Item>{/each}
@@ -371,10 +371,10 @@
     {@const chosen = text(value)}
     {@const supported = program?.effort ?? false}
     {#if supported && levels.length === 0}
-      <Input {id} value={chosen} placeholder={copy.sheet.effortDefault} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value.trim() || undefined)} data-testid="workflow-field-effort" />
+      <Input class="tap-target" {id} value={chosen} placeholder={copy.sheet.effortDefault} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value.trim() || undefined)} data-testid="workflow-field-effort" />
     {:else}
       <Select.Root type="single" value={chosen || UNSET} disabled={!editable || (!supported && !chosen)} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-        <Select.Trigger {id} class="w-full" data-testid="workflow-field-effort">{chosen || copy.sheet.effortDefault}</Select.Trigger>
+        <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-effort">{chosen || copy.sheet.effortDefault}</Select.Trigger>
         <Select.Content>
           <Select.Item value={UNSET}>{copy.sheet.effortDefault}</Select.Item>
           {#each levels as level (level)}<Select.Item value={level}>{level}</Select.Item>{/each}
@@ -388,7 +388,7 @@
     {@const modes = program?.permissions ?? []}
     {@const chosen = text(value) === "default" ? "" : text(value)}
     <Select.Root type="single" value={chosen || UNSET} disabled={!editable || (modes.length === 0 && !chosen)} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="w-full" data-testid="workflow-field-permission">{chosen ? valueLabel(spec.name, chosen) : copy.sheet.permissionDefault}</Select.Trigger>
+      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-permission">{chosen ? valueLabel(spec.name, chosen) : copy.sheet.permissionDefault}</Select.Trigger>
       <Select.Content>
         <Select.Item value={UNSET}>{copy.sheet.permissionDefault}</Select.Item>
         {#each modes as mode (mode)}<Select.Item value={mode}>{valueLabel(spec.name, mode)}</Select.Item>{/each}
@@ -403,7 +403,7 @@
     {@const chosen = Array.isArray(value) ? value.map(String) : []}
     <div class="grid max-h-40 gap-1 overflow-y-auto rounded-md border p-2">
       {#each hosts as host (host.id)}
-        <Label class="flex items-center gap-2 font-normal">
+        <Label class="flex items-center gap-2 font-normal pointer-coarse:min-h-11">
           <Checkbox checked={chosen.includes(host.id)} disabled={!editable} onCheckedChange={(checked) => toggleHost(host.id, checked === true)} />
           <span class="truncate">{host.label}</span>
         </Label>
@@ -412,7 +412,7 @@
     {#if chosen.length === 0}<p class="text-muted-foreground text-xs">{copy.sheet.anyHost}</p>{/if}
   {:else if spec.widget === "host"}
     <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="w-full" data-testid="workflow-field-select">{hosts.find((host) => host.id === text(value))?.label ?? (text(value) || copy.sheet.unset)}</Select.Trigger>
+      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-select">{hosts.find((host) => host.id === text(value))?.label ?? (text(value) || copy.sheet.unset)}</Select.Trigger>
       <Select.Content>
         <Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>
         {#each hosts as host (host.id)}<Select.Item value={host.id}>{host.label}</Select.Item>{/each}
@@ -426,7 +426,7 @@
     {@const known = connections.find((connection) => connection.name === chosen)}
     {@const plain = trackerOnly && !known && (editor.connections ?? []).some((connection) => connection.name === chosen)}
     <Select.Root type="single" value={chosen || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="w-full" data-testid="workflow-field-connection">{chosen || copy.sheet.connectionChoose}</Select.Trigger>
+      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-connection">{chosen || copy.sheet.connectionChoose}</Select.Trigger>
       <Select.Content>
         {#each connections as connection (connection.id)}
           <Select.Item value={connection.name} label={connection.name}>
@@ -449,7 +449,7 @@
       <p class="text-muted-foreground text-xs" data-testid="workflow-connection-none">{trackerOnly ? copy.sheet.connectionTracker : copy.sheet.connectionNone}</p>
     {/if}
     {#if canManage && settings}
-      <Button variant="ghost" size="sm" class="w-fit" onclick={() => settings.show("httpConnections")} data-testid="workflow-connection-settings">
+      <Button variant="ghost" size="sm" class="tap-target w-fit" onclick={() => settings.show("httpConnections")} data-testid="workflow-connection-settings">
         <SettingsIcon class="size-4" aria-hidden="true" />{copy.sheet.connectionSettings}
       </Button>
     {/if}
@@ -464,8 +464,8 @@
     <div class="grid gap-2">
       {#each rows as row, index (index)}
         <div class="flex items-center gap-2" data-testid="workflow-option-row">
-          <Input class="w-24 shrink-0 font-mono text-xs" aria-label={copy.sheet.optionId} value={row.id} disabled={!editable} oninput={(event) => setOption(index, "id", event.currentTarget.value)} />
-          <Input class="min-w-0 flex-1" aria-label={copy.sheet.optionLabel} value={row.label} disabled={!editable} oninput={(event) => setOption(index, "label", event.currentTarget.value)} />
+          <Input class="tap-target w-24 shrink-0 font-mono text-xs" aria-label={copy.sheet.optionId} value={row.id} disabled={!editable} oninput={(event) => setOption(index, "id", event.currentTarget.value)} />
+          <Input class="tap-target min-w-0 flex-1" aria-label={copy.sheet.optionLabel} value={row.label} disabled={!editable} oninput={(event) => setOption(index, "label", event.currentTarget.value)} />
           {#if editable}
             <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(copy.sheet.removeOption, { label: row.label || row.id })} onclick={() => removeOption(index)}>
               <XIcon class="size-4" aria-hidden="true" />
@@ -474,7 +474,7 @@
         </div>
       {/each}
       {#if editable}
-        <Button variant="outline" size="sm" class="w-fit" onclick={addOption}><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addOption}</Button>
+        <Button variant="outline" size="sm" class="tap-target w-fit" onclick={addOption}><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addOption}</Button>
       {/if}
     </div>
   {:else if spec.widget === "judgeChoices"}
@@ -483,8 +483,8 @@
       {#each rows as row, index (index)}
         <div class="grid gap-1.5 rounded-md border p-2" data-testid="workflow-choice-row">
           <div class="flex items-center gap-2">
-            <Input class="min-w-0 flex-1 basis-0 font-mono text-xs" aria-label={copy.sheet.choiceId} value={row.id} disabled={!editable} oninput={(event) => setChoice(index, "id", event.currentTarget.value)} data-testid="workflow-choice-id" />
-            <Input class="min-w-0 flex-1 basis-0" aria-label={copy.sheet.choiceLabel} placeholder={row.id} value={row.label ?? ""} disabled={!editable} oninput={(event) => setChoice(index, "label", event.currentTarget.value)} data-testid="workflow-choice-label" />
+            <Input class="tap-target min-w-0 flex-1 basis-0 font-mono text-xs" aria-label={copy.sheet.choiceId} value={row.id} disabled={!editable} oninput={(event) => setChoice(index, "id", event.currentTarget.value)} data-testid="workflow-choice-id" />
+            <Input class="tap-target min-w-0 flex-1 basis-0" aria-label={copy.sheet.choiceLabel} placeholder={row.id} value={row.label ?? ""} disabled={!editable} oninput={(event) => setChoice(index, "label", event.currentTarget.value)} data-testid="workflow-choice-label" />
             {#if editable}
               <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(copy.sheet.removeChoice, { label: row.label || row.id })} onclick={() => removeChoice(index)}>
                 <XIcon class="size-4" aria-hidden="true" />
@@ -495,7 +495,7 @@
         </div>
       {/each}
       {#if editable}
-        <Button variant="outline" size="sm" class="w-fit" onclick={addChoice}><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addChoice}</Button>
+        <Button variant="outline" size="sm" class="tap-target w-fit" onclick={addChoice}><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addChoice}</Button>
       {/if}
     </div>
   {:else if spec.widget === "localized"}
@@ -512,7 +512,7 @@
           <p id={group} class="text-sm font-medium">{languageName(language)}</p>
           <div class="grid gap-1.5">
             <Label for={`${group}-title`} class="text-muted-foreground text-xs">{fieldLabel("title")}</Label>
-            <Input id={`${group}-title`} value={translationOf(current.config, language, TITLE)} placeholder={text(current.config.title)} disabled={!editable}
+            <Input class="tap-target" id={`${group}-title`} value={translationOf(current.config, language, TITLE)} placeholder={text(current.config.title)} disabled={!editable}
               oninput={(event) => setTranslation(language, TITLE, event.currentTarget.value)} data-testid="workflow-language-title" />
           </div>
           <div class="grid gap-1.5">
@@ -525,7 +525,7 @@
               {#each rows as row, index (index)}
                 {@const option = optionPart(row.id)}
                 <Label for={`${group}-option-${index}`} class="text-muted-foreground truncate text-xs" title={row.label || row.id}>{row.label || row.id}</Label>
-                <Input id={`${group}-option-${index}`} value={translationOf(current.config, language, option)} placeholder={row.label} disabled={!editable}
+                <Input class="tap-target" id={`${group}-option-${index}`} value={translationOf(current.config, language, option)} placeholder={row.label} disabled={!editable}
                   oninput={(event) => setTranslation(language, option, event.currentTarget.value)} data-testid="workflow-language-option" data-option={row.id} />
               {/each}
             </div>
@@ -586,7 +586,7 @@
           <div class="grid gap-1.5">
             <Label for="node-trigger-type">{copy.sheet.triggerType}</Label>
             <Select.Root type="single" value={node.type} disabled={!editable} onValueChange={(type) => { if (node) editor.apply(changeTrigger(editor.draft, node.id, type)); }}>
-              <Select.Trigger id="node-trigger-type" class="w-full" data-testid="workflow-trigger-type">{typeLabel(node.type, copy)}</Select.Trigger>
+              <Select.Trigger id="node-trigger-type" class="tap-target w-full" data-testid="workflow-trigger-type">{typeLabel(node.type, copy)}</Select.Trigger>
               <Select.Content>
                 {#each triggerTypes as type (type)}<Select.Item value={type}>{typeLabel(type, copy)}</Select.Item>{/each}
               </Select.Content>
@@ -595,7 +595,7 @@
         {/if}
         <div class="grid gap-1.5">
           <Label for="node-name">{copy.sheet.name}</Label>
-          <Input id="node-name" value={node.name ?? ""} placeholder={copy.sheet.namePlaceholder} disabled={!editable} oninput={(event) => setOwn("name", event.currentTarget.value)} data-testid="workflow-node-name" />
+          <Input class="tap-target" id="node-name" value={node.name ?? ""} placeholder={copy.sheet.namePlaceholder} disabled={!editable} oninput={(event) => setOwn("name", event.currentTarget.value)} data-testid="workflow-node-name" />
           {#each fieldProblems("name") as message, index (index)}<p class="text-status-danger text-xs">{message}</p>{/each}
         </div>
         {#each fields as spec (spec.name)}
@@ -608,8 +608,9 @@
             {:else if spec.widget !== "schedule" && spec.name === variablesAt}
               <div class="flex min-h-4 items-center gap-1">
                 <Label for={`node-${node.id}-${spec.name}`}>{fieldLabel(spec.name)}{spec.field.required ? " *" : ""}</Label>
-                <!-- Pulled into the label's line, so a 24px (44px on touch) button does not grow the row. -->
-                <span class="-my-3 inline-flex pointer-coarse:-my-5"><InfoHint label={copy.sheet.variables} text={copy.sheet.templateHint} /></span>
+                <!-- Pulled into the label's line, so a 24px button does not grow the row. On touch the row
+                     grows to the button's 44px: pulled in, its lower 8px lay under the field below. -->
+                <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.sheet.variables} text={copy.sheet.templateHint} /></span>
               </div>
             {:else if spec.widget !== "schedule"}<Label for={`node-${node.id}-${spec.name}`}>{fieldLabel(spec.name)}{spec.field.required ? " *" : ""}</Label>{/if}
             {@render control(node, spec)}
@@ -622,24 +623,24 @@
             <legend class="text-muted-foreground pt-4 text-xs font-medium uppercase">{copy.sheet.errorHandling}</legend>
             <div class="grid gap-1.5">
               <Label for="node-timeout">{copy.fields.timeoutMs}</Label>
-              <Input id="node-timeout" type="number" inputmode="numeric" value={node.timeoutMs === undefined ? "" : String(node.timeoutMs)} disabled={!editable} oninput={(event) => setOwn("timeoutMs", numberOf(event.currentTarget.value))} />
+              <Input class="tap-target" id="node-timeout" type="number" inputmode="numeric" value={node.timeoutMs === undefined ? "" : String(node.timeoutMs)} disabled={!editable} oninput={(event) => setOwn("timeoutMs", numberOf(event.currentTarget.value))} />
               {#each fieldProblems("timeoutMs") as message, index (index)}<p class="text-status-danger text-xs">{message}</p>{/each}
             </div>
             <div class="grid grid-cols-2 gap-2">
               <div class="grid gap-1.5">
                 <Label for="node-retry-attempts">{copy.fields.retryAttempts}</Label>
-                <Input id="node-retry-attempts" type="number" inputmode="numeric" value={node.retry ? String(node.retry.attempts) : ""} disabled={!editable} oninput={(event) => setRetry("attempts", event.currentTarget.value)} />
+                <Input class="tap-target" id="node-retry-attempts" type="number" inputmode="numeric" value={node.retry ? String(node.retry.attempts) : ""} disabled={!editable} oninput={(event) => setRetry("attempts", event.currentTarget.value)} />
               </div>
               <div class="grid gap-1.5">
                 <Label for="node-retry-delay">{copy.fields.retryDelayMs}</Label>
-                <Input id="node-retry-delay" type="number" inputmode="numeric" value={node.retry ? String(node.retry.delayMs) : ""} disabled={!editable || !node.retry} oninput={(event) => setRetry("delayMs", event.currentTarget.value)} />
+                <Input class="tap-target" id="node-retry-delay" type="number" inputmode="numeric" value={node.retry ? String(node.retry.delayMs) : ""} disabled={!editable || !node.retry} oninput={(event) => setRetry("delayMs", event.currentTarget.value)} />
               </div>
             </div>
             {#each fieldProblems("retry") as message, index (index)}<p class="text-status-danger text-xs">{message}</p>{/each}
             <div class="grid gap-1.5">
               <Label for="node-on-error">{copy.fields.onError}</Label>
               <Select.Root type="single" value={node.onError ?? UNSET} disabled={!editable} onValueChange={(next) => setOwn("onError", next === UNSET ? undefined : next)}>
-                <Select.Trigger id="node-on-error" class="w-full">{node.onError ? valueLabel("onError", node.onError) : copy.sheet.unset}</Select.Trigger>
+                <Select.Trigger id="node-on-error" class="tap-target w-full">{node.onError ? valueLabel("onError", node.onError) : copy.sheet.unset}</Select.Trigger>
                 <Select.Content>
                   <Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>
                   <Select.Item value="stop">{valueLabel("onError", "stop")}</Select.Item>

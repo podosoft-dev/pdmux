@@ -9,6 +9,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import { getI18n } from "#lib/i18n/index.js";
   /** A new tag's colour, until the person picks one. Data the user owns, not a state colour. */
   const NEW_TAG_COLOR = "#2563eb";
@@ -38,7 +39,7 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content class="max-h-[90dvh] overflow-y-auto sm:max-w-lg" data-testid="terminal-presentation-dialog">
+  <Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-lg" data-testid="terminal-presentation-dialog">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={TagsIcon} />{i18n.t.terminalPresentation.title}</Dialog.Title>
       <Dialog.Description>{i18n.t.terminalPresentation.description}</Dialog.Description>
@@ -80,5 +81,6 @@
         <Button type="submit" disabled={!valid} data-testid="terminal-presentation-save">{i18n.t.dash.form.save}</Button>
       </Dialog.Footer>
     </form>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>

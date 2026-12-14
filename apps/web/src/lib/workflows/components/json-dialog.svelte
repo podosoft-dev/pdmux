@@ -9,6 +9,7 @@
   import { parseWorkflow, type WorkflowDefinition } from "@pdmux/core";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import { getI18n } from "#lib/i18n/index.js";
   import { issueText } from "../node-form";
@@ -56,7 +57,7 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content class="flex max-h-[90dvh] flex-col sm:max-w-2xl" data-testid="workflow-json">
+  <Dialog.Content showCloseButton={false} class="flex max-h-[90dvh] flex-col sm:max-w-2xl" data-testid="workflow-json">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={BracesIcon} />{copy.json.title}</Dialog.Title>
       <Dialog.Description>{copy.json.description}</Dialog.Description>
@@ -78,5 +79,6 @@
       <Button variant="outline" onclick={() => (open = false)}>{i18n.t.dash.form.cancel}</Button>
       {#if editable}<Button onclick={apply} data-testid="workflow-json-apply">{copy.json.apply}</Button>{/if}
     </Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>

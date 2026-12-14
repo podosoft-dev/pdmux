@@ -8,6 +8,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import { getI18n } from "#lib/i18n/index.js";
   import { canRename, renameSession } from "../session-rename.js";
 
@@ -43,7 +44,7 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content showCloseButton={!busy} class="max-h-[90dvh] overflow-y-auto sm:max-w-md" data-testid="session-rename-dialog" onEscapeKeydown={(event) => { if (busy) event.preventDefault(); }} onInteractOutside={(event) => { if (busy) event.preventDefault(); }}>
+  <Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md" data-testid="session-rename-dialog" onEscapeKeydown={(event) => { if (busy) event.preventDefault(); }} onInteractOutside={(event) => { if (busy) event.preventDefault(); }}>
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={PencilIcon} />{i18n.t.sessionRename.title}</Dialog.Title>
       <Dialog.Description>{i18n.t.sessionRename.description}</Dialog.Description>
@@ -60,5 +61,6 @@
         <Button type="submit" disabled={!valid || busy} data-testid="session-rename-save">{busy ? i18n.t.sessionRename.saving : i18n.t.dash.form.save}</Button>
       </Dialog.Footer>
     </form>
+    {#if !busy}<DialogClose />{/if}
   </Dialog.Content>
 </Dialog.Root>

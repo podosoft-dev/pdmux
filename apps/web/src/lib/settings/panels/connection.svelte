@@ -14,6 +14,7 @@
   import * as Select from "#lib/components/ui/select/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import * as Table from "#lib/components/ui/table/index.js";
   import DataTable from "#lib/components/data-table.svelte";
   import { getI18n } from "#lib/i18n/index.js";
@@ -100,12 +101,13 @@
   {:else}<p>{i18n.t.desktop.desktopRequired}</p>{/if}
 </div>
 <Dialog.Root open={Boolean(conflict)} onOpenChange={open => { if (!open) conflict = null; }}>
-  <Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
+  <Dialog.Content showCloseButton={false} class="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
     <Dialog.Header><Dialog.Title class="flex items-center gap-2"><PopupIcon icon={GitCompareIcon} />{i18n.t.desktop.review}</Dialog.Title><Dialog.Description>{conflict?.key}</Dialog.Description></Dialog.Header>
     <div class="grid min-w-0 gap-4 sm:grid-cols-2">
       <section class="min-w-0"><h2 class="mb-2 text-sm font-medium">{i18n.t.desktop.localValue}</h2><pre class="bg-muted max-h-80 overflow-auto rounded-md p-3 text-xs">{JSON.stringify(conflict?.local.value, null, 2)}</pre></section>
       <section class="min-w-0"><h2 class="mb-2 text-sm font-medium">{i18n.t.desktop.serverValue}</h2><pre class="bg-muted max-h-80 overflow-auto rounded-md p-3 text-xs">{JSON.stringify(conflict?.server.value, null, 2)}</pre></section>
     </div>
     <Dialog.Footer><Button variant="outline" disabled={busy} onclick={() => run(() => resolve("server"))}>{i18n.t.desktop.useServer}</Button><Button disabled={busy} onclick={() => run(() => resolve("local"))}>{i18n.t.desktop.useLocal}</Button></Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>

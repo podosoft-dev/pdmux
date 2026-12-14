@@ -15,6 +15,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
@@ -186,7 +187,7 @@
 {:else}
 <Dialog.Root bind:open>
   <!-- Focus goes to the dialog, not its first field: on a phone a focused input raises the keyboard over the form. -->
-  <Dialog.Content bind:ref={content} tabindex={-1} class="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-2xl" data-testid="ai-program-dialog"
+  <Dialog.Content showCloseButton={false} bind:ref={content} tabindex={-1} class="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-2xl" data-testid="ai-program-dialog"
     onOpenAutoFocus={(event) => { event.preventDefault(); content?.focus(); }}>
     <Dialog.Header class="border-b p-4 pr-12">
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={BotIcon} />{title}</Dialog.Title>
@@ -197,6 +198,7 @@
     <Dialog.Footer class="mx-0 mb-0 flex-row justify-end gap-2 border-t p-4">
       {@render actions()}
     </Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>
 {/if}

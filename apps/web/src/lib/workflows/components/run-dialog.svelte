@@ -13,6 +13,7 @@
   import { toast } from "svelte-sonner";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
@@ -82,7 +83,7 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content data-testid="workflow-run-dialog" class="max-h-[90dvh] overflow-y-auto">
+  <Dialog.Content showCloseButton={false} data-testid="workflow-run-dialog" class="max-h-[90dvh] overflow-y-auto">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={PlayIcon} />{copy.run.title}</Dialog.Title>
       <Dialog.Description class="break-words">{name}</Dialog.Description>
@@ -118,5 +119,6 @@
       <Button variant="outline" onclick={() => (open = false)}>{i18n.t.dash.form.cancel}</Button>
       <Button disabled={busy} onclick={start} data-testid="workflow-run-submit">{copy.run.submit}</Button>
     </Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>

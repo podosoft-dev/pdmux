@@ -9,6 +9,7 @@
   import { Progress } from "#lib/components/ui/progress/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import * as Table from "#lib/components/ui/table/index.js";
   import DataTable from "#lib/components/data-table.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -108,7 +109,7 @@
 {/if}
 
 <Dialog.Root bind:open={transfers.expanded}>
-  <Dialog.Content class="flex max-h-[85dvh] w-[calc(100vw-2rem)] sm:w-[min(48rem,calc(100vw-2rem))] max-w-3xl sm:max-w-3xl min-h-0 flex-col gap-3 overflow-hidden" data-testid="transfers-dialog">
+  <Dialog.Content showCloseButton={false} class="flex max-h-[85dvh] w-[calc(100vw-2rem)] sm:w-[min(48rem,calc(100vw-2rem))] max-w-3xl sm:max-w-3xl min-h-0 flex-col gap-3 overflow-hidden" data-testid="transfers-dialog">
     <Dialog.Header class="shrink-0 pr-6"><Dialog.Title class="flex items-center gap-2"><PopupIcon icon={FolderSyncIcon} />{messages.title}</Dialog.Title><Dialog.Description>{messages.retention}</Dialog.Description></Dialog.Header>
     <Tabs.Root bind:value={view} class="min-h-0 flex-1 flex flex-col">
       <Tabs.List class="shrink-0 grid w-full grid-cols-2"><Tabs.Trigger id={`${panelId}-current`} aria-controls={panelId} value="current" class="min-w-0 px-1 text-xs sm:text-sm"><span class="truncate" title={messages.current}>{messages.current}</span><span class="shrink-0">({active + attention})</span></Tabs.Trigger><Tabs.Trigger id={`${panelId}-history`} aria-controls={panelId} value="history" class="min-w-0 px-1 text-xs sm:text-sm">{messages.history} ({history.length})</Tabs.Trigger></Tabs.List>
@@ -202,11 +203,12 @@
       </div>
     </Tabs.Root>
     <Dialog.Footer class="shrink-0"><Button variant="outline" onclick={() => transfers.expanded = false}>{messages.close}</Button></Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>
 
 <Dialog.Root open={conflict !== null} onOpenChange={(open) => { if (!open) transfers.choose("cancel"); }}>
-  <Dialog.Content class="max-h-[85vh] overflow-y-auto" data-testid="transfer-conflict">
+  <Dialog.Content showCloseButton={false} class="max-h-[85vh] overflow-y-auto" data-testid="transfer-conflict">
     <Dialog.Header>
       <Dialog.Title>{messages.conflictTitle}</Dialog.Title>
       <Dialog.Description class="break-all">{fmt(messages.conflict, { path: conflict?.path ?? "" })}</Dialog.Description>
@@ -218,26 +220,29 @@
       <Button variant="outline" onclick={() => transfers.choose("skip", all)}>{messages.skip}</Button>
       <Button disabled={conflict?.typeConflict} onclick={() => transfers.choose("replace", all)}>{messages.replace}</Button>
     </Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>
 <Dialog.Root open={transfers.exclusions !== null} onOpenChange={(open) => { if (!open) transfers.reviewExclusions(false); }}>
-  <Dialog.Content class="max-h-[85vh] overflow-y-auto">
+  <Dialog.Content showCloseButton={false} class="max-h-[85vh] overflow-y-auto">
     <Dialog.Header class="pr-6"><Dialog.Title>{messages.excludedTitle}</Dialog.Title><Dialog.Description>{messages.excludedReview}</Dialog.Description></Dialog.Header>
     <pre class="max-h-60 overflow-auto whitespace-pre-wrap break-all">{transfers.exclusions?.join("\n")}</pre>
     <Dialog.Footer>
       <Button variant="outline" onclick={() => transfers.reviewExclusions(false)}>{messages.cancel}</Button>
       <Button onclick={() => transfers.reviewExclusions(true)}>{messages.continue}</Button>
     </Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>
 <Dialog.Root open={reselect !== null} onOpenChange={(open) => { if (!open) reselect = null; }}>
-  <Dialog.Content data-testid="transfer-reselect" ondragover={(event) => event.preventDefault()} ondrop={reselectDrop}>
+  <Dialog.Content showCloseButton={false} data-testid="transfer-reselect" ondragover={(event) => event.preventDefault()} ondrop={reselectDrop}>
     <Dialog.Header class="pr-6"><Dialog.Title>{messages.reselect}</Dialog.Title><Dialog.Description>{messages.retention}</Dialog.Description></Dialog.Header>
     <p>{messages.reselectDrop}</p>
     <Dialog.Footer>
       <Button onclick={selectFolder}>{messages.uploadFolder}</Button>
       <Button variant="outline" onclick={() => picker?.click()}>{i18n.t.dash.files.upload}</Button>
     </Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>
 <Input bind:ref={picker} class="hidden" type="file" multiple onchange={selectFiles} />

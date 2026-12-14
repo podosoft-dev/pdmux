@@ -28,6 +28,7 @@
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
@@ -388,7 +389,7 @@
   onOpenChange={(open) => {
     if (!open) revealed = null;
   }}>
-  <Dialog.Content data-testid="agent-key-revealed">
+  <Dialog.Content showCloseButton={false} data-testid="agent-key-revealed">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={KeyRoundIcon} />{i18n.t.dash.mcp.createdTitle}</Dialog.Title>
       <Dialog.Description>{i18n.t.dash.mcp.createdHint}</Dialog.Description>
@@ -403,5 +404,6 @@
       </Button>
       <Button onclick={() => (revealed = null)} data-testid="agent-key-close">{i18n.t.dash.tokens.close}</Button>
     </Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>

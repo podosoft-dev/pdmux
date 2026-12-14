@@ -106,3 +106,47 @@
     }
   }
 }
+
+/*
+ * Touch targets (DESIGN.md "Touch", design contract §6 rule 7): on a coarse pointer everything a
+ * finger presses is at least 44px each way, in every layout. Width decides the layout, the pointer
+ * decides the size, so both key on `(pointer: coarse)` alone.
+ *
+ * `tap-target` grows the control's own box. `min-*`, so the mouse size stays what the control's
+ * classes say and a larger control keeps its own; the row that holds it grows with it.
+ *
+ * `tap-area` keeps the drawn shape (a switch, a dialog's close, a button on the workflow canvas)
+ * and gives it a 44px hit area around it, the way shadcn's checkbox widens its own
+ * (`after:-inset-*`). The visible shape may be smaller; the pressable area may not.
+ * - The area is measured from the control's centre, so a 1px border does not shorten it (a fixed
+ *   `-inset-2` around a bordered 28px button reaches 42px, not 44px).
+ * - A static control becomes `relative` so the area has something to hang from; an `absolute` or
+ *   `fixed` one already has.
+ * - `&&` outranks the `after:` utilities of the primitive (shadcn's checkbox), which Tailwind
+ *   emits after this one.
+ *
+ * ⚠ THESE ARE pdmux's OWN. shadcn's primitives carry their mouse sizes and PodoKit gives them no
+ * touch size, so PodoKit's managed components (the DataTable head and pagination, the account
+ * page) stay under 44px until PodoKit sizes them (reported 2026-12-14).
+ */
+@utility tap-target {
+  @media (pointer: coarse) {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+}
+
+@utility tap-area {
+  @media (pointer: coarse) {
+    &:not(.absolute, .fixed) {
+      position: relative;
+    }
+
+    &&::after {
+      content: "";
+      position: absolute;
+      /* top and bottom read the height, left and right the width: 22px out from the centre. */
+      inset: min(0px, calc(50% - 1.375rem));
+    }
+  }
+}

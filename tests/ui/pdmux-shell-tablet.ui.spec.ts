@@ -227,9 +227,10 @@ const GRID_SESSIONS = ["one", "two", "three", "four"].map((name, index) => ({
 }));
 const GRID_HOST = mockHost("tablet-grid-host", { agentVersion: "1.5.0", agentVersionState: "current", sessions: GRID_SESSIONS });
 
-async function openGrid(page: Page, request: Parameters<typeof writeLayout>[0], width: number, height: number): Promise<void> {
+/** A four-cell grid of the sessions above; with `panes` under four, the cells after them are empty. */
+async function openGrid(page: Page, request: Parameters<typeof writeLayout>[0], width: number, height: number, panes = 4): Promise<void> {
   await page.route("**/api/hosts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [GRID_HOST] }) : route.fallback()));
-  const slots = GRID_SESSIONS.map((session, index) => ({
+  const slots = GRID_SESSIONS.slice(0, panes).map((session, index) => ({
     id: `tablet-head-${index}`,
     hostId: GRID_HOST.id as string,
     kind: "attach" as const,
@@ -298,6 +299,32 @@ test.describe("[TC-PDUI-281] pane heads on touch", () => {
       expect(caption!.height, "the head's caption is one line").toBeLessThanOrEqual(24);
     });
   }
+});
+
+/**
+ * An empty cell's head on touch (2026-12-14). Its buttons (assign a terminal, close the cell) are the
+ * package's `.pdmux-ico`, which a coarse pointer made 44px wide and 40px tall. Measured before
+ * (820x1180, touch): the assign button 44x40 in a 44px head.
+ */
+test.describe("[TC-PDUI-285] an empty cell's head on touch", () => {
+  test.use({ hasTouch: true, userAgent: IPAD_UA });
+
+  test("[TC-PDUI-285] the empty cell's buttons are 44px each way inside its head", async ({ page, request }) => {
+    test.setTimeout(60_000);
+    await openGrid(page, request, 820, 1180, 3);
+    const empty = page.locator("[data-pdmux-grid] .pdmux-pane-empty > .pdmux-pane-head");
+    await expect(empty).toHaveCount(1);
+    await page.screenshot({ path: test.info().outputPath("820x1180-touch-empty-cell.png") });
+    const buttons = await empty.locator("button").evaluateAll((nodes) =>
+      nodes.filter((node) => node.getClientRects().length > 0).map((node) => {
+        const box = node.getBoundingClientRect();
+        return { name: node.getAttribute("aria-label") ?? "", w: box.width, h: box.height };
+      }),
+    );
+    expect(buttons.length, "the empty cell's buttons").toBeGreaterThanOrEqual(1);
+    expect(buttons.filter((button) => Math.min(button.w, button.h) < 43.5).map((button) => `${button.name} ${button.w}x${button.h}`), "under 44px").toEqual([]);
+    expect((await paneHeads(page)).outside, "controls outside their head").toEqual([]);
+  });
 });
 
 test("[TC-PDUI-281] with a mouse the head stays 28px", async ({ page, request }) => {

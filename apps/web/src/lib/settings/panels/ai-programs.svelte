@@ -120,7 +120,7 @@
 <div class="flex min-h-0 flex-col gap-4 p-4 sm:p-6" data-testid="ai-programs">
   <PageHeading icon={BotIcon} title={copy.title} help={copy.description}>
     {#if canManage}
-      <Button size="sm" onclick={() => open(null)} data-testid="ai-program-add"><PlusIcon class="size-4" />{copy.add}</Button>
+      <Button class="tap-target" size="sm" onclick={() => open(null)} data-testid="ai-program-add"><PlusIcon class="size-4" />{copy.add}</Button>
     {/if}
   </PageHeading>
   {#if !canManage}<p class="text-muted-foreground text-sm" data-testid="ai-programs-read-only">{copy.readOnly}</p>{/if}

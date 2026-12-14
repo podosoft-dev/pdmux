@@ -263,7 +263,7 @@
       data-testid="fleet-tab-strip"
     >
       {#each tabs as id (id)}
-        <Tabs.Trigger value={id} class="h-8 flex-none" data-testid={`fleet-tab-${id}`}>
+        <Tabs.Trigger value={id} class="h-8 flex-none pointer-coarse:h-11" data-testid={`fleet-tab-${id}`}>
           {i18n.t.dash.fleet.tabs[id]}
           {#if tabInvalid(id)}
             <span class="bg-destructive size-1.5 rounded-full" role="img" aria-label={i18n.t.dash.fleet.tabs.invalid} title={i18n.t.dash.fleet.tabs.invalid} data-testid={`fleet-tab-invalid-${id}`}></span>
@@ -322,7 +322,7 @@
       <Card.Title class="flex items-center gap-1">{i18n.t.dash.fleet.group.access.title}<InfoHint label={i18n.t.dash.fleet.group.access.title} text={i18n.t.dash.fleet.group.access.blurb} /></Card.Title>
     </Card.Header>
     <Card.Content class="grid gap-3">
-      <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm">
+      <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm pointer-coarse:min-h-11">
         <input
           type="checkbox"
           class="border-input mt-0.5 size-4 rounded"
@@ -346,7 +346,7 @@
       <Card.Title class="flex items-center gap-1">{i18n.t.dash.fleet.group.updates.title}<InfoHint label={i18n.t.dash.fleet.group.updates.title} text={i18n.t.dash.fleet.group.updates.blurb} /></Card.Title>
     </Card.Header>
     <Card.Content class="grid gap-3">
-      <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm">
+      <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm pointer-coarse:min-h-11">
         <input
           type="checkbox"
           class="border-input mt-0.5 size-4 rounded"
@@ -369,7 +369,7 @@
       <Card.Title class="flex items-center gap-1">{i18n.t.dash.fleet.group.automation.title}<InfoHint label={i18n.t.dash.fleet.group.automation.title} text={i18n.t.dash.fleet.group.automation.blurb} /></Card.Title>
     </Card.Header>
     <Card.Content class="grid gap-3">
-      <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm">
+      <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm pointer-coarse:min-h-11">
         <input
           type="checkbox"
           class="border-input mt-0.5 size-4 rounded"
@@ -420,10 +420,10 @@
   <!-- Standalone integrations save themselves; the shared modal owns its footer. -->
   {#if !settings && (tab !== "integrations" || dirty)}
   <div class="bg-background sticky bottom-0 -mx-6 -mb-6 flex items-center gap-2 border-t px-6 py-3">
-    <Button disabled={!canSave} data-testid="fleet-save" onclick={requestSave}>
+    <Button class="tap-target" disabled={!canSave} data-testid="fleet-save" onclick={requestSave}>
       {saving ? i18n.t.dash.fleet.saving : i18n.t.dash.fleet.save}
     </Button>
-    <Button
+    <Button class="tap-target"
       variant="ghost"
       disabled={!dirty || saving}
       data-testid="fleet-reset"
@@ -449,7 +449,7 @@
         id={`fleet-${key}`}
         type="text"
         inputmode="numeric"
-        class="max-w-40"
+        class="tap-target max-w-40"
         bind:value={draft[key]}
         disabled={blocked}
         aria-invalid={reason === undefined ? undefined : "true"}
@@ -472,7 +472,7 @@
 {#snippet listField(key: FleetListKey)}
   <div class="grid gap-1">
     <div class="flex items-center gap-1"><Label for={`fleet-${key}`}>{i18n.t.dash.fleet.field[key].label}</Label><InfoHint label={i18n.t.dash.fleet.field[key].label} text={`${i18n.t.dash.fleet.field[key].why}\n${i18n.t.dash.fleet.listHint}`} /></div>
-    <Input
+    <Input class="tap-target"
       id={`fleet-${key}`}
       bind:value={draft[key]}
       disabled={blocked}

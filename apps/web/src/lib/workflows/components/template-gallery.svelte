@@ -9,6 +9,7 @@
   import { toast } from "svelte-sonner";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "../api";
   import { WORKFLOW_TEMPLATE_IDS, workflowTemplate, type WorkflowTemplateId } from "../templates";
@@ -37,7 +38,7 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content class="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" data-testid="workflow-gallery">
+  <Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" data-testid="workflow-gallery">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={LayoutTemplateIcon} />{copy.gallery.title}</Dialog.Title>
       <Dialog.Description>{copy.gallery.description}</Dialog.Description>
@@ -59,5 +60,6 @@
         </li>
       {/each}
     </ul>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>

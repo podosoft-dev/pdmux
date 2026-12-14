@@ -43,6 +43,7 @@
   import * as Card from "#lib/components/ui/card/index.js";
   import * as Collapsible from "#lib/components/ui/collapsible/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
@@ -766,12 +767,12 @@
       {#snippet actions()}
         {#if canManage}
           <!-- A host with no agent yet needs the install command, so it is the primary action. -->
-          <Button variant={never ? "default" : "outline"} onclick={() => editor?.install(host.id)} data-testid="host-install">{i18n.t.dash.enroll.menu}</Button>
+          <Button class="tap-target" variant={never ? "default" : "outline"} onclick={() => editor?.install(host.id)} data-testid="host-install">{i18n.t.dash.enroll.menu}</Button>
           <!-- `ahead` is absent by design: that host runs a build newer than anything
                published, and "update" there is a downgrade nobody asked for. An update needs an
                agent that has connected (`updateOffered`). -->
           {#if updateOffered(host)}
-            <Button
+            <Button class="tap-target"
               variant={host.agentVersionState === "incompatible" ? "destructive" : "default"}
               disabled={updateInFlight(host.lastUpdate)}
               onclick={() => (updateOpen = true)}
@@ -856,7 +857,7 @@
       <Card.Title class="flex items-center gap-1">{i18n.t.dash.services.title}<InfoHint label={i18n.t.dash.services.title} text={i18n.t.dash.services.subtitle} /></Card.Title>
       {#if canManage}
         <Card.Action>
-          <Button variant="outline" onclick={openServiceCreate} data-testid="service-add">
+          <Button class="tap-target" variant="outline" onclick={openServiceCreate} data-testid="service-add">
             <PlusIcon class="size-4" />{i18n.t.dash.services.add}
           </Button>
         </Card.Action>
@@ -915,7 +916,7 @@
           <DropdownMenu.Root>
             <DropdownMenu.Trigger>
               {#snippet child({ props })}
-                <Button {...props} variant="ghost" size="icon" data-testid={`service-menu-${service.label}`}>
+                <Button class="tap-target" {...props} variant="ghost" size="icon" data-testid={`service-menu-${service.label}`}>
                   <EllipsisIcon class="size-4" />
                 </Button>
               {/snippet}
@@ -980,7 +981,7 @@
       <Card.Title class="flex items-center gap-1">{i18n.t.dash.tokens.title}<InfoHint label={i18n.t.dash.tokens.title} text={i18n.t.dash.tokens.subtitle} /></Card.Title>
       {#if canManage}
         <Card.Action>
-          <Button
+          <Button class="tap-target"
             variant="outline"
             onclick={() => {
               mintName = host.label;
@@ -1031,7 +1032,7 @@
           <DropdownMenu.Root>
             <DropdownMenu.Trigger>
               {#snippet child({ props })}
-                <Button {...props} variant="ghost" size="icon" data-testid={`token-menu-${token.name}`}>
+                <Button class="tap-target" {...props} variant="ghost" size="icon" data-testid={`token-menu-${token.name}`}>
                   <EllipsisIcon class="size-4" />
                 </Button>
               {/snippet}
@@ -1065,9 +1066,9 @@
         {#if data.canManage && linkManaged && directState !== "none"}
           <Card.Action>
             {#if directState === "blocked"}
-              <Button variant="outline" disabled={linkBusy} onclick={() => void setDirect(true)} data-testid="host-direct-allow">{i18n.t.hostsPage.link.allow}</Button>
+              <Button class="tap-target" variant="outline" disabled={linkBusy} onclick={() => void setDirect(true)} data-testid="host-direct-allow">{i18n.t.hostsPage.link.allow}</Button>
             {:else}
-              <Button variant="outline" disabled={linkBusy} onclick={() => (blockOpen = true)} data-testid="host-direct-block">{i18n.t.hostsPage.link.block}</Button>
+              <Button class="tap-target" variant="outline" disabled={linkBusy} onclick={() => (blockOpen = true)} data-testid="host-direct-block">{i18n.t.hostsPage.link.block}</Button>
             {/if}
           </Card.Action>
         {/if}
@@ -1092,7 +1093,7 @@
   <Collapsible.Root bind:open={connectionOpen}>
     <Card.Root class="shrink-0" data-testid="host-connection">
       <Collapsible.Trigger
-        class="hover:bg-muted/40 w-full cursor-pointer rounded-xl text-left transition-colors"
+        class="hover:bg-muted/40 w-full cursor-pointer rounded-xl text-left transition-colors pointer-coarse:min-h-11"
         aria-label={connectionOpen ? i18n.t.dash.mcp.collapse : i18n.t.dash.mcp.expand}
         data-testid="host-connection-toggle"
       >
@@ -1148,12 +1149,12 @@
       </Card.Header>
       <Card.Content class="flex flex-col gap-4">
       <div class="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" data-testid="host-edit" onclick={() => editor?.edit(host.id)}>
+        <Button class="tap-target" variant="outline" size="sm" data-testid="host-edit" onclick={() => editor?.edit(host.id)}>
           {i18n.t.dash.hosts.edit}
         </Button>
         <!-- Reversible by pressing it again, so it needs no gate — but it does drop the
              agent's socket, which is why it says so rather than toggling silently. -->
-        <Button
+        <Button class="tap-target"
           variant="outline"
           size="sm"
           data-testid="host-toggle-enabled"
@@ -1161,7 +1162,7 @@
         >
           {host.enabled ? i18n.t.dash.hosts.disable : i18n.t.dash.hosts.enable}
         </Button>
-        <Button
+        <Button class="tap-target"
           variant="outline"
           size="sm"
           data-testid="host-move-open"
@@ -1173,7 +1174,7 @@
         >
           {i18n.t.dash.hosts.moveAction}
         </Button>
-        <Button variant="destructive" size="sm" data-testid="host-remove" onclick={() => (removeOpen = true)}>
+        <Button class="tap-target" variant="destructive" size="sm" data-testid="host-remove" onclick={() => (removeOpen = true)}>
           {i18n.t.dash.hosts.deleteTitle}
         </Button>
       </div>
@@ -1187,7 +1188,7 @@
 </div>
 
 <Dialog.Root bind:open={exposureOpen}>
-  <Dialog.Content
+  <Dialog.Content showCloseButton={false}
     class="max-h-[100dvh] overflow-y-auto max-sm:h-[100dvh] max-sm:max-w-none max-sm:rounded-none sm:max-w-lg"
     data-testid="service-exposure-form"
   >
@@ -1201,8 +1202,8 @@
         <Alert.Description>{i18n.t.dash.cloudflare.notConnected}</Alert.Description>
       </Alert.Root>
       <Dialog.Footer>
-        <Button variant="outline" onclick={() => (exposureOpen = false)}>{i18n.t.dash.form.cancel}</Button>
-        <Button onclick={() => void goto("/settings")} data-testid="service-exposure-settings">
+        <Button class="tap-target" variant="outline" onclick={() => (exposureOpen = false)}>{i18n.t.dash.form.cancel}</Button>
+        <Button class="tap-target" onclick={() => void goto("/settings")} data-testid="service-exposure-settings">
           {i18n.t.dash.cloudflare.openSettings}
         </Button>
       </Dialog.Footer>
@@ -1216,7 +1217,7 @@
         {/if}
         <div class="grid gap-1.5">
           <Label for="exposure-hostname">{i18n.t.dash.cloudflare.hostname}</Label>
-          <Input
+          <Input class="tap-target"
             id="exposure-hostname"
             bind:value={exposureForm.hostname}
             autocomplete="off"
@@ -1228,7 +1229,7 @@
           <div class="grid gap-1.5">
             <Label for="exposure-mode">{i18n.t.dash.cloudflare.mode}</Label>
             <Select.Root type="single" bind:value={exposureForm.mode}>
-              <Select.Trigger id="exposure-mode" data-testid="service-exposure-mode">
+              <Select.Trigger class="tap-target" id="exposure-mode" data-testid="service-exposure-mode">
                 {exposureForm.mode === "access" ? i18n.t.dash.cloudflare.accessMode : i18n.t.dash.cloudflare.publicMode}
               </Select.Trigger>
               <Select.Content>
@@ -1240,7 +1241,7 @@
           <div class="grid gap-1.5">
             <Label for="exposure-origin">{i18n.t.dash.cloudflare.originScheme}</Label>
             <Select.Root type="single" bind:value={exposureForm.originScheme}>
-              <Select.Trigger id="exposure-origin" data-testid="service-exposure-origin">{exposureForm.originScheme}</Select.Trigger>
+              <Select.Trigger class="tap-target" id="exposure-origin" data-testid="service-exposure-origin">{exposureForm.originScheme}</Select.Trigger>
               <Select.Content>
                 <Select.Item value="http">HTTP</Select.Item>
                 <Select.Item value="https">HTTPS</Select.Item>
@@ -1255,7 +1256,7 @@
               <Label for="exposure-no-tls">{i18n.t.dash.cloudflare.noTlsVerify}</Label>
               <p class="text-muted-foreground text-xs">{i18n.t.dash.cloudflare.noTlsVerifyHint}</p>
             </div>
-            <Switch id="exposure-no-tls" bind:checked={exposureForm.noTlsVerify} data-testid="service-exposure-no-tls" />
+            <Switch id="exposure-no-tls" class="tap-area" bind:checked={exposureForm.noTlsVerify} data-testid="service-exposure-no-tls" />
           </div>
         {/if}
         {#if exposureForm.mode === "access"}
@@ -1270,19 +1271,19 @@
             <TriangleAlertIcon aria-hidden="true" />
             <Alert.Description>{i18n.t.dash.cloudflare.publicWarning}</Alert.Description>
           </Alert.Root>
-          <Label class="flex items-start gap-2 text-sm">
+          <Label class="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
             <Checkbox bind:checked={exposureForm.confirmPublic} data-testid="service-exposure-public-confirm" />
             {i18n.t.dash.cloudflare.publicConfirm}
           </Label>
         {/if}
         <Dialog.Footer class="gap-2 max-sm:flex-col-reverse">
           {#if editingExposure}
-            <Button type="button" variant="destructive" onclick={() => (exposureDeleteOpen = true)} data-testid="service-exposure-remove">
+            <Button class="tap-target" type="button" variant="destructive" onclick={() => (exposureDeleteOpen = true)} data-testid="service-exposure-remove">
               {i18n.t.dash.cloudflare.removeExposure}
             </Button>
           {/if}
-          <Button type="button" variant="outline" onclick={() => (exposureOpen = false)}>{i18n.t.dash.form.cancel}</Button>
-          <Button
+          <Button class="tap-target" type="button" variant="outline" onclick={() => (exposureOpen = false)}>{i18n.t.dash.form.cancel}</Button>
+          <Button class="tap-target"
             type="submit"
             disabled={host.connectorCapabilities?.cloudflared !== true || savingExposure || !exposureForm.hostname.trim() || (exposureForm.mode === "public" && !exposureForm.confirmPublic)}
             data-testid="service-exposure-save"
@@ -1292,6 +1293,7 @@
         </Dialog.Footer>
       </form>
     {/if}
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>
 
@@ -1319,7 +1321,7 @@
     future column can never push the panel again. The height cap is the same
     argument vertically — expanding the folded ports adds rows.
   -->
-  <Dialog.Content
+  <Dialog.Content showCloseButton={false}
     data-testid="service-form"
     class={editingService ? "max-h-[85vh] overflow-y-auto" : "max-h-[85vh] overflow-y-auto sm:max-w-2xl"}
   >
@@ -1354,7 +1356,7 @@
              server; here the rows are already in the browser, so filtering per
              keystroke is both instant and correct — and a second button inside a
              dialog that already has "create" is one button too many. -->
-        <Input
+        <Input class="tap-target"
           bind:value={portQuery}
           oninput={() => (portPage = 1)}
           placeholder={i18n.t.dash.ports.search}
@@ -1389,7 +1391,7 @@
               {/if}
             </Table.Cell>
             <Table.Cell>
-              <Button
+              <Button class="tap-target"
                 variant={serviceForm.port === String(entry.port) ? "secondary" : "ghost"}
                 size="sm"
                 onclick={() => pickPort(entry)}
@@ -1409,7 +1411,7 @@
                reads as a broken tool, and they go back to ssh, which is the
                workflow this dialog replaces. -->
           <div>
-            <Button
+            <Button class="tap-target"
               variant="ghost"
               size="sm"
               onclick={() => {
@@ -1432,16 +1434,16 @@
     <form onsubmit={submitService} class="flex flex-col gap-3">
       <div class="flex flex-col gap-1.5">
         <Label for="service-label">{i18n.t.dash.services.label}</Label>
-        <Input id="service-label" bind:value={serviceForm.label} required data-testid="service-label" />
+        <Input class="tap-target" id="service-label" bind:value={serviceForm.label} required data-testid="service-label" />
       </div>
       <div class="flex flex-col gap-1.5">
         <Label for="service-port">{i18n.t.dash.services.port}</Label>
-        <Input id="service-port" bind:value={serviceForm.port} inputmode="numeric" required data-testid="service-port" />
+        <Input class="tap-target" id="service-port" bind:value={serviceForm.port} inputmode="numeric" required data-testid="service-port" />
       </div>
       <div class="flex flex-col gap-1.5">
         <Label>{i18n.t.dash.services.probe}</Label>
         <Select.Root type="single" bind:value={serviceForm.probe}>
-          <Select.Trigger data-testid="service-probe">{probeLabel(serviceForm.probe)}</Select.Trigger>
+          <Select.Trigger class="tap-target" data-testid="service-probe">{probeLabel(serviceForm.probe)}</Select.Trigger>
           <Select.Content>
             {#each probes as probe (probe)}
               <Select.Item value={probe}>{probeLabel(probe)}</Select.Item>
@@ -1451,30 +1453,31 @@
       </div>
       <div class="flex flex-col gap-1.5">
         <Label for="service-path">{i18n.t.dash.services.path}</Label>
-        <Input id="service-path" bind:value={serviceForm.path} />
+        <Input class="tap-target" id="service-path" bind:value={serviceForm.path} />
       </div>
       <div class="flex flex-col gap-1.5">
         <Label for="service-url">{i18n.t.dash.services.urlTemplate}</Label>
-        <Input id="service-url" bind:value={serviceForm.urlTemplate} />
+        <Input class="tap-target" id="service-url" bind:value={serviceForm.urlTemplate} />
         <p class="text-muted-foreground text-xs">{i18n.t.dash.services.urlTemplateHint}</p>
       </div>
       <Dialog.Footer>
-        <Button type="button" variant="outline" onclick={() => (serviceOpen = false)}>{i18n.t.dash.form.cancel}</Button>
-        <Button type="submit" disabled={savingService} data-testid="service-save">
+        <Button class="tap-target" type="button" variant="outline" onclick={() => (serviceOpen = false)}>{i18n.t.dash.form.cancel}</Button>
+        <Button class="tap-target" type="submit" disabled={savingService} data-testid="service-save">
           {editingService ? i18n.t.dash.form.save : i18n.t.dash.form.create}
         </Button>
       </Dialog.Footer>
     </form>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>
 
 <Dialog.Root bind:open={mintOpen}>
-  <Dialog.Content data-testid="token-form">
+  <Dialog.Content showCloseButton={false} data-testid="token-form">
     <Dialog.Header><Dialog.Title class="flex items-center gap-2"><PopupIcon icon={KeyRoundIcon} />{i18n.t.dash.tokens.mint}</Dialog.Title></Dialog.Header>
     <form onsubmit={mint} class="flex flex-col gap-3">
       <div class="flex flex-col gap-1.5">
         <Label for="token-name">{i18n.t.dash.tokens.name}</Label>
-        <Input id="token-name" bind:value={mintName} required data-testid="token-name" />
+        <Input class="tap-target" id="token-name" bind:value={mintName} required data-testid="token-name" />
       </div>
       <!-- Defaults to "Never", which is what a real machine wants: the agent cannot
            renew its own credential, so an expiry here is an outage with a calendar
@@ -1482,7 +1485,7 @@
       <div class="flex flex-col gap-1.5">
         <Label for="token-expiry">{i18n.t.dash.tokens.expiryLabel}</Label>
         <Select.Root type="single" bind:value={mintExpiry}>
-          <Select.Trigger id="token-expiry" data-testid="token-expiry">{expiryLabel(mintExpiry)}</Select.Trigger>
+          <Select.Trigger class="tap-target" id="token-expiry" data-testid="token-expiry">{expiryLabel(mintExpiry)}</Select.Trigger>
           <Select.Content>
             {#each EXPIRY_CHOICES as choice (choice)}
               <Select.Item value={choice}>{expiryLabel(choice)}</Select.Item>
@@ -1492,15 +1495,16 @@
         <p class="text-muted-foreground text-xs">{i18n.t.dash.tokens.expiryHint}</p>
       </div>
       <Dialog.Footer>
-        <Button type="button" variant="outline" onclick={() => (mintOpen = false)}>{i18n.t.dash.form.cancel}</Button>
-        <Button type="submit" data-testid="token-save">{i18n.t.dash.tokens.mint}</Button>
+        <Button class="tap-target" type="button" variant="outline" onclick={() => (mintOpen = false)}>{i18n.t.dash.form.cancel}</Button>
+        <Button class="tap-target" type="submit" data-testid="token-save">{i18n.t.dash.tokens.mint}</Button>
       </Dialog.Footer>
     </form>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>
 
 <Dialog.Root open={Boolean(minted)} onOpenChange={(open: boolean) => !open && (minted = null)}>
-  <Dialog.Content data-testid="token-reveal">
+  <Dialog.Content showCloseButton={false} data-testid="token-reveal">
     <Dialog.Header><Dialog.Title class="flex items-center gap-2"><PopupIcon icon={KeyRoundIcon} />{i18n.t.dash.tokens.plaintextTitle}</Dialog.Title></Dialog.Header>
     <p class="text-muted-foreground text-sm">{i18n.t.dash.tokens.plaintextWarning}</p>
     <p class="text-sm">{i18n.t.dash.tokens.installHint}</p>
@@ -1508,11 +1512,12 @@
       class="bg-muted overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
       data-testid="token-install">{installCommand}</pre>
     <Dialog.Footer>
-      <Button variant="outline" onclick={copyCommand} data-testid="token-copy">
+      <Button class="tap-target" variant="outline" onclick={copyCommand} data-testid="token-copy">
         {copied ? i18n.t.dash.tokens.copied : i18n.t.dash.tokens.copy}
       </Button>
-      <Button data-testid="token-reveal-close" onclick={() => (minted = null)}>{i18n.t.dash.tokens.close}</Button>
+      <Button class="tap-target" data-testid="token-reveal-close" onclick={() => (minted = null)}>{i18n.t.dash.tokens.close}</Button>
     </Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>
 
@@ -1559,14 +1564,14 @@
 />
 
 <Dialog.Root bind:open={moveOpen}>
-  <Dialog.Content data-testid="host-move-dialog">
+  <Dialog.Content showCloseButton={false} data-testid="host-move-dialog">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={ArrowRightLeftIcon} />{i18n.t.dash.hosts.moveTitle}</Dialog.Title>
       <Dialog.Description>{fmt(i18n.t.dash.hosts.moveWarning, { label: host.label })}</Dialog.Description>
     </Dialog.Header>
     <div class="flex flex-col gap-1.5">
       <Label for="move-email">{i18n.t.dash.hosts.moveEmail}</Label>
-      <Input id="move-email" type="email" bind:value={moveEmail} data-testid="host-move-email" />
+      <Input class="tap-target" id="move-email" type="email" bind:value={moveEmail} data-testid="host-move-email" />
     </div>
     <!-- What does NOT happen. This is the part an operator is actually unsure of. -->
     <p class="text-muted-foreground text-xs" data-testid="host-move-keeps">{i18n.t.dash.hosts.moveKeeps}</p>
@@ -1574,9 +1579,10 @@
       <p class="text-status-danger text-sm" data-testid="host-move-error">{moveError}</p>
     {/if}
     <Dialog.Footer>
-      <Button variant="outline" onclick={() => (moveOpen = false)}>{i18n.t.dash.tokens.close}</Button>
-      <Button disabled={moving || moveEmail.trim().length === 0} onclick={() => void moveHost()}
+      <Button class="tap-target" variant="outline" onclick={() => (moveOpen = false)}>{i18n.t.dash.tokens.close}</Button>
+      <Button class="tap-target" disabled={moving || moveEmail.trim().length === 0} onclick={() => void moveHost()}
         data-testid="host-move-confirm">{i18n.t.dash.hosts.moveAction}</Button>
     </Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>

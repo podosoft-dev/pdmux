@@ -97,7 +97,7 @@
         {#if remove}
           <Button
             variant="destructive"
-            class="-ms-2.5 max-[899px]:h-11"
+            class="-ms-2.5 max-[899px]:h-11 tap-target"
             disabled={busy || remove.disabled}
             onclick={remove.onSelect}
             data-testid={remove.testId}

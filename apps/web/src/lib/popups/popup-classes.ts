@@ -44,8 +44,11 @@ export const PANEL_CONTENT = [
   "max-[899px]:rounded-t-xl max-[899px]:border-s-0 max-[899px]:border-t",
 ].join(" ");
 
-/** Footer buttons: 32px at desktop widths, 44px and sharing the row on a phone. */
-export const FOOTER_BUTTON = "max-[899px]:h-11 max-[899px]:flex-1";
+/**
+ * Footer buttons: 32px at desktop widths, 44px and sharing the row on a phone. A finger gets 44px at
+ * any width (`tap-target`, `app.extensions.css`): a tablet's landscape window is a desktop width.
+ */
+export const FOOTER_BUTTON = "max-[899px]:h-11 max-[899px]:flex-1 tap-target";
 
 /**
  * The file viewer: one file, read-only, opened from a terminal link. Centred, at most 960px wide

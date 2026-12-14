@@ -10,6 +10,7 @@
   import { toast } from "svelte-sonner";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import { Label } from "#lib/components/ui/label/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -62,7 +63,7 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content class="max-h-[90dvh] overflow-y-auto" data-testid="workflow-import">
+  <Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto" data-testid="workflow-import">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={UploadIcon} />{copy.importDialog.title}</Dialog.Title>
       <Dialog.Description>{copy.importDialog.description}</Dialog.Description>
@@ -71,13 +72,14 @@
       <Label for="workflow-import-text">{copy.importDialog.label}</Label>
       <Textarea id="workflow-import-text" rows={10} class="font-mono text-xs" bind:value={text} data-testid="workflow-import-text" />
       <input bind:this={fileInput} type="file" accept="application/json,.json" class="hidden" onchange={readFile} />
-      <Button variant="outline" size="sm" class="w-fit" onclick={() => fileInput?.click()}>{copy.importDialog.file}</Button>
+      <Button variant="outline" size="sm" class="tap-target w-fit" onclick={() => fileInput?.click()}>{copy.importDialog.file}</Button>
       <p class="text-muted-foreground text-xs" data-testid="workflow-import-saved-off">{copy.importDialog.savedOff}</p>
       {#if problem}<p class="text-status-danger text-sm" data-testid="workflow-import-problem">{problem}</p>{/if}
     </div>
     <Dialog.Footer>
-      <Button variant="outline" onclick={() => (open = false)}>{i18n.t.dash.form.cancel}</Button>
-      <Button disabled={busy || text.trim() === ""} onclick={submit} data-testid="workflow-import-submit">{copy.importDialog.submit}</Button>
+      <Button variant="outline" class="tap-target" onclick={() => (open = false)}>{i18n.t.dash.form.cancel}</Button>
+      <Button class="tap-target" disabled={busy || text.trim() === ""} onclick={submit} data-testid="workflow-import-submit">{copy.importDialog.submit}</Button>
     </Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>

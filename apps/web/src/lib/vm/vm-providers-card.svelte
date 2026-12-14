@@ -21,6 +21,7 @@
   import { Checkbox } from "#lib/components/ui/checkbox/index.js";
   import * as Collapsible from "#lib/components/ui/collapsible/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
@@ -340,7 +341,7 @@
 
 <Dialog.Root bind:open={formOpen}>
   <!-- The fields scroll between a fixed header and footer: on a short screen Save stays in view. -->
-  <Dialog.Content class="flex max-h-[90dvh] flex-col sm:max-w-2xl" data-testid="vm-provider-form">
+  <Dialog.Content showCloseButton={false} class="flex max-h-[90dvh] flex-col sm:max-w-2xl" data-testid="vm-provider-form">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={ServerCogIcon} />{editing ? fmt(i18n.t.vm.settings.form.titleEdit, { name: editing.name }) : i18n.t.vm.settings.form.titleNew}</Dialog.Title>
       <Dialog.Description>{i18n.t.vm.settings.form.required}</Dialog.Description>
@@ -489,6 +490,7 @@
       <Button variant="outline" onclick={() => (formOpen = false)}>{i18n.t.vm.settings.form.cancel}</Button>
       <Button disabled={!canSave || saving} onclick={save} data-testid="vm-p-save">{i18n.t.vm.settings.form.save}</Button>
     </Dialog.Footer>
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>
 

@@ -138,6 +138,72 @@ test("[TC-PDUI-269] the phone terminal's body takes 75% of the screen at 390×84
     .toBeGreaterThanOrEqual(0.65);
 });
 
+/** The drawn boxes of the terminal's input row and key row, for a finger. */
+async function inputRows(page: Page): Promise<{ id: string; w: number; h: number }[]> {
+  const pane = page.locator("[data-pdmux-pane]:not([hidden])");
+  await expect(pane.getByTestId("terminal-composer-input")).toBeVisible();
+  return pane.locator(".pdmux-composer-input, .pdmux-composer-put, .pdmux-composer-send, .pdmux-key").evaluateAll((nodes) =>
+    nodes
+      .filter((node) => node.getClientRects().length > 0)
+      .map((node) => {
+        const box = node.getBoundingClientRect();
+        return { id: (node as HTMLElement).dataset.testid ?? node.className, w: box.width, h: box.height };
+      }),
+  );
+}
+
+/**
+ * The input row and the key row under the phone's terminal (2026-12-14). They were 40px: the
+ * composer's field and its two buttons, and every helper key. Measured before (390x844, touch):
+ * field, keys and send 40px tall, the put button 38x40. They are 44px now, and the terminal still
+ * takes its share ([TC-PDUI-269], 77.5% before, 76.5% after at 390x844; 66.5% and 65.1% at 320x568).
+ *
+ * The keys' width is the row's: eight cells share it, 35.5px each at 320px, so only their height is
+ * asserted. A set holds at most five keys for that reason.
+ */
+test("[TC-PDUI-283] the phone terminal's input row and key row are 44px tall on touch", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkflowsSwitch(page, false);
+  await ready(page, "/terminals");
+  await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-view", "terminal");
+  for (const [width, height] of [[390, 844], [320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    const rows = await inputRows(page);
+    await page.screenshot({ path: test.info().outputPath(`input-rows-${width}.png`) });
+    expect(rows.filter((row) => row.id.includes("key")).length, "the key row is drawn").toBeGreaterThanOrEqual(5);
+    const short = rows.filter((row) => row.h < TOUCH_TARGET_MIN).map((row) => `${row.id} ${Math.round(row.w)}x${Math.round(row.h)}`);
+    expect(short, `under 44px tall at ${width}x${height}`).toEqual([]);
+    const narrow = rows.filter((row) => /composer-(put|send)/.test(row.id) && row.w < TOUCH_TARGET_MIN).map((row) => `${row.id} ${Math.round(row.w)}px wide`);
+    expect(narrow, `a composer button under 44px wide at ${width}x${height}`).toEqual([]);
+  }
+});
+
+/**
+ * A phone on its side (2026-12-14). Below 480px of height the bottom tabs put their label beside the
+ * icon on one 40px line, which was the mouse's size: measured before (844x390, touch), each tab 40px
+ * tall. A finger's tab is 44px on that line too; a short desktop window keeps 40px.
+ */
+test("[TC-PDUI-284] a landscape phone's bottom tabs are 44px tall on touch", async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await mockWorkflowsSwitch(page, true);
+  await ready(page, "/terminals");
+  const tabs = await page.locator("[data-testid='shell-tabs'] .pdmux-tab").evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const box = node.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return { id: (node as HTMLElement).dataset.pdmuxTab, h: box.height, w: box.width, bottom: box.bottom, clear: hit !== null && node.contains(hit) };
+    }),
+  );
+  await page.screenshot({ path: test.info().outputPath("tabs-844x390.png") });
+  expect(tabs.length, "the bar's places").toBe(4);
+  for (const tab of tabs) {
+    expectTouchTarget(tab.h, `${tab.id} is ${tab.h}px tall on its side`);
+    expectTouchTarget(tab.w, `${tab.id} is under 44px wide`);
+    expect(tab.bottom, `${tab.id} is past the screen`).toBeLessThanOrEqual(390 + 0.5);
+    expect(tab.clear, `${tab.id} is covered`).toBe(true);
+  }
+});
+
 test("[TC-PDWEB-089] with workflows switched on the bar has four places, each a fingertip at 320", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await mockWorkflowsSwitch(page, true);

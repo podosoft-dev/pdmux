@@ -20,6 +20,7 @@
   import { defaultLayout, firstEmptyIndex, focusSlot, pickerApply, SHELL_STACKED_QUERY, type TerminalLayout } from "@pdmux/core";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
+  import DialogClose from "#lib/popups/dialog-close.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import { gridHosts } from "#lib/dashboard/map.js";
   import { openPane } from "#lib/dashboard/mobile-view.svelte.js";
@@ -79,7 +80,7 @@
 </div>
 
 <Dialog.Root bind:open={viewOpen}>
-  <Dialog.Content class="flex h-[min(42rem,90dvh)] w-full max-w-[min(64rem,calc(100vw-1rem))] flex-col gap-3 p-3 sm:max-w-[min(64rem,calc(100vw-2rem))] sm:p-4" data-testid="workflow-session-dialog">
+  <Dialog.Content showCloseButton={false} class="flex h-[min(42rem,90dvh)] w-full max-w-[min(64rem,calc(100vw-1rem))] flex-col gap-3 p-3 sm:max-w-[min(64rem,calc(100vw-2rem))] sm:p-4" data-testid="workflow-session-dialog">
     <Dialog.Header class="shrink-0 pe-8">
       <Dialog.Title class="truncate text-sm">{label}</Dialog.Title>
       <Dialog.Description class="text-xs">{copy.dialogHelp}</Dialog.Description>
@@ -103,6 +104,7 @@
         />
       </div>
     {/if}
+    <DialogClose />
   </Dialog.Content>
 </Dialog.Root>
 

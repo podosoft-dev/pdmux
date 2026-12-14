@@ -279,7 +279,7 @@
           Save is the page's one filled button, and only when there is something to save: idle it
           always wears the same disabled outline. With the node panel open, Apply is the filled one.
         -->
-        <Button variant={canSave && !panelNode ? "default" : "outline"} class="pointer-coarse:h-9" disabled={!canSave} onclick={save} data-testid="workflow-save">
+        <Button variant={canSave && !panelNode ? "default" : "outline"} class="tap-area pointer-coarse:h-9" disabled={!canSave} onclick={save} data-testid="workflow-save">
           {saving ? copy.editor.saving : copy.editor.save}
         </Button>
       {/if}

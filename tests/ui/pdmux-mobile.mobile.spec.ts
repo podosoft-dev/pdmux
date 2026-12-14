@@ -1,9 +1,10 @@
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test, workerSession } from "../helpers/pdmux-test";
 import { expectControlsInside, expectOnScreen, expectViewportBound } from "../helpers/geometry";
 import { ready } from "../helpers/hydration";
 import { showPhoneView } from "../helpers/shell";
 import { readLayout, seedSoloPane, writeLayout } from "../helpers/pdmux-layout";
+import { ensureWorkerSession, workerSessionSlot, type SessionHost } from "../helpers/worker-session";
 
 /**
  * The dashboard on a phone.
@@ -428,6 +429,26 @@ test.describe("pdmux on a phone", () => {
     }
   });
 
+  /**
+   * Run `body` with the worker's own session on screen and in the host's list, so the session sheet
+   * has a row of this worker's. Without it the two sheet specs below read whatever session an
+   * earlier spec had made, and run alone on a fresh stack they found no row (the same gap
+   * `ensureWorkerSession` closed for the phone shell spec, 2026-12-13).
+   */
+  async function withSheetSession(page: Page, request: APIRequestContext, body: () => Promise<void>): Promise<void> {
+    const saved = await readLayout(request);
+    const hosts = (await (await request.get("/api/hosts")).json()) as (SessionHost & { online: boolean; enabled: boolean })[];
+    const host = hosts.find((row) => row.online && row.enabled) ?? hosts.find((row) => row.enabled);
+    test.skip(!host, "no host to put a pane on");
+    await seedSoloPane(request, saved, workerSessionSlot(host!, "mobile-sheet"));
+    try {
+      await ensureWorkerSession(page, request, host!, true);
+      await body();
+    } finally {
+      await writeLayout(request, saved);
+    }
+  }
+
   /** The session sheet: since 2026-12 a phone's way to pick and manage sessions (no host column). */
   async function openSheet(page: Page): Promise<import("@playwright/test").Locator> {
     await page.getByTestId("phone-session-button").click();
@@ -436,49 +457,53 @@ test.describe("pdmux on a phone", () => {
     return sheet;
   }
 
-  test("[TC-PDUI-159] a popover fits the screen it opens on", async ({ page }) => {
+  test("[TC-PDUI-159] a popover fits the screen it opens on", async ({ page, request }) => {
     await page.setViewportSize({ width: 320, height: 640 });
-    await ready(page, "/terminals");
-    const sheet = await openSheet(page);
+    await withSheetSession(page, request, async () => {
+      await ready(page, "/terminals");
+      const sheet = await openSheet(page);
 
-    // A session row's `⋯` menu: it opens to the side on a desktop, and a 320px screen has no side.
-    const trigger = sheet.locator("[data-pdmux-session-menu]").first();
-    // Every online row carries the menu: no menu is a failure, not a pass.
-    await expect(sheet.locator("[data-pdmux-session-menu]"), "the session sheet has no row menu").not.toHaveCount(0);
-    await trigger.click();
-    const menu = page.getByTestId("session-menu");
-    await expect(menu).toBeVisible();
-    const fit = await menu.evaluate((element) => {
-      const box = element.getBoundingClientRect();
-      return { left: Math.round(box.left), right: Math.round(box.right), w: window.innerWidth };
+      // A session row's `⋯` menu: it opens to the side on a desktop, and a 320px screen has no side.
+      const trigger = sheet.locator("[data-pdmux-session-menu]").first();
+      // Every online row carries the menu: no menu is a failure, not a pass.
+      await expect(sheet.locator("[data-pdmux-session-menu]"), "the session sheet has no row menu").not.toHaveCount(0);
+      await trigger.click();
+      const menu = page.getByTestId("session-menu");
+      await expect(menu).toBeVisible();
+      const fit = await menu.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return { left: Math.round(box.left), right: Math.round(box.right), w: window.innerWidth };
+      });
+      expect(fit.left).toBeGreaterThanOrEqual(0);
+      expect(fit.right, "the menu hangs off the right edge").toBeLessThanOrEqual(fit.w);
+      await expectViewportBound(page);
     });
-    expect(fit.left).toBeGreaterThanOrEqual(0);
-    expect(fit.right, "the menu hangs off the right edge").toBeLessThanOrEqual(fit.w);
-    await expectViewportBound(page);
   });
 
-  test("[TC-PDUI-167] a session row and its ⋯ are fingertip targets, shown without a hover", async ({ page }) => {
+  test("[TC-PDUI-167] a session row and its ⋯ are fingertip targets, shown without a hover", async ({ page, request }) => {
     await page.setViewportSize({ width: 320, height: 640 });
-    await ready(page, "/terminals");
-    const sheet = await openSheet(page);
-    const rows = sheet.locator("li").filter({ has: page.locator("[data-pdmux-session-menu]") });
-    await expect(rows.first(), "no session row to measure").toBeVisible();
-    const row = rows.first();
-    // The sheet opens scrolled to the session on screen; bring the measured row into view.
-    await row.scrollIntoViewIfNeeded();
-    const trigger = row.locator("[data-pdmux-session-menu]");
-    // A finger has no hover, so the `⋯` cannot wait for one.
-    await expect(trigger).toHaveCSS("opacity", "1");
-    const box = (await trigger.boundingBox())!;
-    const button = (await row.locator("[data-pdmux-phone-session]").boundingBox())!;
-    expect(Math.min(box.width, box.height), "the ⋯ is smaller than a fingertip").toBeGreaterThanOrEqual(44);
-    expect(button.height, "the row is shorter than a fingertip").toBeGreaterThanOrEqual(44);
-    // A tap near the bottom of this row belongs to this row, not to the next row's `⋯`.
-    if ((await rows.count()) > 1) {
-      const name = await row.locator("[data-pdmux-phone-session]").getAttribute("data-pdmux-phone-session");
-      const owner = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest("li")?.querySelector("[data-pdmux-phone-session]")?.getAttribute("data-pdmux-phone-session") ?? null, [box.x + box.width / 2, button.y + button.height - 3]);
-      expect(owner, "the next row's ⋯ takes taps meant for this row").toBe(name);
-    }
+    await withSheetSession(page, request, async () => {
+      await ready(page, "/terminals");
+      const sheet = await openSheet(page);
+      const rows = sheet.locator("li").filter({ has: page.locator("[data-pdmux-session-menu]") });
+      await expect(rows.first(), "no session row to measure").toBeVisible();
+      const row = rows.first();
+      // The sheet opens scrolled to the session on screen; bring the measured row into view.
+      await row.scrollIntoViewIfNeeded();
+      const trigger = row.locator("[data-pdmux-session-menu]");
+      // A finger has no hover, so the `⋯` cannot wait for one.
+      await expect(trigger).toHaveCSS("opacity", "1");
+      const box = (await trigger.boundingBox())!;
+      const button = (await row.locator("[data-pdmux-phone-session]").boundingBox())!;
+      expect(Math.min(box.width, box.height), "the ⋯ is smaller than a fingertip").toBeGreaterThanOrEqual(44);
+      expect(button.height, "the row is shorter than a fingertip").toBeGreaterThanOrEqual(44);
+      // A tap near the bottom of this row belongs to this row, not to the next row's `⋯`.
+      if ((await rows.count()) > 1) {
+        const name = await row.locator("[data-pdmux-phone-session]").getAttribute("data-pdmux-phone-session");
+        const owner = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest("li")?.querySelector("[data-pdmux-phone-session]")?.getAttribute("data-pdmux-phone-session") ?? null, [box.x + box.width / 2, button.y + button.height - 3]);
+        expect(owner, "the next row's ⋯ takes taps meant for this row").toBe(name);
+      }
+    });
   });
 
   test("[TC-PDUI-160] the host list keeps only the columns a phone can show", async ({ page }) => {

@@ -69,7 +69,7 @@
                 {...props}
                 variant={(data?.problems ?? 0) > 0 ? "destructive" : "outline"}
                 size="xs"
-                class="bg-background h-6 rounded-full text-2xs pointer-coarse:h-9"
+                class="bg-background tap-area h-6 rounded-full text-2xs pointer-coarse:h-9"
                 aria-label={fmt(copy.editor.edgeMenu, { from: source, to: target })}
                 data-testid="workflow-edge-condition"
               >{data?.label ?? when}</Button>
@@ -94,7 +94,7 @@
       <Popover.Root bind:open={inserting}>
         <Popover.Trigger>
           {#snippet child({ props })}
-            <Button {...props} variant="outline" size="icon-xs" class="bg-background rounded-full pointer-coarse:size-9" aria-label={copy.editor.insertHere} data-testid="workflow-edge-insert">
+            <Button {...props} variant="outline" size="icon-xs" class="bg-background tap-area rounded-full pointer-coarse:size-9" aria-label={copy.editor.insertHere} data-testid="workflow-edge-insert">
               <PlusIcon class="size-3" aria-hidden="true" />
             </Button>
           {/snippet}

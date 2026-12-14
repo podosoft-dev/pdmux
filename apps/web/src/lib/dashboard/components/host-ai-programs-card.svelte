@@ -139,7 +139,7 @@
             </div>
             <Input
               id={`ai-account-${row.id}`}
-              class="min-w-0"
+              class="tap-target min-w-0"
               value={draft[row.id] ?? ""}
               maxlength={ACCOUNT_LABEL_MAX}
               placeholder={i18n.t.dash.aiPrograms.accountPlaceholder}
@@ -157,7 +157,7 @@
       </ul>
       {#if canManage}
         <div class="flex justify-end">
-          <Button type="submit" variant="outline" size="sm" disabled={!dirty || saving} data-testid="host-ai-accounts-save">{i18n.t.dash.aiPrograms.save}</Button>
+          <Button class="tap-target" type="submit" variant="outline" size="sm" disabled={!dirty || saving} data-testid="host-ai-accounts-save">{i18n.t.dash.aiPrograms.save}</Button>
         </div>
       {/if}
     </form>

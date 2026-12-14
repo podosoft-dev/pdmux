@@ -207,10 +207,10 @@
     <p class="text-muted-foreground text-xs">{fmt(i18n.t.dash.mcpTokens.createdEnvHint, { envVar: ENV_VAR })}</p>
     <p class="text-muted-foreground text-xs">{i18n.t.dash.mcpTokens.createdReach}</p>
     <div class="flex justify-end gap-2">
-      <Button variant="outline" onclick={() => copy(revealed?.token ?? "", "token")} data-testid="mcp-token-copy">
+      <Button class="tap-target" variant="outline" onclick={() => copy(revealed?.token ?? "", "token")} data-testid="mcp-token-copy">
         {copied === "token" ? i18n.t.dash.tokens.copied : i18n.t.dash.mcpTokens.copyToken}
       </Button>
-      <Button onclick={() => (revealed = null)} data-testid="mcp-token-close">{i18n.t.dash.tokens.close}</Button>
+      <Button class="tap-target" onclick={() => (revealed = null)} data-testid="mcp-token-close">{i18n.t.dash.tokens.close}</Button>
     </div>
   </div>
   {/if}
@@ -228,7 +228,7 @@
       <pre class="bg-muted rounded-md p-3 text-xs break-all whitespace-pre-wrap" data-testid="mcp-token-config">{codexConfig}</pre>
       <pre class="bg-muted rounded-md p-3 text-xs break-all whitespace-pre-wrap" data-testid="mcp-token-config-claude">{claudeConfig}</pre>
       <div>
-        <Button variant="outline" size="sm" onclick={() => copy(codexConfig, "config")}>
+        <Button class="tap-target" variant="outline" size="sm" onclick={() => copy(codexConfig, "config")}>
           {copied === "config" ? i18n.t.dash.tokens.copied : i18n.t.dash.mcpTokens.copyConfig}
         </Button>
       </div>
@@ -244,12 +244,12 @@
         <div class="grid gap-3 sm:grid-cols-3">
           <div class="flex flex-col gap-1.5">
             <div class="flex items-center sm:min-h-6 sm:pointer-coarse:min-h-11"><Label for="token-label">{i18n.t.dash.mcpTokens.labelField}</Label></div>
-            <Input id="token-label" bind:value={label} maxlength={64} placeholder="my laptop" required />
+            <Input class="tap-target" id="token-label" bind:value={label} maxlength={64} placeholder="my laptop" required />
           </div>
           <div class="flex flex-col gap-1.5">
             <div class="flex items-center sm:min-h-6 sm:pointer-coarse:min-h-11"><Label for="token-expiry">{i18n.t.dash.mcpTokens.expiryField}</Label></div>
             <Select.Root type="single" bind:value={expiryDays}>
-              <Select.Trigger id="token-expiry" class="w-full" data-testid="mcp-token-expiry">
+              <Select.Trigger id="token-expiry" class="tap-target w-full" data-testid="mcp-token-expiry">
                 {fmt(i18n.t.dash.mcpTokens.days, { days: expiryDays })}
               </Select.Trigger>
               <Select.Content>
@@ -276,7 +276,7 @@
                  than absent, so the permission model stays legible from inside the
                  list. What a closed select cannot show is said below it. -->
             <Select.Root type="single" bind:value={tier}>
-              <Select.Trigger id="token-tier" class="w-full" data-testid="mcp-token-tier">
+              <Select.Trigger id="token-tier" class="tap-target w-full" data-testid="mcp-token-tier">
                 {i18n.t.dash.mcpTokens.tier[tier].name}
               </Select.Trigger>
               <Select.Content>
@@ -302,7 +302,7 @@
           <!-- Disabled while the policy is still loading: the tier defaults to `operate`, and
                submitting before the ceiling is known would ask for a tier the server then
                refuses. The server is still the authority; this only stops the pointless 403. -->
-          <Button
+          <Button class="tap-target"
             type="submit"
             disabled={loading || busy || policy === null || label.trim().length === 0}
             data-testid="mcp-token-create">
@@ -340,7 +340,7 @@
             <Table.Cell class="text-muted-foreground">{token.expiresAt.slice(0, 10)}</Table.Cell>
             <Table.Cell>
               {#if !token.revokedAt}
-                <Button variant="ghost" size="sm" onclick={() => revoke(token.id)} data-testid={`mcp-token-revoke-${token.id}`}>
+                <Button class="tap-target" variant="ghost" size="sm" onclick={() => revoke(token.id)} data-testid={`mcp-token-revoke-${token.id}`}>
                   {i18n.t.dash.mcpTokens.revoke}
                 </Button>
               {/if}
