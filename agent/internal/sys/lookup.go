@@ -92,3 +92,34 @@ func ResolveBinary(bin string, home string) string {
 	}
 	return bin
 }
+
+// ResolveBinaryIn is ResolveBinary against a given PATH first: the first executable
+// of that name in an absolute directory of `path`, then exactly what ResolveBinary
+// does. An empty `path` is ResolveBinary. Relative and empty entries are skipped,
+// since they would mean this service's working directory.
+func ResolveBinaryIn(bin string, path string, home string) string {
+	if bin == "" || path == "" || filepath.IsAbs(bin) || filepath.Dir(bin) != "." {
+		return ResolveBinary(bin, home)
+	}
+	for _, dir := range filepath.SplitList(path) {
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		if candidate := filepath.Join(dir, bin); isExecutableFile(candidate) {
+			return candidate
+		}
+	}
+	return ResolveBinary(bin, home)
+}
+
+// EnvWithPath is env with PATH set to path, the other entries kept in order.
+func EnvWithPath(env []string, path string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if len(entry) >= 5 && entry[:5] == "PATH=" {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, "PATH="+path)
+}

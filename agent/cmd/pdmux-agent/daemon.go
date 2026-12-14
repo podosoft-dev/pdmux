@@ -71,6 +71,11 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 		Programs: func(ctx context.Context) protocol.AiPrograms {
 			return activity.FindInstalled(ctx, activity.Builtin(), activity.InstallOptions{})
 		},
+		// What `host.exec` children see as PATH: the account's login shell's.
+		LoginPath: func(ctx context.Context) string {
+			path, _ := activity.ServiceLoginPath(ctx)
+			return path
+		},
 	})
 	updater.SetPanes(daemon.TerminalPanes)
 	return daemon.Run(ctx)

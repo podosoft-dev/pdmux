@@ -184,6 +184,10 @@ type Options struct {
 	// ProgramsInterval is how often Programs runs again; zero is
 	// DefaultProgramsInterval.
 	ProgramsInterval time.Duration
+	// LoginPath reads the PATH of the service account's login shell, once, when Run
+	// starts; `host.exec` children then resolve and run with it. nil, or an empty
+	// answer, leaves commands exactly as they were: the service's own PATH.
+	LoginPath func(context.Context) string
 }
 
 // Agent owns the one connection and everything that reports over it.
@@ -222,6 +226,11 @@ type Agent struct {
 	// execSlots bounds concurrent commands; see exec.go for why this is a
 	// semaphore rather than the single flag the other passes use.
 	execSlots chan struct{}
+	// execPath is the login PATH exec children get; execPathReady closes once
+	// it is read (or known to be absent). See exec.go.
+	loginPathFn   func(context.Context) string
+	execPath      string
+	execPathReady chan struct{}
 	// dispatch* run `dispatch` frames; see dispatch.go.
 	dispatchSlots chan struct{}
 	dispatchLocks sessionLocks
@@ -323,6 +332,8 @@ func New(options Options) *Agent {
 		heartbeatReset:   make(chan time.Duration, 1),
 		gitReset:         make(chan time.Duration, 1),
 		execSlots:        make(chan struct{}, execSlots),
+		loginPathFn:      options.LoginPath,
+		execPathReady:    make(chan struct{}),
 		dispatchSlots:    make(chan struct{}, dispatchSlots),
 		dispatchOff:      options.DispatchOff,
 		activity:         options.Activity,
@@ -475,6 +486,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	a.ctx = ctx
+	go a.readLoginPath(ctx)
 
 	// Two loops, not one. A git pass costs seconds on a large checkout and a
 	// heartbeat is due every five, so a shared timer would make the cheap

@@ -1313,6 +1313,57 @@ func TestExec(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAGENT-171] runs a command with the login shell's PATH, and without one changes nothing", func(t *testing.T) {
+		loginDir := t.TempDir()
+		tool := filepath.Join(loginDir, "pdmux-login-only-tool")
+		if err := os.WriteFile(tool, []byte("#!/bin/sh\necho from-login\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// A script resolved through its shebang, as `#!/usr/bin/env node` is.
+		script := filepath.Join(t.TempDir(), "cli")
+		if err := os.WriteFile(script, []byte("#!/usr/bin/env pdmux-login-only-tool\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		exec := func(h *harness, id string, name string, args ...string) protocol.ExecResult {
+			t.Helper()
+			before := len(framesOf[*protocol.ExecResultFrame](h))
+			command := protocol.NewAgentExec()
+			command.CommandID = id
+			command.Command = name
+			command.Args = append([]string{}, args...)
+			command.TimeoutMs = 10_000
+			h.session.send(&protocol.ExecFrame{Exec: command})
+			waitUntil(t, "the result to come back", func() bool { return len(framesOf[*protocol.ExecResultFrame](h)) == before+1 })
+			return framesOf[*protocol.ExecResultFrame](h)[before].Result
+		}
+
+		h := start(t, func(o *Options) {
+			o.LoginPath = func(context.Context) string { return loginDir + string(os.PathListSeparator) + "/usr/bin:/bin" }
+		})
+		h.welcome(nil)
+		waitUntil(t, "the welcome to be adopted", func() bool { return h.agent.HostID() == testHostID })
+		if got := exec(h, "00000000-0000-4000-8000-0000000000e1", "pdmux-login-only-tool"); got.Stdout != "from-login\n" || got.Code != nil {
+			t.Fatalf("the command was not found on the login PATH: %+v", got)
+		}
+		if got := exec(h, "00000000-0000-4000-8000-0000000000e2", script); got.Stdout != "from-login\n" || got.ExitCode != 0 {
+			t.Fatalf("the shebang interpreter was not found on the login PATH: %+v", got)
+		}
+		if got := exec(h, "00000000-0000-4000-8000-0000000000e3", "sh", "-c", "printf %s \"$PATH\""); !strings.HasPrefix(got.Stdout, loginDir+string(os.PathListSeparator)) {
+			t.Fatalf("the child's PATH = %q, want the login PATH", got.Stdout)
+		}
+
+		// No login PATH: the child keeps the service's environment, and the tool is not found.
+		plain := start(t, nil)
+		plain.welcome(nil)
+		waitUntil(t, "the welcome to be adopted", func() bool { return plain.agent.HostID() == testHostID })
+		if got := exec(plain, "00000000-0000-4000-8000-0000000000e4", "sh", "-c", "printf %s \"$PATH\""); got.Stdout != os.Getenv("PATH") {
+			t.Fatalf("without a login PATH the child's PATH = %q, want the service's %q", got.Stdout, os.Getenv("PATH"))
+		}
+		if got := exec(plain, "00000000-0000-4000-8000-0000000000e5", "pdmux-login-only-tool"); got.Code == nil || *got.Code != "COMMAND_NOT_FOUND" {
+			t.Fatalf("without a login PATH the tool was found: %+v", got)
+		}
+	})
+
 	t.Run("[TC-PDMCP-111] keeps the start and the end of a long output, and says it was cut", func(t *testing.T) {
 		h := start(t, nil)
 		h.welcome(nil)

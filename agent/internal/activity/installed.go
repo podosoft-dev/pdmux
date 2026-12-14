@@ -248,3 +248,12 @@ func envValue(env []string, name string) string {
 	}
 	return ""
 }
+
+// ServiceLoginPath is PATH as the login shell of the account this service runs
+// as sets it up, read the way FindInstalled reads it. ok is false when the shell
+// did not answer or answered nothing.
+func ServiceLoginPath(ctx context.Context) (string, bool) {
+	env := withoutTerminal(sys.ChildEnv())
+	path, ok := LoginShellPath(ctx, LoginShell(env), env)
+	return path, ok && path != ""
+}

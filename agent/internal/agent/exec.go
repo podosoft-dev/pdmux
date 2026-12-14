@@ -15,6 +15,8 @@ package agent
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -75,12 +77,19 @@ func (a *Agent) handleExec(ctx context.Context, command protocol.AgentExec) {
 	 * Additive: an absolute path is returned untouched, a PATH hit wins first, and a
 	 * genuinely missing binary comes back unchanged and still fails as COMMAND_NOT_FOUND.
 	 */
-	binary := sys.ResolveBinary(command.Command, "")
+	loginPath := a.waitLoginPath(ctx)
+	binary := sys.ResolveBinaryIn(command.Command, loginPath, "")
 	options := sys.Options{
 		TimeoutMs: command.TimeoutMs,
 		Dir:       cwd,
 		MaxOutput: execOutputMax,
 		KeepTail:  true,
+	}
+	if loginPath != "" {
+		// ⚠ THE SERVICE'S ENVIRONMENT WITH ONLY PATH REPLACED. A CLI whose shebang is
+		// `#!/usr/bin/env node` finds its interpreter through the child's PATH, and the
+		// service's is the distro's. No shell is involved: this is an environment entry.
+		options.Env = sys.EnvWithPath(os.Environ(), loginPath)
 	}
 	if command.Stdin != nil {
 		// Written to the process's standard input, which is then closed. ⚠ NEVER
@@ -143,4 +152,36 @@ func clipOutput(text string) (string, bool) {
 		return text, false
 	}
 	return text[:execOutputMax], true
+}
+
+// loginPathWait bounds how long a command waits for the login PATH to be read at
+// start; past it the command runs as it always did.
+const loginPathWait = 15 * time.Second
+
+// readLoginPath reads the account's login PATH once, when the agent starts. Never
+// fatal: a shell that fails, hangs or answers nothing leaves execPath empty and
+// commands run with the service's own PATH.
+func (a *Agent) readLoginPath(ctx context.Context) {
+	defer close(a.execPathReady)
+	if a.loginPathFn == nil {
+		return
+	}
+	a.execPath = strings.TrimSpace(a.loginPathFn(ctx))
+	if a.execPath == "" {
+		a.logger.Info("The login shell gave no PATH; commands keep the service's")
+		return
+	}
+	a.logger.Info("Read the login shell's PATH for commands",
+		log.F("entries", len(filepath.SplitList(a.execPath))))
+}
+
+// waitLoginPath is the login PATH, "" when there is none or it is not ready in time.
+func (a *Agent) waitLoginPath(ctx context.Context) string {
+	select {
+	case <-a.execPathReady:
+		return a.execPath
+	case <-ctx.Done():
+	case <-time.After(loginPathWait):
+	}
+	return ""
 }

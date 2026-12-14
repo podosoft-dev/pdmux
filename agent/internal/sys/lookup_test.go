@@ -3,6 +3,7 @@ package sys
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -79,6 +80,29 @@ func TestWhich(t *testing.T) {
 
 		if _, found := Which(name); found {
 			t.Fatal("a directory was accepted as an executable")
+		}
+	})
+}
+
+func TestResolveBinaryIn(t *testing.T) {
+	t.Run("[TC-PDAGENT-171] finds a binary on the given PATH first, and falls back to ResolveBinary", func(t *testing.T) {
+		dir := t.TempDir()
+		tool := filepath.Join(dir, "pdmux-only-here")
+		if err := os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := ResolveBinaryIn("pdmux-only-here", "relative:"+dir, ""); got != tool {
+			t.Fatalf("got %q, want %q", got, tool)
+		}
+		if got := ResolveBinaryIn("pdmux-only-here", "", ""); got != "pdmux-only-here" {
+			t.Fatalf("empty PATH: got %q, want the name unchanged", got)
+		}
+		if got := ResolveBinaryIn("/bin/sh", dir, ""); got != "/bin/sh" {
+			t.Fatalf("an absolute path was changed: %q", got)
+		}
+		env := EnvWithPath([]string{"A=1", "PATH=/old", "B=2"}, "/new")
+		if strings.Join(env, ",") != "A=1,B=2,PATH=/new" {
+			t.Fatalf("env = %v", env)
 		}
 	})
 }
