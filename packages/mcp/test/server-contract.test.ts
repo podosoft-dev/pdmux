@@ -1311,3 +1311,27 @@ describe("[TC-PDMCP-133] the workflow tools tell an AI about agent.task", () => 
     }
   });
 });
+
+describe("[TC-PDMCP-124] the issue steps are described to a model before it writes them", () => {
+  it("[TC-PDMCP-124] workflow_create describes issue.get, its caps and the assignee of issue.update", async () => {
+    const { client } = await connectFleet("operate");
+    const create = (await client.listTools()).tools.find((tool) => tool.name === "workflow_create");
+    const definition = JSON.stringify((create?.inputSchema.properties as Record<string, unknown>).definition);
+    expect(definition).toMatch(/issue\.get \(issue such as/);
+    expect(definition).toMatch(/comments 0 to 50, default 10/);
+    expect(definition).toMatch(/cut at 32,000 characters and a comment at 8,000/);
+    expect(definition).toMatch(/nothing is downloaded/);
+    expect(definition).toMatch(/may hold a secret and is kept off audits and notices/);
+    expect(definition).toMatch(/assignee as a GitHub login.*@me for the connection's own account/);
+  });
+
+  it("[TC-PDMCP-125] the connection tools name issue.get among the steps a tracker connection serves", async () => {
+    const { client } = await connectFleet("admin");
+    const tools = (await client.listTools()).tools;
+    for (const name of ["http_connection_create", "http_connection_update"]) {
+      const kind = (tools.find((tool) => tool.name === name)?.inputSchema.properties as Record<string, { description?: string }>).kind;
+      expect(kind?.description, name).toMatch(/issue\.find, issue\.get and issue\.update/);
+    }
+    expect(tools.find((tool) => tool.name === "http_connections_list")?.description).toMatch(/issue\.find, issue\.get and issue\.update/);
+  });
+});

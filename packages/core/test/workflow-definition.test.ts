@@ -277,6 +277,53 @@ describe('event triggers and HTTP requests', () => {
 	});
 });
 
+describe('issue.get and the assignee of issue.update', () => {
+	function flow(steps: Record<string, unknown>[]): Record<string, unknown> {
+		return {
+			schema: WORKFLOW_SCHEMA,
+			name: 'Read an issue',
+			inputs: [],
+			nodes: [{ id: 'start', type: 'trigger.manual', config: {}, position: at }, ...steps.map((step) => ({ position: at, ...step }))],
+			edges: steps.map((step, index) => ({ id: `e${index}`, from: index === 0 ? 'start' : String(steps[index - 1]?.id), to: String(step.id), when: 'success' })),
+		};
+	}
+	const codes = (value: unknown): string[] => issuesOf(value).map((issue) => `${issue.code} ${issue.path}`);
+	const get = (config: Record<string, unknown>) => flow([{ id: 'read', type: 'issue.get', config }]);
+	const update = (config: Record<string, unknown>) => flow([{ id: 'up', type: 'issue.update', config }]);
+
+	it('[TC-PDFLOW-117] issue.get takes a connection, an issue key template, a comment count of 0 to 50 and a yes or no for attachments', () => {
+		expect(parseWorkflow(get({ connection: 'github', issue: 'acme/app#5' })).ok).toBe(true);
+		expect(parseWorkflow(get({ connection: 'jira', issue: '{{ trigger.body.key }}', comments: 50, attachments: true })).ok).toBe(true);
+		expect(parseWorkflow(get({ connection: 'jira', issue: 'OPS-1', comments: 0 })).ok).toBe(true);
+		expect(codes(get({ connection: 'github' }))).toEqual(['FIELD_REQUIRED nodes[1].config.issue']);
+		expect(codes(get({ issue: 'OPS-1' }))).toEqual(['FIELD_REQUIRED nodes[1].config.connection']);
+		expect(codes(get({ connection: 'https://api.github.com', issue: 'OPS-1' }))).toEqual(['FIELD_INVALID nodes[1].config.connection']);
+		expect(codes(get({ connection: 'github', issue: 'a#1', comments: 51 }))).toEqual(['FIELD_INVALID nodes[1].config.comments']);
+		expect(codes(get({ connection: 'github', issue: 'a#1', comments: -1 }))).toEqual(['FIELD_INVALID nodes[1].config.comments']);
+		expect(codes(get({ connection: 'github', issue: 'a#1', comments: 2.5 }))).toEqual(['FIELD_INVALID nodes[1].config.comments']);
+		expect(codes(get({ connection: 'github', issue: 'a#1', attachments: 'yes' }))).toEqual(['FIELD_INVALID nodes[1].config.attachments']);
+		expect(codes(get({ connection: 'github', issue: 'a#1', download: true }))).toEqual(['UNKNOWN_FIELD nodes[1].config.download']);
+		expect(codes(get({ connection: 'github', issue: '{{ nodes.later.output.key }}' }))).toEqual(['TEMPLATE_UNKNOWN_NODE nodes[1].config.issue']);
+		// A read has no found or none branch: it either reads the issue or fails.
+		expect(edgeConditions({ type: 'issue.get', config: {} })).toEqual(['success', 'failure']);
+	});
+
+	it('[TC-PDFLOW-118] issue.update takes an assignee as one change, and a definition without one is unchanged', () => {
+		expect(parseWorkflow(update({ connection: 'github', issue: 'acme/app#1', assignee: 'octo' })).ok).toBe(true);
+		expect(parseWorkflow(update({ connection: 'github', issue: 'acme/app#1', assignee: '@me' })).ok).toBe(true);
+		expect(parseWorkflow(update({ connection: 'jira', issue: 'OPS-1', assignee: '712020:0a1b-2c3d' })).ok).toBe(true);
+		expect(parseWorkflow(update({ connection: 'github', issue: 'acme/app#1', assignee: 'octo', comment: 'x' })).ok).toBe(true);
+		// An assignee is a change, so it alone is not an empty update.
+		expect(codes(update({ connection: 'github', issue: 'acme/app#1' }))).toEqual(['ISSUE_UPDATE_EMPTY nodes[1].config']);
+		expect(codes(update({ connection: 'github', issue: 'acme/app#1', assignee: 'two words' }))).toEqual(['FIELD_INVALID nodes[1].config.assignee']);
+		expect(codes(update({ connection: 'github', issue: 'acme/app#1', assignee: '{{ nodes.x.output.a }}' }))).toEqual(['FIELD_INVALID nodes[1].config.assignee']);
+		expect(codes(update({ connection: 'github', issue: 'acme/app#1', assignee: 'x'.repeat(129) }))).toEqual(['FIELD_INVALID nodes[1].config.assignee']);
+		// The updates a definition had before the field existed parse as they did.
+		expect(parseWorkflow(update({ connection: 'github', issue: 'acme/app#1', addLabels: ['a'], removeLabels: ['b'], status: 'closed', comment: 'done' })).ok).toBe(true);
+		expect(codes(update({ connection: 'github', issue: 'acme/app#1', addLabels: ['x'], removeLabels: ['x'] }))).toEqual(['ISSUE_LABEL_CONFLICT nodes[1].config.removeLabels']);
+	});
+});
+
 describe('[TC-PDFLOW-056] agent.start takes plan mode', () => {
 	it('parses permissionMode plan and still refuses a mode nobody knows', () => {
 		const launch = (d: { nodes: Record<string, unknown>[] }): Record<string, unknown> => d.nodes.find((node) => node.id === 'launch')?.config as Record<string, unknown>;

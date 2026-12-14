@@ -100,6 +100,18 @@
   new run of the old run's definition and inputs: the steps that finished before the chosen one
   are carried over with their outputs, and it and what follows run again. The old run is not
   changed. A step that types into a session asks first.
+- Workflows can read an issue in full and assign it. The new `issue.get` step reads one GitHub or
+  Jira issue: the description, the latest comments (default 10, at most 50, oldest first) and,
+  on request, the list of attached files (names and links; nothing is downloaded), with every cut
+  reported in the output. `issue.update` takes an `assignee` (an account, or `@me` for the
+  connection's own), applied between the labels and the status; a tracker that refuses it fails the
+  step with `ISSUE_ASSIGNEE_REFUSED`. A tracker that rate limits the caller is waited for (at most
+  60 seconds a step) and the call is sent once more, then fails with `ISSUE_TRACKER_RATE_LIMITED`
+  instead of `ISSUE_TRACKER_UNAVAILABLE`. ⚠ This changes an existing code: `issue.find` and
+  `issue.update` used to fail a 429 as `ISSUE_TRACKER_UNAVAILABLE`, so a workflow that branches or
+  alerts on that code for a limited tracker must also expect `ISSUE_TRACKER_RATE_LIMITED` (the retry
+  setting treats both alike). The description is read up to 32,000 characters, a comment up to 8,000
+  and all comments up to 64,000. Refs #57, #56.
 - A cancelled run's page lists each session the cancel did not stop (an older session engine, an
   offline host, automated input off, a session another run held, a stop key that went unanswered),
   with its host, a sentence saying the CLI may still be working, and a way to open that terminal.

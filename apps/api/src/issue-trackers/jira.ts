@@ -10,14 +10,26 @@
  *   current status. There is no lookup by name, so the issue's transitions are read and
  *   matched by the transition's name or the status it leads to. An issue already in the
  *   status asked for is left alone, so a retried step does not fail on its own work.
+ * - `issue.get`: the latest comments are read from the comment list, newest first
+ *   (`orderBy=-created`), and put oldest first. Attachments are the issue's own `attachment`
+ *   field; each one's `content` URL is the reference to download with later.
+ * - Assignee: Cloud takes an account id (`{ accountId }`), Data Center a user name
+ *   (`{ name }`), through `PUT /issue/{key}/assignee`; `@me` is read from `/myself`.
+ * - Measured on a Jira Cloud sandbox (2026-12-14, read-only apart from one assignee set and
+ *   restored): the issue GET (`fields=` list above), the comment list with `orderBy=-created`
+ *   (`created` is `2026-12-10T10:00:00.000+0000`), `/myself` (`accountId`) and
+ *   `PUT /issue/{key}/assignee` with `{ accountId }` (204, no body; `null` unassigns) answer as
+ *   the fixtures do. NOT measured: an attachment entry (the sandbox has none), more than one
+ *   comment, and Data Center.
  * - Labels are added and removed with `update` verbs, without reading them first; Jira
  *   refuses a label holding a space.
  */
 import { cutText } from "../common/text-cut";
-import { ISSUE_BODY_MAX, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedIssue } from "@pdmux/core";
+import { ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_BODY_MAX, ISSUE_GET_LIMITS, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { capAttachments, capComments, descriptionOf, type RawComment } from "./issue-detail";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { adfFromText, textFromAdf, wikiFromText } from "./jira-document";
-import { isRecord, stringOf, TrackerFailure, type IssueChange, type IssueQuery, type IssueTrackerClient, type IssueUpdateResult, type TrackerAnswer, type TrackerCall } from "./tracker";
+import { isRecord, refusal, stringOf, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type TrackerAnswer, type TrackerCall } from "./tracker";
 
 const PROJECT_KEY = /^[A-Z][A-Z0-9_]{0,254}$/;
 const FIELDS = ["summary", "description", "labels", "status", "reporter"];
@@ -70,7 +82,68 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
     };
   };
 
+  const commentOf = (item: Record<string, unknown>): RawComment => ({
+    id: String(item.id ?? ""),
+    author: isRecord(item.author) ? stringOf(item.author.displayName) || null : null,
+    createdAt: stringOf(item.created) || null,
+    body: cloud ? textFromAdf(item.body) : stringOf(item.body),
+  });
+
+  const attachmentOf = (item: Record<string, unknown>): TrackedAttachment | null => {
+    const ref = stringOf(item.content);
+    if (ref === "") return null;
+    return {
+      name: stringOf(item.filename) || ref.split("/").pop() || "attachment",
+      size: typeof item.size === "number" ? item.size : null,
+      mediaType: stringOf(item.mimeType) || null,
+      ref,
+      source: "issue",
+      commentId: null,
+    };
+  };
+
   return {
+    async get(key: string, read: IssueRead): Promise<TrackedIssueDetail> {
+      if (!JIRA_ISSUE_KEY_PATTERN.test(key)) throw new TrackerFailure("ISSUE_KEY_INVALID", `${key.slice(0, 120)} is not a Jira issue key (ABC-123)`, "never");
+      const issuePath = `${api}/issue/${encodeURIComponent(key)}`;
+      const fields = [...FIELDS, "assignee", ...(read.attachments ? ["attachment"] : [])];
+      const answer = await request({ method: "GET", path: `${issuePath}?fields=${fields.join(",")}` });
+      if (!isRecord(answer.json)) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "Jira did not answer with an issue", "never", answer.status);
+      const item = answer.json;
+      const issue = issueOf({ ...item, key: stringOf(item.key) || key });
+      const body = isRecord(item.fields) ? item.fields : {};
+      let raw: RawComment[] = [];
+      let total: number | null = null;
+      if (read.comments > 0) {
+        // Newest first, in pages of at most `commentPage`: a Cloud comment is a document several
+        // times the size of its text, and one answer must stay well under what a step reads.
+        const size = Math.min(read.comments, ISSUE_GET_LIMITS.commentPage);
+        while (raw.length < read.comments) {
+          const start = raw.length === 0 ? "" : `&startAt=${raw.length}`;
+          const listed = await request({ method: "GET", path: `${issuePath}/comment?orderBy=-created&maxResults=${size}${start}` });
+          if (!isRecord(listed.json) || !Array.isArray(listed.json.comments)) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "Jira did not answer with a list of comments", "never", listed.status);
+          const got = listed.json.comments.filter(isRecord).map(commentOf);
+          raw = [...raw, ...got];
+          total = typeof listed.json.total === "number" ? listed.json.total : total;
+          if (got.length < size || (total !== null && raw.length >= total)) break;
+        }
+        raw = raw.slice(0, read.comments);
+      }
+      const { comments, omitted } = capComments(raw, read.comments);
+      const found = read.attachments && Array.isArray(body.attachment) ? body.attachment.filter(isRecord).map(attachmentOf).filter((entry): entry is TrackedAttachment => entry !== null) : [];
+      const capped = read.attachments ? capAttachments(found) : null;
+      return {
+        ...issue,
+        ...descriptionOf(cloud ? textFromAdf(body.description) : stringOf(body.description)),
+        assignee: isRecord(body.assignee) ? stringOf(body.assignee.displayName) || null : null,
+        commentCount: total,
+        comments,
+        commentsOmitted: omitted,
+        attachments: capped?.attachments ?? null,
+        attachmentsOmitted: capped?.omitted ?? 0,
+      };
+    },
+
     async find(query: IssueQuery): Promise<TrackedIssue | null> {
       const jql = jiraQuery(query);
       const answer = cloud
@@ -92,6 +165,22 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
       if (change.addLabels.length > 0 || change.removeLabels.length > 0) {
         const labels = [...change.addLabels.map((label) => ({ add: label })), ...change.removeLabels.map((label) => ({ remove: label }))];
         await request({ method: "PUT", path: issuePath, body: { update: { labels } } });
+      }
+      let assignee: string | null = null;
+      if (change.assignee != null) {
+        let who = change.assignee;
+        if (who === ISSUE_ASSIGNEE_SELF) {
+          const me = await request({ method: "GET", path: `${api}/myself` });
+          const mine = isRecord(me.json) ? stringOf(cloud ? me.json.accountId : me.json.name) : "";
+          if (mine === "") throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "Jira did not say which account the connection is", "never", me.status);
+          who = mine;
+        }
+        if (!ISSUE_ASSIGNEE_PATTERN.test(who)) throw new TrackerFailure("ISSUE_ASSIGNEE_INVALID", `An assignee is a Jira ${cloud ? "account id" : "user name"} or @me`, "never");
+        const answer = await request({ method: "PUT", path: `${issuePath}/assignee`, body: cloud ? { accountId: who } : { name: who }, accept: [400] });
+        if (answer.status === 400) {
+          throw new TrackerFailure("ISSUE_ASSIGNEE_REFUSED", `Jira refused ${who} as the assignee${refusal(answer.json) ? `: ${refusal(answer.json)}` : ""}`, "never", 400);
+        }
+        assignee = who;
       }
       let status: IssueUpdateResult["status"] = null;
       if (change.status !== null) {
@@ -124,7 +213,7 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
         const page = browse(key);
         comment = { id, url: page && id ? `${page}?focusedCommentId=${encodeURIComponent(id)}` : null };
       }
-      return { key, url: browse(key), added: [...change.addLabels], removed: [...change.removeLabels], status, comment };
+      return { key, url: browse(key), added: [...change.addLabels], removed: [...change.removeLabels], assignee, status, comment };
     },
   };
 }

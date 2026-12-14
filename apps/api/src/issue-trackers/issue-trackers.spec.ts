@@ -103,6 +103,7 @@ describe("[TC-PDFLOW-034] GitHub: the next issue, labels, status and a comment t
       url: "https://github.com/acme/app/issues/5",
       added: ["done"],
       removed: ["working"],
+      assignee: null,
       status: { from: null, to: "closed", transition: null },
       comment: { id: "77", url: "https://github.com/acme/app/issues/5#issuecomment-77" },
     });
@@ -121,7 +122,7 @@ describe("[TC-PDFLOW-034] GitHub: the next issue, labels, status and a comment t
       [401, "ISSUE_TRACKER_DENIED", "never"],
       [403, "ISSUE_TRACKER_DENIED", "never"],
       [422, "ISSUE_TRACKER_REFUSED", "never"],
-      [429, "ISSUE_TRACKER_UNAVAILABLE", "policy"],
+      [429, "ISSUE_TRACKER_RATE_LIMITED", "policy"],
       [502, "ISSUE_TRACKER_UNAVAILABLE", "policy"],
       [302, "HTTP_REDIRECT_NOT_FOLLOWED", "never"],
     ];
@@ -197,6 +198,7 @@ describe("[TC-PDFLOW-035] Jira: JQL, Atlassian documents and transitions by name
       url: "https://acme.atlassian.net/browse/OPS-7",
       added: ["pdmux-done"],
       removed: ["pdmux-working"],
+      assignee: null,
       status: { from: "In Progress", to: "Done", transition: "Resolve" },
       comment: { id: "10001", url: "https://acme.atlassian.net/browse/OPS-7?focusedCommentId=10001" },
     });

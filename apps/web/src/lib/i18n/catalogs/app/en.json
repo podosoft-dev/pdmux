@@ -2027,6 +2027,9 @@
     "fieldHints": {
       "keepFree": "Counts only sessions that allow automated input and are free right now. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. Sessions that do not allow automated input are never picked and never counted.",
       "readOnly": "A run that did nothing but this step sends no started or succeeded notice. A failure still notifies.",
+      "assignee": "Replaces whoever the issue is assigned to. GitHub: a login. Jira Cloud: an account ID. Jira Data Center: a user name. @me is the account the connection signs in as. The step fails if the tracker will not assign that account.",
+      "comments": "Reads this many of the latest comments, oldest first. Empty reads 10; the most is 50. A comment is cut at 8,000 characters and all of them together at 64,000.",
+      "attachments": "Lists the names and links of the attached files. Nothing is downloaded. GitHub has no list: these are the uploaded files linked in the description and the comments.",
       "choices": "The coding CLI answers with one of these IDs; each ID is a branch you connect to a next step. An ID is lowercase letters, digits and dashes. The label is what the graph shows; left empty, it shows the ID.",
       "timeLimitMinutes": "When nobody answers in time, the run goes on along the “When time runs out” branch, without an answer and without granting anything. Leave it empty to wait up to seven days and then fail.",
       "remindAfterMinutes": "Sends the approval's notice again to the same people, with the same buttons, while nobody has answered.",
@@ -2087,6 +2090,9 @@
       "jql": "More JQL (Jira)",
       "order": "Order",
       "issue": "Issue",
+      "assignee": "Assignee",
+      "comments": "Comments to read",
+      "attachments": "List attached files",
       "addLabels": "Add labels",
       "removeLabels": "Remove labels",
       "status": "Status",
@@ -2280,9 +2286,13 @@
         "label": "Find issue",
         "description": "Takes the next open GitHub or Jira issue that matches, through a tracker connection. Continues when found or when there is none."
       },
+      "issue.get": {
+        "label": "Read issue",
+        "description": "Reads one GitHub or Jira issue in full through a tracker connection: its description, the latest comments and, if you ask, the list of attached files. Long text is cut and says so."
+      },
       "issue.update": {
         "label": "Update issue",
-        "description": "Adds and removes labels, changes the status and leaves a comment on one issue, in that order."
+        "description": "Adds and removes labels, sets the assignee, changes the status and leaves a comment on one issue, in that order."
       },
       "agent.judge": {
         "label": "Ask an AI to decide",
@@ -2335,7 +2345,7 @@
       "PROGRAM_PERMISSION_UNSUPPORTED": "This program has no such permission mode.",
       "EVENT_PROGRAM_UNSUPPORTED": "This event is not about a program; remove the program.",
       "HTTP_BODY_NOT_ALLOWED": "A GET request sends no body.",
-      "ISSUE_UPDATE_EMPTY": "Say what to change: a comment, labels or a status.",
+      "ISSUE_UPDATE_EMPTY": "Say what to change: a comment, labels, an assignee or a status.",
       "ISSUE_LABEL_CONFLICT": "A label is both added and removed.",
       "ISSUE_QUERY_ORDER": "Leave ORDER BY out; the order field sets it.",
       "ANSWER_CHOICE_AND_KEYS": "Give an option number or keys, not both.",

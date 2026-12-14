@@ -564,7 +564,7 @@ connection also takes `deployment` (`cloud` or `datacenter`) and, behind Atlassi
 `siteUrl`; the tracker kinds need every method their issue steps use
 (`CONNECTION_METHODS_TRACKER`). An update that moves a connection off `jira` drops the Jira
 settings with it. `http_connections_list` reports each connection's kind, so a model building
-an `issue.find` or `issue.update` step can pick a tracker connection by name.
+an `issue.find`, `issue.get` or `issue.update` step can pick a tracker connection by name.
 
 **`mcpEnabled` cannot be turned off from here** (`MCP_FLAG_LOCKED`). A key that turns MCP off
 loses the surface it would need to turn it back on, and so does every other key. A person

@@ -12,6 +12,7 @@ import {
   insertBetween,
   issueField,
   NODE_HEIGHT,
+  NODE_TYPE_ORDER,
   nextCondition,
   removeNodes,
   setEdgeCondition,
@@ -333,6 +334,86 @@ describe("[TC-PDFLOW-037] the issue steps in the editor", () => {
       for (const code of ["CONNECTION_KIND_INVALID", "CONNECTION_METHODS_TRACKER", "CONNECTION_DEPLOYMENT_REQUIRED", "CONNECTION_SITE_URL_INVALID", "CONNECTION_SETTING_UNUSED"]) expect((connections.errors as Record<string, string>)[code], code).toBeTruthy();
       expect([connections.kinds.github, connections.kinds.jira, connections.deployments.cloud, connections.deployments.datacenter].every(Boolean)).toBe(true);
     }
+  });
+});
+
+describe("issue.get and the assignee in the editor", () => {
+  it("[TC-PDWEB-161] offers the read node in the issues group of the add menu, with its own icon", () => {
+    expect(NODE_TYPE_ORDER).toContain("issue.get");
+    expect(paletteGroup("issue.get")).toBe("issues");
+    expect(NODE_ICONS["issue.get"]).toBeDefined();
+    expect(NODE_ICONS["issue.get"]).not.toBe(NODE_ICONS["issue.find"]);
+    expect(NODE_ICONS["issue.get"]).not.toBe(NODE_ICONS["issue.update"]);
+  });
+
+  it("[TC-PDWEB-162] its form picks a connection, takes the issue as a template, a count and a switch; update gains a one-line assignee", () => {
+    const get = Object.fromEntries(nodeFields("issue.get").map((spec) => [spec.name, spec.widget]));
+    expect(get).toEqual({ connection: "connection", issue: "text", comments: "number", attachments: "switch" });
+    const update = Object.fromEntries(nodeFields("issue.update").map((spec) => [spec.name, spec.widget]));
+    expect(update).toMatchObject({ assignee: "text", addLabels: "tags", status: "text", comment: "textarea" });
+    // The form keeps the order the server applies the changes in: labels, assignee, status, comment.
+    const order = nodeFields("issue.update").map((spec) => spec.name);
+    expect(order.indexOf("removeLabels")).toBeLessThan(order.indexOf("assignee"));
+    expect(order.indexOf("assignee")).toBeLessThan(order.indexOf("status"));
+    expect(order.indexOf("status")).toBeLessThan(order.indexOf("comment"));
+  });
+
+  it("[TC-PDWEB-163] a card says which issue is read and who it is assigned to", () => {
+    const node = { id: "read", type: "issue.get", config: { connection: "jira", issue: "{{ nodes.find.output.key }}" }, position: at };
+    expect(nodeSummary(node, english.workflows, "en")).toBe("jira · {{ nodes.find.output.key }}");
+    const update = { id: "up", type: "issue.update", config: { connection: "github", issue: "o/r#1" }, position: at };
+    expect(nodeSummary({ ...update, config: { ...update.config, assignee: "octo", status: "closed" } }, english.workflows, "en")).toBe("@octo → closed");
+    expect(nodeSummary({ ...update, config: { ...update.config, assignee: "@me", addLabels: ["working"] } }, english.workflows, "en")).toBe("+working @me");
+  });
+
+  it("[TC-PDWEB-164] a new read node asks for what it needs, and an update with only an assignee is a whole update", () => {
+    const definition = addNode(base(), "issue.get", { position: at, after: "release" }).definition;
+    const node = definition.nodes.at(-1)!;
+    expect(node.config).toEqual({});
+    const parsed = parseWorkflow(definition);
+    const fields = parsed.ok ? [] : (indexIssues(parsed.issues).byNode.get(node.id) ?? []).map((issue) => [issue.code, issueField(issue)]);
+    expect(fields).toEqual(expect.arrayContaining([["FIELD_REQUIRED", "connection"], ["FIELD_REQUIRED", "issue"]]));
+    const only = addNode(base(), "issue.update", { position: at, after: "release" }).definition;
+    const withAssignee = { ...only, nodes: only.nodes.map((entry) => (entry.id === only.nodes.at(-1)!.id ? { ...entry, config: { connection: "github", issue: "o/r#1", assignee: "@me" } } : entry)) };
+    const result = parseWorkflow(withAssignee);
+    expect(result.ok ? [] : result.issues.filter((issue) => issue.code === "ISSUE_UPDATE_EMPTY")).toEqual([]);
+  });
+
+  it("[TC-PDWEB-165] every new word exists in English and Korean, and the Korean joins no words with a middle dot", () => {
+    for (const catalog of [english, korean]) {
+      const words = catalog.workflows;
+      expect((words.nodeTypes as Record<string, { label: string; description: string }>)["issue.get"]?.label).toBeTruthy();
+      expect((words.nodeTypes as Record<string, { label: string; description: string }>)["issue.get"]?.description).toBeTruthy();
+      for (const field of ["assignee", "comments", "attachments"]) {
+        expect((words.fields as Record<string, string>)[field], `fields.${field}`).toBeTruthy();
+        expect((words.fieldHints as Record<string, string>)[field], `fieldHints.${field}`).toBeTruthy();
+      }
+      expect(words.issues.ISSUE_UPDATE_EMPTY).toBeTruthy();
+    }
+    expect(korean.workflows.nodeTypes["issue.get"].label).not.toBe(english.workflows.nodeTypes["issue.get"].label);
+    expect(korean.workflows.issues.ISSUE_UPDATE_EMPTY).not.toBe(english.workflows.issues.ISSUE_UPDATE_EMPTY);
+    const koreanWords = [korean.workflows.nodeTypes["issue.get"].description, korean.workflows.nodeTypes["issue.update"].description, korean.workflows.fields.assignee, korean.workflows.fieldHints.assignee, korean.workflows.fieldHints.comments, korean.workflows.fieldHints.attachments, korean.workflows.issues.ISSUE_UPDATE_EMPTY].join(" ");
+    expect(koreanWords).not.toContain("\u00b7");
+    // The caps the hint states are the ones the server applies.
+    expect(english.workflows.fieldHints.comments).toContain("most is 50");
+    expect(english.workflows.fieldHints.comments).toContain("8,000");
+  });
+
+  it("[TC-PDWEB-166] a workflow with the read node and an assignee survives export and import unchanged", () => {
+    const original = {
+      schema: WORKFLOW_SCHEMA,
+      name: "Read then assign",
+      inputs: [],
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {}, position: at },
+        { id: "read", type: "issue.get", config: { connection: "github", issue: "o/r#1", comments: 20, attachments: true }, position: at },
+        { id: "claim", type: "issue.update", config: { connection: "github", issue: "{{ nodes.read.output.key }}", assignee: "@me" }, position: at },
+      ],
+      edges: [{ id: "e0", from: "start", to: "read", when: "success" }, { id: "e1", from: "read", to: "claim", when: "success" }],
+    };
+    const imported = parseWorkflow(JSON.parse(JSON.stringify(original)) as unknown);
+    expect(imported.ok).toBe(true);
+    expect(imported.ok ? imported.definition : null).toMatchObject({ nodes: original.nodes });
   });
 });
 

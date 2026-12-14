@@ -11,9 +11,11 @@
  * edge condition changes what the workflow does.
  */
 import {
+	ISSUE_ASSIGNEE_PATTERN,
 	ISSUE_AUTHOR_PATTERN,
 	ISSUE_COMMENT_MAX,
 	ISSUE_FIND_ORDERS,
+	ISSUE_GET_LIMITS,
 	ISSUE_LABEL_LIMITS,
 	ISSUE_LABEL_PATTERN,
 	ISSUE_PROJECT_PATTERN,
@@ -593,6 +595,22 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		// `success` is followed either way; `found` and `none` tell the two apart.
 		branches: () => ['found', 'none'],
 	},
+	// Reads one issue in full: description, the latest comments and the attachment list.
+	// ⚠ What it returns is the tracker's own text and may hold a secret: the engine keeps it
+	// on the step like a command's output and never logs, audits or announces it.
+	'issue.get': {
+		trigger: false,
+		session: false,
+		fields: {
+			connection: { kind: 'string', required: true, maxLength: 48, pattern: CONNECTION_NAME_PATTERN },
+			/** The key `issue.find` gave: `owner/repo#123` or `ABC-123`. */
+			issue: { kind: 'template', required: true, maxLength: 300 },
+			/** How many of the latest comments; 0 reads none. Default `ISSUE_GET_LIMITS.comments.default`. */
+			comments: { kind: 'number', min: 0, max: ISSUE_GET_LIMITS.comments.max },
+			/** List the attachments (default: no). */
+			attachments: { kind: 'boolean' },
+		},
+	},
 	'issue.update': {
 		trigger: false,
 		session: false,
@@ -602,6 +620,12 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			issue: { kind: 'template', required: true, maxLength: 300 },
 			addLabels: { kind: 'strings', maxLength: ISSUE_LABEL_LIMITS.labels, pattern: ISSUE_LABEL_PATTERN },
 			removeLabels: { kind: 'strings', maxLength: ISSUE_LABEL_LIMITS.labels, pattern: ISSUE_LABEL_PATTERN },
+			/**
+			 * Who the issue is assigned to, replacing the assignee: a GitHub login, a Jira Cloud
+			 * account id or a Data Center user name, or `@me` for the connection's own account.
+			 * Plain text, not a template.
+			 */
+			assignee: { kind: 'string', maxLength: 128, pattern: ISSUE_ASSIGNEE_PATTERN },
 			/** GitHub: `open`, `closed` or `closed:not_planned`. Jira: a transition's name or the status it leads to. */
 			status: { kind: 'string', maxLength: 100, pattern: ISSUE_STATUS_PATTERN },
 			/** Markdown for GitHub; for Jira, paragraphs and ``` blocks become the tracker's own. */
@@ -1792,8 +1816,8 @@ function issueUpdateIssues(config: Record<string, unknown>, path: string, at: { 
 	const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
 	const added = list(config.addLabels);
 	const removed = new Set(list(config.removeLabels));
-	const changes = typeof config.comment === 'string' || typeof config.status === 'string' || added.length > 0 || removed.size > 0;
-	if (!changes) issues.add(path, 'ISSUE_UPDATE_EMPTY', 'Say what to change: a comment, labels or a status', at);
+	const changes = typeof config.comment === 'string' || typeof config.status === 'string' || typeof config.assignee === 'string' || added.length > 0 || removed.size > 0;
+	if (!changes) issues.add(path, 'ISSUE_UPDATE_EMPTY', 'Say what to change: a comment, labels, an assignee or a status', at);
 	if (added.some((label) => removed.has(label))) issues.add(`${path}.removeLabels`, 'ISSUE_LABEL_CONFLICT', 'A label is both added and removed', at);
 }
 

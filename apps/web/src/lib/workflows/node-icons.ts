@@ -20,6 +20,7 @@ import TerminalIcon from "@lucide/svelte/icons/terminal";
 import TimerIcon from "@lucide/svelte/icons/timer";
 import UserCheckIcon from "@lucide/svelte/icons/user-check";
 import WebhookIcon from "@lucide/svelte/icons/webhook";
+import FileSearchIcon from "@lucide/svelte/icons/file-search";
 import SearchCheckIcon from "@lucide/svelte/icons/search-check";
 import TicketCheckIcon from "@lucide/svelte/icons/ticket-check";
 import ZapIcon from "@lucide/svelte/icons/zap";
@@ -50,6 +51,7 @@ export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   delay: TimerIcon,
   "http.request": GlobeIcon,
   "issue.find": SearchCheckIcon,
+  "issue.get": FileSearchIcon,
   "issue.update": TicketCheckIcon,
   "cleanup.start": BrushCleaningIcon,
   repeat: RepeatIcon,

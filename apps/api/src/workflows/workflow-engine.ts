@@ -58,6 +58,8 @@ import {
   WORKFLOW_EVENT_SEVERITIES,
   WORKFLOW_TRIGGER_EVENTS,
   asksBeforeNothing,
+  ISSUE_GET_LIMITS,
+  ISSUE_RATE_LIMIT_WAIT_MAX_MS,
 } from "@pdmux/core";
 import type { DispatchKey, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
 
@@ -73,7 +75,7 @@ import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
-import { issueTrackerClient, TrackerFailure, type IssueChange, type IssueQuery, type IssueTrackerClient } from "../issue-trackers";
+import { issueTrackerClient, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient } from "../issue-trackers";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeSubject, ObservedNotice } from "../notifications/notice-subject";
 import type { McpTier } from "../mcp/mcp-tier";
@@ -2052,6 +2054,7 @@ export class WorkflowEngine {
       case "http.request":
         return this.httpRequest(run, node, step);
       case "issue.find":
+      case "issue.get":
       case "issue.update":
         return this.issueStep(run, node, step);
       default:
@@ -3022,7 +3025,12 @@ export class WorkflowEngine {
    * would hold the worker for all of them. The answer is written onto the step and wakes it.
    *
    * ⚠ EVERYTHING A STEP CHANGES IS SAFE TO REPEAT EXCEPT THE COMMENT, so the comment goes
-   * last: a retry after a failed relabel or transition posts it once.
+   * last: a retry after a failed relabel, assignment or transition posts it once.
+   *
+   * ⚠ WHAT `issue.find` AND `issue.get` RETURN IS THE TRACKER'S OWN TEXT (a description,
+   * comments, file names) and may hold a secret. It lives on the step, like a command's
+   * output, and `finishIssue`'s audit entry names ids and codes only. There is no marking on
+   * the output itself: the rule is that nothing here passes it to an audit, a notice or a log.
    */
   private async issueStep(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
     if (step.dispatchId) return this.awaitIssue(node, step);
@@ -3051,6 +3059,16 @@ export class WorkflowEngine {
         const issue = await client.find(query);
         return issue ? { found: true, ...issue } : { found: false };
       };
+    } else if (node.type === "issue.get") {
+      const issue = await this.render(run, String(node.config.issue ?? ""));
+      if (!issue.ok) return issue.result;
+      key = issue.value.trim();
+      const read: IssueRead = {
+        comments: typeof node.config.comments === "number" ? node.config.comments : ISSUE_GET_LIMITS.comments.default,
+        attachments: node.config.attachments === true,
+      };
+      const target = key;
+      operation = async () => ({ ...(await client.get(target, read)) });
     } else {
       const issue = await this.render(run, String(node.config.issue ?? ""));
       if (!issue.ok) return issue.result;
@@ -3060,6 +3078,7 @@ export class WorkflowEngine {
       const change: IssueChange = {
         addLabels: strings(node.config.addLabels),
         removeLabels: strings(node.config.removeLabels),
+        assignee: text(node.config.assignee),
         status: text(node.config.status),
         comment: comment?.ok ? comment.value : null,
       };
@@ -3069,13 +3088,14 @@ export class WorkflowEngine {
     const requestId = randomUUID();
     const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, updatedAt: this.date() });
     if (!recorded.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
-    const request = { connection: connection.name, tracker: connection.kind, operation: node.type === "issue.find" ? "find" : "update", ...(key ? { key } : {}) };
+    const request = { connection: connection.name, tracker: connection.kind, operation: node.type === "issue.find" ? "find" : node.type === "issue.get" ? "get" : "update", ...(key ? { key } : {}) };
     void operation()
       .then((output) => ({ output }), (error: unknown) => ({ error }))
       .then((outcome) => this.finishIssue(run, step.id, requestId, connection, request, outcome))
       .catch((error: unknown) => this.logger.warn(`Record issue result failed step=${step.id}: ${String(error)}`));
-    // A Jira status change is up to three calls and a comment a fourth: room for each.
-    return { kind: "wait", wakeKind: "http", wakeKey: requestId, deadlineAt: this.date(timeoutMs * 5 + HTTP_GRACE_MS) };
+    // A Jira status change is up to three calls and a comment a fourth: room for each, and for
+    // the time a limited tracker asks the step to wait (at most once per call, 60 s in all).
+    return { kind: "wait", wakeKind: "http", wakeKey: requestId, deadlineAt: this.date(timeoutMs * 5 + HTTP_GRACE_MS + ISSUE_RATE_LIMIT_WAIT_MAX_MS) };
   }
 
   /** Stores an issue step's answer; if the store refuses it, stores a failure in its place. Returns what was stored. */

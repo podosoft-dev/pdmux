@@ -2237,6 +2237,100 @@ describe("[TC-PDFLOW-036] issue steps speak to a tracker through its connection"
   });
 });
 
+describe("[TC-PDFLOW-116] issue.get reads an issue in full and keeps its words out of audits and notices", () => {
+  const github = (): ResolvedConnection => connection("github", "https://api.github.com", { methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github", internal: false });
+  const WORDS = "sk-live-from-the-issue";
+  const ISSUE = { number: 5, title: "Crash on save", body: `Steps with ${WORDS}\n[log](https://github.com/user-attachments/files/9/log.txt)`, html_url: "https://github.com/acme/app/issues/5", labels: [{ name: "ready" }], state: "open", user: { login: "octo" }, assignee: null, assignees: [], comments: 2 };
+  const COMMENTS = [
+    { id: 1, created_at: "2026-12-11T10:00:00Z", user: { login: "hana" }, body: `first ${WORDS}` },
+    { id: 2, created_at: "2026-12-11T11:00:00Z", user: { login: "octo" }, body: "second" },
+  ];
+  const flow = (get: Json = {}): Json =>
+    definition(
+      [
+        { id: "read", type: "issue.get", config: { connection: "github", issue: "acme/app#5", comments: 5, attachments: true, ...get } },
+        { id: "claim", type: "issue.update", config: { connection: "github", issue: "{{ nodes.read.output.key }}", assignee: "@me", comment: "Read {{ nodes.read.output.comments.1.body }}" } },
+      ],
+      [["start", "read"], ["read", "claim"]],
+    );
+  const answer = (status: number, json: unknown, headers: Record<string, string> = {}) =>
+    ({ status, headers: { "content-type": "application/json", ...headers }, body: Buffer.from(JSON.stringify(json)), truncated: false, address: "203.0.113.1" });
+
+  it("returns the full read to later steps and keeps the issue's text out of the audit entries and the notices", async () => {
+    const sent: string[] = [];
+    const h = await httpHarness([github()], async (request) => {
+      sent.push(`${request.method} ${request.url.pathname}${request.url.search}`);
+      if (request.url.pathname === "/user") return answer(200, { login: "robot" });
+      if (request.url.pathname.endsWith("/comments") && request.method === "POST") return answer(201, { id: 3 });
+      if (request.url.pathname.endsWith("/comments")) return answer(200, COMMENTS);
+      if (request.method === "PATCH") return answer(200, { assignees: [{ login: "robot" }] });
+      return answer(200, ISSUE);
+    });
+    const { sent: notices } = noticesFor(h);
+    const { runId } = await started(h, flow());
+    await settleHttp(h);
+    await settleHttp(h);
+    await Bun.sleep(20);
+    const steps = await h.steps(runId);
+    expect(steps.get("read")).toMatchObject({
+      status: "succeeded",
+      output: {
+        key: "acme/app#5", commentCount: 2, assignee: null,
+        comments: [{ id: "1", author: "hana", body: `first ${WORDS}` }, { id: "2", author: "octo", body: "second" }],
+        attachments: [{ name: "log", ref: "https://github.com/user-attachments/files/9/log.txt", source: "description" }],
+      },
+    });
+    expect(steps.get("claim")).toMatchObject({ status: "succeeded", output: { assignee: "robot" } });
+    expect(sent).toEqual([
+      "GET /repos/acme/app/issues/5",
+      "GET /repos/acme/app/issues/5/comments?per_page=5&page=1",
+      "GET /user",
+      "PATCH /repos/acme/app/issues/5",
+      "POST /repos/acme/app/issues/5/comments",
+    ]);
+    const audits = h.audits.filter((entry) => entry.action === "workflow.issue");
+    expect(audits.map((entry) => entry.metadata)).toEqual([
+      { runId, workflowId: expect.any(String), stepId: expect.any(String), tracker: "github", operation: "get", code: null },
+      { runId, workflowId: expect.any(String), stepId: expect.any(String), tracker: "github", operation: "update", code: null },
+    ]);
+    for (const text of [WORDS, "Crash on save", "log.txt", "hana", "second"]) {
+      expect(JSON.stringify(h.audits), `audit holds ${text}`).not.toContain(text);
+      expect(JSON.stringify(notices), `a notice holds ${text}`).not.toContain(text);
+    }
+    expect(notices.length).toBeGreaterThan(0);
+  });
+
+  it("is a look, not an act: a run of only issue.get is quiet, and the node is an operator's", async () => {
+    expect(nodeActs({ type: "issue.get", config: {} })).toBe(false);
+    expect(requiredTier({ type: "issue.get", config: {} })).toBe("operate");
+    const h = await httpHarness([github()], async (request) => (request.url.pathname.endsWith("/comments") ? answer(200, COMMENTS) : answer(200, ISSUE)));
+    const { sent: notices } = noticesFor(h);
+    const { runId } = await started(h, definition([{ id: "read", type: "issue.get", config: { connection: "github", issue: "acme/app#5" } }], [["start", "read"]]));
+    await settleHttp(h);
+    await Bun.sleep(20);
+    expect((await h.run(runId)).status).toBe("succeeded");
+    expect(notices.filter((notice) => notice.path === `/workflows/runs/${runId}`)).toEqual([]);
+  });
+
+  it("a tracker that keeps limiting the step is one clear code the node's retry settings act on", async () => {
+    let calls = 0;
+    const h = await httpHarness([github()], async () => {
+      calls += 1;
+      return calls <= 2 ? answer(429, { message: "API rate limit exceeded" }, { "retry-after": "0" }) : answer(200, { ...ISSUE, comments: 0 });
+    });
+    const { runId } = await started(h, definition([{ id: "read", type: "issue.get", retry: { attempts: 1, delayMs: 1_000 }, config: { connection: "github", issue: "acme/app#5", comments: 0 } }], [["start", "read"]]));
+    await settleHttp(h);
+    await h.pass(2_000);
+    await settleHttp(h);
+    expect(calls).toBe(3);
+    expect((await h.steps(runId)).get("read")).toMatchObject({ status: "succeeded", attempt: 1 });
+    const stuck = await httpHarness([github()], async () => answer(429, { message: "API rate limit exceeded" }, { "retry-after": "0" }));
+    const failed = await started(stuck, definition([{ id: "read", type: "issue.get", config: { connection: "github", issue: "acme/app#5" } }], [["start", "read"]]));
+    await settleHttp(stuck);
+    expect((await stuck.steps(failed.runId)).get("read")).toMatchObject({ status: "failed", code: "ISSUE_TRACKER_RATE_LIMITED", output: { operation: "get", status: 429 } });
+  }, 20_000);
+});
+
 describe("[TC-PDNOTIFY-010] a run that only looked is not announced", () => {
   const settle = (): Promise<void> => Bun.sleep(20);
   const tracker = (overrides: Partial<ResolvedConnection> = {}): ResolvedConnection =>

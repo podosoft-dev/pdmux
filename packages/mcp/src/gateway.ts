@@ -505,7 +505,7 @@ export interface HttpConnectionBrief {
   methods: string[];
   headerNames: string[];
   internal: boolean;
-  /** `http`, or the issue tracker (`github`, `jira`) the issue.find and issue.update steps speak to. */
+  /** `http`, or the issue tracker (`github`, `jira`) the issue.find, issue.get and issue.update steps speak to. */
   kind: string;
   deployment: string | null;
   siteUrl: string | null;

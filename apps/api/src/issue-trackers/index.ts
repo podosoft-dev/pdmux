@@ -6,12 +6,12 @@ import type { ResolvedConnection } from "../http-connections/http-connections.se
 import type { EgressSender } from "../http-connections/http-egress";
 import { githubClient } from "./github";
 import { jiraClient } from "./jira";
-import { trackerRequester, type IssueTrackerClient } from "./tracker";
+import { systemClock, trackerRequester, type IssueTrackerClient, type TrackerClock } from "./tracker";
 
-export { TrackerFailure, type IssueChange, type IssueQuery, type IssueTrackerClient, type IssueUpdateResult } from "./tracker";
+export { TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type TrackerClock, type IssueTrackerClient, type IssueUpdateResult } from "./tracker";
 
-export function issueTrackerClient(connection: ResolvedConnection, send: EgressSender, timeoutMs: number): IssueTrackerClient | null {
-  const request = trackerRequester(connection, send, timeoutMs);
+export function issueTrackerClient(connection: ResolvedConnection, send: EgressSender, timeoutMs: number, clock: TrackerClock = systemClock): IssueTrackerClient | null {
+  const request = trackerRequester(connection, send, timeoutMs, clock);
   if (connection.kind === "github") return githubClient(request);
   if (connection.kind === "jira") return jiraClient(request, connection);
   return null;

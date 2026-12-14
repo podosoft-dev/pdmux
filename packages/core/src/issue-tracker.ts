@@ -101,8 +101,39 @@ export const ISSUE_FIND_ORDERS = ['oldest', 'newest'] as const;
 export type IssueFindOrder = (typeof ISSUE_FIND_ORDERS)[number];
 /** The longest comment `issue.update` posts, in characters; GitHub takes 65,536 and Jira 32,767. */
 export const ISSUE_COMMENT_MAX = 16_000;
-/** The most of an issue's body `issue.find` passes on, in characters. */
+/** The most of an issue's body `issue.find` and `issue.get` pass on, in characters. */
 export const ISSUE_BODY_MAX = 8_000;
+
+/**
+ * `issue.update`'s `assignee`: a GitHub login, a Jira Cloud account id or a Jira Data Center
+ * user name, or `@me` for the account the connection's credentials belong to.
+ */
+export const ISSUE_ASSIGNEE_SELF = '@me';
+export const ISSUE_ASSIGNEE_PATTERN = /^(?:@me|[A-Za-z0-9:_.@\[\]-]{1,128})$/;
+
+/**
+ * How much of an issue `issue.get` reads. Every cut is reported in the output
+ * (`bodyTruncated`, `commentsOmitted`, `attachmentsOmitted`), never silent.
+ */
+export const ISSUE_GET_LIMITS = {
+	/** `comments`: how many of the latest comments, and the default. */
+	comments: { default: 10, max: 50 },
+	/** The description, in characters: `issue.find` stops at `ISSUE_BODY_MAX`, this reads what that cuts off. */
+	description: 32_000,
+	/** Each comment's body, in characters. */
+	commentBody: 8_000,
+	/** All the comment bodies together. The oldest of the chosen comments are left out first. */
+	commentsTotal: 64_000,
+	/** Comments asked of a tracker in one call, so no answer nears the 2 MiB a step reads. */
+	commentPage: 20,
+	/** Attachments listed, and the longest name and reference kept. */
+	attachments: 50,
+	attachmentName: 200,
+	attachmentRef: 1_024,
+} as const;
+
+/** The longest a step waits, in all, for a tracker that says it is rate limited, before it fails and leaves the retry to the node's policy. */
+export const ISSUE_RATE_LIMIT_WAIT_MAX_MS = 60_000;
 
 /**
  * What `issue.find` puts in its output when it finds one, the same for every tracker.
@@ -115,7 +146,7 @@ export interface TrackedIssue {
 	/** GitHub's issue number; null for Jira. */
 	number: number | null;
 	title: string;
-	/** The description as plain text (a Jira document is flattened), cut at `ISSUE_BODY_MAX`. */
+	/** The description as plain text (a Jira document is flattened), cut at `ISSUE_BODY_MAX` (`issue.get`: `ISSUE_GET_LIMITS.description`). */
 	body: string;
 	bodyTruncated: boolean;
 	/** The page a person opens; null when the connection cannot say (a Jira reached through Atlassian's API gateway without a site URL). */
@@ -125,4 +156,46 @@ export interface TrackedIssue {
 	state: string;
 	/** The GitHub login, or the Jira reporter's display name. */
 	author: string | null;
+}
+
+/** One comment `issue.get` returns, oldest of the chosen ones first. */
+export interface TrackedComment {
+	id: string;
+	/** The GitHub login, or the Jira author's display name. */
+	author: string | null;
+	/** ISO 8601 as the tracker gave it. */
+	createdAt: string | null;
+	body: string;
+	bodyTruncated: boolean;
+}
+
+/**
+ * A file attached to an issue. Nothing is downloaded: `ref` is what the server later
+ * downloads with, through the same connection.
+ * - GitHub: a link to an uploaded file or image inside the description or a comment.
+ * - Jira: the issue's own attachment entry; `ref` is its content URL.
+ */
+export interface TrackedAttachment {
+	name: string;
+	/** Bytes, when the tracker says; GitHub does not. */
+	size: number | null;
+	mediaType: string | null;
+	ref: string;
+	/** Where it was found: the description, a comment (see `commentId`), or the issue's attachment list. */
+	source: 'description' | 'comment' | 'issue';
+	commentId: string | null;
+}
+
+/** What `issue.get` puts in its output. The first fields are `issue.find`'s, so a template reads either the same way. */
+export interface TrackedIssueDetail extends TrackedIssue {
+	assignee: string | null;
+	/** How many comments the issue has, when the tracker says. */
+	commentCount: number | null;
+	/** The latest comments, oldest first. */
+	comments: TrackedComment[];
+	/** Comments among the latest ones asked for that were left out to stay within the total. */
+	commentsOmitted: number;
+	/** Null when the node did not ask for them. */
+	attachments: TrackedAttachment[] | null;
+	attachmentsOmitted: number;
 }

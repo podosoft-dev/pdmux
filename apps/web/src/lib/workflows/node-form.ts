@@ -578,8 +578,10 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
       return [text(config.method), `${text(config.connection)}${text(config.path)}`].filter(Boolean).join(" ");
     case "issue.find":
       return [text(config.connection), text(config.project), labelList(config.labels)].filter(Boolean).join(" · ");
+    case "issue.get":
+      return [text(config.connection), text(config.issue)].filter(Boolean).join(" · ");
     case "issue.update":
-      return [labelList(config.addLabels, "+"), labelList(config.removeLabels, "−"), text(config.status) ? `→ ${text(config.status)}` : ""].filter(Boolean).join(" ");
+      return [labelList(config.addLabels, "+"), labelList(config.removeLabels, "−"), text(config.assignee) ? `@${text(config.assignee).replace(/^@/, "")}` : "", text(config.status) ? `→ ${text(config.status)}` : ""].filter(Boolean).join(" ");
     default:
       return "";
   }

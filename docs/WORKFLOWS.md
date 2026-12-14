@@ -121,7 +121,8 @@ fills in a form for it.
 | `delay` | waits `ms` | `waitedMs` |
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
 | `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`; branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author` |
-| `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `status` (`from`, `to`), `comment` (`id`, `url`) |
+| `issue.get` | reads one `issue` (a template such as `{{ nodes.find.output.key }}`) in full through a GitHub or Jira connection: `comments` (0 to 50, default 10) of the latest comments and, with `attachments`, the list of attached files (§3.4) | everything `issue.find` gives (without `found`), plus `assignee`, `commentCount`, `comments` (`id`, `author`, `createdAt`, `body`, `bodyTruncated`), `commentsOmitted`, `attachments` (`name`, `size`, `mediaType`, `ref`, `source`, `commentId`; `null` when not asked for) and `attachmentsOmitted` |
+| `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, sets the `assignee`, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `assignee`, `status` (`from`, `to`), `comment` (`id`, `url`) |
 | `cleanup.start` | the clean-up's entry: what follows it runs after the run failed or was cancelled (§5.3). `when` is `failed`, `cancelled` or `both` (the default); `timeoutSec` bounds the whole clean-up (10 to 1800, 300 by default) | `status`, `code`, `message`, `nodeId`: how the run ended |
 | `repeat` | a frame around steps it runs again, up to `max` passes (1 to 10, required); the steps in it name it in their `group` (§5.5). It takes no `timeoutMs`, `retry` or `onError`: its steps have their own | `pass`, `max`; when it fails, also `nodeId`, the step inside that failed. Its branches are `done`, `exhausted` and any branch its steps leave without an edge |
 | `handoff` | ends the run as `handed-over`: a person takes the work on from here (§5.4). `message` (a template, up to 4000 characters) says what to do, and `localized` adds it in other languages (`{ ko: { message } }`), as an approval's words. Nothing follows it (`HANDOFF_IS_END`), it has no `onError`, and it is not a clean-up step | `message`, `localized`, `from`: the steps whose edges led there and the branch each took |
@@ -281,7 +282,7 @@ the method, a path and a body.
 
 A connection has a **kind**: `http` (any API, §3.3), `github` or `jira`. A GitHub or Jira
 connection is still a connection — the same pinned address, encrypted headers, private-address
-rule and limits — and it also serves the two issue steps, which speak that tracker's API so a
+rule and limits — and it also serves the three issue steps, which speak that tracker's API so a
 workflow does not spell out paths, query strings and request bodies. One workflow can then run
 against either tracker by changing only the connection.
 
@@ -301,12 +302,53 @@ against either tracker by changing only the connection.
   not hold its own `ORDER BY` (`ISSUE_QUERY_ORDER`; `order` sets it). A label cannot hold a space.
   `status` is the name of a transition or of the status it leads to; an issue already in that
   status is left alone, and a status no transition reaches fails with `ISSUE_TRANSITION_NOT_FOUND`.
-- **Order of an update.** Labels, then the status, then the comment, because the comment is the
-  only change that is not safe to repeat. An update that changes nothing is refused when the
+- **Reading an issue in full (`issue.get`).** `issue.find` passes only the description, cut at 8,000
+  characters; `issue.get` reads up to 32,000. `issue.get` also reads the latest `comments` (default 10, at most 50; 0 reads none),
+  oldest first, each with its `author` (a GitHub login, or a Jira display name), `createdAt` and
+  `body`, and with `attachments: true` the list of attached files. It fails with `ISSUE_NOT_FOUND`
+  for an issue the credentials cannot see. **Caps, all applied by the server and reported in the
+  output:** the description at 32,000 characters (`bodyTruncated`), a comment at 8,000
+  (`bodyTruncated`), all comment bodies together at 64,000 (the oldest of the chosen comments are
+  left out first and counted in `commentsOmitted`), and at most 50 attachments (`attachmentsOmitted`
+  counts the rest and any whose reference is over 1,024 characters). A whole answer is therefore
+  at most about 170,000 characters. Nothing in the engine or the run API cuts a step's output (a run
+  shows it whole, as stored), but a later step cannot take it whole: a prompt or an answer's text is
+  at most 4,084 bytes once filled in, so pass on a field, not the whole description. Comments are
+  asked of the tracker 20 at a time, so one answer stays well under the 2 MiB a tracker step reads;
+  an answer over that fails the step with `ISSUE_TRACKER_ANSWER_TOO_LARGE`. A Jira Cloud description or comment is flattened to plain text.
+  - *GitHub:* GitHub has no attachment list, so `attachments` are the links to uploaded files and
+    images inside the description and the comments returned (`/user-attachments/files/…`,
+    `/user-attachments/assets/…`, `/<owner>/<repo>/files/<id>/…`, and GitHub's image hosts); the
+    link text is the `name` and `ref` is the link. `size` and `mediaType` are `null`. Comments
+    come from the list endpoint's last page or two, found from the issue's comment count.
+  - *Jira:* `attachments` are the issue's own attachment entries, with `size` and `mediaType`;
+    `ref` is the entry's content URL, which only the connection's credentials open.
+  - **Nothing is downloaded.** `ref` is what a later step will download with. ⚠ The description,
+    comments and file names are the tracker's own text and may hold a secret: they stay on the
+    step like a command's output and are never copied to an audit entry, a notice or a log. A
+    run made only of `issue.find` and `issue.get` only looks and is not announced.
+- **Assignee.** `assignee` on `issue.update` replaces the issue's assignee: a GitHub login, a Jira
+  Cloud account id, a Data Center user name, or `@me` for the account the connection signs in as
+  (read from `/user`, or Jira's `/myself`). It is plain text, not a template. A tracker that will
+  not assign that account fails the step with `ISSUE_ASSIGNEE_REFUSED` and is not retried (GitHub
+  answers 200 and silently drops a login that cannot be assigned, so the answer is read back).
+  `ISSUE_ASSIGNEE_INVALID` is an identifier the server would not send.
+- **Order of an update.** Labels, then the assignee, then the status, then the comment, because the
+  comment is the only change that is not safe to repeat. An update that changes nothing is refused when the
   workflow is saved (`ISSUE_UPDATE_EMPTY`), and so is a label both added and removed
   (`ISSUE_LABEL_CONFLICT`).
 - **Failures.** 401 and 403 are `ISSUE_TRACKER_DENIED` and 404 is `ISSUE_NOT_FOUND`; neither is
-  retried. 408, 425, 429 and 5xx are `ISSUE_TRACKER_UNAVAILABLE` and follow the node's `retry`.
+  retried. 408, 425 and 5xx are `ISSUE_TRACKER_UNAVAILABLE` and follow the node's `retry`.
+- **Rate limits.** A tracker that limits the caller (429; GitHub's 403 with `Retry-After` or
+  `X-RateLimit-Remaining: 0`; a 503 with `Retry-After`) is waited for: the step sleeps as long as
+  the tracker asks (`Retry-After`, or GitHub's `X-RateLimit-Reset`) and sends the same call once more,
+  for `issue.find`, `issue.get` and `issue.update` alike. A step waits at most 60 seconds in all.
+  If the call is still limited, the wait would pass that, or the tracker gives no time, the step
+  fails with `ISSUE_TRACKER_RATE_LIMITED`, which follows the node's `retry` like any busy tracker.
+  ⚠ **A 429 used to fail as `ISSUE_TRACKER_UNAVAILABLE`.** A workflow that tests the step's `code`
+  for a limited tracker must now expect `ISSUE_TRACKER_RATE_LIMITED`; `ISSUE_TRACKER_UNAVAILABLE`
+  is left for 408, 425 and 5xx.
+  A call that was limited changed nothing, so the call is safe to send again.
   An answer lost past its deadline makes the step `needs-attention` (`ISSUE_UNCONFIRMED`), as for
   `http.request`.
 - **Recorded.** Each step writes a `workflow.issue` audit entry with the tracker, the operation
@@ -1273,7 +1315,7 @@ until something reports it:
 | `accountOf(host, program)` — the account a CLI uses | no account slot is held |
 | `coresOf(host)` — the CPU count | the load gate uses CPU percent |
 | `notifier` — where a `notify` goes | `notify` is skipped. With PodoKit's notifier it is the `workflow.notify` event |
-| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A button pressed after the approval was answered elsewhere says who answered it and what, and decides nothing; the decision records which button answered it (`via` `telegram` or `link`). A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, a `GET` request, `condition`, `delay`, a `host.exec` with `readOnly: true`, an `agent.judge`, a `session.check`) sends no started or succeeded notice; failures are always sent |
+| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A button pressed after the approval was answered elsewhere says who answered it and what, and decides nothing; the decision records which button answered it (`via` `telegram` or `link`). A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, `issue.get`, a `GET` request, `condition`, `delay`, a `host.exec` with `readOnly: true`, an `agent.judge`, a `session.check`) sends no started or succeeded notice; failures are always sent |
 
 **One API replica.** Like session dispatch, the engine relies on the agent sockets and command
 answers held in the API process.
