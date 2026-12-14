@@ -104,6 +104,7 @@ function fakeGateway(): PdmuxHostGateway & { calls: string[] } {
         arch: "amd64",
         capabilities: ["exec"],
         lastSeenAt: null,
+        hooks: { reported: false, checkedAt: null, programs: [], behind: [], fixCommand: null },
       }),
     metrics: (windowSec, includeSeries) => {
       metricsCalls.push({ windowSec, includeSeries });

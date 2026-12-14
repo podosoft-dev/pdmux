@@ -41,6 +41,38 @@ export interface HostSummary {
   arch: string | null;
   capabilities: string[];
   lastSeenAt: string | null;
+  /** Whether the coding CLIs here have the hooks workflows rely on. */
+  hooks: HostHooksReport;
+}
+
+/**
+ * Whether each coding CLI on a host has the hooks pdmux relies on, as the host's agent last
+ * read them. The agent only reads: nothing here installs anything.
+ *
+ * ⚠ `reported: false` IS NOT "ABSENT". The agent never said (older than the field, or its
+ * first reading is on the way), so nobody has looked. Do not tell a person their hooks are
+ * missing on that evidence.
+ */
+export interface HostHooksReport {
+  reported: boolean;
+  /** Unix seconds of the agent's reading; null when it never said. */
+  checkedAt: number | null;
+  programs: Array<{
+    program: string;
+    /** `installed`, `partial`, `absent` or `unknown` (the agent could not tell). */
+    state: string;
+    /** Hook events found and expected for the CLI's version; null where there is nothing to count. */
+    eventsFound: number | null;
+    eventsExpected: number | null;
+    /** The CLI's version, or null when no CLI answered on the host. */
+    cliVersion: string | null;
+    /** Whether the CLI is on the host at all. Hooks are only a task for a CLI that is. */
+    cliFound: boolean;
+  }>;
+  /** Programs whose hooks are partial or absent while their CLI is on the host. */
+  behind: string[];
+  /** What a person runs ON the host to add the missing hooks; null when nothing is behind. */
+  fixCommand: string | null;
 }
 
 /**

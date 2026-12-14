@@ -307,6 +307,46 @@ export const aiProgramsSchema = z.object({
 export type AiPrograms = z.infer<typeof aiProgramsSchema>;
 
 /**
+ * Whether one AI CLI on a host has the hooks pdmux relies on, as the agent's own
+ * `hooks status` reads them (docs/AUTOMATION.md section 2.2).
+ *
+ * `state` is `installed`, `partial`, `absent` or `unknown` (the agent could not tell:
+ * an unreadable or malformed settings file). ⚠ AN OPEN STRING, NOT AN ENUM, for the same
+ * reason `aiProgram.id` is: a state a newer agent adds must reach an older server as
+ * data, not as a rejected heartbeat. A reader treats a value it does not know as
+ * `unknown`.
+ *
+ * `found` and `expected` count hook events: how many of the events the agent would
+ * write for the CLI's version are in the settings file. They are set for `installed`,
+ * `partial` and `absent` of a CLI that has events, and left out otherwise. Only these
+ * numbers, the state and a version string leave the host; the settings file does not.
+ */
+export const hookProgramSchema = z.object({
+	id: z.string().min(1).max(32),
+	state: z.string().min(1).max(16),
+	found: z.number().int().min(0).max(64).optional(),
+	expected: z.number().int().min(0).max(64).optional(),
+	/** What `--version` printed, reduced to the version; null when no CLI answered. */
+	version: z.string().min(1).max(64).nullable().default(null),
+});
+export type HookProgram = z.infer<typeof hookProgramSchema>;
+
+/**
+ * The hook state of every program the agent supports hooks for, as of one look.
+ *
+ * ⚠ ABSENT IS NOT "ABSENT". An agent that never sends this (older, or the look is still
+ * running) says nothing; a reader shows "unknown", never "not installed". A heartbeat
+ * carries it when the look changed or after the first look a connection has not seen, so
+ * a reader keeps the last one it was given.
+ */
+export const hookStateSchema = z.object({
+	/** When the agent looked. */
+	checkedAt: epochSeconds,
+	programs: z.array(hookProgramSchema).max(8).default([]),
+});
+export type HookState = z.infer<typeof hookStateSchema>;
+
+/**
  * Caps on program notifications in a heartbeat. The text caps count Unicode code points,
  * as zod's `max` and JSON Schema's `maxLength` both do: an emoji outside the BMP is one,
  * a joined emoji sequence is several. The agent cuts to them on a code point boundary
@@ -380,6 +420,11 @@ export const heartbeatSchema = z.object({
 	cloudflared: cloudflaredStatusSchema.prefault({ state: 'off', version: null, errorCode: null }),
 	/** A newer look at the installed AI CLIs; absent when there is nothing new since `hello`. */
 	aiPrograms: aiProgramsSchema.optional(),
+	/**
+	 * Whether each AI CLI has pdmux's hooks. Absent when nothing changed since the last beat
+	 * that carried it, and from agents older than the field; an older server strips it.
+	 */
+	hookState: hookStateSchema.optional(),
 	/**
 	 * Notifications programs raised since the last heartbeat that carried them. Absent
 	 * when there are none, and from agents older than the field; an older server strips

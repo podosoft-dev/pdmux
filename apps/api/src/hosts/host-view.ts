@@ -6,6 +6,7 @@ import {
   type AgentVersionState,
   type AiPrograms,
   type Heartbeat,
+  type HookState,
   type Listener,
   type MuxSession,
   type UpdateStatus,
@@ -127,6 +128,12 @@ export interface HostView {
    */
   aiPrograms: AiPrograms | null;
   /**
+   * Whether each AI CLI has pdmux's hooks, as the agent last reported it. `null` is an
+   * agent that has not said (older, or its first reading has not arrived) and means
+   * "unknown", never "absent".
+   */
+  hookState: HookState | null;
+  /**
    * The machine behind this host, when a VM provider manages it — its power state, the one
    * change in flight and who asked for it. Absent for a host no provider knows about.
    */
@@ -244,6 +251,7 @@ export function toHostView(
     // ⚠ `?? null`, NOT `?? []`: the absence is the answer for an older agent.
     listeners: heartbeat?.listeners ?? null,
     aiPrograms: host.aiPrograms ?? null,
+    hookState: host.hookState ?? null,
   };
 }
 

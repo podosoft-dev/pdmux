@@ -59,6 +59,8 @@
   import { goto } from "$app/navigation";
   import UpdateFailureLines from "./update-failure-lines.svelte";
   import UpdateFailureChip from "#lib/dashboard/components/update-failure-chip.svelte";
+  import HostHooksChip from "#lib/dashboard/components/host-hooks-chip.svelte";
+  import { hostHookChip } from "./hook-words.js";
   import { hostStandingWords } from "./standing-words.js";
   import { HOST_CHIPS, chipCounts, fleetOrder, loadKind, matchesChip, matchesSearch, removalNote, shownChips, standing, topUsage, updateOffered, type HostChip } from "./host-filters.js";
 
@@ -394,6 +396,7 @@
       {@const address = [hostAddress(host), host.os].filter(Boolean).join(" · ")}
       {@const marked = editing === host.id ? "bg-state-selected" : ""}
       {@const failed = updateFailure(host, i18n.t.dash.agent)}
+      {@const hooks = hostHookChip(host, i18n.t)}
       {#if data.canManage}
         <Table.Cell class="w-8 {NARROW_HIDDEN} {marked}">
           <!-- Never disabled: this box means "I picked this host", not "this host can be updated". -->
@@ -427,6 +430,8 @@
           {#if failed}
             <UpdateFailureChip word={failed.word} sentence={failed.sentence} />
           {/if}
+          <!-- A connected host behind on its hooks: one quiet chip, here on a phone and in the state column on a PC. -->
+          {#if hooks}<HostHooksChip chip={hooks} testId={`host-hooks-chip-phone-${host.label}`} />{/if}
         </div>
       </Table.Cell>
       <Table.Cell class="{NARROW_HIDDEN} {marked}" data-testid={`host-state-${host.label}`}>
@@ -437,6 +442,7 @@
               <span data-testid={`host-removal-${host.label}`}>{note.kind === "due" ? i18n.t.dash.hosts.removalDue : fmt(i18n.t.dash.hosts.removalIn, { days: note.days })}</span>
             </StatusChip>
           {/if}
+          {#if hooks}<HostHooksChip chip={hooks} testId={`host-hooks-chip-${host.label}`} />{/if}
         </span>
       </Table.Cell>
       {#if !docked}

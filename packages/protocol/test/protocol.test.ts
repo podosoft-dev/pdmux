@@ -206,6 +206,7 @@ describe('[TC-PDPROTO-007] the contract evolves additively', () => {
 			'aiPrograms',
 			'cloudflared',
 			'diagnostics',
+			'hookState',
 			'listeners',
 			'notices',
 			'resource',

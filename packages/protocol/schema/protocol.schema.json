@@ -2798,6 +2798,9 @@
           "maxItems": 16,
           "type": "array"
         },
+        "hookState": {
+          "$ref": "#/$defs/hookState"
+        },
         "listeners": {
           "items": {
             "$ref": "#/$defs/listener"
@@ -2846,6 +2849,69 @@
       },
       "required": [
         "ts"
+      ],
+      "type": "object"
+    },
+    "hookProgram": {
+      "additionalProperties": true,
+      "properties": {
+        "expected": {
+          "maximum": 64,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "found": {
+          "maximum": 64,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "hookState": {
+      "additionalProperties": true,
+      "properties": {
+        "checkedAt": {
+          "$ref": "#/$defs/epochSeconds"
+        },
+        "programs": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/hookProgram"
+          },
+          "maxItems": 8,
+          "type": "array"
+        }
+      },
+      "required": [
+        "checkedAt"
       ],
       "type": "object"
     },

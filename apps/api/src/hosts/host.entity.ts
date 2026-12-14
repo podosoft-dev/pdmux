@@ -7,7 +7,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from "typeorm";
-import type { AgentConnectorAbility, AiPrograms, Heartbeat, UpdateStatus } from "@pdmux/protocol";
+import type { AgentConnectorAbility, AiPrograms, Heartbeat, HookState, UpdateStatus } from "@pdmux/protocol";
 import { HostService } from "./host-service.entity";
 
 /**
@@ -118,6 +118,15 @@ export class Host {
    */
   @Column({ type: "jsonb", nullable: true })
   aiPrograms!: AiPrograms | null;
+
+  /**
+   * Whether each AI CLI on the host has pdmux's hooks, as the agent last reported it:
+   * state, event counts and CLI version. NULL until an agent new enough to say has said,
+   * which reads as "unknown", never as "absent". Its own column because a heartbeat
+   * carries it only when it changed, so `lastHeartbeat` would lose it on the next beat.
+   */
+  @Column({ type: "jsonb", nullable: true })
+  hookState!: HookState | null;
 
   /**
    * A person's label for the account each AI CLI here bills to, by provider id

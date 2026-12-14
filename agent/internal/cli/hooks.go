@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
@@ -296,26 +297,92 @@ func ours(command, provider string) bool {
 	return strings.Contains(command, "pdmux-agent") && strings.HasSuffix(command, " hook "+provider)
 }
 
-func hookStatus(file hookFile, executable string) string {
-	data, err := os.ReadFile(file.path)
+// Hook states, as `hooks status` and the agent's report both say them.
+const (
+	HookInstalled = "installed"
+	HookPartial   = "partial"
+	HookAbsent    = "absent"
+	HookUnknown   = "unknown"
+)
+
+// hookReading is what one settings file says about this agent's hooks. text is
+// the line `hooks status` prints; the rest is what the report sends.
+type hookReading struct {
+	state string
+	// found and expected count events; expected is 0 where there is nothing to
+	// count (opencode installs one plugin file, an unreadable file has no answer).
+	found, expected int
+	text            string
+}
+
+// maxSettingsBytes caps what is read of one settings file. A real one is a few
+// kilobytes; a larger file is not one, and the agent reads it in a loop that
+// lives as long as the service.
+const maxSettingsBytes = 1 << 20
+
+var (
+	errNotRegular = errors.New("not a regular file")
+	errTooLarge   = errors.New("larger than 1 MiB")
+)
+
+// readSettings reads a settings file that is safe to read in a long-lived loop.
+//
+// ⚠ IT OPENS WITHOUT BLOCKING AND CHECKS THE OPEN HANDLE. Opening a FIFO for
+// reading blocks until a writer comes, and reading a device may never end; a
+// path checked with Stat and then opened can be swapped in between. So: open
+// with O_NONBLOCK, ask the handle what it is, and read only a regular file, at
+// most maxSettingsBytes. A symlink is followed, as `hooks status` always did,
+// and what it points at must be a regular file by the same test; one that
+// points nowhere reads as absent.
+func readSettings(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errNotRegular
+	}
+	if info.Size() > maxSettingsBytes {
+		return nil, errTooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSettingsBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSettingsBytes {
+		return nil, errTooLarge
+	}
+	return data, nil
+}
+
+// readHooks reads one CLI's settings file and says how many of the events install
+// would write for it are there. It is the one reader: `hooks status` prints its
+// text, the agent's report sends its state, so the two cannot disagree.
+func readHooks(file hookFile, executable string) hookReading {
+	data, err := readSettings(file.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return "not installed"
+		return hookReading{state: HookAbsent, expected: len(file.events), text: "not installed"}
 	}
 	if err != nil {
-		return "unreadable"
+		return hookReading{state: HookUnknown, text: "unreadable (" + err.Error() + ")"}
 	}
 	if file.provider == "opencode" {
-		if !bytes.HasPrefix(data, []byte(opencodePluginMarker)) {
-			return "not installed (a file of that name is not ours)"
+		switch {
+		case !bytes.HasPrefix(data, []byte(opencodePluginMarker)):
+			return hookReading{state: HookAbsent, text: "not installed (a file of that name is not ours)"}
+		case !bytes.Contains(data, []byte(jsString(executable))):
+			return hookReading{state: HookAbsent, text: "installed for another binary"}
 		}
-		if !bytes.Contains(data, []byte(jsString(executable))) {
-			return "installed for another binary"
-		}
-		return "installed"
+		return hookReading{state: HookInstalled, text: "installed"}
 	}
 	settings, err := parseObject(data)
 	if err != nil {
-		return "unreadable (" + err.Error() + ")"
+		return hookReading{state: HookUnknown, text: "unreadable (" + err.Error() + ")"}
 	}
 	found := 0
 	hooks, _ := parseObject(settings.get("hooks"))
@@ -339,15 +406,22 @@ func hookStatus(file hookFile, executable string) string {
 			}
 		}
 	}
+	reading := hookReading{found: found, expected: len(file.events)}
 	switch {
 	case found == 0:
-		return "not installed"
+		reading.state, reading.text = HookAbsent, "not installed"
 	case found < len(file.events):
-		return fmt.Sprintf("partial (%d of %d events)", found, len(file.events))
+		reading.state, reading.text = HookPartial, fmt.Sprintf("partial (%d of %d events)", found, len(file.events))
 	case file.provider == "codex":
-		return "installed (trust it with /hooks in Codex)"
+		reading.state, reading.text = HookInstalled, "installed (trust it with /hooks in Codex)"
+	default:
+		reading.state, reading.text = HookInstalled, "installed"
 	}
-	return "installed"
+	return reading
+}
+
+func hookStatus(file hookFile, executable string) string {
+	return readHooks(file, executable).text
 }
 
 // applyHooks adds or removes this agent's entries, leaving everything else in

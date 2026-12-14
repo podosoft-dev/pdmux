@@ -1067,6 +1067,25 @@
       "save": "라벨 저장",
       "saved": "계정 라벨을 저장했습니다."
     },
+    "hooks": {
+      "title": "훅",
+      "hint": "훅은 코딩 CLI가 한 차례를 끝냈을 때 에이전트에 알리는 장치이고, 워크플로가 이것을 씁니다. 에이전트는 설정을 읽기만 하고 바꾸지 않습니다. 에이전트나 CLI를 올린 뒤에는 호스트에서 명령을 다시 실행해 새 이벤트를 추가하세요.",
+      "checked": "{time} 확인",
+      "notReported": "이 호스트의 에이전트가 아직 훅 상태를 보고하지 않았습니다.",
+      "state": {
+        "installed": "설치됨",
+        "partial": "일부만 설치됨",
+        "absent": "설치 안 됨",
+        "unknown": "알 수 없음"
+      },
+      "events": "이벤트 {expected}개 중 {found}개",
+      "noCli": "CLI 없음",
+      "runOnHost": "빠진 훅을 넣으려면 이 호스트에서 실행하세요.",
+      "copy": "명령 복사",
+      "copied": "복사함",
+      "chip": "훅: {state}",
+      "chipSentence": "{programs}. 이 호스트에서 {command} 명령을 실행하세요."
+    },
     "gitRoots": {
       "title": "git 저장소",
       "subtitle": "이 호스트에서 Git 저장소를 찾을 폴더입니다.",

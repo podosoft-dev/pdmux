@@ -9,6 +9,7 @@ import type {
   PdmuxHostGateway,
 } from "@pdmux/mcp";
 
+import { hostHooksReport } from "./host-hooks-report";
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
 import { GitService } from "../git/git.service";
@@ -73,6 +74,7 @@ export class ApiHostGateway implements PdmuxHostGateway {
       arch: host.arch ?? null,
       capabilities: host.capabilities ?? [],
       lastSeenAt: host.lastSeenAt ? new Date(host.lastSeenAt).toISOString() : null,
+      hooks: hostHooksReport(row),
     };
   }
 

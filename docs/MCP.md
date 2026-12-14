@@ -248,7 +248,9 @@ So the loop, per machine, is:
    the code out of the installer's argv and out of the agent's environment; it is still
    visible in `ps` on the remote for the life of the ssh command, which is what
    single-use and fifteen minutes are for.
-3. `host_detail` until `online: true`. **The installer exits before the first
+3. `host_detail` until `online: true` (its `hooks` says whether the host's coding CLIs have the
+   hooks workflows rely on; `reported: false` is an agent that never said, not missing hooks, and
+   `fixCommand` is what a person runs on the host). **The installer exits before the first
    handshake**, so exit code 0 does not mean connected.
 
 For several machines, one at a time: a code minted for the twelfth host is dead before

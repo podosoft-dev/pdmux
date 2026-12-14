@@ -393,6 +393,22 @@ but which only a Mac can prove.
 the installer may not have, and **a half-finished install that has already declared success**
 is worse than printing two lines to paste.
 
+### Hook state is read, never written
+
+`pdmux-agent hooks install|status|uninstall` is the one place hooks are written, and a person runs
+it on the host. The daemon only reads: `cli.HookReporter` (`internal/cli/hook_report.go`) calls the
+same reader `hooks status` prints from (`readHooks`), and `internal/agent/hooks.go` runs it at
+start, when its stamp (the three settings files' modification times and sizes) changes, and every
+15 minutes. The result rides in the heartbeat's `hookState` once per change and once per
+connection (`CONTRACTS.md`), and a beat that was not written leaves it owed to the next. The CLI
+versions, which decide how many events Claude Code should have, come from the agent's own hourly
+look at the installed programs; the report runs no `--version` and no login shell, and a program
+whose events depend on its version is `unknown` until that look has one. Settings files are opened
+without blocking, accepted only as regular files (symlinks are followed, as `hooks status` does),
+and read up to 1 MiB; anything else is `unknown`. The server drops a program whose id or version
+holds anything but letters, digits, dot, plus, hyphen or underscore. Tests give the reporter a
+temporary home, never the real one.
+
 ### Going back by hand
 
 A remote update keeps two older binaries beside the installed one: `<exe>.bak` is the binary

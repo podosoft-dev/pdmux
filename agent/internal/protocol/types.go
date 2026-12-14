@@ -386,6 +386,9 @@ type Heartbeat struct {
 	// AIPrograms is a newer look at the installed AI CLIs. nil omits the key,
 	// which says "nothing new since hello" — the server keeps what it has.
 	AIPrograms *AiPrograms `json:"aiPrograms,omitempty"`
+	// HookState is whether each AI CLI has the hooks pdmux relies on. nil omits
+	// the key, which says "nothing new since the last beat that carried it".
+	HookState *HookState `json:"hookState,omitempty"`
 	// Notices are notifications programs raised since the last heartbeat that
 	// carried them. nil omits the key, which is what a beat with none sends;
 	// an older server strips it anyway.
@@ -427,6 +430,25 @@ type AiProgram struct {
 	ID      string    `json:"id"`
 	Version *string   `json:"version"`
 	Models  *[]string `json:"models,omitempty"`
+}
+
+// HookState is the hook state of every program the agent supports hooks for,
+// as of one look. Programs is always a slice.
+type HookState struct {
+	CheckedAt int64         `json:"checkedAt"`
+	Programs  []HookProgram `json:"programs"`
+}
+
+// HookProgram is whether one AI CLI has the hooks pdmux relies on. State is an
+// OPEN STRING (installed, partial, absent, unknown): a state a newer agent adds
+// must reach an older server as data. Found and Expected count hook events and
+// are nil where there is nothing to count; Version is null when no CLI answered.
+type HookProgram struct {
+	ID       string  `json:"id"`
+	State    string  `json:"state"`
+	Found    *int    `json:"found,omitempty"`
+	Expected *int    `json:"expected,omitempty"`
+	Version  *string `json:"version"`
 }
 
 // ---------------------------------------------------------------------------

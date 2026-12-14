@@ -1067,6 +1067,25 @@
       "save": "Save labels",
       "saved": "Account labels saved."
     },
+    "hooks": {
+      "title": "Hooks",
+      "hint": "Hooks let a coding CLI tell the agent when its turn ends, which workflows rely on. The agent only reads the settings and never changes them. After an update of the agent or of the CLI, run the command again on the host to add the new events.",
+      "checked": "Checked {time}",
+      "notReported": "This host's agent has not reported its hooks yet.",
+      "state": {
+        "installed": "Installed",
+        "partial": "Incomplete",
+        "absent": "Not installed",
+        "unknown": "Unknown"
+      },
+      "events": "{found} of {expected} events",
+      "noCli": "CLI not found",
+      "runOnHost": "Run this on the host to add the missing hooks:",
+      "copy": "Copy command",
+      "copied": "Copied",
+      "chip": "Hooks: {state}",
+      "chipSentence": "{programs}. Run {command} on this host."
+    },
     "gitRoots": {
       "title": "Git repositories",
       "subtitle": "Folders on this host to scan for Git repositories.",

@@ -1393,6 +1393,62 @@ func (x *Heartbeat) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewHookProgram returns a new HookProgram, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewHookProgram() HookProgram {
+	var value HookProgram
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero HookProgram.
+func (x *HookProgram) applyDefaults() {
+	x.Version = nil
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so HookProgram inside a list is defaulted exactly like one at the root.
+func (x *HookProgram) UnmarshalJSON(data []byte) error {
+	*x = HookProgram{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain HookProgram
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewHookState returns a new HookState, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewHookState() HookState {
+	var value HookState
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero HookState.
+func (x *HookState) applyDefaults() {
+	x.Programs = []HookProgram{}
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so HookState inside a list is defaulted exactly like one at the root.
+func (x *HookState) UnmarshalJSON(data []byte) error {
+	*x = HookState{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain HookState
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewListener returns a new Listener, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero

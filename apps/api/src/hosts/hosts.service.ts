@@ -14,6 +14,7 @@ import { resolveGitRoots } from "./git-roots";
 import { orderAssignments, toHostView, type HostView } from "./host-view";
 import { ServiceExposure } from "../integrations/service-exposure.entity";
 import { hostAiFacts, type HostAiFacts } from "./host-ai-facts";
+import { sanitizeHookState } from "./hook-state";
 import type { HostSession, SessionRenames } from "../terminal/session-renames";
 
 /** Set by the gateway so the sidebar can distinguish "beat recently" from
@@ -577,12 +578,18 @@ export class HostsService {
     // A heartbeat carries a look at the AI CLIs only when it is news, so the look
     // goes to its own column and stays out of `lastHeartbeat`, which the next beat
     // replaces whole.
-    const { aiPrograms, ...beat } = heartbeat;
+    // The hook state is the same: carried when it changed, so it gets its own column.
+    const { aiPrograms, hookState, ...beat } = heartbeat;
     await this.hosts.update(
       { id: hostId },
       // The agent's clock decides `ts`, but lastSeenAt is the server's: a host with
       // a skewed clock would otherwise look permanently offline (or never stale).
-      { lastHeartbeat: beat, lastSeenAt: new Date(), ...(aiPrograms ? { aiPrograms } : {}) },
+      {
+        lastHeartbeat: beat,
+        lastSeenAt: new Date(),
+        ...(aiPrograms ? { aiPrograms } : {}),
+        ...(hookState ? { hookState: sanitizeHookState(hookState) } : {}),
+      },
     );
     // After the write, so a reader that sees this time reads this beat or a newer one.
     if (receivedAt > (this.beatsReceived.get(hostId) ?? 0)) this.beatsReceived.set(hostId, receivedAt);

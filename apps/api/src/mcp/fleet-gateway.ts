@@ -37,6 +37,7 @@ import type {
   WorkflowRunStarted,
   WorkflowScheduleInput,
 } from "@pdmux/mcp";
+import { hostHooksReport } from "./host-hooks-report";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 import { applyRunEdit, asksBeforeNothing, isTimeZone, parseWorkflow, storeSchedule, type RunEdit, type RunEditNode } from "@pdmux/core";
 
@@ -304,6 +305,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       arch: host.arch ?? null,
       capabilities: host.capabilities ?? [],
       lastSeenAt: host.lastSeenAt ? new Date(host.lastSeenAt).toISOString() : null,
+      hooks: hostHooksReport(row),
     };
   }
 

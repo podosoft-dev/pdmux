@@ -187,6 +187,15 @@ type Options struct {
 	// ProgramsInterval is how often Programs runs again; zero is
 	// DefaultProgramsInterval.
 	ProgramsInterval time.Duration
+	// Hooks reads whether each AI CLI has pdmux's hooks (cli.HookReporter.Look);
+	// HooksStamp is a cheap string that changes when a settings file does. nil
+	// Hooks reports nothing, which is what a spec wants: a reading runs the real
+	// host's CLIs. HooksPoll and HooksInterval default to DefaultHooksPoll and
+	// DefaultHooksInterval.
+	Hooks         func(context.Context, *protocol.AiPrograms) protocol.HookState
+	HooksStamp    func() string
+	HooksPoll     time.Duration
+	HooksInterval time.Duration
 	// LoginPath reads the PATH of the service account's login shell, once, when Run
 	// starts; `host.exec` children then resolve and run with it. nil, or an empty
 	// answer, leaves commands exactly as they were: the service's own PATH.
@@ -254,6 +263,12 @@ type Agent struct {
 	programs         programs
 	findPrograms     func(context.Context) protocol.AiPrograms
 	programsInterval time.Duration
+	// hooks is the last reading of the hook state; see hooks.go.
+	hooks         hookReport
+	findHooks     func(context.Context, *protocol.AiPrograms) protocol.HookState
+	hooksStamp    func() string
+	hooksPoll     time.Duration
+	hooksInterval time.Duration
 
 	// answerOrder orders a heartbeat's sessions against dispatch results on the
 	// socket; answered counts the results sent that may have changed a session.
@@ -346,6 +361,10 @@ func New(options Options) *Agent {
 		nativeClient:     options.NativeSessions,
 		findPrograms:     options.Programs,
 		programsInterval: options.ProgramsInterval,
+		findHooks:        options.Hooks,
+		hooksStamp:       options.HooksStamp,
+		hooksPoll:        options.HooksPoll,
+		hooksInterval:    options.HooksInterval,
 		config:           config,
 		repos:            []git.DiscoveredRepo{},
 		ctx:              context.Background(),
@@ -456,7 +475,11 @@ func New(options Options) *Agent {
 		Hello: hello,
 		// Each connection's hello carries the last look at the AI CLIs, which
 		// is also what that connection then knows (programs.go).
-		BeforeHello:  func(hello *protocol.AgentHello) { hello.AIPrograms = a.programs.forHello() },
+		BeforeHello: func(hello *protocol.AgentHello) {
+			hello.AIPrograms = a.programs.forHello()
+			// The hello does not carry the hook state; the first beat does.
+			a.hooks.connected()
+		},
 		Logger:       logger,
 		OnDownstream: a.onDownstream,
 		OnDisconnect: func() {
@@ -499,7 +522,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	// collector wait behind the expensive one — and the heartbeat is the frame
 	// that decides whether the dashboard thinks this host is alive.
 	var timers sync.WaitGroup
-	timers.Add(7)
+	timers.Add(8)
 	go func() { defer timers.Done(); a.tick(ctx, "heartbeat", a.heartbeatReset, a.heartbeatPass) }()
 	go func() { defer timers.Done(); a.tick(ctx, "git", a.gitReset, a.gitPass) }()
 	// A third loop rather than a job on one of the two above: this one must report
@@ -510,6 +533,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	go func() { defer timers.Done(); a.transferCleanup(ctx) }()
 	go func() { defer timers.Done(); a.watchActivity(ctx, a.activityHookDir) }()
 	go func() { defer timers.Done(); a.lookPrograms(ctx, a.findPrograms, a.programsInterval) }()
+	go func() {
+		defer timers.Done()
+		a.lookHooks(ctx, a.findHooks, a.hooksStamp, a.hooksPoll, a.hooksInterval)
+	}()
 	go func() { defer timers.Done(); a.watchNotices(ctx) }()
 
 	// Blocks until ctx ends, reconnecting on its own in between. Downstream

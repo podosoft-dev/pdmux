@@ -68,6 +68,7 @@
   import AgentUpdateDialog from "#lib/dashboard/components/agent-update-dialog.svelte";
   import AgentVersionCell from "#lib/dashboard/components/agent-version-cell.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
+  import HostHooksCard from "#lib/dashboard/components/host-hooks-card.svelte";
   import HostAiProgramsCard from "#lib/dashboard/components/host-ai-programs-card.svelte";
   import HostGitRootsCard from "#lib/dashboard/components/host-git-roots-card.svelte";
   import { hostLinkSentence, hostStandingWords } from "./standing-words.js";
@@ -975,6 +976,9 @@
     canManage={canManage}
     onSaved={() => shell.feed.refresh()}
   />
+
+  <!-- Whether those CLIs have the hooks workflows rely on; the command to run on the host when not. -->
+  <HostHooksCard hookState={host.hookState ?? null} aiPrograms={host.aiPrograms ?? null} />
 
   <Card.Root class="shrink-0" data-testid="host-tokens">
     <Card.Header>

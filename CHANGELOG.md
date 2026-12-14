@@ -7,6 +7,13 @@
   on (`PUT /claims`, MCP `claim_set`), and pdmux shows where two sessions' paths can touch the
   same file, on the home page and as the `claim.overlap` notification. A claim is a signal, not a
   lock: nothing waits for it or is refused because of it. See `docs/CLAIMS.md`.
+- The host screen shows whether each coding CLI on the host has the hooks workflows rely on
+  (installed, incomplete with `n of m` events, not installed, or unknown) with the CLI's version
+  and, when something is missing, the command to run on the host; the hosts table and the home
+  list show one chip for a connected host that is behind, and MCP `host_detail` carries the same
+  under `hooks`. The agent reads the hook state with the code `hooks status` uses and reports it
+  in the heartbeat; it never writes a hook, and an older agent shows as unknown (#65).
+
 - `agent.start`, the REST and MCP start and an organization's AI program take a `planBypass`
   permission mode: the built-in Claude Code starts in plan mode, and approving the plan with the
   dialog's first choice switches the session to bypass. It needs what `bypass` needs (`allowBypass`

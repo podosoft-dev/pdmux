@@ -52,6 +52,7 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 		return nil
 	}
 
+	hookReporter := cli.NewHookReporter()
 	daemon := agent.New(agent.Options{
 		NativeSessions: session.LocalClient(cfg.ConfigPath, cfg.SessionRoot, "", cfg.Version),
 		URL:            cfg.URL,
@@ -72,6 +73,9 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 		Programs: func(ctx context.Context) protocol.AiPrograms {
 			return activity.FindInstalled(ctx, activity.Builtin(), activity.InstallOptions{})
 		},
+		// Whether each AI CLI has pdmux's hooks. Read-only: a person installs them.
+		Hooks:      hookReporter.Look,
+		HooksStamp: hookReporter.Stamp,
 		// What `host.exec` children see as PATH: the account's login shell's.
 		LoginPath: func(ctx context.Context) string {
 			path, _ := activity.ServiceLoginPath(ctx)

@@ -110,6 +110,8 @@ const EXPECTED_DEFS = [
 	'gitTreeEntry',
 	'gitUncommitted',
 	'heartbeat',
+	'hookProgram',
+	'hookState',
 	'listener',
 	'muxActivity',
 	'muxAsk',

@@ -49,7 +49,14 @@ func (a *Agent) runHeartbeat(ctx context.Context) bool {
 	beat := collect.Heartbeat(ctx, a.Config(), a.deps)
 	beat.Cloudflared = a.cloudflared.Status()
 	beat.AIPrograms = a.programs.forHeartbeat()
+	var ticket hookTicket
+	beat.HookState, ticket = a.hooks.pending()
 	sent, ids := a.sendHeartbeat(ctx, beat, answered)
+	// The hook state is counted as told only when the beat that carried it was
+	// written; a failed write leaves it owed to the next beat.
+	if sent && beat.HookState != nil {
+		a.hooks.sent(ticket)
+	}
 	// A notice is kept until a heartbeat that carried it reached the socket.
 	if sent && len(ids) > 0 && a.notices.sent(ids) {
 		a.requestHeartbeat()

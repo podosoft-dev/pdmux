@@ -160,6 +160,20 @@ event name it does not know. Run `hooks install` again after updating Claude Cod
 says `partial` until then. An agent update does not rewrite a host's hooks: after updating to
 agent 0.1.48, run `pdmux-agent hooks install` again on each host to add the two end events.
 
+A host's agent reports the hook state of each program (`installed`, `partial` with `n of m`
+events, `absent`, or `unknown` when it cannot tell) and the CLI's version in its heartbeat
+(`hookState`, `CONTRACTS.md`). It reads the settings with the code `hooks status` uses, at start,
+when a settings file's modification time or size changes (polled every 30 seconds) and every 15
+minutes (a CLI updated in place changes which events it knows); it never writes a hook, and only
+the state, event counts and version string leave the host. It looks at the account's own settings
+from the service's environment, so a person who keeps them under `CLAUDE_CONFIG_DIR`,
+`CODEX_HOME` or `XDG_CONFIG_HOME` in a shell is reported `absent` until the service has the same
+variables. The host screen shows a Hooks block per program with the command to run on the host;
+the hosts table and the home list show one chip for a connected host that is `partial` or `absent`
+for a CLI that is on it, and nothing for `installed`, `unknown` or a host that never connected.
+MCP `host_detail` carries the same under `hooks` (`reported: false` is an agent that never said).
+An older agent sends nothing and the dashboard says unknown.
+
 Without those two events:
 
 - a plan a person declines with Escape ends once the input box has been back for 3 seconds;

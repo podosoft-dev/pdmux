@@ -19,6 +19,8 @@
   import ReachDot from "../components/reach-dot.svelte";
   import NeverConnectedFold from "../components/never-connected-fold.svelte";
   import UpdateFailureChip from "../components/update-failure-chip.svelte";
+  import HostHooksChip from "../components/host-hooks-chip.svelte";
+  import { hostHookChip } from "#lib/hosts/hook-words.js";
   import { updateFailure } from "../agent-update.js";
   import { fleetOrder, standing } from "#lib/hosts/host-filters.js";
   import { hostStandingWords } from "#lib/hosts/standing-words.js";
@@ -56,15 +58,22 @@
     <!-- A refused or rolled-back update is the hosts table's one word, not "update available":
          the same state reads the same everywhere (2026-12 review). -->
     {@const failed = updateFailure(row.view, i18n.t.dash.agent)}
+    {@const hooks = hostHookChip(row.view, i18n.t)}
     <li class="flex items-center" data-pdmux-home-host={row.host.name} data-pdmux-issue={issue?.kind ?? "none"}>
       <a href={`/hosts/${encodeURIComponent(row.host.id)}`} class={["hover:bg-state-hover focus-visible:ring-ring/50 min-w-0 flex-1 rounded-md outline-none focus-visible:ring-2", ROW]} data-testid="home-host-link">
         <ReachDot state={row.host.state ?? "unknown"} label={standingWords(row)} class="size-3.5 shrink-0" />
         <span class="min-w-0 flex-1">
           <span class={["block truncate", phone ? "text-sm font-medium" : "text-ui font-medium", row.host.state === "offline" ? "text-muted-foreground" : ""]}>{row.host.name}</span>
-          {#if phone && failed}
-            <span class="text-muted-foreground block truncate text-xs">{failed.sentence}</span>
-          {:else if phone && issue}
-            <span class="text-muted-foreground block truncate text-xs">{issue.kind === "offline" ? standingWords(row) : issue.label}</span>
+          {#if phone && (failed || issue || hooks)}
+            <!-- The phone's second line: the sentence about the host and the hook chip, never the host name's room. -->
+            <span class="flex min-w-0 items-center gap-2">
+              {#if failed}
+                <span class="text-muted-foreground min-w-0 truncate text-xs">{failed.sentence}</span>
+              {:else if issue}
+                <span class="text-muted-foreground min-w-0 truncate text-xs">{issue.kind === "offline" ? standingWords(row) : issue.label}</span>
+              {/if}
+              {#if hooks}<HostHooksChip chip={hooks} testId="home-host-hooks" />{/if}
+            </span>
           {/if}
         </span>
         {#if failed}
@@ -93,6 +102,11 @@
       {#if failed}
         <!-- A failure is not optional information: the phone shows it too. -->
         <span class="me-2 shrink-0"><UpdateFailureChip word={failed.word} sentence={failed.sentence} testId="home-host-update-failed" /></span>
+      {/if}
+      {#if hooks && !phone}
+        <!-- Quiet: one chip, after the link like the failure chip, and only for a connected host that is behind.
+             On a phone it is on the second line, inside the link, so it never takes the host name's room. -->
+        <span class="me-2"><HostHooksChip chip={hooks} testId="home-host-hooks" /></span>
       {/if}
       {#if failed || issue?.kind === "update"}
         <Button size="sm" variant="outline" class={["h-7 shrink-0 pointer-coarse:h-11", phone ? "me-4" : "me-2"]} href={`/hosts/${encodeURIComponent(row.host.id)}`} data-testid="home-host-action">{copy.update}</Button>

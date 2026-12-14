@@ -44,6 +44,14 @@ func (p *programs) store(found protocol.AiPrograms) bool {
 	return changed
 }
 
+// snapshot is the last look and its generation, for a reader that counts on
+// the versions in it. nil before the first look.
+func (p *programs) snapshot() (*protocol.AiPrograms, uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.current, p.generation
+}
+
 // forHello is the look a new connection's hello carries, nil before the first
 // one; whatever it returns is what the connection now knows.
 func (p *programs) forHello() *protocol.AiPrograms {

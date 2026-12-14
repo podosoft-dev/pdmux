@@ -147,6 +147,17 @@ Carries resources, sessions, agent usage and service probes in one frame.
   keeps the last one it got — absence in a heartbeat is "nothing new", not "uninstalled".
   It is a field and not a frame of its own because an unknown frame type fails the
   discriminated union on an older server, while an unknown field is stripped.
+- `hookState` (optional, in `heartbeat` only) says whether each coding CLI the agent supports
+  hooks for (`claude`, `codex`, `opencode`) has the hooks pdmux relies on:
+  `{ checkedAt, programs: [{ id, state, found?, expected?, version }] }`. `state` is `installed`,
+  `partial`, `absent` or `unknown` (the settings file could not be read); it is an open string,
+  and a reader takes a value it does not know as `unknown`. `found` and `expected` count hook
+  events for the CLI's version and are left out where there is nothing to count (opencode has one
+  plugin file). `version` is what the CLI printed, or null when no CLI answered. Only these leave
+  the host: the settings files are read there and never sent. A heartbeat carries it when the
+  first reading of a connection is not yet known to it, and after each reading that differs from
+  the one before; a reader keeps the last one it got. **Absent is "unknown", never "not
+  installed"**: an older agent sends nothing, and an older server strips the key.
 - `notices` (optional) carries notifications programs in terminals raised: OSC 9, OSC 777
   `notify`, OSC 99 and the bell (see [`NATIVE-SESSIONS.md`](NATIVE-SESSIONS.md), "Program
   notifications"). Each is `{ session, at, source, title?, body? }`: `session` is the key the
