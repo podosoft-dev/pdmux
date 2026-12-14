@@ -307,3 +307,36 @@ describe("[TC-PDHOST-015] a frame is scoped by the host row, not by the connecti
     expect(ctx.published).toHaveLength(0);
   });
 });
+
+describe("[TC-PDFLOW-069] a heartbeat's receipt time is when it arrived, not when its handling reached the store", () => {
+  it("[TC-PDFLOW-069] a beat that arrived before a dispatch result is received before it, though its host lookup was slower", async () => {
+    const ctx = build();
+    const host = await ctx.hosts.create(ORG, { label: "slow-lookup" });
+    // The beat's host lookup waits until the spec lets it go, as a slow database round trip would.
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const lookup = ctx.hosts.getById.bind(ctx.hosts);
+    let first = true;
+    ctx.hosts.getById = async (id: string) => {
+      if (first) { first = false; await held; }
+      return lookup(id);
+    };
+    let settledAt = 0;
+    ctx.ingest.setDispatches({ settle: async () => { settledAt = Date.now(); }, noteHeartbeat: async () => undefined });
+
+    // Arrival order: the beat, then the result. Both are handled at once, as the gateway does.
+    const beatArrived = Date.now();
+    const beat = ctx.ingest.handle(host.id, { type: "heartbeat", heartbeat: heartbeat(1_800_000_000, 5) });
+    await Bun.sleep(5);
+    await ctx.ingest.handle(host.id, { type: "dispatchResult", result: { commandId: "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b", code: "ok", message: "", lines: [] } });
+    await Bun.sleep(5);
+    release();
+    expect(await beat).toMatchObject({ ok: true, type: "heartbeat" });
+
+    const receivedAt = ctx.hosts.heartbeatReceivedAt(host.id) ?? 0;
+    expect(settledAt).toBeGreaterThan(0);
+    expect(receivedAt).toBeGreaterThanOrEqual(beatArrived);
+    // Received before the result was settled, which is where a workflow's send finishes.
+    expect(receivedAt).toBeLessThan(settledAt);
+  });
+});

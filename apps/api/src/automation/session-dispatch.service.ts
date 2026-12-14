@@ -435,6 +435,7 @@ export class SessionDispatchService {
    * an acknowledgement of older typing does not clear newer.
    */
   async noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void> {
+    await this.forgetEndedTmux(hostId, sessions);
     const leases = await this.slots.forHosts([hostId], "lease");
     for (const slot of leases) {
       const parsed = parseSessionResource(slot.resource, "lease");
@@ -452,6 +453,39 @@ export class SessionDispatchService {
       if (slot.intervenedAt && slot.intervenedAt.getTime() >= at.getTime()) continue;
       if (await this.slots.markIntervened(slot.id, at)) this.changed(hostId);
     }
+  }
+
+  /**
+   * A tmux session the host no longer reports loses what a person allowed for it, and its
+   * lease ends.
+   *
+   * ⚠ tmux NUMBERS SESSIONS FROM `$0` ON EVERY SERVER, so a tmux id names a session only
+   * while the host keeps reporting it. Kept past that, the permission passes to whatever
+   * session a later tmux server numbers the same: measured on 2026-12-14, a new server's
+   * `$0` read `enabled: true` with the old `$0`'s lease on it, and a dispatch into it
+   * passed this service's gate. A server replaced between two heartbeats would show no
+   * gap, so the agent sends one heartbeat without the old server's sessions first (agent
+   * `tmux_server.go`); this reads that beat like any other.
+   *
+   * Only tmux: a native session's UUID is never reused. A tmux list that failed or timed
+   * out is not an empty one: the agent keeps sending the last list it read until tmux
+   * answers (agent `tmux_server.go`), so a stalled host keeps its permissions. A
+   * disconnect ends nothing; only a heartbeat does. Queued dispatches into an ended
+   * session are refused when they run (`SESSION_AUTOMATION_OFF`).
+   */
+  private async forgetEndedTmux(hostId: string, sessions: MuxSession[]): Promise<void> {
+    const live = new Set(sessions.map((session) => sessionKeyOf(session, "tmux")).filter((key): key is string => key !== null));
+    const rows = await this.repos.automations.find({ where: { hostId, backend: "tmux" } });
+    const ended = rows.filter((row) => !live.has(row.sessionKey));
+    const leases = (await this.slots.forHosts([hostId], "lease")).filter((slot) => {
+      const parsed = parseSessionResource(slot.resource, "lease");
+      return parsed?.backend === "tmux" && !live.has(parsed.sessionKey);
+    });
+    if (ended.length === 0 && leases.length === 0) return;
+    if (ended.length > 0) await this.repos.automations.delete({ id: In(ended.map((row) => row.id)) });
+    for (const slot of leases) await this.slots.release(slot.holderId);
+    this.logger.log(`Ended tmux sessions lost their automation host=${hostId} allowed=${ended.length} leases=${leases.length}`);
+    this.changed(hostId);
   }
 
   /**

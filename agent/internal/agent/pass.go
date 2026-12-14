@@ -44,9 +44,44 @@ func (a *Agent) runHeartbeat(ctx context.Context) bool {
 	// Read straight off the store — a write that failed since the last beat must
 	// show up on this one.
 	a.diagnostics.NoteLedger(a.store.Unavailable())
+	// Counted before anything is read; see sendHeartbeat.
+	answered := a.answeredCount()
 	beat := collect.Heartbeat(ctx, a.Config(), a.deps)
 	beat.Cloudflared = a.cloudflared.Status()
 	beat.AIPrograms = a.programs.forHeartbeat()
+	sent, ids := a.sendHeartbeat(ctx, beat, answered)
+	// A notice is kept until a heartbeat that carried it reached the socket.
+	if sent && len(ids) > 0 && a.notices.sent(ids) {
+		a.requestHeartbeat()
+	}
+	// A beat that held back a replaced tmux server's sessions owes the next.
+	if sent && a.tmuxServers.sentBeat() {
+		a.requestHeartbeat()
+	}
+	return true
+}
+
+// sendHeartbeat ships a beat whose collection began when `answered` dispatch
+// results had been sent.
+//
+// ⚠ SESSIONS READ BEFORE A DISPATCH ARE NEVER SENT AFTER ITS RESULT. The server
+// orders a workflow's wait by receipt alone: a beat received after a send's
+// result is taken as read after the text went in (`waitAgent`, api). The
+// collectors run in parallel and the beat leaves with the slowest of them (the
+// usage and service probes take seconds), so a beat could read a CLI idle, wait
+// on a probe while a dispatch typed a prompt and sent its result, then arrive
+// with the idle from before the prompt and end the wait at once. When a result
+// went out while this beat was collected, its sessions are read again, under the
+// lock the results are sent under: no result can pass the beat between that
+// reading and the send, so a reading taken before a result is never sent after
+// it. A result that is ready meanwhile waits for that one reading, which happens
+// only when the two overlap.
+func (a *Agent) sendHeartbeat(ctx context.Context, beat protocol.Heartbeat, answered uint64) (bool, []uint64) {
+	a.answerOrder.Lock()
+	defer a.answerOrder.Unlock()
+	if a.answered != answered {
+		beat.Sessions = collect.SessionsAgain(ctx, a.deps)
+	}
 	notices, ids := a.notices.take(time.Now())
 	if dropped := a.notices.takeDropped(); dropped > 0 {
 		a.logger.Debug("Program notices were dropped unsent", log.F("count", dropped))
@@ -54,11 +89,7 @@ func (a *Agent) runHeartbeat(ctx context.Context) bool {
 	if len(notices) > 0 {
 		beat.Notices = &notices
 	}
-	// A notice is kept until a heartbeat that carried it reached the socket.
-	if a.client.Send(&protocol.HeartbeatFrame{Heartbeat: beat}) && len(ids) > 0 && a.notices.sent(ids) {
-		a.requestHeartbeat()
-	}
-	return true
+	return a.client.Send(&protocol.HeartbeatFrame{Heartbeat: beat}), ids
 }
 
 // gitPass rediscovers the configured roots and ships a snapshot of each

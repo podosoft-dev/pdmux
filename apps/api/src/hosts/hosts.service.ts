@@ -572,8 +572,8 @@ export class HostsService {
     await this.hosts.update({ id: hostId }, { lastUpdate: update, lastSeenAt: new Date() });
   }
 
-  async applyHeartbeat(hostId: string, heartbeat: Heartbeat): Promise<void> {
-    const receivedAt = Date.now();
+  /** `receivedAt` is when the frame arrived (`AgentIngestService.handle`); see `heartbeatReceivedAt`. */
+  async applyHeartbeat(hostId: string, heartbeat: Heartbeat, receivedAt = Date.now()): Promise<void> {
     // A heartbeat carries a look at the AI CLIs only when it is news, so the look
     // goes to its own column and stays out of `lastHeartbeat`, which the next beat
     // replaces whole.

@@ -178,6 +178,15 @@ func Heartbeat(ctx context.Context, config protocol.AgentConfig, deps Deps) prot
 	return out
 }
 
+// SessionsAgain reads the sessions alone, as Heartbeat does, for a beat whose
+// own reading is too old to send. A reader that panics leaves what a failed
+// collector leaves in Heartbeat: no sessions.
+func SessionsAgain(ctx context.Context, deps Deps) (sessions []protocol.MuxSession) {
+	sessions = []protocol.MuxSession{}
+	defer deps.recoverCollector("sessions")
+	return nonNil(deps.sessionReader()(ctx).Sessions)
+}
+
 func (d Deps) sessionReader() func(ctx context.Context) SessionReading {
 	if d.Sessions != nil {
 		return d.Sessions

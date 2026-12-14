@@ -24,6 +24,7 @@ package agent
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -160,6 +161,12 @@ type Options struct {
 	// for `pdmux-agent instances` to read offline. nil resolves the same state
 	// directory the ledger uses.
 	LinkStore *state.LinkStore
+	// TmuxServerFile is where the tmux server the last heartbeat carried is kept
+	// across restarts (tmux_server.go). Empty puts it in the state directory when
+	// the agent resolves that directory itself (no injected LedgerStore or
+	// LinkStore), and keeps it in memory otherwise: a spec must never write a
+	// live agent's state.
+	TmuxServerFile string
 	// SpawnPTY replaces the real pty, so the terminal path needs no shell.
 	SpawnPTY func(spec term.Spec) (term.Process, error)
 	// Cloudflared replaces the managed connector in specs. nil builds the live manager.
@@ -226,10 +233,19 @@ type Agent struct {
 	notices      noticeQueue
 	noticeReader *nativeSession.NoticeReader
 	tmuxBells    tmuxBells
+	// tmuxServers holds back the sessions of a replaced tmux server for one
+	// heartbeat (tmux_server.go).
+	tmuxServers *tmuxServerWatch
 	// programs is the last look at the installed AI CLIs; see programs.go.
 	programs         programs
 	findPrograms     func(context.Context) protocol.AiPrograms
 	programsInterval time.Duration
+
+	// answerOrder orders a heartbeat's sessions against dispatch results on the
+	// socket; answered counts the results sent that may have changed a session.
+	// See sendHeartbeat.
+	answerOrder sync.Mutex
+	answered    uint64
 
 	// passes tracks work started off the dispatch goroutine, so shutdown drains
 	// it instead of racing it.
@@ -289,7 +305,12 @@ func New(options Options) *Agent {
 		connector = cloudflared.New(cloudflared.Options{Dir: stateDir, Logger: logger})
 	}
 
+	tmuxServerPath := options.TmuxServerFile
+	if tmuxServerPath == "" && options.LedgerStore == nil && options.LinkStore == nil && stateDir != "" {
+		tmuxServerPath = filepath.Join(stateDir, tmuxServerFile)
+	}
 	a := &Agent{
+		tmuxServers:      newTmuxServerWatch(tmuxServerPath, time.Now()),
 		store:            store,
 		links:            links,
 		serverURL:        options.URL,
@@ -390,7 +411,7 @@ func New(options Options) *Agent {
 	if sessions == nil {
 		sessions = func(ctx context.Context) collect.SessionReading { return collect.ReadSessions(ctx, 4000) }
 	}
-	a.deps.Sessions = a.noticeSessions(sessions)
+	a.deps.Sessions = a.tmuxServerSessions(a.noticeSessions(sessions))
 
 	a.terminals = term.NewManager(term.Options{
 		Native: options.NativeSessions,

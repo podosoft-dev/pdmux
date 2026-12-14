@@ -1,10 +1,15 @@
 package collect
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 // fakeTmux puts a `tmux` on PATH that behaves the way one branch of the real one
@@ -114,4 +119,101 @@ func TestStableSessionID(t *testing.T) {
 			t.Fatalf("invalid IDs: %+v", rows)
 		}
 	})
+}
+
+func TestTmuxServer(t *testing.T) {
+	t.Run("[TC-PDAGENT-162] reads which tmux server listed the sessions", func(t *testing.T) {
+		if !strings.HasSuffix(SessionFormat, "|#{pid}:#{start_time}") {
+			t.Fatalf("SessionFormat = %q: it must ask the server for its pid and start time", SessionFormat)
+		}
+		fakeTmux(t, `printf 'a|b|0|1|$0||4242:1797218304\nmain|1|2|$1|0!|4242:1797218304\n'`)
+		reading := ReadSessions(t.Context(), fakeTimeoutMs)
+		if reading.TmuxServer != "4242:1797218304" {
+			t.Fatalf("server = %q, want 4242:1797218304 (a `|` in a name must not move the field)", reading.TmuxServer)
+		}
+		if got := parseServer("main|1|2|$1|\n"); got != "" {
+			t.Fatalf("server = %q for a tmux that does not name itself, want empty", got)
+		}
+		if got := parseServer("main|1|2|$1||4242:x;kill\n"); got != "" {
+			t.Fatalf("server = %q for a malformed field, want empty", got)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-162] a new tmux server reuses $0 and reads as another server", func(t *testing.T) {
+		tmux, err := exec.LookPath("tmux")
+		if err != nil {
+			t.Skip("no tmux on this machine")
+		}
+		// A private server: `TMUX` would win over TMUX_TMPDIR and reach the
+		// server this test runs in (live-stack.md), so it is cleared.
+		// Short: a socket path past about 100 bytes is cut, and t.TempDir's is long.
+		dir, err := os.MkdirTemp("", "pdtmux")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		t.Setenv("TMUX", "")
+		t.Setenv("TMUX_TMPDIR", dir)
+		socket := filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), "default")
+		if err := os.Mkdir(filepath.Dir(socket), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		run := func(args ...string) {
+			t.Helper()
+			if out, err := exec.Command(tmux, append([]string{"-S", socket, "-f", "/dev/null"}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("tmux %v: %v %s", args, err, out)
+			}
+		}
+		t.Cleanup(func() { _ = exec.Command(tmux, "-S", socket, "kill-server").Run() })
+		previous := resolveMux
+		resolveMux = func() string { return tmux }
+		t.Cleanup(func() { resolveMux = previous })
+
+		run("new-session", "-d", "-s", "alpha")
+		first := ReadSessions(t.Context(), fakeTimeoutMs)
+		run("kill-server")
+		// kill-server returns before the server is gone, and a session started at
+		// once can reach the dying one ("server exited unexpectedly").
+		for wait := 0; wait < 100; wait++ {
+			out, err := exec.Command(tmux, "-S", socket, "list-sessions").CombinedOutput()
+			if err != nil && noTmuxServer(sys.Result{Code: 1, Stderr: string(out)}) {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		// The server's start time is in whole seconds; its pid differs anyway.
+		run("new-session", "-d", "-s", "bravo")
+		second := ReadSessions(t.Context(), fakeTimeoutMs)
+		if len(first.Sessions) != 1 || len(second.Sessions) != 1 || *first.Sessions[0].TmuxID != "$0" || *second.Sessions[0].TmuxID != "$0" {
+			t.Fatalf("sessions = %+v then %+v, want one $0 each", first.Sessions, second.Sessions)
+		}
+		if first.TmuxServer == "" || second.TmuxServer == "" || first.TmuxServer == second.TmuxServer {
+			t.Fatalf("servers = %q then %q, want two different named servers", first.TmuxServer, second.TmuxServer)
+		}
+	})
+}
+
+func TestTmuxListFailure(t *testing.T) {
+	cases := []struct {
+		name, script string
+		unknown      bool
+	}{
+		{"no server on the socket", `echo "no server running on /tmp/tmux-1000/default" >&2; exit 1`, false},
+		{"no socket", `echo "error connecting to /tmp/tmux-1000/default (No such file or directory)" >&2; exit 1`, false},
+		{"a socket that refuses this user", `echo "error connecting to /tmp/tmux-1000/default (Permission denied)" >&2; exit 1`, true},
+		{"a server that does not answer", `sleep 5`, true},
+		{"a server that broke off", `echo "server exited unexpectedly" >&2; exit 1`, true},
+	}
+	for _, c := range cases {
+		t.Run("[TC-PDAGENT-166] "+c.name, func(t *testing.T) {
+			fakeTmux(t, c.script)
+			previous := resolveMux
+			resolveMux = func() string { return "tmux" }
+			t.Cleanup(func() { resolveMux = previous })
+			reading := ReadSessions(t.Context(), 300)
+			if reading.TmuxUnknown != c.unknown || len(reading.Sessions) != 0 || !reading.Present {
+				t.Fatalf("unknown = %v (%q), want %v: a failed list read as no sessions ends every tmux permission", reading.TmuxUnknown, reading.TmuxError, c.unknown)
+			}
+		})
+	}
 }

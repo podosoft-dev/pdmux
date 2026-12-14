@@ -503,6 +503,115 @@ func TestDispatchStart(t *testing.T) {
 		_, err = quick().start(ctx, &scripted{looks: []dispatchLook{at("shell", "")}}, "claude", "opus;id", "", "default", "")
 		codeIs(t, err, "LAUNCH_VALUE_INVALID")
 	})
+
+	t.Run("[TC-PDAUTO-038] rows a declined question left above the shell prompt do not make the started CLI a question", func(t *testing.T) {
+		// Measured with Claude Code 2.1.346 on tmux: started right after a declined
+		// folder-trust question, it answered START_WAITING at its empty prompt.
+		old := []string{" ❯ No, exit", "   Yes, I trust this folder", " enter to confirm · esc to cancel", "Claude Code didn't start because this folder isn't trusted.", "podo@host:~/elsewhere$"}
+		session := newInlineShell(old, "❯ ")
+		seen, err := quickObserved(session.observer).start(ctx, session, "claude", "haiku", "", "plan", "~/proj")
+		codeIs(t, err, "ok")
+		if seen.state() != "idle" || seen.activity.Source != "screen" {
+			t.Fatalf("ended %+v", seen.activity)
+		}
+
+		asks := newInlineShell(old, " Do you want to proceed?", " ❯ 1. Yes", " enter to confirm · esc to cancel")
+		_, err = quickObserved(asks.observer).start(ctx, asks, "claude", "haiku", "", "plan", "~/proj")
+		codeIs(t, err, "START_WAITING")
+	})
+}
+
+func quickObserved(observer *activity.Observer) dispatcher {
+	d := quick()
+	d.observer = observer
+	return d
+}
+
+// procTable is a process table a test writes by hand.
+type procTable []activity.Proc
+
+func (t procTable) Proc(pid int) (activity.Proc, bool) {
+	for _, proc := range t {
+		if proc.PID == pid {
+			return proc, true
+		}
+	}
+	return activity.Proc{}, false
+}
+
+func (t procTable) Members(pgid int) []activity.Proc {
+	var members []activity.Proc
+	for _, proc := range t {
+		if proc.PGID == pgid {
+			members = append(members, proc)
+		}
+	}
+	return members
+}
+
+func (procTable) Argv(int) []string { return nil }
+
+// inlineShell is a shell whose screen keeps old rows, and a CLI started from it
+// that draws below the command line the way Claude Code does, judged by a real
+// observer.
+type inlineShell struct {
+	observer *activity.Observer
+	old, cli []string
+	mu       sync.Mutex
+	typed    string
+	entered  bool
+	writes   []string
+}
+
+func newInlineShell(old []string, cli ...string) *inlineShell {
+	s := &inlineShell{old: old, cli: cli}
+	s.observer = activity.NewObserver(activity.Options{Snapshot: func() (activity.Table, bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		shell := activity.Proc{PID: 100, PPID: 1, PGID: 100, TPGID: 100, Comm: "bash"}
+		if !s.entered {
+			return procTable{shell}, true
+		}
+		shell.TPGID = 600
+		return procTable{shell, {PID: 600, PPID: 100, PGID: 600, TPGID: 600, Comm: "claude"}}, true
+	}})
+	return s
+}
+
+func (s *inlineShell) look(context.Context) (dispatchLook, error) {
+	s.mu.Lock()
+	lines := append([]string(nil), s.old...)
+	prompt := len(lines) - 1
+	lines[prompt] += " " + s.typed
+	if s.entered {
+		// The command line wraps at 40 columns; the CLI draws under it.
+		row := lines[prompt]
+		lines = lines[:prompt]
+		for len(row) > 40 {
+			lines, row = append(lines, row[:40]), row[40:]
+		}
+		lines = append(append(lines, row), s.cli...)
+	}
+	s.mu.Unlock()
+	screen := activity.Screen{Lines: lines, CursorX: 2, CursorY: len(lines) - 1}
+	judged := s.observer.Begin().Observe(activity.Target{Key: "t-inline", ShellPID: 100, Screen: func() (activity.Screen, bool) { return screen, true }})
+	return dispatchLook{activity: judged, screen: screen, pgid: 100, key: "t-inline"}, nil
+}
+
+func (s *inlineShell) press(ctx context.Context, seen dispatchLook, key string) error {
+	return s.write(ctx, seen, "key:"+key, false, false)
+}
+
+func (s *inlineShell) write(_ context.Context, _ dispatchLook, text string, _, _ bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.writes = append(s.writes, text)
+	if text == "\r" {
+		s.entered = true
+	} else {
+		s.typed = text
+	}
+	return nil
 }
 
 func TestDispatchResult(t *testing.T) {

@@ -156,6 +156,9 @@ export class PdmuxGateway {
   }
 
   agentMessage(socket: BunSocket, message: unknown): void {
+    // Before anything else: frames are then handled at once, so this is the only
+    // place their order of arrival is still known (`AgentIngestService.handle`).
+    const receivedAt = Date.now();
     const connection = this.agentConnections.get(socket);
     if (!connection) return;
     connection.alive = true;
@@ -166,7 +169,7 @@ export class PdmuxGateway {
     }
     // Bun exits on an unhandled rejection, and every frame that is stored fails
     // while PostgreSQL is down. The socket stays open: terminals do not need it.
-    void this.services.agentIngest.handle(connection.hostId, parsed)
+    void this.services.agentIngest.handle(connection.hostId, parsed, receivedAt)
       .catch((error: unknown) => this.ingestFailed(connection.hostId, error));
   }
 

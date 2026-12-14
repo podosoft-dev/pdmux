@@ -76,7 +76,7 @@ export class AgentIngestService {
    * instead of guarding it. See the heartbeat branch for what it costs (nothing
    * this path was not already paying).
    */
-  async handle(hostId: string, raw: unknown): Promise<IngestOutcome> {
+  async handle(hostId: string, raw: unknown, receivedAt = Date.now()): Promise<IngestOutcome> {
     const parsed = safeParse(agentUpstreamSchema, raw);
     if (!parsed.ok) {
       this.logger.warn(`Invalid agent frame host=${hostId}: ${parsed.error}`);
@@ -106,7 +106,11 @@ export class AgentIngestService {
           this.logger.warn(`Heartbeat for a host that no longer exists host=${hostId}`);
           return { ok: false, error: "unknown host" };
         }
-        await this.hosts.applyHeartbeat(hostId, frame.heartbeat);
+        // ⚠ THE TIME THE FRAME ARRIVED, NOT NOW. Frames are handled at once, so a beat
+        // whose lookup above was slow could be stamped after a dispatch result that
+        // arrived behind it, and a workflow's wait would take that beat's reading,
+        // taken before the send, as after it (`workflow-engine.ts`, `waitAgent`).
+        await this.hosts.applyHeartbeat(hostId, frame.heartbeat, receivedAt);
         const { metricStepSec } = await this.settings.resolve(host.organizationId);
         const sample = await this.metrics.recordHeartbeat(hostId, frame.heartbeat, metricStepSec);
         // A notice, not the heartbeat: `/fleet/events` only tells authorized

@@ -12,6 +12,7 @@ package collect
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"regexp"
 	"strconv"
@@ -28,7 +29,12 @@ import (
 // and without changing any option on the server: tmux flags a window that rang
 // unless an attached client is looking at it, and clears the flag when one
 // does. A tmux older than the variable prints nothing for it.
-const SessionFormat = "#{session_name}|#{session_attached}|#{session_windows}|#{session_id}|#{session_alerts}"
+//
+// The last field names the server, not the session: its pid and when it started.
+// tmux numbers sessions from `$0` on every server, so `$0` before a restart and
+// `$0` after it are two sessions, and this is how the agent tells them apart
+// (TmuxServer below).
+const SessionFormat = "#{session_name}|#{session_attached}|#{session_windows}|#{session_id}|#{session_alerts}|#{pid}:#{start_time}"
 
 var tmuxAlertsPattern = regexp.MustCompile(`^[0-9!#~,]*$`)
 
@@ -53,6 +59,17 @@ type SessionReading struct {
 	// Bells names, by tmux id, the windows of each session whose bell flag is
 	// set. Only tmux sessions with a valid id and a ringing window appear.
 	Bells map[string][]string
+	// TmuxServer names the tmux server that listed the sessions, as its pid and
+	// start time (`4242:1797218304`). Empty when no server answered or it did
+	// not say.
+	TmuxServer string
+	// TmuxUnknown says tmux did not answer, for a reason other than "there is no
+	// server": the list timed out (a host stalled in swap), the socket refused
+	// this user, the server broke off. The sessions are not known, which is not
+	// the same as none: the agent keeps reporting the last list it read
+	// (agent/tmux_server.go). TmuxError says why.
+	TmuxUnknown bool
+	TmuxError   string
 }
 
 // parseSessions reads `name|attached|windows` per line; unparsable counts fall
@@ -129,10 +146,49 @@ func ReadSessions(ctx context.Context, timeoutMs int) SessionReading {
 	}
 	// Exit 1 with "no server running" is the ordinary state of a fresh host —
 	// tmux IS installed, there is simply nothing running under it.
-	if result.Code != 0 {
+	if result.Code != 0 && noTmuxServer(result) {
 		return SessionReading{Sessions: []protocol.MuxSession{}, Present: true}
 	}
-	return SessionReading{Sessions: parseSessions(result.Stdout), Present: true, Bells: parseBells(result.Stdout)}
+	// ⚠ ANY OTHER FAILURE IS NOT AN EMPTY LIST. The server ends what a person
+	// allowed for a tmux session at the first heartbeat without it, so reading a
+	// timed-out list as "no sessions" ended every permission and lease on a host
+	// that stalled for four seconds.
+	if result.Code != 0 {
+		reason := "tmux timed out"
+		if !result.TimedOut {
+			first, _, _ := strings.Cut(strings.TrimSpace(result.Stderr), "\n")
+			reason = truncateRunes(fmt.Sprintf("tmux exited %d: %s", result.Code, first), 200)
+		}
+		return SessionReading{Sessions: []protocol.MuxSession{}, Present: true, TmuxUnknown: true, TmuxError: reason}
+	}
+	return SessionReading{Sessions: parseSessions(result.Stdout), Present: true, Bells: parseBells(result.Stdout), TmuxServer: parseServer(result.Stdout)}
+}
+
+// noTmuxServer is whether a failed list is tmux saying there is no server: a
+// socket nobody listens on, or none at all. tmux 3.4 words them so, in English
+// whatever the locale (it sets no LC_MESSAGES).
+func noTmuxServer(result sys.Result) bool {
+	if result.TimedOut || result.Code != 1 {
+		return false
+	}
+	message := strings.TrimSpace(result.Stderr)
+	return strings.HasPrefix(message, "no server running on ") ||
+		strings.HasPrefix(message, "error connecting to ") && strings.HasSuffix(message, "(No such file or directory)")
+}
+
+var tmuxServerPattern = regexp.MustCompile(`^[0-9]{1,10}:[0-9]{1,20}$`)
+
+// parseServer reads the server field off the first line that has a valid one:
+// every line of one listing names the same server. The field is the line's
+// last, which a `|` in a session name cannot move.
+func parseServer(text string) string {
+	for _, raw := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(raw)
+		if server := line[strings.LastIndex(line, "|")+1:]; strings.Contains(line, "|") && tmuxServerPattern.MatchString(server) {
+			return server
+		}
+	}
+	return ""
 }
 
 // parseBells reads the bell flags out of the same lines parseSessions reads:

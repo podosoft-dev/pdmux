@@ -9,7 +9,9 @@ import { Host } from "../hosts/host.entity";
  * types into a terminal; `dispatch` is the one exception, and this row is what makes
  * it an exception a person chose rather than a default. A tmux session is keyed by its
  * id (`$3`) and a native one by its UUID, so a rename keeps the choice and a new
- * session with an old name does not inherit it.
+ * session with an old name does not inherit it. A tmux id is reused by the next tmux
+ * server, so a tmux row ends with the first heartbeat that does not report its session
+ * (`SessionDispatchService.noteHeartbeat`).
  */
 @Entity("session_automations")
 @Index(["hostId", "backend", "sessionKey"], { unique: true })

@@ -59,6 +59,9 @@ type Observer struct {
 	// terminal key, so the hook that reports that prompt is not read as a
 	// person's.
 	own map[string][]window
+	// launches are the screens dispatches started a program on, per terminal
+	// key: their rows are not the program's (stale.go).
+	launches map[string]*launchMark
 }
 
 type window struct{ from, to time.Time }
@@ -96,6 +99,7 @@ func NewObserver(options Options) *Observer {
 	}
 	o.started = o.now()
 	o.own = make(map[string][]window)
+	o.launches = make(map[string]*launchMark)
 	return o
 }
 
@@ -240,6 +244,12 @@ func (p *Pass) End() {
 			delete(p.o.memory, key)
 		}
 	}
+	for key, mark := range p.o.launches {
+		// A launch whose program was never read: a start that failed.
+		if !mark.used && p.at.Sub(mark.at) > forgetAfter {
+			delete(p.o.launches, key)
+		}
+	}
 }
 
 // Observe judges one terminal. nil means this agent cannot say: the platform
@@ -285,6 +295,9 @@ func (p *Pass) Observe(target Target) *protocol.MuxActivity {
 	profileID := ""
 	if matched {
 		profileID = profile.ID
+	}
+	if state == StateShell {
+		p.o.shellAgain(target.Key)
 	}
 	if memory.state != state || memory.profile != profileID || memory.since.IsZero() {
 		memory.state, memory.profile, memory.since = state, profileID, p.at
@@ -381,7 +394,7 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 		verdict = *cached
 	case target.Screen != nil:
 		if screen, ok := target.Screen(); ok {
-			verdict = ReadScreen(profile, screen)
+			verdict = ReadScreen(profile, p.o.ownRows(target.Key, screen))
 		}
 	}
 

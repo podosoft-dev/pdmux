@@ -507,6 +507,10 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	if seen, err = d.paste(ctx, target, seen, line, emptyShell); err != nil {
 		return seen, err
 	}
+	// The shell's rows stay above an inline CLI: they are not the CLI's screen.
+	if d.observer != nil {
+		d.observer.Launching(seen.key, seen.screen, line)
+	}
 	if err := target.write(ctx, seen, "\r", false, false); err != nil {
 		return seen, err
 	}
@@ -683,7 +687,23 @@ func (a *Agent) handleDispatch(ctx context.Context, command protocol.AgentDispat
 		log.F("backend", command.Backend),
 		log.F("code", result.Code),
 		log.F("textBytes", len(command.Text)))
+	// Counted and sent under one lock, so a heartbeat sees the count move exactly
+	// when a result is ahead of it on the socket (sendHeartbeat). A look writes
+	// nothing and changes no session.
+	a.answerOrder.Lock()
+	defer a.answerOrder.Unlock()
+	if command.Action != "screen" {
+		a.answered++
+	}
 	a.client.Send(&protocol.DispatchResultFrame{Result: result})
+}
+
+// answeredCount is how many dispatch results that may have changed a session
+// this agent has sent.
+func (a *Agent) answeredCount() uint64 {
+	a.answerOrder.Lock()
+	defer a.answerOrder.Unlock()
+	return a.answered
 }
 
 func (a *Agent) runDispatch(ctx context.Context, command protocol.AgentDispatch) (dispatchLook, error) {

@@ -17,7 +17,7 @@ import { AutomationSlot } from "./automation-slot.entity";
 import { AutomationSlots } from "./automation-slots";
 import { SessionAutomation } from "./session-automation.entity";
 import { SessionDispatch } from "./session-dispatch.entity";
-import { DISPATCH_JOB, outcomeOf, SessionDispatchService, type DispatchCaller, type DispatchTarget } from "./session-dispatch.service";
+import { automationKey, DISPATCH_JOB, outcomeOf, SessionDispatchService, type DispatchCaller, type DispatchTarget } from "./session-dispatch.service";
 
 const ORG = "personal:owner";
 const HOST = "11111111-1111-4111-8111-111111111111";
@@ -494,6 +494,48 @@ describe("[TC-PDFLOW-057] the dispatch keys migration", () => {
     await new AddDispatchKeys1792690000000().down(runner(down));
     expect(down[0]).toBe(`DELETE FROM "session_dispatches" WHERE "action" IN ('keys', 'interrupt')`);
     expect(down.at(-1)).toContain(`CHECK ("action" IN ('send', 'start', 'screen'))`);
+  });
+});
+
+describe("[TC-PDAUTO-037] a tmux session's permission ends with the session", () => {
+  const tmux = (name: string, tmuxId: string) => ({ name, tmuxId, attached: 0, windows: 1 });
+  const native = { name: "notes", backend: "native" as const, sessionId: A.sessionKey, attached: 0, windows: 1 };
+
+  it("a new tmux server's $0 does not inherit the old $0's permission or lease", async () => {
+    const h = await harness();
+    await allowed(h, B, A);
+    const lease = await h.service.lease(ORG, HOST, B, caller);
+    await h.service.noteHeartbeat(HOST, [tmux("alpha", B.sessionKey), native]);
+    expect(await h.service.isEnabled(HOST, B)).toBe(true);
+
+    // The server ended: the agent sends a beat without it before the new server's sessions.
+    await h.service.noteHeartbeat(HOST, [native]);
+    await h.service.noteHeartbeat(HOST, [tmux("bravo", B.sessionKey), native]);
+
+    expect(await h.service.isEnabled(HOST, B)).toBe(false);
+    expect(await refusal(h.service.submit(send(B, "hello", lease.leaseId)))).toBe("SESSION_AUTOMATION_OFF");
+    expect(await h.db.getRepository(AutomationSlot).count({ where: { holderId: lease.leaseId } })).toBe(0);
+    // A native session's UUID is never reused, so a beat that misses it changes nothing.
+    expect(await h.service.isEnabled(HOST, A)).toBe(true);
+    const card = (await h.service.describe([HOST])).get(automationKey(HOST, "tmux", B.sessionKey));
+    expect(card?.enabled ?? false).toBe(false);
+    expect(card?.lease ?? null).toBeNull();
+  });
+
+  it("a session the host keeps reporting keeps its permission and lease", async () => {
+    const h = await harness();
+    await allowed(h, B);
+    const lease = await h.service.lease(ORG, HOST, B, caller);
+    for (let beat = 0; beat < 3; beat++) await h.service.noteHeartbeat(HOST, [tmux(beat === 2 ? "renamed" : "alpha", B.sessionKey)]);
+    expect(await h.service.isEnabled(HOST, B)).toBe(true);
+    expect(await refusal(h.service.submit(send(B, "hello", lease.leaseId)))).toBe("accepted");
+  });
+
+  it("another host's beat does not end this host's sessions", async () => {
+    const h = await harness();
+    await allowed(h, B);
+    await h.service.noteHeartbeat("22222222-2222-4222-8222-222222222222", []);
+    expect(await h.service.isEnabled(HOST, B)).toBe(true);
   });
 });
 
