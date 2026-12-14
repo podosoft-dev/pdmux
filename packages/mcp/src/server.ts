@@ -1361,14 +1361,14 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     "workflow_run_edit",
     {
       description:
-        "Change a step still ahead in this run only: update its settings, delete it, or insert a step before or after it. The workflow's own versions are untouched. Refused with APPROVAL_NEEDS_PERSON when it would take out, change or route around an approval.",
+        "Change a step still ahead in this run only: update it, delete it, or insert a step before or after it. The workflow's own versions are untouched. An update takes the whole step, { type?, name?, config: {...}, timeoutMs?, retry?, onError? }: `config` REPLACES the step's settings as a whole, so read the step first (workflow_run_get), change it, and send all of `config` back; settings are not accepted at the top level of `node`. Refused with APPROVAL_NEEDS_PERSON when it would take out, change or route around an approval.",
       inputSchema: {
         runId: RUN_ID,
         revision: REVISION,
         action: z.enum(["update", "delete", "insert"]),
         nodeId: z.string().min(1).max(64).describe("The step's node id in the run's definition"),
         position: z.enum(["before", "after"]).optional().describe("For insert"),
-        node: z.record(z.string(), z.unknown()).optional().describe("For update: the settings to change ({ config, timeoutMs … }). For insert: the new node with its type"),
+        node: z.record(z.string(), z.unknown()).optional().describe("For update: the whole step { type?, name?, config: { ALL the step's settings }, timeoutMs?, retry?, onError? }; config replaces the old one, and nothing goes at the top level but those keys. For insert: the new node with its type"),
       },
     },
     ({ runId, ...edit }) => call(() => gateway.workflowRunEdit(runId, edit)),

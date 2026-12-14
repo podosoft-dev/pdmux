@@ -891,6 +891,15 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     expect(textOf(result)).toContain('"revision":7');
   });
 
+  it("[TC-PDFLOW-072] tells the model a run edit takes the whole step, with the settings under config", async () => {
+    const { client } = await connectFleet("operate");
+    const tools = (await client.listTools()).tools;
+    const edit = tools.find((tool) => tool.name === "workflow_run_edit");
+    expect(edit?.description).toMatch(/REPLACES the step's settings as a whole/);
+    expect(edit?.description).toMatch(/not accepted at the top level/);
+    expect(JSON.stringify(edit?.inputSchema)).toMatch(/config: \{ ALL the step's settings \}/);
+  });
+
   it("[TC-PDMCP-105] says a run that waits for its start approval waits for a person, and where", async () => {
     const { client } = await connectFleet("operate");
     const gated = body(await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "gated" } }));

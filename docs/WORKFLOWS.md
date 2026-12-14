@@ -420,12 +420,16 @@ instead of changing a run that is no longer the one the person saw.
 
 | Change | Takes | Refused |
 |---|---|---|
-| edit a step | its settings (`type` unchanged) | the step has started (409 `STEP_STARTED`) |
+| edit a step | the whole step, `{ type?, name?, config, timeoutMs?, retry?, onError? }` (`type` unchanged) | the step has started (409 `STEP_STARTED`) |
 | delete a step | — its predecessors lead straight to its successors | it branches on its outcome (`NODE_BRANCHES`) |
 | insert a step before or after one | a whole node; the screen puts a manual approval | after a step that branches |
 | pause · resume | — | not running (`RUN_NOT_RUNNING`) · not paused (`RUN_NOT_PAUSED`) |
 | try a step again · skip it | — | not the step that stopped the run (`STEP_NOT_RETRYABLE`) |
 
+- **An update replaces the step's `config` as a whole.** Read the step first, change it, and send
+  all of `config` back; a part of it is refused when the result is parsed (`WORKFLOW_INVALID`).
+  Settings go under `config`, never at the top level of the step: a flat body such as
+  `{ "prompt": "new" }` is refused with `VALIDATION_ERROR` and the message says where they belong.
 - **Per run, never a new version.** The first change copies the version's definition into the run
   and changes the copy; the workflow, its versions and its other runs are untouched. The result
   is parsed like a saved definition, so a change that leaves the graph invalid is refused with

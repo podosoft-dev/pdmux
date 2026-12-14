@@ -1269,6 +1269,21 @@ async function unpause(h: Harness): Promise<void> {
 
 const echo = (args: string[]): Json => ({ config: { hostId: HOST, command: "echo", args } });
 
+describe("[TC-PDFLOW-072] a run edit that puts settings at the top level is told where they go", () => {
+  it("names `config` in the refusal for a flat body and for a missing config", async () => {
+    const h = await harness();
+    const { runId } = await started(h, gated());
+    const before = await h.run(runId);
+    for (const node of [{ prompt: "new" }, {}, { config: "text" }]) {
+      const error = await errorOf(h.service.editRun(ORG, runId, OWNER, { revision: before.revision, action: "update", nodeId: "cmd", node }));
+      expect(error.code).toBe("VALIDATION_ERROR");
+      expect(error.message).toContain('put the settings under "config"');
+    }
+    const flat = await errorOf(h.service.editRun(ORG, runId, OWNER, { revision: before.revision, action: "update", nodeId: "cmd", node: { prompt: "new" } }));
+    expect(flat.message).toContain("unknown: prompt");
+  });
+});
+
 describe("[TC-PDFLOW-017] a person changes the steps still ahead of a run", () => {
   it("applies an edit once at the revision it names, records who changed what, and leaves the version alone", async () => {
     const h = await harness();

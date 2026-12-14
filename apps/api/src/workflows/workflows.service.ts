@@ -615,7 +615,7 @@ export class WorkflowsService {
     const raw = input.node;
     const unknown = raw ? Object.keys(raw).filter((key) => !EDIT_NODE_KEYS.has(key)) : [];
     if (!raw || typeof raw.config !== "object" || raw.config === null || Array.isArray(raw.config) || unknown.length > 0) {
-      throw new AppException("VALIDATION_ERROR", `A step is { type, name, config, timeoutMs, retry, onError }${unknown.length > 0 ? `; unknown: ${unknown.slice(0, 8).join(", ")}` : ""}`, 400);
+      throw new AppException("VALIDATION_ERROR", `A step is { type, name, config, timeoutMs, retry, onError }: put the settings under "config" (an update replaces the step's whole config), not at the top level${unknown.length > 0 ? `; unknown: ${unknown.slice(0, 8).join(", ")}` : ""}`, 400);
     }
     const node = raw as unknown as RunEditNode;
     if (input.action === "update") return { action: "update", nodeId: input.nodeId, node };
