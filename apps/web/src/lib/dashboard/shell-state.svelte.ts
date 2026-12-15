@@ -33,6 +33,7 @@ import {
 } from "@pdmux/core";
 import { ApiError } from "@podosoft/podokit-api-client";
 import { hostsApi, prefsApi } from "./api";
+import { LayoutRetry, adoptedLayout, namesUnknownHost } from "./layout-adopt";
 
 /** The regions a narrow screen switches between. `page` is whatever a non-dashboard
  *  route rendered, so `/hosts` and `/account` need no tab of their own. */
@@ -197,6 +198,11 @@ export class ShellState {
   readonly writer: string = browser ? crypto.randomUUID() : "";
   private readonly userId: string;
   private stopLayoutEvents: (() => void) | null = null;
+  private stopLayoutRecover: (() => void) | null = null;
+  /** A layout read that failed is made again, so the next edit does not save what this screen had before the gap. */
+  private readonly layoutRetry = new LayoutRetry(() => void this.rereadLayouts(null));
+  /** Bumped by every layout taken in from the server, so a host read that left before the latest one does not prune it. */
+  private adoptions = 0;
   /** Bumped by every switch, so a re-read that a switch overtook does not land. */
   private layoutEpoch = 0;
 
@@ -394,8 +400,14 @@ export class ShellState {
     try {
       prefs = await prefsApi.read();
     } catch {
-      return; // The next notice, or the reconnect after an outage, reads again.
+      // ⚠ NOT "the next notice reads again". The stream can stay open through a short loss, so no
+      // `ready` follows it, and the notice this read answered is spent: the layout another screen
+      // saved meanwhile was never read, and this screen's next edit saved the one it had before
+      // (2026-12-15). Read again, later each time, and when the server answers again (`start`).
+      this.layoutRetry.failed();
+      return;
     }
+    this.layoutRetry.succeeded();
     if (epoch !== this.layoutEpoch) return;
     this.presets = layoutPresets(prefs);
     const current = prefs.layouts.find((entry) => entry.name === this.activeName);
@@ -409,16 +421,39 @@ export class ShellState {
     }
     if (!current) return;
     if (notice && notice.name !== this.activeName) return;
+    // ⚠ An edit not saved yet wins over the server's layout, also over one this screen could not
+    // read during a loss: the edit is saved after, and a pane another screen added meanwhile is
+    // lost (last writer wins). Telling the two apart needs a revision on the layout write; the
+    // layout API has none yet.
     if (this.saver.pending()) return;
     this.adopt(current.payload, prefs);
   }
 
   /** Take the arrangement of `payload` and keep this screen's view state. */
   private adopt(payload: unknown, prefs: PrefsView): void {
-    const hosts = gridHosts(this.feed.hosts);
-    const remote = normalizeLayout(payload ?? defaultLayout(), hosts, { fleetKnown: this.feed.error === null });
+    // Every pane is kept: this screen's host list may be older than the layout (`adoptedLayout`).
+    const remote = adoptedLayout(payload);
+    const adoption = ++this.adoptions;
+    if (namesUnknownHost(remote, gridHosts(this.feed.hosts))) void this.pruneAfterHostRead(adoption);
     const merged = mergeRemoteLayout(this.layout, { ...remote, cards: mergeHostPrefs(remote.cards, prefs.hostPrefs) });
     if (merged !== this.layout) this.layout = merged;
+  }
+
+  /**
+   * A pane on a host this screen did not know is dropped only on a host list read AFTER the
+   * layout that names it: a host added a moment ago is on that list and its pane stays; a host
+   * deleted where nothing pruned this layout (another screen showing another layout, the API) is
+   * not, and the layout is saved without it, or it came back on every load.
+   *
+   * ⚠ Not on a read that failed: `pruneLayout` keeps every pane then. And not when another
+   * layout was taken in, or another one shown, while the hosts were read: that read may have
+   * left before the newer layout was read, and the newer one's own read decides.
+   */
+  private async pruneAfterHostRead(adoption: number): Promise<void> {
+    const epoch = this.layoutEpoch;
+    await this.feed.refresh();
+    if (adoption !== this.adoptions || epoch !== this.layoutEpoch) return;
+    this.pruneLayout();
   }
 
   private showLayout(name: string, prefs: PrefsView): void {
@@ -490,6 +525,8 @@ export class ShellState {
     this.stopNotes = this.notes.listen(this.feed);
     this.feed.start();
     this.stopLayoutEvents = this.feed.onLayoutChanged(this.layoutChanged);
+    // Back after a loss: what other screens saved meanwhile is read before this one saves anything.
+    this.stopLayoutRecover = this.feed.connection.onRecover(() => void this.rereadLayouts(null));
     if (browser) {
       window.addEventListener("pageshow", this.wake);
       document.addEventListener("visibilitychange", this.wake);
@@ -500,6 +537,9 @@ export class ShellState {
   stop(): void {
     this.stopLayoutEvents?.();
     this.stopLayoutEvents = null;
+    this.stopLayoutRecover?.();
+    this.stopLayoutRecover = null;
+    this.layoutRetry.cancel();
     this.stopNotes?.();
     this.stopNotes = null;
     this.feed.stop();
