@@ -1,6 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { APIRequestContext, BrowserContext, Page } from "@playwright/test";
+import type { APIRequestContext, BrowserContext, Locator, Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { reserveLoopbackPort } from "../../apps/desktop/src/stack-manager";
@@ -11,6 +11,9 @@ import { publicHttp } from "./public-http";
 interface Host { id: string; label: string; online: boolean; connected: boolean; }
 interface Offer { hostId: string; installCommand: string; }
 let hostId = "";
+
+/** The host's name in the Hosts table. The shell's session list, hidden on this page, holds the same name before it. */
+const hostInTable = (page: Page, label: string): Locator => page.getByRole("table").getByText(label, { exact: true });
 
 async function connect(base: string, token: string): Promise<Client> {
   const client = new Client({ name: "pdmux-readiness", version: "1.0.0" });
@@ -176,7 +179,7 @@ test.describe.serial("isolated fleet readiness", () => {
     await runtime.executeAgent(["sh", "-c", "pkill -f '^/usr/local/bin/pdmux-agent run' || true"]);
     await runtime.executeAgent(["sh", "-c", "nohup /usr/local/bin/pdmux-agent run --config /etc/pdmux/agent.json >/tmp/agent.log 2>&1 </dev/null &"]);
     await expect.poll(() => events.some(event => event.includes('"hosts.changed"')), { timeout: 10_000 }).toBe(true);
-    await expect(page.getByText("readiness-live", { exact: true }).first()).toBeVisible({ timeout: 3_000 });
+    await expect(hostInTable(page, "readiness-live")).toBeVisible({ timeout: 3_000 });
     expect(events.every(event => !event.includes(hostId))).toBe(true);
     await page.screenshot({ path: test.info().outputPath("fleet-live.png") });
     await connection.detach();
@@ -184,7 +187,7 @@ test.describe.serial("isolated fleet readiness", () => {
     await page.route("**/api/fleet/events", route => route.abort("failed"));
     await page.reload();
     await json(await runtime.owner.patch(`/api/hosts/${hostId}`, { data: { label: "readiness-poll-recovered" } }));
-    await expect(page.getByText("readiness-poll-recovered", { exact: true }).first()).toBeVisible({ timeout: 7_000 });
+    await expect(hostInTable(page, "readiness-poll-recovered")).toBeVisible({ timeout: 7_000 });
   });
 
   test("[TC-PDEXTERNAL-012] a real Cloudflare tunnel protects, publishes and removes an isolated service", async ({ runtime }) => {
@@ -243,7 +246,7 @@ test.describe.serial("isolated fleet readiness", () => {
           await signIn(context, account);
           const page = await context.newPage();
           await open(page, runtime, "/hosts");
-          await expect(page.getByText(own.label, { exact: true }).first()).toBeVisible();
+          await expect(hostInTable(page, own.label)).toBeVisible();
           await expect(page.getByText(foreign.label, { exact: true })).toHaveCount(0);
           expect((await account.get(`/api/hosts/${foreign.id}`)).status()).toBe(404);
           // A direct host URL opens that host's page; its read of a foreign host
