@@ -378,18 +378,31 @@ class Desk<Run, Step extends DeskStep, Session> {
   /** A question this step will not answer: a person's, by the `waiting` branch where the step has it, else as an open question always was. */
   private async hold(ask: MuxAsk | null, why: AskHeld, reason: string, cost: { costUsd: number | null; durationMs: number | null } = { costUsd: null, durationMs: null }, settled?: DeskResult): Promise<DeskResult> {
     const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "person", "", reason, cost);
-    // ⚠ AN ASK WITHOUT AN ID: every one has the occurrence "none", so its words tell one from the next.
-    const key = ask && ask.id === undefined ? askKey(ask) : undefined;
-    const fresh = this.desk.held?.id !== occurrence(ask) || this.desk.held?.key !== key;
-    const since = fresh ? this.port.now() : (this.desk.held?.since ?? this.port.now());
-    if (!(await this.save({ phase: "turn", ask: null, held: { id: occurrence(ask), why, since, kind: entry.kind, ...(key ? { key } : {}) }, decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null, noAskSince: null }))) return this.conflict();
+    const { held, fresh } = this.heldOf(ask, why, entry.kind);
+    if (!(await this.save({ phase: "turn", ask: null, held, decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null, noAskSince: null }))) return this.conflict();
     if (this.port.hasBranch(this.context.definition, this.context.node, "waiting") && this.questions.personMinutes === null) {
       if (settled?.kind === "done") return this.finish(settled);
       return this.finish({ kind: "done", status: "succeeded", branch: "waiting", output: { ask } });
     }
-    // Told once per question: a question without an id is named by its hold, which starts once for it.
-    if (fresh) this.port.heldForPerson?.(this.context.run, this.context.step, { id: key ? `none-${since}` : occurrence(ask), kind: entry.kind });
+    if (fresh) this.tell(held, entry.kind);
     return this.turn();
+  }
+
+  /**
+   * A question held for a person, as every hold keeps it, `hold` or `moved`: the person's time starts
+   * when it is first held and stays (`whileHeld` ends the step on it), and only a new question is fresh.
+   */
+  private heldOf(ask: MuxAsk | null, why: AskHeld, kind: AskDecision["kind"]): { held: NonNullable<DeskState["held"]>; fresh: boolean } {
+    // ⚠ AN ASK WITHOUT AN ID: every one has the occurrence "none", so its words tell one from the next.
+    const key = ask && ask.id === undefined ? askKey(ask) : undefined;
+    const fresh = this.desk.held?.id !== occurrence(ask) || this.desk.held?.key !== key;
+    const since = fresh ? this.port.now() : (this.desk.held?.since ?? this.port.now());
+    return { held: { id: occurrence(ask), why, since, kind, ...(key ? { key } : {}) }, fresh };
+  }
+
+  /** Told once per question: a question without an id is named by its hold, which starts once for it. */
+  private tell(held: NonNullable<DeskState["held"]>, kind: AskDecision["kind"]): void {
+    this.port.heldForPerson?.(this.context.run, this.context.step, { id: held.key ? `none-${held.since}` : held.id, kind });
   }
 
   private async asked(ask: MuxAsk | null, settled: DeskResult): Promise<DeskResult> {
@@ -541,8 +554,11 @@ class Desk<Run, Step extends DeskStep, Session> {
     const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "person", "", HELD_REASON.moved, cost);
     const id = occurrence(ask);
     const again = code === "NOT_WAITING" && Boolean(ask?.id) && this.desk.moved !== id;
-    const held = again ? null : { id, why: "moved" as const };
-    if (!(await this.save({ phase: "turn", ask: null, held, moved: again ? id : (this.desk.moved ?? null), decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null }))) return this.conflict();
+    // ⚠ HELD AS EVERY HOLD IS (`heldOf`): told once, its person's time started once. Saved without a
+    // start, it was told to nobody and its time began again at every look, until the step's own limit.
+    const hold = again ? null : this.heldOf(ask, "moved", entry.kind);
+    if (!(await this.save({ phase: "turn", ask: null, held: hold?.held ?? null, moved: again ? id : (this.desk.moved ?? null), decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null }))) return this.conflict();
+    if (hold?.fresh) this.tell(hold.held, entry.kind);
     return this.turn();
   }
 

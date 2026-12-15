@@ -4,6 +4,8 @@
 
 ## 0.23.0
 
+- Fixed: a question handed to a person after the AI's answer was refused twice on the same dialog now
+  tells that person once, and their minutes run once from then, so the step ends when they are up.
 - Changed: over the REST API a personal API key without `workflow:approve` is now held to what MCP
   holds it to. A save, a run edit or a continue that would get past an approval nobody granted is
   refused with `APPROVAL_NEEDS_PERSON`; turning a workflow on (`PATCH`, or an import with `enabled: true`)
