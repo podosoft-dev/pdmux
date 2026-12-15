@@ -6,15 +6,24 @@ import { CASES } from "./issue-text-timing.fixture";
 
 const FIXTURE = join(__dirname, "issue-text-timing.fixture.ts");
 
+/**
+ * ⚠ THE BOUND TELLS A SQUARE FROM A LINE, NOT A FAST MACHINE FROM A SLOW ONE. Measured alone (2026-12-15, Linux x64,
+ * Bun 1.4.4, the median of five children): every case is under 5 ms, the slowest `folder: many parts` at 4.4 ms, and
+ * the quadratic pattern the link scan replaced (the reference below) takes 2.5 to 2.9 s on the same 64 KiB of brackets.
+ * 250 ms leaves more than fifty times the slowest case for a slower or busy runner (a machine running other suites
+ * measured 55 ms for a case that takes 0.3 ms alone) and is still a tenth of the square.
+ */
+const BOUND_MS = 250;
+
 describe("[TC-PDFLOW-433] text from a tracker is read in time that grows with its length, never with its square", () => {
   for (const name of Object.keys(CASES)) {
-    it(`${name}: 64 KiB of the worst input takes under 50 ms`, () => {
+    it(`${name}: 64 KiB of the worst input takes under ${BOUND_MS} ms`, () => {
       // A child process with a 2 s kill: a pattern that never ends cannot hold the test runner as it would hold the server.
       const run = spawnSync(process.execPath, [FIXTURE, name], { timeout: 2_000, encoding: "utf8" });
       expect(run.error, "the child did not finish in 2 s").toBeUndefined();
       expect(run.status).toBe(0);
       const { ms } = JSON.parse(run.stdout) as { ms: number };
-      expect(ms).toBeLessThan(50);
+      expect(ms).toBeLessThan(BOUND_MS);
     });
   }
 
