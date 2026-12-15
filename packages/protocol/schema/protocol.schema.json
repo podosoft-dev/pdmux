@@ -4678,6 +4678,11 @@
           "pattern": "^[a-z][a-z0-9_-]{0,31}$",
           "type": "string"
         },
+        "own": {
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "integer"
+        },
         "passed": {
           "type": "boolean"
         },
