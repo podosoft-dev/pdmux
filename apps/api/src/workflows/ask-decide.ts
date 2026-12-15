@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { cutText } from "@pdmux/core";
 import { EXEC_STDIN_MAX, type AgentDispatch, type ExecResult, type MuxAsk } from "@pdmux/protocol";
 import { maskValues } from "./ask-mask";
+import { COMMAND_ADVICE } from "./prompt-added";
 import { JUDGE_DEFAULT_COMMAND } from "./judge";
 
 /**
@@ -340,12 +341,10 @@ export function askPress(act: Exclude<AskAct, { kind: "person" }>, ask: MuxAsk, 
 
 /**
  * What pdmux types when the CLI's dialog shows only the end of a command (the agent's `ANSWER_PARTIAL`):
- * its own words, no judge. ⚠ THE SIZE FITS A TERMINAL OF 80 × 24: the dialog's own lines (rule, title,
- * two fences, the question, four rows, one of them wrapped, the footer) leave about 11 lines, and the
- * gutter takes 3 of 80 columns; a line that wraps takes two.
+ * its own words, no judge. ⚠ THE SIZE FITS A TERMINAL OF 80 × 24 (`COMMAND_FITS`), and a prompt whose
+ * questions an AI answers was told the same before the work (`PROMPT_ADDED`).
  */
-export const PARTIAL_WORDS =
-  "pdmux can check a command only when its question shows all of it. Keep each command within 10 lines of at most 70 characters; write a longer script into a file inside the working folder first, then run it, one command at a time.";
+export const PARTIAL_WORDS = `pdmux can check a command only when its question shows all of it. ${COMMAND_ADVICE}`;
 
 /** The reason a decision gives when pdmux refused a command its dialog showed only in part; the run page says it in the reader's language. */
 export const PARTIAL_REASON = "pdmux refused it: the CLI's dialog showed only a part of the command, and pdmux allows only what it can check whole";

@@ -1903,6 +1903,8 @@
         "outcomePushed": "Pushed",
         "ship": "Push the branch pdmux/{{ nodes.find.output.number }} and open a pull request that names {{ subject.key }}. Then write the pull request's address alone on the first line of {{ task.resultPath }}.",
         "doneComment": "pdmux opened a pull request for this issue: {{ nodes.ship.output.value }}",
+        "doneSaid": "pdmux opened a pull request for this issue: {{ nodes.ship.output.value }}. The coding CLI that made it wrote, in its own words: “{{ nodes.work.output.words }}”",
+        "taskWords": "On the lines after that first line, write one to three sentences for the person who wrote the issue, in the language of the issue: what you did, or why you stopped and what is needed. pdmux posts them on the issue in public as your own words, so write no secret, no path and no host name.",
         "stuck": "{{ subject.key }} needs a person. What the coding CLI wrote last: {{ nodes.work.output.value }}",
         "typed": "A person typed in the session of {{ subject.key }}, so the run let go of it. The run can be continued from a step on its page, unless somebody types in the session again first.",
         "spent": "{{ subject.key }} did not pass its checks in {{ repeat.tries.pass }} of {{ repeat.tries.max }} passes. Each pass and its check are on the run page.",
@@ -1956,7 +1958,7 @@
       "issueQueue": {
         "start": "Start",
         "skip": "Skip",
-        "task": "Work on this issue in the repository of this folder. Commit the work on the current branch; do not push.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}\n\nWhen you stop, write on the first line of {{ task.resultPath }}: DONE and the short hashes of the commits you made (DONE 1a2b3c4 5d6e7f8) when the work is done and committed, or BLOCKED: and the reason, on that same line, when you cannot go on.",
+        "task": "Work on this issue in the repository of this folder. Commit the work on the current branch; do not push.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}\n\nWhen you stop, write on the first line of {{ task.resultPath }}: DONE and the short hashes of the commits you made (DONE 1a2b3c4 5d6e7f8) when the work is done and committed, or BLOCKED: and the reason, on that same line, when you cannot go on. When the issue only asks a question, change nothing and write BLOCKED: it is a question.\n\nOn the lines after that first line, write one to three sentences for the person who wrote the issue, in the language of the issue: what you did, or why you stopped and what is needed, or the answer to the question. pdmux posts them on the issue in public as your own words, so write no secret, no path and no host name.",
         "prompt": "Work on this issue and stop when it is done.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}",
         "reviewTitle": "is the work done?",
         "done": "Done",
@@ -1969,6 +1971,10 @@
         "heldQuestion": "pdmux stopped working on this issue: the coding CLI asked a question that a person has to answer. Open the run in pdmux to see the question and answer it in that session, or do the work yourself. pdmux will not take this issue again.",
         "heldStopped": "pdmux stopped working on this issue before the coding CLI said it was done: an hour passed, the session could not be used, or someone typed in it. Open the run in pdmux to continue it from that step, or do the work yourself. pdmux will not take this issue again.",
         "heldUnchecked": "The coding CLI said this issue is done, but pdmux found no new commit, changes that were not committed, or a folder that is not a git repository, so the issue stays open. Look at the session's folder, commit what belongs to this issue and close it yourself. pdmux will not take this issue again.",
+        "doneAloneSaid": "pdmux closed this issue. The coding CLI it started made the commits {{ nodes.work.output.detail }} and did not push them: they are only on the machine it worked on, for a person to review and push. The CLI wrote, in its own words: “{{ nodes.work.output.words }}”",
+        "donePushedSaid": "pdmux closed this issue. The coding CLI it started made the commits {{ nodes.work.output.detail }} and pushed them itself. The CLI wrote, in its own words: “{{ nodes.work.output.words }}”",
+        "heldBlockedSaid": "pdmux left this issue open: the coding CLI it started did not say the work is done. The CLI wrote, in its own words: “{{ nodes.work.output.words }}” A person decides what happens next; pdmux will not take this issue again.",
+        "heldUncheckedSaid": "pdmux left this issue open: the coding CLI it started said the work is done, but pdmux found no new commit, changes that were not committed, or a folder that is not a git repository. The CLI wrote, in its own words: “{{ nodes.work.output.words }}” A person looks at the folder it worked in, commits what belongs to this issue and closes it; pdmux will not take this issue again.",
         "stoppedAlone": "pdmux stopped working on this issue: its run failed or was cancelled. Open the run in pdmux to see where, or do the work yourself. pdmux will not take this issue again.",
         "handedOver": "This issue is left to a person. The comment on the issue says where the work stopped."
       }

@@ -696,6 +696,24 @@ with that branch drawn; `interrupted`; `intervened` when a person typed).
   (at most 24: `what` is `prompt`, `nudge`, `turn` or `read`, with `at`, `outcome` and, for a read
   that found nothing, `reason`). Text is cut between characters, never inside one, and a NUL or a
   broken character is never stored.
+- **The CLI's words (`words`, `detail`).** With `result: "line"`, the lines after the first are the
+  CLI's words for whoever reads the outcome, and the output keeps them as `words`, made fit to quote
+  in public: secrets masked as an ask's text is, a path cut to its last part (`…/calc.py`), the host's
+  names and addresses, an IP address and an e-mail address taken out (`…`), a link without its scheme,
+  no HTML, no hidden characters, `@ # [ ] < >` as look-alikes no tracker reads as a mention, a
+  reference (`closes #12`), a link or an image, one line, at most 600 characters counted in code
+  points. No words, no `words`. `detail` is the matched line after its first word and colon (the
+  commits of `DONE 1a2b3c4`). The issue templates without a person ask the CLI for one to three
+  sentences there for the issue's writer, in the issue's language, and their comments quote them as
+  the CLI's own words, with pdmux's sentence about the state (closed or open, pushed or not, the
+  commits) around them; a condition (`exists`) keeps the general sentence when there are none.
+- **Lines pdmux adds.** A task whose questions an AI answers, and an `agent.prompt` that such an
+  `agent.wait` follows, is sent the person's text and then, after a blank line, pdmux's own: keep
+  each command within 10 lines of at most 70 characters (what a question shows whole at 80 × 24,
+  the same numbers as the refusal of a command shown in part), write a longer script into a file in
+  the working folder first, run one command at a time. The step's output keeps them as `added`, so
+  the run page shows them. A definition saved before keeps working as it is: its comments name no
+  `words`.
 - **What stays on the step.** The file's words are kept on the step's output only, like a
   command's output: never in the audit trail, a log or a notification. A later step that puts
   `{{ nodes.<id>.output.value }}` in a notification sends it there itself.

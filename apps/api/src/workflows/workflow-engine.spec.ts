@@ -49,6 +49,7 @@ import aloneTemplates from "./fixtures/alone-templates.json";
 import realJudgeResult from "./fixtures/judge-result.json";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
 import { actorOf } from "./workflow.http";
+import { PROMPT_ADDED } from "./prompt-added";
 
 // 20 s per test and hook, not bun's 5 s. The pre-push unit step runs every workspace at once,
 // and a starved run took this file's 0.45 s TC-PDFLOW-009 past 5 s on 2026-12-13. It is set
@@ -10422,5 +10423,68 @@ describe("[TC-PDFLOW-645] the gallery's issue templates without a person save fo
       for (const node of bypass.nodes) if (node.type === "agent.start") node.config.permissionMode = "bypass";
       expect([id, await codeOf(h.service.create(ORG, MEMBER, bypass as unknown as Json))]).toEqual([id, "WORKFLOW_INVALID"]);
     }
+  });
+});
+
+describe("[TC-PDFLOW-694] a task keeps the CLI's words after its first line, made fit to quote, and the line after its word", () => {
+  it("quotes nothing the host or a stranger could use, and names the commits without DONE", async () => {
+    const { h, files, runId, session } = await tasked(taskFlow());
+    const label = h.hosts[0]!.label;
+    files.entries.set(resultPath(runId), { text: `DONE 1a2b3c4 5d6e7f8\nAdded negate() in /home/dev/practice/calc.py on ${label}.\nThanks @octocat, this closes #12.` });
+    await taskTurn(h, session);
+    const output = (await h.steps(runId)).get("task")?.output;
+    expect(output).toMatchObject({ outcome: "done", value: "DONE 1a2b3c4 5d6e7f8", detail: "1a2b3c4 5d6e7f8" });
+    expect(output?.words).toBe("Added negate() in …/calc.py on …. Thanks ＠octocat, this closes ＃12.");
+  });
+
+  it("has no words when the CLI wrote only its first line", async () => {
+    const { h, files, runId, session } = await tasked(taskFlow());
+    files.entries.set(resultPath(runId), { text: "BLOCKED: the token is not on this machine\n\n" });
+    await taskTurn(h, session);
+    const output = (await h.steps(runId)).get("task")?.output;
+    expect(output).toMatchObject({ outcome: "blocked", detail: "the token is not on this machine" });
+    expect(output).not.toHaveProperty("words");
+  });
+});
+
+describe("[TC-PDFLOW-695] pdmux adds its lines to a task's prompt when an AI answers its questions", () => {
+  it("sends the person's text, then pdmux's lines, and the run page reads them on the step", async () => {
+    const { h, files, runId, session } = await tasked(taskFlow({ questions: { by: "ai" } }));
+    const sent = String(h.dispatch.submits[h.dispatch.submits.length - 1]?.request.text);
+    expect(sent.startsWith(`Fix the bug. Write DONE, BLOCKED or REVIEW on the first line of ~/${resultPath(runId)}\n\n`)).toBe(true);
+    expect(sent.endsWith(PROMPT_ADDED)).toBe(true);
+    files.entries.set(resultPath(runId), { text: "DONE" });
+    await taskTurn(h, session);
+    expect((await h.steps(runId)).get("task")?.output).toMatchObject({ outcome: "done", added: PROMPT_ADDED });
+  });
+
+  it("sends a prompt a person answers as it is", async () => {
+    const { h } = await tasked(taskFlow());
+    expect(String(h.dispatch.submits[h.dispatch.submits.length - 1]?.request.text)).not.toContain(PROMPT_ADDED);
+  });
+});
+
+describe("[TC-PDFLOW-696] pdmux adds its lines to a prompt that a wait answered by an AI follows", () => {
+  const flow = (questions: Json | undefined): Json =>
+    definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } },
+        { id: "ask", type: "agent.prompt", config: { text: "Tidy the README" } },
+        { id: "wait", type: "agent.wait", config: questions ? { questions } : {} },
+      ],
+      [["start", "pick"], ["pick", "ask"], ["ask", "wait"]],
+    );
+
+  it("adds them, and the prompt's step keeps them", async () => {
+    const { h, runId } = await tasked(flow({ by: "ai" }));
+    const last = h.dispatch.submits[h.dispatch.submits.length - 1];
+    expect(last?.request.text).toBe(`Tidy the README\n\n${PROMPT_ADDED}`);
+    await h.finish(last?.id ?? "", "done");
+    expect((await h.steps(runId)).get("ask")).toMatchObject({ status: "succeeded", output: { added: PROMPT_ADDED } });
+  });
+
+  it("leaves it alone when a person answers the wait", async () => {
+    const { h } = await tasked(flow(undefined));
+    expect(h.dispatch.submits[h.dispatch.submits.length - 1]?.request.text).toBe("Tidy the README");
   });
 });

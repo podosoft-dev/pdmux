@@ -302,8 +302,17 @@ export type TaskNoResult = 'missing' | 'not-file' | 'empty' | 'too-large' | 'unr
 
 /** What one read of the result file came to. */
 export type TaskReading =
-	| { kind: 'outcome'; outcome: string; value: string; text?: string }
-	| { kind: 'none'; reason: TaskNoResult; value?: string; text?: string };
+	| { kind: 'outcome'; outcome: string; value: string; text?: string; words?: string }
+	| { kind: 'none'; reason: TaskNoResult; value?: string; text?: string; words?: string };
+
+/**
+ * The first line after its first word and the colon after it: the commits of `DONE 1a2b3c4
+ * 5d6e7f8`, the reason of `BLOCKED: …`. Empty when the line is its word alone. A later step reads
+ * it as `detail`, so a comment can name the commits without the word the CLI wrote for pdmux.
+ */
+export function taskDetail(value: string): string {
+	return value.replace(/^[^\s:]+:?\s*/u, '');
+}
 
 function fieldValue(value: unknown, path: string): unknown {
 	let current = value;

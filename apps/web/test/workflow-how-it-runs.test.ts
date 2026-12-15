@@ -124,15 +124,15 @@ describe("[TC-PDFLOW-681] the queue without a person closes only checked, commit
       it(`${id} (${locale}): every way out of the work, the check before closing, one comment, labels as written`, () => {
         const definition = workflowTemplate(id, catalog.workflows.templates, locale, alone(id, { progress: { started: "doing", done: "", blocked: "stuck" } }));
         const ways = ["done", "blocked", "waiting", "no-result", "intervened", "interrupted", "failure"];
-        expect(ways.map((when) => next(definition, "work", when))).toEqual(["check", "heldBlocked", "heldQuestion", "heldStopped", "heldStopped", "heldStopped", "heldStopped"]);
+        expect(ways.map((when) => next(definition, "work", when))).toEqual(["check", "saidBlocked", "heldQuestion", "heldStopped", "heldStopped", "heldStopped", "heldStopped"]);
         expect(["pick", "launch"].map((from) => next(definition, from, "failure"))).toEqual(["heldStopped", "heldStopped"]);
         // DONE closes only when the session's repository says the run committed and left nothing uncommitted.
         expect(byId(definition, "check")?.config).toEqual({ since: "work", rules: [{ id: "work", kind: "git", test: "clean", scope: "run" }] });
-        expect([next(definition, "check", "fail"), next(definition, "kept", "true"), next(definition, "check", "pass"), next(definition, "pushed", "true")]).toEqual(["kept", "finish", "pushed", "finishPushed"]);
+        expect([next(definition, "check", "fail"), next(definition, "kept", "true"), next(definition, "check", "pass"), next(definition, "pushed", "true")]).toEqual(["kept", "saidDone", "pushed", "saidPushed"]);
         const unchecked: Array<[string, string]> = [["check", "no-record"], ["check", "failure"], ["kept", "false"], ["kept", "failure"], ["pushed", "false"], ["pushed", "failure"]];
-        expect(unchecked.map(([from, when]) => next(definition, from, when))).toEqual(unchecked.map(() => "heldUnchecked"));
+        expect(unchecked.map(([from, when]) => next(definition, from, when))).toEqual(unchecked.map(() => "saidUnchecked"));
         const closing = definition.nodes.filter((node) => node.type === "issue.update" && node.config.status !== undefined).map((node) => node.id);
-        expect(closing).toEqual(["finish", "finishPushed"]);
+        expect(closing).toEqual(["finish", "finishSaid", "finishPushed", "finishPushedSaid"]);
         expect(byId(definition, "finish")?.config.comment).toContain("{{ nodes.work.output.value }}");
         // Each other way: one comment in words of its own, the labels moved back, then the hand-over.
         for (const held of HELD) {

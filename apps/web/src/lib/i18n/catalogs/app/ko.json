@@ -1903,6 +1903,8 @@
         "outcomePushed": "푸시함",
         "ship": "pdmux/{{ nodes.find.output.number }} 브랜치를 푸시하고 {{ subject.key }} 를 적은 PR 을 여세요. 그다음 {{ task.resultPath }} 의 첫 줄에 PR 주소만 쓰세요.",
         "doneComment": "pdmux 가 이 이슈의 PR 을 열었습니다: {{ nodes.ship.output.value }}",
+        "doneSaid": "pdmux 가 이 이슈의 PR 을 열었습니다: {{ nodes.ship.output.value }}. PR 을 만든 코딩 CLI가 직접 쓴 말: “{{ nodes.work.output.words }}”",
+        "taskWords": "그 첫 줄 다음 줄부터는 이슈를 쓴 사람에게 하는 말을 이슈의 언어로 한 문장에서 세 문장까지 씁니다. 한 일, 또는 멈춘 까닭과 필요한 것입니다. pdmux가 이 말을 당신이 쓴 말로 이슈에 공개로 남기니, 비밀 값, 경로, 호스트 이름은 쓰지 마세요.",
         "stuck": "{{ subject.key }} 에 사람이 필요합니다. 코딩 CLI 가 마지막으로 쓴 것: {{ nodes.work.output.value }}",
         "typed": "사람이 {{ subject.key }} 세션에 입력해서 실행이 세션을 풀었습니다. 실행 화면에서 단계를 골라 계속할 수 있습니다. 그 전에 세션에 다시 입력하면 계속할 수 없습니다.",
         "spent": "{{ subject.key }} 가 {{ repeat.tries.max }} 번 가운데 {{ repeat.tries.pass }} 번을 써도 확인을 통과하지 못했습니다. 회차마다 한 일과 확인은 실행 화면에 있습니다.",
@@ -1956,7 +1958,7 @@
       "issueQueue": {
         "start": "시작",
         "skip": "건너뛰기",
-        "task": "이 폴더의 저장소에서 이 이슈를 처리하세요. 작업은 지금 브랜치에 커밋하고, 푸시하지 마세요.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}\n\n멈출 때 {{ task.resultPath }} 의 첫 줄에 쓰세요. 작업을 끝내고 커밋했으면 DONE 과 만든 커밋의 짧은 해시를(DONE 1a2b3c4 5d6e7f8), 더 나아갈 수 없으면 같은 줄에 BLOCKED: 와 그 까닭을 씁니다.",
+        "task": "이 폴더의 저장소에서 이 이슈를 처리하세요. 작업은 지금 브랜치에 커밋하고, 푸시하지 마세요.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}\n\n멈출 때 {{ task.resultPath }} 의 첫 줄에 쓰세요. 작업을 끝내고 커밋했으면 DONE 과 만든 커밋의 짧은 해시를(DONE 1a2b3c4 5d6e7f8), 더 나아갈 수 없으면 같은 줄에 BLOCKED: 와 그 까닭을 씁니다. 이슈가 질문만 한다면 아무것도 바꾸지 말고 BLOCKED: 질문입니다 라고 씁니다.\n\n그 첫 줄 다음 줄부터는 이슈를 쓴 사람에게 하는 말을 이슈의 언어로 한 문장에서 세 문장까지 씁니다. 한 일, 또는 멈춘 까닭과 필요한 것, 또는 질문의 답입니다. pdmux가 이 말을 당신이 쓴 말로 이슈에 공개로 남기니, 비밀 값, 경로, 호스트 이름은 쓰지 마세요.",
         "prompt": "이 이슈를 처리하고 끝나면 멈추세요.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}",
         "reviewTitle": "작업이 끝났나요?",
         "done": "끝남",
@@ -1969,6 +1971,10 @@
         "heldQuestion": "pdmux가 이 이슈의 작업을 멈췄습니다. 코딩 CLI가 사람이 답해야 하는 질문을 했습니다. pdmux에서 실행을 열어 질문을 보고 그 세션에서 답하거나, 직접 작업해 주세요. pdmux는 이 이슈를 다시 가져가지 않습니다.",
         "heldStopped": "코딩 CLI가 끝났다고 답하기 전에 pdmux가 이 이슈의 작업을 멈췄습니다. 한 시간이 지났거나, 세션을 쓸 수 없었거나, 누군가 세션에 입력했습니다. pdmux에서 실행을 열어 멈춘 단계부터 이어 가거나, 직접 작업해 주세요. pdmux는 이 이슈를 다시 가져가지 않습니다.",
         "heldUnchecked": "코딩 CLI는 끝났다고 답했지만, pdmux가 새 커밋을 찾지 못했거나 커밋하지 않은 변경이 있거나 폴더가 git 저장소가 아니어서 이슈를 열어 둡니다. 세션의 폴더를 보고 이 이슈의 변경을 커밋한 뒤 직접 닫아 주세요. pdmux는 이 이슈를 다시 가져가지 않습니다.",
+        "doneAloneSaid": "pdmux가 이 이슈를 닫았습니다. pdmux가 시작한 코딩 CLI가 커밋 {{ nodes.work.output.detail }} 을 만들었고 푸시하지 않았습니다. 커밋은 작업한 기기에만 있으니 사람이 검토하고 푸시하세요. 코딩 CLI가 직접 쓴 말: “{{ nodes.work.output.words }}”",
+        "donePushedSaid": "pdmux가 이 이슈를 닫았습니다. pdmux가 시작한 코딩 CLI가 커밋 {{ nodes.work.output.detail }} 을 만들고 직접 푸시했습니다. 코딩 CLI가 직접 쓴 말: “{{ nodes.work.output.words }}”",
+        "heldBlockedSaid": "pdmux가 이 이슈를 열어 둡니다. pdmux가 시작한 코딩 CLI가 작업을 끝냈다고 하지 않았습니다. 코딩 CLI가 직접 쓴 말: “{{ nodes.work.output.words }}” 다음 일은 사람이 정합니다. pdmux는 이 이슈를 다시 가져가지 않습니다.",
+        "heldUncheckedSaid": "pdmux가 이 이슈를 열어 둡니다. 코딩 CLI는 끝냈다고 했지만, pdmux가 새 커밋을 찾지 못했거나 커밋하지 않은 변경이 있거나 폴더가 git 저장소가 아니었습니다. 코딩 CLI가 직접 쓴 말: “{{ nodes.work.output.words }}” 사람이 작업한 폴더를 보고 이 이슈의 변경을 커밋한 뒤 닫아 주세요. pdmux는 이 이슈를 다시 가져가지 않습니다.",
         "stoppedAlone": "pdmux가 이 이슈의 작업을 멈췄습니다. 실행이 실패했거나 취소되었습니다. pdmux에서 실행을 열어 멈춘 곳을 보거나, 직접 작업해 주세요. pdmux는 이 이슈를 다시 가져가지 않습니다.",
         "handedOver": "이 이슈를 사람에게 넘깁니다. 멈춘 곳은 이슈의 댓글에 있습니다."
       }

@@ -4,6 +4,9 @@
 
 ## 0.23.0
 
+- Added: an issue's comment from the templates without a person quotes the coding CLI's own words for
+  the issue's writer (what it did, why it stopped, or the answer), made inert before they are posted;
+  a prompt whose questions an AI answers tells the CLI to keep each command short enough to check.
 - Fixed: the issue queues without a person close an issue only when the session's repository shows
   new commits and nothing uncommitted, and say nothing was pushed; every other end, a question the
   AI gives to a person included, hands the run over with one comment that says where it stopped,

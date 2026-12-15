@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { approvalOpening } from "./approval-named";
 import { In, IsNull, LessThan, MoreThan, Not, type QueryDeepPartialEntity, type Repository } from "typeorm";
 import { personAnswerOutput } from "./person-answer";
+import { cliWords } from "./cli-words";
+import { promptAdded, withAdded } from "./prompt-added";
 
 import {
   aiStartBlocked,
@@ -53,6 +55,7 @@ import {
   taskMaxBytes,
   taskNudges,
   taskInput,
+  taskDetail,
   TASK_PATTERN_FLAGS,
   taskResultPath,
   taskTemplateValues,
@@ -555,6 +558,8 @@ interface TaskState {
   actions: TaskAction[];
   /** The request id of its prompt, which a `session.check` counts from; its reminders do not move it. */
   promptId: string | null;
+  /** The lines pdmux added after the prompt's own text (`promptAdded`), once it was sent with them; the run page shows them. */
+  added: string | null;
 }
 
 function isTaskAction(value: unknown): value is TaskAction {
@@ -571,6 +576,7 @@ function taskState(output: Record<string, unknown> | null): TaskState {
     sawWork: output?.sawWork === true,
     actions: Array.isArray(output?.actions) ? output.actions.filter(isTaskAction) : [],
     promptId: typeof output?.promptId === "string" ? output.promptId : null,
+    added: typeof output?.added === "string" ? output.added : null,
   };
 }
 
@@ -591,13 +597,18 @@ function taskOutput(state: TaskState, path: string | null, session: HeldSession,
     path,
     actions: state.actions,
     promptId: state.promptId,
+    ...(state.added ? { added: state.added } : {}),
   };
 }
 
 /** What a read of the result file adds to the output: the outcome and what matched, or why there was none. */
 function taskReadOutput(reading: TaskReading): Record<string, unknown> {
-  const text = reading.text !== undefined ? { text: reading.text } : {};
-  if (reading.kind === "outcome") return { outcome: reading.outcome, value: reading.value, ...text };
+  // The CLI's words for the issue's writer, made fit to quote in public (`cliWords`); absent when it wrote none.
+  const text = { ...(reading.text !== undefined ? { text: reading.text } : {}), ...(reading.words ? { words: reading.words } : {}) };
+  if (reading.kind === "outcome") {
+    const detail = taskDetail(reading.value);
+    return { outcome: reading.outcome, value: reading.value, ...(detail ? { detail } : {}), ...text };
+  }
   return { outcome: null, reason: reading.reason, ...(reading.value !== undefined ? { value: reading.value } : {}), ...text };
 }
 
@@ -2527,10 +2538,14 @@ export class WorkflowEngine {
   private async prompt(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
     const session = await this.held(run, definition, node);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
-    if (step.dispatchId) return this.awaitDispatch(run, step, session, "send");
+    const added = promptAdded(definition, node);
+    if (step.dispatchId) {
+      const sent = await this.awaitDispatch(run, step, session, "send");
+      return added && sent.kind === "done" ? { ...sent, output: { ...sent.output, added } } : sent;
+    }
     const filled = await this.fields(run, node);
     if (!filled.ok) return filled.result;
-    const text = fieldOf(filled.rendered, "text") ?? "";
+    const text = withAdded(fieldOf(filled.rendered, "text") ?? "", added);
     const tooLong = dispatchTextProblem(node.type, text);
     if (tooLong) return fail(tooLong.code, tooLong.message);
     const note = (await this.takesNote(run, definition, node, session)) ? { noteFolder: true } : {};
@@ -2923,7 +2938,7 @@ export class WorkflowEngine {
         if (state.phase === "prompt") {
           const filled = await this.fields(run, node, ["text"], extra);
           if (!filled.ok) return filled.result;
-          words = fieldOf(filled.rendered, "text") ?? "";
+          words = withAdded(fieldOf(filled.rendered, "text") ?? "", promptAdded(definition, node));
         } else {
           const rendered = await this.render(run, typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT, "error", extra);
           if (!rendered.ok) return rendered.result;
@@ -2949,6 +2964,7 @@ export class WorkflowEngine {
         sawWork: false,
         actions: taskActions(state.actions, { what: state.phase, at: sentAt, outcome: "sent" }),
         promptId: state.phase === "prompt" ? step.dispatchId : state.promptId,
+        added: state.phase === "prompt" ? promptAdded(definition, node) : state.added,
       };
     }
     const own = laterSend(state.sentAt !== null ? { sentAt: Date.parse(state.sentAt), doneAt: state.doneAt ?? Date.parse(state.sentAt) } : null, gate?.since ?? null);
@@ -3024,11 +3040,20 @@ export class WorkflowEngine {
       if (file.error) return none("unreadable");
       if (file.binary) return none("not-text");
       if (file.bytes > cap) return none("too-large");
-      return await this.readOutcome(run, taskInput(config, file.lines, file.truncated));
+      const reading = await this.readOutcome(run, taskInput(config, file.lines, file.truncated));
+      if (reading.kind === "pattern" || taskFormat(config) !== "line" || file.lines.length < 2) return reading;
+      const words = cliWords(file.lines.slice(1), await this.hostWords(run.organizationId, hostId));
+      return words ? { ...reading, words } : reading;
     } catch (error: unknown) {
       if (!(error instanceof AppException)) throw error;
       return none("unreadable");
     }
+  }
+
+  /** The names and addresses of a host, which the CLI's words lose before a comment quotes them (`cliWords`). */
+  private async hostWords(organizationId: string, hostId: string): Promise<string[]> {
+    const view = await this.deps.hosts.getView(organizationId, hostId).catch(() => null);
+    return view ? [view.label, view.address, view.agentAddress].filter((word): word is string => typeof word === "string" && word !== "") : [];
   }
 
   /**

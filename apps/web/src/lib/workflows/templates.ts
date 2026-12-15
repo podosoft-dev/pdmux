@@ -203,6 +203,23 @@ function connectionOf(questions: TemplateQuestions, answers: TemplateAnswers): s
   return answers.connection !== "" ? answers.connection : questions.tracker;
 }
 
+/**
+ * The CLI's words for the person who wrote the issue: the lines after the first of its result
+ * file, as the run made them fit to quote in public (WORKFLOWS.md §3.9.2). Absent when it wrote none.
+ */
+const said = (task: string): string => `{{ nodes.${task}.output.words }}`;
+
+/**
+ * A comment that quotes the CLI's words when it wrote some, and says what it said before when not:
+ * the condition `id` in front of `quoted` and `plain`. What led to the comment leads to `id`.
+ */
+function saidOrNot(id: string, task: string, quoted: string, plain: string): { node: WorkflowNode; links: Array<[string, string, string]> } {
+  return {
+    node: node(id, "condition", { left: said(task), op: "exists" }),
+    links: [[id, quoted, "true"], [id, plain, "false"], [id, plain, "failure"]],
+  };
+}
+
 /** `addLabels` and `removeLabels` for the labels that were written; nothing for the ones that were not. */
 function moved(add: string, remove: string): { addLabels?: string[]; removeLabels?: string[] } {
   return { ...(add ? { addLabels: [add] } : {}), ...(remove ? { removeLabels: [remove] } : {}) };
@@ -296,6 +313,11 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
   const done = { connection, issue: key, ...moved(progress.done, progress.started), status: tracker.doneStatus };
   const held = (id: string, comment: string): WorkflowNode => node(id, "issue.update", { connection, issue: key, ...moved(progress.blocked, progress.started), comment });
   const reason = "{{ nodes.check.output.verdicts.0.reason }}";
+  // Each comment after the CLI's answer quotes its words when it wrote some.
+  const saidDone = saidOrNot("saidDone", "work", "finishSaid", "finish");
+  const saidPushed = saidOrNot("saidPushed", "work", "finishPushedSaid", "finishPushed");
+  const saidBlocked = saidOrNot("saidBlocked", "work", "heldBlockedSaid", "heldBlocked");
+  const saidUnchecked = saidOrNot("saidUnchecked", "work", "heldUncheckedSaid", "heldUnchecked");
   const nodes = [
     node("schedule", "trigger.schedule", storedScheduleConfig({ kind: "minutes", every: 30, start: 0 })),
     node("find", "issue.find", { connection, project: answers.project, ...findBy(answers), order: "oldest", skip: { ...GALLERY_ISSUE_SKIP, maxAttempts: 1 } }),
@@ -315,12 +337,20 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
     node("kept", "condition", { left: reason, op: "matches", right: "^run-(unpushed|no-upstream)$" }),
     // Passed: committed and pushed, by the CLI itself; a run that changed nothing passes too, with no file.
     node("pushed", "condition", { left: "{{ nodes.check.output.verdicts.0.count }}", op: "gt", right: "0" }),
+    saidDone.node,
     node("finish", "issue.update", { ...done, comment: words.doneAloneComment }),
+    node("finishSaid", "issue.update", { ...done, comment: words.doneAloneSaid }),
+    saidPushed.node,
     node("finishPushed", "issue.update", { ...done, comment: words.donePushedComment }),
+    node("finishPushedSaid", "issue.update", { ...done, comment: words.donePushedSaid }),
+    saidBlocked.node,
     held("heldBlocked", words.heldBlocked),
+    held("heldBlockedSaid", words.heldBlockedSaid),
     held("heldQuestion", words.heldQuestion),
     held("heldStopped", words.heldStopped),
+    saidUnchecked.node,
     held("heldUnchecked", words.heldUnchecked),
+    held("heldUncheckedSaid", words.heldUncheckedSaid),
     node("person", "handoff", { message: words.handedOver }),
     node("release", "lease.release"),
     node("cleanup", CLEANUP_ENTRY_TYPE, { when: "both" }),
@@ -335,7 +365,7 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
     ["pick", "heldStopped", "failure"],
     ["launch", "heldStopped", "failure"],
     ["work", "check", "done"],
-    ["work", "heldBlocked", "blocked"],
+    ["work", "saidBlocked", "blocked"],
     ["work", "heldQuestion", "waiting"],
     ["work", "heldStopped", "no-result"],
     ["work", "heldStopped", "intervened"],
@@ -343,20 +373,28 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
     ["work", "heldStopped", "failure"],
     ["check", "pushed", "pass"],
     ["check", "kept", "fail"],
-    ["check", "heldUnchecked", "no-record"],
-    ["check", "heldUnchecked", "failure"],
-    ["kept", "finish", "true"],
-    ["kept", "heldUnchecked", "false"],
-    ["kept", "heldUnchecked", "failure"],
-    ["pushed", "finishPushed", "true"],
-    ["pushed", "heldUnchecked", "false"],
-    ["pushed", "heldUnchecked", "failure"],
+    ["check", "saidUnchecked", "no-record"],
+    ["check", "saidUnchecked", "failure"],
+    ["kept", "saidDone", "true"],
+    ["kept", "saidUnchecked", "false"],
+    ["kept", "saidUnchecked", "failure"],
+    ["pushed", "saidPushed", "true"],
+    ["pushed", "saidUnchecked", "false"],
+    ["pushed", "saidUnchecked", "failure"],
+    ...saidDone.links,
+    ...saidPushed.links,
+    ...saidBlocked.links,
+    ...saidUnchecked.links,
     ["finish", "release", "success"],
+    ["finishSaid", "release", "success"],
     ["finishPushed", "release", "success"],
+    ["finishPushedSaid", "release", "success"],
     ["heldBlocked", "person", "success"],
+    ["heldBlockedSaid", "person", "success"],
     ["heldQuestion", "person", "success"],
     ["heldStopped", "person", "success"],
     ["heldUnchecked", "person", "success"],
+    ["heldUncheckedSaid", "person", "success"],
     ["cleanup", "note", "success"],
   ];
   const edges = links.map(([from, to, when], index) => ({ id: `e${index + 1}`, from, to, when }));
@@ -402,7 +440,8 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
     // node exists; the issue's key shows by itself.
     node("work", TASK_TYPE, {
       session: "pick",
-      text: words.task,
+      // Without a person the CLI also writes its words for the issue's writer, which the comment quotes.
+      text: alone ? `${words.task}\n\n${words.taskWords}` : words.task,
       result: "line",
       outcomes: [{ name: "done", pattern: "^DONE\\b", ...labelsIn(locale, words.outcomeDone) }, { name: "blocked", pattern: "^BLOCKED\\b", ...labelsIn(locale, words.outcomeBlocked) }],
       ...answered,
@@ -430,7 +469,9 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
           }),
         ]),
     node("ship", TASK_TYPE, { session: "pick", text: words.ship, result: "line", outcomes: [{ name: "pushed", pattern: "^https?://\\S+", ...labelsIn(locale, words.outcomePushed) }], ...answered }),
+    ...(alone ? [node("saidShipped", "condition", { left: said("work"), op: "exists" })] : []),
     node("update", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.doneComment }),
+    ...(alone ? [node("updateSaid", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.doneSaid })] : []),
     node("stuck", "handoff", { message: words.stuck }),
     node("spent", "handoff", { message: words.spent }),
     node("unshipped", "handoff", { message: alone ? words.unshippedAlone : words.unshipped }),
@@ -459,7 +500,10 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
     edge("e13", "tries", "stuck", "no-record"),
     edge("e14", "tries", "spent", "exhausted"),
     ...(alone ? [] : [edge("e15", "ask", "ship", "push"), edge("e16", "ask", "stuck", "timeout")]),
-    edge("e17", "ship", "update", "pushed"),
+    // Without a person the comment quotes the words the CLI wrote after its last pass's answer, when it wrote some.
+    ...(alone
+      ? [edge("e17", "ship", "saidShipped", "pushed"), edge("e17c", "saidShipped", "updateSaid", "true"), edge("e17d", "saidShipped", "update", "false"), edge("e17e", "saidShipped", "update", "failure")]
+      : [edge("e17", "ship", "update", "pushed")]),
     // Whatever stopped the push (a person typed after the work's turn, the CLI could not
     // push), the run is handed over from that step rather than ending failed. Not on
     // `intervened`: a person answering the CLI's own question during the push is the push.

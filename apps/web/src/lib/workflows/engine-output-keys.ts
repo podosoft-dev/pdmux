@@ -24,6 +24,8 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   sawWork: "engine",
   phase: "engine",
   doneAt: "engine",
+  // What follows the first word of `value`, for a later step's template; a person reads `value`.
+  detail: "engine",
   promptId: "engine",
   heldFor: "engine",
   answeredAsk: "engine",
