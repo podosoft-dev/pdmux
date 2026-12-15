@@ -884,7 +884,11 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   `rules`.
 - **What the AI never answers.** Simple rules that refuse too much rather than a list of cases;
   each goes to a person (`not-pressed`, with the reason):
-  - a counter (`1 of 2`, also `2 of 2`) anywhere in the dialog: more than one dialog may be open;
+  - a counter (`1 of 2`, also `2 of 2`) anywhere in the dialog, as more than one dialog may be open.
+    One exception: a permission whose subject on the screen is wholly the judged ask's is allowed
+    with one key or refused with one Escape, after a second look at the screen. On a refusal the CLI
+    drops the rest of that message; the words follow only when its input box is back, and nothing
+    more is pressed when another dialog shows;
   - text of the ask the model wrote (the command, a path, an address, arguments, a question and
     its options) that holds a box-drawing character, a counter, or a line that reads as a dialog's
     title or as an answer row;

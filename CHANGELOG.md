@@ -4,62 +4,52 @@
 
 ## 0.23.0
 
-- Fixed: the run page showed why a question went to a person in English on a Korean screen. The
-  record keeps pdmux's reason as a code, worded in the reader's language; the AI's own reason stays.
-- Fixed: a question handed to a person is recorded as waiting for them (`by: held`) instead of as
-  answered by them; when they answer, the record becomes theirs at that time. The run page says
-  "Waiting for a person" while the step runs and "Went to a person" after it ended unanswered.
-- Fixed: no gallery template ends a run as succeeded without its result. When the push of the issue
-  template names no pull request (the CLI wrote BLOCKED, no address, or stopped), the issue gets a
-  comment and a person takes over; a pass whose question waited out or was interrupted no longer goes
-  on to the push; a turn that ends in any other way than expected goes to the person's review or to a hand-over.
-- Fixed: the issue queue without a person no longer closes an issue on work the coding CLI only put
-  aside in a stash, on a commit beside a file the check could not decide, or on commits it only
-  pulled or checked out. It closes only on commits the run made itself, which the session check now
-  reports as `own`; everything else, and the answer of an older agent, is left to a person.
-- Fixed: a question handed to a person after the AI's answer was refused twice on the same dialog now
-  tells that person once, and their minutes run once from then, so the step ends when they are up.
-- Changed: over the REST API a personal API key without `workflow:approve` is now held to what MCP
-  holds it to. A save, a run edit or a continue that would get past an approval nobody granted is
-  refused with `APPROVAL_NEEDS_PERSON`; turning a workflow on (`PATCH`, or an import with `enabled: true`)
-  with `APPROVAL_KEY_NOT_ALLOWED`; and `POST /workflows` saves the workflow turned off. Over MCP, such a key
-  is now also refused a continue past an approval nobody granted.
-- Fixed: the coding CLI's words quoted in an issue's comment, and the questions and answers a run keeps,
-  now mask a secret named with spaces around its sign, AWS key ids and secret keys, well-known token
-  prefixes and hex keys of 32 or more digits; a `file://` address and a Windows share keep only their last part.
+- A question the AI gives to a person stays open until the step's own limit or
+  `questions.personMinutes` (30 in the templates without a person). The person is told once, as of
+  an approval, and their minutes run once from then, also when the AI's answer was refused twice on
+  the same dialog; Home and the run page show the question until it is answered. The record says it
+  waits for a person (`by: held`) and becomes theirs when they answer; the run page says "Waiting
+  for a person" while the step runs and "Went to a person" after it ended unanswered, with pdmux's
+  reason in the reader's language and the AI's own reason as it wrote it. An unanswered question
+  fails `QUESTION_UNANSWERED` saying so (#51).
+- No gallery template ends a run as succeeded without its result. The issue queues without a
+  person close an issue only when every file the run changed is committed in commits the run made
+  itself (the session check reports them as `own`), and their comment quotes the commits and says
+  whether they were pushed. Work put aside in a stash, a file the check could not decide, commits
+  only pulled or checked out, an older agent's answer and every other end, a question the AI gives
+  to a person included, hand the run over with one comment that says where it stopped and what
+  pdmux could not confirm; the written labels move back and the issue is not taken again. When the
+  issue template's push names no pull request (the CLI wrote BLOCKED, no address, or stopped), the
+  issue gets a comment and a person takes over; a pass whose question waited out or was interrupted
+  does not go on to the push, and a turn that ends in any other way than expected goes to the
+  person's review or to a hand-over (#51, #65).
+- Changed: over the REST API a personal API key is held to the rules MCP holds it to. Without the
+  `workflow:approve` scope, counted only while the server administrator who gave it still is one,
+  it is refused an approval's answer (`APPROVAL_KEY_NOT_ALLOWED`, with an audit row), turning a
+  workflow on (`PATCH`, or an import with `enabled: true`; `POST /workflows` saves the workflow
+  turned off), and a save, a run edit or a continue that would get past an approval nobody granted
+  (`APPROVAL_NEEDS_PERSON`), over MCP too for the continue. No key skips an approval step or
+  answers the approval of a run it started, whichever way either was sent, and an answer with a key
+  over the REST API is recorded as `via: { kind: "api" }`. A person signed in is not affected
+  (#51, #67).
+- The issue templates without a person quote the coding CLI's own words in the issue's comment for
+  the issue's writer (what it did, why it stopped, or the answer); the comment that names the pull
+  request says those words were written before the push. Before they are posted the words are made
+  inert and lose links, home paths, host names, IPv6 addresses and hidden characters (the joiners
+  Persian, Indic and emoji need stay). They, and the questions and answers a run keeps, mask a value
+  named as a secret, AWS key ids and secret keys, well-known token prefixes and hex keys of 32 or
+  more digits; a `file://` address and a Windows share keep only their last part. A comment names
+  commits by their hashes alone and says so when the CLI named none, a pull request comment quotes
+  only the repository's pull request address, and a prompt whose questions an AI answers tells the
+  CLI to keep each command short enough to check (#51).
 - Fixed: a session whose AI CLI asks a question while another command of the same message runs no
   longer shows as working, and the question stays until it is answered, refused or the turn ends; an
   AI's answer refused while the same dialog is still open is judged once more before a person is called.
-- Added: an issue's comment from the templates without a person quotes the coding CLI's own words for
-  the issue's writer (what it did, why it stopped, or the answer), made inert before they are posted;
-  a prompt whose questions an AI answers tells the CLI to keep each command short enough to check.
-- Fixed: a template's comment names the commits by their hashes alone and says so when the CLI named
-  none; the CLI's words also lose links after `_`, home paths after `>` `[` `{` or `../`, IPv6
-  addresses, split tokens and hidden annotation characters, and keep the joiners Persian, Indic and
-  emoji need; a pull request comment quotes only the repository's pull request address; a judge started
-  after a held question is waited for to its own end; a question is told once per question.
-- Fixed: the issue queues without a person close an issue only when the session's repository shows
-  new commits and nothing uncommitted, and say nothing was pushed; every other end, a question the
-  AI gives to a person included, hands the run over with one comment that says where it stopped,
-  moves the written labels back and does not take the issue again. Masking an ask's text takes
-  linear time (#51).
-- Fixed: a question the AI gives to a person no longer ends the step 3 minutes after the last judge
-  started; it stays open until the step's own limit or `questions.personMinutes` (30 in the
-  templates without a person), the owner is told as of an approval, Home and the run page show it
-  until it is answered, and an unanswered one fails `QUESTION_UNANSWERED` saying so (#51).
 - An ended run's page opens on why it ended: a run that succeeded leads with the pull request, the
   issue and the comment it left as links; a failed or handed-over run with the step that stopped it
   (inside a repeat the inner step, never the clean-up after it), its failure said once. An issue
   step's output is words and links, no output box is wider than its card, and the AI's decisions
   are in the page's language with a long question opening on a click or a tap (#51).
-- Fixed: a personal API key that started a run on the REST API could answer that run's approval
-  there, as the rule refusing it read only MCP; the key is now named on every workflow route, so
-  it is refused whichever way the run was started and answered, and an answer with a key over
-  the REST API is recorded as `via: { kind: "api" }` (#67).
-- Changed: a personal API key answers a workflow approval on the REST API only with the
-  `workflow:approve` scope while a server administrator gave it, the rule MCP already asked; a key
-  without it is refused with `APPROVAL_KEY_NOT_ALLOWED` and an audit row. No key skips an approval
-  step on the REST API either (`APPROVAL_NEEDS_PERSON`), as over MCP (#67).
 - New: the issue templates ask how they run. *Without a person, to the end*, chosen at first, makes a
   workflow with no approval step, the CLI in auto mode and an AI answering in every step that waits
   for a turn, and needs a label or an author to pick issues by; *Ask me at the important moments*
@@ -71,10 +61,12 @@
 - New: home's claims section shows, apart from claims and quietly, when pdmux finds the same file
   changed and not committed in one repository on two hosts (address, hosts, shared branch, files);
   agents now send a repository's address without any credential.
-- New: the workflow list counts runs over 1, 7 or 30 days and shows their median duration; a run's detail sums what its judge steps cost.
+- Changed: the workflow list counts the runs that ended in a period chosen on the device (1, 7 or
+  30 days, 7 by default) in one column and shows their median duration; the column of the last 24
+  hours is gone, and a count that is zero is not shown. A run's detail sums what its AI decisions
+  cost: its judge steps and the AI's answers to the CLI's questions in a task (an answer by rule
+  costs nothing) (#64).
 - New: a workflow step that waits on an AI CLI's turn says, in one quiet line on the run page, when its host's hooks were partial or absent: which events, what it falls back on and about how long, with the command to run on the host. The step itself runs as before.
-- Changed: the workflow list counts runs in one column, the runs that ended in the chosen 1, 7 or
-  30 days; the last day's column is gone, and a count that is zero is not shown.
 - A failed step says why in a sentence in the page's language, whatever the way it failed; a
   condition that compares numbers names the value that is not one.
 - A member who may not answer an approval sees who may, on the run page, instead of answer buttons
@@ -92,7 +84,7 @@
   still makes the run let go (#69). A person signed in can also answer it through
   `POST /terminal/:hostId/sessions/keys` with the question's id; keys stay refused.
   A paste, a prompt sent in one frame or a key more than 1.5 s after the last look ended, with no look running, is typing; words sent at once into the dialog's own text field (a question's own words, a plan's send-back row) are an answer.
-- Workflows: a task or a wait with `questions` lets an AI answer what the coding CLI asks during the turn (a question, a permission once, a plan): the judge sees only text; the agent presses only rows it recognises by their words, only on a dialog whose subject on the screen is the judged ask's and with no other dialog queued, allows a write only inside the session's folder and not below a dot folder, and never allows a permission in auto mode; the CLI's Write of exactly the task's own result file is allowed by pdmux with no judge, at no cost; a refusal is Escape and then its words as a prompt; a dialog opened right after an answer is taken up by its id, and one the step cannot take up goes to a person after 20 s with the run alive; the step keeps what was asked without values; a Bash dialog taller than the terminal, which shows only the end of the command, is refused by pdmux with its own words asking for short commands (at most twice a step, no judge); anything else goes to a person, with the reason in a sentence on the run page (#51).
+- Workflows: a task or a wait with `questions` lets an AI answer what the coding CLI asks during the turn (a question, a permission once, a plan): the judge sees only text; the agent presses only rows it recognises by their words, only on a dialog whose subject on the screen is the judged ask's (with another dialog queued, `1 of 2`, only a permission whose subject is wholly the judged ask, allowed with one key), allows a write only inside the session's folder and not below a dot folder, and never allows a permission in auto mode; the CLI's Write of exactly the task's own result file is allowed by pdmux with no judge, at no cost; a refusal is Escape and then its words as a prompt, also on a dialog with another queued, where Claude Code drops the whole message and the words are typed only once its input box is back; a dialog opened right after an answer is taken up by its id, and one the step cannot take up goes to a person after 20 s with the run alive; the step keeps what was asked without values; a Bash dialog taller than the terminal, which shows only the end of the command, is refused by pdmux with its own words asking for short commands (at most twice a step, no judge); a question the screen shows before the CLI's hook reports it waits up to 10 s for the report; anything else goes to a person, with the reason in a sentence on the run page (#51).
 - New: a workflow can be started as a dry run, by hand or with a key: issue changes,
   notifications and requests other than GET or HEAD record what they would have sent and send
   nothing, and an `issue.get` that saves reads the issue and records what it would have saved
@@ -122,11 +114,11 @@
   have issued, and revoke any you do not need. See `docs/MCP.md`.
 - Changed: a read-tier API key or MCP token sees a workflow run's status only. Step outputs (captured screen lines, command output, trigger content), the run's inputs and a pending approval's title and message are withheld (the step's name stands in), and a terminal dispatch is shown as its state, code and times without the screen's rows; the approval's workflow name, state, times and option labels stay. See `docs/MCP.md`.
 - A run continued from a step is about the old run's issue: a step that reads `{{ subject.key }}` or its task's result file can be continued from, in a real run as in a dry one, and the continue is refused while another open run works on that issue (`CONTINUE_SUBJECT_HELD`). The **Issue to pull request** hand-over after a failed push names the question to continue from. An issue label's 100 characters count an emoji as one.
-- The workflow gallery has an **Issue to pull request** template: it takes the oldest open GitHub issue that no run holds, with no labels, saves it on the host, claims the work, has Claude Code work on it in a repeat of three passes each checked with `session.check`, asks a person before the push (granting `push`, handed over after an hour), and comments on the issue with the pull request. It starts the CLI with no mode flag, so the host account's default mode applies; an answer typed in the pdmux terminal hands the run over, to be continued from a step on the run page, and a blocked task's hand-over shows the reason the CLI gave. A fleet administrator can allow bypass. See `docs/WORKFLOWS.md` §3.4.
+- The workflow gallery has an **Issue to pull request** template: it takes the oldest open GitHub issue that no run holds, with no labels, saves it on the host, claims the work, has Claude Code work on it in a repeat of three passes each checked with `session.check`, asks a person before the push (granting `push`, handed over after an hour), and comments on the issue with the pull request, on github.com or on the GitHub Enterprise server the connection reaches. It starts the CLI with no mode flag, so the host account's default mode applies; an answer typed in the pdmux terminal to the CLI's question keeps the run going, anything else typed there hands the run over, to be continued from a step on the run page, and a blocked task's hand-over shows the reason the CLI gave. A fleet administrator can allow bypass. See `docs/WORKFLOWS.md` §3.4.
 - A session a workflow run holds shows what the run is working on. Everyone sees one chip on it (the run's subject, else the workflow's name) in the pane head, the phone's head and the session list, and it goes when the run lets go (it stays when a person types, since the run still holds the session; a dry run shows nothing). The new `session.tag` node sets up to four tags of the run beside it (each cut to 32 characters, replaced on each call, ended with the hold; never logged or audited as text), and the issue-queue templates tag the session with the issue's title. One additive migration adds two columns to the lease row (#71). See `docs/WORKFLOWS.md` §3.12.
 - On a phone a run's chip is the last thing in the terminal head to fold: the head gives up its chevron and the name's room above its 64px floor first. At 390px the chip used to show and then fold into "+1" a moment later, once "fit to this screen" moved into the head. A pane head in the grid keeps its marks and folds the chip first, so a narrow pane draws no cut chip (#71).
 - A workflow can be traced: `POST /workflows/:workflowId/trace`, MCP `workflow_trace` and the editor's *Trace* panel follow a saved version or a draft with the outputs of a past run (of any version) and outputs given by hand, and say which branch each step takes and the exact text each would send, with every template that names nothing listed first. A trace sends nothing and stores nothing (no run, hold, claim, notification or audit entry); it is not a dry run. A step's text is now filled in by one function in `@pdmux/core` that the engine and the trace both call (#73). A trace reads a past run through the run page's own projection (no webhook payload), only of the same workflow, is bounded on what it fills in (stops as too-large), never picks a branch for a pattern (cannot-tell) and reads a failure's code and message as the run recorded them. It chooses no branch for any step (an approval, a verdict, a search, a check: that path stops as cannot-tell and names the step), treats a value it was not given as not given and not as a failure, judges what a caller hands over by one non-recursive walk first (256 KiB, 50,000 values, 32 deep, 413 and never 500) and counts its budgets in bytes; the MCP tool has a rate budget of its own (a call refused for its size spends none of it). A reference it was not given is "not given" through every operator, `exists` included (the condition cannot be told and names its step), and so is a key of an assumed step inside a repeat; a branch given for a condition it cannot tell is used and marked given. The trigger step's and the clean-up entry's output are built by the functions the engine uses, the whole serialized answer is held to 1 MiB in bytes with a bounded `unfilled` list and a count of the rest, and a 413 gets a sentence in the editor. A trigger the caller left out is not given (not an empty one), the trigger step is taken from the past run (how a run started is not in the definition), a clean-up's code and message are not given when the failure was given by hand, what is known of a step is kept per pass of a repeat, and a branch a condition cannot take is refused. A step's named branch is a choice when the step has a way for it as a run asks: its own edge, a default, or inside a repeat group the group's, so a wait with only `defaults.any.interrupted` stops the path there instead of walking through. See `docs/WORKFLOWS.md` §5.7.
-- Workflow runs that only checked (succeeded without anyone starting them by hand, and sent, changed and asked nothing) are stored as such when they end, hidden from the run lists by default, and kept for a day (new organization setting `workflowQuietRunRetentionDays`, 1 to 30) instead of 30. The day and week numbers of the workflow list and the home counts leave these runs out too, so those numbers drop for a workflow that mostly checks. Every list says how many it hid and has one control that shows them; `GET /workflows/runs` and `workflow_runs_list` add `quietHidden` to their answer and take `checkOnly=show` / `includeCheckOnly`; a workflow's row says when it last checked, and the newest check of each workflow is never removed. A command node, and an `agent.judge` that names its own `command`, count as acting unless they say `readOnly: true`; a run about an issue is never check-only. Migration `1792900000000` adds the `checkOnly` column (additive, false for every existing run, nothing is backfilled: runs from before the upgrade stay visible and keep 30 days). See `docs/WORKFLOWS.md` §3.15 (#77)
+- Workflow runs that only checked (succeeded without anyone starting them by hand, and sent, changed and asked nothing) are stored as such when they end, hidden from the run lists by default, and kept for a day (new organization setting `workflowQuietRunRetentionDays`, 1 to 30) instead of 30. The run counts of the workflow list and of home leave these runs out too, so those numbers drop for a workflow that mostly checks. Every list says how many it hid and has one control that shows them; `GET /workflows/runs` and `workflow_runs_list` add `quietHidden` to their answer and take `checkOnly=show` / `includeCheckOnly`; a workflow's row says when it last checked, and the newest check of each workflow is never removed. A command node, and an `agent.judge` that names its own `command`, count as acting unless they say `readOnly: true`; a run about an issue is never check-only. Migration `1792900000000` adds the `checkOnly` column (additive, false for every existing run, nothing is backfilled: runs from before the upgrade stay visible and keep 30 days). See `docs/WORKFLOWS.md` §3.15 (#77)
 - The `notify` workflow node takes an optional `key` and `minIntervalMinutes` (both or neither): a notification whose key sent less than the interval ago is held back, the step still succeeds and records `held`, when the last one went out and how many were held, and the next one that is sent can say how many with `{{ notify.held }}`. The key is per workflow. New table `workflow_notify_memory` (migration `1792890000000`, additive; nothing is backfilled, a node without a key behaves as before) (#76)
 - A workflow with `allowBypass` can start a coding CLI in a new folder with nobody at the keys:
   the start answers the CLI's question about trusting a folder it has never worked in, only for a
@@ -152,14 +144,24 @@
   CLI. A question with any row on the first such screen is still left to a person, and so is
   one the CLI draws before that screen is read.
 - A `host.exec` workflow step may list `outcomes` (at most 8) so the command chooses a named branch by its own result: an exit code or a list of them, a pattern tested against the first line of output (cut to 200 characters), or both, and up to 8 values set from templates. The first outcome that fits is the branch taken; with none the step is as before. The step's output gains `outcome` and `values` for a step after a join. A pattern follows the task pattern's bound (at most 3 repeats), and its match runs through one matcher that can be stopped at a deadline; a refused pattern says to prefer exit codes. The editor lists the outcomes in the node panel and marks the card, and the run page says which outcome was taken (#72).
+- Changed: a `host.exec` step and MCP `run_command` run their command with the `PATH` of the agent
+  account's login shell, read when the agent starts, so commands installed in that account's own
+  folders are found. Needs agent 0.1.49.
 - Workflow nodes may leave out `position`: a definition with none is placed with the tidy-up rule when it is saved, `"layout": "auto"` places it again on every save and shows it as arranged automatically, and an edge may carry `"main": true`. The main path now follows the longest side of a `condition` instead of its first one, and the editor says when cards touch or overlap (#68). Tidy up and automatic placement use a wider row pitch (160 px, was 128), so a tidied graph is about a quarter taller than before; a branch's label and plus now sit on its own line only. See `docs/WORKFLOWS.md` §2.1.
-- `tools/affected-tests.mjs` says which unit suites, Go packages, preflight gates and e2e spec files a change needs, from the diff and the tests' own tags and imports, and widens to everything of a kind when it does not know; CI and the release still run everything.
 - A workflow graph's chips and plusses no longer cover each other or another line: a detour's chip moves off the run beside the vertical its sibling branch shares, and a plus is not drawn where another line joins. A branch name with no clear place on its line folds to the "+" alone (a dot in a run) and shows whole on hover, focus or selection (#68). See `docs/WORKFLOWS.md` §2.1.
 - A terminal no longer takes a failed question about printed paths as "no file": a busy host, the
   request budget, a host that did not answer in time (now 504 `HOST_FILES_TIMEOUT` from
   `GET /hosts/:hostId/files/resolve`, was a 200 with every path `null`) and a failed request leave
   the path unanswered, and it is asked again while the pointer stays, three times at most before a
   minute's pause. A terminal keeps at most 512 answers.
+- Changed: a terminal shown on several screens has one size, that of its size owner: the screen
+  that last typed into it or asked to fit it, or the only screen showing it. Every other screen
+  draws it at that size, says so in the pane's head and offers *Fit to this screen* (in the pane's
+  menu when the head is short, and in a phone's terminal header). Attaching, reconnecting or
+  focusing changes neither the owner nor the size, and a phone keeps its rows while its on-screen
+  keyboard is open. tmux sessions follow the same rule. Needs agent 0.1.49; a session an older
+  session engine still runs keeps its old sizing until it ends.
+- A git log row with many lanes keeps its columns steady and says how many lanes it hides.
 - A terminal opened on another screen no longer leaves this screen, and this screen's next edit no longer saves the layout without it, when its host is new to this screen or when this screen lost the server for a moment. A terminal on a host deleted elsewhere leaves the layout instead of trying to reconnect on every load.
 - Two screens changing one layout at the same moment no longer lose each other's change: a layout
   save names the revision it was made on (`baseRevision`, new column `user_layouts.revision`), the
@@ -193,8 +195,13 @@
   folder stands (branch, clean tree, commits ahead, a remote branch), and branches `pass`, `fail`
   or `no-record`. It counts from an `agent.start`, `agent.prompt`, `agent.answer` or `agent.task`
   (a task from its prompt, in a repeat group the current pass's). The agent keeps a bounded record of Claude Code's tool calls fed by its hooks,
-  and only verdicts leave the host. It catches mistakes; it is not a security boundary. Needs
-  agent 0.1.49 and `hooks install` run again on the host (#58).
+  and only verdicts leave the host. It catches mistakes; it is not a security boundary. A `clean`
+  rule with `scope: "run"` judges only what the run changed, for a folder others work in too: each
+  file the run changed must be as it was before the run's first prompt, or committed and pushed, and
+  no commit made since may be left where no remote has it; the verdict counts the commits the run
+  made itself (`own`). The host notes the folder before that prompt, keeps file names only as
+  hashes and sends nothing of the note (#75). Needs agent 0.1.49 and `hooks install` run again on
+  the host (#58).
 - Session notes: a person (from the session's menu), another session (`pdmux-agent note send`)
   or pdmux (when two work claims start to overlap) can leave short text for a session; its row
   shows the unread count and the program in it reads them with `pdmux-agent note list`. A note
@@ -268,7 +275,10 @@
   cover steps inside too. No edge crosses the frame, no group goes in a group or the clean-up, and
   "again" is the only way back. Every pass keeps its own step rows (a new `pass` column), templates
   read `repeat.<id>.pass` and `.max`, and continuing from a step inside restarts its pass. The editor
-  draws the frame with a return mark for "again"; a run says the pass it is on.
+  draws the frame with a return mark for "again"; a run says the pass it is on. An approval inside a
+  group counts the group's way out as its own, so a key cannot add a `timeout` or `failure` way to
+  the group, drawn or a default, nor a way past the group to a step only the approval's answer
+  leads to.
 - `issue.get` can save the issue to the host of a session: `issue.md` (the description and the comments) and, if asked, the attached files, in a folder under the account's home (a template without `..`; a folder in the path that is a link is refused as `SAVE_LINK`, and attached files keep a cleaned name), through the file transfer and without replacing anything. Downloads come only from hosts the connection allows, follow at most three redirects, never send the connection's credentials elsewhere, and are cut at the limits (10 MiB a file, 50 files, 50 MiB in all by default). The run shows where it saved and what it left out.
 - A workflow that works a queue of issues can remember them. A run is about one issue (its
   subject, read as `{{ subject.key }}`), set by the first `issue.find` or `issue.get` that names
@@ -277,7 +287,7 @@
   ended too recently (`skip`), looking past them to the next, at most 90 candidates on GitHub and
   10 on Jira, and says what it passed over. Taking an issue is one conditional update, so two runs
   cannot take the same one. A clean-up may use `issue.update` to put an issue's status back. Runs
-  list and search by their issue, and the workflow list shows how last week's runs ended.
+  list and search by their issue.
 - Text from an issue tracker is cut on whole characters, counted as the rest of the product counts them
   (an emoji is one), so a half of an emoji can no longer stop a step from storing its answer; every short field is capped, a reference to an attachment is an
   https address of the connection's own host, a Jira assignee is read back after it is set, and a
@@ -353,18 +363,13 @@
   already exist are not changed. The gallery's issue templates pass over an issue any workflow's run is about, so two queues on one repository never take the same one.
 - Agent 0.1.49: the agent changes above. Hosts receive it when they reconnect to an updated
   server.
-- Workflows: a step inside a repeat group that takes `waiting`, `interrupted`, `intervened`, a
-  check's branch or an approval's time limit with no edge of its own now takes it when the group has
-  an edge for it, drawn or from `defaults`, and ends the group with it (docs §5.5); before, it went
-  on as if there were no such edge. The MCP approval gate reads such a way of an approval inside a
-  group as the approval's own way out, so a key cannot add a `timeout` or `failure` way to the group
-  (drawn or a default) or a new way to a step only the approval's answer leads to past the group.
 
 ### Upgrade notes
 
 - Hosts update their agent to 0.1.49 by themselves when they reconnect to the updated server,
   unless an organization turned automatic agent updates off. Hands-free starts, `session.check`,
-  conversation ids and keys typed in a tmux session stopping a hold need 0.1.49.
+  conversation ids, keys typed in a tmux session stopping a hold, one size per terminal and the
+  login `PATH` for commands need 0.1.49.
 - Run `pdmux-agent hooks install` again on each host after its agent updates; the update does not
   rewrite hooks, and until then the host screen shows the hooks as Incomplete. It adds Claude
   Code's `StopFailure` and `Interrupt` end hooks when the CLI knows them (2.1.78 and 2.1.335), and
@@ -376,14 +381,17 @@
   another user could change, it waits for a person.
 - A script that answers workflow approvals on the REST API with a personal API key stops: without
   the `workflow:approve` scope ("Decide workflow approvals") the answer is refused with
-  `APPROVAL_KEY_NOT_ALLOWED`, and no key skips an approval step any more. A key's scopes are set
+  `APPROVAL_KEY_NOT_ALLOWED`, and no key skips an approval step any more. Such a key also cannot
+  turn a workflow on (one it creates is saved turned off, an import that turns one on is refused),
+  nor make a save, a run edit or a continue that would get past an approval nobody granted. A key's scopes are set
   when it is made, so a server administrator makes a new key with that scope on Account ▸ API
   keys and the script uses it. A person answering on the run's page is not affected.
 - Read-tier API keys and MCP tokens read less than before (no terminal, host files, transfers or
   Git content, and a run's status without its outputs). A tool that used one for those now gets a
   refusal.
-- 21 database migrations run when the server starts. They add tables, columns and indexes and widen one column and two checks; they change no row
-  that existed before the upgrade.
+- 24 database migrations run when the server starts. They add tables, columns and indexes, widen
+  one column and the check on a run's status, and replace one unique index with a wider one; they
+  change no row that existed before the upgrade.
 - Runs that only checked are hidden from run lists by default and removed after the
   organization's `workflowQuietRunRetentionDays` (default 1 day). Runs from before the upgrade
   stay visible and keep 30 days.
