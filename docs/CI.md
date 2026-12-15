@@ -54,6 +54,20 @@ acceptance check is still pending, and record that check. Report the issue link,
 verification evidence when handing off the work. Issue cleanup does not authorize a version change,
 release, installer build or deployment.
 
+### How a batch lands on `main`
+
+A batch of several features reaches `main` as one commit per feature. The working commits stay on
+a branch; before it goes up, contiguous commits are squashed in the order they were integrated, and
+a follow-up that landed after another feature stays its own `fix` or `test` commit, so nothing is
+reordered. The squashed tree must equal the tree that was tested (`git diff` between the two is
+empty). Each squashed commit gets a new message: an imperative subject of at most 50 characters, a
+body of one to three sentences on what changes for a user or an operator, and `Refs #<number>` for
+the issues it works on. The branch goes up with a pull request so that `ci.yml` and `readiness.yml`
+run on it, and the commit CI passed is then fast-forwarded to `main` unchanged
+(`git push origin <sha>:main`), so the tested commit is the published one. The merge buttons are
+not used: they rewrite the commit and its author. A change of one commit may go to `main` directly
+after the local preflight.
+
 ### Remove branches after merging
 
 Once a temporary branch is integrated into `main`, remove both its local branch and its remote
