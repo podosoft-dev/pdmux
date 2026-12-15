@@ -322,14 +322,19 @@ function readFor(reader: RunReader, read: ReturnType<typeof runRead>): ReturnTyp
   return reader.readKey ? runForReadKey(shown) : shown;
 }
 
-/** What this run's judge steps cost, as they reported it; null when none did. Carried-over steps are the earlier run's. */
+/**
+ * What the AI's decisions cost in this run, as they were reported; null when none did: its judge steps, and the answers
+ * an AI gave to the CLI's questions inside a task step (0 there means rules answered, which is no report). Carried-over
+ * steps are the earlier run's.
+ */
 export function judgeCost(steps: readonly StepView[]): number | null {
   let total = 0;
   let reported = false;
   for (const step of steps) {
-    if (step.nodeType !== "agent.judge" || step.carriedFromRunId) continue;
+    if ((step.nodeType !== "agent.judge" && step.nodeType !== "agent.task") || step.carriedFromRunId) continue;
     const cost = step.output?.costUsd;
     if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) continue;
+    if (cost === 0 && step.nodeType === "agent.task") continue;
     total += cost;
     reported = true;
   }

@@ -598,7 +598,7 @@ project and repository are placeholders to change.
 
 ### 3.5 Asking an AI to decide: `agent.judge`
 
-A run's detail (`GET /workflows/runs/:runId`, MCP `workflow_run_get`) carries `judgeCostUsd`: the sum of the `costUsd` its judge steps reported, every pass counted, and `null` when no step reported one (the run page then draws no line). Steps carried over from the run it continues are not added again; that run's own page has them. A read-tier key gets `null`, as it gets no step outputs.
+A run's detail (`GET /workflows/runs/:runId`, MCP `workflow_run_get`) carries `judgeCostUsd`: the sum of the `costUsd` its judge steps reported and of what the AI's answers to the CLI's questions cost in its `agent.task` steps (3.6.1), every pass counted, and `null` when neither reported one (the run page then draws no line). Steps carried over from the run it continues are not added again; that run's own page has them. A read-tier key gets `null`, as it gets no step outputs.
 
 A step that makes a judgement and lets the workflow branch on it, for example whether a plan is
 acceptable. It runs the Claude Code CLI once, headless, on a host and reads its structured answer.
@@ -2181,6 +2181,12 @@ and the run ends **`handed-over`**: neither a success nor a failure.
 A plan that a person sends back, a check that has to pass before the run goes on: some steps run
 again, a few times at most. A **`repeat`** node holds them in a frame and runs them in passes.
 
+- **Why a group and not an edge that goes back.** An edge to an earlier step would make every loop
+  unbounded unless each one were checked, and it would leave open which steps run again, which
+  output of a step a later one reads, and where the count is kept. The frame answers all of that in
+  one place: the steps inside run again and no others, `max` bounds them, each pass has its own step
+  rows, and the rest of the workflow stays a graph without cycles, which can be checked before it
+  runs.
 - **The definition.** The group is `{ "id": "review", "type": "repeat", "config": { "max": 3 } }`
   and each step inside names it: `"group": "review"`. `max` is 1 to 10 and required; the engine
   reads it again when the group starts. The **entry** is the one step inside that no step inside
