@@ -125,7 +125,7 @@ async function fixture(): Promise<Fixture> {
   // The engine itself, built over dependencies that throw when touched: a trace that reached for a host,
   // a tracker, a connection, a notifier, the queue, a slot or the audit would fail at that call.
   const deps: EngineDependencies = {
-    repos: { workflows: outbound("repos.workflows"), versions: outbound("repos.versions"), runs: outbound("repos.runs"), steps: outbound("repos.steps") },
+    repos: { workflows: outbound("repos.workflows"), versions: outbound("repos.versions"), runs: outbound("repos.runs"), steps: outbound("repos.steps"), notifyMemory: outbound("repos.notifyMemory") },
     slots: outbound("slots"),
     dispatch: outbound("dispatch"),
     hosts: outbound("hosts"),
@@ -813,8 +813,9 @@ describe("[TC-PDFLOW-565] a trace from a past run reads the run through the one 
   it("gives a read key no step output and no input, and a reader below operate no transcript path, as the run page does", async () => {
     const f = await fixture();
     const created = await f.admin.create(ORG, owner, releaseOne());
-    const PATH = "/home/someone/.claude/projects/p/c-1.jsonl";
-    const steps = lastNight.map((step) => (step.nodeId === "tests" ? { ...step, output: { ...step.output, conversationId: "c-1", transcriptPath: PATH } } : step));
+    // Not hex: a UUID in the answer must not match it by chance.
+    const PATH = "/home/someone/.claude/projects/p/talk-zq.jsonl";
+    const steps = lastNight.map((step) => (step.nodeId === "tests" ? { ...step, output: { ...step.output, conversationId: "talk-zq", transcriptPath: PATH } } : step));
     const run = await pastRun(f, created.id, 1, ORG, steps, { target: "mobile" });
     const text = async (reader: { hostPaths: boolean; readKey: boolean }): Promise<string> => JSON.stringify(await f.service.trace(ORG, created.id, { fromRunId: run }, reader));
     const full = await text(FULL_READER);
@@ -824,14 +825,14 @@ describe("[TC-PDFLOW-565] a trace from a past run reads the run through the one 
     // Below `operate`: the conversation's id stays, its path on the host goes, as on the run page.
     const member = await text({ hostPaths: false, readKey: false });
     expect(member).toContain("deployed 42");
-    expect(member).toContain("c-1");
+    expect(member).toContain("talk-zq");
     expect(member).not.toContain(PATH);
     // A read key: the run page gives it no step output and no input, and so neither does its trace, nor the MCP tool's.
     const page = JSON.stringify(runForReadKey(runForReader(await f.service.getRun(ORG, run), false)));
     for (const answer of [page, await text({ hostPaths: false, readKey: true }), JSON.stringify(await gatewayOver(f).workflowTrace(created.id, { fromRunId: run }))]) {
       expect(answer).not.toContain("deployed 42");
       expect(answer).not.toContain("mobile");
-      expect(answer).not.toContain("c-1");
+      expect(answer).not.toContain("talk-zq");
     }
   });
 });
