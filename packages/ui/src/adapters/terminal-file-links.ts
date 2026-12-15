@@ -62,6 +62,17 @@ export const FILE_LINK_CACHE_MS = 15_000;
  */
 export const FILE_LINK_MISS_MS = 3_000;
 /**
+ * After a question that got no answer (a refused or failed request, a busy host), how long before
+ * its paths are asked again; it doubles with each failure in a row. After `FILE_LINK_RETRIES`
+ * failures a path is left alone for `FILE_LINK_GIVE_UP_MS`, so a host that keeps failing costs
+ * one request per path per minute, not one per hover.
+ */
+export const FILE_LINK_RETRY_MS = 1_000;
+export const FILE_LINK_RETRIES = 3;
+export const FILE_LINK_GIVE_UP_MS = 60_000;
+/** Answers kept per terminal; the oldest goes first. A screenful asks well under a hundred. */
+export const FILE_LINK_CACHE_MAX = 512;
+/**
  * How long a plain click waits for a second one before it opens.
  *
  * ⚠ A TRADE, AND THIS IS ITS PRICE: a double click slower than this opens the viewer instead of
@@ -79,17 +90,6 @@ const GHOST_MOUSE_MS = 800;
 const RESOLVE_BATCH = 8;
 
 type FindCandidates = (text: string) => PathCandidate[];
-
-/**
- * What the link layer needs to recognise a path a program split over two rows. They live in
- * `@pdmux/core` next to `findPathCandidates` and are handed in the same way, so this file stays
- * free of a runtime import.
- */
-export interface PathJoinFinders {
-	fragmentAtEnd(row: string): { text: string; start: number } | null;
-	continuationOf(row: string): { text: string; start: number } | null;
-	findJoined(fragment: string, next: string): PathCandidate | null;
-}
 
 /** What the pointer is over: something that can say which file it opens. */
 interface Hovered {
@@ -109,22 +109,20 @@ interface LogicalLine {
 	text: string;
 	/** One entry per UTF-16 code unit of `text`. */
 	cells: Cell[];
-	/** The first and last buffer row of the line. */
-	top: number;
-	bottom: number;
 }
 
 /**
- * One thing on a line the pointer can rest on: a printed path, and, when a program split a path
- * over two rows, the join of this row's half with the other row's.
+ * One thing on a line the pointer can rest on: a printed path.
+ *
+ * ⚠ ONE ROW, ONE LINE. A path is read from the line the terminal holds (its own soft wrap joined
+ * back), never from two lines put together: nothing in the buffer says a program's newline was a
+ * wrap, and joining rows that were not one path opened the file another row printed.
  */
 interface Entry {
-	/** The word as printed on this row; `null` when only the join is a candidate (a path that ends in `/`). */
-	own: PathCandidate | null;
+	own: PathCandidate;
 	range: IBufferRange;
 	/** Where the word's path ends when text is glued to it: what a link made from the cut spelling covers. */
 	cutRange?: IBufferRange;
-	join: { candidate: PathCandidate; range: IBufferRange } | null;
 }
 
 /** What an entry opens: the file, the candidate it came from and the range that is the link. */
@@ -154,11 +152,22 @@ export function installFileLinks(
 	options: FileLinkOptions,
 	findCandidates: FindCandidates,
 	mac: boolean,
-	joins?: PathJoinFinders,
 ): () => void {
 	const cache = new Map<string, { file: FileLinkAnswer | null; at: number }>();
-	const inflight = new Map<string, Promise<FileLinkAnswer | null>>();
+	const inflight = new Map<string, Promise<void>>();
+	/** Paths whose last questions got no answer, and when they may be asked again. */
+	const failures = new Map<string, { count: number; retryAt: number }>();
 	const now = (): number => Date.now();
+
+	/** Keep `map` at `FILE_LINK_CACHE_MAX` entries, the oldest written going first. */
+	const keep = <V>(map: Map<string, V>, key: string, value: V): void => {
+		map.delete(key);
+		map.set(key, value);
+		for (const oldest of map.keys()) {
+			if (map.size <= FILE_LINK_CACHE_MAX) break;
+			map.delete(oldest);
+		}
+	};
 
 	const cached = (path: string): { file: FileLinkAnswer | null } | undefined => {
 		const entry = cache.get(path);
@@ -170,28 +179,47 @@ export function installFileLinks(
 		return entry;
 	};
 
-	/** Ask about every path not already known or on its way, in as few requests as possible. */
+	/** When a path that got no answer may be asked again; 0 when it may be asked now. */
+	const retryAt = (path: string): number => {
+		const failed = failures.get(path);
+		return failed && failed.retryAt > now() ? failed.retryAt : 0;
+	};
+
+	/**
+	 * Ask about every path not already known, on its way or waiting out a failure, in as few
+	 * requests as possible.
+	 *
+	 * ⚠ A REQUEST THAT FAILED IS NOT AN ANSWER. Its paths stay unanswered (a word on them stays
+	 * pending, not a link and not "no file") and are asked again after `FILE_LINK_RETRY_MS`,
+	 * doubling, `FILE_LINK_RETRIES` times; then not for `FILE_LINK_GIVE_UP_MS`. Turning a failure
+	 * into "no" for every path made a word decide what it opens from an answer nobody gave.
+	 */
 	const ask = (paths: string[]): Promise<void> => {
-		const fresh = [...new Set(paths)].filter((path) => !cached(path) && !inflight.has(path));
+		const fresh = [...new Set(paths)].filter((path) => !cached(path) && !inflight.has(path) && retryAt(path) === 0);
 		const batches: Promise<void>[] = [];
 		for (let index = 0; index < fresh.length; index += RESOLVE_BATCH) {
 			const batch = fresh.slice(index, index + RESOLVE_BATCH);
-			const answer = options.resolveFiles(batch).then(
-				(files) => files,
-				(): (FileLinkAnswer | null)[] => batch.map(() => null),
-			);
-			batch.forEach((path, position) => {
-				const one = answer.then((files) => {
-					const file = files[position] ?? null;
-					cache.set(path, { file, at: now() });
-					inflight.delete(path);
-					return file;
-				});
-				inflight.set(path, one);
+			const settled = options.resolveFiles(batch).then(
+				(files) => {
+					batch.forEach((path, position) => {
+						failures.delete(path);
+						keep(cache, path, { file: files[position] ?? null, at: now() });
+					});
+				},
+				() => {
+					for (const path of batch) {
+						const count = (failures.get(path)?.count ?? 0) + 1;
+						const wait = count >= FILE_LINK_RETRIES ? FILE_LINK_GIVE_UP_MS : FILE_LINK_RETRY_MS * 2 ** (count - 1);
+						keep(failures, path, { count: count >= FILE_LINK_RETRIES ? 0 : count, retryAt: now() + wait });
+					}
+				},
+			).finally(() => {
+				for (const path of batch) inflight.delete(path);
 			});
-			batches.push(answer.then(() => undefined));
+			for (const path of batch) inflight.set(path, settled);
+			batches.push(settled);
 		}
-		const waiting = paths.map((path) => inflight.get(path)).filter((one): one is Promise<FileLinkAnswer | null> => one !== undefined);
+		const waiting = paths.map((path) => inflight.get(path)).filter((one): one is Promise<void> => one !== undefined);
 		return Promise.all([...batches, ...waiting]).then(() => undefined);
 	};
 
@@ -239,7 +267,7 @@ export function installFileLinks(
 				text += chars;
 			}
 		}
-		return { text, cells, top, bottom };
+		return { text, cells };
 	};
 
 	let hovered: Hovered | null = null;
@@ -250,96 +278,33 @@ export function installFileLinks(
 		restTimer = null;
 	};
 
-	/** What an entry opens once the host has answered: the join if it is a file, else the word itself. */
+	/** The earliest time one of `paths` that got no answer may be asked again, or 0. */
+	const nextRetry = (paths: string[]): number => {
+		const times = paths.map(retryAt).filter((at) => at > 0);
+		return times.length > 0 ? Math.min(...times) : 0;
+	};
+
+	/** What an entry opens once the host has answered. */
 	const outcomeOf = (entry: Entry): Outcome | null | undefined => {
-		let pending = false;
-		if (entry.join) {
-			const file = fileOf(entry.join.candidate);
-			if (file) return { file, candidate: entry.join.candidate, range: entry.join.range };
-			if (file === undefined) pending = true;
-		}
-		if (entry.own) {
-			const file = fileOf(entry.own);
-			// ⚠ THE LINK IS THE PATH, NOT THE WORD, WHEN THE CUT SPELLING IS THE ONE THAT IS A FILE.
-			// The whole word is asked first, so a cached "no" for it with a "file" for the cut is the cut.
-			const byCut = Boolean(file && entry.cutRange && cached(entry.own.path)?.file === null);
-			if (file) return { file, candidate: entry.own, range: byCut && entry.cutRange ? entry.cutRange : entry.range };
-			if (file === undefined) pending = true;
-		}
-		return pending ? undefined : null;
+		const file = fileOf(entry.own);
+		if (file === undefined) return undefined;
+		if (file === null) return null;
+		// ⚠ THE LINK IS THE PATH, NOT THE WORD, WHEN THE CUT SPELLING IS THE ONE THAT IS A FILE.
+		// The whole word is asked first, so a cached "no" for it with a "file" for the cut is the cut.
+		const byCut = Boolean(entry.cutRange && cached(entry.own.path)?.file === null);
+		return { file, candidate: entry.own, range: byCut && entry.cutRange ? entry.cutRange : entry.range };
 	};
 
-	const spellingsOf = (entry: Entry): string[] => [
-		...(entry.own ? [entry.own.path, ...entry.own.alternates] : []),
-		...(entry.join ? [entry.join.candidate.path, ...entry.join.candidate.alternates] : []),
-	];
+	const spellingsOf = (entry: Entry): string[] => [entry.own.path, ...entry.own.alternates];
 
-	const cellRange = (first: Cell | undefined, last: Cell | undefined): IBufferRange | null =>
-		first && last ? { start: { x: first.x + 1, y: first.row + 1 }, end: { x: last.x + last.width, y: last.row + 1 } } : null;
-
-	/**
-	 * The two halves of a path a program split over two rows, as the entry each half is on THIS line.
-	 *
-	 * ⚠ A JOIN IS ASKED ABOUT IN ADDITION, NEVER INSTEAD. Both halves stay what they were (a word that
-	 * is a file by itself still links), and the joined path is one more spelling on each half. Only a
-	 * first half that ends at its row's last non-blank cell is a candidate for it, and only a join that
-	 * reads as a file the tables know (`findJoinedPathCandidate`), so ordinary wrapped prose adds no
-	 * questions. The link is the two halves' own range until the host confirms the join; then it
-	 * becomes the range from the first half to the end of the second, so hovering either underlines
-	 * both and a click on either opens the file once.
-	 */
-	const joinsOf = (line: LogicalLine): { start: number; end: number; join: NonNullable<Entry['join']> }[] => {
-		if (!joins) return [];
-		const buffer = term.buffer.active;
-		const found: { start: number; end: number; join: NonNullable<Entry['join']> }[] = [];
-		const lastCell = (row: LogicalLine, index: number): Cell | undefined => row.cells[index];
-		const tail = joins.fragmentAtEnd(line.text);
-		if (tail && buffer.getLine(line.bottom + 1)) {
-			const next = lineAt(line.bottom + 1);
-			const cont = joins.continuationOf(next.text);
-			const endCell = lastCell(line, tail.start + tail.text.length - 1);
-			if (cont && endCell?.row === line.bottom && next.cells[cont.start]?.row === next.top) {
-				const candidate = joins.findJoined(tail.text, cont.text);
-				const cells = [...line.cells.slice(tail.start, tail.start + tail.text.length), ...next.cells.slice(cont.start, cont.start + cont.text.length)];
-				const range = candidate ? cellRange(cells[0], cells[candidate.end - 1]) : null;
-				if (candidate && range) found.push({ start: tail.start, end: tail.start + tail.text.length, join: { candidate, range } });
-			}
-		}
-		const head = line.top > 0 ? joins.continuationOf(line.text) : null;
-		if (head && line.cells[head.start]?.row === line.top) {
-			const before = lineAt(line.top - 1);
-			const frag = joins.fragmentAtEnd(before.text);
-			const fragEnd = frag ? lastCell(before, frag.start + frag.text.length - 1) : undefined;
-			if (frag && fragEnd?.row === before.bottom) {
-				const candidate = joins.findJoined(frag.text, head.text);
-				const cells = [...before.cells.slice(frag.start, frag.start + frag.text.length), ...line.cells.slice(head.start, head.start + head.text.length)];
-				const range = candidate ? cellRange(cells[0], cells[candidate.end - 1]) : null;
-				if (candidate && range) found.push({ start: head.start, end: head.start + head.text.length, join: { candidate, range } });
-			}
-		}
-		return found;
-	};
-
-	/** The entries of a line: its candidates, each with the join it is half of, and the halves that are only a join. */
+	/** The entries of a line: its candidates, each with the range of its whole word and of its cut path. */
 	const entriesOf = (line: LogicalLine): Entry[] => {
 		const entries: Entry[] = [];
 		for (const candidate of findCandidates(line.text)) {
 			const range = rangeOf(line, candidate);
 			if (!range) continue;
 			const cutRange = candidate.cut ? rangeOf(line, { ...candidate, end: candidate.cut.end }) : null;
-			entries.push({ own: candidate, range, ...(cutRange ? { cutRange } : {}), join: null });
-		}
-		for (const half of joinsOf(line)) {
-			const own = entries.find((entry) => entry.own?.start === half.start);
-			if (own) {
-				own.join = half.join;
-				continue;
-			}
-			const range = cellRange(line.cells[half.start], line.cells[half.end - 1]);
-			// A half that overlaps a candidate of its own is left to that candidate: xterm keeps only the first of two links that share a cell.
-			if (range && !entries.some((entry) => entry.own && entry.own.start < half.end && entry.own.end > half.start)) {
-				entries.push({ own: null, range, join: half.join });
-			}
+			entries.push({ own: candidate, range, ...(cutRange ? { cutRange } : {}) });
 		}
 		return entries;
 	};
@@ -353,9 +318,9 @@ export function installFileLinks(
 	 * pointer moved again. Answering at once with every candidate and turning the underline on
 	 * when the host confirms is xterm's documented way to change a link after it was provided.
 	 *
-	 * ⚠ A JOIN'S RANGE IS SET WHEN IT IS CONFIRMED, ON THE LINK XTERM ALREADY HOLDS. xterm reads
-	 * `link.range` when it draws the underline, and keeps only the first of two links that share a
-	 * cell, so the halves are offered apart and the longer range is taken only once it is known.
+	 * ⚠ A CUT LINK'S RANGE IS SET WHEN IT IS CONFIRMED, ON THE LINK XTERM ALREADY HOLDS. xterm reads
+	 * `link.range` when it draws the underline, so the path without its glued text is underlined once
+	 * the host says the cut spelling is the file.
 	 */
 	const provider = term.registerLinkProvider({
 		provideLinks(bufferLineNumber, callback): void {
@@ -366,7 +331,7 @@ export function installFileLinks(
 				const range = entry.range;
 				const link: ILink = {
 					range,
-					text: entry.own?.path ?? entry.join?.candidate.path ?? '',
+					text: entry.own.path,
 					decorations: { underline: false, pointerCursor: false },
 					activate: () => undefined,
 					hover: () => {
@@ -386,14 +351,20 @@ export function installFileLinks(
 							if (known !== null) queueMicrotask(() => decorate(known));
 							return;
 						}
-						// The rest timer is shared, so a sweep across many rows asks once, where it stops.
-						restTimer = setTimeout(() => {
+						// The rest timer is shared, so a sweep across many rows asks once, where it stops. A question
+						// that got no answer is asked again while the pointer stays, as `ask` allows.
+						const rest = (): void => {
 							restTimer = null;
-							void ask(entries.flatMap(spellingsOf)).then(() => {
+							const paths = entries.flatMap(spellingsOf);
+							void ask(paths).then(() => {
+								if (hovered?.range !== range) return;
 								const outcome = outcomeOf(entry);
-								if (outcome) decorate(outcome);
+								if (outcome) return decorate(outcome);
+								const again = outcome === undefined ? nextRetry(paths) : 0;
+								if (again > 0 && restTimer === null) restTimer = setTimeout(rest, again - now());
 							});
-						}, FILE_LINK_REST_MS);
+						};
+						restTimer = setTimeout(rest, FILE_LINK_REST_MS);
 					},
 					leave: () => {
 						if (hovered?.range === range) hovered = null;
@@ -579,7 +550,7 @@ export function installFileLinks(
 		const cell = cellAt(start.x, start.y);
 		if (!cell) return;
 		// The same entries a hover is offered, so a tap opens what a click opens: a path cut from
-		// glued text, and a path a program split over two rows.
+		// glued text too.
 		const entries = entriesOf(lineAt(cell.row));
 		const entry = entries.find((one) => inRange(one.range, cell.x + 1, cell.row + 1));
 		if (!entry) return;

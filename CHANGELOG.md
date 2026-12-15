@@ -37,6 +37,11 @@
 - Workflow nodes may leave out `position`: a definition with none is placed with the tidy-up rule when it is saved, `"layout": "auto"` places it again on every save and shows it as arranged automatically, and an edge may carry `"main": true`. The main path now follows the longest side of a `condition` instead of its first one, and the editor says when cards touch or overlap (#68). Tidy up and automatic placement use a wider row pitch (160 px, was 128), so a tidied graph is about a quarter taller than before; a branch's label and plus now sit on its own line only. See `docs/WORKFLOWS.md` §2.1.
 - `tools/affected-tests.mjs` says which unit suites, Go packages, preflight gates and e2e spec files a change needs, from the diff and the tests' own tags and imports, and widens to everything of a kind when it does not know; CI and the release still run everything.
 - A workflow graph's chips and plusses no longer cover each other or another line: a detour's chip moves off the run beside the vertical its sibling branch shares, and a plus is not drawn where another line joins. A branch name with no clear place on its line folds to the "+" alone (a dot in a run) and shows whole on hover, focus or selection (#68). See `docs/WORKFLOWS.md` §2.1.
+- A terminal no longer takes a failed question about printed paths as "no file": a busy host, the
+  request budget, a host that did not answer in time (now 504 `HOST_FILES_TIMEOUT` from
+  `GET /hosts/:hostId/files/resolve`, was a 200 with every path `null`) and a failed request leave
+  the path unanswered, and it is asked again while the pointer stays, three times at most before a
+  minute's pause. A terminal keeps at most 512 answers.
 - `issue.find` no longer cuts a tracker's text inside a character: text is cut on whole characters, a half of one is replaced before a step's output is stored (PostgreSQL refuses it, and the step waited out its deadline), and a step whose output still cannot be stored ends at once as `ISSUE_RESULT_UNSTORABLE`.
 - A workflow's `agent.start` and `agent.wait` name the coding CLI's conversation in their output
   (`conversationId`, `transcriptPath`), so a later command can take them as arguments: the start
@@ -123,10 +128,6 @@
 - A path with text glued to its end (a Korean particle, full-width punctuation, `:14-17` and then a
   particle) is also asked about cut where the glued text starts, so it links; a file with a
   non-ASCII name still links as the whole word. At most one more question per path.
-- A path a program split over two rows (a coding CLI's own wrap, with an indent or a margin bar)
-  links as one when the two halves put together are a file: hovering either row underlines both
-  and a click opens it once. The halves are asked about as before, and ordinary wrapped text asks
-  for nothing extra.
 - A workflow can be started as a dry run, by hand or with a key: issue changes, notifications and
   requests other than GET or HEAD record what they would have sent and send nothing, and an
   `issue.get` that saves reads the issue and records what it would have saved without writing to

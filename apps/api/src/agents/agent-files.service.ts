@@ -165,15 +165,21 @@ export class AgentFilesService {
    * this would wait out the timeout for nothing; it is refused before anything is sent.
    */
   async resolve(organizationId: string, hostId: string, session: string, paths: readonly string[]): Promise<ResolvedPath[]> {
+    let late = false;
     const answer = await this.ask<FsResolved>(
       organizationId,
       hostId,
       (requestId): AgentDownstream => ({ type: "fsResolve", requestId, session, paths: [...paths] }),
-      // A timeout is "nothing is a link", in the same shape as an answer.
-      (requestId) => ({ requestId, entries: [] }),
+      (requestId) => {
+        late = true;
+        return { requestId, entries: [] };
+      },
       RESOLVE_TIMEOUT_MS,
       FS_RESOLVE_MIN_AGENT,
     );
+    // ⚠ A TIMEOUT IS NOT "NOTHING IS A FILE". The terminal remembers a "no" for each path and decides what a
+    // word opens from it; a host that did not answer said nothing, so it is told apart and asked again later.
+    if (late) throw new AppException("HOST_FILES_TIMEOUT", "The host did not answer in time", 504);
     return paths.map((path, index) => {
       const entry = answer.entries[index];
       const own = entry && entry.path === path ? entry : null;

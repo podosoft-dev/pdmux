@@ -244,11 +244,10 @@ describe("[TC-PDFILE-037] which printed paths are files, asked of the host", () 
     }
   });
 
-  it("[TC-PDFILE-039] answers null for every path when the host does not answer in time", async () => {
+  it("[TC-PDFILE-039] [TC-PDFILE-068] refuses with HOST_FILES_TIMEOUT, not \"no file\", when the host does not answer in time", async () => {
     const ctx = build();
     const started = Date.now();
-    const answer = await ctx.service.resolve(ORG, HOST, "$3", ["a.ts", "b.ts"]);
-    expect(answer).toEqual([{ path: "a.ts", file: null, temp: null }, { path: "b.ts", file: null, temp: null }]);
+    await expect(ctx.service.resolve(ORG, HOST, "$3", ["a.ts", "b.ts"])).rejects.toMatchObject({ code: "HOST_FILES_TIMEOUT", statusCode: 504 });
     // Short, because a pointer is waiting on it.
     expect(Date.now() - started).toBeLessThan(3_000);
   });

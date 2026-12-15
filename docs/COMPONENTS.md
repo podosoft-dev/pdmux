@@ -227,14 +227,15 @@ A printed path of a file the host can preview becomes a link when the grid is gi
 and absolute paths, `~/`, `file://`, `a/`/`b/` diff prefixes, `:12`, `:12:5`, `(12,5)`, `#L12`,
 `, line 12`), registers them with xterm's own `registerLinkProvider`, and asks the app about a
 line only after the pointer has rested on it for 120 ms. Nothing is drawn until the host
-confirms a path. Answers are cached 15 s, misses 3 s.
+confirms a path. Answers are cached 15 s, misses 3 s, at most 512 per terminal (the oldest go
+first). A question that got no answer (a failed request, a busy host, the request budget, a host
+that did not answer in time) is not a miss: the word stays plain and is asked again while the
+pointer stays, after 1 s and 2 s, then not for a minute.
 
-Two shapes get one more question, never a replacement: text glued to the end of a path (`…/a.md`
+Text glued to the end of a path (`…/a.md`
 then a non-ASCII particle, with or without a `:14-17` suffix) is also asked cut before the glued
-text; and a path a program split over two rows (the row ends at a word that starts like a path, the
-next row starts, after its indent and one margin mark, with the rest) is also asked joined, when
-the join ends in a known file type. A confirmed join is one link over both rows. Touch taps do not
-join rows.
+text. A path is read from one line as the terminal holds it (its own soft wrap joined back); rows a
+program broke with a newline are never put together, so each printed row is asked about alone.
 
 - **Click** opens after 300 ms (`FILE_LINK_DOUBLE_CLICK_MS`; a slower double click opens the viewer); a second press in that time cancels it, so a double click still
   selects a word. A drag still selects. Ctrl+click (Cmd on a Mac) opens at once. Shift and Alt are
@@ -251,7 +252,8 @@ join rows.
 The app answers `resolveFiles` with `GET /api/hosts/:hostId/files/resolve?session=<sessionId or
 tmuxId>&path=…` (never the session's name; a session with neither id has no links) and opens the
 file viewer. A host whose agent is too old (409 `HOST_FILES_UNSUPPORTED`) is not asked again until
-its agent version changes; after a 429 the app stops asking for at least the `Retry-After`.
+its agent version changes; after a 429 the app stops asking for at least the `Retry-After`. A
+question it did not get an answer to rejects (`FileLinkUnanswered`) instead of answering `null`.
 
 The **file viewer** is pdmux's own popup, beside the four kinds `DESIGN.md` (Popups) names: one
 file, read-only, opened from a path a terminal printed. It is centred, at most 960px wide and

@@ -14,6 +14,8 @@ const requests: string[][] = [];
 const opened: FileLinkTarget[] = [];
 const sent: string[] = [];
 let delay = 0;
+/** How many of the next questions fail, as a busy host or a failed request does. */
+let failing = 0;
 
 const copied: string[] = [];
 // Copy-on-select writes the selection here, which is how a spec reads what a gesture selected.
@@ -29,6 +31,10 @@ surface.setFileLinks?.({
 	resolveFiles: async (paths) => {
 		requests.push(paths);
 		if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+		if (failing > 0) {
+			failing -= 1;
+			throw new Error('the host did not answer');
+		}
 		return paths.map((path) => answers[path] ?? null);
 	},
 	onOpenFile: (target) => opened.push(target),
@@ -50,6 +56,7 @@ Object.assign(window, {
 		opened,
 		sent,
 		setDelay: (ms: number) => (delay = ms),
+		failNext: (count: number) => (failing = count),
 		write: (data: string): Promise<void> => new Promise((resolve) => {
 			surface.write(data);
 			// xterm parses on a timer; two frames is after the write has landed and been drawn.

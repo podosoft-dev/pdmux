@@ -400,7 +400,7 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 	const [{ Terminal }, { FitAddon }, { Unicode11Addon }] = await Promise.all([
 		import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-unicode11'),
 	]);
-	const { terminalKeyAction, TERMINAL_NEWLINE, findPathCandidates, findJoinedPathCandidate, pathFragmentAtEnd, pathContinuationOf } = await import('@pdmux/core');
+	const { terminalKeyAction, TERMINAL_NEWLINE, findPathCandidates } = await import('@pdmux/core');
 	let appearance: TerminalPreferences | undefined;
 	const term = new Terminal({
 		allowProposedApi: true,
@@ -1346,11 +1346,7 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 		},
 		setFileLinks: (links) => {
 			removeFileLinks?.();
-			removeFileLinks = links ? installFileLinks(term, host, links, findPathCandidates, macPlatform(), {
-				fragmentAtEnd: pathFragmentAtEnd,
-				continuationOf: pathContinuationOf,
-				findJoined: findJoinedPathCandidate,
-			}) : null;
+			removeFileLinks = links ? installFileLinks(term, host, links, findPathCandidates, macPlatform()) : null;
 		},
 		onScrollbackRequest: (listener) => {
 			scrollbackWanted.add(listener);

@@ -135,6 +135,37 @@ test("[TC-PDFILE-050] a printed path opens the file at its line, and the keyboar
   }
 });
 
+test("[TC-PDFILE-056] a relative path with a line and the absolute path on the next row are two links, and each opens its own file", async ({ page, request }) => {
+  const host = await filesHost(request);
+  test.skip(!host, "no online host with files — start an agent");
+  if (!host) return;
+  test.slow();
+  await mockAppearance(page, { theme: "light", locale: "en" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockResolve(page);
+  const { saved, surface } = await printPaths(page, request, host);
+  try {
+    const viewer = page.getByTestId("file-viewer");
+    // ⚠ Each printed row is its own link: the pointer on the first lights only the first.
+    const point = await textPoint(surface, "src/app.ts");
+    await page.mouse.move(point.x - 30, point.y);
+    await page.mouse.move(point.x, point.y, { steps: 3 });
+    await expect.poll(() => underlined(surface, "src/app.ts"), { timeout: 10_000 }).toBe(true);
+    expect(await underlined(surface, PRINTED.markdown), "the second row is not part of the first row's link").toBe(false);
+    await page.mouse.click(point.x, point.y);
+    await expect(viewer).toBeVisible();
+    await expect(page.getByTestId("file-viewer-name")).toHaveText("app.ts");
+    await page.keyboard.press("Escape");
+    await expect(viewer).toBeHidden();
+    await clickLink(page, surface, PRINTED.markdown);
+    await expect(page.getByTestId("file-viewer-name")).toHaveText("README.md");
+  } finally {
+    await closeViewer(page);
+    await writeLayout(request, saved);
+    await removeFixture(page, host.id);
+  }
+});
+
 test("[TC-PDFILE-051] the viewer in Korean, light and dark", async ({ page, request, baseURL }) => {
   const host = await filesHost(request);
   // The Korean sentences are asserted on every run; the screenshots are taken only when a folder is given.

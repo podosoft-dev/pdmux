@@ -1,3 +1,5 @@
+import { existsSync, realpathSync } from "node:fs";
+import { posix } from "node:path";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect, workerSession } from "./pdmux-test";
 import { readLayout, writeLayout, type SavedLayout } from "./pdmux-layout";
@@ -43,6 +45,9 @@ export const KOREAN_NAME = `${String.fromCodePoint(0xba54, 0xbaa8)}.txt`;
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAH0lEQVR42mM4YaNBFcQwatCoQaMGjRo0atCoQQNvEAC6QaMfqqIwIgAAAABJRU5ErkJggg==";
 
+/** The files `writeFixture` makes, relative to the fixture folder. */
+const FIXTURE_FILES = new Set(["src/app.ts", "README.md", `${String.fromCodePoint(0xba54, 0xbaa8)}.txt`, "logo.png", "gone.ts", "locked.ts"]);
+
 /** What the shell prints, one path per line, in this order. */
 export const PRINTED = {
   code: "src/app.ts:96",
@@ -63,8 +68,52 @@ export type ResolveMock = string[][] & {
 };
 
 /**
+ * The home-relative name a host reads a printed path as, by the agent's own rules
+ * (`agent/internal/fs/resolve.go`): `~/` is the home and `~` alone or `~user` is nothing; an absolute
+ * path is cleaned (`..` and `//` resolved); a relative one is read from the session's folder; the
+ * result must stay inside the home, by name, in any of its spellings (`homes`: the home and, when it
+ * differs, the home with its symlinks resolved). `null` when the rules refuse it. Whether the name is
+ * a file is the caller's question.
+ *
+ * ⚠ NO OTHER SHORTCUT. The link layer once asked about rows put together ("src/app.ts:96" and the
+ * next row's absolute path as one spelling), and a mock that took any path holding the fixture folder
+ * confirmed those: a click opened the wrong file and the spec passed (TC-PDFILE-050, 2026-12-14). The
+ * opposite mistake hides links: `./src/app.ts`, `~/<folder>/README.md` and `src/../README.md` are
+ * files on a host.
+ */
+export function homeNameOf(path: string, homes: readonly string[], cwd: string): string | null {
+  const home = homes[0];
+  if (!home || !path || path.includes("\0") || path === "~") return null;
+  let target: string;
+  if (path.startsWith("~/")) target = posix.join(home, path.slice(2));
+  else if (path.startsWith("~")) return null;
+  else if (path.startsWith("/")) target = posix.normalize(path);
+  else target = posix.join(cwd, path);
+  for (const spelling of homes) {
+    const name = posix.relative(spelling, target);
+    if (!name || name === ".." || name.startsWith("../") || posix.isAbsolute(name)) continue;
+    // The agent refuses a name its file routes would rewrite (surrounding spaces, a leading `~`).
+    return name !== name.trim() || name.startsWith("~") ? null : name;
+  }
+  return null;
+}
+
+/**
  * The resolve route, answered the way it really answers: `{ entries: [{ path, file }] }` in the
- * order asked, `file` home-relative or `null`.
+ * order asked, `file` home-relative or `null`, read by `homeNameOf` with the fixture folder as the
+ * session's folder (the shell `cd`s there before it prints).
+ *
+ * Whether a name is a file: a fixture file is one unless the spec broke it; any other name is looked
+ * up in its folder's listing on the host (the files route), so a real file outside the fixture is a
+ * file here as it is on the host. The home's spellings are the one the files route reports and, when
+ * this runner sees that folder on its own disk (the host is this machine), its resolved spelling.
+ *
+ * ⚠ WHERE IT STILL DIFFERS FROM THE HOST, AND WHY IT IS LEFT. A name listed as a symlink is `null`
+ * here (the host follows it inside the home; the listing does not say what it points at), a name
+ * outside the fixture that cannot be read is a file here (the listing reports the mode, but `0` also
+ * means "not reported"), and on a host that is another machine the resolved spelling of its home is
+ * unknown (no route reports it), so an absolute path printed in that spelling is `null` here. None of
+ * them is printed by the fixture.
  *
  * ⚠ `null` FOR A FILE THAT IS MISSING OR CANNOT BE READ AT THAT MOMENT. Measured on the joined
  * stack (real route, agent 0.1.46, 2026-12-13): a printed path whose file had been removed or made
@@ -74,19 +123,62 @@ export type ResolveMock = string[][] & {
  */
 export async function mockResolve(page: Page): Promise<ResolveMock> {
   const asked: ResolveMock = Object.assign([] as string[][], { sessions: [] as string[], broken: new Set<string>() });
-  if (REAL_RESOLVE) return asked;
+  if (REAL_RESOLVE) {
+    // The real route answers; say what it answered, so a mock can be made to match it.
+    page.on("response", async (response) => {
+      if (!/\/api\/hosts\/[^/]+\/files\/resolve\?/.test(response.url())) return;
+      const query = new URL(response.url()).searchParams;
+      asked.push(query.getAll("path"));
+      asked.sessions.push(query.get("session") ?? "");
+      const body = (await response.json().catch(() => null)) as { entries?: { path: string; file: string | null }[] } | null;
+      for (const entry of body?.entries ?? []) console.log(`[resolve real] ${JSON.stringify(entry.path)} -> ${JSON.stringify(entry.file)}`);
+    });
+    return asked;
+  }
   const dir = fixtureDir();
-  await page.route(/\/api\/hosts\/[^/]+\/files\/resolve\?/, (route) => {
-    const query = new URL(route.request().url()).searchParams;
+  // The host's home, as its files route reports it: the absolute paths the shell prints start with it.
+  // Kept only once known: a host that did not answer in time reports an empty home, and the real
+  // route answers `null` for every path then, so this one does too and asks again next time.
+  const homes = new Map<string, string[]>();
+  const homesOf = async (hostId: string): Promise<string[]> => {
+    const known = homes.get(hostId);
+    if (known) return known;
+    const response = await page.request.get(`/api/hosts/${hostId}/files?path=`);
+    const body = (await response.json().catch(() => null)) as { home?: string } | null;
+    const home = body?.home ?? "";
+    if (!home) {
+      console.log(`[resolve mock] host ${hostId} named no home (HTTP ${response.status()}); answering null`);
+      return [];
+    }
+    const spellings = [posix.normalize(home)];
+    if (existsSync(posix.join(home, dir))) {
+      const real = realpathSync(home);
+      if (real !== spellings[0]) spellings.push(real);
+    }
+    homes.set(hostId, spellings);
+    return spellings;
+  };
+  const isFile = async (hostId: string, name: string): Promise<boolean> => {
+    const fixture = name.startsWith(`${dir}/`) ? name.slice(dir.length + 1) : null;
+    if (fixture !== null && FIXTURE_FILES.has(fixture)) return !asked.broken.has(fixture);
+    const slash = name.lastIndexOf("/");
+    const response = await page.request.get(`/api/hosts/${hostId}/files?path=${encodeURIComponent(slash < 0 ? "" : name.slice(0, slash))}`);
+    const body = (await response.json().catch(() => null)) as { entries?: { name: string; dir?: boolean; symlink?: boolean }[] } | null;
+    const entry = body?.entries?.find((one) => one.name === name.slice(slash + 1));
+    return Boolean(entry && !entry.dir && !entry.symlink);
+  };
+  await page.route(/\/api\/hosts\/[^/]+\/files\/resolve\?/, async (route) => {
+    const url = new URL(route.request().url());
+    const query = url.searchParams;
     const paths = query.getAll("path");
     asked.push(paths);
     asked.sessions.push(query.get("session") ?? "");
-    const entries = paths.map((path) => {
-      if (path.includes("missing-file") || asked.broken.has(path.split("/").pop() ?? path)) return { path, file: null };
-      const at = path.indexOf(`${dir}/`);
-      if (at >= 0) return { path, file: path.slice(at) };
-      return { path, file: path.startsWith("/") ? null : `${dir}/${path}` };
-    });
+    const hostId = url.pathname.split("/")[3] ?? "";
+    const spellings = await homesOf(hostId);
+    const entries = await Promise.all(paths.map(async (path) => {
+      const name = spellings.length > 0 ? homeNameOf(path, spellings, posix.join(spellings[0] ?? "", dir)) : null;
+      return { path, file: name && (await isFile(hostId, name)) ? name : null };
+    }));
     return route.fulfill({ json: { entries } });
   });
   return asked;

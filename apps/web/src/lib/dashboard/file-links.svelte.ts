@@ -29,11 +29,28 @@ export function sessionRef(slot: TerminalSlot): string | null {
 export const FILE_LINK_BUSY_MS = 30_000;
 
 /**
+ * Why a question about printed paths got no answer this time: the host or the budget is busy, or the
+ * request failed. Not a "no": the link layer leaves those paths unanswered and asks again later.
+ */
+export class FileLinkUnanswered extends Error {
+  constructor(readonly code: string) {
+    super(`The host did not answer about these paths (${code})`);
+    this.name = "FileLinkUnanswered";
+  }
+}
+
+/**
  * Asks a host which printed paths are files.
  *
  * ⚠ A HOST THAT CANNOT ANSWER IS NOT ASKED AGAIN UNTIL ITS AGENT CHANGES. An agent older than the
  * route (409 `HOST_FILES_UNSUPPORTED`) would refuse every hover in every pane; the refusal is
  * remembered with the agent version it came from, so updating the agent is what turns links on.
+ *
+ * ⚠ ONLY A REAL ANSWER IS AN ANSWER. A busy host, the user's request budget, a host that did not
+ * answer in time and a failed request REJECT with `FileLinkUnanswered`; they are never turned into
+ * "no file", because the link layer remembers a "no" and would then decide what a word opens from
+ * an answer nobody gave. "No file" without asking is only for what cannot change by asking again:
+ * a pane without a session, a host without the files capability, an agent that refused.
  */
 export class FileLinkResolver {
   readonly #hostOf: (hostId: string) => HostView | null | undefined;
@@ -49,12 +66,10 @@ export class FileLinkResolver {
     this.#now = now;
   }
 
-  /** Whether a pane on this host should try at all. */
+  /** Whether a pane on this host can have links at all (not whether it may ask right now). */
   supports(hostId: string): boolean {
     const host = this.#hostOf(hostId);
     if (host && !host.capabilities.includes("files")) return false;
-    const now = this.#now();
-    if ((this.#quietUntil.get(hostId) ?? 0) > now || (this.#quietUntil.get("*") ?? 0) > now) return false;
     if (!this.#unsupported.has(hostId)) return true;
     const refused = this.#unsupported.get(hostId) ?? null;
     if ((host?.agentVersion ?? null) !== refused) {
@@ -64,33 +79,43 @@ export class FileLinkResolver {
     return false;
   }
 
+  /** Whether this host, or every host, was told to wait. */
+  #quiet(hostId: string): boolean {
+    const now = this.#now();
+    return (this.#quietUntil.get(hostId) ?? 0) > now || (this.#quietUntil.get("*") ?? 0) > now;
+  }
+
   resolve = async (slot: TerminalSlot, paths: string[]): Promise<(FileLinkAnswer | null)[]> => {
     const none = paths.map(() => null);
     const session = sessionRef(slot);
     if (!session || paths.length === 0 || !this.supports(slot.hostId)) return none;
+    if (this.#quiet(slot.hostId)) throw new FileLinkUnanswered("HOST_FILES_BUSY");
+    let answer: Awaited<ReturnType<typeof filesApi.resolve>>;
     try {
-      const answer = await this.#api.resolve(slot.hostId, session, paths);
-      return paths.map((path, index) => {
-        const entry = answer.entries[index];
-        if (!entry || entry.path !== path) return null;
-        // A home file wins; `temp` is the answer only when there is no home file, and only an
-        // absolute path (a server that sent anything else is not believed).
-        if (entry.file) return entry.file;
-        return typeof entry.temp === "string" && entry.temp.startsWith("/") ? { temp: entry.temp } : null;
-      });
+      answer = await this.#api.resolve(slot.hostId, session, paths);
     } catch (cause) {
       const code = errorCode(cause);
       if (code === "HOST_FILES_UNSUPPORTED") {
         this.#unsupported.set(slot.hostId, this.#hostOf(slot.hostId)?.agentVersion ?? null);
-      } else if (code === "HOST_FILES_BUSY" || code === "RATE_LIMIT_EXCEEDED") {
+        return none;
+      }
+      if (code === "HOST_FILES_BUSY" || code === "RATE_LIMIT_EXCEEDED") {
         // ⚠ NOT ONCE PER HOVER. A 429 is a budget; asking again on the next line spends it. The
         // per-user budget covers every host, so that one quiets them all.
         const seconds = cause instanceof ApiError ? cause.retryAfterSeconds : undefined;
         const wait = Math.max(FILE_LINK_BUSY_MS, (seconds ?? 0) * 1000);
         this.#quietUntil.set(code === "RATE_LIMIT_EXCEEDED" ? "*" : slot.hostId, this.#now() + wait);
       }
-      return none;
+      throw new FileLinkUnanswered(code);
     }
+    return paths.map((path, index) => {
+      const entry = answer.entries[index];
+      if (!entry || entry.path !== path) return null;
+      // A home file wins; `temp` is the answer only when there is no home file, and only an
+      // absolute path (a server that sent anything else is not believed).
+      if (entry.file) return entry.file;
+      return typeof entry.temp === "string" && entry.temp.startsWith("/") ? { temp: entry.temp } : null;
+    });
   };
 }
 

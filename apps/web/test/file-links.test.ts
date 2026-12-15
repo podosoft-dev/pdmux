@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TerminalSlot } from "@pdmux/core";
 import { ApiError } from "@podosoft/podokit-api-client";
-import { FileLinkResolver, FileViewerState, missingOnHost, sessionRef } from "../src/lib/dashboard/file-links.svelte";
+import { FileLinkResolver, FileLinkUnanswered, FileViewerState, missingOnHost, sessionRef } from "../src/lib/dashboard/file-links.svelte";
 import type { HostView } from "../src/lib/dashboard/types";
 import type { FsFileView } from "../src/lib/dashboard/types";
 
@@ -45,8 +45,8 @@ describe("[TC-PDFILE-048] the web asks a host about printed paths once per quest
       throw new ApiError("HOST_OFFLINE", "offline", 409);
     });
     const resolver = new FileLinkResolver(() => host(), { resolve });
-    await resolver.resolve(own, ["a.ts"]);
-    await resolver.resolve(own, ["a.ts"]);
+    await expect(resolver.resolve(own, ["a.ts"])).rejects.toBeInstanceOf(FileLinkUnanswered);
+    await expect(resolver.resolve(own, ["a.ts"])).rejects.toBeInstanceOf(FileLinkUnanswered);
     expect(resolve).toHaveBeenCalledTimes(2);
   });
 
@@ -57,18 +57,26 @@ describe("[TC-PDFILE-048] the web asks a host about printed paths once per quest
       throw new ApiError(code, "busy", 429, undefined, 60);
     });
     const resolver = new FileLinkResolver(() => host(), { resolve }, () => now);
-    await resolver.resolve(own, ["a.ts"]);
+    const unanswered = (other = own): Promise<unknown> => expect(resolver.resolve(other, ["a.ts"])).rejects.toBeInstanceOf(FileLinkUnanswered);
+    await unanswered();
     now = 59_000;
-    await resolver.resolve(own, ["a.ts"]);
+    await unanswered();
     expect(resolve).toHaveBeenCalledTimes(1);
-    expect(await resolver.resolve({ ...own, hostId: "h2" }, ["a.ts"])).toEqual([null]);
+    await unanswered({ ...own, hostId: "h2" });
     expect(resolve).toHaveBeenCalledTimes(2);
     now = 61_000;
     code = "RATE_LIMIT_EXCEEDED";
-    await resolver.resolve(own, ["a.ts"]);
+    await unanswered();
     expect(resolve).toHaveBeenCalledTimes(3);
-    await resolver.resolve({ ...own, hostId: "h2" }, ["a.ts"]);
+    await unanswered({ ...own, hostId: "h2" });
     expect(resolve).toHaveBeenCalledTimes(3);
+  });
+
+  it("[TC-PDFILE-068] never answers \"no file\" for a question that was not answered", async () => {
+    for (const cause of [new ApiError("HOST_FILES_BUSY", "busy", 429), new ApiError("RATE_LIMIT_EXCEEDED", "budget", 429), new ApiError("HOST_FILES_TIMEOUT", "late", 504), new TypeError("fetch failed")]) {
+      const resolver = new FileLinkResolver(() => host(), { resolve: vi.fn(async () => { throw cause; }) });
+      await expect(resolver.resolve(own, ["a.ts"]), String(cause)).rejects.toBeInstanceOf(FileLinkUnanswered);
+    }
   });
 
   it("asks nothing for a host without the files capability or a pane without a session", async () => {

@@ -586,6 +586,8 @@ apart**: telling them apart would make this an existence oracle for the rest of 
 
 ⚠ **BOUNDED.** The agent answers the whole request within `FS_RESOLVE_CAPS.budgetMs` (250 ms),
 base directory included; a path not answered in time is `null`. Paths are not logged.
+⚠ That `null` cannot be told from "no file" by anyone after the agent: the entry has no field
+that says so. A terminal remembers it as a miss for 3 s.
 
 ⚠ **NOT A CAPABILITY, A VERSION.** `hello.capabilities` is closed and an older server refuses
 a hello with a member it does not know, so the server sends `fsResolve` only to an agent with
@@ -598,8 +600,9 @@ HTTP: `GET /hosts/:hostId/files/resolve?session=<ref>&path=<p1>&path=<p2>…` an
 `GET /hosts/:hostId/files`. A query past the caps is 400 `FILE_RESOLVE_INVALID`. The files
 refusals apply unchanged (409 `HOST_FILES_UNSUPPORTED`, 409 `HOST_DISABLED`, 409
 `HOST_OFFLINE`, 429 `HOST_FILES_BUSY`; 503 `DESKTOP_OFFLINE` for a shared desktop host that
-is away). A host that does not answer within 2 s is a 200 with every `file` `null`. An entry
-whose `path` is not the one asked at its position is read as `null`.
+is away). A host that does not answer within 2 s is 504 `HOST_FILES_TIMEOUT`, not a 200 with
+every `file` `null`: a terminal remembers a `null` as "no file", and a host that did not answer
+said nothing. An entry whose `path` is not the one asked at its position is read as `null`.
 
 The terminal asks on hover (one request per line the pointer rests on, each answer cached for
 15 s), so the route has a request budget of its own: `GET /hosts/:hostId/files/resolve` counts

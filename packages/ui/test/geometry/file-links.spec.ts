@@ -16,6 +16,7 @@ type Links = {
 	copied: string[];
 	cols: number;
 	setDelay(ms: number): void;
+	failNext(count: number): void;
 	write(data: string): Promise<void>;
 	cell(col: number, row: number): { x: number; y: number };
 	underlined(): string;
@@ -311,127 +312,7 @@ test.describe('[TC-PDUI-293] text glued to the end of a path', () => {
 	});
 });
 
-test.describe('[TC-PDUI-294] a path the program split over two rows', () => {
-	test.skip(!process.env.PDMUX_BROWSER_TEST, 'set PDMUX_BROWSER_TEST=1 to run browser checks');
-
-	const WHOLE = '/tmp/claude-1000/s/scratchpad/auto-1214/claude-home-writes.md';
-	const dash = WHOLE.lastIndexOf('claude-') + 7;
-	const slash = WHOLE.lastIndexOf('/') + 1;
-
-	test.beforeEach(async ({ page }) => {
-		await open(page);
-	});
-
-	async function opensOnce(page: Page, col: number, row: number): Promise<void> {
-		await hover(page, col, row);
-		await expect.poll(() => links(page, (l) => l.underlined())).not.toBe('');
-		const text = await links(page, (l) => l.underlined());
-		expect(text, 'both halves are underlined').toContain('home-writes.md'.slice(-8));
-		await page.keyboard.down('Control');
-		await page.mouse.down();
-		await page.mouse.up();
-		await page.keyboard.up('Control');
-		await page.waitForTimeout(100);
-		expect((await state(page)).opened).toEqual([{ file: 'proj/home-writes.md' }]);
-	}
-
-	const shapes: [string, string[]][] = [
-		['a split after a dash, with an indent', [`  wrote ${WHOLE.slice(0, dash)}`, `    ${WHOLE.slice(dash)}`]],
-		['a split right after a slash', [`  wrote ${WHOLE.slice(0, slash)}`, `    ${WHOLE.slice(slash)}`]],
-		['a continuation behind a gutter bar', [`  wrote ${WHOLE.slice(0, dash)}`, `  \u2502 ${WHOLE.slice(dash)}`]],
-		['a continuation with no indent', [`  wrote ${WHOLE.slice(0, dash)}`, WHOLE.slice(dash)]],
-	];
-	for (const [name, rows] of shapes) {
-		test(`${name} is one link, from either row`, async ({ page }) => {
-			await print(page, rows, { [WHOLE]: 'proj/home-writes.md' });
-			await opensOnce(page, 20, 0);
-			await links(page, (l) => l.reset());
-			await page.mouse.move(0, 400);
-			await page.waitForTimeout(100);
-			await print(page, [], {});
-			await hover(page, 8, 1);
-			await expect.poll(() => links(page, (l) => l.underlined())).toContain('home-writes.md'.slice(-8));
-			expect(await links(page, (l) => l.underlined())).toContain('claude-');
-			await page.keyboard.down('Control');
-			await page.mouse.down();
-			await page.mouse.up();
-			await page.keyboard.up('Control');
-			await page.waitForTimeout(100);
-			expect((await state(page)).opened, 'one open for one click').toEqual([{ file: 'proj/home-writes.md' }]);
-		});
-	}
-
-	test('the halves are asked about alone as well as joined', async ({ page }) => {
-		await print(page, [`  wrote ${WHOLE.slice(0, dash)}`, `    ${WHOLE.slice(dash)}`], { [WHOLE]: 'proj/home-writes.md' });
-		await hover(page, 20, 0);
-		await expect.poll(() => links(page, (l) => l.underlined())).not.toBe('');
-		const asked = (await state(page)).requests.flat();
-		expect(asked).toContain(WHOLE);
-		expect(asked).toContain(WHOLE.slice(0, dash));
-	});
-
-	test('a false join offers nothing and a half that is a file by itself still links', async ({ page }) => {
-		await print(page, [`  see ${WHOLE.slice(0, slash)}`, '    The next sentence', 'README.md'], { 'README.md': 'proj/README.md' });
-		await hover(page, 12, 0);
-		await page.waitForTimeout(500);
-		expect(await links(page, (l) => l.underlined())).toBe('');
-		expect((await state(page)).requests.flat()).not.toContain(`${WHOLE.slice(0, slash)}The`);
-		await hover(page, 3, 2);
-		await expect.poll(() => links(page, (l) => l.underlined())).toBe('README.md');
-	});
-
-	test('a half that is a file by itself next to a row that would join keeps its own link', async ({ page }) => {
-		await print(page, ['  dir/', '  README.md'], { 'README.md': 'proj/README.md' });
-		await hover(page, 5, 1);
-		await expect.poll(() => links(page, (l) => l.underlined())).toBe('README.md');
-		expect((await state(page)).requests.flat()).toContain('dir/README.md');
-	});
-
-	test('the terminal\'s own soft wrap is unchanged: one request, one link', async ({ page }) => {
-		const cols = await links(page, (l) => l.cols);
-		const path = `${'deep-directory/'.repeat(Math.ceil((cols + 10) / 15))}end.ts`;
-		await print(page, [path], { [path]: 'proj/end.ts' });
-		await hover(page, 2, 1);
-		await expect.poll(() => links(page, (l) => l.underlined())).toBe(path);
-		expect((await state(page)).requests).toEqual([[path]]);
-	});
-
-	test('rows of ordinary prose that end in a path-like word ask for nothing extra', async ({ page }) => {
-		const rows = [
-			'the agent reads the settings from docs/',
-			'and then compares it with src/',
-			'which takes a minute and ends in read/write',
-			'while the next row is plain words',
-		];
-		await print(page, rows, {});
-		for (let row = 0; row < rows.length; row += 1) {
-			for (let col = 2; col < 60; col += 5) {
-				await hover(page, col, row);
-				await page.waitForTimeout(150);
-			}
-		}
-		// Only the words that were candidates before; no half is joined to the first word of the next row.
-		expect((await state(page)).requests.flat()).toEqual(['read/write']);
-	});
-
-	test('a miss for a join is remembered, as any miss is', async ({ page }) => {
-		await print(page, [`  wrote ${WHOLE.slice(0, dash)}`, `    ${WHOLE.slice(dash)}`], {});
-		const visit = async (): Promise<void> => {
-			await hover(page, 2, 5);
-			await page.waitForTimeout(50);
-			await hover(page, 20, 0);
-			await page.waitForTimeout(450);
-		};
-		await visit();
-		await visit();
-		await visit();
-		// Asked once; inside the miss window the three words (the join and its two halves) are not asked again.
-		expect((await state(page)).requests).toHaveLength(1);
-		expect((await state(page)).requests.flat()).toContain(WHOLE);
-	});
-});
-
-test.describe('[TC-PDUI-293] [TC-PDUI-294] a tap opens what a click opens', () => {
+test.describe('[TC-PDUI-293] a tap opens what a click opens', () => {
 	test.skip(!process.env.PDMUX_BROWSER_TEST, 'set PDMUX_BROWSER_TEST=1 to run browser checks');
 	test.use({ hasTouch: true });
 
@@ -444,19 +325,6 @@ test.describe('[TC-PDUI-293] [TC-PDUI-294] a tap opens what a click opens', () =
 		expect((await state(page)).requests).toEqual([[`${GLUE_PATH}\uc5d0`, GLUE_PATH]]);
 	});
 
-	test('a tap on either half of a path split over two rows opens the joined path', async ({ page }) => {
-		await open(page);
-		const whole = '/tmp/claude-1000/s/scratchpad/auto-1214/claude-home-writes.md';
-		const cut = whole.lastIndexOf('claude-') + 7;
-		await print(page, [`  wrote ${whole.slice(0, cut)}`, `    ${whole.slice(cut)}`], { [whole]: 'proj/home-writes.md' });
-		for (const [col, row] of [[20, 0], [8, 1]] as const) {
-			await links(page, (l) => l.reset());
-			const point = await at(page, col, row);
-			await page.touchscreen.tap(point.x, point.y);
-			await expect.poll(async () => (await state(page)).opened, { message: `row ${row}` }).toEqual([{ file: 'proj/home-writes.md' }]);
-			await page.waitForTimeout(100);
-		}
-	});
 });
 
 const TEMP_PATH = '/tmp/claude-1000/s/scratchpad/auto-1214/notes.md';
@@ -497,5 +365,173 @@ test.describe('[TC-PDUI-295] [TC-PDUI-296] [TC-PDUI-297] a file under the tempor
 			await page.touchscreen.tap(point.x, point.y);
 			await expect.poll(async () => (await state(page)).opened).toEqual([{ file: TEMP_PATH, temp: true }]);
 		});
+	});
+});
+
+/**
+ * ⚠ EACH PRINTED ROW IS ITS OWN LINK. Rows were once joined into one spelling ("…/README.md" + "next.txt"), and the
+ * cut spelling of such a join was the first row's own path, which is a file: a click on the second row opened the row
+ * above. Only the names that exist are answered as files here, as a real host answers.
+ */
+test.describe('[TC-PDFILE-055] a name on the row under a path is its own link', () => {
+	test.skip(!process.env.PDMUX_BROWSER_TEST, 'set PDMUX_BROWSER_TEST=1 to run browser checks');
+
+	const FIRST = '/tmp/proj/README.md';
+	const KOREAN = '\uba54\ubaa8.txt';
+
+	test.beforeEach(async ({ page }) => {
+		await open(page);
+	});
+
+	async function click(page: Page, col: number, row: number): Promise<void> {
+		await hover(page, col, row);
+		await expect.poll(() => links(page, (l) => l.underlined())).not.toBe('');
+		await page.keyboard.down('Control');
+		await page.mouse.down();
+		await page.mouse.up();
+		await page.keyboard.up('Control');
+		await page.waitForTimeout(100);
+	}
+
+	for (const [name, second] of [['a non-ASCII name', KOREAN], ['an ASCII name', 'notes.txt']] as const) {
+		test(`two names one per row: ${name} opens its own file`, async ({ page }) => {
+			await print(page, [FIRST, second], { [FIRST]: 'proj/README.md', [second]: `proj/${second}` });
+			await hover(page, 2, 1);
+			await expect.poll(() => links(page, (l) => l.underlined())).toBe(second);
+			await links(page, (l) => l.reset());
+			await page.keyboard.down('Control');
+			await page.mouse.down();
+			await page.mouse.up();
+			await page.keyboard.up('Control');
+			await page.waitForTimeout(100);
+			expect((await state(page)).opened).toEqual([{ file: `proj/${second}` }]);
+			await links(page, (l) => l.reset());
+			await page.mouse.move(0, 400);
+			await page.waitForTimeout(100);
+			await click(page, 6, 0);
+			expect((await state(page)).opened.at(-1)).toEqual({ file: 'proj/README.md' });
+		});
+	}
+
+	test('a file followed by a row that is not a file: the first links alone, the second has no link', async ({ page }) => {
+		for (const next of ['42', 'hello', '$ ']) {
+			await open(page);
+			await print(page, [FIRST, next], { [FIRST]: 'proj/README.md' });
+			await hover(page, 6, 0);
+			await expect.poll(() => links(page, (l) => l.underlined())).toBe(FIRST);
+			await page.mouse.move(0, 400);
+			await links(page, (l) => l.reset());
+			await hover(page, 1, 1);
+			await page.waitForTimeout(400);
+			expect(await links(page, (l) => l.underlined()), `the row "${next}" has no link`).toBe('');
+		}
+	});
+
+	test('a list of names: three links, three files', async ({ page }) => {
+		const rows = [FIRST, 'notes.txt', KOREAN];
+		await print(page, rows, { [FIRST]: 'proj/README.md', 'notes.txt': 'proj/notes.txt', [KOREAN]: `proj/${KOREAN}` });
+		const opened: string[] = [];
+		for (let row = 0; row < rows.length; row += 1) {
+			await page.mouse.move(0, 400);
+			await links(page, (l) => l.reset());
+			await page.waitForTimeout(80);
+			await click(page, 3, row);
+			opened.push(...(await state(page)).opened.map((target) => target.file));
+		}
+		expect(opened).toEqual(['proj/README.md', 'proj/notes.txt', `proj/${KOREAN}`]);
+	});
+});
+
+/**
+ * ⚠ NO QUESTION SPANS TWO PRINTED ROWS. Listings, columns, an error and the line under it, and a path a program broke
+ * over two rows all print rows whose ends look like the front of a path; a joined spelling of any two of them is a
+ * question about a file nobody printed, and a "yes" opens it. Every word of every row is rested on, and every path
+ * asked must be printed whole on one row.
+ */
+test.describe('[TC-PDFILE-067] two adjacent rows never ask a joined spelling', () => {
+	test.skip(!process.env.PDMUX_BROWSER_TEST, 'set PDMUX_BROWSER_TEST=1 to run browser checks');
+
+	const screens: [string, string[]][] = [
+		['a one-per-row listing', ['docs/', 'index.ts', 'src/']],
+		['listing columns', ['README.md  docs/  src/', 'app.ts  index.ts']],
+		['an error and the line under it', ['  Error in /x/config.js', '  on line 12']],
+		['a path a program broke over two rows', ['  wrote /home/u/wt/src/very-long-', '    name.ts']],
+		['a path ending in a slash over its file', ['  wrote /home/u/wt/', '    src/app/', '    index.ts']],
+	];
+
+	for (const [name, rows] of screens) {
+		test(name, async ({ page }) => {
+			await open(page);
+			await print(page, rows);
+			for (let row = 0; row < rows.length; row += 1) {
+				for (const word of (rows[row] ?? '').matchAll(/\S+/gu)) {
+					await hover(page, (word.index ?? 0) + Math.floor(word[0].length / 2), row);
+					await page.waitForTimeout(200);
+				}
+			}
+			const asked = (await state(page)).requests.flat();
+			expect(asked.length, 'something was asked').toBeGreaterThan(0);
+			for (const path of asked) expect(rows.some((one) => one.includes(path)), `"${path}" is printed whole on one row`).toBe(true);
+		});
+	}
+});
+
+/**
+ * ⚠ A QUESTION THAT GOT NO ANSWER IS NOT A "NO". A failed request (a busy host, the request budget, a host that did
+ * not answer in time) used to be remembered as "no file" for every path in it, so a word decided what it opened from an
+ * answer nobody gave. It stays unanswered now and is asked again while the pointer stays, a bounded number of times.
+ */
+test.describe('[TC-PDFILE-068] a failed question is asked again, a bounded number of times', () => {
+	test.skip(!process.env.PDMUX_BROWSER_TEST, 'set PDMUX_BROWSER_TEST=1 to run browser checks');
+
+	test('a path whose first question failed links once a later one is answered', async ({ page }) => {
+		await open(page);
+		await links(page, (l) => l.failNext(1));
+		await print(page, ['see src/app.ts here'], { 'src/app.ts': 'proj/src/app.ts' });
+		await hover(page, 6, 0);
+		await expect.poll(() => links(page, (l) => l.underlined()), { timeout: 3_000 }).toBe('src/app.ts');
+		expect((await state(page)).requests).toEqual([['src/app.ts'], ['src/app.ts']]);
+	});
+
+	test('a host that keeps failing is asked three times, then left alone', async ({ page }) => {
+		await open(page);
+		await links(page, (l) => l.failNext(100));
+		await print(page, ['see src/app.ts here'], { 'src/app.ts': 'proj/src/app.ts' });
+		await hover(page, 6, 0);
+		await expect.poll(async () => (await state(page)).requests.length, { timeout: 5_000 }).toBe(3);
+		await page.waitForTimeout(2_500);
+		expect((await state(page)).requests.length, 'no fourth question within the give-up time').toBe(3);
+		expect(await links(page, (l) => l.underlined())).toBe('');
+	});
+});
+
+/**
+ * ⚠ THE ANSWERS A TERMINAL KEEPS ARE CAPPED. A pane left open on a busy program printed a new path every few seconds,
+ * and every answer stayed in memory for the life of the pane. The oldest go first, so the first row's answers are asked
+ * again once more than the cap were kept.
+ */
+test.describe('[TC-PDFILE-069] the answer cache keeps the newest 512', () => {
+	test.skip(!process.env.PDMUX_BROWSER_TEST, 'set PDMUX_BROWSER_TEST=1 to run browser checks');
+
+	test('after more than 512 answers, the first row is asked again', async ({ page }) => {
+		test.slow();
+		await open(page);
+		// Six words a row, each asked in three spellings (the word, its diff side, the path cut before the particle).
+		const row = (index: number): string => Array.from({ length: 6 }, (_, word) => `a/${index.toString(36)}${word}.ts\uc5d0`).join(' ');
+		const rows = Array.from({ length: 30 }, (_, index) => row(index));
+		const answers = Object.fromEntries(rows.flatMap((one) => one.split(' ')).map((word) => [word, `proj/${word}`]));
+		for (let first = 0; first < rows.length; first += 10) {
+			await print(page, ['\x1b[2J\x1b[H' + rows.slice(first, first + 10).join('\r\n')], answers);
+			for (let index = 0; index < 10; index += 1) {
+				const before = (await state(page)).requests.length;
+				await hover(page, 3, index);
+				await expect.poll(async () => (await state(page)).requests.length).toBeGreaterThan(before);
+			}
+		}
+		expect((await state(page)).requests.flat().length).toBe(30 * 18);
+		await print(page, ['\x1b[2J\x1b[H' + rows[0]], answers);
+		await links(page, (l) => l.reset());
+		await hover(page, 3, 0);
+		await expect.poll(async () => (await state(page)).requests.flat()).toContain(rows[0]?.split(' ')[0]);
 	});
 });
