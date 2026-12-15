@@ -205,3 +205,23 @@ describe('[TC-PDFLOW-074] continuing a closed run from a step', () => {
 		expect(planRunContinue(parallel.definition, { steps: done, inputs: {}, trigger: null }, 'b')).toMatchObject({ ok: true, carried: ['a', 'x'], runs: ['b'] });
 	});
 });
+
+describe('[TC-PDFLOW-653] a continued run reads the issue the old run was about', () => {
+	it('[TC-PDFLOW-653] a step reading subject.key and subject.url resolves once the run gives the subject it inherits', () => {
+		const parsed = parseWorkflow({
+			schema: WORKFLOW_SCHEMA,
+			name: 'Issue',
+			inputs: [],
+			nodes: [
+				{ id: 'start', type: 'trigger.manual', config: {}, position: at },
+				{ id: 'tell', type: 'notify', config: { title: '{{ subject.key }}', message: '{{ subject.url }}' }, position: at },
+			],
+			edges: [{ id: 'e1', from: 'start', to: 'tell', when: 'success' }],
+		});
+		if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+		const run = { steps: [] as ContinueSourceStep[], inputs: {}, trigger: null };
+		expect(planRunContinue(parsed.definition, run, 'tell')).toMatchObject({ ok: false, code: 'REFERENCE_UNRESOLVED', path: 'subject.key' });
+		expect(planRunContinue(parsed.definition, { ...run, subject: null }, 'tell')).toMatchObject({ ok: false, path: 'subject.key' });
+		expect(planRunContinue(parsed.definition, { ...run, subject: { key: 'acme/app#1', url: 'https://github.com/acme/app/issues/1' } }, 'tell')).toMatchObject({ ok: true, runs: ['tell'] });
+	});
+});

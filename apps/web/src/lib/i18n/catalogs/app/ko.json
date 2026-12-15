@@ -1876,7 +1876,7 @@
         "stuck": "{{ subject.key }} 에 사람이 필요합니다. 코딩 CLI 가 마지막으로 쓴 것: {{ nodes.work.output.value }}",
         "typed": "사람이 {{ subject.key }} 세션에 입력해서 실행이 세션을 풀었습니다. 실행 화면에서 단계를 골라 계속할 수 있습니다. 그 전에 세션에 다시 입력하면 계속할 수 없습니다.",
         "spent": "{{ subject.key }} 가 {{ repeat.tries.max }} 번 가운데 {{ repeat.tries.pass }} 번을 써도 확인을 통과하지 못했습니다. 회차마다 한 일과 확인은 실행 화면에 있습니다.",
-        "unshipped": "pdmux 가 {{ subject.key }} 의 푸시를 끝내지 못했습니다. 이유는 실행 화면의 푸시 단계에 있습니다.",
+        "unshipped": "pdmux 가 {{ subject.key }} 의 푸시를 끝내지 못했습니다. 이유는 실행 화면의 푸시 단계에 있습니다. 다시 푸시하려면 그 화면에서 푸시 전의 질문 단계부터 실행을 계속하세요. 사람이 답하면 세션이 다시 푸시할 수 있습니다.",
         "stoppedComment": "이 이슈의 pdmux 실행이 끝나기 전에 멈췄습니다. 다음은 사람이 정합니다."
       },
       "issueToSession": {

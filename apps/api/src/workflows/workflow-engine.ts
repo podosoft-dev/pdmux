@@ -747,6 +747,13 @@ function continueRefusal(plan: Extract<ContinuePlan, { ok: false }>): AppExcepti
   return new AppException(code, plan.message, status, { ...(plan.nodeIds ? { nodeIds: plan.nodeIds } : {}), ...(plan.path ? { path: plan.path } : {}) });
 }
 
+/** The widest hold rule of the definition's finds (§3.10): what a continued run, which takes its issue without one, is held to. */
+function continueHeld(definition: Pick<WorkflowDefinition, "nodes">): IssueSkipHeld {
+  const rules = definition.nodes.flatMap((node) => (node.type === "issue.find" && isRecord(node.config.skip) ? [node.config.skip.held] : []));
+  if (rules.includes("any")) return "any";
+  return rules.includes("workflow") ? "workflow" : "off";
+}
+
 function eventDeliveryId(dedupeKey: string): string {
   return `event:${createHash("sha256").update(dedupeKey).digest("base64url")}`;
 }
@@ -1216,6 +1223,7 @@ export class WorkflowEngine {
     if (approval) row.status = "pending";
     try {
       await this.repos.runs.manager.transaction(async (manager) => {
+        await this.subjectFree(manager, from, definition);
         await manager.getRepository(this.repos.runs.target).insert(row as QueryDeepPartialEntity<WorkflowRun>);
         for (const [index, step] of kept.entries()) {
           const lease = leases.find((candidate) => candidate.stepId === step.id);
@@ -1258,6 +1266,25 @@ export class WorkflowEngine {
     return this.repos.runs.findOneOrFail({ where: { id } });
   }
 
+  /**
+   * ⚠ A CONTINUED RUN TAKES ITS OLD RUN'S ISSUE WITHOUT A FIND, so it is refused where a find would pass the
+   * issue over as `held` (§3.10): while another open run that is not dry works on it, of this workflow or,
+   * with `held: any`, of the organization. A dry run holds nothing and is not refused. On PostgreSQL under
+   * the find's lock on the key, so a find taking the issue at this moment and this continue do not both get it.
+   */
+  private async subjectFree(manager: Repository<WorkflowRun>["manager"], from: WorkflowRun, definition: WorkflowDefinition): Promise<void> {
+    const held = continueHeld(definition);
+    if (from.dryRun || !from.subjectKey || held === "off") return;
+    if (manager.connection.options.type === "postgres") {
+      await manager.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [subjectLockKey(from.organizationId, from.subjectKey)]);
+    }
+    const other = await manager.getRepository(this.repos.runs.target).findOne({
+      where: { organizationId: from.organizationId, subjectKey: from.subjectKey, status: In(OPEN_RUN), dryRun: false, ...(held === "workflow" ? { workflowId: from.workflowId } : {}) },
+      select: { id: true },
+    });
+    if (other) throw new AppException("CONTINUE_SUBJECT_HELD", `Another run is working on ${from.subjectKey}; continue once it has ended`, 409, { subject: from.subjectKey, runId: other.id });
+  }
+
   /** What continuing `from` at `nodeId` would carry over and run again; refused as `continueRun` would. Writes nothing. */
   async continuePreview(from: WorkflowRun, nodeId: string): Promise<ContinuePreview> {
     return (await this.continuePlan(from, nodeId)).preview;
@@ -1269,7 +1296,9 @@ export class WorkflowEngine {
     if (from.cleanupStatus === "running") throw new AppException("CLEANUP_RUNNING", "This run's clean-up is still running; continue it once the clean-up has ended", 409);
     const { definition } = await this.runDefinition(from);
     const steps = await this.repos.steps.find({ where: { runId: from.id } });
-    const plan = planRunContinue(definition, { steps, inputs: from.inputs, trigger: from.triggerData }, nodeId);
+    // The new run inherits the old run's subject (`continueRun`): a step reading it resolves as it will when it runs.
+    const subject = from.subjectKey ? { key: from.subjectKey, url: from.subjectUrl ?? null } : null;
+    const plan = planRunContinue(definition, { steps, inputs: from.inputs, trigger: from.triggerData, subject }, nodeId);
     if (!plan.ok) throw continueRefusal(plan);
     const output = plan.sessionNode ? (steps.find((step) => step.nodeId === plan.sessionNode)?.output ?? null) : null;
     const session = output && typeof output.sessionKey === "string"

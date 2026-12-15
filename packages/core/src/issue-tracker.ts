@@ -89,7 +89,7 @@ export const ISSUE_LABEL_LIMITS = { labels: 10, label: 100 } as const;
  * says so for a Jira connection); neither may hold a comma, which separates GitHub's
  * label filter, or a quote or backslash, which would have to be escaped in JQL.
  */
-export const ISSUE_LABEL_PATTERN = /^(?=\S)[^,"\\\x00-\x1f\x7f]{1,100}(?<=\S)$/;
+export const ISSUE_LABEL_PATTERN = /^(?=\S)[^,"\\\x00-\x1f\x7f]{1,100}(?<=\S)$/u;
 /** `issue.find`'s `project`: a GitHub `owner/repo` or a Jira project key. */
 export const ISSUE_PROJECT_PATTERN = /^(?:[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}|[A-Z][A-Z0-9_]{0,254})$/;
 /** `issue.find`'s `author`: a GitHub login or a Jira account id. */

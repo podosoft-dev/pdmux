@@ -6789,6 +6789,42 @@ describe("[TC-PDFLOW-167] the issue queue: a run's subject and what issue.find p
     expect(await output(h, c.runId)).toMatchObject({ found: false, skipped: { reasons: { held: 2 } } });
   });
 
+  it("[TC-PDFLOW-653] a real run continued from the step after its find works on the same issue, and that step reads it", async () => {
+    const h = await tracker(() => [1, 2]);
+    const made = await started(h, queue({ held: "workflow" }));
+    await settle(h);
+    const [asked] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, asked?.stepId ?? "", OWNER, "go");
+    await settle(h);
+    expect((await h.run(made.runId)).status).toBe("succeeded");
+    const next = await h.service.continueRun(ORG, made.runId, OWNER, { nodeId: "hold" });
+    await settle(h);
+    expect(await subjectOf(h, next.id)).toBe("acme/app#1");
+    const [again] = await h.service.pendingApprovals(ORG, OWNER);
+    expect(again).toMatchObject({ title: "Hold", message: "acme/app#1" });
+  });
+
+  it("[TC-PDFLOW-653] a continued run does not work on an issue another open run works on: refused until that run ends", async () => {
+    const h = await tracker(() => [1, 2]);
+    const made = await started(h, queue({ held: "workflow" }));
+    await settle(h);
+    const [asked] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, asked?.stepId ?? "", OWNER, "stop");
+    await settle(h);
+    const other = await h.service.runManual(ORG, made.workflowId, OWNER, {}, { subject: { key: "acme/app#1", url: null } });
+    await settle(h);
+    expect(await subjectOf(h, other.id)).toBe("acme/app#1");
+    for (const nodeId of ["find", "hold"]) {
+      const refused = await h.service.continueRun(ORG, made.runId, OWNER, { nodeId }).then(() => null, (error: { code?: string; details?: unknown }) => [error.code, error.details]);
+      expect([nodeId, refused]).toEqual([nodeId, ["CONTINUE_SUBJECT_HELD", { subject: "acme/app#1", runId: other.id }]]);
+    }
+    await h.service.cancelRun(ORG, other.id, OWNER);
+    await settle(h);
+    const next = await h.service.continueRun(ORG, made.runId, OWNER, { nodeId: "hold" });
+    await settle(h);
+    expect(await subjectOf(h, next.id)).toBe("acme/app#1");
+  });
+
   it("[TC-PDFLOW-172] a run's own subject is never passed over: starting by hand with the subject, and continuing, is another try", async () => {
     const h = await tracker(() => [1, 2]);
     const made = await started(h, queue({ held: "workflow", maxAttempts: 1, cooldownMinutes: 60 }));
@@ -7818,12 +7854,12 @@ describe("[TC-PDFLOW-344] the gallery's issue-to-pull-request template runs dry 
     await settle(t.h);
     const steps = await t.h.steps(t.runId);
     expect(steps.get("ship")).toMatchObject({ status: "failed", code: "LEASE_INTERVENED" });
-    expect(steps.get("unshipped")?.output?.message).toBe(`pdmux could not finish the push for ${KEY}. The push step on the run page says why.`);
+    expect(steps.get("unshipped")?.output?.message).toBe(`pdmux could not finish the push for ${KEY}. The push step on the run page says why. To push again, continue the run on that page from the question before the push: a person's answer lets the session push again.`);
     expect(steps.get("update")).toBeUndefined();
     expect((await t.h.run(t.runId)).status).toBe("handed-over");
   });
 
-  it("[TC-PDFLOW-639] after a failed push the grant is gone with the lease; a dry run is not continued from the push, the question or a hand-over", async () => {
+  it("[TC-PDFLOW-639] after a failed push the grant is gone with the lease, and the run is handed over", async () => {
     const t = await dryTemplate();
     await cliReady(t.h, t.session);
     await pass(t, 1, "DONE", true);
@@ -7837,13 +7873,43 @@ describe("[TC-PDFLOW-344] the gallery's issue-to-pull-request template runs dry 
     const host = t.h.hosts[0] as FakeHost;
     // The grant was on the run's lease, which went back when the run ended: nothing to push with.
     expect(await t.h.slots.grantsOn(`lease:${host.id}/tmux/${t.session.tmuxId}`)).toBeNull();
-    // ⚠ Measured, not designed: the continue check does not resolve `{{ subject.key }}` for these
-    // steps of a dry run, although the run has a subject. Reported; the hand-overs therefore
-    // name no step to continue from.
-    for (const nodeId of ["ship", "ask", "typed"]) {
-      const refused = await t.h.service.continueRun(ORG, t.runId, PERSON, { nodeId, confirm: true }).then(() => null, (error: { code?: string; details?: unknown }) => [error.code, error.details]);
-      expect([nodeId, refused]).toEqual([nodeId, ["CONTINUE_REFERENCE_UNRESOLVED", { path: "subject.key" }]]);
+  });
+
+  it("[TC-PDFLOW-653] the handed-over run continues with its issue from work, typed, ship and ask; only the question grants the push again", async () => {
+    const t = await dryTemplate();
+    await cliReady(t.h, t.session);
+    await pass(t, 1, "DONE", true);
+    const leaseId = String((await t.h.steps(t.runId)).get("pick")?.output?.leaseId);
+    t.h.dispatch.intervened.set(leaseId, Math.floor(t.h.clock.now / 1000) + 1);
+    const [approval] = await t.h.service.pendingApprovals(ORG, PERSON);
+    await t.h.service.decide(ORG, approval?.stepId ?? "", PERSON, "push");
+    await t.h.drain();
+    await settle(t.h);
+    expect((await t.h.run(t.runId)).status).toBe("handed-over");
+    const lease = `lease:${(t.h.hosts[0] as FakeHost).id}/tmux/${t.session.tmuxId}`;
+    const seen: Record<string, unknown> = {};
+    for (const nodeId of ["work", "typed", "ship"]) {
+      const next = await t.h.service.continueRun(ORG, t.runId, PERSON, { nodeId, confirm: true });
+      await settle(t.h);
+      const steps = await t.h.steps(next.id);
+      const ran = [...steps.entries()].filter(([, step]) => !step.carriedFromRunId).map(([id, step]) => `${id}:${step.status}`).sort();
+      seen[nodeId] = { subject: (await t.h.run(next.id)).subjectKey, ran, grants: (await t.h.slots.grantsOn(lease))?.names ?? null };
+      await t.h.service.cancelRun(ORG, next.id, PERSON);
+      await settle(t.h);
     }
+    // From work or from typed (a hand-over inside the repeat) the repeat runs again from its entry; from ship the push is
+    // prompted on a lease with no grant, which a host that asks `lease can push` refuses.
+    const again = (first: string[]) => ({ subject: KEY, grants: [], ran: ["start:succeeded", ...first].sort() });
+    expect(seen).toEqual({ work: again(["tries:waiting", "work:waiting"]), typed: again(["tries:waiting", "work:waiting"]), ship: again(["ship:waiting"]) });
+    const asked = await t.h.service.continueRun(ORG, t.runId, PERSON, { nodeId: "ask", confirm: true });
+    await settle(t.h);
+    expect((await t.h.slots.grantsOn(lease))?.names).toEqual([]);
+    const [question] = await t.h.service.pendingApprovals(ORG, PERSON);
+    expect(question).toMatchObject({ title: `Push ${KEY}?` });
+    await t.h.service.decide(ORG, question?.stepId ?? "", PERSON, "push");
+    await t.h.drain();
+    expect((await t.h.slots.grantsOn(lease))?.names).toEqual(["push"]);
+    expect((await t.h.run(asked.id)).subjectKey).toBe(KEY);
   });
 });
 

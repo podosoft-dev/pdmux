@@ -117,10 +117,10 @@ describe("[TC-PDFLOW-618] an answer the definition would refuse is refused at it
     if (!github || !jira) throw new Error("the queue templates ask");
     expect(templateAnswerProblems(github, answers({ label: "a".repeat(100) }))).toEqual({});
     expect(templateAnswerProblems(github, answers({ label: "a".repeat(101) }))).toEqual({ label: "tooLong" });
-    // 50 emoji are 50 characters to a person and 100 UTF-16 units to the definition's check: both accept them.
-    expect(templateAnswerProblems(github, answers({ label: "🐛".repeat(50) }))).toEqual({});
-    // 51 are past the check's 100 units: too long, not wrongly written.
-    expect(templateAnswerProblems(github, answers({ label: "🐛".repeat(51) }))).toEqual({ label: "tooLong" });
+    // The definition's check counts code points, as a person does: 100 emoji are 100 characters.
+    expect(templateAnswerProblems(github, answers({ label: "🐛".repeat(100) }))).toEqual({});
+    // 101 are past the check's 100: too long, not wrongly written.
+    expect(templateAnswerProblems(github, answers({ label: "🐛".repeat(101) }))).toEqual({ label: "tooLong" });
     expect(templateAnswerProblems(github, answers({ label: `${"a".repeat(120)},` }))).toEqual({ label: "label" });
     const jiraAnswers = (progress: { started: string; done: string; blocked: string }) => answers({ project: "OPS", label: "queue", progress });
     expect(templateAnswerProblems(jira, jiraAnswers({ started: "Queue", done: "", blocked: "" }))).toEqual({});

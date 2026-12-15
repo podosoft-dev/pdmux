@@ -116,9 +116,8 @@ function projectProblem(tracker: TemplateQuestions["tracker"], project: string):
 function labelProblem(tracker: TemplateQuestions["tracker"], label: string): TemplateAnswerProblem | null {
   if (label === "") return null;
   if (!LABEL_CHARACTERS.test(label)) return "label";
-  // ⚠ The bound is the definition's own check, which counts UTF-16 units: an emoji outside the
-  // basic plane is two of its 100. Counting code points here would let through a label the save
-  // refuses; the check itself would have to change first.
+  // The bound is the definition's own check, which counts code points as every bound on text does:
+  // an emoji is one of its 100.
   if (!ISSUE_LABEL_PATTERN.test(label)) return "tooLong";
   return tracker === "jira" && /\s/.test(label) ? "labelSpace" : null;
 }

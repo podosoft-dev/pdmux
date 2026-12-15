@@ -1876,7 +1876,7 @@
         "stuck": "{{ subject.key }} needs a person. What the coding CLI wrote last: {{ nodes.work.output.value }}",
         "typed": "A person typed in the session of {{ subject.key }}, so the run let go of it. The run can be continued from a step on its page, unless somebody types in the session again first.",
         "spent": "{{ subject.key }} did not pass its checks in {{ repeat.tries.pass }} of {{ repeat.tries.max }} passes. Each pass and its check are on the run page.",
-        "unshipped": "pdmux could not finish the push for {{ subject.key }}. The push step on the run page says why.",
+        "unshipped": "pdmux could not finish the push for {{ subject.key }}. The push step on the run page says why. To push again, continue the run on that page from the question before the push: a person's answer lets the session push again.",
         "stoppedComment": "The pdmux run on this issue stopped before it finished. A person decides what happens next."
       },
       "issueToSession": {

@@ -25,11 +25,11 @@ const NAMES_SHOWN = 3;
  * a run still open or still cleaning up, the trigger, a step of the clean-up, a node the
  * run's definition does not have.
  */
-export function continueOffer(run: Pick<WorkflowRunDetail, "status" | "steps" | "inputs" | "cleanup">, definition: WorkflowDefinition | null, nodeId: string | null): ContinuePlan | null {
+export function continueOffer(run: Pick<WorkflowRunDetail, "status" | "steps" | "inputs" | "cleanup" | "subject">, definition: WorkflowDefinition | null, nodeId: string | null): ContinuePlan | null {
   if (!definition || !nodeId || !ENDED.has(run.status) || run.cleanup?.status === "running") return null;
   const node = definition.nodes.find((candidate) => candidate.id === nodeId);
   if (!node || isTriggerType(node.type) || cleanupNodeIds(definition).has(node.id)) return null;
-  return planRunContinue(definition, { steps: run.steps, inputs: run.inputs, trigger: null }, nodeId, { checkTrigger: false });
+  return planRunContinue(definition, { steps: run.steps, inputs: run.inputs, trigger: null, subject: run.subject ?? null }, nodeId, { checkTrigger: false });
 }
 
 /** A few step names, then how many more: a sentence, not a list inside the dialog. */

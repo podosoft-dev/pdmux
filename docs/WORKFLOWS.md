@@ -539,7 +539,7 @@ connection to choose), the repository (`owner/repo`) or project key, and
 optionally a label to pick issues by, which pdmux only reads. The queues also offer to record
 progress with labels: a label for started, done and blocked, each optional. A definition holds only
 the labels written there; a claim with no started label would change nothing, so it and its undoing
-are left out. A label is at most 100 characters (an emoji outside the basic plane counts as two), and a label
+are left out. A label is at most 100 characters (an emoji counts as one), and a label
 written twice is refused: without letter case on GitHub, exactly on Jira, whose labels keep it.
 
 **Issue to pull request** takes a GitHub issue to a pull request with no labels. Started by hand,
@@ -560,8 +560,10 @@ the pdmux terminal stops the run's hold (§4): the task takes `intervened` to a 
 person typed and the run let go of the session, and the run can be continued from a step on its
 page. A push that fails, for one because a person typed after the work's turn, during the check or
 the hour of the question, hands the run over with a message that the push step on the run page
-says why. The grant to push ended with the run's lease (§4.1), so a continued run pushes only after
-the question is answered again. An answer typed in a terminal on the host itself is not seen and hands nothing over. A fleet
+says why and that the run can be continued from the question before the push. The grant to push
+ended with the run's lease (§4.1): continued from the question, the run asks again and the session
+may push after the answer; continued from the push step, the push is prompted on a lease with no
+grant, which a host that asks for the grant refuses. An answer typed in a terminal on the host itself is not seen and hands nothing over. A fleet
 administrator can turn on *Allow bypass* and change the start's mode (§3.8). Its dry run reads the issue and writes nothing to the tracker or the host (§5.6). The
 project and repository are placeholders to change.
 
@@ -1696,6 +1698,17 @@ Continuing makes a **new run**; the ended run is never reopened or changed. (Try
   - the step types into a session or starts a program there (`agent.start`, `agent.prompt`,
     `agent.answer`) and the request does not say `confirm: true` (`CONTINUE_CONFIRM_REQUIRED`, 400,
     with the session's name and host in `details.session`).
+- **The issue.** The new run is about the old run's issue (§3.10), whichever step set it, so a
+  step that reads `{{ subject.key }}` or `{{ subject.url }}` resolves as in the old run, and a task's
+  own `{{ task.resultPath }}` is named when it runs again. The new run takes the issue without a
+  find, so it is refused where a find would pass it over as held (`CONTINUE_SUBJECT_HELD`, 409,
+  `details.subject`, `details.runId`): while another open run works on it, of this workflow or,
+  when one of the definition's finds says `held: any`, of the organisation. A dry run is not
+  refused and holds nothing.
+- **Not taken over: what ended with the old run's lease.** A grant (§4.1) and a claim the run set
+  (§3.11) ended when the old run gave its sessions back; the new run takes the sessions again,
+  not them. To be granted again, continue from the question that grants; to claim again, from the
+  `claim.set` step.
 - **An ordinary run otherwise.** Who may continue is who may start the workflow by hand (its owner
   or a fleet administrator; a turned-off workflow only for a person signed in, or a key that may
   approve). It waits behind the owner's and the workflow's run limits, waits for a start approval

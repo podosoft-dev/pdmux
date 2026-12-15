@@ -146,7 +146,9 @@ function unresolved(node: WorkflowNode, context: TemplateContext, checkTrigger: 
 		// ⚠ `notify.held` is the step's own memory of its key, read when it sends: no earlier step holds it, so it is given a value here
 		// and the REST of the text is still checked (skipping the whole text let a missing reference after it through).
 		const own = node.type === 'notify' && field !== 'key' && node.config.key !== undefined ? { ...context, notify: { held: 0 } } : context;
-		const rendered = renderTemplate(text, own);
+		// ⚠ `task.resultPath` is the task's own file, named when it runs (the save allows it nowhere else): given a value here, as
+		// `notify.held` is. Without it no task that reads a result file could be continued from.
+		const rendered = renderTemplate(text, node.type === 'agent.task' ? { ...own, task: { resultPath: '' } } : own);
 		if (rendered.ok) continue;
 		if (!checkTrigger && (rendered.path === 'trigger' || rendered.path.startsWith('trigger.'))) continue;
 		// A command's outcome values read its own result, which it makes when it runs again.
@@ -160,14 +162,15 @@ function unresolved(node: WorkflowNode, context: TemplateContext, checkTrigger: 
  * What continuing `run` from `startNodeId` would carry over and run again, or why it cannot.
  *
  * `run.steps` are the old run's steps: one per node of the run itself, and one per pass for a
- * step inside a repeat group. `run.inputs` and `run.trigger` are what the new run starts with.
+ * step inside a repeat group. `run.inputs`, `run.trigger` and `run.subject` (the issue the old run
+ * was about, which the new run inherits) are what the new run starts with.
  *
  * `checkTrigger: false` leaves references into the trigger's data unchecked, for a screen
  * that is not given that data (a webhook's body): the server, which has it, checks them.
  */
 export function planRunContinue(
 	given: WorkflowGraph,
-	run: { steps: readonly ContinueSourceStep[]; inputs: Record<string, unknown>; trigger: Record<string, unknown> | null },
+	run: { steps: readonly ContinueSourceStep[]; inputs: Record<string, unknown>; trigger: Record<string, unknown> | null; subject?: { key: string; url: string | null } | null },
 	startNodeId: string,
 	options: { checkTrigger?: boolean } = {},
 ): ContinuePlan {
@@ -255,7 +258,7 @@ export function planRunContinue(
 		}
 	}
 	const loose = first.group !== undefined ? definition.nodes.filter((node) => node.group === first.group).map((node) => node.id) : [];
-	const context: TemplateContext = { inputs: run.inputs, trigger: run.trigger ?? {}, nodes, ...(Object.keys(repeat).length > 0 ? { repeat } : {}), ...(loose.length > 0 ? { loose } : {}) };
+	const context: TemplateContext = { inputs: run.inputs, trigger: run.trigger ?? {}, nodes, ...(run.subject ? { subject: run.subject } : {}), ...(Object.keys(repeat).length > 0 ? { repeat } : {}), ...(loose.length > 0 ? { loose } : {}) };
 	const path = unresolved(first, context, options.checkTrigger !== false);
 	if (path !== null) return { ok: false, code: 'REFERENCE_UNRESOLVED', message: `${first.id} reads ${path}, which this run does not have`, path };
 
