@@ -2165,6 +2165,15 @@ in keys and in values. PostgreSQL's `jsonb` refuses both, so a service, a webhoo
 sends one would otherwise fail the step or the whole delivery. The entity columns do it on every write
 (`WELL_FORMED_JSON` in `apps/api/src/common/text-cut.ts`), on PostgreSQL and on the desktop's SQLite alike.
 
+What a person types and what arrives from outside are kept apart. Typed text (an API key's name, a
+workflow's name and definition, a host's tags, a claim's text, a setting) that a column
+cannot keep is refused: the request answers 400 `TEXT_NOT_STORABLE` with a sentence that names the
+field, and nothing is changed, so nobody's words are altered behind their back. Text from outside (a
+tracker's description and comments, a program's output, a message a host or a service sends) is
+cleaned as above and stored, because refusing it would fail a step for something nobody typed. A
+note between sessions is cleaned too, before it is stored and before it is printed
+([SESSION-NOTES.md](SESSION-NOTES.md)).
+
 ## 10. What other parts of pdmux will report
 
 The engine asks questions it cannot answer itself, each through a port that answers "unknown"
