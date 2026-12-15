@@ -325,10 +325,12 @@ func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command p
 	}
 	// ⚠ ONE KEY ON A QUEUED DIALOG, AND ONLY ON THE ONE JUDGED. The next dialog
 	// opens as soon as this one is answered, so no key may follow the one that
-	// answers (an Escape and words, a digit and Enter), and a dialog that closed
-	// by itself after the look must not take the key: pressQueued.
+	// answers unless a look shows where it lands, and a dialog that closed by
+	// itself after the look must not take the key: pressQueued. A refusal is
+	// one key too: its words follow only once a look shows the input box
+	// (answerRefused; measured in answer_queued.go).
 	queued := queuedDialog(seen.screen.Lines, rows)
-	if queued && answer.Act != "allow" {
+	if queued && answer.Act != "allow" && answer.Act != "refuse" {
 		return seen, refuse("ANSWER_QUEUED", "More questions of the CLI wait behind this one, and this answer takes more than one key; a person answers")
 	}
 	if answer.Act == "allow" && fileTools[deref(ask.Tool)] != nil {
@@ -368,7 +370,11 @@ func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command p
 	}
 	switch {
 	case answer.Act == "refuse":
-		return d.answerRefused(ctx, target, seen, words)
+		refused, _ := dialogShown(seen.screen.Lines, answers.Cursor)
+		return d.answerRefused(ctx, target, seen, words, func(look dispatchLook) bool {
+			shown, ok := dialogShown(look.screen.Lines, answers.Cursor)
+			return ok && shown != refused
+		})
 	case aim.field:
 		// The row's field must be open, the cursor on it, the same ask still open.
 		ready := func(look dispatchLook) error {
@@ -468,8 +474,9 @@ func (d dispatcher) settleOn(ctx context.Context, target dispatchTarget, ready f
 
 // answerRefused follows the Escape of a refusal: once the CLI is idle with an
 // empty input box, the words go as one prompt behind answerLead. A person's
-// text in the box, or another ask, and the words are not sent.
-func (d dispatcher) answerRefused(ctx context.Context, target dispatchTarget, seen dispatchLook, words string) (dispatchLook, error) {
+// text in the box, or another dialog on the screen (another), and the words
+// are not sent and nothing more is pressed.
+func (d dispatcher) answerRefused(ctx context.Context, target dispatchTarget, seen dispatchLook, words string, another func(dispatchLook) bool) (dispatchLook, error) {
 	// ⚠ THE ESCAPE WENT IN: from here every failure is a refusal whose words
 	// did not follow (REFUSED_NO_WORDS), never "nothing was pressed".
 	for {
@@ -481,6 +488,9 @@ func (d dispatcher) answerRefused(ctx context.Context, target dispatchTarget, se
 			return now, refuse(refusedNoWords, "The refusal went in; its words were not sent: %s", err.Error())
 		}
 		seen = now
+		if another(now) {
+			return now, refuse(refusedNoWords, "The refusal went in; the CLI asks another question now, so its words were not sent and nothing more was pressed")
+		}
 		switch now.state() {
 		case activity.StateIdle:
 			sent, err := d.send(ctx, target, answerLead+words, true)
